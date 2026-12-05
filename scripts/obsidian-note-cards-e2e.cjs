@@ -46,6 +46,7 @@ const PROSE_FIXTURES = [
   "prose-dual-spelling.md",
   "prose-emoji-title.md",
   "prose-invalid-numbering.md",
+  "prose-long-outline.md",
   "prose-mixed-type.md",
   "prose-no-headings.md",
   "prose-unnumbered.md",
@@ -306,6 +307,24 @@ function sha256Text(text) {
   return crypto.createHash("sha256").update(String(text)).digest("hex");
 }
 
+// Measure chips concatenate in textContent ("read30 sections7"), and the
+// count chip itself is "30 sections" with a space. Walk back across spaces
+// then digits so both shapes parse.
+function parseSectionCountFromMeasure(measureText) {
+  const text = String(measureText || "");
+  for (const word of ["sections", "section"]) {
+    const at = text.indexOf(word);
+    if (at <= 0) continue;
+    let i = at - 1;
+    while (i >= 0 && (text[i] === " " || text[i] === "\t" || text[i] === "\u00a0")) i -= 1;
+    const end = i + 1;
+    while (i >= 0 && text[i] >= "0" && text[i] <= "9") i -= 1;
+    const n = Number(text.slice(i + 1, end));
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
 function selfTest() {
   // Offline only: fixtures byte-copy cleanly, comparators well-formed, the
   // takeover lib import is live (never forked), and arg parsing holds.
@@ -332,6 +351,7 @@ function selfTest() {
   const source = fs.readFileSync(__filename, "utf8");
   for (const id of ["prose-ready-with-title", "prose-ready-legacy-spelling", "prose-refused-message",
     "prose-outline-expands", "prose-outline-stub-leaf", "prose-outline-jump", "prose-finding-jump",
+    "prose-outline-shows-all-sections", "prose-outline-link-hint-targets",
     "prose-numbering-chip-live-toggle", "forced-colors-emulation", "prose-identity-without-articles",
     "prose-outline-expands-after-retry", "prose-outline-recovers-slow-plan", "prose-new-tab-plans-file-text",
     "prose-outline-double-dash", "prose-properties-minus-zero",
@@ -351,6 +371,15 @@ function selfTest() {
   }
   if (!source.includes("process.env.BOB_OBSIDIAN_TMPDIR")) {
     throw new Error("BOB_OBSIDIAN_TMPDIR env selection missing");
+  }
+  if (parseSectionCountFromMeasure("≈ 410 words2 min read30 sections7 to write") !== 30) {
+    throw new Error("section-count parser must skip spaces between the digits and 'sections'");
+  }
+  if (parseSectionCountFromMeasure("2 sections") !== 2) {
+    throw new Error("section-count parser must accept a spaced chip");
+  }
+  if (parseSectionCountFromMeasure("1 section") !== 1) {
+    throw new Error("section-count parser must accept the singular");
   }
   process.stdout.write("offline self-test complete\n");
 }
@@ -1031,6 +1060,146 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     else if ((findingJump.after?.line ?? -1) !== 9) findingMissing.push("cursor-not-line-10:" + JSON.stringify(findingJump.after));
     else if (!/broken-heading-link|no-such-section/i.test(findingJump.label || "")) findingMissing.push("label-missing:" + JSON.stringify(findingJump.label));
     record("prose-finding-jump", findingMissing.length === 0, JSON.stringify({ missing: findingMissing, jump: findingJump }));
+    // Long outline: every section is visible in the cabinet (no inner scroller),
+    // and Jump to link's `a, .metadata-link-inner` discovery sees each row.
+    await shared.setViewport(client, 1400, 2400);
+    await openProbe("prose-long-outline.md", "live");
+    await waitSnapshot("long-outline-ready", (s) => s && s.prose === 1 && /\d+ sections/.test(s.measure || ""), 30000).catch(() => probe());
+    await keys("Escape");
+    await keys("-"); await keys("-");
+    let longOutline = null;
+    try {
+      longOutline = await waitSnapshot("long-outline-expanded", (s) => s && s.prose === 1 && s.outlineHidden === false && (s.outline ?? 0) >= 30, 20000);
+    } catch { longOutline = await probe(); }
+    const longGeometry = await client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const scope = view?.editor?.cm?.dom || view?.containerEl || document;
+      const card = scope.querySelector?.(".bob-prose-note-card") || null;
+      const outline = card?.querySelector?.(".bob-prose-note-card-outline") || null;
+      const drawer = outline?.closest?.(".bob-cabinet-drawer") || null;
+      const rows = Array.from(card?.querySelectorAll?.(".bob-prose-note-card-outline-row") || []);
+      const measure = card?.querySelector?.(".bob-prose-note-card-measures, .bob-prose-note-card-measure-row")?.textContent || "";
+      const parseSectionCountFromMeasure = ${parseSectionCountFromMeasure.toString()};
+      const measured = parseSectionCountFromMeasure(measure);
+      const cs = outline ? getComputedStyle(outline) : null;
+      const last = rows[rows.length - 1] || null;
+      const lastRect = last?.getBoundingClientRect?.() || null;
+      const drawerRect = drawer?.getBoundingClientRect?.() || null;
+      return {
+        rowCount: rows.length,
+        measured,
+        measure,
+        overflowY: cs?.overflowY || null,
+        maxHeight: cs?.maxHeight || null,
+        scrollHeight: outline?.scrollHeight ?? null,
+        clientHeight: outline?.clientHeight ?? null,
+        lastBottom: lastRect ? Math.round(lastRect.bottom) : null,
+        drawerBottom: drawerRect ? Math.round(drawerRect.bottom) : null,
+        lastTitle: last?.querySelector?.(".bob-prose-note-card-outline-title")?.textContent || "",
+      };
+    })()`, 15000).catch((error) => ({ error: String(error?.message || error) }));
+    const longMissing = [];
+    if (longOutline?.outlineHidden !== false) longMissing.push("outline-hidden:" + JSON.stringify(longOutline?.outlineHidden));
+    if ((longGeometry.rowCount ?? 0) < 30) longMissing.push("row-count:" + JSON.stringify(longGeometry.rowCount));
+    if (longGeometry.measured == null || longGeometry.rowCount !== longGeometry.measured) {
+      longMissing.push("rows-vs-measure:" + JSON.stringify({ rows: longGeometry.rowCount, measured: longGeometry.measured, measure: longGeometry.measure }));
+    }
+    if (longGeometry.overflowY !== "visible") longMissing.push("overflow-y:" + JSON.stringify(longGeometry.overflowY));
+    if (longGeometry.maxHeight && longGeometry.maxHeight !== "none") longMissing.push("max-height:" + JSON.stringify(longGeometry.maxHeight));
+    if (typeof longGeometry.scrollHeight === "number" && typeof longGeometry.clientHeight === "number"
+      && longGeometry.scrollHeight > longGeometry.clientHeight + 1) {
+      longMissing.push("inner-scroll:" + JSON.stringify({ scrollHeight: longGeometry.scrollHeight, clientHeight: longGeometry.clientHeight }));
+    }
+    if (typeof longGeometry.lastBottom === "number" && typeof longGeometry.drawerBottom === "number"
+      && longGeometry.lastBottom > longGeometry.drawerBottom + 1) {
+      longMissing.push("last-row-clipped:" + JSON.stringify({ lastBottom: longGeometry.lastBottom, drawerBottom: longGeometry.drawerBottom }));
+    }
+    record("prose-outline-shows-all-sections", longMissing.length === 0,
+      JSON.stringify({ missing: longMissing, geometry: longGeometry, outline: longOutline?.outline }));
+    await shot("prose-outline-long-expanded", 1400, "light");
+    const hintPrep = await client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const container = view?.currentMode?.editor?.containerEl;
+      if (!container) return { ok: false, reason: "no currentMode.editor.containerEl" };
+      const card = (view?.editor?.cm?.dom || view?.containerEl || document).querySelector?.(".bob-prose-note-card") || null;
+      const rows = Array.from(card?.querySelectorAll?.(".bob-prose-note-card-outline-row") || []);
+      const discovered = Array.from(container.querySelectorAll("a, .metadata-link-inner"));
+      const missingHints = rows.filter((row) => !discovered.includes(row)).map((row) => row.querySelector(".bob-prose-note-card-outline-title")?.textContent || "");
+      const last = rows[rows.length - 1] || null;
+      const sample = [rows[0], last].filter(Boolean);
+      const rectOf = (row) => {
+        const r = row.getBoundingClientRect();
+        const titleEl = row.querySelector(".bob-prose-note-card-outline-title");
+        const tr = titleEl?.getBoundingClientRect?.();
+        return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
+          titleX: tr ? Math.round(tr.x) : null, titleY: tr ? Math.round(tr.y) : null };
+      };
+      const beforeRects = sample.map(rectOf);
+      if (!document.getElementById("bob-jl-hint-probe")) {
+        const style = document.createElement("style");
+        style.id = "bob-jl-hint-probe";
+        style.textContent = ".jl-anchor{position:relative;}span.jl.popover.jl-preview{position:absolute;top:0;left:0;z-index:20;min-width:1.1em;padding:1px 4px;border-radius:3px;background:#d4b106;color:#111;font-size:12px;font-weight:700;line-height:1.2;pointer-events:none;}";
+        document.head.appendChild(style);
+      }
+      sample.forEach((row, index) => {
+        row.classList.add("jl-anchor");
+        const hint = document.createElement("span");
+        hint.className = "jl popover jl-preview";
+        hint.textContent = index === 0 ? "A" : "B";
+        row.appendChild(hint);
+      });
+      const afterRects = sample.map(rectOf);
+      const shifted = beforeRects.some((before, index) => {
+        const after = afterRects[index];
+        return Math.abs(before.x - after.x) > 1 || Math.abs(before.y - after.y) > 1
+          || Math.abs(before.w - after.w) > 1 || Math.abs((before.titleX ?? 0) - (after.titleX ?? 0)) > 1
+          || Math.abs((before.titleY ?? 0) - (after.titleY ?? 0)) > 1;
+      });
+      return { ok: true, missingHints, rowCount: rows.length, shifted, beforeRects, afterRects, hasLast: Boolean(last) };
+    })()`, 15000).catch((error) => ({ ok: false, reason: String(error?.message || error) }));
+    await shot("prose-outline-long-link-hints", 1400, "light");
+    const hintJump = await client.evaluate(`(async () => {
+      const view = app.workspace.activeLeaf?.view;
+      const card = (view?.editor?.cm?.dom || view?.containerEl || document).querySelector?.(".bob-prose-note-card") || null;
+      const rows = Array.from(card?.querySelectorAll?.(".bob-prose-note-card-outline-row") || []);
+      const last = rows[rows.length - 1] || null;
+      const title = last?.querySelector?.(".bob-prose-note-card-outline-title")?.textContent?.trim() || "";
+      const lines = String(view?.editor?.getValue?.() || "").split(String.fromCharCode(10));
+      const headingLine = lines.findIndex((line) => title && line.includes(title));
+      const leavesBefore = (app.workspace.getLeavesOfType?.("markdown") || []).length;
+      const pathBefore = view?.file?.path || "";
+      if (!last) return { ok: false, reason: "no last row", rowCount: rows.length };
+      last.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, metaKey: false }));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const afterPlain = view?.editor?.getCursor?.() || null;
+      last.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, metaKey: true }));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const afterMeta = view?.editor?.getCursor?.() || null;
+      const pathAfter = app.workspace.activeLeaf?.view?.file?.path || "";
+      const leavesAfter = (app.workspace.getLeavesOfType?.("markdown") || []).length;
+      return {
+        ok: true, title, headingLine, afterPlain, afterMeta, pathBefore, pathAfter, leavesBefore, leavesAfter,
+      };
+    })()`, 20000).catch((error) => ({ ok: false, reason: String(error?.message || error) }));
+    const hintMissing = [];
+    if (!hintPrep?.ok) hintMissing.push("hint-prep:" + JSON.stringify(hintPrep));
+    else {
+      if ((hintPrep.missingHints || []).length) hintMissing.push("rows-not-discovered:" + JSON.stringify(hintPrep.missingHints));
+      if (hintPrep.shifted) hintMissing.push("hint-shifted-layout:" + JSON.stringify({ before: hintPrep.beforeRects, after: hintPrep.afterRects }));
+    }
+    if (!hintJump?.ok) hintMissing.push("eval-failed:" + JSON.stringify(hintJump));
+    else {
+      if ((hintJump.headingLine ?? -1) < 0) hintMissing.push("heading-unresolved:" + JSON.stringify(hintJump.title));
+      else {
+        if (hintJump.afterPlain?.line !== hintJump.headingLine) hintMissing.push("plain-click:" + JSON.stringify(hintJump.afterPlain));
+        if (hintJump.afterMeta?.line !== hintJump.headingLine) hintMissing.push("meta-click:" + JSON.stringify(hintJump.afterMeta));
+      }
+      if (hintJump.pathAfter !== hintJump.pathBefore) hintMissing.push("active-file-changed:" + JSON.stringify({ before: hintJump.pathBefore, after: hintJump.pathAfter }));
+      if (hintJump.leavesAfter !== hintJump.leavesBefore) hintMissing.push("new-leaf:" + JSON.stringify({ before: hintJump.leavesBefore, after: hintJump.leavesAfter }));
+    }
+    record("prose-outline-link-hint-targets", hintMissing.length === 0,
+      JSON.stringify({ missing: hintMissing, prep: hintPrep, jump: hintJump }));
+    await shared.setViewport(client, 1400, 1000);
   }
 
   // Focus and routing: fold, drawer, ==, +, -, _, Vim motion, Tab, Esc ladder.

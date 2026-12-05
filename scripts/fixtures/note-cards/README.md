@@ -18,6 +18,9 @@ share them; no fixture is read from the live vault.
 
 - `prose-article-legacy.md` — legacy `[[article]]` spelling, umbrella
   section with TODO subsections, mostly TODO leaves.
+- `prose-long-outline.md` — thirty-one numbered sections (depth-1 parents
+  with depth-2 children, some section summaries) so the Outline cabinet
+  cannot hide rows behind an inner scroller.
 - `prose-with-title.md` — `[[prose]]` with `title:` and `summary:`.
 - `prose-no-summary.md` — `[[prose]]` with a title but no `summary:` (the ＋ Add summary ghost).
 - `prose-unnumbered.md` — `section_numbers: false`.

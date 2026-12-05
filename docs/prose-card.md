@@ -38,8 +38,12 @@ If Bob Prose is absent, disabled, or exposes an older API, the card stays
 identity-only and hides the measure row. With API v1 loaded, the row reserves
 its height while a snapshot is pending. A refusal shows Bob's message instead
 of empty measures. The foot lint chip counts Bob's findings. The Outline [cabinet](cabinets.md) is closed
-by default unless `cabinets:` opens it; `-` or a `to write` chip expands a bounded outline, followed by
-findings. Outline rows show Bob's number only when numbering is on, the
+by default unless `cabinets:` opens it; `-` or a `to write` chip opens it.
+The open Outline cabinet lists every section in place with no inner scroll;
+the card grows, and `--` closes it. Outline rows (and findings that name a
+line) are anchors, so link-hint tools such as Jump to link (`Ctrl+L` in Bob's
+vault) label each visible row, and choosing a hint jumps the same way a click
+does. Outline rows show Bob's number only when numbering is on, the
 de-numbered title, and `≈ words` or `to write`; a row whose section has a
 one-line section summary adds a second muted italic line with the full text in
 a tooltip. A section holding only its summary still shows `to write`. A jump checks Bob's saved line

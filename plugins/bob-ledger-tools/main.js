@@ -131935,6 +131935,32 @@ function proseNoteCardCreateText(doc, parent, tag, className, value) {
   return node;
 }
 
+// In-note jump rows are <a role="link"> so Ctrl+L hint tools discover them,
+// without href / data-href / internal-link (those would be vault links).
+function proseNoteCardBindJump(node, handler) {
+  node.setAttribute("role", "link");
+  node.setAttribute("tabindex", "0");
+  node.addEventListener?.("click", (event) => {
+    try { event?.preventDefault?.(); } catch (_) {}
+    try { handler(event); } catch (_) {}
+  });
+  const bindKeys = typeof propertyCardKitBindKeys === "function"
+    ? propertyCardKitBindKeys
+    : function proseNoteCardBindJumpKeys(target, onKey) {
+        try {
+          target.addEventListener?.("keydown", (event) => {
+            const key = event?.key;
+            if (key !== "Enter" && key !== " " && key !== "Spacebar") return;
+            try { event?.preventDefault?.(); } catch (_) {}
+            if (typeof onKey === "function") {
+              try { onKey(event); } catch (_) {}
+            }
+          });
+        } catch (_) {}
+      };
+  bindKeys(node, handler);
+}
+
 function proseNoteCardAppendFindings(doc, outline, findings, options) {
   if (!Array.isArray(findings) || findings.length === 0) return;
   proseNoteCardCreateText(doc, outline, "h3", "bob-prose-note-card-findings-title", "Findings");
@@ -131946,13 +131972,12 @@ function proseNoteCardAppendFindings(doc, outline, findings, options) {
     const line = Number.isInteger(finding.line) ? finding.line : null;
     const severity = String(finding.severity || "finding");
     const message = String(finding.message || "");
-    const row = doc.createElement(line && typeof options.onJumpFinding === "function" ? "button" : "div");
+    const jumpable = Boolean(line && typeof options.onJumpFinding === "function");
+    const row = doc.createElement(jumpable ? "a" : "div");
     row.setAttribute("class", `bob-prose-note-card-finding is-${severity}`);
-    if (line && typeof options.onJumpFinding === "function") {
-      row.setAttribute("type", "button");
+    if (jumpable) {
       row.setAttribute("aria-label", `${severity}, line ${line}: ${message}`);
-      row.addEventListener?.("click", (event) => {
-        try { event?.preventDefault?.(); } catch (_) {}
+      proseNoteCardBindJump(row, () => {
         try { options.onJumpFinding(line); } catch (_) {}
       });
     }
@@ -132063,9 +132088,8 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
       let rowCount = 0;
       sections.forEach((section, index) => {
         if (!section || typeof section !== "object") return;
-        const rowNode = doc.createElement("button");
+        const rowNode = doc.createElement("a");
         rowNode.setAttribute("class", "bob-prose-note-card-outline-row");
-        rowNode.setAttribute("type", "button");
         rowNode.setAttribute("data-depth", String(Number.isFinite(section.depth) ? section.depth : 0));
         const number = numbering && typeof section.number === "string" ? section.number : "";
         if (number) proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-number", number);
@@ -132080,8 +132104,7 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
           : proseNoteCardWordLabel(typeof section.words === "number" ? section.words : null);
         if (measure) proseNoteCardCreateText(doc, rowNode, "span", "bob-prose-note-card-outline-measure", measure);
         rowNode.setAttribute("aria-label", `Jump to ${number ? `${number} ` : ""}${String(section.title || "section")}`);
-        rowNode.addEventListener?.("click", (event) => {
-          try { event?.preventDefault?.(); } catch (_) {}
+        proseNoteCardBindJump(rowNode, () => {
           try { options.onJumpSection?.(section, index); } catch (_) {}
         });
         list.appendChild(rowNode);

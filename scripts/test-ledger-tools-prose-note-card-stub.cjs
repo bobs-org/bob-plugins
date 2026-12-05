@@ -585,3 +585,112 @@ test("outline rows show section summaries as a second muted line with a tooltip"
   assert.equal(H.proseNoteCardSectionSummary({ summary: { line: 3, text: "  spaced  " } }), "spaced");
   assert.equal(H.proseNoteCardSectionSummary({}), "");
 });
+
+function assertJumpAnchor(node, label) {
+  assert.equal(node.tagName, "A", label);
+  assert.equal(node.getAttribute("role"), "link", `${label} role`);
+  assert.equal(node.getAttribute("tabindex"), "0", `${label} tabindex`);
+  assert.equal(node.getAttribute("href"), null, `${label} has no href`);
+  assert.equal(node.getAttribute("data-href"), null, `${label} has no data-href`);
+  assert.equal(node.classList.contains("internal-link"), false, `${label} is not an internal-link`);
+  assert.equal(node.getAttribute("type"), null, `${label} has no button type`);
+}
+
+test("outline rows are in-note jump anchors and paint every section", () => {
+  const doc = miniDocument();
+  const model = H.proseNoteCardModel({ path: "notes/Long.md", frontmatter: { type: "[[prose]]", title: "Long" } });
+  const card = H.proseNoteCardBuildEl(doc, model, { expanded: true });
+  const jumps = [];
+  const sections = Array.from({ length: 30 }, (_, index) => ({
+    number: `${Math.floor(index / 6) + 1}.${(index % 6) + 1}`,
+    depth: index % 6 === 0 ? 1 : 2,
+    title: `Heading ${index + 1}`,
+    words: index % 4 === 0 ? 0 : 12,
+    stub: index % 4 === 0,
+    line: index + 2,
+  }));
+  const snapshot = {
+    path: model.path,
+    generation: 1,
+    status: "ready",
+    numbering: true,
+    outline: { numbering: true, words: 400, sections },
+    findings: [],
+    refusal: null,
+  };
+  assert.equal(H.proseNoteCardPaintSnapshot(card, snapshot, {
+    expanded: true,
+    onJumpSection: (_section, index) => jumps.push(index),
+  }), true);
+  const rows = tree(card).filter((node) => node.classList?.contains("bob-prose-note-card-outline-row"));
+  assert.equal(rows.length, 30, "every section paints; none are dropped");
+  for (const [index, row] of rows.entries()) assertJumpAnchor(row, `row ${index}`);
+
+  rows[29].dispatch("click", { metaKey: true });
+  assert.deepEqual(jumps, [29], "metaKey click still jumps in place, once");
+  rows[4].dispatch("keydown", { key: "Enter" });
+  rows[7].dispatch("keydown", { key: " " });
+  rows[8].dispatch("keydown", { key: "Spacebar" });
+  rows[9].dispatch("keydown", { key: "Tab" });
+  rows[9].dispatch("keydown", { key: "a" });
+  assert.deepEqual(jumps, [29, 4, 7, 8], "Enter and Space jump; other keys do not");
+});
+
+test("finding rows with a line are jump anchors; lineless findings stay divs", () => {
+  const doc = miniDocument();
+  const model = H.proseNoteCardModel({ path: "notes/Findings.md", frontmatter: { type: "[[prose]]", title: "Findings" } });
+  const card = H.proseNoteCardBuildEl(doc, model, { expanded: true });
+  const jumps = [];
+  const snapshot = {
+    path: model.path,
+    generation: 1,
+    status: "ready",
+    numbering: false,
+    outline: {
+      numbering: false,
+      words: 40,
+      sections: [{ number: null, depth: 1, title: "Only", words: 40, stub: false, line: 2 }],
+    },
+    findings: [
+      { severity: "warning", line: 8, message: "pseudo-footnote" },
+      { severity: "error", message: "missing summary" },
+    ],
+    refusal: null,
+  };
+  assert.equal(H.proseNoteCardPaintSnapshot(card, snapshot, {
+    expanded: true,
+    onJumpFinding: (line) => jumps.push(line),
+  }), true);
+  const findings = tree(card).filter((node) => node.classList?.contains("bob-prose-note-card-finding"));
+  assert.equal(findings.length, 2);
+  assertJumpAnchor(findings[0], "lined finding");
+  assert.equal(findings[0].getAttribute("aria-label"), "warning, line 8: pseudo-footnote");
+  assert.equal(findings[1].tagName, "DIV", "a finding without a line stays a div");
+  assert.equal(findings[1].getAttribute("role"), null);
+  assert.equal(findings[1].getAttribute("tabindex"), null);
+  findings[0].dispatch("click", { metaKey: true });
+  findings[0].dispatch("keydown", { key: "Enter" });
+  findings[0].dispatch("keydown", { key: " " });
+  findings[0].dispatch("keydown", { key: "Escape" });
+  findings[1].dispatch("click");
+  findings[1].dispatch("keydown", { key: "Enter" });
+  assert.deepEqual(jumps, [8, 8, 8], "only the lined finding jumps, including metaKey, Enter, and Space");
+});
+
+test("styles.css never nests a scroller on the prose outline", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const targets = [".bob-prose-note-card-outline", ".bob-prose-note-card-outline-rows", ".bob-prose-note-card-findings"];
+  const token = (cls) => new RegExp(`${cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+  const forbidden = /\b(?:max-block-size|max-height)\s*:|\boverflow\s*:\s*(?:auto|scroll)\b/;
+  const hits = [];
+  const rule = /([^{}]+)\{([^{}]*)\}/g;
+  let match;
+  while ((match = rule.exec(css))) {
+    const selector = match[1].trim();
+    const body = match[2];
+    const aimed = selector.split(",").some((part) => targets.some((cls) => token(cls).test(part)));
+    if (aimed && forbidden.test(body)) hits.push(`${selector} { ${body.trim()} }`);
+  }
+  assert.deepEqual(hits, [], "outline, rows, and findings declare no nested scroller");
+});

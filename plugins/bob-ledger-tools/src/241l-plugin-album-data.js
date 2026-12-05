@@ -60,28 +60,45 @@ function albumOptionalCount(value) {
   return value === undefined || value === null || albumJsonCount(value);
 }
 
+function albumOptionalDescription(value) {
+  return value === undefined || value === null || typeof value === "string";
+}
+
+// Collapse whitespace the way bob does for choice and field descriptions.
+// Non-strings, blanks, and interior newlines are absent (`null`).
+function albumDescriptionText(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes("\n") || trimmed.includes("\r")) return null;
+  const collapsed = trimmed.split(/\s+/).join(" ");
+  return collapsed || null;
+}
+
 function albumChoiceShape(choice) {
   return albumJsonObject(choice) &&
     typeof choice.value === "string" &&
     typeof choice.label === "string" &&
-    albumOptionalCount(choice.count);
+    albumOptionalCount(choice.count) &&
+    albumOptionalDescription(choice.description);
 }
 
 // One album-schema choice entry read from raw album frontmatter
 // (`record.fields.*.values`): a plain label string, or the mapping form
-// `{label, parent}` from the subtrack outline. Normalizes to `{ label, parent }`
-// so mapping-form choices never render as `[object Object]`.
+// `{label, parent, description}` from the subtrack outline. Normalizes to
+// `{ label, parent, description }` so mapping-form choices never render as
+// `[object Object]`. A non-string description is absent, matching bob.
 function albumChoiceEntry(entry) {
   try {
     if (typeof entry === "string") {
       const label = entry.trim();
-      return label ? Object.freeze({ label, parent: null }) : null;
+      return label ? Object.freeze({ label, parent: null, description: null }) : null;
     }
     if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       const label = typeof entry.label === "string" ? entry.label.trim() : "";
       if (!label) return null;
       const parent = typeof entry.parent === "string" && entry.parent.trim() ? entry.parent.trim() : null;
-      return Object.freeze({ label, parent });
+      const description = albumDescriptionText(entry.description);
+      return Object.freeze({ label, parent, description });
     }
     return null;
   } catch (_) {
@@ -114,6 +131,83 @@ function albumChoiceParent(entry) {
   }
 }
 
+function albumFrontmatterRecord(source) {
+  if (!albumJsonObject(source)) return null;
+  if (albumJsonObject(source.record)) return source;
+  if (albumJsonObject(source.frontmatter) && albumJsonObject(source.frontmatter.record)) {
+    return source.frontmatter;
+  }
+  if (albumJsonObject(source.albumFrontmatter) && albumJsonObject(source.albumFrontmatter.record)) {
+    return source.albumFrontmatter;
+  }
+  return null;
+}
+
+function albumReportFieldList(source) {
+  if (!albumJsonObject(source)) return null;
+  if (Array.isArray(source.fields) && !albumJsonObject(source.record)) return source.fields;
+  if (albumJsonObject(source.report) && Array.isArray(source.report.fields)) return source.report.fields;
+  if (albumJsonObject(source.album) && Array.isArray(source.album.fields)) return source.album.fields;
+  return null;
+}
+
+function albumLookupReportCurrent(source) {
+  if (!albumJsonObject(source)) return false;
+  if (source.reportCurrent === false || source.stale === true) return false;
+  return albumReportFieldList(source) != null;
+}
+
+function albumFrontmatterField(source, fieldKey) {
+  const record = albumFrontmatterRecord(source);
+  const key = String(fieldKey || "");
+  if (!record || !key) return null;
+  const fields = albumJsonObject(record.record) ? record.record.fields : null;
+  if (!albumJsonObject(fields)) return null;
+  const field = fields[key];
+  return albumJsonObject(field) ? field : null;
+}
+
+function albumReportField(source, fieldKey) {
+  const fields = albumReportFieldList(source);
+  const key = String(fieldKey || "");
+  if (!fields || !key) return null;
+  return fields.find((field) => field && field.key === key) || null;
+}
+
+// Local-first: album-note cached frontmatter, then a current list report.
+function albumFieldDescription(source, fieldKey) {
+  try {
+    const local = albumDescriptionText(albumFrontmatterField(source, fieldKey)?.description);
+    const reported = albumDescriptionText(albumReportField(source, fieldKey)?.description);
+    if (albumLookupReportCurrent(source)) return reported || local;
+    return local || reported;
+  } catch (_) {
+    return null;
+  }
+}
+
+function albumChoiceDescription(source, fieldKey, value) {
+  try {
+    const key = String(value || "");
+    let local = null;
+    const field = albumFrontmatterField(source, fieldKey);
+    const values = field && albumJsonObject(field.values) ? field.values : null;
+    if (values && key) {
+      const entry = albumChoiceEntry(values[key]);
+      if (entry && entry.description) local = entry.description;
+    }
+    let reported = null;
+    const reportField = albumReportField(source, fieldKey);
+    const choices = reportField && Array.isArray(reportField.choices) ? reportField.choices : [];
+    const choice = key ? choices.find((item) => item && item.value === key) : null;
+    reported = albumDescriptionText(choice && choice.description);
+    if (albumLookupReportCurrent(source)) return reported || local;
+    return local || reported;
+  } catch (_) {
+    return null;
+  }
+}
+
 function albumFieldShape(field) {
   return albumJsonObject(field) &&
     albumJsonString(field.key) &&
@@ -125,6 +219,7 @@ function albumFieldShape(field) {
     (field.suggest === undefined || typeof field.suggest === "boolean") &&
     albumOptionalCount(field.line) &&
     albumOptionalCount(field.filled) &&
+    albumOptionalDescription(field.description) &&
     (field.min === undefined || field.min === null || typeof field.min === "number") &&
     (field.max === undefined || field.max === null || typeof field.max === "number");
 }

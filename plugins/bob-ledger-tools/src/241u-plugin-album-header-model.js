@@ -153,21 +153,25 @@ function albumHeaderChoiceModel(choice) {
   const parent = typeof choice.parent === "string" && choice.parent.trim()
     ? choice.parent.trim()
     : null;
+  const description = typeof albumDescriptionText === "function"
+    ? albumDescriptionText(choice.description)
+    : (typeof choice.description === "string" ? choice.description.trim() : null);
   const modeled = {
     value: String(choice.value || ""),
     label: String(choice.label ?? choice.value ?? ""),
     count: albumHeaderOptionalCount(choice.count),
     parent,
   };
-  if (typeof choice.description === "string" && choice.description) {
-    modeled.description = choice.description;
-  }
+  if (description) modeled.description = description;
   return modeled;
 }
 
 function albumHeaderFieldModel(field) {
   const hasDefault = Boolean(field && Object.prototype.hasOwnProperty.call(field, "default"));
-  return {
+  const description = typeof albumDescriptionText === "function"
+    ? albumDescriptionText(field?.description)
+    : (typeof field?.description === "string" ? field.description.trim() : null);
+  const modeled = {
     key: String(field?.key || ""),
     label: String(field?.label || field?.key || ""),
     kind: String(field?.kind || ""),
@@ -184,6 +188,8 @@ function albumHeaderFieldModel(field) {
     filled: albumHeaderOptionalCount(field?.filled),
     choices: (Array.isArray(field?.choices) ? field.choices : []).map(albumHeaderChoiceModel),
   };
+  if (description) modeled.description = description;
+  return modeled;
 }
 
 function albumHeaderIssueModel(issue) {

@@ -118636,6 +118636,25 @@ class BobNavigationHotkeysCancelPropertyMixin {
 // Ctrl+Shift+P registration; the existing `set-bullet-property` command
 // calls here after Task Link and dependency/relation targeting have had
 // priority.
+function albumSchemaFallbackScalar(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function albumSchemaFallbackTrackMeta(frontmatter, filePath) {
+  let field = albumSchemaFallbackScalar(frontmatter ? frontmatter.track_field : undefined);
+  let value = albumSchemaFallbackScalar(frontmatter ? frontmatter.track_value : undefined);
+  try {
+    const parts = String(filePath || "").replace(/\\/g, "/").split("/");
+    if (parts.length >= 4 && parts[1] === "tracks") {
+      if (!field) field = String(parts[2] || "").trim();
+      if (!value) {
+        value = String(parts[parts.length - 1] || "").replace(/\.md$/i, "").trim();
+      }
+    }
+  } catch (_) {}
+  return { field, value };
+}
+
 function albumSchemaFallbackGate(state = {}) {
   if (state.countExplicit === true || state.hasTaskSession === true) {
     return { attempt: false, reason: "counted" };
@@ -118763,27 +118782,22 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
       return { handled: true, reason: "record-fallback", albumPath: target.albumPath };
     }
     if (target.kind === "track") {
-      let field = "";
+      let frontmatter = null;
       try {
         const file = this.app?.vault?.getAbstractFileByPath?.(filePath);
         const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
-        const frontmatter = cache && cache.frontmatter && typeof cache.frontmatter === "object"
+        frontmatter = cache && cache.frontmatter && typeof cache.frontmatter === "object"
           ? cache.frontmatter
           : null;
-        const raw = frontmatter ? frontmatter.track_field : undefined;
-        if (typeof raw === "string") field = raw.trim();
-        else if (raw !== undefined && raw !== null) field = String(raw).trim();
       } catch (_) {
-        field = "";
+        frontmatter = null;
       }
-      if (!field) {
-        try {
-          const parts = String(filePath || "").replace(/\\/g, "/").split("/");
-          if (parts.length >= 4 && parts[1] === "tracks") field = String(parts[2] || "").trim();
-        } catch (_) {}
-      }
+      const meta = albumSchemaFallbackTrackMeta(frontmatter, filePath);
+      const options = { filePath };
+      if (meta.field) options.field = meta.field;
+      if (meta.value) options.value = meta.value;
       try {
-        void ledger.openAlbumSchemaEntry(field ? { filePath, field } : { filePath });
+        void ledger.openAlbumSchemaEntry(options);
       } catch (_) {}
       return { handled: true, reason: "track-fallback", albumPath: target.albumPath };
     }
@@ -160388,6 +160402,8 @@ Object.assign(module.exports.helpers, {
 // ---- src/718-album-schema-fallback-exports.js ----
 Object.assign(module.exports.helpers, {
   albumSchemaFallbackGate,
+  albumSchemaFallbackScalar,
+  albumSchemaFallbackTrackMeta,
 });
 // ---- src/719-bank-walk-exports.js ----
 try {

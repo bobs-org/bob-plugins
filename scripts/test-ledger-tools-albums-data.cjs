@@ -16,6 +16,11 @@ const {
   albumDecodeListReport,
   albumDecodeSyncReport,
   albumTypeNames,
+  albumChoiceEntry,
+  albumChoiceDescription,
+  albumFieldDescription,
+  albumHeaderChoiceModel,
+  albumHeaderFieldModel,
   albumNormalizeParent,
   albumNormalizeSummary,
   albumFrontmatterFingerprint,
@@ -1162,6 +1167,239 @@ test("real bob fixtures decode: healthy and broken albums in one vault", async (
   assert.equal(dryDecoded.ok, true, `fixture sync did not decode: ${dryDecoded.code} ${dryDecoded.message}`);
   assert.equal(dryDecoded.report.command, "sync");
   assert.ok(dryDecoded.report.changed.includes("eat.md"), "dry run names the album index write");
+});
+
+test("choice and field descriptions normalize from mixed YAML and report JSON", () => {
+  assert.deepEqual(albumChoiceEntry("💚 Liked"), {
+    label: "💚 Liked", parent: null, description: null,
+  });
+  assert.deepEqual(albumChoiceEntry({ label: "📜 Macros", parent: "what" }), {
+    label: "📜 Macros", parent: "what", description: null,
+  });
+  assert.deepEqual(albumChoiceEntry({
+    label: "🌱 Seed",
+    description: "  A title and   a real claim.  ",
+  }), {
+    label: "🌱 Seed", parent: null, description: "A title and a real claim.",
+  });
+  assert.equal(albumChoiceEntry({ label: "A", description: 42 }).description, null);
+  assert.equal(albumChoiceEntry({ label: "A", description: { x: "y" } }).description, null);
+  assert.equal(albumChoiceEntry({ label: "A", description: "Line one\nLine two" }).description, null);
+  assert.equal(albumChoiceEntry({ label: "A", description: "" }).description, null);
+
+  const frontmatter = {
+    record: {
+      fields: {
+        status: {
+          description: "  Climb Seed → Draft.  ",
+          values: {
+            seed: { label: "🌱 Seed", description: "A title and a real one-sentence claim; no prose yet." },
+            liked: "💚 Liked",
+            macros: { label: "📜 Macros", parent: "what", description: 7 },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(
+    albumChoiceDescription(frontmatter, "status", "seed"),
+    "A title and a real one-sentence claim; no prose yet.",
+  );
+  assert.equal(albumChoiceDescription(frontmatter, "status", "liked"), null);
+  assert.equal(albumChoiceDescription(frontmatter, "status", "macros"), null);
+  assert.equal(albumFieldDescription(frontmatter, "status"), "Climb Seed → Draft.");
+
+  const reportAlbum = healthyAlbum({
+    fields: [
+      {
+        key: "status",
+        label: "Status",
+        kind: "choices",
+        required: true,
+        list: false,
+        description: "Climb Seed → Draft → Ready → Placed as it earns it; Later and Cut are parking.",
+        choices: [
+          {
+            value: "to_try",
+            label: "🔖 To try",
+            description: "Somewhere we want to eat but haven't been yet.",
+          },
+          { value: "liked", label: "💚 Liked" },
+        ],
+      },
+      {
+        key: "location",
+        label: "Location",
+        kind: "text",
+        required: true,
+        list: false,
+        choices: [],
+      },
+    ],
+  });
+  const decoded = albumDecodeListReport(JSON.stringify(albumReport({
+    albums: [brokenAlbum(), reportAlbum],
+    capabilities: ["album_tracks_v1", "album_choice_descriptions_v1"],
+  })), "");
+  assert.equal(decoded.ok, true, "described report JSON remains a valid list");
+  const status = decoded.report.albumsByStem.get("eat").fields[0];
+  assert.equal(
+    status.description,
+    "Climb Seed → Draft → Ready → Placed as it earns it; Later and Cut are parking.",
+  );
+  assert.equal(status.choices[0].description, "Somewhere we want to eat but haven't been yet.");
+  assert.equal(status.choices[1].description, undefined);
+
+  const modeledChoice = albumHeaderChoiceModel(status.choices[0]);
+  assert.equal(modeledChoice.description, "Somewhere we want to eat but haven't been yet.");
+  const undescribed = albumHeaderChoiceModel(status.choices[1]);
+  assert.equal(undescribed.description, undefined);
+  const modeledField = albumHeaderFieldModel(status);
+  assert.equal(
+    modeledField.description,
+    "Climb Seed → Draft → Ready → Placed as it earns it; Later and Cut are parking.",
+  );
+
+  assert.equal(
+    albumChoiceDescription(reportAlbum, "status", "to_try"),
+    "Somewhere we want to eat but haven't been yet.",
+  );
+  assert.equal(
+    albumChoiceDescription({ frontmatter, report: reportAlbum }, "status", "to_try"),
+    "Somewhere we want to eat but haven't been yet.",
+  );
+  assert.equal(
+    albumChoiceDescription({ frontmatter, report: reportAlbum, stale: true }, "status", "seed"),
+    "A title and a real one-sentence claim; no prose yet.",
+  );
+  assert.equal(
+    albumFieldDescription({ frontmatter, report: reportAlbum }, "status"),
+    "Climb Seed → Draft → Ready → Placed as it earns it; Later and Cut are parking.",
+  );
+
+  const invalidDescription = albumDecodeListReport(JSON.stringify(albumReport({
+    albums: [healthyAlbum({
+      fields: [{
+        key: "status",
+        label: "Status",
+        kind: "choices",
+        required: true,
+        list: false,
+        description: 42,
+        choices: [{ value: "liked", label: "💚 Liked", description: { x: "y" } }],
+      }],
+    })],
+  })), "");
+  assert.equal(invalidDescription.ok, false);
+  assert.equal(invalidDescription.code, "bad-shape");
+});
+
+test("real bob fixtures decode described choice and field JSON when the contract is present", async () => {
+  const { execFile } = require("node:child_process");
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const bobBin = process.env.BOB_CLI_BIN || process.env.CARGO_BIN_EXE_bob || "bob";
+  const runBob = (args, env) => new Promise((resolve, reject) => {
+    execFile(bobBin, args, { env, timeout: 60000, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (error && error.code === "ENOENT") {
+        reject(Object.assign(new Error("bob binary not found"), { skip: true }));
+        return;
+      }
+      resolve({ error, stdout: String(stdout || ""), stderr: String(stderr || "") });
+    });
+  });
+  let probe;
+  try {
+    probe = await runBob(["--version"], { ...process.env });
+  } catch (error) {
+    if (error && error.skip) {
+      assert.ok(true, "bob binary is unavailable; synthetic described reports cover the decoder");
+      return;
+    }
+    throw error;
+  }
+  if (probe.error) {
+    throw new Error(`bob --version failed: ${probe.stderr}`);
+  }
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "album-desc-fixture-"));
+  const vault = path.join(temp, "vault");
+  fs.mkdirSync(path.join(vault, "eat"), { recursive: true });
+  fs.writeFileSync(path.join(vault, "body.md"), "---\ntype: [[area]]\n---\n\n# Body\n");
+  fs.writeFileSync(path.join(vault, "eat.md"), [
+    "---",
+    "type: [[album]]",
+    'parent: "[[body]]"',
+    "summary: Places to eat.",
+    "emoji: 🍽️",
+    "index_by: location",
+    "record:",
+    "  noun: restaurant",
+    "  fields:",
+    "    status:",
+    "      required: true",
+    "      description: Pick what we go there for, not everything on the menu.",
+    "      values:",
+    "        to_try:",
+    "          label: 🔖 To try",
+    "          description: Somewhere we want to eat but haven't been yet.",
+    "        liked: 💚 Liked",
+    "    location: {required: true, suggest: true}",
+    "---",
+    "",
+    "# Eat",
+    "",
+  ].join("\n"));
+  fs.writeFileSync(path.join(vault, "eat", "one.md"), [
+    "---",
+    'parent: "[[eat]]"',
+    'type: "[[restaurant]]"',
+    "title: One",
+    "status: to_try",
+    "location: home",
+    "created: 2026-11-01",
+    "---",
+    "",
+    "# One",
+    "",
+  ].join("\n"));
+  const env = {
+    ...process.env,
+    BOB_DIR: vault,
+    BOB_NOW: "2026-11-10 12:00:00",
+    NO_COLOR: "1",
+    BOB_CONFIG_FILE: "/definitely/missing/bob-cli-test-config.yml",
+  };
+  const list = await runBob(["albums", "list", "-f", "json"], env);
+  assert.equal(list.error, null, `bob albums list failed: ${list.stderr}`);
+  let body;
+  try {
+    body = JSON.parse(list.stdout);
+  } catch (error) {
+    throw new Error(`bob albums list returned invalid JSON: ${error.message}`);
+  }
+  const capabilities = Array.isArray(body.capabilities) ? body.capabilities : [];
+  if (!capabilities.includes("album_choice_descriptions_v1")) {
+    assert.ok(true, "installed bob predates album_choice_descriptions_v1; synthetic vectors cover the decoder");
+    return;
+  }
+  const decoded = albumDecodeListReport(list.stdout, list.stderr);
+  assert.equal(decoded.ok, true, `described fixture list did not decode: ${decoded.code} ${decoded.message}`);
+  const eat = decoded.report.albumsByStem.get("eat");
+  const status = eat.fields.find((field) => field.key === "status");
+  assert.equal(status.description, "Pick what we go there for, not everything on the menu.");
+  const toTry = status.choices.find((choice) => choice.value === "to_try");
+  const liked = status.choices.find((choice) => choice.value === "liked");
+  assert.equal(toTry.description, "Somewhere we want to eat but haven't been yet.");
+  assert.equal(liked.description, undefined);
+  assert.equal(
+    albumChoiceDescription(eat, "status", "to_try"),
+    "Somewhere we want to eat but haven't been yet.",
+  );
+  assert.equal(
+    albumFieldDescription(eat, "status"),
+    "Pick what we go there for, not everything on the menu.",
+  );
 });
 
 test("track paths resolve under known stems and by shape before the first report", () => {

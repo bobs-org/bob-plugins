@@ -123,7 +123,39 @@ test("a track routes to the album Schema Card at its field, never the bullet pic
 
   const result = plugin.albumSchemaFallbackForCursor(null, "", { line: 0, ch: 0 }, "", {});
   assert.deepEqual(result, { handled: true, reason: "track-fallback", albumPath: "eat.md" });
-  assert.deepEqual(opens, [{ filePath: "eat/tracks/status/liked.md", field: "status" }]);
+  assert.deepEqual(opens, [{ filePath: "eat/tracks/status/liked.md", field: "status", value: "liked" }]);
+});
+
+test("a track with a description key still opens the Schema Card at its choice", () => {
+  const plugin = new NavigationHotkeysPlugin();
+  const opens = [];
+  const ledger = {
+    albumHeaderDesktop: () => true,
+    albumSchemaEntryTargetForFile: () => ({ ok: true, kind: "track", albumPath: "eat.md" }),
+    openAlbumSchemaEntry: (options) => { opens.push(options); return { ok: true }; },
+  };
+  const trackFile = { path: "eat/tracks/status/liked.md" };
+  plugin.app = {
+    plugins: { plugins: { "bob-ledger-tools": ledger } },
+    vault: { getAbstractFileByPath: (path) => (path === trackFile.path ? trackFile : null) },
+    metadataCache: {
+      getFileCache: (file) => (file === trackFile ? {
+        frontmatter: {
+          track_field: "status",
+          track_value: "liked",
+          description: { label: "not a string" },
+          summary: "We've eaten here and would happily go back.",
+        },
+      } : null),
+    },
+  };
+  plugin.getActiveMarkdownView = () => ({ file: { path: trackFile.path } });
+
+  const result = plugin.albumSchemaFallbackForCursor(null, "", { line: 0, ch: 0 }, "", {});
+  assert.deepEqual(result, { handled: true, reason: "track-fallback", albumPath: "eat.md" });
+  assert.deepEqual(opens, [{
+    filePath: "eat/tracks/status/liked.md", field: "status", value: "liked",
+  }]);
 });
 
 test("a nested subtrack without cached frontmatter falls back to its path field", () => {
@@ -143,7 +175,9 @@ test("a nested subtrack without cached frontmatter falls back to its path field"
 
   const result = plugin.albumSchemaFallbackForCursor(null, "", { line: 0, ch: 0 }, "", {});
   assert.deepEqual(result, { handled: true, reason: "track-fallback", albumPath: "eat.md" });
-  assert.deepEqual(opens, [{ filePath: "eat/tracks/section/what/macros.md", field: "section" }]);
+  assert.deepEqual(opens, [{
+    filePath: "eat/tracks/section/what/macros.md", field: "section", value: "macros",
+  }]);
 });
 
 test("a track without cached frontmatter falls back to its path field", () => {
@@ -163,5 +197,7 @@ test("a track without cached frontmatter falls back to its path field", () => {
 
   const result = plugin.albumSchemaFallbackForCursor(null, "", { line: 0, ch: 0 }, "", {});
   assert.deepEqual(result, { handled: true, reason: "track-fallback", albumPath: "eat.md" });
-  assert.deepEqual(opens, [{ filePath: "eat/tracks/category/coffee.md", field: "category" }]);
+  assert.deepEqual(opens, [{
+    filePath: "eat/tracks/category/coffee.md", field: "category", value: "coffee",
+  }]);
 });

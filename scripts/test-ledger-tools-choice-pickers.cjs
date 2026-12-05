@@ -400,5 +400,5 @@ test("header choice model preserves parent and optional description", () => {
       key: "section", kind: "choices", choices: [{ value: "macros", label: "Macros", parent: "what", description: "note" }],
     }, {}).choices[0];
   assert.equal(modeled.parent, "what");
-  if (modeled.description) assert.equal(modeled.description, "note");
+  assert.equal(modeled.description, "note");
 });

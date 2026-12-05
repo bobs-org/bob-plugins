@@ -182,8 +182,10 @@ test("track paths parse at any depth with ancestors and stay canonical", () => {
 });
 
 test("mapping-form choices normalize to labels, never [object Object]", () => {
-  assert.deepEqual(H.albumChoiceEntry("💚 Liked"), { label: "💚 Liked", parent: null });
-  assert.deepEqual(H.albumChoiceEntry({ label: "📜 Macros", parent: "what" }), { label: "📜 Macros", parent: "what" });
+  assert.deepEqual(H.albumChoiceEntry("💚 Liked"), { label: "💚 Liked", parent: null, description: null });
+  assert.deepEqual(H.albumChoiceEntry({ label: "📜 Macros", parent: "what" }), {
+    label: "📜 Macros", parent: "what", description: null,
+  });
   assert.equal(H.albumChoiceLabel({ label: "📜 Macros", parent: "what" }), "📜 Macros");
   assert.equal(H.albumChoiceLabel("💚 Liked"), "💚 Liked");
   const frontmatter = {

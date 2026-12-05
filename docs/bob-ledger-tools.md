@@ -678,7 +678,7 @@ After a Ctrl+Enter close, task-status-cycler asks `offerForLine` for the closed 
 
 ## Gaps section paint
 
-`## Gaps` paints in Live Preview and Reading: hollow-ring dots, quiet `HH:MM` pins, and pin-keyed extent pills. Open-tail pills read `HH:MM–now · Nm` and advance each minute. If document pins no longer match bob's cached join, only affected gaps lose their pills and ghosts; their rows stay plain until bob confirms the pins, and the heading summary stays hidden while counts may be stale. Covered/outside rows keep their labels. Unnoted gaps at threshold get ghost rows that open the card. Paint never writes; it reuses and refreshes the Day Strip cache while Gaps rows are on screen, debounced and never per keystroke. Cold cache keeps structural rings and pins; older bob degrades gracefully.
+`## Gaps` paints Live Preview/Reading: hollow-ring dots, quiet `HH:MM` pins, pin-keyed pills (`HH:MM–now · Nm` open tails, minute-advanced). Pin mismatch drops pills and ghosts, hides the heading summary, and stales counts until bob confirms; rows stay plain. Covered/outside keep labels. Unnoted threshold gaps get card-opening ghosts. Paint never writes; Gaps debounce Day Strip refresh, never per keystroke. Cold cache keeps rings and pins; older bob degrades.
 
 ## Gmail archive receipts
 

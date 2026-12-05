@@ -595,7 +595,7 @@ test("Live Preview rebuilds at the caret boundary and on document edits", () => 
   const doc = Text.of(["## Gaps", "- **0935** chill", "body"]);
   const stateFor = (stateDoc, head) => ({
     doc: stateDoc,
-    selection: EditorSelection.cursor(head),
+    selection: EditorSelection.single(head),
     field(field) {
       if (field === testLivePreviewField) return true;
       if (field === testEditorInfoField) return { file: { path: "2026/20261205.md" } };

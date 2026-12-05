@@ -458,7 +458,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
       let started = false;
       let guard = 0;
       const walkOrder = (node, depth) => {
-        if (!node || depth > 12 || guard++ < 2000) {
+        if (!node || depth > 12 || guard++ > 2000) {
           return true;
         }
         const children = node.children || node.childNodes || [];

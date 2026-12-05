@@ -63235,6 +63235,7 @@ function dayRibbonSelectDaySpan(report, day) {
       coverageBp: typeof block.coverage_bp === "number" && Number.isFinite(block.coverage_bp) ? block.coverage_bp : null,
       live: block.live && typeof block.live === "object" ? block.live : null,
       gapNotes: dayRibbonDecodeGapNotes(block),
+      gap_notes: block.gap_notes && typeof block.gap_notes === "object" ? block.gap_notes : null,
       segments,
       display: {
         span: typeof display.span === "string" ? display.span : "",
@@ -202675,7 +202676,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
       let started = false;
       let guard = 0;
       const walkOrder = (node, depth) => {
-        if (!node || depth > 12 || guard++ < 2000) {
+        if (!node || depth > 12 || guard++ > 2000) {
           return true;
         }
         const children = node.children || node.childNodes || [];

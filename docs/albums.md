@@ -42,13 +42,17 @@ bytes. **Sync albums** explicitly invokes Bob's existing writer. Relevant
 frontmatter edits also use the shared service's three-second sync debounce.
 
 The generated `[!records]` index on an album note keeps Bob's tally, group
-order, subgroup labels, facets, links, and empty-album teaching line. The first
-top-level group starts expanded. Later groups start folded only when they hold
-more than twelve **records** (the group's stored count, not its subgroup
-headings). Fold choices stay in that pane's view state, keyed by album and
-group, so a refresh keeps them and a second pane of the same album starts from
-the defaults. A group jump from an owner card expands that group in the
-destination pane before it scrolls.
+order, nested outline groups, subgroup labels, facets, links, and empty-album
+teaching line. Every `**Label** · N` heading folds, at any indent: the first
+sibling at each level starts expanded, and later siblings start folded only
+when they hold more than twelve **records** (the group's stored count, not
+its nested headings). Fold choices stay in that pane's view state, keyed by
+album and group, so a refresh keeps them and a second pane of the same album
+starts from the defaults. A group jump from an owner card expands that group
+in the destination pane before it scrolls. Outline headings wear a quiet
+hover `↗` to their (sub)track, resolved by the heading's label path within
+the group field, never by label alone. `index_by` subgroups still fold; they
+do not get a track jump.
 
 Each record row may show age chips from cached `visited` and `watched_on`
 frontmatter. Both dates, when valid, appear with their own **Visited** and
@@ -332,7 +336,8 @@ header, and an attention chip with the Sync action while pages need a sync.
 A disabled album (`tracks: false`) shows a teaching line naming the key.
 Schema cabinet choice chips link to their tracks; the editable Schema Card
 modal stays unlinked. Records cabinet group headings for a tracked field
-gain a quiet hover `↗` to the track. Record Card choice chips link to their
+gain a quiet hover `↗` to the track at every outline level, resolved by
+label path within the group field. Record Card choice chips link to their
 track, landing on this record's sanitized H2 (inert-escaped, humanized-stem
 fallback) resolved from the track's metadata cache.
 

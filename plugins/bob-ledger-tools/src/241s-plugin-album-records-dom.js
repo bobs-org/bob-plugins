@@ -24,7 +24,11 @@ function albumRecordsPlaceChrome(host, cls, key, build, start) {
   node.setAttribute("data-paint-key", key);
   build(node, doc);
   if (start && host.firstChild) host.insertBefore(node, host.firstChild);
-  else host.appendChild(node);
+  else {
+    const nested = albumRecordsChildList(host);
+    if (nested) host.insertBefore(node, nested);
+    else host.appendChild(node);
+  }
   if (focus) {
     Array.from(node.querySelectorAll("[data-focus-key]")).find((item) => item.getAttribute("data-focus-key") === focus)?.focus?.({ preventScroll: true });
   }
@@ -40,6 +44,35 @@ function albumRecordsRootList(callout) {
   return null;
 }
 
+function albumRecordsChildList(li) {
+  for (const child of li?.children || []) {
+    const tag = notebookDomTag(child);
+    if (tag === "UL" || tag === "OL") return child;
+  }
+  return null;
+}
+
+function albumRecordsWalkGroups(list, ancestors, depth, out) {
+  if (!list) return;
+  let siblingIndex = 0;
+  for (const child of list.children || []) {
+    if (notebookDomTag(child) !== "LI") continue;
+    const heading = albumRecordsParseGroupHeading(child);
+    if (!heading) continue;
+    const labels = ancestors.concat(heading.label);
+    out.push({
+      li: child,
+      label: heading.label,
+      count: heading.count,
+      labels,
+      depth,
+      siblingIndex,
+    });
+    siblingIndex += 1;
+    albumRecordsWalkGroups(albumRecordsChildList(child), labels, depth + 1, out);
+  }
+}
+
 function albumRecordsTopGroups(callout) {
   const root = albumRecordsRootList(callout);
   if (!root) return [];
@@ -49,6 +82,14 @@ function albumRecordsTopGroups(callout) {
     const heading = albumRecordsParseGroupHeading(child);
     if (heading) groups.push({ li: child, ...heading });
   }
+  return groups;
+}
+
+// Nested `[!records]` outline groups at every indent, plus `index_by`
+// subgroups that share the same `**Label** · N` grammar.
+function albumRecordsOutlineGroups(callout) {
+  const groups = [];
+  albumRecordsWalkGroups(albumRecordsRootList(callout), [], 0, groups);
   return groups;
 }
 
@@ -108,10 +149,16 @@ function albumPaintRecordsTrack(li, model, handlers) {
 function albumPaintRecordsCallout(callout, options) {
   albumSetAttr(callout, "data-bob-records-card", "true");
   albumSetAttr(callout, "data-root-hue", options.hue);
-  const groups = albumRecordsTopGroups(callout);
-  groups.forEach((group, index) => {
-    const identity = albumRecordsGroupIdentity(options.album, group.label, index);
-    const folded = albumRecordsIsFolded(options.folds, options.sourcePath, identity, index, group.count);
+  const groups = albumRecordsOutlineGroups(callout);
+  groups.forEach((group) => {
+    const identity = albumRecordsGroupIdentity(options.album, group.label, group.siblingIndex, group.labels);
+    const folded = albumRecordsIsFolded(
+      options.folds,
+      options.sourcePath,
+      identity,
+      group.siblingIndex,
+      group.count,
+    );
     albumPaintRecordsFold(group.li, {
       key: JSON.stringify({ identity, folded, label: group.label, count: group.count }),
       identity,
@@ -120,7 +167,7 @@ function albumPaintRecordsCallout(callout, options) {
       count: group.count,
     }, options.handlers);
     albumPaintRecordsTrack(group.li, {
-      path: albumRecordsTrackPathFor(options.album, group.label),
+      path: albumRecordsTrackPathFor(options.album, group.label, group.labels),
       label: group.label,
     }, options.handlers);
   });

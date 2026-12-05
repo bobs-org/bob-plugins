@@ -143774,11 +143774,31 @@ function albumRecordsIsFolded(folds, albumPath, identity, index, count) {
   return albumRecordsDefaultFolded(index, count);
 }
 
-function albumRecordsGroupIdentity(album, label, index) {
+function albumRecordsLabelPath(label, labels) {
+  if (Array.isArray(labels) && labels.length) return labels.map(albumRecordsNormalizeLabel).filter(Boolean);
   const wanted = albumRecordsNormalizeLabel(label);
-  const groups = album && Array.isArray(album.groups) ? album.groups : [];
-  const matches = groups.filter((group) => albumRecordsNormalizeLabel(group.label) === wanted);
-  if (matches.length === 1 && matches[0].value) return String(matches[0].value);
+  return wanted ? [wanted] : [];
+}
+
+function albumRecordsGroupIdentity(album, label, index, labels) {
+  const path = albumRecordsLabelPath(label, labels);
+  try {
+    const field = typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "";
+    const item = field && typeof albumTrackItemForLabelPath === "function"
+      ? albumTrackItemForLabelPath(album, field, path)
+      : null;
+    if (item && item.value) {
+      const ancestors = Array.isArray(item.ancestors) ? item.ancestors.filter(Boolean) : [];
+      return ancestors.length ? `${ancestors.join("/")}/${item.value}` : String(item.value);
+    }
+  } catch (_) {}
+  const wanted = path[path.length - 1] || albumRecordsNormalizeLabel(label);
+  if (path.length <= 1) {
+    const groups = album && Array.isArray(album.groups) ? album.groups : [];
+    const matches = groups.filter((group) => albumRecordsNormalizeLabel(group.label) === wanted);
+    if (matches.length === 1 && matches[0].value) return String(matches[0].value);
+  }
+  if (path.length > 1) return path.join("\0");
   return wanted || String(index);
 }
 
@@ -143791,15 +143811,22 @@ function albumRecordsChromeNode(node) {
     || notebookDomHasClass(node, "bob-records-next");
 }
 
-// A group heading's track path, or "": the index headings field
-// (`index_group_by` over `group_field`) matched by display label. A "Needs
-// …" group never matches a track.
-function albumRecordsTrackPathFor(album, label) {
+// A group heading's track path, or "". Outline headings match by label
+// path within the index headings field (`index_group_by` over
+// `group_field`); a lone label is the flat fallback. A "Needs …" group
+// and an `index_by` subgroup never match a track.
+function albumRecordsTrackPathFor(album, label, labels) {
   try {
     if (!album || typeof album !== "object") return "";
     const field = typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "";
     if (!field) return "";
-    const item = typeof albumTrackItemForLabel === "function" ? albumTrackItemForLabel(album, field, label) : null;
+    const path = albumRecordsLabelPath(label, labels);
+    let item = null;
+    if (Array.isArray(labels) && labels.length && typeof albumTrackItemForLabelPath === "function") {
+      item = albumTrackItemForLabelPath(album, field, path);
+    } else if (typeof albumTrackItemForLabel === "function") {
+      item = albumTrackItemForLabel(album, field, label);
+    }
     return item && typeof item.path === "string" ? item.path : "";
   } catch (_) {
     return "";
@@ -143904,7 +143931,11 @@ function albumRecordsPlaceChrome(host, cls, key, build, start) {
   node.setAttribute("data-paint-key", key);
   build(node, doc);
   if (start && host.firstChild) host.insertBefore(node, host.firstChild);
-  else host.appendChild(node);
+  else {
+    const nested = albumRecordsChildList(host);
+    if (nested) host.insertBefore(node, nested);
+    else host.appendChild(node);
+  }
   if (focus) {
     Array.from(node.querySelectorAll("[data-focus-key]")).find((item) => item.getAttribute("data-focus-key") === focus)?.focus?.({ preventScroll: true });
   }
@@ -143920,6 +143951,35 @@ function albumRecordsRootList(callout) {
   return null;
 }
 
+function albumRecordsChildList(li) {
+  for (const child of li?.children || []) {
+    const tag = notebookDomTag(child);
+    if (tag === "UL" || tag === "OL") return child;
+  }
+  return null;
+}
+
+function albumRecordsWalkGroups(list, ancestors, depth, out) {
+  if (!list) return;
+  let siblingIndex = 0;
+  for (const child of list.children || []) {
+    if (notebookDomTag(child) !== "LI") continue;
+    const heading = albumRecordsParseGroupHeading(child);
+    if (!heading) continue;
+    const labels = ancestors.concat(heading.label);
+    out.push({
+      li: child,
+      label: heading.label,
+      count: heading.count,
+      labels,
+      depth,
+      siblingIndex,
+    });
+    siblingIndex += 1;
+    albumRecordsWalkGroups(albumRecordsChildList(child), labels, depth + 1, out);
+  }
+}
+
 function albumRecordsTopGroups(callout) {
   const root = albumRecordsRootList(callout);
   if (!root) return [];
@@ -143929,6 +143989,14 @@ function albumRecordsTopGroups(callout) {
     const heading = albumRecordsParseGroupHeading(child);
     if (heading) groups.push({ li: child, ...heading });
   }
+  return groups;
+}
+
+// Nested `[!records]` outline groups at every indent, plus `index_by`
+// subgroups that share the same `**Label** · N` grammar.
+function albumRecordsOutlineGroups(callout) {
+  const groups = [];
+  albumRecordsWalkGroups(albumRecordsRootList(callout), [], 0, groups);
   return groups;
 }
 
@@ -143988,10 +144056,16 @@ function albumPaintRecordsTrack(li, model, handlers) {
 function albumPaintRecordsCallout(callout, options) {
   albumSetAttr(callout, "data-bob-records-card", "true");
   albumSetAttr(callout, "data-root-hue", options.hue);
-  const groups = albumRecordsTopGroups(callout);
-  groups.forEach((group, index) => {
-    const identity = albumRecordsGroupIdentity(options.album, group.label, index);
-    const folded = albumRecordsIsFolded(options.folds, options.sourcePath, identity, index, group.count);
+  const groups = albumRecordsOutlineGroups(callout);
+  groups.forEach((group) => {
+    const identity = albumRecordsGroupIdentity(options.album, group.label, group.siblingIndex, group.labels);
+    const folded = albumRecordsIsFolded(
+      options.folds,
+      options.sourcePath,
+      identity,
+      group.siblingIndex,
+      group.count,
+    );
     albumPaintRecordsFold(group.li, {
       key: JSON.stringify({ identity, folded, label: group.label, count: group.count }),
       identity,
@@ -144000,7 +144074,7 @@ function albumPaintRecordsCallout(callout, options) {
       count: group.count,
     }, options.handlers);
     albumPaintRecordsTrack(group.li, {
-      path: albumRecordsTrackPathFor(options.album, group.label),
+      path: albumRecordsTrackPathFor(options.album, group.label, group.labels),
       label: group.label,
     }, options.handlers);
   });
@@ -144645,7 +144719,8 @@ function cabinetRecordsPaintOptions(plugin, path, folds, handlers) {
 }
 
 // Paint one rendered records callout with the same options and fold map as
-// the inline path. Returns true when chrome was applied.
+// the inline path. Nested outline groups fold and jump through the shared
+// records painter. Returns true when chrome was applied.
 function cabinetRecordsPaintCallout(plugin, calloutEl, path, folds, container) {
   try {
     if (!plugin || !calloutEl || typeof path !== "string" || !path) return false;
@@ -146719,6 +146794,65 @@ function albumTrackItemForLabel(entry, fieldKey, label) {
     for (const item of items) {
       if (!item || String(item.field || "") !== field) continue;
       if (albumTracksNormalizeLabel(item.label || item.value) === wanted) return item;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function albumTrackItemsForField(entry, fieldKey) {
+  try {
+    const field = String(fieldKey || "").trim();
+    if (!field) return [];
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    return items.filter((item) => item && String(item.field || "") === field);
+  } catch (_) {
+    return [];
+  }
+}
+
+// Display-label path for one track item, root first, using ancestor keys
+// from the same field. Missing ancestors fall back to the key itself.
+function albumTrackLabelPath(entry, fieldKey, item) {
+  try {
+    if (!item) return [];
+    const byValue = new Map();
+    for (const other of albumTrackItemsForField(entry, fieldKey)) {
+      if (typeof other.value === "string" && other.value) byValue.set(other.value, other);
+    }
+    const labels = [];
+    const ancestors = Array.isArray(item.ancestors) ? item.ancestors : [];
+    for (const key of ancestors) {
+      const ancestor = byValue.get(String(key));
+      labels.push(albumTracksNormalizeLabel(ancestor ? (ancestor.label || ancestor.value) : key));
+    }
+    labels.push(albumTracksNormalizeLabel(item.label || item.value));
+    return labels.filter(Boolean);
+  } catch (_) {
+    return [];
+  }
+}
+
+// One track item whose ancestor labels plus own label equal `labels`.
+// Nested `[!records]` headings share labels across branches, so the jump
+// matches the path, never a lone label.
+function albumTrackItemForLabelPath(entry, fieldKey, labels) {
+  try {
+    const wanted = Array.isArray(labels) ? labels.map(albumTracksNormalizeLabel).filter(Boolean) : [];
+    if (!wanted.length) return null;
+    for (const item of albumTrackItemsForField(entry, fieldKey)) {
+      const path = albumTrackLabelPath(entry, fieldKey, item);
+      if (path.length !== wanted.length) continue;
+      let same = true;
+      for (let index = 0; index < path.length; index += 1) {
+        if (path[index] !== wanted[index]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return item;
     }
     return null;
   } catch (_) {
@@ -247383,6 +247517,7 @@ try {
       albumRecordsGroupIdentity,
       albumRecordsParseGroupHeading,
       albumRecordsTrackPathFor,
+      albumRecordsOutlineGroups,
       albumPaintRecordsTrack,
       albumRecordsCalendarDate,
       albumRecordsAgeChips,
@@ -249112,6 +249247,8 @@ try {
       albumTracksHeadingField,
       albumTrackItemForKey,
       albumTrackItemForLabel,
+      albumTrackLabelPath,
+      albumTrackItemForLabelPath,
       cabinetTracksAppliesFor,
       cabinetTracksPaintKeyFor,
       cabinetTracksBuildBody,

@@ -6,6 +6,8 @@ try {
       albumTracksHeadingField,
       albumTrackItemForKey,
       albumTrackItemForLabel,
+      albumTrackLabelPath,
+      albumTrackItemForLabelPath,
       cabinetTracksAppliesFor,
       cabinetTracksPaintKeyFor,
       cabinetTracksBuildBody,

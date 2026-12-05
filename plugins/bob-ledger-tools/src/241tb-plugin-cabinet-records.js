@@ -343,7 +343,8 @@ function cabinetRecordsPaintOptions(plugin, path, folds, handlers) {
 }
 
 // Paint one rendered records callout with the same options and fold map as
-// the inline path. Returns true when chrome was applied.
+// the inline path. Nested outline groups fold and jump through the shared
+// records painter. Returns true when chrome was applied.
 function cabinetRecordsPaintCallout(plugin, calloutEl, path, folds, container) {
   try {
     if (!plugin || !calloutEl || typeof path !== "string" || !path) return false;

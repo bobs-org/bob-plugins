@@ -452,6 +452,83 @@ test("records group headings resolve their track by label", () => {
   assert.equal(H.albumRecordsTrackPathFor(grouped, "💚 Loved"), "");
 });
 
+function nestedTrackEntry() {
+  return trackEntry({
+    entry: {
+      group_field: "section",
+      index_group_by: "section",
+      fields: [
+        {
+          key: "section",
+          label: "Section",
+          kind: "choice",
+          list: false,
+          required: true,
+          choices: [
+            { value: "what", label: "🧱 What is SASE?" },
+            { value: "macros", label: "📜 Prompt language (macros)" },
+            { value: "root_macros", label: "📜 Prompt language (macros)" },
+          ],
+        },
+      ],
+      tracks: {
+        state: "current",
+        selection: "listed",
+        fields: [{ key: "section", label: "Section", list: false, tracks: 3 }],
+        total: 3,
+        counts: { current: 3, missing: 0, stale: 0, edited: 0, orphan: 0 },
+        items: [
+          {
+            field: "section", value: "what", label: "🧱 What is SASE?", parent: null,
+            depth: 0, ancestors: [], children: ["macros"],
+            path: "eat/tracks/section/what.md", state: "current",
+          },
+          {
+            field: "section", value: "macros", label: "📜 Prompt language (macros)", parent: "what",
+            depth: 1, ancestors: ["what"], children: [],
+            path: "eat/tracks/section/what/macros.md", state: "current",
+          },
+          {
+            field: "section", value: "root_macros", label: "📜 Prompt language (macros)", parent: null,
+            depth: 0, ancestors: [], children: [],
+            path: "eat/tracks/section/root_macros.md", state: "current",
+          },
+        ],
+        orphans: [],
+      },
+    },
+  });
+}
+
+test("records group headings resolve nested tracks by label path, not label alone", () => {
+  const entry = nestedTrackEntry();
+  assert.equal(
+    H.albumTrackItemForLabelPath(entry, "section", ["🧱 What is SASE?", "📜 Prompt language (macros)"]).path,
+    "eat/tracks/section/what/macros.md",
+  );
+  assert.equal(
+    H.albumTrackItemForLabelPath(entry, "section", ["📜 Prompt language (macros)"]).path,
+    "eat/tracks/section/root_macros.md",
+  );
+  assert.equal(
+    H.albumTrackItemForLabelPath(entry, "section", ["🌱 Seed"]),
+    null,
+  );
+  assert.equal(
+    H.albumRecordsTrackPathFor(entry, "📜 Prompt language (macros)", ["🧱 What is SASE?", "📜 Prompt language (macros)"]),
+    "eat/tracks/section/what/macros.md",
+  );
+  assert.equal(
+    H.albumRecordsTrackPathFor(entry, "📜 Prompt language (macros)", ["📜 Prompt language (macros)"]),
+    "eat/tracks/section/root_macros.md",
+  );
+  assert.equal(H.albumRecordsTrackPathFor(entry, "🌱 Seed", ["🧱 What is SASE?", "🌱 Seed"]), "");
+  assert.equal(
+    H.albumRecordsGroupIdentity(entry, "📜 Prompt language (macros)", 1, ["🧱 What is SASE?", "📜 Prompt language (macros)"]),
+    "what/macros",
+  );
+});
+
 function groupCallout(doc, rows) {
   const callout = doc.createElement("div");
   callout.setAttribute("data-callout", "records");

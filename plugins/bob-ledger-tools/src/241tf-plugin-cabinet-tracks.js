@@ -56,6 +56,65 @@ function albumTrackItemForLabel(entry, fieldKey, label) {
   }
 }
 
+function albumTrackItemsForField(entry, fieldKey) {
+  try {
+    const field = String(fieldKey || "").trim();
+    if (!field) return [];
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
+    return items.filter((item) => item && String(item.field || "") === field);
+  } catch (_) {
+    return [];
+  }
+}
+
+// Display-label path for one track item, root first, using ancestor keys
+// from the same field. Missing ancestors fall back to the key itself.
+function albumTrackLabelPath(entry, fieldKey, item) {
+  try {
+    if (!item) return [];
+    const byValue = new Map();
+    for (const other of albumTrackItemsForField(entry, fieldKey)) {
+      if (typeof other.value === "string" && other.value) byValue.set(other.value, other);
+    }
+    const labels = [];
+    const ancestors = Array.isArray(item.ancestors) ? item.ancestors : [];
+    for (const key of ancestors) {
+      const ancestor = byValue.get(String(key));
+      labels.push(albumTracksNormalizeLabel(ancestor ? (ancestor.label || ancestor.value) : key));
+    }
+    labels.push(albumTracksNormalizeLabel(item.label || item.value));
+    return labels.filter(Boolean);
+  } catch (_) {
+    return [];
+  }
+}
+
+// One track item whose ancestor labels plus own label equal `labels`.
+// Nested `[!records]` headings share labels across branches, so the jump
+// matches the path, never a lone label.
+function albumTrackItemForLabelPath(entry, fieldKey, labels) {
+  try {
+    const wanted = Array.isArray(labels) ? labels.map(albumTracksNormalizeLabel).filter(Boolean) : [];
+    if (!wanted.length) return null;
+    for (const item of albumTrackItemsForField(entry, fieldKey)) {
+      const path = albumTrackLabelPath(entry, fieldKey, item);
+      if (path.length !== wanted.length) continue;
+      let same = true;
+      for (let index = 0; index < path.length; index += 1) {
+        if (path[index] !== wanted[index]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return item;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function cabinetTracksReportEntry(plugin, path) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;

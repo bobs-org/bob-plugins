@@ -117,6 +117,7 @@ try {
       albumRecordsGroupIdentity,
       albumRecordsParseGroupHeading,
       albumRecordsTrackPathFor,
+      albumRecordsOutlineGroups,
       albumPaintRecordsTrack,
       albumRecordsCalendarDate,
       albumRecordsAgeChips,

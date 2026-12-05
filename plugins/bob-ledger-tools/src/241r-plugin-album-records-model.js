@@ -30,11 +30,31 @@ function albumRecordsIsFolded(folds, albumPath, identity, index, count) {
   return albumRecordsDefaultFolded(index, count);
 }
 
-function albumRecordsGroupIdentity(album, label, index) {
+function albumRecordsLabelPath(label, labels) {
+  if (Array.isArray(labels) && labels.length) return labels.map(albumRecordsNormalizeLabel).filter(Boolean);
   const wanted = albumRecordsNormalizeLabel(label);
-  const groups = album && Array.isArray(album.groups) ? album.groups : [];
-  const matches = groups.filter((group) => albumRecordsNormalizeLabel(group.label) === wanted);
-  if (matches.length === 1 && matches[0].value) return String(matches[0].value);
+  return wanted ? [wanted] : [];
+}
+
+function albumRecordsGroupIdentity(album, label, index, labels) {
+  const path = albumRecordsLabelPath(label, labels);
+  try {
+    const field = typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "";
+    const item = field && typeof albumTrackItemForLabelPath === "function"
+      ? albumTrackItemForLabelPath(album, field, path)
+      : null;
+    if (item && item.value) {
+      const ancestors = Array.isArray(item.ancestors) ? item.ancestors.filter(Boolean) : [];
+      return ancestors.length ? `${ancestors.join("/")}/${item.value}` : String(item.value);
+    }
+  } catch (_) {}
+  const wanted = path[path.length - 1] || albumRecordsNormalizeLabel(label);
+  if (path.length <= 1) {
+    const groups = album && Array.isArray(album.groups) ? album.groups : [];
+    const matches = groups.filter((group) => albumRecordsNormalizeLabel(group.label) === wanted);
+    if (matches.length === 1 && matches[0].value) return String(matches[0].value);
+  }
+  if (path.length > 1) return path.join("\0");
   return wanted || String(index);
 }
 
@@ -47,15 +67,22 @@ function albumRecordsChromeNode(node) {
     || notebookDomHasClass(node, "bob-records-next");
 }
 
-// A group heading's track path, or "": the index headings field
-// (`index_group_by` over `group_field`) matched by display label. A "Needs
-// …" group never matches a track.
-function albumRecordsTrackPathFor(album, label) {
+// A group heading's track path, or "". Outline headings match by label
+// path within the index headings field (`index_group_by` over
+// `group_field`); a lone label is the flat fallback. A "Needs …" group
+// and an `index_by` subgroup never match a track.
+function albumRecordsTrackPathFor(album, label, labels) {
   try {
     if (!album || typeof album !== "object") return "";
     const field = typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "";
     if (!field) return "";
-    const item = typeof albumTrackItemForLabel === "function" ? albumTrackItemForLabel(album, field, label) : null;
+    const path = albumRecordsLabelPath(label, labels);
+    let item = null;
+    if (Array.isArray(labels) && labels.length && typeof albumTrackItemForLabelPath === "function") {
+      item = albumTrackItemForLabelPath(album, field, path);
+    } else if (typeof albumTrackItemForLabel === "function") {
+      item = albumTrackItemForLabel(album, field, label);
+    }
     return item && typeof item.path === "string" ? item.path : "";
   } catch (_) {
     return "";

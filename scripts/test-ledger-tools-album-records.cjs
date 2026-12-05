@@ -808,3 +808,167 @@ test("CSS hides folded nested lists and styles the tally with area hue", () => {
   assert.match(css, /\.bob-records-fold:focus-visible/);
   assert.match(css, /container-name: bob-records/);
 });
+
+function nestedOutlineAlbum() {
+  return album({
+    group_field: "section",
+    index_group_by: "section",
+    groups: [
+      { value: "what", label: "🧱 What is SASE?", count: 45, peek: [] },
+      { value: "how", label: "🔍 How I use SASE", count: 4, peek: [] },
+    ],
+    tracks: {
+      items: [
+        {
+          field: "section", value: "what", label: "🧱 What is SASE?", parent: null,
+          depth: 0, ancestors: [], children: ["macros", "tools"],
+          path: "eat/tracks/section/what.md",
+        },
+        {
+          field: "section", value: "macros", label: "📜 Prompt language (macros)", parent: "what",
+          depth: 1, ancestors: ["what"], children: ["flow"],
+          path: "eat/tracks/section/what/macros.md",
+        },
+        {
+          field: "section", value: "flow", label: "Agent Control Flow", parent: "macros",
+          depth: 2, ancestors: ["what", "macros"], children: [],
+          path: "eat/tracks/section/what/macros/flow.md",
+        },
+        {
+          field: "section", value: "tools", label: "🛠️ Tools + Compute", parent: "what",
+          depth: 1, ancestors: ["what"], children: [],
+          path: "eat/tracks/section/what/tools.md",
+        },
+        {
+          field: "section", value: "how", label: "🔍 How I use SASE", parent: null,
+          depth: 0, ancestors: [], children: [],
+          path: "eat/tracks/section/how.md",
+        },
+        {
+          field: "section", value: "root_macros", label: "📜 Prompt language (macros)", parent: null,
+          depth: 0, ancestors: [], children: [],
+          path: "eat/tracks/section/root_macros.md",
+        },
+      ],
+    },
+  });
+}
+
+function nestedOutlineCallout(doc) {
+  const flow = groupLi(doc, "Agent Control Flow", 2, [
+    recordLi(doc, "eat/agent", "Agent Control Flow"),
+  ]);
+  const macros = groupLi(doc, "📜 Prompt language (macros)", 6, [
+    recordLi(doc, "eat/macros_own", "Macros own"),
+    flow,
+  ]);
+  const seed = groupLi(doc, "🌱 Seed", 3, [
+    recordLi(doc, "eat/seed_one", "Seed One"),
+  ]);
+  const tools = groupLi(doc, "🛠️ Tools + Compute", 13, [
+    recordLi(doc, "eat/tools_own", "Tools own"),
+  ]);
+  const what = groupLi(doc, "🧱 What is SASE?", 45, [
+    recordLi(doc, "eat/breadth", "Breadth and Depth"),
+    seed,
+    macros,
+    tools,
+  ]);
+  const how = groupLi(doc, "🔍 How I use SASE", 4, [
+    recordLi(doc, "eat/how_own", "How own"),
+  ]);
+  return recordsCallout(doc, [what, how], "49 zettels");
+}
+
+test("nested outline groups fold at every indent; index_by subgroups fold without a track jump", () => {
+  const nested = fixture({ report: report([nestedOutlineAlbum()]) });
+  const callout = nestedOutlineCallout(nested.doc);
+  const root = el(nested.doc, "div", {}, [callout]);
+  nested.plugin.paintAlbumRecordsReading(root, "eat.md", nested.plugin.albumRecordsFoldMap(root));
+  const groups = helpers.albumRecordsOutlineGroups(callout);
+  assert.equal(groups.length, 6);
+  assert.deepEqual(groups.map((group) => [group.label, group.depth, group.siblingIndex]), [
+    ["🧱 What is SASE?", 0, 0],
+    ["🌱 Seed", 1, 0],
+    ["📜 Prompt language (macros)", 1, 1],
+    ["Agent Control Flow", 2, 0],
+    ["🛠️ Tools + Compute", 1, 2],
+    ["🔍 How I use SASE", 0, 1],
+  ]);
+  const byLabel = (label) => groups.find((group) => group.label === label);
+  assert.equal(byLabel("🧱 What is SASE?").li.getAttribute("data-bob-records-folded"), null);
+  assert.equal(byLabel("🌱 Seed").li.getAttribute("data-bob-records-folded"), null);
+  assert.equal(byLabel("📜 Prompt language (macros)").li.getAttribute("data-bob-records-folded"), null);
+  assert.equal(byLabel("Agent Control Flow").li.getAttribute("data-bob-records-folded"), null);
+  assert.equal(byLabel("🛠️ Tools + Compute").li.getAttribute("data-bob-records-folded"), "true");
+  assert.equal(byLabel("🔍 How I use SASE").li.getAttribute("data-bob-records-folded"), null);
+  const ownJump = (li) => {
+    const host = Array.from(li.children).find((node) => String(node.className || "").split(/\s+/).includes("bob-records-track"));
+    return host ? host.querySelector(".bob-records-track-jump") : null;
+  };
+  const jumps = groups.map((group) => {
+    const jump = ownJump(group.li);
+    return jump ? [group.label, jump.getAttribute("title")] : null;
+  }).filter(Boolean);
+  assert.deepEqual(jumps, [
+    ["🧱 What is SASE?", "Open 🧱 What is SASE? track"],
+    ["📜 Prompt language (macros)", "Open 📜 Prompt language (macros) track"],
+    ["Agent Control Flow", "Open Agent Control Flow track"],
+    ["🛠️ Tools + Compute", "Open 🛠️ Tools + Compute track"],
+    ["🔍 How I use SASE", "Open 🔍 How I use SASE track"],
+  ]);
+  assert.equal(ownJump(byLabel("🌱 Seed").li), null);
+  assert.equal(byLabel("🌱 Seed").li.querySelector(".bob-records-fold").getAttribute("aria-expanded"), "true");
+});
+
+test("nested outline ↗ follows the label path, not a duplicate label", () => {
+  const nested = fixture({ report: report([nestedOutlineAlbum()]) });
+  const callout = nestedOutlineCallout(nested.doc);
+  const opened = [];
+  helpers.albumPaintRecordsCallout(callout, {
+    album: nestedOutlineAlbum(),
+    folds: new Map(),
+    sourcePath: "eat.md",
+    hue: "",
+    today: "",
+    metadataCache: null,
+    vault: null,
+    handlers: { toggleFold: () => {}, openTrack: (target) => { opened.push(target); } },
+  });
+  const macros = helpers.albumRecordsOutlineGroups(callout)
+    .find((group) => group.label === "📜 Prompt language (macros)");
+  const macrosJump = Array.from(macros.li.children)
+    .find((node) => String(node.className || "").split(/\s+/).includes("bob-records-track"))
+    .querySelector(".bob-records-track-jump");
+  macrosJump.fire("click");
+  assert.deepEqual(opened, ["eat/tracks/section/what/macros.md"]);
+  assert.equal(
+    helpers.albumRecordsTrackPathFor(nestedOutlineAlbum(), "📜 Prompt language (macros)"),
+    "eat/tracks/section/what/macros.md",
+  );
+  assert.equal(
+    helpers.albumRecordsTrackPathFor(
+      nestedOutlineAlbum(),
+      "📜 Prompt language (macros)",
+      ["🧱 What is SASE?", "📜 Prompt language (macros)"],
+    ),
+    "eat/tracks/section/what/macros.md",
+  );
+  assert.equal(
+    helpers.albumRecordsTrackPathFor(
+      nestedOutlineAlbum(),
+      "📜 Prompt language (macros)",
+      ["📜 Prompt language (macros)"],
+    ),
+    "eat/tracks/section/root_macros.md",
+  );
+});
+
+test("flat grouped indexes still fold top-level headings; index_by subgroups fold too", () => {
+  const f = fixture();
+  f.paint();
+  assert.equal(f.toTry.querySelectorAll(".bob-records-fold").length, 1);
+  assert.equal(f.needs.querySelectorAll(".bob-records-fold").length, 1);
+  assert.equal(f.liked.querySelectorAll(".bob-records-fold").length, 3);
+  assert.equal(f.liked.getAttribute("data-bob-records-group"), "liked");
+});

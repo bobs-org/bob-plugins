@@ -6,10 +6,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const perf = require("./obsidian-perf.cjs");
 const support = require("./obsidian-perf-support.cjs");
 const smoke = require("./test-obsidian-perf-smoke.cjs");
-const { earlyInjectionScript } = require("./obsidian-perf-instrumentation.cjs");
+const { earlyInjectionScript, indexMilestoneCollectScript, indexMilestoneInstallScript } = require("./obsidian-perf-instrumentation.cjs");
 
 function temporaryDirectory() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-perf-test-"));
@@ -909,8 +910,72 @@ test("gestures wait for a clean metadata index outside every measured window", (
     }],
   });
   assert.match(markdown, /Untimed metadata-index wait before the first gesture: 98902\.00 ms\./u);
+  assert.doesNotMatch(markdown, /Index milestones/u, "gesture profile output is unchanged when background milestone collection is off");
   // The table header, separator, and rows stay contiguous so the table renders.
   assert.match(markdown, /\| --- \| ---: \| ---: \| ---: \| ---: \|\n\| type \| 1 \| 5\.00 \| 5\.00 \| 5\.00 \|/u);
+});
+
+test("background index milestones record only in-window metadata, Dataview, and Tasks readiness", () => {
+  const createPage = ({ clean = false, dataviewReady = false, tasksState = "Cold" } = {}) => {
+    let now = 0;
+    let nextTimer = 1;
+    const timers = new Map();
+    const listeners = new Map();
+    const metadataCache = {
+      isCacheClean: () => clean,
+      on: (name, callback) => { const ref = { name, callback }; listeners.set(name, ref); return ref; },
+      offref: (ref) => { if (listeners.get(ref.name) === ref) listeners.delete(ref.name); },
+    };
+    const dataview = { index: { get initialized() { return dataviewReady; } } };
+    const tasks = { getState: () => tasksState };
+    const window = {
+      app: { metadataCache, plugins: { plugins: { dataview, "obsidian-tasks-plugin": tasks } } },
+      __bobPerf: { windows: [] },
+      setInterval: (callback, delay) => { const id = nextTimer++; timers.set(id, { callback, delay }); return id; },
+      clearInterval: (id) => timers.delete(id),
+    };
+    const context = vm.createContext({ window, performance: { now: () => now } });
+    return {
+      window,
+      setTime: (value) => { now = value; },
+      setClean: (value) => { clean = value; },
+      setDataviewReady: (value) => { dataviewReady = value; },
+      setTasksState: (value) => { tasksState = value; },
+      tick: () => { for (const timer of timers.values()) timer.callback(); },
+      event: (name) => { const listener = listeners.get(name); if (listener) listener.callback(); },
+      install: (idleMs = 500) => JSON.parse(JSON.stringify(vm.runInContext(indexMilestoneInstallScript(idleMs), context))),
+      collect: () => JSON.parse(JSON.stringify(vm.runInContext(indexMilestoneCollectScript(), context))),
+    };
+  };
+
+  const page = createPage();
+  assert.deepEqual(page.install(), { status: "active", reason: null });
+  page.window.__bobPerf.windows.push({ id: "all-enabled:idle:idle:0", startMs: 100, endMs: null });
+  page.setTime(150);
+  page.setClean(true);
+  page.event("resolved");
+  page.setTime(180);
+  page.setDataviewReady(true);
+  page.event("dataview:index-ready");
+  page.setTime(300);
+  page.setTasksState("Warm");
+  page.tick();
+  assert.deepEqual(page.collect(), { metadataCacheCleanMs: 50, dataviewIndexReadyMs: 80, tasksWarmMs: 200 });
+
+  const readyBeforeWindow = createPage({ clean: true, dataviewReady: true, tasksState: "Warm" });
+  readyBeforeWindow.install();
+  readyBeforeWindow.window.__bobPerf.windows.push({ id: "all-enabled:idle:idle:0", startMs: 100, endMs: null });
+  readyBeforeWindow.setTime(300);
+  readyBeforeWindow.tick();
+  assert.deepEqual(readyBeforeWindow.collect(), { metadataCacheCleanMs: null, dataviewIndexReadyMs: null, tasksWarmMs: null });
+
+  const atBoundary = createPage();
+  atBoundary.install(500);
+  atBoundary.window.__bobPerf.windows.push({ id: "all-enabled:idle:idle:0", startMs: 100, endMs: null });
+  atBoundary.setTime(600);
+  atBoundary.setClean(true);
+  atBoundary.tick();
+  assert.equal(atBoundary.collect().metadataCacheCleanMs, null, "a milestone exactly at the window end is outside the half-open interval");
 });
 
 test("dependency setup waits until the Tasks cache holds the canonical target row", () => {
@@ -1207,6 +1272,27 @@ function laneTask(startMs, durationMs, window = "all-enabled:idle:idle:0") {
   return { window, startMs, durationMs };
 }
 
+test("index phase labels use the metadata-clean boundary and bucket every idle Long Task", () => {
+  const idle = "all-enabled:idle:idle:0";
+  const trace = {
+    status: "active",
+    reason: null,
+    windows: [{ id: idle, startMs: 1000, endMs: 1500 }],
+    runs: [],
+    droppedRuns: 0,
+    coordinatorReplaced: false,
+  };
+  const summary = support.laneTraceSummary(trace, [laneTask(1050, 80, idle), laneTask(1100, 90, idle), laneTask(1200, 70, idle)], idle, 50, { indexMetadataCleanMs: 100 });
+  assert.deepEqual(summary.idle.indexPhases, {
+    "pre-index": { longTaskCount: 1, byBucket: { unknown: 1 } },
+    "post-index": { longTaskCount: 2, byBucket: { unknown: 2 } },
+    unknown: { longTaskCount: 0, byBucket: {} },
+  });
+  assert.deepEqual(summary.idle.bucketTasks.map((task) => task.indexPhase), ["pre-index", "post-index", "post-index"]);
+  const missingMarker = support.laneTraceSummary(trace, [laneTask(1050, 80, idle)], idle, 50, { indexMetadataCleanMs: null });
+  assert.deepEqual(missingMarker.idle.indexPhases.unknown, { longTaskCount: 1, byBucket: { unknown: 1 } });
+});
+
 test("lane attribution needs an overlapping run of at least 50 ms; touching edges do not overlap", () => {
   const task = laneTask(100, 80); // 100..180
   const attribute = (runs) => support.attributeLaneLongTasks([task], runs)[0];
@@ -1287,7 +1373,14 @@ test("an unavailable lane trace still reports idle Long Tasks and never attribut
       reason,
       window: idle,
       minimumRunMs: 50,
-      idle: { longTasks: { count: 2, totalMs: 180, maxMs: 120 } },
+      idle: {
+        longTasks: { count: 2, totalMs: 180, maxMs: 120 },
+        indexPhases: {
+          "pre-index": { longTaskCount: 0, byBucket: {} },
+          "post-index": { longTaskCount: 0, byBucket: {} },
+          unknown: { longTaskCount: 2, byBucket: { unknown: 2 } },
+        },
+      },
     });
   }
   const markdown = perf.laneTraceMarkdown(support.laneTraceSummary({ status: "unavailable", reason: "coordinator-missing" }, longTasks, idle));

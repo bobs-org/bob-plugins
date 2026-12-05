@@ -13,6 +13,7 @@ const RUNS = 10;
 const WARMUPS = 3;
 const BACKGROUND_RUNS = 5;
 const BACKGROUND_IDLE_MS = 70_000;
+const MAX_BACKGROUND_IDLE_MS = profiler.MAX_IDLE_WINDOW_MS;
 const MAX_LOAD = 5;
 const LOAD_CHECK_INTERVAL_MS = 60_000;
 const REQUIRED_LOW_LOAD_CHECKS = 3;
@@ -37,6 +38,7 @@ const IDENTITY_FIELDS = Object.freeze([
   "provenance.managedBuildHashes",
   "configuration.measurementRuns",
   "configuration.warmups",
+  "configuration.idleWindowMs",
   "configuration.laneTrace",
 ]);
 const HELP = [
@@ -48,12 +50,13 @@ const HELP = [
   "It publishes nothing unless every run passes and its provenance matches.",
   "",
   "Options:",
-  "  -g, --background-only           Run five all-enabled background samples with a 70000 ms idle window",
+  `  -g, --background-only           Run five all-enabled background samples (default idle window: ${BACKGROUND_IDLE_MS} ms)`,
   "  -b, --bob-binary PATH           Bob executable (required)",
   "  -c, --compare-plugin-root PATH  Second plugin checkout for a matched baseline comparison",
   "  -e, --executable PATH           Obsidian Electron executable (required)",
   "  -f, --fixture-date DATE         Freeze the daily-note date (default: today)",
   "  -h, --help                      Print this help and exit",
+  `  -i, --idle-ms MS                Requested background idle window (default: ${BACKGROUND_IDLE_MS}; max: ${MAX_BACKGROUND_IDLE_MS})`,
   "  -l, --lane-trace                Forward --lane-trace to every sample and report lane-attributed idle Long Tasks",
   "  -o, --output-dir PATH           Destination for sanitized reports (required)",
   "  -p, --plugin-root PATH          Install managed plugin builds from this checkout (default: this repository)",
@@ -64,7 +67,7 @@ const HELP = [
   "Matched comparison (--compare-plugin-root) freezes one snapshot and records one full three-scenario matrix per checkout.",
   "With --background-only, matched comparison records five all-enabled background samples per checkout instead.",
   `Before each matrix, the 1-minute host load average must remain below ${MAX_LOAD} for ${REQUIRED_LOW_LOAD_CHECKS} checks; waiting is bounded to 120 minutes.`,
-  "--lane-trace is part of the shared identity: traced and untraced samples never aggregate or compare.",
+  "The requested idle window and --lane-trace are part of the shared identity; different windows, traced and untraced samples never aggregate or compare.",
   "Traced background samples add idleLongTaskCount and laneLongTaskCount (null when the trace is unavailable).",
 ].join("\n");
 const SHARED_COMPARISON_FIELDS = Object.freeze([
@@ -81,6 +84,7 @@ const SHARED_COMPARISON_FIELDS = Object.freeze([
   "provenance.toolSourceSha256",
   "configuration.laneTrace",
 ]);
+const BACKGROUND_COMPARISON_FIELDS = Object.freeze([...SHARED_COMPARISON_FIELDS, "configuration.idleWindowMs"]);
 const MATCHED_GESTURE_FIELDS = Object.freeze([
   ...SHARED_COMPARISON_FIELDS,
   "configuration.measurementRuns",
@@ -93,7 +97,7 @@ const PLUGIN_CPU_IDS = Object.freeze(["bob-ledger-tools", "bob-command-mode", "b
 const NULLABLE_LANE_METRICS = Object.freeze(["laneLongTaskCount"]);
 
 function parseArgs(argv) {
-  const args = { backgroundOnly: false, bobBinary: null, comparePluginRoot: null, executable: null, fixtureDate: null, help: false, laneTrace: false, outputDir: null, pluginRoot: null, vault: null };
+  const args = { backgroundOnly: false, bobBinary: null, comparePluginRoot: null, executable: null, fixtureDate: null, help: false, idleMs: BACKGROUND_IDLE_MS, idleMsSpecified: false, laneTrace: false, outputDir: null, pluginRoot: null, vault: null };
   const list = Array.isArray(argv) ? argv : [];
   for (let i = 0; i < list.length; i += 1) {
     const token = list[i];
@@ -108,6 +112,7 @@ function parseArgs(argv) {
     else if (token === "-e" || token === "--executable") args.executable = value("--executable");
     else if (token === "-f" || token === "--fixture-date") args.fixtureDate = value("--fixture-date");
     else if (token === "-h" || token === "--help") args.help = true;
+    else if (token === "-i" || token === "--idle-ms") { args.idleMs = profiler.parseIdleDuration(value("--idle-ms")); args.idleMsSpecified = true; }
     else if (token === "-l" || token === "--lane-trace") args.laneTrace = true;
     else if (token === "-o" || token === "--output-dir") args.outputDir = value("--output-dir");
     else if (token === "-p" || token === "--plugin-root") args.pluginRoot = value("--plugin-root");
@@ -115,6 +120,7 @@ function parseArgs(argv) {
     else throw new Error(`unknown option ${token}`);
   }
   if (args.fixtureDate && !profiler.isValidDateStamp(args.fixtureDate)) throw new Error("--fixture-date must be a real date in YYYY-MM-DD format");
+  if (args.idleMsSpecified && !args.backgroundOnly) throw new Error("--idle-ms requires --background-only");
   if (!args.help) {
     for (const key of ["bobBinary", "executable", "outputDir", "vault"]) if (!args[key]) throw new Error(`--${key === "bobBinary" ? "bob-binary" : key === "outputDir" ? "output-dir" : key} is required`);
   }
@@ -126,7 +132,10 @@ function getPath(object, dotted) {
 }
 
 function identityFor(report) {
-  return Object.fromEntries(IDENTITY_FIELDS.map((field) => [field, getPath(report, field)]));
+  const fields = report && report.profileMode === "background-only"
+    ? IDENTITY_FIELDS
+    : IDENTITY_FIELDS.filter((field) => field !== "configuration.idleWindowMs");
+  return Object.fromEntries(fields.map((field) => [field, getPath(report, field)]));
 }
 
 function assertComparableReports(first, second) {
@@ -229,7 +238,15 @@ function assertComparableBackgroundReports(reports) {
     if (scenario.operations.status !== "not-requested" || scenario.operations.requested !== false || Object.keys(scenario.measurements.steadyState || {}).length !== 0) {
       throw new Error(`background sample ${index + 1} contains gesture coverage`);
     }
-    if (scenario.startup.idleWindowRequestedMs !== BACKGROUND_IDLE_MS) throw new Error(`background sample ${index + 1} did not request a ${BACKGROUND_IDLE_MS} ms idle window`);
+    const requestedIdleMs = Number(report.configuration.idleWindowMs);
+    if (!Number.isFinite(requestedIdleMs) || requestedIdleMs <= 0 || requestedIdleMs > MAX_BACKGROUND_IDLE_MS || scenario.startup.idleWindowRequestedMs !== requestedIdleMs) {
+      throw new Error(`background sample ${index + 1} did not report a valid matching idle window`);
+    }
+    const milestones = scenario.startup.indexMilestones;
+    const milestoneNames = ["metadataCacheCleanMs", "dataviewIndexReadyMs", "tasksWarmMs"];
+    if (!milestones || milestoneNames.some((name) => milestones[name] !== null && (!Number.isFinite(milestones[name]) || milestones[name] < 0 || milestones[name] >= requestedIdleMs))) {
+      throw new Error(`background sample ${index + 1} has invalid index milestones`);
+    }
     backgroundSample(report, index + 1);
     const privacy = report.privacy || {};
     if (Object.values(privacy).some((value) => value !== false)) throw new Error(`background sample ${index + 1} did not affirm all report privacy checks`);
@@ -259,6 +276,26 @@ function metricSummary(name, values) {
   return numericSummary(values);
 }
 
+function indexMilestoneAggregate(reports) {
+  const names = ["metadataCacheCleanMs", "dataviewIndexReadyMs", "tasksWarmMs"];
+  return Object.fromEntries(names.map((name) => {
+    const rawSamples = reports.map((report) => report.scenarios[0].startup.indexMilestones[name]);
+    const present = rawSamples.filter((value) => value !== null);
+    const sorted = present.slice().sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    const median = !sorted.length ? null : Number((sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2).toFixed(3));
+    const p95 = sorted.length ? sorted[Math.ceil(0.95 * sorted.length) - 1] : null;
+    return [name, {
+      sampleCount: present.length,
+      insideWindowSampleCount: present.length,
+      median,
+      p95,
+      p95Definition: sorted.length === 5 ? "nearest-rank; maximum with five samples" : sorted.length ? "nearest-rank" : "unavailable: no milestone in the idle window",
+      rawSamples,
+    }];
+  }));
+}
+
 // Per-lane idle-window totals across samples. A lane absent from a sample ran
 // zero times in it. Subsystem buckets aggregate the same way: a bucket absent
 // from a sample counts zero Long Tasks in it.
@@ -278,11 +315,19 @@ function laneTraceAggregate(reports) {
     coordinatorReplaced: trace.status === "active" ? trace.coordinatorReplaced : null,
     lanes: trace.status === "active" ? trace.idle.lanes : null,
     buckets: trace.idle && trace.idle.buckets ? trace.idle.buckets : null,
+    indexPhases: trace.idle && trace.idle.indexPhases ? trace.idle.indexPhases : null,
     profileClock: trace.profileClock || null,
+  }));
+  const phaseNames = ["pre-index", "post-index", "unknown"];
+  const indexPhases = Object.fromEntries(phaseNames.map((phase) => {
+    const counts = traces.map((trace) => Number(trace.idle && trace.idle.indexPhases && trace.idle.indexPhases[phase] && trace.idle.indexPhases[phase].longTaskCount || 0));
+    const bucketIds = [...new Set(traces.flatMap((trace) => Object.keys(trace.idle && trace.idle.indexPhases && trace.idle.indexPhases[phase] && trace.idle.indexPhases[phase].byBucket || {})))].sort();
+    const buckets = Object.fromEntries(bucketIds.map((bucket) => [bucket, numericSummary(traces.map((trace) => Number(trace.idle && trace.idle.indexPhases && trace.idle.indexPhases[phase] && trace.idle.indexPhases[phase].byBucket && trace.idle.indexPhases[phase].byBucket[bucket] || 0)))]));
+    return [phase, { longTasks: numericSummary(counts), buckets }];
   }));
   if (statuses[0] !== "active") {
     const bucketIds = [...new Set(traces.flatMap((trace) => Object.keys((trace.idle && trace.idle.buckets) || {})))].sort();
-    if (!bucketIds.length) return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {}, buckets: {} };
+    if (!bucketIds.length) return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {}, buckets: {}, indexPhases };
     const buckets = Object.fromEntries(bucketIds.map((bucket) => {
       const rows = traces.map((trace) => ((trace.idle && trace.idle.buckets) || {})[bucket] || { longTasks: 0, totalMs: 0, maxMs: 0, sampledMs: 0 });
       return [bucket, {
@@ -292,7 +337,7 @@ function laneTraceAggregate(reports) {
         sampledMs: numericSummary(rows.map((row) => Number(row.sampledMs))),
       }];
     }).sort((a, b) => b[1].longTasks.median - a[1].longTasks.median || b[1].totalMs.median - a[1].totalMs.median || a[0].localeCompare(b[0])));
-    return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {}, buckets };
+    return { status: statuses[0], minimumRunMs: traces[0].minimumRunMs, samples, lanes: {}, buckets, indexPhases };
   }
   const laneIds = [...new Set(traces.flatMap((trace) => [...Object.keys(trace.idle.lanes || {}), ...Object.keys(trace.idle.laneAttributed.byLane || {})]))].sort();
   const lanes = Object.fromEntries(laneIds.map((lane) => {
@@ -316,7 +361,7 @@ function laneTraceAggregate(reports) {
       sampledMs: numericSummary(rows.map((row) => Number(row.sampledMs))),
     }];
   }).sort((a, b) => b[1].longTasks.median - a[1].longTasks.median || b[1].totalMs.median - a[1].totalMs.median || a[0].localeCompare(b[0])));
-  return { status: "active", minimumRunMs: traces[0].minimumRunMs, samples, lanes, buckets };
+  return { status: "active", minimumRunMs: traces[0].minimumRunMs, samples, lanes, buckets, indexPhases };
 }
 
 function aggregateBackgroundReports(reports, frozenInput) {
@@ -345,6 +390,7 @@ function aggregateBackgroundReports(reports, frozenInput) {
     runs: reports.map((report, index) => ({ run: index + 1, generatedAt: report.generatedAt, elapsedMs: report.elapsedMs })),
     samples,
     measurements,
+    indexMilestones: indexMilestoneAggregate(reports),
     instrumentation: { incomplete: first.scenarios[0].instrumentation.incomplete, longTasksSupported: first.scenarios[0].longTasks.supported },
     ...(isLaneTraced(first) ? { laneTrace: laneTraceAggregate(reports) } : {}),
     privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
@@ -353,6 +399,7 @@ function aggregateBackgroundReports(reports, frozenInput) {
 
 function laneTraceAggregateMarkdown(trace, fmt) {
   const lines = ["", "## Lane trace (idle window)", ""];
+  lines.push(...indexPhaseAggregateMarkdown(trace.indexPhases, fmt));
   if (trace.status !== "active") {
     const reasons = [...new Set(trace.samples.map((sample) => sample.reason || "unknown"))].join(", ");
     lines.push(`Lane trace unavailable in every sample (${reasons}); idleLongTaskCount is still measured and laneLongTaskCount is n/a.`, "");
@@ -391,6 +438,31 @@ function laneTraceAggregateMarkdown(trace, fmt) {
   return lines;
 }
 
+function indexPhaseAggregateMarkdown(indexPhases, fmt) {
+  if (!indexPhases) return [];
+  const lines = ["### Idle Long Tasks by index phase", "", "Each task is classified by its start time relative to the metadata-clean milestone; a task starting exactly at that milestone is post-index.", "", "| Index phase | Long Tasks median | Long Tasks raw |", "| --- | ---: | --- |"];
+  for (const phase of ["pre-index", "post-index", "unknown"]) {
+    const row = indexPhases[phase];
+    if (row) lines.push(`| ${phase} | ${fmt(row.longTasks.median)} | ${row.longTasks.rawSamples.map(fmt).join(", ")} |`);
+  }
+  lines.push("", "| Index phase | Subsystem bucket | Long Tasks median | Long Tasks raw |", "| --- | --- | ---: | --- |");
+  for (const phase of ["pre-index", "post-index", "unknown"]) {
+    for (const [bucket, row] of Object.entries(indexPhases[phase] && indexPhases[phase].buckets || {})) {
+      lines.push(`| ${phase} | ${bucket} | ${fmt(row.median)} | ${row.rawSamples.map(fmt).join(", ")} |`);
+    }
+  }
+  return lines;
+}
+
+function indexMilestonesMarkdown(milestones, fmt) {
+  if (!milestones) return [];
+  const lines = ["", "## Index milestones (milliseconds from idle-window start)", "", "| Milestone | Median | p95 | Samples inside the window | Raw samples |", "| --- | ---: | ---: | ---: | --- |"];
+  for (const [name, row] of Object.entries(milestones)) {
+    lines.push(`| ${name} | ${fmt(row.median)} | ${fmt(row.p95)} | ${row.insideWindowSampleCount} | ${row.rawSamples.map(fmt).join(", ")} |`);
+  }
+  return lines;
+}
+
 function backgroundMarkdown(report, title = "Obsidian startup and background baseline") {
   const fmt = (value) => (value == null ? "n/a" : Number.isInteger(value) ? String(value) : Number(value).toFixed(3));
   const lines = [
@@ -399,7 +471,7 @@ function backgroundMarkdown(report, title = "Obsidian startup and background bas
     `Host: ${report.provenance.host}; fixture date: ${report.inputIdentity.effectiveDay}; samples: ${report.sampleCount}.`,
     `Input SHA-256: ${report.inputIdentity.fingerprint}; config SHA-256: ${report.inputIdentity.configurationFingerprint}.`,
     `Plugin source SHA: ${report.provenance.pluginSourceSha}; tool SHA-256: ${report.provenance.toolSourceSha256}; Bob SHA-256: ${report.provenance.bobExecutableSha256}.`,
-    `Obsidian: ${report.provenance.obsidianVersion}; Bob: ${report.provenance.bobVersion}; idle requested: ${BACKGROUND_IDLE_MS} ms.`,
+    `Obsidian: ${report.provenance.obsidianVersion}; Bob: ${report.provenance.bobVersion}; idle requested: ${report.samples[0].idleWindowRequestedMs} ms.`,
     "Gesture measurements were not requested. This is a five-sample all-enabled startup and background baseline.",
     "P95 uses nearest rank; with five samples it is the maximum. CPU values are leaf-frame self time and Long Tasks are strictly over 50 ms.",
     "",
@@ -409,6 +481,7 @@ function backgroundMarkdown(report, title = "Obsidian startup and background bas
   for (const [metric, summary] of Object.entries(report.measurements)) {
     lines.push(`| ${metric} | ${fmt(summary.median)} | ${fmt(summary.p95)} | ${summary.rawSamples.map(fmt).join(", ")} |`);
   }
+  lines.push(...indexMilestonesMarkdown(report.indexMilestones, fmt));
   if (report.laneTrace) lines.push(...laneTraceAggregateMarkdown(report.laneTrace, fmt).slice(0, -1));
   lines.push("", "## Plugin build hashes", "", "| Plugin | Manifest SHA-256 | main.js SHA-256 | Styles SHA-256 |", "| --- | --- | --- | --- |");
   for (const [id, hashes] of Object.entries(report.provenance.managedBuildHashes || {})) {
@@ -491,13 +564,13 @@ function percentChange(before, after) {
 }
 
 function assertSharedComparisonIdentity(baselineIdentity, finalIdentity) {
-  const mismatches = SHARED_COMPARISON_FIELDS.filter((field) => JSON.stringify(baselineIdentity[field]) !== JSON.stringify(finalIdentity[field]));
+  const mismatches = BACKGROUND_COMPARISON_FIELDS.filter((field) => JSON.stringify(baselineIdentity[field]) !== JSON.stringify(finalIdentity[field]));
   if (mismatches.length) throw new Error(`matched background comparison does not share frozen input or tool provenance: ${mismatches.join(", ")}`);
   if (baselineIdentity["provenance.pluginSourceSha"] == null || finalIdentity["provenance.pluginSourceSha"] == null) {
     throw new Error("matched background comparison is missing plugin source SHAs");
   }
   return {
-    shared: Object.fromEntries(SHARED_COMPARISON_FIELDS.map((field) => [field, baselineIdentity[field]])),
+    shared: Object.fromEntries(BACKGROUND_COMPARISON_FIELDS.map((field) => [field, baselineIdentity[field]])),
     baselinePluginSha: baselineIdentity["provenance.pluginSourceSha"],
     finalPluginSha: finalIdentity["provenance.pluginSourceSha"],
   };
@@ -526,6 +599,7 @@ function backgroundComparisonReport(baselineAggregate, finalAggregate) {
     baseline: { provenance: baselineAggregate.provenance, measurements: baselineAggregate.measurements, samples: baselineAggregate.samples },
     final: { provenance: finalAggregate.provenance, measurements: finalAggregate.measurements, samples: finalAggregate.samples },
     measurements: metrics,
+    indexMilestones: { baseline: baselineAggregate.indexMilestones, final: finalAggregate.indexMilestones },
     ...(baselineAggregate.laneTrace || finalAggregate.laneTrace ? { laneTrace: { baseline: baselineAggregate.laneTrace || null, final: finalAggregate.laneTrace || null } } : {}),
     operationBudgets: {
       source: "npm test deterministic gates",
@@ -549,6 +623,7 @@ function backgroundComparisonMarkdown(report) {
     `Fixture date: ${report.sharedIdentity["input.effectiveDay"]}; input SHA-256: ${report.sharedIdentity["input.fingerprint"]}.`,
     `Bob: ${report.sharedIdentity["provenance.bobVersion"]}; Obsidian: ${report.sharedIdentity["provenance.obsidianVersion"]}; tool SHA-256: ${report.sharedIdentity["provenance.toolSourceSha256"]}.`,
     `Baseline plugin SHA: ${report.baselinePluginSha}; final plugin SHA: ${report.finalPluginSha}.`,
+    `Idle window: ${report.sharedIdentity["configuration.idleWindowMs"]} ms for both builds.`,
     "Five independent all-enabled background samples per build share one frozen snapshot, Bob executable, Obsidian, fixture date, and profiler tool.",
     "P95 uses nearest rank; with five samples it is the maximum. CPU values are leaf-frame self time and Long Tasks are strictly over 50 ms.",
     "Noisy or unchanged metrics are reported as measured. They do not weaken the deterministic npm test budgets.",
@@ -558,6 +633,13 @@ function backgroundComparisonMarkdown(report) {
   ];
   for (const [name, row] of Object.entries(report.measurements)) {
     lines.push(`| ${name} | ${fmt(row.baseline.median)} | ${fmt(row.final.median)} | ${delta(row.medianDeltaPercent)} | ${fmt(row.baseline.p95)} | ${fmt(row.final.p95)} |`);
+  }
+  const milestoneNames = Object.keys(report.indexMilestones.baseline);
+  lines.push("", "## Index milestones (milliseconds from idle-window start)", "", "| Milestone | Baseline median | Baseline p95 | Baseline samples inside window | Final median | Final p95 | Final samples inside window |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+  for (const name of milestoneNames) {
+    const baseline = report.indexMilestones.baseline[name];
+    const final = report.indexMilestones.final[name];
+    lines.push(`| ${name} | ${fmt(baseline.median)} | ${fmt(baseline.p95)} | ${baseline.insideWindowSampleCount} | ${fmt(final.median)} | ${fmt(final.p95)} | ${final.insideWindowSampleCount} |`);
   }
   if (report.laneTrace) lines.push(...laneTraceComparisonMarkdown(report.laneTrace, fmt));
   lines.push(
@@ -581,7 +663,8 @@ function laneTraceComparisonMarkdown(trace, fmt) {
   const lines = ["", "## Lane trace (idle window)", "", `Baseline trace: ${describe(trace.baseline)}; final trace: ${describe(trace.final)}.`];
   const laneIds = [...new Set([...Object.keys((trace.baseline && trace.baseline.lanes) || {}), ...Object.keys((trace.final && trace.final.lanes) || {})])];
   const bucketIds = [...new Set([...Object.keys((trace.baseline && trace.baseline.buckets) || {}), ...Object.keys((trace.final && trace.final.buckets) || {})])].sort();
-  if (!laneIds.length && !bucketIds.length) return lines;
+  const hasIndexPhases = Boolean((trace.baseline && trace.baseline.indexPhases) || (trace.final && trace.final.indexPhases));
+  if (!laneIds.length && !bucketIds.length && !hasIndexPhases) return lines;
   const minimumRunMs = (trace.final && trace.final.minimumRunMs) || (trace.baseline && trace.baseline.minimumRunMs);
   if (laneIds.length) {
     lines.push(
@@ -613,6 +696,15 @@ function laneTraceComparisonMarkdown(trace, fmt) {
       const excess = baseline == null || final == null ? null : Number((final - baseline).toFixed(3));
       const finalRow = trace.final && trace.final.buckets && trace.final.buckets[bucket];
       lines.push(`| ${bucket} | ${fmt(baseline)} | ${fmt(final)} | ${fmt(excess)} | ${finalRow ? finalRow.longTasks.rawSamples.map(fmt).join(", ") : "n/a"} |`);
+    }
+  }
+  if (hasIndexPhases) {
+    lines.push("", "### Idle Long Tasks by index phase", "", "Each task is classified by its start time relative to the metadata-clean milestone; a task starting exactly at that milestone is post-index.", "", "| Index phase | Baseline median | Final median | Baseline bucket counts (median) | Final bucket counts (median) |", "| --- | ---: | ---: | --- | --- |");
+    for (const phase of ["pre-index", "post-index", "unknown"]) {
+      const before = trace.baseline && trace.baseline.indexPhases && trace.baseline.indexPhases[phase];
+      const after = trace.final && trace.final.indexPhases && trace.final.indexPhases[phase];
+      const describeBuckets = (row) => row ? Object.entries(row.buckets).map(([bucket, stats]) => `${bucket} ${fmt(stats.median)}`).join(", ") || "none" : "n/a";
+      lines.push(`| ${phase} | ${fmt(before && before.longTasks.median)} | ${fmt(after && after.longTasks.median)} | ${describeBuckets(before)} | ${describeBuckets(after)} |`);
     }
   }
   return lines;
@@ -927,13 +1019,13 @@ function launchMatrix(args, snapshot, reportPath, runLabel, pluginRoot = args.pl
     "-a", process.execPath, "--experimental-websocket", profilerPath,
     "--vault", snapshot, "--bob-binary", args.bobBinary, "--executable", args.executable,
     "--output", reportPath,
-    ...(args.backgroundOnly ? ["--background-only", "--idle-ms", String(BACKGROUND_IDLE_MS)] : ["--runs", String(RUNS), "--warmups", String(WARMUPS)]),
+    ...(args.backgroundOnly ? ["--background-only", "--idle-ms", String(args.idleMs)] : ["--runs", String(RUNS), "--warmups", String(WARMUPS)]),
     ...(args.laneTrace ? ["--lane-trace"] : []),
     "--fixture-date", fixtureDate,
     ...(pluginRoot ? ["--plugin-root", pluginRoot] : []),
   ];
   console.log(args.backgroundOnly
-    ? `Starting background profile sample ${runLabel} of ${BACKGROUND_RUNS} (${BACKGROUND_IDLE_MS} ms requested idle).`
+    ? `Starting background profile sample ${runLabel} of ${BACKGROUND_RUNS} (${args.idleMs} ms requested idle).`
     : `Starting full profiler matrix ${runLabel} (${RUNS} measured samples, ${WARMUPS} warmups).`);
   return new Promise((resolve, reject) => {
     let child;
@@ -1139,6 +1231,7 @@ if (require.main === module) {
 
 module.exports = {
   BACKGROUND_IDLE_MS,
+  BACKGROUND_COMPARISON_FIELDS,
   BACKGROUND_RUNS,
   HELP,
   IDENTITY_FIELDS,

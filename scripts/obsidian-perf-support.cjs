@@ -657,6 +657,27 @@ function laneRunTotals(runs) {
     .map(([lane, row]) => [lane, { runs: row.runs, totalMs: roundMs(row.totalMs), maxMs: roundMs(row.maxMs), over50Ms: row.over50Ms }]));
 }
 
+function classifyIndexPhase(tasks, metadataCleanPerfMs) {
+  const hasMilestone = metadataCleanPerfMs != null && Number.isFinite(Number(metadataCleanPerfMs));
+  return (tasks || []).map((task) => ({
+    ...task,
+    // Long Tasks exactly at the metadata-clean timestamp are post-index, using
+    // the same half-open window boundary as the idle Long Task classifier.
+    indexPhase: !hasMilestone ? "unknown" : Number(task.startMs) < Number(metadataCleanPerfMs) ? "pre-index" : "post-index",
+  }));
+}
+
+function indexPhaseCounts(tasks) {
+  const phases = Object.fromEntries(["pre-index", "post-index", "unknown"].map((phase) => [phase, { longTaskCount: 0, byBucket: {} }]));
+  for (const task of tasks || []) {
+    const phase = phases[task.indexPhase] ? task.indexPhase : "unknown";
+    const bucket = typeof task.bucket === "string" && task.bucket ? task.bucket : "unknown";
+    phases[phase].longTaskCount += 1;
+    phases[phase].byBucket[bucket] = (phases[phase].byBucket[bucket] || 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(phases).map(([phase, row]) => [phase, { longTaskCount: row.longTaskCount, byBucket: sortedCounts(Object.entries(row.byBucket)) }]));
+}
+
 // Summarizes one scenario's lane trace for its idle window. `trace` is the
 // renderer's collected state ({ status, reason, runs, windows, droppedRuns,
 // coordinatorReplaced }); `longTasks` are the classified Long Tasks.
@@ -671,16 +692,23 @@ function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_
   const idleTasks = (longTasks || [])
     .filter((task) => task && task.window === windowId && Number(task.durationMs) > 50 && Number.isFinite(Number(task.startMs)))
     .map((task) => ({ window: task.window, startMs: Number(task.startMs), durationMs: Number(task.durationMs) }));
+  const windowBounds = (Array.isArray(trace && trace.windows) ? trace.windows : [])
+    .find((window) => window && window.id === windowId && Number.isFinite(Number(window.startMs)));
+  const cleanRelativeMs = bucketOptions && bucketOptions.indexMetadataCleanMs;
+  const cleanPerfMs = windowBounds && cleanRelativeMs != null && Number.isFinite(Number(cleanRelativeMs))
+    ? Number(windowBounds.startMs) + Number(cleanRelativeMs)
+    : null;
+  const phasedIdleTasks = classifyIndexPhase(idleTasks, cleanPerfMs);
   if (!trace || trace.status !== "active") {
     const reason = trace && LANE_TRACE_UNAVAILABLE_REASONS.includes(trace.reason) ? trace.reason : "not-installed";
     if (!bucketOptions || !bucketOptions.profile) {
-      return { status: "unavailable", reason, window: windowId, minimumRunMs, idle: { longTasks: longTaskStats(idleTasks) } };
+      return { status: "unavailable", reason, window: windowId, minimumRunMs, idle: { longTasks: longTaskStats(idleTasks), indexPhases: indexPhaseCounts(phasedIdleTasks) } };
     }
     const bounds = trace && Array.isArray(trace.windows)
       ? trace.windows.find((window) => window && window.id === windowId && Number.isFinite(Number(window.startMs)) && Number.isFinite(Number(window.endMs)))
       : null;
     const unattributed = idleTasks.map((task) => ({ ...task, lane: null, shortLaneOverlap: false }));
-    const bucketed = bucketIdleLongTasks(unattributed, bucketOptions.profile, bucketOptions.profileStartPerfMs, bucketOptions.knownPluginIds, bucketOptions.scriptOwners, bucketOptions.managedIds);
+    const bucketed = classifyIndexPhase(bucketIdleLongTasks(unattributed, bucketOptions.profile, bucketOptions.profileStartPerfMs, bucketOptions.knownPluginIds, bucketOptions.scriptOwners, bucketOptions.managedIds), cleanPerfMs);
     const byBucket = new Map();
     for (const task of bucketed) {
       const row = byBucket.get(task.bucket) || { longTasks: 0, totalMs: 0, maxMs: 0, sampledMs: 0 };
@@ -706,11 +734,13 @@ function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_
       ...(profileClock ? { profileClock } : {}),
       idle: {
         longTasks: longTaskStats(idleTasks),
+        indexPhases: indexPhaseCounts(bucketed),
         buckets,
         bucketTasks: bucketed.map((task) => ({
           startMs: roundMs(task.startMs),
           durationMs: roundMs(task.durationMs),
           lane: null,
+          indexPhase: task.indexPhase,
           bucket: task.bucket,
           bucketMs: roundMs(task.bucketMs),
           topBuckets: task.topBuckets,
@@ -733,7 +763,7 @@ function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_
   const bucketKnown = bucketOptions ? bucketOptions.knownPluginIds : [];
   const bucketOwners = bucketOptions ? bucketOptions.scriptOwners : new Map();
   const bucketManaged = bucketOptions ? bucketOptions.managedIds : [];
-  const bucketed = bucketIdleLongTasks(attributed, bucketProfile, bucketStart, bucketKnown, bucketOwners, bucketManaged);
+  const bucketed = classifyIndexPhase(bucketIdleLongTasks(attributed, bucketProfile, bucketStart, bucketKnown, bucketOwners, bucketManaged), cleanPerfMs);
   const byBucket = new Map();
   for (const task of bucketed) {
     const row = byBucket.get(task.bucket) || { longTasks: 0, totalMs: 0, maxMs: 0, sampledMs: 0 };
@@ -761,6 +791,7 @@ function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_
     ...(profileClock ? { profileClock } : {}),
     idle: {
       longTasks: longTaskStats(idleTasks),
+      indexPhases: indexPhaseCounts(bucketed),
       laneAttributed: { ...longTaskStats(laneTasks), byLane: sortedCounts(byLane.entries()) },
       unattributed: { ...longTaskStats(otherTasks), shortLaneOverlapCount: otherTasks.filter((task) => task.shortLaneOverlap).length },
       laneRunCount: idleRuns.length,
@@ -770,6 +801,7 @@ function laneTraceSummary(trace, longTasks, windowId, minimumRunMs = LANE_TRACE_
         startMs: roundMs(task.startMs),
         durationMs: roundMs(task.durationMs),
         lane: task.lane,
+        indexPhase: task.indexPhase,
         bucket: task.bucket,
         bucketMs: roundMs(task.bucketMs),
         topBuckets: task.topBuckets,

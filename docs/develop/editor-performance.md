@@ -155,7 +155,7 @@ records provider identities and painted output,
 then checks shared document facts, selection-only updates, viewport movement, and
 decoration reuse. Provider-specific test files remain the source of representative
 output for renderer states that require explicit mail, clock, task, or relation data.
-The validation guide records the CPU measurement method and the separate real-Obsidian
+The [profiler guide](profiler.md) records the CPU measurement method and real-Obsidian
 acceptance commands.
 
 ## Same-harness baseline comparison

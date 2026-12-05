@@ -431,4 +431,89 @@ function laneTraceCollectScript() {
   })()`;
 }
 
-module.exports = { LANE_TRACE_MAX_RUNS, LANE_TRACE_PLUGIN_ID, earlyInjectionScript, laneTraceCollectScript, laneTraceInstallScript };
+// Records readiness changes relative to one background idle window. This is
+// installed before the window starts so readiness reached during startup is
+// not misreported as an in-window milestone. The renderer stores only elapsed
+// milliseconds and nulls; no vault data is inspected or retained.
+function indexMilestoneInstallScript(idleMs, windowId) {
+  const duration = Number(idleMs);
+  const idleWindowId = String(windowId || "all-enabled:idle:idle:0");
+  return `(() => {
+    const state=window.__bobPerf;
+    if(!state) return {status:"unavailable",reason:"profiler-state-missing"};
+    if(state.__bobPerfIndexMilestones) return {status:"active",reason:null};
+    const limit=${JSON.stringify(duration)};
+    const target=${JSON.stringify(idleWindowId)};
+    const milestones={metadataCacheCleanMs:null,dataviewIndexReadyMs:null,tasksWarmMs:null};
+    const seen={metadataCacheClean:false,dataviewIndexReady:false,tasksWarm:false};
+    const app=window.app;
+    const cache=app&&app.metadataCache;
+    const plugins=app&&app.plugins&&app.plugins.plugins||{};
+    const dataview=plugins.dataview||null;
+    const dataviewIndex=dataview&&dataview.index||null;
+    const tasksPlugin=plugins["obsidian-tasks-plugin"]||null;
+    const tasksApi=[tasksPlugin&&tasksPlugin.apiV1,tasksPlugin&&tasksPlugin.api,tasksPlugin].find((api)=>api&&typeof api.getState==="function")||null;
+    const clean=()=>{
+      if(!cache) return false;
+      try { return typeof cache.isCacheClean==="function"?cache.isCacheClean()===true:cache.inProgressTaskCount===0; }
+      catch { return false; }
+    };
+    const dataviewReady=()=>{
+      try { return Boolean(dataviewIndex&&dataviewIndex.initialized===true); }
+      catch { return false; }
+    };
+    const tasksWarm=()=>{
+      try { return Boolean(tasksApi&&tasksApi.getState()==="Warm"); }
+      catch { return false; }
+    };
+    // These values may already be ready when monitoring begins. In that case
+    // their transition predates the idle window and the report must keep null.
+    seen.metadataCacheClean=clean();
+    seen.dataviewIndexReady=dataviewReady();
+    seen.tasksWarm=tasksWarm();
+    const mark=(name,key,ready)=>{
+      if(seen[name]||!ready) return;
+      seen[name]=true;
+      let idle=null;
+      for(let i=state.windows.length-1;i>=0;i--){if(state.windows[i]&&state.windows[i].id===target){idle=state.windows[i];break;}}
+      const now=performance.now();
+      if(idle&&Number.isFinite(Number(idle.startMs))){
+        const elapsed=now-Number(idle.startMs);
+        if(elapsed>=0&&elapsed<limit) milestones[key]=Number(elapsed.toFixed(3));
+      }
+    };
+    const refs=[];
+    if(cache&&typeof cache.on==="function"){
+      try { refs.push([cache,cache.on("resolved",()=>mark("metadataCacheClean","metadataCacheCleanMs",clean()))]); } catch {}
+      if(dataview){
+        try { refs.push([cache,cache.on("dataview:index-ready",()=>mark("dataviewIndexReady","dataviewIndexReadyMs",true))]); } catch {}
+      }
+    }
+    const timer=window.setInterval(()=>{
+      mark("metadataCacheClean","metadataCacheCleanMs",clean());
+      mark("dataviewIndexReady","dataviewIndexReadyMs",dataviewReady());
+      mark("tasksWarm","tasksWarmMs",tasksWarm());
+    },200);
+    const tracker={milestones,timer,refs};
+    state.__bobPerfIndexMilestones=tracker;
+    return {status:"active",reason:null};
+  })()`;
+}
+
+function indexMilestoneCollectScript() {
+  return `(() => {
+    const state=window.__bobPerf;
+    const tracker=state&&state.__bobPerfIndexMilestones;
+    if(!tracker) return {metadataCacheCleanMs:null,dataviewIndexReadyMs:null,tasksWarmMs:null};
+    try { window.clearInterval(tracker.timer); } catch {}
+    for(const [emitter,ref] of tracker.refs||[]){try{if(emitter&&typeof emitter.offref==="function") emitter.offref(ref);}catch{}}
+    state.__bobPerfIndexMilestones=null;
+    return {
+      metadataCacheCleanMs:tracker.milestones.metadataCacheCleanMs,
+      dataviewIndexReadyMs:tracker.milestones.dataviewIndexReadyMs,
+      tasksWarmMs:tracker.milestones.tasksWarmMs,
+    };
+  })()`;
+}
+
+module.exports = { LANE_TRACE_MAX_RUNS, LANE_TRACE_PLUGIN_ID, earlyInjectionScript, indexMilestoneCollectScript, indexMilestoneInstallScript, laneTraceCollectScript, laneTraceInstallScript };

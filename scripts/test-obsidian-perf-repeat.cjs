@@ -49,7 +49,7 @@ function makeReport() {
       toolSourceSha256: "tool-sha",
       managedBuildHashes: { "ledger-tools": { main: "build-sha" } },
     },
-    configuration: { measurementRuns: 10, warmups: 3 },
+    configuration: { measurementRuns: 10, warmups: 3, idleWindowMs: 70_000 },
     scenarios: [
       makeScenario("all-enabled"),
       makeScenario("without-metadata-menu-and-copy-chips"),
@@ -75,6 +75,11 @@ function makeBackgroundReport(runNumber) {
     rendererReloadToPluginsReadyMs: 200 + runNumber,
     idleWindowRequestedMs: 70_000,
     idleWindowActualMs: 70_010 + runNumber,
+    indexMilestones: {
+      metadataCacheCleanMs: runNumber * 1000,
+      dataviewIndexReadyMs: runNumber === 1 ? null : runNumber * 2000,
+      tasksWarmMs: runNumber * 3000,
+    },
     startupCpuAttribution: [{ selfTimeMs: 10 + runNumber }],
     censusReloadCpuAttribution: [{ selfTimeMs: 20 + runNumber }],
     idleCpuAttribution: [{ selfTimeMs: 30 + runNumber }],
@@ -98,6 +103,12 @@ test("background repeat CLI selects five focused samples and a full idle minute"
   assert.equal(args.fixtureDate, "2026-12-01");
   assert.equal(repeat.BACKGROUND_RUNS, 5);
   assert.equal(repeat.BACKGROUND_IDLE_MS, 70000);
+  const longer = repeat.parseArgs(["-g", "-i", "120000", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]);
+  assert.equal(longer.idleMs, 120000);
+  assert.throws(() => repeat.parseArgs(["-i", "120000", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]), /requires --background-only/u);
+  assert.throws(() => repeat.parseArgs(["-g", "-i", "120001", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]), /no greater than 120000/u);
+  assert.ok(repeat.IDENTITY_FIELDS.includes("configuration.idleWindowMs"));
+  assert.ok(repeat.BACKGROUND_COMPARISON_FIELDS.includes("configuration.idleWindowMs"));
   assert.match(repeat.HELP, /five focused samples/u);
   assert.match(repeat.HELP, /--background-only/u);
   const compared = repeat.parseArgs(["-g", "-p", "/baseline", "-c", "/final", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]);
@@ -122,6 +133,7 @@ test("repeat identity requires matching source, config, executable, tool, and ma
   const second = makeReport();
   const identity = repeat.assertComparableReports(first, second);
   assert.equal(identity["input.fingerprint"], "input-sha");
+  assert.equal(Object.hasOwn(identity, "configuration.idleWindowMs"), false, "background window identity does not change gesture matrices");
   second.provenance.bobExecutableSha256 = "different-bob";
   assert.throws(() => repeat.assertComparableReports(first, second), /bobExecutableSha256/);
 });
@@ -158,6 +170,11 @@ test("background aggregate records medians, maximum p95, raw samples, identity, 
   assert.match(aggregate.measurements.coldStartupMs.p95Definition, /maximum/u);
   assert.deepEqual(aggregate.measurements.idleCpuSelfTimeMs.rawSamples, [31, 32, 33, 34, 35]);
   assert.deepEqual(aggregate.measurements.longTaskCount.rawSamples, [1, 2, 3, 4, 5]);
+  assert.equal(aggregate.indexMilestones.metadataCacheCleanMs.median, 3000);
+  assert.equal(aggregate.indexMilestones.metadataCacheCleanMs.p95, 5000);
+  assert.equal(aggregate.indexMilestones.metadataCacheCleanMs.insideWindowSampleCount, 5);
+  assert.equal(aggregate.indexMilestones.dataviewIndexReadyMs.insideWindowSampleCount, 4);
+  assert.deepEqual(aggregate.indexMilestones.dataviewIndexReadyMs.rawSamples, [null, 4000, 6000, 8000, 10000]);
   assert.equal(aggregate.measurements.idleCpuMsPerActualSecond.sampleCount, 5);
   assert.equal(Object.values(aggregate.privacy).every((value) => value === false), true);
   const markdown = repeat.backgroundMarkdown(aggregate);
@@ -165,6 +182,8 @@ test("background aggregate records medians, maximum p95, raw samples, identity, 
   assert.match(markdown, /Gesture measurements were not requested/u);
   assert.match(markdown, /101, 102, 103, 104, 105/u);
   assert.match(markdown, /main\.js SHA-256/u);
+  assert.match(markdown, /Index milestones \(milliseconds from idle-window start\)/u);
+  assert.match(markdown, /\| metadataCacheCleanMs \| 3000 \| 5000 \| 5 \| 1000, 2000, 3000, 4000, 5000 \|/u);
   assert.doesNotThrow(() => repeat.assertNoPrivateData(JSON.stringify(aggregate) + markdown, ["/private/vault", "SENTINEL_PRIVATE_NOTE_TEXT"]));
 });
 
@@ -183,11 +202,14 @@ test("matched background comparison shares frozen input and reports median chang
   assert.equal(comparison.baselinePluginSha, "source-sha");
   assert.equal(comparison.finalPluginSha, "final-sha");
   assert.equal(comparison.measurements.coldStartupMs.medianDeltaPercent, -49.51);
+  assert.equal(comparison.indexMilestones.baseline.metadataCacheCleanMs.median, 3000);
+  assert.equal(comparison.indexMilestones.final.metadataCacheCleanMs.p95, 5000);
   assert.equal(comparison.operationBudgets.oneSharedMinuteTimer, true);
   const markdown = repeat.backgroundComparisonMarkdown(comparison);
   assert.match(markdown, /Plugin background matched comparison/u);
   assert.match(markdown, /Deterministic operation budgets/u);
   assert.match(markdown, /source-sha/u);
+  assert.match(markdown, /Baseline samples inside window/u);
   assert.equal(repeat.pluginSelfTime([{ bucket: "plugin:bob-ledger-tools", selfTimeMs: 4 }, { bucket: "unknown", selfTimeMs: 1 }], "bob-ledger-tools"), 4);
 });
 
@@ -200,6 +222,15 @@ test("background comparison rejects incomplete, mismatched, or gesture-bearing s
   const gestures = reports.map((report) => structuredClone(report));
   gestures[0].scenarios[0].operations.status = "completed";
   assert.throws(() => repeat.assertComparableBackgroundReports(gestures), /contains gesture coverage/u);
+  const control = repeat.aggregateBackgroundReports(reports, {});
+  const longer = reports.map((report) => {
+    const copy = structuredClone(report);
+    copy.configuration.idleWindowMs = 120_000;
+    copy.scenarios[0].startup.idleWindowRequestedMs = 120_000;
+    return copy;
+  });
+  const longerAggregate = repeat.aggregateBackgroundReports(longer, {});
+  assert.throws(() => repeat.backgroundComparisonReport(control, longerAggregate), /configuration\.idleWindowMs/u);
 });
 
 test("repeat cleanup reaps child processes and removes its marked private root", async (t) => {
@@ -414,7 +445,13 @@ test("matched comparison records per-bucket medians and excess on synthetic samp
   const makeBucketedReport = (runNumber, memoCount, obsidianCount, sha = "source-sha") => {
     const report = makeTracedBackgroundReport(runNumber);
     report.provenance.pluginSourceSha = sha;
-    report.scenarios[0].laneTrace = withBuckets(runNumber, memoCount, obsidianCount);
+    const trace = withBuckets(runNumber, memoCount, obsidianCount);
+    trace.idle.indexPhases = {
+      "pre-index": { longTaskCount: memoCount, byBucket: memoCount ? { "bob-ledger-tools:memo": memoCount } : {} },
+      "post-index": { longTaskCount: obsidianCount, byBucket: obsidianCount ? { obsidian: obsidianCount } : {} },
+      unknown: { longTaskCount: 0, byBucket: {} },
+    };
+    report.scenarios[0].laneTrace = trace;
     return report;
   };
   const baselineCounts = [2, 0, 2, 0, 2];
@@ -427,11 +464,15 @@ test("matched comparison records per-bucket medians and excess on synthetic samp
   assert.deepEqual(baseline.laneTrace.buckets["bob-ledger-tools:memo"].longTasks.rawSamples, [2, 0, 2, 0, 2]);
   assert.equal(final.laneTrace.buckets["bob-ledger-tools:memo"].longTasks.median, 0);
   assert.equal(final.laneTrace.buckets.obsidian.longTasks.median, 3);
+  assert.equal(final.laneTrace.indexPhases["post-index"].longTasks.median, 3);
+  assert.equal(final.laneTrace.indexPhases["post-index"].buckets.obsidian.median, 3);
   const comparison = repeat.backgroundComparisonReport(baseline, final);
   const markdown = repeat.backgroundComparisonMarkdown(comparison);
   assert.match(markdown, /Subsystem buckets \(per-bucket Long Task medians and excess\)/u);
   assert.match(markdown, /\| bob-ledger-tools:memo \| 2 \| 0 \| -2 \| 0, 0, 0, 0, 0 \|/u);
   assert.match(markdown, /\| obsidian \| 1 \| 3 \| 2 \| 3, 3, 3, 3, 3 \|/u);
+  assert.match(markdown, /Idle Long Tasks by index phase/u);
+  assert.match(markdown, /\| post-index \| 1 \| 3 \| obsidian 1 \| obsidian 3 \|/u);
   const aggregateMarkdown = repeat.backgroundMarkdown(final);
   assert.match(aggregateMarkdown, /### Subsystem buckets/u);
   assert.match(aggregateMarkdown, /\| bob-ledger-tools:memo \| 0 \| 0, 0, 0, 0, 0 \|/u);

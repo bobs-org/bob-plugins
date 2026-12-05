@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { CdpClient, freePort, seedProfileVault } = require("./obsidian-startup-smoke.cjs");
 const support = require("./obsidian-perf-support.cjs");
-const { earlyInjectionScript, laneTraceCollectScript, laneTraceInstallScript } = require("./obsidian-perf-instrumentation.cjs");
+const { earlyInjectionScript, indexMilestoneCollectScript, indexMilestoneInstallScript, laneTraceCollectScript, laneTraceInstallScript } = require("./obsidian-perf-instrumentation.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
 let activePluginRoot = repoRoot;
@@ -2328,6 +2328,10 @@ function makeMarkdown(report) {
     }
     const indexWait = Number.isFinite(scenario.startup.metadataIndexWaitMs) ? ` Untimed metadata-index wait before the first gesture: ${fmt(scenario.startup.metadataIndexWaitMs)} ms.` : "";
     lines.push("", `Startup: ${fmt(scenario.startup.coldProcessLaunchMs)} ms cold process; ${fmt(scenario.startup.rendererReloadToPluginsReadyMs)} ms census reload. Idle window: ${fmt(scenario.startup.idleWindowRequestedMs)} ms requested, ${fmt(scenario.startup.idleWindowActualMs)} ms actual.${indexWait}`, "", `Instrumentation incomplete: ${scenario.instrumentation.incomplete.join(", ") || "none"}.`, "");
+    if (scenario.startup.indexMilestones) {
+      const milestone = scenario.startup.indexMilestones;
+      lines.push("Index milestones relative to idle-window start (ms):", `- Metadata cache clean: ${fmt(milestone.metadataCacheCleanMs)}.`, `- Dataview index ready: ${fmt(milestone.dataviewIndexReadyMs)}.`, `- Tasks Warm: ${fmt(milestone.tasksWarmMs)}.`, "");
+    }
     if (scenario.laneTrace) lines.push(...laneTraceMarkdown(scenario.laneTrace));
   }
   return `${lines.join("\n")}\n`;
@@ -2337,6 +2341,19 @@ function laneTraceMarkdown(trace) {
   const idle = trace.idle || {};
   const longTasks = idle.longTasks || { count: 0, totalMs: 0, maxMs: 0 };
   const lines = ["### Lane trace (idle window)", ""];
+  const phases = idle.indexPhases || {};
+  const phaseNames = ["pre-index", "post-index", "unknown"];
+  if (phaseNames.some((phase) => phases[phase])) {
+    lines.push("Long Tasks are classified by start time against the metadata-clean milestone; a task starting exactly at the milestone is post-index.", "", "| Index phase | Long Tasks |", "| --- | ---: |");
+    for (const phase of phaseNames) lines.push(`| ${phase} | ${(phases[phase] && phases[phase].longTaskCount) || 0} |`);
+    lines.push("", "| Index phase | Subsystem bucket | Long Tasks |", "| --- | --- | ---: |");
+    for (const phase of phaseNames) {
+      const buckets = Object.entries((phases[phase] && phases[phase].byBucket) || {});
+      if (buckets.length) for (const [bucket, count] of buckets) lines.push(`| ${phase} | ${bucket} | ${count} |`);
+      else lines.push(`| ${phase} | — | 0 |`);
+    }
+    lines.push("");
+  }
   if (trace.status !== "active") {
     lines.push(`Lane trace unavailable (${trace.reason || "unknown"}). Idle Long Tasks: ${longTasks.count} (${fmt(longTasks.totalMs)} ms total, ${fmt(longTasks.maxMs)} ms max); none can be attributed to lanes.`, "");
     if (trace.profileClock) {
@@ -2607,13 +2624,16 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     // collection then reports it unavailable instead of failing the profile.
     if (laneTrace) { try { await evaluate(client, laneTraceInstallScript()); } catch {} }
     const idleWindowId = `${scenarioId}:idle:idle:0`;
+    if (backgroundOnly) await evaluate(client, indexMilestoneInstallScript(idleMs, idleWindowId));
     const idleProfileStartPerfMs = await evaluate(client, "performance.now()");
     await cpuProfileStart(client);
     const idleWindowStartedAt = Date.now();
     await markWindow(client, idleWindowId);
     await sleep(idleMs);
     const idleWindowActualMs = Date.now() - idleWindowStartedAt;
+    if (backgroundOnly) await markWindow(client, "after-idle");
     profiles.push(await cpuProfileStop(client, scenarioId, "idle", { phase: "idle", sampleIndex: 0, knownPluginIds: loadedPluginIds, scriptOwners: instrumentationScriptOwners, profileStartPerfMs: idleProfileStartPerfMs }));
+    const indexMilestones = backgroundOnly ? await evaluate(client, indexMilestoneCollectScript()) : null;
     let metadataIndexWaitMs = null;
     const gesturePhase = await runGesturePhase(backgroundOnly, async () => {
       metadataIndexWaitMs = await waitForMetadataIndex(client);
@@ -2670,6 +2690,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
         idleWindowMs: idleMs,
         idleWindowRequestedMs: idleMs,
         idleWindowActualMs,
+        ...(backgroundOnly ? { indexMilestones } : {}),
         startupCpuAttribution: startupProfile.attribution,
         censusReloadCpuAttribution: reloadProfile.attribution,
         idleCpuAttribution: profiles.find((profile) => profile.window === "idle")?.attribution || [],
@@ -2688,6 +2709,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
           return support.laneTraceSummary(laneTraceState, stateLongTasks, idleWindowId, support.LANE_TRACE_MIN_RUN_MS, {
             profile: idleProfile ? idleProfile.rawProfile : null,
             profileStartPerfMs: idleProfile ? idleProfile.profileStartPerfMs : null,
+            indexMetadataCleanMs: indexMilestones && indexMilestones.metadataCacheCleanMs,
             knownPluginIds: loadedPluginIds,
             scriptOwners: instrumentationScriptOwners,
             managedIds,

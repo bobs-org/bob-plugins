@@ -2,6 +2,8 @@
   path: architecture.md
 - title: Editor performance
   path: editor-performance.md
+- title: Real Obsidian profiler
+  path: profiler.md
 - title: Validation
   path: validation.md
 - title: Cross-plugin APIs

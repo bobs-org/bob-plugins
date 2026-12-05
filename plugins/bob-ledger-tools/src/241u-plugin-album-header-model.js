@@ -148,13 +148,21 @@ function albumHeaderOptionalNumber(value) {
 function albumHeaderChoiceModel(choice) {
   if (!choice || typeof choice !== "object") {
     const label = String(choice || "");
-    return { value: "", label, count: null };
+    return { value: "", label, count: null, parent: null };
   }
-  return {
+  const parent = typeof choice.parent === "string" && choice.parent.trim()
+    ? choice.parent.trim()
+    : null;
+  const modeled = {
     value: String(choice.value || ""),
     label: String(choice.label ?? choice.value ?? ""),
     count: albumHeaderOptionalCount(choice.count),
+    parent,
   };
+  if (typeof choice.description === "string" && choice.description) {
+    modeled.description = choice.description;
+  }
+  return modeled;
 }
 
 function albumHeaderFieldModel(field) {

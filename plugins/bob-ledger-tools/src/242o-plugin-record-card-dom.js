@@ -272,6 +272,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
     } else {
       row.setAttribute("aria-selected", "false");
     }
+    const filtering = Boolean(options && String(options.filter || "").trim());
+    if (!filtering && Number.isInteger(choice.depth) && choice.depth > 0) {
+      row.setAttribute("data-depth", String(choice.depth));
+      row.setAttribute("style", `--bob-choice-depth: ${choice.depth}`);
+    }
     if (choice.code) {
       const badge = recordCardEl(doc, "kbd", "bob-record-card-choice-badge");
       const typed = prefix && String(choice.code).startsWith(prefix) ? prefix : "";
@@ -284,6 +289,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
         recordCardText(badge, String(choice.code));
       }
       row.appendChild(badge);
+    }
+    if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
+      const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
+      recordCardText(crumb, `${choice.ancestorLabels.join(" › ")} ›`);
+      row.appendChild(crumb);
     }
     const label = recordCardEl(doc, "span", "bob-record-card-choice-label");
     recordCardText(label, choice.label || choice.value);

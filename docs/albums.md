@@ -194,8 +194,13 @@ repaints instead of retrying, keeping the retained draft unconfirmed and
 never silently rebasing it. Saved-local post-sync failures offer **Retry
 sync**, which runs only `bob vault-sync` and never replays the mutation.
 Defaults and numeric bounds edit through typed inputs with explicit Unset,
-and choice edits change label and emoji while stored values stay fixed. Choice
-edit/add and each initial choice in a new choices field use the shared Emoji
+and choice edits change label and emoji while stored values stay fixed.
+Choices display nested. Each single-value choice has a Parent action (`p`): a
+picker that excludes the choice itself and its descendants and offers **No
+parent**. Confirming dry-runs `bob albums update` and paints the `tracks`
+consequence (old → new breadcrumb, moved pages, rewritten pages). Enter
+applies it through the guarded update path; Esc, `q`, and Ctrl+`[` close the
+picker. Choice edit/add and each initial choice in a new choices field use the shared Emoji
 Slot: the dashed ☻ tile left of the label is the emoji box; click
 it, or Tab to it and type to search. An empty slot shows its hint below. Search
 filters as you type; an empty query offers label matches, album emoji,
@@ -269,7 +274,8 @@ The editor is keyboard-first with visible button equivalents for every
 gesture (on the hint strip, or under `⋯`): `↑`/`↓` (or `j`/`k`, `←`/`→`
 across choices) move selection, `Enter` edits the selected row or saves a
 pending arrangement (latching while that revision's preview is pending),
-`a` adds a field, `c` adds a choice, `!` and `s` stage required/suggest
+`a` adds a field, `c` adds a choice, `p` opens the Parent picker on a selected
+choice, `!` and `s` stage required/suggest
 toggles, `w` stages walking records by the selected single-value choices
 field, or unsets it on the current walk field, `Ctrl+J`/`Ctrl+K` jump to
 the next/previous field (from a chip,

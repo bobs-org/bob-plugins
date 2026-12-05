@@ -50,6 +50,28 @@ function recordSheetBindHover(node, options, linktext) {
   });
 }
 
+function recordSheetPaintChipCrumbs(host, doc, chip) {
+  if (!host) return;
+  const ancestors = Array.isArray(chip?.ancestors) ? chip.ancestors : [];
+  const label = chip?.label || chip?.text || "";
+  if (!ancestors.length) {
+    recordSheetText(host, chip?.text || label);
+    return;
+  }
+  try { while (host.firstChild) host.removeChild(host.firstChild); } catch (_) {}
+  for (const crumb of ancestors) {
+    const bit = recordSheetEl(doc, "span", "bob-record-sheet-chip-crumb");
+    recordSheetText(bit, crumb);
+    if (bit) host.appendChild(bit);
+    const sep = recordSheetEl(doc, "span", "bob-record-sheet-chip-sep");
+    recordSheetText(sep, " › ");
+    if (sep) host.appendChild(sep);
+  }
+  const name = recordSheetEl(doc, "span", "bob-record-sheet-chip-label");
+  recordSheetText(name, label);
+  if (name) host.appendChild(name);
+}
+
 function recordSheetRenderLink(parent, doc, span, options) {
   const href = span.link ? (span.link.href || span.link.target) : span.href;
   const node = doc && typeof doc.createElement === "function" ? doc.createElement("a") : recordSheetEl(doc, "a", "internal-link");
@@ -57,7 +79,11 @@ function recordSheetRenderLink(parent, doc, span, options) {
   node.setAttribute?.("class", "internal-link bob-record-sheet-link");
   node.setAttribute?.("href", href || "");
   node.setAttribute?.("data-href", href || "");
-  recordSheetText(node, span.text || href || "");
+  if (Array.isArray(span.ancestors) && span.ancestors.length) {
+    recordSheetPaintChipCrumbs(node, doc, span);
+  } else {
+    recordSheetText(node, span.text || href || "");
+  }
   const open = (event) => options?.handlers?.openPath?.(href, event);
   node.addEventListener?.("click", (event) => {
     event.preventDefault?.();
@@ -100,7 +126,11 @@ function recordSheetRenderSpans(parent, doc, spans, options) {
             : "";
     if (span.kind === "chip" || span.kind === "number" || span.kind === "mono" || span.kind === "date") {
       const node = recordSheetEl(doc, "span", cls);
-      recordSheetText(node, span.text || "");
+      if (span.kind === "chip" && Array.isArray(span.ancestors) && span.ancestors.length) {
+        recordSheetPaintChipCrumbs(node, doc, span);
+      } else {
+        recordSheetText(node, span.text || "");
+      }
       if (node) parent.appendChild(node);
       continue;
     }
@@ -135,7 +165,14 @@ function recordSheetRenderChips(parent, doc, chips, options, openKey, openLabel)
     if (!node) continue;
     if (isWalk) node.setAttribute?.("title", recordSheetWalkChipTitle(walkLabel));
     if (chip.link) {
-      recordSheetRenderLink(node, doc, { text: chip.text, link: chip.link }, options);
+      recordSheetRenderLink(node, doc, {
+        text: chip.text,
+        label: chip.label,
+        ancestors: chip.ancestors,
+        link: chip.link,
+      }, options);
+    } else if (Array.isArray(chip.ancestors) && chip.ancestors.length) {
+      recordSheetPaintChipCrumbs(node, doc, chip);
     } else {
       recordSheetText(node, chip.text || "");
     }

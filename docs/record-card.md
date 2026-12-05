@@ -131,7 +131,9 @@ The card is a labelled group, *Record: Title*, with paper material and a
 sheet tile. The kicker is `RECORD · <Album title link> · <noun>`. The title
 is the frontmatter `title` (trimmed), then the first H1, then the file stem,
 in page-title styling. Title text is rendered literally. Schema fields then
-follow in declaration order. Choice values are chips; a chip for a tracked
+follow in declaration order. Choice values are chips; a nested choice chip
+reads muted ancestors then the choice (`🧱 What is SASE? › 📜 Prompt language
+(macros)`). A chip for a tracked
 Choices field links to its track, landing on this record's sanitized H2 from
 the track's metadata cache (falling back to the raw title only when the cache
 is not ready), while the chip padding keeps the edit-stage binding; dates use today /
@@ -207,6 +209,9 @@ preview through a 250ms debounced dry run; Enter stays latched until a
 current preview succeeds, then applies exactly once.
 
 Digits here pick a choice; on the album card editor they jump to field N.
+The choices picker lists the outline in pre-order with depth indentation and
+the usual padded digit codes. A filtered match shows its ancestor breadcrumb
+dimmed and skips indent.
 
 ### Browse keys
 

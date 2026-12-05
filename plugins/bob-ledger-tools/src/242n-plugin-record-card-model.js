@@ -182,10 +182,25 @@ function recordCardChoiceList(field, reportField) {
     const count = modeled && modeled.count != null
       ? modeled.count
       : (choice && Number.isInteger(choice.count) ? choice.count : null);
-    return { value, label, count };
+    const parent = modeled && modeled.parent != null
+      ? modeled.parent
+      : (choice && choice.parent != null ? choice.parent : null);
+    return { value, label, count, parent };
   }).filter((choice) => choice.value);
-  const width = Math.max(1, String(rows.length || 1).length);
-  return rows.map((choice, index) => ({
+  const list = field && field.list === true;
+  const outline = typeof albumChoiceOutline === "function"
+    ? albumChoiceOutline(rows, { list })
+    : null;
+  const ordered = outline && outline.ok && Array.isArray(outline.nodes)
+    ? outline.nodes.map((node) => {
+      const choice = rows.find((row) => row.value === node.key);
+      return choice
+        ? { ...choice, depth: node.depth, ancestorLabels: node.ancestorLabels || [] }
+        : null;
+    }).filter(Boolean)
+    : rows.map((choice) => ({ ...choice, depth: 0, ancestorLabels: [] }));
+  const width = Math.max(1, String(ordered.length || 1).length);
+  return ordered.map((choice, index) => ({
     ...choice,
     schemaIndex: index,
     code: String(index + 1).padStart(width, "0"),
@@ -207,8 +222,10 @@ function recordCardFilterChoices(choices, filter, prefix = "") {
   return rows.filter((choice) => {
     if (codePrefix && !String(choice.code || "").startsWith(codePrefix)) return false;
     if (!text) return true;
-    return String(choice.label || "").toLowerCase().includes(text)
-      || String(choice.value || "").toLowerCase().includes(text);
+    if (String(choice.label || "").toLowerCase().includes(text)
+      || String(choice.value || "").toLowerCase().includes(text)) return true;
+    return (Array.isArray(choice.ancestorLabels) ? choice.ancestorLabels : [])
+      .some((label) => String(label || "").toLowerCase().includes(text));
   });
 }
 

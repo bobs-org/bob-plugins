@@ -64,6 +64,7 @@ try {
       recordCardNumberHint,
       recordCardStageHintText,
       recordCardPaintRow,
+      recordCardPaintChoices,
       recordCardPaintTypedStage,
       albumYamlExcursionOwnPath,
       RecordCardModal,

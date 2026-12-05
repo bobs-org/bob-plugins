@@ -28,6 +28,13 @@ function albumSchemaTrackPath(fieldKey, valueKey, options) {
   }
 }
 
+function albumSchemaPaintChoiceDepth(chip, choice) {
+  if (!chip || !Number.isInteger(choice?.depth)) return chip;
+  try { chip.setAttribute("data-depth", String(choice.depth)); } catch (_) {}
+  try { chip.setAttribute("style", `--bob-choice-depth: ${choice.depth}`); } catch (_) {}
+  return chip;
+}
+
 function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
   const trackPath = albumSchemaTrackPath(fieldKey, choice && choice.value, options);
   const openPath = options && options.handlers && typeof options.handlers.openPath === "function"
@@ -40,6 +47,7 @@ function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
     chip.setAttribute("data-href", trackPath);
     chip.setAttribute("title", `Open ${choice.display || choice.label || ""} track`);
     notebookSetText(chip, choice.display || choice.label || "");
+    albumSchemaPaintChoiceDepth(chip, choice);
     chip.addEventListener("click", (event) => {
       try { event?.preventDefault?.(); } catch (_) {}
       try { openPath(trackPath, event); } catch (_) {}
@@ -56,7 +64,7 @@ function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
   }
   const chip = notebookCreateEl(doc, "span", "bob-album-schema-choice");
   notebookSetText(chip, choice.display || choice.label || "");
-  return chip;
+  return albumSchemaPaintChoiceDepth(chip, choice);
 }
 
 function albumSchemaPaintField(doc, field, options) {

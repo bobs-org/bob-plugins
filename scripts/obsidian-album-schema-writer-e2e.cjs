@@ -148,6 +148,21 @@ function runBobSync(bobBin, vaultDir) {
   return runBob(bobBin, vaultDir, ["albums", "sync", "-f", "json"]);
 }
 
+function assertSyncReport(result, label) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(String(result.stdout || ""));
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || parsed.command !== "sync") {
+    fail(
+      `${label}: status=${result.status} stderr=${String(result.stderr || "").slice(0, 300)} stdout=${String(result.stdout || "").slice(0, 300)}`,
+    );
+  }
+  return parsed;
+}
+
 function runJson(bobBin, vaultDir, args, stdin) {
   const result = runBob(bobBin, vaultDir, args, stdin);
   let parsed = null;
@@ -220,7 +235,8 @@ function check(shaped, label) {
   if (!shaped.ok) fail(`${label}: ${shaped.reason}`);
 }
 
-async function selfTest() {
+async function selfTest(options = {}) {
+  const reparentOnly = Boolean(options.reparentOnly);
   const bobBin = process.env.BOB_BIN ? path.resolve(process.env.BOB_BIN) : "";
   if (!bobBin) {
     process.stdout.write("UNRUN: offline schema-writer self-test skipped real-bob assertions (set BOB_BIN)\n");
@@ -516,6 +532,58 @@ async function selfTest() {
     }
     if (commitCount() !== stableCommits) fail("no-op/refusal paths must not commit");
 
+    // Reparent a used choice, sync, and see the track page move.
+    const eatNow = albumFingerprint(bobBin, vaultDir, "eat");
+    const nestPreview = preview("eat", {
+      schema_version: 1,
+      expect: eatNow.fingerprint,
+      ops: [{ op: "choice.set", field: "status", value: "liked", set: { parent: "to_try" } }],
+    });
+    if (nestPreview.parsed.ok !== true) {
+      fail(`reparent preview must succeed: ${JSON.stringify(nestPreview.parsed.error)}`);
+    }
+    const tracks = Array.isArray(nestPreview.parsed.tracks) ? nestPreview.parsed.tracks : [];
+    const statusTracks = tracks.find((item) => item && item.field === "status") || tracks[0];
+    if (!statusTracks) fail(`reparent preview must include tracks: ${JSON.stringify(nestPreview.parsed)}`);
+    const likedMove = (Array.isArray(statusTracks.moves) ? statusTracks.moves : [])
+      .find((item) => item && item.key === "liked");
+    if (!likedMove) fail(`reparent preview must move liked: ${JSON.stringify(statusTracks)}`);
+    if (!String(likedMove.to || "").includes("to_try/liked")) {
+      fail(`nested track path must include to_try/liked, got ${likedMove.to}`);
+    }
+    const nestApply = update("eat", {
+      schema_version: 1,
+      expect: eatNow.fingerprint,
+      ops: [{ op: "choice.set", field: "status", value: "liked", set: { parent: "to_try" } }],
+    });
+    if (nestApply.parsed.ok !== true) {
+      fail(`reparent apply must succeed: ${JSON.stringify(nestApply.parsed.error)}`);
+    }
+    const nestedSync = runBobSync(bobBin, vaultDir);
+    assertSyncReport(nestedSync, "nested tracks sync");
+    const nestedPath = path.join(vaultDir, "eat/tracks/status/to_try/liked.md");
+    const rootPath = path.join(vaultDir, "eat/tracks/status/liked.md");
+    if (!fs.existsSync(nestedPath)) fail("sync must create the nested liked track page");
+    if (fs.existsSync(rootPath)) fail("sync must move liked off the root track path");
+    const eatNested = albumFingerprint(bobBin, vaultDir, "eat");
+    const clearApply = update("eat", {
+      schema_version: 1,
+      expect: eatNested.fingerprint,
+      ops: [{ op: "choice.set", field: "status", value: "liked", set: { parent: null } }],
+    });
+    if (clearApply.parsed.ok !== true) {
+      fail(`clear parent apply must succeed: ${JSON.stringify(clearApply.parsed.error)}`);
+    }
+    const clearSync = runBobSync(bobBin, vaultDir);
+    assertSyncReport(clearSync, "restored tracks sync");
+    if (!fs.existsSync(rootPath)) fail("clearing parent must restore the root liked track");
+    if (fs.existsSync(nestedPath)) fail("clearing parent must remove the nested liked track");
+    if (reparentOnly) {
+      const version = spawnSync(bobBin, ["--version"], { encoding: "utf8", timeout: 10_000 });
+      process.stdout.write(`offline schema-writer reparent complete (BOB_BIN=${bobBin}; ${String(version.stdout || version.stderr || "").trim()})\n`);
+      return;
+    }
+
     // Typed semantics: 0 distinct from absent, unset removes the key, list
     // and text defaults write distinctly, invalid defaults refuse.
     const typedBefore = typed.fingerprint;
@@ -719,7 +787,10 @@ function relabeledOk({ result, parsed }) {
 }
 
 function main(argv) {
-  const args = album.parseArgs(argv);
+  const list = Array.isArray(argv) ? argv.slice() : [];
+  const reparentOnly = list.includes("--reparent-only");
+  const args = album.parseArgs(list.filter((token) => token !== "--reparent-only"));
+  args.reparentOnly = reparentOnly;
   if (args.help) {
     process.stdout.write(
       [
@@ -731,12 +802,13 @@ function main(argv) {
         "Options:",
         "  -h, --help          Print this help and exit",
         "  -s, --self-test     Run offline checks (no Obsidian needed)",
+        "      --reparent-only With --self-test, stop after nested-track reparent",
       ].join("\n") + "\n",
     );
     return;
   }
   if (args.selfTest) {
-    return selfTest();
+    return selfTest({ reparentOnly: args.reparentOnly });
   }
   fail("no CDP walkthrough here: real-Obsidian schema-card proof lives in scripts/obsidian-album-ui-e2e.cjs; rerun with -s/--self-test");
 }

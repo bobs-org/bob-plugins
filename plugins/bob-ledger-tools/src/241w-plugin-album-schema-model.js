@@ -84,6 +84,31 @@ function albumHeaderPresentField(field, model) {
   // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
   // owns the write path, so neither flag queues an op.
   const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
+  const rawChoices = (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
+    ...choice,
+    display: albumHeaderChoiceDisplay(choice),
+  }));
+  let choices = rawChoices;
+  let hasNesting = false;
+  if (typeof albumChoiceOutline === "function") {
+    const outline = albumChoiceOutline(rawChoices, { list: field?.list === true });
+    hasNesting = outline.hasNesting === true;
+    if (outline.ok && Array.isArray(outline.nodes) && outline.nodes.length) {
+      const byValue = new Map(rawChoices.map((choice) => [String(choice.value || ""), choice]));
+      choices = outline.nodes.map((node) => {
+        const choice = byValue.get(node.key);
+        if (!choice) return null;
+        return {
+          ...choice,
+          display: albumHeaderChoiceDisplay(choice),
+          depth: hasNesting ? node.depth : undefined,
+          parent: node.parent,
+          ancestors: node.ancestors,
+          ancestorLabels: node.ancestorLabels,
+        };
+      }).filter(Boolean);
+    }
+  }
   return {
     ...field,
     kindText: albumHeaderKindText(field),
@@ -92,10 +117,8 @@ function albumHeaderPresentField(field, model) {
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
     walksRecords: Boolean(key) && key === model.walkBy,
     groupsWalk,
-    choices: (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
-      ...choice,
-      display: albumHeaderChoiceDisplay(choice),
-    })),
+    hasNesting,
+    choices,
   };
 }
 

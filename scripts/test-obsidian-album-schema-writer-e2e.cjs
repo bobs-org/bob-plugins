@@ -21,3 +21,17 @@ test("obsidian-album-schema-writer-e2e --self-test", (t) => {
   }
   assert.match(String(result.stdout || ""), /offline schema-writer self-test complete/);
 });
+
+test("obsidian-album-schema-writer-e2e --self-test --reparent-only", (t) => {
+  const result = spawnSync(
+    process.execPath,
+    [path.join(__dirname, "obsidian-album-schema-writer-e2e.cjs"), "--self-test", "--reparent-only"],
+    { encoding: "utf8", timeout: 300_000 },
+  );
+  assert.equal(result.status, 0, `${result.stdout || ""}\n${result.stderr || ""}`);
+  if (/^UNRUN:/m.test(String(result.stdout || ""))) {
+    t.skip(String(result.stdout || "").trim());
+    return;
+  }
+  assert.match(String(result.stdout || ""), /offline schema-writer reparent complete/);
+});

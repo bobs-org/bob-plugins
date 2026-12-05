@@ -562,8 +562,10 @@ function recordSheetItemChip(item, field, options) {
   if (recordSheetIsChoiceField(field)) {
     const choice = recordSheetChoiceByValue(field, item);
     if (choice) {
-      const chip = { text: String(choice.label || choice.value), valid: true, value: String(choice.value) };
-      const link = recordSheetTrackLink(field.key, choice.value, options);
+      const chip = typeof albumChoiceChipModel === "function"
+        ? albumChoiceChipModel(field, choice.value)
+        : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
+      const link = recordSheetTrackLink(field.key, chip.value, options);
       if (link) chip.link = link;
       return chip;
     }
@@ -594,7 +596,13 @@ function recordSheetValueModel(field, raw, options = {}) {
         raw: chips.map((chip) => chip.value).join(", "),
         text: chips.map((chip) => chip.text).join(", "),
         chips,
-        spans: chips.map((chip) => ({ kind: chip.link ? "link" : "chip", text: chip.text, link: chip.link })),
+        spans: chips.map((chip) => ({
+          kind: chip.link ? "link" : "chip",
+          text: chip.text,
+          label: chip.label,
+          ancestors: chip.ancestors,
+          link: chip.link,
+        })),
       }),
       state: invalid ? "invalid" : "valid",
       lint: invalid ? `contains a value that is not a ${label} choice` : "",
@@ -613,15 +621,16 @@ function recordSheetValueModel(field, raw, options = {}) {
     if (!choice) {
       return recordSheetInvalid(field, raw, `not a ${label} choice`);
     }
-    const text = String(choice.label || choice.value);
-    const single = { text, valid: true, value: String(choice.value) };
-    const singleLink = recordSheetTrackLink(field.key, choice.value, options);
+    const single = typeof albumChoiceChipModel === "function"
+      ? albumChoiceChipModel(field, choice.value)
+      : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
+    const singleLink = recordSheetTrackLink(field.key, single.value, options);
     if (singleLink) single.link = singleLink;
     return recordSheetValid(field, {
       raw: String(choice.value),
-      text,
+      text: single.text,
       chips: [single],
-      spans: [{ kind: "chip", text }],
+      spans: [{ kind: "chip", text: single.text, label: single.label, ancestors: single.ancestors, link: single.link }],
     });
   }
   const kind = String(field.kind || "text").toLowerCase();

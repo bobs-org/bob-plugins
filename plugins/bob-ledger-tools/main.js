@@ -89952,6 +89952,10 @@ function albumSchemaPaintedChoiceOrder(field, projected) {
     const wanted = projected[scope].map(String).filter((value) => declared.includes(value));
     if (wanted.length === declared.length) return wanted;
   }
+  if (typeof albumChoiceOutlinePreorder === "function") {
+    const keys = albumChoiceOutlinePreorder(field?.choices, { list: field?.list === true });
+    if (Array.isArray(keys) && keys.length === declared.length) return keys;
+  }
   return declared;
 }
 
@@ -147458,13 +147462,21 @@ function albumHeaderOptionalNumber(value) {
 function albumHeaderChoiceModel(choice) {
   if (!choice || typeof choice !== "object") {
     const label = String(choice || "");
-    return { value: "", label, count: null };
+    return { value: "", label, count: null, parent: null };
   }
-  return {
+  const parent = typeof choice.parent === "string" && choice.parent.trim()
+    ? choice.parent.trim()
+    : null;
+  const modeled = {
     value: String(choice.value || ""),
     label: String(choice.label ?? choice.value ?? ""),
     count: albumHeaderOptionalCount(choice.count),
+    parent,
   };
+  if (typeof choice.description === "string" && choice.description) {
+    modeled.description = choice.description;
+  }
+  return modeled;
 }
 
 function albumHeaderFieldModel(field) {
@@ -147797,6 +147809,31 @@ function albumHeaderPresentField(field, model) {
   // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
   // owns the write path, so neither flag queues an op.
   const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
+  const rawChoices = (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
+    ...choice,
+    display: albumHeaderChoiceDisplay(choice),
+  }));
+  let choices = rawChoices;
+  let hasNesting = false;
+  if (typeof albumChoiceOutline === "function") {
+    const outline = albumChoiceOutline(rawChoices, { list: field?.list === true });
+    hasNesting = outline.hasNesting === true;
+    if (outline.ok && Array.isArray(outline.nodes) && outline.nodes.length) {
+      const byValue = new Map(rawChoices.map((choice) => [String(choice.value || ""), choice]));
+      choices = outline.nodes.map((node) => {
+        const choice = byValue.get(node.key);
+        if (!choice) return null;
+        return {
+          ...choice,
+          display: albumHeaderChoiceDisplay(choice),
+          depth: hasNesting ? node.depth : undefined,
+          parent: node.parent,
+          ancestors: node.ancestors,
+          ancestorLabels: node.ancestorLabels,
+        };
+      }).filter(Boolean);
+    }
+  }
   return {
     ...field,
     kindText: albumHeaderKindText(field),
@@ -147805,10 +147842,8 @@ function albumHeaderPresentField(field, model) {
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
     walksRecords: Boolean(key) && key === model.walkBy,
     groupsWalk,
-    choices: (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
-      ...choice,
-      display: albumHeaderChoiceDisplay(choice),
-    })),
+    hasNesting,
+    choices,
   };
 }
 
@@ -147880,6 +147915,325 @@ function albumHeaderIsDesktopPlatform(platform) {
     return false;
   }
 }
+// ---- src/241we-plugin-choice-outline.js ----
+// Canonical choice outline for album subtracks: one iterative pre-order
+// tree per Choices field. Matches bob-cli's ChoiceOutline (depth cap 16,
+// fail-open to declared order). Plugins never write `parent:` themselves.
+const ALBUM_CHOICE_OUTLINE_MAX_DEPTH = 16;
+
+function albumChoiceOutlineParentOf(choice) {
+  if (!choice || typeof choice !== "object") return { parent: null, invalid: false };
+  const raw = Object.prototype.hasOwnProperty.call(choice, "parent") ? choice.parent : null;
+  if (raw == null || raw === "") return { parent: null, invalid: false };
+  if (typeof raw !== "string") return { parent: null, invalid: true, kind: typeof raw };
+  const trimmed = raw.trim();
+  if (!trimmed) return { parent: null, invalid: false };
+  return { parent: trimmed, invalid: false };
+}
+
+function albumChoiceOutlineDeclared(choices) {
+  const rows = Array.isArray(choices) ? choices : [];
+  const nodes = [];
+  const seen = new Set();
+  for (const choice of rows) {
+    const key = String(choice?.value ?? choice?.key ?? "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const label = String(choice?.label ?? choice?.value ?? key);
+    nodes.push({
+      key,
+      label,
+      parent: null,
+      ancestors: [],
+      ancestorLabels: [],
+      depth: 0,
+      children: [],
+      index: nodes.length,
+    });
+  }
+  return nodes;
+}
+
+function albumChoiceOutlineNodeFrom(choice, extras = {}) {
+  const key = String(choice?.value ?? choice?.key ?? extras.key ?? "");
+  const label = String(choice?.label ?? choice?.value ?? extras.label ?? key);
+  return {
+    key,
+    label,
+    parent: extras.parent == null ? null : String(extras.parent),
+    ancestors: Array.isArray(extras.ancestors) ? extras.ancestors.slice() : [],
+    ancestorLabels: Array.isArray(extras.ancestorLabels) ? extras.ancestorLabels.slice() : [],
+    depth: Number.isInteger(extras.depth) ? extras.depth : 0,
+    children: Array.isArray(extras.children) ? extras.children.slice() : [],
+    index: Number.isInteger(extras.index) ? extras.index : 0,
+  };
+}
+
+function albumChoiceOutline(choices, options = {}) {
+  const rows = Array.isArray(choices) ? choices : [];
+  const isList = options.list === true;
+  const declared = albumChoiceOutlineDeclared(rows);
+  const byKey = new Map();
+  for (const choice of rows) {
+    const key = String(choice?.value ?? choice?.key ?? "");
+    if (key) byKey.set(key, choice);
+  }
+  const problems = [];
+  for (const choice of rows) {
+    const key = String(choice?.value ?? choice?.key ?? "");
+    if (!key) continue;
+    const parsed = albumChoiceOutlineParentOf(choice);
+    if (parsed.invalid) {
+      problems.push({ kind: "non-string-parent", key, type: parsed.kind });
+      continue;
+    }
+    if (!parsed.parent) continue;
+    if (isList) {
+      problems.push({ kind: "list-field", key });
+      continue;
+    }
+    if (parsed.parent === key) problems.push({ kind: "self-parent", key });
+    else if (!byKey.has(parsed.parent)) problems.push({ kind: "unknown-parent", key, parent: parsed.parent });
+  }
+  if (!isList) {
+    const reportedCycles = new Set();
+    for (const choice of rows) {
+      const start = String(choice?.value ?? choice?.key ?? "");
+      const parsed = albumChoiceOutlineParentOf(choice);
+      if (!start || parsed.invalid || !parsed.parent) continue;
+      const chain = [start];
+      const seen = new Map([[start, 0]]);
+      let cursor = start;
+      while (chain.length <= rows.length + ALBUM_CHOICE_OUTLINE_MAX_DEPTH + 1) {
+        const node = byKey.get(cursor);
+        if (!node) break;
+        const next = albumChoiceOutlineParentOf(node);
+        if (next.invalid || !next.parent) break;
+        if (next.parent === cursor) break;
+        if (seen.has(next.parent)) {
+          const first = seen.get(next.parent);
+          const loopChain = chain.slice(first).concat([next.parent]);
+          const canonical = loopChain.slice(0, -1).slice().sort().join("\0");
+          if (!reportedCycles.has(canonical)) {
+            reportedCycles.add(canonical);
+            problems.push({ kind: "cycle", chain: loopChain });
+          }
+          break;
+        }
+        if (!byKey.has(next.parent)) break;
+        seen.set(next.parent, chain.length);
+        chain.push(next.parent);
+        if (chain.length - 1 > ALBUM_CHOICE_OUTLINE_MAX_DEPTH) {
+          problems.push({ kind: "too-deep", key: start, chain: chain.slice() });
+          break;
+        }
+        cursor = next.parent;
+      }
+    }
+  }
+  const failOpen = {
+    ok: false,
+    hasNesting: false,
+    depth: 0,
+    problems,
+    nodes: declared,
+    node(key) { return declared.find((item) => item.key === String(key || "")) || null; },
+    preorder() { return declared; },
+    isDescendant() { return false; },
+    subtree(key) {
+      const node = this.node(key);
+      return node ? [node] : [];
+    },
+  };
+  if (problems.length || isList) return failOpen;
+
+  const childrenOf = new Map();
+  const roots = [];
+  for (const choice of rows) {
+    const key = String(choice?.value ?? choice?.key ?? "");
+    if (!key) continue;
+    const parsed = albumChoiceOutlineParentOf(choice);
+    if (parsed.parent) {
+      const list = childrenOf.get(parsed.parent) || [];
+      list.push(key);
+      childrenOf.set(parsed.parent, list);
+    } else {
+      roots.push(key);
+    }
+  }
+  const nodes = [];
+  const position = new Map();
+  const visited = new Set();
+  const stack = roots.slice().reverse().map((key) => ({ key, ancestors: [] }));
+  while (stack.length) {
+    const { key, ancestors } = stack.pop();
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const choice = byKey.get(key);
+    const children = (childrenOf.get(key) || []).slice();
+    const ancestorLabels = ancestors.map((ancestor) => {
+      const parentChoice = byKey.get(ancestor);
+      return String(parentChoice?.label ?? parentChoice?.value ?? ancestor);
+    });
+    const node = albumChoiceOutlineNodeFrom(choice, {
+      key,
+      parent: ancestors.length ? ancestors[ancestors.length - 1] : null,
+      ancestors,
+      ancestorLabels,
+      depth: ancestors.length,
+      children,
+      index: nodes.length,
+    });
+    position.set(key, nodes.length);
+    nodes.push(node);
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index];
+      if (visited.has(child)) continue;
+      stack.push({ key: child, ancestors: ancestors.concat([key]) });
+    }
+  }
+  const maxDepth = nodes.reduce((depth, node) => Math.max(depth, node.depth || 0), 0);
+  return {
+    ok: true,
+    hasNesting: nodes.some((node) => Boolean(node.parent)),
+    depth: maxDepth,
+    problems: [],
+    nodes,
+    node(key) {
+      const index = position.get(String(key || ""));
+      return Number.isInteger(index) ? nodes[index] : null;
+    },
+    preorder() { return nodes; },
+    isDescendant(descendant, ancestor) {
+      const node = this.node(descendant);
+      return Boolean(node && node.ancestors.includes(String(ancestor || "")));
+    },
+    subtree(key) {
+      const root = this.node(key);
+      if (!root) return [];
+      const wanted = String(key);
+      const out = [];
+      for (const node of nodes.slice(root.index)) {
+        if (node.key === wanted || node.ancestors.includes(wanted)) out.push(node);
+        else if (node.depth <= root.depth && node.key !== wanted) break;
+      }
+      return out;
+    },
+  };
+}
+
+function albumChoiceOutlinePreorder(choices, options = {}) {
+  return albumChoiceOutline(choices, options).preorder().map((node) => node.key);
+}
+
+function albumChoiceOutlineNode(choices, key, options = {}) {
+  return albumChoiceOutline(choices, options).node(key);
+}
+
+function albumChoiceBreadcrumbLabels(choices, key, options = {}) {
+  const node = albumChoiceOutline(choices, options).node(key);
+  if (!node) return [];
+  return node.ancestorLabels.concat([node.label]);
+}
+
+function albumChoiceBreadcrumbText(choices, key, options = {}) {
+  return albumChoiceBreadcrumbLabels(choices, key, options).join(" › ");
+}
+
+function albumChoiceParentCandidates(choices, key, options = {}) {
+  const outline = albumChoiceOutline(choices, options);
+  const self = String(key || "");
+  const rows = [];
+  for (const node of outline.preorder()) {
+    if (!self) {
+      rows.push(node);
+      continue;
+    }
+    if (node.key === self) continue;
+    if (outline.isDescendant(node.key, self)) continue;
+    rows.push(node);
+  }
+  const none = { value: "", label: "No parent", none: true, depth: 0, ancestorLabels: [] };
+  const items = [{ ...none }].concat(rows.map((node) => ({
+    value: node.key,
+    label: node.label,
+    none: false,
+    depth: node.depth,
+    parent: node.parent,
+    ancestorLabels: node.ancestorLabels || [],
+  })));
+  const width = Math.max(1, String(items.length || 1).length);
+  return items.map((item, index) => ({
+    ...item,
+    schemaIndex: index,
+    code: String(index + 1).padStart(width, "0"),
+  }));
+}
+
+function albumChoiceChipModel(field, value) {
+  const key = String(value == null ? "" : value);
+  const choices = Array.isArray(field?.choices) ? field.choices : [];
+  const choice = choices.find((item) => String(item?.value ?? "") === key);
+  if (!choice) {
+    return { text: key, label: key, ancestors: [], value: key, valid: false };
+  }
+  const label = String(choice.label || choice.value || key);
+  const outline = albumChoiceOutline(choices, { list: field?.list === true });
+  const node = outline.ok ? outline.node(key) : null;
+  const ancestors = node && Array.isArray(node.ancestorLabels) ? node.ancestorLabels : [];
+  const text = ancestors.length ? `${ancestors.join(" › ")} › ${label}` : label;
+  return { text, label, ancestors, value: key, valid: true };
+}
+
+function albumChoiceTrackCrumb(fieldLabel, labels) {
+  const crumbs = Array.isArray(labels) ? labels.slice(0, -1) : [];
+  const head = String(fieldLabel || "");
+  if (!crumbs.length) return head ? `${head} ›` : "›";
+  return [head].concat(crumbs).filter(Boolean).join(" › ");
+}
+
+function albumChoiceTracksChoiceLabel(field, key, change) {
+  const found = (Array.isArray(field?.choices) ? field.choices : [])
+    .find((choice) => String(choice?.value ?? "") === String(key || ""));
+  if (found && found.label) return String(found.label);
+  const after = Array.isArray(change?.after) ? change.after : [];
+  const before = Array.isArray(change?.before) ? change.before : [];
+  return after[after.length - 1] || before[before.length - 1] || String(key || "");
+}
+
+function albumChoiceTracksPreviewText(report, model) {
+  const tracks = Array.isArray(report?.tracks) ? report.tracks : [];
+  if (!tracks.length) return "";
+  const fields = Array.isArray(model?.fields) ? model.fields : [];
+  const lines = [];
+  for (const item of tracks) {
+    const fieldKey = String(item?.field || "");
+    const field = fields.find((row) => String(row?.key || "") === fieldKey) || { key: fieldKey, label: fieldKey };
+    const fieldLabel = String(field.label || field.key || fieldKey);
+    const choices = Array.isArray(item?.choices) ? item.choices : [];
+    const moves = Array.isArray(item?.moves) ? item.moves : [];
+    const rewrites = Array.isArray(item?.rewrites) ? item.rewrites : [];
+    const moveBit = moves.length
+      ? `${moves.length} page${moves.length === 1 ? "" : "s"} moves`
+      : "";
+    const rewriteBit = rewrites.length
+      ? `${rewrites.length} page${rewrites.length === 1 ? "" : "s"} rewritten`
+      : "";
+    if (!choices.length) {
+      const bits = [moveBit, rewriteBit].filter(Boolean);
+      if (bits.length) lines.push(bits.join(" · "));
+      continue;
+    }
+    for (const change of choices) {
+      const label = albumChoiceTracksChoiceLabel(field, change?.key, change);
+      const before = albumChoiceTrackCrumb(fieldLabel, change?.before);
+      const after = albumChoiceTrackCrumb(fieldLabel, change?.after);
+      const bits = [`${label}: ${before} → ${after}`, moveBit, rewriteBit].filter(Boolean);
+      lines.push(bits.join(" · "));
+    }
+  }
+  return lines.join(" ");
+}
 // ---- src/241x-plugin-album-schema-dom.js ----
 // Schema summary line (starts expanded; the toggle collapses it to one line),
 // collapsible chip view, and lint marks. All report strings are text nodes.
@@ -147911,6 +148265,13 @@ function albumSchemaTrackPath(fieldKey, valueKey, options) {
   }
 }
 
+function albumSchemaPaintChoiceDepth(chip, choice) {
+  if (!chip || !Number.isInteger(choice?.depth)) return chip;
+  try { chip.setAttribute("data-depth", String(choice.depth)); } catch (_) {}
+  try { chip.setAttribute("style", `--bob-choice-depth: ${choice.depth}`); } catch (_) {}
+  return chip;
+}
+
 function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
   const trackPath = albumSchemaTrackPath(fieldKey, choice && choice.value, options);
   const openPath = options && options.handlers && typeof options.handlers.openPath === "function"
@@ -147923,6 +148284,7 @@ function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
     chip.setAttribute("data-href", trackPath);
     chip.setAttribute("title", `Open ${choice.display || choice.label || ""} track`);
     notebookSetText(chip, choice.display || choice.label || "");
+    albumSchemaPaintChoiceDepth(chip, choice);
     chip.addEventListener("click", (event) => {
       try { event?.preventDefault?.(); } catch (_) {}
       try { openPath(trackPath, event); } catch (_) {}
@@ -147939,7 +148301,7 @@ function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
   }
   const chip = notebookCreateEl(doc, "span", "bob-album-schema-choice");
   notebookSetText(chip, choice.display || choice.label || "");
-  return chip;
+  return albumSchemaPaintChoiceDepth(chip, choice);
 }
 
 function albumSchemaPaintField(doc, field, options) {
@@ -153172,6 +153534,401 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     }
   } catch (_) {}
 })();
+// ---- src/241yh-plugin-album-schema-parent.js ----
+// Schema Card Parent picker and nested choice display. `p` opens a
+// pre-order picker that excludes the choice and its descendants, queues
+// `choice.set {parent}` through the guarded session, and paints bob's
+// `tracks` consequence. Esc / q / Ctrl+[ close the picker.
+function albumSchemaParentEligible(field) {
+  return Boolean(field) && field.kind === "choices" && field.list !== true;
+}
+
+function albumSchemaChoiceDepthOf(field, choice) {
+  if (!field || field.hasNesting !== true) return null;
+  if (Number.isInteger(choice?.depth)) return choice.depth;
+  return 0;
+}
+
+function albumSchemaApplyChoiceDepth(chip, field, choice) {
+  if (!chip) return chip;
+  const depth = albumSchemaChoiceDepthOf(field, choice);
+  if (!Number.isInteger(depth)) return chip;
+  try { chip.setAttribute("data-depth", String(depth)); } catch (_) {}
+  try { chip.setAttribute("style", `--bob-choice-depth: ${depth}`); } catch (_) {}
+  return chip;
+}
+
+function albumSchemaParentPaintPicker(doc, panel, field, choice, options) {
+  const candidates = typeof albumChoiceParentCandidates === "function"
+    ? albumChoiceParentCandidates(field?.choices || [], choice?.value, { list: field?.list === true })
+    : [{ value: "", label: "No parent", none: true, code: "1", depth: 0, ancestorLabels: [] }];
+  const values = options?.stageDraft?.values || {};
+  const filter = Object.prototype.hasOwnProperty.call(values, "parentFilter")
+    ? String(values.parentFilter || "")
+    : "";
+  const prefix = String(options?.stageDraft?.choiceDigitPrefix || "");
+  const selected = Object.prototype.hasOwnProperty.call(options?.stageDraft || {}, "selectedParent")
+    ? options.stageDraft.selectedParent
+    : (choice?.parent == null ? "" : String(choice.parent));
+  const locked = options?.stageLocked === true;
+  const input = albumSchemaControl(doc, panel, "Filter parents", "text", "parentFilter", filter, { disabled: locked });
+  try { input?.setAttribute?.("placeholder", "Filter parents"); } catch (_) {}
+  const visible = typeof recordCardFilterChoices === "function"
+    ? recordCardFilterChoices(candidates, filter, prefix)
+    : candidates.filter((row) => {
+      if (prefix && !String(row.code || "").startsWith(prefix)) return false;
+      if (!filter.trim()) return true;
+      const text = filter.trim().toLowerCase();
+      return String(row.label || "").toLowerCase().includes(text)
+        || String(row.value || "").toLowerCase().includes(text);
+    });
+  if (prefix) {
+    const pending = notebookCreateEl(doc, "span", "bob-album-schema-parent-pending");
+    notebookSetText(pending, `${prefix}…`);
+    panel.appendChild(pending);
+  }
+  const list = notebookCreateEl(doc, "div", "bob-album-schema-parent-list");
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Parent choices");
+  const filtering = Boolean(filter.trim());
+  if (!visible.length) {
+    const empty = notebookCreateEl(doc, "p", "bob-album-schema-parent-empty");
+    notebookSetText(empty, filter ? "No matching parents." : "No parent choices.");
+    list.appendChild(empty);
+  }
+  for (const row of visible) {
+    const button = albumSchemaStageAction(doc, list, "", "pick-parent", "bob-album-schema-parent-choice");
+    button.setAttribute("role", "option");
+    button.setAttribute("data-choice-value", row.value);
+    button.setAttribute("aria-label", row.none ? "No parent" : `Parent ${row.label}`);
+    if (String(row.value) === String(selected)) {
+      const cls = `${button.getAttribute("class") || ""} is-selected`.trim();
+      button.setAttribute("class", cls);
+      button.setAttribute("aria-selected", "true");
+    } else {
+      button.setAttribute("aria-selected", "false");
+    }
+    if (locked) button.disabled = true;
+    if (!filtering && Number.isInteger(row.depth) && row.depth > 0) {
+      button.setAttribute("data-depth", String(row.depth));
+      button.setAttribute("style", `--bob-choice-depth: ${row.depth}`);
+    }
+    if (row.code) {
+      const badge = notebookCreateEl(doc, "kbd", "bob-album-schema-parent-badge");
+      notebookSetText(badge, String(row.code));
+      button.appendChild(badge);
+    }
+    if (filtering && Array.isArray(row.ancestorLabels) && row.ancestorLabels.length) {
+      const crumb = notebookCreateEl(doc, "span", "bob-album-schema-parent-crumb");
+      notebookSetText(crumb, `${row.ancestorLabels.join(" › ")} ›`);
+      button.appendChild(crumb);
+    }
+    const name = notebookCreateEl(doc, "span", "bob-album-schema-parent-label");
+    notebookSetText(name, row.label);
+    button.appendChild(name);
+  }
+  panel.appendChild(list);
+  return { candidates, visible };
+}
+
+Object.assign(AlbumSchemaCardModal.prototype, {
+  schemaParentEligible(field) {
+    return albumSchemaParentEligible(field);
+  },
+
+  schemaOpenParentPicker(event) {
+    if (!this.session || !this.schemaFresh() || this.sessionState?.status === "applying") {
+      this.paintSchemaCard?.("session");
+      return;
+    }
+    try {
+      if (typeof this.schemaArrangeDirty === "function" && this.schemaArrangeDirty()) {
+        this.schemaArrangeFlashPending?.();
+        return;
+      }
+    } catch (_) {}
+    const target = this.schemaSelectedTarget();
+    if (target?.kind !== "choice" || !this.schemaParentEligible(target.field)) {
+      try {
+        this.schemaFieldJumpMiss?.(1, "Parent applies to a single-value choice.", event);
+      } catch (_) {}
+      return;
+    }
+    this.schemaStage("choice-parent", target.key);
+  },
+
+  schemaPickParent(value) {
+    const target = albumSchemaTargetByKey(this.schemaModel, this.stage?.targetKey || this.selectedKey);
+    if (target?.kind !== "choice" || !target.field || !target.choice) {
+      this.schemaCancelStage?.();
+      return;
+    }
+    const parent = value == null || value === "" ? null : String(value);
+    const current = target.choice.parent == null || target.choice.parent === ""
+      ? null
+      : String(target.choice.parent);
+    if (current === parent) {
+      this.schemaCancelStage?.();
+      return;
+    }
+    this.schemaQueueOp({
+      op: "choice.set",
+      field: target.field.key,
+      value: target.choice.value,
+      set: { parent },
+    }, target.key);
+  },
+
+  schemaParentDigit(digit) {
+    const target = albumSchemaTargetByKey(this.schemaModel, this.stage?.targetKey);
+    const field = target?.field;
+    const choice = target?.choice;
+    if (!field || !choice) return;
+    const candidates = typeof albumChoiceParentCandidates === "function"
+      ? albumChoiceParentCandidates(field.choices || [], choice.value, { list: field.list === true })
+      : [];
+    const filter = String(this.stageDraft?.values?.parentFilter || "");
+    const prefix = String(this.stageDraft?.choiceDigitPrefix || "");
+    const visible = typeof recordCardFilterChoices === "function"
+      ? recordCardFilterChoices(candidates, filter, prefix)
+      : candidates;
+    const step = typeof recordCardDigitStep === "function"
+      ? recordCardDigitStep({ choices: candidates, visible, prefix, digit })
+      : { kind: "none" };
+    if (step.kind === "pick" && step.choice) {
+      this.schemaPickParent(step.choice.value);
+      return;
+    }
+    if (step.kind === "prefix") {
+      if (!this.stageDraft) this.stageDraft = { values: {} };
+      this.stageDraft.choiceDigitPrefix = step.prefix;
+      this.paintSchemaCard("stage");
+    }
+  },
+});
+
+(function schemaParentWireCard() {
+  try {
+    const proto = AlbumSchemaCardModal.prototype;
+    if (!proto || proto.__schemaParentWired) return;
+    proto.__schemaParentWired = true;
+    const origAction = proto.schemaAction;
+    const origKeyDown = proto.schemaOnKeyDown;
+    const origClick = proto.schemaOnClick;
+    const origEnter = proto.schemaStageEnter;
+    const origDraft = proto.schemaCreateStageDraft;
+    const origPaintOptions = proto.schemaPaintOptions;
+    const origBuildEl = typeof albumSchemaStageBuildEl === "function" ? albumSchemaStageBuildEl : null;
+    const origPaintChip = typeof albumSchemaCardPaintChoiceChip === "function" ? albumSchemaCardPaintChoiceChip : null;
+    const origPaintStatus = typeof albumSchemaCardPaintStatus === "function" ? albumSchemaCardPaintStatus : null;
+    const origAllActions = typeof albumSchemaCardAllActions === "function" ? albumSchemaCardAllActions : null;
+    const origHintItems = typeof albumSchemaCardHintItems === "function" ? albumSchemaCardHintItems : null;
+
+    proto.schemaPaintOptions = function schemaPaintOptionsParent(...args) {
+      const options = origPaintOptions ? origPaintOptions.apply(this, args) : {};
+      options.model = this.schemaModel;
+      return options;
+    };
+
+    proto.schemaCreateStageDraft = function schemaCreateStageDraftParent(stage) {
+      if (stage?.kind === "choice-parent") {
+        const target = albumSchemaTargetByKey(this.schemaModel, stage.targetKey);
+        const parent = target?.choice?.parent == null ? "" : String(target.choice.parent);
+        return {
+          values: { parentFilter: "" },
+          initialChoices: null,
+          focusName: "parentFilter",
+          selectedParent: parent,
+          choiceDigitPrefix: "",
+          selectionStart: null,
+          selectionEnd: null,
+          selectionDirection: "none",
+        };
+      }
+      return origDraft.call(this, stage);
+    };
+
+    proto.schemaStageEnter = function schemaStageEnterParent() {
+      if (this.stage?.kind === "choice-parent") {
+        const selected = this.stageDraft && Object.prototype.hasOwnProperty.call(this.stageDraft, "selectedParent")
+          ? this.stageDraft.selectedParent
+          : "";
+        this.schemaPickParent(selected);
+        return;
+      }
+      return origEnter.call(this);
+    };
+
+    proto.schemaAction = function schemaActionParent(action, ...rest) {
+      if (action === "parent") {
+        this.schemaOpenParentPicker();
+        return;
+      }
+      if (action === "pick-parent-none") {
+        this.schemaPickParent(null);
+        return;
+      }
+      if (typeof action === "string" && action.startsWith("pick-parent:")) {
+        this.schemaPickParent(action.slice("pick-parent:".length));
+        return;
+      }
+      return origAction.call(this, action, ...rest);
+    };
+
+    proto.schemaOnClick = function schemaOnClickParent(event) {
+      const button = event?.target?.closest?.('button[data-schema-action="pick-parent"]');
+      if (button) {
+        event.preventDefault?.();
+        const value = button.getAttribute("data-choice-value");
+        this.schemaPickParent(value);
+        return;
+      }
+      return origClick.call(this, event);
+    };
+
+    proto.schemaOnKeyDown = function schemaOnKeyDownParent(event) {
+      try {
+        if (this.stage?.kind === "choice-parent") {
+          if (!event || event.isComposing || event.keyCode === 229) return;
+          if (event.defaultPrevented || event.__schemaEscapeHandled) return;
+          const closeKind = this.schemaCloseKind?.(event);
+          if (closeKind && this.schemaShouldBackOutForKind?.(closeKind, event)) {
+            this.schemaBackOut(event);
+            return;
+          }
+          if (event.key === "Enter") {
+            event.preventDefault?.();
+            this.schemaStageEnter();
+            return;
+          }
+          const digit = String(event.key || "");
+          if (/^\d$/.test(digit) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            event.preventDefault?.();
+            this.schemaParentDigit(digit);
+            return;
+          }
+          return;
+        }
+      } catch (_) {}
+      origKeyDown.call(this, event);
+      try {
+        if (!event || event.defaultPrevented || event.__schemaEscapeHandled) return;
+        if (event.isComposing || event.keyCode === 229) return;
+        if (this.stage) return;
+        if (this.schemaHintMode) return;
+        if (this.sessionState?.status === "applying") return;
+        if (typeof this.schemaArrangeDirty === "function" && this.schemaArrangeDirty()) return;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== "p") return;
+        const inText = typeof bobCardTypesText === "function"
+          ? bobCardTypesText(event, this.contentEl || this.schemaCardEl?.())
+          : Boolean(event.target?.closest?.("input,select,textarea"));
+        if (inText) return;
+        event.preventDefault?.();
+        this.schemaOpenParentPicker(event);
+      } catch (_) {}
+    };
+
+    if (origBuildEl) {
+      albumSchemaStageBuildEl = function albumSchemaStageBuildElParent(stage, model, options, doc) {
+        if (stage?.kind === "choice-parent" && doc) {
+          const panel = notebookCreateEl(doc, "section", "bob-album-schema-stage");
+          panel.setAttribute("data-schema-stage", stage.kind);
+          panel.setAttribute("aria-labelledby", "bob-album-schema-stage-title");
+          const title = notebookCreateEl(doc, "h3", "bob-album-schema-stage-title");
+          title.setAttribute("id", "bob-album-schema-stage-title");
+          const target = albumSchemaTargetByKey(model, stage.targetKey);
+          notebookSetText(title, `Parent of ${target?.choice?.label || "choice"}`);
+          panel.appendChild(title);
+          albumSchemaParentPaintPicker(doc, panel, target?.field, target?.choice, options);
+          const buttons = notebookCreateEl(doc, "div", "bob-album-schema-stage-actions");
+          buttons.setAttribute("data-schema-region", "stage-status");
+          const save = albumSchemaStageAction(doc, buttons, "Save ⏎", "apply", "is-primary");
+          save.setAttribute("data-schema-action", "apply");
+          const cancel = albumSchemaStageAction(doc, buttons, "Cancel esc", "cancel-stage");
+          const locked = options?.stageLocked === true;
+          if (locked) { save.disabled = true; cancel.disabled = true; }
+          panel.appendChild(buttons);
+          return panel;
+        }
+        return origBuildEl(stage, model, options, doc);
+      };
+    }
+
+    if (origPaintChip) {
+      albumSchemaCardPaintChoiceChip = function albumSchemaCardPaintChoiceChipParent(doc, host, field, choice, options) {
+        const chip = origPaintChip(doc, host, field, choice, options);
+        return albumSchemaApplyChoiceDepth(chip, field, choice);
+      };
+    }
+
+    if (origPaintStatus) {
+      albumSchemaCardPaintStatus = function albumSchemaCardPaintStatusParent(card, options, doc) {
+        origPaintStatus(card, options, doc);
+        try {
+          const host = typeof albumSchemaCardRegion === "function"
+            ? albumSchemaCardRegion(card, "status")
+            : null;
+          const report = options?.state?.preview || null;
+          const text = typeof albumChoiceTracksPreviewText === "function"
+            ? albumChoiceTracksPreviewText(report, options?.model)
+            : "";
+          if (!host || !doc || !text) return;
+          const line = notebookCreateEl(doc, "p", "bob-album-schema-tracks-preview");
+          notebookSetText(line, text);
+          host.appendChild(line);
+          host.removeAttribute("hidden");
+        } catch (_) {}
+      };
+    }
+
+    if (origAllActions) {
+      albumSchemaCardAllActions = function albumSchemaCardAllActionsParent(model, options) {
+        const actions = origAllActions(model, options) || [];
+        const target = typeof albumSchemaTargetByKey === "function"
+          ? albumSchemaTargetByKey(model, options?.selectedKey)
+          : null;
+        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)) {
+          const state = options?.state || {};
+          const gated = options?.fresh !== true || Boolean(state.busy) || Boolean(options?.stage);
+          const arrangeGated = Boolean(options?.arrange?.dirty) || Boolean(options?.arrange?.hintMode);
+          const at = actions.findIndex((item) => item.action === "add-choice");
+          const row = {
+            action: "parent",
+            text: "Parent",
+            enabled: !gated && !arrangeGated,
+          };
+          if (at >= 0) actions.splice(at + 1, 0, row);
+          else actions.push(row);
+        }
+        return actions;
+      };
+    }
+
+    if (origHintItems) {
+      albumSchemaCardHintItems = function albumSchemaCardHintItemsParent(model, options) {
+        const items = origHintItems(model, options) || [];
+        if (options?.stage) return items;
+        const target = typeof albumSchemaTargetByKey === "function"
+          ? albumSchemaTargetByKey(model, options?.selectedKey)
+          : null;
+        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)) {
+          const state = options?.state || {};
+          const gated = options?.fresh !== true || Boolean(state.busy) || Boolean(options?.stage);
+          const at = items.findIndex((item) => item.action === "add-choice");
+          const row = { keys: "p", label: "parent", action: "parent", enabled: !gated };
+          if (at >= 0) items.splice(at + 1, 0, row);
+          else {
+            const yaml = items.findIndex((item) => item.action === "yaml");
+            if (yaml >= 0) items.splice(yaml, 0, row);
+            else items.push(row);
+          }
+        }
+        return items;
+      };
+    }
+  } catch (_) {}
+})();
 // ---- src/242f-plugin-emoji-slot-model.js ----
 // Pure model for the album and bank Emoji Slot. The shared component resolves
 // bob-emoji at the moment the user opens it; no catalog is copied into this
@@ -156187,8 +156944,10 @@ function recordSheetItemChip(item, field, options) {
   if (recordSheetIsChoiceField(field)) {
     const choice = recordSheetChoiceByValue(field, item);
     if (choice) {
-      const chip = { text: String(choice.label || choice.value), valid: true, value: String(choice.value) };
-      const link = recordSheetTrackLink(field.key, choice.value, options);
+      const chip = typeof albumChoiceChipModel === "function"
+        ? albumChoiceChipModel(field, choice.value)
+        : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
+      const link = recordSheetTrackLink(field.key, chip.value, options);
       if (link) chip.link = link;
       return chip;
     }
@@ -156219,7 +156978,13 @@ function recordSheetValueModel(field, raw, options = {}) {
         raw: chips.map((chip) => chip.value).join(", "),
         text: chips.map((chip) => chip.text).join(", "),
         chips,
-        spans: chips.map((chip) => ({ kind: chip.link ? "link" : "chip", text: chip.text, link: chip.link })),
+        spans: chips.map((chip) => ({
+          kind: chip.link ? "link" : "chip",
+          text: chip.text,
+          label: chip.label,
+          ancestors: chip.ancestors,
+          link: chip.link,
+        })),
       }),
       state: invalid ? "invalid" : "valid",
       lint: invalid ? `contains a value that is not a ${label} choice` : "",
@@ -156238,15 +157003,16 @@ function recordSheetValueModel(field, raw, options = {}) {
     if (!choice) {
       return recordSheetInvalid(field, raw, `not a ${label} choice`);
     }
-    const text = String(choice.label || choice.value);
-    const single = { text, valid: true, value: String(choice.value) };
-    const singleLink = recordSheetTrackLink(field.key, choice.value, options);
+    const single = typeof albumChoiceChipModel === "function"
+      ? albumChoiceChipModel(field, choice.value)
+      : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
+    const singleLink = recordSheetTrackLink(field.key, single.value, options);
     if (singleLink) single.link = singleLink;
     return recordSheetValid(field, {
       raw: String(choice.value),
-      text,
+      text: single.text,
       chips: [single],
-      spans: [{ kind: "chip", text }],
+      spans: [{ kind: "chip", text: single.text, label: single.label, ancestors: single.ancestors, link: single.link }],
     });
   }
   const kind = String(field.kind || "text").toLowerCase();
@@ -156866,6 +157632,28 @@ function recordSheetBindHover(node, options, linktext) {
   });
 }
 
+function recordSheetPaintChipCrumbs(host, doc, chip) {
+  if (!host) return;
+  const ancestors = Array.isArray(chip?.ancestors) ? chip.ancestors : [];
+  const label = chip?.label || chip?.text || "";
+  if (!ancestors.length) {
+    recordSheetText(host, chip?.text || label);
+    return;
+  }
+  try { while (host.firstChild) host.removeChild(host.firstChild); } catch (_) {}
+  for (const crumb of ancestors) {
+    const bit = recordSheetEl(doc, "span", "bob-record-sheet-chip-crumb");
+    recordSheetText(bit, crumb);
+    if (bit) host.appendChild(bit);
+    const sep = recordSheetEl(doc, "span", "bob-record-sheet-chip-sep");
+    recordSheetText(sep, " › ");
+    if (sep) host.appendChild(sep);
+  }
+  const name = recordSheetEl(doc, "span", "bob-record-sheet-chip-label");
+  recordSheetText(name, label);
+  if (name) host.appendChild(name);
+}
+
 function recordSheetRenderLink(parent, doc, span, options) {
   const href = span.link ? (span.link.href || span.link.target) : span.href;
   const node = doc && typeof doc.createElement === "function" ? doc.createElement("a") : recordSheetEl(doc, "a", "internal-link");
@@ -156873,7 +157661,11 @@ function recordSheetRenderLink(parent, doc, span, options) {
   node.setAttribute?.("class", "internal-link bob-record-sheet-link");
   node.setAttribute?.("href", href || "");
   node.setAttribute?.("data-href", href || "");
-  recordSheetText(node, span.text || href || "");
+  if (Array.isArray(span.ancestors) && span.ancestors.length) {
+    recordSheetPaintChipCrumbs(node, doc, span);
+  } else {
+    recordSheetText(node, span.text || href || "");
+  }
   const open = (event) => options?.handlers?.openPath?.(href, event);
   node.addEventListener?.("click", (event) => {
     event.preventDefault?.();
@@ -156916,7 +157708,11 @@ function recordSheetRenderSpans(parent, doc, spans, options) {
             : "";
     if (span.kind === "chip" || span.kind === "number" || span.kind === "mono" || span.kind === "date") {
       const node = recordSheetEl(doc, "span", cls);
-      recordSheetText(node, span.text || "");
+      if (span.kind === "chip" && Array.isArray(span.ancestors) && span.ancestors.length) {
+        recordSheetPaintChipCrumbs(node, doc, span);
+      } else {
+        recordSheetText(node, span.text || "");
+      }
       if (node) parent.appendChild(node);
       continue;
     }
@@ -156951,7 +157747,14 @@ function recordSheetRenderChips(parent, doc, chips, options, openKey, openLabel)
     if (!node) continue;
     if (isWalk) node.setAttribute?.("title", recordSheetWalkChipTitle(walkLabel));
     if (chip.link) {
-      recordSheetRenderLink(node, doc, { text: chip.text, link: chip.link }, options);
+      recordSheetRenderLink(node, doc, {
+        text: chip.text,
+        label: chip.label,
+        ancestors: chip.ancestors,
+        link: chip.link,
+      }, options);
+    } else if (Array.isArray(chip.ancestors) && chip.ancestors.length) {
+      recordSheetPaintChipCrumbs(node, doc, chip);
     } else {
       recordSheetText(node, chip.text || "");
     }
@@ -159414,10 +160217,25 @@ function recordCardChoiceList(field, reportField) {
     const count = modeled && modeled.count != null
       ? modeled.count
       : (choice && Number.isInteger(choice.count) ? choice.count : null);
-    return { value, label, count };
+    const parent = modeled && modeled.parent != null
+      ? modeled.parent
+      : (choice && choice.parent != null ? choice.parent : null);
+    return { value, label, count, parent };
   }).filter((choice) => choice.value);
-  const width = Math.max(1, String(rows.length || 1).length);
-  return rows.map((choice, index) => ({
+  const list = field && field.list === true;
+  const outline = typeof albumChoiceOutline === "function"
+    ? albumChoiceOutline(rows, { list })
+    : null;
+  const ordered = outline && outline.ok && Array.isArray(outline.nodes)
+    ? outline.nodes.map((node) => {
+      const choice = rows.find((row) => row.value === node.key);
+      return choice
+        ? { ...choice, depth: node.depth, ancestorLabels: node.ancestorLabels || [] }
+        : null;
+    }).filter(Boolean)
+    : rows.map((choice) => ({ ...choice, depth: 0, ancestorLabels: [] }));
+  const width = Math.max(1, String(ordered.length || 1).length);
+  return ordered.map((choice, index) => ({
     ...choice,
     schemaIndex: index,
     code: String(index + 1).padStart(width, "0"),
@@ -159439,8 +160257,10 @@ function recordCardFilterChoices(choices, filter, prefix = "") {
   return rows.filter((choice) => {
     if (codePrefix && !String(choice.code || "").startsWith(codePrefix)) return false;
     if (!text) return true;
-    return String(choice.label || "").toLowerCase().includes(text)
-      || String(choice.value || "").toLowerCase().includes(text);
+    if (String(choice.label || "").toLowerCase().includes(text)
+      || String(choice.value || "").toLowerCase().includes(text)) return true;
+    return (Array.isArray(choice.ancestorLabels) ? choice.ancestorLabels : [])
+      .some((label) => String(label || "").toLowerCase().includes(text));
   });
 }
 
@@ -160114,6 +160934,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
     } else {
       row.setAttribute("aria-selected", "false");
     }
+    const filtering = Boolean(options && String(options.filter || "").trim());
+    if (!filtering && Number.isInteger(choice.depth) && choice.depth > 0) {
+      row.setAttribute("data-depth", String(choice.depth));
+      row.setAttribute("style", `--bob-choice-depth: ${choice.depth}`);
+    }
     if (choice.code) {
       const badge = recordCardEl(doc, "kbd", "bob-record-card-choice-badge");
       const typed = prefix && String(choice.code).startsWith(prefix) ? prefix : "";
@@ -160126,6 +160951,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
         recordCardText(badge, String(choice.code));
       }
       row.appendChild(badge);
+    }
+    if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
+      const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
+      recordCardText(crumb, `${choice.ancestorLabels.join(" › ")} ›`);
+      row.appendChild(crumb);
     }
     const label = recordCardEl(doc, "span", "bob-record-card-choice-label");
     recordCardText(label, choice.label || choice.value);
@@ -247484,6 +248314,15 @@ try {
       albumChoiceEntry,
       albumChoiceLabel,
       albumChoiceParent,
+      ALBUM_CHOICE_OUTLINE_MAX_DEPTH,
+      albumChoiceOutline,
+      albumChoiceOutlinePreorder,
+      albumChoiceOutlineNode,
+      albumChoiceBreadcrumbLabels,
+      albumChoiceBreadcrumbText,
+      albumChoiceParentCandidates,
+      albumChoiceChipModel,
+      albumChoiceTracksPreviewText,
       albumTypeNames,
       albumNormalizeParent,
       albumNormalizeSummary,
@@ -247539,6 +248378,7 @@ try {
       albumHeaderRouteReason,
       albumHeaderHumanize,
       albumHeaderModel,
+      albumHeaderChoiceModel,
       albumHeaderSignature,
       albumHeaderSummaryText,
       albumHeaderStatsText,
@@ -248423,6 +249263,7 @@ try {
       recordCardNumberHint,
       recordCardStageHintText,
       recordCardPaintRow,
+      recordCardPaintChoices,
       recordCardPaintTypedStage,
       albumYamlExcursionOwnPath,
       RecordCardModal,

@@ -27,6 +27,10 @@ function albumSchemaPaintedChoiceOrder(field, projected) {
     const wanted = projected[scope].map(String).filter((value) => declared.includes(value));
     if (wanted.length === declared.length) return wanted;
   }
+  if (typeof albumChoiceOutlinePreorder === "function") {
+    const keys = albumChoiceOutlinePreorder(field?.choices, { list: field?.list === true });
+    if (Array.isArray(keys) && keys.length === declared.length) return keys;
+  }
   return declared;
 }
 

@@ -214,11 +214,10 @@ function gapSectionDecodeNotes(block) {
   }
 }
 
-// Locate one parsed row in the day's join output: an attached slice first
-// (source line, then the `(pin, text)` fallback), then a covered row, then
-// an outside row. Returns `{kind, ...}` or null when the row is a plain
-// unnoted note with no join data. Never throws.
-function gapSectionLocateNote(row, segments, decoded) {
+// Locate one parsed row by its canonical clock pin. Bob joins the pin, so a
+// source line or edited phrase never changes a note's identity. Returns
+// `{kind, ...}` or null when the row has no join data. Never throws.
+function gapSectionLocateNote(row, segments, decoded, ribbon) {
   try {
     if (!row || row.kind !== "note") {
       return null;
@@ -226,14 +225,12 @@ function gapSectionLocateNote(row, segments, decoded) {
     const colon = gapSectionColonPin(
       typeof row.hhmm === "string" ? row.hhmm : row.minutes,
     );
-    const rowText =
-      typeof row.text === "string" ? row.text.trim() : "";
     const list = Array.isArray(segments) ? segments : [];
     const notesOf = (segment) =>
       segment && Array.isArray(segment.notes)
         ? segment.notes
         : [];
-    if (Number.isInteger(row.line)) {
+    if (colon) {
       for (const segment of list) {
         if (!segment || segment.kind !== "gap") {
           continue;
@@ -241,7 +238,7 @@ function gapSectionLocateNote(row, segments, decoded) {
         for (const note of notesOf(segment)) {
           if (
             note &&
-            note.line === row.line &&
+            gapSectionColonPin(note.at) === colon &&
             typeof note.start === "string" &&
             typeof note.end === "string"
           ) {
@@ -250,20 +247,20 @@ function gapSectionLocateNote(row, segments, decoded) {
         }
       }
     }
-    if (colon && rowText) {
-      for (const segment of list) {
-        if (!segment || segment.kind !== "gap") {
-          continue;
-        }
-        for (const note of notesOf(segment)) {
-          if (
-            note &&
-            note.at === colon &&
-            typeof note.text === "string" &&
-            note.text.trim() === rowText
-          ) {
-            return { kind: "attached", segment, note };
-          }
+    const live =
+      ribbon && ribbon.isToday === true && ribbon.live &&
+      typeof ribbon.live === "object"
+        ? ribbon.live
+        : null;
+    if (colon && live) {
+      for (const note of notesOf(live)) {
+        if (
+          note &&
+          gapSectionColonPin(note.at) === colon &&
+          typeof note.start === "string" &&
+          typeof note.end === "string"
+        ) {
+          return { kind: "attached", segment: live, note, live: true };
         }
       }
     }
@@ -274,34 +271,14 @@ function gapSectionLocateNote(row, segments, decoded) {
       const outside = Array.isArray(decoded.outside)
         ? decoded.outside
         : [];
-      if (Number.isInteger(row.line)) {
+      if (colon) {
         for (const entry of covered) {
-          if (entry && entry.line === row.line) {
+          if (entry && gapSectionColonPin(entry.at) === colon) {
             return { kind: "covered", entry };
           }
         }
         for (const entry of outside) {
-          if (entry && entry.line === row.line) {
-            return { kind: "outside", entry };
-          }
-        }
-      }
-      if (colon && rowText) {
-        for (const entry of covered) {
-          if (
-            entry &&
-            entry.at === colon &&
-            entry.text === rowText
-          ) {
-            return { kind: "covered", entry };
-          }
-        }
-        for (const entry of outside) {
-          if (
-            entry &&
-            entry.at === colon &&
-            entry.text === rowText
-          ) {
+          if (entry && gapSectionColonPin(entry.at) === colon) {
             return { kind: "outside", entry };
           }
         }
@@ -342,7 +319,7 @@ function gapSectionOutsideLabel(reason) {
 // extent chip, `label` the muted chip, and `pin` the quiet colon pin.
 // Tones: `noted`, `covered`, `outside`, `muted` (diagnostics), `plain`
 // (structural only: ring plus pin, no join data). Never throws.
-function gapSectionRowPaint(row, located) {
+function gapSectionRowPaint(row, located, options = {}) {
   try {
     if (!row || typeof row !== "object") {
       return { tone: "none", pill: null, label: null, pin: null };
@@ -388,6 +365,36 @@ function gapSectionRowPaint(row, located) {
     }
     if (located.kind === "attached" && located.note) {
       const note = located.note;
+      if (located.live === true) {
+        const live = located.segment || {};
+        const since = typeof live.since === "string"
+          ? dayRibbonMinutes(live.since)
+          : null;
+        const liveMinutes = Number(live.minutes);
+        const expectedEnd = since !== null && Number.isFinite(liveMinutes)
+          ? since + liveMinutes
+          : null;
+        const noteEnd = typeof note.end === "string"
+          ? dayRibbonMinutes(note.end)
+          : null;
+        const nowValue = Number(options && options.nowMinute);
+        const asOfValue = Number(options && options.asOfMinute);
+        if (
+          expectedEnd !== null && noteEnd === expectedEnd &&
+          Number.isFinite(nowValue) && Number.isFinite(asOfValue)
+        ) {
+          const elapsed = Math.max(0, Math.floor(nowValue - asOfValue));
+          const bobMinutes = Math.max(0, Number(note.minutes) || 0);
+          return {
+            tone: "noted",
+            pill: note.start + "\u2013now \u00b7 " +
+              gapSectionFormatMinutes(bobMinutes + elapsed),
+            label: null,
+            pin,
+            liveEdge: true,
+          };
+        }
+      }
       const pill =
         note.start + "\u2013" + note.end + " \u00b7 " +
         gapSectionFormatMinutes(note.minutes);
@@ -469,6 +476,135 @@ function gapSectionGhosts(segments, thresholdMinutes) {
     return ghosts;
   } catch (error) {
     return [];
+  }
+}
+
+function gapSectionGapForPin(pin, segments, live) {
+  try {
+    const minute = dayRibbonMinutes(gapSectionColonPin(pin));
+    if (minute === null) return null;
+    for (const segment of Array.isArray(segments) ? segments : []) {
+      if (!segment || segment.kind !== "gap") continue;
+      const start = dayRibbonMinutes(segment.start);
+      const end = dayRibbonMinutes(segment.end);
+      if (start !== null && end !== null && start <= minute && minute < end) {
+        return {
+          key: "gap:" + segment.start + ":" + segment.end,
+          segment,
+          live: false,
+        };
+      }
+    }
+    if (live && typeof live.since === "string") {
+      const since = dayRibbonMinutes(live.since);
+      if (since !== null && minute >= since) {
+        return { key: "live:" + live.since, segment: live, live: true };
+      }
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Build row paint, ghosts, and heading summary from one pin-keyed snapshot.
+// A pin-set mismatch makes only the affected gap plain while suppressing
+// stale summary counts. Bob remains the source of every extent and duration.
+function gapSectionPaintModel(options = {}) {
+  try {
+    const safe = options && typeof options === "object" ? options : {};
+    const rows = Array.isArray(safe.rows) ? safe.rows : [];
+    const ribbon = safe.ribbon && typeof safe.ribbon === "object" ? safe.ribbon : null;
+    const segments = Array.isArray(ribbon && ribbon.segments) ? ribbon.segments : [];
+    const decoded = safe.decoded && typeof safe.decoded === "object" ? safe.decoded : null;
+    const live = ribbon && ribbon.isToday === true && ribbon.live &&
+      typeof ribbon.live === "object" ? ribbon.live : null;
+    const docPins = new Set();
+    const bobPins = new Set();
+    const collectBobPins = (items) => {
+      for (const item of Array.isArray(items) ? items : []) {
+        const pin = item && gapSectionColonPin(item.at);
+        if (pin) bobPins.add(pin);
+      }
+    };
+    for (const row of rows) {
+      if (!row || row.kind !== "note") continue;
+      const pin = gapSectionColonPin(
+        typeof row.hhmm === "string" ? row.hhmm : row.minutes,
+      );
+      if (pin) docPins.add(pin);
+    }
+    for (const segment of segments) collectBobPins(segment && segment.notes);
+    collectBobPins(live && live.notes);
+    collectBobPins(decoded && decoded.covered);
+    collectBobPins(decoded && decoded.outside);
+    const stalePins = new Set();
+    for (const pin of docPins) if (!bobPins.has(pin)) stalePins.add(pin);
+    for (const pin of bobPins) if (!docPins.has(pin)) stalePins.add(pin);
+    const staleGaps = new Set();
+    for (const pin of stalePins) {
+      const gap = gapSectionGapForPin(pin, segments, live);
+      if (gap) staleGaps.add(gap.key);
+    }
+    const nowValue = typeof safe.nowMinute === "string"
+      ? dayRibbonMinutes(safe.nowMinute)
+      : Number(safe.nowMinute);
+    const asOfText = ribbon && ribbon.daySpan &&
+      typeof dayRibbonAsOfMinute === "function"
+        ? dayRibbonAsOfMinute(ribbon.daySpan, safe.fetchedAt)
+        : "";
+    const asOfValue = dayRibbonMinutes(asOfText);
+    const paints = new Map();
+    const firstPins = new Set();
+    let liveEdgePill = false;
+    for (const row of rows) {
+      if (!row || !Number.isInteger(row.line)) continue;
+      const pin = row.kind === "note"
+        ? gapSectionColonPin(typeof row.hhmm === "string" ? row.hhmm : row.minutes)
+        : null;
+      let located = null;
+      if (pin && !firstPins.has(pin)) {
+        firstPins.add(pin);
+        located = gapSectionLocateNote(row, segments, decoded, ribbon);
+      }
+      const rowGap = pin ? gapSectionGapForPin(pin, segments, live) : null;
+      const staleRow = Boolean(rowGap && staleGaps.has(rowGap.key));
+      const paint = gapSectionRowPaint(row, staleRow ? null : located, {
+        nowMinute: nowValue,
+        asOfMinute: asOfValue,
+      });
+      paints.set(row.line, paint);
+      if (paint && paint.liveEdge === true) liveEdgePill = true;
+    }
+    const threshold = decoded && Number.isFinite(decoded.thresholdMinutes)
+      ? decoded.thresholdMinutes
+      : null;
+    const ghosts = threshold === null
+      ? []
+      : gapSectionGhosts(segments, threshold).filter((ghost) =>
+        !staleGaps.has("gap:" + ghost.start + ":" + ghost.end),
+      );
+    return {
+      paints,
+      ghosts,
+      summary: stalePins.size === 0 && decoded && typeof decoded.summary === "string"
+        ? decoded.summary
+        : "",
+      liveEdgePill,
+      stalePins,
+      staleGaps,
+      liveTailStale: Boolean(live && staleGaps.has("live:" + live.since)),
+    };
+  } catch (error) {
+    return {
+      paints: new Map(),
+      ghosts: [],
+      summary: "",
+      liveEdgePill: false,
+      stalePins: new Set(),
+      staleGaps: new Set(),
+      liveTailStale: false,
+    };
   }
 }
 

@@ -9,8 +9,11 @@
 class BobLedgerToolsGapSectionPaintMixin {
   setupGapSectionPaint() {
     try {
-      if (typeof this.gapSectionPaintViews === "undefined") {
-        this.gapSectionPaintViews = null;
+      if (!(this.gapSectionPaintViews instanceof Set)) {
+        this.gapSectionPaintViews = new Set();
+      }
+      if (typeof this.setupGapSectionFreshness === "function") {
+        this.setupGapSectionFreshness();
       }
       const extension = this.createGapSectionPaintExtension();
       if (
@@ -20,9 +23,7 @@ class BobLedgerToolsGapSectionPaintMixin {
         this.registerEditorExtension(extension);
       }
       if (typeof this.register === "function") {
-        this.register(() => {
-          this.gapSectionPaintViews = null;
-        });
+        this.register(() => this.teardownGapSectionPaint());
       }
     } catch (error) {
       // A failed decorative surface never blocks startup.
@@ -56,62 +57,8 @@ class BobLedgerToolsGapSectionPaintMixin {
       ) {
         return null;
       }
-      let localToday = "";
-      try {
-        localToday =
-          typeof this.dayStripLocalNow === "function"
-            ? this.dayStripLocalNow()
-            : "";
-      } catch (error) {
-        localToday = "";
-      }
-      if (!localToday) {
-        try {
-          localToday = formatLocalDate(new Date());
-        } catch (error) {
-          localToday = "";
-        }
-      }
-      let peek = null;
-      try {
-        peek =
-          typeof this.statsPeek === "function"
-            ? this.statsPeek({})
-            : null;
-      } catch (error) {
-        peek = null;
-      }
-      let selection = null;
-      try {
-        selection =
-          typeof dayStripRequestFor === "function"
-            ? dayStripRequestFor(day, localToday, peek)
-            : { source: "none" };
-      } catch (error) {
-        selection = { source: "none" };
-      }
-      let options = null;
-      if (selection && selection.source === "default") {
-        options = {};
-      } else if (
-        selection &&
-        selection.source === "range" &&
-        selection.options
-      ) {
-        options = selection.options;
-      } else {
-        return null;
-      }
-      let key = null;
-      try {
-        const resolved =
-          typeof statsRequestFor === "function"
-            ? statsRequestFor(options || {})
-            : null;
-        key = resolved && resolved.key ? resolved.key : null;
-      } catch (error) {
-        key = null;
-      }
+      const request = this.gapSectionStatsRequestForDay(day);
+      const key = request && request.key ? request.key : null;
       if (!key || typeof this.statsCacheGet !== "function") {
         return null;
       }
@@ -121,10 +68,9 @@ class BobLedgerToolsGapSectionPaintMixin {
       } catch (error) {
         entry = null;
       }
-      if (!entry || !entry.report) {
-        return null;
-      }
-      return { report: entry.report, fetchedAt: entry.fetchedAt };
+      return entry
+        ? { report: entry.report || null, fetchedAt: entry.fetchedAt, key, options: request.options }
+        : { report: null, fetchedAt: null, key, options: request.options };
     } catch (error) {
       return null;
     }
@@ -244,6 +190,8 @@ class BobLedgerToolsGapSectionPaintMixin {
         today,
         ribbon,
         decoded,
+        requestKey: cached && cached.key ? cached.key : null,
+        fetchedAt: cached ? cached.fetchedAt : null,
       };
     } catch (error) {
       return null;
@@ -264,16 +212,18 @@ class BobLedgerToolsGapSectionPaintMixin {
       const plugin = this;
       const RowPaintPluginClass = class {
         constructor(view) {
+          this.view = view;
           try {
             if (plugin.gapSectionPaintViews instanceof Set) {
-              plugin.gapSectionPaintViews.add(view);
+              plugin.gapSectionPaintViews.add(this);
             }
           } catch (error) {
             // View tracking is best-effort.
           }
           try {
-            this.decorations =
-              plugin.buildGapSectionDecorations(view);
+            this.decorations = plugin.buildGapSectionDecorations(view, {
+              pluginState: this,
+            });
             try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
             try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
@@ -283,8 +233,12 @@ class BobLedgerToolsGapSectionPaintMixin {
 
         update(update) {
           try {
-            if (plugin.gapSectionPaintShouldRebuild(update)) {
-              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, update, this, "buildGapSectionDecorations", { selectionSensitive: true, refresh: (typeof ensureSnoozeMarksRefresh === "function" ? ensureSnoozeMarksRefresh() : null) });
+            if (plugin.gapSectionPaintShouldRebuild(update, this)) {
+              const view = update && update.view ? update.view : this.view;
+              this.view = view;
+              this.decorations = plugin.buildGapSectionDecorations(view, {
+                pluginState: this,
+              });
             }
           } catch (error) {
             // Keep the last valid decoration set.
@@ -297,10 +251,17 @@ class BobLedgerToolsGapSectionPaintMixin {
               plugin.gapSectionPaintViews instanceof Set &&
               this.view
             ) {
-              plugin.gapSectionPaintViews.delete(this.view);
+              plugin.gapSectionPaintViews.delete(this);
             }
           } catch (error) {
             // Teardown is best-effort.
+          }
+          try {
+            plugin.gapSectionForgetLiveTailStale(this);
+            this.view = null;
+            plugin.gapSectionSyncLiveMinuteTicker();
+          } catch (error) {
+            // Ticker teardown is best-effort.
           }
         }
       };
@@ -314,13 +275,34 @@ class BobLedgerToolsGapSectionPaintMixin {
     }
   }
 
-  gapSectionPaintShouldRebuild(update) {
+  gapSectionPaintShouldRebuild(update, instance) {
     try {
       if (!update || typeof update !== "object") {
         return false;
       }
       if (update.docChanged || update.viewportChanged) {
         return true;
+      }
+      if (update.selectionSet && update.startState && update.state) {
+        const rows = instance && instance.paintedRowLines instanceof Set
+          ? instance.paintedRowLines
+          : new Set();
+        const caretLine = (state) => {
+          try {
+            const head = state && state.selection && state.selection.main
+              ? state.selection.main.head
+              : null;
+            const doc = state && state.doc;
+            return Number.isInteger(head) && doc && typeof doc.lineAt === "function"
+              ? doc.lineAt(head).number
+              : null;
+          } catch (error) {
+            return null;
+          }
+        };
+        const beforeLine = caretLine(update.startState);
+        const afterLine = caretLine(update.state);
+        if (rows.has(beforeLine) || rows.has(afterLine)) return true;
       }
       const refresh = ensureSnoozeMarksRefresh();
       const transactions = update.transactions || [];
@@ -380,14 +362,33 @@ class BobLedgerToolsGapSectionPaintMixin {
   }
 
   buildGapSectionDecorations(view, options = {}) {
+    const pluginState = options && options.pluginState ? options.pluginState : null;
+    const finish = (decorations) => {
+      try {
+        if (pluginState && typeof this.gapSectionAfterLivePreviewBuild === "function") {
+          this.gapSectionAfterLivePreviewBuild(pluginState);
+        }
+      } catch (error) {
+        // Freshness bookkeeping never breaks decoration paint.
+      }
+      return decorations;
+    };
     try {
+      if (pluginState) {
+        pluginState.noteDate = "";
+        pluginState.requestKey = null;
+        pluginState.paintedRowLines = new Set();
+        pluginState.rowsInViewport = false;
+        pluginState.liveEdgePill = false;
+        pluginState.liveTailStale = false;
+      }
       if (
         !Decoration ||
         !RangeSetBuilder ||
         !view ||
         !view.state
       ) {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       let livePreview = false;
       try {
@@ -398,7 +399,7 @@ class BobLedgerToolsGapSectionPaintMixin {
         livePreview = false;
       }
       if (!livePreview) {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       let sourcePath = "";
       try {
@@ -411,18 +412,22 @@ class BobLedgerToolsGapSectionPaintMixin {
         sourcePath = "";
       }
       if (!sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       const doc = view.state.doc;
       if (!doc || typeof doc.toString !== "function") {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       let rawText = "";
       try { const facts = editorDocumentFacts(doc); rawText = facts ? facts.text() : doc.toString(); } catch (error) { rawText = doc.toString(); }
       const text = rawText.replace(/\r\n/g, "\n");
       const model = this.gapSectionClassify(sourcePath, text);
       if (!model || !Array.isArray(model.rows)) {
-        return Decoration.none;
+        return finish(Decoration.none);
+      }
+      if (pluginState) {
+        pluginState.noteDate = model.noteDate || "";
+        pluginState.requestKey = model.requestKey || null;
       }
       const segments =
         model.ribbon && Array.isArray(model.ribbon.segments)
@@ -468,33 +473,19 @@ class BobLedgerToolsGapSectionPaintMixin {
         caretLine = null;
       }
       const self = this;
-      const paintByLine = new Map();
-      for (const row of model.rows) {
-        try {
-          if (!row || !Number.isInteger(row.line)) {
-            continue;
-          }
-          const located = gapSectionLocateNote(
-            row,
-            segments,
-            model.decoded,
-          );
-          paintByLine.set(
-            row.line,
-            gapSectionRowPaint(row, located),
-          );
-        } catch (error) {
-          continue;
-        }
-      }
+      const sectionPaint = gapSectionPaintModel({
+        rows: model.rows,
+        ribbon: model.ribbon,
+        decoded: model.decoded,
+        nowMinute: this.gapSectionNowMinute(),
+        fetchedAt: model.fetchedAt,
+      });
+      const paintByLine = sectionPaint.paints;
+      if (pluginState) pluginState.liveTailStale = sectionPaint.liveTailStale;
       // Heading summary chip after the `## Gaps` header line, added
       // first: RangeSetBuilder requires ascending positions.
       try {
-        const summary =
-          model.decoded &&
-          typeof model.decoded.summary === "string"
-            ? model.decoded.summary
-            : "";
+        const summary = sectionPaint.summary;
         if (summary && Number.isInteger(model.headerNumber)) {
           let headerLine = null;
           try {
@@ -555,6 +546,10 @@ class BobLedgerToolsGapSectionPaintMixin {
           }
           if (!inRange(line.from)) {
             continue;
+          }
+          if (pluginState) {
+            pluginState.paintedRowLines.add(lineNumber);
+            pluginState.rowsInViewport = true;
           }
           lastRowLine = line;
           try {
@@ -652,6 +647,9 @@ class BobLedgerToolsGapSectionPaintMixin {
                   line.to,
                   Decoration.widget({ widget, side: 1 }),
                 );
+                if (pluginState && paint.liveEdge === true) {
+                  pluginState.liveEdgePill = true;
+                }
               }
             } catch (error) {
               // Pill paint is best-effort.
@@ -665,15 +663,7 @@ class BobLedgerToolsGapSectionPaintMixin {
       // when the section holds no rows yet). Decoration only — clicking
       // opens the card, never writes.
       try {
-        const threshold =
-          model.decoded &&
-          Number.isFinite(model.decoded.thresholdMinutes)
-            ? model.decoded.thresholdMinutes
-            : null;
-        const ghosts =
-          threshold === null
-            ? []
-            : gapSectionGhosts(segments, threshold);
+        const ghosts = sectionPaint.ghosts;
         if (ghosts.length > 0 && typeof WidgetType === "function") {
           let anchor = lastRowLine;
           if (!anchor && Number.isInteger(model.headerNumber)) {
@@ -684,6 +674,7 @@ class BobLedgerToolsGapSectionPaintMixin {
             }
           }
           if (anchor && inRange(anchor.from)) {
+            if (pluginState) pluginState.rowsInViewport = true;
             const date = model.noteDate;
             const ghostKey = ghosts
               .map((ghost) => ghost.pin + ":" + ghost.minutes)
@@ -741,12 +732,12 @@ class BobLedgerToolsGapSectionPaintMixin {
       } catch (error) {
         // Ghost paint is best-effort.
       }
-      return builder.finish();
+      return finish(builder.finish());
     } catch (error) {
       try {
-        return Decoration.none;
+        return finish(Decoration.none);
       } catch (inner) {
-        return null;
+        return finish(null);
       }
     }
   }

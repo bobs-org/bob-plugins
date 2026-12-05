@@ -14,12 +14,14 @@ try {
       gapSectionOutsideLabel,
       gapSectionRowPaint,
       gapSectionGhosts,
+      gapSectionPaintModel,
       buildGapSectionPillElement,
       buildGapSectionHeadingChipElement,
       buildGapSectionPinElement,
       buildGapSectionGhostElement,
       BobLedgerToolsGapSectionPaintMixin,
       BobLedgerToolsGapSectionPaintReadingMixin,
+      BobLedgerToolsGapSectionFreshnessMixin,
     });
   }
 } catch (_) {}

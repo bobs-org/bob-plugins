@@ -192,6 +192,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsSnoozeRowPaintReadingMixin,
   BobLedgerToolsGapSectionPaintMixin,
   BobLedgerToolsGapSectionPaintReadingMixin,
+  BobLedgerToolsGapSectionFreshnessMixin,
   BobLedgerToolsTaskLinkMarksMixin,
   BobLedgerToolsTaskLinkMarksResolveMixin,
   BobLedgerToolsTaskLinkMarksReadingMixin,

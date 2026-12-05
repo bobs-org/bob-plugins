@@ -296,6 +296,7 @@ function dayStripRenderHint(doc, fact, model, handlers) {
     if (!hint || typeof hint.display !== "string" || !hint.display.trim()) return null;
     const day = model.day || "";
     if (hint.kind === "open-gap") {
+      if (handlers && typeof handlers.gapSectionLiveTailIsStale === "function" && handlers.gapSectionLiveTailIsStale(day)) return null;
       const text = "┄ +" + hint.display.trim() + " open";
       const label = "Open gap " + hint.display.trim() + " on " + day + ", open Stats";
       const title = "Open Stats on " + day + " gaps";

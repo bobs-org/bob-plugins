@@ -64814,6 +64814,7 @@ function dayStripRenderHint(doc, fact, model, handlers) {
     if (!hint || typeof hint.display !== "string" || !hint.display.trim()) return null;
     const day = model.day || "";
     if (hint.kind === "open-gap") {
+      if (handlers && typeof handlers.gapSectionLiveTailIsStale === "function" && handlers.gapSectionLiveTailIsStale(day)) return null;
       const text = "┄ +" + hint.display.trim() + " open";
       const label = "Open gap " + hint.display.trim() + " on " + day + ", open Stats";
       const title = "Open Stats on " + day + " gaps";
@@ -68727,6 +68728,7 @@ class BobLedgerToolsDayStripMixin {
           // One stale strip never breaks the others.
         }
       }
+      try { if (typeof this.gapSectionCheckAll === "function") this.gapSectionCheckAll(); } catch (error) {}
     } catch (error) {
       // Checking is best-effort.
     }
@@ -68802,6 +68804,7 @@ class BobLedgerToolsDayStripMixin {
       const plugin = this;
       const handlers = {
         __record: record,
+        gapSectionLiveTailIsStale: (targetDay) => plugin.gapSectionLiveTailIsStale(targetDay || day),
         ribbonEnabled: (() => {
           try {
             if (typeof plugin.dayRibbonEffectiveOn === "function") return plugin.dayRibbonEffectiveOn() === true;
@@ -200843,11 +200846,10 @@ function gapSectionDecodeNotes(block) {
   }
 }
 
-// Locate one parsed row in the day's join output: an attached slice first
-// (source line, then the `(pin, text)` fallback), then a covered row, then
-// an outside row. Returns `{kind, ...}` or null when the row is a plain
-// unnoted note with no join data. Never throws.
-function gapSectionLocateNote(row, segments, decoded) {
+// Locate one parsed row by its canonical clock pin. Bob joins the pin, so a
+// source line or edited phrase never changes a note's identity. Returns
+// `{kind, ...}` or null when the row has no join data. Never throws.
+function gapSectionLocateNote(row, segments, decoded, ribbon) {
   try {
     if (!row || row.kind !== "note") {
       return null;
@@ -200855,14 +200857,12 @@ function gapSectionLocateNote(row, segments, decoded) {
     const colon = gapSectionColonPin(
       typeof row.hhmm === "string" ? row.hhmm : row.minutes,
     );
-    const rowText =
-      typeof row.text === "string" ? row.text.trim() : "";
     const list = Array.isArray(segments) ? segments : [];
     const notesOf = (segment) =>
       segment && Array.isArray(segment.notes)
         ? segment.notes
         : [];
-    if (Number.isInteger(row.line)) {
+    if (colon) {
       for (const segment of list) {
         if (!segment || segment.kind !== "gap") {
           continue;
@@ -200870,7 +200870,7 @@ function gapSectionLocateNote(row, segments, decoded) {
         for (const note of notesOf(segment)) {
           if (
             note &&
-            note.line === row.line &&
+            gapSectionColonPin(note.at) === colon &&
             typeof note.start === "string" &&
             typeof note.end === "string"
           ) {
@@ -200879,20 +200879,20 @@ function gapSectionLocateNote(row, segments, decoded) {
         }
       }
     }
-    if (colon && rowText) {
-      for (const segment of list) {
-        if (!segment || segment.kind !== "gap") {
-          continue;
-        }
-        for (const note of notesOf(segment)) {
-          if (
-            note &&
-            note.at === colon &&
-            typeof note.text === "string" &&
-            note.text.trim() === rowText
-          ) {
-            return { kind: "attached", segment, note };
-          }
+    const live =
+      ribbon && ribbon.isToday === true && ribbon.live &&
+      typeof ribbon.live === "object"
+        ? ribbon.live
+        : null;
+    if (colon && live) {
+      for (const note of notesOf(live)) {
+        if (
+          note &&
+          gapSectionColonPin(note.at) === colon &&
+          typeof note.start === "string" &&
+          typeof note.end === "string"
+        ) {
+          return { kind: "attached", segment: live, note, live: true };
         }
       }
     }
@@ -200903,34 +200903,14 @@ function gapSectionLocateNote(row, segments, decoded) {
       const outside = Array.isArray(decoded.outside)
         ? decoded.outside
         : [];
-      if (Number.isInteger(row.line)) {
+      if (colon) {
         for (const entry of covered) {
-          if (entry && entry.line === row.line) {
+          if (entry && gapSectionColonPin(entry.at) === colon) {
             return { kind: "covered", entry };
           }
         }
         for (const entry of outside) {
-          if (entry && entry.line === row.line) {
-            return { kind: "outside", entry };
-          }
-        }
-      }
-      if (colon && rowText) {
-        for (const entry of covered) {
-          if (
-            entry &&
-            entry.at === colon &&
-            entry.text === rowText
-          ) {
-            return { kind: "covered", entry };
-          }
-        }
-        for (const entry of outside) {
-          if (
-            entry &&
-            entry.at === colon &&
-            entry.text === rowText
-          ) {
+          if (entry && gapSectionColonPin(entry.at) === colon) {
             return { kind: "outside", entry };
           }
         }
@@ -200971,7 +200951,7 @@ function gapSectionOutsideLabel(reason) {
 // extent chip, `label` the muted chip, and `pin` the quiet colon pin.
 // Tones: `noted`, `covered`, `outside`, `muted` (diagnostics), `plain`
 // (structural only: ring plus pin, no join data). Never throws.
-function gapSectionRowPaint(row, located) {
+function gapSectionRowPaint(row, located, options = {}) {
   try {
     if (!row || typeof row !== "object") {
       return { tone: "none", pill: null, label: null, pin: null };
@@ -201017,6 +200997,36 @@ function gapSectionRowPaint(row, located) {
     }
     if (located.kind === "attached" && located.note) {
       const note = located.note;
+      if (located.live === true) {
+        const live = located.segment || {};
+        const since = typeof live.since === "string"
+          ? dayRibbonMinutes(live.since)
+          : null;
+        const liveMinutes = Number(live.minutes);
+        const expectedEnd = since !== null && Number.isFinite(liveMinutes)
+          ? since + liveMinutes
+          : null;
+        const noteEnd = typeof note.end === "string"
+          ? dayRibbonMinutes(note.end)
+          : null;
+        const nowValue = Number(options && options.nowMinute);
+        const asOfValue = Number(options && options.asOfMinute);
+        if (
+          expectedEnd !== null && noteEnd === expectedEnd &&
+          Number.isFinite(nowValue) && Number.isFinite(asOfValue)
+        ) {
+          const elapsed = Math.max(0, Math.floor(nowValue - asOfValue));
+          const bobMinutes = Math.max(0, Number(note.minutes) || 0);
+          return {
+            tone: "noted",
+            pill: note.start + "\u2013now \u00b7 " +
+              gapSectionFormatMinutes(bobMinutes + elapsed),
+            label: null,
+            pin,
+            liveEdge: true,
+          };
+        }
+      }
       const pill =
         note.start + "\u2013" + note.end + " \u00b7 " +
         gapSectionFormatMinutes(note.minutes);
@@ -201098,6 +201108,135 @@ function gapSectionGhosts(segments, thresholdMinutes) {
     return ghosts;
   } catch (error) {
     return [];
+  }
+}
+
+function gapSectionGapForPin(pin, segments, live) {
+  try {
+    const minute = dayRibbonMinutes(gapSectionColonPin(pin));
+    if (minute === null) return null;
+    for (const segment of Array.isArray(segments) ? segments : []) {
+      if (!segment || segment.kind !== "gap") continue;
+      const start = dayRibbonMinutes(segment.start);
+      const end = dayRibbonMinutes(segment.end);
+      if (start !== null && end !== null && start <= minute && minute < end) {
+        return {
+          key: "gap:" + segment.start + ":" + segment.end,
+          segment,
+          live: false,
+        };
+      }
+    }
+    if (live && typeof live.since === "string") {
+      const since = dayRibbonMinutes(live.since);
+      if (since !== null && minute >= since) {
+        return { key: "live:" + live.since, segment: live, live: true };
+      }
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Build row paint, ghosts, and heading summary from one pin-keyed snapshot.
+// A pin-set mismatch makes only the affected gap plain while suppressing
+// stale summary counts. Bob remains the source of every extent and duration.
+function gapSectionPaintModel(options = {}) {
+  try {
+    const safe = options && typeof options === "object" ? options : {};
+    const rows = Array.isArray(safe.rows) ? safe.rows : [];
+    const ribbon = safe.ribbon && typeof safe.ribbon === "object" ? safe.ribbon : null;
+    const segments = Array.isArray(ribbon && ribbon.segments) ? ribbon.segments : [];
+    const decoded = safe.decoded && typeof safe.decoded === "object" ? safe.decoded : null;
+    const live = ribbon && ribbon.isToday === true && ribbon.live &&
+      typeof ribbon.live === "object" ? ribbon.live : null;
+    const docPins = new Set();
+    const bobPins = new Set();
+    const collectBobPins = (items) => {
+      for (const item of Array.isArray(items) ? items : []) {
+        const pin = item && gapSectionColonPin(item.at);
+        if (pin) bobPins.add(pin);
+      }
+    };
+    for (const row of rows) {
+      if (!row || row.kind !== "note") continue;
+      const pin = gapSectionColonPin(
+        typeof row.hhmm === "string" ? row.hhmm : row.minutes,
+      );
+      if (pin) docPins.add(pin);
+    }
+    for (const segment of segments) collectBobPins(segment && segment.notes);
+    collectBobPins(live && live.notes);
+    collectBobPins(decoded && decoded.covered);
+    collectBobPins(decoded && decoded.outside);
+    const stalePins = new Set();
+    for (const pin of docPins) if (!bobPins.has(pin)) stalePins.add(pin);
+    for (const pin of bobPins) if (!docPins.has(pin)) stalePins.add(pin);
+    const staleGaps = new Set();
+    for (const pin of stalePins) {
+      const gap = gapSectionGapForPin(pin, segments, live);
+      if (gap) staleGaps.add(gap.key);
+    }
+    const nowValue = typeof safe.nowMinute === "string"
+      ? dayRibbonMinutes(safe.nowMinute)
+      : Number(safe.nowMinute);
+    const asOfText = ribbon && ribbon.daySpan &&
+      typeof dayRibbonAsOfMinute === "function"
+        ? dayRibbonAsOfMinute(ribbon.daySpan, safe.fetchedAt)
+        : "";
+    const asOfValue = dayRibbonMinutes(asOfText);
+    const paints = new Map();
+    const firstPins = new Set();
+    let liveEdgePill = false;
+    for (const row of rows) {
+      if (!row || !Number.isInteger(row.line)) continue;
+      const pin = row.kind === "note"
+        ? gapSectionColonPin(typeof row.hhmm === "string" ? row.hhmm : row.minutes)
+        : null;
+      let located = null;
+      if (pin && !firstPins.has(pin)) {
+        firstPins.add(pin);
+        located = gapSectionLocateNote(row, segments, decoded, ribbon);
+      }
+      const rowGap = pin ? gapSectionGapForPin(pin, segments, live) : null;
+      const staleRow = Boolean(rowGap && staleGaps.has(rowGap.key));
+      const paint = gapSectionRowPaint(row, staleRow ? null : located, {
+        nowMinute: nowValue,
+        asOfMinute: asOfValue,
+      });
+      paints.set(row.line, paint);
+      if (paint && paint.liveEdge === true) liveEdgePill = true;
+    }
+    const threshold = decoded && Number.isFinite(decoded.thresholdMinutes)
+      ? decoded.thresholdMinutes
+      : null;
+    const ghosts = threshold === null
+      ? []
+      : gapSectionGhosts(segments, threshold).filter((ghost) =>
+        !staleGaps.has("gap:" + ghost.start + ":" + ghost.end),
+      );
+    return {
+      paints,
+      ghosts,
+      summary: stalePins.size === 0 && decoded && typeof decoded.summary === "string"
+        ? decoded.summary
+        : "",
+      liveEdgePill,
+      stalePins,
+      staleGaps,
+      liveTailStale: Boolean(live && staleGaps.has("live:" + live.since)),
+    };
+  } catch (error) {
+    return {
+      paints: new Map(),
+      ghosts: [],
+      summary: "",
+      liveEdgePill: false,
+      stalePins: new Set(),
+      staleGaps: new Set(),
+      liveTailStale: false,
+    };
   }
 }
 
@@ -201299,8 +201438,11 @@ function buildGapSectionGhostElement(doc, ghost, onOpen) {
 class BobLedgerToolsGapSectionPaintMixin {
   setupGapSectionPaint() {
     try {
-      if (typeof this.gapSectionPaintViews === "undefined") {
-        this.gapSectionPaintViews = null;
+      if (!(this.gapSectionPaintViews instanceof Set)) {
+        this.gapSectionPaintViews = new Set();
+      }
+      if (typeof this.setupGapSectionFreshness === "function") {
+        this.setupGapSectionFreshness();
       }
       const extension = this.createGapSectionPaintExtension();
       if (
@@ -201310,9 +201452,7 @@ class BobLedgerToolsGapSectionPaintMixin {
         this.registerEditorExtension(extension);
       }
       if (typeof this.register === "function") {
-        this.register(() => {
-          this.gapSectionPaintViews = null;
-        });
+        this.register(() => this.teardownGapSectionPaint());
       }
     } catch (error) {
       // A failed decorative surface never blocks startup.
@@ -201346,62 +201486,8 @@ class BobLedgerToolsGapSectionPaintMixin {
       ) {
         return null;
       }
-      let localToday = "";
-      try {
-        localToday =
-          typeof this.dayStripLocalNow === "function"
-            ? this.dayStripLocalNow()
-            : "";
-      } catch (error) {
-        localToday = "";
-      }
-      if (!localToday) {
-        try {
-          localToday = formatLocalDate(new Date());
-        } catch (error) {
-          localToday = "";
-        }
-      }
-      let peek = null;
-      try {
-        peek =
-          typeof this.statsPeek === "function"
-            ? this.statsPeek({})
-            : null;
-      } catch (error) {
-        peek = null;
-      }
-      let selection = null;
-      try {
-        selection =
-          typeof dayStripRequestFor === "function"
-            ? dayStripRequestFor(day, localToday, peek)
-            : { source: "none" };
-      } catch (error) {
-        selection = { source: "none" };
-      }
-      let options = null;
-      if (selection && selection.source === "default") {
-        options = {};
-      } else if (
-        selection &&
-        selection.source === "range" &&
-        selection.options
-      ) {
-        options = selection.options;
-      } else {
-        return null;
-      }
-      let key = null;
-      try {
-        const resolved =
-          typeof statsRequestFor === "function"
-            ? statsRequestFor(options || {})
-            : null;
-        key = resolved && resolved.key ? resolved.key : null;
-      } catch (error) {
-        key = null;
-      }
+      const request = this.gapSectionStatsRequestForDay(day);
+      const key = request && request.key ? request.key : null;
       if (!key || typeof this.statsCacheGet !== "function") {
         return null;
       }
@@ -201411,10 +201497,9 @@ class BobLedgerToolsGapSectionPaintMixin {
       } catch (error) {
         entry = null;
       }
-      if (!entry || !entry.report) {
-        return null;
-      }
-      return { report: entry.report, fetchedAt: entry.fetchedAt };
+      return entry
+        ? { report: entry.report || null, fetchedAt: entry.fetchedAt, key, options: request.options }
+        : { report: null, fetchedAt: null, key, options: request.options };
     } catch (error) {
       return null;
     }
@@ -201534,6 +201619,8 @@ class BobLedgerToolsGapSectionPaintMixin {
         today,
         ribbon,
         decoded,
+        requestKey: cached && cached.key ? cached.key : null,
+        fetchedAt: cached ? cached.fetchedAt : null,
       };
     } catch (error) {
       return null;
@@ -201554,16 +201641,18 @@ class BobLedgerToolsGapSectionPaintMixin {
       const plugin = this;
       const RowPaintPluginClass = class {
         constructor(view) {
+          this.view = view;
           try {
             if (plugin.gapSectionPaintViews instanceof Set) {
-              plugin.gapSectionPaintViews.add(view);
+              plugin.gapSectionPaintViews.add(this);
             }
           } catch (error) {
             // View tracking is best-effort.
           }
           try {
-            this.decorations =
-              plugin.buildGapSectionDecorations(view);
+            this.decorations = plugin.buildGapSectionDecorations(view, {
+              pluginState: this,
+            });
             try { this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges); } catch (error) { this.visibleSpans = []; }
             try { this.syntaxTree = editorSyntaxTree(view, view.state); } catch (error) { this.syntaxTree = null; }
           } catch (error) {
@@ -201573,8 +201662,12 @@ class BobLedgerToolsGapSectionPaintMixin {
 
         update(update) {
           try {
-            if (plugin.gapSectionPaintShouldRebuild(update)) {
-              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, update, this, "buildGapSectionDecorations", { selectionSensitive: true, refresh: (typeof ensureSnoozeMarksRefresh === "function" ? ensureSnoozeMarksRefresh() : null) });
+            if (plugin.gapSectionPaintShouldRebuild(update, this)) {
+              const view = update && update.view ? update.view : this.view;
+              this.view = view;
+              this.decorations = plugin.buildGapSectionDecorations(view, {
+                pluginState: this,
+              });
             }
           } catch (error) {
             // Keep the last valid decoration set.
@@ -201587,10 +201680,17 @@ class BobLedgerToolsGapSectionPaintMixin {
               plugin.gapSectionPaintViews instanceof Set &&
               this.view
             ) {
-              plugin.gapSectionPaintViews.delete(this.view);
+              plugin.gapSectionPaintViews.delete(this);
             }
           } catch (error) {
             // Teardown is best-effort.
+          }
+          try {
+            plugin.gapSectionForgetLiveTailStale(this);
+            this.view = null;
+            plugin.gapSectionSyncLiveMinuteTicker();
+          } catch (error) {
+            // Ticker teardown is best-effort.
           }
         }
       };
@@ -201604,13 +201704,34 @@ class BobLedgerToolsGapSectionPaintMixin {
     }
   }
 
-  gapSectionPaintShouldRebuild(update) {
+  gapSectionPaintShouldRebuild(update, instance) {
     try {
       if (!update || typeof update !== "object") {
         return false;
       }
       if (update.docChanged || update.viewportChanged) {
         return true;
+      }
+      if (update.selectionSet && update.startState && update.state) {
+        const rows = instance && instance.paintedRowLines instanceof Set
+          ? instance.paintedRowLines
+          : new Set();
+        const caretLine = (state) => {
+          try {
+            const head = state && state.selection && state.selection.main
+              ? state.selection.main.head
+              : null;
+            const doc = state && state.doc;
+            return Number.isInteger(head) && doc && typeof doc.lineAt === "function"
+              ? doc.lineAt(head).number
+              : null;
+          } catch (error) {
+            return null;
+          }
+        };
+        const beforeLine = caretLine(update.startState);
+        const afterLine = caretLine(update.state);
+        if (rows.has(beforeLine) || rows.has(afterLine)) return true;
       }
       const refresh = ensureSnoozeMarksRefresh();
       const transactions = update.transactions || [];
@@ -201670,14 +201791,33 @@ class BobLedgerToolsGapSectionPaintMixin {
   }
 
   buildGapSectionDecorations(view, options = {}) {
+    const pluginState = options && options.pluginState ? options.pluginState : null;
+    const finish = (decorations) => {
+      try {
+        if (pluginState && typeof this.gapSectionAfterLivePreviewBuild === "function") {
+          this.gapSectionAfterLivePreviewBuild(pluginState);
+        }
+      } catch (error) {
+        // Freshness bookkeeping never breaks decoration paint.
+      }
+      return decorations;
+    };
     try {
+      if (pluginState) {
+        pluginState.noteDate = "";
+        pluginState.requestKey = null;
+        pluginState.paintedRowLines = new Set();
+        pluginState.rowsInViewport = false;
+        pluginState.liveEdgePill = false;
+        pluginState.liveTailStale = false;
+      }
       if (
         !Decoration ||
         !RangeSetBuilder ||
         !view ||
         !view.state
       ) {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       let livePreview = false;
       try {
@@ -201688,7 +201828,7 @@ class BobLedgerToolsGapSectionPaintMixin {
         livePreview = false;
       }
       if (!livePreview) {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       let sourcePath = "";
       try {
@@ -201701,18 +201841,22 @@ class BobLedgerToolsGapSectionPaintMixin {
         sourcePath = "";
       }
       if (!sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       const doc = view.state.doc;
       if (!doc || typeof doc.toString !== "function") {
-        return Decoration.none;
+        return finish(Decoration.none);
       }
       let rawText = "";
       try { const facts = editorDocumentFacts(doc); rawText = facts ? facts.text() : doc.toString(); } catch (error) { rawText = doc.toString(); }
       const text = rawText.replace(/\r\n/g, "\n");
       const model = this.gapSectionClassify(sourcePath, text);
       if (!model || !Array.isArray(model.rows)) {
-        return Decoration.none;
+        return finish(Decoration.none);
+      }
+      if (pluginState) {
+        pluginState.noteDate = model.noteDate || "";
+        pluginState.requestKey = model.requestKey || null;
       }
       const segments =
         model.ribbon && Array.isArray(model.ribbon.segments)
@@ -201758,33 +201902,19 @@ class BobLedgerToolsGapSectionPaintMixin {
         caretLine = null;
       }
       const self = this;
-      const paintByLine = new Map();
-      for (const row of model.rows) {
-        try {
-          if (!row || !Number.isInteger(row.line)) {
-            continue;
-          }
-          const located = gapSectionLocateNote(
-            row,
-            segments,
-            model.decoded,
-          );
-          paintByLine.set(
-            row.line,
-            gapSectionRowPaint(row, located),
-          );
-        } catch (error) {
-          continue;
-        }
-      }
+      const sectionPaint = gapSectionPaintModel({
+        rows: model.rows,
+        ribbon: model.ribbon,
+        decoded: model.decoded,
+        nowMinute: this.gapSectionNowMinute(),
+        fetchedAt: model.fetchedAt,
+      });
+      const paintByLine = sectionPaint.paints;
+      if (pluginState) pluginState.liveTailStale = sectionPaint.liveTailStale;
       // Heading summary chip after the `## Gaps` header line, added
       // first: RangeSetBuilder requires ascending positions.
       try {
-        const summary =
-          model.decoded &&
-          typeof model.decoded.summary === "string"
-            ? model.decoded.summary
-            : "";
+        const summary = sectionPaint.summary;
         if (summary && Number.isInteger(model.headerNumber)) {
           let headerLine = null;
           try {
@@ -201845,6 +201975,10 @@ class BobLedgerToolsGapSectionPaintMixin {
           }
           if (!inRange(line.from)) {
             continue;
+          }
+          if (pluginState) {
+            pluginState.paintedRowLines.add(lineNumber);
+            pluginState.rowsInViewport = true;
           }
           lastRowLine = line;
           try {
@@ -201942,6 +202076,9 @@ class BobLedgerToolsGapSectionPaintMixin {
                   line.to,
                   Decoration.widget({ widget, side: 1 }),
                 );
+                if (pluginState && paint.liveEdge === true) {
+                  pluginState.liveEdgePill = true;
+                }
               }
             } catch (error) {
               // Pill paint is best-effort.
@@ -201955,15 +202092,7 @@ class BobLedgerToolsGapSectionPaintMixin {
       // when the section holds no rows yet). Decoration only — clicking
       // opens the card, never writes.
       try {
-        const threshold =
-          model.decoded &&
-          Number.isFinite(model.decoded.thresholdMinutes)
-            ? model.decoded.thresholdMinutes
-            : null;
-        const ghosts =
-          threshold === null
-            ? []
-            : gapSectionGhosts(segments, threshold);
+        const ghosts = sectionPaint.ghosts;
         if (ghosts.length > 0 && typeof WidgetType === "function") {
           let anchor = lastRowLine;
           if (!anchor && Number.isInteger(model.headerNumber)) {
@@ -201974,6 +202103,7 @@ class BobLedgerToolsGapSectionPaintMixin {
             }
           }
           if (anchor && inRange(anchor.from)) {
+            if (pluginState) pluginState.rowsInViewport = true;
             const date = model.noteDate;
             const ghostKey = ghosts
               .map((ghost) => ghost.pin + ":" + ghost.minutes)
@@ -202031,12 +202161,12 @@ class BobLedgerToolsGapSectionPaintMixin {
       } catch (error) {
         // Ghost paint is best-effort.
       }
-      return builder.finish();
+      return finish(builder.finish());
     } catch (error) {
       try {
-        return Decoration.none;
+        return finish(Decoration.none);
       } catch (inner) {
-        return null;
+        return finish(null);
       }
     }
   }
@@ -202353,6 +202483,12 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
           ? ctx.sourcePath
           : "";
       const record = { el, ctx, sourcePath };
+      try {
+        const previous = this.gapSectionPaintReadingViews.get(el);
+        if (previous) this.gapSectionForgetLiveTailStale(previous);
+      } catch (error) {
+        // Replaced render records are best-effort.
+      }
       this.gapSectionPaintReadingViews.set(el, record);
       this.sweepGapSectionReadingView(record);
       try {
@@ -202370,6 +202506,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
             const views = this.gapSectionPaintReadingViews;
             child.onunload = () => {
               if (views) {
+                try { this.gapSectionForgetLiveTailStale(record); } catch (error) {}
                 views.delete(el);
               }
             };
@@ -202382,6 +202519,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
           child = {
             unload: () => {
               if (views) {
+                try { this.gapSectionForgetLiveTailStale(record); } catch (error) {}
                 views.delete(el);
               }
             },
@@ -202587,6 +202725,14 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
 
   sweepGapSectionReadingView(record) {
     try {
+      if (record) {
+        record.noteDate = "";
+        record.requestKey = null;
+        record.paintedRowLines = new Set();
+        record.rowsInViewport = false;
+        record.liveEdgePill = false;
+        record.liveTailStale = false;
+      }
       const root = record && record.el;
       const sourcePath = String(
         (record && record.sourcePath) || "",
@@ -202632,6 +202778,13 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
         } catch (error) {
           // Best-effort.
         }
+        try {
+          if (typeof this.gapSectionAfterReadingBuild === "function") {
+            this.gapSectionAfterReadingBuild(record);
+          }
+        } catch (error) {
+          // Ticker teardown is best-effort.
+        }
         return true;
       };
       if (!PLAN_DAILY_PATH_RE.test(sourcePath)) {
@@ -202670,6 +202823,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
       } catch (error) {
         noteDate = "";
       }
+      if (record) record.noteDate = noteDate;
       let today = "";
       try {
         today =
@@ -202681,12 +202835,14 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
       }
       let ribbon = null;
       let decoded = null;
+      let cached = null;
       if (noteDate && /^\d{4}-\d{2}-\d{2}$/.test(noteDate)) {
         try {
-          const cached =
+          cached =
             typeof this.gapSectionDayReport === "function"
               ? this.gapSectionDayReport(noteDate)
               : null;
+          if (record) record.requestKey = cached && cached.key ? cached.key : null;
           if (cached && cached.report) {
             const built =
               typeof dayRibbonBuild === "function"
@@ -202711,6 +202867,17 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
         ribbon && Array.isArray(ribbon.segments)
           ? ribbon.segments
           : [];
+      const allRows = sections.flatMap((section) =>
+        section && Array.isArray(section.rows) ? section.rows : [],
+      );
+      const sectionPaint = gapSectionPaintModel({
+        rows: allRows,
+        ribbon,
+        decoded,
+        nowMinute: this.gapSectionNowMinute(),
+        fetchedAt: cached ? cached.fetchedAt : null,
+      });
+      if (record) record.liveTailStale = sectionPaint.liveTailStale;
       // Paint per section so a duplicate `## Gaps` heading (a vault-sync
       // merge) never misaligns rows: the nth item under a heading carries
       // the nth parsed row of that same section.
@@ -202741,17 +202908,11 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
           } catch (error) {
             // Best-effort.
           }
-          if (
-            sectionIndex === 0 &&
-            decoded &&
-            typeof decoded.summary === "string" &&
-            decoded.summary.trim() &&
-            doc
-          ) {
+          if (sectionIndex === 0 && sectionPaint.summary && doc) {
             try {
               const chip = buildGapSectionHeadingChipElement(
                 doc,
-                decoded.summary,
+                sectionPaint.summary,
               );
               if (
                 chip &&
@@ -202784,17 +202945,17 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
                 this.gapSectionApplyRowClass(li, "none");
                 continue;
               }
-              const located = gapSectionLocateNote(
-                row,
-                segments,
-                decoded,
-              );
-              const paint = gapSectionRowPaint(row, located);
+              const paint = sectionPaint.paints.get(row.line) ||
+                gapSectionRowPaint(row, null);
               if (!paint || paint.tone === "none") {
                 this.gapSectionApplyRowClass(li, "none");
                 continue;
               }
               this.gapSectionApplyRowClass(li, paint.tone);
+              if (record && typeof this.gapSectionNodeInViewport === "function" && this.gapSectionNodeInViewport(li)) {
+                record.paintedRowLines.add(row.line);
+                record.rowsInViewport = true;
+              }
               if (
                 row.kind === "note" &&
                 paint.pin &&
@@ -202845,6 +203006,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
                   ) {
                     li.appendChild(chip);
                   }
+                  if (record && paint.liveEdge === true) record.liveEdgePill = true;
                 } catch (error) {
                   // Pill paint is best-effort.
                 }
@@ -202873,14 +203035,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
         for (const node of existing) {
           this.gapSectionRemoveNode(node);
         }
-        const threshold =
-          decoded && Number.isFinite(decoded.thresholdMinutes)
-            ? decoded.thresholdMinutes
-            : null;
-        const ghosts =
-          threshold === null
-            ? []
-            : gapSectionGhosts(segments, threshold);
+        const ghosts = sectionPaint.ghosts;
         if (
           ghosts.length > 0 &&
           ghostsParent &&
@@ -202902,6 +203057,9 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
                 typeof host.appendChild === "function"
               ) {
                 host.appendChild(node);
+                if (record && typeof this.gapSectionNodeInViewport === "function" && this.gapSectionNodeInViewport(node)) {
+                  record.rowsInViewport = true;
+                }
               }
             } catch (error) {
               continue;
@@ -202925,9 +203083,413 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
       } catch (error) {
         // Ghost paint is best-effort.
       }
+      try {
+        if (typeof this.gapSectionAfterReadingBuild === "function") {
+          this.gapSectionAfterReadingBuild(record);
+        }
+      } catch (error) {
+        // Freshness bookkeeping never breaks Reading paint.
+      }
       return true;
     } catch (error) {
       return false;
+    }
+  }
+}
+// ---- src/278g-plugin-gap-section-freshness.js ----
+// Gap section cache subscriptions and revalidation. The section shares the
+// Day Strip request key and single-flight stats queue, but owns its refresh
+// fan-out because its visible rows can be far from the Day Strip host.
+
+class BobLedgerToolsGapSectionFreshnessMixin {
+  gapSectionStatsRequestForDay(day, localToday) {
+    try {
+      const today = typeof localToday === "string" && localToday
+        ? localToday
+        : (typeof this.dayStripLocalNow === "function" ? this.dayStripLocalNow() : "");
+      const peek = typeof this.statsPeek === "function" ? this.statsPeek({}) : null;
+      const selection = typeof dayStripRequestFor === "function"
+        ? dayStripRequestFor(day, today, peek)
+        : { source: "none" };
+      let options = null;
+      if (selection && selection.source === "default") options = {};
+      else if (selection && selection.source === "range" && selection.options) options = selection.options;
+      if (!options || typeof statsRequestFor !== "function") {
+        return { selection, options: null, key: null, args: null };
+      }
+      const resolved = statsRequestFor(options);
+      return {
+        selection,
+        options,
+        key: resolved && resolved.key ? resolved.key : null,
+        args: resolved && resolved.args ? resolved.args : null,
+      };
+    } catch (error) {
+      return { selection: { source: "none" }, options: null, key: null, args: null };
+    }
+  }
+
+  setupGapSectionFreshness() {
+    try {
+      this.gapSectionPaintRefreshTimer = null;
+      this.gapSectionAgeRecheckTimer = null;
+      this.gapSectionAgeRecheckAt = 0;
+      if (!(this.gapSectionLiveTailStaleDays instanceof Set)) {
+        this.gapSectionLiveTailStaleDays = new Set();
+      }
+      if (!(this.gapSectionLiveTailStaleRecords instanceof Map)) {
+        this.gapSectionLiveTailStaleRecords = new Map();
+      }
+      try {
+        if (typeof this.gapSectionCacheUnsub === "function") this.gapSectionCacheUnsub();
+      } catch (error) {
+        // Resubscribe is best-effort.
+      }
+      this.gapSectionCacheUnsub = typeof this.statsOnCacheUpdate === "function"
+        ? this.statsOnCacheUpdate((key) => {
+          try {
+            if (this.gapSectionTracksKey(key)) this.scheduleGapSectionRefresh();
+          } catch (error) {
+            // One cache update never breaks the stats cache.
+          }
+        })
+        : null;
+    } catch (error) {
+      // Freshness wiring never blocks startup.
+    }
+  }
+
+  teardownGapSectionPaint() {
+    try {
+      if (typeof this.gapSectionCacheUnsub === "function") this.gapSectionCacheUnsub();
+    } catch (error) {
+      // Unsubscribe is best-effort.
+    }
+    this.gapSectionCacheUnsub = null;
+    for (const field of ["gapSectionPaintRefreshTimer", "gapSectionAgeRecheckTimer"]) {
+      try {
+        const timer = this[field];
+        if (timer !== null && timer !== undefined) {
+          const clear = typeof window !== "undefined" && typeof window.clearTimeout === "function"
+            ? window.clearTimeout
+            : clearTimeout;
+          clear(timer);
+        }
+      } catch (error) {
+        // Timer cleanup is best-effort.
+      }
+      this[field] = null;
+    }
+    this.gapSectionAgeRecheckAt = 0;
+    try {
+      if (typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("gap-section-live");
+      }
+    } catch (error) {
+      // Ticker teardown is best-effort.
+    }
+    try {
+      if (this.gapSectionPaintViews instanceof Set) this.gapSectionPaintViews.clear();
+      if (this.gapSectionPaintReadingViews instanceof Map) this.gapSectionPaintReadingViews.clear();
+      if (this.gapSectionLiveTailStaleDays instanceof Set) this.gapSectionLiveTailStaleDays.clear();
+      if (this.gapSectionLiveTailStaleRecords instanceof Map) this.gapSectionLiveTailStaleRecords.clear();
+    } catch (error) {
+      // View cleanup is best-effort.
+    }
+  }
+
+  gapSectionNowMinute() {
+    try {
+      const now = typeof this.minuteTickerClockNow === "function"
+        ? this.minuteTickerClockNow()
+        : new Date();
+      if (now instanceof Date && Number.isFinite(now.getTime())) {
+        return now.getHours() * 60 + now.getMinutes();
+      }
+    } catch (error) {
+      // Fall through to local system time.
+    }
+    try {
+      const now = new Date();
+      return now.getHours() * 60 + now.getMinutes();
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  gapSectionNodeInViewport(node) {
+    try {
+      if (!node) return false;
+      if ("isConnected" in node && node.isConnected === false) return false;
+      if (typeof node.getBoundingClientRect !== "function") return true;
+      const rect = node.getBoundingClientRect();
+      const top = Number(rect && rect.top);
+      const bottom = Number(rect && rect.bottom);
+      const height = typeof window !== "undefined" && Number.isFinite(Number(window.innerHeight))
+        ? Number(window.innerHeight)
+        : Number.POSITIVE_INFINITY;
+      if (!Number.isFinite(top) || !Number.isFinite(bottom)) return true;
+      return bottom >= 0 && top <= height;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  gapSectionTrackedRecords() {
+    const records = [];
+    const seen = new Set();
+    const add = (record) => {
+      if (!record || seen.has(record)) return;
+      seen.add(record);
+      records.push(record);
+    };
+    try {
+      if (this.gapSectionPaintViews instanceof Set) {
+        for (const instance of this.gapSectionPaintViews) add(instance);
+      }
+      if (this.gapSectionPaintReadingViews instanceof Map) {
+        for (const record of this.gapSectionPaintReadingViews.values()) add(record);
+      }
+    } catch (error) {
+      // A stale view never blocks its peers.
+    }
+    return records;
+  }
+
+  gapSectionRecordIsShown(record) {
+    try {
+      const view = record && record.view;
+      const el = (view && view.dom) || (record && record.el) || null;
+      return typeof statsBlockViewIsShown === "function"
+        ? statsBlockViewIsShown({ el })
+        : Boolean(el);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  gapSectionTracksKey(key) {
+    try {
+      if (typeof key !== "string" || !key) return false;
+      return this.gapSectionTrackedRecords().some((record) => {
+        if (!record || !record.noteDate) return false;
+        const request = this.gapSectionStatsRequestForDay(record.noteDate);
+        record.requestKey = request.key || null;
+        return request.key === key;
+      });
+    } catch (error) {
+      return false;
+    }
+  }
+
+  scheduleGapSectionRefresh() {
+    try {
+      if (this.gapSectionPaintRefreshTimer !== null && this.gapSectionPaintRefreshTimer !== undefined) return;
+      const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout
+        : setTimeout;
+      this.gapSectionPaintRefreshTimer = schedule(() => {
+        this.gapSectionPaintRefreshTimer = null;
+        this.applyGapSectionRefresh();
+      }, 16);
+    } catch (error) {
+      this.applyGapSectionRefresh();
+    }
+  }
+
+  applyGapSectionRefresh() {
+    try {
+      if (typeof this.refreshGapSectionEditors === "function") this.refreshGapSectionEditors();
+      if (typeof this.refreshGapSectionReadingViews === "function") this.refreshGapSectionReadingViews();
+    } catch (error) {
+      // The section repaint is best-effort.
+    }
+  }
+
+  gapSectionAfterLivePreviewBuild(instance) {
+    this.gapSectionSetLiveTailStale(instance);
+    this.gapSectionSyncLiveMinuteTicker();
+    this.gapSectionScheduleRecheckForBuild(instance);
+  }
+
+  gapSectionAfterReadingBuild(record) {
+    this.gapSectionSetLiveTailStale(record);
+    this.gapSectionSyncLiveMinuteTicker();
+    this.gapSectionScheduleRecheckForBuild(record);
+  }
+
+  gapSectionSetLiveTailStale(record) {
+    try {
+      if (!(this.gapSectionLiveTailStaleDays instanceof Set)) this.gapSectionLiveTailStaleDays = new Set();
+      if (!(this.gapSectionLiveTailStaleRecords instanceof Map)) this.gapSectionLiveTailStaleRecords = new Map();
+      if (!record || typeof record !== "object") return;
+      const tracked = (this.gapSectionPaintViews instanceof Set && this.gapSectionPaintViews.has(record)) ||
+        (this.gapSectionPaintReadingViews instanceof Map && this.gapSectionPaintReadingViews.get(record.el) === record);
+      if (!tracked) return;
+      const before = this.gapSectionLiveTailStaleRecords.get(record) || null;
+      const day = typeof record.noteDate === "string" ? record.noteDate : "";
+      const stale = record.liveTailStale === true && /^\d{4}-\d{2}-\d{2}$/.test(day);
+      if (stale) this.gapSectionLiveTailStaleRecords.set(record, day);
+      else this.gapSectionLiveTailStaleRecords.delete(record);
+      const days = new Set([before, stale ? day : ""].filter(Boolean));
+      for (const changedDay of days) {
+        const had = this.gapSectionLiveTailStaleDays.has(changedDay);
+        const stillStale = Array.from(this.gapSectionLiveTailStaleRecords.values()).includes(changedDay);
+        if (stillStale) this.gapSectionLiveTailStaleDays.add(changedDay);
+        else this.gapSectionLiveTailStaleDays.delete(changedDay);
+        if (had !== stillStale) this.gapSectionRepaintDayStripsForHint(changedDay);
+      }
+    } catch (error) {
+      // Hint suppression never blocks row paint.
+    }
+  }
+
+  gapSectionForgetLiveTailStale(record) {
+    try {
+      if (!(this.gapSectionLiveTailStaleRecords instanceof Map)) return;
+      const day = this.gapSectionLiveTailStaleRecords.get(record);
+      this.gapSectionLiveTailStaleRecords.delete(record);
+      if (!day) return;
+      const stillStale = Array.from(this.gapSectionLiveTailStaleRecords.values()).includes(day);
+      if (stillStale) this.gapSectionLiveTailStaleDays.add(day);
+      else {
+        this.gapSectionLiveTailStaleDays.delete(day);
+        this.gapSectionRepaintDayStripsForHint(day);
+      }
+    } catch (error) {
+      // Stale hint cleanup is best-effort.
+    }
+  }
+
+  gapSectionLiveTailIsStale(day) {
+    try {
+      return this.gapSectionLiveTailStaleDays instanceof Set && this.gapSectionLiveTailStaleDays.has(day);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  gapSectionRepaintDayStripsForHint(day) {
+    try {
+      if (typeof this.dayStripViewsStore !== "function" || typeof this.dayStripPaint !== "function") return;
+      for (const record of Array.from(this.dayStripViewsStore())) {
+        if (!record || record.day !== day) continue;
+        record.paintedKey = null;
+        this.dayStripPaint(record);
+      }
+    } catch (error) {
+      // Day Strip hint paint is best-effort.
+    }
+  }
+
+  gapSectionSyncLiveMinuteTicker() {
+    try {
+      const needsTick = this.gapSectionTrackedRecords().some((record) => record && record.liveEdgePill === true);
+      const subscribed = this.minuteTickerSubs instanceof Map && this.minuteTickerSubs.has("gap-section-live");
+      if (needsTick && !subscribed && typeof this.subscribeMinuteTick === "function") {
+        this.subscribeMinuteTick("gap-section-live", () => this.scheduleGapSectionRefresh());
+      } else if (!needsTick && subscribed && typeof this.unsubscribeMinuteTick === "function") {
+        this.unsubscribeMinuteTick("gap-section-live");
+      }
+    } catch (error) {
+      // Ticker coordination is best-effort.
+    }
+  }
+
+  gapSectionScheduleRecheckForBuild(record) {
+    try {
+      if (!record || record.rowsInViewport !== true || !record.noteDate) return;
+      const request = this.gapSectionStatsRequestForDay(record.noteDate);
+      if (!request.key) return;
+      record.requestKey = request.key;
+      const entry = typeof this.statsCacheGet === "function" ? this.statsCacheGet(request.key) : null;
+      const dirty = !entry || !entry.report || statsCacheEntryIsDirty(entry, Date.now(), this.statsChangeGenValue());
+      if (dirty && typeof this.dayStripScheduleRecheck === "function") this.dayStripScheduleRecheck();
+    } catch (error) {
+      // A later vault or visibility check can retry.
+    }
+  }
+
+  gapSectionScheduleAgeRecheck(delay) {
+    try {
+      const wait = Math.max(0, Number(delay) || 0);
+      const dueAt = Date.now() + wait;
+      if (this.gapSectionAgeRecheckTimer !== null && this.gapSectionAgeRecheckTimer !== undefined &&
+        Number(this.gapSectionAgeRecheckAt) <= dueAt) return;
+      if (this.gapSectionAgeRecheckTimer !== null && this.gapSectionAgeRecheckTimer !== undefined) {
+        const clear = typeof window !== "undefined" && typeof window.clearTimeout === "function" ? window.clearTimeout : clearTimeout;
+        clear(this.gapSectionAgeRecheckTimer);
+      }
+      const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function" ? window.setTimeout : setTimeout;
+      this.gapSectionAgeRecheckAt = dueAt;
+      this.gapSectionAgeRecheckTimer = schedule(() => {
+        this.gapSectionAgeRecheckTimer = null;
+        this.gapSectionAgeRecheckAt = 0;
+        this.gapSectionCheckAll();
+      }, wait);
+    } catch (error) {
+      // The next normal recheck still observes the dirty cache.
+    }
+  }
+
+  gapSectionClearAgeRecheck() {
+    try {
+      if (this.gapSectionAgeRecheckTimer !== null && this.gapSectionAgeRecheckTimer !== undefined) {
+        const clear = typeof window !== "undefined" && typeof window.clearTimeout === "function" ? window.clearTimeout : clearTimeout;
+        clear(this.gapSectionAgeRecheckTimer);
+      }
+    } catch (error) {
+      // Timer cleanup is best-effort.
+    }
+    this.gapSectionAgeRecheckTimer = null;
+    this.gapSectionAgeRecheckAt = 0;
+  }
+
+  gapSectionCheckAll() {
+    try {
+      if (typeof this.dayStripCanSpawn !== "function" || !this.dayStripCanSpawn()) return;
+      const today = typeof this.dayStripLocalNow === "function" ? this.dayStripLocalNow() : "";
+      const now = Date.now();
+      const gen = typeof this.statsChangeGenValue === "function" ? this.statsChangeGenValue() : 0;
+      const fetches = new Map();
+      let nextAgeDelay = null;
+      for (const record of this.gapSectionTrackedRecords()) {
+        try {
+          if (!record || record.rowsInViewport !== true || !this.gapSectionRecordIsShown(record)) continue;
+          const day = record.noteDate;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || "")) || (today && day > today)) continue;
+          const request = this.gapSectionStatsRequestForDay(day, today);
+          if (!request.key || !request.options) continue;
+          record.requestKey = request.key;
+          const entry = typeof this.statsCacheGet === "function" ? this.statsCacheGet(request.key) : null;
+          if (!entry || !entry.report) {
+            fetches.set(request.key, request.options);
+            continue;
+          }
+          if (!statsCacheEntryIsDirty(entry, now, gen)) continue;
+          const age = now - Number(entry.fetchedAt);
+          const minAge = day === today ? DAY_STRIP_TODAY_MIN_AGE_MS : DAY_STRIP_PAST_MIN_AGE_MS;
+          if (Number.isFinite(age) && age >= minAge) fetches.set(request.key, request.options);
+          else {
+            const remaining = Math.max(0, minAge - (Number.isFinite(age) ? age : 0));
+            nextAgeDelay = nextAgeDelay === null ? remaining : Math.min(nextAgeDelay, remaining);
+          }
+        } catch (error) {
+          // One stale view never blocks its peers.
+        }
+      }
+      if (nextAgeDelay === null) this.gapSectionClearAgeRecheck();
+      else this.gapSectionScheduleAgeRecheck(nextAgeDelay);
+      for (const options of fetches.values()) {
+        try {
+          const pending = this.apiStatsFetch(options);
+          if (pending && typeof pending.catch === "function") pending.catch(() => {});
+        } catch (error) {
+          // The shared stats queue owns fetch failures.
+        }
+      }
+    } catch (error) {
+      // Revalidation is best-effort.
     }
   }
 }
@@ -242921,6 +243483,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsSnoozeRowPaintReadingMixin,
   BobLedgerToolsGapSectionPaintMixin,
   BobLedgerToolsGapSectionPaintReadingMixin,
+  BobLedgerToolsGapSectionFreshnessMixin,
   BobLedgerToolsTaskLinkMarksMixin,
   BobLedgerToolsTaskLinkMarksResolveMixin,
   BobLedgerToolsTaskLinkMarksReadingMixin,
@@ -249278,12 +249841,14 @@ try {
       gapSectionOutsideLabel,
       gapSectionRowPaint,
       gapSectionGhosts,
+      gapSectionPaintModel,
       buildGapSectionPillElement,
       buildGapSectionHeadingChipElement,
       buildGapSectionPinElement,
       buildGapSectionGhostElement,
       BobLedgerToolsGapSectionPaintMixin,
       BobLedgerToolsGapSectionPaintReadingMixin,
+      BobLedgerToolsGapSectionFreshnessMixin,
     });
   }
 } catch (_) {}

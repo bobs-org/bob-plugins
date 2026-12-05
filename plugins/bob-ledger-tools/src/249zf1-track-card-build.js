@@ -74,15 +74,19 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
-  trackCardRailStepItem(stop, direction) {
+  trackCardRailStepItem(stop, direction, model) {
     if (!stop || typeof stop.path !== "string" || !stop.path) return null;
     const label = stop.label || stop.path;
+    const tooltip = typeof albumChoiceHoverTitle === "function"
+      ? albumChoiceHoverTitle(label, stop.description, stop.count, model?.plural, model?.singular)
+      : "";
     return {
       label,
       shortLabel: label,
       ariaLabel: `${direction === "prev" ? "Previous" : "Next"} track: ${label}`,
       target: stop.path.replace(/\.md$/i, ""),
       state: this.trackCardVaultHas(stop.path) ? "exists" : "ghost",
+      tooltip: tooltip || undefined,
       ghostReason: this.trackCardVaultHas(stop.path)
         ? null
         : `${stop.label || stop.path} is not in the vault — run Sync albums to generate it`,
@@ -97,8 +101,8 @@ class BobLedgerToolsTrackCardBuildMixin {
         try { event?.preventDefault?.(); } catch (_) {}
         void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
       };
-      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev, "prev") : null;
-      const next = ring.next ? this.trackCardRailStepItem(ring.next, "next") : null;
+      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev, "prev", model) : null;
+      const next = ring.next ? this.trackCardRailStepItem(ring.next, "next", model) : null;
       const parentTrack = model.parentTrack && typeof model.parentTrack === "object" ? model.parentTrack : null;
       const parentTarget = parentTrack?.path || model.albumPath || "";
       const parentLabel = parentTrack && typeof parentTrack.label === "string" && parentTrack.label.trim()
@@ -402,6 +406,26 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
+  async trackCardOpenChoiceDescription(model, event) {
+    try {
+      const albumPath = String(model?.albumPath || "").trim();
+      const field = String(model?.field || "").trim();
+      const value = String(model?.value || "").trim();
+      if (!albumPath || !field || !value) {
+        try { new Notice("Could not open the choice description."); } catch (_) {}
+        return { ok: false, reason: "missing track" };
+      }
+      if (typeof this.albumSchemaOpenChoiceDescription === "function") {
+        return await this.albumSchemaOpenChoiceDescription(albumPath, field, value);
+      }
+      if (typeof albumSchemaOpenChoiceDescription === "function") {
+        return await albumSchemaOpenChoiceDescription(albumPath, field, value);
+      }
+    } catch (_) {}
+    try { new Notice("Could not open the choice description."); } catch (_) {}
+    return { ok: false, reason: "open failed" };
+  }
+
   async trackCardOpenSchemaAt(model, event) {
     try {
       const albumPath = String(model?.albumPath || "").trim();
@@ -471,16 +495,40 @@ class BobLedgerToolsTrackCardBuildMixin {
       try { propertyCardApplyIdentity?.(card, { kind: TRACK_CARD_HOST_KIND, title: model.title }); } catch (_) {}
       const provenance = this.trackCardProvenanceFor(model);
       const edited = Boolean(provenance && provenance.kind === "edited");
+      const subtitleText = String(model.description || "").trim();
       const block = propertyCardBuildTitleBlock(doc, {
         kind: TRACK_CARD_HOST_KIND,
         title: model.title,
         kicker: Array.isArray(model.kicker) ? model.kicker : [],
         tile: { emoji: model.emoji, tabStop: model.tabStop },
-        subtitle: "",
+        subtitle: subtitleText,
         pill: edited ? { text: provenance.text, tone: "solid" } : undefined,
         onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
       });
       if (!block) return null;
+      if (block.subtitle && subtitleText) {
+        try { block.subtitle.setAttribute("title", subtitleText); } catch (_) {}
+      }
+      try {
+        if (!subtitleText && typeof trackCardCanAddDescription === "function"
+          && trackCardCanAddDescription(model, this)) {
+          const ghost = doc.createElement("button");
+          ghost.type = "button";
+          ghost.setAttribute("class", "bob-track-card-add-description");
+          ghost.setAttribute("aria-label", "Add description");
+          ghost.setAttribute("title", "Add a description for this choice");
+          if (typeof ghost.appendChild === "function") ghost.appendChild(doc.createTextNode("＋ Add description"));
+          else ghost.textContent = "＋ Add description";
+          if (typeof ghost.addEventListener === "function") {
+            ghost.addEventListener("click", (event) => {
+              try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+              void this.trackCardOpenChoiceDescription(model, event);
+            });
+          }
+          const main = block.main || block.element;
+          if (main && typeof main.appendChild === "function") main.appendChild(ghost);
+        }
+      } catch (_) {}
       if (depth > 0 && block.tile) {
         try {
           block.tile.setAttribute("data-track-depth", String(depth));

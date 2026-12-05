@@ -208,6 +208,31 @@ function albumChoiceDescription(source, fieldKey, value) {
   }
 }
 
+// Hover title for a choice chip, tree link, rail stop, or [!records] heading.
+// `Label — description · N zettels`; drop the middle when the choice has no
+// description, and drop the tally when the count is unknown.
+function albumChoiceHoverTitle(label, description, count, plural, singular) {
+  try {
+    const head = String(label || "").trim();
+    if (!head) return "";
+    const desc = typeof description === "string" ? description.trim() : "";
+    const n = Number.isInteger(count) && count >= 0 ? count : null;
+    let tally = "";
+    if (n != null) {
+      const word = n === 1
+        ? (String(singular || "").trim() || "record")
+        : (String(plural || "").trim() || "records");
+      tally = `${n} ${word}`;
+    }
+    if (desc && tally) return `${head} — ${desc} · ${tally}`;
+    if (desc) return `${head} — ${desc}`;
+    if (tally) return `${head} · ${tally}`;
+    return head;
+  } catch (_) {
+    return "";
+  }
+}
+
 function albumFieldShape(field) {
   return albumJsonObject(field) &&
     albumJsonString(field.key) &&

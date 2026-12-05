@@ -129,7 +129,41 @@ function trackRecordsPaintKeyFor(plugin, path) {
   }
 }
 
-function trackRecordsRowEl(doc, row) {
+function trackRecordsRowDescription(plugin, row) {
+  try {
+    if (!row || row.kind !== "section") return "";
+    const raw = String(row.linkText || "").trim();
+    if (!raw) return "";
+    const path = /\.md$/i.test(raw) ? raw : `${raw}.md`;
+    const parsed = typeof trackCardParsePath === "function" ? trackCardParsePath(path) : null;
+    if (!parsed) return "";
+    const state = trackRecordsReportState(plugin);
+    const report = state && state.report ? state.report : null;
+    const entry = typeof trackCardAlbumEntry === "function" ? trackCardAlbumEntry(report, parsed.stem) : null;
+    const albumFm = typeof trackCardAlbumFrontmatter === "function"
+      ? trackCardAlbumFrontmatter({
+        metadataCache: plugin?.app?.metadataCache,
+        vault: plugin?.app?.vault,
+      }, parsed.stem)
+      : {};
+    const isCurrent = Boolean(entry);
+    if (typeof trackCardChoiceDescription === "function") {
+      return trackCardChoiceDescription(albumFm, entry, parsed.field, parsed.value, isCurrent, null) || "";
+    }
+    if (typeof albumChoiceDescription === "function") {
+      return albumChoiceDescription({
+        frontmatter: albumFm,
+        report: isCurrent ? entry : null,
+        reportCurrent: isCurrent,
+      }, parsed.field, parsed.value) || "";
+    }
+    return "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function trackRecordsRowEl(doc, row, plugin = null) {
   try {
     const item = doc.createElement("div");
     item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
@@ -144,7 +178,19 @@ function trackRecordsRowEl(doc, row) {
     button.setAttribute("class", "bob-track-records-link");
     if (row.title) button.setAttribute("title", row.title);
     if (row.title) button.appendChild(doc.createTextNode(row.title));
-    item.appendChild(button);
+    const description = trackRecordsRowDescription(plugin, row);
+    const copy = doc.createElement("div");
+    copy.setAttribute("class", "bob-track-records-copy");
+    copy.appendChild(button);
+    if (description) {
+      const lede = doc.createElement("span");
+      lede.setAttribute("class", "bob-track-records-lede");
+      lede.setAttribute("title", description);
+      lede.appendChild(doc.createTextNode(description));
+      copy.appendChild(lede);
+      item.classList?.add?.("has-lede");
+    }
+    item.appendChild(copy);
     let open = null;
     if (typeof row.linkText === "string" && row.linkText.trim()) {
       open = doc.createElement("a");
@@ -217,7 +263,7 @@ function trackRecordsMemberTree(rows) {
   }
 }
 
-function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen) {
+function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen, plugin = null) {
   try {
     const row = node && node.row ? node.row : null;
     if (!row) return;
@@ -225,7 +271,7 @@ function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen) {
       const group = doc.createElement("div");
       group.setAttribute("class", "bob-track-records-section");
       group.setAttribute("data-heading-level", String(row.level || 2));
-      const built = trackRecordsRowEl(doc, row);
+      const built = trackRecordsRowEl(doc, row, plugin);
       if (built) {
         built.item.classList?.add?.("bob-track-records-section-row");
         built.button.addEventListener?.("click", (event) => onJump(row, event));
@@ -237,13 +283,13 @@ function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen) {
         const nested = doc.createElement("div");
         nested.setAttribute("class", "bob-track-records-children");
         nested.setAttribute("role", "list");
-        for (const child of children) trackRecordsAppendMemberNode(nested, doc, child, onJump, onOpen);
+        for (const child of children) trackRecordsAppendMemberNode(nested, doc, child, onJump, onOpen, plugin);
         group.appendChild(nested);
       }
       parent.appendChild(group);
       return;
     }
-    const built = trackRecordsRowEl(doc, row);
+    const built = trackRecordsRowEl(doc, row, plugin);
     if (!built) return;
     built.button.addEventListener?.("click", (event) => onJump(row, event));
     built.open?.addEventListener?.("click", (event) => onOpen(row, event));
@@ -312,7 +358,7 @@ function trackRecordsBuildBody(plugin, options = {}) {
         try { event?.stopPropagation?.(); } catch (_) {}
         try { void plugin.trackCardOpenTarget?.({ linkText: row.linkText }, path, event); } catch (_) {}
       };
-    for (const node of trackRecordsMemberTree(rows)) trackRecordsAppendMemberNode(list, doc, node, onJump, onOpen);
+    for (const node of trackRecordsMemberTree(rows)) trackRecordsAppendMemberNode(list, doc, node, onJump, onOpen, plugin);
     container.appendChild(list);
   } catch (_) {}
 }

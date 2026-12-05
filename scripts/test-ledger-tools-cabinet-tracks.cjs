@@ -214,7 +214,7 @@ test("tracks cabinet applies to a track and marks its exact choice current", () 
   assert.ok(current);
   assert.equal(current.getAttribute("data-current"), "true");
   assert.equal(current.getAttribute("aria-current"), "page");
-  assert.ok(current.getAttribute("aria-label").includes("2 records"));
+  assert.ok(current.getAttribute("aria-label").includes("2 restaurants"));
 
   const empty = container.querySelectorAll("a.bob-cabinet-tracks-tree-link")
     .find((chip) => chip.getAttribute("data-href") === "eat/tracks/cuisine/burgers.md");
@@ -268,6 +268,22 @@ test("tracks cabinet body lists field rows with track chip links", () => {
   ]);
 });
 
+test("tracks cabinet chip titles carry the choice description when present", () => {
+  const entry = trackEntry();
+  entry.fields[0].choices = [
+    { value: "to_try", label: "To try", description: "Places I have not been yet." },
+    { value: "loved", label: "💚 Loved" },
+  ];
+  const doc = new Document();
+  const container = doc.createElement("div");
+  H.cabinetTracksBuildBody(trackPlugin(entry), { doc, path: "eat.md", container });
+  const chips = container.querySelectorAll("a.bob-cabinet-tracks-chip");
+  const toTry = chips.find((chip) => chip.getAttribute("data-href") === "eat/tracks/status/to_try.md");
+  const loved = chips.find((chip) => chip.getAttribute("data-href") === "eat/tracks/status/loved.md");
+  assert.equal(toTry.getAttribute("title"), "To try — Places I have not been yet. · 1 restaurant");
+  assert.equal(loved.getAttribute("title"), "💚 Loved · 2 restaurants");
+});
+
 test("a Track Card Tracks cabinet renders a nested choice tree with its current branch open", () => {
   const entry = trackEntry();
   entry.tracks.items = [
@@ -300,7 +316,7 @@ test("a Track Card Tracks cabinet renders a nested choice tree with its current 
   assert.equal(current.getAttribute("data-href"), "eat/tracks/status/root/branch/deep.md");
   assert.equal(current.getAttribute("aria-current"), "page");
   const empty = container.querySelector('.bob-cabinet-tracks-tree-node[data-choice="empty"] .bob-cabinet-tracks-tree-link');
-  assert.ok(empty.getAttribute("aria-label").includes("0 records"));
+  assert.ok(empty.getAttribute("aria-label").includes("0 restaurants"));
   current.fire("click");
   assert.deepEqual(opened, [{ target: "eat/tracks/status/root/branch/deep.md", source: "eat/tracks/status/root/branch/deep.md" }]);
 });

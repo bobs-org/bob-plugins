@@ -144,6 +144,10 @@ test("both stored header shapes are detected and convert losslessly into each ot
   assert.equal(lib.convertTrackHeaderShape(inline, "split"), split);
   assert.equal(lib.convertTrackHeaderShape(split, "inline"), inline);
   assert.equal(lib.convertTrackHeaderShape(inline, "inline"), inline);
+  const described = ["---", "", "[[eat|↑ Eat]]", "", "> [!track] 2 restaurants · 💚 2 liked _Places I want to go back to._",
+    ">", "> Every restaurant in [[eat|Eat]] whose Category is Ramen.", ...tail].join("\n");
+  assert.equal(lib.trackHeaderShapeOf(described), "split");
+  assert.equal(lib.convertTrackHeaderShape(described, "inline"), inline);
   assert.equal(lib.trackHeaderShapeOf("> [!quote] hi"), null);
   assert.equal(lib.convertTrackHeaderShape("> [!quote] hi", "split"), null);
   assert.equal(lib.otherTrackHeaderShape("inline"), "split");

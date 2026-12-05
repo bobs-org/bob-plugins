@@ -964,6 +964,42 @@ test("nested outline ↗ follows the label path, not a duplicate label", () => {
   );
 });
 
+test("records group headings carry a description tooltip", () => {
+  const albumRow = nestedOutlineAlbum();
+  albumRow.singular = "zettel";
+  albumRow.plural = "zettels";
+  albumRow.fields = [
+    {
+      key: "section",
+      label: "Section",
+      kind: "choices",
+      required: true,
+      list: false,
+      choices: [
+        { value: "what", label: "🧱 What is SASE?", description: "The questions SASE answers." },
+        { value: "macros", label: "📜 Prompt language (macros)" },
+      ],
+    },
+  ];
+  const callout = nestedOutlineCallout(fixture({ report: report([albumRow]) }).doc);
+  helpers.albumPaintRecordsCallout(callout, {
+    album: albumRow,
+    folds: new Map(),
+    sourcePath: "eat.md",
+    hue: "",
+    today: "",
+    metadataCache: null,
+    vault: null,
+    handlers: { toggleFold: () => {}, openTrack: () => {} },
+  });
+  const groups = helpers.albumRecordsOutlineGroups(callout);
+  const what = groups.find((group) => group.label === "🧱 What is SASE?");
+  const macros = groups.find((group) => group.label === "📜 Prompt language (macros)");
+  assert.equal(what.li.getAttribute("title"), "🧱 What is SASE? — The questions SASE answers. · 45 zettels");
+  assert.equal(macros.li.getAttribute("title"), "📜 Prompt language (macros) · 6 zettels");
+  assert.equal(what.li.getAttribute("data-bob-records-hover"), "true");
+});
+
 test("flat grouped indexes still fold top-level headings; index_by subgroups fold too", () => {
   const f = fixture();
   f.paint();

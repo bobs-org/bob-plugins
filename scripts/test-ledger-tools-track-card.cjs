@@ -181,6 +181,74 @@ test("track paths parse at any depth with ancestors and stay canonical", () => {
   assert.equal(H.trackCardLinkStem("eat"), "eat");
 });
 
+test("choice descriptions prefer local schema, then page summary, then a current report", () => {
+  const albumFm = {
+    record: {
+      fields: {
+        status: {
+          values: {
+            liked: { label: "💚 Liked", description: "Places I want to go back to." },
+            archived: "Archived",
+          },
+        },
+      },
+    },
+  };
+  assert.equal(
+    H.trackCardChoiceDescription(albumFm, null, "status", "liked", false, "page summary"),
+    "Places I want to go back to.",
+  );
+  assert.equal(
+    H.trackCardChoiceDescription(albumFm, null, "status", "archived", false, "Archived on purpose."),
+    "Archived on purpose.",
+  );
+  const report = trackReport();
+  report.capabilities.push("album_choice_descriptions_v1");
+  report.albums[0].fields = [
+    {
+      key: "status",
+      label: "Status",
+      kind: "choices",
+      required: true,
+      list: false,
+      choices: [
+        { value: "liked", label: "💚 Liked", description: "Report wins when current." },
+        { value: "seed", label: "🌱 Seed" },
+      ],
+    },
+  ];
+  assert.equal(
+    H.trackCardChoiceDescription(albumFm, report.albums[0], "status", "liked", true, "page summary"),
+    "Report wins when current.",
+  );
+  assert.equal(
+    H.trackCardChoiceDescription(albumFm, report.albums[0], "status", "liked", false, "page summary"),
+    "Places I want to go back to.",
+  );
+  const described = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    report,
+    albumFrontmatter: albumFm,
+  });
+  assert.equal(described.description, "Report wins when current.");
+  assert.equal(described.descriptionsCapability, true);
+  const quiet = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    report: trackReport(),
+    albumFrontmatter: { record: { fields: { status: { values: { liked: "💚 Liked" } } } } },
+  });
+  assert.equal(quiet.description, null);
+  assert.equal(quiet.descriptionsCapability, false);
+  assert.equal(H.trackCardCanAddDescription(quiet), false);
+  assert.equal(H.trackCardCanAddDescription(quiet, { albumSchemaOpenChoiceDescription: async () => ({ ok: true }) }), false);
+  const ghostModel = { ...quiet, descriptionsCapability: true };
+  assert.equal(H.trackCardCanAddDescription(ghostModel), false);
+  assert.equal(H.trackCardCanAddDescription(ghostModel, { albumSchemaOpenChoiceDescription: async () => ({ ok: true }) }), true);
+  assert.equal(H.trackCardCanAddDescription(described, { albumSchemaOpenChoiceDescription: async () => ({ ok: true }) }), false);
+});
+
 test("mapping-form choices normalize to labels, never [object Object]", () => {
   assert.deepEqual(H.albumChoiceEntry("💚 Liked"), { label: "💚 Liked", parent: null, description: null });
   assert.deepEqual(H.albumChoiceEntry({ label: "📜 Macros", parent: "what" }), {
@@ -440,12 +508,13 @@ test("the Properties foot stamp is truthful and every generated key is managed",
     const frontmatter = {
       parent: "[[eat]]", type: "[[track]]", album: "[[eat]]", track_field: "status",
       track_value: "liked", title: "💚 Liked", aliases: ["Eat · Status · Liked"],
+      summary: "Places I want to go back to.",
     };
     const spec = build.trackCardFootSpec("eat/tracks/status/liked.md", {
       state, plural: "restaurants", fieldLabel: "Status", label: "💚 Liked", frontmatter,
     });
     assert.equal(spec.stamp.text, expected, `${state}/${sync}`);
-    for (const key of ["parent", "type", "album", "track_field", "track_value", "title", "aliases"]) {
+    for (const key of ["parent", "type", "album", "track_field", "track_value", "title", "aliases", "summary"]) {
       const row = spec.inventory.rows.find((item) => item.key === key);
       assert.ok(row && ["card", "managed"].includes(row.group), `${key} is outside the editable Properties group`);
       assert.notEqual(row.group, "loose", `${key} must not land in the loose group`);
@@ -820,6 +889,7 @@ test("body style ranges mark only the first record, its direct featured quote, a
     ],
     metas: [{ line: 2, kind: "record" }, { line: 14, kind: "record" }],
     quotes: [{ from: 4, to: 5 }],
+    ledes: [],
     trailerLine: 17,
   });
 });
@@ -834,6 +904,7 @@ test("body style ranges mark the generated Review callout but leave later author
     headings: [{ line: 0, level: 2, kind: "record", first: true }],
     metas: [{ line: 2, kind: "record" }],
     quotes: [{ from: 4, to: 5 }],
+    ledes: [],
     trailerLine: null,
   });
 });
@@ -843,6 +914,7 @@ test("body style ranges classify chapter sections and nested record headings", (
     "## Breadth and Depth", "", "[[sase_blog_zettel/breadth_and_depth|↗ Zettel]] · 🌱 Seed · Added 2026-11-14", "",
     "record prose", "",
     "## 📜 Prompt language (macros)", "", "[[sase_blog_zettel/tracks/section/what/macros|↓ Section]] · 6 zettels · 🌱 6 seed", "",
+    "*Prompts as a language: macros, alternations, waits, and deterministic control flow.*", "",
     "### Agent Control Flow", "", "[[sase_blog_zettel/agent_control_flow|↗ Zettel]] · 🌱 Seed · Added 2026-11-15", "",
     "record prose", "",
   ].join("\n");
@@ -850,16 +922,19 @@ test("body style ranges classify chapter sections and nested record headings", (
     headings: [
       { line: 0, level: 2, kind: "record", first: true },
       { line: 6, level: 2, kind: "section", first: false },
-      { line: 10, level: 3, kind: "record", first: false },
+      { line: 12, level: 3, kind: "record", first: false },
     ],
     metas: [
       { line: 2, kind: "record" },
       { line: 8, kind: "section" },
-      { line: 12, kind: "record" },
+      { line: 14, kind: "record" },
     ],
     quotes: [],
+    ledes: [{ line: 10, kind: "section" }],
     trailerLine: null,
   });
+  assert.equal(H.trackHeaderSectionLedeLine("*Prompts as a language.*"), true);
+  assert.equal(H.trackHeaderSectionLedeLine("**bold only**"), false);
 });
 
 test("writer trailer styling stays with an owned populated header and never duplicates the empty header", () => {
@@ -926,6 +1001,9 @@ test("the tile forms and card regions ship in styles.css", () => {
     ".bob-track-card-kicker-crumb",
     ".bob-track-card-capture",
     ".bob-track-card-schema",
+    ".bob-track-card-add-description",
+    ".bob-track-section-lede",
+    ".bob-track-records-lede",
     ".bob-track-card-dek",
     ".bob-track-card-dek-chip-link",
     ".bob-track-card-empty",
@@ -1115,6 +1193,44 @@ test("the Track Card title block carries capture and schema actions", () => {
   assert.ok(labels.includes("＋ Restaurant"), `capture action labels the noun: ${labels.join(" | ")}`);
   assert.ok(labels.includes("⊞ Schema"), `schema action is present: ${labels.join(" | ")}`);
   assert.ok(!labels.some((label) => label.includes("Record")), "no Record action stays in the header");
+  assert.ok(!labels.includes("＋ Add description"), "the add-description ghost stays off without the Schema Card API");
+  const describedFm = {
+    ...ALBUM_FRONTMATTER,
+    record: {
+      ...ALBUM_FRONTMATTER.record,
+      fields: {
+        status: { label: "Status", values: { liked: { label: "💚 Liked", description: "Places I want to go back to." } } },
+        category: { label: "Category" },
+      },
+    },
+  };
+  const describedReport = trackReport();
+  describedReport.capabilities.push("album_choice_descriptions_v1");
+  const describedModel = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    report: describedReport,
+    metadataCache: trackLocalContext().metadataCache,
+    vault: { getAbstractFileByPath: (path) => path === "eat.md" ? { path: "eat.md" } : null },
+    sourceText: TRACK_SOURCE,
+    albumFrontmatter: describedFm,
+  });
+  const describedCard = plugin.trackCardBuildEl(doc, describedModel);
+  const subtitle = findNodes(describedCard, (node) => String(node.attributes?.get?.("class") || "").includes("bob-property-card-subtitle"))[0];
+  assert.ok(subtitle, "described tracks render a subtitle");
+  assert.equal(nodeText(subtitle), "Places I want to go back to.");
+  assert.equal(subtitle.getAttribute("title"), "Places I want to go back to.");
+  const ghostHost = stubPlugin();
+  ghostHost.albumSchemaOpenChoiceDescription = async () => ({ ok: true });
+  const emptyModel = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    report: describedReport,
+    ...trackLocalContext(),
+  });
+  const ghostCard = ghostHost.trackCardBuildEl(doc, emptyModel);
+  const ghostLabels = findNodes(ghostCard, (node) => node.tagName === "button").map((button) => nodeText(button));
+  assert.ok(ghostLabels.includes("＋ Add description"), `ghost appears when the Schema Card API is present: ${ghostLabels.join(" | ")}`);
   const tile = findNodes(card, (node) => node.tagName === "span"
     && String(node.attributes.get("class") || "").includes("bob-property-card-tile"))[0];
   assert.equal(tile.attributes.get("data-tile-form"), "divider");

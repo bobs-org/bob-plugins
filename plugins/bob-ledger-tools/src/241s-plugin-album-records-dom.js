@@ -130,6 +130,38 @@ function albumPaintRecordAges(li, chips) {
 // The quiet hover jump to a group heading's track. A real button, never
 // an `internal-link`: group parsing (`albumRecordsParseGroupHeading`)
 // treats any own link as a record row and would lose the fold.
+function albumRecordsGroupHoverTitle(album, group) {
+  try {
+    const label = String(group?.label || "").trim();
+    if (!label) return "";
+    const count = Number.isInteger(group?.count) && group.count >= 0 ? group.count : null;
+    let description = "";
+    const path = typeof albumRecordsTrackPathFor === "function"
+      ? albumRecordsTrackPathFor(album, group.label, group.labels)
+      : "";
+    if (path && typeof albumChoiceDescription === "function") {
+      const parsed = typeof trackCardParsePath === "function" ? trackCardParsePath(path) : null;
+      const field = parsed && parsed.field
+        ? parsed.field
+        : (typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "");
+      const value = parsed && parsed.value ? parsed.value : "";
+      if (field && value) description = albumChoiceDescription(album, field, value) || "";
+    }
+    const plural = typeof trackCardEntryPlural === "function"
+      ? trackCardEntryPlural(album)
+      : (typeof album?.plural === "string" && album.plural.trim() ? album.plural.trim() : "records");
+    const singular = typeof trackCardEntrySingular === "function"
+      ? trackCardEntrySingular(album)
+      : (typeof album?.singular === "string" && album.singular.trim() ? album.singular.trim() : "record");
+    if (typeof albumChoiceHoverTitle === "function") {
+      return albumChoiceHoverTitle(label, description, count, plural, singular);
+    }
+    return count == null ? label : `${label} · ${count} ${count === 1 ? singular : plural}`;
+  } catch (_) {
+    return "";
+  }
+}
+
 function albumPaintRecordsTrack(li, model, handlers) {
   const key = model.path ? JSON.stringify({ track: model.path }) : "";
   albumRecordsPlaceChrome(li, ALBUM_RECORDS_TRACK, key, (host, doc) => {
@@ -170,6 +202,11 @@ function albumPaintRecordsCallout(callout, options) {
       path: albumRecordsTrackPathFor(options.album, group.label, group.labels),
       label: group.label,
     }, options.handlers);
+    const hover = albumRecordsGroupHoverTitle(options.album, group);
+    if (hover) {
+      albumSetAttr(group.li, "title", hover);
+      albumSetAttr(group.li, "data-bob-records-hover", "true");
+    }
   });
   for (const row of albumRecordsRecordRows(callout)) {
     const file = albumRecordFile(notebookLinkHref(row.link), options.sourcePath, options.metadataCache, options.vault);
@@ -191,8 +228,12 @@ function albumCleanRecordsDom(root) {
       for (const name of ["data-bob-records-card", "data-root-hue"]) callout.removeAttribute(name);
     }
   }
-  for (const li of root.querySelectorAll?.("li[data-bob-records-folded], li[data-bob-records-group]") || []) {
+  for (const li of root.querySelectorAll?.("li[data-bob-records-folded], li[data-bob-records-group], li[data-bob-records-hover]") || []) {
     li.removeAttribute("data-bob-records-folded");
     li.removeAttribute("data-bob-records-group");
+    if (li.getAttribute("data-bob-records-hover")) {
+      li.removeAttribute("title");
+      li.removeAttribute("data-bob-records-hover");
+    }
   }
 }

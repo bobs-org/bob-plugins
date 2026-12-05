@@ -79780,6 +79780,31 @@ function albumChoiceDescription(source, fieldKey, value) {
   }
 }
 
+// Hover title for a choice chip, tree link, rail stop, or [!records] heading.
+// `Label — description · N zettels`; drop the middle when the choice has no
+// description, and drop the tally when the count is unknown.
+function albumChoiceHoverTitle(label, description, count, plural, singular) {
+  try {
+    const head = String(label || "").trim();
+    if (!head) return "";
+    const desc = typeof description === "string" ? description.trim() : "";
+    const n = Number.isInteger(count) && count >= 0 ? count : null;
+    let tally = "";
+    if (n != null) {
+      const word = n === 1
+        ? (String(singular || "").trim() || "record")
+        : (String(plural || "").trim() || "records");
+      tally = `${n} ${word}`;
+    }
+    if (desc && tally) return `${head} — ${desc} · ${tally}`;
+    if (desc) return `${head} — ${desc}`;
+    if (tally) return `${head} · ${tally}`;
+    return head;
+  } catch (_) {
+    return "";
+  }
+}
+
 function albumFieldShape(field) {
   return albumJsonObject(field) &&
     albumJsonString(field.key) &&
@@ -137395,26 +137420,81 @@ const TRACK_CARD_MANAGED_KEYS = Object.freeze({
   track_parent: true,
   title: true,
   aliases: true,
+  summary: true,
 });
+const TRACK_CARD_DESCRIPTIONS_CAPABILITY = "album_choice_descriptions_v1";
 
 // One album-schema choice entry read from album frontmatter (`record.fields.*.values`):
-// a plain label string, or the mapping form `{label, parent}` from the subtrack outline.
-// Normalizes to `{ label, parent }` so mapping-form choices never render as `[object Object]`.
+// a plain label string, or the mapping form `{label, parent, description}` from
+// the subtrack outline. Delegates to `albumChoiceEntry` so mapping-form
+// descriptions stay on the same object the rest of the plugin reads.
 function trackCardChoiceEntry(entry) {
+  try {
+    if (typeof albumChoiceEntry === "function") return albumChoiceEntry(entry);
+  } catch (_) {}
   try {
     if (typeof entry === "string") {
       const label = entry.trim();
-      return label ? Object.freeze({ label, parent: null }) : null;
+      return label ? Object.freeze({ label, parent: null, description: null }) : null;
     }
     if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       const label = typeof entry.label === "string" ? entry.label.trim() : "";
       if (!label) return null;
       const parent = typeof entry.parent === "string" && entry.parent.trim() ? entry.parent.trim() : null;
-      return Object.freeze({ label, parent });
+      return Object.freeze({ label, parent, description: null });
     }
     return null;
   } catch (_) {
     return null;
+  }
+}
+
+// Local album schema first, then the page `summary:` fallback, then a current
+// list-report patch. Stale report descriptions never leak onto the card.
+function trackCardChoiceDescription(albumFrontmatter, entry, field, value, reportCurrent, pageSummary) {
+  try {
+    let fromSchema = null;
+    if (typeof albumChoiceDescription === "function") {
+      const source = {
+        frontmatter: albumFrontmatter && typeof albumFrontmatter === "object" ? albumFrontmatter : {},
+      };
+      if (reportCurrent && entry && typeof entry === "object") {
+        source.report = entry;
+        source.reportCurrent = true;
+      }
+      fromSchema = albumChoiceDescription(source, field, value);
+    }
+    if (fromSchema) return fromSchema;
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(pageSummary);
+    if (typeof pageSummary === "string") {
+      const trimmed = pageSummary.trim();
+      return trimmed && !trimmed.includes("\n") && !trimmed.includes("\r") ? trimmed : null;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardDescriptionsCapability(report) {
+  try {
+    const capabilities = report && Array.isArray(report.capabilities) ? report.capabilities : [];
+    return capabilities.includes(TRACK_CARD_DESCRIPTIONS_CAPABILITY);
+  } catch (_) {
+    return false;
+  }
+}
+
+// Ghost only when the Schema Card exposes the opener and the report names
+// the descriptions capability. Absent description plus no API is a quiet slot.
+function trackCardCanAddDescription(model, host = null) {
+  try {
+    if (!model || model.description) return false;
+    if (model.descriptionsCapability !== true) return false;
+    if (host && typeof host.albumSchemaOpenChoiceDescription === "function") return true;
+    return typeof albumSchemaOpenChoiceDescription === "function";
+  } catch (_) {
+    return false;
   }
 }
 
@@ -137757,6 +137837,18 @@ function trackCardDekFromSource(sourceText) {
       // Empty-track instructions end with a period; generated tallies do not
       // use punctuation as a delimiter.
       if (/^No\s/i.test(head)) head = head.replace(/\.\s*$/, "").trim();
+      try {
+        if (typeof trackHeaderParseHeadLede === "function") {
+          const parsed = trackHeaderParseHeadLede(head);
+          if (parsed && parsed.tallyText) head = parsed.tallyText;
+        } else {
+          const marker = " _";
+          if (head.endsWith("_")) {
+            const at = head.lastIndexOf(marker);
+            if (at > 0 && head.slice(0, at).trim()) head = head.slice(0, at);
+          }
+        }
+      } catch (_) {}
       if (head) return head;
     }
     return "";
@@ -137963,6 +138055,9 @@ function trackCardRing(items, path) {
       path: String(item.path || ""),
       label: String(item.label || item.value || ""),
       value: String(item.value || ""),
+      count: Number.isInteger(item.count) && item.count >= 0 ? item.count : null,
+      description: typeof item.description === "string" && item.description.trim()
+        ? item.description.trim() : null,
     }));
     const prev = list.length > 1 ? stops[(index - 1 + list.length) % list.length] : null;
     const next = list.length > 1 ? stops[(index + 1) % list.length] : null;
@@ -138099,7 +138194,18 @@ function trackCardModel(input = {}) {
     const emptyStrip = isEmpty
       ? `No ${plural} in this ${String(fieldLabel || "field").toLowerCase()} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
       : "";
-    const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
+    const pageSummary = trackCardFrontmatterText(frontmatter.summary);
+    const description = trackCardChoiceDescription(
+      albumFrontmatter, entry, field, value, isCurrent, pageSummary,
+    );
+    const descriptionsCapability = trackCardDescriptionsCapability(report);
+    const ringItems = validPatch ? trackCardFieldItems(entry, field).map((sibling) => {
+      const siblingDescription = trackCardChoiceDescription(
+        albumFrontmatter, entry, field, sibling && sibling.value, isCurrent, null,
+      );
+      if (!siblingDescription) return sibling;
+      return { ...sibling, description: siblingDescription };
+    }) : [];
     const ring = validPatch ? trackCardRing(ringItems, path) : null;
     const ancestors = Array.isArray(parsed.ancestors) ? parsed.ancestors.slice() : [];
     const parent = ancestors.length ? ancestors[ancestors.length - 1] : null;
@@ -138122,6 +138228,8 @@ function trackCardModel(input = {}) {
       label: rawLabel,
       emoji,
       title,
+      description: description || null,
+      descriptionsCapability,
       dek,
       chips,
       count,
@@ -138277,6 +138385,10 @@ function trackCardMemberRows(headings, links = []) {
 //   > Every {noun} in [[<stem>|Album]] whose {Field} {is|includes} {Label}{ending}
 //   > Generated by `bob albums sync` — edit the {plural}, not this page.
 //
+// A described choice adds ` _{lede}_` on the head line and a blank `>`
+// quote before membership. Chapter-section ledes are `*{lede}*` after the
+// section meta line and are styled, not claimed.
+//
 // The older stored shape keeps `Every {noun} in [[...]]` on the head line and
 // starts the second quote line with `whose`. Both shapes, the empty-track
 // instruction, the hub-only single-choice walk line, and group tallies are
@@ -138344,12 +138456,20 @@ function trackHeaderSectionTarget(text) {
   }
 }
 
+function trackHeaderSectionLedeLine(text) {
+  const line = String(text || "").replace(/[ \t]+$/, "");
+  if (!line || /^\s*>/.test(line) || /^\s*#/.test(line) || /^\s*\[\[/.test(line)) return false;
+  const trimmed = line.trim();
+  return trimmed.startsWith("*") && trimmed.endsWith("*") && trimmed.length >= 3 && !trimmed.startsWith("**");
+}
+
 function trackHeaderBodyStyleLines(text) {
   try {
     const lines = trackHeaderLines(text);
     const headings = [];
     const metas = [];
     const quotes = [];
+    const ledes = [];
     let fence = null;
     const inFence = (line) => {
       const value = String(line || "");
@@ -138376,14 +138496,19 @@ function trackHeaderBodyStyleLines(text) {
       headings.push({ line: index, level, kind, first: headings.length === 0 });
       if (metaLine < 0) continue;
       metas.push({ line: metaLine, kind });
-      let quote = meta + 1;
-      while (quote < lines.length && /^[ \t]*$/.test(lines[quote].text)) quote += 1;
-      if (quote >= lines.length || !/^\s*>/.test(lines[quote].text)) continue;
-      const generatedReview = /^\s*>\s*\[!quote\]\s+Review\s*$/i.test(lines[quote].text);
-      if (/^\s*>\s*\[!/.test(lines[quote].text) && !generatedReview) continue;
-      let end = quote;
+      let next = meta + 1;
+      while (next < lines.length && /^[ \t]*$/.test(lines[next].text)) next += 1;
+      if (kind === "section" && next < lines.length && trackHeaderSectionLedeLine(lines[next].text)) {
+        ledes.push({ line: next, kind: "section" });
+        next += 1;
+        while (next < lines.length && /^[ \t]*$/.test(lines[next].text)) next += 1;
+      }
+      if (next >= lines.length || !/^\s*>/.test(lines[next].text)) continue;
+      const generatedReview = /^\s*>\s*\[!quote\]\s+Review\s*$/i.test(lines[next].text);
+      if (/^\s*>\s*\[!/.test(lines[next].text) && !generatedReview) continue;
+      let end = next;
       while (end + 1 < lines.length && /^\s*>/.test(lines[end + 1].text)) end += 1;
-      quotes.push({ from: quote, to: end });
+      quotes.push({ from: next, to: end });
     }
     let trailerLine = null;
     for (let index = lines.length - 1; index >= 0; index -= 1) {
@@ -138392,9 +138517,9 @@ function trackHeaderBodyStyleLines(text) {
       if (TRACK_HEADER_TRAILER.test(value)) trailerLine = index;
       break;
     }
-    return { headings, metas, quotes, trailerLine };
+    return { headings, metas, quotes, ledes, trailerLine };
   } catch (_) {
-    return { headings: [], metas: [], quotes: [], trailerLine: null };
+    return { headings: [], metas: [], quotes: [], ledes: [], trailerLine: null };
   }
 }
 
@@ -138549,7 +138674,22 @@ function trackHeaderParseClause(rest, identity, stem, label) {
 
 function trackHeaderQuoteBody(line) {
   const text = String(line?.text || "").replace(/[ \t]+$/, "");
+  if (text === ">") return "";
   return text.startsWith(TRACK_HEADER_QUOTE_PREFIX) ? text.slice(TRACK_HEADER_QUOTE_PREFIX.length) : null;
+}
+
+// Split `{tally} _{lede}_` from a described `[!track]` head. The last
+// ` _…_` pair is the lede so an underscore inside the description stays put.
+function trackHeaderParseHeadLede(headBody) {
+  const text = String(headBody == null ? "" : headBody);
+  if (!text.endsWith("_")) return { tallyText: text, lede: null };
+  const marker = " _";
+  const at = text.lastIndexOf(marker);
+  if (at <= 0) return { tallyText: text, lede: null };
+  const tallyText = text.slice(0, at);
+  const lede = text.slice(at + marker.length, -1);
+  if (!tallyText || !lede) return { tallyText: text, lede: null };
+  return { tallyText, lede };
 }
 
 // Whether lines[index] is the writer trailer and nothing but blank lines
@@ -138645,40 +138785,61 @@ function trackHeaderRegionPlan(text, options = {}) {
     if (!headText.startsWith(TRACK_HEADER_HEAD_PREFIX)) {
       return trackHeaderDamage(head + 1, "the [!track] callout does not follow the walk line");
     }
-    const last = head + 2;
-    if (last >= lines.length) return trackHeaderDamage(head + 1, "the [!track] callout is truncated");
-    const second = trackHeaderQuoteBody(lines[head + 1]);
-    const third = trackHeaderQuoteBody(lines[last]);
-    if (second == null || third == null) return trackHeaderDamage(head + 1, "the [!track] callout is truncated");
-    const after = lines[last + 1];
-    const trailerAdjacent = Boolean(after) && trackHeaderTrailerEnds(lines, last + 1);
-    if (after && !trackHeaderBlank(after) && !trailerAdjacent) {
-      return trackHeaderDamage(last + 2, "authored text continues the [!track] callout");
-    }
-    const provenance = TRACK_HEADER_PROVENANCE.exec(third);
-    if (!provenance) return trackHeaderDamage(last + 1, "the provenance sentence is edited");
-    const plural = provenance[1];
     const headBody = headText.slice(TRACK_HEADER_HEAD_PREFIX.length);
+    const second = head + 1 < lines.length ? trackHeaderQuoteBody(lines[head + 1]) : null;
+    if (second == null) return trackHeaderDamage(head + 1, "the [!track] callout is truncated");
+    const parsedHead = trackHeaderParseHeadLede(headBody);
+    let last = head + 2;
     let shape = "";
     let tallyText = "";
     let memberNoun = "";
     let albumStem = "";
     let albumLabel = "";
     let rest = "";
-    const membership = TRACK_HEADER_MEMBERSHIP.exec(second);
-    if (membership) {
+    let lede = null;
+    if (second === "") {
+      const third = head + 2 < lines.length ? trackHeaderQuoteBody(lines[head + 2]) : null;
+      const fourth = head + 3 < lines.length ? trackHeaderQuoteBody(lines[head + 3]) : null;
+      if (third == null || fourth == null) return trackHeaderDamage(head + 1, "the [!track] callout is truncated");
+      const membership = TRACK_HEADER_MEMBERSHIP.exec(third);
+      if (!membership || !parsedHead.lede) {
+        return trackHeaderDamage(head + 2, "the membership sentence is edited");
+      }
       shape = "split";
-      tallyText = headBody;
+      lede = parsedHead.lede;
+      tallyText = parsedHead.tallyText;
       [, memberNoun, albumStem, albumLabel, rest] = membership;
-    } else if (second.startsWith("whose ")) {
-      const inline = TRACK_HEADER_INLINE_HEAD.exec(headBody);
-      if (!inline) return trackHeaderDamage(head + 1, "the [!track] head is edited");
-      shape = "inline";
-      [, tallyText, memberNoun, albumStem, albumLabel] = inline;
-      rest = second.slice("whose ".length);
+      last = head + 3;
     } else {
-      return trackHeaderDamage(head + 2, "the membership sentence is edited");
+      if (parsedHead.lede) {
+        return trackHeaderDamage(head + 2, "the membership sentence is edited");
+      }
+      const third = head + 2 < lines.length ? trackHeaderQuoteBody(lines[head + 2]) : null;
+      if (third == null) return trackHeaderDamage(head + 1, "the [!track] callout is truncated");
+      const membership = TRACK_HEADER_MEMBERSHIP.exec(second);
+      if (membership) {
+        shape = "split";
+        tallyText = headBody;
+        [, memberNoun, albumStem, albumLabel, rest] = membership;
+      } else if (second.startsWith("whose ")) {
+        const inline = TRACK_HEADER_INLINE_HEAD.exec(headBody);
+        if (!inline) return trackHeaderDamage(head + 1, "the [!track] head is edited");
+        shape = "inline";
+        [, tallyText, memberNoun, albumStem, albumLabel] = inline;
+        rest = second.slice("whose ".length);
+      } else {
+        return trackHeaderDamage(head + 2, "the membership sentence is edited");
+      }
     }
+    const after = lines[last + 1];
+    const trailerAdjacent = Boolean(after) && trackHeaderTrailerEnds(lines, last + 1);
+    if (after && !trackHeaderBlank(after) && !trailerAdjacent) {
+      return trackHeaderDamage(last + 2, "authored text continues the [!track] callout");
+    }
+    const provenanceBody = trackHeaderQuoteBody(lines[last]);
+    const provenance = TRACK_HEADER_PROVENANCE.exec(provenanceBody == null ? "" : provenanceBody);
+    if (!provenance) return trackHeaderDamage(last + 1, "the provenance sentence is edited");
+    const plural = provenance[1];
     if (albumStem !== stem) {
       return trackHeaderDamage(head + 1, "the membership sentence names another album");
     }
@@ -138691,7 +138852,8 @@ function trackHeaderRegionPlan(text, options = {}) {
     const clause = trackHeaderParseClause(rest, identity, stem, trackHeaderInertText(local.title));
     if (!clause) return trackHeaderDamage(head + 2, "the membership sentence is edited");
     if (clause.empty !== tally.empty) return trackHeaderDamage(head + 1, "the tally and membership sentence disagree");
-    const owned = [lines[walkIndex].text, lines[head].text, lines[head + 1].text, lines[last].text];
+    const owned = [lines[walkIndex].text];
+    for (let at = head; at <= last; at += 1) owned.push(lines[at].text);
     return {
       kind: TRACK_HEADER_KIND,
       shape,
@@ -138707,6 +138869,7 @@ function trackHeaderRegionPlan(text, options = {}) {
       walkTargets: walk.targets.slice(),
       stem,
       tally: tallyText,
+      lede,
       count: tally.count,
       empty: tally.empty,
       fingerprint: typeof propertyCardCabinetFingerprint === "function"
@@ -138817,6 +138980,7 @@ function trackHeaderTagBodyReading(scope, sourceText, options = {}) {
     const styles = trackHeaderBodyStyleLines(sourceText);
     const wanted = new Map(styles.headings.map((item) => [item.line, item]));
     const metaKinds = new Map(styles.metas.map((item) => [item.line, item.kind || "record"]));
+    const ledeLines = new Map((styles.ledes || []).map((item) => [item.line, true]));
     const quotes = new Map(styles.quotes.map((item) => [`${item.from}:${item.to}`, true]));
     const sizer = trackHeaderReadingChildren(scope).find((node) => node.classList?.contains?.("markdown-preview-sizer"));
     if (!sizer) return tagged;
@@ -138854,6 +139018,14 @@ function trackHeaderTagBodyReading(scope, sourceText, options = {}) {
           } else {
             paragraph.classList?.add?.("bob-track-card-record-meta");
           }
+          tagged.push(paragraph);
+        }
+      }
+      if (ledeLines.has(sourceLine) && info.lineEnd === sourceLine) {
+        const paragraph = String(section.tagName || "").toUpperCase() === "P" ? section
+          : section.querySelector?.("p") || null;
+        if (paragraph) {
+          paragraph.classList?.add?.("bob-track-section-lede");
           tagged.push(paragraph);
         }
       }
@@ -139233,15 +139405,19 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
-  trackCardRailStepItem(stop, direction) {
+  trackCardRailStepItem(stop, direction, model) {
     if (!stop || typeof stop.path !== "string" || !stop.path) return null;
     const label = stop.label || stop.path;
+    const tooltip = typeof albumChoiceHoverTitle === "function"
+      ? albumChoiceHoverTitle(label, stop.description, stop.count, model?.plural, model?.singular)
+      : "";
     return {
       label,
       shortLabel: label,
       ariaLabel: `${direction === "prev" ? "Previous" : "Next"} track: ${label}`,
       target: stop.path.replace(/\.md$/i, ""),
       state: this.trackCardVaultHas(stop.path) ? "exists" : "ghost",
+      tooltip: tooltip || undefined,
       ghostReason: this.trackCardVaultHas(stop.path)
         ? null
         : `${stop.label || stop.path} is not in the vault — run Sync albums to generate it`,
@@ -139256,8 +139432,8 @@ class BobLedgerToolsTrackCardBuildMixin {
         try { event?.preventDefault?.(); } catch (_) {}
         void this.trackCardOpenPath(item?.target ? `${item.target}.md` : "", model.path, event);
       };
-      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev, "prev") : null;
-      const next = ring.next ? this.trackCardRailStepItem(ring.next, "next") : null;
+      const prev = ring.prev ? this.trackCardRailStepItem(ring.prev, "prev", model) : null;
+      const next = ring.next ? this.trackCardRailStepItem(ring.next, "next", model) : null;
       const parentTrack = model.parentTrack && typeof model.parentTrack === "object" ? model.parentTrack : null;
       const parentTarget = parentTrack?.path || model.albumPath || "";
       const parentLabel = parentTrack && typeof parentTrack.label === "string" && parentTrack.label.trim()
@@ -139561,6 +139737,26 @@ class BobLedgerToolsTrackCardBuildMixin {
     }
   }
 
+  async trackCardOpenChoiceDescription(model, event) {
+    try {
+      const albumPath = String(model?.albumPath || "").trim();
+      const field = String(model?.field || "").trim();
+      const value = String(model?.value || "").trim();
+      if (!albumPath || !field || !value) {
+        try { new Notice("Could not open the choice description."); } catch (_) {}
+        return { ok: false, reason: "missing track" };
+      }
+      if (typeof this.albumSchemaOpenChoiceDescription === "function") {
+        return await this.albumSchemaOpenChoiceDescription(albumPath, field, value);
+      }
+      if (typeof albumSchemaOpenChoiceDescription === "function") {
+        return await albumSchemaOpenChoiceDescription(albumPath, field, value);
+      }
+    } catch (_) {}
+    try { new Notice("Could not open the choice description."); } catch (_) {}
+    return { ok: false, reason: "open failed" };
+  }
+
   async trackCardOpenSchemaAt(model, event) {
     try {
       const albumPath = String(model?.albumPath || "").trim();
@@ -139630,16 +139826,40 @@ class BobLedgerToolsTrackCardBuildMixin {
       try { propertyCardApplyIdentity?.(card, { kind: TRACK_CARD_HOST_KIND, title: model.title }); } catch (_) {}
       const provenance = this.trackCardProvenanceFor(model);
       const edited = Boolean(provenance && provenance.kind === "edited");
+      const subtitleText = String(model.description || "").trim();
       const block = propertyCardBuildTitleBlock(doc, {
         kind: TRACK_CARD_HOST_KIND,
         title: model.title,
         kicker: Array.isArray(model.kicker) ? model.kicker : [],
         tile: { emoji: model.emoji, tabStop: model.tabStop },
-        subtitle: "",
+        subtitle: subtitleText,
         pill: edited ? { text: provenance.text, tone: "solid" } : undefined,
         onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
       });
       if (!block) return null;
+      if (block.subtitle && subtitleText) {
+        try { block.subtitle.setAttribute("title", subtitleText); } catch (_) {}
+      }
+      try {
+        if (!subtitleText && typeof trackCardCanAddDescription === "function"
+          && trackCardCanAddDescription(model, this)) {
+          const ghost = doc.createElement("button");
+          ghost.type = "button";
+          ghost.setAttribute("class", "bob-track-card-add-description");
+          ghost.setAttribute("aria-label", "Add description");
+          ghost.setAttribute("title", "Add a description for this choice");
+          if (typeof ghost.appendChild === "function") ghost.appendChild(doc.createTextNode("＋ Add description"));
+          else ghost.textContent = "＋ Add description";
+          if (typeof ghost.addEventListener === "function") {
+            ghost.addEventListener("click", (event) => {
+              try { event.preventDefault?.(); event.stopPropagation?.(); } catch (_) {}
+              void this.trackCardOpenChoiceDescription(model, event);
+            });
+          }
+          const main = block.main || block.element;
+          if (main && typeof main.appendChild === "function") main.appendChild(ghost);
+        }
+      } catch (_) {}
       if (depth > 0 && block.tile) {
         try {
           block.tile.setAttribute("data-track-depth", String(depth));
@@ -140264,6 +140484,9 @@ class BobLedgerToolsTrackCardEditorMixin {
         add(meta.line, meta && meta.kind === "section"
           ? "bob-track-card-section-meta"
           : "bob-track-card-record-meta");
+      }
+      for (const lede of styles.ledes || []) {
+        if (lede && Number.isInteger(lede.line)) add(lede.line, "bob-track-section-lede");
       }
       for (const quote of styles.quotes || []) {
         for (let line = quote.from; line <= quote.to; line += 1) add(line, "bob-track-card-featured-quote");
@@ -144341,6 +144564,38 @@ function albumPaintRecordAges(li, chips) {
 // The quiet hover jump to a group heading's track. A real button, never
 // an `internal-link`: group parsing (`albumRecordsParseGroupHeading`)
 // treats any own link as a record row and would lose the fold.
+function albumRecordsGroupHoverTitle(album, group) {
+  try {
+    const label = String(group?.label || "").trim();
+    if (!label) return "";
+    const count = Number.isInteger(group?.count) && group.count >= 0 ? group.count : null;
+    let description = "";
+    const path = typeof albumRecordsTrackPathFor === "function"
+      ? albumRecordsTrackPathFor(album, group.label, group.labels)
+      : "";
+    if (path && typeof albumChoiceDescription === "function") {
+      const parsed = typeof trackCardParsePath === "function" ? trackCardParsePath(path) : null;
+      const field = parsed && parsed.field
+        ? parsed.field
+        : (typeof albumTracksHeadingField === "function" ? albumTracksHeadingField(album) : "");
+      const value = parsed && parsed.value ? parsed.value : "";
+      if (field && value) description = albumChoiceDescription(album, field, value) || "";
+    }
+    const plural = typeof trackCardEntryPlural === "function"
+      ? trackCardEntryPlural(album)
+      : (typeof album?.plural === "string" && album.plural.trim() ? album.plural.trim() : "records");
+    const singular = typeof trackCardEntrySingular === "function"
+      ? trackCardEntrySingular(album)
+      : (typeof album?.singular === "string" && album.singular.trim() ? album.singular.trim() : "record");
+    if (typeof albumChoiceHoverTitle === "function") {
+      return albumChoiceHoverTitle(label, description, count, plural, singular);
+    }
+    return count == null ? label : `${label} · ${count} ${count === 1 ? singular : plural}`;
+  } catch (_) {
+    return "";
+  }
+}
+
 function albumPaintRecordsTrack(li, model, handlers) {
   const key = model.path ? JSON.stringify({ track: model.path }) : "";
   albumRecordsPlaceChrome(li, ALBUM_RECORDS_TRACK, key, (host, doc) => {
@@ -144381,6 +144636,11 @@ function albumPaintRecordsCallout(callout, options) {
       path: albumRecordsTrackPathFor(options.album, group.label, group.labels),
       label: group.label,
     }, options.handlers);
+    const hover = albumRecordsGroupHoverTitle(options.album, group);
+    if (hover) {
+      albumSetAttr(group.li, "title", hover);
+      albumSetAttr(group.li, "data-bob-records-hover", "true");
+    }
   });
   for (const row of albumRecordsRecordRows(callout)) {
     const file = albumRecordFile(notebookLinkHref(row.link), options.sourcePath, options.metadataCache, options.vault);
@@ -144402,9 +144662,13 @@ function albumCleanRecordsDom(root) {
       for (const name of ["data-bob-records-card", "data-root-hue"]) callout.removeAttribute(name);
     }
   }
-  for (const li of root.querySelectorAll?.("li[data-bob-records-folded], li[data-bob-records-group]") || []) {
+  for (const li of root.querySelectorAll?.("li[data-bob-records-folded], li[data-bob-records-group], li[data-bob-records-hover]") || []) {
     li.removeAttribute("data-bob-records-folded");
     li.removeAttribute("data-bob-records-group");
+    if (li.getAttribute("data-bob-records-hover")) {
+      li.removeAttribute("title");
+      li.removeAttribute("data-bob-records-hover");
+    }
   }
 }
 // ---- src/241t-plugin-album-records.js ----
@@ -146829,7 +147093,41 @@ function trackRecordsPaintKeyFor(plugin, path) {
   }
 }
 
-function trackRecordsRowEl(doc, row) {
+function trackRecordsRowDescription(plugin, row) {
+  try {
+    if (!row || row.kind !== "section") return "";
+    const raw = String(row.linkText || "").trim();
+    if (!raw) return "";
+    const path = /\.md$/i.test(raw) ? raw : `${raw}.md`;
+    const parsed = typeof trackCardParsePath === "function" ? trackCardParsePath(path) : null;
+    if (!parsed) return "";
+    const state = trackRecordsReportState(plugin);
+    const report = state && state.report ? state.report : null;
+    const entry = typeof trackCardAlbumEntry === "function" ? trackCardAlbumEntry(report, parsed.stem) : null;
+    const albumFm = typeof trackCardAlbumFrontmatter === "function"
+      ? trackCardAlbumFrontmatter({
+        metadataCache: plugin?.app?.metadataCache,
+        vault: plugin?.app?.vault,
+      }, parsed.stem)
+      : {};
+    const isCurrent = Boolean(entry);
+    if (typeof trackCardChoiceDescription === "function") {
+      return trackCardChoiceDescription(albumFm, entry, parsed.field, parsed.value, isCurrent, null) || "";
+    }
+    if (typeof albumChoiceDescription === "function") {
+      return albumChoiceDescription({
+        frontmatter: albumFm,
+        report: isCurrent ? entry : null,
+        reportCurrent: isCurrent,
+      }, parsed.field, parsed.value) || "";
+    }
+    return "";
+  } catch (_) {
+    return "";
+  }
+}
+
+function trackRecordsRowEl(doc, row, plugin = null) {
   try {
     const item = doc.createElement("div");
     item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
@@ -146844,7 +147142,19 @@ function trackRecordsRowEl(doc, row) {
     button.setAttribute("class", "bob-track-records-link");
     if (row.title) button.setAttribute("title", row.title);
     if (row.title) button.appendChild(doc.createTextNode(row.title));
-    item.appendChild(button);
+    const description = trackRecordsRowDescription(plugin, row);
+    const copy = doc.createElement("div");
+    copy.setAttribute("class", "bob-track-records-copy");
+    copy.appendChild(button);
+    if (description) {
+      const lede = doc.createElement("span");
+      lede.setAttribute("class", "bob-track-records-lede");
+      lede.setAttribute("title", description);
+      lede.appendChild(doc.createTextNode(description));
+      copy.appendChild(lede);
+      item.classList?.add?.("has-lede");
+    }
+    item.appendChild(copy);
     let open = null;
     if (typeof row.linkText === "string" && row.linkText.trim()) {
       open = doc.createElement("a");
@@ -146917,7 +147227,7 @@ function trackRecordsMemberTree(rows) {
   }
 }
 
-function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen) {
+function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen, plugin = null) {
   try {
     const row = node && node.row ? node.row : null;
     if (!row) return;
@@ -146925,7 +147235,7 @@ function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen) {
       const group = doc.createElement("div");
       group.setAttribute("class", "bob-track-records-section");
       group.setAttribute("data-heading-level", String(row.level || 2));
-      const built = trackRecordsRowEl(doc, row);
+      const built = trackRecordsRowEl(doc, row, plugin);
       if (built) {
         built.item.classList?.add?.("bob-track-records-section-row");
         built.button.addEventListener?.("click", (event) => onJump(row, event));
@@ -146937,13 +147247,13 @@ function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen) {
         const nested = doc.createElement("div");
         nested.setAttribute("class", "bob-track-records-children");
         nested.setAttribute("role", "list");
-        for (const child of children) trackRecordsAppendMemberNode(nested, doc, child, onJump, onOpen);
+        for (const child of children) trackRecordsAppendMemberNode(nested, doc, child, onJump, onOpen, plugin);
         group.appendChild(nested);
       }
       parent.appendChild(group);
       return;
     }
-    const built = trackRecordsRowEl(doc, row);
+    const built = trackRecordsRowEl(doc, row, plugin);
     if (!built) return;
     built.button.addEventListener?.("click", (event) => onJump(row, event));
     built.open?.addEventListener?.("click", (event) => onOpen(row, event));
@@ -147012,7 +147322,7 @@ function trackRecordsBuildBody(plugin, options = {}) {
         try { event?.stopPropagation?.(); } catch (_) {}
         try { void plugin.trackCardOpenTarget?.({ linkText: row.linkText }, path, event); } catch (_) {}
       };
-    for (const node of trackRecordsMemberTree(rows)) trackRecordsAppendMemberNode(list, doc, node, onJump, onOpen);
+    for (const node of trackRecordsMemberTree(rows)) trackRecordsAppendMemberNode(list, doc, node, onJump, onOpen, plugin);
     container.appendChild(list);
   } catch (_) {}
 }
@@ -147366,7 +147676,30 @@ function cabinetTracksCurrentBranch(node, current) {
   }
 }
 
-function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0) {
+function cabinetTracksChoiceHoverTitle(album, item) {
+  try {
+    const label = typeof item?.label === "string" && item.label.trim()
+      ? item.label.trim() : String(item?.value || "");
+    const count = Number.isInteger(item?.count) && item.count >= 0 ? item.count : 0;
+    const description = typeof albumChoiceDescription === "function"
+      ? albumChoiceDescription(album, item?.field, item?.value)
+      : null;
+    const plural = typeof trackCardEntryPlural === "function"
+      ? trackCardEntryPlural(album)
+      : (typeof album?.plural === "string" && album.plural.trim() ? album.plural.trim() : "records");
+    const singular = typeof trackCardEntrySingular === "function"
+      ? trackCardEntrySingular(album)
+      : (typeof album?.singular === "string" && album.singular.trim() ? album.singular.trim() : "record");
+    if (typeof albumChoiceHoverTitle === "function") {
+      return albumChoiceHoverTitle(label, description, count, plural, singular);
+    }
+    return count === 1 ? `${label} · 1 ${singular}` : `${label} · ${count} ${plural}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0, album = null) {
   try {
     const item = node && node.item ? node.item : null;
     const children = node && Array.isArray(node.children) ? node.children : [];
@@ -147374,6 +147707,10 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
     const label = typeof item.label === "string" && item.label.trim() ? item.label.trim() : String(item.value || "");
     const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
     const isCurrent = Boolean(current && String(item.field || "") === current.field && String(item.value || "") === current.value);
+    const hover = cabinetTracksChoiceHoverTitle(album, item);
+    const noun = count === 1
+      ? (typeof trackCardEntrySingular === "function" ? trackCardEntrySingular(album) : "record")
+      : (typeof trackCardEntryPlural === "function" ? trackCardEntryPlural(album) : "records");
     const listItem = cabinetTracksEl(doc, "li", `bob-cabinet-tracks-tree-node${isCurrent ? " is-current" : ""}`);
     if (!listItem) return null;
     listItem.setAttribute("data-choice", String(item.value || ""));
@@ -147394,8 +147731,9 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
       if (!link) return null;
       link.setAttribute("data-href", String(item.path));
       link.setAttribute("href", String(item.path));
-      link.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
-      link.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+      if (hover) link.setAttribute("title", hover);
+      else link.setAttribute("title", `${label} · ${count} ${noun}`);
+      link.setAttribute("aria-label", `Open ${label} track, ${count} ${noun}`);
       if (isCurrent) {
         link.setAttribute("aria-current", "page");
         link.setAttribute("data-current", "true");
@@ -147422,7 +147760,7 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
       if (nested) {
         nested.setAttribute("data-depth", String(depth + 1));
         for (const child of children) {
-          const built = cabinetTracksTreeNode(plugin, doc, child, current, sourcePath, depth + 1);
+          const built = cabinetTracksTreeNode(plugin, doc, child, current, sourcePath, depth + 1, album);
           if (built) nested.appendChild(built);
         }
         details.appendChild(nested);
@@ -147444,14 +147782,14 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
   }
 }
 
-function cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, sourcePath) {
+function cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, sourcePath, album = null) {
   try {
     const roots = cabinetTracksChoiceTree(items, current.field);
     const tree = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-tree bob-cabinet-tracks-choice-tree");
     if (!tree) return false;
     tree.setAttribute("data-field", current.field);
     for (const root of roots) {
-      const built = cabinetTracksTreeNode(plugin, doc, root, current, sourcePath, 0);
+      const built = cabinetTracksTreeNode(plugin, doc, root, current, sourcePath, 0, album);
       if (built) tree.appendChild(built);
     }
     container.appendChild(tree);
@@ -147499,7 +147837,7 @@ function cabinetTracksBuildBody(plugin, options = {}) {
       return;
     }
     if (current) {
-      cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, path);
+      cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, path, entry);
       return;
     }
     const list = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-list");
@@ -147528,6 +147866,10 @@ function cabinetTracksBuildBody(plugin, options = {}) {
             const isCurrent = Boolean(current
               && String(item.field || "") === current.field
               && String(item.value || "") === current.value);
+            const hover = cabinetTracksChoiceHoverTitle(entry, item);
+            const noun = count === 1
+              ? (typeof trackCardEntrySingular === "function" ? trackCardEntrySingular(entry) : "record")
+              : (typeof trackCardEntryPlural === "function" ? trackCardEntryPlural(entry) : "records");
             const classes = ["internal-link", "bob-cabinet-tracks-chip"];
             if (count === 0) classes.push("is-empty");
             if (isCurrent) classes.push("is-current");
@@ -147539,8 +147881,9 @@ function cabinetTracksBuildBody(plugin, options = {}) {
             try {
               chip.setAttribute("data-href", itemPath);
               chip.setAttribute("href", itemPath);
-              chip.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
-              chip.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+              if (hover) chip.setAttribute("title", hover);
+              else chip.setAttribute("title", `${label} · ${count} ${noun}`);
+              chip.setAttribute("aria-label", `Open ${label} track, ${count} ${noun}`);
               if (isCurrent) {
                 chip.setAttribute("aria-current", "true");
                 chip.setAttribute("data-current", "true");
@@ -249379,6 +249722,7 @@ try {
       albumChoiceParent,
       albumDescriptionText,
       albumChoiceDescription,
+      albumChoiceHoverTitle,
       albumFieldDescription,
       ALBUM_CHOICE_OUTLINE_MAX_DEPTH,
       albumChoiceOutline,
@@ -250790,6 +251134,9 @@ try {
       trackCardParsePath,
       trackCardChoiceEntry,
       trackCardChoiceLabel,
+      trackCardChoiceDescription,
+      trackCardCanAddDescription,
+      TRACK_CARD_DESCRIPTIONS_CAPABILITY,
       trackCardLocalFieldLabel,
       trackCardLocalValueLabel,
       trackCardParentKey,
@@ -250834,6 +251181,9 @@ try {
       trackHeaderParseTally,
       trackHeaderRegionPlan,
       trackHeaderBodyStyleLines,
+      trackHeaderSectionLedeLine,
+      trackHeaderParseHeadLede,
+      trackHeaderQuoteBody,
       trackHeaderReadingTargets,
       trackHeaderTagReading,
       trackHeaderTagBodyReading,

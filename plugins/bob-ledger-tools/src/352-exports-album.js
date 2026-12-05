@@ -105,6 +105,7 @@ try {
       albumChoiceParent,
       albumDescriptionText,
       albumChoiceDescription,
+      albumChoiceHoverTitle,
       albumFieldDescription,
       ALBUM_CHOICE_OUTLINE_MAX_DEPTH,
       albumChoiceOutline,

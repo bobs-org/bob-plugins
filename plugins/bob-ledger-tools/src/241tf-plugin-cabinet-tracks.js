@@ -317,7 +317,30 @@ function cabinetTracksCurrentBranch(node, current) {
   }
 }
 
-function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0) {
+function cabinetTracksChoiceHoverTitle(album, item) {
+  try {
+    const label = typeof item?.label === "string" && item.label.trim()
+      ? item.label.trim() : String(item?.value || "");
+    const count = Number.isInteger(item?.count) && item.count >= 0 ? item.count : 0;
+    const description = typeof albumChoiceDescription === "function"
+      ? albumChoiceDescription(album, item?.field, item?.value)
+      : null;
+    const plural = typeof trackCardEntryPlural === "function"
+      ? trackCardEntryPlural(album)
+      : (typeof album?.plural === "string" && album.plural.trim() ? album.plural.trim() : "records");
+    const singular = typeof trackCardEntrySingular === "function"
+      ? trackCardEntrySingular(album)
+      : (typeof album?.singular === "string" && album.singular.trim() ? album.singular.trim() : "record");
+    if (typeof albumChoiceHoverTitle === "function") {
+      return albumChoiceHoverTitle(label, description, count, plural, singular);
+    }
+    return count === 1 ? `${label} · 1 ${singular}` : `${label} · ${count} ${plural}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0, album = null) {
   try {
     const item = node && node.item ? node.item : null;
     const children = node && Array.isArray(node.children) ? node.children : [];
@@ -325,6 +348,10 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
     const label = typeof item.label === "string" && item.label.trim() ? item.label.trim() : String(item.value || "");
     const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
     const isCurrent = Boolean(current && String(item.field || "") === current.field && String(item.value || "") === current.value);
+    const hover = cabinetTracksChoiceHoverTitle(album, item);
+    const noun = count === 1
+      ? (typeof trackCardEntrySingular === "function" ? trackCardEntrySingular(album) : "record")
+      : (typeof trackCardEntryPlural === "function" ? trackCardEntryPlural(album) : "records");
     const listItem = cabinetTracksEl(doc, "li", `bob-cabinet-tracks-tree-node${isCurrent ? " is-current" : ""}`);
     if (!listItem) return null;
     listItem.setAttribute("data-choice", String(item.value || ""));
@@ -345,8 +372,9 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
       if (!link) return null;
       link.setAttribute("data-href", String(item.path));
       link.setAttribute("href", String(item.path));
-      link.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
-      link.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+      if (hover) link.setAttribute("title", hover);
+      else link.setAttribute("title", `${label} · ${count} ${noun}`);
+      link.setAttribute("aria-label", `Open ${label} track, ${count} ${noun}`);
       if (isCurrent) {
         link.setAttribute("aria-current", "page");
         link.setAttribute("data-current", "true");
@@ -373,7 +401,7 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
       if (nested) {
         nested.setAttribute("data-depth", String(depth + 1));
         for (const child of children) {
-          const built = cabinetTracksTreeNode(plugin, doc, child, current, sourcePath, depth + 1);
+          const built = cabinetTracksTreeNode(plugin, doc, child, current, sourcePath, depth + 1, album);
           if (built) nested.appendChild(built);
         }
         details.appendChild(nested);
@@ -395,14 +423,14 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
   }
 }
 
-function cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, sourcePath) {
+function cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, sourcePath, album = null) {
   try {
     const roots = cabinetTracksChoiceTree(items, current.field);
     const tree = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-tree bob-cabinet-tracks-choice-tree");
     if (!tree) return false;
     tree.setAttribute("data-field", current.field);
     for (const root of roots) {
-      const built = cabinetTracksTreeNode(plugin, doc, root, current, sourcePath, 0);
+      const built = cabinetTracksTreeNode(plugin, doc, root, current, sourcePath, 0, album);
       if (built) tree.appendChild(built);
     }
     container.appendChild(tree);
@@ -450,7 +478,7 @@ function cabinetTracksBuildBody(plugin, options = {}) {
       return;
     }
     if (current) {
-      cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, path);
+      cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, path, entry);
       return;
     }
     const list = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-list");
@@ -479,6 +507,10 @@ function cabinetTracksBuildBody(plugin, options = {}) {
             const isCurrent = Boolean(current
               && String(item.field || "") === current.field
               && String(item.value || "") === current.value);
+            const hover = cabinetTracksChoiceHoverTitle(entry, item);
+            const noun = count === 1
+              ? (typeof trackCardEntrySingular === "function" ? trackCardEntrySingular(entry) : "record")
+              : (typeof trackCardEntryPlural === "function" ? trackCardEntryPlural(entry) : "records");
             const classes = ["internal-link", "bob-cabinet-tracks-chip"];
             if (count === 0) classes.push("is-empty");
             if (isCurrent) classes.push("is-current");
@@ -490,8 +522,9 @@ function cabinetTracksBuildBody(plugin, options = {}) {
             try {
               chip.setAttribute("data-href", itemPath);
               chip.setAttribute("href", itemPath);
-              chip.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
-              chip.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+              if (hover) chip.setAttribute("title", hover);
+              else chip.setAttribute("title", `${label} · ${count} ${noun}`);
+              chip.setAttribute("aria-label", `Open ${label} track, ${count} ${noun}`);
               if (isCurrent) {
                 chip.setAttribute("aria-current", "true");
                 chip.setAttribute("data-current", "true");

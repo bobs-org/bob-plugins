@@ -291,9 +291,12 @@ callout stays in the Markdown, byte-for-byte bob's; only its rendered section
 — plus an H2 that labels nothing else — hides while a working cabinet is
 mounted. On an album note the Records cabinet paints the stored `[!records]`
 tree: nested outline groups fold at every indent and each outline heading
-jumps to its (sub)track. On a track page the Records cabinet follows the
+jumps to its (sub)track, with a hover title `Label — description · N zettels`
+when the choice is described. On a track page the Records cabinet follows the
 chapter structure, nests child sections and records, and scrolls to headings
-at their own level; the Tracks cabinet shows that field's choice tree. See
+at their own level; section rows show a muted one-line description when the
+child choice has one. The Tracks cabinet shows that field's choice tree with
+the same description tooltips. See
 [Album cards](albums.md) and [Track Card](track-card.md). Recognition mirrors `region.rs`: a malformed, duplicated, or
 ambiguous region is never absorbed, and a row that no longer looks
 machine-owned keeps the source visible. Every claim is fingerprinted and

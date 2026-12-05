@@ -61,6 +61,9 @@ class BobLedgerToolsTrackCardEditorMixin {
           ? "bob-track-card-section-meta"
           : "bob-track-card-record-meta");
       }
+      for (const lede of styles.ledes || []) {
+        if (lede && Number.isInteger(lede.line)) add(lede.line, "bob-track-section-lede");
+      }
       for (const quote of styles.quotes || []) {
         for (let line = quote.from; line <= quote.to; line += 1) add(line, "bob-track-card-featured-quote");
       }

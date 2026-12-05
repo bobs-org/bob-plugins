@@ -15,26 +15,81 @@ const TRACK_CARD_MANAGED_KEYS = Object.freeze({
   track_parent: true,
   title: true,
   aliases: true,
+  summary: true,
 });
+const TRACK_CARD_DESCRIPTIONS_CAPABILITY = "album_choice_descriptions_v1";
 
 // One album-schema choice entry read from album frontmatter (`record.fields.*.values`):
-// a plain label string, or the mapping form `{label, parent}` from the subtrack outline.
-// Normalizes to `{ label, parent }` so mapping-form choices never render as `[object Object]`.
+// a plain label string, or the mapping form `{label, parent, description}` from
+// the subtrack outline. Delegates to `albumChoiceEntry` so mapping-form
+// descriptions stay on the same object the rest of the plugin reads.
 function trackCardChoiceEntry(entry) {
+  try {
+    if (typeof albumChoiceEntry === "function") return albumChoiceEntry(entry);
+  } catch (_) {}
   try {
     if (typeof entry === "string") {
       const label = entry.trim();
-      return label ? Object.freeze({ label, parent: null }) : null;
+      return label ? Object.freeze({ label, parent: null, description: null }) : null;
     }
     if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       const label = typeof entry.label === "string" ? entry.label.trim() : "";
       if (!label) return null;
       const parent = typeof entry.parent === "string" && entry.parent.trim() ? entry.parent.trim() : null;
-      return Object.freeze({ label, parent });
+      return Object.freeze({ label, parent, description: null });
     }
     return null;
   } catch (_) {
     return null;
+  }
+}
+
+// Local album schema first, then the page `summary:` fallback, then a current
+// list-report patch. Stale report descriptions never leak onto the card.
+function trackCardChoiceDescription(albumFrontmatter, entry, field, value, reportCurrent, pageSummary) {
+  try {
+    let fromSchema = null;
+    if (typeof albumChoiceDescription === "function") {
+      const source = {
+        frontmatter: albumFrontmatter && typeof albumFrontmatter === "object" ? albumFrontmatter : {},
+      };
+      if (reportCurrent && entry && typeof entry === "object") {
+        source.report = entry;
+        source.reportCurrent = true;
+      }
+      fromSchema = albumChoiceDescription(source, field, value);
+    }
+    if (fromSchema) return fromSchema;
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(pageSummary);
+    if (typeof pageSummary === "string") {
+      const trimmed = pageSummary.trim();
+      return trimmed && !trimmed.includes("\n") && !trimmed.includes("\r") ? trimmed : null;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardDescriptionsCapability(report) {
+  try {
+    const capabilities = report && Array.isArray(report.capabilities) ? report.capabilities : [];
+    return capabilities.includes(TRACK_CARD_DESCRIPTIONS_CAPABILITY);
+  } catch (_) {
+    return false;
+  }
+}
+
+// Ghost only when the Schema Card exposes the opener and the report names
+// the descriptions capability. Absent description plus no API is a quiet slot.
+function trackCardCanAddDescription(model, host = null) {
+  try {
+    if (!model || model.description) return false;
+    if (model.descriptionsCapability !== true) return false;
+    if (host && typeof host.albumSchemaOpenChoiceDescription === "function") return true;
+    return typeof albumSchemaOpenChoiceDescription === "function";
+  } catch (_) {
+    return false;
   }
 }
 
@@ -377,6 +432,18 @@ function trackCardDekFromSource(sourceText) {
       // Empty-track instructions end with a period; generated tallies do not
       // use punctuation as a delimiter.
       if (/^No\s/i.test(head)) head = head.replace(/\.\s*$/, "").trim();
+      try {
+        if (typeof trackHeaderParseHeadLede === "function") {
+          const parsed = trackHeaderParseHeadLede(head);
+          if (parsed && parsed.tallyText) head = parsed.tallyText;
+        } else {
+          const marker = " _";
+          if (head.endsWith("_")) {
+            const at = head.lastIndexOf(marker);
+            if (at > 0 && head.slice(0, at).trim()) head = head.slice(0, at);
+          }
+        }
+      } catch (_) {}
       if (head) return head;
     }
     return "";
@@ -583,6 +650,9 @@ function trackCardRing(items, path) {
       path: String(item.path || ""),
       label: String(item.label || item.value || ""),
       value: String(item.value || ""),
+      count: Number.isInteger(item.count) && item.count >= 0 ? item.count : null,
+      description: typeof item.description === "string" && item.description.trim()
+        ? item.description.trim() : null,
     }));
     const prev = list.length > 1 ? stops[(index - 1 + list.length) % list.length] : null;
     const next = list.length > 1 ? stops[(index + 1) % list.length] : null;
@@ -719,7 +789,18 @@ function trackCardModel(input = {}) {
     const emptyStrip = isEmpty
       ? `No ${plural} in this ${String(fieldLabel || "field").toLowerCase()} yet. Set ${fieldLabel} to ${rawLabel} on a ${singular}, or press ＋ ${noun}.`
       : "";
-    const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
+    const pageSummary = trackCardFrontmatterText(frontmatter.summary);
+    const description = trackCardChoiceDescription(
+      albumFrontmatter, entry, field, value, isCurrent, pageSummary,
+    );
+    const descriptionsCapability = trackCardDescriptionsCapability(report);
+    const ringItems = validPatch ? trackCardFieldItems(entry, field).map((sibling) => {
+      const siblingDescription = trackCardChoiceDescription(
+        albumFrontmatter, entry, field, sibling && sibling.value, isCurrent, null,
+      );
+      if (!siblingDescription) return sibling;
+      return { ...sibling, description: siblingDescription };
+    }) : [];
     const ring = validPatch ? trackCardRing(ringItems, path) : null;
     const ancestors = Array.isArray(parsed.ancestors) ? parsed.ancestors.slice() : [];
     const parent = ancestors.length ? ancestors[ancestors.length - 1] : null;
@@ -742,6 +823,8 @@ function trackCardModel(input = {}) {
       label: rawLabel,
       emoji,
       title,
+      description: description || null,
+      descriptionsCapability,
       dek,
       chips,
       count,

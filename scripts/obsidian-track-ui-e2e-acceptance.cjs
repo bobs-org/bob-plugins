@@ -246,6 +246,7 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
     const list = card?.querySelector(".bob-track-records-list") || null;
     const rows = Array.from(list?.querySelectorAll(".bob-track-records-row") || []).map((row) => ({
       text: row.querySelector(".bob-track-records-link")?.textContent?.trim() || "",
+      lede: row.querySelector(".bob-track-records-lede")?.textContent?.trim() || "",
       kind: row.getAttribute("data-kind") || "",
       level: row.getAttribute("data-heading-level") || "",
       parentSectionLevel: row.closest(".bob-track-records-section")?.getAttribute("data-heading-level") || "",
@@ -258,6 +259,28 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
   assertCheck(`acceptance-chapter-sections-nested-${theme}`,
     records?.sectionGroups >= 3 && records?.rows?.some((row) => row.kind === "section" && row.level === "3" && row.parentSectionLevel === "2"),
     `records=${brief(records)}`);
+  assertCheck(`acceptance-chapter-section-lede-${theme}`,
+    records?.rows?.some((row) => row.kind === "section" && /nested leaf|mid-level chapter|spine of the book/i.test(row.lede || "")),
+    `records=${brief(records)}`);
+
+  const LIKED = "eat/tracks/status/liked.md";
+  await owned(LIKED, "preview", `acceptance-liked-described-${theme}`);
+  const likedHead = await client.evaluate(`(() => {
+    const card = document.querySelector(".bob-track-card");
+    const subtitle = card?.querySelector(".bob-property-card-subtitle");
+    return {
+      subtitle: subtitle?.textContent?.trim() || "",
+      title: subtitle?.getAttribute("title") || "",
+      ghost: Boolean(card?.querySelector(".bob-track-card-add-description")),
+    };
+  })()`).catch(() => null);
+  report.probes[`acceptance-liked-description-${theme}`] = likedHead;
+  assertCheck(
+    `acceptance-liked-subtitle-${theme}`,
+    /Places I want to go back to/.test(likedHead?.subtitle || ""),
+    `head=${brief(likedHead)}`,
+  );
+  assertCheck(`acceptance-liked-no-ghost-${theme}`, likedHead?.ghost === false, `head=${brief(likedHead)}`);
 
   const scrollTargets = await client.evaluate(`(() => {
     const root = document.querySelector(".markdown-preview-view") || document;

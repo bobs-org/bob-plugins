@@ -18,6 +18,7 @@ const {
   albumTypeNames,
   albumChoiceEntry,
   albumChoiceDescription,
+  albumChoiceHoverTitle,
   albumFieldDescription,
   albumHeaderChoiceModel,
   albumHeaderFieldModel,
@@ -1207,6 +1208,21 @@ test("choice and field descriptions normalize from mixed YAML and report JSON", 
   );
   assert.equal(albumChoiceDescription(frontmatter, "status", "liked"), null);
   assert.equal(albumChoiceDescription(frontmatter, "status", "macros"), null);
+
+  assert.equal(
+    albumChoiceHoverTitle("🌱 Seed", "A title and a real claim.", 69, "zettels", "zettel"),
+    "🌱 Seed — A title and a real claim. · 69 zettels",
+  );
+  assert.equal(
+    albumChoiceHoverTitle("🌱 Seed", "", 69, "zettels", "zettel"),
+    "🌱 Seed · 69 zettels",
+  );
+  assert.equal(
+    albumChoiceHoverTitle("🌱 Seed", "A title and a real claim.", 1, "zettels", "zettel"),
+    "🌱 Seed — A title and a real claim. · 1 zettel",
+  );
+  assert.equal(albumChoiceHoverTitle("🌱 Seed", "A title and a real claim."), "🌱 Seed — A title and a real claim.");
+  assert.equal(albumChoiceHoverTitle("", "nope", 3, "zettels", "zettel"), "");
   assert.equal(albumFieldDescription(frontmatter, "status"), "Climb Seed → Draft.");
 
   const reportAlbum = healthyAlbum({

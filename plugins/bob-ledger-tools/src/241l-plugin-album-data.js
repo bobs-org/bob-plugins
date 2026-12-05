@@ -67,6 +67,53 @@ function albumChoiceShape(choice) {
     albumOptionalCount(choice.count);
 }
 
+// One album-schema choice entry read from raw album frontmatter
+// (`record.fields.*.values`): a plain label string, or the mapping form
+// `{label, parent}` from the subtrack outline. Normalizes to `{ label, parent }`
+// so mapping-form choices never render as `[object Object]`.
+function albumChoiceEntry(entry) {
+  try {
+    if (typeof entry === "string") {
+      const label = entry.trim();
+      return label ? Object.freeze({ label, parent: null }) : null;
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const label = typeof entry.label === "string" ? entry.label.trim() : "";
+      if (!label) return null;
+      const parent = typeof entry.parent === "string" && entry.parent.trim() ? entry.parent.trim() : null;
+      return Object.freeze({ label, parent });
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function albumChoiceLabel(entry, fallback = "") {
+  try {
+    if (typeof trackCardChoiceLabel === "function" && entry !== undefined) {
+      // Prefer the Track Card normalizer when both are loaded; they agree.
+    }
+  } catch (_) {}
+  try {
+    const normalized = albumChoiceEntry(entry);
+    if (normalized && normalized.label) return normalized.label;
+    if (typeof entry === "string" && entry.trim()) return entry.trim();
+    return String(fallback || "");
+  } catch (_) {
+    return String(fallback || "");
+  }
+}
+
+function albumChoiceParent(entry) {
+  try {
+    const normalized = albumChoiceEntry(entry);
+    return normalized ? normalized.parent : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function albumFieldShape(field) {
   return albumJsonObject(field) &&
     albumJsonString(field.key) &&
@@ -382,11 +429,12 @@ function albumDirname(path) {
   return index < 0 ? "" : slash.slice(0, index);
 }
 
-// Canonical track shape: `<stem>/tracks/<field>/<value>.md`. Bob owns every
-// path under `<stem>/tracks/` (members, orphans, and deeper strays alike),
-// so none of them is ever an album member and none ever schedules a sync.
-// Before the first report lands there are no known stems, so only the exact
-// four-segment shape counts as a track.
+// Canonical track shape: `<stem>/tracks/<field>/<ancestors…>/<value>.md`.
+// Bob owns every path under `<stem>/tracks/` (members, orphans, and deeper
+// strays alike), so none of them is ever an album member and none ever
+// schedules a sync. Before the first report lands there are no known stems,
+// so only the cold shape (`parts.length >= 4 && parts[1] === "tracks"`)
+// counts as a track.
 function albumIsTrackPath(path, knownStems) {
   const parts = albumReportPath(path).split("/");
   if (parts.length < 3) {
@@ -405,7 +453,7 @@ function albumIsTrackPath(path, knownStems) {
   if (stems.size > 0) {
     return stems.has(parts[0]);
   }
-  return parts.length === 4;
+  return parts.length >= 4;
 }
 
 function albumIsMember(fingerprint, path, knownStems) {

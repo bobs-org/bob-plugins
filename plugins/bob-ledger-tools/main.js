@@ -79639,6 +79639,53 @@ function albumChoiceShape(choice) {
     albumOptionalCount(choice.count);
 }
 
+// One album-schema choice entry read from raw album frontmatter
+// (`record.fields.*.values`): a plain label string, or the mapping form
+// `{label, parent}` from the subtrack outline. Normalizes to `{ label, parent }`
+// so mapping-form choices never render as `[object Object]`.
+function albumChoiceEntry(entry) {
+  try {
+    if (typeof entry === "string") {
+      const label = entry.trim();
+      return label ? Object.freeze({ label, parent: null }) : null;
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const label = typeof entry.label === "string" ? entry.label.trim() : "";
+      if (!label) return null;
+      const parent = typeof entry.parent === "string" && entry.parent.trim() ? entry.parent.trim() : null;
+      return Object.freeze({ label, parent });
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function albumChoiceLabel(entry, fallback = "") {
+  try {
+    if (typeof trackCardChoiceLabel === "function" && entry !== undefined) {
+      // Prefer the Track Card normalizer when both are loaded; they agree.
+    }
+  } catch (_) {}
+  try {
+    const normalized = albumChoiceEntry(entry);
+    if (normalized && normalized.label) return normalized.label;
+    if (typeof entry === "string" && entry.trim()) return entry.trim();
+    return String(fallback || "");
+  } catch (_) {
+    return String(fallback || "");
+  }
+}
+
+function albumChoiceParent(entry) {
+  try {
+    const normalized = albumChoiceEntry(entry);
+    return normalized ? normalized.parent : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function albumFieldShape(field) {
   return albumJsonObject(field) &&
     albumJsonString(field.key) &&
@@ -79954,11 +80001,12 @@ function albumDirname(path) {
   return index < 0 ? "" : slash.slice(0, index);
 }
 
-// Canonical track shape: `<stem>/tracks/<field>/<value>.md`. Bob owns every
-// path under `<stem>/tracks/` (members, orphans, and deeper strays alike),
-// so none of them is ever an album member and none ever schedules a sync.
-// Before the first report lands there are no known stems, so only the exact
-// four-segment shape counts as a track.
+// Canonical track shape: `<stem>/tracks/<field>/<ancestors…>/<value>.md`.
+// Bob owns every path under `<stem>/tracks/` (members, orphans, and deeper
+// strays alike), so none of them is ever an album member and none ever
+// schedules a sync. Before the first report lands there are no known stems,
+// so only the cold shape (`parts.length >= 4 && parts[1] === "tracks"`)
+// counts as a track.
 function albumIsTrackPath(path, knownStems) {
   const parts = albumReportPath(path).split("/");
   if (parts.length < 3) {
@@ -79977,7 +80025,7 @@ function albumIsTrackPath(path, knownStems) {
   if (stems.size > 0) {
     return stems.has(parts[0]);
   }
-  return parts.length === 4;
+  return parts.length >= 4;
 }
 
 function albumIsMember(fingerprint, path, knownStems) {
@@ -137036,9 +137084,42 @@ const TRACK_CARD_MANAGED_KEYS = Object.freeze({
   album: true,
   track_field: true,
   track_value: true,
+  track_parent: true,
   title: true,
   aliases: true,
 });
+
+// One album-schema choice entry read from album frontmatter (`record.fields.*.values`):
+// a plain label string, or the mapping form `{label, parent}` from the subtrack outline.
+// Normalizes to `{ label, parent }` so mapping-form choices never render as `[object Object]`.
+function trackCardChoiceEntry(entry) {
+  try {
+    if (typeof entry === "string") {
+      const label = entry.trim();
+      return label ? Object.freeze({ label, parent: null }) : null;
+    }
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const label = typeof entry.label === "string" ? entry.label.trim() : "";
+      if (!label) return null;
+      const parent = typeof entry.parent === "string" && entry.parent.trim() ? entry.parent.trim() : null;
+      return Object.freeze({ label, parent });
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardChoiceLabel(entry, fallback = "") {
+  try {
+    const normalized = trackCardChoiceEntry(entry);
+    if (normalized && normalized.label) return normalized.label;
+    if (typeof entry === "string" && entry.trim()) return entry.trim();
+    return String(fallback || "");
+  } catch (_) {
+    return String(fallback || "");
+  }
+}
 
 function trackCardPath(value) {
   try {
@@ -137049,20 +137130,27 @@ function trackCardPath(value) {
   }
 }
 
-// `<stem>/tracks/<field>/<value>.md` with a root album stem: exactly four
-// segments, no empty parts, `.md` suffix. Stems never contain a slash (a
-// root `<stem>.md` note), so anything else is not a track path.
+// `<stem>/tracks/<field>/<ancestors…>/<value>.md` with a root album stem:
+// at least four segments, no empty parts, `.md` suffix. Stems never contain
+// a slash (a root `<stem>.md` note), so anything else is not a track path.
+// `ancestors` is the subtrack chain between the field and the value, root
+// first; flat tracks carry an empty ancestor list.
 function trackCardParsePath(path) {
   try {
     const normalized = trackCardPath(path);
     if (!normalized || !/\.md$/i.test(normalized)) return null;
     const parts = normalized.split("/");
-    if (parts.length !== 4) return null;
-    const [stem, tracks, field, file] = parts;
+    if (parts.length < 4) return null;
+    const stem = parts[0];
+    const tracks = parts[1];
+    const field = parts[2];
+    const file = parts[parts.length - 1];
     if (!stem || tracks !== "tracks" || !field || !file) return null;
+    if (parts.some((part) => !part)) return null;
     const value = file.replace(/\.md$/i, "");
     if (!value) return null;
-    return Object.freeze({ stem, field, value });
+    const ancestors = Object.freeze(parts.slice(3, -1));
+    return Object.freeze({ stem, field, value, ancestors });
   } catch (_) {
     return null;
   }
@@ -137176,8 +137264,17 @@ function trackCardLocalValueLabel(frontmatter, field, value) {
     const definition = frontmatter?.record?.fields?.[field];
     const values = definition && typeof definition === "object" ? definition.values : null;
     const candidate = values && typeof values === "object" ? values[value] : null;
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
-    if (typeof candidate?.label === "string" && candidate.label.trim()) return candidate.label.trim();
+    if (typeof albumChoiceLabel === "function") {
+      const label = albumChoiceLabel(candidate, "");
+      if (label) return label;
+    }
+    if (typeof trackCardChoiceLabel === "function") {
+      const label = trackCardChoiceLabel(candidate, "");
+      if (label) return label;
+    } else {
+      if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+      if (typeof candidate?.label === "string" && candidate.label.trim()) return candidate.label.trim();
+    }
   } catch (_) {}
   return trackCardHumanize(value) || value;
 }
@@ -137236,13 +137333,36 @@ function trackCardItemFor(entry, field, value) {
   }
 }
 
-function trackCardFieldItems(entry, field) {
+function trackCardParentKey(item) {
+  try {
+    if (!item || typeof item !== "object") return null;
+    const parent = item.parent;
+    return typeof parent === "string" && parent ? parent : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardFieldItems(entry, field, parent = undefined) {
   try {
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
-    return items.filter((item) => item && item.field === field);
+    const scoped = items.filter((item) => item && item.field === field);
+    if (parent === undefined) return scoped;
+    const want = typeof parent === "string" && parent ? parent : null;
+    return scoped.filter((item) => trackCardParentKey(item) === want);
   } catch (_) {
     return [];
+  }
+}
+
+function trackCardSiblings(entry, field, value) {
+  try {
+    const current = trackCardItemFor(entry, field, value);
+    const parent = trackCardParentKey(current);
+    return trackCardFieldItems(entry, field, parent);
+  } catch (_) {
+    return trackCardFieldItems(entry, field);
   }
 }
 
@@ -137489,12 +137609,20 @@ function trackCardTabStop(ring) {
   }
 }
 
-// The field ring in declared choice order: position, size, and per-track
-// stops for the rail step row. Registration order is the ring order —
-// `bob albums sync` reconciles `items` in schema, then choice, order.
+// The sibling ring in outline pre-order: position, size, and per-track
+// stops for the rail step row. Siblings share the same field and the same
+// parent; flat fields keep today's ring over every declared choice.
+// Registration order is the ring order — `bob albums sync` reconciles
+// `items` in schema, then choice, order. When items carry no parent, every
+// item is a sibling, so flat tracks behave identically.
 function trackCardRing(items, path) {
   try {
-    const list = Array.isArray(items) ? items : [];
+    const all = Array.isArray(items) ? items : [];
+    const current = all.find((item) => item && item.path === path) || null;
+    const want = typeof trackCardParentKey === "function" ? trackCardParentKey(current) : null;
+    const list = current && typeof trackCardParentKey === "function"
+      ? all.filter((item) => item && item.field === current.field && trackCardParentKey(item) === want)
+      : all.slice();
     const index = list.findIndex((item) => item && item.path === path);
     if (index < 0 || !list.length) return null;
     const stops = list.map((item) => ({
@@ -137639,6 +137767,8 @@ function trackCardModel(input = {}) {
       : "";
     const ringItems = validPatch ? trackCardFieldItems(entry, field) : [];
     const ring = validPatch ? trackCardRing(ringItems, path) : null;
+    const ancestors = Array.isArray(parsed.ancestors) ? parsed.ancestors.slice() : [];
+    const parent = ancestors.length ? ancestors[ancestors.length - 1] : null;
     const model = {
       kind: TRACK_CARD_KIND,
       path,
@@ -137649,6 +137779,8 @@ function trackCardModel(input = {}) {
       field,
       fieldLabel,
       value,
+      ancestors: Object.freeze(ancestors),
+      parent,
       label: rawLabel,
       emoji,
       title,
@@ -137674,36 +137806,118 @@ function trackCardModel(input = {}) {
   }
 }
 
-// H2 rows for the Records cabinet: the page's members from the metadata
-// cache, in document order. Level-2 headings only — demoted record bodies
-// start at H3, so H2s are exactly the member sections.
+// Rows for the Records cabinet: the page's record and section headings from
+// the metadata cache, in document order, at any level. Flat pages keep only
+// H2 record rows; chapter pages add section rows (H2) with their nested
+// record rows (H3+) beneath. Classification is by the meta line's first link
+// target: under `<album>/tracks/` means a section, a record path means a
+// record — it never assumes "every H2 is a record". Each row carries its
+// heading level, its depth below the page (record H(2+k) → k, section
+// H(1+k) → k), and its kind.
+function trackCardMemberLinkKind(target) {
+  try {
+    const text = String(target || "").replace(/\\/g, "/");
+    if (!text) return "record";
+    const withoutFragment = text.split("#")[0].split("^")[0];
+    if (/\/tracks\//i.test(withoutFragment)) return "section";
+    return "record";
+  } catch (_) {
+    return "record";
+  }
+}
+
 function trackCardMemberRows(headings, links = []) {
   try {
     const list = Array.isArray(headings) ? headings : [];
+    const ordered = list.slice().sort((left, right) => {
+      const leftLine = (() => {
+        try {
+          const start = left?.position?.start;
+          if (start && Number.isInteger(start.line)) return start.line;
+          if (Number.isInteger(left?.line)) return left.line;
+        } catch (_) {}
+        return Number.POSITIVE_INFINITY;
+      })();
+      const rightLine = (() => {
+        try {
+          const start = right?.position?.start;
+          if (start && Number.isInteger(start.line)) return start.line;
+          if (Number.isInteger(right?.line)) return right.line;
+        } catch (_) {}
+        return Number.POSITIVE_INFINITY;
+      })();
+      return leftLine - rightLine;
+    });
+    const linkEntries = (Array.isArray(links) ? links : [])
+      .map((link) => {
+        let line = null;
+        try {
+          const position = link?.position;
+          const start = position && position.start;
+          if (start && Number.isInteger(start.line)) line = start.line;
+          else if (Number.isInteger(link?.line)) line = link.line;
+        } catch (_) {}
+        const target = typeof link?.link === "string" ? link.link.trim() : "";
+        if (line === null || !target) return null;
+        return { line, target };
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.line - right.line);
     const rows = [];
     const occurrences = new Map();
-    for (const heading of list) {
+    for (let index = 0; index < ordered.length; index += 1) {
+      const heading = ordered[index];
       const level = heading && Number(heading.level);
       const text = heading && typeof heading.heading === "string" ? heading.heading.trim() : "";
-      if (level !== 2 || !text) continue;
+      if (!Number.isInteger(level) || level < 2 || level > 6 || !text) continue;
       let line = null;
       try {
         const position = heading.position;
         const start = position && position.start;
         if (start && Number.isInteger(start.line)) line = start.line;
+        else if (Number.isInteger(heading.line)) line = heading.line;
       } catch (_) {}
+      if (line === null) continue;
+      let nextLine = Number.POSITIVE_INFINITY;
+      for (let scan = index + 1; scan < ordered.length; scan += 1) {
+        try {
+          const candidate = ordered[scan];
+          const start = candidate?.position?.start;
+          const candidateLine = start && Number.isInteger(start.line) ? start.line
+            : Number.isInteger(candidate?.line) ? candidate.line : null;
+          if (candidateLine !== null && candidateLine > line) {
+            nextLine = candidateLine;
+            break;
+          }
+        } catch (_) {}
+      }
+      const firstLink = linkEntries.find((entry) => entry.line > line && entry.line < nextLine) || null;
+      const kind = firstLink ? trackCardMemberLinkKind(firstLink.target) : "record";
+      const depth = kind === "section" ? Math.max(0, level - 1) : Math.max(0, level - 2);
       const titleKey = text.toLocaleLowerCase();
       const occurrence = (occurrences.get(titleKey) || 0) + 1;
       occurrences.set(titleKey, occurrence);
-      const source = line !== null && typeof trackCardOpenRecordTarget === "function"
-        ? trackCardOpenRecordTarget(list, links, line)
-        : null;
+      let linkText = "";
+      if (kind === "record") {
+        const source = typeof trackCardOpenRecordTarget === "function"
+          ? trackCardOpenRecordTarget(ordered, links, line)
+          : null;
+        linkText = source && typeof source.linkText === "string" ? source.linkText : "";
+        if (!linkText && firstLink) {
+          linkText = `${firstLink.target.split("#")[0]}#${text}`;
+        }
+      } else if (firstLink) {
+        linkText = firstLink.target.split("#")[0].split("^")[0].trim();
+      }
       rows.push(Object.freeze({
         title: text,
         line,
+        level,
+        depth,
+        kind,
         occurrence,
         headingIndex: rows.length,
-        linkText: source && typeof source.linkText === "string" ? source.linkText : "",
+        linkText,
       }));
     }
     return Object.freeze(rows);
@@ -137777,6 +137991,18 @@ function trackHeaderLines(text) {
 // is the direct blockquote after generated metadata, either plain text or the
 // generated Review quote callout. Authored quotes later in the record remain
 // alone. Fenced examples are never interpreted as headings or quotes.
+function trackHeaderSectionTarget(text) {
+  try {
+    const line = String(text || "");
+    const match = /\[\[([^\]]+)\]\]/.exec(line);
+    if (!match) return false;
+    const target = String(match[1] || "").split("|")[0].split("#")[0].split("^")[0].replace(/\\/g, "/");
+    return /\/tracks\//i.test(target);
+  } catch (_) {
+    return false;
+  }
+}
+
 function trackHeaderBodyStyleLines(text) {
   try {
     const lines = trackHeaderLines(text);
@@ -137795,12 +138021,20 @@ function trackHeaderBodyStyleLines(text) {
     };
     for (let index = 0; index < lines.length; index += 1) {
       if (inFence(lines[index].text)) continue;
-      if (!/^##[ \t]+\S/.test(lines[index].text)) continue;
-      headings.push({ line: index, first: headings.length === 0 });
+      const headingMatch = /^(#{2,6})[ \t]+\S/.exec(lines[index].text);
+      if (!headingMatch) continue;
+      const level = headingMatch[1].length;
       let meta = index + 1;
       while (meta < lines.length && /^[ \t]*$/.test(lines[meta].text)) meta += 1;
-      if (meta >= lines.length || !/\[\[[^\]]+\]\]/.test(lines[meta].text) || /^\s*>/.test(lines[meta].text)) continue;
-      metas.push({ line: meta });
+      let kind = "record";
+      let metaLine = -1;
+      if (meta < lines.length && /\[\[[^\]]+\]\]/.test(lines[meta].text) && !/^\s*>/.test(lines[meta].text)) {
+        metaLine = meta;
+        if (trackHeaderSectionTarget(lines[meta].text)) kind = "section";
+      }
+      headings.push({ line: index, level, kind, first: headings.length === 0 });
+      if (metaLine < 0) continue;
+      metas.push({ line: metaLine, kind });
       let quote = meta + 1;
       while (quote < lines.length && /^[ \t]*$/.test(lines[quote].text)) quote += 1;
       if (quote >= lines.length || !/^\s*>/.test(lines[quote].text)) continue;
@@ -138007,11 +138241,16 @@ function trackHeaderRegionPlan(text, options = {}) {
     }
     // The page's own bob-owned frontmatter names its album, field, value,
     // and label; it must agree with the canonical path and the header.
+    // Subtracks also carry `track_parent` (the immediate parent key) and a
+    // `parent:` link to the parent track; roots carry a `parent:` link to the
+    // album and no `track_parent`.
     const scalars = trackHeaderFrontmatterScalars(lines, body);
     const local = {
       album: scalars.get("album"),
+      parent: scalars.get("parent"),
       field: scalars.get("track_field"),
       value: scalars.get("track_value"),
+      trackParent: scalars.get("track_parent"),
       title: scalars.get("title"),
     };
     if (!local.field || !local.value || !local.title || !local.album) {
@@ -138020,19 +138259,39 @@ function trackHeaderRegionPlan(text, options = {}) {
     if (identity && (local.field !== identity.field || local.value !== identity.value)) {
       return trackHeaderDamage(1, "track frontmatter contradicts the canonical path");
     }
-    if (!identity) identity = { stem: null, field: local.field, value: local.value };
+    if (!identity) identity = { stem: null, field: local.field, value: local.value, ancestors: [] };
+    const identityAncestors = Array.isArray(identity.ancestors) ? identity.ancestors : [];
+    const isSubtrack = identityAncestors.length > 0;
+    if (isSubtrack) {
+      const wantParent = identityAncestors[identityAncestors.length - 1];
+      if (local.trackParent !== wantParent) {
+        return trackHeaderDamage(1, "track frontmatter track_parent contradicts the canonical path");
+      }
+    } else if (identity.ancestors && local.trackParent != null) {
+      return trackHeaderDamage(1, "track frontmatter track_parent contradicts the canonical path");
+    }
     let walkIndex = body;
     while (walkIndex < lines.length && trackHeaderBlank(lines[walkIndex])) walkIndex += 1;
     if (walkIndex >= lines.length) return null;
     const walk = trackHeaderParseWalk(lines[walkIndex].text);
     if (!walk) return hasHead ? trackHeaderDamage(walkIndex + 1, "the track walk line is missing or edited") : null;
-    const stem = walk.hubStem;
-    if (identity.stem && stem !== identity.stem) return trackHeaderDamage(walkIndex + 1, "walk line names another album");
+    const hubTarget = walk.hubStem;
+    const hubStem = String(hubTarget || "").split("/")[0];
+    if (identity.stem && hubStem !== identity.stem) return trackHeaderDamage(walkIndex + 1, "walk line names another album");
+    const stem = identity.stem || hubStem;
     if (local.album !== `[[${stem}]]`) return trackHeaderDamage(1, "track frontmatter names another album");
-    const self = `${stem}/tracks/${identity.field}/${identity.value}`;
+    const self = identityAncestors.length
+      ? `${stem}/tracks/${identity.field}/${identityAncestors.join("/")}/${identity.value}`
+      : `${stem}/tracks/${identity.field}/${identity.value}`;
+    const expectedHub = identityAncestors.length
+      ? `${stem}/tracks/${identity.field}/${identityAncestors.join("/")}`
+      : stem;
+    if (identity.ancestors && hubTarget !== expectedHub) {
+      return trackHeaderDamage(walkIndex + 1, "walk line hub is not the parent track or album");
+    }
     for (const arm of walk.arms) {
       const tail = arm.startsWith(`${stem}/tracks/`) ? arm.slice(`${stem}/tracks/`.length).split("/") : [];
-      if (tail.length !== 2 || !tail[0] || !tail[1]) return trackHeaderDamage(walkIndex + 1, "walk arm is not a track of this album");
+      if (tail.length < 2 || tail.some((part) => !part)) return trackHeaderDamage(walkIndex + 1, "walk arm is not a track of this album");
       if (tail[0] !== identity.field) return trackHeaderDamage(walkIndex + 1, "walk arm leaves this field");
       if (arm === self) return trackHeaderDamage(walkIndex + 1, "walk arm points at this page");
     }
@@ -138079,7 +138338,10 @@ function trackHeaderRegionPlan(text, options = {}) {
     } else {
       return trackHeaderDamage(head + 2, "the membership sentence is edited");
     }
-    if (albumStem !== stem || albumLabel !== walk.albumLabel) {
+    if (albumStem !== stem) {
+      return trackHeaderDamage(head + 1, "the membership sentence names another album");
+    }
+    if (!identityAncestors.length && albumLabel !== walk.albumLabel) {
       return trackHeaderDamage(head + 1, "the membership sentence names another album");
     }
     if (!memberNoun || memberNoun.includes("[[")) return trackHeaderDamage(head + 1, "the member noun is edited");
@@ -138212,8 +138474,8 @@ function trackHeaderTagBodyReading(scope, sourceText, options = {}) {
     const renderer = options.renderer;
     if (!renderer || typeof renderer.getSectionInfo !== "function") return tagged;
     const styles = trackHeaderBodyStyleLines(sourceText);
-    const wanted = new Map(styles.headings.map((item) => [item.line, item.first]));
-    const metaLines = new Set(styles.metas.map((item) => item.line));
+    const wanted = new Map(styles.headings.map((item) => [item.line, item]));
+    const metaKinds = new Map(styles.metas.map((item) => [item.line, item.kind || "record"]));
     const quotes = new Map(styles.quotes.map((item) => [`${item.from}:${item.to}`, true]));
     const sizer = trackHeaderReadingChildren(scope).find((node) => node.classList?.contains?.("markdown-preview-sizer"));
     if (!sizer) return tagged;
@@ -138225,20 +138487,32 @@ function trackHeaderTagBodyReading(scope, sourceText, options = {}) {
       if (!info || !Number.isInteger(info.lineStart) || !Number.isInteger(info.lineEnd)) continue;
       const sourceLine = info.lineStart;
       if (wanted.has(sourceLine) && info.lineEnd === sourceLine) {
-        const heading = String(section.tagName || "").toUpperCase() === "H2" ? section
-          : section.querySelector?.("h2") || null;
+        const style = wanted.get(sourceLine) || {};
+        const level = Number(style.level) || 2;
+        const kind = style.kind === "section" ? "section" : "record";
+        const tag = `H${level >= 2 && level <= 6 ? level : 2}`;
+        const heading = String(section.tagName || "").toUpperCase() === tag ? section
+          : section.querySelector?.(`h${level >= 2 && level <= 6 ? level : 2}, h2, h3, h4, h5, h6`) || null;
         if (heading) {
-          heading.classList?.add?.("bob-track-card-record-heading");
-          heading.classList?.remove?.("bob-track-card-first-record");
-          if (wanted.get(sourceLine)) heading.classList?.add?.("bob-track-card-first-record");
+          if (kind === "section") {
+            heading.classList?.add?.("bob-track-card-section-heading");
+          } else {
+            heading.classList?.add?.("bob-track-card-record-heading");
+            heading.classList?.remove?.("bob-track-card-first-record");
+            if (style.first) heading.classList?.add?.("bob-track-card-first-record");
+          }
           tagged.push(heading);
         }
       }
-      if (metaLines.has(sourceLine) && info.lineEnd === sourceLine) {
+      if (metaKinds.has(sourceLine) && info.lineEnd === sourceLine) {
         const paragraph = String(section.tagName || "").toUpperCase() === "P" ? section
           : section.querySelector?.("p") || null;
         if (paragraph) {
-          paragraph.classList?.add?.("bob-track-card-record-meta");
+          if (metaKinds.get(sourceLine) === "section") {
+            paragraph.classList?.add?.("bob-track-card-section-meta");
+          } else {
+            paragraph.classList?.add?.("bob-track-card-record-meta");
+          }
           tagged.push(paragraph);
         }
       }
@@ -139595,10 +139869,18 @@ class BobLedgerToolsTrackCardEditorMixin {
         classes.set(line, names);
       };
       for (const heading of styles.headings || []) {
-        add(heading.line, "bob-track-card-record-heading");
-        if (heading.first) add(heading.line, "bob-track-card-first-record");
+        if (heading && heading.kind === "section") {
+          add(heading.line, "bob-track-card-section-heading");
+        } else {
+          add(heading.line, "bob-track-card-record-heading");
+          if (heading && heading.first) add(heading.line, "bob-track-card-first-record");
+        }
       }
-      for (const meta of styles.metas || []) add(meta.line, "bob-track-card-record-meta");
+      for (const meta of styles.metas || []) {
+        add(meta.line, meta && meta.kind === "section"
+          ? "bob-track-card-section-meta"
+          : "bob-track-card-record-meta");
+      }
       for (const quote of styles.quotes || []) {
         for (let line = quote.from; line <= quote.to; line += 1) add(line, "bob-track-card-featured-quote");
       }
@@ -139926,7 +140208,20 @@ function trackCardPositionLine(value) {
 // Track headings are one level deeper than their source record. A cursor
 // under an H3+ therefore opens the corresponding source heading one level up;
 // a cursor in the record section opens its source title. Metadata-cache lines
-// and CodeMirror cursor lines are both zero-based.
+// and CodeMirror cursor lines are both zero-based. Chapter pages interleave
+// section headings (whose meta line links under `<album>/tracks/` with a `↓`
+// alias) with record headings (whose meta line links to a record with a `↗`
+// alias): classification is by that meta-link target, so a section link is
+// never opened as a record.
+function trackCardSectionLinkTarget(target) {
+  try {
+    const text = String(target || "").replace(/\\/g, "/").split("#")[0].split("^")[0];
+    return /\/tracks\//i.test(text);
+  } catch (_) {
+    return false;
+  }
+}
+
 function trackCardOpenRecordTarget(headings, links, cursorLine) {
   try {
     const ordered = (Array.isArray(headings) ? headings : [])
@@ -139934,41 +140229,100 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
         && typeof heading.heading === "string" && trackCardPositionLine(heading) !== null)
       .slice()
       .sort((left, right) => trackCardPositionLine(left) - trackCardPositionLine(right));
-    const sections = ordered.filter((heading) => Number(heading.level) === 2);
-    if (!sections.length) return null;
+    if (!ordered.length) return null;
+    const linkEntries = (Array.isArray(links) ? links : [])
+      .map((link) => ({
+        line: trackCardPositionLine(link),
+        link: typeof link?.link === "string" ? link.link.trim() : "",
+        col: Number(link?.position?.start?.col || 0),
+      }))
+      .filter((entry) => entry.line !== null && entry.link)
+      .sort((left, right) => left.line - right.line || left.col - right.col);
+    const lineOf = (heading) => trackCardPositionLine(heading);
+    const headingKind = (index) => {
+      const heading = ordered[index];
+      const start = lineOf(heading);
+      const next = index + 1 < ordered.length ? lineOf(ordered[index + 1]) : Number.POSITIVE_INFINITY;
+      const first = linkEntries.find((entry) => entry.line > start && entry.line < next) || null;
+      if (!first) return "record";
+      return trackCardSectionLinkTarget(first.link) ? "section" : "record";
+    };
+    const kinds = ordered.map((_, index) => headingKind(index));
+    const recordIndices = ordered
+      .map((_, index) => index)
+      .filter((index) => kinds[index] === "record");
+    if (!recordIndices.length) return null;
     const line = Number.isInteger(cursorLine) && cursorLine >= 0 ? cursorLine : 0;
-    let sectionIndex = -1;
-    for (let index = 0; index < sections.length; index += 1) {
-      if (trackCardPositionLine(sections[index]) <= line) sectionIndex = index;
+    let recordPosition = -1;
+    for (const index of recordIndices) {
+      if (lineOf(ordered[index]) <= line) recordPosition = index;
       else break;
     }
     // Edits in frontmatter still get a useful route to the first member.
-    if (sectionIndex < 0) sectionIndex = 0;
-    const section = sections[sectionIndex];
-    const start = trackCardPositionLine(section);
-    const nextSection = sections[sectionIndex + 1] || null;
-    const end = nextSection ? trackCardPositionLine(nextSection) : Number.POSITIVE_INFINITY;
-    const nested = ordered.filter((heading) => {
-      const headingLine = trackCardPositionLine(heading);
-      return Number(heading.level) >= 3 && headingLine >= start && headingLine < end && headingLine <= line;
-    });
-    const targetHeading = nested.length ? nested[nested.length - 1] : section;
-    const sectionLinks = (Array.isArray(links) ? links : [])
-      .filter((link) => {
-        const linkLine = trackCardPositionLine(link);
-        return linkLine !== null && linkLine >= start && linkLine < end
-          && typeof link.link === "string" && link.link.trim();
-      })
-      .slice()
-      .sort((left, right) => {
-        const lineDelta = trackCardPositionLine(left) - trackCardPositionLine(right);
-        if (lineDelta) return lineDelta;
-        return Number(left?.position?.start?.col || 0) - Number(right?.position?.start?.col || 0);
-      });
-    const firstLink = sectionLinks[0];
-    const targetPath = String(firstLink?.link || "").trim().replace(/#.*$/, "");
+    if (recordPosition < 0) recordPosition = recordIndices[0];
+    const targetIndex = recordPosition;
+    const targetHeading = ordered[targetIndex];
+    const targetStart = lineOf(targetHeading);
+    const targetNext = targetIndex + 1 < ordered.length ? lineOf(ordered[targetIndex + 1]) : Number.POSITIVE_INFINITY;
+    let ownLink = linkEntries.find((entry) => entry.line > targetStart && entry.line < targetNext) || null;
+    let sectionIndex = targetIndex;
+    while (!ownLink && sectionIndex >= 0) {
+      // Nested body headings share their record's meta link: climb to the
+      // nearest enclosing record heading at a shallower level.
+      let ancestor = -1;
+      const level = Number(ordered[sectionIndex]?.level);
+      for (let scan = sectionIndex - 1; scan >= 0; scan -= 1) {
+        if (kinds[scan] !== "record") continue;
+        if (Number(ordered[scan]?.level) < level) {
+          ancestor = scan;
+          break;
+        }
+      }
+      if (ancestor < 0) {
+        // Flat fallback: the enclosing H2's first link, as before.
+        const h2Ancestor = (() => {
+          for (let scan = targetIndex; scan >= 0; scan -= 1) {
+            if (Number(ordered[scan]?.level) === 2) return scan;
+          }
+          return -1;
+        })();
+        if (h2Ancestor >= 0 && h2Ancestor !== sectionIndex) {
+          sectionIndex = h2Ancestor;
+          const h2Start = lineOf(ordered[h2Ancestor]);
+          const h2Next = h2Ancestor + 1 < ordered.length ? lineOf(ordered[h2Ancestor + 1]) : Number.POSITIVE_INFINITY;
+          // For flat pages the record link sits after the H2 but before any
+          // deeper heading; search the wider H2 range.
+          const wide = linkEntries.find((entry) => entry.line > h2Start && entry.line < h2Next
+            && !trackCardSectionLinkTarget(entry.link)) || null;
+          if (wide) {
+            ownLink = wide;
+            sectionIndex = h2Ancestor;
+            break;
+          }
+        }
+        break;
+      }
+      sectionIndex = ancestor;
+      const ancestorStart = lineOf(ordered[ancestor]);
+      const ancestorNext = ancestor + 1 < ordered.length ? lineOf(ordered[ancestor + 1]) : Number.POSITIVE_INFINITY;
+      ownLink = linkEntries.find((entry) => entry.line > ancestorStart && entry.line < ancestorNext
+        && !trackCardSectionLinkTarget(entry.link)) || null;
+      if (ownLink) break;
+      // Keep climbing: a body heading under a body heading.
+      if (Number(ordered[ancestor]?.level) <= 2) break;
+    }
+    if (!ownLink || trackCardSectionLinkTarget(ownLink.link)) return null;
+    const targetPath = String(ownLink.link || "").trim().replace(/#.*$/, "").replace(/\^.*$/, "");
     const headingText = String(targetHeading?.heading || "").trim();
-    const label = String(section?.heading || "").trim();
+    // The label is the enclosing H2 record/section title, as before for flat pages.
+    let labelHeading = targetHeading;
+    for (let scan = targetIndex; scan >= 0; scan -= 1) {
+      if (Number(ordered[scan]?.level) === 2) {
+        labelHeading = ordered[scan];
+        break;
+      }
+    }
+    const label = String(labelHeading?.heading || "").trim();
     if (!targetPath || !headingText || !label) return null;
     const sourceLevel = Number(targetHeading.level) === 2 ? 1 : Number(targetHeading.level) - 1;
     return Object.freeze({
@@ -155301,8 +155655,8 @@ function recordSheetTrackAnchorFor(itemPath, recordPath, metadataCache, vault) {
       cache = null;
     }
     if (!cache || !Array.isArray(cache.headings)) return null;
-    const sections = (Array.isArray(cache.headings) ? cache.headings : [])
-      .filter((heading) => heading && Number(heading.level) === 2
+    const orderedHeadings = (Array.isArray(cache.headings) ? cache.headings : [])
+      .filter((heading) => heading && Number(heading.level) >= 2 && Number(heading.level) <= 6
         && typeof heading.heading === "string" && heading.heading.trim())
       .map((heading) => {
         let line = null;
@@ -155314,12 +155668,40 @@ function recordSheetTrackAnchorFor(itemPath, recordPath, metadataCache, vault) {
         } catch (_) {
           line = null;
         }
-        return { heading: String(heading.heading).trim(), line };
+        return { heading: String(heading.heading).trim(), level: Number(heading.level), line };
       })
       .filter((row) => row.heading && Number.isInteger(row.line))
       .sort((left, right) => left.line - right.line);
-    if (!sections.length) return null;
+    if (!orderedHeadings.length) return null;
     const links = Array.isArray(cache.links) ? cache.links : [];
+    const linkEntries = links
+      .map((link) => {
+        if (!link || typeof link.link !== "string" || !link.link.trim()) return null;
+        let line = null;
+        try {
+          const position = link.position;
+          const start = position && position.start;
+          if (start && Number.isInteger(start.line)) line = start.line;
+          else if (Number.isInteger(link.line)) line = link.line;
+        } catch (_) {
+          line = null;
+        }
+        if (!Number.isInteger(line)) return null;
+        return { line, target: String(link.link) };
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.line - right.line);
+    // Section headings (whose own meta link targets another track) never anchor
+    // a record: chapter pages interleave them with record headings at deeper
+    // levels, so only record headings contend.
+    const sections = orderedHeadings.filter((row, index) => {
+      const nextLine = index + 1 < orderedHeadings.length ? orderedHeadings[index + 1].line : Number.POSITIVE_INFINITY;
+      const own = linkEntries.find((entry) => entry.line > row.line && entry.line < nextLine) || null;
+      if (!own) return true;
+      const target = String(own.target || "").split("|")[0].split("#")[0].split("^")[0].replace(/\\/g, "/");
+      return !/\/tracks\//i.test(target);
+    });
+    if (!sections.length) return null;
     const linkLines = [];
     for (const link of links) {
       if (!link || typeof link.link !== "string" || !link.link.trim()) continue;
@@ -222449,11 +222831,27 @@ function navGroupsTrackParsePath(path) {
   try {
     const text = typeof path === "string" ? path : "";
     const normalized = text.replace(/\\/g, "/").replace(/^\.\//, "");
-    const match = /^([^/]+)\/tracks\/([^/]+)\/([^/]+)\.md$/i.exec(normalized);
-    if (!match) return null;
-    const [, stem, field, value] = match;
+    if (!/\.md$/i.test(normalized)) return null;
+    const parts = normalized.split("/");
+    if (parts.length < 4) return null;
+    if (parts[1] !== "tracks") return null;
+    if (parts.some((part) => !part)) return null;
+    const stem = parts[0];
+    const field = parts[2];
+    const value = parts[parts.length - 1].replace(/\.md$/i, "");
     if (!stem || !field || !value) return null;
-    return Object.freeze({ stem, field, value, path: normalized });
+    const ancestors = Object.freeze(parts.slice(3, -1));
+    return Object.freeze({ stem, field, value, ancestors, path: normalized });
+  } catch (_) {
+    return null;
+  }
+}
+
+function navGroupsTrackParentKey(item) {
+  try {
+    if (!item || typeof item !== "object") return null;
+    const parent = item.parent;
+    return typeof parent === "string" && parent ? parent : null;
   } catch (_) {
     return null;
   }
@@ -222539,7 +222937,12 @@ function navGroupsTrackResolve(plugin, request) {
     const tracks = entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
     const declaredFields = tracks && Array.isArray(tracks.fields) ? tracks.fields : [];
-    const ring = items.filter((item) => item && item.field === parsed.field);
+    const current = items.find((item) => item && item.path === parsed.path)
+      || items.find((item) => item && item.field === parsed.field && item.value === parsed.value)
+      || null;
+    const wantParent = navGroupsTrackParentKey(current);
+    const ring = items.filter((item) => item && item.field === parsed.field
+      && navGroupsTrackParentKey(item) === wantParent);
     if (!ring.length) return null;
     const index = ring.findIndex((item) => item.path === parsed.path);
     const at = index >= 0 ? index : 0;
@@ -246105,6 +246508,9 @@ try {
       albumReportPath,
       albumDirname,
       albumIsTrackPath,
+      albumChoiceEntry,
+      albumChoiceLabel,
+      albumChoiceParent,
       albumTypeNames,
       albumNormalizeParent,
       albumNormalizeSummary,
@@ -247492,6 +247898,15 @@ try {
       TRACK_CARD_MANAGED_KEYS,
       trackCardPath,
       trackCardParsePath,
+      trackCardChoiceEntry,
+      trackCardChoiceLabel,
+      trackCardLocalFieldLabel,
+      trackCardLocalValueLabel,
+      trackCardParentKey,
+      trackCardFieldItems,
+      trackCardSiblings,
+      trackCardMemberLinkKind,
+      trackCardItemFor,
       trackCardLinkStem,
       trackCardModel,
       trackCardTitleRecognizer,
@@ -247511,7 +247926,9 @@ try {
       trackCardTabStop,
       trackCardRing,
       trackCardGroupHeads,
+      trackCardSectionLinkTarget,
       trackCardOpenRecordTarget,
+      trackHeaderSectionTarget,
       trackCardIsMachineWrite,
       trackCardEditUpdateEligible,
       TRACK_CARD_MACHINE_WRITE_ANNOTATION,

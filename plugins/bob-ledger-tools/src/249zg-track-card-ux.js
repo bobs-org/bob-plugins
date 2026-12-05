@@ -20,7 +20,20 @@ function trackCardPositionLine(value) {
 // Track headings are one level deeper than their source record. A cursor
 // under an H3+ therefore opens the corresponding source heading one level up;
 // a cursor in the record section opens its source title. Metadata-cache lines
-// and CodeMirror cursor lines are both zero-based.
+// and CodeMirror cursor lines are both zero-based. Chapter pages interleave
+// section headings (whose meta line links under `<album>/tracks/` with a `↓`
+// alias) with record headings (whose meta line links to a record with a `↗`
+// alias): classification is by that meta-link target, so a section link is
+// never opened as a record.
+function trackCardSectionLinkTarget(target) {
+  try {
+    const text = String(target || "").replace(/\\/g, "/").split("#")[0].split("^")[0];
+    return /\/tracks\//i.test(text);
+  } catch (_) {
+    return false;
+  }
+}
+
 function trackCardOpenRecordTarget(headings, links, cursorLine) {
   try {
     const ordered = (Array.isArray(headings) ? headings : [])
@@ -28,41 +41,100 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
         && typeof heading.heading === "string" && trackCardPositionLine(heading) !== null)
       .slice()
       .sort((left, right) => trackCardPositionLine(left) - trackCardPositionLine(right));
-    const sections = ordered.filter((heading) => Number(heading.level) === 2);
-    if (!sections.length) return null;
+    if (!ordered.length) return null;
+    const linkEntries = (Array.isArray(links) ? links : [])
+      .map((link) => ({
+        line: trackCardPositionLine(link),
+        link: typeof link?.link === "string" ? link.link.trim() : "",
+        col: Number(link?.position?.start?.col || 0),
+      }))
+      .filter((entry) => entry.line !== null && entry.link)
+      .sort((left, right) => left.line - right.line || left.col - right.col);
+    const lineOf = (heading) => trackCardPositionLine(heading);
+    const headingKind = (index) => {
+      const heading = ordered[index];
+      const start = lineOf(heading);
+      const next = index + 1 < ordered.length ? lineOf(ordered[index + 1]) : Number.POSITIVE_INFINITY;
+      const first = linkEntries.find((entry) => entry.line > start && entry.line < next) || null;
+      if (!first) return "record";
+      return trackCardSectionLinkTarget(first.link) ? "section" : "record";
+    };
+    const kinds = ordered.map((_, index) => headingKind(index));
+    const recordIndices = ordered
+      .map((_, index) => index)
+      .filter((index) => kinds[index] === "record");
+    if (!recordIndices.length) return null;
     const line = Number.isInteger(cursorLine) && cursorLine >= 0 ? cursorLine : 0;
-    let sectionIndex = -1;
-    for (let index = 0; index < sections.length; index += 1) {
-      if (trackCardPositionLine(sections[index]) <= line) sectionIndex = index;
+    let recordPosition = -1;
+    for (const index of recordIndices) {
+      if (lineOf(ordered[index]) <= line) recordPosition = index;
       else break;
     }
     // Edits in frontmatter still get a useful route to the first member.
-    if (sectionIndex < 0) sectionIndex = 0;
-    const section = sections[sectionIndex];
-    const start = trackCardPositionLine(section);
-    const nextSection = sections[sectionIndex + 1] || null;
-    const end = nextSection ? trackCardPositionLine(nextSection) : Number.POSITIVE_INFINITY;
-    const nested = ordered.filter((heading) => {
-      const headingLine = trackCardPositionLine(heading);
-      return Number(heading.level) >= 3 && headingLine >= start && headingLine < end && headingLine <= line;
-    });
-    const targetHeading = nested.length ? nested[nested.length - 1] : section;
-    const sectionLinks = (Array.isArray(links) ? links : [])
-      .filter((link) => {
-        const linkLine = trackCardPositionLine(link);
-        return linkLine !== null && linkLine >= start && linkLine < end
-          && typeof link.link === "string" && link.link.trim();
-      })
-      .slice()
-      .sort((left, right) => {
-        const lineDelta = trackCardPositionLine(left) - trackCardPositionLine(right);
-        if (lineDelta) return lineDelta;
-        return Number(left?.position?.start?.col || 0) - Number(right?.position?.start?.col || 0);
-      });
-    const firstLink = sectionLinks[0];
-    const targetPath = String(firstLink?.link || "").trim().replace(/#.*$/, "");
+    if (recordPosition < 0) recordPosition = recordIndices[0];
+    const targetIndex = recordPosition;
+    const targetHeading = ordered[targetIndex];
+    const targetStart = lineOf(targetHeading);
+    const targetNext = targetIndex + 1 < ordered.length ? lineOf(ordered[targetIndex + 1]) : Number.POSITIVE_INFINITY;
+    let ownLink = linkEntries.find((entry) => entry.line > targetStart && entry.line < targetNext) || null;
+    let sectionIndex = targetIndex;
+    while (!ownLink && sectionIndex >= 0) {
+      // Nested body headings share their record's meta link: climb to the
+      // nearest enclosing record heading at a shallower level.
+      let ancestor = -1;
+      const level = Number(ordered[sectionIndex]?.level);
+      for (let scan = sectionIndex - 1; scan >= 0; scan -= 1) {
+        if (kinds[scan] !== "record") continue;
+        if (Number(ordered[scan]?.level) < level) {
+          ancestor = scan;
+          break;
+        }
+      }
+      if (ancestor < 0) {
+        // Flat fallback: the enclosing H2's first link, as before.
+        const h2Ancestor = (() => {
+          for (let scan = targetIndex; scan >= 0; scan -= 1) {
+            if (Number(ordered[scan]?.level) === 2) return scan;
+          }
+          return -1;
+        })();
+        if (h2Ancestor >= 0 && h2Ancestor !== sectionIndex) {
+          sectionIndex = h2Ancestor;
+          const h2Start = lineOf(ordered[h2Ancestor]);
+          const h2Next = h2Ancestor + 1 < ordered.length ? lineOf(ordered[h2Ancestor + 1]) : Number.POSITIVE_INFINITY;
+          // For flat pages the record link sits after the H2 but before any
+          // deeper heading; search the wider H2 range.
+          const wide = linkEntries.find((entry) => entry.line > h2Start && entry.line < h2Next
+            && !trackCardSectionLinkTarget(entry.link)) || null;
+          if (wide) {
+            ownLink = wide;
+            sectionIndex = h2Ancestor;
+            break;
+          }
+        }
+        break;
+      }
+      sectionIndex = ancestor;
+      const ancestorStart = lineOf(ordered[ancestor]);
+      const ancestorNext = ancestor + 1 < ordered.length ? lineOf(ordered[ancestor + 1]) : Number.POSITIVE_INFINITY;
+      ownLink = linkEntries.find((entry) => entry.line > ancestorStart && entry.line < ancestorNext
+        && !trackCardSectionLinkTarget(entry.link)) || null;
+      if (ownLink) break;
+      // Keep climbing: a body heading under a body heading.
+      if (Number(ordered[ancestor]?.level) <= 2) break;
+    }
+    if (!ownLink || trackCardSectionLinkTarget(ownLink.link)) return null;
+    const targetPath = String(ownLink.link || "").trim().replace(/#.*$/, "").replace(/\^.*$/, "");
     const headingText = String(targetHeading?.heading || "").trim();
-    const label = String(section?.heading || "").trim();
+    // The label is the enclosing H2 record/section title, as before for flat pages.
+    let labelHeading = targetHeading;
+    for (let scan = targetIndex; scan >= 0; scan -= 1) {
+      if (Number(ordered[scan]?.level) === 2) {
+        labelHeading = ordered[scan];
+        break;
+      }
+    }
+    const label = String(labelHeading?.heading || "").trim();
     if (!targetPath || !headingText || !label) return null;
     const sourceLevel = Number(targetHeading.level) === 2 ? 1 : Number(targetHeading.level) - 1;
     return Object.freeze({

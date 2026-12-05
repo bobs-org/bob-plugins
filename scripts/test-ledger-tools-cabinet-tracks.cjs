@@ -366,6 +366,28 @@ test("choice chips land on the sanitized H2 for escaped and untitled records", (
   );
 });
 
+test("chapter anchors find nested record headings and skip section headings", () => {
+  const trackPath = "eat/tracks/section/what.md";
+  const vault = { getAbstractFileByPath: (path) => (path === trackPath ? { path: trackPath } : null) };
+  const metadataCache = {
+    getFileCache: () => ({
+      headings: [
+        { heading: "Breadth and Depth", level: 2, position: { start: { line: 0 } } },
+        { heading: "Prompt language (macros)", level: 2, position: { start: { line: 4 } } },
+        { heading: "Agent Control Flow", level: 3, position: { start: { line: 8 } } },
+      ],
+      links: [
+        { link: "eat/breadth", position: { start: { line: 1, col: 0 } } },
+        { link: "eat/tracks/section/what/macros", position: { start: { line: 5, col: 0 } } },
+        { link: "eat/agent", position: { start: { line: 9, col: 0 } } },
+      ],
+    }),
+    getFirstLinkpathDest: (target) => ({ path: `${target}.md` }),
+  };
+  assert.equal(H.recordSheetTrackAnchorFor(trackPath, "eat/agent.md", metadataCache, vault), "Agent Control Flow");
+  assert.equal(H.recordSheetTrackAnchorFor(trackPath, "eat/breadth.md", metadataCache, vault), "Breadth and Depth");
+});
+
 test("schema choice chips link to their tracks", () => {
   const doc = new Document();
   const entry = trackEntry();

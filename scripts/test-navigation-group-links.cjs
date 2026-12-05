@@ -364,6 +364,9 @@ test("canonical track creations belong to the album, not to templates", () => {
   const { nav } = trackHarness();
   const creation = { basename: "liked", folderPath: "eat/tracks/status", path: "eat/tracks/status/liked.md" };
   assert.equal(nav.isAlbumTrackCreationTarget(creation), true);
+  assert.equal(nav.isAlbumTrackCreationTarget({
+    basename: "macros", folderPath: "eat/tracks/section/what", path: "eat/tracks/section/what/macros.md",
+  }), true, "nested subtracks belong to the album");
   for (const path of [
     "eat/one.md",
     "eat.md",

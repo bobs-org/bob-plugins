@@ -6,11 +6,27 @@ function navGroupsTrackParsePath(path) {
   try {
     const text = typeof path === "string" ? path : "";
     const normalized = text.replace(/\\/g, "/").replace(/^\.\//, "");
-    const match = /^([^/]+)\/tracks\/([^/]+)\/([^/]+)\.md$/i.exec(normalized);
-    if (!match) return null;
-    const [, stem, field, value] = match;
+    if (!/\.md$/i.test(normalized)) return null;
+    const parts = normalized.split("/");
+    if (parts.length < 4) return null;
+    if (parts[1] !== "tracks") return null;
+    if (parts.some((part) => !part)) return null;
+    const stem = parts[0];
+    const field = parts[2];
+    const value = parts[parts.length - 1].replace(/\.md$/i, "");
     if (!stem || !field || !value) return null;
-    return Object.freeze({ stem, field, value, path: normalized });
+    const ancestors = Object.freeze(parts.slice(3, -1));
+    return Object.freeze({ stem, field, value, ancestors, path: normalized });
+  } catch (_) {
+    return null;
+  }
+}
+
+function navGroupsTrackParentKey(item) {
+  try {
+    if (!item || typeof item !== "object") return null;
+    const parent = item.parent;
+    return typeof parent === "string" && parent ? parent : null;
   } catch (_) {
     return null;
   }
@@ -96,7 +112,12 @@ function navGroupsTrackResolve(plugin, request) {
     const tracks = entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     const items = tracks && Array.isArray(tracks.items) ? tracks.items : [];
     const declaredFields = tracks && Array.isArray(tracks.fields) ? tracks.fields : [];
-    const ring = items.filter((item) => item && item.field === parsed.field);
+    const current = items.find((item) => item && item.path === parsed.path)
+      || items.find((item) => item && item.field === parsed.field && item.value === parsed.value)
+      || null;
+    const wantParent = navGroupsTrackParentKey(current);
+    const ring = items.filter((item) => item && item.field === parsed.field
+      && navGroupsTrackParentKey(item) === wantParent);
     if (!ring.length) return null;
     const index = ring.findIndex((item) => item.path === parsed.path);
     const at = index >= 0 ? index : 0;

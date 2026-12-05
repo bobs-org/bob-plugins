@@ -1190,11 +1190,12 @@ test("track paths resolve under known stems and by shape before the first report
   // A field folder that collides with an unrelated album stem still reads
   // as a track of its own album, never as a member of the collision.
   assert.equal(albumIsTrackPath("eat/tracks/status/liked.md", new Set(["eat", "status"])), true);
-  // Before the first report lands there are no known stems: only the exact
-  // four-segment canonical shape counts as a track.
+  // Before the first report lands there are no known stems: the cold rule is
+  // `parts.length >= 4 && parts[1] === "tracks"`, so nested subtracks count.
   assert.equal(albumIsTrackPath("eat/tracks/status/liked.md", new Set()), true);
   assert.equal(albumIsTrackPath("eat/tracks/status.md", new Set()), false);
-  assert.equal(albumIsTrackPath("eat/tracks/a/b/c.md", new Set()), false);
+  assert.equal(albumIsTrackPath("eat/tracks/a/b/c.md", new Set()), true);
+  assert.equal(albumIsTrackPath("eat/tracks/section/what/macros.md", new Set()), true);
   assert.equal(albumIsTrackPath("eat/one.md", new Set()), false);
 });
 

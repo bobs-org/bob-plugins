@@ -328,6 +328,23 @@ test("Restore confirms, trashes the edited track, syncs, then reopens it", async
   assert.equal(modal.opened, false);
 });
 
+test("open-record never opens a section link as a record", () => {
+  const headings = [
+    { heading: "Breadth and Depth", level: 2, position: { start: { line: 0 } } },
+    { heading: "Prompt language (macros)", level: 2, position: { start: { line: 4 } } },
+    { heading: "Agent Control Flow", level: 3, position: { start: { line: 8 } } },
+  ];
+  const links = [
+    { link: "sase_blog_zettel/breadth_and_depth", position: { start: { line: 1, col: 0 } } },
+    { link: "sase_blog_zettel/tracks/section/what/macros", position: { start: { line: 5, col: 0 } } },
+    { link: "sase_blog_zettel/agent_control_flow", position: { start: { line: 9, col: 0 } } },
+  ];
+  const onRecord = H.trackCardOpenRecordTarget(headings, links, 10);
+  assert.equal(onRecord.linkText, "sase_blog_zettel/agent_control_flow#Agent Control Flow");
+  const onSection = H.trackCardOpenRecordTarget(headings, links, 5);
+  assert.ok(!String(onSection?.linkText || "").includes("/tracks/"), "a section cursor never resolves to a track link");
+});
+
 test("the open-record command falls back to the first record outside any section", async () => {
   const plugin = pluginObject();
   const file = { path: TRACK_PATH };

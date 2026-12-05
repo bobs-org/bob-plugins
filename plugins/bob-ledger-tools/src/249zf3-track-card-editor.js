@@ -49,10 +49,18 @@ class BobLedgerToolsTrackCardEditorMixin {
         classes.set(line, names);
       };
       for (const heading of styles.headings || []) {
-        add(heading.line, "bob-track-card-record-heading");
-        if (heading.first) add(heading.line, "bob-track-card-first-record");
+        if (heading && heading.kind === "section") {
+          add(heading.line, "bob-track-card-section-heading");
+        } else {
+          add(heading.line, "bob-track-card-record-heading");
+          if (heading && heading.first) add(heading.line, "bob-track-card-first-record");
+        }
       }
-      for (const meta of styles.metas || []) add(meta.line, "bob-track-card-record-meta");
+      for (const meta of styles.metas || []) {
+        add(meta.line, meta && meta.kind === "section"
+          ? "bob-track-card-section-meta"
+          : "bob-track-card-record-meta");
+      }
       for (const quote of styles.quotes || []) {
         for (let line = quote.from; line <= quote.to; line += 1) add(line, "bob-track-card-featured-quote");
       }

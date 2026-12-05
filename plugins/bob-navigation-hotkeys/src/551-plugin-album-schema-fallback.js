@@ -150,7 +150,7 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
       if (!field) {
         try {
           const parts = String(filePath || "").replace(/\\/g, "/").split("/");
-          if (parts.length === 4 && parts[1] === "tracks") field = String(parts[2] || "").trim();
+          if (parts.length >= 4 && parts[1] === "tracks") field = String(parts[2] || "").trim();
         } catch (_) {}
       }
       try {

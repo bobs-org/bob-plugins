@@ -443,8 +443,8 @@ function recordSheetTrackAnchorFor(itemPath, recordPath, metadataCache, vault) {
       cache = null;
     }
     if (!cache || !Array.isArray(cache.headings)) return null;
-    const sections = (Array.isArray(cache.headings) ? cache.headings : [])
-      .filter((heading) => heading && Number(heading.level) === 2
+    const orderedHeadings = (Array.isArray(cache.headings) ? cache.headings : [])
+      .filter((heading) => heading && Number(heading.level) >= 2 && Number(heading.level) <= 6
         && typeof heading.heading === "string" && heading.heading.trim())
       .map((heading) => {
         let line = null;
@@ -456,12 +456,40 @@ function recordSheetTrackAnchorFor(itemPath, recordPath, metadataCache, vault) {
         } catch (_) {
           line = null;
         }
-        return { heading: String(heading.heading).trim(), line };
+        return { heading: String(heading.heading).trim(), level: Number(heading.level), line };
       })
       .filter((row) => row.heading && Number.isInteger(row.line))
       .sort((left, right) => left.line - right.line);
-    if (!sections.length) return null;
+    if (!orderedHeadings.length) return null;
     const links = Array.isArray(cache.links) ? cache.links : [];
+    const linkEntries = links
+      .map((link) => {
+        if (!link || typeof link.link !== "string" || !link.link.trim()) return null;
+        let line = null;
+        try {
+          const position = link.position;
+          const start = position && position.start;
+          if (start && Number.isInteger(start.line)) line = start.line;
+          else if (Number.isInteger(link.line)) line = link.line;
+        } catch (_) {
+          line = null;
+        }
+        if (!Number.isInteger(line)) return null;
+        return { line, target: String(link.link) };
+      })
+      .filter(Boolean)
+      .sort((left, right) => left.line - right.line);
+    // Section headings (whose own meta link targets another track) never anchor
+    // a record: chapter pages interleave them with record headings at deeper
+    // levels, so only record headings contend.
+    const sections = orderedHeadings.filter((row, index) => {
+      const nextLine = index + 1 < orderedHeadings.length ? orderedHeadings[index + 1].line : Number.POSITIVE_INFINITY;
+      const own = linkEntries.find((entry) => entry.line > row.line && entry.line < nextLine) || null;
+      if (!own) return true;
+      const target = String(own.target || "").split("|")[0].split("#")[0].split("^")[0].replace(/\\/g, "/");
+      return !/\/tracks\//i.test(target);
+    });
+    if (!sections.length) return null;
     const linkLines = [];
     for (const link of links) {
       if (!link || typeof link.link !== "string" || !link.link.trim()) continue;

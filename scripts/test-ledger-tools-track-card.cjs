@@ -150,14 +150,14 @@ test("track claims before record in the species precedence", () => {
   assert.equal(H.noteCardIsTrackKind({ type: "[[record]]" }), false);
 });
 
-test("track paths parse only at the canonical four-segment shape and stay canonical", () => {
+test("track paths parse at any depth with ancestors and stay canonical", () => {
   assert.deepEqual(H.trackCardParsePath("eat/tracks/status/liked.md"), {
-    stem: "eat", field: "status", value: "liked",
+    stem: "eat", field: "status", value: "liked", ancestors: [],
   });
   assert.equal(H.trackCardParsePath("eat/tracks/status.md"), null);
   // Identity comes from the path even if cached report data is absent.
   assert.deepEqual(H.trackCardParsePath("notes/tracks/status/liked.md"), {
-    stem: "notes", field: "status", value: "liked",
+    stem: "notes", field: "status", value: "liked", ancestors: [],
   });
   const contradictory = H.trackCardModel({
     path: "notes/tracks/status/liked.md",
@@ -170,9 +170,58 @@ test("track paths parse only at the canonical four-segment shape and stay canoni
   assert.equal(contradictory.field, "status");
   assert.equal(contradictory.value, "liked");
   assert.equal(H.trackCardParsePath("eat/tracks/status/liked"), null);
-  assert.equal(H.trackCardParsePath("eat/tracks/a/b/c.md"), null);
+  assert.deepEqual(H.trackCardParsePath("eat/tracks/section/what/macros.md"), {
+    stem: "eat", field: "section", value: "macros", ancestors: ["what"],
+  });
+  assert.deepEqual(H.trackCardParsePath("eat/tracks/section/a/b/c.md"), {
+    stem: "eat", field: "section", value: "c", ancestors: ["a", "b"],
+  });
+  assert.equal(H.trackCardParsePath("eat/tracks/a/b/c.md").ancestors.length, 1);
   assert.equal(H.trackCardLinkStem("[[eat|Restaurants]]"), "eat");
   assert.equal(H.trackCardLinkStem("eat"), "eat");
+});
+
+test("mapping-form choices normalize to labels, never [object Object]", () => {
+  assert.deepEqual(H.albumChoiceEntry("💚 Liked"), { label: "💚 Liked", parent: null });
+  assert.deepEqual(H.albumChoiceEntry({ label: "📜 Macros", parent: "what" }), { label: "📜 Macros", parent: "what" });
+  assert.equal(H.albumChoiceLabel({ label: "📜 Macros", parent: "what" }), "📜 Macros");
+  assert.equal(H.albumChoiceLabel("💚 Liked"), "💚 Liked");
+  const frontmatter = {
+    record: {
+      fields: {
+        section: {
+          values: {
+            what: "🧱 What is SASE?",
+            macros: { label: "📜 Macros", parent: "what" },
+          },
+        },
+      },
+    },
+  };
+  assert.equal(H.trackCardLocalValueLabel(frontmatter, "section", "macros"), "📜 Macros");
+  assert.equal(H.trackCardLocalValueLabel(frontmatter, "section", "what"), "🧱 What is SASE?");
+});
+
+test("nested subtrack rings stay under the same parent", () => {
+  const items = [
+    { field: "section", value: "intro", label: "Intro", count: 1, path: "eat/tracks/section/intro.md", state: "current", parent: null },
+    { field: "section", value: "what", label: "What", count: 3, path: "eat/tracks/section/what.md", state: "current", parent: null },
+    { field: "section", value: "macros", label: "Macros", count: 1, path: "eat/tracks/section/what/macros.md", state: "current", parent: "what" },
+    { field: "section", value: "tools", label: "Tools", count: 0, path: "eat/tracks/section/what/tools.md", state: "current", parent: "what" },
+  ];
+  const macrosRing = H.trackCardRing(items, "eat/tracks/section/what/macros.md");
+  assert.equal(macrosRing.size, 2);
+  assert.equal(macrosRing.prev.path, "eat/tracks/section/what/tools.md");
+  assert.equal(macrosRing.next.path, "eat/tracks/section/what/tools.md");
+  const whatRing = H.trackCardRing(items, "eat/tracks/section/what.md");
+  assert.equal(whatRing.size, 2);
+  assert.equal(whatRing.next.path, "eat/tracks/section/intro.md");
+  // Flat items with no parent keep today's ring over every declared choice.
+  const flat = H.trackCardRing([
+    { field: "status", value: "liked", label: "Liked", count: 1, path: "eat/tracks/status/liked.md", state: "current" },
+    { field: "status", value: "seed", label: "Seed", count: 1, path: "eat/tracks/status/seed.md", state: "current" },
+  ], "eat/tracks/status/liked.md");
+  assert.equal(flat.size, 2);
 });
 
 test("the title model frames the track from the report item", () => {
@@ -373,6 +422,16 @@ test("the Properties foot stamp is truthful and every generated key is managed",
       assert.ok(action && !["edit", "toggle"].includes(action.action), `${key} cannot be edited from the generic Property Editor`);
     }
   }
+  // Subtracks carry track_parent as a managed key.
+  const subtrackFrontmatter = {
+    parent: "[[eat/tracks/section/what]]", type: "[[track]]", album: "[[eat]]", track_field: "section",
+    track_value: "macros", track_parent: "what", title: "Macros", aliases: ["Eat · Section · What › Macros"],
+  };
+  const subtrackSpec = build.trackCardFootSpec("eat/tracks/section/what/macros.md", {
+    state: "current", plural: "spots", fieldLabel: "Section", label: "Macros", frontmatter: subtrackFrontmatter,
+  });
+  const parentRow = subtrackSpec.inventory.rows.find((item) => item.key === "track_parent");
+  assert.ok(parentRow && ["card", "managed"].includes(parentRow.group), "track_parent is managed on subtracks");
 });
 
 test("the noun uses entry.singular and the newest date never shifts", () => {
@@ -570,8 +629,8 @@ test("cabinet rows keep only the member H2s in order", () => {
     { heading: "  ", level: 2 },
   ]);
   assert.deepEqual(rows, [
-    { title: "AGENTS.md Files are Not Enough", line: 12, occurrence: 1, headingIndex: 0, linkText: "" },
-    { title: "Glossary and Decisions Memory Webs", line: 20, occurrence: 1, headingIndex: 1, linkText: "" },
+    { title: "AGENTS.md Files are Not Enough", line: 12, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 0, linkText: "" },
+    { title: "Glossary and Decisions Memory Webs", line: 20, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 1, linkText: "" },
   ]);
   assert.deepEqual(H.trackCardMemberRows([]), []);
   assert.deepEqual(H.trackCardMemberRows(null), []);
@@ -587,9 +646,32 @@ test("duplicate member titles keep exact occurrence and source link mapping", ()
     { link: "eat/second", position: { start: { line: 11, col: 0 } } },
   ];
   assert.deepEqual(H.trackCardMemberRows(headings, links), [
-    { title: "Same", line: 4, occurrence: 1, headingIndex: 0, linkText: "eat/first#Same" },
-    { title: "Same", line: 10, occurrence: 2, headingIndex: 1, linkText: "eat/second#Same" },
+    { title: "Same", line: 4, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 0, linkText: "eat/first#Same" },
+    { title: "Same", line: 10, level: 2, depth: 0, kind: "record", occurrence: 2, headingIndex: 1, linkText: "eat/second#Same" },
   ]);
+});
+
+test("cabinet rows classify chapter sections by meta-link target at any level", () => {
+  const headings = [
+    { heading: "Breadth and Depth", level: 2, position: { start: { line: 0 } } },
+    { heading: "Prompt language (macros)", level: 2, position: { start: { line: 4 } } },
+    { heading: "Agent Control Flow", level: 3, position: { start: { line: 8 } } },
+  ];
+  const links = [
+    { link: "sase_blog_zettel/breadth_and_depth", position: { start: { line: 1, col: 0 } } },
+    { link: "sase_blog_zettel/tracks/section/what/macros", position: { start: { line: 5, col: 0 } } },
+    { link: "sase_blog_zettel/agent_control_flow", position: { start: { line: 9, col: 0 } } },
+  ];
+  const rows = H.trackCardMemberRows(headings, links);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].kind, "record");
+  assert.equal(rows[0].depth, 0);
+  assert.equal(rows[1].kind, "section");
+  assert.equal(rows[1].depth, 1);
+  assert.equal(rows[1].linkText, "sase_blog_zettel/tracks/section/what/macros");
+  assert.equal(rows[2].kind, "record");
+  assert.equal(rows[2].level, 3);
+  assert.equal(rows[2].depth, 1);
 });
 
 test("Reading row jumps use the supplied preview scope for duplicate member headings", () => {
@@ -645,8 +727,11 @@ test("body style ranges mark only the first record, its direct featured quote, a
     "record prose", `<!-- bob:track v1 sha256:${"0".repeat(64)} -->`, "",
   ].join("\n");
   assert.deepEqual(H.trackHeaderBodyStyleLines(source), {
-    headings: [{ line: 0, first: true }, { line: 12, first: false }],
-    metas: [{ line: 2 }, { line: 14 }],
+    headings: [
+      { line: 0, level: 2, kind: "record", first: true },
+      { line: 12, level: 2, kind: "record", first: false },
+    ],
+    metas: [{ line: 2, kind: "record" }, { line: 14, kind: "record" }],
     quotes: [{ from: 4, to: 5 }],
     trailerLine: 17,
   });
@@ -659,9 +744,33 @@ test("body style ranges mark the generated Review callout but leave later author
     "> [!quote] Recipe note", "> an authored callout", "",
   ].join("\n");
   assert.deepEqual(H.trackHeaderBodyStyleLines(source), {
-    headings: [{ line: 0, first: true }],
-    metas: [{ line: 2 }],
+    headings: [{ line: 0, level: 2, kind: "record", first: true }],
+    metas: [{ line: 2, kind: "record" }],
     quotes: [{ from: 4, to: 5 }],
+    trailerLine: null,
+  });
+});
+
+test("body style ranges classify chapter sections and nested record headings", () => {
+  const source = [
+    "## Breadth and Depth", "", "[[sase_blog_zettel/breadth_and_depth|↗ Zettel]] · 🌱 Seed · Added 2026-11-14", "",
+    "record prose", "",
+    "## 📜 Prompt language (macros)", "", "[[sase_blog_zettel/tracks/section/what/macros|↓ Section]] · 6 zettels · 🌱 6 seed", "",
+    "### Agent Control Flow", "", "[[sase_blog_zettel/agent_control_flow|↗ Zettel]] · 🌱 Seed · Added 2026-11-15", "",
+    "record prose", "",
+  ].join("\n");
+  assert.deepEqual(H.trackHeaderBodyStyleLines(source), {
+    headings: [
+      { line: 0, level: 2, kind: "record", first: true },
+      { line: 6, level: 2, kind: "section", first: false },
+      { line: 10, level: 3, kind: "record", first: false },
+    ],
+    metas: [
+      { line: 2, kind: "record" },
+      { line: 8, kind: "section" },
+      { line: 12, kind: "record" },
+    ],
+    quotes: [],
     trailerLine: null,
   });
 });

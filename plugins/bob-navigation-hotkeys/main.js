@@ -118779,7 +118779,7 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
       if (!field) {
         try {
           const parts = String(filePath || "").replace(/\\/g, "/").split("/");
-          if (parts.length === 4 && parts[1] === "tracks") field = String(parts[2] || "").trim();
+          if (parts.length >= 4 && parts[1] === "tracks") field = String(parts[2] || "").trim();
         } catch (_) {}
       }
       try {
@@ -134817,18 +134817,24 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
     }
   },
 
-  // A canonical track creation target: `<stem>/tracks/<field>/<value>.md`
+  // A canonical track creation target: `<stem>/tracks/<field>/<ancestors…>/<value>.md`
   // whose stem names an album (`<stem>.md` with `type: [[album]]`). Missing
   // tracks belong to `bob albums sync`, never to Obsidian or Templater note
   // creation.
   isAlbumTrackCreationTarget(creation) {
     const path = normalizeVaultRelativePath(creation && creation.path || "");
-    const match = /^([^/]+)\/tracks\/([^/]+)\/([^/]+)\.md$/i.exec(path);
-    if (!match) {
+    const parts = String(path || "").split("/");
+    if (parts.length < 4 || parts.some((part) => !part)) {
       return false;
     }
-    const stem = match[1];
-    if (!stem || !match[2] || !match[3]) {
+    if (parts[1] !== "tracks") {
+      return false;
+    }
+    if (!/\.md$/i.test(parts[parts.length - 1])) {
+      return false;
+    }
+    const stem = parts[0];
+    if (!stem || !parts[2] || !parts[parts.length - 1].replace(/\.md$/i, "")) {
       return false;
     }
 

@@ -63,7 +63,7 @@ class Events {
   emit(name, ...args) { for (const callback of this.listeners.get(name) || []) callback(...args); }
 }
 
-test("only vault writes start burst mode, metadata extends it, and rename observes both paths", () => {
+test("metadata parsing starts a burst and coalesces relation-index-publish", () => {
   const timers = new FakeTimers();
   const vault = new Events();
   const metadata = new Events();
@@ -76,16 +76,19 @@ test("only vault writes start burst mode, metadata extends it, and rename observ
   metadata.emit("changed", { path: "notes/one.md" });
   assert.equal(coordinator.isActive(), false, "duplicate vault/metadata delivery for one path is isolated");
   metadata.emit("changed", { path: "notes/two.md" });
-  assert.equal(coordinator.isActive(), false, "metadata parsing alone cannot start a write burst");
-  vault.emit("modify", { path: "notes/two.md" });
-  assert.equal(coordinator.isActive(), true, "a second distinct vault path inside 100 ms enters burst mode");
+  assert.equal(coordinator.isActive(), true, "cold-index metadata parsing starts a burst");
+
+  let publishes = 0;
+  assert.equal(plugin.burstRefreshRunLane("relation-index-publish", () => { publishes += 1; }), false, "publish work coalesces while the burst is active");
+  assert.equal(publishes, 0);
+  metadata.emit("changed", { path: "notes/three.md" });
+  assert.equal(plugin.burstRefreshRunLane("relation-index-publish", () => { publishes += 1; }), false, "later metadata keeps coalescing the same lane");
   timers.advance(149);
-  metadata.emit("changed", { path: "notes/two.md" });
-  assert.equal(coordinator.isActive(), true);
-  timers.advance(149);
-  assert.equal(coordinator.isActive(), true, "metadata parsing extends an active write burst");
+  assert.equal(coordinator.isActive(), true, "metadata parsing extends the burst");
+  assert.equal(publishes, 0, "nothing publishes before quiet release");
   timers.advance(1);
   assert.equal(coordinator.isActive(), false, "quiet release occurs after 150 ms");
+  assert.equal(publishes, 1, "quiet release publishes the coalesced lane once");
 
   vault.emit("rename", { path: "notes/renamed.md" }, "notes/old.md");
   assert.equal(coordinator.isActive(), true, "rename observes both the removed and new identity");

@@ -768,6 +768,57 @@ test("relationIndex v1 reads flush a pending publish", async () => {
   plugin.teardownRelationIndex();
 });
 
+test("relationIndex v1 read during an active burst returns the same maps as a cold publish", async () => {
+  const changed = "- [ ] #task Source ^source\n  - 🪢 **LINKS:** burst-label [[notes/target#^target]]";
+  const cache = { links: [{ link: "notes/target#^target" }], blocks: { source: {} } };
+  const oldSource = makeFile("notes/source.md", "- [ ] #task Source ^source\n  - 🪢 **LINKS:** [[notes/target#^target]]", cache);
+  const target = makeFile("notes/target.md", "- [ ] #task Target ^target", { blocks: { target: {} } });
+  const app = makeApp([oldSource, target]);
+  app._aliases.set("notes/target", "notes/target.md");
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  plugin.startRelationIndexScan();
+  const api = plugin.relationIndexApi();
+  await waitUntil(() => api.ready(), "initial relation scan should finish");
+
+  // A cold-index-style metadata burst holds the publish lane while the read lands.
+  plugin.setupBurstRefreshCoordinator({ quietMs: 3_600_000, maxDeferralMs: 3_600_000 });
+  plugin.burstRefreshCoordinator.observe("notes/first.md");
+  plugin.burstRefreshCoordinator.observe("notes/second.md");
+  assert.equal(plugin.burstRefreshIsActive(), true, "two metadata paths hold an active burst");
+
+  const counters = wrapRelationIndexCounters(plugin);
+  oldSource.content = changed;
+  app._events.metadataEvents.emit("changed", oldSource, changed);
+  assert.equal(counters.counts().publishes, 0, "the burst defers the rebuild off the event stack");
+  const burstOutgoing = api.outgoing("notes/source.md", "source");
+  const burstIncoming = api.incoming("notes/target.md", "target");
+  assert.equal(burstOutgoing[0].label, "burst-label", "the burst-time read sees the fresh label");
+  assert.equal(counters.counts().publishes, 1, "the v1 read flushes the pending rebuild inside the burst");
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(counters.counts().publishes, 1, "the deferred turn does not publish a second time");
+
+  // Cold reference: a fresh scan over the changed content, published without a burst.
+  const coldSource = makeFile("notes/source.md", changed, cache);
+  const coldTarget = makeFile("notes/target.md", "- [ ] #task Target ^target", { blocks: { target: {} } });
+  const coldApp = makeApp([coldSource, coldTarget]);
+  coldApp._aliases.set("notes/target", "notes/target.md");
+  const coldPlugin = new LedgerToolsPlugin(coldApp, {});
+  coldPlugin.initializeRelationIndex();
+  coldPlugin.setupRelationIndex();
+  coldPlugin.startRelationIndexScan();
+  const coldApi = coldPlugin.relationIndexApi();
+  await waitUntil(() => coldApi.ready(), "cold relation scan should finish");
+  assert.deepEqual(burstOutgoing, coldApi.outgoing("notes/source.md", "source"));
+  assert.deepEqual(burstIncoming, coldApi.incoming("notes/target.md", "target"));
+
+  plugin.teardownBurstRefreshCoordinator();
+  plugin.teardownRelationIndex();
+  coldPlugin.teardownRelationIndex();
+});
+
 async function scanManyChunkFixture(fileCount, { pollReady = false, gated = false } = {}) {
   const files = makeManyChunkFiles(fileCount);
   const app = makeApp(files);

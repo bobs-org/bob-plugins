@@ -44738,12 +44738,11 @@ function createBurstRefreshCoordinator(options = {}) {
   }
 
   return {
-    observe(path, { activationAllowed = true } = {}) {
+    observe(path) {
       if (disposed || typeof path !== "string" || !path) return false;
       const timestamp = Number(now());
       if (!Number.isFinite(timestamp)) return false;
       if (!active) {
-        if (!activationAllowed) return false;
         if (candidateStartedAt === null || timestamp < candidateStartedAt || timestamp - candidateStartedAt > windowMs) {
           candidateStartedAt = timestamp;
           candidatePaths = new Set();
@@ -44850,11 +44849,11 @@ class BobLedgerToolsBurstRefreshMixin {
     this.burstRefreshWasTornDown = false;
     const coordinator = createBurstRefreshCoordinator(options);
     this.burstRefreshCoordinator = coordinator;
-    const observePath = (path, options) => {
+    const observePath = (path) => {
       try {
         if (typeof path !== "string" || !/\.md$/i.test(path)) return;
         const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
-        coordinator.observe(normalized, options);
+        coordinator.observe(normalized);
       } catch (_error) {}
     };
     const observeRename = (file, oldPath) => {
@@ -44871,10 +44870,7 @@ class BobLedgerToolsBurstRefreshMixin {
     const metadata = this.app && this.app.metadataCache;
     if (metadata && typeof metadata.on === "function") {
       for (const event of ["changed", "deleted"]) {
-        // Metadata parse events can stream for the whole cold-index window.
-        // They extend a write burst after a vault event starts it, but cannot
-        // turn indexing alone into a burst.
-        try { this.registerEvent(metadata.on(event, (file) => observePath(file && file.path, { activationAllowed: false }))); } catch (_error) {}
+        try { this.registerEvent(metadata.on(event, (file) => observePath(file && file.path))); } catch (_error) {}
       }
     }
     return coordinator;

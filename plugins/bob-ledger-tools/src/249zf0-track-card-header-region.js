@@ -259,7 +259,16 @@ function trackHeaderParseTally(tally, memberNoun, plural) {
   const count = Number(first[1]);
   if (!Number.isSafeInteger(count) || count < 1 || String(count) !== first[1]) return null;
   if (count === 1 ? first[2].toLowerCase() !== String(memberNoun).toLowerCase() : first[2] !== plural) return null;
-  for (const fragment of parts.slice(1)) {
+  const fragments = parts.slice(1);
+  // Parent chapters state the split immediately after the total. Keep these
+  // two writer forms explicit so a malformed count or arbitrary prose cannot
+  // broaden the generated tally grammar.
+  if (fragments.length && /^(?:all in subtracks|(?:0|[1-9]\d*) here, (?:[1-9]\d*) in subtracks)$/.test(fragments[0])) {
+    fragments.shift();
+  } else if (fragments.some((fragment) => /(?:here,|in subtracks)/.test(fragment))) {
+    return null;
+  }
+  for (const fragment of fragments) {
     if (!/^(?:[^\s\d]\S* )?\d+(?: \S.*)?$/.test(fragment)) return null;
   }
   return { count, empty: false };
@@ -284,13 +293,20 @@ function trackHeaderParseClause(rest, identity, stem, label) {
     if (!text.endsWith(".")) return null;
     clause = text.slice(0, -1);
   }
+  let nested = false;
+  if (clause.endsWith(" or nested under it")) {
+    clause = clause.slice(0, -" or nested under it".length);
+    nested = true;
+  }
   // The label is the page's own bob-owned title, so `{Field} {rel} {Label}`
   // splits exactly; appended text after the label is never generated.
   for (const relation of ["is", "includes"]) {
     const tail = ` ${relation} ${label}`;
     if (!label || !clause.endsWith(tail)) continue;
     const field = clause.slice(0, -tail.length);
-    if (field && /^\S/.test(field) && !/\s$/.test(field)) return { field, relation, label, empty };
+    if (field && /^\S/.test(field) && !/\s$/.test(field) && (!nested || relation === "is")) {
+      return { field, relation, label, empty, nested };
+    }
   }
   return null;
 }
@@ -495,6 +511,7 @@ function trackHeaderRegionPlan(text, options = {}) {
       lede,
       count: tally.count,
       empty: tally.empty,
+      nested: clause.nested,
       fingerprint: typeof propertyCardCabinetFingerprint === "function"
         ? propertyCardCabinetFingerprint(`${TRACK_HEADER_KIND}\n${owned.join("\n")}`)
         : null,

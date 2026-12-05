@@ -249,7 +249,7 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
       lede: row.querySelector(".bob-track-records-lede")?.textContent?.trim() || "",
       kind: row.getAttribute("data-kind") || "",
       level: row.getAttribute("data-heading-level") || "",
-      parentSectionLevel: row.closest(".bob-track-records-section")?.getAttribute("data-heading-level") || "",
+      parentSectionLevel: row.closest(".bob-track-records-section")?.parentElement?.closest(".bob-track-records-section")?.getAttribute("data-heading-level") || "",
     }));
     return { rows, sectionGroups: Array.from(list?.querySelectorAll(".bob-track-records-section") || []).length };
   })()`, (value) => value?.rows?.some((row) => row.kind === "section" && row.level === "2")
@@ -283,9 +283,8 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
   assertCheck(`acceptance-liked-no-ghost-${theme}`, likedHead?.ghost === false, `head=${brief(likedHead)}`);
 
   const scrollTargets = await client.evaluate(`(() => {
-    const root = document.querySelector(".markdown-preview-view") || document;
     window.__bobTrackOutlineTargets = [];
-    for (const heading of root.querySelectorAll("h2, h3, h4, h5, h6")) {
+    for (const heading of document.querySelectorAll("h2, h3, h4, h5, h6")) {
       heading.scrollIntoView = () => window.__bobTrackOutlineTargets.push(String(heading.tagName) + ":" + String(heading.textContent || "").trim());
     }
     const sections = Array.from(document.querySelectorAll(".bob-track-records-row[data-kind=section]"));
@@ -297,7 +296,8 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
   })()`).catch(() => []);
   report.probes[`acceptance-chapter-scroll-${theme}`] = scrollTargets;
   assertCheck(`acceptance-chapter-scroll-h2-h3-${theme}`,
-    Array.isArray(scrollTargets) && /^H2:/.test(scrollTargets[0] || "") && /^H3:/.test(scrollTargets[1] || ""),
+    Array.isArray(scrollTargets) && /^H2:/.test(scrollTargets[0] || "") && /^H3:/.test(scrollTargets[1] || "")
+      && scrollTargets[0].includes("📘 Branch chapter") && scrollTargets[1].includes("🧭 Deep section"),
     `targets=${brief(scrollTargets)}`);
 
   await owned(NESTED_EMPTY, "preview", `acceptance-empty-subtrack-open-${theme}`);

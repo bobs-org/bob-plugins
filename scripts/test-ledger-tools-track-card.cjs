@@ -874,6 +874,28 @@ test("Reading row jumps prefer the cabinet's mounted preview over a stale suppli
   assert.deepEqual(calls, ["mounted:1"]);
 });
 
+test("Reading row jumps fall through when the mounted preview lacks the target heading", () => {
+  const calls = [];
+  const mountedScope = {
+    isConnected: true,
+    querySelectorAll: () => [],
+  };
+  const explicitHeading = {
+    textContent: "Deep section",
+    scrollIntoView: () => calls.push("explicit"),
+  };
+  const explicitScope = {
+    isConnected: true,
+    querySelectorAll: (selector) => selector === "h3" ? [explicitHeading] : [],
+  };
+  assert.equal(H.trackRecordsScrollReading({ closest: () => mountedScope }, {
+    title: "Deep section",
+    level: 3,
+    occurrence: 1,
+  }, explicitScope), true);
+  assert.deepEqual(calls, ["explicit"]);
+});
+
 test("body style ranges mark only the first record, its direct featured quote, and the exact trailer", () => {
   const source = [
     "## A One", "", "[[eat/a-one|↗ Restaurant]] · Added 2026-11-12", "",

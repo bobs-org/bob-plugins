@@ -138636,7 +138636,16 @@ function trackHeaderParseTally(tally, memberNoun, plural) {
   const count = Number(first[1]);
   if (!Number.isSafeInteger(count) || count < 1 || String(count) !== first[1]) return null;
   if (count === 1 ? first[2].toLowerCase() !== String(memberNoun).toLowerCase() : first[2] !== plural) return null;
-  for (const fragment of parts.slice(1)) {
+  const fragments = parts.slice(1);
+  // Parent chapters state the split immediately after the total. Keep these
+  // two writer forms explicit so a malformed count or arbitrary prose cannot
+  // broaden the generated tally grammar.
+  if (fragments.length && /^(?:all in subtracks|(?:0|[1-9]\d*) here, (?:[1-9]\d*) in subtracks)$/.test(fragments[0])) {
+    fragments.shift();
+  } else if (fragments.some((fragment) => /(?:here,|in subtracks)/.test(fragment))) {
+    return null;
+  }
+  for (const fragment of fragments) {
     if (!/^(?:[^\s\d]\S* )?\d+(?: \S.*)?$/.test(fragment)) return null;
   }
   return { count, empty: false };
@@ -138661,13 +138670,20 @@ function trackHeaderParseClause(rest, identity, stem, label) {
     if (!text.endsWith(".")) return null;
     clause = text.slice(0, -1);
   }
+  let nested = false;
+  if (clause.endsWith(" or nested under it")) {
+    clause = clause.slice(0, -" or nested under it".length);
+    nested = true;
+  }
   // The label is the page's own bob-owned title, so `{Field} {rel} {Label}`
   // splits exactly; appended text after the label is never generated.
   for (const relation of ["is", "includes"]) {
     const tail = ` ${relation} ${label}`;
     if (!label || !clause.endsWith(tail)) continue;
     const field = clause.slice(0, -tail.length);
-    if (field && /^\S/.test(field) && !/\s$/.test(field)) return { field, relation, label, empty };
+    if (field && /^\S/.test(field) && !/\s$/.test(field) && (!nested || relation === "is")) {
+      return { field, relation, label, empty, nested };
+    }
   }
   return null;
 }
@@ -138872,6 +138888,7 @@ function trackHeaderRegionPlan(text, options = {}) {
       lede,
       count: tally.count,
       empty: tally.empty,
+      nested: clause.nested,
       fingerprint: typeof propertyCardCabinetFingerprint === "function"
         ? propertyCardCabinetFingerprint(`${TRACK_HEADER_KIND}\n${owned.join("\n")}`)
         : null,
@@ -147181,18 +147198,24 @@ function trackRecordsScrollReading(container, row, readingScope = null) {
       && readingScope.isConnected !== false
       ? readingScope
       : null;
-    const scope = mountedScope && mountedScope.isConnected !== false ? mountedScope : explicitScope;
-    const root = scope || (typeof document !== "undefined" ? document : null);
-    if (!root || typeof root.querySelectorAll !== "function") return false;
     const want = String(row.title || "").trim().toLocaleLowerCase();
     if (!want) return false;
     const level = Number.isInteger(row.level) && row.level >= 2 && row.level <= 6 ? row.level : 2;
-    const headings = Array.from(root.querySelectorAll(`h${level}`) || []);
-    const matches = headings.filter((heading) => String(heading.textContent || "").trim().toLocaleLowerCase() === want);
-    let heading = Number.isInteger(row.headingIndex) ? headings[row.headingIndex] : null;
-    if (!heading || String(heading.textContent || "").trim().toLocaleLowerCase() !== want) {
-      const occurrence = Number.isInteger(row.occurrence) && row.occurrence > 0 ? row.occurrence : 1;
-      heading = matches[occurrence - 1] || null;
+    const fallback = typeof document !== "undefined" ? document : null;
+    const scopes = [mountedScope, explicitScope, fallback].filter((scope, index, all) =>
+      scope && scope.isConnected !== false && typeof scope.querySelectorAll === "function" && all.indexOf(scope) === index);
+    let heading = null;
+    for (const scope of scopes) {
+      const headings = Array.from(scope.querySelectorAll(`h${level}`) || []);
+      const matches = headings.filter((candidate) => String(candidate.textContent || "").trim().toLocaleLowerCase() === want);
+      const indexed = Number.isInteger(row.headingIndex) ? headings[row.headingIndex] : null;
+      if (indexed && String(indexed.textContent || "").trim().toLocaleLowerCase() === want) {
+        heading = indexed;
+      } else {
+        const occurrence = Number.isInteger(row.occurrence) && row.occurrence > 0 ? row.occurrence : 1;
+        heading = matches[occurrence - 1] || null;
+      }
+      if (heading) break;
     }
     if (!heading) return false;
     if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
@@ -147301,16 +147324,24 @@ function trackRecordsBuildBody(plugin, options = {}) {
     const onJump = (row, event) => {
         try { event?.preventDefault?.(); } catch (_) {}
         let reading = false;
-        try { reading = view?.getMode?.() === "preview"; } catch (_) {}
+        try {
+          const activeView = plugin?.app?.workspace?.activeLeaf?.view || null;
+          reading = view?.getMode?.() === "preview"
+            || (activeView?.file?.path === path && activeView?.getMode?.() === "preview");
+        } catch (_) {}
         const previewScope = readingScope || (reading ? view?.previewMode?.containerEl : null);
         const inReading = Boolean(
           reading
+          || readingScope
           || previewScope?.matches?.(".markdown-preview-view")
           || previewScope?.closest?.(".markdown-preview-view")
           || container?.closest?.(".markdown-preview-view"),
         );
+        const inLivePreview = Boolean(
+          container?.closest?.(".markdown-source-view"),
+        );
         try {
-          if (!inReading && view && typeof view.dispatch === "function"
+          if (!inReading && inLivePreview && view && typeof view.dispatch === "function"
             && trackRecordsJumpLive(view, row)) {
             return;
           }

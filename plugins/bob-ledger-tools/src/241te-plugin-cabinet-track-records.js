@@ -217,18 +217,24 @@ function trackRecordsScrollReading(container, row, readingScope = null) {
       && readingScope.isConnected !== false
       ? readingScope
       : null;
-    const scope = mountedScope && mountedScope.isConnected !== false ? mountedScope : explicitScope;
-    const root = scope || (typeof document !== "undefined" ? document : null);
-    if (!root || typeof root.querySelectorAll !== "function") return false;
     const want = String(row.title || "").trim().toLocaleLowerCase();
     if (!want) return false;
     const level = Number.isInteger(row.level) && row.level >= 2 && row.level <= 6 ? row.level : 2;
-    const headings = Array.from(root.querySelectorAll(`h${level}`) || []);
-    const matches = headings.filter((heading) => String(heading.textContent || "").trim().toLocaleLowerCase() === want);
-    let heading = Number.isInteger(row.headingIndex) ? headings[row.headingIndex] : null;
-    if (!heading || String(heading.textContent || "").trim().toLocaleLowerCase() !== want) {
-      const occurrence = Number.isInteger(row.occurrence) && row.occurrence > 0 ? row.occurrence : 1;
-      heading = matches[occurrence - 1] || null;
+    const fallback = typeof document !== "undefined" ? document : null;
+    const scopes = [mountedScope, explicitScope, fallback].filter((scope, index, all) =>
+      scope && scope.isConnected !== false && typeof scope.querySelectorAll === "function" && all.indexOf(scope) === index);
+    let heading = null;
+    for (const scope of scopes) {
+      const headings = Array.from(scope.querySelectorAll(`h${level}`) || []);
+      const matches = headings.filter((candidate) => String(candidate.textContent || "").trim().toLocaleLowerCase() === want);
+      const indexed = Number.isInteger(row.headingIndex) ? headings[row.headingIndex] : null;
+      if (indexed && String(indexed.textContent || "").trim().toLocaleLowerCase() === want) {
+        heading = indexed;
+      } else {
+        const occurrence = Number.isInteger(row.occurrence) && row.occurrence > 0 ? row.occurrence : 1;
+        heading = matches[occurrence - 1] || null;
+      }
+      if (heading) break;
     }
     if (!heading) return false;
     if (typeof heading.scrollIntoView === "function") heading.scrollIntoView({ block: "start" });
@@ -337,16 +343,24 @@ function trackRecordsBuildBody(plugin, options = {}) {
     const onJump = (row, event) => {
         try { event?.preventDefault?.(); } catch (_) {}
         let reading = false;
-        try { reading = view?.getMode?.() === "preview"; } catch (_) {}
+        try {
+          const activeView = plugin?.app?.workspace?.activeLeaf?.view || null;
+          reading = view?.getMode?.() === "preview"
+            || (activeView?.file?.path === path && activeView?.getMode?.() === "preview");
+        } catch (_) {}
         const previewScope = readingScope || (reading ? view?.previewMode?.containerEl : null);
         const inReading = Boolean(
           reading
+          || readingScope
           || previewScope?.matches?.(".markdown-preview-view")
           || previewScope?.closest?.(".markdown-preview-view")
           || container?.closest?.(".markdown-preview-view"),
         );
+        const inLivePreview = Boolean(
+          container?.closest?.(".markdown-source-view"),
+        );
         try {
-          if (!inReading && view && typeof view.dispatch === "function"
+          if (!inReading && inLivePreview && view && typeof view.dispatch === "function"
             && trackRecordsJumpLive(view, row)) {
             return;
           }

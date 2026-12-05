@@ -69238,11 +69238,11 @@ class BobLedgerToolsDayStripMixin {
       }
       this.dayStripPaint(record, result || { report: null });
       // A fresh stats frame may carry the day_span join the `## Gaps`
-      // section paint reads from the same cache: schedule one debounced
-      // repaint so pills, chips, and ghosts arrive without a keystroke.
+      // section paint reads from the same cache. Keep this fan-out scoped
+      // to Gaps; the cache listener coalesces the same update as well.
       try {
-        if (typeof this.scheduleSnoozeMarksRefresh === "function") {
-          this.scheduleSnoozeMarksRefresh();
+        if (typeof this.scheduleGapSectionRefresh === "function") {
+          this.scheduleGapSectionRefresh();
         }
       } catch (error) {
         // Section repaint is best-effort.

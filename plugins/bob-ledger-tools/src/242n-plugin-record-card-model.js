@@ -171,6 +171,32 @@ function recordCardCtrlNavDelta(event) {
   return 0;
 }
 
+function recordCardChoiceDescription(choice, modeled) {
+  try {
+    const raw = modeled && modeled.description != null
+      ? modeled.description
+      : (choice && choice.description);
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(raw);
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function recordCardFieldRule(field, reportField) {
+  try {
+    const local = field ? field.description : null;
+    const reported = reportField ? reportField.description : null;
+    if (typeof albumDescriptionText === "function") {
+      return albumDescriptionText(local) || albumDescriptionText(reported);
+    }
+    const clean = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
+    return clean(local) || clean(reported);
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordCardChoiceList(field, reportField) {
   const source = reportField && Array.isArray(reportField.choices) && reportField.choices.length
     ? reportField.choices
@@ -185,7 +211,8 @@ function recordCardChoiceList(field, reportField) {
     const parent = modeled && modeled.parent != null
       ? modeled.parent
       : (choice && choice.parent != null ? choice.parent : null);
-    return { value, label, count, parent };
+    const description = recordCardChoiceDescription(choice, modeled);
+    return { value, label, count, parent, description };
   }).filter((choice) => choice.value);
   const list = field && field.list === true;
   const outline = typeof albumChoiceOutline === "function"

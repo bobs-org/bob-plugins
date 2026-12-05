@@ -372,6 +372,15 @@ function recordCardPaintTypedStage(doc, host, options) {
   const kept = recordCardKeptStageInput(host, options);
   if (kept) recordCardStageClearExcept(host, [kept.input, proseMode ? kept.band : null]);
   else recordCardRegionEmpty(host);
+  if (options.fieldRule && typeof recordCardFieldRuleEl === "function") {
+    const rule = recordCardFieldRuleEl(doc, options.fieldRule);
+    if (rule) {
+      const first = recordCardNodeChildren(host)[0] || null;
+      if (first && typeof host.insertBefore === "function") {
+        try { host.insertBefore(rule, first); } catch (_) { host.appendChild(rule); }
+      } else host.appendChild(rule);
+    }
+  }
   const paint = {
     ...options,
     proseMode,

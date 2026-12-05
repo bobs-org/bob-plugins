@@ -13,6 +13,15 @@ Object.assign(RecordCardModal.prototype, {
       ? recordCardChoiceList(choiceTarget.field, choiceReportField)
       : [];
     const visibleChoices = recordCardFilterChoices(allChoices, this.choiceFilter, this.choiceDigitPrefix);
+    const fieldRule = (() => {
+      try {
+        return typeof recordCardFieldRule === "function" && stageTarget
+          ? recordCardFieldRule(stageTarget.field, stageReportField)
+          : null;
+      } catch (_) {
+        return null;
+      }
+    })();
     const modal = this;
     return {
       selectedKey: this.selectedKey,
@@ -23,6 +32,8 @@ Object.assign(RecordCardModal.prototype, {
       selectedChoice: this.selectedChoice,
       currentValue: target && target.value != null ? String(target.value) : "",
       visibleChoices,
+      fieldRule,
+      hasDescriptions: allChoices.some((choice) => choice && choice.description),
       reportField: stageReportField,
       stageDraftText: this.stageDraftText,
       draftText: this.stageDraftText,

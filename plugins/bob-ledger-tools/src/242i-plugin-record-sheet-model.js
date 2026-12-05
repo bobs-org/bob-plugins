@@ -567,6 +567,8 @@ function recordSheetItemChip(item, field, options) {
         : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
       const link = recordSheetTrackLink(field.key, chip.value, options);
       if (link) chip.link = link;
+      const description = recordSheetChoiceDescription(field, choice.value);
+      if (description) chip.description = description;
       return chip;
     }
     return { text: recordSheetRawText(item), valid: false, value: recordSheetRawText(item) };
@@ -602,6 +604,7 @@ function recordSheetValueModel(field, raw, options = {}) {
           label: chip.label,
           ancestors: chip.ancestors,
           link: chip.link,
+          ...(chip.description ? { description: chip.description } : null),
         })),
       }),
       state: invalid ? "invalid" : "valid",
@@ -626,11 +629,13 @@ function recordSheetValueModel(field, raw, options = {}) {
       : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
     const singleLink = recordSheetTrackLink(field.key, single.value, options);
     if (singleLink) single.link = singleLink;
+    const singleDescription = recordSheetChoiceDescription(field, choice.value);
+    if (singleDescription) single.description = singleDescription;
     return recordSheetValid(field, {
       raw: String(choice.value),
       text: single.text,
       chips: [single],
-      spans: [{ kind: "chip", text: single.text, label: single.label, ancestors: single.ancestors, link: single.link }],
+      spans: [{ kind: "chip", text: single.text, label: single.label, ancestors: single.ancestors, link: single.link, ...(single.description ? { description: single.description } : null) }],
     });
   }
   const kind = String(field.kind || "text").toLowerCase();

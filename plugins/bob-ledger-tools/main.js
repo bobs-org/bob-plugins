@@ -148271,6 +148271,18 @@ function albumChoiceParentCandidates(choices, key, options = {}) {
   }));
 }
 
+function recordSheetChoiceDescription(field, value) {
+  try {
+    const choice = (Array.isArray(field && field.choices) ? field.choices : [])
+      .find((item) => String(item && item.value) === String(value));
+    if (!choice) return null;
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(choice.description);
+    return typeof choice.description === "string" && choice.description.trim() ? choice.description.trim() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function albumChoiceChipModel(field, value) {
   const key = String(value == null ? "" : value);
   const choices = Array.isArray(field?.choices) ? field.choices : [];
@@ -157050,6 +157062,8 @@ function recordSheetItemChip(item, field, options) {
         : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
       const link = recordSheetTrackLink(field.key, chip.value, options);
       if (link) chip.link = link;
+      const description = recordSheetChoiceDescription(field, choice.value);
+      if (description) chip.description = description;
       return chip;
     }
     return { text: recordSheetRawText(item), valid: false, value: recordSheetRawText(item) };
@@ -157085,6 +157099,7 @@ function recordSheetValueModel(field, raw, options = {}) {
           label: chip.label,
           ancestors: chip.ancestors,
           link: chip.link,
+          ...(chip.description ? { description: chip.description } : null),
         })),
       }),
       state: invalid ? "invalid" : "valid",
@@ -157109,11 +157124,13 @@ function recordSheetValueModel(field, raw, options = {}) {
       : { text: String(choice.label || choice.value), valid: true, value: String(choice.value), label: String(choice.label || choice.value), ancestors: [] };
     const singleLink = recordSheetTrackLink(field.key, single.value, options);
     if (singleLink) single.link = singleLink;
+    const singleDescription = recordSheetChoiceDescription(field, choice.value);
+    if (singleDescription) single.description = singleDescription;
     return recordSheetValid(field, {
       raw: String(choice.value),
       text: single.text,
       chips: [single],
-      spans: [{ kind: "chip", text: single.text, label: single.label, ancestors: single.ancestors, link: single.link }],
+      spans: [{ kind: "chip", text: single.text, label: single.label, ancestors: single.ancestors, link: single.link, ...(single.description ? { description: single.description } : null) }],
     });
   }
   const kind = String(field.kind || "text").toLowerCase();
@@ -157767,6 +157784,7 @@ function recordSheetRenderLink(parent, doc, span, options) {
   } else {
     recordSheetText(node, span.text || href || "");
   }
+  if (node && span && span.description) node.setAttribute?.("title", span.description);
   const open = (event) => options?.handlers?.openPath?.(href, event);
   node.addEventListener?.("click", (event) => {
     event.preventDefault?.();
@@ -157809,6 +157827,7 @@ function recordSheetRenderSpans(parent, doc, spans, options) {
             : "";
     if (span.kind === "chip" || span.kind === "number" || span.kind === "mono" || span.kind === "date") {
       const node = recordSheetEl(doc, "span", cls);
+      if (node && span.kind === "chip" && span.description) node.setAttribute?.("title", span.description);
       if (span.kind === "chip" && Array.isArray(span.ancestors) && span.ancestors.length) {
         recordSheetPaintChipCrumbs(node, doc, span);
       } else {
@@ -157847,12 +157866,14 @@ function recordSheetRenderChips(parent, doc, chips, options, openKey, openLabel)
       : (isWalk ? "bob-record-sheet-chip is-walk-group" : "bob-record-sheet-chip"));
     if (!node) continue;
     if (isWalk) node.setAttribute?.("title", recordSheetWalkChipTitle(walkLabel));
+    else if (chip.description) node.setAttribute?.("title", chip.description);
     if (chip.link) {
       recordSheetRenderLink(node, doc, {
         text: chip.text,
         label: chip.label,
         ancestors: chip.ancestors,
         link: chip.link,
+        description: chip.description,
       }, options);
     } else if (Array.isArray(chip.ancestors) && chip.ancestors.length) {
       recordSheetPaintChipCrumbs(node, doc, chip);
@@ -160307,6 +160328,32 @@ function recordCardCtrlNavDelta(event) {
   return 0;
 }
 
+function recordCardChoiceDescription(choice, modeled) {
+  try {
+    const raw = modeled && modeled.description != null
+      ? modeled.description
+      : (choice && choice.description);
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(raw);
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function recordCardFieldRule(field, reportField) {
+  try {
+    const local = field ? field.description : null;
+    const reported = reportField ? reportField.description : null;
+    if (typeof albumDescriptionText === "function") {
+      return albumDescriptionText(local) || albumDescriptionText(reported);
+    }
+    const clean = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
+    return clean(local) || clean(reported);
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordCardChoiceList(field, reportField) {
   const source = reportField && Array.isArray(reportField.choices) && reportField.choices.length
     ? reportField.choices
@@ -160321,7 +160368,8 @@ function recordCardChoiceList(field, reportField) {
     const parent = modeled && modeled.parent != null
       ? modeled.parent
       : (choice && choice.parent != null ? choice.parent : null);
-    return { value, label, count, parent };
+    const description = recordCardChoiceDescription(choice, modeled);
+    return { value, label, count, parent, description };
   }).filter((choice) => choice.value);
   const list = field && field.list === true;
   const outline = typeof albumChoiceOutline === "function"
@@ -160985,6 +161033,15 @@ function recordCardPaintBody(card, targets, options, doc) {
   host.appendChild(list);
 }
 
+function recordCardFieldRuleEl(doc, text) {
+  const value = String(text == null ? "" : text).trim();
+  if (!value) return null;
+  const rule = recordCardEl(doc, "p", "bob-record-card-field-rule");
+  if (!rule) return null;
+  recordCardText(rule, value);
+  return rule;
+}
+
 function recordCardPaintChoices(host, choices, options, doc) {
   if (!host || !doc) return;
   recordCardRegionEmpty(host);
@@ -161005,10 +161062,19 @@ function recordCardPaintChoices(host, choices, options, doc) {
     filterRow.appendChild(pending);
   }
   host.appendChild(filterRow);
+  const ruleText = options && options.fieldRule != null ? String(options.fieldRule).trim() : "";
+  if (ruleText) {
+    const rule = recordCardFieldRuleEl(doc, ruleText);
+    if (rule) host.appendChild(rule);
+  }
   const list = recordCardEl(doc, "div", "bob-record-card-choice-list");
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Choices");
   const visible = Array.isArray(choices) ? choices : [];
+  const anyDescribed = visible.some((choice) => choice && choice.description);
+  if ((options && options.hasDescriptions === true) || anyDescribed) {
+    list.setAttribute("class", `${list.getAttribute("class") || ""} has-descriptions`.trim());
+  }
   if (!visible.length) {
     const empty = recordCardEl(doc, "p", "bob-record-card-choice-empty");
     recordCardText(empty, options && options.filter ? "No matching choices." : "No choices.");
@@ -161016,7 +161082,7 @@ function recordCardPaintChoices(host, choices, options, doc) {
   }
   const currentValue = options && options.currentValue != null ? String(options.currentValue) : "";
   const selectedChoice = options && options.selectedChoice;
-  for (const choice of visible) {
+  visible.forEach((choice, index) => {
     const row = recordCardEl(doc, "button", "bob-record-card-choice");
     row.setAttribute("type", "button");
     row.setAttribute("role", "option");
@@ -161034,6 +161100,10 @@ function recordCardPaintChoices(host, choices, options, doc) {
       row.setAttribute("aria-selected", "true");
     } else {
       row.setAttribute("aria-selected", "false");
+    }
+    if (choice.description) {
+      row.setAttribute("class", `${row.getAttribute("class") || ""} has-description`.trim());
+      row.setAttribute("aria-describedby", `bob-record-card-choice-desc-${index}`);
     }
     const filtering = Boolean(options && String(options.filter || "").trim());
     if (!filtering && Number.isInteger(choice.depth) && choice.depth > 0) {
@@ -161053,21 +161123,29 @@ function recordCardPaintChoices(host, choices, options, doc) {
       }
       row.appendChild(badge);
     }
+    const main = recordCardEl(doc, "span", "bob-record-card-choice-main");
     if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
       const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
       recordCardText(crumb, `${choice.ancestorLabels.join(" › ")} ›`);
-      row.appendChild(crumb);
+      main.appendChild(crumb);
     }
     const label = recordCardEl(doc, "span", "bob-record-card-choice-label");
     recordCardText(label, choice.label || choice.value);
-    row.appendChild(label);
+    main.appendChild(label);
+    if (choice.description) {
+      const desc = recordCardEl(doc, "span", "bob-record-card-choice-desc");
+      desc.setAttribute("id", `bob-record-card-choice-desc-${index}`);
+      recordCardText(desc, choice.description);
+      main.appendChild(desc);
+    }
+    row.appendChild(main);
     if (Number.isInteger(choice.count)) {
       const count = recordCardEl(doc, "span", "bob-record-card-choice-count");
       recordCardText(count, String(choice.count));
       row.appendChild(count);
     }
     list.appendChild(row);
-  }
+  });
   host.appendChild(list);
 }
 
@@ -161097,6 +161175,7 @@ function recordCardPaintStage(card, options, doc) {
       recordCardPaintTypedStage(doc, inlineHost, {
         kind: options.stage.kind,
         target: stageTarget,
+        fieldRule: options.fieldRule || null,
         draft: {
           text: options.stageDraftText ?? options.draftText ?? "",
           list: options.stageList || options.draftList || [],
@@ -162640,6 +162719,15 @@ function recordCardPaintTypedStage(doc, host, options) {
   const kept = recordCardKeptStageInput(host, options);
   if (kept) recordCardStageClearExcept(host, [kept.input, proseMode ? kept.band : null]);
   else recordCardRegionEmpty(host);
+  if (options.fieldRule && typeof recordCardFieldRuleEl === "function") {
+    const rule = recordCardFieldRuleEl(doc, options.fieldRule);
+    if (rule) {
+      const first = recordCardNodeChildren(host)[0] || null;
+      if (first && typeof host.insertBefore === "function") {
+        try { host.insertBefore(rule, first); } catch (_) { host.appendChild(rule); }
+      } else host.appendChild(rule);
+    }
+  }
   const paint = {
     ...options,
     proseMode,
@@ -162684,6 +162772,15 @@ Object.assign(RecordCardModal.prototype, {
       ? recordCardChoiceList(choiceTarget.field, choiceReportField)
       : [];
     const visibleChoices = recordCardFilterChoices(allChoices, this.choiceFilter, this.choiceDigitPrefix);
+    const fieldRule = (() => {
+      try {
+        return typeof recordCardFieldRule === "function" && stageTarget
+          ? recordCardFieldRule(stageTarget.field, stageReportField)
+          : null;
+      } catch (_) {
+        return null;
+      }
+    })();
     const modal = this;
     return {
       selectedKey: this.selectedKey,
@@ -162694,6 +162791,8 @@ Object.assign(RecordCardModal.prototype, {
       selectedChoice: this.selectedChoice,
       currentValue: target && target.value != null ? String(target.value) : "",
       visibleChoices,
+      fieldRule,
+      hasDescriptions: allChoices.some((choice) => choice && choice.description),
       reportField: stageReportField,
       stageDraftText: this.stageDraftText,
       draftText: this.stageDraftText,
@@ -249253,6 +249352,9 @@ try {
       recordSheetSafeUrl,
       recordSheetMiddleTruncate,
       recordSheetValueModel,
+      recordSheetChoiceDescription,
+      recordSheetRenderSpans,
+      recordSheetRenderChips,
       recordSheetTrackLink,
       recordSheetTrackAnchorFor,
       recordSheetMergeFrontmatter,
@@ -249337,6 +249439,8 @@ try {
       recordCardBuildOps,
       recordCardDraftEqualsSeed,
       recordCardChoiceList,
+      recordCardChoiceDescription,
+      recordCardFieldRule,
       recordCardChoiceRange,
       recordCardFilterChoices,
       recordCardChoiceByCode,
@@ -249368,7 +249472,9 @@ try {
       recordCardNumberHint,
       recordCardStageHintText,
       recordCardPaintRow,
+      recordCardFieldRuleEl,
       recordCardPaintChoices,
+      recordCardPaintStage,
       recordCardPaintTypedStage,
       albumYamlExcursionOwnPath,
       RecordCardModal,

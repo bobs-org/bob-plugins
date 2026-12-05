@@ -13669,6 +13669,43 @@ li[data-bob-records-pretty="true"] > .bob-records-native { display: none; }
   color: var(--text-faint);
   font-size: 0.86em;
 }
+.bob-record-card-field-rule {
+  margin: 0.35em 0 0.15em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.bob-record-card-choice-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+}
+.bob-record-card-choice-desc {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.bob-record-card-choice.has-description {
+  align-items: flex-start;
+}
+.bob-record-card-choice-list.has-descriptions .bob-record-card-choice {
+  min-height: 3.2em;
+}
+.bob-record-card-choice-desc:empty {
+  display: none;
+}
 .bob-record-card-choice-crumb,
 .bob-album-schema-parent-crumb,
 .bob-record-sheet-chip-crumb,

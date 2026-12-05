@@ -141,7 +141,8 @@ yesterday or a friendly date plus age; URLs are safe `http(s)` anchors;
 wikilinks are internal links with hover previews. Empty optional fields sit
 in a shared `＋ Label` ghost row. A missing required field keeps its full row
 and an amber **missing** pill. Invalid values stay visible in monospace with
-a reason.
+a reason. A described choice chip carries its description as its tooltip;
+undescribed choices have no tooltip.
 
 When the album sets `walk_by`, the walk field wears a small `WALK` tag after
 its label and its valid value chip carries a ring in the rail's accent, so the
@@ -211,7 +212,16 @@ current preview succeeds, then applies exactly once.
 Digits here pick a choice; on the album card editor they jump to field N.
 The choices picker lists the outline in pre-order with depth indentation and
 the usual padded digit codes. A filtered match shows its ancestor breadcrumb
-dimmed and skips indent.
+dimmed and skips indent. When a field describes the album's how-to-choose
+rule, that rule sits muted between the filter and the list, and the typed
+text, date, and link stages show it the same way. When any choice of the
+field is described, every row uses two-line geometry: row one is the digit
+badge, the label (with the dimmed breadcrumb while filtering), and the
+count; row two is the description, muted and clamped to two lines. A field
+with no descriptions keeps today's compact rows. The label stays the
+accessible name and the description rides `aria-describedby`; selection
+highlight covers both lines while digit codes, filtering (key and label
+only), and accept are unchanged.
 
 ### Browse keys
 
@@ -333,7 +343,11 @@ choice codes and never become filter text. A pending code prefix narrows
 the list and intersects with its text filter; Backspace removes one prefix
 digit. A digit that matches no visible code teaches and writes nothing, and
 a choice is picked only after its full code is typed. Empty results and the
-current choice are explicit. Filter text never invents a choice.
+current choice are explicit. Filter text never invents a choice. A described
+field paints its how-to-choose rule above the list; a described choice shows
+its meaning under its label as muted two-line text with the full sentence in
+`aria-describedby` (tooltips stay on the read-only sheet chips). Hostile
+markup in either stays literal text.
 
 ### Read-only states
 

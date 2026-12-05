@@ -222,6 +222,15 @@ function recordCardPaintBody(card, targets, options, doc) {
   host.appendChild(list);
 }
 
+function recordCardFieldRuleEl(doc, text) {
+  const value = String(text == null ? "" : text).trim();
+  if (!value) return null;
+  const rule = recordCardEl(doc, "p", "bob-record-card-field-rule");
+  if (!rule) return null;
+  recordCardText(rule, value);
+  return rule;
+}
+
 function recordCardPaintChoices(host, choices, options, doc) {
   if (!host || !doc) return;
   recordCardRegionEmpty(host);
@@ -242,10 +251,19 @@ function recordCardPaintChoices(host, choices, options, doc) {
     filterRow.appendChild(pending);
   }
   host.appendChild(filterRow);
+  const ruleText = options && options.fieldRule != null ? String(options.fieldRule).trim() : "";
+  if (ruleText) {
+    const rule = recordCardFieldRuleEl(doc, ruleText);
+    if (rule) host.appendChild(rule);
+  }
   const list = recordCardEl(doc, "div", "bob-record-card-choice-list");
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Choices");
   const visible = Array.isArray(choices) ? choices : [];
+  const anyDescribed = visible.some((choice) => choice && choice.description);
+  if ((options && options.hasDescriptions === true) || anyDescribed) {
+    list.setAttribute("class", `${list.getAttribute("class") || ""} has-descriptions`.trim());
+  }
   if (!visible.length) {
     const empty = recordCardEl(doc, "p", "bob-record-card-choice-empty");
     recordCardText(empty, options && options.filter ? "No matching choices." : "No choices.");
@@ -253,7 +271,7 @@ function recordCardPaintChoices(host, choices, options, doc) {
   }
   const currentValue = options && options.currentValue != null ? String(options.currentValue) : "";
   const selectedChoice = options && options.selectedChoice;
-  for (const choice of visible) {
+  visible.forEach((choice, index) => {
     const row = recordCardEl(doc, "button", "bob-record-card-choice");
     row.setAttribute("type", "button");
     row.setAttribute("role", "option");
@@ -271,6 +289,10 @@ function recordCardPaintChoices(host, choices, options, doc) {
       row.setAttribute("aria-selected", "true");
     } else {
       row.setAttribute("aria-selected", "false");
+    }
+    if (choice.description) {
+      row.setAttribute("class", `${row.getAttribute("class") || ""} has-description`.trim());
+      row.setAttribute("aria-describedby", `bob-record-card-choice-desc-${index}`);
     }
     const filtering = Boolean(options && String(options.filter || "").trim());
     if (!filtering && Number.isInteger(choice.depth) && choice.depth > 0) {
@@ -290,21 +312,29 @@ function recordCardPaintChoices(host, choices, options, doc) {
       }
       row.appendChild(badge);
     }
+    const main = recordCardEl(doc, "span", "bob-record-card-choice-main");
     if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
       const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
       recordCardText(crumb, `${choice.ancestorLabels.join(" › ")} ›`);
-      row.appendChild(crumb);
+      main.appendChild(crumb);
     }
     const label = recordCardEl(doc, "span", "bob-record-card-choice-label");
     recordCardText(label, choice.label || choice.value);
-    row.appendChild(label);
+    main.appendChild(label);
+    if (choice.description) {
+      const desc = recordCardEl(doc, "span", "bob-record-card-choice-desc");
+      desc.setAttribute("id", `bob-record-card-choice-desc-${index}`);
+      recordCardText(desc, choice.description);
+      main.appendChild(desc);
+    }
+    row.appendChild(main);
     if (Number.isInteger(choice.count)) {
       const count = recordCardEl(doc, "span", "bob-record-card-choice-count");
       recordCardText(count, String(choice.count));
       row.appendChild(count);
     }
     list.appendChild(row);
-  }
+  });
   host.appendChild(list);
 }
 
@@ -334,6 +364,7 @@ function recordCardPaintStage(card, options, doc) {
       recordCardPaintTypedStage(doc, inlineHost, {
         kind: options.stage.kind,
         target: stageTarget,
+        fieldRule: options.fieldRule || null,
         draft: {
           text: options.stageDraftText ?? options.draftText ?? "",
           list: options.stageList || options.draftList || [],

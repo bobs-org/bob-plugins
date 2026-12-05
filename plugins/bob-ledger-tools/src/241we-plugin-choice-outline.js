@@ -252,6 +252,18 @@ function albumChoiceParentCandidates(choices, key, options = {}) {
   }));
 }
 
+function recordSheetChoiceDescription(field, value) {
+  try {
+    const choice = (Array.isArray(field && field.choices) ? field.choices : [])
+      .find((item) => String(item && item.value) === String(value));
+    if (!choice) return null;
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(choice.description);
+    return typeof choice.description === "string" && choice.description.trim() ? choice.description.trim() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function albumChoiceChipModel(field, value) {
   const key = String(value == null ? "" : value);
   const choices = Array.isArray(field?.choices) ? field.choices : [];

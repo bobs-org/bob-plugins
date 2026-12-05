@@ -402,3 +402,198 @@ test("header choice model preserves parent and optional description", () => {
   assert.equal(modeled.parent, "what");
   assert.equal(modeled.description, "note");
 });
+
+function describedField() {
+  return {
+    key: "section", label: "Section", kind: "choices", required: false, list: false, line: 12,
+    description: "Pick the section whose argument the zettel makes.",
+    choices: [
+      { value: "seed", label: "🌱 Seed", count: 69, description: "A title and a real one-sentence claim; no prose yet." },
+      { value: "draft", label: "✍️ Draft", count: 0 },
+    ],
+  };
+}
+
+test("record choice list carries descriptions and normalizes absence", () => {
+  const field = {
+    key: "section", kind: "choices",
+    choices: [
+      { value: "seed", label: "Seed", description: "A title and a real one-sentence claim." },
+      { value: "folded", label: "Folded", description: "  folded   whitespace  " },
+      { value: "blank", label: "Blank", description: "   " },
+      { value: "null", label: "Null", description: null },
+      { value: "num", label: "Num", description: 42 },
+      { value: "multi", label: "Multi", description: "line one\nline two" },
+      { value: "plain", label: "Plain" },
+    ],
+  };
+  const all = helpers.recordCardChoiceList(field);
+  assert.equal(all.find((row) => row.value === "seed").description, "A title and a real one-sentence claim.");
+  assert.equal(all.find((row) => row.value === "folded").description, "folded whitespace");
+  for (const value of ["blank", "null", "num", "multi", "plain"]) {
+    assert.equal(all.find((row) => row.value === value).description, null, `${value} has no description`);
+  }
+  assert.deepEqual(all.map((row) => row.code), ["1", "2", "3", "4", "5", "6", "7"]);
+  assert.equal(helpers.recordCardFilterChoices(all, "seed").length, 1);
+});
+
+test("record field rule prefers the album note and tolerates absence", () => {
+  const rule = "Pick the section whose argument the zettel makes.";
+  assert.equal(
+    helpers.recordCardFieldRule({ description: rule }, { description: "Reported rule." }),
+    rule,
+  );
+  assert.equal(helpers.recordCardFieldRule({}, { description: "Reported rule." }), "Reported rule.");
+  assert.equal(helpers.recordCardFieldRule({}, {}), null);
+  assert.equal(helpers.recordCardFieldRule(null, null), null);
+});
+
+test("choice rows render two-line descriptions with uniform geometry", () => {
+  const doc = makeDoc();
+  const host = doc.createElement("div");
+  const choices = helpers.recordCardChoiceList(describedField());
+  helpers.recordCardPaintChoices(host, choices, {
+    filter: "", fieldRule: "Climb as it earns it.", currentValue: "seed",
+  }, doc);
+  const rule = host.querySelector(".bob-record-card-field-rule");
+  assert.ok(rule, "field rule renders above the list");
+  assert.equal(rule.textContent, "Climb as it earns it.");
+  const list = host.querySelector(".bob-record-card-choice-list");
+  assert.ok(list.classList.contains("has-descriptions"), "mixed field uses uniform two-line geometry");
+  const seed = host.querySelector('[data-choice-value="seed"]');
+  assert.equal(seed.getAttribute("role"), "option");
+  assert.match(seed.getAttribute("aria-label"), /Seed/);
+  const describedBy = seed.getAttribute("aria-describedby");
+  assert.ok(describedBy, "described row names its description");
+  const desc = seed.querySelector(".bob-record-card-choice-desc");
+  assert.ok(desc, "description rides under the label column");
+  assert.equal(desc.getAttribute("id"), describedBy);
+  assert.equal(desc.textContent, "A title and a real one-sentence claim; no prose yet.");
+  assert.deepEqual(
+    seed.querySelectorAll("kbd").map((node) => node.textContent),
+    [seed.querySelector("kbd").textContent],
+    "digit badge stays on row one",
+  );
+  const draft = host.querySelector('[data-choice-value="draft"]');
+  assert.equal(draft.getAttribute("aria-describedby"), null, "undescribed row has no describedby");
+  assert.equal(draft.querySelector(".bob-record-card-choice-desc"), null);
+});
+
+test("undescribed fields keep compact rows with no rule line", () => {
+  const doc = makeDoc();
+  const host = doc.createElement("div");
+  const choices = helpers.recordCardChoiceList({
+    key: "section", kind: "choices",
+    choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }],
+  });
+  helpers.recordCardPaintChoices(host, choices, { filter: "" }, doc);
+  const list = host.querySelector(".bob-record-card-choice-list");
+  assert.equal(list.classList.contains("has-descriptions"), false);
+  assert.equal(host.querySelector(".bob-record-card-field-rule"), null);
+  assert.equal(host.querySelector(".bob-record-card-choice-desc"), null);
+  assert.deepEqual(
+    host.querySelectorAll(".bob-record-card-choice").map((node) => node.getAttribute("data-choice-value")),
+    ["a", "b"],
+  );
+});
+
+test("filtered breadcrumb and description share a row", () => {
+  const doc = makeDoc();
+  const host = doc.createElement("div");
+  const field = {
+    key: "section", label: "Section", kind: "choices", list: false,
+    choices: [
+      { value: "macros", label: "📜 Prompt language (macros)", parent: "what", count: 1, description: "Prompts as a language." },
+      { value: "what", label: "🧱 What is SASE?", count: 2 },
+    ],
+  };
+  const all = helpers.recordCardChoiceList(field);
+  const visible = helpers.recordCardFilterChoices(all, "macros");
+  assert.equal(visible.length, 1);
+  helpers.recordCardPaintChoices(host, visible, { filter: "macros" }, doc);
+  const row = host.querySelector('[data-choice-value="macros"]');
+  assert.ok(row.querySelector(".bob-record-card-choice-crumb"), "breadcrumb rides line one while filtering");
+  assert.equal(row.getAttribute("data-depth"), null, "filtering still skips indent");
+  assert.match(row.textContent, /Prompts as a language\./);
+  assert.ok(row.querySelector(".bob-record-card-choice-desc"), "description stays on line two while filtering");
+});
+
+test("choice descriptions and rules stay inert text", () => {
+  const doc = makeDoc();
+  const host = doc.createElement("div");
+  const evil = "<b>bold</b> [[link]] #tag | pipe";
+  const choices = [{
+    value: "x", label: "X <em>em</em>", code: "1", depth: 0, ancestorLabels: [], description: evil,
+  }];
+  helpers.recordCardPaintChoices(host, choices, { filter: "", fieldRule: evil }, doc);
+  const row = host.querySelector('[data-choice-value="x"]');
+  const desc = row.querySelector(".bob-record-card-choice-desc");
+  assert.equal(desc.textContent, evil);
+  assert.ok(desc.children.every((node) => node.nodeType === 3), "description holds no elements");
+  assert.equal(row.querySelector(".bob-record-card-choice-label").children.length, 1, "label holds only its text node");
+  assert.equal(host.querySelector(".bob-record-card-field-rule").textContent, evil);
+});
+
+test("typed stages show the field rule above the input", () => {
+  const doc = makeDoc();
+  const host = doc.createElement("div");
+  helpers.recordCardPaintTypedStage(doc, host, {
+    kind: "text",
+    target: { key: "section", label: "Section", field: { key: "section", kind: "text" } },
+    draft: { text: "", list: [], itemDraft: "", selectedChoice: "" },
+    fieldRule: "Pick the section whose argument the zettel makes.",
+  });
+  const rule = host.querySelector(".bob-record-card-field-rule");
+  assert.ok(rule, "typed stage renders the field rule");
+  assert.equal(rule.textContent, "Pick the section whose argument the zettel makes.");
+  const input = host.querySelector('[data-record-input="stage-text"]');
+  assert.ok(input, "input still renders");
+  assert.ok(host.children.indexOf(rule) < host.children.indexOf(input), "rule precedes the input");
+});
+
+test("record stage passes the field rule to typed stages", () => {
+  const doc = makeDoc();
+  const card = doc.createElement("div");
+  const region = doc.createElement("div");
+  region.setAttribute("data-record-card-region", "stage");
+  card.appendChild(region);
+  helpers.recordCardPaintStage(card, {
+    stage: { kind: "text", field: "section" },
+    targets: [{ key: "section", label: "Section", field: { key: "section", kind: "text" } }],
+    fieldRule: "Pick the section whose argument the zettel makes.",
+  }, doc);
+  const rule = region.querySelector(".bob-record-card-field-rule");
+  assert.ok(rule, "field rule reaches the typed stage through the stage painter");
+  assert.equal(rule.textContent, "Pick the section whose argument the zettel makes.");
+});
+
+test("record sheet choice chips carry description tooltips", () => {
+  const field = {
+    key: "status", label: "Status", kind: "choices",
+    choices: [
+      { value: "seed", label: "🌱 Seed", description: "A title and a real one-sentence claim; no prose yet." },
+      { value: "draft", label: "✍️ Draft" },
+    ],
+  };
+  const single = helpers.recordSheetValueModel(field, "seed", {});
+  assert.equal(single.chips[0].description, "A title and a real one-sentence claim; no prose yet.");
+  assert.equal(single.spans[0].description, "A title and a real one-sentence claim; no prose yet.");
+  const plain = helpers.recordSheetValueModel(field, "draft", {});
+  assert.equal(plain.chips[0].description, undefined);
+  assert.equal(plain.spans[0].description, undefined);
+  const doc = makeDoc();
+  const spansHost = doc.createElement("div");
+  helpers.recordSheetRenderSpans(spansHost, doc, single.spans, {});
+  const spanChip = spansHost.querySelector(".bob-record-sheet-chip");
+  assert.ok(spanChip, "chip span renders");
+  assert.equal(spanChip.getAttribute("title"), "A title and a real one-sentence claim; no prose yet.");
+  const chipsHost = doc.createElement("div");
+  helpers.recordSheetRenderChips(chipsHost, doc, single.chips, {});
+  assert.equal(
+    chipsHost.querySelector(".bob-record-sheet-chip").getAttribute("title"),
+    "A title and a real one-sentence claim; no prose yet.",
+  );
+  const plainHost = doc.createElement("div");
+  helpers.recordSheetRenderSpans(plainHost, doc, plain.spans, {});
+  assert.equal(plainHost.querySelector(".bob-record-sheet-chip").getAttribute("title"), null);
+});

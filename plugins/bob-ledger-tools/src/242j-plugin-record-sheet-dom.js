@@ -84,6 +84,7 @@ function recordSheetRenderLink(parent, doc, span, options) {
   } else {
     recordSheetText(node, span.text || href || "");
   }
+  if (node && span && span.description) node.setAttribute?.("title", span.description);
   const open = (event) => options?.handlers?.openPath?.(href, event);
   node.addEventListener?.("click", (event) => {
     event.preventDefault?.();
@@ -126,6 +127,7 @@ function recordSheetRenderSpans(parent, doc, spans, options) {
             : "";
     if (span.kind === "chip" || span.kind === "number" || span.kind === "mono" || span.kind === "date") {
       const node = recordSheetEl(doc, "span", cls);
+      if (node && span.kind === "chip" && span.description) node.setAttribute?.("title", span.description);
       if (span.kind === "chip" && Array.isArray(span.ancestors) && span.ancestors.length) {
         recordSheetPaintChipCrumbs(node, doc, span);
       } else {
@@ -164,12 +166,14 @@ function recordSheetRenderChips(parent, doc, chips, options, openKey, openLabel)
       : (isWalk ? "bob-record-sheet-chip is-walk-group" : "bob-record-sheet-chip"));
     if (!node) continue;
     if (isWalk) node.setAttribute?.("title", recordSheetWalkChipTitle(walkLabel));
+    else if (chip.description) node.setAttribute?.("title", chip.description);
     if (chip.link) {
       recordSheetRenderLink(node, doc, {
         text: chip.text,
         label: chip.label,
         ancestors: chip.ancestors,
         link: chip.link,
+        description: chip.description,
       }, options);
     } else if (Array.isArray(chip.ancestors) && chip.ancestors.length) {
       recordSheetPaintChipCrumbs(node, doc, chip);

@@ -63,7 +63,7 @@ class Events {
   emit(name, ...args) { for (const callback of this.listeners.get(name) || []) callback(...args); }
 }
 
-test("the coordinator counts distinct Markdown paths and observes old and new rename paths", () => {
+test("only vault writes start burst mode, metadata extends it, and rename observes both paths", () => {
   const timers = new FakeTimers();
   const vault = new Events();
   const metadata = new Events();
@@ -76,9 +76,14 @@ test("the coordinator counts distinct Markdown paths and observes old and new re
   metadata.emit("changed", { path: "notes/one.md" });
   assert.equal(coordinator.isActive(), false, "duplicate vault/metadata delivery for one path is isolated");
   metadata.emit("changed", { path: "notes/two.md" });
-  assert.equal(coordinator.isActive(), true, "a second distinct path inside 100 ms enters burst mode");
+  assert.equal(coordinator.isActive(), false, "metadata parsing alone cannot start a write burst");
+  vault.emit("modify", { path: "notes/two.md" });
+  assert.equal(coordinator.isActive(), true, "a second distinct vault path inside 100 ms enters burst mode");
   timers.advance(149);
+  metadata.emit("changed", { path: "notes/two.md" });
   assert.equal(coordinator.isActive(), true);
+  timers.advance(149);
+  assert.equal(coordinator.isActive(), true, "metadata parsing extends an active write burst");
   timers.advance(1);
   assert.equal(coordinator.isActive(), false, "quiet release occurs after 150 ms");
 

@@ -1152,7 +1152,7 @@ test("background-only control flow skips the gesture callback and renders explic
 });
 
 test("maximum focused idle window stays within the bounded profiler timeout", () => {
-  assert.equal(perf.MAX_IDLE_WINDOW_MS, 120_000);
+  assert.equal(perf.MAX_IDLE_WINDOW_MS, 300_000);
   assert.ok(perf.MAX_IDLE_WINDOW_MS < perf.OVERALL_TIMEOUT_MS);
 });
 

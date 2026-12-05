@@ -32,7 +32,7 @@ const RENDERER_STALL_PROBE_MS = 30_000;
 // 89 minutes on the 7.6k-note vault before the old 90-minute bound self-fired.
 const OVERALL_TIMEOUT_MS = 180 * 60_000;
 const IDLE_WINDOW_MS = 1_000;
-const MAX_IDLE_WINDOW_MS = 120_000;
+const MAX_IDLE_WINDOW_MS = 300_000;
 const WALK_PRESSES = 3;
 const FIXED_SENTENCE = "Bob profiler fixed sentence.";
 const SAVE_MARKER_PREFIX = "Bob profiler save boundary ";
@@ -60,7 +60,7 @@ const HELP_TEXT = [
   "  -e, --executable PATH       Obsidian Electron executable (default: /snap/bin/obsidian)",
   "  -f, --fixture-date DATE     Freeze the daily-note date (YYYY-MM-DD; default: today)",
   "  -h, --help                  Print this help and exit",
-  "  -i, --idle-ms MS            Requested idle window in milliseconds (default: 1000; max: 120000)",
+  "  -i, --idle-ms MS            Requested idle window in milliseconds (default: 1000; max: 300000)",
   "  -l, --lane-trace            Time every bob-ledger-tools burst lane run and attribute idle Long Tasks to lanes",
   "  -o, --output PATH           Sanitized JSON report (Markdown summary uses the same stem)",
   "  -p, --plugin-root PATH      Install managed plugin builds from this checkout (default: this repository)",
@@ -129,9 +129,9 @@ function parseArgs(argv) {
 }
 
 function parseIdleDuration(text) {
-  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/u.test(text)) throw new Error("--idle-ms must be a finite positive duration no greater than 120000");
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/u.test(text)) throw new Error("--idle-ms must be a finite positive duration no greater than 300000");
   const value = Number(text);
-  if (!Number.isFinite(value) || value <= 0 || value > MAX_IDLE_WINDOW_MS) throw new Error("--idle-ms must be a finite positive duration no greater than 120000");
+  if (!Number.isFinite(value) || value <= 0 || value > MAX_IDLE_WINDOW_MS) throw new Error("--idle-ms must be a finite positive duration no greater than 300000");
   return value;
 }
 

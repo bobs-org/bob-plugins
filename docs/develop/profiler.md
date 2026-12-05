@@ -30,7 +30,7 @@ npm run profile:obsidian -- \
 Public options (`-h` for the full list, alphabetical with short aliases):
 `-g/--background-only`, `-b/--bob-binary`, `-e/--executable`,
 `-f/--fixture-date`, `-h/--help`, `-i/--idle-ms` (default 1000 ms, finite positive
-values up to 120000 ms), `-l/--lane-trace` (see below), `-o/--output`,
+values up to 300000 ms), `-l/--lane-trace` (see below), `-o/--output`,
 `-p/--plugin-root` (install managed builds from another bob-plugins checkout;
 default is this repository),
 `-r/--runs`
@@ -249,7 +249,7 @@ node scripts/run-obsidian-perf-repeat.cjs \
 ```
 
 `--idle-ms` (`-i`) applies only with `--background-only`; it accepts a finite positive
-duration up to 120000 ms. The requested window is part of the shared comparison
+duration up to 300000 ms. The requested window is part of the shared comparison
 identity, so repeat samples with different windows cannot aggregate or compare.
 
 This mode writes `obsidian-perf-background-repeat.json` and `.md` only after all five

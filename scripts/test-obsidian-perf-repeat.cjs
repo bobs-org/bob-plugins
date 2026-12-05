@@ -105,8 +105,10 @@ test("background repeat CLI selects five focused samples and a full idle minute"
   assert.equal(repeat.BACKGROUND_IDLE_MS, 70000);
   const longer = repeat.parseArgs(["-g", "-i", "120000", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]);
   assert.equal(longer.idleMs, 120000);
+  const extended = repeat.parseArgs(["-g", "-i", "300000", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]);
+  assert.equal(extended.idleMs, 300000);
   assert.throws(() => repeat.parseArgs(["-i", "120000", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]), /requires --background-only/u);
-  assert.throws(() => repeat.parseArgs(["-g", "-i", "120001", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]), /no greater than 120000/u);
+  assert.throws(() => repeat.parseArgs(["-g", "-i", "300001", "-v", "/vault", "-b", "/bob", "-e", "/obsidian", "-o", "/out"]), /no greater than 300000/u);
   assert.ok(repeat.IDENTITY_FIELDS.includes("configuration.idleWindowMs"));
   assert.ok(repeat.BACKGROUND_COMPARISON_FIELDS.includes("configuration.idleWindowMs"));
   assert.match(repeat.HELP, /five focused samples/u);

@@ -1467,7 +1467,7 @@ test("real bob fixtures decode: dry-run, refusal, stale, and no-op", async () =>
       { env, timeout: 60000, maxBuffer: 32 * 1024 * 1024 },
       (error, stdout, stderr) => resolve({ error, stdout: String(stdout || ""), stderr: String(stderr || "") }),
     );
-    child.stdin.write(envelope(fingerprint, [{ op: "choice.add", field: "status", label: "Regular", position: 2 }]));
+    child.stdin.write(envelope(fingerprint, [{ op: "choice.add", field: "status", label: "Regular", position: 2, description: "A regular repeat visit." }]));
     child.stdin.end();
   });
   assert.equal(dryRun.error, null, `dry-run failed: ${dryRun.stderr}`);

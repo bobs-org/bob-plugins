@@ -200,7 +200,18 @@ picker that excludes the choice itself and its descendants and offers **No
 parent**. Confirming dry-runs `bob albums update` and paints the `tracks`
 consequence (old → new breadcrumb, moved pages, rewritten pages). Enter
 applies it through the guarded update path; Esc, `q`, and Ctrl+`[` close the
-picker. Choice edit/add and each initial choice in a new choices field use the shared Emoji
+picker. Every choice carries a one-sentence Description beside its label and
+emoji; the field edit stage carries the optional How-to-choose rule. Both are
+two-row soft-line fields (Enter saves, newlines fold away) with a quiet
+`86/100` counter that warns past 100 and flags past 140. The Description
+input shows the previous and next sibling (`Nearby · …`) so authors write
+boundaries, and its tooltip is the stored meaning. Adding a choice requires
+the Description once the album report advertises
+`album_choice_descriptions_v1` — a blank save shows “Add one sentence: what
+makes a … this?” and the envelope carries the key only then, so older bobs
+keep working. Chips for undescribed choices wear a hollow ○ in muted amber;
+the header carries an `N undescribed` attention chip that opens the first gap
+with Description focused. Choice edit/add and each initial choice in a new choices field use the shared Emoji
 Slot: the dashed ☻ tile left of the label is the emoji box; click
 it, or Tab to it and type to search. An empty slot shows its hint below. Search
 filters as you type; an empty query offers label matches, album emoji,

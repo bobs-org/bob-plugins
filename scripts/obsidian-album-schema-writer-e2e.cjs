@@ -301,7 +301,7 @@ async function selfTest(options = {}) {
     const dryAdd = preview("eat", {
       schema_version: 1,
       expect: eat.fingerprint,
-      ops: [{ op: "choice.add", field: "status", label: "Regular", emoji: "🔁", position: 2 }],
+      ops: [{ op: "choice.add", field: "status", label: "Regular", emoji: "🔁", position: 2, description: "A regular repeat visit." }],
     });
     check(album.assertUpdateShape(dryAdd.parsed, { dryRun: true }), "dry-run shape");
     if (dryAdd.parsed.ok !== true || dryAdd.parsed.changed !== true) fail("dry run must succeed with changes");
@@ -328,7 +328,7 @@ async function selfTest(options = {}) {
     const addEnvelope = {
       schema_version: 1,
       expect: eat.fingerprint,
-      ops: [{ op: "choice.add", field: "status", label: "Regular", emoji: "🔁", position: 2 }],
+      ops: [{ op: "choice.add", field: "status", label: "Regular", emoji: "🔁", position: 2, description: "A regular repeat visit." }],
     };
     const applied = update("eat", addEnvelope);
     check(album.assertUpdateShape(applied.parsed, { dryRun: false }), "apply shape");
@@ -349,6 +349,9 @@ async function selfTest(options = {}) {
     }
     const eatAfterApply = fs.readFileSync(path.join(vaultDir, "eat.md"), "utf8");
     check(album.assertHasCallout(eatAfterApply, "records"), "apply rebuilds the index");
+    if (!eatAfterApply.includes("description: A regular repeat visit.")) {
+      fail("apply must write the choice description line");
+    }
 
     // Double Enter repeats the exact envelope: the second apply is stale
     // and no second mutation is committed.
@@ -453,9 +456,9 @@ async function selfTest(options = {}) {
     // The schema UI must preserve whole grapheme clusters through Bob's
     // writer and report: a ZWJ sequence, a flag, and a leading digit keycap.
     const unicodeOps = [
-      { op: "choice.add", field: "status", label: "Dev", emoji: "👩🏽‍💻", position: 2 },
-      { op: "choice.add", field: "status", label: "United Nations", emoji: "🇺🇳", position: 3 },
-      { op: "choice.add", field: "status", label: "1️⃣ First", position: 4 },
+      { op: "choice.add", field: "status", label: "Dev", emoji: "👩🏽‍💻", position: 2, description: "A development choice." },
+      { op: "choice.add", field: "status", label: "United Nations", emoji: "🇺🇳", position: 3, description: "A united choice." },
+      { op: "choice.add", field: "status", label: "1️⃣ First", position: 4, description: "A first choice." },
     ];
     const unicodeEnvelope = { schema_version: 1, expect: eat.fingerprint, ops: unicodeOps };
     const unicodePreview = preview("eat", unicodeEnvelope);
@@ -522,7 +525,7 @@ async function selfTest(options = {}) {
     const stale = update("eat", {
       schema_version: 1,
       expect: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-      ops: [{ op: "choice.add", field: "status", label: "Ghost", position: 0 }],
+      ops: [{ op: "choice.add", field: "status", label: "Ghost", position: 0, description: "A ghost choice." }],
     });
     check(album.assertRefusal(stale.parsed, "stale_schema"), "stale expect");
     if (stale.result.status !== 2) fail("stale refusal must exit 2");
@@ -633,7 +636,7 @@ async function selfTest(options = {}) {
     const postSync = update("eat", {
       schema_version: 1,
       expect: eat.fingerprint,
-      ops: [{ op: "choice.add", field: "status", label: "PostSync", position: 0 }],
+      ops: [{ op: "choice.add", field: "status", label: "PostSync", position: 0, description: "A post-sync choice." }],
     });
     check(album.assertUpdateShape(postSync.parsed, { dryRun: false }), "post-sync shape");
     if (postSync.parsed.ok !== true || postSync.parsed.changed !== true) fail("post-sync failure must keep local success");
@@ -678,7 +681,7 @@ async function selfTest(options = {}) {
     const undoable = update("eat", {
       schema_version: 1,
       expect: undoSeed.fingerprint,
-      ops: [{ op: "choice.add", field: "status", label: "ExternalRace", position: 2 }],
+      ops: [{ op: "choice.add", field: "status", label: "ExternalRace", position: 2, description: "A racing choice." }],
     });
     if (undoable.parsed.ok !== true || !undoable.parsed.inverse_ops?.length) fail("Undo race fixture must first apply");
     const undoAfterFingerprint = undoable.parsed.after_fingerprint;
@@ -755,7 +758,7 @@ async function selfTest(options = {}) {
       try {
         const fresh = albumFingerprint(bobBin, vaultDir, "eat");
         session.rebase(fresh.fingerprint);
-        session.setDraft([{ op: "choice.add", field: "status", label: "HeldLock", position: 0 }]);
+        session.setDraft([{ op: "choice.add", field: "status", label: "HeldLock", position: 0, description: "A held-lock choice." }]);
         await session.previewNow();
         if (session.getState().status !== "preview-ready") {
           fail(`held-lock preview did not ready: ${session.getState().status} ${JSON.stringify(session.getState().refusal)}`);

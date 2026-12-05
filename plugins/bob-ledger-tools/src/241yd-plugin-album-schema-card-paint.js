@@ -41,6 +41,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     return {
       selectedKey: this.selectedKey,
       selectedIndex: this.selectedIndex,
+      model: this.schemaModel,
       desktop: true,
       editable: Boolean(this.session),
       fresh: this.schemaFresh(),

@@ -83,13 +83,16 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     this.paintSchemaCard("select");
   }
 
-  schemaStage(kind, targetKey = this.selectedKey) {
+  schemaStage(kind, targetKey = this.selectedKey, focusName = null) {
     if (!this.session || !this.schemaFresh() || this.sessionState?.busy) {
       this.paintSchemaCard("session");
       return false;
     }
     this.stage = { kind, targetKey };
     this.stageDraft = this.schemaCreateStageDraft(this.stage);
+    if (typeof focusName === "string" && focusName) {
+      this.stageDraft.focusName = focusName;
+    }
     this.schemaMoreOpen = false;
     this.paintSchemaCard("stage");
     return true;
@@ -327,62 +330,6 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     }
     if (immediate && next.length) void this.session.previewNow();
     if (!changed && !immediate) this.paintSchemaCard("session");
-  }
-
-  schemaStageAddInitialChoice() {
-    if (!this.stageDraft || this.sessionState?.status === "applying") return;
-    this.schemaCaptureStageValuesFromDom();
-    if (!Array.isArray(this.stageDraft.initialChoices)) this.stageDraft.initialChoices = [];
-    this.stageDraft.initialChoices.push({ label: "", emoji: "" });
-    const index = this.stageDraft.initialChoices.length - 1;
-    this.stageDraft.focusName = `choiceLabel${index}`;
-    this.stageDraft.selectionStart = null;
-    this.stageDraft.selectionEnd = null;
-    const host = this.contentEl?.querySelector?.("[data-schema-initial-choices]");
-    const doc = notebookDomDoc(this.contentEl) || this.contentEl?.ownerDocument;
-    const locked = this.schemaPaintOptions().stageLocked === true;
-    const emojiSlot = this.schemaPaintOptions().emojiSlot;
-    if (host && doc) {
-      albumSchemaAddInitialChoiceRow(doc, host, index, {}, { disabled: locked, emojiSlot });
-    } else {
-      this.paintSchemaCard("stage");
-    }
-    this.schemaClearEnterLatch();
-    this.schemaQueueStagePreview(false);
-    const input = this.schemaInput(`choiceLabel${index}`);
-    try { input?.focus?.({ preventScroll: true }); } catch (_) {}
-  }
-
-  schemaStageRemoveInitialChoice(index) {
-    if (!this.stageDraft || this.sessionState?.status === "applying" || !Array.isArray(this.stageDraft.initialChoices)) return;
-    if (!Number.isInteger(index) || index < 0 || index >= this.stageDraft.initialChoices.length) return;
-    this.schemaCaptureStageValuesFromDom();
-    this.stageDraft.initialChoices.splice(index, 1);
-    this.stageDraft.values = Object.fromEntries(Object.entries(this.stageDraft.values || {}).filter(([name]) => !/^choice(?:Label|Emoji)\d+$/.test(name)));
-    this.stageDraft.initialChoices.forEach((choice, next) => {
-      this.stageDraft.values[`choiceLabel${next}`] = choice.label || "";
-      this.stageDraft.values[`choiceEmoji${next}`] = choice.emoji || "";
-    });
-    const nextIndex = Math.min(index, this.stageDraft.initialChoices.length - 1);
-    this.stageDraft.focusName = nextIndex >= 0 ? `choiceLabel${nextIndex}` : "newFieldLabel";
-    this.stageDraft.selectionStart = null;
-    this.stageDraft.selectionEnd = null;
-    const host = this.contentEl?.querySelector?.("[data-schema-initial-choices]");
-    const doc = notebookDomDoc(this.contentEl) || this.contentEl?.ownerDocument;
-    const locked = this.schemaPaintOptions().stageLocked === true;
-    const emojiSlot = this.schemaPaintOptions().emojiSlot;
-    if (host && doc) {
-      albumSchemaRegionEmpty(host);
-      this.stageDraft.initialChoices.forEach((choice, next) => {
-        albumSchemaAddInitialChoiceRow(doc, host, next, choice, { disabled: locked, emojiSlot });
-      });
-    } else {
-      this.paintSchemaCard("stage");
-    }
-    this.schemaClearEnterLatch();
-    this.schemaQueueStagePreview(false);
-    const input = this.schemaInput(this.stageDraft.focusName);
-    try { input?.focus?.({ preventScroll: true }); } catch (_) {}
   }
 
   schemaStageEnter() {

@@ -189,10 +189,165 @@ function albumSchemaAddInitialChoiceRow(doc, host, index, draft = {}, options = 
     inputName: `choiceEmoji${index}`,
     getSiblings: () => emojiOptions.getInitialChoiceSiblings?.(index) || [],
   }, { disabled: options.disabled, initial: true });
+  if (options.descriptions && options.descriptions.capable === true) {
+    albumSchemaDescriptionInput(doc, row, {
+      name: `choiceDescription${index}`,
+      value: draft.description || "",
+      placeholder: options.descriptions.placeholder
+        || "What makes this choice? One sentence.",
+      required: true,
+      touched: Boolean(options.descriptions.touched?.[`choiceDescription${index}`]),
+      noun: options.descriptions.noun || "",
+      nearby: null,
+      disabled: options.disabled,
+    });
+  }
   const remove = albumSchemaStageAction(doc, row, `Remove choice ${index + 1}`, `remove-initial-choice:${index}`, "is-quiet");
   if (options.disabled) remove.disabled = true;
   host.appendChild(row);
   return row;
+}
+
+// Description / How-to-choose input for Schema Card stages: a two-row
+// soft-line field (Enter saves, newlines fold away) with a quiet counter,
+// Nearby sibling context, and the required-on-add inline error. Rendered
+// only when the report advertises the descriptions capability.
+function albumSchemaDescriptionInput(doc, host, config = {}) {
+  const name = String(config.name || "choiceDescription");
+  const wrap = notebookCreateEl(doc, "div", "bob-album-schema-description-field");
+  wrap.setAttribute("data-description-field", name);
+  const caption = notebookCreateEl(doc, "span", "bob-album-schema-description-label");
+  notebookSetText(caption, config.caption || "Description");
+  wrap.appendChild(caption);
+  // bob-text: literal album choice description draft.
+  const input = notebookCreateEl(doc, "textarea", "bob-album-schema-input bob-album-schema-description-input bob-soft-line");
+  input.setAttribute("data-schema-input", name);
+  input.setAttribute("aria-label", config.ariaLabel || "Choice description");
+  if (config.placeholder) {
+    try { input.setAttribute("placeholder", String(config.placeholder)); } catch (_) {}
+  }
+  try { input.setAttribute("rows", "2"); } catch (_) {}
+  input.value = config.value == null ? "" : String(config.value);
+  if (config.disabled) input.disabled = true;
+  try {
+    if (typeof bobSoftLineAttach === "function") bobSoftLineAttach(input);
+  } catch (_) {}
+  try {
+    if (typeof bobSoftLineAutosize === "function") bobSoftLineAutosize(input);
+  } catch (_) {}
+  wrap.appendChild(input);
+  const meta = notebookCreateEl(doc, "div", "bob-album-schema-description-meta");
+  meta.setAttribute("data-description-meta", name);
+  const counter = notebookCreateEl(doc, "span", "bob-album-schema-description-counter");
+  counter.setAttribute("data-description-counter", name);
+  meta.appendChild(counter);
+  const warning = notebookCreateEl(doc, "span", "bob-album-schema-description-warning");
+  warning.setAttribute("data-description-warning", name);
+  meta.appendChild(warning);
+  wrap.appendChild(meta);
+  const nearby = config.nearby || null;
+  if ((nearby && (nearby.prev || nearby.next)) && typeof albumSchemaDescriptionNearbyEl === "function") {
+    const context = albumSchemaDescriptionNearbyEl(doc, nearby);
+    if (context) wrap.appendChild(context);
+  }
+  const error = notebookCreateEl(doc, "p", "bob-album-schema-description-error");
+  error.setAttribute("data-description-error", name);
+  error.setAttribute("role", "alert");
+  wrap.appendChild(error);
+  host.appendChild(wrap);
+  albumSchemaRefreshDescriptionField(wrap, {
+    value: input.value,
+    required: config.required === true,
+    touched: config.touched === true,
+    noun: config.noun || "",
+  });
+  return { wrap, input, meta, counter, warning, error };
+}
+
+function albumSchemaDescriptionNearbyEl(doc, nearby) {
+  try {
+    const context = notebookCreateEl(doc, "div", "bob-album-schema-description-nearby");
+    const paint = (word, sibling) => {
+      if (!sibling) return;
+      const line = notebookCreateEl(doc, "p", "bob-album-schema-description-neighbor");
+      const head = `${word} · ${sibling.label || ""}`;
+      const tail = sibling.description ? ` — ${sibling.description}` : "";
+      notebookSetText(line, `${head}${tail}`);
+      context.appendChild(line);
+    };
+    paint("Nearby", nearby.prev);
+    paint("Nearby", nearby.next);
+    if (!context.children || context.children.length === 0) return null;
+    return context;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Recompute one Description field's counter, warning, and inline error
+// from the current value without rebuilding the stage (focus stays put).
+function albumSchemaRefreshDescriptionField(wrap, state = {}) {
+  try {
+    if (!wrap || !wrap.querySelector) return;
+    const name = wrap.getAttribute?.("data-description-field") || "";
+    const counter = wrap.querySelector(`[data-description-counter="${name}"]`);
+    const warning = wrap.querySelector(`[data-description-warning="${name}"]`);
+    const error = wrap.querySelector(`[data-description-error="${name}"]`);
+    const info = typeof albumSchemaDescriptionCounter === "function"
+      ? albumSchemaDescriptionCounter(state.value)
+      : { length: String(state.value || "").length, tone: "" };
+    if (counter) {
+      notebookSetText(counter, `${info.length}/100`);
+      const cls = `bob-album-schema-description-counter${info.tone ? ` ${info.tone}` : ""}`;
+      try { counter.setAttribute("class", cls); } catch (_) {}
+    }
+    const warningText = typeof albumSchemaDescriptionWarning === "function"
+      ? albumSchemaDescriptionWarning(state.value)
+      : "";
+    if (warning) {
+      notebookSetText(warning, warningText);
+      if (warningText) warning.removeAttribute?.("hidden");
+      else warning.setAttribute?.("hidden", "");
+    }
+    const message = typeof albumSchemaDescriptionError === "function"
+      ? albumSchemaDescriptionError(state.value, {
+        required: state.required === true,
+        touched: state.touched === true,
+        noun: state.noun || "",
+      })
+      : "";
+    if (error) {
+      notebookSetText(error, message);
+      if (message) error.removeAttribute?.("hidden");
+      else error.setAttribute?.("hidden", "");
+    }
+  } catch (_) {}
+}
+
+// Refresh every Description field under a painted stage from the latest
+// draft values (called on each keystroke and after session paints).
+function albumSchemaRefreshDescriptionStage(host, stage, model, values = {}, touched = {}) {
+  try {
+    if (!host || !host.querySelectorAll || !stage) return;
+    const capable = typeof albumSchemaDescriptionsCapable === "function"
+      ? albumSchemaDescriptionsCapable(model)
+      : false;
+    if (!capable) return;
+    const noun = String(model?.noun || "");
+    const fields = host.querySelectorAll("[data-description-field]") || [];
+    for (const wrap of Array.from(fields)) {
+      const name = wrap.getAttribute?.("data-description-field") || "";
+      const initial = /^choiceDescription(\d+)$/.exec(name);
+      const required = stage.kind === "choice-add"
+        || (stage.kind === "field-add" && initial != null);
+      albumSchemaRefreshDescriptionField(wrap, {
+        value: Object.prototype.hasOwnProperty.call(values, name) ? values[name] : "",
+        required,
+        touched: touched[name] === true,
+        noun,
+      });
+    }
+  } catch (_) {}
 }
 
 function albumSchemaStageBuildEl(stage, model, options, doc) {
@@ -244,6 +399,25 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
     albumSchemaControl(doc, panel, "Maximum", "number", "fieldMax", read("fieldMax", field.max), { step: "any", disabled: locked });
     const unsetMaximum = albumSchemaStageAction(doc, panel, "Unset maximum", "unset-maximum", "is-quiet");
     if (locked) unsetMaximum.disabled = true;
+    if (typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model)) {
+      const rule = typeof albumSchemaFieldDescription === "function"
+        ? albumSchemaFieldDescription(field) || ""
+        : (typeof field.description === "string" ? field.description : "");
+      albumSchemaDescriptionInput(doc, panel, {
+        name: "fieldDescription",
+        value: read("fieldDescription", rule),
+        caption: "How to choose",
+        ariaLabel: "Field how-to-choose rule",
+        placeholder: typeof albumSchemaFieldDescriptionPlaceholder === "function"
+          ? albumSchemaFieldDescriptionPlaceholder(field.label)
+          : "",
+        required: false,
+        touched: Boolean(options?.stageDraft?.descriptionTouched?.fieldDescription),
+        noun: String(model?.noun || ""),
+        nearby: null,
+        disabled: locked,
+      });
+    }
   } else if (stage.kind === "field-add") {
     albumSchemaControl(doc, panel, "Field label", "text", "newFieldLabel", read("newFieldLabel", ""), { required: true, disabled: locked });
     const kind = albumSchemaControl(doc, panel, "Field kind", "select", "newFieldKind", read("newFieldKind", "text"), { disabled: locked });
@@ -261,9 +435,18 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
     const choices = notebookCreateEl(doc, "div", "bob-album-schema-initial-choices");
     choices.setAttribute("data-schema-initial-choices", "");
     const initialChoices = Array.isArray(options?.stageDraft?.initialChoices) ? options.stageDraft.initialChoices : [{ label: "", emoji: "" }];
+    const descriptionsCapable = typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model);
     initialChoices.forEach((choice, index) => albumSchemaAddInitialChoiceRow(doc, choices, index, choice, {
       disabled: locked,
       emojiSlot: options?.emojiSlot,
+      descriptions: descriptionsCapable ? {
+        capable: true,
+        noun: String(model?.noun || ""),
+        touched: options?.stageDraft?.descriptionTouched || {},
+        placeholder: typeof albumSchemaDescriptionPlaceholder === "function"
+          ? albumSchemaDescriptionPlaceholder(model?.noun, read(`choiceLabel${index}`, choice.label || ""))
+          : "",
+      } : null,
     }));
     panel.appendChild(choices);
     const addChoice = albumSchemaStageAction(doc, panel, "Add initial choice", "add-initial-choice", "is-quiet");
@@ -290,6 +473,32 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
       inputName: "choiceEmoji",
       getSiblings: () => siblings,
     }, { disabled: locked, required: true });
+    if (typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model)) {
+      const current = typeof albumSchemaChoiceDescription === "function"
+        ? albumSchemaChoiceDescription(target?.choice) || ""
+        : (typeof value.description === "string" ? value.description : "");
+      const nearby = stage.kind === "choice" && target?.field
+        && typeof albumSchemaNearbyChoices === "function"
+        ? albumSchemaNearbyChoices(target.field, target.choice?.value)
+        : null;
+      const labelForPlaceholder = stage.kind === "choice"
+        ? parts.label
+        : read("choiceLabel", "");
+      albumSchemaDescriptionInput(doc, panel, {
+        name: "choiceDescription",
+        value: read("choiceDescription", current),
+        caption: "Description",
+        ariaLabel: "Choice description",
+        placeholder: typeof albumSchemaDescriptionPlaceholder === "function"
+          ? albumSchemaDescriptionPlaceholder(model?.noun, labelForPlaceholder)
+          : "",
+        required: stage.kind === "choice-add",
+        touched: Boolean(options?.stageDraft?.descriptionTouched?.choiceDescription),
+        noun: String(model?.noun || ""),
+        nearby,
+        disabled: locked,
+      });
+    }
   }
 
   const buttons = notebookCreateEl(doc, "div", "bob-album-schema-stage-actions");

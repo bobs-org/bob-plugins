@@ -11098,6 +11098,66 @@ button.bob-album-yaml-done {
   font-size: 0.9em;
   overflow-wrap: anywhere;
 }
+.bob-album-schema-description-field {
+  margin-top: 0.5em;
+}
+.bob-album-schema-description-label {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  margin-bottom: 0.2em;
+}
+.bob-album-schema-description-input {
+  width: 100%;
+  resize: none;
+  overflow-wrap: anywhere;
+}
+.bob-album-schema-description-meta {
+  display: flex;
+  gap: 0.6em;
+  align-items: baseline;
+  color: var(--text-faint);
+  font-size: 0.85em;
+  margin-top: 0.15em;
+}
+.bob-album-schema-description-counter.is-warn {
+  color: var(--text-warning);
+}
+.bob-album-schema-description-counter.is-long {
+  color: var(--text-error);
+}
+.bob-album-schema-description-warning {
+  color: var(--text-warning);
+}
+.bob-album-schema-description-nearby {
+  color: var(--text-faint);
+  font-size: 0.85em;
+  margin-top: 0.25em;
+}
+.bob-album-schema-description-neighbor {
+  margin: 0.1em 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bob-album-schema-description-error {
+  color: var(--text-error);
+  font-size: 0.9em;
+  margin: 0.25em 0 0;
+}
+.bob-album-schema-description-error[hidden] {
+  display: none;
+}
+.bob-album-schema-choice-undescribed {
+  color: var(--text-warning);
+  opacity: 0.75;
+  margin-inline-start: 0.3em;
+}
+.bob-album-schema-attention-chip {
+  border-color: var(--text-warning);
+  color: var(--text-warning);
+  margin-inline-start: 0.5em;
+}
 .bob-album-schema-control {
   display: grid;
   grid-template-columns: minmax(8em, 0.8fr) minmax(0, 1.2fr);

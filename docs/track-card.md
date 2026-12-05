@@ -4,8 +4,9 @@ description: "Reference for the track title card: identity, tally, provenance sl
 ---
 
 Bob Ledger Tools paints a **Track Card** at the top of a stored album track
-(`<album>/tracks/<field>/<value>.md`) in desktop Live Preview and Reading
-view. Tracks are bob-owned, read-only projections: `bob albums sync` is the
+(`<album>/tracks/<field>/<ancestor keys…>/<value>.md`; flat tracks omit the
+ancestor directories) in desktop Live Preview and Reading view. Tracks are
+bob-owned, read-only projections: `bob albums sync` is the
 only writer. Track identity comes from the canonical path and stored
 frontmatter, so the card can mount before the album report loads. The report's
 `album_tracks_v1` capability is an optional patch for report-backed counts,
@@ -28,16 +29,16 @@ The tile is a **divider**: a card silhouette with a raised tab on its top
 edge, wearing the choice emoji in the album hue, else the Lucide `tag` icon.
 The tab's horizontal offset steps with the choice's position in its field
 ring, quantized to five stops; it sits at the left stop when the position is
-unknown and never animates. The form — not the hue — names the species in
-grayscale and forced-colors.
+unknown. A subtrack nudges the tab right by its outline depth; it never
+animates. The form — not the hue — names the species in grayscale and
+forced-colors.
 
-The **TRACK · Album · Field** kicker uses the album page and schema from
-Obsidian's cached metadata, with path-derived labels as the local fallback.
-The album crumb is a real link to the album note. Only the album crumb
-truncates, with an ellipsis; the species word, separators, and complete field
-label stay on one line. The title is the choice label with its leading emoji
-moved into the tile; it wraps naturally, and the file stem never leads the
-page.
+The **TRACK · Album · Field · Ancestors…** kicker uses the album page and
+schema from Obsidian's cached metadata, with path-derived labels as the local
+fallback. The album crumb links to the album note, and each ancestor crumb
+links to that parent track. The kicker stays on one line; long linked labels
+use an ellipsis. The title is the choice label with its leading emoji moved
+into the tile; it wraps naturally, and the file stem never leads the page.
 
 The dek is data-driven chips, never scraped prose. The primary tally comes
 from the stored `[!track]` title line — the same snapshot the reader sees —
@@ -46,7 +47,8 @@ state is `current`, so two snapshots never mix: then `of N` (the album's
 record total, the number the Album Card shows), `newest <Mon D>` (from the
 report item's `latest`), and group chips that link to the sibling track for
 each group value when that field is tracked (from the item's `breakdown`).
-Otherwise the chips are static stored text. The noun comes from the report
+Otherwise the chips are static stored text. A nested track also says
+`here · in subtracks` in the dek. The noun comes from the report
 entry's `singular` or `noun`, then the album's local `record.singular` or
 `record.noun`, and finally `record`; a plural is never trimmed to guess a
 singular. A matching report item may also patch the local label, tally, and
@@ -88,19 +90,18 @@ frontmatter and never falling through to the bullet picker. Each record's meta
 line already carries its own `↗ <Noun>` link to the source record; the header
 no longer duplicates it.
 
-About 21% of live tracks are intentionally empty. They are valid pages, not
-errors: the dek is replaced by one quiet teaching strip ("No zettels in this
-section yet. Set Section to 🔁 Turn… on a zettel, or press ＋ Zettel."), the
-Records cabinet is omitted, and nothing implies a refresh would populate the
-page.
+Empty tracks, including empty subtracks, are valid pages, not errors: the dek
+shows one quiet teaching strip ("No zettels in this section yet. Set Section
+to 🔁 Turn… on a zettel, or press ＋ Zettel."), the Records cabinet is omitted,
+and nothing implies a refresh would populate the page.
 
 Every stored frontmatter key (`parent`, `type`, `album`, `track_field`,
-`track_value`, `title`, `aliases`) is bob-owned and read-only, so the
+`track_value`, `track_parent`, `title`, `aliases`) is bob-owned and read-only, so the
 Properties cabinet (`-0`) never invites an edit. Its footer stamp says
 `generated · current`, `generated · needs refresh`, `generated · refreshing`,
 `generated · couldn't refresh`, or `edited by hand`; when no matching report
 is available it says `generated · report unknown`. The `+` action still opens
-the generic Property Editor, with all seven managed keys locked.
+the generic Property Editor, with all eight managed keys locked.
 
 ## Header ownership
 
@@ -176,22 +177,24 @@ The callout type keeps its disc icon and colour even with the card off.
 
 ## Records cabinet
 
-A **Records** content cabinet (`-2`) lists the page's member sections — the
-file's H2 headings from the metadata cache, in document order — under the
-tally summary. It appears only when the track has at least one record and is
-closed by default. Clicking a row scrolls to that exact H2 occurrence; in Live
-Preview the cursor moves to its source line. The `↗` beside a row opens the
-matching source record, including when two records have the same title. The
-cabinet has no stale or missing sync badge and no Sync action; refresh and
-retry belong to the provenance slot. A report-confirmed hand edit keeps its
-`✎ edited` attention.
+A **Records** content cabinet (`-2`) follows the page's chapter outline. It
+lists own records and nested section headings in source order, grouping each
+section's records and child sections beneath it. It appears only when the track
+has at least one record and is closed by default. Clicking a row scrolls to
+that exact heading level and occurrence; in Live Preview the cursor moves to
+its source line. The `↗` beside a row opens the matching source record or
+subtrack. The cabinet has no stale or missing sync badge and no Sync action;
+refresh and retry belong to the provenance slot. A report-confirmed hand edit
+keeps its `✎ edited` attention.
 
 ## Tracks cabinet
 
-The **Tracks** cabinet (`-1`) lists every tracked field and all of its choice
-tracks, with member counts. The current choice has a filled album-hue chip;
-choices with no records have dashed chips. It is closed by default on a Track
-Card. Track Cards ignore broad `cabinets.all.records`, `cabinets.all.tracks`,
+On an Album Card, the **Tracks** cabinet lists every tracked field and all of
+its choice tracks, with member counts. On a Track Card, it shows the current
+field as an expandable choice tree. The current choice is marked, its ancestor
+branches open, and each choice links to its track; empty choices show a zero
+count. It is closed by default on a Track Card. Track Cards ignore broad
+`cabinets.all.records`, `cabinets.all.tracks`,
 and `open_up_to` rules so the cabinet catalog stays closed beside the page's
 record sections. Set `cabinets.track.records: open` or
 `cabinets.track.tracks: open` to opt in explicitly. The Tracks cabinet also
@@ -216,12 +219,16 @@ tracked field, wrapping across the album's fields in schema order. See
 ghosts with a sync hint; opening a missing canonical track syncs the album
 instead of creating a note.
 
+For a subtrack, the center `↑` opens its immediate parent track. A root track's
+`↑` still opens the album. The sibling arms stay within the same parent.
+
 ## Record sections
 
-Record sections keep scoped styling only — no per-H2 widgets and no work
-while scrolling or typing. One hairline rules each member H2 in Reading and
-Live Preview; the first member H2 has no line above it. The generated meta
-paragraph under each H2 is small and muted. Only a plain featured-value quote
+Record and section headings keep scoped styling only — no per-heading widgets
+and no work while scrolling or typing. One hairline rules each member heading
+in Reading and Live Preview; the first record heading has no line above it.
+Section headings and their `↓` meta lines are quieter than record headings.
+The generated record meta paragraph is small and muted. Only a plain featured-value quote
 immediately below that metadata gets the 2px album-hue bar; authored quotes
 elsewhere stay unchanged. The `[!track]` callout color uses an RGB triple so
 Obsidian's callout styles remain valid in both themes. The writer's exact
@@ -267,7 +274,9 @@ writes one combined report:
   per H2, featured versus authored quotes, the narrow rail, and a hidden Live
   Preview trailer with unchanged stored bytes.
 - `acceptance`: the representative track set (a long walk-line title, an
-  emoji-less album, a 16-choice field, and an 88-record track) with exactly one
+  emoji-less album, a 16-choice field, an 88-record track, and a nested chapter
+  outline with ancestor crumbs, a singleton ring, an empty subtrack, and nested
+  Records/Tracks cabinets) with exactly one
   card and an absorbed header in Live Preview and Reading view; a narrow pane
   and 200% zoom without horizontal overflow; a keyboard-only cabinet toggle;
   and unchanged vault bytes.

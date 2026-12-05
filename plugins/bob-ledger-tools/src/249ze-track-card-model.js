@@ -284,6 +284,28 @@ function trackCardFieldItems(entry, field, parent = undefined) {
   }
 }
 
+// Report and schema labels for the ancestor keys encoded in a nested track's
+// path. The path remains the identity; a missing report item still gets a
+// local label and a canonical target so the crumb never points elsewhere.
+function trackCardAncestorCrumbs(entry, frontmatter, stem, field, ancestors) {
+  try {
+    const keys = Array.isArray(ancestors) ? ancestors : [];
+    return Object.freeze(keys.map((key, index) => {
+      const value = String(key || "");
+      const item = trackCardItemFor(entry, field, value);
+      const prefix = keys.slice(0, index + 1).map((part) => String(part || "")).filter(Boolean);
+      const target = trackCardPath(item?.path)
+        || `${stem}/tracks/${field}/${prefix.join("/")}.md`;
+      const label = typeof item?.label === "string" && item.label.trim()
+        ? item.label.trim()
+        : trackCardLocalValueLabel(frontmatter, field, value);
+      return Object.freeze({ key: value, label, path: target, target, tooltip: target });
+    }));
+  } catch (_) {
+    return Object.freeze([]);
+  }
+}
+
 function trackCardSiblings(entry, field, value) {
   try {
     const current = trackCardItemFor(entry, field, value);
@@ -306,8 +328,8 @@ function trackCardReportState(entry, item) {
   }
 }
 
-// The single `TRACK · 📇 <Album> · <Field>` kicker; the kit prepends the
-// TRACK species word. Album and field entries link to their notes.
+// The single `TRACK · 📇 <Album> · <Field> · <ancestor>…` kicker; the kit
+// prepends the TRACK species word. Album and ancestor entries link to notes.
 function trackCardKickerParts(model) {
   try {
     const parts = [];
@@ -319,6 +341,10 @@ function trackCardKickerParts(model) {
       });
     }
     if (model.fieldLabel) parts.push({ text: model.fieldLabel });
+    for (const crumb of Array.isArray(model.ancestorCrumbs) ? model.ancestorCrumbs : []) {
+      if (!crumb || !crumb.label || !crumb.target) continue;
+      parts.push({ text: crumb.label, target: crumb.target, tooltip: crumb.tooltip || crumb.target });
+    }
     return parts;
   } catch (_) {
     return [];
@@ -697,6 +723,7 @@ function trackCardModel(input = {}) {
     const ring = validPatch ? trackCardRing(ringItems, path) : null;
     const ancestors = Array.isArray(parsed.ancestors) ? parsed.ancestors.slice() : [];
     const parent = ancestors.length ? ancestors[ancestors.length - 1] : null;
+    const ancestorCrumbs = trackCardAncestorCrumbs(entry, albumFrontmatter, stem, field, ancestors);
     const model = {
       kind: TRACK_CARD_KIND,
       path,
@@ -708,7 +735,10 @@ function trackCardModel(input = {}) {
       fieldLabel,
       value,
       ancestors: Object.freeze(ancestors),
+      ancestorCrumbs,
+      depth: ancestors.length,
       parent,
+      parentTrack: ancestorCrumbs.length ? ancestorCrumbs[ancestorCrumbs.length - 1] : null,
       label: rawLabel,
       emoji,
       title,
@@ -793,6 +823,7 @@ function trackCardMemberRows(headings, links = []) {
       .sort((left, right) => left.line - right.line);
     const rows = [];
     const occurrences = new Map();
+    const headingIndices = new Map();
     for (let index = 0; index < ordered.length; index += 1) {
       const heading = ordered[index];
       const level = heading && Number(heading.level);
@@ -822,9 +853,11 @@ function trackCardMemberRows(headings, links = []) {
       const firstLink = linkEntries.find((entry) => entry.line > line && entry.line < nextLine) || null;
       const kind = firstLink ? trackCardMemberLinkKind(firstLink.target) : "record";
       const depth = kind === "section" ? Math.max(0, level - 1) : Math.max(0, level - 2);
-      const titleKey = text.toLocaleLowerCase();
+      const titleKey = `${level}:${text.toLocaleLowerCase()}`;
       const occurrence = (occurrences.get(titleKey) || 0) + 1;
       occurrences.set(titleKey, occurrence);
+      const headingIndex = headingIndices.get(level) || 0;
+      headingIndices.set(level, headingIndex + 1);
       let linkText = "";
       if (kind === "record") {
         const source = typeof trackCardOpenRecordTarget === "function"
@@ -844,7 +877,7 @@ function trackCardMemberRows(headings, links = []) {
         depth,
         kind,
         occurrence,
-        headingIndex: rows.length,
+        headingIndex,
         linkText,
       }));
     }

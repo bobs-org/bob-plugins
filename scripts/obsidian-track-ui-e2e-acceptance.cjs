@@ -15,6 +15,9 @@ const SUBS = "subscriptions/tracks/cadence/daily.md";
 const PALETTE = "palette/tracks/hue/vermilion.md";
 const PALETTE_EMPTY = "palette/tracks/hue/amber.md";
 const EMPTY = "eat/tracks/status/archived.md";
+const NESTED_ROOT = "nested/tracks/section/root.md";
+const NESTED_DEEP = "nested/tracks/section/root/branch/deep.md";
+const NESTED_EMPTY = "nested/tracks/section/root/peer/empty.md";
 
 const RAIL_PROBE = `(() => {
   const view = window.app?.workspace?.activeLeaf?.view || null;
@@ -136,7 +139,7 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
 
   // Both themes run the same representative set: long title, 88 records,
   // emoji-less, 16 choices, a sparse empty choice, and the classic empty.
-  const pages = [SAGA, LEDGER, SUBS, PALETTE, PALETTE_EMPTY, EMPTY];
+  const pages = [SAGA, LEDGER, SUBS, PALETTE, PALETTE_EMPTY, EMPTY, NESTED_ROOT, NESTED_DEEP, NESTED_EMPTY];
   for (const page of pages) {
     const stem = path.basename(page, ".md");
     await owned(page, "live", `acceptance-${stem}-live-${theme}`);
@@ -173,6 +176,120 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
     tile?.form === "divider" && tile?.glyph === "icon",
     `tile=${brief(tile)}`,
   );
+
+  // Nested Track Card outline: the crumb chain, depth tab, parent arm, and
+  // current branch disclosure all follow the generated ancestor path.
+  await owned(NESTED_DEEP, "preview", `acceptance-subtrack-open-${theme}`);
+  const tracksOpen = await client.evaluate(`(() => {
+    const panel = document.querySelector('.bob-track-card [data-cabinet-kind="tracks"]');
+    const button = panel?.querySelector('button[aria-expanded]') || null;
+    if (button?.getAttribute("aria-expanded") !== "true") button?.click?.();
+    return Boolean(panel);
+  })()`).catch(() => false);
+  assertCheck(`acceptance-subtrack-tracks-cabinet-${theme}`, tracksOpen === true, "Tracks cabinet exists and opened");
+  const nested = await h.waitFor(client, `(() => {
+    const card = document.querySelector(".bob-track-card");
+    const tile = card?.querySelector(".bob-property-card-tile") || null;
+    const parent = card?.querySelector('.bob-track-card-rail a[data-rail="parent"]') || null;
+    const tree = card?.querySelector(".bob-cabinet-tracks-choice-tree") || null;
+    const branches = Array.from(tree?.querySelectorAll("details.bob-cabinet-tracks-branch") || []).map((details) => ({
+      choice: details.closest("li")?.getAttribute("data-choice") || "",
+      open: Boolean(details.open),
+    }));
+    return {
+      depth: card?.getAttribute("data-track-depth") || "",
+      tileDepth: tile?.getAttribute("data-track-depth") || "",
+      tileOffset: tile ? getComputedStyle(tile, "::before").transform : "",
+      dek: card?.querySelector(".bob-track-card-dek")?.textContent?.trim() || "",
+      crumbs: Array.from(card?.querySelectorAll(".bob-property-card-kicker a") || []).map((link) => ({
+        text: (link.textContent || "").trim(),
+        target: link.getAttribute("data-href") || link.getAttribute("href") || "",
+      })),
+      parent: parent ? { target: parent.getAttribute("data-href") || "", aria: parent.getAttribute("aria-label") || "" } : null,
+      prev: Boolean(card?.querySelector('.bob-track-card-rail a[data-rail="prev"]')),
+      next: Boolean(card?.querySelector('.bob-track-card-rail a[data-rail="next"]')),
+      current: tree?.querySelector('.bob-cabinet-tracks-tree-link[data-current="true"]')?.getAttribute("data-href") || "",
+      branches,
+    };
+  })()`, (value) => value?.current === NESTED_DEEP && value?.branches?.some((branch) => branch.choice === "root" && branch.open)
+    && value?.branches?.some((branch) => branch.choice === "branch" && branch.open), `acceptance-subtrack-tree-${theme}`, 30_000);
+  report.probes[`acceptance-subtrack-tree-${theme}`] = nested;
+  const crumbTargets = (nested?.crumbs || []).map((crumb) => crumb.target.replace(/\.md$/i, ""));
+  assertCheck(
+    `acceptance-subtrack-crumbs-${theme}`,
+    crumbTargets.includes("nested/tracks/section/root")
+      && crumbTargets.includes("nested/tracks/section/root/branch"),
+    `crumbs=${brief(nested?.crumbs)}`,
+  );
+  assertCheck(
+    `acceptance-subtrack-parent-singleton-${theme}`,
+    nested?.depth === "2" && nested?.tileDepth === "2"
+      && nested?.parent?.target === "nested/tracks/section/root/branch"
+      && /parent track/i.test(nested?.parent?.aria || "")
+      && nested?.prev === false && nested?.next === false,
+    `parent=${brief(nested?.parent)} depth=${nested?.depth} ring=${brief([nested?.prev, nested?.next])}`,
+  );
+  assertCheck(`acceptance-subtrack-dek-${theme}`, /here · in subtracks/.test(nested?.dek || ""), `dek=${nested?.dek || ""}`);
+
+  // The parent page's Records cabinet mirrors the source chapter tree. Its
+  // links jump to section headings at H2 and H3 while own records stay at root.
+  await owned(NESTED_ROOT, "preview", `acceptance-chapter-open-${theme}`);
+  const recordsOpen = await client.evaluate(`(() => {
+    const panel = document.querySelector('.bob-track-card [data-cabinet-kind="records"]');
+    const button = panel?.querySelector('button[aria-expanded]') || null;
+    if (button?.getAttribute("aria-expanded") !== "true") button?.click?.();
+    return Boolean(panel);
+  })()`).catch(() => false);
+  assertCheck(`acceptance-chapter-records-cabinet-${theme}`, recordsOpen === true, "Records cabinet exists and opened");
+  const records = await h.waitFor(client, `(() => {
+    const card = document.querySelector(".bob-track-card");
+    const list = card?.querySelector(".bob-track-records-list") || null;
+    const rows = Array.from(list?.querySelectorAll(".bob-track-records-row") || []).map((row) => ({
+      text: row.querySelector(".bob-track-records-link")?.textContent?.trim() || "",
+      kind: row.getAttribute("data-kind") || "",
+      level: row.getAttribute("data-heading-level") || "",
+      parentSectionLevel: row.closest(".bob-track-records-section")?.getAttribute("data-heading-level") || "",
+    }));
+    return { rows, sectionGroups: Array.from(list?.querySelectorAll(".bob-track-records-section") || []).length };
+  })()`, (value) => value?.rows?.some((row) => row.kind === "section" && row.level === "2")
+    && value?.rows?.some((row) => row.kind === "section" && row.level === "3")
+    && value?.rows?.some((row) => row.text === "Root record" && row.level === "2"), `acceptance-chapter-record-tree-${theme}`, 30_000);
+  report.probes[`acceptance-chapter-record-tree-${theme}`] = records;
+  assertCheck(`acceptance-chapter-sections-nested-${theme}`,
+    records?.sectionGroups >= 3 && records?.rows?.some((row) => row.kind === "section" && row.level === "3" && row.parentSectionLevel === "2"),
+    `records=${brief(records)}`);
+
+  const scrollTargets = await client.evaluate(`(() => {
+    const root = document.querySelector(".markdown-preview-view") || document;
+    window.__bobTrackOutlineTargets = [];
+    for (const heading of root.querySelectorAll("h2, h3, h4, h5, h6")) {
+      heading.scrollIntoView = () => window.__bobTrackOutlineTargets.push(String(heading.tagName) + ":" + String(heading.textContent || "").trim());
+    }
+    const sections = Array.from(document.querySelectorAll(".bob-track-records-row[data-kind=section]"));
+    const h2 = sections.find((row) => row.getAttribute("data-heading-level") === "2");
+    const h3 = sections.find((row) => row.getAttribute("data-heading-level") === "3");
+    h2?.querySelector(".bob-track-records-link")?.click?.();
+    h3?.querySelector(".bob-track-records-link")?.click?.();
+    return window.__bobTrackOutlineTargets;
+  })()`).catch(() => []);
+  report.probes[`acceptance-chapter-scroll-${theme}`] = scrollTargets;
+  assertCheck(`acceptance-chapter-scroll-h2-h3-${theme}`,
+    Array.isArray(scrollTargets) && /^H2:/.test(scrollTargets[0] || "") && /^H3:/.test(scrollTargets[1] || ""),
+    `targets=${brief(scrollTargets)}`);
+
+  await owned(NESTED_EMPTY, "preview", `acceptance-empty-subtrack-open-${theme}`);
+  const emptySubtrack = await client.evaluate(`(() => {
+    const card = document.querySelector(".bob-track-card");
+    return {
+      depth: card?.getAttribute("data-track-depth") || "",
+      dek: card?.querySelector(".bob-track-card-dek")?.textContent?.trim() || "",
+      records: Boolean(card?.querySelector('[data-cabinet-kind="records"]')),
+    };
+  })()`).catch(() => ({}));
+  report.probes[`acceptance-empty-subtrack-${theme}`] = emptySubtrack;
+  assertCheck(`acceptance-empty-subtrack-stub-${theme}`,
+    emptySubtrack.depth === "2" && /No chapters in this section yet/.test(emptySubtrack.dek) && !emptySubtrack.records,
+    `empty=${brief(emptySubtrack)}`);
 
   // Narrow pane: the long-title page must not scroll horizontally. Collapse
   // the sidebars first like the floor suite: otherwise the explorer squeezes

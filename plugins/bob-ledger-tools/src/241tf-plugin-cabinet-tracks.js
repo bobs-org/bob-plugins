@@ -223,6 +223,141 @@ function cabinetTracksTeachingBody(container, doc, message) {
   try { container.appendChild(note); } catch (_) {}
 }
 
+function cabinetTracksChoiceTree(items, field) {
+  try {
+    const source = Array.isArray(items) ? items : [];
+    const nodes = [];
+    const byValue = new Map();
+    for (const item of source) {
+      if (!item || String(item.field || "") !== field || typeof item.value !== "string" || !item.value) continue;
+      const node = { item, children: [] };
+      nodes.push(node);
+      byValue.set(item.value, node);
+    }
+    const roots = [];
+    for (const node of nodes) {
+      const parent = typeof node.item.parent === "string" && node.item.parent
+        ? byValue.get(node.item.parent)
+        : null;
+      if (parent && parent !== node) parent.children.push(node);
+      else roots.push(node);
+    }
+    return roots;
+  } catch (_) {
+    return [];
+  }
+}
+
+function cabinetTracksCurrentBranch(node, current) {
+  try {
+    if (!node || !current) return false;
+    const value = String(node.item?.value || "");
+    return value === current.value || (Array.isArray(current.ancestors) && current.ancestors.includes(value));
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0) {
+  try {
+    const item = node && node.item ? node.item : null;
+    const children = node && Array.isArray(node.children) ? node.children : [];
+    if (!item || !item.path) return null;
+    const label = typeof item.label === "string" && item.label.trim() ? item.label.trim() : String(item.value || "");
+    const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
+    const isCurrent = Boolean(current && String(item.field || "") === current.field && String(item.value || "") === current.value);
+    const listItem = cabinetTracksEl(doc, "li", `bob-cabinet-tracks-tree-node${isCurrent ? " is-current" : ""}`);
+    if (!listItem) return null;
+    listItem.setAttribute("data-choice", String(item.value || ""));
+    listItem.setAttribute("data-depth", String(depth));
+    if (isCurrent) listItem.setAttribute("aria-current", "true");
+    const openTarget = (event) => {
+      try { event?.preventDefault?.(); event?.stopPropagation?.(); } catch (_) {}
+      try {
+        if (typeof plugin?.trackCardOpenPath === "function") {
+          void plugin.trackCardOpenPath(String(item.path), sourcePath, event);
+        } else {
+          void plugin?.trackCardOpenTarget?.({ linkText: String(item.path) }, sourcePath, event);
+        }
+      } catch (_) {}
+    };
+    const buildLink = () => {
+      const link = cabinetTracksEl(doc, "a", "internal-link bob-cabinet-tracks-tree-link");
+      if (!link) return null;
+      link.setAttribute("data-href", String(item.path));
+      link.setAttribute("href", String(item.path));
+      link.setAttribute("title", count === 1 ? `${label} · 1 record` : `${label} · ${count} records`);
+      link.setAttribute("aria-label", `Open ${label} track, ${count} ${count === 1 ? "record" : "records"}`);
+      if (isCurrent) {
+        link.setAttribute("aria-current", "page");
+        link.setAttribute("data-current", "true");
+      }
+      link.addEventListener?.("click", openTarget);
+      cabinetTracksSetText(link, label);
+      return link;
+    };
+    if (children.length) {
+      const details = cabinetTracksEl(doc, "details", "bob-cabinet-tracks-branch");
+      const summary = cabinetTracksEl(doc, "summary", "bob-cabinet-tracks-summary");
+      if (!details || !summary) return null;
+      if (cabinetTracksCurrentBranch(node, current)) details.setAttribute("open", "");
+      const summaryLink = buildLink();
+      if (!summaryLink) return null;
+      summary.appendChild(summaryLink);
+      const tally = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-count");
+      if (tally) {
+        cabinetTracksSetText(tally, ` ${count}`);
+        summary.appendChild(tally);
+      }
+      details.appendChild(summary);
+      const nested = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-tree");
+      if (nested) {
+        nested.setAttribute("data-depth", String(depth + 1));
+        for (const child of children) {
+          const built = cabinetTracksTreeNode(plugin, doc, child, current, sourcePath, depth + 1);
+          if (built) nested.appendChild(built);
+        }
+        details.appendChild(nested);
+      }
+      listItem.appendChild(details);
+    } else {
+      const link = buildLink();
+      if (!link) return null;
+      const tally = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-count");
+      if (tally) {
+        cabinetTracksSetText(tally, ` ${count}`);
+        link.appendChild(tally);
+      }
+      listItem.appendChild(link);
+    }
+    return listItem;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, sourcePath) {
+  try {
+    const roots = cabinetTracksChoiceTree(items, current.field);
+    const tree = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-tree bob-cabinet-tracks-choice-tree");
+    if (!tree) return false;
+    tree.setAttribute("data-field", current.field);
+    for (const root of roots) {
+      const built = cabinetTracksTreeNode(plugin, doc, root, current, sourcePath, 0);
+      if (built) tree.appendChild(built);
+    }
+    container.appendChild(tree);
+    try {
+      if (typeof propertyCardCabinetBindBodyLinks === "function") {
+        propertyCardCabinetBindBodyLinks(container, sourcePath, plugin);
+      }
+    } catch (_) {}
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 // The lazy provider body: one row per tracked field from the cached report,
 // value chips with member counts in declared order. Empty values render
 // muted; clicks open through the shared cabinet link binder (hover preview
@@ -253,6 +388,10 @@ function cabinetTracksBuildBody(plugin, options = {}) {
     const items = Array.isArray(tracks.items) ? tracks.items : [];
     if (fields.length === 0) {
       cabinetTracksTeachingBody(container, doc, "No Choices fields to track — add one to the schema to list tracks here.");
+      return;
+    }
+    if (current) {
+      cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, path);
       return;
     }
     const list = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-list");

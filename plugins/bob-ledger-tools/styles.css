@@ -16785,6 +16785,15 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.bob-track-card .bob-track-card-kicker-ancestor {
+  max-inline-size: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bob-track-card .bob-property-card-tile[data-track-depth]::before {
+  transform: translateX(var(--bob-track-subtab-offset, 0));
+}
 /* Header actions: compact pills right-aligned on the kicker row, like the
    Album Card. At narrow widths they wrap to their own full-width line. */
 .bob-track-card .bob-track-card-capture,
@@ -16837,6 +16846,12 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   outline-offset: 2px;
 }
 .bob-track-card-dek-sep { color: var(--text-faint); }
+.bob-track-card-subtrack-context {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 0.92em;
+  white-space: nowrap;
+}
 /* Empty tracks are valid pages, not errors: one quiet teaching strip
    replaces the dek, and the Records cabinet is omitted. */
 .bob-track-card-empty {
@@ -16909,6 +16924,14 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
 }
 .bob-track-records-list { display: block; min-inline-size: 0; }
 .bob-track-records-row { display: flex; align-items: baseline; gap: 0.4em; padding-block: 0.1em; }
+.bob-track-records-section { min-inline-size: 0; }
+.bob-track-records-section-row { color: var(--text-muted); font-size: 0.94em; font-weight: 500; }
+.bob-track-records-children {
+  min-inline-size: 0;
+  margin-inline-start: 0.75em;
+  padding-inline-start: 0.7em;
+  border-inline-start: 1px solid var(--background-modifier-border);
+}
 .bob-track-records-link {
   display: inline;
   padding: 0;
@@ -16937,6 +16960,38 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
 .bob-track-records-open:hover { color: var(--text-accent, var(--text-normal)); }
 .bob-track-records-open:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .bob-track-records-empty { color: var(--text-muted); font-size: 0.88em; }
+.bob-cabinet-tracks-choice-tree,
+.bob-cabinet-tracks-tree {
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline-start: 0.9em;
+  list-style: none;
+}
+.bob-cabinet-tracks-choice-tree { padding-inline-start: 0; }
+.bob-cabinet-tracks-tree-node { min-inline-size: 0; padding-block: 0.08em; }
+.bob-cabinet-tracks-branch { min-inline-size: 0; }
+.bob-cabinet-tracks-summary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  min-inline-size: 0;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+.bob-cabinet-tracks-summary::marker { color: var(--text-faint); }
+.bob-cabinet-tracks-tree-link {
+  color: var(--text-normal);
+  text-decoration: none;
+}
+.bob-cabinet-tracks-tree-link:hover,
+.bob-cabinet-tracks-tree-link:focus-visible { color: var(--text-accent, var(--text-normal)); text-decoration: underline; }
+.bob-cabinet-tracks-tree-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.bob-cabinet-tracks-tree-node.is-current > .bob-cabinet-tracks-tree-link,
+.bob-cabinet-tracks-summary .bob-cabinet-tracks-tree-link[aria-current="page"] {
+  color: var(--text-accent, var(--text-normal));
+  font-weight: 600;
+}
+.bob-cabinet-tracks-tree .bob-cabinet-tracks-count { color: var(--text-faint); font-size: 0.86em; }
 /* Record sections on a track page: a hairline above each member H2, a
    muted small meta line (the paragraph directly under each H2), and the
    featured claim as a pull-quote with a 2px bar in the album hue. Reading
@@ -16960,6 +17015,24 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   color: var(--text-muted);
   font-size: 0.88em;
   line-height: 1.35;
+}
+.bob-track-card-surface .el-h2 > h2.bob-track-card-section-heading,
+.bob-track-card-surface h2.bob-track-card-section-heading,
+.bob-track-card-surface h3.bob-track-card-section-heading,
+.bob-track-card-surface h4.bob-track-card-section-heading,
+.bob-track-card-surface h5.bob-track-card-section-heading,
+.bob-track-card-surface h6.bob-track-card-section-heading,
+.bob-track-card-surface .cm-line.bob-track-card-section-heading {
+  color: var(--text-muted);
+  font-size: 1.08em;
+  font-weight: 500;
+  border-block-start-color: color-mix(in srgb, var(--background-modifier-border) 72%, transparent);
+}
+.bob-track-card-surface .bob-track-card-section-meta,
+.bob-track-card-surface .cm-line.bob-track-card-section-meta {
+  color: var(--text-faint);
+  font-size: 0.84em;
+  line-height: 1.3;
 }
 .bob-track-card-surface blockquote.bob-track-card-featured-quote,
 .bob-track-card-surface .cm-line.bob-track-card-featured-quote {

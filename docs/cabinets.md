@@ -138,7 +138,9 @@ On Track Cards, Records and Tracks ignore the `all` and other broad defaults;
 they remain closed even under a broad `open_up_to` rule. Opt in with an
 explicit `cabinets.track.records` or `cabinets.track.tracks` rule. Records is
 only present when the track contains at least one member section. The Tracks
-cabinet lists the album's tracked fields and marks the current choice.
+cabinet on an Album Card lists tracked fields and choices; on a Track Card it
+shows the current field as a nested choice tree, with the current ancestor
+branch open.
 Track Card Records carries no stale or missing sync badge and no Sync action;
 the provenance slot owns refresh and retry, while a report-confirmed hand edit
 keeps its `✎ edited` attention.
@@ -287,8 +289,10 @@ A content cabinet stands in for the bob-owned catalog callout in the note
 `[!track]`). The
 callout stays in the Markdown, byte-for-byte bob's; only its rendered section
 — plus an H2 that labels nothing else — hides while a working cabinet is
-mounted. On a track page the Records cabinet instead lists the page's member
-H2 sections; see [Track Card](track-card.md). Recognition mirrors `region.rs`: a malformed, duplicated, or
+mounted. On a track page the Records cabinet follows the chapter structure,
+nests child sections and records, and scrolls to headings at their own level;
+the Tracks cabinet shows that field's choice tree. See
+[Track Card](track-card.md). Recognition mirrors `region.rs`: a malformed, duplicated, or
 ambiguous region is never absorbed, and a row that no longer looks
 machine-owned keeps the source visible. Every claim is fingerprinted and
 released on unmount, file change, mode change, and unload. Prose is a derived

@@ -203,6 +203,17 @@ function acceptanceNotes() {
         status: "{required: true, values: {cleared: Cleared, pending: Pending}}",
       },
     }),
+    "nested.md": albumNote({
+      parent: "body",
+      title: "Nested Chapters",
+      summary: "A recursive track outline.",
+      noun: "chapter",
+      emoji: "📚",
+      tracks: "[section]",
+      fields: {
+        section: `{required: true, values: {root: "📚 Root chapter", branch: {label: "📘 Branch chapter", parent: root}, peer: {label: "📗 Peer chapter", parent: root}, deep: {label: "🧭 Deep section", parent: branch}, empty: {label: "🫙 Empty stub", parent: peer}}}`,
+      },
+    }),
   };
   notes["saga/t-one.md"] = trackRecordNote({ album: "saga", type: "tale", title: "First Telling", fields: { phase: "turn" } });
   notes["saga/t-two.md"] = trackRecordNote({ album: "saga", type: "tale", title: "Second Telling", fields: { phase: "session" } });
@@ -213,6 +224,11 @@ function acceptanceNotes() {
   notes["palette/p-vermilion.md"] = trackRecordNote({ album: "palette", type: "color", title: "Vermilion Chip", fields: { hue: "vermilion" } });
   notes["palette/p-azure.md"] = trackRecordNote({ album: "palette", type: "color", title: "Azure Chip", fields: { hue: "azure" } });
   notes["palette/p-ivory.md"] = trackRecordNote({ album: "palette", type: "color", title: "Ivory Chip", fields: { hue: "ivory" } });
+  notes["nested/n-root.md"] = trackRecordNote({ album: "nested", type: "chapter", title: "Root record", fields: { section: "root" }, body: "The parent chapter's own record comes first." });
+  notes["nested/n-root-two.md"] = trackRecordNote({ album: "nested", type: "chapter", title: "Second root record", fields: { section: "root" } });
+  notes["nested/n-branch.md"] = trackRecordNote({ album: "nested", type: "chapter", title: "Branch record", fields: { section: "branch" } });
+  notes["nested/n-deep.md"] = trackRecordNote({ album: "nested", type: "chapter", title: "Deep record", fields: { section: "deep" } });
+  notes["nested/n-peer.md"] = trackRecordNote({ album: "nested", type: "chapter", title: "Peer record", fields: { section: "peer" } });
   for (let index = 1; index <= 88; index += 1) {
     const stem = `e-${String(index).padStart(2, "0")}`;
     notes[`ledger/${stem}.md`] = trackRecordNote({

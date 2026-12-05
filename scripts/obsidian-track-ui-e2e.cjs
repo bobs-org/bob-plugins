@@ -205,6 +205,13 @@ function selfTest() {
   }
   const ledgerRecords = Object.keys(acceptanceNotes).filter((name) => name.startsWith("ledger/e-"));
   if (ledgerRecords.length !== 88) throw new Error(`acceptance needs 88 ledger records, found ${ledgerRecords.length}`);
+  for (const name of ["nested.md", "nested/n-root.md", "nested/n-branch.md", "nested/n-deep.md", "nested/n-peer.md"]) {
+    if (!acceptanceNotes[name]) throw new Error(`nested outline fixture misses ${name}`);
+  }
+  if (!acceptanceNotes["nested.md"].includes("parent: branch")
+    || !acceptanceNotes["nested/n-root.md"].includes("section: root")) {
+    throw new Error("nested outline fixture must encode a same-field parent and parent-owned records");
+  }
   for (const key of ["vermilion", "amber", "gold", "chartreuse", "emerald", "teal", "cerulean", "azure", "indigo", "violet", "magenta", "rose", "crimson", "umber", "slate", "ivory"]) {
     if (!acceptanceNotes["palette.md"].includes(`${key}:`)) throw new Error(`palette misses the ${key} choice`);
   }
@@ -1111,7 +1118,15 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   const archivedAbs = path.join(vaultDir, "eat/tracks/status/archived.md");
   const turnAbs = path.join(vaultDir, "play/tracks/turn/first.md");
   const soloAbs = path.join(vaultDir, "play/tracks/mode/solo.md");
-  for (const generated of [likedAbs, archivedAbs, turnAbs, soloAbs]) {
+  const generatedPaths = ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md"];
+  if (suiteName === lib.ACCEPTANCE_SUITE) generatedPaths.push(
+    "nested/tracks/section/root.md",
+    "nested/tracks/section/root/branch.md",
+    "nested/tracks/section/root/peer.md",
+    "nested/tracks/section/root/branch/deep.md",
+    "nested/tracks/section/root/peer/empty.md",
+  );
+  for (const generated of [likedAbs, archivedAbs, turnAbs, soloAbs, ...generatedPaths.slice(4).map((name) => path.join(vaultDir, name))]) {
     if (!fs.existsSync(generated)) throw new Error(`sync did not generate ${path.relative(vaultDir, generated)}`);
   }
   const likedBody = fs.readFileSync(likedAbs, "utf8");
@@ -1147,7 +1162,8 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
     theme: lib.themeLabel(args.theme),
     generatedTracks: ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md",
       ...(suiteName === "floor" ? ["quiet/tracks/mood/calm.md", "play/tracks/difficulty/easy.md"] : []),
-      ...(suiteName === lib.ACCEPTANCE_SUITE ? ["saga/tracks/phase/turn.md", "ledger/tracks/status/cleared.md", "subscriptions/tracks/cadence/daily.md", "palette/tracks/hue/vermilion.md", "palette/tracks/hue/amber.md"] : [])],
+      ...(suiteName === lib.ACCEPTANCE_SUITE ? ["saga/tracks/phase/turn.md", "ledger/tracks/status/cleared.md", "subscriptions/tracks/cadence/daily.md", "palette/tracks/hue/vermilion.md", "palette/tracks/hue/amber.md",
+        "nested/tracks/section/root.md", "nested/tracks/section/root/branch.md", "nested/tracks/section/root/peer.md", "nested/tracks/section/root/branch/deep.md", "nested/tracks/section/root/peer/empty.md"] : [])],
     checks: [],
     screenshots: [],
     probes: {},

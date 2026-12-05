@@ -99,20 +99,31 @@ class BobLedgerToolsTrackCardBuildMixin {
       };
       const prev = ring.prev ? this.trackCardRailStepItem(ring.prev, "prev") : null;
       const next = ring.next ? this.trackCardRailStepItem(ring.next, "next") : null;
+      const parentTrack = model.parentTrack && typeof model.parentTrack === "object" ? model.parentTrack : null;
+      const parentTarget = parentTrack?.path || model.albumPath || "";
+      const parentLabel = parentTrack && typeof parentTrack.label === "string" && parentTrack.label.trim()
+        ? parentTrack.label.trim()
+        : (model.albumTitle || "Album");
       const parent = {
-        label: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
-          ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size}`
-          : (model.albumTitle || "Album"),
-        shortLabel: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
-          ? `${model.ring.position}/${model.ring.size}`
-          : (model.albumTitle || "Album"),
-        target: String(model.albumPath || "").replace(/\.md$/i, ""),
+        label: parentTrack ? parentLabel
+          : model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+            ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size}`
+            : (model.albumTitle || "Album"),
+        shortLabel: parentTrack ? "↑"
+          : model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+            ? `${model.ring.position}/${model.ring.size}`
+            : (model.albumTitle || "Album"),
+        target: String(parentTarget).replace(/\.md$/i, ""),
         state: "exists",
-        ariaLabel: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
-          ? `Open ${model.albumTitle || "album"}; this track is ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "its field"}`
+        ariaLabel: parentTrack
+          ? `Open parent track: ${parentLabel}`
+          : model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+            ? `Open ${model.albumTitle || "album"}; this track is ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "its field"}`
           : `Open ${model.albumTitle || "album"}`,
-        tooltip: model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
-          ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "field"}`
+        tooltip: parentTrack
+          ? `Parent track · ${parentLabel}`
+          : model.ring && Number.isInteger(model.ring.position) && Number.isInteger(model.ring.size)
+            ? `${model.albumTitle || "Album"} · ${model.ring.position} of ${model.ring.size} in ${model.fieldLabel || "field"}`
           : (model.albumTitle || "Album"),
       };
       let group = null;
@@ -266,6 +277,17 @@ class BobLedgerToolsTrackCardBuildMixin {
       if (!doc || typeof doc.createElement !== "function") return null;
       const row = doc.createElement("div");
       row.setAttribute("class", "bob-track-card-dek");
+      const isSubtrack = Array.isArray(model?.ancestors) && model.ancestors.length > 0;
+      if (isSubtrack) {
+        const context = doc.createElement("span");
+        context.setAttribute("class", "bob-track-card-subtrack-context");
+        if (typeof context.appendChild === "function" && typeof doc.createTextNode === "function") {
+          context.appendChild(doc.createTextNode("here · in subtracks"));
+        } else {
+          context.textContent = "here · in subtracks";
+        }
+        row.appendChild(context);
+      }
       if (model?.isEmpty === true) {
         const strip = doc.createElement("span");
         strip.setAttribute("class", "bob-track-card-empty");
@@ -279,6 +301,17 @@ class BobLedgerToolsTrackCardBuildMixin {
       } else {
         const chips = Array.isArray(model?.chips) ? model.chips : [];
         let first = true;
+        if (isSubtrack && chips.length) {
+          const sep = doc.createElement("span");
+          sep.setAttribute("class", "bob-track-card-dek-sep");
+          sep.setAttribute("aria-hidden", "true");
+          if (typeof sep.appendChild === "function" && typeof doc.createTextNode === "function") {
+            sep.appendChild(doc.createTextNode("·"));
+          } else {
+            sep.textContent = "·";
+          }
+          row.appendChild(sep);
+        }
         for (const chip of chips) {
           if (!first) {
             const sep = doc.createElement("span");
@@ -429,6 +462,8 @@ class BobLedgerToolsTrackCardBuildMixin {
       const card = doc.createElement("section");
       card.setAttribute("class", "bob-track-card-surface bob-track-card bob-property-card");
       card.setAttribute(TRACK_CARD_MOUNT_ATTR, model.path);
+      const depth = Array.isArray(model.ancestors) ? model.ancestors.length : 0;
+      if (depth > 0) card.setAttribute("data-track-depth", String(depth));
       try {
         const hue = typeof trackCardAlbumHue === "function" ? trackCardAlbumHue(this, model) : "";
         trackCardApplyHue(card, null, hue);
@@ -446,6 +481,12 @@ class BobLedgerToolsTrackCardBuildMixin {
         onLink: (target, event) => { void this.trackCardOpenPath(target, model.path, event); },
       });
       if (!block) return null;
+      if (depth > 0 && block.tile) {
+        try {
+          block.tile.setAttribute("data-track-depth", String(depth));
+          block.tile.style?.setProperty?.("--bob-track-subtab-offset", `${Math.min(depth, 4) * 0.32}em`);
+        } catch (_) {}
+      }
       // Only the album crumb truncates, with an ellipsis; the kicker never
       // wraps. The crumb is the kicker's one link to the album note.
       try {
@@ -454,10 +495,12 @@ class BobLedgerToolsTrackCardBuildMixin {
           : (typeof block.kicker?.querySelectorAll === "function"
             ? Array.from(block.kicker.querySelectorAll(".bob-property-card-kicker-link"))
             : []);
-        for (const link of kickerLinks) {
+        for (let index = 0; index < kickerLinks.length; index += 1) {
           try {
+            const link = kickerLinks[index];
             const current = typeof link.getAttribute === "function" ? link.getAttribute("class") : link.className;
-            const next = `${current || ""} bob-track-card-kicker-crumb`.trim();
+            const marker = index === 0 ? "bob-track-card-kicker-crumb" : "bob-track-card-kicker-ancestor";
+            const next = `${current || ""} ${marker}`.trim();
             if (typeof link.setAttribute === "function") link.setAttribute("class", next);
             else link.className = next;
           } catch (_) {}

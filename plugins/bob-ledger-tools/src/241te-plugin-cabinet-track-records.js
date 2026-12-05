@@ -134,6 +134,9 @@ function trackRecordsRowEl(doc, row) {
     const item = doc.createElement("div");
     item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
     item.setAttribute("role", "listitem");
+    item.setAttribute("data-kind", row.kind === "section" ? "section" : "record");
+    item.setAttribute("data-depth", String(Number.isInteger(row.depth) ? row.depth : 0));
+    item.setAttribute("data-heading-level", String(Number.isInteger(row.level) ? row.level : 2));
     if (Number.isInteger(row.line)) item.setAttribute("data-source-line", String(row.line));
     if (Number.isInteger(row.occurrence)) item.setAttribute("data-occurrence", String(row.occurrence));
     const button = doc.createElement("button");
@@ -148,7 +151,7 @@ function trackRecordsRowEl(doc, row) {
       open.setAttribute("class", "bob-track-records-open internal-link");
       open.setAttribute("data-href", row.linkText);
       open.setAttribute("href", row.linkText);
-      open.setAttribute("aria-label", `Open ${row.title || "record"} in its source note`);
+      open.setAttribute("aria-label", `Open ${row.title || (row.kind === "section" ? "section" : "record")} in its source note`);
       open.setAttribute("title", `Open ${row.title || "record"}`);
       open.appendChild(doc.createTextNode("↗"));
       item.appendChild(open);
@@ -173,7 +176,8 @@ function trackRecordsScrollReading(container, row, readingScope = null) {
     if (!root || typeof root.querySelectorAll !== "function") return false;
     const want = String(row.title || "").trim().toLocaleLowerCase();
     if (!want) return false;
-    const headings = Array.from(root.querySelectorAll("h2") || []);
+    const level = Number.isInteger(row.level) && row.level >= 2 && row.level <= 6 ? row.level : 2;
+    const headings = Array.from(root.querySelectorAll(`h${level}`) || []);
     const matches = headings.filter((heading) => String(heading.textContent || "").trim().toLocaleLowerCase() === want);
     let heading = Number.isInteger(row.headingIndex) ? headings[row.headingIndex] : null;
     if (!heading || String(heading.textContent || "").trim().toLocaleLowerCase() !== want) {
@@ -185,6 +189,66 @@ function trackRecordsScrollReading(container, row, readingScope = null) {
     return true;
   } catch (_) {}
   return false;
+}
+
+// Rebuild the chapter's outline from source heading levels. A section owns
+// the following deeper headings until a sibling or ancestor heading starts.
+function trackRecordsMemberTree(rows) {
+  try {
+    const root = { children: [] };
+    const sectionStack = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!row || !Number.isInteger(row.level)) continue;
+      if (row.kind === "section") {
+        while (sectionStack.length && sectionStack[sectionStack.length - 1].row.level >= row.level) sectionStack.pop();
+        const node = { row, children: [] };
+        const parent = sectionStack[sectionStack.length - 1] || root;
+        parent.children.push(node);
+        sectionStack.push(node);
+      } else {
+        while (sectionStack.length && sectionStack[sectionStack.length - 1].row.level >= row.level) sectionStack.pop();
+        const parent = sectionStack[sectionStack.length - 1] || root;
+        parent.children.push({ row, children: [] });
+      }
+    }
+    return root.children;
+  } catch (_) {
+    return [];
+  }
+}
+
+function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen) {
+  try {
+    const row = node && node.row ? node.row : null;
+    if (!row) return;
+    if (row.kind === "section") {
+      const group = doc.createElement("div");
+      group.setAttribute("class", "bob-track-records-section");
+      group.setAttribute("data-heading-level", String(row.level || 2));
+      const built = trackRecordsRowEl(doc, row);
+      if (built) {
+        built.item.classList?.add?.("bob-track-records-section-row");
+        built.button.addEventListener?.("click", (event) => onJump(row, event));
+        built.open?.addEventListener?.("click", (event) => onOpen(row, event));
+        group.appendChild(built.item);
+      }
+      const children = Array.isArray(node.children) ? node.children : [];
+      if (children.length) {
+        const nested = doc.createElement("div");
+        nested.setAttribute("class", "bob-track-records-children");
+        nested.setAttribute("role", "list");
+        for (const child of children) trackRecordsAppendMemberNode(nested, doc, child, onJump, onOpen);
+        group.appendChild(nested);
+      }
+      parent.appendChild(group);
+      return;
+    }
+    const built = trackRecordsRowEl(doc, row);
+    if (!built) return;
+    built.button.addEventListener?.("click", (event) => onJump(row, event));
+    built.open?.addEventListener?.("click", (event) => onOpen(row, event));
+    parent.appendChild(built.item);
+  } catch (_) {}
 }
 
 function trackRecordsJumpLive(view, row) {
@@ -202,8 +266,8 @@ function trackRecordsJumpLive(view, row) {
   }
 }
 
-// Build the H2 rows body. Clicking a row scrolls to the section in
-// Reading; in Live Preview it moves the cursor there.
+// Build the Records cabinet as the same nested chapter outline. Clicking a
+// row scrolls to its heading in Reading; in Live Preview it moves the cursor.
 function trackRecordsBuildBody(plugin, options = {}) {
   const doc = options.doc || null;
   const container = options.container || null;
@@ -224,10 +288,7 @@ function trackRecordsBuildBody(plugin, options = {}) {
       empty.appendChild(doc.createTextNode("No record sections yet — sync the album to fill this track."));
       list.appendChild(empty);
     }
-    for (const row of rows) {
-      const built = trackRecordsRowEl(doc, row);
-      if (!built) continue;
-      built.button.addEventListener?.("click", (event) => {
+    const onJump = (row, event) => {
         try { event?.preventDefault?.(); } catch (_) {}
         let reading = false;
         try { reading = view?.getMode?.() === "preview"; } catch (_) {}
@@ -245,14 +306,13 @@ function trackRecordsBuildBody(plugin, options = {}) {
           }
         } catch (_) {}
         trackRecordsScrollReading(container, row, previewScope);
-      });
-      built.open?.addEventListener?.("click", (event) => {
+      };
+    const onOpen = (row, event) => {
         try { event?.preventDefault?.(); } catch (_) {}
         try { event?.stopPropagation?.(); } catch (_) {}
         try { void plugin.trackCardOpenTarget?.({ linkText: row.linkText }, path, event); } catch (_) {}
-      });
-      list.appendChild(built.item);
-    }
+      };
+    for (const node of trackRecordsMemberTree(rows)) trackRecordsAppendMemberNode(list, doc, node, onJump, onOpen);
     container.appendChild(list);
   } catch (_) {}
 }

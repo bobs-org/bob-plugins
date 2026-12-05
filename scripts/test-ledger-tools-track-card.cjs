@@ -260,6 +260,35 @@ test("the title model frames the track from the report item", () => {
   assert.equal(model.heads[1].path, "eat/tracks/category/coffee.md");
 });
 
+test("nested Track Card models link every ancestor and retain a singleton parent ring", () => {
+  const report = trackReport();
+  const entry = report.albumsByStem.get("eat");
+  entry.tracks.items = [
+    { field: "status", value: "root", label: "📚 Root", parent: null, count: 3, path: "eat/tracks/status/root.md", state: "current" },
+    { field: "status", value: "branch", label: "📘 Branch", parent: "root", count: 2, path: "eat/tracks/status/root/branch.md", state: "current" },
+    { field: "status", value: "deep", label: "🧭 Deep", parent: "branch", count: 1, path: "eat/tracks/status/root/branch/deep.md", state: "current" },
+  ];
+  entry.tracks.total = 3;
+  const model = H.trackCardModel({
+    path: "eat/tracks/status/root/branch/deep.md",
+    frontmatter: TRACK_FRONTMATTER,
+    report,
+    ...trackLocalContext(),
+  });
+  assert.deepEqual(model.ancestors, ["root", "branch"]);
+  assert.deepEqual(model.kicker.map((part) => part.text), ["🍽️ Eat", "Status", "📚 Root", "📘 Branch"]);
+  assert.deepEqual(model.kicker.slice(2).map((part) => part.target), [
+    "eat/tracks/status/root.md",
+    "eat/tracks/status/root/branch.md",
+  ]);
+  assert.equal(model.depth, 2);
+  assert.equal(model.parentTrack.path, "eat/tracks/status/root/branch.md");
+  assert.equal(model.ring.position, 1);
+  assert.equal(model.ring.size, 1);
+  assert.equal(model.ring.prev, null);
+  assert.equal(model.ring.next, null);
+});
+
 test("the title model falls back without a report item", () => {
   const report = trackReport();
   report.albumsByStem.get("eat").tracks.items = [];
@@ -674,6 +703,54 @@ test("cabinet rows classify chapter sections by meta-link target at any level", 
   assert.equal(rows[2].depth, 1);
 });
 
+test("Records cabinet rows nest chapter sections around their source records", () => {
+  const report = trackReport();
+  const trackPath = "eat/tracks/status/liked.md";
+  const file = { path: trackPath };
+  const headings = [
+    { heading: "Own record", level: 2, position: { start: { line: 0 } } },
+    { heading: "↓ Status", level: 2, position: { start: { line: 4 } } },
+    { heading: "Child record", level: 3, position: { start: { line: 8 } } },
+    { heading: "↓ Status", level: 3, position: { start: { line: 12 } } },
+    { heading: "Grandchild record", level: 4, position: { start: { line: 16 } } },
+    { heading: "↓ Status", level: 2, position: { start: { line: 20 } } },
+  ];
+  const links = [
+    { link: "eat/a-one", position: { start: { line: 1 } } },
+    { link: "eat/tracks/status/liked/seed", position: { start: { line: 5 } } },
+    { link: "eat/a-two", position: { start: { line: 9 } } },
+    { link: "eat/tracks/status/liked/seed/deep", position: { start: { line: 13 } } },
+    { link: "eat/a-three", position: { start: { line: 17 } } },
+    { link: "eat/tracks/status/liked/other", position: { start: { line: 21 } } },
+  ];
+  const plugin = {
+    ...navPlugin(report),
+    trackCardFrontmatterFor: () => TRACK_FRONTMATTER,
+    trackCardSourceCache: new Map([[trackPath, TRACK_SOURCE]]),
+    app: {
+      vault: { getAbstractFileByPath: (path) => path === trackPath ? file : null },
+      metadataCache: { getFileCache: (candidate) => candidate === file ? { headings, links } : null },
+    },
+  };
+  H.trackRecordsAppliesFor(plugin, { path: trackPath, species: "track", frontmatter: TRACK_FRONTMATTER });
+  const doc = stubDoc();
+  const container = doc.createElement("div");
+  H.trackRecordsBuildBody(plugin, { doc, container, path: trackPath });
+  const hasClass = (node, name) => String(node?.getAttribute?.("class") || "").split(/\s+/).includes(name);
+  const sections = findNodes(container, (node) => hasClass(node, "bob-track-records-section"));
+  assert.equal(sections.length, 3);
+  const outer = sections.find((section) => section.getAttribute("data-heading-level") === "2");
+  const children = findNodes(outer, (node) => hasClass(node, "bob-track-records-children"))[0];
+  const childRecords = findNodes(children, (node) => hasClass(node, "bob-track-records-row")
+    && node.getAttribute("data-kind") === "record");
+  assert.ok(childRecords.some((row) => nodeText(row).includes("Child record")));
+  const nestedSection = sections.find((section) => section.getAttribute("data-heading-level") === "3");
+  assert.equal(findNodes(children, (node) => node === nestedSection).length, 1);
+  const nested = findNodes(nestedSection, (node) => hasClass(node, "bob-track-records-children"))[0];
+  const grandchild = findNodes(nested, (node) => hasClass(node, "bob-track-records-row"))[0];
+  assert.equal(grandchild.getAttribute("data-heading-level"), "4");
+});
+
 test("Reading row jumps use the supplied preview scope for duplicate member headings", () => {
   const calls = [];
   const headings = ["A One", "A One", "a three"].map((text, index) => ({
@@ -691,6 +768,14 @@ test("Reading row jumps use the supplied preview scope for duplicate member head
     headingIndex: 1,
   }, readingScope), true);
   assert.deepEqual(calls, [{ index: 1, options: { block: "start" } }]);
+});
+
+test("Reading section rows scroll to their own H3 heading level", () => {
+  const calls = [];
+  const heading = { tagName: "H3", textContent: "↓ Status", scrollIntoView: () => calls.push("h3") };
+  const readingScope = { isConnected: true, querySelectorAll: (selector) => selector === "h3" ? [heading] : [] };
+  assert.equal(H.trackRecordsScrollReading({ closest: () => null }, { title: "↓ Status", level: 3, occurrence: 1 }, readingScope), true);
+  assert.deepEqual(calls, ["h3"]);
 });
 
 test("Reading row jumps prefer the cabinet's mounted preview over a stale supplied scope", () => {

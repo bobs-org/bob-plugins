@@ -209,17 +209,16 @@ test("tracks cabinet applies to a track and marks its exact choice current", () 
   const doc = new Document();
   const container = doc.createElement("div");
   H.cabinetTracksBuildBody(plugin, { doc, path: "eat/tracks/status/loved.md", container });
-  const current = container.querySelectorAll("a.bob-cabinet-tracks-chip")
+  const current = container.querySelectorAll("a.bob-cabinet-tracks-tree-link")
     .find((chip) => chip.getAttribute("data-href") === "eat/tracks/status/loved.md");
   assert.ok(current);
-  assert.ok(current.classList.contains("is-current"));
-  assert.equal(current.getAttribute("aria-current"), "true");
+  assert.equal(current.getAttribute("data-current"), "true");
+  assert.equal(current.getAttribute("aria-current"), "page");
   assert.ok(current.getAttribute("aria-label").includes("2 records"));
 
-  const empty = container.querySelectorAll("a.bob-cabinet-tracks-chip")
+  const empty = container.querySelectorAll("a.bob-cabinet-tracks-tree-link")
     .find((chip) => chip.getAttribute("data-href") === "eat/tracks/cuisine/burgers.md");
-  assert.ok(empty.classList.contains("is-empty"));
-  assert.ok(!empty.classList.contains("is-current"));
+  assert.equal(empty, undefined, "a Track Card shows only the current field's tree");
 });
 
 test("tracks cabinet flags stale tracks with a sync action", () => {
@@ -267,6 +266,43 @@ test("tracks cabinet body lists field rows with track chip links", () => {
     "eat/tracks/status/loved.md",
     "eat/tracks/cuisine/pizza.md",
   ]);
+});
+
+test("a Track Card Tracks cabinet renders a nested choice tree with its current branch open", () => {
+  const entry = trackEntry();
+  entry.tracks.items = [
+    { field: "status", value: "root", label: "Root", count: 4, path: "eat/tracks/status/root.md", state: "current" },
+    { field: "status", value: "branch", label: "Branch", parent: "root", count: 2, path: "eat/tracks/status/root/branch.md", state: "current" },
+    { field: "status", value: "peer", label: "Peer", parent: "root", count: 1, path: "eat/tracks/status/root/peer.md", state: "current" },
+    { field: "status", value: "deep", label: "Deep", parent: "branch", count: 1, path: "eat/tracks/status/root/branch/deep.md", state: "current" },
+    { field: "status", value: "empty", label: "Empty", parent: "peer", count: 0, path: "eat/tracks/status/root/peer/empty.md", state: "current" },
+  ];
+  const opened = [];
+  const plugin = trackPlugin(entry, {
+    trackCardOpenPath: (target, source) => { opened.push({ target, source }); },
+  });
+  const doc = new Document();
+  const container = doc.createElement("div");
+  H.cabinetTracksBuildBody(plugin, {
+    doc,
+    path: "eat/tracks/status/root/branch/deep.md",
+    container,
+  });
+  const tree = container.querySelector(".bob-cabinet-tracks-choice-tree");
+  assert.ok(tree);
+  assert.equal(tree.getAttribute("data-field"), "status");
+  const branches = container.querySelectorAll("details.bob-cabinet-tracks-branch");
+  const openByChoice = Object.fromEntries(branches.map((details) => [
+    details.closest("li")?.getAttribute("data-choice"), details.getAttribute("open") !== null,
+  ]));
+  assert.deepEqual(openByChoice, { root: true, branch: true, peer: false });
+  const current = container.querySelector('.bob-cabinet-tracks-tree-link[data-current="true"]');
+  assert.equal(current.getAttribute("data-href"), "eat/tracks/status/root/branch/deep.md");
+  assert.equal(current.getAttribute("aria-current"), "page");
+  const empty = container.querySelector('.bob-cabinet-tracks-tree-node[data-choice="empty"] .bob-cabinet-tracks-tree-link');
+  assert.ok(empty.getAttribute("aria-label").includes("0 records"));
+  current.fire("click");
+  assert.deepEqual(opened, [{ target: "eat/tracks/status/root/branch/deep.md", source: "eat/tracks/status/root/branch/deep.md" }]);
 });
 
 test("tracks cabinet body mutes empty values and teaches when off", () => {

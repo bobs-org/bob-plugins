@@ -461,6 +461,7 @@ class BobLedgerToolsPlugin extends Plugin {
       relationLabels: this.relationLabelsApi(),
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
       taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
+      projectLifecycle: this.projectLifecycleApi(), // v1: bob-owned project lifecycle
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),
     });

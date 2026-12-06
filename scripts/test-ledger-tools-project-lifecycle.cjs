@@ -1,0 +1,63 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { helpers } = require("./ledger-tools-harness.cjs");
+
+const report = (overrides = {}) => ({ schema_version: 1, ok: true, command: "cancel", write_images: [], ...overrides });
+
+test("project lifecycle args select preview, cancel, reopen, and settle modes", () => {
+  assert.deepEqual(helpers.projectLifecycleArgs("preview", "team/project"), ["projects", "cancel", "-d", "-f", "json", "--", "team/project"]);
+  assert.deepEqual(helpers.projectLifecycleArgs("cancel", "--strange", { reason: "because -x" }), ["projects", "cancel", "-o", "-f", "json", "-r", "because -x", "--", "--strange"]);
+  assert.deepEqual(helpers.projectLifecycleArgs("reopen", "p", { dryRun: true }), ["projects", "reopen", "-d", "-f", "json", "--", "p"]);
+  assert.deepEqual(helpers.projectLifecycleArgs("reopen", "p"), ["projects", "reopen", "-o", "-f", "json", "--", "p"]);
+  assert.deepEqual(helpers.projectLifecycleArgs("sync"), ["projects", "sync", "-o", "-f", "json"]);
+  assert.equal(helpers.projectLifecycleArgs("preview", "  "), null);
+});
+
+test("project lifecycle decoder preserves bob reports and maps refusals", () => {
+  assert.deepEqual(helpers.projectLifecycleDecodeReport(JSON.stringify(report()), ""), { ok: true, report: report() });
+  const refused = helpers.projectLifecycleDecodeReport(JSON.stringify(report({ ok: false, refusal: { code: "project_missing", message: "missing", hint: "choose another" } })), "");
+  assert.equal(refused.code, "project_missing");
+  assert.equal(refused.detail, "choose another");
+  assert.equal(helpers.projectLifecycleDecodeReport("not json", "update bob").code, "unsupported");
+  assert.equal(helpers.projectLifecycleDecodeReport(JSON.stringify(report({ schema_version: 2 })), "").code, "bad-version");
+  assert.equal(helpers.projectLifecycleDecodeHelp("Usage: bob projects cancel", "", 0).ok, true);
+  assert.equal(helpers.projectLifecycleDecodeHelp("Usage: bob projects list", "", 0).code, "unsupported");
+});
+
+function plugin(spawn, app = { workspace: { iterateAllLeaves: (fn) => fn({ view: { getViewType: () => "markdown", save: async () => {} } }) } }) {
+  return Object.assign(Object.create(helpers.BobLedgerToolsProjectLifecycleMixin.prototype), {
+    projectLifecycleSpawn: spawn,
+    projectLifecycleIsDesktop: () => true,
+    app,
+  });
+}
+
+test("projectLifecycle API is frozen, versioned, caches capability, and saves before writes", async () => {
+  const calls = [];
+  let saved = 0;
+  const p = plugin(async (args, _decode, label) => {
+    calls.push({ args, label });
+    return label.endsWith("--help") ? { ok: true, report: { present: true } } : { ok: true, report: report() };
+  }, { workspace: { iterateAllLeaves: (fn) => fn({ view: { getViewType: () => "markdown", save: async () => { saved++; } } }) } });
+  const api = p.projectLifecycleApi();
+  assert.equal(Object.isFrozen(api), true);
+  assert.equal(api.version, 1);
+  assert.equal((await api.capability()).ok, true);
+  assert.equal((await api.capability()).ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal((await api.preview("p")).ok, true);
+  assert.equal(saved, 0);
+  assert.equal((await api.cancel("p", "reason")).ok, true);
+  assert.equal((await api.reopen("p")).ok, true);
+  assert.equal((await api.settle()).ok, true);
+  assert.equal(saved, 3);
+  assert.deepEqual(calls.slice(1).map((call) => call.args[1]), ["cancel", "cancel", "reopen", "sync"]);
+});
+
+test("project lifecycle refuses mobile calls and prevents writes when editor save fails", async () => {
+  const mobile = Object.create(helpers.BobLedgerToolsProjectLifecycleMixin.prototype);
+  mobile.projectLifecycleIsDesktop = () => false;
+  assert.equal((await mobile.projectLifecycleApi().capability()).code, "desktop_only");
+  const p = plugin(async () => { throw new Error("should not spawn"); }, { workspace: { iterateAllLeaves: (fn) => fn({ view: { getViewType: () => "markdown", save: async () => { throw new Error("no"); } } }) } });
+  assert.equal((await p.projectLifecycleApi().cancel("p")).code, "save-failed");
+});

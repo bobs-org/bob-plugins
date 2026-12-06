@@ -677,6 +677,8 @@ struck links, and unresolved hops stay quiet.
 
 `api.gapNotes` (v1) opens the card for an offer or date+pin: kicker, prompt, neighbour mini-ribbon, USED BEFORE band; the fill chip copies `x=~HHMM`. `Esc`/`Ctrl+[` back out, `q` types, blank `Enter` skips. Saves dry-run then apply twin-guarded; refusals stay inline. `supported()` probes once per session. Rules: [Gap Notes](https://bobs-org.github.io/gap-notes/).
 
+`api.projectLifecycle` delegates to bob.
+
 ## Gap Note prompts
 
 After a Ctrl+Enter close, task-status-cycler asks `offerForLine` for the closed row; a late-close tail opens the card. A range-writing start expansion does the same for the started row, returning the caret on skip. Desktop, today's note only; silent on older bob. Skips remember `{key: minutes}` per session; re-prompt after a full threshold of growth.

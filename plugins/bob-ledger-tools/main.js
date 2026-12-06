@@ -246853,6 +246853,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRelationLabelsMixin,
   BobLedgerToolsTaskMergeMixin,
   BobLedgerToolsTaskRelateMixin,
+  BobLedgerToolsProjectLifecycleMixin,
   BobLedgerToolsTaskSettleMixin,
   BobLedgerToolsTaskSettlePendingMixin,
   BobLedgerToolsNotebooksMixin,

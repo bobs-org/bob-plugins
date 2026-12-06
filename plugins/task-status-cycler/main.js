@@ -3368,6 +3368,27 @@ function getObsidianTaskToggleDocumentPlan(
   );
 }
 
+const CANCELLED_FIELD_RE = /[ \t]*\[cancelled::\s*[^\]\n]*\]/g;
+
+function removeCancelledField(lineText) {
+  return normalizeTaskMetadataSpacing(String(lineText || "").replace(CANCELLED_FIELD_RE, ""));
+}
+
+function addOrReplaceCancelledField(lineText, cancelledDateString) {
+  const cancelledField = `[cancelled:: ${cancelledDateString}]`;
+  const lineWithoutCancelled = removeCancelledField(lineText);
+  const blockIdMatch = lineWithoutCancelled.match(TRAILING_BLOCK_ID_RE);
+
+  if (!blockIdMatch) {
+    return `${lineWithoutCancelled}  ${cancelledField}`;
+  }
+
+  const beforeBlockId = lineWithoutCancelled
+    .slice(0, blockIdMatch.index)
+    .replace(/[ \t]+$/, "");
+  return `${beforeBlockId}  ${cancelledField} ${blockIdMatch[0].trim()}`;
+}
+
 function addOrReplaceCompletionField(lineText, completionDateString) {
   const completionField = `[completion:: ${completionDateString}]`;
   const lineWithoutCompletion = removeCompletionField(lineText);
@@ -3392,12 +3413,16 @@ function rewriteTaskLineForLocalFallback(
   const lineWithNextSymbol = replaceTaskStatusSymbol(lineText, nextSymbol);
 
   let rewritten;
-  if (nextSymbol === "x") {
-    rewritten = addOrReplaceCompletionField(lineWithNextSymbol, completionDateString);
+  if (nextSymbol === "-") {
+    rewritten = addOrReplaceCancelledField(lineWithNextSymbol, completionDateString);
+  } else if (nextSymbol === "x") {
+    rewritten = removeCancelledField(
+      addOrReplaceCompletionField(lineWithNextSymbol, completionDateString),
+    );
   } else if (nextSymbol === " " || nextSymbol === "/") {
-    rewritten = removeCompletionField(lineWithNextSymbol);
+    rewritten = removeCancelledField(removeCompletionField(lineWithNextSymbol));
   } else {
-    rewritten = lineWithNextSymbol;
+    rewritten = removeCancelledField(lineWithNextSymbol);
   }
 
   // Freshness is the last transformation of the line. The stamper itself
@@ -16680,6 +16705,7 @@ function buildSuccessorOfferCloseDescriptors(offers, inputContext = {}, capabili
       completeConsequence: copy.complete,
       cancelConsequence: copy.cancel,
       ...(copy.scopeNote ? { scopeNote: copy.scopeNote } : {}),
+      ...(copy.cancelScopeNote ? { cancelScopeNote: copy.cancelScopeNote } : {}),
       unblocks: simulation.unblocks,
     });
   }
@@ -16710,7 +16736,8 @@ function enrichSuccessorPickerModelWithOfferCloses(model, descriptors, capabilit
   return { ...model, close: { supported: true }, groups };
 }
 // ---- src/089h-successor-offer-close-copy.js ----
-// Shared SV1–SV25 copy for cycler close descriptors.
+// Shared SV1–SV27 copy for cycler close descriptors (bob-cli owns the
+// vectors; this file copies the cancel/project suffix byte for byte).
 
 function successorOfferCloseDisplayFromOffer(offer) {
   const text = String(offer && offer.text || "").trim();
@@ -16802,6 +16829,46 @@ function successorOfferCloseScopeNote(task, context) {
     : `· its ${count} open subtasks stay open`;
 }
 
+function successorOfferCloseSubprojectCount(task, context) {
+  try {
+    const noteTexts = context && context.noteTexts;
+    const noteText = noteTexts instanceof Map ? noteTexts.get(String(task.path || "")) : null;
+    if (typeof noteText !== "string") return 0;
+    const lines = noteText.split(/\r?\n/);
+    if (typeof projectChildCache === "function") {
+      const cache = projectChildCache(lines);
+      if (cache && cache.source === "damaged") return null;
+      if (cache && Array.isArray(cache.rows)) {
+        return cache.rows.filter((row) => row && row.open).length;
+      }
+    }
+    if (typeof projectOpenChildCount === "function") {
+      return projectOpenChildCount(lines, task.line, {});
+    }
+    return 0;
+  } catch (_error) {
+    return 0;
+  }
+}
+
+function successorOfferCloseCancelScopeNote(task, context) {
+  const scope = successorOfferCloseScopeNote(task, context);
+  if (!successorIsProjectTask(task.blockId)) return scope;
+  const open = successorOfferCloseOpenScopeCount(
+    task.path,
+    task.line,
+    task.blockId,
+    context.noteTexts,
+  );
+  const subs = successorOfferCloseSubprojectCount(task, context);
+  if (subs == null) return "";
+  const total = open + subs;
+  if (total <= 0) return "";
+  return total === 1
+    ? `· takes 1 open task with it`
+    : `· takes ${total} open tasks with it`;
+}
+
 function successorOfferCloseConsequences(task, group, simulation) {
   const display = successorOfferCloseTaskDisplay(task);
   const status = successorOfferCloseStatusName(task.status);
@@ -16816,10 +16883,12 @@ function successorOfferCloseConsequences(task, group, simulation) {
   }
   const cancelBase = `⊘ Cancels “${display}” · ${status} → Cancelled`;
   const suffix = String(simulation && simulation.suffix || "");
+  const scopeContext = simulation.context || { noteTexts: new Map() };
   return {
     complete: `${doneBase}${suffix}`,
     cancel: `${cancelBase}${suffix}`,
-    scopeNote: successorOfferCloseScopeNote(task, simulation.context || { noteTexts: new Map() }),
+    scopeNote: successorOfferCloseScopeNote(task, scopeContext),
+    cancelScopeNote: successorOfferCloseCancelScopeNote(task, scopeContext),
   };
 }
 // ---- src/089i-successor-offer-close-apply.js ----
@@ -29500,6 +29569,28 @@ class TaskStatusCyclerCycleSettleMixin {
         : null);
     const cyclePath = cycleFile && cycleFile.path;
     const activePath = cyclePath || "";
+    if (activePath && taskStatus && typeof this.cyclerHandlePrjCycle === "function") {
+      try {
+        if (this.cyclerHandlePrjCycle(editor, view, activePath, taskStatus, nextSymbol) === true) {
+          return true;
+        }
+      } catch (_error) {
+        // Fall through to the local write on helper failure.
+      }
+    }
+    let rescueSource = null;
+    let rescueBlockId = null;
+    try {
+      if (taskStatus && taskStatus.symbol === "-" &&
+        (nextSymbol === " " || nextSymbol === "/" || nextSymbol === "*") &&
+        editor && typeof editor.getValue === "function" &&
+        typeof getTrailingBlockId === "function") {
+        rescueSource = String(editor.getValue() || "");
+        rescueBlockId = getTrailingBlockId(taskStatus.lineText || "");
+      }
+    } catch (_error) {
+      rescueSource = null;
+    }
     const cycleIdentity = cyclePath
       ? closedTaskIdentity(cyclePath, taskStatus.lineText)
       : null;
@@ -29510,7 +29601,7 @@ class TaskStatusCyclerCycleSettleMixin {
     const wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
       settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
     });
-    if (wrote && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
+    if (wrote && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL && nextSymbol !== "-") {
       this.applyBlockedStatusRetirementInEditor(editor, taskStatus.line, this.getTaskLogStamp());
       void this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
     }
@@ -29540,11 +29631,330 @@ class TaskStatusCyclerCycleSettleMixin {
       );
       this.scheduleTaskCycleSettle(editor, cyclePath, identity);
     }
+    if (wrote && rescueSource != null && typeof this.cyclerMaybeRescueAfterLocalWrite === "function") {
+      try {
+        this.cyclerMaybeRescueAfterLocalWrite(rescueSource, taskStatus.line, rescueBlockId);
+      } catch (_error) {
+        // Rescue settle is best-effort; the local reopen stands.
+      }
+    }
     return wrote;
   }
 
   getCountedTaskCycleKeydownDirection(event) {
     return getOptionBracketTaskCycleDirection(event);
+  }
+}
+// ---- src/146-plugin-project-lifecycle.js ----
+// Project lifecycle delegation (project-cancel-takes-its-work, cycler phase).
+// Single-line Alt+[ into Cancelled and Alt+] out of it on a ^prj go through
+// bob's projectLifecycle API. Ranges, transclusions, and rescues settle once
+// through it. Without capability, write locally as today with the fallback
+// notice. The - → x transition stays a local write followed by a settle.
+
+function cyclerIsPrjLineText(lineText) {
+  try {
+    if (typeof getTrailingBlockId !== "function") return false;
+    const id = getTrailingBlockId(String(lineText || ""));
+    return typeof id === "string" && id.toLowerCase() === "prj";
+  } catch (_error) {
+    return false;
+  }
+}
+
+function cyclerIsPrjBlockId(blockId) {
+  return typeof blockId === "string" && blockId.toLowerCase() === "prj";
+}
+
+function cyclerProjectBasename(path) {
+  const text = String(path || "").replace(/\\/g, "/");
+  const base = text.split("/").pop() || text;
+  return base.replace(/\.md$/i, "") || text;
+}
+
+function cyclerPluralize(count, singular, plural) {
+  return count === 1 ? singular : plural;
+}
+
+// Newest Cancel Log entry for the task at `line`: the first list item under
+// the direct-child ❌ **CANCEL LOG** header. Returns the entry text or null.
+function cyclerNewestCancelLogEntry(sourceText, line) {
+  try {
+    const lines = String(sourceText || "").split(/\r?\n/);
+    if (!Number.isInteger(line) || line < 0 || line >= lines.length) return null;
+    const taskIndent = (String(lines[line]).match(/^[ \t]*/) || [""])[0].length;
+    let header = -1;
+    for (let index = line + 1; index < lines.length; index += 1) {
+      const text = String(lines[index] || "");
+      if (!text.trim()) continue;
+      const indent = (text.match(/^[ \t]*/) || [""])[0].length;
+      if (indent <= taskIndent && /^\s*[-*+]/.test(text)) break;
+      if (indent <= taskIndent) break;
+      if (text.includes("❌") && text.includes("CANCEL LOG")) {
+        header = index;
+        break;
+      }
+      if (indent === taskIndent + 1 && /^\s*[-*+]\s+\S/.test(text) && !text.includes("CANCEL LOG")) {
+        break;
+      }
+    }
+    if (header === -1) return null;
+    const headerIndent = (String(lines[header]).match(/^[ \t]*/) || [""])[0].length;
+    for (let index = header + 1; index < lines.length; index += 1) {
+      const text = String(lines[index] || "");
+      if (!text.trim()) continue;
+      const indent = (text.match(/^[ \t]*/) || [""])[0].length;
+      if (indent <= headerIndent) return null;
+      if (/^\s*[-*+]\s+/.test(text)) return text;
+      return null;
+    }
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function cyclerProjectGlyphInfo(entryText) {
+  const text = String(entryText || "");
+  if (!text.includes("📁")) return null;
+  if (!text.includes("project canceled")) return null;
+  const link = text.match(/\[\[([^\]]+)\]\]/);
+  let project = null;
+  if (link) {
+    const inner = String(link[1] || "");
+    const pipe = inner.indexOf("|");
+    const alias = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
+    const target = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
+    const note = target.split("#")[0].trim();
+    const stem = note.split("/").pop() || note;
+    project = alias || stem.replace(/\.md$/i, "") || null;
+  }
+  return { entry: text, project };
+}
+
+function cyclerRescueGlyphInfo(sourceText, line) {
+  const entry = cyclerNewestCancelLogEntry(sourceText, line);
+  if (!entry) return null;
+  return cyclerProjectGlyphInfo(entry);
+}
+
+function cyclerFormatCancelNotice(report) {
+  const project = (report && report.project && report.project.name) || "project";
+  const cascade = (report && report.cascade) || {};
+  const tasks = Number(cascade.tasks) || 0;
+  const parts = [`⊘ Cancelled ${project} · ${tasks} ${cyclerPluralize(tasks, "task", "tasks")} with it`, "Alt+] on ^prj restores them"];
+  const inProgress = Number(cascade.in_progress) || 0;
+  const next = Number(cascade.next) || 0;
+  const subs = Array.isArray(cascade.subprojects) ? cascade.subprojects.length : (Number(cascade.subprojects) || 0);
+  if (inProgress > 0) parts.push(`${inProgress} In Progress`);
+  if (next > 0) parts.push(`${next} Next`);
+  if (subs > 0) parts.push(`${subs} ${cyclerPluralize(subs, "sub-project", "sub-projects")}`);
+  return parts.join(" · ");
+}
+
+function cyclerFormatReopenNotice(report) {
+  const project = (report && report.project && report.project.name) || "project";
+  const restore = (report && report.restore) || {};
+  const tasks = Number(restore.tasks) || 0;
+  const still = Number(restore.still_blocked) || 0;
+  let text = `↺ Reopened ${project} · ${tasks} ${cyclerPluralize(tasks, "task", "tasks")} restored`;
+  if (still > 0) text += ` · ${still} still Blocked`;
+  return text;
+}
+
+function cyclerShowNoticeText(text) {
+  try {
+    new Notice(String(text || ""));
+  } catch (_error) {
+    // Notices are best-effort in headless tests.
+  }
+}
+
+class TaskStatusCyclerProjectLifecycleMixin {
+  cyclerProjectLifecycleApi() {
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const holder = plugins && plugins["bob-ledger-tools"];
+      const api = holder && holder.api && holder.api.projectLifecycle;
+      if (!api || api.version !== 1) return null;
+      if (typeof api.cancel !== "function" || typeof api.reopen !== "function" ||
+        typeof api.settle !== "function" || typeof api.capability !== "function") return null;
+      return api;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async cyclerProjectCapability() {
+    const api = this.cyclerProjectLifecycleApi();
+    if (!api) return { ok: false, code: "unsupported" };
+    try {
+      return await api.capability();
+    } catch (_error) {
+      return { ok: false, code: "failed" };
+    }
+  }
+
+  cyclerShowLifecycleFailure(result, fallback) {
+    const message = result && (result.message || (result.refusal && result.refusal.message)) || "";
+    const detail = result && (result.detail || (result.refusal && result.refusal.hint)) || "";
+    const text = [message, detail].filter(Boolean).join(" · ") || fallback;
+    cyclerShowNoticeText(text);
+  }
+
+  async cyclerSettleProjectsQuiet() {
+    const api = this.cyclerProjectLifecycleApi();
+    // Without the versioned API there is nothing to settle through; the
+    // fallback notice already told the user the cascade follows on sync.
+    if (!api) return { ok: false, code: "unsupported", silent: true };
+    let result = null;
+    try {
+      result = await api.settle();
+    } catch (_error) {
+      result = { ok: false, code: "failed" };
+    }
+    if (!result || result.ok !== true) {
+      this.cyclerShowLifecycleFailure(result, "Project settle failed · run bob projects sync");
+    }
+    return result || { ok: false, code: "failed" };
+  }
+
+  async cyclerCancelPrjFlow(activePath) {
+    const api = this.cyclerProjectLifecycleApi();
+    const project = cyclerProjectBasename(activePath);
+    // No versioned API (older ledger-tools, mobile, or missing plugin):
+    // the caller falls back to the local write with the fallback notice.
+    if (!api) {
+      return { ok: false, code: "unsupported", project, fallback: true };
+    }
+    let capability = null;
+    try {
+      capability = await api.capability();
+    } catch (_error) {
+      capability = { ok: false, code: "failed", fallback: true };
+    }
+    if (!capability || capability.ok !== true) {
+      return { ok: false, code: (capability && capability.code) || "unsupported", capability, project, fallback: true };
+    }
+    try {
+      return await api.cancel(activePath, "");
+    } catch (_error) {
+      return { ok: false, code: "failed", project };
+    }
+  }
+
+  async cyclerReopenPrjFlow(activePath) {
+    const api = this.cyclerProjectLifecycleApi();
+    const project = cyclerProjectBasename(activePath);
+    // No versioned API (older ledger-tools, mobile, or missing plugin):
+    // the caller falls back to the local write with the fallback notice.
+    if (!api) {
+      return { ok: false, code: "unsupported", project, fallback: true };
+    }
+    let capability = null;
+    try {
+      capability = await api.capability();
+    } catch (_error) {
+      capability = { ok: false, code: "failed", fallback: true };
+    }
+    if (!capability || capability.ok !== true) {
+      return { ok: false, code: (capability && capability.code) || "unsupported", capability, project, fallback: true };
+    }
+    try {
+      return await api.reopen(activePath);
+    } catch (_error) {
+      return { ok: false, code: "failed", project };
+    }
+  }
+
+  // Single-line ^prj cycle entry: returns true when the transition is a
+  // project-lifecycle gesture (^prj into Cancelled, ^prj out of Cancelled to
+  // an open lane, or ^prj rescue). The caller must return true without any
+  // further local write. Bob and fallback writes happen inside.
+  cyclerHandlePrjCycle(editor, view, activePath, taskStatus, nextSymbol) {
+    if (!taskStatus || !activePath) return false;
+    const lineText = taskStatus.lineText || "";
+    if (!cyclerIsPrjLineText(lineText)) return false;
+    const source = taskStatus.symbol;
+    const intoCancelled = nextSymbol === "-";
+    const outOfCancelled = source === "-" && (nextSymbol === " " || nextSymbol === "/" || nextSymbol === "*");
+    const doneFromCancelled = source === "-" && nextSymbol === "x";
+    if (!intoCancelled && !outOfCancelled && !doneFromCancelled) return false;
+    void (async () => {
+      if (doneFromCancelled) {
+        const wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
+          settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
+        });
+        if (wrote) {
+          const identity = this.taskSettleIdentityAtEditorLine(editor, taskStatus.line);
+          if (identity) this.scheduleTaskCycleSettle(editor, activePath, identity);
+          await this.cyclerSettleProjectsQuiet();
+        }
+        return;
+      }
+      if (intoCancelled) {
+        const result = await this.cyclerCancelPrjFlow(activePath);
+        if (result && result.ok === true && result.report) {
+          cyclerShowNoticeText(cyclerFormatCancelNotice(result.report));
+          return;
+        }
+        if (result && result.fallback) {
+          const wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
+            settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
+          });
+          if (wrote) {
+            const identity = this.taskSettleIdentityAtEditorLine(editor, taskStatus.line);
+            if (identity) this.scheduleTaskCycleSettle(editor, activePath, identity);
+          }
+          const project = (result && result.project) || cyclerProjectBasename(activePath);
+          cyclerShowNoticeText(`⊘ Cancelled ${project} locally · its open tasks follow on the next projects sync`);
+          return;
+        }
+        this.cyclerShowLifecycleFailure(result, "Project cancel failed · run bob projects sync");
+        return;
+      }
+      if (outOfCancelled) {
+        const result = await this.cyclerReopenPrjFlow(activePath);
+        if (result && result.ok === true && result.report) {
+          cyclerShowNoticeText(cyclerFormatReopenNotice(result.report));
+          return;
+        }
+        if (result && result.fallback) {
+          const wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
+            settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
+          });
+          if (wrote) {
+            const identity = this.taskSettleIdentityAtEditorLine(editor, taskStatus.line);
+            if (identity) this.scheduleTaskCycleSettle(editor, activePath, identity);
+          }
+          const project = (result && result.project) || cyclerProjectBasename(activePath);
+          cyclerShowNoticeText(`↺ Reopened ${project} locally · its tasks follow on the next projects sync`);
+          return;
+        }
+        this.cyclerShowLifecycleFailure(result, "Project reopen failed · run bob projects sync");
+      }
+    })().catch(() => undefined);
+    return true;
+  }
+
+  // Non-^prj rescue: Alt+] reopening a row whose newest Cancel Log entry is
+  // Bob's 📁 cascade entry. The local write already landed; settle once so
+  // the sync clears the residue, then show the rescue nudge.
+  cyclerMaybeRescueAfterLocalWrite(sourceText, line, blockId) {
+    if (cyclerIsPrjBlockId(blockId)) return false;
+    let info = null;
+    try {
+      info = cyclerRescueGlyphInfo(sourceText, line);
+    } catch (_error) {
+      info = null;
+    }
+    if (!info) return false;
+    void (async () => {
+      await this.cyclerSettleProjectsQuiet();
+      const project = info.project || "its project";
+      cyclerShowNoticeText(`Reopened inside canceled ${project} · move it out (Ctrl+Shift+M) or reopen the project`);
+    })().catch(() => undefined);
+    return true;
   }
 }
 // ---- src/150-plugin-commands.js ----
@@ -30138,6 +30548,8 @@ class TaskStatusCyclerCommandsMixin {
     // `cycler_polish`: identities cycled into Done/Cancelled, finalized as
     // one batch after the loop (Done links, Cancelled recovers only).
     const cycleClosed = [];
+    let rangePrjLifecycleChanged = false;
+    let rangePrjCancelled = false;
 
     // Pomodoro Task Link lines never range-cycle: a counted range starting on
     // one delegates wholesale in the dispatch above, and ranges starting
@@ -30267,8 +30679,22 @@ class TaskStatusCyclerCommandsMixin {
 
         if (wrote) {
           changed = true;
+          try {
+            const rangeBlockId = typeof getTrailingBlockId === "function"
+              ? getTrailingBlockId(lineText)
+              : null;
+            if (typeof rangeBlockId === "string" && rangeBlockId.toLowerCase() === "prj" &&
+              (nextSymbol === "-" || taskStatus.symbol === "-")) {
+              rangePrjLifecycleChanged = true;
+              if (nextSymbol === "-") rangePrjCancelled = true;
+            } else if (nextSymbol === "-" && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
+              rangePrjCancelled = true;
+            }
+          } catch (_error) {
+            // Project-lifecycle tracking is best-effort; the local write stands.
+          }
           const changedLine = editorLineFor(line);
-          if (taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
+          if (taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL && nextSymbol !== "-") {
             this.applyBlockedStatusRetirementInEditor(editor, editorLineFor(line), rangeStampText);
           }
           // Retiring a Blocked schedule rewrites this row (and may insert a
@@ -30365,6 +30791,16 @@ class TaskStatusCyclerCommandsMixin {
           resolvedTarget.taskStatus.symbol,
           direction,
         );
+        try {
+          const targetBlockId = resolvedTarget && resolvedTarget.blockId;
+          if (typeof targetBlockId === "string" && targetBlockId.toLowerCase() === "prj" &&
+            (targetNext === "-" || resolvedTarget.taskStatus.symbol === "-")) {
+            rangePrjLifecycleChanged = true;
+            if (targetNext === "-") rangePrjCancelled = true;
+          }
+        } catch (_error) {
+          // Project-lifecycle tracking is best-effort; the local write stands.
+        }
         if (activePath && (targetNext === "x" || targetNext === "-")) {
           const identity = closedTaskIdentity(
             resolvedTarget.file.path,
@@ -30399,7 +30835,7 @@ class TaskStatusCyclerCommandsMixin {
       );
     }
 
-    if (changed && activePath) {
+    if (changed && activePath && !rangePrjLifecycleChanged && !rangePrjCancelled) {
       void this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
     }
 
@@ -30419,6 +30855,10 @@ class TaskStatusCyclerCommandsMixin {
         activePath,
         cycleSettleIdentities[0],
       );
+    }
+
+    if (rangePrjLifecycleChanged && activePath) {
+      void this.cyclerSettleProjectsQuiet();
     }
 
     return changed;
@@ -31314,7 +31754,7 @@ class TaskStatusCyclerCompletionMixin {
       },
     );
 
-    if (wrote && sourceSymbol === BLOCKED_TASK_STATUS_SYMBOL) {
+    if (wrote && sourceSymbol === BLOCKED_TASK_STATUS_SYMBOL && nextSymbol !== "-") {
       await this.applyBlockedStatusRetirementToTranscludedTarget(resolvedTarget, context);
       const targetPath = resolvedTarget.file && resolvedTarget.file.path;
       if (targetPath) {
@@ -31326,6 +31766,24 @@ class TaskStatusCyclerCompletionMixin {
           sameNote ? context && context.editor : null,
           targetPath,
         );
+      }
+    }
+
+    if (wrote && typeof this.cyclerSettleProjectsQuiet === "function") {
+      try {
+        const targetBlockId = resolvedTarget && resolvedTarget.blockId;
+        const isPrjTarget = typeof targetBlockId === "string" && targetBlockId.toLowerCase() === "prj";
+        if (isPrjTarget && (nextSymbol === "-" || sourceSymbol === "-")) {
+          void this.cyclerSettleProjectsQuiet();
+        } else if (!isPrjTarget && sourceSymbol === "-" &&
+          (nextSymbol === " " || nextSymbol === "/" || nextSymbol === "*") &&
+          typeof this.cyclerMaybeRescueAfterLocalWrite === "function" &&
+          resolvedTarget && typeof resolvedTarget.sourceText === "string") {
+          this.cyclerMaybeRescueAfterLocalWrite(
+            resolvedTarget.sourceText, resolvedTarget.line, targetBlockId);
+        }
+      } catch (_error) {
+        // Project settle and rescue are best-effort; the local write stands.
       }
     }
 
@@ -45778,6 +46236,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerCloseSettleMixin,
   TaskStatusCyclerStructureSettleMixin,
   TaskStatusCyclerCycleSettleMixin,
+  TaskStatusCyclerProjectLifecycleMixin,
   TaskStatusCyclerCommandsMixin,
   TaskStatusCyclerCompletionMixin,
   TaskStatusCyclerMovedNoticeMixin,
@@ -46187,6 +46646,15 @@ module.exports.helpers = {
   normalizeVimRepeat,
   gapNoteCloseLedgerApi,
   promoteLineToObsidianTask,
+  removeCancelledField,
+  addOrReplaceCancelledField,
+  cyclerIsPrjLineText,
+  cyclerIsPrjBlockId,
+  cyclerNewestCancelLogEntry,
+  cyclerProjectGlyphInfo,
+  cyclerRescueGlyphInfo,
+  cyclerFormatCancelNotice,
+  cyclerFormatReopenNotice,
   removeCompletionField,
   removeTextRanges,
   replaceLineInSourceText,

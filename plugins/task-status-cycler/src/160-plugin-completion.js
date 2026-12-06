@@ -800,7 +800,7 @@ class TaskStatusCyclerCompletionMixin {
       },
     );
 
-    if (wrote && sourceSymbol === BLOCKED_TASK_STATUS_SYMBOL) {
+    if (wrote && sourceSymbol === BLOCKED_TASK_STATUS_SYMBOL && nextSymbol !== "-") {
       await this.applyBlockedStatusRetirementToTranscludedTarget(resolvedTarget, context);
       const targetPath = resolvedTarget.file && resolvedTarget.file.path;
       if (targetPath) {
@@ -812,6 +812,24 @@ class TaskStatusCyclerCompletionMixin {
           sameNote ? context && context.editor : null,
           targetPath,
         );
+      }
+    }
+
+    if (wrote && typeof this.cyclerSettleProjectsQuiet === "function") {
+      try {
+        const targetBlockId = resolvedTarget && resolvedTarget.blockId;
+        const isPrjTarget = typeof targetBlockId === "string" && targetBlockId.toLowerCase() === "prj";
+        if (isPrjTarget && (nextSymbol === "-" || sourceSymbol === "-")) {
+          void this.cyclerSettleProjectsQuiet();
+        } else if (!isPrjTarget && sourceSymbol === "-" &&
+          (nextSymbol === " " || nextSymbol === "/" || nextSymbol === "*") &&
+          typeof this.cyclerMaybeRescueAfterLocalWrite === "function" &&
+          resolvedTarget && typeof resolvedTarget.sourceText === "string") {
+          this.cyclerMaybeRescueAfterLocalWrite(
+            resolvedTarget.sourceText, resolvedTarget.line, targetBlockId);
+        }
+      } catch (_error) {
+        // Project settle and rescue are best-effort; the local write stands.
       }
     }
 

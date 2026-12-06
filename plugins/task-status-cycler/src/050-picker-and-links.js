@@ -562,6 +562,27 @@ function getObsidianTaskToggleDocumentPlan(
   );
 }
 
+const CANCELLED_FIELD_RE = /[ \t]*\[cancelled::\s*[^\]\n]*\]/g;
+
+function removeCancelledField(lineText) {
+  return normalizeTaskMetadataSpacing(String(lineText || "").replace(CANCELLED_FIELD_RE, ""));
+}
+
+function addOrReplaceCancelledField(lineText, cancelledDateString) {
+  const cancelledField = `[cancelled:: ${cancelledDateString}]`;
+  const lineWithoutCancelled = removeCancelledField(lineText);
+  const blockIdMatch = lineWithoutCancelled.match(TRAILING_BLOCK_ID_RE);
+
+  if (!blockIdMatch) {
+    return `${lineWithoutCancelled}  ${cancelledField}`;
+  }
+
+  const beforeBlockId = lineWithoutCancelled
+    .slice(0, blockIdMatch.index)
+    .replace(/[ \t]+$/, "");
+  return `${beforeBlockId}  ${cancelledField} ${blockIdMatch[0].trim()}`;
+}
+
 function addOrReplaceCompletionField(lineText, completionDateString) {
   const completionField = `[completion:: ${completionDateString}]`;
   const lineWithoutCompletion = removeCompletionField(lineText);
@@ -586,12 +607,16 @@ function rewriteTaskLineForLocalFallback(
   const lineWithNextSymbol = replaceTaskStatusSymbol(lineText, nextSymbol);
 
   let rewritten;
-  if (nextSymbol === "x") {
-    rewritten = addOrReplaceCompletionField(lineWithNextSymbol, completionDateString);
+  if (nextSymbol === "-") {
+    rewritten = addOrReplaceCancelledField(lineWithNextSymbol, completionDateString);
+  } else if (nextSymbol === "x") {
+    rewritten = removeCancelledField(
+      addOrReplaceCompletionField(lineWithNextSymbol, completionDateString),
+    );
   } else if (nextSymbol === " " || nextSymbol === "/") {
-    rewritten = removeCompletionField(lineWithNextSymbol);
+    rewritten = removeCancelledField(removeCompletionField(lineWithNextSymbol));
   } else {
-    rewritten = lineWithNextSymbol;
+    rewritten = removeCancelledField(lineWithNextSymbol);
   }
 
   // Freshness is the last transformation of the line. The stamper itself

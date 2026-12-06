@@ -149,6 +149,15 @@ test("SV1–SV7, SV17–SV18, and SV25 use the canonical close, project, and sco
   assert.equal(plural.descriptor.scopeNote, "· its 2 open subtasks stay open");
 });
 
+test("SV27 project cancel copy takes open tasks and sub-projects with it", () => {
+  const vector = vectors.cases.find((entry) => entry.id === "SV27");
+  assert.ok(vector, "SV27 exists in the shared vectors");
+  const { descriptor } = descriptorFor(vector);
+  assert.ok(descriptor, "SV27");
+  assert.equal(descriptor.scopeNote, vector.expected.scope_note, "SV27 stays-open note");
+  assert.equal(descriptor.cancelScopeNote, vector.expected.cancel_scope_note, "SV27 cancel suffix");
+});
+
 test("the scope note counts only real #task subtasks and project tasks, never requirements", () => {
   const subtasks = [
     "- [ ] #task Owner ^owner",

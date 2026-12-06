@@ -1,4 +1,5 @@
-// Shared SV1–SV25 copy for cycler close descriptors.
+// Shared SV1–SV27 copy for cycler close descriptors (bob-cli owns the
+// vectors; this file copies the cancel/project suffix byte for byte).
 
 function successorOfferCloseDisplayFromOffer(offer) {
   const text = String(offer && offer.text || "").trim();
@@ -90,6 +91,46 @@ function successorOfferCloseScopeNote(task, context) {
     : `· its ${count} open subtasks stay open`;
 }
 
+function successorOfferCloseSubprojectCount(task, context) {
+  try {
+    const noteTexts = context && context.noteTexts;
+    const noteText = noteTexts instanceof Map ? noteTexts.get(String(task.path || "")) : null;
+    if (typeof noteText !== "string") return 0;
+    const lines = noteText.split(/\r?\n/);
+    if (typeof projectChildCache === "function") {
+      const cache = projectChildCache(lines);
+      if (cache && cache.source === "damaged") return null;
+      if (cache && Array.isArray(cache.rows)) {
+        return cache.rows.filter((row) => row && row.open).length;
+      }
+    }
+    if (typeof projectOpenChildCount === "function") {
+      return projectOpenChildCount(lines, task.line, {});
+    }
+    return 0;
+  } catch (_error) {
+    return 0;
+  }
+}
+
+function successorOfferCloseCancelScopeNote(task, context) {
+  const scope = successorOfferCloseScopeNote(task, context);
+  if (!successorIsProjectTask(task.blockId)) return scope;
+  const open = successorOfferCloseOpenScopeCount(
+    task.path,
+    task.line,
+    task.blockId,
+    context.noteTexts,
+  );
+  const subs = successorOfferCloseSubprojectCount(task, context);
+  if (subs == null) return "";
+  const total = open + subs;
+  if (total <= 0) return "";
+  return total === 1
+    ? `· takes 1 open task with it`
+    : `· takes ${total} open tasks with it`;
+}
+
 function successorOfferCloseConsequences(task, group, simulation) {
   const display = successorOfferCloseTaskDisplay(task);
   const status = successorOfferCloseStatusName(task.status);
@@ -104,9 +145,11 @@ function successorOfferCloseConsequences(task, group, simulation) {
   }
   const cancelBase = `⊘ Cancels “${display}” · ${status} → Cancelled`;
   const suffix = String(simulation && simulation.suffix || "");
+  const scopeContext = simulation.context || { noteTexts: new Map() };
   return {
     complete: `${doneBase}${suffix}`,
     cancel: `${cancelBase}${suffix}`,
-    scopeNote: successorOfferCloseScopeNote(task, simulation.context || { noteTexts: new Map() }),
+    scopeNote: successorOfferCloseScopeNote(task, scopeContext),
+    cancelScopeNote: successorOfferCloseCancelScopeNote(task, scopeContext),
   };
 }

@@ -62,6 +62,7 @@
   "143-plugin-close-settle.js",
   "144-plugin-structure-settle.js",
   "145-plugin-cycle-settle.js",
+  "146-plugin-project-lifecycle.js",
   "150-plugin-commands.js",
   "160-plugin-completion.js",
   "160a-plugin-moved-notice.js",

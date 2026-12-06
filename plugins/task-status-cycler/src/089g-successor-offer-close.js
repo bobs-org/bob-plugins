@@ -480,6 +480,7 @@ function buildSuccessorOfferCloseDescriptors(offers, inputContext = {}, capabili
       completeConsequence: copy.complete,
       cancelConsequence: copy.cancel,
       ...(copy.scopeNote ? { scopeNote: copy.scopeNote } : {}),
+      ...(copy.cancelScopeNote ? { cancelScopeNote: copy.cancelScopeNote } : {}),
       unblocks: simulation.unblocks,
     });
   }

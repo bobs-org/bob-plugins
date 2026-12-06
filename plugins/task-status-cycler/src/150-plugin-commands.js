@@ -588,6 +588,8 @@ class TaskStatusCyclerCommandsMixin {
     // `cycler_polish`: identities cycled into Done/Cancelled, finalized as
     // one batch after the loop (Done links, Cancelled recovers only).
     const cycleClosed = [];
+    let rangePrjLifecycleChanged = false;
+    let rangePrjCancelled = false;
 
     // Pomodoro Task Link lines never range-cycle: a counted range starting on
     // one delegates wholesale in the dispatch above, and ranges starting
@@ -717,8 +719,22 @@ class TaskStatusCyclerCommandsMixin {
 
         if (wrote) {
           changed = true;
+          try {
+            const rangeBlockId = typeof getTrailingBlockId === "function"
+              ? getTrailingBlockId(lineText)
+              : null;
+            if (typeof rangeBlockId === "string" && rangeBlockId.toLowerCase() === "prj" &&
+              (nextSymbol === "-" || taskStatus.symbol === "-")) {
+              rangePrjLifecycleChanged = true;
+              if (nextSymbol === "-") rangePrjCancelled = true;
+            } else if (nextSymbol === "-" && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
+              rangePrjCancelled = true;
+            }
+          } catch (_error) {
+            // Project-lifecycle tracking is best-effort; the local write stands.
+          }
           const changedLine = editorLineFor(line);
-          if (taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
+          if (taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL && nextSymbol !== "-") {
             this.applyBlockedStatusRetirementInEditor(editor, editorLineFor(line), rangeStampText);
           }
           // Retiring a Blocked schedule rewrites this row (and may insert a
@@ -815,6 +831,16 @@ class TaskStatusCyclerCommandsMixin {
           resolvedTarget.taskStatus.symbol,
           direction,
         );
+        try {
+          const targetBlockId = resolvedTarget && resolvedTarget.blockId;
+          if (typeof targetBlockId === "string" && targetBlockId.toLowerCase() === "prj" &&
+            (targetNext === "-" || resolvedTarget.taskStatus.symbol === "-")) {
+            rangePrjLifecycleChanged = true;
+            if (targetNext === "-") rangePrjCancelled = true;
+          }
+        } catch (_error) {
+          // Project-lifecycle tracking is best-effort; the local write stands.
+        }
         if (activePath && (targetNext === "x" || targetNext === "-")) {
           const identity = closedTaskIdentity(
             resolvedTarget.file.path,
@@ -849,7 +875,7 @@ class TaskStatusCyclerCommandsMixin {
       );
     }
 
-    if (changed && activePath) {
+    if (changed && activePath && !rangePrjLifecycleChanged && !rangePrjCancelled) {
       void this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
     }
 
@@ -869,6 +895,10 @@ class TaskStatusCyclerCommandsMixin {
         activePath,
         cycleSettleIdentities[0],
       );
+    }
+
+    if (rangePrjLifecycleChanged && activePath) {
+      void this.cyclerSettleProjectsQuiet();
     }
 
     return changed;

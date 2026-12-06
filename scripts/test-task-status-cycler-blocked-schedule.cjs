@@ -374,7 +374,7 @@ test("retirement stays a no-op for shapes that are not proof of a blocking date"
   }
 });
 
-test("cycling Blocked backward to Cancelled retires the date and logs, matching forward", () => {
+test("cycling Blocked backward to Cancelled keeps the date and stamps cancelled instead of retiring", () => {
   const editor = createTextEditor(
     ["- [?] #task Ship it [scheduled:: 2026-08-20] ^ship", "\t- 🗓️ **SCHEDULE LOG**"].join(
       "\n",
@@ -384,6 +384,7 @@ test("cycling Blocked backward to Cancelled retires the date and logs, matching 
   const plugin = new TaskStatusCyclerPlugin();
   plugin.app = { commands: { commands: {}, executeCommandById: () => false } };
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getCompletionDateString = () => "2026-08-17";
   plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const view = Object.assign(new MarkdownView(), { editor, file: { path: "Tasks.md" } });
 
@@ -391,9 +392,8 @@ test("cycling Blocked backward to Cancelled retires the date and logs, matching 
   assert.equal(
     editor.getValue(),
     [
-      "- [-] #task Ship it ^ship",
+      "- [-] #task Ship it [scheduled:: 2026-08-20]  [cancelled:: 2026-08-17] ^ship",
       "\t- 🗓️ **SCHEDULE LOG**",
-      "\t\t- *2026-08-17 14:32 · 2026-08-20 → 2026-08-17* — 🔓 unblocked by hand",
     ].join("\n"),
   );
 });
@@ -814,7 +814,7 @@ test("Alt+] recovers a resident whose own closed cross-note prerequisite was the
   );
 });
 
-test("Alt+[ on a [?] ^prj to Cancelled recovers tagged residents", async () => {
+test("Alt+[ on a [?] ^prj to Cancelled leaves tagged residents for the cascade", async () => {
   const source = [
     "---",
     'type: "[[project]]"',
@@ -827,6 +827,7 @@ test("Alt+[ on a [?] ^prj to Cancelled recovers tagged residents", async () => {
   const editor = createTextEditor(source, { line: 4, ch: 4 });
   const plugin = new TaskStatusCyclerPlugin();
   plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getCompletionDateString = () => "2026-08-17";
   plugin.getTaskLogStamp = () => "2026-08-17 14:32";
   const { view } = attachActiveMarkdownView(
     plugin,
@@ -841,10 +842,13 @@ test("Alt+[ on a [?] ^prj to Cancelled recovers tagged residents", async () => {
   await flushAsyncActions();
 
   const text = editor.getValue();
-  assert.match(text, /^- \[-\] #task #prj Launch \^prj$/m);
   assert.match(
     text,
-    /^- \[ \] #task Resident \[fresh:: 2026-08-01\] \[unblocked:: 2026-08-17\] \^resident$/m,
+    /^- \[-\] #task #prj Launch \[scheduled:: 2026-08-20\] {2}\[cancelled:: 2026-08-17\] \^prj$/m,
+  );
+  assert.match(
+    text,
+    /^- \[\?\] #task Resident \[fresh:: 2026-08-01\] #prj_is_blocked \^resident$/m,
   );
 });
 

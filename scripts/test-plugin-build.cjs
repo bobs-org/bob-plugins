@@ -156,6 +156,27 @@ test("missing and omitted fragments are rejected read-only", async (t) => {
   });
 });
 
+test("uninstalled mixin classes are rejected until an install fragment lists them", async () => {
+  const { buildPlugins } = await builderModule;
+  const files = {
+    "orphan-mixin.js": "class OrphanMixin {}\n",
+    "install-methods.js": "const mixins = [];\n",
+  };
+  const repo = fixture(files, ["orphan-mixin.js", "install-methods.js"]);
+  assertCheckFailureIsReadOnly(
+    buildPlugins,
+    repo.root,
+    repo.outputPath,
+    /\[fixture-plugin\] mixin classes no install fragment lists: OrphanMixin \(src\/orphan-mixin.js\)/,
+  );
+  writeFileSync(
+    path.join(repo.srcRoot, "install-methods.js"),
+    "const mixins = [OrphanMixin];\n",
+  );
+  quiet(() => buildPlugins(repo.root));
+  assert.equal(existsSync(repo.outputPath), true);
+});
+
 test("escaping fragment symlinks are rejected read-only", async (t) => {
   const { buildPlugins } = await builderModule;
   const repo = fixture({});

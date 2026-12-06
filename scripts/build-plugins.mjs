@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -177,13 +177,34 @@ function validatePlugin(root, pluginId) {
       throw new Error(`[${pluginId}] src/${fragmentPath} has ${lineCount} lines; limit is ${MAX_FRAGMENT_LINES}`);
     }
     syntaxCheck(text, `[${pluginId}] src/${fragmentPath}`, absolutePath);
-    fragments.push({ path: fragmentPath, bytes });
+    fragments.push({ path: fragmentPath, bytes, text });
   }
 
   const discovered = sourceJavaScriptPaths(srcRoot, srcReal, pluginId);
   const omitted = discovered.filter((path) => !seen.has(path));
   if (omitted.length) {
     throw new Error(`[${pluginId}] src/ JavaScript fragments omitted from manifest: ${omitted.map((path) => `src/${path}`).join(", ")}`);
+  }
+
+  const declaredMixins = [];
+  let installSource = "";
+  for (const fragment of fragments) {
+    for (const match of fragment.text.matchAll(/^class ([A-Za-z0-9_]+Mixin)\b/gm)) {
+      declaredMixins.push({ name: match[1], path: fragment.path });
+    }
+    if (/install/i.test(basename(fragment.path))) {
+      installSource += "\n" + fragment.text;
+    }
+  }
+  const missingMixins = declaredMixins.filter(
+    ({ name }) => !new RegExp(`\\b${name}\\b`).test(installSource),
+  );
+  if (missingMixins.length) {
+    throw new Error(
+      `[${pluginId}] mixin classes no install fragment lists: ${missingMixins
+        .map(({ name, path }) => `${name} (src/${path})`)
+        .join(", ")}`,
+    );
   }
 
   const header = Buffer.from(

@@ -1,6 +1,11 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { helpers } = require("./ledger-tools-harness.cjs");
+const {
+  LedgerToolsPlugin,
+  helpers,
+  makeFreshnessApp,
+  withMissingConfig,
+} = require("./ledger-tools-harness.cjs");
 
 const report = (overrides = {}) => ({ schema_version: 1, ok: true, command: "cancel", write_images: [], ...overrides });
 
@@ -60,4 +65,32 @@ test("project lifecycle refuses mobile calls and prevents writes when editor sav
   assert.equal((await mobile.projectLifecycleApi().capability()).code, "desktop_only");
   const p = plugin(async () => { throw new Error("should not spawn"); }, { workspace: { iterateAllLeaves: (fn) => fn({ view: { getViewType: () => "markdown", save: async () => { throw new Error("no"); } } }) } });
   assert.equal((await p.projectLifecycleApi().cancel("p")).code, "save-failed");
+});
+
+function makePlugin() {
+  const app = makeFreshnessApp({ tasks: [] });
+  app.vault = {
+    ...app.vault,
+    getMarkdownFiles: () => [],
+    on: () => ({}),
+  };
+  app.metadataCache = {
+    ...app.metadataCache,
+    on: () => ({}),
+  };
+  app.loadLocalStorage = () => null;
+  app.saveLocalStorage = () => {};
+  return withMissingConfig(() => {
+    const instance = new LedgerToolsPlugin(app, {});
+    instance.onload();
+    return instance;
+  });
+}
+
+test("onload installs projectLifecycle and registers bob-plan", () => {
+  const instance = makePlugin();
+  assert.equal(typeof LedgerToolsPlugin.prototype.projectLifecycleApi, "function");
+  assert.equal(instance.api.projectLifecycle.version, 1);
+  assert.equal(Object.isFrozen(instance.api.projectLifecycle), true);
+  assert.equal(typeof instance.codeBlocks["bob-plan"], "function");
 });

@@ -124,11 +124,10 @@ function successorOfferCloseCancelScopeNote(task, context) {
   );
   const subs = successorOfferCloseSubprojectCount(task, context);
   if (subs == null) return "";
-  const total = open + subs;
-  if (total <= 0) return "";
-  return total === 1
-    ? `· takes 1 open task with it`
-    : `· takes ${total} open tasks with it`;
+  if (open + subs <= 0) return "";
+  const tasks = open === 1 ? "its 1 open task" : `its ${open} open tasks`;
+  if (subs <= 0) return `· takes ${tasks} with it`;
+  return `· takes ${tasks} and ${subs === 1 ? "1 sub-project" : `${subs} sub-projects`} with it`;
 }
 
 function successorOfferCloseConsequences(task, group, simulation) {

@@ -463,7 +463,10 @@ function albumSchemaCardPaintStageStatus(card, options) {
     || host.querySelector?.('[data-schema-action="submit-stage"]');
   if (save) {
     save.disabled = locked || (!(state.canApply === true) && !latched);
-    const label = latched ? "Saving as soon as bob confirms…" : "Save ⏎";
+    const moveStage = options?.stage?.kind === "choice-parent";
+    // The Move stage keeps its own verb; every other stage saves.
+    const baseLabel = moveStage ? "Move ⏎" : "Save ⏎";
+    const label = latched ? "Saving as soon as bob confirms…" : baseLabel;
     notebookSetText(save, label);
     save.setAttribute("aria-label", label);
   }

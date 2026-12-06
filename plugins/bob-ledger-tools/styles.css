@@ -14005,16 +14005,73 @@ li[data-bob-records-pretty="true"] > .bob-records-native { display: none; }
   display: flex;
   flex-direction: column;
   gap: 0.15em;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
 }
 .bob-album-schema-parent-choice {
   display: flex;
   align-items: center;
   gap: 0.45em;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   text-align: start;
+  overflow: hidden;
 }
 .bob-album-schema-parent-choice.is-selected {
   background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+}
+.bob-album-schema-parent-choice.is-highlighted {
+  outline: 2px solid color-mix(in srgb, var(--interactive-accent) 65%, transparent);
+  outline-offset: -2px;
+}
+.bob-album-schema-parent-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.bob-album-schema-parent-current {
+  color: var(--text-muted);
+  font-size: 0.82em;
+  flex: 0 0 auto;
+}
+.bob-album-schema-parent-match {
+  background: color-mix(in srgb, var(--interactive-accent) 30%, transparent);
+  border-radius: 2px;
+}
+.bob-album-schema-parent-foot {
+  margin-top: 0.35em;
+  color: var(--text-muted);
+  font-size: 0.86em;
+}
+.bob-album-schema-parent-note {
+  margin: 0.15em 0 0;
+}
+.bob-album-schema-parent-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.bob-album-schema-parent-dest {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+@media (forced-colors: active) {
+  .bob-album-schema-parent-choice.is-highlighted {
+    outline-color: Highlight;
+  }
 }
 .bob-album-schema-parent-badge {
   min-width: 1.2em;

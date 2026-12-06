@@ -342,6 +342,7 @@
   "241yg-plugin-album-schema-walk-by.js",
   "241ye-plugin-album-schema-place.js",
   "241yh-plugin-album-schema-parent.js",
+  "241yha-plugin-album-schema-parent-dispatch.js",
   "241yi-plugin-album-schema-descriptions.js",
   "241yj-plugin-album-schema-outline.js",
   "242f-plugin-emoji-slot-model.js",

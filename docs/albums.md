@@ -216,13 +216,32 @@ animates cloud → column with the existing 140 ms FLIP
 `aria-posinset`, `aria-selected`, `aria-activedescendant`). Under
 `forced-colors`, rails use CanvasText and the selected tint uses Highlight.
 Each single-value choice has a Parent action (`p`)
-when the album report advertises `album_subtracks_v1`: a picker that excludes
-the choice itself and its descendants and offers **No parent**. The selected
-choice lands last among its destination's children. Confirming dry-runs
-`bob albums update` and paints the `tracks` consequence (old → new breadcrumb,
-moved pages, rewritten pages). A reparent that moves pages requires a second
-Enter; Enter applies it through the guarded update path. Older bobs keep the
-Parent action hidden. Esc, `q`, and Ctrl+`[` close the picker. Every choice carries a one-sentence Description beside its label and
+when the album report advertises `album_subtracks_v1`: browse `p` opens a
+**Move** stage with a shared keyboard-first Parent picker open and focused.
+The picker is a combobox (`role=combobox` over a `listbox`, `aria-controls`
+and `aria-activedescendant`): typing filters live by label, key, and ancestor
+crumbs (label-prefix first), repainting only the list so caret, selection, and
+IME composition stay put. Unfiltered rows show the indented outline with
+rails; filtered rows show muted crumbs with the match marked. `↑`/`↓` and
+`Ctrl+N`/`Ctrl+P` move the highlight (clamped with a bump), `Home`/`End` jump
+to the ends, and digit codes fire only while the filter is empty — digits type
+normally once text is present. The list leads with **No parent · top level**,
+marks the current parent with a muted `current` tag, and footnotes
+`Excludes ‹label› and its subtracks` plus `N hidden · deeper than 16 levels`
+(the depth-16 cap); empty filters show `No matching parents`, and rows never
+overflow. A pick (Enter on the highlight, click, or digit code) closes the
+picker and keeps the stage: the Parent row shows `old → new · last of N` and
+the stage dry-runs at once, painting the shared Move consequence (move crumbs
+led, `includes N subtracks`, page counts, `Creates ‹crumb›` for empty befores,
+then `Links to moved pages may need updating`). The primary button reads
+**Move ⏎**; picking the current parent shows `Already here` and disables it.
+A move always takes two Enters (pick, then save via the existing preview
+latch). `p` (outside text), `Alt+P` (even inside the stage, via `event.code`
+so macOS Option never types `π`), or the row's **Change… ⌥P** button reopens
+the picker; the first Esc closes the picker and the next Esc cancels the
+stage (`q` and Ctrl+`[` join Esc through Esc's own dispatch). The selected
+choice lands last among its destination's children. Older bobs keep the
+Parent action hidden. Every choice carries a one-sentence Description beside its label and
 emoji; every field carries a Description that says what belongs in it and how
 to decide it. Both are two-row soft-line fields (Enter saves, newlines fold
 away) with a quiet `86/100` counter that warns past 100 and flags past 140.

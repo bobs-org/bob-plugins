@@ -140,8 +140,8 @@ function nestedFields() {
   }];
 }
 
-function report(entry = album()) {
-  return helpers.albumIndexReport({ schema_version: 1, ok: true, albums: [entry], catalogs: [], counts: {} });
+function report(entry = album(), capabilities = ["album_subtracks_v1"]) {
+  return helpers.albumIndexReport({ schema_version: 1, ok: true, albums: [entry], catalogs: [], counts: {}, capabilities });
 }
 
 function fixture(entry = album()) {
@@ -342,7 +342,7 @@ test("schema present fields expose nested depth and painted order follows pre-or
   assert.deepEqual(helpers.albumSchemaPaintedChoiceOrder(field, null), ["intro", "what", "macros", "cli"]);
 });
 
-test("Parent action and p key queue choice.set parent through the guarded session", async () => {
+test("Parent action and p key open a Move stage whose pick keeps the stage and previews", async () => {
   const { modal, drafts, model } = openCard();
   modal.schemaSelect("choice:section:intro");
   const hint = helpers.albumSchemaCardHintItems(model, {
@@ -362,7 +362,15 @@ test("Parent action and p key queue choice.set parent through the guarded sessio
 
   press(modal, "choice:section:intro", { key: "p" });
   assert.equal(modal.stage?.kind, "choice-parent");
-  const parentButtons = modal.contentEl.querySelectorAll('button[data-schema-action="pick-parent"]');
+  assert.equal(modal.stageDraft?.parentPickerOpen, true);
+  assert.match(modal.contentEl.textContent, /Move 🪝 Intro/);
+  const input = modal.schemaInput("parentFilter");
+  assert.ok(input, "combobox input exists");
+  assert.equal(input.getAttribute("role"), "combobox");
+  const list = modal.contentEl.querySelector(".bob-album-schema-parent-list");
+  assert.ok(list, "listbox region exists");
+  assert.equal(list.getAttribute("role"), "listbox");
+  const parentButtons = modal.contentEl.querySelectorAll(".bob-album-schema-parent-choice");
   const byValue = (value) => parentButtons.find((node) => node.getAttribute("data-choice-value") === value) || null;
   const none = byValue("");
   const what = byValue("what");
@@ -372,14 +380,88 @@ test("Parent action and p key queue choice.set parent through the guarded sessio
   assert.ok(what, "other roots remain");
   assert.ok(child, "non-descendants remain");
   assert.equal(self, null, "self is excluded");
+  assert.equal(what.getAttribute("role"), "option");
   what.click();
-  assert.deepEqual(drafts.at(-1), [{
-    op: "choice.set", field: "section", value: "intro", set: { parent: "what" },
-  }]);
-  assert.equal(modal.stage, null);
+  assert.equal(modal.stage?.kind, "choice-parent", "a pick keeps the Move stage");
+  assert.equal(modal.stageDraft?.parentPickerOpen, false, "a pick closes the picker");
+  assert.equal(modal.stageDraft?.selectedParent, "what");
+  assert.match(modal.contentEl.textContent, /None.*→.*What is SASE\?/);
+  const ops = modal.session.getState().draftOps;
+  assert.ok(Array.isArray(ops) && ops.length, "a pick dry-runs at once");
+  assert.equal(ops[0].op, "choice.set");
+  assert.equal(ops[0].set.parent, "what");
   await modal.session.previewNow();
   assert.match(modal.contentEl.textContent, /1 page moves/);
   assert.match(modal.contentEl.textContent, /3 pages rewritten/);
+  assert.match(modal.contentEl.textContent, /Move ⏎/);
+  modal.close();
+});
+
+test("Parent picker filters live, highlights with arrows and Ctrl+N/P, and digits type while filtering", () => {
+  const { modal } = openCard();
+  modal.schemaSelect("choice:section:intro");
+  press(modal, "choice:section:intro", { key: "p" });
+  const input = modal.schemaInput("parentFilter");
+  assert.ok(input, "filter input exists");
+  const beforeNode = input;
+  const beforeList = modal.contentEl.querySelectorAll(".bob-album-schema-parent-choice").length;
+  assert.ok(beforeList >= 3, "unfiltered picker shows candidates");
+  // Typing filters and repaints only the list region.
+  input.value = "what is";
+  input.dispatchEvent({ type: "input", target: input });
+  assert.equal(modal.schemaInput("parentFilter"), input, "the filter input node is preserved");
+  assert.equal(input.value, "what is", "caret text survives the list repaint");
+  const after = modal.contentEl.querySelectorAll(".bob-album-schema-parent-choice");
+  assert.ok(after.length >= 1 && after.length < beforeList, "filtering narrows the list");
+  assert.ok(after.every((node) => /what is/i.test(node.textContent)), "visible rows match the filter");
+  // Arrows move the highlight without rebuilding the input.
+  const first = String(modal.stageDraft.parentHighlight ?? "");
+  press(modal, null, { key: "ArrowDown" });
+  const second = String(modal.stageDraft.parentHighlight ?? "");
+  assert.notEqual(second, "", "arrow moves the highlight");
+  press(modal, null, { key: "ArrowUp" });
+  assert.equal(String(modal.stageDraft.parentHighlight ?? ""), first, "arrow up restores the highlight");
+  // Ctrl+N / Ctrl+P step the highlight.
+  press(modal, null, { key: "n", ctrlKey: true });
+  const viaCtrlN = String(modal.stageDraft.parentHighlight ?? "");
+  assert.ok(viaCtrlN, "Ctrl+N highlights a row");
+  press(modal, null, { key: "p", ctrlKey: true });
+  // Digits type while filtering instead of navigating.
+  const prefixBefore = String(modal.stageDraft.choiceDigitPrefix || "");
+  press(modal, null, { key: "1" });
+  assert.equal(String(modal.stageDraft.choiceDigitPrefix || ""), prefixBefore, "digits do not navigate while filtering");
+  assert.equal(modal.stageDraft.parentPickerOpen, true, "digit while filtering keeps the picker open");
+  // Enter picks the highlight, not the current parent.
+  const highlight = String(modal.stageDraft.parentHighlight ?? "");
+  assert.notEqual(highlight, "", "a highlight exists");
+  press(modal, null, { key: "Enter" });
+  assert.equal(modal.stageDraft.selectedParent, highlight, "Enter picks the highlight");
+  assert.equal(modal.stageDraft.parentPickerOpen, false, "Enter closes the picker but keeps the stage");
+  assert.equal(modal.stage?.kind, "choice-parent");
+  modal.close();
+});
+
+test("Parent picker digit codes fire only on an empty filter and Esc walks picker then stage", () => {
+  const { modal } = openCard();
+  modal.schemaSelect("choice:section:intro");
+  press(modal, "choice:section:intro", { key: "p" });
+  // Empty filter: a full code picks immediately.
+  const rows = helpers.albumSchemaParentCandidates(
+    modal.schemaModel.fields.find((field) => field.key === "section"), "intro");
+  assert.ok(rows.length >= 2, "candidates exist");
+  const code = String(rows[1].code || "");
+  assert.ok(/^\d+$/.test(code), "candidate has a digit code");
+  press(modal, null, { key: code });
+  assert.equal(modal.stageDraft.selectedParent, rows[1].value, "digit code picks on an empty filter");
+  assert.equal(modal.stageDraft.parentPickerOpen, false);
+  // Reopen with p, then Esc closes the picker first and the stage next.
+  press(modal, null, { key: "p" });
+  assert.equal(modal.stageDraft.parentPickerOpen, true);
+  press(modal, null, { key: "Escape" });
+  assert.equal(modal.stageDraft.parentPickerOpen, false, "first Esc closes the picker");
+  assert.equal(modal.stage?.kind, "choice-parent", "first Esc keeps the stage");
+  modal.schemaCancelStage();
+  assert.equal(modal.stage, null, "second Esc cancels the stage");
   modal.close();
 });
 

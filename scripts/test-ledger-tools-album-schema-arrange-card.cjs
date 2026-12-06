@@ -254,10 +254,16 @@ test("parent gestures require album_subtracks_v1 and compile reparent to the las
   ] }, ["album_subtracks_v1"]);
   const field = modal.schemaModel.fields[0];
   assert.equal(modal.schemaParentEligible(field), true);
+  assert.ok(helpers.albumSchemaStageHandler("choice-parent"), "Move stage registers through the stage-kind registry");
+  assert.equal(typeof helpers.albumSchemaParentFilterCandidates, "function");
   modal.selectedKey = "choice:section:b";
   modal.schemaOpenParentPicker();
   assert.equal(modal.stage?.kind, "choice-parent");
+  assert.equal(modal.stageDraft?.parentPickerOpen, true);
   modal.schemaPickParent("a");
+  assert.equal(modal.stage?.kind, "choice-parent", "a pick keeps the Move stage");
+  assert.equal(modal.stageDraft?.parentPickerOpen, false, "a pick closes the picker");
+  assert.equal(modal.stageDraft?.selectedParent, "a");
   const ops = modal.session.getState().draftOps;
   assert.equal(ops[0].op, "choice.set");
   assert.equal(ops[0].set.parent, "a");

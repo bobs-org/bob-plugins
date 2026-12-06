@@ -384,6 +384,56 @@ test("the title model falls back without a report item", () => {
   assert.deepEqual(model.heads, []);
 });
 
+test("the track crumb uses the album schema label when the report omits it", () => {
+  const report = trackReport();
+  delete report.albumsByStem.get("eat").fields;
+  const rule = "Whether we have eaten here yet and whether we would go back.";
+  const albumFrontmatter = {
+    ...ALBUM_FRONTMATTER,
+    record: {
+      ...ALBUM_FRONTMATTER.record,
+      fields: {
+        ...ALBUM_FRONTMATTER.record.fields,
+        status: { label: "Status", description: rule },
+      },
+    },
+  };
+  const model = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    albumFrontmatter,
+    report,
+    ...trackLocalContext(),
+  });
+  assert.equal(model.fieldLabel, "Status");
+  assert.deepEqual(model.kicker[1], { text: "Status", tooltip: `Status — ${rule}` });
+});
+
+test("the track crumb ignores a report label that only repeats the field key", () => {
+  const report = trackReport();
+  report.albumsByStem.get("eat").fields[0].label = "status";
+  const rule = "Whether we have eaten here yet and whether we would go back.";
+  const albumFrontmatter = {
+    ...ALBUM_FRONTMATTER,
+    record: {
+      ...ALBUM_FRONTMATTER.record,
+      fields: {
+        ...ALBUM_FRONTMATTER.record.fields,
+        status: { description: rule },
+      },
+    },
+  };
+  const model = H.trackCardModel({
+    path: "eat/tracks/status/liked.md",
+    frontmatter: TRACK_FRONTMATTER,
+    albumFrontmatter,
+    report,
+    ...trackLocalContext(),
+  });
+  assert.equal(model.fieldLabel, "Status");
+  assert.deepEqual(model.kicker[1], { text: "Status", tooltip: `Status — ${rule}` });
+});
+
 test("the new tally keeps group labels containing Every while the legacy header is parsed", () => {
   const newShape = [
     "> [!track] 3 subs · 🔁 2 Every day · 🌱 1 seed",

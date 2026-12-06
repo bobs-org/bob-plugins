@@ -1296,6 +1296,44 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
     const openedAlbum = await openNote(client, "eat.md", "preview");
     record("open-album-schema", Boolean(openedAlbum && openedAlbum.ok), JSON.stringify(openedAlbum).slice(0, 160));
     if (!openedAlbum || !openedAlbum.ok) throw new Error(`could not open eat.md in Reading: ${JSON.stringify(openedAlbum).slice(0, 200)}`);
+    const schemaControl = await waitFor(client, `(() => {
+      const fold = document.querySelector(".bob-album-schema-summary");
+      const toggle = fold?.matches?.("button[aria-controls]")
+        ? fold : fold?.querySelector?.("button[aria-controls]");
+      return toggle ? { found: true, expanded: toggle.getAttribute("aria-expanded") === "true" } : null;
+    })()`, (value) => value?.found === true, "Album Schema cabinet disclosure");
+    const schemaClick = await client.evaluate(`(() => {
+      const fold = document.querySelector(".bob-album-schema-summary");
+      const toggle = fold?.matches?.("button[aria-controls]")
+        ? fold : fold?.querySelector?.("button[aria-controls]");
+      if (!toggle) return { found: false };
+      if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+      return { found: true };
+    })()`);
+    const schemaExpanded = await waitFor(client, `(() => {
+      const fold = document.querySelector(".bob-album-schema-summary");
+      const toggle = fold?.matches?.("button[aria-controls]")
+        ? fold : fold?.querySelector?.("button[aria-controls]");
+      return toggle ? { found: true, expanded: toggle.getAttribute("aria-expanded") === "true" } : null;
+    })()`, (value) => value?.found === true && value?.expanded === true, "expanded Album Schema cabinet");
+    record("expand-album-schema", schemaControl?.found === true && schemaClick?.found === true
+      && schemaExpanded?.expanded === true, JSON.stringify(schemaExpanded));
+    const description = await waitFor(client, `(() => {
+      const fold = document.querySelector(".bob-album-schema-summary");
+      const toggle = fold?.matches?.("button[aria-controls]")
+        ? fold : fold?.querySelector?.("button[aria-controls]");
+      const card = toggle ? document.getElementById(toggle.getAttribute("aria-controls")) : null;
+      const field = card?.querySelector('.bob-album-schema-field[data-field-key="status"]');
+      return {
+        expanded: toggle?.getAttribute("aria-expanded") === "true",
+        hidden: card?.hidden !== false,
+        label: field?.querySelector(".bob-album-schema-label")?.textContent?.trim() || "",
+        description: field?.querySelector(".bob-album-schema-description")?.textContent?.trim() || "",
+      };
+    })()`, (value) => value?.expanded === true && value?.hidden === false
+      && value?.label === "Status" && value?.description === lib.EAT_STATUS_RULE,
+    "expanded eat Status field description");
+    record("album-schema-description-visible", true, JSON.stringify(description));
     await sleep(700);
     const schemaShot = path.join(outDir, `album-schema-cabinet-${args.theme || "light"}.png`);
     await capturePage(client, schemaShot);

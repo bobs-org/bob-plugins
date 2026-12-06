@@ -184,12 +184,14 @@ function trackCardCapabilityOk(report) {
   }
 }
 
-function trackCardFieldLabel(entry, field) {
+function trackCardFieldLabel(entry, field, fallback = "") {
   try {
     const fields = entry && Array.isArray(entry.fields) ? entry.fields : [];
     const match = fields.find((item) => item && item.key === field);
     const label = match && typeof match.label === "string" ? match.label.trim() : "";
-    return label || field;
+    const key = String(field || "").trim();
+    const localLabel = String(fallback || "").trim();
+    return label && label !== key ? label : localLabel || label || key;
   } catch (_) {
     return field;
   }
@@ -238,7 +240,8 @@ function trackCardLocalFieldLabel(frontmatter, field) {
     const label = typeof definition?.label === "string" ? definition.label.trim() : "";
     if (label) return label;
   } catch (_) {}
-  return trackCardHumanize(field) || field;
+  const humanized = trackCardHumanize(field);
+  return humanized.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) || field;
 }
 
 function trackCardLocalValueLabel(frontmatter, field, value) {
@@ -751,7 +754,7 @@ function trackCardModel(input = {}) {
       ? entry.title.trim() : albumTitleLocal;
     const albumEmoji = validPatch && typeof entry.emoji === "string" && entry.emoji.trim()
       ? entry.emoji.trim() : albumEmojiLocal;
-    const fieldLabel = validPatch ? trackCardFieldLabel(entry, field) : fieldLabelLocal;
+    const fieldLabel = validPatch ? trackCardFieldLabel(entry, field, fieldLabelLocal) : fieldLabelLocal;
     const rawLabel = validPatch && typeof item.label === "string" && item.label.trim()
       ? item.label.trim() : rawLabelLocal;
     let emoji = "";

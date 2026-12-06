@@ -446,6 +446,58 @@ test("period strip identity inks share the Mac palette stylesheet", () => {
   assert.match(css, /\.bob-period-strip-value\[data-tone="worked"\]/);
   assert.match(css, /\.bob-period-strip-value\[data-tone="gaps"\]/);
   assert.match(css, /forced-colors:\s*active[\s\S]*\.bob-period-strip-value\[data-tone\][\s\S]*CanvasText/);
+  assert.match(css, /forced-colors:\s*active[\s\S]*\.bob-period-strip-hint\[data-tone\][\s\S]*CanvasText/);
+});
+
+function withOffClock(report, offclock) {
+  const clone = JSON.parse(JSON.stringify(report));
+  const worked = clone.facts.find((fact) => fact.metric === "worked");
+  if (offclock === undefined) delete worked.offclock;
+  else worked.offclock = offclock;
+  return clone;
+}
+
+test("ready period strip paints the off-clock hint in soft green", () => {
+  const report = withOffClock(closed, { value: 190, display: "3h 10m" });
+  const model = helpers.periodStripModel(report, "2026-W44", { laneView: "both" });
+  const worked = model.facts.find((fact) => fact.id === "worked");
+  assert.equal(worked.offClockTone, "off-clock");
+  const { root } = paint(model);
+  const hint = byClass(root, "bob-period-strip-hint").find((node) => node.getAttribute("data-period-strip-hint") === "worked");
+  assert.ok(hint, "off-clock hint paints");
+  assert.ok(hint.textContent.includes("◌ +3h 10m off-clock"), `hint text is ${JSON.stringify(hint.textContent)}`);
+  assert.equal(hint.getAttribute("data-tone"), "off-clock");
+});
+
+test("zero, missing, and stale period off-clock hints paint no tone", () => {
+  const zero = helpers.periodStripModel(withOffClock(closed, { value: 0, display: "0m" }), "2026-W44");
+  assert.equal(zero.facts.find((fact) => fact.id === "worked").offClockTone, null);
+  const { root: zeroRoot } = paint(zero);
+  assert.equal(byClass(zeroRoot, "bob-period-strip-hint").filter((node) => node.getAttribute("data-period-strip-hint") === "worked").length, 0);
+
+  const missing = helpers.periodStripModel(withOffClock(closed, undefined), "2026-W44");
+  assert.equal(missing.facts.find((fact) => fact.id === "worked").offClockTone, null);
+  const { root: missingRoot } = paint(missing);
+  assert.equal(byClass(missingRoot, "bob-period-strip-hint").filter((node) => node.getAttribute("data-period-strip-hint") === "worked").length, 0);
+
+  const stale = helpers.periodStripModel(withOffClock(closed, { value: 190, display: "3h 10m" }), "2026-W44", { stale: true });
+  assert.equal(stale.facts.find((fact) => fact.id === "worked").offClockTone, "off-clock");
+  const { root: staleRoot } = paint(stale);
+  const staleHint = byClass(staleRoot, "bob-period-strip-hint").find((node) => node.getAttribute("data-period-strip-hint") === "worked");
+  assert.ok(staleHint, "stale cached frame keeps the hint");
+  assert.equal(staleHint.getAttribute("data-tone"), null);
+});
+
+test("period GAPS coverage hint never carries a tone", () => {
+  const report = withGaps(closed);
+  const gaps = report.facts.find((fact) => fact.metric === "gaps");
+  gaps.coverage = { value_bp: 3739, display: "37% tracked" };
+  const model = helpers.periodStripModel(report, "2026-W44");
+  assert.equal(model.facts.find((fact) => fact.id === "gaps").offClockTone, null);
+  const { root } = paint(model);
+  const coverage = byClass(root, "bob-period-strip-coverage-hint")[0];
+  assert.ok(coverage, "coverage hint paints");
+  assert.equal(coverage.getAttribute("data-tone"), null);
 });
 
 // The fences live on the real plugin, not just the helpers: a mixin that is

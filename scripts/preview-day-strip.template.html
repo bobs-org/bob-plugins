@@ -479,7 +479,13 @@
         gapsMutedMatch: null,
         ribbonLabelInks: [],
         ribbonLabelContrasts: [],
+        offHintHasTone: false,
+        offHintInk: null,
+        offHintContrast: null,
+        offHintMutedMatch: null,
+        openHintHasTone: false,
         openHintInk: null,
+        openHintContrast: null,
         openHintMutedMatch: null,
         leakedTones: [],
         emptyHasInk: false,
@@ -521,9 +527,18 @@
           out.ribbonLabelInks.push(ink);
           out.ribbonLabelContrasts.push(toneContrast(ink, opaqueBackground(label)));
         }
+        const offHint = strip.querySelector('[data-day-strip-hint="worked"]');
+        if (offHint) {
+          out.offHintHasTone = offHint.getAttribute("data-tone") === "off-clock";
+          out.offHintInk = getComputedStyle(offHint).color;
+          out.offHintContrast = toneContrast(out.offHintInk, opaqueBackground(offHint));
+          out.offHintMutedMatch = Boolean(mutedColor) && out.offHintInk === mutedColor;
+        }
         const openHint = strip.querySelector(".bob-day-strip-hint-open");
         if (openHint) {
+          out.openHintHasTone = openHint.getAttribute("data-tone") === "open-gap";
           out.openHintInk = getComputedStyle(openHint).color;
+          out.openHintContrast = toneContrast(out.openHintInk, opaqueBackground(openHint));
           out.openHintMutedMatch = Boolean(mutedColor) && out.openHintInk === mutedColor;
         }
       } catch (error) {

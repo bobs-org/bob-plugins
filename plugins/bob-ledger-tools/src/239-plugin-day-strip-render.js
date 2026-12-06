@@ -304,6 +304,9 @@ function dayStripRenderHint(doc, fact, model, handlers) {
       if (!node) return null;
       if (node.setAttribute) {
         node.setAttribute("data-day-strip-hint", "gaps");
+        if (hint.tone && model.state === "ready" && !model.stale) {
+          node.setAttribute("data-tone", hint.tone);
+        }
       }
       dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-hint-text" }, text));
       dayStripActivate(node, (newLeaf) => {
@@ -320,6 +323,9 @@ function dayStripRenderHint(doc, fact, model, handlers) {
     if (!node) return null;
     if (node.setAttribute) {
       node.setAttribute("data-day-strip-hint", fact.id || "worked");
+      if (hint.tone && model.state === "ready" && !model.stale) {
+        node.setAttribute("data-tone", hint.tone);
+      }
     }
     dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-hint-text" }, text));
     dayStripActivate(node, (newLeaf) => {

@@ -132,6 +132,19 @@ function statsMetricTone(id, unit, value, quality) {
   }
 }
 
+// Soft hint inks: the off-clock hint wears Worked's soft green and today's
+// open-gap hint wears Gaps' soft red, only for a positive, finite minute
+// count reported by bob. Never reads `display`. Obsidian-only; no Mac twin.
+function statsHintTone(kind, minutes) {
+  try {
+    if (kind !== "off-clock" && kind !== "open-gap") return null;
+    if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0) return null;
+    return kind;
+  } catch (error) {
+    return null;
+  }
+}
+
 // Pure selection of bob's typical-day reference. Never computes a
 // median, relation, or sentence: it only classifies `point.typical`.
 function dayStripBlankRef() {
@@ -207,7 +220,7 @@ function dayStripOffClockHint(worked, report, day) {
     if (!display) {
       display = String(Math.round(off)) + "m";
     }
-    return { display, offClock: off };
+    return { display, offClock: off, tone: statsHintTone("off-clock", off) };
   } catch (error) {
     return null;
   }
@@ -559,6 +572,7 @@ function dayStripModel(report, day, context) {
             minutes: ribbon.openHint.minutes,
             fill: ribbon.openHint.fill,
             since: ribbon.openHint.since,
+            tone: statsHintTone("open-gap", ribbon.openHint.minutes),
           };
         }
       }

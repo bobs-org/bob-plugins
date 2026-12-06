@@ -1063,6 +1063,72 @@ test("lane legends and bars keep Worked meaning while the hint opens Off-clock",
   assert.ok(bars.length >= 1);
 });
 
+test("statsHintTone inks only positive finite off-clock and open-gap minutes", () => {
+  const cases = [
+    ["off-clock positive", "off-clock", 15, "off-clock"],
+    ["open-gap positive", "open-gap", 29, "open-gap"],
+    ["zero", "off-clock", 0, null],
+    ["open-gap zero", "open-gap", 0, null],
+    ["negative", "off-clock", -5, null],
+    ["NaN", "open-gap", Number.NaN, null],
+    ["Infinity", "off-clock", Number.POSITIVE_INFINITY, null],
+    ["string", "off-clock", "15", null],
+    ["null minutes", "open-gap", null, null],
+    ["unknown kind", "worked", 15, null],
+  ];
+  for (const [name, kind, minutes, expected] of cases) {
+    assert.equal(helpers.statsHintTone(kind, minutes), expected, name);
+  }
+  assert.doesNotThrow(() => helpers.statsHintTone(null, null));
+});
+
+test("ready Day strip paints soft hint tones from bob's numbers", () => {
+  const fixture = JSON.parse(JSON.stringify(fixtures.offClockHintToday));
+  fixture.report.day_spans = [fixtures.createDaySpan(fixture.day, "openGap", { isToday: true })];
+  const model = modelFor(fixture);
+  const worked = model.facts.find((fact) => fact.id === "worked");
+  const gaps = model.facts.find((fact) => fact.id === "gaps");
+  assert.equal(worked.hint.tone, "off-clock");
+  assert.equal(gaps.hint.tone, "open-gap");
+  const { root } = paint(model);
+  const offHint = byAttribute(root, "data-day-strip-hint", "worked")[0];
+  const openHint = byAttribute(root, "data-day-strip-hint", "gaps")[0];
+  assert.ok(offHint.textContent.includes("off-clock"), `off-clock text is ${JSON.stringify(offHint.textContent)}`);
+  assert.match(openHint.textContent, /┄ \+\S+ open/);
+  assert.equal(offHint.getAttribute("data-tone"), "off-clock");
+  assert.equal(openHint.getAttribute("data-tone"), "open-gap");
+  assert.equal(offHint.getAttribute("aria-label"), `Off-clock ${worked.hint.display} on ${model.day}, open Stats`);
+  assert.equal(openHint.getAttribute("aria-label"), `Open gap ${gaps.hint.display} on ${model.day}, open Stats`);
+  assert.equal(offHint.getAttribute("title"), `Open Stats on ${model.day} off-clock`);
+  assert.equal(openHint.getAttribute("title"), `Open Stats on ${model.day} gaps`);
+});
+
+test("zero open-gap minutes and stale Day strips paint no hint tone", () => {
+  const zeroReport = JSON.parse(JSON.stringify(fixtures.today.report));
+  const zeroSpan = fixtures.createDaySpan(fixtures.today.day, "openGap", { isToday: true });
+  zeroSpan.live.minutes = 0;
+  zeroSpan.display.open = "0m";
+  zeroReport.day_spans = [zeroSpan];
+  const zero = modelFor({ ...fixtures.today, report: zeroReport });
+  const zeroGaps = zero.facts.find((fact) => fact.id === "gaps");
+  assert.ok(zeroGaps.hint, "zero open gap still paints a hint");
+  assert.equal(zeroGaps.hint.tone, null);
+  const { root: zeroRoot } = paint(zero);
+  const zeroHint = byAttribute(zeroRoot, "data-day-strip-hint", "gaps")[0];
+  assert.ok(zeroHint.textContent.includes("open"));
+  assert.equal(zeroHint.getAttribute("data-tone"), null);
+
+  const staleFixture = JSON.parse(JSON.stringify(fixtures.offClockHintToday));
+  staleFixture.report.day_spans = [fixtures.createDaySpan(staleFixture.day, "openGap", { isToday: true })];
+  const stale = modelFor(staleFixture, { stale: true, error: { code: "timeout", title: "bob stats timed out" } });
+  assert.equal(stale.facts.find((fact) => fact.id === "worked").hint.tone, "off-clock");
+  assert.equal(stale.facts.find((fact) => fact.id === "gaps").hint.tone, "open-gap");
+  const { root: staleRoot } = paint(stale);
+  assert.ok((staleRoot.getAttribute("class") || "").split(/\s+/).includes("bob-day-strip-stale"));
+  assert.equal(byAttribute(staleRoot, "data-day-strip-hint", "worked")[0].getAttribute("data-tone"), null);
+  assert.equal(byAttribute(staleRoot, "data-day-strip-hint", "gaps")[0].getAttribute("data-tone"), null);
+});
+
 test("statsMetricTone inks only positive finite worked and gaps minutes", () => {
   const cases = [
     ["worked positive", "worked", "minutes", 65, "ok", "worked"],
@@ -1143,10 +1209,18 @@ test("Day strip identity inks live in the Mac palette stylesheet", () => {
   assert.match(css, /CaptureDayMetricStyle\.swift/);
   assert.match(css, /body\s*\{[^}]*--bob-stats-green:\s*#248A3D/s);
   assert.match(css, /body\s*\{[^}]*--bob-stats-red:\s*#D70015/s);
+  assert.match(css, /body\s*\{[^}]*--bob-stats-green-soft:\s*#4A7D51/s);
+  assert.match(css, /body\s*\{[^}]*--bob-stats-red-soft:\s*#C34941/s);
   assert.match(css, /\.theme-dark\s*\{[^}]*--bob-stats-green:\s*#30D158/s);
   assert.match(css, /\.theme-dark\s*\{[^}]*--bob-stats-red:\s*#FF453A/s);
+  assert.match(css, /\.theme-dark\s*\{[^}]*--bob-stats-green-soft:\s*#78C782/s);
+  assert.match(css, /\.theme-dark\s*\{[^}]*--bob-stats-red-soft:\s*#ED8174/s);
   assert.match(css, /prefers-contrast:\s*more[\s\S]*#30DB5B/);
   assert.match(css, /prefers-contrast:\s*more[\s\S]*#FF6961/);
+  assert.match(css, /prefers-contrast:\s*more[\s\S]*#82D48B/);
+  assert.match(css, /prefers-contrast:\s*more[\s\S]*#EF958C/);
   assert.match(css, /\.bob-day-strip-stale\s+\.bob-day-strip-ribbon-label\s*\{[^}]*--text-muted/s);
+  assert.match(css, /color-mix\(in srgb,\s*var\(--bob-stats-hint-ink\)\s*75%,\s*var\(--text-normal\)\)/);
   assert.match(css, /forced-colors:\s*active[\s\S]*\.bob-day-strip-value\[data-tone\][\s\S]*CanvasText/);
+  assert.match(css, /forced-colors:\s*active[\s\S]*\.bob-day-strip-hint\[data-tone\][\s\S]*CanvasText/);
 });

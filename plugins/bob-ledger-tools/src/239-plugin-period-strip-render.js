@@ -177,7 +177,12 @@ function periodStripRenderOffClock(doc, fact, model, handlers) {
     const label = "Off-clock " + display + " in " + (model.periodId || "this week") + ", open Stats";
     const node = periodStripLink(doc, "bob-period-strip-hint", label, "Open Stats on " + (model.periodId || "this week") + " off-clock");
     if (!node) return null;
-    if (node.setAttribute) node.setAttribute("data-period-strip-hint", "worked");
+    if (node.setAttribute) {
+      node.setAttribute("data-period-strip-hint", "worked");
+      if (fact.offClockTone && model.state === "ready" && !model.stale) {
+        node.setAttribute("data-tone", fact.offClockTone);
+      }
+    }
     node.appendChild(statsEl(doc, "span", { class: "bob-period-strip-hint-text" }, "◌ +" + display + " off-clock"));
     periodStripActivate(node, (newLeaf) => {
       if (handlers && typeof handlers.openStats === "function") {

@@ -62698,6 +62698,19 @@ function statsMetricTone(id, unit, value, quality) {
   }
 }
 
+// Soft hint inks: the off-clock hint wears Worked's soft green and today's
+// open-gap hint wears Gaps' soft red, only for a positive, finite minute
+// count reported by bob. Never reads `display`. Obsidian-only; no Mac twin.
+function statsHintTone(kind, minutes) {
+  try {
+    if (kind !== "off-clock" && kind !== "open-gap") return null;
+    if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0) return null;
+    return kind;
+  } catch (error) {
+    return null;
+  }
+}
+
 // Pure selection of bob's typical-day reference. Never computes a
 // median, relation, or sentence: it only classifies `point.typical`.
 function dayStripBlankRef() {
@@ -62773,7 +62786,7 @@ function dayStripOffClockHint(worked, report, day) {
     if (!display) {
       display = String(Math.round(off)) + "m";
     }
-    return { display, offClock: off };
+    return { display, offClock: off, tone: statsHintTone("off-clock", off) };
   } catch (error) {
     return null;
   }
@@ -63125,6 +63138,7 @@ function dayStripModel(report, day, context) {
             minutes: ribbon.openHint.minutes,
             fill: ribbon.openHint.fill,
             since: ribbon.openHint.since,
+            tone: statsHintTone("open-gap", ribbon.openHint.minutes),
           };
         }
       }
@@ -64837,6 +64851,9 @@ function dayStripRenderHint(doc, fact, model, handlers) {
       if (!node) return null;
       if (node.setAttribute) {
         node.setAttribute("data-day-strip-hint", "gaps");
+        if (hint.tone && model.state === "ready" && !model.stale) {
+          node.setAttribute("data-tone", hint.tone);
+        }
       }
       dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-hint-text" }, text));
       dayStripActivate(node, (newLeaf) => {
@@ -64853,6 +64870,9 @@ function dayStripRenderHint(doc, fact, model, handlers) {
     if (!node) return null;
     if (node.setAttribute) {
       node.setAttribute("data-day-strip-hint", fact.id || "worked");
+      if (hint.tone && model.state === "ready" && !model.stale) {
+        node.setAttribute("data-tone", hint.tone);
+      }
     }
     dayStripAppend(node, statsEl(doc, "span", { class: "bob-day-strip-hint-text" }, text));
     dayStripActivate(node, (newLeaf) => {
@@ -70865,6 +70885,9 @@ function periodStripBuildFact(fact) {
     ariaLabel,
     value: typeof fact.value === "number" ? fact.value : null,
     offClock: fact && typeof fact.offclock === "object" ? fact.offclock : null,
+    offClockTone: fact && typeof fact.offclock === "object" && typeof fact.offclock.value === "number"
+      ? (typeof statsHintTone === "function" ? statsHintTone("off-clock", fact.offclock.value) : null)
+      : null,
     coverage: fact && fact.coverage && typeof fact.coverage === "object"
       ? {
         valueBp: typeof fact.coverage.value_bp === "number" && Number.isFinite(fact.coverage.value_bp) ? fact.coverage.value_bp : null,
@@ -71132,6 +71155,7 @@ function periodStripModel(report, periodId, context) {
         ariaLabel: PERIOD_STRIP_LABELS[id] + ", loading",
         value: null,
         offClock: null,
+        offClockTone: null,
         unit: "",
         tone: null,
       }));
@@ -71876,7 +71900,12 @@ function periodStripRenderOffClock(doc, fact, model, handlers) {
     const label = "Off-clock " + display + " in " + (model.periodId || "this week") + ", open Stats";
     const node = periodStripLink(doc, "bob-period-strip-hint", label, "Open Stats on " + (model.periodId || "this week") + " off-clock");
     if (!node) return null;
-    if (node.setAttribute) node.setAttribute("data-period-strip-hint", "worked");
+    if (node.setAttribute) {
+      node.setAttribute("data-period-strip-hint", "worked");
+      if (fact.offClockTone && model.state === "ready" && !model.stale) {
+        node.setAttribute("data-tone", fact.offClockTone);
+      }
+    }
     node.appendChild(statsEl(doc, "span", { class: "bob-period-strip-hint-text" }, "◌ +" + display + " off-clock"));
     periodStripActivate(node, (newLeaf) => {
       if (handlers && typeof handlers.openStats === "function") {
@@ -249683,7 +249712,7 @@ module.exports.helpers = {
   statsWindowLanesSkeleton,
   paintStatsWindowLanes,
   dayStripValueRuns,
-  dayStripMarkState, statsMetricTone,
+  dayStripMarkState, statsMetricTone, statsHintTone,
   dayStripRef,
   dayStripOffClockHint,
   dayStripRenderHint,

@@ -213,6 +213,9 @@ function periodStripBuildFact(fact) {
     ariaLabel,
     value: typeof fact.value === "number" ? fact.value : null,
     offClock: fact && typeof fact.offclock === "object" ? fact.offclock : null,
+    offClockTone: fact && typeof fact.offclock === "object" && typeof fact.offclock.value === "number"
+      ? (typeof statsHintTone === "function" ? statsHintTone("off-clock", fact.offclock.value) : null)
+      : null,
     coverage: fact && fact.coverage && typeof fact.coverage === "object"
       ? {
         valueBp: typeof fact.coverage.value_bp === "number" && Number.isFinite(fact.coverage.value_bp) ? fact.coverage.value_bp : null,
@@ -480,6 +483,7 @@ function periodStripModel(report, periodId, context) {
         ariaLabel: PERIOD_STRIP_LABELS[id] + ", loading",
         value: null,
         offClock: null,
+        offClockTone: null,
         unit: "",
         tone: null,
       }));

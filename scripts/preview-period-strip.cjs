@@ -74,8 +74,8 @@ function displayShort(minutes) {
 }
 
 const STATS_INK = {
-  light: { green: "rgb(36, 138, 61)", red: "rgb(215, 0, 21)" },
-  dark: { green: "rgb(48, 209, 88)", red: "rgb(255, 69, 58)" },
+  light: { green: "rgb(36, 138, 61)", red: "rgb(215, 0, 21)", greenSoft: "rgb(74, 125, 81)", redSoft: "rgb(195, 73, 65)" },
+  dark: { green: "rgb(48, 209, 88)", red: "rgb(255, 69, 58)", greenSoft: "rgb(120, 199, 130)", redSoft: "rgb(237, 129, 116)" },
 };
 
 function parseRgb(value) {
@@ -130,6 +130,18 @@ function checkPeriodTones(item, theme) {
   }
   if (item.coverageHintInk && (isInk(item.coverageHintInk, palette.green) || isInk(item.coverageHintInk, palette.red))) {
     failures.push(`coverage hint computes palette ink (${item.coverageHintInk})`);
+  }
+  if (item.offHintInk && !item.offHintHasTone) {
+    failures.push(`off-clock hint present without data-tone`);
+  }
+  if (item.offHintHasTone) {
+    if (!isInk(item.offHintInk, palette.greenSoft)) failures.push(`off-clock hint ink is ${item.offHintInk} (want ${palette.greenSoft})`);
+    if (isInk(item.offHintInk, palette.green) || isInk(item.offHintInk, palette.red)) {
+      failures.push(`off-clock hint computes a strong identity ink (${item.offHintInk})`);
+    }
+    if (typeof item.offHintContrast === "number" && item.offHintContrast < 4.5) {
+      failures.push(`off-clock hint contrast ${item.offHintContrast}:1 is below 4.5:1`);
+    }
   }
   return failures;
 }
@@ -517,6 +529,9 @@ async function main() {
       const name = `period-strip-striponly-${id}-${width}px.png`;
       fs.writeFileSync(path.join(args.out, name), await capturePreview(client, width));
       await client.evaluate(`document.querySelectorAll('.preview-table').forEach((el) => { el.style.display = ''; })`);
+    }
+    if (!rows.some((row) => row.offHintHasTone)) {
+      failures.push("no period strip painted a toned off-clock hint");
     }
     const report = [
       "# Period strip chart preview",

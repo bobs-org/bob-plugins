@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.10 |
+| Version | 1.187.11 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -420,21 +420,21 @@ to the Task Link.
 Behavior and hues: [Task types](https://bobs-org.github.io/task-types/).
 
 The **Day strip** is a read-only daily Stats receipt above the `bob-plan`
-badges of canonical daily notes, in Live Preview and Reading view. It shows
-that day as stacked stats (uppercase label over value over typical-day line on
-each numeric fact), then the shared day ribbon, then two lanes on the same
-working minutes: the root-parent legend with `so far · HH:MM` over the
-root-parent bar, then a type legend over the full-width type bar separating
-the strip from the badges — painted from bob's Stats report. The sixth
-fact is GAPS. WORKED is green; counted GAPS are red.
+badges of canonical daily notes, in Live Preview and Reading view. It stacks
+each fact (uppercase label, value, typical-day line), then the shared day
+ribbon, then two lanes on the same working minutes: the root-parent legend
+with `so far · HH:MM` over the root-parent bar, then a type legend over the
+full-width type bar separating the strip from the badges — painted from bob's
+Stats report. The sixth fact is GAPS. WORKED is green; counted GAPS are red;
+the off-clock hint is soft green and today's open-gap hint is soft red.
 Noted gaps add a `◦ N noted` caption. The top-lane switch cycles both
-bars → root parents only → types only for every daily note at once; the choice
-is remembered on this device. Closed review shows a green check, red ✕, or
-yellow In Progress half-ring while today's review stays open. The roots bar
+bars → root parents only → types only for every daily note at once,
+remembered on this device. Closed review shows a green check, red ✕, or
+yellow In Progress half-ring; today's stays open. The roots bar
 groups working time by root parent (areas with a "Time by area" label when bob
 predates `root_parent`); grey roots sort last. The type bar groups the same
-minutes by task type in each type's hue; clicking opens Stats on Types. Each
-legend fits its line. When Worked carries positive off-clock time,
+minutes by task type in each type's hue; clicking opens Stats on Types.
+When Worked carries positive off-clock time,
 `◌ +<display> off-clock` under WORKED opens Stats on that day with the
 Off-clock lens. Today only, GAPS carries a `┄ +<open> open` hint. Notes without `bob-plan` show no strip.
 Place one explicitly with a `bob-day-stats` fence in any note, optionally with

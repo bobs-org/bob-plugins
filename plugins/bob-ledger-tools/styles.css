@@ -7710,21 +7710,30 @@ body:not(.bob-root-marks) .bob-root-mark-native {
 }
 
 /* Stats Strip identity inks. Twin of bob-mac-capture's
-   Sources/BobMacCapture/CaptureDayMetricStyle.swift; a change lands in both.
-   Worked wears green and counted Gaps wear red. `.bob-stats` keeps its own
-   scoped `--bob-stats-green` for dash tiles. */
+   Sources/BobMacCapture/CaptureDayMetricStyle.swift; a change lands in both
+   for the strong inks. Worked wears green and counted Gaps wear red. Soft
+   inks label time the figure leaves out (off-clock, the uncounted open gap).
+   They are Obsidian-only: the Mac shows no off-clock hint and covers the
+   open gap with start-now. `.bob-stats` keeps its own scoped
+   `--bob-stats-green` for dash tiles. */
 body {
   --bob-stats-green: #248A3D;
   --bob-stats-red: #D70015;
+  --bob-stats-green-soft: #4A7D51;
+  --bob-stats-red-soft: #C34941;
 }
 .theme-dark {
   --bob-stats-green: #30D158;
   --bob-stats-red: #FF453A;
+  --bob-stats-green-soft: #78C782;
+  --bob-stats-red-soft: #ED8174;
 }
 @media (prefers-contrast: more) {
   .theme-dark {
     --bob-stats-green: #30DB5B;
     --bob-stats-red: #FF6961;
+    --bob-stats-green-soft: #82D48B;
+    --bob-stats-red-soft: #EF958C;
   }
 }
 
@@ -7847,7 +7856,8 @@ body {
   outline-offset: 1px;
 }
 @media (forced-colors: active) {
-  .bob-day-strip-hint {
+  .bob-day-strip-hint,
+  .bob-day-strip-hint[data-tone] {
     color: CanvasText;
   }
 }
@@ -7915,6 +7925,19 @@ body {
 .bob-period-strip-value[data-tone="gaps"] {
   --bob-stats-metric-ink: var(--bob-stats-red);
   color: var(--bob-stats-metric-ink);
+}
+.bob-day-strip-hint[data-tone="off-clock"],
+.bob-period-strip-hint[data-tone="off-clock"] {
+  --bob-stats-hint-ink: var(--bob-stats-green-soft);
+  color: var(--bob-stats-hint-ink);
+}
+.bob-day-strip-hint[data-tone="open-gap"] {
+  --bob-stats-hint-ink: var(--bob-stats-red-soft);
+  color: var(--bob-stats-hint-ink);
+}
+.bob-day-strip-hint[data-tone]:hover,
+.bob-period-strip-hint[data-tone]:hover {
+  color: color-mix(in srgb, var(--bob-stats-hint-ink) 75%, var(--text-normal));
 }
 .bob-day-strip-value[data-tone] .bob-day-strip-unit,
 .bob-period-strip-value[data-tone] .bob-period-strip-unit {
@@ -8036,6 +8059,10 @@ body {
 /* a cached frame after a failed refresh steps back a shade so it never reads as live */
 .bob-day-strip-stale .bob-day-strip-value:not(.bob-day-strip-value-empty) { color: var(--text-muted); }
 .bob-day-strip-stale .bob-day-strip-value .bob-day-strip-unit { color: var(--text-muted); }
+.bob-day-strip-stale .bob-day-strip-hint[data-tone],
+.bob-day-strip-stale .bob-day-strip-hint[data-tone]:hover {
+  color: var(--text-muted);
+}
 .bob-day-strip-stale .bob-day-strip-value-mark {
   --bob-day-strip-mark-ink: var(--text-muted);
 }
@@ -8360,8 +8387,10 @@ body {
   }
   .bob-day-strip-value[data-tone],
   .bob-day-strip-value[data-tone] .bob-day-strip-unit,
+  .bob-day-strip-hint[data-tone],
   .bob-period-strip-value[data-tone],
-  .bob-period-strip-value[data-tone] .bob-period-strip-unit {
+  .bob-period-strip-value[data-tone] .bob-period-strip-unit,
+  .bob-period-strip-hint[data-tone] {
     color: CanvasText;
   }
   .bob-day-strip-mark-disc {
@@ -9905,6 +9934,7 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
   .bob-period-strip-when-missing .bob-period-strip-when-plot::after { background: repeating-linear-gradient(135deg, CanvasText 0 1px, transparent 1px 4px); }
   .bob-period-strip-when-future .bob-period-strip-when-plot::after { border-top-color: CanvasText; }
   .bob-period-strip-when-current { outline-color: Highlight; }
+  .bob-period-strip-hint[data-tone] { color: CanvasText; }
 }
 
 /* Mail link marks (mail-link-marks): display-only reply badge after a

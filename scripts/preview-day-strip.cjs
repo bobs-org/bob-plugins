@@ -592,8 +592,38 @@ function checkMeasurement(item, context) {
         }
       }
     }
-    if (item.openHintInk && item.openHintMutedMatch !== true) {
-      failures.push(`open-gap hint is not muted (${item.openHintInk})`);
+    // (ab) Soft hint inks: off-clock is Worked's pale green, today's open
+    // gap is Gaps' pale red. Stale frames mute both.
+    const greenSoft = paletteInk(context.theme, "greenSoft");
+    const redSoft = paletteInk(context.theme, "redSoft");
+    if (base === "today" || base === "off-clock-hint-today") {
+      if (!item.openHintHasTone) failures.push(`${base} open-gap hint has no data-tone`);
+    }
+    if (base === "off-clock-hint" || base === "off-clock-hint-today" || base === "off-clock-raw") {
+      if (!item.offHintHasTone) failures.push(`${base} off-clock hint has no data-tone`);
+    }
+    if (item.offHintHasTone) {
+      if (!isInk(item.offHintInk, greenSoft)) failures.push(`off-clock hint ink is ${item.offHintInk} (want ${greenSoft})`);
+      if (isInk(item.offHintInk, green) || isInk(item.offHintInk, red)) {
+        failures.push(`off-clock hint computes a strong identity ink (${item.offHintInk})`);
+      }
+      if (typeof item.offHintContrast === "number" && item.offHintContrast < 4.5) {
+        failures.push(`off-clock hint contrast ${item.offHintContrast}:1 is below 4.5:1`);
+      }
+    }
+    if (item.openHintHasTone) {
+      if (!isInk(item.openHintInk, redSoft)) failures.push(`open-gap hint ink is ${item.openHintInk} (want ${redSoft})`);
+      if (isInk(item.openHintInk, green) || isInk(item.openHintInk, red)) {
+        failures.push(`open-gap hint computes a strong identity ink (${item.openHintInk})`);
+      }
+      if (typeof item.openHintContrast === "number" && item.openHintContrast < 4.5) {
+        failures.push(`open-gap hint contrast ${item.openHintContrast}:1 is below 4.5:1`);
+      }
+    }
+    if (base === "stale") {
+      if (item.offHintHasTone || item.openHintHasTone) failures.push(`stale frame still carries hint data-tone`);
+      if (item.offHintInk && item.offHintMutedMatch !== true) failures.push(`stale off-clock hint is not muted (${item.offHintInk})`);
+      if (item.openHintInk && item.openHintMutedMatch !== true) failures.push(`stale open-gap hint is not muted (${item.openHintInk})`);
     }
   }
   return failures;
@@ -621,9 +651,31 @@ function isGrayRgb(value) {
   return Math.max(...rgb) - Math.min(...rgb) < 16;
 }
 
+function relativeLuminance(rgb) {
+  const channel = (value) => {
+    const c = Number(value) / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+}
+
+function contrastRatio(fg, bg) {
+  if (!fg || !bg) return null;
+  const a = relativeLuminance(fg);
+  const b = relativeLuminance(bg);
+  const hi = Math.max(a, b);
+  const lo = Math.min(a, b);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+const HINT_HOVER_BG = {
+  light: [238, 236, 232],
+  dark: [52, 54, 59],
+};
+
 const STATS_INK = {
-  light: { green: "rgb(36, 138, 61)", red: "rgb(215, 0, 21)" },
-  dark: { green: "rgb(48, 209, 88)", red: "rgb(255, 69, 58)" },
+  light: { green: "rgb(36, 138, 61)", red: "rgb(215, 0, 21)", greenSoft: "rgb(74, 125, 81)", redSoft: "rgb(195, 73, 65)" },
+  dark: { green: "rgb(48, 209, 88)", red: "rgb(255, 69, 58)", greenSoft: "rgb(120, 199, 130)", redSoft: "rgb(237, 129, 116)" },
 };
 
 function paletteInk(theme, which) {
@@ -666,7 +718,7 @@ function matrixMarkdown(matrix, browser, revision, interactionChecks) {
     "- An Obsidian baseline stylesheet (30 px inline-flex buttons, link colours, rendered line-height) loads before the production CSS, so a `<button>` regression fails the matrix.",
     "- Grid: light and dark themes × 360, 410, 540, 700, and 900 px note columns × ribbon states (open gap, running, doubtful, hidden) plus the full state set in both plus roots/themes for eight lanes cases plus Reading view, plus 540 px forced-colors and reduced-motion passes.",
     `- Height budgets (16 px base): both ≤${DAY_STRIP_HEIGHT_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_WRAPPED} px wrapped; single-lane ≤${DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED} px wrapped; a painted hint adds ≤${DAY_STRIP_HINT_HEIGHT} px and the painted ribbon adds an explicit ≤${DAY_STRIP_RIBBON_HEIGHT} px (44.8 px measured with the doubtful warning row, 24.5 px otherwise). Ribbon-off, hint-less strips keep the lane budgets. The long-labels case is relaxed: geometry is enforced, height is reported.`,
-    "- Geometry checks: (a) every strip descendant's box lies inside the strip's box (±0.5 px); (b) no two facts overlap, line 1 and line 2 never overlap, lanes never overlap, and legend items and meta never overlap; (c) values share a baseline within each wrapped line (≤1 px); (d) skeleton, today, and old-bob heights match at every width (≤0.5 px); (e) the height budget holds; (f) the today and wide-values facts fit on one line at 540 and 700; (g) the strip contains no `button` element; (h) forcing hover on a fact never shifts its box, and forcing `:focus-visible` shows an outline; (i) the strip precedes `.bob-plan` in the DOM with its bottom 6–16 px above the badges' top; (j) every lane bar spans the strip's content width (±1 px) and the last painted bar is the strip's last line box; (k) no legend label is truncated and no legend item spills past its box; (l) at every width, per legend, the visible counter equals that lane's segments minus its visible items, with screenshotDay showing all four roots at 540 and 700 px and at least three at 410 px; (m) ready cells with ≤8 non-gray root segments carry pairwise distinct bar hues and matching legend dots; theme swatches are square with a radius below half their width and match their segment background, and themeCollision adjacent coloured segments compute different backgrounds; (n) ready and stale values render at least 2× their heads; (o) every fact aria-label starts with `<label> <display>` and, when a reference is ready or short, includes bob's words, and no value holds a warning; (p) folded rows start without a hairline at 410 px while wider rows draw every hairline; (q) the no-Pomodoros bar shows its track colour; (r) every `.bob-day-strip-mark` is square within ±0.5 px, measures 0.95–1.12× its value's computed font size, lies inside its value box, and has its vertical centre within 1 px of the value box centre; (s) in ready cells the met, missed, and pending marks compute three distinct non-gray rim/ring colours, and in stale cells the mark ink computes to the muted text colour; (t) the switch anchor is identical across the three views for every switchable fixture; (u) single-lane views paint one lane row and bar with the chosen lane; (v) skeleton height equals ready height per view; (w) the switch marks are square at the legend dot size with a round roots mark, a rounded themes mark, a transparent off mark with a ring, and a 20×14 box inside the top row; (x) every fact has exactly one aria-hidden reference line; reference lines share a baseline within 0.5 px on each wrapped row; no reference clips; marks are square, inside their line, and vertically centred on the number; the line's colour contrasts at least 4.5:1 in light and dark; (y) the painted ribbon sits above the lanes with one tab stop and bob's summary label, legend halves never overlap, labels paint only on labelled gaps and never collide, and hidden, old-bob, skeleton, and no-span strips paint no ribbon row; (z) forced-colors and reduced-motion render the 540 px light matrix without crashes or new geometry failures; (aa) in ready light and dark cells with positive values, WORKED and GAPS numerals compute the Mac palette inks, their units are a non-gray mix at ≥4.5:1, numerals contrast ≥3:1 against the strip, ribbon gap labels compute the red ink at ≥4.5:1, the open-gap hint stays muted, and zero, missing, skeleton, and stale values never compute either ink.",
+    "- Geometry checks: (a) every strip descendant's box lies inside the strip's box (±0.5 px); (b) no two facts overlap, line 1 and line 2 never overlap, lanes never overlap, and legend items and meta never overlap; (c) values share a baseline within each wrapped line (≤1 px); (d) skeleton, today, and old-bob heights match at every width (≤0.5 px); (e) the height budget holds; (f) the today and wide-values facts fit on one line at 540 and 700; (g) the strip contains no `button` element; (h) forcing hover on a fact never shifts its box, and forcing `:focus-visible` shows an outline; (i) the strip precedes `.bob-plan` in the DOM with its bottom 6–16 px above the badges' top; (j) every lane bar spans the strip's content width (±1 px) and the last painted bar is the strip's last line box; (k) no legend label is truncated and no legend item spills past its box; (l) at every width, per legend, the visible counter equals that lane's segments minus its visible items, with screenshotDay showing all four roots at 540 and 700 px and at least three at 410 px; (m) ready cells with ≤8 non-gray root segments carry pairwise distinct bar hues and matching legend dots; theme swatches are square with a radius below half their width and match their segment background, and themeCollision adjacent coloured segments compute different backgrounds; (n) ready and stale values render at least 2× their heads; (o) every fact aria-label starts with `<label> <display>` and, when a reference is ready or short, includes bob's words, and no value holds a warning; (p) folded rows start without a hairline at 410 px while wider rows draw every hairline; (q) the no-Pomodoros bar shows its track colour; (r) every `.bob-day-strip-mark` is square within ±0.5 px, measures 0.95–1.12× its value's computed font size, lies inside its value box, and has its vertical centre within 1 px of the value box centre; (s) in ready cells the met, missed, and pending marks compute three distinct non-gray rim/ring colours, and in stale cells the mark ink computes to the muted text colour; (t) the switch anchor is identical across the three views for every switchable fixture; (u) single-lane views paint one lane row and bar with the chosen lane; (v) skeleton height equals ready height per view; (w) the switch marks are square at the legend dot size with a round roots mark, a rounded themes mark, a transparent off mark with a ring, and a 20×14 box inside the top row; (x) every fact has exactly one aria-hidden reference line; reference lines share a baseline within 0.5 px on each wrapped row; no reference clips; marks are square, inside their line, and vertically centred on the number; the line's colour contrasts at least 4.5:1 in light and dark; (y) the painted ribbon sits above the lanes with one tab stop and bob's summary label, legend halves never overlap, labels paint only on labelled gaps and never collide, and hidden, old-bob, skeleton, and no-span strips paint no ribbon row; (z) forced-colors and reduced-motion render the 540 px light matrix without crashes or new geometry failures; (aa) in ready light and dark cells with positive values, WORKED and GAPS numerals compute the Mac palette inks, their units are a non-gray mix at ≥4.5:1, numerals contrast ≥3:1 against the strip, ribbon gap labels compute the red ink at ≥4.5:1, zero, missing, skeleton, and stale values never compute either ink, and (ab) a toned off-clock hint computes the soft green and today's open-gap hint the soft red at ≥4.5:1 (never the strong inks) while stale hints stay muted; forced hover on those hints keeps the hue at ≥4.5:1 and never shifts the box.",
     "",
     "| Width | Theme | State | View | Strip height | Budget | Fact rows | Overflow | Facts overlap | Lines overlap | Legend overlap | Value baseline spread | Skeleton delta | Button | Result | Screenshot |",
     "| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |",
@@ -857,6 +909,43 @@ async function main() {
           interactionChecks.push({ width, theme, label: "forced focus-visible on the switch shows an outline", result: pass ? "pass" : "FAIL", detail: `role=${switchState.role} tabindex=${switchState.tab} outline=${outlined}` });
         } else {
           interactionChecks.push({ width, theme, label: "forced focus-visible on the switch shows an outline", result: "FAIL", detail: "switch is not focusable" });
+        }
+
+        // Forced hover on inked hints keeps the hue, stays ≥4.5:1 on the
+        // hover background, and never shifts the box. Restore afterwards
+        // so the rest-state screenshot is not left hovered.
+        const hoverBg = HINT_HOVER_BG[theme] || HINT_HOVER_BG.light;
+        const strongGreen = paletteInk(theme, "green");
+        const strongRed = paletteInk(theme, "red");
+        for (const check of [
+          { selector: '[data-strip="today"] .bob-day-strip-hint-open', label: "forced hover keeps open-gap hint hue" },
+          { selector: '[data-strip="off-clock-hint"] [data-day-strip-hint="worked"]', label: "forced hover keeps off-clock hint hue" },
+        ]) {
+          const before = await client.evaluate(`(() => { const n = document.querySelector(${JSON.stringify(check.selector)}); if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+          if (!before) {
+            interactionChecks.push({ width, theme, label: check.label, result: "FAIL", detail: "hint not found" });
+            continue;
+          }
+          await forcePseudo(check.selector, ["hover"]);
+          const after = await client.evaluate(`(() => { const n = document.querySelector(${JSON.stringify(check.selector)}); if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, color: getComputedStyle(n).color }; })()`);
+          await forcePseudo(check.selector, []);
+          if (!after) {
+            interactionChecks.push({ width, theme, label: check.label, result: "FAIL", detail: "hint vanished on hover" });
+            continue;
+          }
+          const shift = Math.max(Math.abs(after.x - before.x), Math.abs(after.y - before.y), Math.abs(after.width - before.width), Math.abs(after.height - before.height));
+          const rgb = parseRgb(after.color);
+          const contrast = contrastRatio(rgb, hoverBg);
+          const gray = isGrayRgb(after.color);
+          const strong = rgbKey(after.color) === rgbKey(strongGreen) || rgbKey(after.color) === rgbKey(strongRed);
+          const pass = Boolean(rgb) && !gray && !strong && typeof contrast === "number" && contrast >= 4.5 && shift <= 0.5;
+          interactionChecks.push({
+            width,
+            theme,
+            label: check.label,
+            result: pass ? "pass" : "FAIL",
+            detail: `ink ${after.color} gray=${gray} strong=${strong} contrast=${contrast == null ? "—" : Math.round(contrast * 100) / 100} shift ${Math.round(shift * 10) / 10}px`,
+          });
         }
 
         const screenshot = `day-strip-${width}-${theme}.png`;

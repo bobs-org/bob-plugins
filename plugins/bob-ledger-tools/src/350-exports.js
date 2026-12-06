@@ -849,7 +849,7 @@ module.exports.helpers = {
   statsWindowLanesSkeleton,
   paintStatsWindowLanes,
   dayStripValueRuns,
-  dayStripMarkState, statsMetricTone,
+  dayStripMarkState, statsMetricTone, statsHintTone,
   dayStripRef,
   dayStripOffClockHint,
   dayStripRenderHint,

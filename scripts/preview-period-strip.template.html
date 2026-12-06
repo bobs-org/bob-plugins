@@ -133,6 +133,9 @@
         gapsUnitContrast: null,
         coverageHintInk: null,
         coverageHintMutedMatch: null,
+        offHintHasTone: false,
+        offHintInk: null,
+        offHintContrast: null,
         leakedTones: [],
       };
       try {
@@ -170,6 +173,14 @@
         if (coverage) {
           out.coverageHintInk = getComputedStyle(coverage).color;
           out.coverageHintMutedMatch = Boolean(mutedColor) && out.coverageHintInk === mutedColor;
+        }
+        const offHint = strip.querySelector('[data-period-strip-hint="worked"]');
+        if (offHint) {
+          out.offHintHasTone = offHint.getAttribute("data-tone") === "off-clock";
+          out.offHintInk = getComputedStyle(offHint).color;
+          const offFg = parseCssRgb(out.offHintInk);
+          const offBg = opaqueBackground(offHint);
+          out.offHintContrast = offFg && offBg ? Math.round(contrastRatio(offFg, offBg) * 100) / 100 : null;
         }
       } catch (error) {
         // Tone measurement never breaks the matrix.

@@ -40,6 +40,7 @@ try {
       trackCardChoiceEntry,
       trackCardChoiceLabel,
       trackCardChoiceDescription,
+      trackCardFieldDescription,
       trackCardCanAddDescription,
       TRACK_CARD_DESCRIPTIONS_CAPABILITY,
       trackCardLocalFieldLabel,

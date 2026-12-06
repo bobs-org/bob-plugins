@@ -77,17 +77,27 @@ function recordCardButton(doc, host, text, options = {}) {
 
 function recordCardPaintValue(host, doc, target, options) {
   if (!host) return;
+  const fieldDesc = target && target.field ? recordCardFieldDescriptionText(target.field.description) : null;
   if (target && target.ghost) {
     // The walk tag lives on the row label (painted by recordCardPaintRow),
     // so the ghost value stays a plain `＋ Label` chip.
     const ghost = recordCardEl(doc, "span", "bob-record-sheet-ghost bob-record-card-ghost");
     recordCardText(ghost, `＋ ${target.label || target.key}`);
+    if (fieldDesc) {
+      try {
+        ghost.setAttribute("title", fieldDesc);
+        ghost.setAttribute("aria-label", `Add ${target.label || target.key} — ${fieldDesc}`);
+      } catch (_) {}
+    }
     host.appendChild(ghost);
     return;
   }
   if (target && target.state === "missing") {
     const missing = recordCardEl(doc, "span", "bob-record-sheet-missing bob-record-card-missing");
     recordCardText(missing, "missing");
+    if (fieldDesc) {
+      try { missing.setAttribute("title", `${target.label || target.key} is required — ${fieldDesc}`); } catch (_) {}
+    }
     host.appendChild(missing);
     return;
   }
@@ -145,6 +155,13 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
   }
   const label = recordCardEl(doc, "span", "bob-record-card-label");
   recordCardText(label, target.label || target.key);
+  const rowFieldDesc = target && target.field ? recordCardFieldDescriptionText(target.field.description) : null;
+  if (rowFieldDesc) {
+    try {
+      label.setAttribute("title", rowFieldDesc);
+      label.setAttribute("aria-description", rowFieldDesc);
+    } catch (_) {}
+  }
   if (target.required) {
     const mark = recordCardEl(doc, "span", "bob-record-card-required");
     recordCardText(mark, "*");
@@ -222,11 +239,19 @@ function recordCardPaintBody(card, targets, options, doc) {
   host.appendChild(list);
 }
 
+function recordCardFieldDescriptionText(value) {
+  try {
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(value);
+  } catch (_) {}
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 function recordCardFieldRuleEl(doc, text) {
   const value = String(text == null ? "" : text).trim();
   if (!value) return null;
   const rule = recordCardEl(doc, "p", "bob-record-card-field-rule");
   if (!rule) return null;
+  try { rule.setAttribute("id", "bob-record-card-field-rule"); } catch (_) {}
   recordCardText(rule, value);
   return rule;
 }
@@ -255,10 +280,14 @@ function recordCardPaintChoices(host, choices, options, doc) {
   if (ruleText) {
     const rule = recordCardFieldRuleEl(doc, ruleText);
     if (rule) host.appendChild(rule);
+    try { filter.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
   }
   const list = recordCardEl(doc, "div", "bob-record-card-choice-list");
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Choices");
+  if (ruleText) {
+    try { list.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
+  }
   const visible = Array.isArray(choices) ? choices : [];
   const anyDescribed = visible.some((choice) => choice && choice.description);
   if ((options && options.hasDescriptions === true) || anyDescribed) {

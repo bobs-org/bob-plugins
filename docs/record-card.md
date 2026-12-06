@@ -142,7 +142,10 @@ wikilinks are internal links with hover previews. Empty optional fields sit
 in a shared `＋ Label` ghost row. A missing required field keeps its full row
 and an amber **missing** pill. Invalid values stay visible in monospace with
 a reason. A described choice chip carries its description as its tooltip;
-undescribed choices have no tooltip.
+undescribed choices have no tooltip. A described field explains its label:
+the label carries the sentence as its tooltip and `aria-description`, the
+ghost reads `Add <Label> — <sentence>`, and the missing pill reads
+`<Label> is required — <sentence>`; undescribed fields add nothing.
 
 When the album sets `walk_by`, the walk field wears a small `WALK` tag after
 its label and its valid value chip carries a ring in the rail's accent, so the
@@ -213,8 +216,10 @@ Digits here pick a choice; on the album card editor they jump to field N.
 The choices picker lists the outline in pre-order with depth indentation and
 the usual padded digit codes. A filtered match shows its ancestor breadcrumb
 dimmed and skips indent. When a field describes the album's how-to-choose
-rule, that rule sits muted between the filter and the list, and the typed
-text, date, and link stages show it the same way. When any choice of the
+rule, that rule sits muted between the filter and the list, and every typed
+stage shows it the same way. The rule carries the stable id
+`bob-record-card-field-rule`, and the stage's filter input (or typed input)
+and listbox reference it with `aria-describedby`. When any choice of the
 field is described, every row uses two-line geometry: row one is the digit
 badge, the label (with the dimmed breadcrumb while filtering), and the
 count; row two is the description, muted and clamped to two lines. A field

@@ -35,6 +35,21 @@ function albumSchemaPaintChoiceDepth(chip, choice) {
   return chip;
 }
 
+function albumSchemaChoiceHoverTitle(choice) {
+  try {
+    const label = String(choice?.display || choice?.label || "").trim();
+    if (!label) return "";
+    const raw = choice?.description;
+    const description = typeof albumDescriptionText === "function"
+      ? albumDescriptionText(raw)
+      : (typeof raw === "string" && raw.trim() ? raw.trim() : null);
+    if (description) return `Open ${label} track — ${description}`;
+    return `Open ${label} track`;
+  } catch (_) {
+    return "";
+  }
+}
+
 function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
   const trackPath = albumSchemaTrackPath(fieldKey, choice && choice.value, options);
   const openPath = options && options.handlers && typeof options.handlers.openPath === "function"
@@ -45,7 +60,7 @@ function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
     if (!chip) return null;
     chip.setAttribute("href", trackPath);
     chip.setAttribute("data-href", trackPath);
-    chip.setAttribute("title", `Open ${choice.display || choice.label || ""} track`);
+    chip.setAttribute("title", albumSchemaChoiceHoverTitle(choice));
     notebookSetText(chip, choice.display || choice.label || "");
     albumSchemaPaintChoiceDepth(chip, choice);
     chip.addEventListener("click", (event) => {
@@ -82,6 +97,18 @@ function albumSchemaPaintField(doc, field, options) {
     notebookSetText(required, "*");
     required.setAttribute("aria-label", "required");
     row.appendChild(required);
+  }
+  const fieldDescription = (() => {
+    try {
+      if (typeof albumDescriptionText === "function") return albumDescriptionText(field?.description);
+    } catch (_) {}
+    return typeof field?.description === "string" && field.description.trim() ? field.description.trim() : null;
+  })();
+  if (fieldDescription) {
+    const second = notebookCreateEl(doc, "span", "bob-album-schema-description");
+    notebookSetText(second, fieldDescription);
+    try { second.setAttribute("title", fieldDescription); } catch (_) {}
+    row.appendChild(second);
   }
   const detail = notebookCreateEl(doc, "span", "bob-album-schema-detail");
   if (field.kindText) {

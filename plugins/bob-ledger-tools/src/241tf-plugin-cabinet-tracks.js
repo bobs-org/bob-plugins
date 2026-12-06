@@ -317,6 +317,24 @@ function cabinetTracksCurrentBranch(node, current) {
   }
 }
 
+function cabinetTracksFieldHoverTitle(album, fieldKey) {
+  try {
+    const key = String(fieldKey || "").trim();
+    if (!key) return "";
+    const fields = album && Array.isArray(album.fields) ? album.fields : [];
+    const match = fields.find((item) => item && item.key === key) || null;
+    const label = match && typeof match.label === "string" && match.label.trim()
+      ? match.label.trim() : key;
+    const description = typeof albumFieldDescription === "function"
+      ? albumFieldDescription(album, key)
+      : null;
+    if (description) return `${label} — ${description}`;
+    return "";
+  } catch (_) {
+    return "";
+  }
+}
+
 function cabinetTracksChoiceHoverTitle(album, item) {
   try {
     const label = typeof item?.label === "string" && item.label.trim()
@@ -495,6 +513,10 @@ function cabinetTracksBuildBody(plugin, options = {}) {
         const name = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-field");
         if (name) {
           cabinetTracksSetText(name, fieldLabel);
+          const fieldTip = cabinetTracksFieldHoverTitle(entry, fieldKey);
+          if (fieldTip) {
+            try { name.setAttribute("title", fieldTip); } catch (_) {}
+          }
           try { row.appendChild(name); } catch (_) {}
         }
         for (const item of items) {

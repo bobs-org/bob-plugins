@@ -36,7 +36,9 @@ forced-colors.
 The **TRACK · Album · Field · Ancestors…** kicker uses the album page and
 schema from Obsidian's cached metadata, with path-derived labels as the local
 fallback. The album crumb links to the album note, and each ancestor crumb
-links to that parent track. The kicker stays on one line; long linked labels
+links to that parent track. The field crumb carries the field's sentence as
+its tooltip (`<Field> — <sentence>`) when the field is described. The kicker
+stays on one line; long linked labels
 use an ellipsis. The title is the choice label with its leading emoji moved
 into the tile; it wraps naturally, and the file stem never leads the page.
 A choice description, when present, sits under the title as a two-line

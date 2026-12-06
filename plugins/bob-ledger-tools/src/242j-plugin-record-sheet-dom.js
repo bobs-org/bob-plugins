@@ -326,6 +326,12 @@ function recordSheetRenderRow(list, row, options, doc) {
     ".bob-record-sheet-chip,.bob-record-sheet-ghost,.bob-record-sheet-missing");
   const dt = recordSheetEl(doc, "dt", "bob-record-sheet-label");
   recordSheetText(dt, row.label || row.key);
+  if (row.description && dt) {
+    try {
+      dt.setAttribute("title", row.description);
+      dt.setAttribute("aria-description", row.description);
+    } catch (_) {}
+  }
   if (isWalk && dt) {
     const tag = typeof recordSheetWalkTagEl === "function" ? recordSheetWalkTagEl(doc, row.label || row.key) : null;
     if (tag) dt.appendChild(tag);
@@ -340,7 +346,10 @@ function recordSheetRenderRow(list, row, options, doc) {
     const pill = recordSheetEl(doc, "span", "bob-record-sheet-missing");
     recordSheetText(pill, "missing");
     if (pill) {
-      pill.setAttribute("title", `${row.label || row.key} is required`);
+      const missingTitle = row.description
+        ? `${row.label || row.key} is required — ${row.description}`
+        : `${row.label || row.key} is required`;
+      pill.setAttribute("title", missingTitle);
       pill.setAttribute?.("data-record-key", row.key);
       const pillName = isWalk
         ? recordSheetWalkAccessName(row.label || row.key, "missing")
@@ -376,12 +385,19 @@ function recordSheetRenderGhosts(sheet, model, options, doc) {
     const label = ghost.label || ghost.key;
     chip.setAttribute("data-record-key", ghost.key);
     recordSheetText(chip, `＋ ${label}`);
+    if (ghost.description) {
+      try { chip.setAttribute("title", ghost.description); } catch (_) {}
+    }
     if (isWalk && typeof recordSheetWalkTagEl === "function") {
       const tag = recordSheetWalkTagEl(doc, label);
       if (tag) chip.appendChild(tag);
     }
     recordSheetBindYamlJump(chip, options?.handlers?.jumpYaml, ghost.key);
-    chip.setAttribute?.("aria-label", isWalk ? `Add ${label} (walk)` : `Add ${label}`);
+    if (ghost.description) {
+      try { chip.setAttribute("aria-label", isWalk ? `Add ${label} (walk) — ${ghost.description}` : `Add ${label} — ${ghost.description}`); } catch (_) {}
+    } else {
+      chip.setAttribute?.("aria-label", isWalk ? `Add ${label} (walk)` : `Add ${label}`);
+    }
     recordSheetBindOpen(chip, options?.handlers?.openStage, ghost.key);
     row.appendChild(chip);
   }

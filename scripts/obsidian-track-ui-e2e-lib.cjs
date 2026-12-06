@@ -6,6 +6,10 @@
 
 const FIXTURE_TODAY = "2026-11-12";
 
+// The eat status field's rule: the Track Card field crumb and the Tracks
+// cabinet field row carry `Status — <rule>` as their tooltip.
+const EAT_STATUS_RULE = "Whether we have eaten here yet and whether we would go back.";
+
 // Every evidence suite is implemented. The default `all` runs baseline,
 // mounts, ownership, floor, and acceptance in order, each in its own scratch
 // vault and owned Obsidian process; reports always name the suites actually run.
@@ -263,7 +267,9 @@ function fixtureNotes(options = {}) {
       tracks: "[status, category]",
       fields: {
         // `archived` has no records: it exercises the empty-track instruction.
-        status: "{required: true, values: {to_try: 🔖 To try, liked: {label: 💚 Liked, description: Places I want to go back to.}, archived: Archived}}",
+        // The status field itself is described, so the Track Card field
+        // crumb and the Tracks cabinet field row paint its rule.
+        status: `{required: true, description: ${EAT_STATUS_RULE}, values: {to_try: 🔖 To try, liked: {label: 💚 Liked, description: Places I want to go back to.}, archived: Archived}}`,
         category: "{required: true, values: {ramen: Ramen, pizza: Pizza}}",
         ...(floor ? { review: "{}" } : {}),
       },
@@ -576,6 +582,7 @@ function trackUiProbe() {
     '  const h2s = card ? card.querySelectorAll(".el-h2, h2").length : 0;',
     '  const tile = card?.querySelector(".bob-property-card-tile") || null;',
     '  const kicker = card?.querySelector(".bob-property-card-kicker") || null;',
+    '  const kickerField = card?.querySelector(".bob-property-card-kicker-part") || null;',
     '  const cardTitle = card?.querySelector(".bob-property-card-title") || null;',
     '  const dek = card?.querySelector(".bob-track-card-dek") || null;',
     '  const empty = dek?.querySelector(".bob-track-card-empty") || null;',
@@ -597,7 +604,7 @@ function trackUiProbe() {
     '  const sourceText = (mode === "preview" ? root.querySelector(".markdown-preview-view") : root.querySelector(".cm-content"))?.innerText || "";',
     '  const cabinetStacks = card?.querySelectorAll(".bob-property-card-cabinets").length || 0;',
     "  return { mode, sourceMode: viewState.source === true, card: !!card, cardCount: cards.length, cabinetStacks, absorbed, trackCalloutVisible: visible(trackCallout), railText, h2s, hue, quoteBar, quoteTitle: quoteTitle?.textContent?.trim() || \"\", quoteTitleVisible: visible(quoteTitle), inlineTitleVisible: visible(title), nativePropertiesVisible: visible(nativeProperties), frontmatterOwned: !!scope?.classList?.contains(\"bob-property-card-owns-frontmatter\"), noCreatedDate: /no created date/i.test(card?.textContent || \"\"), sourceText,",
-    "  tileForm: tile?.getAttribute(\"data-tile-form\") || \"\", tabStop: tile?.getAttribute(\"data-tab-stop\") || \"\", kickerText: (kicker?.textContent || \"\").trim(), cardTitleText: (cardTitle?.textContent || \"\").trim(), dekText: (dek?.textContent || \"\").trim(),",
+    "  tileForm: tile?.getAttribute(\"data-tile-form\") || \"\", tabStop: tile?.getAttribute(\"data-tab-stop\") || \"\", kickerText: (kicker?.textContent || \"\").trim(), kickerFieldTip: kickerField?.getAttribute(\"title\") || \"\", cardTitleText: (cardTitle?.textContent || \"\").trim(), dekText: (dek?.textContent || \"\").trim(),",
     "  provenanceKind: provenance?.getAttribute(\"data-provenance\") || \"\", provenanceText: (provenance?.textContent || \"\").trim(), provenanceButton: (provenanceButton?.textContent || \"\").trim(),",
     "  pillText: (pill?.textContent || \"\").trim(), actionLabels: headButtons, hasRecordAction, emptyText: (empty?.textContent || \"\").trim(), cabinets };",
     "})()",
@@ -623,10 +630,11 @@ function matchText(actual, wanted) {
 
 // Header assertions for one mounted card: the divider tile with a quantized
 // tab stop, the dek text or teaching strip, the one provenance message, the
-// two header actions without the old Record action, and the Records cabinet
-// presence. `expected` fields: { tileForm, tabStop, dek, provenanceKind,
-// provenanceText, provenanceButton, actions, pillText, empty, noRecordAction,
-// noRecordsCabinet }. Unset fields are not checked.
+// two header actions without the old Record action, the field crumb tooltip,
+// and the Records cabinet presence. `expected` fields: { tileForm, tabStop,
+// kickerFieldTip, dek, provenanceKind, provenanceText, provenanceButton,
+// actions, pillText, empty, noRecordAction, noRecordsCabinet }. Unset fields
+// are not checked.
 function assertTrackHeadProbe(result, expected = {}) {
   if (!result || result.card !== true) return { ok: false, reason: "Track Card did not mount" };
   if (expected.tileForm != null && result.tileForm !== expected.tileForm) {
@@ -634,6 +642,9 @@ function assertTrackHeadProbe(result, expected = {}) {
   }
   if (expected.tabStop != null && result.tabStop !== String(expected.tabStop)) {
     return { ok: false, reason: `tab stop is ${result.tabStop || "(none)"}, expected ${expected.tabStop}` };
+  }
+  if (!matchText(result.kickerFieldTip, expected.kickerFieldTip)) {
+    return { ok: false, reason: `field crumb tooltip reads ${JSON.stringify(String(result.kickerFieldTip || "").slice(0, 120))}` };
   }
   if (!matchText(result.dekText, expected.dek)) {
     return { ok: false, reason: `dek reads ${JSON.stringify(String(result.dekText || "").slice(0, 120))}` };
@@ -729,4 +740,5 @@ module.exports = {
   assertTrackHeadProbe,
   assertTrackMountProbe,
   FIXTURE_TODAY,
+  EAT_STATUS_RULE,
 };

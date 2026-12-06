@@ -296,7 +296,8 @@ when the choice is described. On a track page the Records cabinet follows the
 chapter structure, nests child sections and records, and scrolls to headings
 at their own level; section rows show a muted one-line description when the
 child choice has one. The Tracks cabinet shows that field's choice tree with
-the same description tooltips. See
+the same description tooltips, and each field row label carries the field's
+own sentence (`<Field> — <sentence>`) when described. See
 [Album cards](albums.md) and [Track Card](track-card.md). Recognition mirrors `region.rs`: a malformed, duplicated, or
 ambiguous region is never absorbed, and a row that no longer looks
 machine-owned keeps the source visible. Every claim is fingerprinted and

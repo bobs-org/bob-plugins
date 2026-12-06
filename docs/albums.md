@@ -351,10 +351,15 @@ Tracks cabinet between Records and Outline: one row per tracked field with
 value chips and member counts in declared order, a `N tracks · M fields`
 header, and an attention chip with the Sync action while pages need a sync.
 A disabled album (`tracks: false`) shows a teaching line naming the key.
-Schema cabinet choice chips link to their tracks; the editable Schema Card
-modal stays unlinked. Records cabinet group headings for a tracked field
-gain a quiet hover `↗` to the track at every outline level, resolved by
-label path within the group field, and a hover title
+The Tracks cabinet field row label carries the field's sentence as its
+tooltip (`<Field> — <sentence>`) when described. The Schema cabinet is the
+album's data dictionary: each described field gains a muted one-line second
+line with the full sentence in its tooltip, and each described choice chip
+grows its tooltip to `Open <Label> track — <sentence>`; undescribed fields
+paint no second line. Schema cabinet choice chips link to their tracks; the
+editable Schema Card modal stays unlinked. Records cabinet group headings
+for a tracked field gain a quiet hover `↗` to the track at every outline
+level, resolved by label path within the group field, and a hover title
 `Label — description · N zettels` (the middle drops when the choice has no
 description). Record Card choice chips link to their
 track, landing on this record's sanitized H2 (inert-escaped, humanized-stem

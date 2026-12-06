@@ -11,6 +11,8 @@ try {
       cabinetTracksAppliesFor,
       cabinetTracksPaintKeyFor,
       cabinetTracksBuildBody,
+      cabinetTracksFieldHoverTitle,
+      cabinetTracksChoiceHoverTitle,
       cabinetTracksRegisterProvider,
       cabinetTracksTeardownPlugin,
     });

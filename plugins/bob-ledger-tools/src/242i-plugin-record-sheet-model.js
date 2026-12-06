@@ -379,6 +379,11 @@ function recordSheetMoneyText(value) {
   return typeof bankSubscriptionMoney === "function" ? bankSubscriptionMoney(cents) : null;
 }
 
+function recordSheetFieldDescription(field) {
+  try { if (typeof albumDescriptionText === "function") return albumDescriptionText(field?.description); } catch (_) {}
+  return typeof field?.description === "string" && field.description.trim() ? field.description.trim() : null;
+}
+
 function recordSheetInvalid(field, value, reason) {
   return {
     key: field.key,
@@ -393,6 +398,7 @@ function recordSheetInvalid(field, value, reason) {
     chips: [],
     lint: reason,
     href: "",
+    description: recordSheetFieldDescription(field),
   };
 }
 
@@ -412,6 +418,7 @@ function recordSheetValid(field, parts) {
     href: parts.href || "",
     title: parts.title || "",
     numeric: parts.numeric === true,
+    description: recordSheetFieldDescription(field),
   };
 }
 
@@ -866,7 +873,7 @@ function recordSheetModel(input = {}) {
       ...trackOptions,
     });
     if (model.state === "empty") {
-      const ghost = { key: field.key, label: field.label || field.key };
+      const ghost = { key: field.key, label: field.label || field.key, description: recordSheetFieldDescription(field) };
       if (field.key === walkByKey) ghost.walkBy = true;
       ghosts.push(ghost);
       coverage[field.key] = "ghost";

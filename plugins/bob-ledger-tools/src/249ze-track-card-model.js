@@ -383,6 +383,19 @@ function trackCardReportState(entry, item) {
   }
 }
 
+function trackCardFieldDescription(albumFrontmatter, entry, field, reportCurrent) {
+  try {
+    if (typeof albumFieldDescription !== "function") return null;
+    const source = {};
+    if (albumFrontmatter && typeof albumFrontmatter === "object") source.frontmatter = albumFrontmatter;
+    if (entry && typeof entry === "object") {
+      source.report = entry;
+      if (reportCurrent === true) source.reportCurrent = true;
+    }
+    return albumFieldDescription(source, field);
+  } catch (_) { return null; }
+}
+
 // The single `TRACK · 📇 <Album> · <Field> · <ancestor>…` kicker; the kit
 // prepends the TRACK species word. Album and ancestor entries link to notes.
 function trackCardKickerParts(model) {
@@ -395,7 +408,12 @@ function trackCardKickerParts(model) {
         tooltip: model.albumPath || undefined,
       });
     }
-    if (model.fieldLabel) parts.push({ text: model.fieldLabel });
+    if (model.fieldLabel) {
+      const fieldTip = model.fieldDescription
+        ? `${model.fieldLabel} — ${model.fieldDescription}`
+        : undefined;
+      parts.push({ text: model.fieldLabel, ...(fieldTip ? { tooltip: fieldTip } : null) });
+    }
     for (const crumb of Array.isArray(model.ancestorCrumbs) ? model.ancestorCrumbs : []) {
       if (!crumb || !crumb.label || !crumb.target) continue;
       parts.push({ text: crumb.label, target: crumb.target, tooltip: crumb.tooltip || crumb.target });
@@ -793,6 +811,7 @@ function trackCardModel(input = {}) {
     const description = trackCardChoiceDescription(
       albumFrontmatter, entry, field, value, isCurrent, pageSummary,
     );
+    const fieldDescription = trackCardFieldDescription(albumFrontmatter, entry, field, validPatch);
     const descriptionsCapability = trackCardDescriptionsCapability(report);
     const ringItems = validPatch ? trackCardFieldItems(entry, field).map((sibling) => {
       const siblingDescription = trackCardChoiceDescription(
@@ -814,6 +833,7 @@ function trackCardModel(input = {}) {
       albumEmoji,
       field,
       fieldLabel,
+      fieldDescription: fieldDescription || null,
       value,
       ancestors: Object.freeze(ancestors),
       ancestorCrumbs,

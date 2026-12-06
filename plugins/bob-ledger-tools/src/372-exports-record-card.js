@@ -35,6 +35,7 @@ try {
       recordCardChoiceList,
       recordCardChoiceDescription,
       recordCardFieldRule,
+      recordCardFieldDescriptionText,
       recordCardChoiceRange,
       recordCardFilterChoices,
       recordCardChoiceByCode,

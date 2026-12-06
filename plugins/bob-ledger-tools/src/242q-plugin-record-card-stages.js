@@ -393,6 +393,9 @@ function recordCardPaintTypedStage(doc, host, options) {
   } else {
     input = recordCardPaintStageInput(doc, host, paint);
   }
+  if (options.fieldRule) {
+    try { input?.setAttribute?.("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
+  }
   const preview = options.preview;
   if (preview && preview.consequence) {
     const echo = recordCardEl(doc, "p", "bob-record-card-stage-preview");

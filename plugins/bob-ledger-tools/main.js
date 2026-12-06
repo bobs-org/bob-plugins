@@ -137788,6 +137788,19 @@ function trackCardReportState(entry, item) {
   }
 }
 
+function trackCardFieldDescription(albumFrontmatter, entry, field, reportCurrent) {
+  try {
+    if (typeof albumFieldDescription !== "function") return null;
+    const source = {};
+    if (albumFrontmatter && typeof albumFrontmatter === "object") source.frontmatter = albumFrontmatter;
+    if (entry && typeof entry === "object") {
+      source.report = entry;
+      if (reportCurrent === true) source.reportCurrent = true;
+    }
+    return albumFieldDescription(source, field);
+  } catch (_) { return null; }
+}
+
 // The single `TRACK · 📇 <Album> · <Field> · <ancestor>…` kicker; the kit
 // prepends the TRACK species word. Album and ancestor entries link to notes.
 function trackCardKickerParts(model) {
@@ -137800,7 +137813,12 @@ function trackCardKickerParts(model) {
         tooltip: model.albumPath || undefined,
       });
     }
-    if (model.fieldLabel) parts.push({ text: model.fieldLabel });
+    if (model.fieldLabel) {
+      const fieldTip = model.fieldDescription
+        ? `${model.fieldLabel} — ${model.fieldDescription}`
+        : undefined;
+      parts.push({ text: model.fieldLabel, ...(fieldTip ? { tooltip: fieldTip } : null) });
+    }
     for (const crumb of Array.isArray(model.ancestorCrumbs) ? model.ancestorCrumbs : []) {
       if (!crumb || !crumb.label || !crumb.target) continue;
       parts.push({ text: crumb.label, target: crumb.target, tooltip: crumb.tooltip || crumb.target });
@@ -138198,6 +138216,7 @@ function trackCardModel(input = {}) {
     const description = trackCardChoiceDescription(
       albumFrontmatter, entry, field, value, isCurrent, pageSummary,
     );
+    const fieldDescription = trackCardFieldDescription(albumFrontmatter, entry, field, validPatch);
     const descriptionsCapability = trackCardDescriptionsCapability(report);
     const ringItems = validPatch ? trackCardFieldItems(entry, field).map((sibling) => {
       const siblingDescription = trackCardChoiceDescription(
@@ -138219,6 +138238,7 @@ function trackCardModel(input = {}) {
       albumEmoji,
       field,
       fieldLabel,
+      fieldDescription: fieldDescription || null,
       value,
       ancestors: Object.freeze(ancestors),
       ancestorCrumbs,
@@ -147707,6 +147727,24 @@ function cabinetTracksCurrentBranch(node, current) {
   }
 }
 
+function cabinetTracksFieldHoverTitle(album, fieldKey) {
+  try {
+    const key = String(fieldKey || "").trim();
+    if (!key) return "";
+    const fields = album && Array.isArray(album.fields) ? album.fields : [];
+    const match = fields.find((item) => item && item.key === key) || null;
+    const label = match && typeof match.label === "string" && match.label.trim()
+      ? match.label.trim() : key;
+    const description = typeof albumFieldDescription === "function"
+      ? albumFieldDescription(album, key)
+      : null;
+    if (description) return `${label} — ${description}`;
+    return "";
+  } catch (_) {
+    return "";
+  }
+}
+
 function cabinetTracksChoiceHoverTitle(album, item) {
   try {
     const label = typeof item?.label === "string" && item.label.trim()
@@ -147885,6 +147923,10 @@ function cabinetTracksBuildBody(plugin, options = {}) {
         const name = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-field");
         if (name) {
           cabinetTracksSetText(name, fieldLabel);
+          const fieldTip = cabinetTracksFieldHoverTitle(entry, fieldKey);
+          if (fieldTip) {
+            try { name.setAttribute("title", fieldTip); } catch (_) {}
+          }
           try { row.appendChild(name); } catch (_) {}
         }
         for (const item of items) {
@@ -148967,6 +149009,21 @@ function albumSchemaPaintChoiceDepth(chip, choice) {
   return chip;
 }
 
+function albumSchemaChoiceHoverTitle(choice) {
+  try {
+    const label = String(choice?.display || choice?.label || "").trim();
+    if (!label) return "";
+    const raw = choice?.description;
+    const description = typeof albumDescriptionText === "function"
+      ? albumDescriptionText(raw)
+      : (typeof raw === "string" && raw.trim() ? raw.trim() : null);
+    if (description) return `Open ${label} track — ${description}`;
+    return `Open ${label} track`;
+  } catch (_) {
+    return "";
+  }
+}
+
 function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
   const trackPath = albumSchemaTrackPath(fieldKey, choice && choice.value, options);
   const openPath = options && options.handlers && typeof options.handlers.openPath === "function"
@@ -148977,7 +149034,7 @@ function albumSchemaPaintChoice(doc, fieldKey, choice, options) {
     if (!chip) return null;
     chip.setAttribute("href", trackPath);
     chip.setAttribute("data-href", trackPath);
-    chip.setAttribute("title", `Open ${choice.display || choice.label || ""} track`);
+    chip.setAttribute("title", albumSchemaChoiceHoverTitle(choice));
     notebookSetText(chip, choice.display || choice.label || "");
     albumSchemaPaintChoiceDepth(chip, choice);
     chip.addEventListener("click", (event) => {
@@ -149014,6 +149071,18 @@ function albumSchemaPaintField(doc, field, options) {
     notebookSetText(required, "*");
     required.setAttribute("aria-label", "required");
     row.appendChild(required);
+  }
+  const fieldDescription = (() => {
+    try {
+      if (typeof albumDescriptionText === "function") return albumDescriptionText(field?.description);
+    } catch (_) {}
+    return typeof field?.description === "string" && field.description.trim() ? field.description.trim() : null;
+  })();
+  if (fieldDescription) {
+    const second = notebookCreateEl(doc, "span", "bob-album-schema-description");
+    notebookSetText(second, fieldDescription);
+    try { second.setAttribute("title", fieldDescription); } catch (_) {}
+    row.appendChild(second);
   }
   const detail = notebookCreateEl(doc, "span", "bob-album-schema-detail");
   if (field.kindText) {
@@ -158092,6 +158161,11 @@ function recordSheetMoneyText(value) {
   return typeof bankSubscriptionMoney === "function" ? bankSubscriptionMoney(cents) : null;
 }
 
+function recordSheetFieldDescription(field) {
+  try { if (typeof albumDescriptionText === "function") return albumDescriptionText(field?.description); } catch (_) {}
+  return typeof field?.description === "string" && field.description.trim() ? field.description.trim() : null;
+}
+
 function recordSheetInvalid(field, value, reason) {
   return {
     key: field.key,
@@ -158106,6 +158180,7 @@ function recordSheetInvalid(field, value, reason) {
     chips: [],
     lint: reason,
     href: "",
+    description: recordSheetFieldDescription(field),
   };
 }
 
@@ -158125,6 +158200,7 @@ function recordSheetValid(field, parts) {
     href: parts.href || "",
     title: parts.title || "",
     numeric: parts.numeric === true,
+    description: recordSheetFieldDescription(field),
   };
 }
 
@@ -158579,7 +158655,7 @@ function recordSheetModel(input = {}) {
       ...trackOptions,
     });
     if (model.state === "empty") {
-      const ghost = { key: field.key, label: field.label || field.key };
+      const ghost = { key: field.key, label: field.label || field.key, description: recordSheetFieldDescription(field) };
       if (field.key === walkByKey) ghost.walkBy = true;
       ghosts.push(ghost);
       coverage[field.key] = "ghost";
@@ -159244,6 +159320,12 @@ function recordSheetRenderRow(list, row, options, doc) {
     ".bob-record-sheet-chip,.bob-record-sheet-ghost,.bob-record-sheet-missing");
   const dt = recordSheetEl(doc, "dt", "bob-record-sheet-label");
   recordSheetText(dt, row.label || row.key);
+  if (row.description && dt) {
+    try {
+      dt.setAttribute("title", row.description);
+      dt.setAttribute("aria-description", row.description);
+    } catch (_) {}
+  }
   if (isWalk && dt) {
     const tag = typeof recordSheetWalkTagEl === "function" ? recordSheetWalkTagEl(doc, row.label || row.key) : null;
     if (tag) dt.appendChild(tag);
@@ -159258,7 +159340,10 @@ function recordSheetRenderRow(list, row, options, doc) {
     const pill = recordSheetEl(doc, "span", "bob-record-sheet-missing");
     recordSheetText(pill, "missing");
     if (pill) {
-      pill.setAttribute("title", `${row.label || row.key} is required`);
+      const missingTitle = row.description
+        ? `${row.label || row.key} is required — ${row.description}`
+        : `${row.label || row.key} is required`;
+      pill.setAttribute("title", missingTitle);
       pill.setAttribute?.("data-record-key", row.key);
       const pillName = isWalk
         ? recordSheetWalkAccessName(row.label || row.key, "missing")
@@ -159294,12 +159379,19 @@ function recordSheetRenderGhosts(sheet, model, options, doc) {
     const label = ghost.label || ghost.key;
     chip.setAttribute("data-record-key", ghost.key);
     recordSheetText(chip, `＋ ${label}`);
+    if (ghost.description) {
+      try { chip.setAttribute("title", ghost.description); } catch (_) {}
+    }
     if (isWalk && typeof recordSheetWalkTagEl === "function") {
       const tag = recordSheetWalkTagEl(doc, label);
       if (tag) chip.appendChild(tag);
     }
     recordSheetBindYamlJump(chip, options?.handlers?.jumpYaml, ghost.key);
-    chip.setAttribute?.("aria-label", isWalk ? `Add ${label} (walk)` : `Add ${label}`);
+    if (ghost.description) {
+      try { chip.setAttribute("aria-label", isWalk ? `Add ${label} (walk) — ${ghost.description}` : `Add ${label} — ${ghost.description}`); } catch (_) {}
+    } else {
+      chip.setAttribute?.("aria-label", isWalk ? `Add ${label} (walk)` : `Add ${label}`);
+    }
     recordSheetBindOpen(chip, options?.handlers?.openStage, ghost.key);
     row.appendChild(chip);
   }
@@ -162106,17 +162198,27 @@ function recordCardButton(doc, host, text, options = {}) {
 
 function recordCardPaintValue(host, doc, target, options) {
   if (!host) return;
+  const fieldDesc = target && target.field ? recordCardFieldDescriptionText(target.field.description) : null;
   if (target && target.ghost) {
     // The walk tag lives on the row label (painted by recordCardPaintRow),
     // so the ghost value stays a plain `＋ Label` chip.
     const ghost = recordCardEl(doc, "span", "bob-record-sheet-ghost bob-record-card-ghost");
     recordCardText(ghost, `＋ ${target.label || target.key}`);
+    if (fieldDesc) {
+      try {
+        ghost.setAttribute("title", fieldDesc);
+        ghost.setAttribute("aria-label", `Add ${target.label || target.key} — ${fieldDesc}`);
+      } catch (_) {}
+    }
     host.appendChild(ghost);
     return;
   }
   if (target && target.state === "missing") {
     const missing = recordCardEl(doc, "span", "bob-record-sheet-missing bob-record-card-missing");
     recordCardText(missing, "missing");
+    if (fieldDesc) {
+      try { missing.setAttribute("title", `${target.label || target.key} is required — ${fieldDesc}`); } catch (_) {}
+    }
     host.appendChild(missing);
     return;
   }
@@ -162174,6 +162276,13 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
   }
   const label = recordCardEl(doc, "span", "bob-record-card-label");
   recordCardText(label, target.label || target.key);
+  const rowFieldDesc = target && target.field ? recordCardFieldDescriptionText(target.field.description) : null;
+  if (rowFieldDesc) {
+    try {
+      label.setAttribute("title", rowFieldDesc);
+      label.setAttribute("aria-description", rowFieldDesc);
+    } catch (_) {}
+  }
   if (target.required) {
     const mark = recordCardEl(doc, "span", "bob-record-card-required");
     recordCardText(mark, "*");
@@ -162251,11 +162360,19 @@ function recordCardPaintBody(card, targets, options, doc) {
   host.appendChild(list);
 }
 
+function recordCardFieldDescriptionText(value) {
+  try {
+    if (typeof albumDescriptionText === "function") return albumDescriptionText(value);
+  } catch (_) {}
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 function recordCardFieldRuleEl(doc, text) {
   const value = String(text == null ? "" : text).trim();
   if (!value) return null;
   const rule = recordCardEl(doc, "p", "bob-record-card-field-rule");
   if (!rule) return null;
+  try { rule.setAttribute("id", "bob-record-card-field-rule"); } catch (_) {}
   recordCardText(rule, value);
   return rule;
 }
@@ -162284,10 +162401,14 @@ function recordCardPaintChoices(host, choices, options, doc) {
   if (ruleText) {
     const rule = recordCardFieldRuleEl(doc, ruleText);
     if (rule) host.appendChild(rule);
+    try { filter.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
   }
   const list = recordCardEl(doc, "div", "bob-record-card-choice-list");
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Choices");
+  if (ruleText) {
+    try { list.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
+  }
   const visible = Array.isArray(choices) ? choices : [];
   const anyDescribed = visible.some((choice) => choice && choice.description);
   if ((options && options.hasDescriptions === true) || anyDescribed) {
@@ -163957,6 +164078,9 @@ function recordCardPaintTypedStage(doc, host, options) {
     input = recordCardPaintStageList(doc, host, paint);
   } else {
     input = recordCardPaintStageInput(doc, host, paint);
+  }
+  if (options.fieldRule) {
+    try { input?.setAttribute?.("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
   }
   const preview = options.preview;
   if (preview && preview.consequence) {
@@ -249827,7 +249951,9 @@ try {
       albumHeaderKindText,
       albumHeaderPresentField,
       albumSchemaTrackPath,
+      albumSchemaChoiceHoverTitle,
       albumSchemaPaintChoice,
+      albumSchemaPaintField,
       albumHeaderYamlLine,
       albumHeaderFoldProblems,
       albumHeaderFoldAttention,
@@ -250592,6 +250718,9 @@ try {
       recordSheetMiddleTruncate,
       recordSheetValueModel,
       recordSheetChoiceDescription,
+      recordSheetFieldDescription,
+      recordSheetRenderRow,
+      recordSheetRenderGhosts,
       recordSheetRenderSpans,
       recordSheetRenderChips,
       recordSheetTrackLink,
@@ -250680,6 +250809,7 @@ try {
       recordCardChoiceList,
       recordCardChoiceDescription,
       recordCardFieldRule,
+      recordCardFieldDescriptionText,
       recordCardChoiceRange,
       recordCardFilterChoices,
       recordCardChoiceByCode,
@@ -251166,6 +251296,7 @@ try {
       trackCardChoiceEntry,
       trackCardChoiceLabel,
       trackCardChoiceDescription,
+      trackCardFieldDescription,
       trackCardCanAddDescription,
       TRACK_CARD_DESCRIPTIONS_CAPABILITY,
       trackCardLocalFieldLabel,
@@ -251549,6 +251680,8 @@ try {
       cabinetTracksAppliesFor,
       cabinetTracksPaintKeyFor,
       cabinetTracksBuildBody,
+      cabinetTracksFieldHoverTitle,
+      cabinetTracksChoiceHoverTitle,
       cabinetTracksRegisterProvider,
       cabinetTracksTeardownPlugin,
     });

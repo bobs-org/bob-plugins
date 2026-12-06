@@ -508,6 +508,14 @@ function buildCancelNoticeModel(options = {}) {
   if (planChip) {
     chips.push(Object.freeze({ text: planChip, tone: "info" }));
   }
+  const cascadeChip = String(options.cascadeChip || "");
+  if (cascadeChip) {
+    chips.push(Object.freeze({ text: cascadeChip, tone: "info" }));
+  }
+  const fallbackChip = String(options.fallbackChip || "");
+  if (fallbackChip) {
+    chips.push(Object.freeze({ text: fallbackChip, tone: "warn" }));
+  }
   const skippedClosedCount = Math.max(
     0,
     Math.floor(numericOrDefault(options.skippedClosedCount, 0)),

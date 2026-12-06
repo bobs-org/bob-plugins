@@ -195,6 +195,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
         reopenedDependents: reopened,
         recoveryRan,
         planChip,
+        cascadeChip: effects.cascadeChip,
+        fallbackChip: effects.fallbackChip,
         skippedClosedCount: details.skippedClosedCount,
         pomodoroPruneFailed: effects.pruneFailed,
       }),

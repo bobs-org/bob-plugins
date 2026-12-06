@@ -608,10 +608,19 @@ function parseTaskMoveDestinationFrontmatter(content, options = {}) {
       noteInfo,
     });
   }
-  if (
-    noteInfo.kind === "project" &&
-    TASK_MOVE_OPEN_PROJECT_STATUSES.has(noteInfo.statusKey)
-  ) {
+  if (noteInfo.kind === "project") {
+    const prjClosed =
+      typeof projectPrjIsClosed === "function" && projectPrjIsClosed(text);
+    if (prjClosed || !TASK_MOVE_OPEN_PROJECT_STATUSES.has(noteInfo.statusKey)) {
+      return Object.freeze({
+        valid: false,
+        error: PROJECT_CANCEL_CLOSED_DESTINATION_HINT,
+        kind: "project",
+        statusKey: noteInfo.statusKey,
+        data,
+        noteInfo,
+      });
+    }
     return Object.freeze({
       valid: true,
       error: null,
@@ -622,10 +631,7 @@ function parseTaskMoveDestinationFrontmatter(content, options = {}) {
     });
   }
 
-  const error =
-    noteInfo.kind === "project"
-      ? "Destination project is no longer open"
-      : "Destination is no longer an area or open project";
+  const error = "Destination is no longer an area or open project";
   return Object.freeze({ valid: false, error, kind: noteInfo.kind, data, noteInfo });
 }
 
@@ -688,10 +694,13 @@ function hydrateTaskMoveDestinationSchedules(app, destinations, now = new Date()
           // to the legacy YAML field for the picker chip.
         }
       }
+      if (content && typeof projectPrjIsClosed === "function" && projectPrjIsClosed(content)) {
+        return null;
+      }
       const noteInfo = getFileChildNoteInfo(app, entry.file, now, content);
       return Object.freeze({ ...entry, noteInfo });
     }),
-  );
+  ).then((hydrated) => Object.freeze(hydrated.filter(Boolean)));
 }
 
 function getTaskMoveSectionEnd(lines, headerIndex) {

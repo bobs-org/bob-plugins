@@ -114,6 +114,7 @@
   "230-schedule-review.js",
   "240-cancel-and-lanes.js",
   "241-relation-cancel-effects.js",
+  "241a-project-lifecycle-nav.js",
   "242-relation-complete-effects.js",
   "245-task-link-lane.js",
   "250-task-move.js",
@@ -157,6 +158,7 @@
   "360-picker-schedule-review.js",
   "370-picker-schedule-work-log.js",
   "380-picker-cancel-and-lane.js",
+  "380a-picker-project-cancel.js",
   "390-picker-roll-write.js",
   "396-quick-roll-preview.js",
   "400-picker-local-task.js",
@@ -226,6 +228,7 @@
   "550-plugin-cancel-and-counted-property.js",
   "551-plugin-album-schema-fallback.js",
   "551-post-cancel-effects.js",
+  "552-plugin-project-cancel.js",
   "560-plugin-counted-priority-and-roll.js",
   "570-plugin-link-roll-and-schedule.js",
   "580-plugin-properties-and-dependency-edit.js",
@@ -359,5 +362,6 @@
   "746-snooze-card-exports.js",
   "747-section-map-exports.js",
   "748-highlights-open-cue-exports.js",
-  "749-shared-config-snapshot-exports.js"
+  "749-shared-config-snapshot-exports.js",
+  "751-project-cancel-exports.js"
 ]

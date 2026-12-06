@@ -75,6 +75,34 @@ class BobNavigationHotkeysPostCancelEffectsMixin {
       }
     }
 
+    let cascadeChip = "";
+    let fallbackChip = "";
+    const hasPrj = identities.some(
+      (identity) => identity && identity.blockId === "prj",
+    );
+    if (hasPrj) {
+      const api = getProjectLifecycleApi(this);
+      if (!api || typeof api.settle !== "function") {
+        fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+      } else {
+        try {
+          const capability = await api.capability();
+          if (!capability || capability.ok !== true) {
+            fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+          } else {
+            const settled = await api.settle();
+            if (!settled || settled.ok !== true) {
+              fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+            } else {
+              cascadeChip = formatProjectSettleChip(settled.report);
+            }
+          }
+        } catch (_error) {
+          fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+        }
+      }
+    }
+
     return Object.freeze({
       pomodoroLinksRemoved,
       pruneFailed,
@@ -82,6 +110,8 @@ class BobNavigationHotkeysPostCancelEffectsMixin {
       recoveryAvailable,
       recoveryRan,
       postPruneDailyContent,
+      cascadeChip,
+      fallbackChip,
     });
   }
 }

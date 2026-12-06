@@ -1476,7 +1476,7 @@ test("subtitle, consequence strip, live sentence, and label refusal copy", () =>
         },
       },
     ),
-    "⊘ Cancels “Ship it” · removes its links from today's open Pomodoros · unblocks dependents · its 1 open task stays open",
+    "⊘ Cancels “Ship it” · removes its links from today's open Pomodoros · unblocks dependents · takes its 1 open task with it",
   );
   assert.equal(
     helpers.relationLabelCancelConsequenceStrip(
@@ -1488,7 +1488,7 @@ test("subtitle, consequence strip, live sentence, and label refusal copy", () =>
         },
       },
     ),
-    "⊘ Cancels “Ship it” · removes its links from today's open Pomodoros · unblocks dependents · its 2 open tasks stay open",
+    "⊘ Cancels “Ship it” · removes its links from today's open Pomodoros · unblocks dependents · takes its 2 open tasks with it",
   );
 });
 

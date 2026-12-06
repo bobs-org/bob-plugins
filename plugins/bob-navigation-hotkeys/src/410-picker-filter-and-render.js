@@ -75,7 +75,12 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
     if (this.stage === "cancel-reason") {
       const normalized = normalizeScheduleReasonText(this.getRawQuery());
       const facts = this.getCancelReasonFacts();
+      const extra =
+        typeof this.getProjectCancelStageItems === "function"
+          ? this.getProjectCancelStageItems()
+          : [];
       return [
+        ...extra,
         Object.freeze({
           kind: "cancel-reason-preview",
           ...normalized,
@@ -169,12 +174,20 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       }
     }
     if (this.stage === "cancel-reason") {
-      const item = (this.visibleItems || [])[0];
+      const items = this.visibleItems || [];
+      const item = items.find((row) => row && row.kind === "cancel-reason-preview") || items[0];
       const pending = this.pendingCancel;
       this.footerHints = getCancelReasonHints({
         empty: Boolean(item && item.empty),
         fallback: Boolean(item && item.fallback),
         count: pending ? pending.openCount : 1,
+        project: Boolean(pending && pending.cancelKind === "project"),
+        disabled: Boolean(
+          pending &&
+            (pending.previewStatus === "refused" || pending.previewStatus === "loading"),
+        ),
+        arming: Boolean(pending && pending.needsArming && pending.armed !== true),
+        armingLabel: pending ? pending.armingHint : "",
       });
       this.renderFooter();
     }

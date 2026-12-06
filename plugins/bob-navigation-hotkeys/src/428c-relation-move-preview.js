@@ -219,7 +219,11 @@ function relationMoveCloseConsequenceText(preview, state, effect) {
   if (complete) parts.push("offers successors");
   if (closed.length === 1 && first && first.projectOpenTasks !== null && first.projectOpenTasks !== undefined) {
     const count = first.projectOpenTasks;
-    parts.push(count === 1 ? "its 1 open task stays open" : `its ${count} open tasks stay open`);
+    if (complete) {
+      parts.push(count === 1 ? "its 1 open task stays open" : `its ${count} open tasks stay open`);
+    } else {
+      parts.push(projectCancelScopePhrase(count, first.projectOpenSubprojects));
+    }
   }
   const detail = dependentDetail
     ? dependentDetail.startsWith("·") ? ` ${dependentDetail}` : ` · ${dependentDetail}`

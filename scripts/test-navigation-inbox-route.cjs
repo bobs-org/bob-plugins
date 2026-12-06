@@ -284,7 +284,7 @@ test("route preflight refuses stale and colliding destinations", () => {
     destinationContent: CLOSED_PROJECT_DEST,
   });
   assert.equal(closed.ok, false);
-  assert.match(closed.reason, /no longer open/);
+  assert.match(closed.reason, /project \^prj is closed; reopen the project first/);
 
   const taskless = helpers.preflightInboxRoute({
     ...base,

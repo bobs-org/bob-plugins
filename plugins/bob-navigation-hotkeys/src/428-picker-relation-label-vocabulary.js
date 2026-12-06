@@ -387,6 +387,9 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       const projectOpenTasks = policySource.isProject
         ? collectProjectNoteTaskRows(content).residents.length
         : null;
+      const projectOpenSubprojects = policySource.isProject
+        ? countOpenProjectChildren(this.app, sourcePath)
+        : null;
       sourceDetails.push({
         text: cleanTaskDisplayText(rawLine) || sourceRef.displayText || "task",
         path: sourcePath,
@@ -394,6 +397,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         blockId: policySource.blockId,
         status,
         projectOpenTasks,
+        projectOpenSubprojects,
       });
       if (
         this.relationLabelMode === "relabel" &&

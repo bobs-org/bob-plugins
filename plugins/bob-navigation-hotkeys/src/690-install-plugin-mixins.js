@@ -45,6 +45,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysDecayCancelMixin,
   BobNavigationHotkeysDecayCardWriterMixin,
   BobNavigationHotkeysPostCancelEffectsMixin,
+  BobNavigationHotkeysProjectCancelMixin,
   BobNavigationHotkeysCancelPropertyMixin,
   BobNavigationHotkeysAlbumSchemaFallbackMixin,
   BobNavigationHotkeysCountedRollMixin,

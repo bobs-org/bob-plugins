@@ -47,12 +47,21 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
         setupSingleFieldPickerLogRecall(this, "cancel");
       } catch (_error) {}
     }
+    if (typeof this.beginProjectCancelPreview === "function") {
+      this.projectCancelPreviewPromise = this.beginProjectCancelPreview();
+    }
   }
 
   getCancelReasonSubtitle() {
     const pending = this.pendingCancel;
     if (!pending) {
       return "";
+    }
+    if (typeof this.getProjectCancelReasonSubtitle === "function") {
+      const projectSubtitle = this.getProjectCancelReasonSubtitle();
+      if (projectSubtitle) {
+        return projectSubtitle;
+      }
     }
 
     let summary;
@@ -128,6 +137,14 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   }
 
   renderCancelReasonPreviewItem(item, rowEl, query) {
+    if (
+      item &&
+      item.kind === "project-cancel-preview" &&
+      typeof this.renderProjectCancelPreviewItem === "function"
+    ) {
+      this.renderProjectCancelPreviewItem(item, rowEl, query);
+      return;
+    }
     const pending = this.pendingCancel;
     const dateText = pending ? pending.dateText : "";
     const stampText =
@@ -213,6 +230,15 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   confirmCancelReason(item) {
     const pending = this.pendingCancel;
     if (!pending || !item) {
+      return false;
+    }
+    if (pending.delegate === true && typeof this.confirmProjectCancelReason === "function") {
+      return this.confirmProjectCancelReason(item);
+    }
+    if (
+      pending.cancelKind === "project" &&
+      (pending.previewStatus === "loading" || pending.previewStatus === "refused")
+    ) {
       return false;
     }
 

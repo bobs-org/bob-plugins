@@ -37793,6 +37793,9 @@ function getCancelTaskRowTitle(description) {
       ),
     ),
   );
+  if (description && description.kind === "project") {
+    return "Cancel project";
+  }
   if (description && description.kind === "link") {
     return open <= 1 ? "Cancel linked task" : `Cancel ${open} linked tasks`;
   }
@@ -37805,7 +37808,23 @@ function getCancelTaskRowTitle(description) {
 // open — hence "Keep open" instead of "Cancel".
 function getCancelReasonHints(options = {}) {
   const count = Math.max(1, Math.floor(numericOrDefault(options.count, 1)));
-  const plain = count === 1 ? "Cancel task" : "Cancel tasks";
+  if (options.disabled) {
+    return [
+      { keys: ["↵"], label: options.disabledLabel || "Can't cancel" },
+      { keys: ["esc"], label: "Keep open" },
+    ];
+  }
+  if (options.arming && options.armingLabel) {
+    return [
+      { keys: ["↵"], label: options.armingLabel },
+      { keys: ["esc"], label: "Keep open" },
+    ];
+  }
+  const plain = options.project
+    ? "Cancel project"
+    : count === 1
+      ? "Cancel task"
+      : "Cancel tasks";
   const enter = options.empty
     ? (options.fallback ? "Cancel & log 🤷" : plain)
     : "Cancel & log reason";
@@ -57772,6 +57791,28 @@ function describeCancelTaskRow(content, options = {}) {
       requestedCount: linkResolved.length,
       clamped: false,
     };
+    const openTargets = linkResolved.filter((target) => {
+      const rawLine = String((target && target.rawLine) || "");
+      return isObsidianTaskLine(rawLine) && isOpenStatus(statusOf(rawLine));
+    });
+    if (
+      openCount === 1 &&
+      openTargets.length === 1 &&
+      isProjectLifecycleTaskLine(openTargets[0].rawLine)
+    ) {
+      const fromStatus = getTaskCancelStatusLabel(
+        statusOf(openTargets[0].rawLine),
+      );
+      return Object.freeze({
+        kind: "project",
+        count: 1,
+        openCount: 1,
+        closedCount,
+        recurring: false,
+        fromStatus,
+        detail: `${fromStatus || "Project"} → Cancelled · takes its work with it`,
+      });
+    }
     const subtitle = getLinkPickerSessionSubtitle(sessionLike);
     const detail =
       closedCount > 0
@@ -57822,6 +57863,28 @@ function describeCancelTaskRow(content, options = {}) {
         detail: "recurring · use Obsidian Tasks",
       });
     }
+    const openTargets = taskSession.targets.filter((target) => {
+      const rawLine = String((target && target.rawLine) || "");
+      return isObsidianTaskLine(rawLine) && isOpenStatus(statusOf(rawLine));
+    });
+    if (
+      openCount === 1 &&
+      openTargets.length === 1 &&
+      isProjectLifecycleTaskLine(openTargets[0].rawLine)
+    ) {
+      const fromStatus = getTaskCancelStatusLabel(
+        statusOf(openTargets[0].rawLine),
+      );
+      return Object.freeze({
+        kind: "project",
+        count: 1,
+        openCount: 1,
+        closedCount,
+        recurring: false,
+        fromStatus,
+        detail: `${fromStatus || "Project"} → Cancelled · takes its work with it`,
+      });
+    }
     const taskWord = openCount === 1 ? "task" : "tasks";
     const detail =
       closedCount > 0
@@ -57860,14 +57923,18 @@ function describeCancelTaskRow(content, options = {}) {
         detail: "recurring · use Obsidian Tasks",
       });
     }
+    const kind = isProjectLifecycleTaskLine(line) ? "project" : "task";
     return Object.freeze({
-      kind: "task",
+      kind,
       count: 1,
       openCount: 1,
       closedCount: 0,
       recurring: false,
       fromStatus,
-      detail: `${fromStatus} → Cancelled · asks why`,
+      detail:
+        kind === "project"
+          ? `${fromStatus} → Cancelled · takes its work with it`
+          : `${fromStatus} → Cancelled · asks why`,
     });
   }
 
@@ -58492,10 +58559,19 @@ function parseTaskMoveDestinationFrontmatter(content, options = {}) {
       noteInfo,
     });
   }
-  if (
-    noteInfo.kind === "project" &&
-    TASK_MOVE_OPEN_PROJECT_STATUSES.has(noteInfo.statusKey)
-  ) {
+  if (noteInfo.kind === "project") {
+    const prjClosed =
+      typeof projectPrjIsClosed === "function" && projectPrjIsClosed(text);
+    if (prjClosed || !TASK_MOVE_OPEN_PROJECT_STATUSES.has(noteInfo.statusKey)) {
+      return Object.freeze({
+        valid: false,
+        error: PROJECT_CANCEL_CLOSED_DESTINATION_HINT,
+        kind: "project",
+        statusKey: noteInfo.statusKey,
+        data,
+        noteInfo,
+      });
+    }
     return Object.freeze({
       valid: true,
       error: null,
@@ -58506,10 +58582,7 @@ function parseTaskMoveDestinationFrontmatter(content, options = {}) {
     });
   }
 
-  const error =
-    noteInfo.kind === "project"
-      ? "Destination project is no longer open"
-      : "Destination is no longer an area or open project";
+  const error = "Destination is no longer an area or open project";
   return Object.freeze({ valid: false, error, kind: noteInfo.kind, data, noteInfo });
 }
 
@@ -58572,10 +58645,13 @@ function hydrateTaskMoveDestinationSchedules(app, destinations, now = new Date()
           // to the legacy YAML field for the picker chip.
         }
       }
+      if (content && typeof projectPrjIsClosed === "function" && projectPrjIsClosed(content)) {
+        return null;
+      }
       const noteInfo = getFileChildNoteInfo(app, entry.file, now, content);
       return Object.freeze({ ...entry, noteInfo });
     }),
-  );
+  ).then((hydrated) => Object.freeze(hydrated.filter(Boolean)));
 }
 
 function getTaskMoveSectionEnd(lines, headerIndex) {
@@ -59142,6 +59218,420 @@ function deriveRelationCancelEdges(details = {}) {
     push(target, action);
   }
   return edges;
+}
+// ---- src/241a-project-lifecycle-nav.js ----
+// Task Card and other nav surfaces delegate a lone ^prj cancel to bob-cli
+// through ledger-tools api.projectLifecycle v1. Helpers here are pure: they
+// never spawn bob or scan the vault for content.
+
+const PROJECT_CANCEL_FALLBACK_CHIP =
+  "its open tasks follow on the next projects sync";
+const PROJECT_CANCEL_CLOSED_DESTINATION_HINT =
+  "project ^prj is closed; reopen the project first";
+const PROJECT_CANCEL_ARM_TASK_LIMIT = 15;
+
+function getProjectLifecycleApi(owner) {
+  try {
+    const app =
+      owner && (owner.app || (owner.plugin && owner.plugin.app));
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const holder = plugins && plugins["bob-ledger-tools"];
+    const api = holder && holder.api && holder.api.projectLifecycle;
+    if (
+      api &&
+      Number(api.version) >= 1 &&
+      typeof api.capability === "function" &&
+      typeof api.preview === "function" &&
+      typeof api.cancel === "function"
+    ) {
+      return api;
+    }
+  } catch (_error) {
+    // Missing or half-loaded ledger-tools is the fallback path.
+  }
+  return null;
+}
+
+function findProjectLifecycleTaskLine(content) {
+  const text = String(content || "");
+  const { lines } = splitMarkdownContent(text);
+  const contexts =
+    typeof getMarkdownLineContexts === "function"
+      ? getMarkdownLineContexts(text)
+      : [];
+  for (let line = 0; line < lines.length; line += 1) {
+    const context = contexts[line];
+    if (context && (context.inFrontmatter || context.inFence)) {
+      continue;
+    }
+    const lineText = String(lines[line] || "");
+    if (
+      typeof isBlockquotedMarkdownLine === "function" &&
+      isBlockquotedMarkdownLine(lineText)
+    ) {
+      continue;
+    }
+    if (!isProjectLifecycleTaskLine(lineText)) {
+      continue;
+    }
+    return Object.freeze({
+      line,
+      text: lineText,
+      status: getObsidianTaskCheckboxStatus(lineText),
+    });
+  }
+  return null;
+}
+
+function projectPrjIsClosed(content) {
+  const found = findProjectLifecycleTaskLine(content);
+  if (!found) {
+    return false;
+  }
+  return !OPEN_OBSIDIAN_TASK_STATUSES.has(found.status);
+}
+
+function projectCancelOpenRawLine(rawLine) {
+  const line = String(rawLine || "");
+  if (!isObsidianTaskLine(line)) {
+    return false;
+  }
+  const status = getObsidianTaskCheckboxStatus(line);
+  return status !== null && OPEN_OBSIDIAN_TASK_STATUSES.has(status);
+}
+
+function describeLoneProjectCancelTarget(picker) {
+  if (!picker) {
+    return null;
+  }
+  const fromLine = (rawLine, path, line) => {
+    if (!projectCancelOpenRawLine(rawLine) || !isProjectLifecycleTaskLine(rawLine)) {
+      return null;
+    }
+    return Object.freeze({
+      path: normalizeVaultRelativePath(path || ""),
+      line: Number.isInteger(line) ? line : null,
+      fromStatus: getTaskCancelStatusLabel(getObsidianTaskCheckboxStatus(rawLine)),
+    });
+  };
+  if (typeof picker.isLinkSession === "function" && picker.isLinkSession()) {
+    const resolved = Array.isArray(picker.linkSession && picker.linkSession.resolved)
+      ? picker.linkSession.resolved
+      : [];
+    const open = resolved.filter((target) =>
+      projectCancelOpenRawLine(target && target.rawLine),
+    );
+    if (open.length !== 1) {
+      return null;
+    }
+    return fromLine(open[0].rawLine, open[0].path, open[0].line);
+  }
+  if (
+    typeof picker.isCountedSession === "function" &&
+    picker.isCountedSession() &&
+    picker.taskSession &&
+    Array.isArray(picker.taskSession.targets)
+  ) {
+    const open = picker.taskSession.targets.filter((target) =>
+      projectCancelOpenRawLine(target && target.rawLine),
+    );
+    if (open.length !== 1) {
+      return null;
+    }
+    return fromLine(open[0].rawLine, picker.filePath, open[0].line);
+  }
+  const cursorLine = picker.cursor && Number.isInteger(picker.cursor.line)
+    ? picker.cursor.line
+    : NaN;
+  const content =
+    typeof picker.getEditorContent === "function" ? picker.getEditorContent() : "";
+  const lines = String(content || "").split(/\r?\n/);
+  if (!Number.isInteger(cursorLine) || cursorLine < 0) {
+    return null;
+  }
+  return fromLine(lines[cursorLine] || "", picker.filePath, cursorLine);
+}
+
+function projectCancelScopePhrase(openTasks, openSubprojects) {
+  const tasks = Math.max(0, Math.floor(numericOrDefault(openTasks, 0)));
+  const subs = Math.max(0, Math.floor(numericOrDefault(openSubprojects, 0)));
+  const taskPart = tasks === 1 ? "its 1 open task" : `its ${tasks} open tasks`;
+  if (subs > 0) {
+    const subPart = subs === 1 ? "1 sub-project" : `${subs} sub-projects`;
+    return `takes ${taskPart} and ${subPart} with it`;
+  }
+  return `takes ${taskPart} with it`;
+}
+
+function countOpenProjectChildren(app, parentPath) {
+  const path = normalizeVaultRelativePath(parentPath);
+  if (!path) {
+    return 0;
+  }
+  const vault = app && app.vault;
+  const files =
+    vault && typeof vault.getMarkdownFiles === "function"
+      ? vault.getMarkdownFiles()
+      : [];
+  const cache = app && app.metadataCache;
+  const frontmatterOf = (file) => {
+    try {
+      const entry =
+        cache && typeof cache.getFileCache === "function"
+          ? cache.getFileCache(file)
+          : null;
+      return entry && entry.frontmatter ? entry.frontmatter : null;
+    } catch (_error) {
+      return null;
+    }
+  };
+  const map = buildProjectChildrenMap(files, frontmatterOf);
+  const kids = map && typeof map.get === "function" ? map.get(path) : null;
+  return Array.isArray(kids) ? kids.length : 0;
+}
+
+function projectCancelCascade(report) {
+  const cascade = report && report.cascade && typeof report.cascade === "object"
+    ? report.cascade
+    : {};
+  const subprojects = Array.isArray(cascade.subprojects) ? cascade.subprojects : [];
+  const rows = Array.isArray(cascade.rows) ? cascade.rows : [];
+  return {
+    tasks: Math.max(0, Math.floor(numericOrDefault(cascade.tasks, 0))),
+    inProgress: Math.max(0, Math.floor(numericOrDefault(cascade.in_progress, 0))),
+    next: Math.max(0, Math.floor(numericOrDefault(cascade.next, 0))),
+    notes: Math.max(0, Math.floor(numericOrDefault(cascade.notes, 0))),
+    subprojects,
+    rows,
+  };
+}
+
+function projectCancelNeedsArming(report) {
+  const cascade = projectCancelCascade(report);
+  return (
+    cascade.subprojects.length > 0 ||
+    cascade.notes > 1 ||
+    cascade.tasks > PROJECT_CANCEL_ARM_TASK_LIMIT
+  );
+}
+
+function projectCancelArmingHint(report) {
+  const cascade = projectCancelCascade(report);
+  if (cascade.subprojects.length > 0) {
+    return `↵ again to cancel ${cascade.tasks} tasks across ${cascade.subprojects.length} sub-projects`;
+  }
+  return `↵ again to cancel ${cascade.tasks} tasks`;
+}
+
+function formatProjectCancelStageRows(report) {
+  const cascade = projectCancelCascade(report);
+  const projectName =
+    report && report.project && report.project.name
+      ? String(report.project.name)
+      : "project";
+  const rows = [];
+  const laneBits = [];
+  if (cascade.inProgress > 0) {
+    laneBits.push(`${cascade.inProgress} In Progress`);
+  }
+  if (cascade.next > 0) {
+    laneBits.push(`${cascade.next} Next`);
+  }
+  const more = cascade.tasks - cascade.inProgress - cascade.next;
+  if (laneBits.length > 0 && more > 0) {
+    laneBits.push(`${more} more`);
+  }
+  const taskWord = cascade.tasks === 1 ? "task" : "tasks";
+  rows.push(
+    Object.freeze({
+      kind: "project-cancel-preview",
+      title: `📁 Takes ${cascade.tasks} open ${taskWord} with it`,
+      detail: laneBits.join(" · "),
+      iconName: "folder",
+    }),
+  );
+  if (cascade.subprojects.length > 0) {
+    const subWord = cascade.subprojects.length === 1 ? "sub-project" : "sub-projects";
+    rows.push(
+      Object.freeze({
+        kind: "project-cancel-preview",
+        title: `🧩 Across ${cascade.subprojects.length} ${subWord}`,
+        detail: cascade.subprojects.map(String).join(" · "),
+        iconName: "puzzle",
+      }),
+    );
+  }
+  rows.push(
+    Object.freeze({
+      kind: "project-cancel-preview",
+      title: `Each logs 📁 project canceled · ${projectName}`,
+      detail: "Alt+] on ^prj restores them all",
+      iconName: "scroll-text",
+    }),
+  );
+  const gmailCount = cascade.rows.filter((row) => row && row.gmail).length;
+  const refCount = cascade.rows.filter((row) => row && row.ref).length;
+  if (gmailCount > 0) {
+    const word = gmailCount === 1 ? "task" : "tasks";
+    rows.push(
+      Object.freeze({
+        kind: "project-cancel-preview",
+        title: `✉ ${gmailCount} Gmail ${word} · asks before archiving their threads`,
+        detail: "",
+        tone: "warn",
+        iconName: "mail",
+      }),
+    );
+  }
+  if (refCount > 0) {
+    const word = refCount === 1 ? "task" : "tasks";
+    rows.push(
+      Object.freeze({
+        kind: "project-cancel-preview",
+        title: `📚 ${refCount} reading ${word} · their refs become abandoned`,
+        detail: "",
+        tone: "warn",
+        iconName: "book-open",
+      }),
+    );
+  }
+  return Object.freeze(rows);
+}
+
+function formatProjectCancelNotice(report) {
+  const cascade = projectCancelCascade(report);
+  const name =
+    report && report.project && report.project.name
+      ? String(report.project.name)
+      : "project";
+  const taskWord = cascade.tasks === 1 ? "task" : "tasks";
+  const chips = [];
+  if (cascade.inProgress > 0) {
+    chips.push(`${cascade.inProgress} In Progress`);
+  }
+  if (cascade.next > 0) {
+    chips.push(`${cascade.next} Next`);
+  }
+  if (cascade.subprojects.length > 0) {
+    const subWord =
+      cascade.subprojects.length === 1 ? "sub-project" : "sub-projects";
+    chips.push(`${cascade.subprojects.length} ${subWord}`);
+  }
+  const pomodoro = Math.max(
+    0,
+    Math.floor(numericOrDefault(report && report.pomodoro_links_removed, 0)),
+  );
+  const dependents = Math.max(
+    0,
+    Math.floor(numericOrDefault(report && report.dependents_unblocked, 0)),
+  );
+  if (pomodoro > 0) {
+    chips.push(
+      `removed ${formatCountLabel(pomodoro, "Pomodoro link")}`,
+    );
+  }
+  if (dependents > 0) {
+    chips.push(`unblocked ${formatCountLabel(dependents, "dependent")}`);
+  }
+  const text = `⊘ Cancelled ${name} · ${cascade.tasks} ${taskWord} with it · Alt+] on ^prj restores them`;
+  const withChips = chips.length > 0 ? `${text} · ${chips.join(" · ")}` : text;
+  return Object.freeze({ text, chips: Object.freeze(chips), message: withChips });
+}
+
+function formatProjectSettleChip(report) {
+  const events = Array.isArray(report && report.events) ? report.events : [];
+  const canceled = events.filter(
+    (event) => event && event.kind === "cascade_canceled",
+  );
+  let tasks = 0;
+  for (const event of canceled) {
+    tasks += Math.max(0, Math.floor(numericOrDefault(event.tasks, 0)));
+  }
+  if (tasks <= 0) {
+    const cascade = report && report.cascade;
+    tasks = Math.max(0, Math.floor(numericOrDefault(cascade && cascade.tasks, 0)));
+  }
+  if (tasks <= 0) {
+    return "";
+  }
+  return `took ${formatCountLabel(tasks, "open task")} with it`;
+}
+
+function mailCloseTargetsFromProjectCascade(report) {
+  const cascade = projectCancelCascade(report);
+  const output = [];
+  for (const row of cascade.rows) {
+    if (!row || row.gmail !== true) {
+      continue;
+    }
+    const path = normalizeVaultRelativePath(String(row.path || ""));
+    const line = Math.floor(Number(row.line));
+    if (!path || !Number.isInteger(line) || line < 1) {
+      continue;
+    }
+    const lineText = String(row.text || row.lineText || "");
+    const before = getObsidianTaskCheckboxStatus(lineText);
+    output.push(
+      Object.freeze({
+        path,
+        line,
+        lineText,
+        before: before || " ",
+        after: "-",
+      }),
+    );
+  }
+  return Object.freeze(output);
+}
+
+function projectCancelSnapshotPaths(report) {
+  const images = Array.isArray(report && report.write_images)
+    ? report.write_images
+    : [];
+  const fromImages = [];
+  for (const image of images) {
+    const path = normalizeVaultRelativePath(String((image && image.path) || ""));
+    if (path) {
+      fromImages.push(path);
+    }
+  }
+  if (fromImages.length > 0) {
+    return Object.freeze([...new Set(fromImages)]);
+  }
+  const paths = [];
+  const projectPath =
+    report && report.project
+      ? normalizeVaultRelativePath(String(report.project.path || ""))
+      : "";
+  if (projectPath) {
+    paths.push(projectPath);
+  }
+  for (const row of projectCancelCascade(report).rows) {
+    const path = normalizeVaultRelativePath(String((row && row.path) || ""));
+    if (path) {
+      paths.push(path);
+    }
+  }
+  return Object.freeze([...new Set(paths)]);
+}
+
+function projectCancelRefusalMessage(result) {
+  if (!result) {
+    return "bob could not preview this project cancel.";
+  }
+  if (result.ok === true && result.report && result.report.refusal) {
+    const refusal = result.report.refusal;
+    return String(refusal.message || refusal.hint || "bob refused this project cancel.");
+  }
+  if (result.ok === false) {
+    const detail = result.detail ? ` ${result.detail}` : "";
+    return String(result.message || "bob could not preview this project cancel.") + detail;
+  }
+  const report = result.report;
+  if (report && report.ok === false && report.refusal) {
+    return String(report.refusal.message || report.refusal.hint || "bob refused this project cancel.");
+  }
+  return "";
 }
 // ---- src/242-relation-complete-effects.js ----
 // Pure complete-label policy (`docs/task-relations.md` §18). Edge deltas
@@ -68329,6 +68819,14 @@ function buildCancelNoticeModel(options = {}) {
   if (planChip) {
     chips.push(Object.freeze({ text: planChip, tone: "info" }));
   }
+  const cascadeChip = String(options.cascadeChip || "");
+  if (cascadeChip) {
+    chips.push(Object.freeze({ text: cascadeChip, tone: "info" }));
+  }
+  const fallbackChip = String(options.fallbackChip || "");
+  if (fallbackChip) {
+    chips.push(Object.freeze({ text: fallbackChip, tone: "warn" }));
+  }
   const skippedClosedCount = Math.max(
     0,
     Math.floor(numericOrDefault(options.skippedClosedCount, 0)),
@@ -74798,11 +75296,12 @@ function relationLabelCancelConsequenceStrip(item, context = {}) {
     if (source.blockId) parts.push("removes its links from today's open Pomodoros");
     parts.push("unblocks dependents");
     if (source.projectOpenTasks !== null && source.projectOpenTasks !== undefined) {
-      if (source.projectOpenTasks === 1) {
-        parts.push("its 1 open task stays open");
-      } else {
-        parts.push(`its ${source.projectOpenTasks} open tasks stay open`);
-      }
+      parts.push(
+        projectCancelScopePhrase(
+          source.projectOpenTasks,
+          source.projectOpenSubprojects,
+        ),
+      );
     }
     return parts.join(" · ");
   }
@@ -83753,12 +84252,21 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
         setupSingleFieldPickerLogRecall(this, "cancel");
       } catch (_error) {}
     }
+    if (typeof this.beginProjectCancelPreview === "function") {
+      this.projectCancelPreviewPromise = this.beginProjectCancelPreview();
+    }
   }
 
   getCancelReasonSubtitle() {
     const pending = this.pendingCancel;
     if (!pending) {
       return "";
+    }
+    if (typeof this.getProjectCancelReasonSubtitle === "function") {
+      const projectSubtitle = this.getProjectCancelReasonSubtitle();
+      if (projectSubtitle) {
+        return projectSubtitle;
+      }
     }
 
     let summary;
@@ -83834,6 +84342,14 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   }
 
   renderCancelReasonPreviewItem(item, rowEl, query) {
+    if (
+      item &&
+      item.kind === "project-cancel-preview" &&
+      typeof this.renderProjectCancelPreviewItem === "function"
+    ) {
+      this.renderProjectCancelPreviewItem(item, rowEl, query);
+      return;
+    }
     const pending = this.pendingCancel;
     const dateText = pending ? pending.dateText : "";
     const stampText =
@@ -83919,6 +84435,15 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   confirmCancelReason(item) {
     const pending = this.pendingCancel;
     if (!pending || !item) {
+      return false;
+    }
+    if (pending.delegate === true && typeof this.confirmProjectCancelReason === "function") {
+      return this.confirmProjectCancelReason(item);
+    }
+    if (
+      pending.cancelKind === "project" &&
+      (pending.previewStatus === "loading" || pending.previewStatus === "refused")
+    ) {
       return false;
     }
 
@@ -84192,6 +84717,236 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   // phases own those), and whenever there is no recommendation: a closed or
   // non-task line, no priority property naming a date property, or a current
   // value outside the configured levels.
+}
+// ---- src/380a-picker-project-cancel.js ----
+class BulletPropertyPickerProjectCancelMixin extends FilteredPickerModal {
+  patchPendingCancel(fields) {
+    const pending = this.pendingCancel;
+    if (!pending) {
+      return null;
+    }
+    this.pendingCancel = Object.freeze({ ...pending, ...fields });
+    return this.pendingCancel;
+  }
+
+  refreshProjectCancelStage() {
+    if (this.stage !== "cancel-reason") {
+      return;
+    }
+    if (this.resultsEl && typeof this.renderAll === "function") {
+      this.renderAll();
+      return;
+    }
+    try {
+      this.visibleItems = this.getFilteredItems();
+    } catch (_error) {
+      // Headless tests refresh by reading getFilteredItems themselves.
+    }
+  }
+
+  async beginProjectCancelPreview() {
+    const pending = this.pendingCancel;
+    if (!pending || pending.cancelKind !== "project") {
+      return null;
+    }
+    const target = describeLoneProjectCancelTarget(this);
+    const path = target && target.path;
+    if (!path) {
+      this.patchPendingCancel({
+        delegate: false,
+        fallback: true,
+        previewStatus: "fallback",
+      });
+      return this.pendingCancel;
+    }
+    const api = getProjectLifecycleApi(this);
+    this.patchPendingCancel({
+      delegate: true,
+      path,
+      previewStatus: "loading",
+      preview: null,
+      refusal: "",
+      armed: false,
+      needsArming: false,
+      armingHint: "",
+      fallback: false,
+    });
+    this.refreshProjectCancelStage();
+    if (!api) {
+      this.patchPendingCancel({
+        delegate: false,
+        fallback: true,
+        previewStatus: "fallback",
+      });
+      this.refreshProjectCancelStage();
+      return this.pendingCancel;
+    }
+    const generation = (this.projectCancelPreviewGeneration || 0) + 1;
+    this.projectCancelPreviewGeneration = generation;
+    try {
+      const capability = await api.capability();
+      if (this.projectCancelPreviewGeneration !== generation) {
+        return this.pendingCancel;
+      }
+      if (!capability || capability.ok !== true) {
+        this.patchPendingCancel({
+          delegate: false,
+          fallback: true,
+          previewStatus: "fallback",
+        });
+        this.refreshProjectCancelStage();
+        return this.pendingCancel;
+      }
+      const result = await api.preview(path);
+      if (this.projectCancelPreviewGeneration !== generation) {
+        return this.pendingCancel;
+      }
+      const refusal = projectCancelRefusalMessage(result);
+      if (refusal || !result || result.ok !== true || !result.report) {
+        this.patchPendingCancel({
+          delegate: true,
+          previewStatus: "refused",
+          preview: result && result.report ? result.report : null,
+          refusal: refusal || "bob could not preview this project cancel.",
+          needsArming: false,
+        });
+        this.refreshProjectCancelStage();
+        return this.pendingCancel;
+      }
+      const report = result.report;
+      const needsArming = projectCancelNeedsArming(report);
+      this.patchPendingCancel({
+        delegate: true,
+        previewStatus: "ready",
+        preview: report,
+        refusal: "",
+        needsArming,
+        armingHint: needsArming ? projectCancelArmingHint(report) : "",
+        fallback: false,
+      });
+      this.refreshProjectCancelStage();
+      return this.pendingCancel;
+    } catch (_error) {
+      if (this.projectCancelPreviewGeneration !== generation) {
+        return this.pendingCancel;
+      }
+      this.patchPendingCancel({
+        delegate: false,
+        fallback: true,
+        previewStatus: "fallback",
+      });
+      this.refreshProjectCancelStage();
+      return this.pendingCancel;
+    }
+  }
+
+  getProjectCancelStageItems() {
+    const pending = this.pendingCancel;
+    if (!pending || pending.cancelKind !== "project") {
+      return [];
+    }
+    if (pending.previewStatus === "loading") {
+      return [
+        Object.freeze({
+          kind: "project-cancel-preview",
+          title: "Loading cascade preview…",
+          detail: "bob is planning which open tasks cancel with this project",
+          iconName: "loader",
+          status: "loading",
+        }),
+      ];
+    }
+    if (pending.previewStatus === "refused") {
+      return [
+        Object.freeze({
+          kind: "project-cancel-preview",
+          title: pending.refusal || "bob refused this project cancel.",
+          detail: "Fix the tree, then try again",
+          iconName: "alert-triangle",
+          status: "refused",
+          tone: "warn",
+        }),
+      ];
+    }
+    if (pending.previewStatus === "ready" && pending.preview) {
+      return formatProjectCancelStageRows(pending.preview).slice();
+    }
+    return [];
+  }
+
+  getProjectCancelReasonSubtitle() {
+    const pending = this.pendingCancel;
+    if (!pending || pending.cancelKind !== "project") {
+      return "";
+    }
+    const fromStatus = pending.fromStatus || "Project";
+    let scope = "takes its work with it";
+    if (pending.previewStatus === "ready" && pending.preview) {
+      const cascade = projectCancelCascade(pending.preview);
+      scope = projectCancelScopePhrase(
+        cascade.tasks,
+        cascade.subprojects.length,
+      );
+    }
+    return `${fromStatus} → Cancelled · ${scope} · nothing written yet`;
+  }
+
+  renderProjectCancelPreviewItem(item, rowEl, query) {
+    const state =
+      item.status === "refused"
+        ? "warning"
+        : item.status === "loading"
+          ? "empty"
+          : item.tone === "warn"
+            ? "warning"
+            : "valid";
+    addElementClasses(rowEl, "bob-cnp-cancel-reason-row", `is-${state}`);
+    const rowIcon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
+    applyIcon(
+      rowIcon,
+      item.iconName ||
+        (item.status === "refused" ? "alert-triangle" : "folder"),
+    );
+    const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
+    const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
+    appendHighlighted(titleEl, item.title || "", query);
+    if (item.detail) {
+      textEl.createDiv({ cls: "bob-cnp-row-meta", text: item.detail });
+    }
+  }
+
+  async confirmProjectCancelReason(item) {
+    const pending = this.pendingCancel;
+    if (!pending || !item) {
+      return false;
+    }
+    if (pending.previewStatus === "loading" || pending.previewStatus === "refused") {
+      return false;
+    }
+    if (pending.previewStatus !== "ready" || !pending.preview || !pending.path) {
+      return false;
+    }
+    if (pending.needsArming && pending.armed !== true) {
+      this.patchPendingCancel({ armed: true });
+      this.refreshProjectCancelStage();
+      return false;
+    }
+    const reasonItem =
+      item && item.kind === "cancel-reason-preview"
+        ? item
+        : (this.getFilteredItems() || []).find(
+            (row) => row && row.kind === "cancel-reason-preview",
+          ) || item;
+    const payload = {
+      reason: reasonItem && reasonItem.empty ? "" : String((reasonItem && reasonItem.reason) || ""),
+      path: pending.path,
+      preview: pending.preview,
+    };
+    if (!this.plugin || typeof this.plugin.applyProjectLifecycleCancelFromPicker !== "function") {
+      return false;
+    }
+    return await this.plugin.applyProjectLifecycleCancelFromPicker(this, payload);
+  }
 }
 // ---- src/390-picker-roll-write.js ----
 class BulletPropertyPickerRollWriteMixin extends FilteredPickerModal {
@@ -86194,7 +86949,12 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
     if (this.stage === "cancel-reason") {
       const normalized = normalizeScheduleReasonText(this.getRawQuery());
       const facts = this.getCancelReasonFacts();
+      const extra =
+        typeof this.getProjectCancelStageItems === "function"
+          ? this.getProjectCancelStageItems()
+          : [];
       return [
+        ...extra,
         Object.freeze({
           kind: "cancel-reason-preview",
           ...normalized,
@@ -86288,12 +87048,20 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       }
     }
     if (this.stage === "cancel-reason") {
-      const item = (this.visibleItems || [])[0];
+      const items = this.visibleItems || [];
+      const item = items.find((row) => row && row.kind === "cancel-reason-preview") || items[0];
       const pending = this.pendingCancel;
       this.footerHints = getCancelReasonHints({
         empty: Boolean(item && item.empty),
         fallback: Boolean(item && item.fallback),
         count: pending ? pending.openCount : 1,
+        project: Boolean(pending && pending.cancelKind === "project"),
+        disabled: Boolean(
+          pending &&
+            (pending.previewStatus === "refused" || pending.previewStatus === "loading"),
+        ),
+        arming: Boolean(pending && pending.needsArming && pending.armed !== true),
+        armingLabel: pending ? pending.armingHint : "",
       });
       this.renderFooter();
     }
@@ -91017,6 +91785,9 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       const projectOpenTasks = policySource.isProject
         ? collectProjectNoteTaskRows(content).residents.length
         : null;
+      const projectOpenSubprojects = policySource.isProject
+        ? countOpenProjectChildren(this.app, sourcePath)
+        : null;
       sourceDetails.push({
         text: cleanTaskDisplayText(rawLine) || sourceRef.displayText || "task",
         path: sourcePath,
@@ -91024,6 +91795,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         blockId: policySource.blockId,
         status,
         projectOpenTasks,
+        projectOpenSubprojects,
       });
       if (
         this.relationLabelMode === "relabel" &&
@@ -92082,7 +92854,11 @@ function relationMoveCloseConsequenceText(preview, state, effect) {
   if (complete) parts.push("offers successors");
   if (closed.length === 1 && first && first.projectOpenTasks !== null && first.projectOpenTasks !== undefined) {
     const count = first.projectOpenTasks;
-    parts.push(count === 1 ? "its 1 open task stays open" : `its ${count} open tasks stay open`);
+    if (complete) {
+      parts.push(count === 1 ? "its 1 open task stays open" : `its ${count} open tasks stay open`);
+    } else {
+      parts.push(projectCancelScopePhrase(count, first.projectOpenSubprojects));
+    }
   }
   const detail = dependentDetail
     ? dependentDetail.startsWith("·") ? ` ${dependentDetail}` : ` · ${dependentDetail}`
@@ -99127,6 +99903,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,
   BulletPropertyPickerCancelLaneMixin,
+  BulletPropertyPickerProjectCancelMixin,
   BulletPropertyPickerRollWriteMixin,
   BulletPropertyPickerLocalTaskMixin,
   BulletPropertyPickerFilterRenderMixin,
@@ -117827,6 +118604,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
         reopenedDependents: reopened,
         recoveryRan,
         planChip,
+        cascadeChip: effects.cascadeChip,
+        fallbackChip: effects.fallbackChip,
         skippedClosedCount: details.skippedClosedCount,
         pomodoroPruneFailed: effects.pruneFailed,
       }),
@@ -118896,6 +119675,34 @@ class BobNavigationHotkeysPostCancelEffectsMixin {
       }
     }
 
+    let cascadeChip = "";
+    let fallbackChip = "";
+    const hasPrj = identities.some(
+      (identity) => identity && identity.blockId === "prj",
+    );
+    if (hasPrj) {
+      const api = getProjectLifecycleApi(this);
+      if (!api || typeof api.settle !== "function") {
+        fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+      } else {
+        try {
+          const capability = await api.capability();
+          if (!capability || capability.ok !== true) {
+            fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+          } else {
+            const settled = await api.settle();
+            if (!settled || settled.ok !== true) {
+              fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+            } else {
+              cascadeChip = formatProjectSettleChip(settled.report);
+            }
+          }
+        } catch (_error) {
+          fallbackChip = PROJECT_CANCEL_FALLBACK_CHIP;
+        }
+      }
+    }
+
     return Object.freeze({
       pomodoroLinksRemoved,
       pruneFailed,
@@ -118903,7 +119710,154 @@ class BobNavigationHotkeysPostCancelEffectsMixin {
       recoveryAvailable,
       recoveryRan,
       postPruneDailyContent,
+      cascadeChip,
+      fallbackChip,
     });
+  }
+}
+// ---- src/552-plugin-project-cancel.js ----
+async function projectCancelBuildUndoRestores(app, snapshots, report) {
+  const images =
+    typeof relationMoveWriteImageMap === "function"
+      ? relationMoveWriteImageMap(report)
+      : new Map();
+  if (images.size === 0) {
+    return { ok: true, restores: [] };
+  }
+  const byPath = new Map(
+    (Array.isArray(snapshots) ? snapshots : []).map((row) => [row.path, row]),
+  );
+  const restores = [];
+  for (const [path, image] of images) {
+    const before = byPath.get(path);
+    if (!image || !before) {
+      return { ok: false, restores: [] };
+    }
+    const beforeMissing = before.missing === true;
+    if (!beforeMissing && (before.text == null || !before.sha256)) {
+      return { ok: false, restores: [] };
+    }
+    if (
+      typeof relationMoveHashEquals === "function" &&
+      !relationMoveHashEquals(image.before_sha256, beforeMissing ? null : before.sha256)
+    ) {
+      return { ok: false, restores: [] };
+    }
+    const after =
+      typeof readVaultDiskImage === "function"
+        ? await readVaultDiskImage(app, path)
+        : null;
+    if (!after || after.ok !== true) {
+      return { ok: false, restores: [] };
+    }
+    const afterHash = after.missing ? null : after.sha256;
+    if (
+      typeof relationMoveHashEquals === "function" &&
+      !relationMoveHashEquals(image.after_sha256, afterHash)
+    ) {
+      return { ok: false, restores: [] };
+    }
+    const afterText = after.missing ? null : after.text;
+    if (afterText === before.text) {
+      continue;
+    }
+    let file = null;
+    try {
+      const vault = app && app.vault;
+      file =
+        vault && typeof vault.getAbstractFileByPath === "function"
+          ? vault.getAbstractFileByPath(path)
+          : null;
+    } catch (_fileError) {
+      file = null;
+    }
+    restores.push({
+      path,
+      file,
+      before: beforeMissing ? "" : String(before.text || ""),
+      after: typeof afterText === "string" ? afterText : "",
+      ...(beforeMissing ? { created: true } : {}),
+    });
+  }
+  return { ok: true, restores };
+}
+
+class BobNavigationHotkeysProjectCancelMixin {
+  async applyProjectLifecycleCancelFromPicker(picker, payload = {}) {
+    const path = normalizeVaultRelativePath(String((payload && payload.path) || ""));
+    const preview = payload && payload.preview;
+    if (!path || !preview) {
+      return false;
+    }
+    const api = getProjectLifecycleApi(this);
+    if (!api || typeof api.cancel !== "function") {
+      return false;
+    }
+    const mailTargets = mailCloseTargetsFromProjectCascade(preview);
+    if (mailTargets.length > 0) {
+      const mailClose = await confirmMailCloseForPlugin(this, mailTargets);
+      if (!mailClose || mailClose.confirmed !== true) {
+        return false;
+      }
+    }
+    const snapshotPaths = projectCancelSnapshotPaths(preview);
+    let snapshots = [];
+    if (snapshotPaths.length > 0 && typeof snapshotVaultDiskPaths === "function") {
+      const snapped = await snapshotVaultDiskPaths(this.app, snapshotPaths, {
+        save: true,
+      });
+      if (!snapped || snapped.ok !== true) {
+        new Notice("Could not snapshot project files for Undo; no tasks were updated");
+        return false;
+      }
+      snapshots = snapped.snapshots || [];
+    }
+    const result = await api.cancel(path, payload.reason || "");
+    if (!result || result.ok !== true || !result.report) {
+      new Notice(
+        projectCancelRefusalMessage(result) ||
+          "bob could not cancel this project; no tasks were updated",
+      );
+      return false;
+    }
+    const report = result.report;
+    if (picker && typeof picker.close === "function") {
+      try {
+        picker.reviewSettleDeferred = true;
+      } catch (_error) {
+        // A picker without review state simply has nothing to defer.
+      }
+      try {
+        picker.close();
+      } catch (_error) {
+        // The outer openItemAtIndex closes the modal anyway.
+      }
+    }
+    const notice = formatProjectCancelNotice(report);
+    const undo = await projectCancelBuildUndoRestores(this.app, snapshots, report);
+    if (
+      undo &&
+      undo.ok === true &&
+      Array.isArray(undo.restores) &&
+      undo.restores.length > 0 &&
+      typeof this.showGuardedUndoNotice === "function"
+    ) {
+      this.showGuardedUndoNotice(notice.message, undo.restores, {
+        actionLabel: "↺ Undo",
+        successMessage: "Undid project cancel",
+        failureLabel: "Could not undo project cancel",
+      });
+    } else {
+      new Notice(notice.message);
+    }
+    try {
+      if (picker && typeof picker.settleReviewOrigin === "function") {
+        picker.settleReviewOrigin();
+      }
+    } catch (_error) {
+      // Settle is best effort after the notice.
+    }
+    return true;
   }
 }
 // ---- src/560-plugin-counted-priority-and-roll.js ----
@@ -155308,6 +156262,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysDecayCancelMixin,
   BobNavigationHotkeysDecayCardWriterMixin,
   BobNavigationHotkeysPostCancelEffectsMixin,
+  BobNavigationHotkeysProjectCancelMixin,
   BobNavigationHotkeysCancelPropertyMixin,
   BobNavigationHotkeysAlbumSchemaFallbackMixin,
   BobNavigationHotkeysCountedRollMixin,
@@ -163615,5 +164570,30 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     sharedConfigRawViaSnapshot,
     resetSharedConfigSnapshotCache,
     sharedConfigTestCounters,
+  });
+}
+// ---- src/751-project-cancel-exports.js ----
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    PROJECT_CANCEL_FALLBACK_CHIP,
+    PROJECT_CANCEL_CLOSED_DESTINATION_HINT,
+    PROJECT_CANCEL_ARM_TASK_LIMIT,
+    getProjectLifecycleApi,
+    findProjectLifecycleTaskLine,
+    projectPrjIsClosed,
+    describeLoneProjectCancelTarget,
+    projectCancelScopePhrase,
+    countOpenProjectChildren,
+    projectCancelNeedsArming,
+    projectCancelArmingHint,
+    formatProjectCancelStageRows,
+    formatProjectCancelNotice,
+    formatProjectSettleChip,
+    mailCloseTargetsFromProjectCascade,
+    projectCancelSnapshotPaths,
+    projectCancelRefusalMessage,
+    projectCancelBuildUndoRestores,
+    BulletPropertyPickerProjectCancelMixin,
+    BobNavigationHotkeysProjectCancelMixin,
   });
 }

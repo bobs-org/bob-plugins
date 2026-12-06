@@ -155,6 +155,9 @@ function getCancelTaskRowTitle(description) {
       ),
     ),
   );
+  if (description && description.kind === "project") {
+    return "Cancel project";
+  }
   if (description && description.kind === "link") {
     return open <= 1 ? "Cancel linked task" : `Cancel ${open} linked tasks`;
   }
@@ -167,7 +170,23 @@ function getCancelTaskRowTitle(description) {
 // open — hence "Keep open" instead of "Cancel".
 function getCancelReasonHints(options = {}) {
   const count = Math.max(1, Math.floor(numericOrDefault(options.count, 1)));
-  const plain = count === 1 ? "Cancel task" : "Cancel tasks";
+  if (options.disabled) {
+    return [
+      { keys: ["↵"], label: options.disabledLabel || "Can't cancel" },
+      { keys: ["esc"], label: "Keep open" },
+    ];
+  }
+  if (options.arming && options.armingLabel) {
+    return [
+      { keys: ["↵"], label: options.armingLabel },
+      { keys: ["esc"], label: "Keep open" },
+    ];
+  }
+  const plain = options.project
+    ? "Cancel project"
+    : count === 1
+      ? "Cancel task"
+      : "Cancel tasks";
   const enter = options.empty
     ? (options.fallback ? "Cancel & log 🤷" : plain)
     : "Cancel & log reason";

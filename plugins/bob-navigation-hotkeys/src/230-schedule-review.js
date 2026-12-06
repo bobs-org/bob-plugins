@@ -638,6 +638,28 @@ function describeCancelTaskRow(content, options = {}) {
       requestedCount: linkResolved.length,
       clamped: false,
     };
+    const openTargets = linkResolved.filter((target) => {
+      const rawLine = String((target && target.rawLine) || "");
+      return isObsidianTaskLine(rawLine) && isOpenStatus(statusOf(rawLine));
+    });
+    if (
+      openCount === 1 &&
+      openTargets.length === 1 &&
+      isProjectLifecycleTaskLine(openTargets[0].rawLine)
+    ) {
+      const fromStatus = getTaskCancelStatusLabel(
+        statusOf(openTargets[0].rawLine),
+      );
+      return Object.freeze({
+        kind: "project",
+        count: 1,
+        openCount: 1,
+        closedCount,
+        recurring: false,
+        fromStatus,
+        detail: `${fromStatus || "Project"} → Cancelled · takes its work with it`,
+      });
+    }
     const subtitle = getLinkPickerSessionSubtitle(sessionLike);
     const detail =
       closedCount > 0
@@ -688,6 +710,28 @@ function describeCancelTaskRow(content, options = {}) {
         detail: "recurring · use Obsidian Tasks",
       });
     }
+    const openTargets = taskSession.targets.filter((target) => {
+      const rawLine = String((target && target.rawLine) || "");
+      return isObsidianTaskLine(rawLine) && isOpenStatus(statusOf(rawLine));
+    });
+    if (
+      openCount === 1 &&
+      openTargets.length === 1 &&
+      isProjectLifecycleTaskLine(openTargets[0].rawLine)
+    ) {
+      const fromStatus = getTaskCancelStatusLabel(
+        statusOf(openTargets[0].rawLine),
+      );
+      return Object.freeze({
+        kind: "project",
+        count: 1,
+        openCount: 1,
+        closedCount,
+        recurring: false,
+        fromStatus,
+        detail: `${fromStatus || "Project"} → Cancelled · takes its work with it`,
+      });
+    }
     const taskWord = openCount === 1 ? "task" : "tasks";
     const detail =
       closedCount > 0
@@ -726,14 +770,18 @@ function describeCancelTaskRow(content, options = {}) {
         detail: "recurring · use Obsidian Tasks",
       });
     }
+    const kind = isProjectLifecycleTaskLine(line) ? "project" : "task";
     return Object.freeze({
-      kind: "task",
+      kind,
       count: 1,
       openCount: 1,
       closedCount: 0,
       recurring: false,
       fromStatus,
-      detail: `${fromStatus} → Cancelled · asks why`,
+      detail:
+        kind === "project"
+          ? `${fromStatus} → Cancelled · takes its work with it`
+          : `${fromStatus} → Cancelled · asks why`,
     });
   }
 

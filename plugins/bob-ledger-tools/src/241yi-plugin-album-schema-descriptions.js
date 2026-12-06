@@ -426,6 +426,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     this.schemaQueueStagePreview(false);
     const input = this.schemaInput(`choiceLabel${index}`);
     try { input?.focus?.({ preventScroll: true }); } catch (_) {}
+    const row = this.contentEl?.querySelector?.(`[data-choice-index="${index}"]`);
+    this.schemaRevealStageNode?.(row || input);
   },
 
   schemaStageRemoveInitialChoice(index) {
@@ -477,6 +479,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     this.schemaQueueStagePreview(false);
     const input = this.schemaInput(this.stageDraft.focusName);
     try { input?.focus?.({ preventScroll: true }); } catch (_) {}
+    this.schemaRevealStageNode?.(input);
   },
 });
 

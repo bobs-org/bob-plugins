@@ -1863,6 +1863,77 @@ async function run(args) {
     record("schema-escape-cancel", Boolean(keyState && keyState.cancelled), "Escape cancels the stage");
     record("schema-focus-retained", Boolean(keyState && keyState.focus), `focus returns to ${keyState.focus}`);
 
+    await setViewport(client, 1280, 360);
+    await sleep(200);
+    const stageReveal = await client.evaluate(`(() => {
+      const ledger = window.app?.plugins?.plugins?.[${JSON.stringify(LEDGER_ID)}];
+      const modal = ledger && ledger.albumSchemaCardModal;
+      if (!modal) return { ok: false, error: "schema card missing" };
+      const root = modal.contentEl || document;
+      try { if (modal.stage && typeof modal.schemaCancelStage === "function") modal.schemaCancelStage(); } catch (_) {}
+      const field = root.querySelector('[data-target-key="field:status"]')
+        || root.querySelector('[data-target-key^="field:"]');
+      if (!field) return { ok: false, error: "field row missing" };
+      const key = field.getAttribute("data-target-key");
+      if (typeof modal.schemaSelect === "function") modal.schemaSelect(key);
+      field.focus();
+      const stageHost = root.querySelector('[data-schema-region="stage"]');
+      if (!stageHost) return { ok: false, error: "stage host missing" };
+      const nearestScroller = (el) => {
+        let node = el && el.parentElement;
+        while (node && node !== document.documentElement) {
+          const style = window.getComputedStyle(node);
+          const overflowY = style.overflowY || style.overflow;
+          if ((overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay")
+            && node.scrollHeight > node.clientHeight + 1) return node;
+          node = node.parentElement;
+        }
+        return document.scrollingElement || document.documentElement;
+      };
+      const scroller = nearestScroller(stageHost);
+      const scrollerRect = scroller.getBoundingClientRect();
+      const hostRect = stageHost.getBoundingClientRect();
+      const overflowed = scroller.scrollHeight > scroller.clientHeight;
+      const belowFold = hostRect.top >= scrollerRect.bottom - 1;
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const panel = root.querySelector("[data-schema-stage]");
+      const panelRect = panel ? panel.getBoundingClientRect() : null;
+      const afterScrollerRect = scroller.getBoundingClientRect();
+      const panelInView = Boolean(panelRect
+        && panelRect.top >= afterScrollerRect.top - 2
+        && panelRect.bottom <= afterScrollerRect.bottom + 2);
+      const input = root.querySelector("[data-schema-input]");
+      if (input) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      const selected = root.querySelector("[data-target-key=\"" + key + "\"]") || field;
+      const selectedRect = selected.getBoundingClientRect();
+      const closeScrollerRect = scroller.getBoundingClientRect();
+      const selectedInView = Boolean(selectedRect
+        && selectedRect.top >= closeScrollerRect.top - 2
+        && selectedRect.bottom <= closeScrollerRect.bottom + 2);
+      return {
+        ok: true, key, overflowed, belowFold, staged: Boolean(panel),
+        cancelled: !root.querySelector("[data-schema-stage]"),
+        panelInView, selectedInView,
+        scroller: { scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight, tag: scroller.tagName, className: String(scroller.className || "") },
+        hostTop: hostRect.top, scrollerBottom: scrollerRect.bottom,
+        panelRect, selectedRect,
+      };
+    })()`);
+    report.probes.schemaStageReveal = stageReveal;
+    record("schema-stage-revealed", Boolean(stageReveal && stageReveal.ok
+      && stageReveal.overflowed && stageReveal.belowFold
+      && stageReveal.staged && stageReveal.panelInView
+      && stageReveal.cancelled && stageReveal.selectedInView),
+      JSON.stringify(stageReveal && {
+        overflowed: stageReveal.overflowed, belowFold: stageReveal.belowFold,
+        staged: stageReveal.staged, panelInView: stageReveal.panelInView,
+        cancelled: stageReveal.cancelled, selectedInView: stageReveal.selectedInView,
+        error: stageReveal.error || null,
+      }));
+    await setViewport(client, 1280, 800);
+    await sleep(150);
+
     // Real-key field jumps: Ctrl+J and digits arrive as trusted CDP key
     // events, the way a keyboard sends them.
     const fieldJumpShimBase = shimLogLength(shimDir);

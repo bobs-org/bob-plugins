@@ -11120,6 +11120,16 @@ button.bob-album-yaml-done {
   gap: 0.25em;
   margin-top: 0.5em;
 }
+.bob-album-schema-stage .bob-album-schema-stage-actions {
+  position: sticky;
+  /* Offset the stage's 0.55em padding so the stuck row sits flush. */
+  bottom: -0.55em;
+  z-index: 1;
+  margin: 0.5em -0.55em -0.55em;
+  padding: 0.35em 0.55em 0.55em;
+  border-top: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
 .bob-album-schema-action {
   border-color: var(--background-modifier-border);
   background: var(--background-primary);
@@ -11142,6 +11152,7 @@ button.bob-album-yaml-done {
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
   background: var(--background-secondary);
+  scroll-padding-bottom: 3em;
 }
 .bob-album-schema-stage h3 {
   margin: 0 0 0.45em;

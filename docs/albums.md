@@ -175,7 +175,12 @@ field** / **Stop walking records by this field** on an eligible choices
 row. Previews run automatically
 as you type; there is no **Preview this edit** button. Stage buttons are
 **Save ⏎** (enabled when the current preview can apply, or while Enter is
-latched) and **Cancel esc**.
+latched) and **Cancel esc**. Opening an edit stage (Enter on a field, choice,
+`+ choice`, `+ field`/`a`, album details, or the `N undescribed` chip) scrolls
+the editor so the whole stage, the status rule, and the hint strip are in view,
+with the focused input visible inside the stage. **Save ⏎** / **Cancel esc**
+stay pinned at the stage's bottom edge. Closing the stage scrolls the edited
+row back into view.
 
 Every gesture dry-runs through `bob albums update` first and Enter applies
 only the exact envelope whose dry run succeeded. A save that meets another

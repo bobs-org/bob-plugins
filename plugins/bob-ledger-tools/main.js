@@ -153470,7 +153470,54 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     try { selected?.focus?.({ preventScroll: true }); } catch (_) {}
   },
 
+  schemaRevealStageNode(node) {
+    try {
+      node?.scrollIntoView?.({ block: "nearest" });
+      const panel = albumSchemaCardRegion(this.schemaCardEl(), "stage")?.querySelector?.("[data-schema-stage]");
+      panel?.scrollIntoView?.({ block: "nearest" });
+    } catch (_) {}
+  },
+
+  schemaRevealStage() {
+    try {
+      const card = this.schemaCardEl();
+      const hints = albumSchemaCardRegion(card, "hints");
+      hints?.scrollIntoView?.({ block: "nearest" });
+      const panel = albumSchemaCardRegion(card, "stage")?.querySelector?.("[data-schema-stage]");
+      panel?.scrollIntoView?.({ block: "nearest" });
+      const host = this.contentEl;
+      const active = host?.ownerDocument?.activeElement;
+      const inPanel = Boolean(active && panel && (active === panel || panel.contains?.(active)));
+      const focused = inPanel && active?.getAttribute?.("data-schema-input")
+        ? active
+        : (this.stageDraft?.focusName
+          ? host?.querySelector?.(`[data-schema-input="${this.stageDraft.focusName}"]`)
+          : host?.querySelector?.("[data-schema-input]"));
+      focused?.scrollIntoView?.({ block: "nearest" });
+    } catch (_) {}
+  },
+
+  schemaRevealSelectedTarget() {
+    try {
+      const host = this.contentEl;
+      const selected = host?.querySelector?.(`[data-target-key="${this.selectedKey}"]`)
+        || host?.querySelector?.(".bob-album-schema-field")
+        || host?.querySelector?.(".bob-album-schema-issue");
+      selected?.scrollIntoView?.({ block: "nearest" });
+    } catch (_) {}
+  },
+
   paintSchemaCard(reason = "full") {
+    const host = this.contentEl;
+    if (!host) return;
+    const before = this.schemaStagePaintKey || "";
+    this.schemaPaintRegions(reason);
+    const after = this.schemaStagePaintKey || "";
+    if (after !== "" && after !== before) this.schemaRevealStage();
+    else if (before !== "" && after === "") this.schemaRevealSelectedTarget();
+  },
+
+  schemaPaintRegions(reason = "full") {
     const host = this.contentEl;
     if (!host) return;
     const targets = this.schemaTargets();
@@ -155203,6 +155250,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     this.schemaQueueStagePreview(false);
     const input = this.schemaInput(`choiceLabel${index}`);
     try { input?.focus?.({ preventScroll: true }); } catch (_) {}
+    const row = this.contentEl?.querySelector?.(`[data-choice-index="${index}"]`);
+    this.schemaRevealStageNode?.(row || input);
   },
 
   schemaStageRemoveInitialChoice(index) {
@@ -155254,6 +155303,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     this.schemaQueueStagePreview(false);
     const input = this.schemaInput(this.stageDraft.focusName);
     try { input?.focus?.({ preventScroll: true }); } catch (_) {}
+    this.schemaRevealStageNode?.(input);
   },
 });
 

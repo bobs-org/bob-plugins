@@ -42,6 +42,14 @@ test("keyboard staging targets the row selected after navigation", () => {
   assert.match(source, /selected\.dispatchEvent\(new KeyboardEvent\("keydown", \{ key: "Enter"/);
 });
 
+test("album UI e2e records schema-stage-revealed after a short-viewport Enter/Escape", () => {
+  const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
+  assert.match(source, /schema-stage-revealed/);
+  assert.match(source, /setViewport\(client, 1280, 360\)/);
+  assert.match(source, /panelInView/);
+  assert.match(source, /selectedInView/);
+});
+
 test("album UI e2e probes field keycap geometry and captures light/dark/375 shots", () => {
   const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
   assert.match(source, /schema-field-rest-transparent/);

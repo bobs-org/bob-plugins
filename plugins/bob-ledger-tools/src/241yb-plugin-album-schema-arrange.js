@@ -118,9 +118,10 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         schemaArrangePlayFlip(this.schemaCardEl?.() || this.contentEl, before);
         const index = orderAfter.indexOf(selected.id);
         if (index >= 0) {
-          const label = schemaArrangeAlbumLabelFor(this.schemaModel, selected.scope, selected.id);
-          schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
-            `${label}, position ${index + 1} of ${orderAfter.length}`);
+          const message = typeof albumSchemaOutlineMoveAnnounce === "function"
+            ? albumSchemaOutlineMoveAnnounce(this.schemaModel, selected.scope, selected.id, index, orderAfter.length)
+            : `${schemaArrangeAlbumLabelFor(this.schemaModel, selected.scope, selected.id)}, position ${index + 1} of ${orderAfter.length}`;
+          schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl, message);
         }
       } else if (result && result.clamped) {
         const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);
@@ -163,9 +164,10 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         const projected = this.schemaArrangement.projected(selected.scope) || [];
         const index = projected.indexOf(selected.id);
         if (index >= 0) {
-          const label = schemaArrangeAlbumLabelFor(this.schemaModel, selected.scope, selected.id);
-          schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
-            `${label}, position ${index + 1} of ${projected.length}`);
+          const message = typeof albumSchemaOutlineMoveAnnounce === "function"
+            ? albumSchemaOutlineMoveAnnounce(this.schemaModel, selected.scope, selected.id, index, projected.length)
+            : `${schemaArrangeAlbumLabelFor(this.schemaModel, selected.scope, selected.id)}, position ${index + 1} of ${projected.length}`;
+          schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl, message);
         }
         return true;
       }

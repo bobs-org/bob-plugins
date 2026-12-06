@@ -338,7 +338,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         ? schemaDragCollectRects(card, drag.scope)
         : new Map();
       const orientation = typeof schemaDragScopeOrientation === "function"
-        ? schemaDragScopeOrientation(drag.scope)
+        ? schemaDragScopeOrientation(drag.scope, card)
         : "vertical";
       const gap = typeof schemaDragGapFromPoint === "function"
         ? schemaDragGapFromPoint(drag.session.order, drag.id, rects,
@@ -385,7 +385,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         ? schemaDragCollectRects(card, drag.scope)
         : new Map();
       const orientation = typeof schemaDragScopeOrientation === "function"
-        ? schemaDragScopeOrientation(drag.scope)
+        ? schemaDragScopeOrientation(drag.scope, card)
         : "vertical";
       const gap = typeof schemaDragGapFromPoint === "function"
         ? schemaDragGapFromPoint(drag.session.order, drag.id, rects, { x: clientX, y: clientY }, orientation)
@@ -452,7 +452,10 @@ Object.assign(AlbumSchemaCardModal.prototype, {
           const label = typeof schemaArrangeAlbumLabelFor === "function"
             ? schemaArrangeAlbumLabelFor(this.schemaModel, session.scope, session.id)
             : session.id;
-          schemaArrangeAnnounce(card, `${label}, position ${index + 1} of ${projected.length}`);
+          const message = typeof albumSchemaOutlineMoveAnnounce === "function"
+            ? albumSchemaOutlineMoveAnnounce(this.schemaModel, session.scope, session.id, index, projected.length)
+            : `${label}, position ${index + 1} of ${projected.length}`;
+          schemaArrangeAnnounce(card, message);
         }
         return true;
       }

@@ -207,7 +207,13 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     }
     albumSchemaCardPaintHeader(card, this.schemaModel, options, doc);
     albumSchemaCardPaintLint(card, this.schemaModel, options, doc);
-    albumSchemaCardPaintBody(card, this.schemaModel, options, doc);
+    if (typeof albumSchemaCardFlipFirstNest === "function") {
+      albumSchemaCardFlipFirstNest(card, () => {
+        albumSchemaCardPaintBody(card, this.schemaModel, options, doc);
+      });
+    } else {
+      albumSchemaCardPaintBody(card, this.schemaModel, options, doc);
+    }
     albumSchemaCardPaintStage(card, this.schemaModel, options, doc);
     albumSchemaCardPaintStatus(card, options, doc);
     albumSchemaCardPaintHints(card, this.schemaModel, options, doc);

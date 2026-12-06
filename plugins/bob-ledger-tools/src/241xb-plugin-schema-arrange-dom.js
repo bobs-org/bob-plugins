@@ -452,8 +452,21 @@ function schemaDragCollectRects(root, scope) {
   return rects;
 }
 
-function schemaDragScopeOrientation(scope) {
+function schemaDragScopeOrientation(scope, root) {
   const name = String(scope || "");
+  if (root && name.startsWith("choices:")) {
+    try {
+      const escaped = String(scope).replace(/"/g, "");
+      const host = root.querySelector?.(`[data-schema-outline-group="${escaped}"]`)
+        || root.querySelector?.(`[data-drag-scope="${escaped}"]`);
+      const cls = String(host?.getAttribute?.("class") || "");
+      if (cls.includes("bob-album-schema-outline-group")
+        || cls.includes("bob-album-schema-outline")
+        || cls.includes("is-outline")) {
+        return "vertical";
+      }
+    } catch (_) {}
+  }
   return name.startsWith("choices:") || name.startsWith("group:") ? "horizontal" : "vertical";
 }
 
@@ -556,8 +569,16 @@ function schemaDragPaintCaret(root, session) {
       return null;
     }
     const scope = session.hoverScope || session.scope;
-    const containers = root?.querySelectorAll?.(`[data-drag-scope="${String(scope).replace(/"/g, "")}"]`) || [];
-    const container = Array.from(containers)[0] || null;
+    const escaped = String(scope).replace(/"/g, "");
+    const named = root?.querySelector?.(`[data-schema-outline-group="${escaped}"]`) || null;
+    const containers = root?.querySelectorAll?.(`[data-drag-scope="${escaped}"]`) || [];
+    const preferred = Array.from(containers).find((node) => {
+      const cls = String(node.getAttribute?.("class") || "");
+      return cls.includes("bob-album-schema-outline-group")
+        || cls.includes("bob-album-schema-outline")
+        || cls.includes("bob-album-schema-choice-cloud");
+    });
+    const container = named || preferred || Array.from(containers)[0] || null;
     if (!container) return null;
     const caret = schemaDragEnsureCaret(root, root?.ownerDocument) || schemaDragEnsureCaret(root, null);
     if (!caret) return null;

@@ -66,6 +66,15 @@ test("album UI e2e probes field keycap geometry and captures light/dark/375 shot
   assert.match(source, /album-schema-fields-375\.png/);
 });
 
+test("album UI e2e probes nested outline overflow at 375px", () => {
+  const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
+  assert.match(source, /schema-outline-no-overflow-375/);
+  assert.match(source, /schemaOutlineOverflow375/);
+  assert.match(source, /albumSchemaCardPaintChoiceCloud/);
+  assert.match(source, /scrollWidth > cloud.clientWidth \+ 1/);
+  assert.match(source, /setViewport\(client, 375, 812\)/);
+});
+
 test("album UI e2e captures the Emoji Slot in both themes", () => {
   const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
   assert.match(source, /\[data-emoji-well\]/);

@@ -2239,6 +2239,52 @@ async function run(args) {
     record("schema-field-visuals-shots", ["album-schema-fields-light.png", "album-schema-fields-dark.png", "album-schema-fields-375.png"]
       .every((name) => fs.existsSync(path.join(outDir, name))), "light+dark+375 field visuals");
 
+    await setViewport(client, 375, 812);
+    await sleep(200);
+    const outlineOverflow = await ledgerEval(`const modal = plugin.albumSchemaCardModal;
+      const helpers = plugin.constructor && plugin.constructor.helpers || {};
+      const doc = modal && modal.contentEl && modal.contentEl.ownerDocument || document;
+      if (!modal || typeof helpers.albumSchemaCardPaintChoiceCloud !== "function") {
+        return { ok: false, error: "painter missing" };
+      }
+      const host = doc.createElement("div");
+      host.setAttribute("data-outline-overflow-probe", "true");
+      host.style.cssText = "width:375px;max-width:375px;overflow:visible;position:absolute;left:0;top:0;";
+      modal.contentEl.appendChild(host);
+      const chain = [];
+      let parent = "";
+      for (let i = 0; i < 7; i += 1) {
+        const value = "n" + i;
+        chain.push({
+          value,
+          label: "Nested choice with a deliberately long label that would overflow a 375px card if indent used margin-left plus width 100% " + i,
+          parent: parent || undefined,
+          ancestorLabels: chain.map((row) => row.label),
+        });
+        parent = value;
+      }
+      helpers.albumSchemaCardPaintChoiceCloud(doc, host, {
+        key: "section", label: "Section", kind: "choices", list: false, hasNesting: true, choices: chain,
+      }, { editable: false, outlineCap: 3, outlineWidth: 375 });
+      const cloud = host.querySelector(".bob-album-schema-choice-cloud");
+      const outline = host.querySelector(".bob-album-schema-outline");
+      const tree = Boolean(outline && outline.getAttribute("role") === "tree");
+      const overflow = Boolean(cloud && cloud.scrollWidth > cloud.clientWidth + 1);
+      const result = {
+        ok: tree && !overflow,
+        tree,
+        overflow,
+        scrollWidth: cloud ? cloud.scrollWidth : null,
+        clientWidth: cloud ? cloud.clientWidth : null,
+        viewport: window.innerWidth,
+      };
+      try { host.remove(); } catch (_) { try { host.parentNode.removeChild(host); } catch (_) {} }
+      return result;`);
+    report.probes.schemaOutlineOverflow375 = outlineOverflow;
+    record("schema-outline-no-overflow-375", Boolean(outlineOverflow && outlineOverflow.ok), JSON.stringify(outlineOverflow));
+    await setViewport(client, 1280, 800);
+    await sleep(150);
+
     const preEditFp = await schemaFp();
     record("schema-pre-fingerprint", typeof preEditFp === "string" && preEditFp.startsWith("sha256:"), "preview starts from a fresh report");
     const stagedPreview = await client.evaluate(`(() => (async () => {

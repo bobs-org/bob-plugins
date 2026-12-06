@@ -200,7 +200,22 @@ never silently rebasing it. Saved-local post-sync failures offer **Retry
 sync**, which runs only `bob vault-sync` and never replays the mutation.
 Defaults and numeric bounds edit through typed inputs with explicit Unset,
 and choice edits change label and emoji while stored values stay fixed.
-Choices display nested. Each single-value choice has a Parent action (`p`)
+A single-value Choices field stays a wrapping chip cloud until it actually
+nests. Nested fields paint as a quiet outline: 1 px hairline rails in
+`--background-modifier-border` hang from each parent's emoji centre, indent
+1.1 em on the label axis, and never use per-depth colours or nested boxes.
+Parents show a muted direct-child tally (`·4`) after the label. The selected
+choice's descendant rails tint with the album accent at about 38%. Indent
+caps at 5 visual steps on desktop and 3 at widths ≤ 480 px; deeper rows keep
+a compact `… › parent` pill, with the full ancestry in the accessible name
+and tooltip. Long labels ellipsize. Rails use padding and `box-sizing:
+border-box`, so the outline does not scroll sideways. The first nest
+animates cloud → column with the existing 140 ms FLIP
+(`prefers-reduced-motion` disables it). The outline is a full WAI-ARIA tree
+(`tree` / `treeitem` / `group`, `aria-level`, `aria-setsize`,
+`aria-posinset`, `aria-selected`, `aria-activedescendant`). Under
+`forced-colors`, rails use CanvasText and the selected tint uses Highlight.
+Each single-value choice has a Parent action (`p`)
 when the album report advertises `album_subtracks_v1`: a picker that excludes
 the choice itself and its descendants and offers **No parent**. The selected
 choice lands last among its destination's children. Confirming dry-runs

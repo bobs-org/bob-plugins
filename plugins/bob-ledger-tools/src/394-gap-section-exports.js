@@ -10,6 +10,7 @@ try {
       gapSectionColonPin,
       gapSectionCompactPin,
       gapSectionDecodeNotes,
+      gapSectionLocateEmpty,
       gapSectionLocateNote,
       gapSectionOutsideLabel,
       gapSectionRowPaint,

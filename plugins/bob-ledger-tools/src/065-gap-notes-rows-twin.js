@@ -267,7 +267,17 @@ function gapNotesParseRow(lines, source, index, sectionEnd, fenced) {
   const minutes = gapNotesWallMinutes(afterDash.slice(2, close));
   if (minutes === null) return { ...base, ...gapNotesRowOffsets(lines, source, index, end) };
   const text = afterDash.slice(close + 2).trim();
-  if (!text) return { ...base, ...gapNotesRowOffsets(lines, source, index, end) };
+  if (!text) {
+    return {
+      ...base,
+      ...gapNotesRowOffsets(lines, source, index, end),
+      kind: "empty",
+      minutes,
+      hhmm: gapNotesFormatHhmm(minutes),
+      text: null,
+      malformedReason: null,
+    };
+  }
   return {
     ...base,
     ...gapNotesRowOffsets(lines, source, index, end),
@@ -295,11 +305,17 @@ function gapNotesRowOffsets(lines, source, index, childrenEnd) {
 }
 
 function gapNotesMarkDuplicatePins(rows) {
-  const seen = new Set();
+  const notePins = new Set();
   for (const row of rows) {
     if (row.kind !== "note" || !Number.isInteger(row.minutes)) continue;
-    if (seen.has(row.minutes)) row.duplicatePin = true;
-    else seen.add(row.minutes);
+    row.duplicatePin = notePins.has(row.minutes);
+    notePins.add(row.minutes);
+  }
+  const seenEmpty = new Set();
+  for (const row of rows) {
+    if (row.kind !== "empty" || !Number.isInteger(row.minutes)) continue;
+    row.duplicatePin = notePins.has(row.minutes) || seenEmpty.has(row.minutes);
+    seenEmpty.add(row.minutes);
   }
 }
 

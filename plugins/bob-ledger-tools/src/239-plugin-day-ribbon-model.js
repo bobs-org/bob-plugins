@@ -165,11 +165,35 @@ function dayRibbonDecodeGapNotes(block) {
     const noteworthy = typeof source.noteworthy === "number" && Number.isFinite(source.noteworthy)
       ? source.noteworthy
       : 0;
-    if (!(noted > 0) && !(noteworthy > 0)) return null;
+    const emptyCount = typeof source.empty_count === "number" && Number.isFinite(source.empty_count)
+      ? Math.max(0, Math.floor(source.empty_count))
+      : 0;
+    const empty = Array.isArray(source.empty)
+      ? source.empty.filter((entry) => entry && typeof entry === "object" && typeof entry.at === "string")
+        .map((entry) => ({
+          at: entry.at,
+          line: typeof entry.line === "number" && Number.isFinite(entry.line) ? entry.line : null,
+          start: typeof entry.start === "string" ? entry.start : "",
+          end: typeof entry.end === "string" ? entry.end : "",
+          minutes: typeof entry.minutes === "number" && Number.isFinite(entry.minutes) ? entry.minutes : 0,
+        }))
+      : [];
+    const staleEmpty = Array.isArray(source.stale_empty)
+      ? source.stale_empty.filter((entry) => entry && typeof entry === "object" && typeof entry.at === "string")
+        .map((entry) => ({
+          at: entry.at,
+          line: typeof entry.line === "number" && Number.isFinite(entry.line) ? entry.line : null,
+          reason: typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim() : "outside",
+        }))
+      : [];
+    if (!(noted > 0) && !(noteworthy > 0) && !(emptyCount > 0) && empty.length === 0 && staleEmpty.length === 0) return null;
     const display = source.display && typeof source.display === "object" ? source.display : {};
     return {
       noted,
       noteworthy,
+      emptyCount,
+      empty,
+      staleEmpty,
       notedMinutes: typeof source.noted_minutes === "number" && Number.isFinite(source.noted_minutes)
         ? source.noted_minutes
         : 0,
@@ -194,8 +218,11 @@ function dayRibbonNotesSuffix(notes) {
 
 function dayRibbonNotedCaption(gapNotes) {
   try {
-    if (!gapNotes || !(gapNotes.noted > 0)) return "";
-    return "◦ " + gapNotes.noted + " noted";
+    if (!gapNotes) return "";
+    const parts = [];
+    if (gapNotes.noted > 0) parts.push("◦ " + gapNotes.noted + " noted");
+    if (gapNotes.emptyCount > 0) parts.push("· " + gapNotes.emptyCount + " needs note");
+    return parts.join(" ");
   } catch (error) {
     return "";
   }
@@ -440,7 +467,7 @@ function dayRibbonDedupKey(ribbon, view, ribbonEnabled, liveMinuteOverride) {
           segment.labelled ? "L" : "", segment.running ? "R" : "", segment.line === null ? "" : segment.line,
           dayRibbonNotesKey(segment.notes)].join(",")).join(";"),
       live ? [live.kind, live.since, live.minutes, live.fill || "", dayRibbonNotesKey(live.notes)].join(",") : "",
-      ribbon.gapNotes ? [ribbon.gapNotes.noted, ribbon.gapNotes.noteworthy].join(",") : "",
+      ribbon.gapNotes ? [ribbon.gapNotes.noted, ribbon.gapNotes.noteworthy, ribbon.gapNotes.emptyCount || 0].join(",") : "",
       liveMinute,
       daySpan.display ? [daySpan.display.coverage, daySpan.display.gaps, daySpan.display.open].join(",") : "",
       warnings.map((warning) =>

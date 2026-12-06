@@ -585,7 +585,10 @@ function dayStripModel(report, day, context) {
         : "";
       if (caption) {
         const gapsFact = facts.find((fact) => fact && fact.id === "gaps");
-        if (gapsFact) gapsFact.caption = caption;
+        if (gapsFact) {
+          gapsFact.caption = caption;
+          gapsFact.captionWarning = Boolean(ribbon && ribbon.gapNotes && ribbon.gapNotes.emptyCount > 0);
+        }
       }
     } catch (captionError) {
       // A noted caption failure never breaks the strip.

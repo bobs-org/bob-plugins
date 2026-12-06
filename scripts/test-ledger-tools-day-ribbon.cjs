@@ -549,14 +549,35 @@ function attachGapNotes(report, extra = {}) {
 }
 
 test("noted gaps append tooltip text, GAPS caption, and hollow rings", () => {
-  const model = ribbonModel(attachGapNotes(ribbonReport("openGap"), { live: true, tiny: true }));
+  const model = ribbonModel(attachGapNotes(ribbonReport("openGap"), {
+    live: true,
+    tiny: true,
+    gapNotes: {
+      noted: 1,
+      noteworthy: 3,
+      noted_minutes: 85,
+      empty_count: 2,
+      empty: [{ at: "14:15", line: 25, start: "14:15", end: "14:50", minutes: 35 }],
+      stale_empty: [{ at: "11:15", line: 26, reason: "noted" }],
+      display: { summary: "◦ 1 of 3 noted · 1h 25m · 2 needs note" },
+    },
+  }));
   const gap = model.ribbon.segments.find((segment) => segment.kind === "gap" && segment.labelled);
   assert.equal(gap.tooltip, "Gap 11:30–12:55 · 1h 25m · ◦ lunch + school pickup · click to copy x=~1130");
   assert.match(model.ribbon.live.tooltip, /◦ wind down/);
   const gaps = model.facts.find((fact) => fact.id === "gaps");
-  assert.equal(gaps.caption, "◦ 1 noted");
+  assert.equal(model.ribbon.gapNotes.emptyCount, 2);
+  assert.deepEqual(model.ribbon.gapNotes.empty, [
+    { at: "14:15", line: 25, start: "14:15", end: "14:50", minutes: 35 },
+  ]);
+  assert.deepEqual(model.ribbon.gapNotes.staleEmpty, [
+    { at: "11:15", line: 26, reason: "noted" },
+  ]);
+  assert.equal(gaps.caption, "◦ 1 noted · 2 needs note");
+  assert.equal(gaps.captionWarning, true);
   const { root } = paintRibbon(model);
-  assert.equal(byClass(root, "bob-day-strip-caption")[0].textContent, "◦ 1 noted");
+  assert.equal(byClass(root, "bob-day-strip-caption")[0].textContent, "◦ 1 noted · 2 needs note");
+  assert.equal(byClass(root, "bob-day-strip-caption--warning").length, 1);
   const labelled = byAttribute(root, "data-ribbon-kind", "gap").find((node) =>
     (node.getAttribute("title") || "").includes("lunch + school pickup"));
   assert.ok(labelled, "the noted labelled gap paints");
@@ -574,6 +595,11 @@ test("noted gaps append tooltip text, GAPS caption, and hollow rings", () => {
   assert.equal(past.facts.find((fact) => fact.id === "gaps").caption, "◦ 1 noted");
   const pastGap = past.ribbon.segments.find((segment) => segment.kind === "gap" && segment.labelled);
   assert.equal(pastGap.tooltip, "Gap 11:30–12:55 · 1h 25m · ◦ lunch + school pickup");
+  const emptyOnly = ribbonModel(attachGapNotes(ribbonReport("closed"), {
+    gapNotes: { empty_count: 2, display: { summary: "· 2 needs note" } },
+  }));
+  assert.equal(emptyOnly.ribbon.gapNotes.emptyCount, 2);
+  assert.equal(emptyOnly.facts.find((fact) => fact.id === "gaps").caption, "· 2 needs note");
 });
 
 test("Alt+Click, keyboard n, and past-day clicks open the gap note card", () => {
@@ -624,6 +650,11 @@ test("dedup key includes gap notes so the caption and rings repaint", () => {
   const recounted = ribbonModel(report);
   assert.notEqual(helpers.dayRibbonDedupKey(recounted.ribbon, "both", true, "17:45"),
     helpers.dayRibbonDedupKey(changed.ribbon, "both", true, "17:45"));
+  report.day_spans[0].gap_notes.empty_count = 1;
+  const withEmpty = ribbonModel(report);
+  assert.notEqual(helpers.dayRibbonDedupKey(withEmpty.ribbon, "both", true, "17:45"),
+    helpers.dayRibbonDedupKey(recounted.ribbon, "both", true, "17:45"),
+  "empty_count changes repaint the Day Strip caption");
 });
 
 test("ribbon toggle defaults on and repaints from cache without writes", () => {

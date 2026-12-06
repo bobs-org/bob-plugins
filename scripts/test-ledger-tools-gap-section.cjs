@@ -169,7 +169,14 @@ function sampleBlock() {
       noted: 1,
       noteworthy: 3,
       noted_minutes: 150,
+      empty_count: 1,
       threshold_minutes: 15,
+      empty: [
+        { at: "1415", line: 22, start: "14:15", end: "14:50", minutes: 35 },
+      ],
+      stale_empty: [
+        { at: "0905", line: 11, reason: "noted" },
+      ],
       covered: [
         {
           at: "09:00",
@@ -225,6 +232,13 @@ test("gap section decode keeps covered, outside, threshold, and summary", () => 
   const decoded = helpers.gapSectionDecodeNotes(sampleBlock());
   assert.equal(decoded.noted, 1);
   assert.equal(decoded.noteworthy, 3);
+  assert.equal(decoded.emptyCount, 1);
+  assert.deepEqual(decoded.empty, [
+    { at: "1415", line: 22, start: "14:15", end: "14:50", minutes: 35 },
+  ]);
+  assert.deepEqual(decoded.staleEmpty, [
+    { at: "0905", line: 11, reason: "noted" },
+  ]);
   assert.equal(decoded.thresholdMinutes, 15);
   assert.equal(
     decoded.summary,
@@ -351,6 +365,21 @@ test("gap section row paint covers noted, covered, outside, and diagnostics", ()
     ).label,
     "duplicate pin \u2014 first owns the slice",
   );
+  const needsNoteRow = { kind: "empty", line: 22, minutes: 855, hhmm: "1415" };
+  const needsNote = helpers.gapSectionRowPaint(
+    needsNoteRow,
+    helpers.gapSectionLocateEmpty(needsNoteRow, decoded),
+  );
+  assert.equal(needsNote.tone, "needs-note");
+  assert.equal(needsNote.pill, "needs a note · 14:15–14:50 · 35m");
+  assert.equal(needsNote.pin, "14:15");
+  const staleRow = { kind: "empty", line: 11, minutes: 545, hhmm: "0905" };
+  const stale = helpers.gapSectionRowPaint(
+    staleRow,
+    helpers.gapSectionLocateEmpty(staleRow, decoded),
+  );
+  assert.equal(stale.tone, "stale");
+  assert.equal(stale.label, "noted · bob gaps sync");
 });
 
 test("gap section ghosts list only unnoted gaps at or above the threshold", () => {
@@ -361,6 +390,10 @@ test("gap section ghosts list only unnoted gaps at or above the threshold", () =
   assert.deepEqual(helpers.gapSectionGhosts(sampleSegments(), 60), []);
   assert.deepEqual(helpers.gapSectionGhosts(sampleSegments(), null), []);
   assert.deepEqual(helpers.gapSectionGhosts([], 15), []);
+  const live = helpers.gapSectionGhosts([], 15, { kind: "open_gap", since: "16:00", minutes: 20 });
+  assert.deepEqual(live.map((row) => [row.kind, row.pin, row.label]), [
+    ["open", "1600", "open · 16:00–now · 20m"],
+  ]);
 });
 
 test("gap section builders stay listener-free except the ghost row", () => {
@@ -409,6 +442,14 @@ test("gap section builders stay listener-free except the ghost row", () => {
     null,
   );
   assert.equal(inert.attrs.class, "bob-gap-ghost");
+  const open = helpers.buildGapSectionGhostElement(
+    doc,
+    { kind: "open", pin: "1600", start: "16:00", end: "now", minutes: 20, label: "open · 16:00–now · 20m" },
+    () => assert.fail("live open rows are informational, not card actions"),
+  );
+  assert.equal(open.attrs.class, "bob-gap-open");
+  assert.equal(open.attrs.role, undefined);
+  assert.equal(open.attrs.tabindex, undefined);
 });
 
 function noteRow(line, pin, text = "note") {
@@ -430,6 +471,43 @@ function attachedNote(at, start, end, minutes, text = "note") {
 }
 
 const gapSummary = { thresholdMinutes: 15, summary: "◦ 2 of 4 noted", covered: [], outside: [] };
+
+test("empty gap bullets show Bob's needs-note extent and suppress settled ghosts", () => {
+  const row = { kind: "empty", line: 3, minutes: 610, hhmm: "1010", text: null };
+  const model = helpers.gapSectionPaintModel({
+    rows: [row],
+    decoded: {
+      ...gapSummary,
+      emptyCount: 1,
+      empty: [{ at: "1010", line: 3, start: "10:00", end: "10:30", minutes: 30 }],
+      staleEmpty: [],
+      summary: "◦ 2 of 4 noted · 1 needs note",
+    },
+    ribbon: {
+      isToday: false,
+      segments: [gapSegment("10:00", "10:30", 30)],
+      live: null,
+    },
+  });
+  assert.equal(model.paints.get(3).tone, "needs-note");
+  assert.equal(model.paints.get(3).pill, "needs a note · 10:00–10:30 · 30m");
+  assert.deepEqual(model.ghosts, [], "an existing empty bullet replaces its ghost");
+  assert.equal(model.summary, "◦ 2 of 4 noted · 1 needs note");
+});
+
+test("today's live tail is shown as an unflagged informational open row", () => {
+  const model = helpers.gapSectionPaintModel({
+    rows: [],
+    decoded: { ...gapSummary, empty: [], staleEmpty: [] },
+    ribbon: {
+      isToday: true,
+      segments: [],
+      live: { kind: "open_gap", since: "16:00", minutes: 20, notes: [] },
+    },
+  });
+  assert.deepEqual(model.ghosts.map((row) => row.label), ["open · 16:00–now · 20m"]);
+  assert.equal(model.ghosts[0].kind, "open");
+});
 
 test("gap section model pins the screenshot rows by clock, not shifted source line", () => {
   const segments = [

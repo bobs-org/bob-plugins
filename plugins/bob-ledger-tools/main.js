@@ -8380,7 +8380,17 @@ function gapNotesParseRow(lines, source, index, sectionEnd, fenced) {
   const minutes = gapNotesWallMinutes(afterDash.slice(2, close));
   if (minutes === null) return { ...base, ...gapNotesRowOffsets(lines, source, index, end) };
   const text = afterDash.slice(close + 2).trim();
-  if (!text) return { ...base, ...gapNotesRowOffsets(lines, source, index, end) };
+  if (!text) {
+    return {
+      ...base,
+      ...gapNotesRowOffsets(lines, source, index, end),
+      kind: "empty",
+      minutes,
+      hhmm: gapNotesFormatHhmm(minutes),
+      text: null,
+      malformedReason: null,
+    };
+  }
   return {
     ...base,
     ...gapNotesRowOffsets(lines, source, index, end),
@@ -8408,11 +8418,17 @@ function gapNotesRowOffsets(lines, source, index, childrenEnd) {
 }
 
 function gapNotesMarkDuplicatePins(rows) {
-  const seen = new Set();
+  const notePins = new Set();
   for (const row of rows) {
     if (row.kind !== "note" || !Number.isInteger(row.minutes)) continue;
-    if (seen.has(row.minutes)) row.duplicatePin = true;
-    else seen.add(row.minutes);
+    row.duplicatePin = notePins.has(row.minutes);
+    notePins.add(row.minutes);
+  }
+  const seenEmpty = new Set();
+  for (const row of rows) {
+    if (row.kind !== "empty" || !Number.isInteger(row.minutes)) continue;
+    row.duplicatePin = notePins.has(row.minutes) || seenEmpty.has(row.minutes);
+    seenEmpty.add(row.minutes);
   }
 }
 
@@ -8584,7 +8600,8 @@ function gapNotesUpsert(source, pin, text) {
   const buffer = gapNotesWriterBuffer(source);
   const parsed = gapNotesParseSection(buffer.lines.join("\n"));
   if (!parsed) return { ok: true, postimage: gapNotesWriterAppendSection(buffer, minutes, trimmed), replaced: false };
-  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes);
+  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes) ||
+    parsed.rows.find((row) => row.kind === "empty" && row.minutes === minutes);
   if (hit) {
     buffer.lines[hit.lineIndex] = gapNotesFormatRow(minutes, trimmed);
     buffer.trailing = /(?:\r\n|\r|\n)$/.test(String(source == null ? "" : source));
@@ -8603,7 +8620,8 @@ function gapNotesClear(source, pin) {
   const buffer = gapNotesWriterBuffer(source);
   const parsed = gapNotesParseSection(buffer.lines.join("\n"));
   if (!parsed) return { ok: true, postimage: text, cleared: false };
-  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes);
+  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes) ||
+    parsed.rows.find((row) => row.kind === "empty" && row.minutes === minutes);
   if (!hit) return { ok: true, postimage: text, cleared: false };
   buffer.lines.splice(hit.lineIndex, Math.max(hit.childrenEnd, hit.lineIndex + 1) - hit.lineIndex);
   buffer.trailing = /(?:\r\n|\r|\n)$/.test(text);
@@ -63303,7 +63321,10 @@ function dayStripModel(report, day, context) {
         : "";
       if (caption) {
         const gapsFact = facts.find((fact) => fact && fact.id === "gaps");
-        if (gapsFact) gapsFact.caption = caption;
+        if (gapsFact) {
+          gapsFact.caption = caption;
+          gapsFact.captionWarning = Boolean(ribbon && ribbon.gapNotes && ribbon.gapNotes.emptyCount > 0);
+        }
       }
     } catch (captionError) {
       // A noted caption failure never breaks the strip.
@@ -63515,11 +63536,35 @@ function dayRibbonDecodeGapNotes(block) {
     const noteworthy = typeof source.noteworthy === "number" && Number.isFinite(source.noteworthy)
       ? source.noteworthy
       : 0;
-    if (!(noted > 0) && !(noteworthy > 0)) return null;
+    const emptyCount = typeof source.empty_count === "number" && Number.isFinite(source.empty_count)
+      ? Math.max(0, Math.floor(source.empty_count))
+      : 0;
+    const empty = Array.isArray(source.empty)
+      ? source.empty.filter((entry) => entry && typeof entry === "object" && typeof entry.at === "string")
+        .map((entry) => ({
+          at: entry.at,
+          line: typeof entry.line === "number" && Number.isFinite(entry.line) ? entry.line : null,
+          start: typeof entry.start === "string" ? entry.start : "",
+          end: typeof entry.end === "string" ? entry.end : "",
+          minutes: typeof entry.minutes === "number" && Number.isFinite(entry.minutes) ? entry.minutes : 0,
+        }))
+      : [];
+    const staleEmpty = Array.isArray(source.stale_empty)
+      ? source.stale_empty.filter((entry) => entry && typeof entry === "object" && typeof entry.at === "string")
+        .map((entry) => ({
+          at: entry.at,
+          line: typeof entry.line === "number" && Number.isFinite(entry.line) ? entry.line : null,
+          reason: typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim() : "outside",
+        }))
+      : [];
+    if (!(noted > 0) && !(noteworthy > 0) && !(emptyCount > 0) && empty.length === 0 && staleEmpty.length === 0) return null;
     const display = source.display && typeof source.display === "object" ? source.display : {};
     return {
       noted,
       noteworthy,
+      emptyCount,
+      empty,
+      staleEmpty,
       notedMinutes: typeof source.noted_minutes === "number" && Number.isFinite(source.noted_minutes)
         ? source.noted_minutes
         : 0,
@@ -63544,8 +63589,11 @@ function dayRibbonNotesSuffix(notes) {
 
 function dayRibbonNotedCaption(gapNotes) {
   try {
-    if (!gapNotes || !(gapNotes.noted > 0)) return "";
-    return "◦ " + gapNotes.noted + " noted";
+    if (!gapNotes) return "";
+    const parts = [];
+    if (gapNotes.noted > 0) parts.push("◦ " + gapNotes.noted + " noted");
+    if (gapNotes.emptyCount > 0) parts.push("· " + gapNotes.emptyCount + " needs note");
+    return parts.join(" ");
   } catch (error) {
     return "";
   }
@@ -63790,7 +63838,7 @@ function dayRibbonDedupKey(ribbon, view, ribbonEnabled, liveMinuteOverride) {
           segment.labelled ? "L" : "", segment.running ? "R" : "", segment.line === null ? "" : segment.line,
           dayRibbonNotesKey(segment.notes)].join(",")).join(";"),
       live ? [live.kind, live.since, live.minutes, live.fill || "", dayRibbonNotesKey(live.notes)].join(",") : "",
-      ribbon.gapNotes ? [ribbon.gapNotes.noted, ribbon.gapNotes.noteworthy].join(",") : "",
+      ribbon.gapNotes ? [ribbon.gapNotes.noted, ribbon.gapNotes.noteworthy, ribbon.gapNotes.emptyCount || 0].join(",") : "",
       liveMinute,
       daySpan.display ? [daySpan.display.coverage, daySpan.display.gaps, daySpan.display.open].join(",") : "",
       warnings.map((warning) =>
@@ -65156,7 +65204,7 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
   const refNode = dayStripRenderRef(doc, fact);
   if (fact.caption && refNode) {
     dayStripAppend(refNode, statsEl(doc, "span", {
-      class: "bob-day-strip-caption",
+      class: "bob-day-strip-caption" + (fact.captionWarning ? " bob-day-strip-caption--warning" : ""),
       title: fact.caption,
     }, fact.caption));
   }
@@ -205341,9 +205389,9 @@ function gapSectionCompactPin(pin) {
   }
 }
 
-// Decode bob's raw `day_span.gap_notes` block into covered and outside
-// rows plus the offer threshold. Older bob sends no block and degrades to
-// null: structural paint only, no pills, no ghosts, no chip. Never throws.
+// Decode bob's raw `day_span.gap_notes` block into authored, empty, covered,
+// and outside rows plus the offer threshold. Older bob sends no block and
+// degrades to null: structural paint only. Never throws.
 function gapSectionDecodeNotes(block) {
   try {
     const source =
@@ -205363,6 +205411,38 @@ function gapSectionDecodeNotes(block) {
       Number.isFinite(source.threshold_minutes)
         ? Math.max(0, Math.floor(source.threshold_minutes))
         : null;
+    const empty = [];
+    if (Array.isArray(source.empty)) {
+      for (const entry of source.empty) {
+        try {
+          if (!entry || typeof entry !== "object" || typeof entry.at !== "string" || !entry.at) continue;
+          empty.push({
+            at: entry.at,
+            line: typeof entry.line === "number" && Number.isFinite(entry.line) ? entry.line : null,
+            start: typeof entry.start === "string" ? entry.start : "",
+            end: typeof entry.end === "string" ? entry.end : "",
+            minutes: typeof entry.minutes === "number" && Number.isFinite(entry.minutes) ? entry.minutes : 0,
+          });
+        } catch (error) {
+          continue;
+        }
+      }
+    }
+    const staleEmpty = [];
+    if (Array.isArray(source.stale_empty)) {
+      for (const entry of source.stale_empty) {
+        try {
+          if (!entry || typeof entry !== "object" || typeof entry.at !== "string" || !entry.at) continue;
+          staleEmpty.push({
+            at: entry.at,
+            line: typeof entry.line === "number" && Number.isFinite(entry.line) ? entry.line : null,
+            reason: typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim() : "outside",
+          });
+        } catch (error) {
+          continue;
+        }
+      }
+    }
     const display =
       source.display && typeof source.display === "object"
         ? source.display
@@ -205451,6 +205531,9 @@ function gapSectionDecodeNotes(block) {
     return {
       noted: asCount(source.noted),
       noteworthy: asCount(source.noteworthy),
+      emptyCount: asCount(source.empty_count),
+      empty,
+      staleEmpty,
       notedMinutes: asCount(source.noted_minutes),
       thresholdMinutes: threshold,
       summary:
@@ -205461,6 +205544,25 @@ function gapSectionDecodeNotes(block) {
       covered,
       outside,
     };
+  } catch (error) {
+    return null;
+  }
+}
+
+function gapSectionLocateEmpty(row, decoded) {
+  try {
+    if (!row || row.kind !== "empty" || !decoded) return null;
+    const pin = gapSectionColonPin(typeof row.hhmm === "string" ? row.hhmm : row.minutes);
+    if (!pin) return null;
+    const wanted = gapSectionCompactPin(pin);
+    const entry = (Array.isArray(decoded.empty) ? decoded.empty : []).find((item) =>
+      item && gapSectionCompactPin(item.at) === wanted,
+    );
+    if (entry) return { kind: "needs-note", entry };
+    const stale = (Array.isArray(decoded.staleEmpty) ? decoded.staleEmpty : []).find((item) =>
+      item && gapSectionCompactPin(item.at) === wanted,
+    );
+    return stale ? { kind: "stale-empty", entry: stale } : null;
   } catch (error) {
     return null;
   }
@@ -205576,6 +205678,31 @@ function gapSectionRowPaint(row, located, options = {}) {
     if (!row || typeof row !== "object") {
       return { tone: "none", pill: null, label: null, pin: null };
     }
+    const pin = row.kind === "note" || row.kind === "empty"
+      ? gapSectionColonPin(typeof row.hhmm === "string" ? row.hhmm : row.minutes)
+      : null;
+    if (row.kind === "empty") {
+      if (row.duplicatePin === true) {
+        return { tone: "stale", pill: null, label: "duplicate · bob gaps sync", pin };
+      }
+      if (located && located.kind === "needs-note" && located.entry) {
+        const entry = located.entry;
+        const start = typeof entry.start === "string" ? entry.start : "";
+        const end = typeof entry.end === "string" ? entry.end : "";
+        const minutes = Number.isFinite(entry.minutes) ? entry.minutes : 0;
+        const extent = start && end
+          ? " · " + start + "–" + end + " · " + gapSectionFormatMinutes(minutes)
+          : "";
+        return { tone: "needs-note", pill: "needs a note" + extent, label: null, pin };
+      }
+      if (located && located.kind === "stale-empty" && located.entry) {
+        const reason = typeof located.entry.reason === "string" && located.entry.reason.trim()
+          ? located.entry.reason.trim()
+          : "outside";
+        return { tone: "stale", pill: null, label: reason + " · bob gaps sync", pin };
+      }
+      return { tone: "plain", pill: null, label: null, pin };
+    }
     if (row.kind !== "note") {
       let label = "needs **HHMM** text";
       const reason =
@@ -205591,9 +205718,6 @@ function gapSectionRowPaint(row, located, options = {}) {
       }
       return { tone: "muted", pill: null, label, pin: null };
     }
-    const pin = gapSectionColonPin(
-      typeof row.hhmm === "string" ? row.hhmm : row.minutes,
-    );
     // Untouched diagnostics on a note row (a too-long or duplicate pin
     // bob reported): muted even with no join data, never silent.
     if (row.duplicatePin === true) {
@@ -205681,7 +205805,7 @@ function gapSectionRowPaint(row, located, options = {}) {
 // Unnoted gaps at or above the threshold into clickable ghost rows:
 // `＋ 14:15–14:50 · 35m`. The pin is the gap start, the same identity
 // `bob gaps note -a` takes. Never throws.
-function gapSectionGhosts(segments, thresholdMinutes) {
+function gapSectionGhosts(segments, thresholdMinutes, live = null) {
   try {
     const threshold = Number(thresholdMinutes);
     if (!Number.isFinite(threshold) || threshold <= 0) {
@@ -205723,6 +205847,26 @@ function gapSectionGhosts(segments, thresholdMinutes) {
         });
       } catch (error) {
         continue;
+      }
+    }
+    if (live && live.kind === "open_gap") {
+      try {
+        const minutes = Number(live.minutes);
+        const start = typeof live.since === "string" ? live.since : "";
+        const pin = gapSectionCompactPin(start);
+        if (pin && Number.isFinite(minutes) && minutes >= threshold) {
+          ghosts.push({
+            kind: "open",
+            key: "live:" + start,
+            pin,
+            start,
+            end: "now",
+            minutes,
+            label: "open · " + start + "–now · " + gapSectionFormatMinutes(minutes),
+          });
+        }
+      } catch (error) {
+        // A malformed live tail does not affect settled ghosts.
       }
     }
     return ghosts;
@@ -205780,7 +205924,7 @@ function gapSectionPaintModel(options = {}) {
       }
     };
     for (const row of rows) {
-      if (!row || row.kind !== "note") continue;
+      if (!row || (row.kind !== "note" && row.kind !== "empty")) continue;
       const pin = gapSectionColonPin(
         typeof row.hhmm === "string" ? row.hhmm : row.minutes,
       );
@@ -205790,6 +205934,8 @@ function gapSectionPaintModel(options = {}) {
     collectBobPins(live && live.notes);
     collectBobPins(decoded && decoded.covered);
     collectBobPins(decoded && decoded.outside);
+    collectBobPins(decoded && decoded.empty);
+    collectBobPins(decoded && decoded.staleEmpty);
     const stalePins = new Set();
     for (const pin of docPins) if (!bobPins.has(pin)) stalePins.add(pin);
     for (const pin of bobPins) if (!docPins.has(pin)) stalePins.add(pin);
@@ -205813,12 +205959,15 @@ function gapSectionPaintModel(options = {}) {
       if (!row || !Number.isInteger(row.line)) continue;
       const pin = row.kind === "note"
         ? gapSectionColonPin(typeof row.hhmm === "string" ? row.hhmm : row.minutes)
+        : row.kind === "empty"
+          ? gapSectionColonPin(typeof row.hhmm === "string" ? row.hhmm : row.minutes)
         : null;
       let located = null;
-      if (pin && !firstPins.has(pin)) {
+      if (row.kind === "note" && pin && !firstPins.has(pin)) {
         firstPins.add(pin);
         located = gapSectionLocateNote(row, segments, decoded, ribbon);
       }
+      if (row.kind === "empty") located = gapSectionLocateEmpty(row, decoded);
       const rowGap = pin ? gapSectionGapForPin(pin, segments, live) : null;
       const staleRow = Boolean(rowGap && staleGaps.has(rowGap.key));
       const paint = gapSectionRowPaint(row, staleRow ? null : located, {
@@ -205831,11 +205980,19 @@ function gapSectionPaintModel(options = {}) {
     const threshold = decoded && Number.isFinite(decoded.thresholdMinutes)
       ? decoded.thresholdMinutes
       : null;
+    const emptyRows = rows.filter((row) => row && row.kind === "empty");
     const ghosts = threshold === null
       ? []
-      : gapSectionGhosts(segments, threshold).filter((ghost) =>
-        !staleGaps.has("gap:" + ghost.start + ":" + ghost.end),
-      );
+      : gapSectionGhosts(segments, threshold, live).filter((ghost) => {
+        if (ghost.kind === "open") return !staleGaps.has(ghost.key);
+        const key = "gap:" + ghost.start + ":" + ghost.end;
+        if (staleGaps.has(key)) return false;
+        return !emptyRows.some((row) => {
+          const pin = gapSectionColonPin(typeof row.hhmm === "string" ? row.hhmm : row.minutes);
+          const gap = pin ? gapSectionGapForPin(pin, segments, live) : null;
+          return Boolean(gap && !gap.live && gap.key === key);
+        });
+      });
     return {
       paints,
       ghosts,
@@ -205877,7 +206034,9 @@ function buildGapSectionPillElement(doc, options) {
       tone !== "noted" &&
       tone !== "covered" &&
       tone !== "outside" &&
-      tone !== "muted"
+      tone !== "muted" &&
+      tone !== "needs-note" &&
+      tone !== "stale"
     ) {
       return null;
     }
@@ -205982,21 +206141,26 @@ function buildGapSectionGhostElement(doc, ghost, onOpen) {
     if (!label || !pin) {
       return null;
     }
+    const open = ghost.kind === "open";
     const row = doc.createElement("div");
-    row.setAttribute("class", "bob-gap-ghost");
-    row.setAttribute("role", "button");
-    row.setAttribute("tabindex", "0");
+    row.setAttribute("class", open ? "bob-gap-open" : "bob-gap-ghost");
     row.setAttribute(
       "aria-label",
-      "Note gap " + String(ghost.start || "") + " to " +
-        String(ghost.end || ""),
+      open
+        ? label
+        : "Note gap " + String(ghost.start || "") + " to " + String(ghost.end || ""),
     );
-    row.setAttribute("data-bob-gap-ghost-pin", pin);
+    if (!open) {
+      row.setAttribute("role", "button");
+      row.setAttribute("tabindex", "0");
+      row.setAttribute("data-bob-gap-ghost-pin", pin);
+    }
     try {
       row.textContent = label;
     } catch (error) {
       return null;
     }
+    if (open) return row;
     const fire = () => {
       try {
         if (typeof onOpen === "function") {
@@ -207055,6 +207219,8 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
         "bob-gap-row--covered",
         "bob-gap-row--outside",
         "bob-gap-row--muted",
+        "bob-gap-row--needs-note",
+        "bob-gap-row--stale",
         "bob-gap-row--plain",
       ];
       if (li.classList && typeof li.classList.remove === "function") {
@@ -207634,7 +207800,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
                 record.rowsInViewport = true;
               }
               if (
-                row.kind === "note" &&
+                (row.kind === "note" || row.kind === "empty") &&
                 paint.pin &&
                 typeof li.querySelector === "function"
               ) {
@@ -254633,6 +254799,7 @@ try {
       gapSectionColonPin,
       gapSectionCompactPin,
       gapSectionDecodeNotes,
+      gapSectionLocateEmpty,
       gapSectionLocateNote,
       gapSectionOutsideLabel,
       gapSectionRowPaint,

@@ -3809,9 +3809,15 @@ body.bob-snooze-marks-off .bob-snooze-row {
   border-radius: 6px;
 }
 
+.bob-gap-row--needs-note {
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--text-warning, #e7a43d) 8%, transparent);
+}
+
 .bob-gap-row--covered,
 .bob-gap-row--outside,
-.bob-gap-row--muted {
+.bob-gap-row--muted,
+.bob-gap-row--stale {
   opacity: 0.72;
 }
 
@@ -3841,6 +3847,9 @@ body.bob-snooze-marks-off .bob-snooze-row {
   line-height: 1;
   color: var(--text-muted, #8b8fa3);
 }
+.cm-line.bob-gap-row--needs-note .cm-formatting-list::before {
+  color: var(--text-warning, #e7a43d);
+}
 .cm-line.bob-gap-row:is(.cm-active, .cm-activeLine) .cm-formatting-list {
   color: var(--text-normal);
 }
@@ -3856,6 +3865,9 @@ body.bob-snooze-marks-off .bob-snooze-row {
 .markdown-preview-view li.bob-gap-row::marker {
   content: "\25CB  ";
   color: var(--text-muted, #8b8fa3);
+}
+.markdown-preview-view li.bob-gap-row--needs-note::marker {
+  color: var(--text-warning, #e7a43d);
 }
 .markdown-preview-view li.bob-gap-row > .list-bullet {
   color: transparent;
@@ -3884,6 +3896,16 @@ body.bob-snooze-marks-off .bob-snooze-row {
 .bob-gap-pill::after {
   content: attr(data-bob-gap-pill);
   line-height: 1.6;
+}
+
+.bob-gap-pill--needs-note {
+  color: var(--text-warning, var(--text-muted));
+  background-color: color-mix(in srgb, var(--text-warning, #e7a43d) 10%, transparent);
+  outline-color: color-mix(in srgb, var(--text-warning, #e7a43d) 48%, transparent);
+}
+
+.bob-gap-pill--stale {
+  opacity: 0.72;
 }
 
 .bob-gap-heading-chip {
@@ -3942,6 +3964,15 @@ body.bob-snooze-marks-off .bob-snooze-row {
   outline-style: solid;
 }
 
+.bob-gap-open {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--text-muted, #8b8fa3);
+  font-size: 0.82em;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+
 body.bob-snooze-marks-off .bob-gap-pill,
 body.bob-snooze-marks-off .bob-gap-heading-chip,
 body.bob-snooze-marks-off .bob-gap-ghosts {
@@ -3956,7 +3987,8 @@ body.bob-snooze-marks-off .bob-gap-row {
 @media (prefers-reduced-motion: reduce) {
   .bob-gap-pill,
   .bob-gap-heading-chip,
-  .bob-gap-ghost {
+  .bob-gap-ghost,
+  .bob-gap-open {
     animation: none;
     transition: none;
   }
@@ -8102,6 +8134,9 @@ body {
 .bob-day-strip-caption {
   color: var(--text-muted);
   font-weight: 450;
+}
+.bob-day-strip-caption--warning {
+  color: var(--text-warning, var(--text-muted));
 }
 @media (forced-colors: active) {
   .bob-day-strip-ref {

@@ -16,7 +16,7 @@ test("canonical gap notes fixture validates every group, mode, and runner", () =
   assert.deepEqual(Object.keys(fixture.groups).sort(), ALL_GROUPS.slice().sort());
   assert.deepEqual(
     Object.fromEntries(ALL_GROUPS.map((group) => [group, fixture.groups[group].length])),
-    { rows: 11, write: 16, join: 11, offer: 12 },
+    { rows: 18, write: 21, join: 19, offer: 13 },
   );
   assert.throws(() => validateGapNotesVectors({ ...fixture, groups: { ...fixture.groups, surprise: [] } }), /unknown gap notes vector group/);
   const badMode = structuredClone(fixture);
@@ -34,8 +34,8 @@ test("join and offer vectors stay Rust-owned with explicit coverage", () => {
     { cases: fixture.groups[group].length, modes: Array.from(new Set(fixture.groups[group].map((row) => row.mode))).sort() },
   ]));
   assert.deepEqual(coverage, {
-    join: { cases: 11, modes: ["join"] },
-    offer: { cases: 12, modes: ["offer"] },
+    join: { cases: 19, modes: ["join"] },
+    offer: { cases: 13, modes: ["offer"] },
   });
   assert.deepEqual(IMPLEMENTED_GROUPS, ["rows", "write"]);
   assert.deepEqual(CONSUMER_GROUPS["bob-ledger-tools"], ["rows", "write"]);

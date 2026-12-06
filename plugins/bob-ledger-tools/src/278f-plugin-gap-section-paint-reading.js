@@ -161,6 +161,8 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
         "bob-gap-row--covered",
         "bob-gap-row--outside",
         "bob-gap-row--muted",
+        "bob-gap-row--needs-note",
+        "bob-gap-row--stale",
         "bob-gap-row--plain",
       ];
       if (li.classList && typeof li.classList.remove === "function") {
@@ -740,7 +742,7 @@ class BobLedgerToolsGapSectionPaintReadingMixin {
                 record.rowsInViewport = true;
               }
               if (
-                row.kind === "note" &&
+                (row.kind === "note" || row.kind === "empty") &&
                 paint.pin &&
                 typeof li.querySelector === "function"
               ) {

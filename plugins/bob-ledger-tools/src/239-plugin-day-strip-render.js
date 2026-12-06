@@ -457,7 +457,7 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
   const refNode = dayStripRenderRef(doc, fact);
   if (fact.caption && refNode) {
     dayStripAppend(refNode, statsEl(doc, "span", {
-      class: "bob-day-strip-caption",
+      class: "bob-day-strip-caption" + (fact.captionWarning ? " bob-day-strip-caption--warning" : ""),
       title: fact.caption,
     }, fact.caption));
   }

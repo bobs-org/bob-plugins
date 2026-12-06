@@ -109,7 +109,8 @@ function gapNotesUpsert(source, pin, text) {
   const buffer = gapNotesWriterBuffer(source);
   const parsed = gapNotesParseSection(buffer.lines.join("\n"));
   if (!parsed) return { ok: true, postimage: gapNotesWriterAppendSection(buffer, minutes, trimmed), replaced: false };
-  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes);
+  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes) ||
+    parsed.rows.find((row) => row.kind === "empty" && row.minutes === minutes);
   if (hit) {
     buffer.lines[hit.lineIndex] = gapNotesFormatRow(minutes, trimmed);
     buffer.trailing = /(?:\r\n|\r|\n)$/.test(String(source == null ? "" : source));
@@ -128,7 +129,8 @@ function gapNotesClear(source, pin) {
   const buffer = gapNotesWriterBuffer(source);
   const parsed = gapNotesParseSection(buffer.lines.join("\n"));
   if (!parsed) return { ok: true, postimage: text, cleared: false };
-  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes);
+  const hit = parsed.rows.find((row) => row.kind === "note" && row.minutes === minutes) ||
+    parsed.rows.find((row) => row.kind === "empty" && row.minutes === minutes);
   if (!hit) return { ok: true, postimage: text, cleared: false };
   buffer.lines.splice(hit.lineIndex, Math.max(hit.childrenEnd, hit.lineIndex + 1) - hit.lineIndex);
   buffer.trailing = /(?:\r\n|\r|\n)$/.test(text);

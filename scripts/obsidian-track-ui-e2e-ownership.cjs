@@ -590,11 +590,15 @@ async function runOwnershipScenario({ client, record, report, vaultDir, beforeHa
   const schemaModal = await h.waitFor(client, `(() => {
     const modal = document.querySelector(".bob-album-schema-modal");
     if (!modal) return null;
-    return { open: true, label: modal.getAttribute("aria-label") || "", text: (modal.textContent || "").slice(0, 600) };
-  })()`, (value) => Boolean(value && value.open), "schema card opens", 30_000)
+    const row = modal.querySelector('[data-field-key="status"]')
+      || modal.querySelector('[data-target-key="field:status"]');
+    const statusLabel = ((row && row.querySelector && row.querySelector(".bob-album-schema-label") && row.querySelector(".bob-album-schema-label").textContent) || (row && row.getAttribute && row.getAttribute("aria-label")) || "").trim();
+    const statusSelected = !!(row && (row.classList.contains("is-selected") || row.getAttribute("aria-current") === "true"));
+    return { open: true, label: modal.getAttribute("aria-label") || "", hasStatusRow: !!row, statusLabel, statusSelected, text: (modal.textContent || "").slice(0, 600) };
+  })()`, (value) => Boolean(value && value.open && value.hasStatusRow), "schema card opens at Status field", 30_000)
     .catch(async (error) => ({ error: String(error?.message || error) }));
   report.probes["head-schema-modal"] = schemaModal;
-  assertCheck("head-schema-at-field", schemaModal?.open === true && /Status/.test(schemaModal.text || ""),
+  assertCheck("head-schema-at-field", schemaModal?.open === true && schemaModal?.hasStatusRow === true && /Status/.test(schemaModal?.statusLabel || ""),
     brief(schemaModal));
   await shot("card-head-schema");
   await pluginEval(`(plugin) => { try { plugin.albumSchemaCardModal?.close?.(); } catch (_) {} return { ok: true }; }`);

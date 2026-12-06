@@ -257,6 +257,8 @@ test("r and Alt+J/K/arrows map to rename and source moves; inputs keep native ty
   assert.equal(browse("ArrowDown", { altKey: true }), "move-down");
   assert.equal(browse("k", { altKey: true }), "move-up");
   assert.equal(browse("ArrowUp", { altKey: true }), "move-up");
+  assert.equal(browse("∆", { altKey: true, code: "KeyJ" }), "move-down");
+  assert.equal(browse("˚", { altKey: true, code: "KeyK" }), "move-up");
   assert.equal(browse("r", { ctrlKey: true }), "redo");
   assert.equal(browse("j"), "down");
   assert.equal(browse("r", {}, { inInput: true }), null);

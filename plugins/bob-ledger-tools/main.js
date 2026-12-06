@@ -227284,6 +227284,7 @@ function intentionCardEditorStageFor(target) {
 // action name; the modal maps it to behavior. `inInput` marks text controls.
 function intentionCardEditorKeyAction(event, context = {}) {
   const key = event && event.key;
+  const code = event && event.code;
   const ctrl = event && (event.ctrlKey === true || event.metaKey === true);
   const alt = event && event.altKey === true;
   const shift = event && event.shiftKey === true;
@@ -227303,8 +227304,8 @@ function intentionCardEditorKeyAction(event, context = {}) {
     return null;
   }
 
-  if (alt && (key === "j" || key === "J" || key === "ArrowDown")) return "reorder-down";
-  if (alt && (key === "K" || key === "k" || key === "ArrowUp")) return "reorder-up";
+  if (alt && (key === "j" || key === "J" || code === "KeyJ" || key === "ArrowDown")) return "reorder-down";
+  if (alt && (key === "k" || key === "K" || code === "KeyK" || key === "ArrowUp")) return "reorder-up";
   if ((ctrl && (key === "d" || key === "D")) && !alt) return "remove";
   if (!ctrl && !alt && key === "u") return "undo";
   if (!ctrl && !alt && !shift && key === "i") return "edit-first-or-add";
@@ -232606,8 +232607,8 @@ function propertyEditorKeyAction(event, context = {}) {
     if (!ctrl && !meta && !alt && key === "/") return "filter";
     if (!ctrl && !meta && !alt && (key === " " || event.code === "Space")) return "toggle-mark";
     if (!ctrl && !meta && !alt && key === "V") return "visual-range";
-    if (alt && !ctrl && !meta && (key === "j" || key === "J" || key === "ArrowDown")) return "move-down";
-    if (alt && !ctrl && !meta && (key === "k" || key === "K" || key === "ArrowUp")) return "move-up";
+    if (alt && !ctrl && !meta && (key === "j" || key === "J" || event.code === "KeyJ" || key === "ArrowDown")) return "move-down";
+    if (alt && !ctrl && !meta && (key === "k" || key === "K" || event.code === "KeyK" || key === "ArrowUp")) return "move-up";
     if (!ctrl && !meta && !alt && (key === "r" || key === "R")) return "rename";
     if (!ctrl && !meta && !alt && (key === "t" || key === "T")) return "kind";
 

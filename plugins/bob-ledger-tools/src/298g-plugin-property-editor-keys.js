@@ -39,8 +39,8 @@ function propertyEditorKeyAction(event, context = {}) {
     if (!ctrl && !meta && !alt && key === "/") return "filter";
     if (!ctrl && !meta && !alt && (key === " " || event.code === "Space")) return "toggle-mark";
     if (!ctrl && !meta && !alt && key === "V") return "visual-range";
-    if (alt && !ctrl && !meta && (key === "j" || key === "J" || key === "ArrowDown")) return "move-down";
-    if (alt && !ctrl && !meta && (key === "k" || key === "K" || key === "ArrowUp")) return "move-up";
+    if (alt && !ctrl && !meta && (key === "j" || key === "J" || event.code === "KeyJ" || key === "ArrowDown")) return "move-down";
+    if (alt && !ctrl && !meta && (key === "k" || key === "K" || event.code === "KeyK" || key === "ArrowUp")) return "move-up";
     if (!ctrl && !meta && !alt && (key === "r" || key === "R")) return "rename";
     if (!ctrl && !meta && !alt && (key === "t" || key === "T")) return "kind";
 

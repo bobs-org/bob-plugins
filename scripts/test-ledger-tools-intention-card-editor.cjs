@@ -123,6 +123,11 @@ test("browse key dispatch follows the approved field-key table", () => {
   assert.equal(browse("s"), "select-summary");
   assert.equal(browse("j", { altKey: true }), "reorder-down");
   assert.equal(browse("K", { altKey: true }), "reorder-up");
+  assert.equal(browse("∆", { altKey: true, code: "KeyJ" }), "reorder-down");
+  assert.equal(browse("˚", { altKey: true, code: "KeyK" }), "reorder-up");
+  assert.equal(browse("Ô", { altKey: true, shiftKey: true, code: "KeyJ" }), "reorder-down");
+  assert.equal(browse("\uF8FF", { altKey: true, shiftKey: true, code: "KeyK" }), "reorder-up");
+  assert.equal(browse("j", { code: "KeyJ" }), "move-next");
   assert.equal(browse("d", { ctrlKey: true }), "remove");
   assert.equal(browse("u"), "undo");
   assert.equal(H.intentionCardEditorKeyAction({ key: "Enter" }, { inInput: false, stage: { kind: "intention" } }), "save-stage");

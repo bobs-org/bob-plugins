@@ -200,12 +200,14 @@ never silently rebasing it. Saved-local post-sync failures offer **Retry
 sync**, which runs only `bob vault-sync` and never replays the mutation.
 Defaults and numeric bounds edit through typed inputs with explicit Unset,
 and choice edits change label and emoji while stored values stay fixed.
-Choices display nested. Each single-value choice has a Parent action (`p`): a
-picker that excludes the choice itself and its descendants and offers **No
-parent**. Confirming dry-runs `bob albums update` and paints the `tracks`
-consequence (old → new breadcrumb, moved pages, rewritten pages). Enter
-applies it through the guarded update path; Esc, `q`, and Ctrl+`[` close the
-picker. Every choice carries a one-sentence Description beside its label and
+Choices display nested. Each single-value choice has a Parent action (`p`)
+when the album report advertises `album_subtracks_v1`: a picker that excludes
+the choice itself and its descendants and offers **No parent**. The selected
+choice lands last among its destination's children. Confirming dry-runs
+`bob albums update` and paints the `tracks` consequence (old → new breadcrumb,
+moved pages, rewritten pages). A reparent that moves pages requires a second
+Enter; Enter applies it through the guarded update path. Older bobs keep the
+Parent action hidden. Esc, `q`, and Ctrl+`[` close the picker. Every choice carries a one-sentence Description beside its label and
 emoji; every field carries a Description that says what belongs in it and how
 to decide it. Both are two-row soft-line fields (Enter saves, newlines fold
 away) with a quiet `86/100` counter that warns past 100 and flags past 140.
@@ -255,7 +257,15 @@ other row edits. Undo carries the fingerprint from the successful apply, so
 an intervening schema edit leaves the inverse draft unconfirmed until an
 explicit rebase.
 
-Reorders arrange locally and save as one envelope. `Alt+J`/`K` (or
+Reorders arrange locally and save as one envelope. On a single-value Choices
+field, `Alt+J`/`K`, `Alt+Shift+J/K`, `m`, and pointer drag stay within the
+selected choice's sibling group; moving a parent carries its descendants as a
+block. `c` adds immediately after a selected choice under the same parent, or
+adds a root at the end from the field row. List fields and held outlines keep
+the flat declared-order behavior. A write to a single-value Choices field
+stores choices in outline pre-order. If its YAML is out of that order, the
+first write also tidies it and the pending bar says `also tidies ‹Field›'s YAML
+into outline order · no pages move`. `Alt+J`/`K` (or
 `Alt+↑`/`↓`/`←`/`→`, matched by `event.code` so macOS Option never inserts
 `∆`/`˚`) nudge the selected field or choice one slot, `Alt+Shift+J/K` jump to
 the first or last slot, and
@@ -268,7 +278,9 @@ a delta badge (`↑4`, `↓2`), position changes animate with 140 ms FLIP
 pending bar such as `↕ 1 move · 🔍 label 15 → 11 · ⏎ save · esc revert ·
 u step back`; other gestures are unavailable and flash that bar.
 
-Adding a choice or field shows a dashed ghost chip or row at its landing slot:
+Adding a choice or field shows a dashed ghost chip or row at its landing slot;
+for nested choices the ghost stays in the target sibling group and previews
+the final declared-order position after any tidy moves:
 `Alt+J`/`K` (with `Shift` for ends, matched by `event.code` so nothing is typed
 into the stage) slide it while focus stays in the inputs, `Alt+M` opens Move
 to… gap badges, and the single `choice.add`/`field.add` carries the placement
@@ -281,9 +293,10 @@ drag. Drops call the
 same `placeAtGap` and one-envelope save pipeline as the keys.
 
 `Enter` saves the whole arrangement through the unchanged guarded session:
-it compiles `field.move`/`choice.move` ops, simulates them to prove the
-projection, and previews once. Quiet arrangements save on the first `Enter`;
-loud ones (index grouping changed, any newly-invalid count, or warnings)
+it compiles `field.move` and tree-aware `choice.move`/`choice.set` ops,
+simulates them to prove the projection, and previews once. Quiet arrangements
+save on the first `Enter`; loud ones (index grouping changed, pages move, any
+newly-invalid count, or warnings)
 paint amber with bob's consequence and need a second `Enter` (or **Confirm
 save**). A pending preview latches `Enter`; any further move clears the
 latch. Saves run in the background with a shimmer: the editor stays navigable

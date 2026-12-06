@@ -87171,6 +87171,148 @@ class BobLedgerToolsCabinetHostCatalogsMixin {
 // compiler-verified envelope through their existing guarded update session.
 
 const SCHEMA_ARRANGE_GAP_ALPHABET = "asdfghjklwertyuiopzxcvbnm";
+const SCHEMA_CHOICE_SCOPE_SEPARATOR = "|";
+
+function schemaArrangeChoiceScope(fieldKey, parent = null) {
+  const field = String(fieldKey ?? "");
+  return parent == null || parent === ""
+    ? `choices:${field}`
+    : `choices:${field}${SCHEMA_CHOICE_SCOPE_SEPARATOR}${String(parent)}`;
+}
+
+function schemaArrangeParseChoiceScope(scope) {
+  const value = String(scope || "");
+  if (!value.startsWith("choices:")) return null;
+  const body = value.slice("choices:".length);
+  const separator = body.indexOf(SCHEMA_CHOICE_SCOPE_SEPARATOR);
+  const field = separator < 0 ? body : body.slice(0, separator);
+  const parent = separator < 0 ? null : body.slice(separator + SCHEMA_CHOICE_SCOPE_SEPARATOR.length);
+  if (!field || separator >= 0 && (!parent || parent.includes(SCHEMA_CHOICE_SCOPE_SEPARATOR))) return null;
+  return { field, parent, root: parent === null };
+}
+
+function schemaArrangeChoiceScopeOrders(fieldKey, tree) {
+  if (!tree || tree.held) return {};
+  const scopes = {};
+  for (const key of tree.declared || []) {
+    const parent = tree.parentOf?.[key] ?? null;
+    const siblings = choiceTree.siblingsOf?.(tree, key) || [];
+    if (parent == null) scopes[schemaArrangeChoiceScope(fieldKey)] = siblings.slice();
+    else scopes[schemaArrangeChoiceScope(fieldKey, parent)] = siblings.slice();
+  }
+  if (!Object.prototype.hasOwnProperty.call(scopes, schemaArrangeChoiceScope(fieldKey))) {
+    scopes[schemaArrangeChoiceScope(fieldKey)] = [];
+  }
+  for (const key of tree.declared || []) {
+    const children = tree.childrenOf?.[key] || [];
+    scopes[schemaArrangeChoiceScope(fieldKey, key)] = children.slice();
+  }
+  return scopes;
+}
+
+function schemaArrangeChoiceTreeFromScopes(field, source) {
+  if (typeof choiceTree?.fromChoices !== "function" || typeof choiceTree?.transfer !== "function") return null;
+  let tree = choiceTree.fromChoices(Array.isArray(field?.choices) ? field.choices : [], { list: field?.list === true });
+  if (!tree || tree.held) return tree;
+  const fieldKey = String(field?.key || "");
+  if (!fieldKey) return null;
+  const read = (scope) => {
+    if (source && typeof source.projected === "function") return source.projected(scope) || [];
+    if (source && typeof source === "object") return Array.isArray(source[scope]) ? source[scope] : [];
+    return [];
+  };
+  const visit = (parent) => {
+    const scope = schemaArrangeChoiceScope(fieldKey, parent);
+    const desired = read(scope).map(String);
+    for (let index = 0; index < desired.length; index += 1) {
+      const key = desired[index];
+      const next = choiceTree.transfer(tree, key, parent, index);
+      if (!next || next.ok === false || next.refused) return { ok: false, tree: null };
+      tree = next;
+      const children = visit(key);
+      if (!children.ok) return children;
+    }
+    return { ok: true };
+  };
+  const result = visit(null);
+  return result.ok ? tree : null;
+}
+
+function schemaArrangeChoiceScopeFor(field, value, arrangement = null) {
+  const key = String(value ?? "");
+  const fieldKey = String(field?.key || "");
+  if (!key || !fieldKey) return null;
+  if (arrangement && typeof arrangement.scopeIds === "function") {
+    for (const scope of arrangement.scopeIds()) {
+      const parsed = schemaArrangeParseChoiceScope(scope);
+      if (parsed?.field === fieldKey && (arrangement.projected(scope) || []).includes(key)) return scope;
+    }
+  } else if (arrangement && typeof arrangement === "object") {
+    for (const [scope, values] of Object.entries(arrangement)) {
+      const parsed = schemaArrangeParseChoiceScope(scope);
+      if (parsed?.field === fieldKey && Array.isArray(values) && values.includes(key)) return scope;
+    }
+  }
+  const tree = typeof choiceTree?.fromChoices === "function"
+    ? choiceTree.fromChoices(Array.isArray(field?.choices) ? field.choices : [], { list: field?.list === true })
+    : null;
+  if (!tree || tree.held) return schemaArrangeChoiceScope(fieldKey);
+  return schemaArrangeChoiceScope(fieldKey, tree.parentOf?.[key] ?? null);
+}
+
+function schemaArrangeChoiceTreeInsertionPosition(tree, parent, siblingIndex) {
+  if (!tree || tree.held || !Number.isInteger(siblingIndex)) return null;
+  const parentKey = parent == null || parent === "" ? "" : String(parent);
+  const siblings = tree.childrenOf?.[parentKey] || [];
+  const index = Math.max(0, Math.min(siblings.length, siblingIndex));
+  const preorder = choiceTree.preorder(tree) || [];
+  if (index < siblings.length) return preorder.indexOf(siblings[index]);
+  if (siblings.length) {
+    const subtree = choiceTree.subtreeKeys(tree, siblings[siblings.length - 1]) || [];
+    const last = subtree[subtree.length - 1];
+    const at = preorder.indexOf(last);
+    return at < 0 ? null : at + 1;
+  }
+  if (parentKey) {
+    const at = preorder.indexOf(parentKey);
+    return at < 0 ? null : at + 1;
+  }
+  return preorder.length;
+}
+
+function schemaArrangeCompileParent(field, value, parent) {
+  try {
+    const choices = Array.isArray(field?.choices) ? field.choices : [];
+    const saved = choiceTree.fromChoices(choices, { list: field?.list === true });
+    const target = choiceTree.reparentLast(saved, String(value ?? ""), parent);
+    if (!target || target.ok === false || target.refused) return { ok: false, code: target?.reason || "parent-refused" };
+    const compiled = choiceTree.compile(choices, target, { list: field?.list === true });
+    if (!compiled?.ok || !Array.isArray(compiled.ops)) return { ok: false, code: compiled?.code || "compile-mismatch" };
+    return { ...compiled, ops: compiled.ops.map((op) => ({ ...op, field: String(field.key) })) };
+  } catch (_) {
+    return { ok: false, code: "compile-mismatch" };
+  }
+}
+
+function schemaArrangeCompileChoiceAdd(field, op, ghost) {
+  try {
+    const choices = Array.isArray(field?.choices) ? field.choices : [];
+    const saved = choiceTree.fromChoices(choices, { list: field?.list === true });
+    if (!saved || saved.held || field?.list === true) return null;
+    const parsed = schemaArrangeParseChoiceScope(ghost?.scope);
+    if (!parsed || parsed.field !== String(field.key || "")) return null;
+    const siblings = saved.childrenOf?.[parsed.parent || ""] || [];
+    const gap = Math.max(0, Math.min(siblings.length, Number(ghost?.gap) || 0));
+    const compiled = choiceTree.compile(choices, saved, { list: false });
+    if (!compiled?.ok || !Array.isArray(compiled.ops)) return null;
+    const position = schemaArrangeChoiceTreeInsertionPosition(saved, parsed.parent, gap);
+    if (!Number.isInteger(position)) return null;
+    const add = { ...op, parent: parsed.parent, position };
+    return compiled.ops.map((move) => ({ ...move, field: String(field.key) })).concat(add);
+  } catch (_) {
+    return null;
+  }
+}
 
 function schemaArrangeCloneScopes(scopes) {
   const copy = {};
@@ -87286,6 +87428,13 @@ function createArrangement({ scopes = {}, fixed = {} } = {}) {
     cleanJournalWhenSettled();
   }
 
+  function appendTransfer(fromScope, toScope, id, after) {
+    const index = after.indexOf(id);
+    const anchors = after.slice(0, index).reverse();
+    journal.push({ fromScope, scope: toScope, id, anchor: anchors[0] ?? null, anchors });
+    cleanJournalWhenSettled();
+  }
+
   function moveByIndex(scope, id, index, options = {}) {
     const order = projection[scope];
     if (!order || !order.includes(id)) return { ok: false, clamped: false };
@@ -87375,6 +87524,32 @@ function createArrangement({ scopes = {}, fixed = {} } = {}) {
       const index = gap > order.indexOf(id) ? gap - 1 : gap;
       return moveByIndex(scope, id, index, options);
     },
+    transfer(fromScope, toScope, id, index, options = {}) {
+      const source = projection[fromScope];
+      const destination = projection[toScope];
+      if (!source || !destination || !source.includes(id) || fromScope !== toScope && destination.includes(id)) {
+        return { ok: false, clamped: false };
+      }
+      if (!Number.isInteger(index)) return { ok: false, clamped: false };
+      if (fromScope === toScope) return moveByIndex(fromScope, id, index, options);
+      if (index < 0 || index > destination.length) return { ok: false, clamped: false };
+      const nextSource = source.filter((candidate) => candidate !== id);
+      const nextDestination = destination.slice();
+      nextDestination.splice(index, 0, id);
+      if (!schemaArrangeCanUseOrder(fromScope, source, nextSource, fixed)
+        || !schemaArrangeCanUseOrder(toScope, destination, nextDestination, fixed)) {
+        return { ok: false, clamped: true };
+      }
+      const before = copyState();
+      const coalesce = typeof options === "string"
+        ? options
+        : options?.coalesceKey ?? options?.key ?? null;
+      pushUndo(before, coalesce, `${fromScope}>${toScope}`, id);
+      projection[fromScope] = nextSource;
+      projection[toScope] = nextDestination;
+      appendTransfer(fromScope, toScope, id, nextDestination);
+      return { ok: true, clamped: false };
+    },
     legalGaps,
     delta(scope, id) {
       const from = (base[scope] || []).indexOf(id);
@@ -87432,7 +87607,10 @@ function createArrangement({ scopes = {}, fixed = {} } = {}) {
       const dropped = [];
       for (const move of oldJournal) {
         const order = projection[move.scope];
-        if (!order || !order.includes(move.id)) {
+        const sourceScope = move.fromScope || move.scope;
+        const source = projection[sourceScope];
+        if (!order || !source || !source.includes(move.id)
+          || move.fromScope && order.includes(move.id)) {
           dropped.push({ scope: move.scope, id: move.id, reason: "vanished" });
           continue;
         }
@@ -87444,10 +87622,13 @@ function createArrangement({ scopes = {}, fixed = {} } = {}) {
           const fallback = move.anchors.find((id) => reduced.includes(id));
           desired = fallback === undefined ? 0 : reduced.indexOf(fallback) + 1;
         }
+        const nextSource = move.fromScope ? source.filter((id) => id !== move.id) : null;
         const candidates = [];
         for (let index = 0; index <= reduced.length; index += 1) {
           const candidate = schemaArrangeInsertAt(reduced, move.id, index);
-          if (candidate && schemaArrangeCanUseOrder(move.scope, order, candidate, fixed)) candidates.push(index);
+          if (candidate
+            && schemaArrangeCanUseOrder(move.scope, order, candidate, fixed)
+            && (!nextSource || schemaArrangeCanUseOrder(sourceScope, source, nextSource, fixed))) candidates.push(index);
         }
         if (!candidates.length) {
           dropped.push({ scope: move.scope, id: move.id, reason: "fixed" });
@@ -87456,8 +87637,10 @@ function createArrangement({ scopes = {}, fixed = {} } = {}) {
         const target = candidates.sort((left, right) => Math.abs(left - desired) - Math.abs(right - desired) || left - right)[0];
         const next = schemaArrangeInsertAt(reduced, move.id, target);
         if (!schemaArrangeSameOrder(order, next)) {
+          if (move.fromScope) projection[sourceScope] = nextSource;
           projection[move.scope] = next;
-          appendMove(move.scope, move.id, order, next);
+          if (move.fromScope) appendTransfer(sourceScope, move.scope, move.id, next);
+          else appendMove(move.scope, move.id, order, next);
         }
       }
       cleanJournalWhenSettled();
@@ -87600,8 +87783,16 @@ function schemaArrangePlainScopes(source) {
   return schemaArrangeCloneScopes(source || {});
 }
 
-function simulateAlbumOps(source, ops = []) {
+function simulateAlbumOps(source, ops = [], context = {}) {
   const scopes = schemaArrangePlainScopes(source);
+  const fields = Array.isArray(context?.model?.fields) ? context.model.fields : [];
+  const treeFields = new Map();
+  for (const field of fields) {
+    const key = String(field?.key || "");
+    if (!key || field?.kind !== "choices" || field?.list === true || context?.model?.subtracksCapable !== true) continue;
+    const tree = choiceTree.fromChoices(Array.isArray(field.choices) ? field.choices : [], { list: false });
+    if (tree && !tree.held) treeFields.set(key, tree);
+  }
   for (const op of Array.isArray(ops) ? ops : []) {
     if (op?.op === "field.move") {
       const order = scopes.fields;
@@ -87611,26 +87802,76 @@ function simulateAlbumOps(source, ops = []) {
       if (!next) return { ok: false, code: "invalid-field-move" };
       scopes.fields = next;
     } else if (op?.op === "choice.move") {
-      const scope = `choices:${op.field}`;
-      const order = scopes[scope];
-      const next = Array.isArray(order) && Number.isInteger(op.position)
-        ? schemaArrangeMoveToIndex(order, op.value, op.position)
-        : null;
-      if (!next) return { ok: false, code: "invalid-choice-move" };
-      scopes[scope] = next;
+      const tree = treeFields.get(String(op.field || ""));
+      if (tree) {
+        const replayed = choiceTree.replay(choiceTree.entries(tree), [{ ...op, field: undefined }]);
+        if (!replayed?.ok) return { ok: false, code: replayed?.code || "invalid-choice-move" };
+        treeFields.set(String(op.field), replayed.tree);
+      } else {
+        const scope = `choices:${op.field}`;
+        const order = scopes[scope];
+        const next = Array.isArray(order) && Number.isInteger(op.position)
+          ? schemaArrangeMoveToIndex(order, op.value, op.position)
+          : null;
+        if (!next) return { ok: false, code: "invalid-choice-move" };
+        scopes[scope] = next;
+      }
+    } else if (op?.op === "choice.set" && Object.prototype.hasOwnProperty.call(op?.set || {}, "parent")) {
+      const tree = treeFields.get(String(op.field || ""));
+      if (!tree) return { ok: false, code: "unsupported-album-op" };
+      const replayed = choiceTree.replay(choiceTree.entries(tree), [{ ...op, field: undefined }]);
+      if (!replayed?.ok) return { ok: false, code: replayed?.code || "invalid-choice-parent" };
+      treeFields.set(String(op.field), replayed.tree);
+    } else if (op?.op === "choice.add") {
+      const tree = treeFields.get(String(op.field || ""));
+      if (!tree) return { ok: false, code: "unsupported-album-op" };
+      const replayed = choiceTree.replay(choiceTree.entries(tree), [{ ...op, field: undefined }]);
+      if (!replayed?.ok) return { ok: false, code: replayed?.code || "invalid-choice-add" };
+      treeFields.set(String(op.field), replayed.tree);
     } else {
       return { ok: false, code: "unsupported-album-op" };
     }
   }
+  for (const [fieldKey, tree] of treeFields) {
+    const fieldScopes = schemaArrangeChoiceScopeOrders(fieldKey, tree);
+    for (const [scope, order] of Object.entries(fieldScopes)) scopes[scope] = order;
+  }
   return scopes;
 }
 
-function compileAlbumArrangement(arrangement) {
+function compileAlbumArrangement(arrangement, context = {}) {
   if (!arrangement || typeof arrangement.scopeIds !== "function") {
     return { ok: false, code: "compile-mismatch" };
   }
   const ops = [];
+  const fields = Array.isArray(context?.model?.fields) ? context.model.fields : [];
+  const model = context?.model || null;
+  const compiledTrees = new Set();
   for (const scope of arrangement.scopeIds()) {
+    const parsed = schemaArrangeParseChoiceScope(scope);
+    if (parsed && model?.subtracksCapable === true) {
+      const field = fields.find((item) => String(item?.key || "") === parsed.field);
+      const savedTree = field?.kind === "choices" && field.list !== true
+        ? choiceTree.fromChoices(Array.isArray(field.choices) ? field.choices : [], { list: false })
+        : null;
+      if (savedTree && !savedTree.held) {
+        if (compiledTrees.has(parsed.field)) continue;
+        compiledTrees.add(parsed.field);
+        const scopes = schemaArrangeChoiceScopeOrders(parsed.field, savedTree);
+        const changed = Object.keys(scopes).some((choiceScope) => {
+          const before = arrangement.saved(choiceScope) || [];
+          const after = arrangement.projected(choiceScope) || [];
+          return !schemaArrangeSameOrder(before, after);
+        });
+        if (!changed) continue;
+        const target = schemaArrangeChoiceTreeFromScopes(field, arrangement);
+        if (!target) return { ok: false, code: "compile-mismatch" };
+        const compiled = choiceTree.compile(field.choices || [], target, { list: false });
+        if (!compiled?.ok || !Array.isArray(compiled.ops)) return { ok: false, code: compiled?.code || "compile-mismatch" };
+        ops.push(...compiled.ops.map((op) => ({ ...op, field: parsed.field })));
+        continue;
+      }
+    }
     const saved = arrangement.saved(scope);
     const projected = arrangement.projected(scope);
     const scopeOps = schemaArrangeAbsoluteOrderOps(saved, projected, (id, position) => {
@@ -87643,7 +87884,7 @@ function compileAlbumArrangement(arrangement) {
     if (!scopeOps) return { ok: false, code: "compile-mismatch" };
     ops.push(...scopeOps);
   }
-  const replayed = simulateAlbumOps(arrangement, ops);
+  const replayed = simulateAlbumOps(arrangement, ops, context);
   if (!replayed || replayed.ok === false) return { ok: false, code: "compile-mismatch" };
   const expected = arrangement.scopes();
   if (arrangement.scopeIds().some((scope) => !schemaArrangeSameOrder(replayed[scope] || [], expected[scope] || []))) {
@@ -87915,7 +88156,12 @@ function schemaArrangeScopesFromAlbumModel(model) {
     if (!key) continue;
     if (String(field?.kind || "") !== "choices") continue;
     const choices = Array.isArray(field?.choices) ? field.choices : [];
-    scopes[`choices:${key}`] = choices.map((choice) => String(choice?.value ?? "")).filter(Boolean);
+    const tree = model?.subtracksCapable === true && field?.list !== true
+      && typeof choiceTree?.fromChoices === "function"
+      ? choiceTree.fromChoices(choices, { list: false })
+      : null;
+    if (tree && !tree.held) Object.assign(scopes, schemaArrangeChoiceScopeOrders(key, tree));
+    else scopes[`choices:${key}`] = choices.map((choice) => String(choice?.value ?? "")).filter(Boolean);
   }
   return scopes;
 }
@@ -87927,8 +88173,9 @@ function schemaArrangeAlbumLabelFor(model, scope, id) {
       const field = fields.find((item) => String(item?.key || "") === String(id));
       return String(field?.label || field?.key || id);
     }
-    if (scope && scope.startsWith("choices:")) {
-      const fieldKey = scope.slice("choices:".length);
+    const parsed = schemaArrangeParseChoiceScope(scope);
+    if (parsed) {
+      const fieldKey = parsed.field;
       const field = fields.find((item) => String(item?.key || "") === fieldKey);
       const choice = (Array.isArray(field?.choices) ? field.choices : [])
         .find((item) => String(item?.value ?? "") === String(id));
@@ -87944,8 +88191,9 @@ function schemaArrangeAlbumLabelFor(model, scope, id) {
 
 function schemaArrangeAlbumScopeLabel(model, scope) {
   if (scope === "fields") return "field";
-  if (scope && scope.startsWith("choices:")) {
-    const fieldKey = scope.slice("choices:".length);
+  const parsed = schemaArrangeParseChoiceScope(scope);
+  if (parsed) {
+    const fieldKey = parsed.field;
     const fields = Array.isArray(model?.fields) ? model.fields : [];
     const field = fields.find((item) => String(item?.key || "") === fieldKey);
     return String(field?.label || fieldKey || "choice");
@@ -87965,6 +88213,8 @@ function schemaArrangeIsLoudAlbumReport(report) {
       reasons.push("invalid");
     }
     if (Array.isArray(report.warnings) && report.warnings.length > 0) reasons.push("warnings");
+    const tracks = Array.isArray(report.tracks) ? report.tracks : [];
+    if (tracks.some((field) => Array.isArray(field?.moves) && field.moves.length > 0)) reasons.push("moves");
     return { loud: reasons.length > 0, reasons };
   } catch (_) {
     return { loud: false, reasons: [] };
@@ -88008,10 +88258,48 @@ function schemaArrangePendingText(arrangement, model, options = {}) {
         detail = ` · ${label} ${from + 1} → ${to + 1}`;
       }
     }
-    return `↕ ${count} ${noun}${detail} · ⏎ save · esc revert · ${stepLabel}`;
+    const tidy = schemaArrangeTidyFields(arrangement, model);
+    const tidyText = tidy.length
+      ? ` · also tidies ${tidy.map((label) => `${label}'s`).join(" and ")} YAML into outline order · no pages move`
+      : "";
+    return `↕ ${count} ${noun}${detail}${tidyText} · ⏎ save · esc revert · ${stepLabel}`;
   } catch (_) {
     return "";
   }
+}
+
+function schemaArrangeTidyFields(arrangement, model) {
+  try {
+    if (!arrangement || !model || model.subtracksCapable !== true) return [];
+    const changed = new Set(arrangement.summary?.().scopes || []);
+    const result = [];
+    for (const field of Array.isArray(model.fields) ? model.fields : []) {
+      if (field?.kind !== "choices" || field?.list === true) continue;
+      const key = String(field.key || "");
+      const tree = choiceTree.fromChoices(Array.isArray(field.choices) ? field.choices : [], { list: false });
+      if (!key || !tree || tree.held) continue;
+      const touched = Object.keys(schemaArrangeChoiceScopeOrders(key, tree)).some((scope) => changed.has(scope));
+      if (!touched || schemaArrangeSameOrder(tree.declared || [], choiceTree.preorder(tree) || [])) continue;
+      result.push(String(field.label || key));
+    }
+    return result;
+  } catch (_) {
+    return [];
+  }
+}
+
+function schemaArrangeSiblingGroupLabel(model, scope) {
+  const parsed = schemaArrangeParseChoiceScope(scope);
+  if (!parsed) return "choices";
+  const field = (Array.isArray(model?.fields) ? model.fields : [])
+    .find((item) => String(item?.key || "") === parsed.field);
+  const fieldLabel = String(field?.label || parsed.field || "choices");
+  if (parsed.parent == null) return `${fieldLabel}'s top-level choices`;
+  const choice = (Array.isArray(field?.choices) ? field.choices : [])
+    .find((item) => String(item?.value ?? "") === parsed.parent);
+  const raw = String(choice?.label || choice?.value || parsed.parent);
+  const parts = typeof albumSchemaChoiceParts === "function" ? albumSchemaChoiceParts(raw) : { label: raw };
+  return `${String(parts.label || raw)}'s subtracks`;
 }
 
 function schemaArrangeBankLabelFor(model, scope, id) {
@@ -90285,7 +90573,16 @@ function albumSchemaPaintedFieldOrder(model, projected) {
 function albumSchemaPaintedChoiceOrder(field, projected) {
   const declared = (Array.isArray(field?.choices) ? field.choices : [])
     .map((choice) => String(choice?.value ?? ""));
-  const scope = `choices:${String(field?.key ?? "")}`;
+  const fieldKey = String(field?.key ?? "");
+  const scope = schemaArrangeChoiceScope(fieldKey);
+  if (projected && Object.keys(projected).some((candidate) => {
+    const parsed = schemaArrangeParseChoiceScope(candidate);
+    return parsed?.field === fieldKey && parsed.parent !== null;
+  })) {
+    const tree = schemaArrangeChoiceTreeFromScopes(field, projected);
+    const keys = tree && !tree.held ? choiceTree.preorder(tree) : null;
+    if (Array.isArray(keys) && keys.length === declared.length) return keys;
+  }
   if (projected && Array.isArray(projected[scope])) {
     const wanted = projected[scope].map(String).filter((value) => declared.includes(value));
     if (wanted.length === declared.length) return wanted;
@@ -148571,6 +148868,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const walkEditable = capabilities.includes("record_walk_groups_v1");
   const descriptionsCapable = capabilities.includes("album_choice_descriptions_v1");
   const fieldDescriptionsCapable = capabilities.includes("album_field_descriptions_v1");
+  const subtracksCapable = capabilities.includes("album_subtracks_v1");
   return {
     path: albumHeaderPath(entry.path),
     stem: String(entry.stem || ""),
@@ -148595,6 +148893,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     walkEditable,
     descriptionsCapable,
     fieldDescriptionsCapable,
+    subtracksCapable,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,
@@ -151663,7 +151962,9 @@ function albumSchemaCardPaintChoiceChip(doc, host, field, choice, options) {
   });
   chip.setAttribute("data-field-key", field.key);
   chip.setAttribute("data-choice-value", choice.value);
-  if (options?.grip) albumSchemaCardPaintGrip(doc, chip, `choices:${field.key}`, choice.value, label);
+  const arrangeScope = String(options?.choiceScope || schemaArrangeChoiceScope(field.key, choice.parent));
+  chip.setAttribute("data-drag-scope", arrangeScope);
+  if (options?.grip) albumSchemaCardPaintGrip(doc, chip, arrangeScope, choice.value, label);
   if (parts.emoji) {
     const glyph = notebookCreateEl(doc, "span", "bob-album-schema-choice-glyph");
     notebookSetText(glyph, parts.emoji);
@@ -151881,15 +152182,21 @@ function albumSchemaCardPaintBody(card, model, options, doc) {
         const wantsChoices = presented.choices?.length || field.kind === "choices";
         if (!wantsChoices) continue;
         const cloud = notebookCreateEl(doc, "div", "bob-album-schema-choice-cloud");
-        cloud.setAttribute("data-drag-scope", scope);
+        const tree = model.subtracksCapable === true && field.list !== true
+          ? choiceTree.fromChoices(field.choices || [], { list: false }) : null;
+        if (!tree || tree.held) cloud.setAttribute("data-drag-scope", scope);
         const hintChoicesByValue = new Map((presented.choices || []).map((choice) => [String(choice?.value ?? ""), choice]));
         for (const value of albumSchemaPaintedChoiceOrder(presented, projected)) {
           const choice = hintChoicesByValue.get(value);
           if (!choice) continue;
-          albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, itemOptions);
+          const choiceOptions = Object.assign({}, itemOptions, {
+            choiceScope: schemaArrangeChoiceScopeFor(presented, value, projected),
+          });
+          albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
           const chip = cloud.children?.[cloud.children.length - 1] || null;
           if (chip) {
-            albumSchemaCardDecorateArrangeNode(chip, `${scope}:${value}`, deltas, saving);
+            const arrangeScope = choiceOptions.choiceScope || scope;
+            albumSchemaCardDecorateArrangeNode(chip, `${arrangeScope}:${value}`, deltas, saving);
           }
         }
         albumSchemaCardInsertGhost(doc, cloud, scope, ghost);
@@ -151919,7 +152226,9 @@ function albumSchemaCardPaintBody(card, model, options, doc) {
         const wantsChoices = presented.choices?.length || field.kind === "choices";
         if (!wantsChoices) continue;
         const cloud = notebookCreateEl(doc, "div", "bob-album-schema-choice-cloud");
-        cloud.setAttribute("data-drag-scope", scope);
+        const tree = model.subtracksCapable === true && field.list !== true
+          ? choiceTree.fromChoices(field.choices || [], { list: false }) : null;
+        if (!tree || tree.held) cloud.setAttribute("data-drag-scope", scope);
         const choicesByValue = new Map((presented.choices || []).map((choice) => [String(choice?.value ?? ""), choice]));
         const choiceOrder = albumSchemaPaintedChoiceOrder(presented, projected);
         if (hintMode && hintMode.scope === scope && Array.isArray(hintMode.gaps)) {
@@ -151934,18 +152243,26 @@ function albumSchemaCardPaintBody(card, model, options, doc) {
             const choice = choicesByValue.get(value);
             if (!choice) continue;
             const beforeCount = cloud.children?.length || 0;
-            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, itemOptions);
+            const choiceOptions = Object.assign({}, itemOptions, {
+              choiceScope: schemaArrangeChoiceScopeFor(presented, value, projected),
+            });
+            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
             const chip = cloud.children?.[cloud.children.length - 1] || null;
-            if (chip) albumSchemaCardDecorateArrangeNode(chip, `${scope}:${value}`, deltas, saving);
+            if (chip) albumSchemaCardDecorateArrangeNode(chip,
+              `${choiceOptions.choiceScope || scope}:${value}`, deltas, saving);
             void beforeCount;
           }
         } else {
           for (const value of choiceOrder) {
             const choice = choicesByValue.get(value);
             if (!choice) continue;
-            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, itemOptions);
+            const choiceOptions = Object.assign({}, itemOptions, {
+              choiceScope: schemaArrangeChoiceScopeFor(presented, value, projected),
+            });
+            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
             const chip = cloud.children?.[cloud.children.length - 1] || null;
-            if (chip) albumSchemaCardDecorateArrangeNode(chip, `${scope}:${value}`, deltas, saving);
+            if (chip) albumSchemaCardDecorateArrangeNode(chip,
+              `${choiceOptions.choiceScope || scope}:${value}`, deltas, saving);
           }
         }
         albumSchemaCardInsertGhost(doc, cloud, scope, ghost);
@@ -152862,7 +153179,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     if (!this.stage || !this.stageDraft || !this.session || this.sessionState?.status === "applying") return;
     this.schemaCaptureStageValuesFromDom();
     const op = this.schemaBuildStageOp();
-    const next = op ? [op] : [];
+    const next = Array.isArray(op) ? op : op ? [op] : [];
     const current = this.session.getState().draftOps || [];
     const changed = JSON.stringify(current) !== JSON.stringify(next);
     if (changed) {
@@ -153001,16 +153318,17 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     }
     this.stage = null;
     this.stageDraft = null;
-    if (!op) {
+    const ops = Array.isArray(op) ? op : op ? [op] : [];
+    if (!ops.length) {
       this.paintSchemaCard("stage");
       return { ok: false, code: "empty-stage", message: "No schema values changed." };
     }
     const targetIndex = this.schemaTargets().findIndex((target) => target.key === selectedKey);
     if (targetIndex >= 0) this.selectedIndex = targetIndex;
     this.selectedKey = selectedKey;
-    this.sessionState = this.session.setDraft([op]);
+    this.sessionState = this.session.setDraft(ops);
     this.paintSchemaCard("session");
-    return { ok: true, op };
+    return { ok: true, op: ops[0], ops };
   }
 
   schemaStartAddChoice() {
@@ -153567,7 +153885,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (target.kind === "choice") {
         const fieldKey = String(target.field?.key || "");
         if (!fieldKey) return null;
-        return { scope: `choices:${fieldKey}`, id: String(target.choice?.value ?? "") };
+        const id = String(target.choice?.value ?? "");
+        return { scope: schemaArrangeChoiceScopeFor(target.field, id, this.schemaArrangement), id };
       }
       return null;
     } catch (_) {
@@ -153592,32 +153911,48 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       ? performance.now() : 0;
     try {
       if (this.stage || this.sessionState?.status === "applying" || !this.schemaFresh()) return false;
+      this.schemaEnsureArrangement();
       const selected = this.schemaArrangeSelectedScope();
       if (!selected || !selected.id) return false;
-      this.schemaEnsureArrangement();
       if (!this.schemaArrangement) return false;
       const step = Number(direction);
       if (!Number.isFinite(step) || step === 0) return false;
       const before = schemaArrangeCollectRects(this.schemaCardEl?.() || this.contentEl);
+      const orderBefore = this.schemaArrangement.projected(selected.scope) || [];
       const result = this.schemaArrangement.nudge(selected.scope, selected.id, step, {
         coalesceKey: options.coalesceKey || null,
       });
       this.schemaHintMode = null;
+      const orderAfter = this.schemaArrangement.projected(selected.scope) || [];
+      const moved = orderBefore.length !== orderAfter.length
+        || orderBefore.some((id, index) => id !== orderAfter[index]);
+      if (result && result.ok && result.clamped && !moved) {
+        const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);
+        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
+          `Already ${step > 0 ? "last" : "first"} among ${group}.`);
+        try {
+          const card = this.schemaCardEl?.() || this.contentEl;
+          const node = card?.querySelector?.(`[data-arrange-id="${selected.scope}:${selected.id}"]`);
+          if (typeof schemaCardBump === "function") schemaCardBump(node, step > 0 ? 1 : -1, { axis: "x" });
+        } catch (_) {}
+        return true;
+      }
       if (result && result.ok) {
         this.schemaArrangeConfirm = false;
         this.schemaClearEnterLatch?.();
         this.schemaArrangeSyncDraft();
         this.paintSchemaCard?.("body");
         schemaArrangePlayFlip(this.schemaCardEl?.() || this.contentEl, before);
-        const projected = this.schemaArrangement.projected(selected.scope) || [];
-        const index = projected.indexOf(selected.id);
+        const index = orderAfter.indexOf(selected.id);
         if (index >= 0) {
           const label = schemaArrangeAlbumLabelFor(this.schemaModel, selected.scope, selected.id);
           schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
             `${label}, position ${index + 1} of ${projected.length}`);
         }
       } else if (result && result.clamped) {
-        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl, "Already first.");
+        const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);
+        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
+          `Already ${step > 0 ? "last" : "first"} among ${group}.`);
         try {
           const card = this.schemaCardEl?.() || this.contentEl;
           const node = card?.querySelector?.(`[data-arrange-id="${selected.scope}:${selected.id}"]`);
@@ -153662,7 +153997,9 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         return true;
       }
       if (result && result.clamped) {
-        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl, edge === "first" ? "Already first." : "Already last.");
+        const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);
+        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
+          `Already ${edge === "first" ? "first" : "last"} among ${group}.`);
       }
       return false;
     } catch (_) {
@@ -153748,7 +154085,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         return;
       }
       const compiled = typeof compileAlbumArrangement === "function"
-        ? compileAlbumArrangement(this.schemaArrangement)
+        ? compileAlbumArrangement(this.schemaArrangement, { model: this.schemaModel })
         : { ok: false, code: "compile-mismatch" };
       if (!compiled || compiled.ok === false || !Array.isArray(compiled)) {
         return;
@@ -154893,7 +155230,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
 // never enters arrangement scopes, so compileAlbumArrangement excludes it by
 // construction. Pointer drag feeds the same engine via placeAtGap; the
 // scope-agnostic math and caret live in 241xb so the bank card reuses them.
-function schemaGhostDefaultFor(model, stage) {
+function schemaGhostDefaultFor(model, stage, arrangement = null) {
   try {
     if (!stage || !model) return null;
     if (stage.kind === "choice-add") {
@@ -154902,11 +155239,21 @@ function schemaGhostDefaultFor(model, stage) {
         : null;
       const field = target?.field || null;
       if (!field) return null;
-      const scope = `choices:${field.key}`;
-      const order = (Array.isArray(field.choices) ? field.choices : []).map((choice) => String(choice?.value ?? ""));
+      const tree = model.subtracksCapable === true && field.list !== true
+        ? choiceTree.fromChoices(field.choices || [], { list: false }) : null;
+      const eligible = tree && !tree.held;
+      const selectedValue = target.kind === "choice" ? String(target.choice?.value ?? "") : "";
+      const scope = eligible && selectedValue
+        ? schemaArrangeChoiceScopeFor(field, selectedValue, arrangement)
+        : schemaArrangeChoiceScope(field.key);
+      const order = arrangement && typeof arrangement.projected === "function"
+        ? arrangement.projected(scope) || []
+        : eligible
+          ? (tree.childrenOf?.[schemaArrangeParseChoiceScope(scope)?.parent || ""] || []).slice()
+          : (Array.isArray(field.choices) ? field.choices : []).map((choice) => String(choice?.value ?? ""));
       let gap = order.length;
       if (target.kind === "choice") {
-        const index = order.indexOf(String(target.choice?.value ?? ""));
+        const index = order.indexOf(selectedValue);
         if (index >= 0) gap = index + 1;
       }
       return { kind: "choice", scope, gap };
@@ -154929,13 +155276,21 @@ function schemaGhostDefaultFor(model, stage) {
   }
 }
 
-function schemaGhostScopeLength(model, scope) {
+function schemaGhostScopeLength(model, scope, arrangement = null) {
   try {
     if (scope === "fields") return Array.isArray(model?.fields) ? model.fields.length : 0;
-    if (String(scope || "").startsWith("choices:")) {
-      const key = String(scope).slice("choices:".length);
+    const parsed = schemaArrangeParseChoiceScope(scope);
+    if (parsed) {
+      if (arrangement && typeof arrangement.projected === "function") {
+        return (arrangement.projected(scope) || []).length;
+      }
+      const key = parsed.field;
       const field = (Array.isArray(model?.fields) ? model.fields : [])
         .find((item) => String(item?.key || "") === key);
+      if (model?.subtracksCapable === true && field?.list !== true) {
+        const tree = choiceTree.fromChoices(field?.choices || [], { list: false });
+        if (tree && !tree.held) return (tree.childrenOf?.[parsed.parent || ""] || []).length;
+      }
       return Array.isArray(field?.choices) ? field.choices.length : 0;
     }
     return 0;
@@ -154944,8 +155299,8 @@ function schemaGhostScopeLength(model, scope) {
   }
 }
 
-function schemaGhostClampGap(model, scope, gap) {
-  const length = schemaGhostScopeLength(model, scope);
+function schemaGhostClampGap(model, scope, gap, arrangement = null) {
+  const length = schemaGhostScopeLength(model, scope, arrangement);
   const value = Number(gap);
   if (!Number.isFinite(value)) return length;
   return Math.min(Math.max(Math.floor(value), 0), length);
@@ -154965,7 +155320,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         return null;
       }
       const current = this.schemaAddGhost;
-      const fresh = schemaGhostDefaultFor(this.schemaModel, this.stage);
+      this.schemaEnsureArrangement?.();
+      const fresh = schemaGhostDefaultFor(this.schemaModel, this.stage, this.schemaArrangement);
       if (!fresh) {
         this.schemaAddGhost = null;
         return null;
@@ -154973,7 +155329,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!current || current.kind !== fresh.kind || current.scope !== fresh.scope) {
         this.schemaAddGhost = fresh;
       } else {
-        this.schemaAddGhost.gap = schemaGhostClampGap(this.schemaModel, current.scope, current.gap);
+        this.schemaAddGhost.gap = schemaGhostClampGap(this.schemaModel, current.scope, current.gap, this.schemaArrangement);
       }
       return this.schemaAddGhost;
     } catch (_) {
@@ -154990,7 +155346,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     try {
       if (!this.schemaGhostActive()) return null;
       const ghost = this.schemaAddGhost;
-      const gap = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap);
+      const gap = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap, this.schemaArrangement);
       if (ghost.kind === "choice") {
         return {
           kind: "choice",
@@ -155025,7 +155381,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     try {
       const view = this.schemaGhostView();
       if (!view) return "";
-      const length = schemaGhostScopeLength(this.schemaModel, view.scope);
+      const length = schemaGhostScopeLength(this.schemaModel, view.scope, this.schemaArrangement);
       const name = view.kind === "choice"
         ? (view.label.trim() ? `choice ${view.label.trim()}` : "new choice")
         : (view.label.trim() ? `field ${view.label.trim()}` : "new field");
@@ -155070,8 +155426,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaEnsureArrangement ? this.schemaGhostEnsure() : this.schemaAddGhost;
       if (!ghost) return false;
-      const before = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap);
-      const after = schemaGhostClampGap(this.schemaModel, ghost.scope, before + Number(delta));
+      const before = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap, this.schemaArrangement);
+      const after = schemaGhostClampGap(this.schemaModel, ghost.scope, before + Number(delta), this.schemaArrangement);
       if (after === before) {
         schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
           after <= 0 ? "Already first." : "Already last.");
@@ -155089,7 +155445,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaGhostEnsure();
       if (!ghost) return false;
-      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope);
+      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope, this.schemaArrangement);
       ghost.gap = edge === "first" ? 0 : length;
       return this.schemaGhostRepaintAndPreview(true);
     } catch (_) {
@@ -155102,7 +155458,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaGhostEnsure();
       if (!ghost || !Number.isInteger(Number(gap))) return false;
-      ghost.gap = schemaGhostClampGap(this.schemaModel, ghost.scope, gap);
+      ghost.gap = schemaGhostClampGap(this.schemaModel, ghost.scope, gap, this.schemaArrangement);
       this.schemaHintMode = null;
       return this.schemaGhostRepaintAndPreview(true);
     } catch (_) {
@@ -155115,7 +155471,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaGhostEnsure();
       if (!ghost) return false;
-      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope);
+      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope, this.schemaArrangement);
       const gaps = [];
       for (let gap = 0; gap <= length; gap += 1) gaps.push(gap);
       if (!gaps.length) return false;
@@ -155386,6 +155742,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         if (op && (this.stage?.kind === "choice-add" || this.stage?.kind === "field-add")) {
           const position = this.schemaGhostPosition?.();
           if (Number.isInteger(position)) op.position = position;
+          if (this.stage.kind === "choice-add") {
+            const target = albumSchemaTargetByKey(this.schemaModel, this.stage.targetKey);
+            const field = target?.field;
+            const nested = field?.kind === "choices" && field.list !== true
+              && this.schemaModel?.subtracksCapable === true;
+            if (nested) {
+              const compiled = schemaArrangeCompileChoiceAdd(field, op, this.schemaAddGhost);
+              if (Array.isArray(compiled)) return compiled;
+            }
+          }
         }
       } catch (_) {}
       return op;
@@ -155601,7 +155967,7 @@ function albumSchemaParentPaintPicker(doc, panel, field, choice, options) {
 
 Object.assign(AlbumSchemaCardModal.prototype, {
   schemaParentEligible(field) {
-    return albumSchemaParentEligible(field);
+    return albumSchemaParentEligible(field) && this.schemaModel?.subtracksCapable === true;
   },
 
   schemaOpenParentPicker(event) {
@@ -155639,12 +156005,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       this.schemaCancelStage?.();
       return;
     }
-    this.schemaQueueOp({
-      op: "choice.set",
-      field: target.field.key,
-      value: target.choice.value,
-      set: { parent },
-    }, target.key);
+    if (!this.schemaParentEligible(target.field)) {
+      this.schemaCancelStage?.();
+      return;
+    }
+    const compiled = schemaArrangeCompileParent(target.field, target.choice.value, parent);
+    if (!compiled?.ok || !Array.isArray(compiled.ops)) {
+      this.schemaCancelStage?.();
+      return;
+    }
+    this.schemaQueueOp(compiled.ops, target.key);
   },
 
   schemaParentDigit(digit) {
@@ -155856,7 +156226,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         const target = typeof albumSchemaTargetByKey === "function"
           ? albumSchemaTargetByKey(model, options?.selectedKey)
           : null;
-        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)) {
+        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)
+          && model?.subtracksCapable === true) {
           const state = options?.state || {};
           const gated = options?.fresh !== true || Boolean(state.busy) || Boolean(options?.stage);
           const arrangeGated = Boolean(options?.arrange?.dirty) || Boolean(options?.arrange?.hintMode);
@@ -155880,7 +156251,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         const target = typeof albumSchemaTargetByKey === "function"
           ? albumSchemaTargetByKey(model, options?.selectedKey)
           : null;
-        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)) {
+        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)
+          && model?.subtracksCapable === true) {
           const state = options?.state || {};
           const gated = options?.fresh !== true || Boolean(state.busy) || Boolean(options?.stage);
           const at = items.findIndex((item) => item.action === "add-choice");
@@ -252192,6 +252564,14 @@ try {
   if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       createArrangement,
+      schemaArrangeChoiceScope,
+      schemaArrangeParseChoiceScope,
+      schemaArrangeChoiceScopeOrders,
+      schemaArrangeChoiceTreeFromScopes,
+      schemaArrangeChoiceScopeFor,
+      schemaArrangeChoiceTreeInsertionPosition,
+      schemaArrangeCompileParent,
+      schemaArrangeCompileChoiceAdd,
       schemaArrangeAbsoluteOrderOps,
       compileAlbumArrangement,
       compileBankArrangement,
@@ -252207,6 +252587,8 @@ try {
       schemaArrangeBankOrderDisagrees,
       schemaArrangeDeltaBadge,
       schemaArrangePendingText,
+      schemaArrangeTidyFields,
+      schemaArrangeSiblingGroupLabel,
       schemaArrangeCollectRects,
       schemaArrangePlayFlip,
       schemaArrangeGapBadges,

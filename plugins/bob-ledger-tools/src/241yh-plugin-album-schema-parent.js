@@ -96,7 +96,7 @@ function albumSchemaParentPaintPicker(doc, panel, field, choice, options) {
 
 Object.assign(AlbumSchemaCardModal.prototype, {
   schemaParentEligible(field) {
-    return albumSchemaParentEligible(field);
+    return albumSchemaParentEligible(field) && this.schemaModel?.subtracksCapable === true;
   },
 
   schemaOpenParentPicker(event) {
@@ -134,12 +134,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       this.schemaCancelStage?.();
       return;
     }
-    this.schemaQueueOp({
-      op: "choice.set",
-      field: target.field.key,
-      value: target.choice.value,
-      set: { parent },
-    }, target.key);
+    if (!this.schemaParentEligible(target.field)) {
+      this.schemaCancelStage?.();
+      return;
+    }
+    const compiled = schemaArrangeCompileParent(target.field, target.choice.value, parent);
+    if (!compiled?.ok || !Array.isArray(compiled.ops)) {
+      this.schemaCancelStage?.();
+      return;
+    }
+    this.schemaQueueOp(compiled.ops, target.key);
   },
 
   schemaParentDigit(digit) {
@@ -351,7 +355,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         const target = typeof albumSchemaTargetByKey === "function"
           ? albumSchemaTargetByKey(model, options?.selectedKey)
           : null;
-        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)) {
+        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)
+          && model?.subtracksCapable === true) {
           const state = options?.state || {};
           const gated = options?.fresh !== true || Boolean(state.busy) || Boolean(options?.stage);
           const arrangeGated = Boolean(options?.arrange?.dirty) || Boolean(options?.arrange?.hintMode);
@@ -375,7 +380,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         const target = typeof albumSchemaTargetByKey === "function"
           ? albumSchemaTargetByKey(model, options?.selectedKey)
           : null;
-        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)) {
+        if (target?.kind === "choice" && albumSchemaParentEligible(target.field)
+          && model?.subtracksCapable === true) {
           const state = options?.state || {};
           const gated = options?.fresh !== true || Boolean(state.busy) || Boolean(options?.stage);
           const at = items.findIndex((item) => item.action === "add-choice");

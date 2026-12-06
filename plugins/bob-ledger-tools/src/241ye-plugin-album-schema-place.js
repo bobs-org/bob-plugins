@@ -5,7 +5,7 @@
 // never enters arrangement scopes, so compileAlbumArrangement excludes it by
 // construction. Pointer drag feeds the same engine via placeAtGap; the
 // scope-agnostic math and caret live in 241xb so the bank card reuses them.
-function schemaGhostDefaultFor(model, stage) {
+function schemaGhostDefaultFor(model, stage, arrangement = null) {
   try {
     if (!stage || !model) return null;
     if (stage.kind === "choice-add") {
@@ -14,11 +14,21 @@ function schemaGhostDefaultFor(model, stage) {
         : null;
       const field = target?.field || null;
       if (!field) return null;
-      const scope = `choices:${field.key}`;
-      const order = (Array.isArray(field.choices) ? field.choices : []).map((choice) => String(choice?.value ?? ""));
+      const tree = model.subtracksCapable === true && field.list !== true
+        ? choiceTree.fromChoices(field.choices || [], { list: false }) : null;
+      const eligible = tree && !tree.held;
+      const selectedValue = target.kind === "choice" ? String(target.choice?.value ?? "") : "";
+      const scope = eligible && selectedValue
+        ? schemaArrangeChoiceScopeFor(field, selectedValue, arrangement)
+        : schemaArrangeChoiceScope(field.key);
+      const order = arrangement && typeof arrangement.projected === "function"
+        ? arrangement.projected(scope) || []
+        : eligible
+          ? (tree.childrenOf?.[schemaArrangeParseChoiceScope(scope)?.parent || ""] || []).slice()
+          : (Array.isArray(field.choices) ? field.choices : []).map((choice) => String(choice?.value ?? ""));
       let gap = order.length;
       if (target.kind === "choice") {
-        const index = order.indexOf(String(target.choice?.value ?? ""));
+        const index = order.indexOf(selectedValue);
         if (index >= 0) gap = index + 1;
       }
       return { kind: "choice", scope, gap };
@@ -41,13 +51,21 @@ function schemaGhostDefaultFor(model, stage) {
   }
 }
 
-function schemaGhostScopeLength(model, scope) {
+function schemaGhostScopeLength(model, scope, arrangement = null) {
   try {
     if (scope === "fields") return Array.isArray(model?.fields) ? model.fields.length : 0;
-    if (String(scope || "").startsWith("choices:")) {
-      const key = String(scope).slice("choices:".length);
+    const parsed = schemaArrangeParseChoiceScope(scope);
+    if (parsed) {
+      if (arrangement && typeof arrangement.projected === "function") {
+        return (arrangement.projected(scope) || []).length;
+      }
+      const key = parsed.field;
       const field = (Array.isArray(model?.fields) ? model.fields : [])
         .find((item) => String(item?.key || "") === key);
+      if (model?.subtracksCapable === true && field?.list !== true) {
+        const tree = choiceTree.fromChoices(field?.choices || [], { list: false });
+        if (tree && !tree.held) return (tree.childrenOf?.[parsed.parent || ""] || []).length;
+      }
       return Array.isArray(field?.choices) ? field.choices.length : 0;
     }
     return 0;
@@ -56,8 +74,8 @@ function schemaGhostScopeLength(model, scope) {
   }
 }
 
-function schemaGhostClampGap(model, scope, gap) {
-  const length = schemaGhostScopeLength(model, scope);
+function schemaGhostClampGap(model, scope, gap, arrangement = null) {
+  const length = schemaGhostScopeLength(model, scope, arrangement);
   const value = Number(gap);
   if (!Number.isFinite(value)) return length;
   return Math.min(Math.max(Math.floor(value), 0), length);
@@ -77,7 +95,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         return null;
       }
       const current = this.schemaAddGhost;
-      const fresh = schemaGhostDefaultFor(this.schemaModel, this.stage);
+      this.schemaEnsureArrangement?.();
+      const fresh = schemaGhostDefaultFor(this.schemaModel, this.stage, this.schemaArrangement);
       if (!fresh) {
         this.schemaAddGhost = null;
         return null;
@@ -85,7 +104,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!current || current.kind !== fresh.kind || current.scope !== fresh.scope) {
         this.schemaAddGhost = fresh;
       } else {
-        this.schemaAddGhost.gap = schemaGhostClampGap(this.schemaModel, current.scope, current.gap);
+        this.schemaAddGhost.gap = schemaGhostClampGap(this.schemaModel, current.scope, current.gap, this.schemaArrangement);
       }
       return this.schemaAddGhost;
     } catch (_) {
@@ -102,7 +121,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     try {
       if (!this.schemaGhostActive()) return null;
       const ghost = this.schemaAddGhost;
-      const gap = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap);
+      const gap = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap, this.schemaArrangement);
       if (ghost.kind === "choice") {
         return {
           kind: "choice",
@@ -137,7 +156,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     try {
       const view = this.schemaGhostView();
       if (!view) return "";
-      const length = schemaGhostScopeLength(this.schemaModel, view.scope);
+      const length = schemaGhostScopeLength(this.schemaModel, view.scope, this.schemaArrangement);
       const name = view.kind === "choice"
         ? (view.label.trim() ? `choice ${view.label.trim()}` : "new choice")
         : (view.label.trim() ? `field ${view.label.trim()}` : "new field");
@@ -182,8 +201,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaEnsureArrangement ? this.schemaGhostEnsure() : this.schemaAddGhost;
       if (!ghost) return false;
-      const before = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap);
-      const after = schemaGhostClampGap(this.schemaModel, ghost.scope, before + Number(delta));
+      const before = schemaGhostClampGap(this.schemaModel, ghost.scope, ghost.gap, this.schemaArrangement);
+      const after = schemaGhostClampGap(this.schemaModel, ghost.scope, before + Number(delta), this.schemaArrangement);
       if (after === before) {
         schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
           after <= 0 ? "Already first." : "Already last.");
@@ -201,7 +220,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaGhostEnsure();
       if (!ghost) return false;
-      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope);
+      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope, this.schemaArrangement);
       ghost.gap = edge === "first" ? 0 : length;
       return this.schemaGhostRepaintAndPreview(true);
     } catch (_) {
@@ -214,7 +233,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaGhostEnsure();
       if (!ghost || !Number.isInteger(Number(gap))) return false;
-      ghost.gap = schemaGhostClampGap(this.schemaModel, ghost.scope, gap);
+      ghost.gap = schemaGhostClampGap(this.schemaModel, ghost.scope, gap, this.schemaArrangement);
       this.schemaHintMode = null;
       return this.schemaGhostRepaintAndPreview(true);
     } catch (_) {
@@ -227,7 +246,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!this.schemaGhostActive()) return false;
       const ghost = this.schemaGhostEnsure();
       if (!ghost) return false;
-      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope);
+      const length = schemaGhostScopeLength(this.schemaModel, ghost.scope, this.schemaArrangement);
       const gaps = [];
       for (let gap = 0; gap <= length; gap += 1) gaps.push(gap);
       if (!gaps.length) return false;
@@ -498,6 +517,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         if (op && (this.stage?.kind === "choice-add" || this.stage?.kind === "field-add")) {
           const position = this.schemaGhostPosition?.();
           if (Number.isInteger(position)) op.position = position;
+          if (this.stage.kind === "choice-add") {
+            const target = albumSchemaTargetByKey(this.schemaModel, this.stage.targetKey);
+            const field = target?.field;
+            const nested = field?.kind === "choices" && field.list !== true
+              && this.schemaModel?.subtracksCapable === true;
+            if (nested) {
+              const compiled = schemaArrangeCompileChoiceAdd(field, op, this.schemaAddGhost);
+              if (Array.isArray(compiled)) return compiled;
+            }
+          }
         }
       } catch (_) {}
       return op;

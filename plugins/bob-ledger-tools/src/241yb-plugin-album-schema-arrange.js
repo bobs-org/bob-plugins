@@ -58,7 +58,8 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (target.kind === "choice") {
         const fieldKey = String(target.field?.key || "");
         if (!fieldKey) return null;
-        return { scope: `choices:${fieldKey}`, id: String(target.choice?.value ?? "") };
+        const id = String(target.choice?.value ?? "");
+        return { scope: schemaArrangeChoiceScopeFor(target.field, id, this.schemaArrangement), id };
       }
       return null;
     } catch (_) {
@@ -83,32 +84,48 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       ? performance.now() : 0;
     try {
       if (this.stage || this.sessionState?.status === "applying" || !this.schemaFresh()) return false;
+      this.schemaEnsureArrangement();
       const selected = this.schemaArrangeSelectedScope();
       if (!selected || !selected.id) return false;
-      this.schemaEnsureArrangement();
       if (!this.schemaArrangement) return false;
       const step = Number(direction);
       if (!Number.isFinite(step) || step === 0) return false;
       const before = schemaArrangeCollectRects(this.schemaCardEl?.() || this.contentEl);
+      const orderBefore = this.schemaArrangement.projected(selected.scope) || [];
       const result = this.schemaArrangement.nudge(selected.scope, selected.id, step, {
         coalesceKey: options.coalesceKey || null,
       });
       this.schemaHintMode = null;
+      const orderAfter = this.schemaArrangement.projected(selected.scope) || [];
+      const moved = orderBefore.length !== orderAfter.length
+        || orderBefore.some((id, index) => id !== orderAfter[index]);
+      if (result && result.ok && result.clamped && !moved) {
+        const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);
+        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
+          `Already ${step > 0 ? "last" : "first"} among ${group}.`);
+        try {
+          const card = this.schemaCardEl?.() || this.contentEl;
+          const node = card?.querySelector?.(`[data-arrange-id="${selected.scope}:${selected.id}"]`);
+          if (typeof schemaCardBump === "function") schemaCardBump(node, step > 0 ? 1 : -1, { axis: "x" });
+        } catch (_) {}
+        return true;
+      }
       if (result && result.ok) {
         this.schemaArrangeConfirm = false;
         this.schemaClearEnterLatch?.();
         this.schemaArrangeSyncDraft();
         this.paintSchemaCard?.("body");
         schemaArrangePlayFlip(this.schemaCardEl?.() || this.contentEl, before);
-        const projected = this.schemaArrangement.projected(selected.scope) || [];
-        const index = projected.indexOf(selected.id);
+        const index = orderAfter.indexOf(selected.id);
         if (index >= 0) {
           const label = schemaArrangeAlbumLabelFor(this.schemaModel, selected.scope, selected.id);
           schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
-            `${label}, position ${index + 1} of ${projected.length}`);
+            `${label}, position ${index + 1} of ${orderAfter.length}`);
         }
       } else if (result && result.clamped) {
-        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl, "Already first.");
+        const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);
+        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
+          `Already ${step > 0 ? "last" : "first"} among ${group}.`);
         try {
           const card = this.schemaCardEl?.() || this.contentEl;
           const node = card?.querySelector?.(`[data-arrange-id="${selected.scope}:${selected.id}"]`);
@@ -153,7 +170,9 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         return true;
       }
       if (result && result.clamped) {
-        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl, edge === "first" ? "Already first." : "Already last.");
+        const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);
+        schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
+          `Already ${edge === "first" ? "first" : "last"} among ${group}.`);
       }
       return false;
     } catch (_) {
@@ -239,7 +258,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         return;
       }
       const compiled = typeof compileAlbumArrangement === "function"
-        ? compileAlbumArrangement(this.schemaArrangement)
+        ? compileAlbumArrangement(this.schemaArrangement, { model: this.schemaModel })
         : { ok: false, code: "compile-mismatch" };
       if (!compiled || compiled.ok === false || !Array.isArray(compiled)) {
         return;

@@ -109,10 +109,10 @@ const album = (overrides = {}) => ({
   breadcrumb: ["This is only a display string"], fields: [], issues: [],
   index: { state: "current" }, ...overrides,
 });
-function report(entry = album()) {
-  return helpers.albumIndexReport({ schema_version: 1, ok: true, albums: [entry], catalogs: [], counts: {} });
+function report(entry = album(), capabilities = []) {
+  return helpers.albumIndexReport({ schema_version: 1, ok: true, albums: [entry], catalogs: [], counts: {}, capabilities });
 }
-function fixture(entry = album()) {
+function fixture(entry = album(), capabilities = []) {
   const doc = makeDoc();
   const files = new Map(["eat.md", "body.md"].map((path) => [path, { path }]));
   const caches = new Map([
@@ -129,13 +129,13 @@ function fixture(entry = album()) {
     workspace: { getLeavesOfType: () => [] },
   };
   const plugin = new LedgerToolsPlugin(app);
-  const state = { report: report(entry), stale: false, refreshing: false, generation: 1, reportGeneration: 1 };
+  const state = { report: report(entry, capabilities), stale: false, refreshing: false, generation: 1, reportGeneration: 1 };
   plugin.albumReportState = () => state;
   plugin.albumHeaderActive = true;
   plugin.albumVaultGeneration = 1;
   return { app, doc, plugin, state };
 }
-function openCard(entryOverrides = {}) {
+function openCard(entryOverrides = {}, capabilities = []) {
   const entry = album({
     schema_fingerprint: "sha256:arrange",
     emoji: "🍽️", label: "Restaurant", noun: "restaurant", plural: "restaurants",
@@ -152,7 +152,7 @@ function openCard(entryOverrides = {}) {
     ],
     ...entryOverrides,
   });
-  const { app, plugin, state } = fixture(entry);
+  const { app, plugin, state } = fixture(entry, capabilities);
   let previews = 0;
   plugin.apiAlbumUpdatePreview = async () => {
     previews += 1;
@@ -195,6 +195,104 @@ test("multi-slot arrange compiles one envelope, paints projected order with zero
   modal.schemaArrangeRevert();
   assert.equal(modal.schemaArrangeDirty(), false);
   assert.deepEqual(modal.session.getState().draftOps, [], "returning to the original order clears the draft");
+  modal.close();
+});
+
+test("nested choice arrangement clamps within siblings and carries a subtree as one block", () => {
+  const choices = [
+    { value: "a", label: "A" },
+    { value: "b", label: "B" },
+    { value: "c", label: "C", parent: "a" },
+    { value: "d", label: "D", parent: "a" },
+    { value: "e", label: "E", parent: "c" },
+  ];
+  const { modal } = openCard({ fields: [
+    { key: "section", label: "Section", kind: "choices", list: false, line: 8, choices },
+  ] }, ["album_subtracks_v1"]);
+  assert.deepEqual(modal.schemaArrangeScopes()["choices:section"], ["a", "b"]);
+  assert.deepEqual(modal.schemaArrangeScopes()["choices:section|a"], ["c", "d"]);
+  assert.deepEqual(modal.schemaArrangeScopes()["choices:section|c"], ["e"]);
+
+  modal.selectedKey = "choice:section:c";
+  assert.equal(modal.schemaArrangeNudge(-1), true, "the first child gesture is handled at the sibling-group edge");
+  assert.equal(modal.schemaArrangeDirty(), false, "a clamped nudge does not create a draft move");
+  assert.match(modal.contentEl.querySelector("[data-arrange-announcer]")?.textContent || "",
+    /Already first among A's subtracks/);
+  assert.equal(modal.schemaArrangeNudge(1), true);
+  assert.deepEqual(modal.schemaArrangement.projected("choices:section|a"), ["d", "c"]);
+
+  modal.selectedKey = "choice:section:a";
+  assert.equal(modal.schemaArrangeNudge(1), true);
+  const field = modal.schemaModel.fields[0];
+  const projectedTree = helpers.schemaArrangeChoiceTreeFromScopes(field, modal.schemaArrangement);
+  assert.deepEqual(helpers.choiceTree.preorder(projectedTree), ["b", "a", "d", "c", "e"]);
+  const painted = modal.contentEl.querySelectorAll("[data-choice-value]")
+    .map((node) => node.getAttribute("data-choice-value"));
+  assert.deepEqual(painted, ["b", "a", "d", "c", "e"], "the moved parent keeps its whole subtree together");
+  const pending = helpers.schemaArrangePendingText(modal.schemaArrangement, modal.schemaModel);
+  assert.match(pending, /also tidies Section's YAML into outline order · no pages move/);
+  assert.deepEqual(modal.session.getState().draftOps.map((op) => op.op), ["choice.move", "choice.move"]);
+  modal.close();
+});
+
+test("parent gestures require album_subtracks_v1 and compile reparent to the last child", () => {
+  const choices = [
+    { value: "a", label: "A" },
+    { value: "b", label: "B" },
+    { value: "c", label: "C", parent: "a" },
+  ];
+  const old = openCard({ fields: [
+    { key: "section", label: "Section", kind: "choices", list: false, choices },
+  ] });
+  assert.equal(old.modal.schemaParentEligible(old.modal.schemaModel.fields[0]), false);
+  assert.deepEqual(Object.keys(old.modal.schemaArrangeScopes()).filter((scope) => scope.startsWith("choices:")),
+    ["choices:section"], "older bob reports keep the flat scope");
+  old.modal.close();
+
+  const { modal } = openCard({ fields: [
+    { key: "section", label: "Section", kind: "choices", list: false, choices },
+  ] }, ["album_subtracks_v1"]);
+  const field = modal.schemaModel.fields[0];
+  assert.equal(modal.schemaParentEligible(field), true);
+  modal.selectedKey = "choice:section:b";
+  modal.schemaOpenParentPicker();
+  assert.equal(modal.stage?.kind, "choice-parent");
+  modal.schemaPickParent("a");
+  const ops = modal.session.getState().draftOps;
+  assert.equal(ops[0].op, "choice.set");
+  assert.equal(ops[0].set.parent, "a");
+  const replayed = helpers.choiceTree.replay(helpers.choiceTree.entries(helpers.choiceTree.fromChoices(choices)),
+    ops.map(({ field: _field, ...op }) => op));
+  assert.equal(replayed.ok, true);
+  assert.deepEqual(replayed.tree.childrenOf.a, ["c", "b"], "the picked choice lands last in the destination group");
+  modal.close();
+});
+
+test("c adds after a nested child and writes the parent's pre-order position after tidy moves", () => {
+  const choices = [
+    { value: "a", label: "A" },
+    { value: "b", label: "B" },
+    { value: "c", label: "C", parent: "a" },
+    { value: "d", label: "D", parent: "a" },
+    { value: "e", label: "E", parent: "c" },
+  ];
+  const { modal } = openCard({ fields: [
+    { key: "section", label: "Section", kind: "choices", list: false, choices },
+  ] }, ["album_subtracks_v1"]);
+  modal.selectedKey = "choice:section:d";
+  assert.equal(modal.schemaStage("choice-add", "choice:section:d"), true);
+  assert.equal(modal.schemaAddGhost.scope, "choices:section|a");
+  assert.equal(modal.schemaAddGhost.gap, 2);
+  const input = modal.schemaInput("choiceLabel");
+  input.value = "New child";
+  modal.schemaQueueStagePreview(false);
+  const ops = modal.session.getState().draftOps;
+  assert.ok(ops.length > 1, "the out-of-convention field is tidied before its add");
+  assert.ok(ops.slice(0, -1).every((op) => op.op === "choice.move"));
+  assert.deepEqual(ops.at(-1), {
+    op: "choice.add", field: "section", label: "New child", position: 4,
+    parent: "a",
+  });
   modal.close();
 });
 

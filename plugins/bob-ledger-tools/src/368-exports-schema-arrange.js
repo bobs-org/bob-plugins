@@ -3,6 +3,14 @@ try {
   if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       createArrangement,
+      schemaArrangeChoiceScope,
+      schemaArrangeParseChoiceScope,
+      schemaArrangeChoiceScopeOrders,
+      schemaArrangeChoiceTreeFromScopes,
+      schemaArrangeChoiceScopeFor,
+      schemaArrangeChoiceTreeInsertionPosition,
+      schemaArrangeCompileParent,
+      schemaArrangeCompileChoiceAdd,
       schemaArrangeAbsoluteOrderOps,
       compileAlbumArrangement,
       compileBankArrangement,
@@ -18,6 +26,8 @@ try {
       schemaArrangeBankOrderDisagrees,
       schemaArrangeDeltaBadge,
       schemaArrangePendingText,
+      schemaArrangeTidyFields,
+      schemaArrangeSiblingGroupLabel,
       schemaArrangeCollectRects,
       schemaArrangePlayFlip,
       schemaArrangeGapBadges,

@@ -11,7 +11,12 @@ function schemaArrangeScopesFromAlbumModel(model) {
     if (!key) continue;
     if (String(field?.kind || "") !== "choices") continue;
     const choices = Array.isArray(field?.choices) ? field.choices : [];
-    scopes[`choices:${key}`] = choices.map((choice) => String(choice?.value ?? "")).filter(Boolean);
+    const tree = model?.subtracksCapable === true && field?.list !== true
+      && typeof choiceTree?.fromChoices === "function"
+      ? choiceTree.fromChoices(choices, { list: false })
+      : null;
+    if (tree && !tree.held) Object.assign(scopes, schemaArrangeChoiceScopeOrders(key, tree));
+    else scopes[`choices:${key}`] = choices.map((choice) => String(choice?.value ?? "")).filter(Boolean);
   }
   return scopes;
 }
@@ -23,8 +28,9 @@ function schemaArrangeAlbumLabelFor(model, scope, id) {
       const field = fields.find((item) => String(item?.key || "") === String(id));
       return String(field?.label || field?.key || id);
     }
-    if (scope && scope.startsWith("choices:")) {
-      const fieldKey = scope.slice("choices:".length);
+    const parsed = schemaArrangeParseChoiceScope(scope);
+    if (parsed) {
+      const fieldKey = parsed.field;
       const field = fields.find((item) => String(item?.key || "") === fieldKey);
       const choice = (Array.isArray(field?.choices) ? field.choices : [])
         .find((item) => String(item?.value ?? "") === String(id));
@@ -40,8 +46,9 @@ function schemaArrangeAlbumLabelFor(model, scope, id) {
 
 function schemaArrangeAlbumScopeLabel(model, scope) {
   if (scope === "fields") return "field";
-  if (scope && scope.startsWith("choices:")) {
-    const fieldKey = scope.slice("choices:".length);
+  const parsed = schemaArrangeParseChoiceScope(scope);
+  if (parsed) {
+    const fieldKey = parsed.field;
     const fields = Array.isArray(model?.fields) ? model.fields : [];
     const field = fields.find((item) => String(item?.key || "") === fieldKey);
     return String(field?.label || fieldKey || "choice");
@@ -61,6 +68,8 @@ function schemaArrangeIsLoudAlbumReport(report) {
       reasons.push("invalid");
     }
     if (Array.isArray(report.warnings) && report.warnings.length > 0) reasons.push("warnings");
+    const tracks = Array.isArray(report.tracks) ? report.tracks : [];
+    if (tracks.some((field) => Array.isArray(field?.moves) && field.moves.length > 0)) reasons.push("moves");
     return { loud: reasons.length > 0, reasons };
   } catch (_) {
     return { loud: false, reasons: [] };
@@ -104,10 +113,48 @@ function schemaArrangePendingText(arrangement, model, options = {}) {
         detail = ` · ${label} ${from + 1} → ${to + 1}`;
       }
     }
-    return `↕ ${count} ${noun}${detail} · ⏎ save · esc revert · ${stepLabel}`;
+    const tidy = schemaArrangeTidyFields(arrangement, model);
+    const tidyText = tidy.length
+      ? ` · also tidies ${tidy.map((label) => `${label}'s`).join(" and ")} YAML into outline order · no pages move`
+      : "";
+    return `↕ ${count} ${noun}${detail}${tidyText} · ⏎ save · esc revert · ${stepLabel}`;
   } catch (_) {
     return "";
   }
+}
+
+function schemaArrangeTidyFields(arrangement, model) {
+  try {
+    if (!arrangement || !model || model.subtracksCapable !== true) return [];
+    const changed = new Set(arrangement.summary?.().scopes || []);
+    const result = [];
+    for (const field of Array.isArray(model.fields) ? model.fields : []) {
+      if (field?.kind !== "choices" || field?.list === true) continue;
+      const key = String(field.key || "");
+      const tree = choiceTree.fromChoices(Array.isArray(field.choices) ? field.choices : [], { list: false });
+      if (!key || !tree || tree.held) continue;
+      const touched = Object.keys(schemaArrangeChoiceScopeOrders(key, tree)).some((scope) => changed.has(scope));
+      if (!touched || schemaArrangeSameOrder(tree.declared || [], choiceTree.preorder(tree) || [])) continue;
+      result.push(String(field.label || key));
+    }
+    return result;
+  } catch (_) {
+    return [];
+  }
+}
+
+function schemaArrangeSiblingGroupLabel(model, scope) {
+  const parsed = schemaArrangeParseChoiceScope(scope);
+  if (!parsed) return "choices";
+  const field = (Array.isArray(model?.fields) ? model.fields : [])
+    .find((item) => String(item?.key || "") === parsed.field);
+  const fieldLabel = String(field?.label || parsed.field || "choices");
+  if (parsed.parent == null) return `${fieldLabel}'s top-level choices`;
+  const choice = (Array.isArray(field?.choices) ? field.choices : [])
+    .find((item) => String(item?.value ?? "") === parsed.parent);
+  const raw = String(choice?.label || choice?.value || parsed.parent);
+  const parts = typeof albumSchemaChoiceParts === "function" ? albumSchemaChoiceParts(raw) : { label: raw };
+  return `${String(parts.label || raw)}'s subtracks`;
 }
 
 function schemaArrangeBankLabelFor(model, scope, id) {

@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { LedgerToolsPlugin } = require("./ledger-tools-harness.cjs");
+const helpers = LedgerToolsPlugin.helpers;
 
 const {
   createArrangement,
@@ -44,6 +45,115 @@ function arrangeTo(arrangement, scope, target) {
   }
   assert.deepEqual(arrangement.projected(scope), target);
 }
+
+const nestedField = () => ({
+  key: "section", label: "Section", kind: "choices", list: false,
+  choices: [
+    { value: "a", label: "A" },
+    { value: "b", label: "B" },
+    { value: "c", label: "C", parent: "a" },
+    { value: "d", label: "D", parent: "a" },
+    { value: "e", label: "E", parent: "c" },
+  ],
+});
+
+test("arrangement transfer moves between scopes as one undoable edit", () => {
+  const arrangement = createArrangement({ scopes: {
+    "choices:section": ["a", "b"],
+    "choices:section|a": ["c", "d"],
+    "choices:section|b": [],
+  } });
+  assert.deepEqual(arrangement.transfer("choices:section|a", "choices:section|b", "c", 0), {
+    ok: true, clamped: false,
+  });
+  assert.deepEqual(arrangement.projected("choices:section|a"), ["d"]);
+  assert.deepEqual(arrangement.projected("choices:section|b"), ["c"]);
+  assert.equal(arrangement.dirty(), true);
+  assert.equal(arrangement.stepBack(), true);
+  assert.deepEqual(arrangement.projected("choices:section|a"), ["c", "d"]);
+  assert.deepEqual(arrangement.projected("choices:section|b"), []);
+  assert.equal(arrangement.dirty(), false);
+});
+
+test("nested album scopes keep sibling orders and compile a moved subtree as one block", () => {
+  const model = { subtracksCapable: true, fields: [nestedField()] };
+  const scopes = helpers.schemaArrangeScopesFromAlbumModel(model);
+  assert.deepEqual(scopes["choices:section"], ["a", "b"]);
+  assert.deepEqual(scopes["choices:section|a"], ["c", "d"]);
+  assert.deepEqual(scopes["choices:section|c"], ["e"]);
+  assert.deepEqual(scopes["choices:section|b"], []);
+  const arrangement = createArrangement({ scopes });
+  assert.deepEqual(arrangement.nudge("choices:section|a", "c", -1), { ok: true, clamped: true });
+  assert.deepEqual(arrangement.nudge("choices:section|a", "c", 1), { ok: true, clamped: false });
+  assert.deepEqual(arrangement.projected("choices:section|a"), ["d", "c"]);
+  assert.deepEqual(arrangement.nudge("choices:section", "a", 1), { ok: true, clamped: false });
+  const target = helpers.schemaArrangeChoiceTreeFromScopes(model.fields[0], arrangement);
+  assert.deepEqual(helpers.choiceTree.preorder(target), ["b", "a", "d", "c", "e"]);
+  const ops = compileAlbumArrangement(arrangement, { model });
+  assert.ok(Array.isArray(ops), JSON.stringify(ops));
+  assert.ok(ops.every((op) => ["choice.move", "choice.set"].includes(op.op)));
+  assert.deepEqual(simulateAlbumOps(arrangement, ops, { model }), arrangement.scopes());
+});
+
+test("list fields and held outlines retain the flat declared-order scope", () => {
+  const model = { subtracksCapable: true, fields: [
+    { key: "list", kind: "choices", list: true, choices: [
+      { value: "a", parent: "b" }, { value: "b" },
+    ] },
+    { key: "held", kind: "choices", list: false, choices: [
+      { value: "a", parent: "missing" }, { value: "b" },
+    ] },
+  ] };
+  const scopes = helpers.schemaArrangeScopesFromAlbumModel(model);
+  assert.deepEqual(scopes["choices:list"], ["a", "b"]);
+  assert.deepEqual(scopes["choices:held"], ["a", "b"]);
+  assert.equal(Object.keys(scopes).some((scope) => scope.includes("|")), false);
+});
+
+test("a track report with moved pages makes an album save loud", () => {
+  assert.deepEqual(helpers.schemaArrangeIsLoudAlbumReport({
+    ok: true, group_before: "same", group_after: "same", per_op: [], warnings: [],
+    tracks: [{ field: "section", moves: [{ key: "child", from: "a.md", to: "b.md" }] }],
+  }), { loud: true, reasons: ["moves"] });
+});
+
+test("parent compilation lands last and choice add compiles tidy moves before declared insertion", () => {
+  const choices = [
+    { value: "child", label: "Child", parent: "parent" },
+    { value: "parent", label: "Parent" },
+    { value: "other", label: "Other" },
+    { value: "move_me", label: "Move me" },
+  ];
+  const field = { key: "section", kind: "choices", list: false, choices };
+  const moved = helpers.schemaArrangeCompileParent(field, "move_me", "parent");
+  assert.equal(moved.ok, true);
+  assert.equal(moved.ops[0].op, "choice.set");
+  assert.equal(moved.ops[0].set.parent, "parent");
+  const replayed = helpers.choiceTree.replay(
+    helpers.choiceTree.entries(helpers.choiceTree.fromChoices(choices)),
+    moved.ops.map(({ field: _field, ...op }) => op),
+  );
+  assert.equal(replayed.ok, true);
+  assert.deepEqual(replayed.tree.childrenOf.parent, ["child", "move_me"]);
+  assert.deepEqual(helpers.choiceTree.preorder(replayed.tree), ["parent", "child", "move_me", "other"]);
+
+  const addField = {
+    key: "section", kind: "choices", list: false,
+    choices: [
+      { value: "nested", label: "Nested", parent: "parent" },
+      { value: "parent", label: "Parent" },
+      { value: "other", label: "Other" },
+    ],
+  };
+  const addOps = helpers.schemaArrangeCompileChoiceAdd(addField, {
+    op: "choice.add", field: "section", label: "New child",
+  }, { scope: "choices:section|parent", gap: 1 });
+  assert.ok(Array.isArray(addOps));
+  assert.equal(addOps.at(-1).op, "choice.add");
+  assert.equal(addOps.at(-1).parent, "parent");
+  assert.equal(addOps.at(-1).position, 2, "position is the outline pre-order declared index");
+  assert.ok(addOps.slice(0, -1).every((op) => op.op === "choice.move"), "tidy moves precede the add");
+});
 
 test("album compiler simulates every permutation through six items using n − LIS moves", () => {
   for (let size = 0; size <= 6; size += 1) {

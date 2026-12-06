@@ -22,7 +22,16 @@ function albumSchemaPaintedFieldOrder(model, projected) {
 function albumSchemaPaintedChoiceOrder(field, projected) {
   const declared = (Array.isArray(field?.choices) ? field.choices : [])
     .map((choice) => String(choice?.value ?? ""));
-  const scope = `choices:${String(field?.key ?? "")}`;
+  const fieldKey = String(field?.key ?? "");
+  const scope = schemaArrangeChoiceScope(fieldKey);
+  if (projected && Object.keys(projected).some((candidate) => {
+    const parsed = schemaArrangeParseChoiceScope(candidate);
+    return parsed?.field === fieldKey && parsed.parent !== null;
+  })) {
+    const tree = schemaArrangeChoiceTreeFromScopes(field, projected);
+    const keys = tree && !tree.held ? choiceTree.preorder(tree) : null;
+    if (Array.isArray(keys) && keys.length === declared.length) return keys;
+  }
   if (projected && Array.isArray(projected[scope])) {
     const wanted = projected[scope].map(String).filter((value) => declared.includes(value));
     if (wanted.length === declared.length) return wanted;

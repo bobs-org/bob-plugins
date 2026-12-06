@@ -262,6 +262,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const walkEditable = capabilities.includes("record_walk_groups_v1");
   const descriptionsCapable = capabilities.includes("album_choice_descriptions_v1");
   const fieldDescriptionsCapable = capabilities.includes("album_field_descriptions_v1");
+  const subtracksCapable = capabilities.includes("album_subtracks_v1");
   return {
     path: albumHeaderPath(entry.path),
     stem: String(entry.stem || ""),
@@ -286,6 +287,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     walkEditable,
     descriptionsCapable,
     fieldDescriptionsCapable,
+    subtracksCapable,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,

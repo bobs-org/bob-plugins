@@ -248,6 +248,47 @@ async function selfTest(options = {}) {
   // Acceptance fixtures: healthy grouped, empty schema, invalid schema,
   // unrelated `record` property, record-note parent entry, typed album.
   const notes = album.writerFixtureNotes();
+  notes["outline.md"] = [
+    "---",
+    'type: "[[album]]"',
+    'parent: "[[body]]"',
+    "summary: Nested choice arrangement checks.",
+    "record:",
+    "  noun: chapter",
+    "  fields:",
+    "    section:",
+    "      values:",
+    "        moved: {label: Moved, parent: parent}",
+    "        parent: Parent",
+    "        grand: {label: Grand, parent: moved}",
+    "        destination: Destination",
+    "        existing: {label: Existing, parent: destination}",
+    "        second: {label: Second, parent: parent}",
+    "        other: Other",
+    "---",
+    "",
+    "# Outline",
+    "",
+  ].join("\n");
+  for (const [file, title, section] of [
+    ["moved.md", "Moved record", "moved"],
+    ["grand.md", "Grand record", "grand"],
+    ["second.md", "Second record", "second"],
+    ["existing.md", "Existing record", "existing"],
+  ]) {
+    notes[`outline/${file}`] = [
+      "---",
+      'parent: "[[outline]]"',
+      'type: "[[chapter]]"',
+      `title: ${JSON.stringify(title)}`,
+      `section: ${section}`,
+      "created: 2026-11-01",
+      "---",
+      "",
+      `# ${title}`,
+      "",
+    ].join("\n");
+  }
   for (const name of album.writerRequiredNoteNames()) {
     if (!notes[name] || !String(notes[name]).trim()) fail(`missing writer fixture note ${name}`);
   }
@@ -293,6 +334,53 @@ async function selfTest(options = {}) {
       runJson(bobBin, vaultDir, ["albums", "update", stem, "-f", "json", "-i", "-"], JSON.stringify(envelope));
     const preview = (stem, envelope) =>
       runJson(bobBin, vaultDir, ["albums", "update", stem, "-d", "-f", "json", "-i", "-"], JSON.stringify(envelope));
+
+    const outlineYamlPath = path.join(vaultDir, "outline.md");
+    const outlineChoices = () => {
+      const { entry } = albumFingerprint(bobBin, vaultDir, "outline");
+      return entry.fields.find((field) => field?.key === "section");
+    };
+    const assertCompileRoundTrip = (label, envelope, { tracksMove = null, sync = false } = {}) => {
+      const beforeYaml = fs.readFileSync(outlineYamlPath, "utf8");
+      const beforeFingerprint = albumFingerprint(bobBin, vaultDir, "outline").fingerprint;
+      const beforeHashes = hashNotes(vaultDir);
+      const commitsBeforePreview = commitCount();
+      const dry = preview("outline", envelope);
+      check(album.assertUpdateShape(dry.parsed, { dryRun: true }), `${label} preview shape`);
+      if (dry.parsed.ok !== true || dry.parsed.changed !== true) {
+        fail(`${label} preview failed: ${JSON.stringify(dry.parsed.error)}`);
+      }
+      if (tracksMove) {
+        const moves = (dry.parsed.tracks || []).flatMap((field) => field?.moves || []);
+        if (!moves.some((move) => move.key === tracksMove)) {
+          fail(`${label} preview omitted the ${tracksMove} track move: ${JSON.stringify(dry.parsed.tracks)}`);
+        }
+      }
+      if (JSON.stringify(hashNotes(vaultDir)) !== JSON.stringify(beforeHashes)) fail(`${label} preview wrote vault bytes`);
+      if (commitCount() !== commitsBeforePreview) fail(`${label} preview changed the commit count`);
+      if (fs.readFileSync(outlineYamlPath, "utf8") !== beforeYaml) fail(`${label} preview wrote album bytes`);
+      const commitsBeforeApply = commitCount();
+      const applied = update("outline", envelope);
+      if (applied.parsed.ok !== true || applied.parsed.changed !== true) {
+        fail(`${label} apply failed: ${JSON.stringify(applied.parsed.error)}`);
+      }
+      if (commitCount() !== commitsBeforeApply + 1) fail(`${label} must apply as one commit`);
+      if (sync) assertSyncReport(runBobSync(bobBin, vaultDir), `${label} track sync`);
+      const choicesAfterApply = outlineChoices();
+      const appliedYaml = fs.readFileSync(outlineYamlPath, "utf8");
+      const afterFingerprint = applied.parsed.after_fingerprint;
+      const commitsBeforeUndo = commitCount();
+      const undone = update("outline", { schema_version: 1, expect: afterFingerprint, ops: applied.parsed.inverse_ops });
+      if (undone.parsed.ok !== true || undone.parsed.after_fingerprint !== beforeFingerprint) {
+        fail(`${label} inverse failed to restore the schema fingerprint`);
+      }
+      if (commitCount() !== commitsBeforeUndo + 1) fail(`${label} undo must apply as one commit`);
+      if (sync) assertSyncReport(runBobSync(bobBin, vaultDir), `${label} undo track sync`);
+      if (fs.readFileSync(outlineYamlPath, "utf8") !== beforeYaml) {
+        fail(`${label} undo did not restore the original YAML bytes`);
+      }
+      return { dry: dry.parsed, applied: applied.parsed, choicesAfterApply, appliedYaml };
+    };
 
     // Preview a new choice: consequence names the derived value, the dry
     // run writes nothing and makes no commit.
@@ -618,6 +706,79 @@ async function selfTest(options = {}) {
     assertSyncReport(clearSync, "restored tracks sync");
     if (!fs.existsSync(rootPath)) fail("clearing parent must restore the root liked track");
     if (fs.existsSync(nestedPath)) fail("clearing parent must remove the nested liked track");
+
+    // Run the Schema Card's tree compiler against real bob. This fixture is
+    // deliberately out of outline order, so the first compiled nudge also
+    // proves tidy-on-write; its inverse must restore the original YAML bytes.
+    const helpers = loadLedgerHelpers();
+    const outlineReport = albumFingerprint(bobBin, vaultDir, "outline");
+    if (!outlineReport.report.capabilities?.includes("album_subtracks_v1")) {
+      fail("bob must advertise album_subtracks_v1 for the nested arrangement checks");
+    }
+    const model = { fields: [outlineChoices()], subtracksCapable: true };
+    const siblingScope = helpers.schemaArrangeChoiceScope("section", "parent");
+    const nudgeArrangement = helpers.createArrangement({
+      scopes: helpers.schemaArrangeScopesFromAlbumModel(model),
+    });
+    if (!nudgeArrangement.nudge(siblingScope, "moved", 1).ok) fail("nested child nudge must move within its sibling group");
+    const nudgeOps = helpers.compileAlbumArrangement(nudgeArrangement, { model });
+    if (!Array.isArray(nudgeOps) || !nudgeOps.length || !nudgeOps.every((op) => op.field === "section")) {
+      fail(`nested nudge must compile a field-scoped choice envelope: ${JSON.stringify(nudgeOps)}`);
+    }
+    const nudge = assertCompileRoundTrip("nested child nudge and tidy", {
+      schema_version: 1, expect: outlineReport.fingerprint, ops: nudgeOps,
+    });
+    const nudgeTree = helpers.choiceTree.fromChoices(nudge.choicesAfterApply.choices);
+    if (helpers.choiceTree.isFlat(nudgeTree) || JSON.stringify(helpers.choiceTree.preorder(nudgeTree))
+      !== JSON.stringify(["parent", "second", "moved", "grand", "destination", "existing", "other"])) {
+      fail(`nested nudge must save outline pre-order: ${JSON.stringify(helpers.choiceTree.preorder(nudgeTree))}`);
+    }
+    if (!/parent:\s*Parent[\s\S]*?second:[\s\S]*?moved:/.test(nudge.appliedYaml)) {
+      fail("first nested reorder must tidy choices into outline order");
+    }
+
+    // The ghost's sibling gap is compiled into a pre-order declared position
+    // after the preceding sibling's entire subtree.
+    const addField = outlineChoices();
+    const addOps = helpers.schemaArrangeCompileChoiceAdd(addField, {
+      op: "choice.add", field: "section", label: "New child", description: "A new nested chapter.",
+    }, { scope: siblingScope, gap: 1 });
+    if (!Array.isArray(addOps) || addOps.at(-1)?.op !== "choice.add"
+      || addOps.at(-1).parent !== "parent" || addOps.at(-1).position !== 3) {
+      fail(`nested add must follow the selected subtree in declared order: ${JSON.stringify(addOps)}`);
+    }
+    const addNested = assertCompileRoundTrip("nested child add", {
+      schema_version: 1,
+      expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
+      ops: addOps,
+    });
+    const added = addNested.choicesAfterApply.choices.find((choice) => choice.value === "new_child");
+    if (!added || added.parent !== "parent") fail("nested add must keep the selected sibling's parent");
+
+    // Reparent a subtree to a parent with an existing child. The compiler
+    // emits the parent change and declared-order landing moves, with the
+    // subtree last; bob reports and syncs the moved track page.
+    const parentField = outlineChoices();
+    const parentOps = helpers.schemaArrangeCompileParent(parentField, "moved", "destination");
+    if (!parentOps?.ok || parentOps.ops[0]?.op !== "choice.set"
+      || parentOps.ops[0]?.set?.parent !== "destination") {
+      fail(`subtree reparent must compile parent first: ${JSON.stringify(parentOps)}`);
+    }
+    const parentMove = assertCompileRoundTrip("subtree reparent last", {
+      schema_version: 1,
+      expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
+      ops: parentOps.ops,
+    }, { tracksMove: "moved", sync: true });
+    const movedTree = helpers.choiceTree.fromChoices(parentMove.choicesAfterApply.choices);
+    if (JSON.stringify(movedTree.childrenOf.destination) !== JSON.stringify(["existing", "moved"])) {
+      fail(`reparented subtree must land last: ${JSON.stringify(movedTree.childrenOf.destination)}`);
+    }
+    if (!fs.existsSync(path.join(vaultDir, "outline/tracks/section/destination/moved.md"))) {
+      fail("sync must place the reparented track under its destination");
+    }
+    if (!fs.existsSync(path.join(vaultDir, "outline/tracks/section/parent/moved.md"))) {
+      fail("undo sync must restore the original track path");
+    }
     if (reparentOnly) {
       const version = spawnSync(bobBin, ["--version"], { encoding: "utf8", timeout: 10_000 });
       process.stdout.write(`offline schema-writer reparent complete (BOB_BIN=${bobBin}; ${String(version.stdout || version.stderr || "").trim()})\n`);

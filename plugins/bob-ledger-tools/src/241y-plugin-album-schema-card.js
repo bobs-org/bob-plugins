@@ -321,7 +321,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     if (!this.stage || !this.stageDraft || !this.session || this.sessionState?.status === "applying") return;
     this.schemaCaptureStageValuesFromDom();
     const op = this.schemaBuildStageOp();
-    const next = op ? [op] : [];
+    const next = Array.isArray(op) ? op : op ? [op] : [];
     const current = this.session.getState().draftOps || [];
     const changed = JSON.stringify(current) !== JSON.stringify(next);
     if (changed) {
@@ -460,16 +460,17 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     }
     this.stage = null;
     this.stageDraft = null;
-    if (!op) {
+    const ops = Array.isArray(op) ? op : op ? [op] : [];
+    if (!ops.length) {
       this.paintSchemaCard("stage");
       return { ok: false, code: "empty-stage", message: "No schema values changed." };
     }
     const targetIndex = this.schemaTargets().findIndex((target) => target.key === selectedKey);
     if (targetIndex >= 0) this.selectedIndex = targetIndex;
     this.selectedKey = selectedKey;
-    this.sessionState = this.session.setDraft([op]);
+    this.sessionState = this.session.setDraft(ops);
     this.paintSchemaCard("session");
-    return { ok: true, op };
+    return { ok: true, op: ops[0], ops };
   }
 
   schemaStartAddChoice() {

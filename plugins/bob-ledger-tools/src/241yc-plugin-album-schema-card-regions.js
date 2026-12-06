@@ -116,7 +116,9 @@ function albumSchemaCardPaintChoiceChip(doc, host, field, choice, options) {
   });
   chip.setAttribute("data-field-key", field.key);
   chip.setAttribute("data-choice-value", choice.value);
-  if (options?.grip) albumSchemaCardPaintGrip(doc, chip, `choices:${field.key}`, choice.value, label);
+  const arrangeScope = String(options?.choiceScope || schemaArrangeChoiceScope(field.key, choice.parent));
+  chip.setAttribute("data-drag-scope", arrangeScope);
+  if (options?.grip) albumSchemaCardPaintGrip(doc, chip, arrangeScope, choice.value, label);
   if (parts.emoji) {
     const glyph = notebookCreateEl(doc, "span", "bob-album-schema-choice-glyph");
     notebookSetText(glyph, parts.emoji);
@@ -334,15 +336,21 @@ function albumSchemaCardPaintBody(card, model, options, doc) {
         const wantsChoices = presented.choices?.length || field.kind === "choices";
         if (!wantsChoices) continue;
         const cloud = notebookCreateEl(doc, "div", "bob-album-schema-choice-cloud");
-        cloud.setAttribute("data-drag-scope", scope);
+        const tree = model.subtracksCapable === true && field.list !== true
+          ? choiceTree.fromChoices(field.choices || [], { list: false }) : null;
+        if (!tree || tree.held) cloud.setAttribute("data-drag-scope", scope);
         const hintChoicesByValue = new Map((presented.choices || []).map((choice) => [String(choice?.value ?? ""), choice]));
         for (const value of albumSchemaPaintedChoiceOrder(presented, projected)) {
           const choice = hintChoicesByValue.get(value);
           if (!choice) continue;
-          albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, itemOptions);
+          const choiceOptions = Object.assign({}, itemOptions, {
+            choiceScope: schemaArrangeChoiceScopeFor(presented, value, projected),
+          });
+          albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
           const chip = cloud.children?.[cloud.children.length - 1] || null;
           if (chip) {
-            albumSchemaCardDecorateArrangeNode(chip, `${scope}:${value}`, deltas, saving);
+            const arrangeScope = choiceOptions.choiceScope || scope;
+            albumSchemaCardDecorateArrangeNode(chip, `${arrangeScope}:${value}`, deltas, saving);
           }
         }
         albumSchemaCardInsertGhost(doc, cloud, scope, ghost);
@@ -372,7 +380,9 @@ function albumSchemaCardPaintBody(card, model, options, doc) {
         const wantsChoices = presented.choices?.length || field.kind === "choices";
         if (!wantsChoices) continue;
         const cloud = notebookCreateEl(doc, "div", "bob-album-schema-choice-cloud");
-        cloud.setAttribute("data-drag-scope", scope);
+        const tree = model.subtracksCapable === true && field.list !== true
+          ? choiceTree.fromChoices(field.choices || [], { list: false }) : null;
+        if (!tree || tree.held) cloud.setAttribute("data-drag-scope", scope);
         const choicesByValue = new Map((presented.choices || []).map((choice) => [String(choice?.value ?? ""), choice]));
         const choiceOrder = albumSchemaPaintedChoiceOrder(presented, projected);
         if (hintMode && hintMode.scope === scope && Array.isArray(hintMode.gaps)) {
@@ -387,18 +397,26 @@ function albumSchemaCardPaintBody(card, model, options, doc) {
             const choice = choicesByValue.get(value);
             if (!choice) continue;
             const beforeCount = cloud.children?.length || 0;
-            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, itemOptions);
+            const choiceOptions = Object.assign({}, itemOptions, {
+              choiceScope: schemaArrangeChoiceScopeFor(presented, value, projected),
+            });
+            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
             const chip = cloud.children?.[cloud.children.length - 1] || null;
-            if (chip) albumSchemaCardDecorateArrangeNode(chip, `${scope}:${value}`, deltas, saving);
+            if (chip) albumSchemaCardDecorateArrangeNode(chip,
+              `${choiceOptions.choiceScope || scope}:${value}`, deltas, saving);
             void beforeCount;
           }
         } else {
           for (const value of choiceOrder) {
             const choice = choicesByValue.get(value);
             if (!choice) continue;
-            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, itemOptions);
+            const choiceOptions = Object.assign({}, itemOptions, {
+              choiceScope: schemaArrangeChoiceScopeFor(presented, value, projected),
+            });
+            albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
             const chip = cloud.children?.[cloud.children.length - 1] || null;
-            if (chip) albumSchemaCardDecorateArrangeNode(chip, `${scope}:${value}`, deltas, saving);
+            if (chip) albumSchemaCardDecorateArrangeNode(chip,
+              `${choiceOptions.choiceScope || scope}:${value}`, deltas, saving);
           }
         }
         albumSchemaCardInsertGhost(doc, cloud, scope, ghost);

@@ -350,8 +350,10 @@ async function selfTest(options = {}) {
       if (dry.parsed.ok !== true || dry.parsed.changed !== true) {
         fail(`${label} preview failed: ${JSON.stringify(dry.parsed.error)}`);
       }
+      const moves = tracksMove
+        ? (dry.parsed.tracks || []).flatMap((field) => field?.moves || [])
+        : [];
       if (tracksMove) {
-        const moves = (dry.parsed.tracks || []).flatMap((field) => field?.moves || []);
         if (!moves.some((move) => move.key === tracksMove)) {
           fail(`${label} preview omitted the ${tracksMove} track move: ${JSON.stringify(dry.parsed.tracks)}`);
         }
@@ -365,7 +367,14 @@ async function selfTest(options = {}) {
         fail(`${label} apply failed: ${JSON.stringify(applied.parsed.error)}`);
       }
       if (commitCount() !== commitsBeforeApply + 1) fail(`${label} must apply as one commit`);
-      if (sync) assertSyncReport(runBobSync(bobBin, vaultDir), `${label} track sync`);
+      if (sync) {
+        assertSyncReport(runBobSync(bobBin, vaultDir), `${label} track sync`);
+        for (const move of moves) {
+          if (!fs.existsSync(path.join(vaultDir, move.to))) {
+            fail(`${label}: sync must place the ${move.key} track at ${move.to}`);
+          }
+        }
+      }
       const choicesAfterApply = outlineChoices();
       const appliedYaml = fs.readFileSync(outlineYamlPath, "utf8");
       const afterFingerprint = applied.parsed.after_fingerprint;
@@ -772,9 +781,6 @@ async function selfTest(options = {}) {
     const movedTree = helpers.choiceTree.fromChoices(parentMove.choicesAfterApply.choices);
     if (JSON.stringify(movedTree.childrenOf.destination) !== JSON.stringify(["existing", "moved"])) {
       fail(`reparented subtree must land last: ${JSON.stringify(movedTree.childrenOf.destination)}`);
-    }
-    if (!fs.existsSync(path.join(vaultDir, "outline/tracks/section/destination/moved.md"))) {
-      fail("sync must place the reparented track under its destination");
     }
     if (!fs.existsSync(path.join(vaultDir, "outline/tracks/section/parent/moved.md"))) {
       fail("undo sync must restore the original track path");

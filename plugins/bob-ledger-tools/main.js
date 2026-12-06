@@ -153947,7 +153947,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         if (index >= 0) {
           const label = schemaArrangeAlbumLabelFor(this.schemaModel, selected.scope, selected.id);
           schemaArrangeAnnounce(this.schemaCardEl?.() || this.contentEl,
-            `${label}, position ${index + 1} of ${projected.length}`);
+            `${label}, position ${index + 1} of ${orderAfter.length}`);
         }
       } else if (result && result.clamped) {
         const group = schemaArrangeSiblingGroupLabel(this.schemaModel, selected.scope);

@@ -261,6 +261,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const capabilities = Array.isArray(report?.capabilities) ? report.capabilities : [];
   const walkEditable = capabilities.includes("record_walk_groups_v1");
   const descriptionsCapable = capabilities.includes("album_choice_descriptions_v1");
+  const fieldDescriptionsCapable = capabilities.includes("album_field_descriptions_v1");
   return {
     path: albumHeaderPath(entry.path),
     stem: String(entry.stem || ""),
@@ -284,6 +285,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     walkByLabel: walkBy ? albumHeaderFieldLabel(fields, walkBy) : "",
     walkEditable,
     descriptionsCapable,
+    fieldDescriptionsCapable,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,
@@ -409,6 +411,7 @@ function albumHeaderSignature(model, extra = {}) {
     walkByLabel: model.walkByLabel || "",
     walkEditable: model.walkEditable === true,
     descriptionsCapable: model.descriptionsCapable === true,
+    fieldDescriptionsCapable: model.fieldDescriptionsCapable === true,
     legacy: model.legacy,
     records: model.records,
     schemaInvalid: model.schemaInvalid,

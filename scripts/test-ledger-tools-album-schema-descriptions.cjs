@@ -137,6 +137,7 @@ function fixture(entry = album(), capabilities = []) {
   return { app, doc, plugin, state };
 }
 const CAPABILITY = ["album_choice_descriptions_v1"];
+const FIELD_CAPABILITY = ["album_choice_descriptions_v1", "album_field_descriptions_v1"];
 function describedEntry() {
   return album({
     schema_fingerprint: "sha256:described",
@@ -184,10 +185,22 @@ test("capability gates the Description inputs, marks, and chips", () => {
   assert.ok(capable.modal.schemaInput("choiceDescription"), "choice-add has a Description input");
   capable.modal.schemaCancelStage();
   capable.modal.schemaStage("field", "field:status");
-  assert.ok(capable.modal.schemaInput("fieldDescription"), "field edit has a How-to-choose input");
+  assert.ok(capable.modal.schemaInput("fieldDescription"), "field edit has a Description input");
+  assert.equal(capable.modal.schemaInput("fieldDescription").getAttribute("aria-label"), "Field description");
   assert.ok(capable.modal.schemaInput("fieldDescription").value.includes("Climb Seed"),
     "the rule starts from the stored field description");
+  capable.modal.schemaCancelStage();
+  capable.modal.schemaStage("field-add", "add-field");
+  assert.equal(capable.modal.schemaInput("fieldDescription"), null,
+    "Add field Description waits for album_field_descriptions_v1");
   capable.modal.close();
+
+  const fields = openCard(describedEntry(), FIELD_CAPABILITY);
+  assert.equal(helpers.albumSchemaFieldDescriptionsCapable(fields.model), true);
+  fields.modal.schemaStage("field-add", "add-field");
+  assert.ok(fields.modal.schemaInput("fieldDescription"), "Add field has a Description input");
+  assert.equal(fields.modal.schemaInput("fieldDescription").getAttribute("aria-label"), "Field description");
+  fields.modal.close();
 
   const legacy = openCard(describedEntry(), []);
   assert.equal(helpers.albumSchemaDescriptionsCapable(legacy.model), false);
@@ -195,7 +208,7 @@ test("capability gates the Description inputs, marks, and chips", () => {
   assert.equal(legacy.modal.schemaInput("choiceDescription"), null, "no Description input without the capability");
   legacy.modal.schemaCancelStage();
   legacy.modal.schemaStage("field", "field:status");
-  assert.equal(legacy.modal.schemaInput("fieldDescription"), null, "no How-to-choose input without the capability");
+  assert.equal(legacy.modal.schemaInput("fieldDescription"), null, "no Description input without the capability");
   legacy.modal.close();
 });
 
@@ -214,7 +227,7 @@ test("helpers normalize, list gaps, and validate descriptions", () => {
   assert.equal(helpers.albumSchemaUndescribedCount(model), 1);
   assert.deepEqual(
     helpers.albumSchemaFirstUndescribed(model),
-    { fieldKey: "status", value: "skip", label: "Skip" },
+    { kind: "choice", fieldKey: "status", value: "skip", label: "Skip" },
   );
 
   const nearby = helpers.albumSchemaNearbyChoices(model.fields[0], "liked");
@@ -241,8 +254,34 @@ test("helpers normalize, list gaps, and validate descriptions", () => {
     "What makes a restaurant 🔖 To try? One sentence.",
   );
   assert.equal(
-    helpers.albumSchemaFieldDescriptionPlaceholder("Status"),
-    "How do you pick a Status? Optional, one sentence.",
+    helpers.albumSchemaFieldDescriptionPlaceholder("choices", "restaurant", "Status"),
+    "How do you pick a restaurant's Status? One sentence.",
+  );
+  assert.equal(
+    helpers.albumSchemaFieldDescriptionPlaceholder("text", "restaurant", ""),
+    "What goes in a restaurant's this field? One sentence.",
+  );
+  assert.equal(
+    helpers.albumSchemaFieldDescriptionPlaceholder("date", "restaurant", "Visited"),
+    "Which day does Visited record? One sentence.",
+  );
+  assert.equal(
+    helpers.albumSchemaFieldDescriptionPlaceholder("number", "restaurant", "Amount"),
+    "What does Amount count, and in what unit? One sentence.",
+  );
+  assert.equal(
+    helpers.albumSchemaFieldDescriptionPlaceholder("url", "restaurant", "Url"),
+    "Which page should Url open? One sentence.",
+  );
+  assert.equal(
+    helpers.albumSchemaFieldDescriptionPlaceholder("link", "restaurant", "Note"),
+    "Which note should Note link to? One sentence.",
+  );
+  assert.equal(
+    helpers.albumSchemaDescriptionError("", {
+      required: true, touched: true, subject: "field", label: "Visited",
+    }),
+    "Add one sentence: what belongs in Visited?",
   );
 });
 
@@ -252,12 +291,12 @@ test("choice-add requires a description and carries it on the op", () => {
   const input = modal.schemaInput("choiceDescription");
   assert.ok(input);
   assert.equal(input.getAttribute("placeholder"), "What makes a restaurant choice? One sentence.");
+  typeInto(modal, "choiceLabel", "Regular");
   assert.equal(modal.schemaBuildStageOp(), null, "a blank Description blocks the op");
   const error = modal.contentEl.querySelector('[data-description-error="choiceDescription"]');
-  assert.match(error.textContent, /Add one sentence/, "the inline error names the fix");
-  assert.equal(error.getAttribute("hidden"), null, "the error is visible once touched");
+  assert.equal(error.getAttribute("hidden"), "", "preview builds never flash the error");
+  assert.equal(error.textContent, "");
 
-  typeInto(modal, "choiceLabel", "Regular");
   typeInto(modal, "choiceDescription", "A regular repeat visit.");
   const op = modal.schemaBuildStageOp();
   assert.deepEqual(op, {
@@ -385,4 +424,193 @@ test("the ghost entry point round-trips through the open flow", () => {
   assert.equal(reopened.stage.kind, "choice");
   assert.equal(reopened.stageDraft.focusName, "choiceDescription");
   reopened.close();
+});
+
+test("field-add requires a Description, updates placeholders by kind, and carries it on the op", () => {
+  const { modal } = openCard(describedEntry(), FIELD_CAPABILITY);
+  modal.schemaStage("field-add", "add-field");
+  const input = modal.schemaInput("fieldDescription");
+  assert.ok(input, "Add field paints Description");
+  assert.equal(
+    input.getAttribute("placeholder"),
+    "What goes in a restaurant's this field? One sentence.",
+  );
+  typeInto(modal, "newFieldLabel", "Visited");
+  assert.equal(
+    modal.schemaInput("fieldDescription").getAttribute("placeholder"),
+    "What goes in a restaurant's Visited? One sentence.",
+  );
+  assert.equal(modal.schemaBuildStageOp(), null, "a blank Description blocks field-add");
+  const error = modal.contentEl.querySelector('[data-description-error="fieldDescription"]');
+  assert.equal(error.getAttribute("hidden"), "", "preview builds never flash the error");
+  assert.equal(error.textContent, "");
+
+  const kind = modal.schemaInput("newFieldKind");
+  kind.value = "date";
+  kind.dispatchEvent({ type: "change" });
+  assert.equal(
+    modal.schemaInput("fieldDescription").getAttribute("placeholder"),
+    "Which day does Visited record? One sentence.",
+  );
+  kind.value = "choices";
+  kind.dispatchEvent({ type: "change" });
+  assert.equal(
+    modal.schemaInput("fieldDescription").getAttribute("placeholder"),
+    "How do you pick a restaurant's Visited? One sentence.",
+  );
+  kind.value = "number";
+  kind.dispatchEvent({ type: "change" });
+  assert.equal(
+    modal.schemaInput("fieldDescription").getAttribute("placeholder"),
+    "What does Visited count, and in what unit? One sentence.",
+  );
+  kind.value = "url";
+  kind.dispatchEvent({ type: "change" });
+  assert.equal(
+    modal.schemaInput("fieldDescription").getAttribute("placeholder"),
+    "Which page should Visited open? One sentence.",
+  );
+  kind.value = "link";
+  kind.dispatchEvent({ type: "change" });
+  assert.equal(
+    modal.schemaInput("fieldDescription").getAttribute("placeholder"),
+    "Which note should Visited link to? One sentence.",
+  );
+  kind.value = "date";
+  kind.dispatchEvent({ type: "change" });
+
+  typeInto(modal, "fieldDescription", "The most recent day we ate here; move it forward after each visit.");
+  const op = modal.schemaBuildStageOp();
+  assert.equal(op.op, "field.add");
+  assert.equal(op.label, "Visited");
+  assert.equal(op.kind, "date");
+  assert.equal(
+    op.description,
+    "The most recent day we ate here; move it forward after each visit.",
+  );
+  modal.close();
+});
+
+test("field-add omits description without album_field_descriptions_v1", () => {
+  const { modal } = openCard();
+  modal.schemaStage("field-add", "add-field");
+  typeInto(modal, "newFieldLabel", "Visited");
+  assert.equal(modal.schemaInput("fieldDescription"), null);
+  const op = modal.schemaBuildStageOp();
+  assert.equal(op.op, "field.add");
+  assert.equal(op.description, undefined, "no description key without the field capability");
+  modal.close();
+});
+
+test("blurring a blank required Description surfaces the inline error", () => {
+  const { modal } = openCard(describedEntry(), FIELD_CAPABILITY);
+  modal.schemaStage("field-add", "add-field");
+  typeInto(modal, "newFieldLabel", "Visited");
+  const input = modal.schemaInput("fieldDescription");
+  modal.schemaStageBlur({ target: input });
+  const error = modal.contentEl.querySelector('[data-description-error="fieldDescription"]');
+  assert.match(error.textContent, /what belongs in Visited/);
+  modal.close();
+});
+
+test("field rows mark undescribed fields; the chip counts fields and choices in schema order", () => {
+  const entry = describedEntry();
+  delete entry.fields[0].description;
+  entry.fields.push({
+    key: "location", label: "Location", kind: "text", required: true, list: false, line: 20,
+    description: "The town it's in, reusing an earlier spelling so places group together.",
+  });
+  const { modal, model } = openCard(entry, FIELD_CAPABILITY);
+  assert.deepEqual(
+    helpers.albumSchemaUndescribedGaps(model).map((row) => `${row.kind}:${row.fieldKey}:${row.value || ""}`),
+    ["field:status:", "choice:status:skip"],
+  );
+  assert.deepEqual(helpers.albumSchemaUndescribedSummary(model), {
+    fields: 1,
+    choices: 1,
+    total: 2,
+    aria: "1 field and 1 choice without a description",
+  });
+
+  const card = helpers.albumSchemaCardBuildEl(model, {
+    editable: true, selectedKey: "stats", handlers: {}, model,
+  }, makeDoc());
+  const statusRow = card.querySelector('[data-field-key="status"]');
+  assert.ok(statusRow.querySelector(".bob-album-schema-field-undescribed"), "undescribed fields wear the hollow mark");
+  assert.equal(statusRow.getAttribute("title"), "No description yet");
+  const locationRow = card.querySelector('[data-field-key="location"]');
+  assert.equal(locationRow.querySelector(".bob-album-schema-field-undescribed"), null);
+  assert.match(locationRow.getAttribute("title") || "", /town it's in/);
+
+  const attention = modal.contentEl.querySelector('[data-schema-action="attention-undescribed"]');
+  assert.match(attention.textContent, /2 undescribed/);
+  assert.match(attention.getAttribute("aria-label") || "", /1 field and 1 choice without a description/);
+  attention.click();
+  assert.equal(modal.selectedKey, "field:status");
+  assert.equal(modal.stage.kind, "field");
+  assert.equal(modal.stageDraft.focusName, "fieldDescription");
+  attention.click();
+  assert.equal(modal.selectedKey, "choice:status:skip");
+  assert.equal(modal.stage.kind, "choice");
+  assert.equal(modal.stageDraft.focusName, "choiceDescription");
+  modal.close();
+});
+
+test("plugin instance methods open the Schema Card on the requested description", () => {
+  const { plugin } = openCard(describedEntry(), FIELD_CAPABILITY);
+  const choice = plugin.albumSchemaOpenChoiceDescription("eat.md", "status", "skip");
+  assert.equal(choice.ok, true);
+  assert.equal(choice.modal.selectedKey, "choice:status:skip");
+  assert.equal(choice.modal.stage.kind, "choice");
+  assert.equal(choice.modal.stageDraft.focusName, "choiceDescription");
+  choice.modal.close();
+
+  const field = plugin.albumSchemaOpenFieldDescription("eat.md", "status");
+  assert.equal(field.ok, true);
+  assert.equal(field.modal.selectedKey, "field:status");
+  assert.equal(field.modal.stage.kind, "field");
+  assert.equal(field.modal.stageDraft.focusName, "fieldDescription");
+  field.modal.close();
+});
+
+test("Esc, q, and Ctrl+[ back out of a Description stage then close", () => {
+  const { modal, app } = openCard(describedEntry(), FIELD_CAPABILITY);
+  modal.schemaStage("field-add", "add-field");
+  assert.ok(modal.stage, "Add field stage opens");
+  assert.equal(modal.schemaHandleEscape(), "stay");
+  assert.equal(modal.stage, null, "Esc cancels the stage");
+
+  modal.schemaStage("field-add", "add-field");
+  const input = modal.schemaInput("fieldDescription");
+  assert.ok(input);
+  const typed = {
+    key: "q", target: input,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() {},
+  };
+  modal.schemaOnKeyDown(typed);
+  assert.equal(typed.defaultPrevented, undefined, "q types in Description");
+  assert.ok(modal.stage, "q leaves the stage open");
+
+  const bracket = {
+    key: "[", ctrlKey: true, code: "BracketLeft", target: input,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() {},
+  };
+  modal.schemaOnKeyDown(bracket);
+  assert.equal(bracket.defaultPrevented, true, "Ctrl+[ in Description is consumed");
+  assert.equal(modal.stage, null, "Ctrl+[ cancels the stage");
+  assert.ok(modal.session, "the card stays open after cancelling");
+
+  const outside = app.document.createElement("div");
+  let closed = 0;
+  const origClose = modal.close.bind(modal);
+  modal.close = () => { closed += 1; return origClose(); };
+  const qClose = {
+    key: "q", target: outside,
+    preventDefault() { this.defaultPrevented = true; }, stopPropagation() {},
+  };
+  modal.schemaOnKeyDown(qClose);
+  assert.equal(qClose.defaultPrevented, true);
+  assert.equal(closed, 1, "q from outside the card closes it");
+  modal.close = origClose;
+  try { modal.close(); } catch (_) {}
 });

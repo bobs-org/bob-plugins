@@ -330,6 +330,7 @@
   "241va-plugin-album-header-foot.js",
   "241y-plugin-album-schema-card-dom.js",
   "241yc-plugin-album-schema-card-regions.js",
+  "241ycb-plugin-album-schema-card-status.js",
   "241y-plugin-album-schema-card.js",
   "241yb-plugin-album-schema-arrange.js",
   "241yd-plugin-album-schema-card-paint.js",

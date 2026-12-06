@@ -1,14 +1,23 @@
-// Choice-description authoring for the Schema Card: capability gating,
-// Description / How-to-choose inputs, Nearby context, undescribed marks,
-// the attention chip, and the Track Card ghost entry point. bob stays the
-// schema validator and the only writer; every op carries `description`
-// only when the report advertises the capability an older bob would
-// refuse.
+// Choice- and field-description authoring for the Schema Card: capability
+// gating, Description inputs, Nearby context, undescribed marks, the
+// attention chip, and the Track Card ghost entry points that actually
+// open the card. bob stays the schema validator and the only writer;
+// every op carries `description` only when the report advertises the
+// capability an older bob would refuse.
 var ALBUM_CHOICE_DESCRIPTIONS_CAPABILITY = "album_choice_descriptions_v1";
+var ALBUM_FIELD_DESCRIPTIONS_CAPABILITY = "album_field_descriptions_v1";
 
 function albumSchemaDescriptionsCapable(model) {
   try {
     return Boolean(model && model.descriptionsCapable === true);
+  } catch (_) {
+    return false;
+  }
+}
+
+function albumSchemaFieldDescriptionsCapable(model) {
+  try {
+    return Boolean(model && model.fieldDescriptionsCapable === true);
   } catch (_) {
     return false;
   }
@@ -44,14 +53,22 @@ function albumSchemaFieldDescription(field) {
   }
 }
 
-// Every undescribed choice of every Choices field, in painted order:
-// outline pre-order when the field nests, else declared order.
-function albumSchemaUndescribedChoices(model) {
+// Undescribed fields and choices in schema order: each field before its
+// own choices, outline pre-order when the field nests, else declared order.
+function albumSchemaUndescribedGaps(model) {
   const missing = [];
   try {
     const fields = Array.isArray(model?.fields) ? model.fields : [];
     for (const field of fields) {
-      if (!field || field.kind !== "choices") continue;
+      if (!field) continue;
+      if (!albumSchemaFieldDescription(field)) {
+        missing.push({
+          kind: "field",
+          fieldKey: String(field.key || ""),
+          label: String(field.label || field.key || ""),
+        });
+      }
+      if (field.kind !== "choices") continue;
       let order = null;
       try {
         if (typeof albumChoiceOutlinePreorder === "function") {
@@ -71,6 +88,7 @@ function albumSchemaUndescribedChoices(model) {
         if (!choice) continue;
         if (albumSchemaChoiceDescription(choice)) continue;
         missing.push({
+          kind: "choice",
           fieldKey: String(field.key || ""),
           value: String(choice.value || ""),
           label: String(choice.label || choice.value || ""),
@@ -81,21 +99,50 @@ function albumSchemaUndescribedChoices(model) {
   return missing;
 }
 
+function albumSchemaUndescribedChoices(model) {
+  return albumSchemaUndescribedGaps(model).filter((row) => row.kind === "choice");
+}
+
+function albumSchemaUndescribedFields(model) {
+  return albumSchemaUndescribedGaps(model).filter((row) => row.kind === "field");
+}
+
 function albumSchemaUndescribedCount(model) {
   try {
-    return albumSchemaUndescribedChoices(model).length;
+    return albumSchemaUndescribedGaps(model).length;
   } catch (_) {
     return 0;
   }
 }
 
+function albumSchemaUndescribedSummary(model) {
+  const fields = albumSchemaUndescribedFields(model).length;
+  const choices = albumSchemaUndescribedChoices(model).length;
+  const parts = [];
+  if (fields) parts.push(`${fields} field${fields === 1 ? "" : "s"}`);
+  if (choices) parts.push(`${choices} choice${choices === 1 ? "" : "s"}`);
+  return {
+    fields,
+    choices,
+    total: fields + choices,
+    aria: parts.length ? `${parts.join(" and ")} without a description` : "",
+  };
+}
+
 function albumSchemaFirstUndescribed(model) {
   try {
-    const missing = albumSchemaUndescribedChoices(model);
+    const missing = albumSchemaUndescribedGaps(model);
     return missing.length ? missing[0] : null;
   } catch (_) {
     return null;
   }
+}
+
+function albumSchemaUndescribedTargetKey(row) {
+  if (!row) return "";
+  if (row.kind === "field") return `field:${row.fieldKey}`;
+  if (row.kind === "choice") return `choice:${row.fieldKey}:${row.value}`;
+  return "";
 }
 
 // Previous and next sibling around one choice in outline or declared
@@ -168,6 +215,10 @@ function albumSchemaDescriptionError(text, options = {}) {
     if (/[\r\n\u2028\u2029]/.test(raw)) return "Use one line — newlines are folded away.";
     if (!raw.trim()) {
       if (options.required === true && options.touched === true) {
+        if (options.subject === "field") {
+          const label = String(options.label || "").trim() || "this field";
+          return `Add one sentence: what belongs in ${label}?`;
+        }
         const noun = String(options.noun || "record").trim() || "record";
         return `Add one sentence: what makes a ${noun} this?`;
       }
@@ -185,14 +236,30 @@ function albumSchemaDescriptionPlaceholder(noun, label) {
   return `What makes a ${who} ${what}? One sentence.`;
 }
 
-function albumSchemaFieldDescriptionPlaceholder(fieldLabel) {
-  const what = String(fieldLabel || "").trim() || "field";
-  return `How do you pick a ${what}? Optional, one sentence.`;
+function albumSchemaFieldDescriptionPlaceholder(kind, noun, fieldLabel) {
+  const who = String(noun || "").trim() || "record";
+  const what = String(fieldLabel || "").trim() || "this field";
+  switch (String(kind || "text")) {
+    case "choices":
+      return `How do you pick a ${who}'s ${what}? One sentence.`;
+    case "date":
+      return `Which day does ${what} record? One sentence.`;
+    case "number":
+      return `What does ${what} count, and in what unit? One sentence.`;
+    case "url":
+      return `Which page should ${what} open? One sentence.`;
+    case "link":
+      return `Which note should ${what} link to? One sentence.`;
+    default:
+      return `What goes in a ${who}'s ${what}? One sentence.`;
+  }
 }
 
-// The Track Card ghost entry point: stash the request; the Schema Card
-// consumes it on open and lands on the choice with Description focused.
+// Track Card ghost entry points: stash the request; the Schema Card
+// consumes it on open and lands on the choice or field with Description
+// focused. Plugin-instance methods also open the card.
 var albumSchemaChoiceDescriptionPending = null;
+var albumSchemaFieldDescriptionPending = null;
 
 function albumSchemaRequestChoiceDescription(albumPath, fieldKey, value) {
   try {
@@ -222,19 +289,51 @@ function albumSchemaOpenChoiceDescription(albumPath, fieldKey, value) {
   return albumSchemaRequestChoiceDescription(albumPath, fieldKey, value);
 }
 
+function albumSchemaRequestFieldDescription(albumPath, fieldKey) {
+  try {
+    albumSchemaFieldDescriptionPending = {
+      albumPath: String(albumPath || ""),
+      fieldKey: String(fieldKey || ""),
+    };
+  } catch (_) {}
+  return { ok: true, pending: true };
+}
+
+function albumSchemaConsumeFieldDescription(albumPath) {
+  try {
+    const pending = albumSchemaFieldDescriptionPending;
+    if (!pending) return null;
+    if (String(pending.albumPath || "") !== String(albumPath || "")) return null;
+    albumSchemaFieldDescriptionPending = null;
+    if (!pending.fieldKey) return null;
+    return pending;
+  } catch (_) {
+    return null;
+  }
+}
+
+function albumSchemaOpenFieldDescription(albumPath, fieldKey) {
+  return albumSchemaRequestFieldDescription(albumPath, fieldKey);
+}
+
 Object.assign(AlbumSchemaCardModal.prototype, {
   schemaJumpToFirstUndescribed() {
     if (!this.session || !this.schemaFresh()) {
       this.paintSchemaCard?.("session");
       return false;
     }
-    const first = typeof albumSchemaFirstUndescribed === "function"
-      ? albumSchemaFirstUndescribed(this.schemaModel)
-      : null;
-    if (!first) return false;
-    const key = `choice:${first.fieldKey}:${first.value}`;
+    const gaps = typeof albumSchemaUndescribedGaps === "function"
+      ? albumSchemaUndescribedGaps(this.schemaModel)
+      : [];
+    if (!gaps.length) return false;
+    const current = String(this.selectedKey || "");
+    const currentIndex = gaps.findIndex((row) => albumSchemaUndescribedTargetKey(row) === current);
+    const next = gaps[(currentIndex >= 0 ? currentIndex + 1 : 0) % gaps.length];
+    const key = albumSchemaUndescribedTargetKey(next);
+    if (!key) return false;
     this.schemaSelect(key);
-    this.schemaStage("choice", key, "choiceDescription");
+    if (next.kind === "field") this.schemaStage("field", key, "fieldDescription");
+    else this.schemaStage("choice", key, "choiceDescription");
     return true;
   },
 
@@ -244,9 +343,14 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     this.schemaCaptureStageValuesFromDom();
     const values = this.stageDraft.values || {};
     const missing = [];
+    const fieldCapable = typeof albumSchemaFieldDescriptionsCapable === "function"
+      && albumSchemaFieldDescriptionsCapable(this.schemaModel);
     if (stage.kind === "choice-add") {
       if (!String(values.choiceDescription || "").trim()) missing.push("choiceDescription");
     } else if (stage.kind === "field-add") {
+      if (fieldCapable && !String(values.fieldDescription || "").trim()) {
+        missing.push("fieldDescription");
+      }
       const rows = Array.isArray(this.stageDraft.initialChoices) ? this.stageDraft.initialChoices : [];
       const kind = String(this.schemaStageRead("newFieldKind") || "text");
       if (kind === "choices") {
@@ -258,6 +362,28 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       }
     }
     return missing.length ? missing : null;
+  },
+
+  schemaStageBlur(event) {
+    try {
+      if (!this.stage || !this.stageDraft) return;
+      const name = event?.target?.getAttribute?.("data-schema-input");
+      if (!name) return;
+      if (name !== "choiceDescription" && name !== "fieldDescription"
+        && !/^choiceDescription\d+$/.test(name)) return;
+      if (!this.stageDraft.descriptionTouched) this.stageDraft.descriptionTouched = {};
+      this.stageDraft.descriptionTouched[name] = true;
+      if (typeof albumSchemaRefreshDescriptionStage === "function") {
+        const panel = this.contentEl?.querySelector?.(".bob-album-schema-stage");
+        albumSchemaRefreshDescriptionStage(
+          panel,
+          this.stage,
+          this.schemaModel,
+          this.stageDraft.values,
+          this.stageDraft.descriptionTouched,
+        );
+      }
+    } catch (_) {}
   },
 
   // field-add initial rows live here so the base card stays under its
@@ -373,6 +499,9 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     const origPaintChip = typeof albumSchemaCardPaintChoiceChip === "function"
       ? albumSchemaCardPaintChoiceChip
       : null;
+    const origPaintField = typeof albumSchemaCardPaintFieldRow === "function"
+      ? albumSchemaCardPaintFieldRow
+      : null;
     const origPaintHeader = typeof albumSchemaCardPaintHeader === "function"
       ? albumSchemaCardPaintHeader
       : null;
@@ -420,12 +549,17 @@ Object.assign(AlbumSchemaCardModal.prototype, {
           if (!Object.prototype.hasOwnProperty.call(draft.values, "choiceDescription")) {
             draft.values.choiceDescription = "";
           }
-        } else if (stage.kind === "field-add" && Array.isArray(draft.initialChoices)) {
-          draft.initialChoices = draft.initialChoices.map((row) => ({
-            label: row?.label || "",
-            emoji: row?.emoji || "",
-            description: row?.description || "",
-          }));
+        } else if (stage.kind === "field-add") {
+          if (!Object.prototype.hasOwnProperty.call(draft.values, "fieldDescription")) {
+            draft.values.fieldDescription = "";
+          }
+          if (Array.isArray(draft.initialChoices)) {
+            draft.initialChoices = draft.initialChoices.map((row) => ({
+              label: row?.label || "",
+              emoji: row?.emoji || "",
+              description: row?.description || "",
+            }));
+          }
         }
       } catch (_) {}
       return draft;
@@ -458,10 +592,10 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         if (!this.stage || !this.stageDraft) return;
         const name = event?.target?.getAttribute?.("data-schema-input");
         if (!name) return;
-        if (name !== "choiceDescription" && name !== "fieldDescription"
-          && !/^choiceDescription\d+$/.test(name)) return;
-        if (!this.stageDraft.descriptionTouched) this.stageDraft.descriptionTouched = {};
-        this.stageDraft.descriptionTouched[name] = true;
+        const descriptionName = name === "choiceDescription" || name === "fieldDescription"
+          || /^choiceDescription\d+$/.test(name);
+        const fieldMeta = name === "newFieldKind" || name === "newFieldLabel" || name === "fieldLabel";
+        if (!descriptionName && !fieldMeta) return;
         if (typeof albumSchemaRefreshDescriptionStage === "function") {
           const panel = this.contentEl?.querySelector?.(".bob-album-schema-stage");
           albumSchemaRefreshDescriptionStage(
@@ -469,7 +603,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
             this.stage,
             this.schemaModel,
             this.stageDraft.values,
-            this.stageDraft.descriptionTouched,
+            this.stageDraft.descriptionTouched || {},
           );
         }
       } catch (_) {}
@@ -484,14 +618,17 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       const startOp = origBuildOp.call(this);
       try {
         if (!stage || !this.stageDraft) return startOp;
-        if (!descriptionsCapableFor(this)) return startOp;
+        const choiceCapable = descriptionsCapableFor(this);
+        const fieldCapable = typeof albumSchemaFieldDescriptionsCapable === "function"
+          && albumSchemaFieldDescriptionsCapable(this.schemaModel);
+        if (!choiceCapable && !fieldCapable) return startOp;
         const target = stageTargetFor(this);
         const values = this.stageDraft.values || {};
         if (!this.stageDraft.descriptionTouched) this.stageDraft.descriptionTouched = {};
         const read = (name) => Object.prototype.hasOwnProperty.call(values, name)
           ? String(values[name] ?? "")
           : "";
-        if (stage.kind === "choice" && target?.choice && target.field) {
+        if (choiceCapable && stage.kind === "choice" && target?.choice && target.field) {
           const prior = typeof albumSchemaChoiceDescription === "function"
             ? albumSchemaChoiceDescription(target.choice) || ""
             : (typeof target.choice.description === "string" ? target.choice.description : "");
@@ -508,7 +645,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
           else op.set.description = null;
           return op;
         }
-        if (stage.kind === "field" && target?.field) {
+        if ((choiceCapable || fieldCapable) && stage.kind === "field" && target?.field) {
           const prior = typeof albumSchemaFieldDescription === "function"
             ? albumSchemaFieldDescription(target.field) || ""
             : (typeof target.field.description === "string" ? target.field.description : "");
@@ -540,10 +677,9 @@ Object.assign(AlbumSchemaCardModal.prototype, {
             }
           } catch (_) {}
         };
-        if (stage.kind === "choice-add") {
+        if (choiceCapable && stage.kind === "choice-add") {
           const description = read("choiceDescription").trim();
           if (!description) {
-            this.stageDraft.descriptionTouched.choiceDescription = true;
             refreshBlocked();
             return null;
           }
@@ -551,20 +687,28 @@ Object.assign(AlbumSchemaCardModal.prototype, {
           return { ...startOp, description };
         }
         if (stage.kind === "field-add" && startOp && startOp.op === "field.add") {
+          let next = startOp;
+          if (fieldCapable) {
+            const description = read("fieldDescription").trim();
+            if (!description) {
+              refreshBlocked();
+              return null;
+            }
+            next = { ...next, description };
+          }
           const rows = Array.isArray(this.stageDraft.initialChoices) ? this.stageDraft.initialChoices : [];
           const kinds = String(this.schemaStageRead("newFieldKind") || "text");
-          if (kinds !== "choices") return startOp;
+          if (kinds !== "choices" || !choiceCapable) return next;
           for (let index = 0; index < rows.length; index += 1) {
             const text = String(rows[index]?.description || read(`choiceDescription${index}`) || "").trim();
             if (!text) {
-              this.stageDraft.descriptionTouched[`choiceDescription${index}`] = true;
               refreshBlocked();
               return null;
             }
           }
           return {
-            ...startOp,
-            choices: (Array.isArray(startOp.choices) ? startOp.choices : []).map((choice, index) => ({
+            ...next,
+            choices: (Array.isArray(next.choices) ? next.choices : []).map((choice, index) => ({
               ...choice,
               description: String(rows[index]?.description || read(`choiceDescription${index}`) || "").trim(),
             })),
@@ -578,12 +722,23 @@ Object.assign(AlbumSchemaCardModal.prototype, {
 
     proto.schemaStageEnter = function schemaStageEnterDescriptions() {
       try {
-        if (this.stage && descriptionsCapableFor(this)) {
+        const fieldCapable = typeof albumSchemaFieldDescriptionsCapable === "function"
+          && albumSchemaFieldDescriptionsCapable(this.schemaModel);
+        if (this.stage && (descriptionsCapableFor(this) || fieldCapable)) {
           const missing = this.schemaMissingRequiredDescription();
           if (missing) {
             if (!this.stageDraft.descriptionTouched) this.stageDraft.descriptionTouched = {};
             for (const name of missing) this.stageDraft.descriptionTouched[name] = true;
-            this.paintSchemaCard("stage");
+            if (typeof albumSchemaRefreshDescriptionStage === "function") {
+              const panel = this.contentEl?.querySelector?.(".bob-album-schema-stage");
+              albumSchemaRefreshDescriptionStage(
+                panel,
+                this.stage,
+                this.schemaModel,
+                this.stageDraft.values,
+                this.stageDraft.descriptionTouched,
+              );
+            }
             return;
           }
         }
@@ -624,24 +779,61 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       };
     }
 
+    if (origPaintField) {
+      albumSchemaCardPaintFieldRow = function albumSchemaCardPaintFieldRowDescriptions(doc, host, field, options) {
+        const row = origPaintField(doc, host, field, options);
+        try {
+          const capable = (typeof albumSchemaDescriptionsCapable === "function"
+            && albumSchemaDescriptionsCapable(options?.model))
+            || (typeof albumSchemaFieldDescriptionsCapable === "function"
+              && albumSchemaFieldDescriptionsCapable(options?.model));
+          if (!capable || !row) return row;
+          const description = typeof albumSchemaFieldDescription === "function"
+            ? albumSchemaFieldDescription(field)
+            : null;
+          const tip = description || "No description yet";
+          try { row.setAttribute("title", tip); } catch (_) {}
+          try { row.setAttribute("aria-description", tip); } catch (_) {}
+          const label = row.querySelector?.(".bob-album-schema-label");
+          if (label) {
+            try { label.setAttribute("title", tip); } catch (_) {}
+            try { label.setAttribute("aria-description", tip); } catch (_) {}
+          }
+          if (!description) {
+            const mark = notebookCreateEl(doc, "span", "bob-album-schema-field-undescribed");
+            notebookSetText(mark, "○");
+            mark.setAttribute("aria-hidden", "true");
+            mark.setAttribute("title", "No description yet");
+            const main = row.querySelector?.(".bob-album-schema-field-main");
+            (main || row).appendChild(mark);
+          }
+        } catch (_) {}
+        return row;
+      };
+    }
+
     if (origPaintHeader) {
       albumSchemaCardPaintHeader = function albumSchemaCardPaintHeaderDescriptions(card, model, options, doc) {
         origPaintHeader(card, model, options, doc);
         try {
           if (options?.editable !== true || !doc) return;
-          if (typeof albumSchemaDescriptionsCapable !== "function"
-            || !albumSchemaDescriptionsCapable(model)) return;
-          if (typeof albumSchemaUndescribedCount !== "function") return;
-          const missing = albumSchemaUndescribedCount(model);
-          if (!(missing > 0)) return;
+          const choiceCapable = typeof albumSchemaDescriptionsCapable === "function"
+            && albumSchemaDescriptionsCapable(model);
+          const fieldCapable = typeof albumSchemaFieldDescriptionsCapable === "function"
+            && albumSchemaFieldDescriptionsCapable(model);
+          if (!choiceCapable && !fieldCapable) return;
+          const summary = typeof albumSchemaUndescribedSummary === "function"
+            ? albumSchemaUndescribedSummary(model)
+            : { total: typeof albumSchemaUndescribedCount === "function" ? albumSchemaUndescribedCount(model) : 0, aria: "" };
+          if (!(summary.total > 0)) return;
           const host = typeof albumSchemaCardRegion === "function"
             ? albumSchemaCardRegion(card, "header")
             : null;
           if (!host) return;
-          albumSchemaCardButton(doc, host, `${missing} undescribed`, {
+          albumSchemaCardButton(doc, host, `${summary.total} undescribed`, {
             action: "attention-undescribed",
             className: "bob-album-schema-attention-chip",
-            ariaLabel: `${missing} choices without a description. Open the first one.`,
+            ariaLabel: summary.aria || `${summary.total} without a description. Open the first one.`,
           });
         } catch (_) {}
       };
@@ -663,13 +855,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       try {
         const modal = result?.modal || this.albumSchemaCardModal;
         if (!modal) return result;
-        const pending = typeof albumSchemaConsumeChoiceDescription === "function"
+        const pendingChoice = typeof albumSchemaConsumeChoiceDescription === "function"
           ? albumSchemaConsumeChoiceDescription(sourcePath || model?.path)
+          : null;
+        const pendingField = typeof albumSchemaConsumeFieldDescription === "function"
+          ? albumSchemaConsumeFieldDescription(sourcePath || model?.path)
           : null;
         const explicit = options && typeof options.choice === "string" && options.choice
           ? { fieldKey: options.field, value: options.choice }
           : null;
-        const choice = explicit && explicit.fieldKey ? explicit : pending;
+        const choice = explicit && explicit.fieldKey ? explicit : pendingChoice;
         if (choice && choice.fieldKey && choice.value) {
           const targets = typeof modal.schemaTargets === "function" ? modal.schemaTargets() : [];
           const want = `choice:${choice.fieldKey}:${choice.value}`;
@@ -677,8 +872,20 @@ Object.assign(AlbumSchemaCardModal.prototype, {
             modal.schemaSelect(want);
             modal.schemaStage("choice", want, options.focus || "choiceDescription");
           }
-        } else if (options && options.field && options.focus) {
-          modal.schemaStage("field", modal.selectedKey, options.focus);
+        } else {
+          const openFieldDescription = Boolean(pendingField && pendingField.fieldKey)
+            || (options && options.focus === "fieldDescription"
+              && typeof options.field === "string" && options.field);
+          const fieldKey = (pendingField && pendingField.fieldKey)
+            || (openFieldDescription ? String(options.field || "") : "");
+          if (fieldKey) {
+            const want = `field:${fieldKey}`;
+            const targets = typeof modal.schemaTargets === "function" ? modal.schemaTargets() : [];
+            if (targets.some((target) => target && target.key === want)) {
+              modal.schemaSelect(want);
+              modal.schemaStage("field", want, options.focus || "fieldDescription");
+            }
+          }
         }
       } catch (_) {}
       return result;

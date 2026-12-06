@@ -86,8 +86,7 @@ function trackCardCanAddDescription(model, host = null) {
   try {
     if (!model || model.description) return false;
     if (model.descriptionsCapability !== true) return false;
-    if (host && typeof host.albumSchemaOpenChoiceDescription === "function") return true;
-    return typeof albumSchemaOpenChoiceDescription === "function";
+    return Boolean(host && typeof host.albumSchemaOpenChoiceDescription === "function");
   } catch (_) {
     return false;
   }

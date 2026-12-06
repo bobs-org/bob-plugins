@@ -873,6 +873,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     this.contentEl?.addEventListener?.("focusin", this.schemaFocusListener);
     this.contentEl?.addEventListener?.("input", (event) => this.schemaStageInput(event));
     this.contentEl?.addEventListener?.("change", (event) => this.schemaStageInput(event));
+    this.contentEl?.addEventListener?.("focusout", (event) => this.schemaStageBlur?.(event));
     this.contentEl?.addEventListener?.("compositionstart", () => { this.schemaComposing = true; });
     this.contentEl?.addEventListener?.("compositionend", (event) => {
       this.schemaComposing = false;
@@ -905,6 +906,36 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
 }
 
 class BobLedgerToolsAlbumSchemaCardMixin {
+  albumSchemaOpenChoiceDescription(albumPath, fieldKey, value) {
+    if (typeof albumSchemaRequestChoiceDescription === "function") {
+      albumSchemaRequestChoiceDescription(albumPath, fieldKey, value);
+    }
+    try {
+      const model = typeof this.albumHeaderModelFor === "function"
+        ? this.albumHeaderModelFor(albumPath)
+        : null;
+      if (!model) return { ok: true, pending: true };
+      return this.openAlbumSchemaCard(model, albumPath, { field: fieldKey, choice: value });
+    } catch (_) {
+      return { ok: true, pending: true };
+    }
+  }
+
+  albumSchemaOpenFieldDescription(albumPath, fieldKey) {
+    if (typeof albumSchemaRequestFieldDescription === "function") {
+      albumSchemaRequestFieldDescription(albumPath, fieldKey);
+    }
+    try {
+      const model = typeof this.albumHeaderModelFor === "function"
+        ? this.albumHeaderModelFor(albumPath)
+        : null;
+      if (!model) return { ok: true, pending: true };
+      return this.openAlbumSchemaCard(model, albumPath, { field: fieldKey, focus: "fieldDescription" });
+    } catch (_) {
+      return { ok: true, pending: true };
+    }
+  }
+
   openAlbumSchemaCard(model, sourcePath, options = {}) {
     if (!this.albumHeaderDesktop()) return { ok: false, reason: "mobile" };
     if (!model) return { ok: false, reason: "missing model" };

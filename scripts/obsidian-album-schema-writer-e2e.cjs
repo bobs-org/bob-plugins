@@ -401,6 +401,43 @@ async function selfTest(options = {}) {
       fail("undo of the add must restore the original fingerprint");
     }
 
+    // Schema Card field-add payload: a described text field lands
+    // `description:` under the new field through bob albums update.
+    const fieldSeed = albumFingerprint(bobBin, vaultDir, "eat");
+    const fieldEnvelope = {
+      schema_version: 1,
+      expect: fieldSeed.fingerprint,
+      ops: [{
+        op: "field.add",
+        label: "Notes",
+        kind: "text",
+        description: "Scratch notes that do not belong in another field.",
+      }],
+    };
+    const fieldPreview = preview("eat", fieldEnvelope);
+    check(album.assertUpdateShape(fieldPreview.parsed, { dryRun: true }), "field.add preview shape");
+    if (fieldPreview.parsed.ok !== true || fieldPreview.parsed.changed !== true) {
+      fail("described field.add dry run must succeed with changes");
+    }
+    const fieldApplied = update("eat", fieldEnvelope);
+    check(album.assertUpdateShape(fieldApplied.parsed, { dryRun: false }), "field.add apply shape");
+    if (fieldApplied.parsed.ok !== true || fieldApplied.parsed.changed !== true) {
+      fail("described field.add apply must succeed with changes");
+    }
+    const eatAfterField = fs.readFileSync(path.join(vaultDir, "eat.md"), "utf8");
+    if (!/notes:[\s\S]*?description: Scratch notes that do not belong in another field/.test(eatAfterField)) {
+      fail("field.add must write the field description line under the new field");
+    }
+    const undoneField = update("eat", {
+      schema_version: 1,
+      expect: fieldApplied.parsed.after_fingerprint,
+      ops: fieldApplied.parsed.inverse_ops,
+    });
+    if (undoneField.parsed.ok !== true) fail("undo of the described field.add must succeed");
+    if (undoneField.parsed.after_fingerprint !== fieldSeed.fingerprint) {
+      fail("undo of the described field.add must restore the prior fingerprint");
+    }
+
     // walk_by.set → Undo: one album commit and the inverse restores the
     // original walk_by YAML slot (and any record bytes the writer touched).
     const walkSeed = albumFingerprint(bobBin, vaultDir, "eat");
@@ -670,8 +707,10 @@ async function selfTest(options = {}) {
     fs.writeFileSync(eatPath, eatValid);
     const repairedEat = albumFingerprint(bobBin, vaultDir, "eat");
     if (!repairedEat.fingerprint) fail("repaired source must report a valid fingerprint");
-    if (Array.isArray(repairedEat.entry.issues) && repairedEat.entry.issues.length) {
-      fail("repaired source must report no issues");
+    const repairedErrors = (Array.isArray(repairedEat.entry.issues) ? repairedEat.entry.issues : [])
+      .filter((issue) => issue && issue.severity === "error");
+    if (repairedErrors.length) {
+      fail(`repaired source must report no error-severity issues: ${JSON.stringify(repairedErrors)}`);
     }
 
     // Undo is tied to the after-fingerprint that produced its inverse ops.

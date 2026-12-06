@@ -11160,7 +11160,8 @@ button.bob-album-yaml-done {
 .bob-album-schema-description-error[hidden] {
   display: none;
 }
-.bob-album-schema-choice-undescribed {
+.bob-album-schema-choice-undescribed,
+.bob-album-schema-field-undescribed {
   color: var(--text-warning);
   opacity: 0.75;
   margin-inline-start: 0.3em;

@@ -208,10 +208,10 @@ function albumSchemaAddInitialChoiceRow(doc, host, index, draft = {}, options = 
   return row;
 }
 
-// Description / How-to-choose input for Schema Card stages: a two-row
-// soft-line field (Enter saves, newlines fold away) with a quiet counter,
-// Nearby sibling context, and the required-on-add inline error. Rendered
-// only when the report advertises the descriptions capability.
+// Description input for Schema Card stages: a two-row soft-line field
+// (Enter saves, newlines fold away) with a quiet counter, Nearby sibling
+// context, and the required-on-add inline error. Rendered only when the
+// report advertises the matching descriptions capability.
 function albumSchemaDescriptionInput(doc, host, config = {}) {
   const name = String(config.name || "choiceDescription");
   const wrap = notebookCreateEl(doc, "div", "bob-album-schema-description-field");
@@ -260,6 +260,8 @@ function albumSchemaDescriptionInput(doc, host, config = {}) {
     required: config.required === true,
     touched: config.touched === true,
     noun: config.noun || "",
+    label: config.label || "",
+    subject: config.subject || "",
   });
   return { wrap, input, meta, counter, warning, error };
 }
@@ -293,6 +295,10 @@ function albumSchemaRefreshDescriptionField(wrap, state = {}) {
     const counter = wrap.querySelector(`[data-description-counter="${name}"]`);
     const warning = wrap.querySelector(`[data-description-warning="${name}"]`);
     const error = wrap.querySelector(`[data-description-error="${name}"]`);
+    const input = wrap.querySelector?.("[data-schema-input]");
+    if (state.placeholder != null && input) {
+      try { input.setAttribute("placeholder", String(state.placeholder)); } catch (_) {}
+    }
     const info = typeof albumSchemaDescriptionCounter === "function"
       ? albumSchemaDescriptionCounter(state.value)
       : { length: String(state.value || "").length, tone: "" };
@@ -314,6 +320,8 @@ function albumSchemaRefreshDescriptionField(wrap, state = {}) {
         required: state.required === true,
         touched: state.touched === true,
         noun: state.noun || "",
+        label: state.label || "",
+        subject: state.subject || "",
       })
       : "";
     if (error) {
@@ -329,22 +337,40 @@ function albumSchemaRefreshDescriptionField(wrap, state = {}) {
 function albumSchemaRefreshDescriptionStage(host, stage, model, values = {}, touched = {}) {
   try {
     if (!host || !host.querySelectorAll || !stage) return;
-    const capable = typeof albumSchemaDescriptionsCapable === "function"
+    const choiceCapable = typeof albumSchemaDescriptionsCapable === "function"
       ? albumSchemaDescriptionsCapable(model)
       : false;
-    if (!capable) return;
+    const fieldCapable = typeof albumSchemaFieldDescriptionsCapable === "function"
+      ? albumSchemaFieldDescriptionsCapable(model)
+      : false;
+    if (!choiceCapable && !fieldCapable) return;
     const noun = String(model?.noun || "");
     const fields = host.querySelectorAll("[data-description-field]") || [];
+    const kindName = String(values.newFieldKind || "text");
+    const fieldLabel = String(values.newFieldLabel || values.fieldLabel || "");
     for (const wrap of Array.from(fields)) {
       const name = wrap.getAttribute?.("data-description-field") || "";
       const initial = /^choiceDescription(\d+)$/.exec(name);
+      const isFieldDescription = name === "fieldDescription";
       const required = stage.kind === "choice-add"
-        || (stage.kind === "field-add" && initial != null);
+        || (stage.kind === "field-add" && (initial != null || (isFieldDescription && fieldCapable)));
+      const placeholder = isFieldDescription && typeof albumSchemaFieldDescriptionPlaceholder === "function"
+        ? albumSchemaFieldDescriptionPlaceholder(
+          stage.kind === "field-add" ? kindName : (stage.kind === "field"
+            ? String(albumSchemaTargetByKey(model, stage.targetKey)?.field?.kind || "text")
+            : kindName),
+          noun,
+          fieldLabel,
+        )
+        : undefined;
       albumSchemaRefreshDescriptionField(wrap, {
         value: Object.prototype.hasOwnProperty.call(values, name) ? values[name] : "",
         required,
         touched: touched[name] === true,
         noun,
+        label: isFieldDescription ? fieldLabel : "",
+        subject: isFieldDescription ? "field" : "",
+        placeholder,
       });
     }
   } catch (_) {}
@@ -399,21 +425,28 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
     albumSchemaControl(doc, panel, "Maximum", "number", "fieldMax", read("fieldMax", field.max), { step: "any", disabled: locked });
     const unsetMaximum = albumSchemaStageAction(doc, panel, "Unset maximum", "unset-maximum", "is-quiet");
     if (locked) unsetMaximum.disabled = true;
-    if (typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model)) {
+    const fieldRuleCapable = (typeof albumSchemaDescriptionsCapable === "function"
+        && albumSchemaDescriptionsCapable(model))
+      || (typeof albumSchemaFieldDescriptionsCapable === "function"
+        && albumSchemaFieldDescriptionsCapable(model));
+    if (fieldRuleCapable) {
       const rule = typeof albumSchemaFieldDescription === "function"
         ? albumSchemaFieldDescription(field) || ""
         : (typeof field.description === "string" ? field.description : "");
+      const kindName = String(field.kind || "text");
       albumSchemaDescriptionInput(doc, panel, {
         name: "fieldDescription",
         value: read("fieldDescription", rule),
-        caption: "How to choose",
-        ariaLabel: "Field how-to-choose rule",
+        caption: "Description",
+        ariaLabel: "Field description",
         placeholder: typeof albumSchemaFieldDescriptionPlaceholder === "function"
-          ? albumSchemaFieldDescriptionPlaceholder(field.label)
+          ? albumSchemaFieldDescriptionPlaceholder(kindName, model?.noun, field.label)
           : "",
         required: false,
         touched: Boolean(options?.stageDraft?.descriptionTouched?.fieldDescription),
         noun: String(model?.noun || ""),
+        label: String(field.label || ""),
+        subject: "field",
         nearby: null,
         disabled: locked,
       });
@@ -430,6 +463,28 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
       kind.appendChild(option);
     }
     kind.value = read("newFieldKind", "text");
+    const fieldDescriptionsCapable = typeof albumSchemaFieldDescriptionsCapable === "function"
+      && albumSchemaFieldDescriptionsCapable(model);
+    if (fieldDescriptionsCapable) {
+      const kindName = String(read("newFieldKind", "text") || "text");
+      const fieldLabel = String(read("newFieldLabel", "") || "");
+      albumSchemaDescriptionInput(doc, panel, {
+        name: "fieldDescription",
+        value: read("fieldDescription", ""),
+        caption: "Description",
+        ariaLabel: "Field description",
+        placeholder: typeof albumSchemaFieldDescriptionPlaceholder === "function"
+          ? albumSchemaFieldDescriptionPlaceholder(kindName, model?.noun, fieldLabel)
+          : "",
+        required: true,
+        touched: Boolean(options?.stageDraft?.descriptionTouched?.fieldDescription),
+        noun: String(model?.noun || ""),
+        label: fieldLabel,
+        subject: "field",
+        nearby: null,
+        disabled: locked,
+      });
+    }
     albumSchemaControl(doc, panel, "List field", "checkbox", "newFieldList", read("newFieldList", false), { disabled: locked });
     albumSchemaControl(doc, panel, "Suggest existing values", "checkbox", "newFieldSuggest", read("newFieldSuggest", false), { disabled: locked });
     const choices = notebookCreateEl(doc, "div", "bob-album-schema-initial-choices");

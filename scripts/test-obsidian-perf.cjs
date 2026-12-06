@@ -915,8 +915,10 @@ test("gestures wait for a clean metadata index outside every measured window", (
   assert.match(markdown, /\| --- \| ---: \| ---: \| ---: \| ---: \|\n\| type \| 1 \| 5\.00 \| 5\.00 \| 5\.00 \|/u);
 });
 
-test("background index milestones record only in-window metadata, Dataview, and Tasks readiness", () => {
-  const createPage = ({ clean = false, dataviewReady = false, tasksState = "Cold" } = {}) => {
+test("background readiness distinguishes pre-window, in-window, absent, unavailable, and unsettled signals", () => {
+  const windowId = "all-enabled:idle:idle:0";
+  const expected = ["dataview", "obsidian-tasks-plugin"];
+  const createPage = ({ clean = false, dataviewReady = false, tasksState = "Cold", expectedPluginIds = expected, dataviewPlugin = true } = {}) => {
     let now = 0;
     let nextTimer = 1;
     const timers = new Map();
@@ -929,7 +931,7 @@ test("background index milestones record only in-window metadata, Dataview, and 
     const dataview = { index: { get initialized() { return dataviewReady; } } };
     const tasks = { getState: () => tasksState };
     const window = {
-      app: { metadataCache, plugins: { plugins: { dataview, "obsidian-tasks-plugin": tasks } } },
+      app: { metadataCache, plugins: { plugins: { ...(dataviewPlugin ? { dataview } : {}), "obsidian-tasks-plugin": tasks } } },
       __bobPerf: { windows: [] },
       setInterval: (callback, delay) => { const id = nextTimer++; timers.set(id, { callback, delay }); return id; },
       clearInterval: (id) => timers.delete(id),
@@ -941,41 +943,133 @@ test("background index milestones record only in-window metadata, Dataview, and 
       setClean: (value) => { clean = value; },
       setDataviewReady: (value) => { dataviewReady = value; },
       setTasksState: (value) => { tasksState = value; },
+      setDataviewPlugin: (value) => { if (value === null) delete window.app.plugins.plugins.dataview; else window.app.plugins.plugins.dataview = value; },
       tick: () => { for (const timer of timers.values()) timer.callback(); },
       event: (name) => { const listener = listeners.get(name); if (listener) listener.callback(); },
-      install: (idleMs = 500) => JSON.parse(JSON.stringify(vm.runInContext(indexMilestoneInstallScript(idleMs), context))),
+      start: () => window.__bobPerf.windows.push({ id: windowId, startMs: now, endMs: null }),
+      end: () => { const row = window.__bobPerf.windows.find((item) => item.id === windowId); if (row) row.endMs = now; },
+      install: (idleMs = 500) => JSON.parse(JSON.stringify(vm.runInContext(indexMilestoneInstallScript(idleMs, windowId, expectedPluginIds), context))),
       collect: () => JSON.parse(JSON.stringify(vm.runInContext(indexMilestoneCollectScript(), context))),
     };
   };
 
   const page = createPage();
   assert.deepEqual(page.install(), { status: "active", reason: null });
-  page.window.__bobPerf.windows.push({ id: "all-enabled:idle:idle:0", startMs: 100, endMs: null });
+  page.setTime(100);
+  page.start();
   page.setTime(150);
   page.setClean(true);
   page.event("resolved");
   page.setTime(180);
   page.setDataviewReady(true);
-  page.event("dataview:index-ready");
+  page.tick();
   page.setTime(300);
   page.setTasksState("Warm");
   page.tick();
-  assert.deepEqual(page.collect(), { metadataCacheCleanMs: 50, dataviewIndexReadyMs: 80, tasksWarmMs: 200 });
+  page.setTime(600);
+  page.end();
+  const inside = page.collect();
+  assert.deepEqual(inside.indexMilestones, { metadataCacheCleanMs: 50, dataviewIndexReadyMs: 80, tasksWarmMs: 200 });
+  assert.equal(inside.indexSignals.metadataCache.status, "ready-in-window");
+  assert.equal(inside.indexSignals.dataviewIndex.status, "ready-in-window");
 
   const readyBeforeWindow = createPage({ clean: true, dataviewReady: true, tasksState: "Warm" });
   readyBeforeWindow.install();
-  readyBeforeWindow.window.__bobPerf.windows.push({ id: "all-enabled:idle:idle:0", startMs: 100, endMs: null });
-  readyBeforeWindow.setTime(300);
+  readyBeforeWindow.setTime(100);
+  readyBeforeWindow.start();
+  readyBeforeWindow.setTime(600);
+  readyBeforeWindow.end();
   readyBeforeWindow.tick();
-  assert.deepEqual(readyBeforeWindow.collect(), { metadataCacheCleanMs: null, dataviewIndexReadyMs: null, tasksWarmMs: null });
+  const before = readyBeforeWindow.collect();
+  assert.deepEqual(before.indexMilestones, { metadataCacheCleanMs: null, dataviewIndexReadyMs: null, tasksWarmMs: null });
+  assert.equal(before.indexSignals.metadataCache.status, "ready-before-window");
+  assert.equal(before.indexSignals.dataviewIndex.status, "ready-before-window");
+
+  const betweenInstallAndWindow = createPage();
+  betweenInstallAndWindow.install();
+  betweenInstallAndWindow.setTime(50);
+  betweenInstallAndWindow.setClean(true);
+  betweenInstallAndWindow.setDataviewReady(true);
+  betweenInstallAndWindow.tick();
+  betweenInstallAndWindow.setTime(100);
+  betweenInstallAndWindow.start();
+  betweenInstallAndWindow.setTime(600);
+  betweenInstallAndWindow.end();
+  const between = betweenInstallAndWindow.collect();
+  assert.equal(between.indexSignals.metadataCache.status, "ready-before-window");
+  assert.equal(between.indexSignals.dataviewIndex.status, "ready-before-window");
 
   const atBoundary = createPage();
   atBoundary.install(500);
-  atBoundary.window.__bobPerf.windows.push({ id: "all-enabled:idle:idle:0", startMs: 100, endMs: null });
+  atBoundary.setTime(100);
+  atBoundary.start();
   atBoundary.setTime(600);
   atBoundary.setClean(true);
   atBoundary.tick();
-  assert.equal(atBoundary.collect().metadataCacheCleanMs, null, "a milestone exactly at the window end is outside the half-open interval");
+  atBoundary.end();
+  const boundary = atBoundary.collect();
+  assert.equal(boundary.indexMilestones.metadataCacheCleanMs, null, "a milestone exactly at the window end is outside the half-open interval");
+  assert.equal(boundary.indexSignals.metadataCache.status, "not-observed-ready");
+  assert.equal(boundary.indexSignals.metadataCache.observedReadyAfterWindow, true);
+
+  const missingEnd = createPage();
+  missingEnd.install();
+  missingEnd.setTime(100);
+  missingEnd.start();
+  missingEnd.setTime(300);
+  missingEnd.setClean(true);
+  missingEnd.event("resolved");
+  const incompleteWindow = missingEnd.collect();
+  assert.equal(incompleteWindow.indexSignals.windowObserved, false);
+  assert.equal(incompleteWindow.indexMilestones.metadataCacheCleanMs, null, "a missing end marker cannot turn collection time into a window boundary");
+
+  const neverReady = createPage();
+  neverReady.install();
+  neverReady.setTime(100);
+  neverReady.start();
+  neverReady.setTime(600);
+  neverReady.end();
+  assert.equal(neverReady.collect().indexSignals.dataviewIndex.status, "not-observed-ready");
+
+  const absent = createPage({ expectedPluginIds: [], dataviewPlugin: false });
+  absent.install();
+  absent.setTime(100);
+  absent.start();
+  absent.setTime(600);
+  absent.end();
+  const absentEvidence = absent.collect().indexSignals.dataviewIndex;
+  assert.equal(absentEvidence.availability, "absent");
+  assert.equal(absentEvidence.status, "absent");
+  assert.equal(absentEvidence.required, false);
+
+  const missingExpected = createPage({ dataviewPlugin: false });
+  missingExpected.install();
+  missingExpected.setTime(100);
+  missingExpected.start();
+  missingExpected.setTime(600);
+  missingExpected.end();
+  const missingEvidence = missingExpected.collect().indexSignals.dataviewIndex;
+  assert.equal(missingEvidence.availability, "unavailable");
+  assert.equal(missingEvidence.status, "unavailable");
+  assert.equal(missingEvidence.required, true);
+
+  const throwingApi = createPage();
+  throwingApi.setDataviewPlugin({ get index() { throw new Error("API fault"); } });
+  throwingApi.install();
+  throwingApi.setTime(100);
+  throwingApi.start();
+  throwingApi.setTime(600);
+  throwingApi.end();
+  assert.equal(throwingApi.collect().indexSignals.dataviewIndex.status, "unavailable");
+
+  const insufficientSettle = support.assessCompleteIndexReadiness({
+    windowObserved: true,
+    metadataCache: { status: "ready-in-window", readyInWindowMs: 591, required: true },
+    dataviewIndex: { status: "ready-before-window", required: true },
+  }, 600);
+  assert.equal(insufficientSettle.completeIndexEligible, false);
+  assert.equal(insufficientSettle.settleMs, 9);
+  assert.deepEqual(insufficientSettle.reasons, ["insufficient-settling-interval"]);
 });
 
 test("dependency setup waits until the Tasks cache holds the canonical target row", () => {

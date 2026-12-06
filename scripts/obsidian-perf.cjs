@@ -2315,7 +2315,10 @@ function makeMarkdown(report) {
   ];
   if (report.profileMode === "background-only") lines.push("Gesture coverage: not requested; this report contains one all-enabled background sample, not a gesture matrix.", "");
   for (const scenario of report.scenarios) {
-    lines.push(`## ${scenario.id}`, "", `Enabled plugins: ${scenario.enablement.enabledPluginIds.length}; loaded versions verified: ${scenario.enablement.loadedPluginIds.length}.`);
+    const enabledCount = Number.isInteger(scenario.enablement.enabledPluginCount) ? scenario.enablement.enabledPluginCount : scenario.enablement.enabledPluginIds.length;
+    const expectedCount = Number.isInteger(scenario.enablement.expectedPluginCount) ? scenario.enablement.expectedPluginCount : scenario.enablement.enabledPluginIds.length;
+    const loadedCount = Number.isInteger(scenario.enablement.loadedPluginCount) ? scenario.enablement.loadedPluginCount : scenario.enablement.loadedPluginIds.length;
+    lines.push(`## ${scenario.id}`, "", `Enabled plugins: ${enabledCount}; expected: ${expectedCount}; loaded versions verified: ${loadedCount}.`);
     if (scenario.operations.unsupported.length) lines.push(`Unsupported: ${scenario.operations.unsupported.map((item) => `${item.id} (${item.reason})`).join(", ")}.`);
     if (scenario.operations.status === "not-requested") {
       lines.push("", "Gesture measurements were not requested.");
@@ -2331,6 +2334,11 @@ function makeMarkdown(report) {
     if (scenario.startup.indexMilestones) {
       const milestone = scenario.startup.indexMilestones;
       lines.push("Index milestones relative to idle-window start (ms):", `- Metadata cache clean: ${fmt(milestone.metadataCacheCleanMs)}.`, `- Dataview index ready: ${fmt(milestone.dataviewIndexReadyMs)}.`, `- Tasks Warm: ${fmt(milestone.tasksWarmMs)}.`, "");
+    }
+    if (scenario.startup.indexReadiness) {
+      const evidence = scenario.startup.indexReadiness;
+      const signalText = Object.entries(evidence.signals || {}).map(([name, signal]) => `${name}: ${signal.status}`).join("; ");
+      lines.push(`Complete-index eligibility: ${evidence.completeIndexEligible ? "eligible" : "ineligible"}; settling interval: ${fmt(evidence.settleMs)} ms (requires ${fmt(evidence.settleRequirementMs)} ms).`, `Readiness evidence: ${signalText || "unavailable"}.`, `Eligibility reasons: ${(evidence.reasons || []).join(", ") || "none"}.`, "");
     }
     if (scenario.laneTrace) lines.push(...laneTraceMarkdown(scenario.laneTrace));
   }
@@ -2624,7 +2632,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     // collection then reports it unavailable instead of failing the profile.
     if (laneTrace) { try { await evaluate(client, laneTraceInstallScript()); } catch {} }
     const idleWindowId = `${scenarioId}:idle:idle:0`;
-    if (backgroundOnly) await evaluate(client, indexMilestoneInstallScript(idleMs, idleWindowId));
+    if (backgroundOnly) await evaluate(client, indexMilestoneInstallScript(idleMs, idleWindowId, scenario.expectedPluginIds));
     const idleProfileStartPerfMs = await evaluate(client, "performance.now()");
     await cpuProfileStart(client);
     const idleWindowStartedAt = Date.now();
@@ -2633,7 +2641,12 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     const idleWindowActualMs = Date.now() - idleWindowStartedAt;
     if (backgroundOnly) await markWindow(client, "after-idle");
     profiles.push(await cpuProfileStop(client, scenarioId, "idle", { phase: "idle", sampleIndex: 0, knownPluginIds: loadedPluginIds, scriptOwners: instrumentationScriptOwners, profileStartPerfMs: idleProfileStartPerfMs }));
-    const indexMilestones = backgroundOnly ? await evaluate(client, indexMilestoneCollectScript()) : null;
+    const indexEvidence = backgroundOnly ? await evaluate(client, indexMilestoneCollectScript()) : null;
+    const indexMilestones = backgroundOnly ? (indexEvidence && indexEvidence.indexMilestones) || { metadataCacheCleanMs: null, dataviewIndexReadyMs: null, tasksWarmMs: null } : null;
+    const indexReadiness = backgroundOnly ? {
+      signals: indexEvidence && indexEvidence.indexSignals || {},
+      ...support.assessCompleteIndexReadiness(indexEvidence && indexEvidence.indexSignals, idleWindowActualMs),
+    } : null;
     let metadataIndexWaitMs = null;
     const gesturePhase = await runGesturePhase(backgroundOnly, async () => {
       metadataIndexWaitMs = await waitForMetadataIndex(client);
@@ -2663,6 +2676,9 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
       enablement: {
         sourceEnabledPluginIds: config.sourceEnabled,
         enabledPluginIds: scenario.enabledPluginIds,
+        enabledPluginCount: scenario.enabledPluginIds.length,
+        expectedPluginCount: scenario.expectedPluginIds.length,
+        loadedPluginCount: loadedPluginIds.length,
         installedPlugins: scenario.installedPlugins,
         loadedPluginIds,
         loadedVersions: plugins.filter((plugin) => plugin.loaded).map((plugin) => ({ id: plugin.id, version: plugin.version })).sort((a, b) => a.id.localeCompare(b.id)),
@@ -2691,6 +2707,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
         idleWindowRequestedMs: idleMs,
         idleWindowActualMs,
         ...(backgroundOnly ? { indexMilestones } : {}),
+        ...(backgroundOnly ? { indexReadiness } : {}),
         startupCpuAttribution: startupProfile.attribution,
         censusReloadCpuAttribution: reloadProfile.attribution,
         idleCpuAttribution: profiles.find((profile) => profile.window === "idle")?.attribution || [],

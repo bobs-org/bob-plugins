@@ -70,6 +70,9 @@ function makeBackgroundReport(runNumber) {
   report.input.sourceChangedDuringProfile = false;
   scenario.operations = { requested: false, status: "not-requested", supported: [], unsupported: [], samplesPerOperation: null, warmupsPerOperation: null };
   scenario.measurements = { status: "not-requested", steadyState: {} };
+  scenario.enablement.enabledPluginCount = 19;
+  scenario.enablement.expectedPluginCount = 19;
+  scenario.enablement.loadedPluginCount = 19;
   scenario.startup = {
     coldProcessLaunchMs: 100 + runNumber,
     rendererReloadToPluginsReadyMs: 200 + runNumber,
@@ -79,6 +82,19 @@ function makeBackgroundReport(runNumber) {
       metadataCacheCleanMs: runNumber * 1000,
       dataviewIndexReadyMs: runNumber === 1 ? null : runNumber * 2000,
       tasksWarmMs: runNumber * 3000,
+    },
+    indexReadiness: {
+      signals: {
+        metadataCache: { availability: "available", status: "ready-before-window", required: true, readyInWindowMs: null, readyBeforeWindow: true, observedReadyAfterWindow: false, reason: null },
+        dataviewIndex: { availability: "available", status: "ready-before-window", required: true, readyInWindowMs: null, readyBeforeWindow: true, observedReadyAfterWindow: false, reason: null },
+        tasks: { availability: "available", status: "ready-before-window", required: false, readyInWindowMs: null, readyBeforeWindow: true, observedReadyAfterWindow: false, reason: null },
+        windowObserved: true,
+      },
+      completeIndexEligible: true,
+      settleMs: 65_000,
+      settleRequirementMs: 10_000,
+      requiredSignals: ["metadataCache", "dataviewIndex"],
+      reasons: [],
     },
     startupCpuAttribution: [{ selfTimeMs: 10 + runNumber }],
     censusReloadCpuAttribution: [{ selfTimeMs: 20 + runNumber }],
@@ -235,6 +251,51 @@ test("background comparison rejects incomplete, mismatched, or gesture-bearing s
   assert.throws(() => repeat.backgroundComparisonReport(control, longerAggregate), /configuration\.idleWindowMs/u);
 });
 
+test("burst scorer rejects missing readiness, short settling, and plugin-count drift", () => {
+  const makeTrace = (count, maxMs, active) => ({
+    status: active ? "active" : "unavailable", reason: active ? null : "coordinator-missing",
+    minimumRunMs: 50, droppedRuns: 0, coordinatorReplaced: false,
+    idle: {
+      longTasks: { count, maxMs },
+      laneAttributed: { count: active ? 0 : null, byLane: {} },
+      unattributed: { count: active ? 0 : null, byLane: {} },
+      laneRunCount: active ? 1 : null, lanes: {}, buckets: {}, indexPhases: {},
+    },
+    profileClock: { aligned: true },
+  });
+  const baselineReports = Array.from({ length: 5 }, (_, index) => {
+    const report = makeBackgroundReport(index + 1);
+    report.configuration.laneTrace = true;
+    report.scenarios[0].laneTrace = makeTrace(12 + index, 120 + index, false);
+    report.scenarios[0].startup.idleCpuAttribution = [{ bucket: "plugin:bob-ledger-tools", selfTimeMs: 1000 + index }];
+    return report;
+  });
+  const finalReports = Array.from({ length: 5 }, (_, index) => {
+    const report = makeBackgroundReport(index + 1);
+    report.provenance.pluginSourceSha = "candidate-sha";
+    report.configuration.laneTrace = true;
+    report.scenarios[0].laneTrace = makeTrace(10 + index, 100 + index, true);
+    report.scenarios[0].startup.idleCpuAttribution = [{ bucket: "plugin:bob-ledger-tools", selfTimeMs: 600 + index }];
+    return report;
+  });
+  const baseline = repeat.aggregateBackgroundReports(baselineReports, {});
+  const final = repeat.aggregateBackgroundReports(finalReports, {});
+  assert.equal(repeat.scoreBurstAcceptance(baseline, final).status, "passed");
+
+  const unknown = structuredClone(final);
+  unknown.samples[2].completeIndexEligible = false;
+  unknown.samples[2].indexReadiness.reasons = ["dataviewIndex-not-proven-ready"];
+  assert.equal(repeat.scoreBurstAcceptance(baseline, unknown).status, "rejected");
+
+  const unsettled = structuredClone(final);
+  unsettled.samples[1].settleMs = 9_999;
+  assert.equal(repeat.scoreBurstAcceptance(baseline, unsettled).status, "rejected");
+
+  const missingPlugin = structuredClone(final);
+  missingPlugin.samples[4].loadedPluginCount = 18;
+  assert.equal(repeat.scoreBurstAcceptance(baseline, missingPlugin).status, "rejected");
+});
+
 test("repeat cleanup reaps child processes and removes its marked private root", async (t) => {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
   await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
@@ -311,6 +372,12 @@ const UNTRACED_BACKGROUND_METRICS = [
   "startupCpu:bob-navigation-hotkeys", "idleCpu:bob-navigation-hotkeys",
   "startupCpu:task-status-cycler", "idleCpu:task-status-cycler",
 ];
+const BACKGROUND_SAMPLE_FIELDS = [
+  ...UNTRACED_BACKGROUND_METRICS.slice(0, 6),
+  "enabledPluginCount", "expectedPluginCount", "loadedPluginCount",
+  "completeIndexEligible", "settleMs", "indexReadiness",
+  ...UNTRACED_BACKGROUND_METRICS.slice(6),
+];
 
 function activeLaneTrace(runNumber) {
   return {
@@ -358,9 +425,9 @@ test("repeat CLI parses --lane-trace and documents its identity rule", () => {
 });
 
 test("traced background samples append idle and lane Long Task counts after the existing metrics", () => {
-  assert.deepEqual(Object.keys(repeat.backgroundSample(makeBackgroundReport(1), 1)).slice(1), UNTRACED_BACKGROUND_METRICS, "untraced metrics and their order are unchanged");
+  assert.deepEqual(Object.keys(repeat.backgroundSample(makeBackgroundReport(1), 1)).slice(1), BACKGROUND_SAMPLE_FIELDS, "readiness evidence follows the existing idle-window measurements");
   const traced = repeat.backgroundSample(makeTracedBackgroundReport(3), 3);
-  assert.deepEqual(Object.keys(traced).slice(1), [...UNTRACED_BACKGROUND_METRICS, "idleLongTaskCount", "laneLongTaskCount"]);
+  assert.deepEqual(Object.keys(traced).slice(1), [...BACKGROUND_SAMPLE_FIELDS, "idleLongTaskCount", "idleLongTaskMaxMs", "laneLongTaskCount"]);
   assert.equal(traced.idleLongTaskCount, 11);
   assert.equal(traced.laneLongTaskCount, 1);
   const control = repeat.backgroundSample(makeTracedBackgroundReport(3, unavailableLaneTrace), 3);

@@ -751,6 +751,61 @@ async function clickTarget(client, selector) {
   await sleep(500);
 }
 
+async function seedGapGhostFixture(client, fixture) {
+  const seeded = await client.evaluate(`(()=>{
+    const plugin=app.plugins?.plugins?.[${JSON.stringify(PLUGINS[0])}];
+    if(!plugin||typeof plugin.gapSectionStatsRequestForDay!=="function"||typeof plugin.statsCacheSet!=="function")return false;
+    const request=plugin.gapSectionStatsRequestForDay(${JSON.stringify(fixture.isoDate)});
+    if(!request||!request.key)return false;
+    plugin.statsCacheSet(request.key,{day_spans:[{
+      version:1,date:${JSON.stringify(fixture.isoDate)},state:"closed",quality:"ok",as_of:${JSON.stringify(fixture.isoDate + "T23:59:00")},
+      span:{start:"09:00",end:"10:00",minutes:60},
+      segments:[
+        {kind:"gap",start:"09:00",end:"09:30",minutes:30,notes:[{at:"09:00",text:"Synthetic anchor",line:1,start:"09:00",end:"09:30",minutes:30}]},
+        {kind:"gap",start:"09:30",end:"10:00",minutes:30,notes:[]},
+      ],
+      gap_notes:{threshold_minutes:15,noted:1,noteworthy:2,covered:[],outside:[],display:{summary:"1 of 2"}},
+      display:{span:"1h",tracked:"30m",gaps:"30m",coverage:"50%",summary:""},
+    }]});
+    window.__bobGapGhostOpen=null;
+    window.__bobGapGhostErrors=[];
+    const record=(event)=>{
+      const name=String(event?.error?.name||"");
+      const message=String(event?.error?.message||event?.message||"");
+      if(name==="RangeError"||/RangeError|block decorations may not be specified/iu.test(message))window.__bobGapGhostErrors.push("render-error");
+    };
+    window.addEventListener("error",record);
+    window.addEventListener("unhandledrejection",record);
+    plugin.gapNotesOpen=(args)=>{window.__bobGapGhostOpen=args;return Promise.resolve({ok:true})};
+    return true;
+  })()`);
+  if (!seeded) throw new Error("could not seed the synthetic day-span report for the Gaps ghost-row regression");
+}
+
+async function checkGapGhostRendering(client, fixture, expected) {
+  await scrollEditorToLine(client, "Synthetic gap anchor");
+  const evidence = await waitFor(client, `(()=>{
+    const root=app.workspace.activeLeaf?.view?.containerEl;
+    const ghost=root?.querySelector('.bob-gap-ghost[data-bob-gap-ghost-pin="0930"]');
+    const anchor=Array.from(root?.querySelectorAll('.cm-line')||[]).find((line)=>line.textContent.includes("Synthetic gap anchor"));
+    if(!ghost||!anchor)return {rendered:Boolean(ghost),placed:false};
+    const ghostRect=ghost.getBoundingClientRect(),anchorRect=anchor.getBoundingClientRect();
+    const visible=(node,rect)=>node.getClientRects().length>0&&rect.width>0&&rect.height>0&&rect.right>0&&rect.bottom>0&&rect.left<innerWidth&&rect.top<innerHeight;
+    return {rendered:visible(ghost,ghostRect),anchorVisible:visible(anchor,anchorRect),placed:ghostRect.top>=anchorRect.bottom-1};
+  })()`, (value) => value && value.rendered && value.anchorVisible && value.placed, "a visible Gaps ghost row below its source row");
+  await clickTarget(client, '.bob-gap-ghost[data-bob-gap-ghost-pin="0930"]');
+  const click = await waitFor(client, "window.__bobGapGhostOpen||null",
+    (value) => value && value.date === fixture.isoDate && value.pin === "0930", "Gaps ghost click callback");
+  const after = await client.evaluate(`(async()=>{
+    const file=app.vault.getAbstractFileByPath(${JSON.stringify(fixture.mainPath)});
+    const source=file?await app.vault.cachedRead(file):null;
+    return {sourceUnchanged:source===${JSON.stringify(expected[fixture.mainPath])},rangeErrorCount:(window.__bobGapGhostErrors||[]).length};
+  })()`);
+  if (!after.sourceUnchanged) throw new Error("Gaps ghost rendering or click changed source Markdown");
+  if (after.rangeErrorCount) throw new Error("real CodeMirror reported a RangeError while rendering Gaps ghost rows");
+  return { ...evidence, clickReceived: click.pin === "0930" && click.date === fixture.isoDate, sourceUnchanged: after.sourceUnchanged, rangeErrorCount: after.rangeErrorCount };
+}
+
 async function copyChipAction(client) {
   const current = await editorState(client);
   if (current.mode !== "source" || current.source) throw new Error("copy chip action requires Live Preview");
@@ -903,12 +958,14 @@ async function run(args) {
       const plugin=app.plugins?.plugins?.[id];
       return {id,loaded:Boolean(plugin),version:plugin?.manifest?.version||app.plugins?.manifests?.[id]?.version||null};
     })`);
+    await seedGapGhostFixture(client, fixture);
     await openNote(client, fixture.mainPath, "live");
     const initial = await waitFor(client,
       `(()=>{const leaf=app.workspace.activeLeaf;return {path:leaf?.view?.file?.path||null,lines:leaf?.view?.editor?.lineCount?.()||0,mode:leaf?.view?.getMode?.()||null}})()`,
       (value) => value.path === fixture.mainPath && value.lines >= fixtureLib.FILLER_LINES && value.mode === "source",
       "long Live Preview editor", 30_000);
     report.editor = { path: initial.path, lineCount: initial.lines, mode: "live-preview" };
+    report.gapsRendering = await checkGapGhostRendering(client, fixture, expected);
     const baseline = await snapshot(client);
     const baselineClasses = fixtureLib.snapshotSummary(baseline).classes;
     report.initialDecorationClasses = baselineClasses;
@@ -1095,6 +1152,9 @@ function selfTest() {
   if (fixture.main.split("\n").length < 2000) throw new Error("fixture must be at least 2,000 lines");
   for (const token of ["scrollTop", "getFoldOffsets", "setSelections", "minuteTickerTick", "bob-copy-chip", "bob-dep-chip", "app.vault.adapter.read"]) {
     if (!fs.readFileSync(__filename, "utf8").includes(token)) throw new Error("viewport probe is missing " + token);
+  }
+  for (const token of ["seedGapGhostFixture", "checkGapGhostRendering", "data-bob-gap-ghost-pin", "sourceUnchanged"]) {
+    if (!fs.readFileSync(__filename, "utf8").includes(token)) throw new Error("viewport probe is missing Gaps rendering coverage: " + token);
   }
   console.log("offline self-test complete (synthetic fixture and probe wiring; no Obsidian launched)");
 }

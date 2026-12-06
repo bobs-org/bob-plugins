@@ -179,6 +179,7 @@ function pluginSelfTime(rows, pluginId) {
 function backgroundSample(report, runNumber) {
   const scenario = report.scenarios[0];
   const startup = scenario.startup;
+  const enablement = scenario.enablement || {};
   const idleCpuSelfTimeMs = selfTimeTotal(startup.idleCpuAttribution);
   const actualIdleWindowMs = Number(startup.idleWindowActualMs);
   if (!Number.isFinite(actualIdleWindowMs) || actualIdleWindowMs <= 0) throw new Error(`background sample ${runNumber} has an invalid actual idle duration`);
@@ -190,6 +191,12 @@ function backgroundSample(report, runNumber) {
     censusReloadCpuSelfTimeMs: selfTimeTotal(startup.censusReloadCpuAttribution),
     idleWindowRequestedMs: Number(startup.idleWindowRequestedMs),
     idleWindowActualMs: actualIdleWindowMs,
+    enabledPluginCount: Number(enablement.enabledPluginCount),
+    expectedPluginCount: Number(enablement.expectedPluginCount),
+    loadedPluginCount: Number(enablement.loadedPluginCount),
+    completeIndexEligible: Boolean(startup.indexReadiness && startup.indexReadiness.completeIndexEligible === true),
+    settleMs: startup.indexReadiness && Number.isFinite(startup.indexReadiness.settleMs) ? Number(startup.indexReadiness.settleMs) : null,
+    indexReadiness: startup.indexReadiness || null,
     idleCpuSelfTimeMs,
     idleCpuMsPerActualSecond: Number((idleCpuSelfTimeMs / (actualIdleWindowMs / 1000)).toFixed(3)),
     longTaskCount: Number(scenario.longTasks.overall.count),
@@ -204,6 +211,7 @@ function backgroundSample(report, runNumber) {
     const trace = scenario.laneTrace;
     if (!trace || !trace.idle || !trace.idle.longTasks) throw new Error(`background sample ${runNumber} requested --lane-trace but has no lane trace`);
     sample.idleLongTaskCount = Number(trace.idle.longTasks.count);
+    sample.idleLongTaskMaxMs = Number(trace.idle.longTasks.maxMs);
     sample.laneLongTaskCount = trace.status === "active" ? Number(trace.idle.laneAttributed.count) : null;
   }
   return sample;
@@ -246,6 +254,12 @@ function assertComparableBackgroundReports(reports) {
     const milestoneNames = ["metadataCacheCleanMs", "dataviewIndexReadyMs", "tasksWarmMs"];
     if (!milestones || milestoneNames.some((name) => milestones[name] !== null && (!Number.isFinite(milestones[name]) || milestones[name] < 0 || milestones[name] >= requestedIdleMs))) {
       throw new Error(`background sample ${index + 1} has invalid index milestones`);
+    }
+    const readiness = scenario.startup.indexReadiness;
+    const enablement = scenario.enablement;
+    if (!readiness || !readiness.signals || !enablement ||
+      !Number.isInteger(enablement.enabledPluginCount) || !Number.isInteger(enablement.expectedPluginCount) || !Number.isInteger(enablement.loadedPluginCount)) {
+      throw new Error(`background sample ${index + 1} is missing sanitized readiness or plugin counts`);
     }
     backgroundSample(report, index + 1);
     const privacy = report.privacy || {};
@@ -294,6 +308,90 @@ function indexMilestoneAggregate(reports) {
       rawSamples,
     }];
   }));
+}
+
+function acceptanceReadiness(aggregate) {
+  const samples = aggregate.samples.map((sample) => {
+    const reasons = [];
+    const readiness = sample.indexReadiness;
+    const requiredSettleMs = support.INDEX_SETTLE_REQUIREMENT_MS;
+    if (!readiness || readiness.settleRequirementMs !== requiredSettleMs) reasons.push("settling-requirement-not-10-seconds");
+    if (sample.completeIndexEligible !== true) reasons.push(...((readiness && Array.isArray(readiness.reasons) ? readiness.reasons : ["complete-index-eligibility-unavailable"])));
+    if (!Number.isFinite(sample.settleMs) || sample.settleMs < requiredSettleMs) reasons.push("insufficient-settling-interval");
+    if (sample.enabledPluginCount !== 19) reasons.push("enabled-plugin-count-not-19");
+    if (sample.expectedPluginCount !== 19) reasons.push("expected-plugin-count-not-19");
+    if (sample.loadedPluginCount !== 19) reasons.push("loaded-plugin-count-not-19");
+    if (!Number.isFinite(sample.idleLongTaskCount) || !Number.isFinite(sample.idleLongTaskMaxMs)) reasons.push("idle-long-task-measurements-unavailable");
+    return {
+      run: sample.run,
+      eligible: reasons.length === 0,
+      completeIndexEligible: sample.completeIndexEligible,
+      settleMs: sample.settleMs,
+      enabledPluginCount: sample.enabledPluginCount,
+      expectedPluginCount: sample.expectedPluginCount,
+      loadedPluginCount: sample.loadedPluginCount,
+      reasons: [...new Set(reasons)],
+    };
+  });
+  return {
+    eligible: samples.length === BACKGROUND_RUNS && samples.every((sample) => sample.eligible),
+    requiredPluginCount: 19,
+    requiredSettleMs: 10_000,
+    eligibleSampleCount: samples.filter((sample) => sample.eligible).length,
+    sampleCount: samples.length,
+    samples,
+  };
+}
+
+function median(values) {
+  const sorted = values.slice().sort((a, b) => a - b);
+  if (!sorted.length || sorted.some((value) => !Number.isFinite(value))) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return Number((sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2).toFixed(3));
+}
+
+function scoreBurstAcceptance(baselineAggregate, finalAggregate) {
+  const baselineEligibility = acceptanceReadiness(baselineAggregate);
+  const finalEligibility = acceptanceReadiness(finalAggregate);
+  for (const sample of finalAggregate.samples) {
+    if (!Number.isFinite(sample.laneLongTaskCount)) {
+      const result = finalEligibility.samples.find((item) => item.run === sample.run);
+      result.eligible = false;
+      result.reasons.push("candidate-lane-trace-unavailable");
+    }
+  }
+  finalEligibility.eligibleSampleCount = finalEligibility.samples.filter((sample) => sample.eligible).length;
+  finalEligibility.eligible = finalEligibility.samples.length === BACKGROUND_RUNS && finalEligibility.samples.every((sample) => sample.eligible);
+  if (!baselineEligibility.eligible || !finalEligibility.eligible) {
+    return {
+      status: "rejected",
+      reason: "every matched sample must prove complete indexing, at least 10 seconds of settling, and 19 enabled/expected/loaded plugins",
+      baseline: baselineEligibility,
+      final: finalEligibility,
+      targets: null,
+    };
+  }
+  const baseline = baselineAggregate.samples;
+  const final = finalAggregate.samples;
+  const controlCountMedian = median(baseline.map((sample) => sample.idleLongTaskCount));
+  const controlMaxP95 = numericSummary(baseline.map((sample) => sample.idleLongTaskMaxMs)).p95;
+  const finalLaneMedian = median(final.map((sample) => sample.laneLongTaskCount));
+  const finalCountMedian = median(final.map((sample) => sample.idleLongTaskCount));
+  const finalMaxMedian = median(final.map((sample) => sample.idleLongTaskMaxMs));
+  const controlCpuMedian = median(baseline.map((sample) => sample["idleCpu:bob-ledger-tools"]));
+  const finalCpuMedian = median(final.map((sample) => sample["idleCpu:bob-ledger-tools"]));
+  const targets = {
+    laneLongTasksMedianZero: { candidate: finalLaneMedian, target: 0, pass: finalLaneMedian === 0 },
+    idleLongTaskCountWithinControlPlusTwo: { controlMedian: controlCountMedian, candidateMedian: finalCountMedian, target: controlCountMedian + 2, pass: finalCountMedian <= controlCountMedian + 2 },
+    idleLongTaskMaxAtMostControlP95: { controlP95: controlMaxP95, candidateMedian: finalMaxMedian, pass: finalMaxMedian <= controlMaxP95 },
+    ledgerToolsIdleCpuAtLeastThirtyPercentLower: { controlMedian: controlCpuMedian, candidateMedian: finalCpuMedian, maximumCandidate: Number((controlCpuMedian * 0.7).toFixed(3)), pass: finalCpuMedian <= controlCpuMedian * 0.7 },
+  };
+  return {
+    status: Object.values(targets).every((target) => target.pass) ? "passed" : "failed",
+    baseline: baselineEligibility,
+    final: finalEligibility,
+    targets,
+  };
 }
 
 // Per-lane idle-window totals across samples. A lane absent from a sample ran
@@ -367,7 +465,17 @@ function laneTraceAggregate(reports) {
 function aggregateBackgroundReports(reports, frozenInput) {
   const identity = assertComparableBackgroundReports(reports);
   const samples = reports.map((report, index) => backgroundSample(report, index + 1));
-  const metricNames = Object.keys(samples[0]).filter((name) => name !== "run");
+  const nonMetricSampleFields = new Set([
+    "run",
+    "enabledPluginCount",
+    "expectedPluginCount",
+    "loadedPluginCount",
+    "completeIndexEligible",
+    "settleMs",
+    "indexReadiness",
+    "idleLongTaskMaxMs",
+  ]);
+  const metricNames = Object.keys(samples[0]).filter((name) => !nonMetricSampleFields.has(name));
   const measurements = Object.fromEntries(metricNames.map((name) => [name, metricSummary(name, samples.map((sample) => sample[name]))]));
   const first = reports[0];
   return {
@@ -600,6 +708,7 @@ function backgroundComparisonReport(baselineAggregate, finalAggregate) {
     final: { provenance: finalAggregate.provenance, measurements: finalAggregate.measurements, samples: finalAggregate.samples },
     measurements: metrics,
     indexMilestones: { baseline: baselineAggregate.indexMilestones, final: finalAggregate.indexMilestones },
+    acceptance: scoreBurstAcceptance(baselineAggregate, finalAggregate),
     ...(baselineAggregate.laneTrace || finalAggregate.laneTrace ? { laneTrace: { baseline: baselineAggregate.laneTrace || null, final: finalAggregate.laneTrace || null } } : {}),
     operationBudgets: {
       source: "npm test deterministic gates",
@@ -633,6 +742,19 @@ function backgroundComparisonMarkdown(report) {
   ];
   for (const [name, row] of Object.entries(report.measurements)) {
     lines.push(`| ${name} | ${fmt(row.baseline.median)} | ${fmt(row.final.median)} | ${delta(row.medianDeltaPercent)} | ${fmt(row.baseline.p95)} | ${fmt(row.final.p95)} |`);
+  }
+  const acceptance = report.acceptance;
+  lines.push("", "## Burst acceptance eligibility", "", `Scorer status: ${acceptance ? acceptance.status : "unavailable"}.`);
+  if (acceptance) {
+    for (const [side, eligibility] of [["Control", acceptance.baseline], ["Candidate", acceptance.final]]) {
+      lines.push(`${side}: ${eligibility.eligibleSampleCount}/${eligibility.sampleCount} eligible; each sample requires complete index readiness, at least ${eligibility.requiredSettleMs} ms settling, and ${eligibility.requiredPluginCount} enabled/expected/loaded plugins.`);
+      for (const sample of eligibility.samples) lines.push(`- ${side} sample ${sample.run}: ${sample.eligible ? "eligible" : "ineligible"}; settle ${sample.settleMs == null ? "n/a" : sample.settleMs + " ms"}; plugins enabled/expected/loaded ${sample.enabledPluginCount}/${sample.expectedPluginCount}/${sample.loadedPluginCount}; reasons ${sample.reasons.join(", ") || "none"}.`);
+    }
+    if (acceptance.targets) {
+      lines.push("", "## Burst targets", "", "| Target | Result |", "| --- | --- |", ...Object.entries(acceptance.targets).map(([name, target]) => `| ${name} | ${target.pass ? "PASS" : "FAIL"} |`));
+    } else {
+      lines.push("", "Acceptance targets were not scored because at least one matched sample lacked required readiness or plugin evidence.");
+    }
   }
   const milestoneNames = Object.keys(report.indexMilestones.baseline);
   lines.push("", "## Index milestones (milliseconds from idle-window start)", "", "| Milestone | Baseline median | Baseline p95 | Baseline samples inside window | Final median | Final p95 | Final samples inside window |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
@@ -1233,6 +1355,7 @@ module.exports = {
   BACKGROUND_IDLE_MS,
   BACKGROUND_COMPARISON_FIELDS,
   BACKGROUND_RUNS,
+  acceptanceReadiness,
   HELP,
   IDENTITY_FIELDS,
   MATCHED_GESTURE_FIELDS,
@@ -1262,6 +1385,7 @@ module.exports = {
   parseArgs,
   pluginSelfTime,
   publishedReportNames,
+  scoreBurstAcceptance,
   stopChild,
   waitForStableLoad,
 };

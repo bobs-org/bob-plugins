@@ -452,6 +452,7 @@ const SUBSYSTEM_MANAGED_EXTRA_IDS = Object.freeze(["block-id-prompt", "task-stat
 // idle window start marker. A larger gap means the CPU samples cannot be
 // trusted inside Long Task intervals.
 const PROFILE_CLOCK_ALIGNMENT_TOLERANCE_MS = 2000;
+const INDEX_SETTLE_REQUIREMENT_MS = 10_000;
 
 function sanitizeSubsystemOwner(value) {
   return typeof value === "string" && SUBSYSTEM_OWNER_PATTERN.test(value) ? value : null;
@@ -863,6 +864,41 @@ function incompleteInstrumentation(coverage) {
   return names.filter((name) => !coverage || coverage[name] !== true);
 }
 
+// Complete-index eligibility is based on affirmative runtime API evidence.
+// A null legacy milestone cannot distinguish readiness before sampling from a
+// missing signal, so it never qualifies a sample on its own.
+function assessCompleteIndexReadiness(indexSignals, idleWindowActualMs, settleRequirementMs = INDEX_SETTLE_REQUIREMENT_MS) {
+  const signals = indexSignals && typeof indexSignals === "object" ? indexSignals : {};
+  const required = ["metadataCache", ...(signals.dataviewIndex && signals.dataviewIndex.required === true ? ["dataviewIndex"] : [])];
+  const reasons = [];
+  if (signals.windowObserved !== true) reasons.push("idle-window-boundaries-unavailable");
+  let latestReadyMs = 0;
+  for (const name of required) {
+    const signal = signals[name];
+    if (!signal || (signal.status !== "ready-before-window" && signal.status !== "ready-in-window")) {
+      reasons.push(`${name}-not-proven-ready`);
+      continue;
+    }
+    if (signal.status === "ready-in-window") {
+      if (!Number.isFinite(signal.readyInWindowMs) || signal.readyInWindowMs < 0) reasons.push(`${name}-transition-time-unavailable`);
+      else latestReadyMs = Math.max(latestReadyMs, signal.readyInWindowMs);
+    }
+  }
+  const actual = Number(idleWindowActualMs);
+  const settleMs = Number.isFinite(actual) && actual >= 0 && reasons.length === 0
+    ? Number(Math.max(0, actual - latestReadyMs).toFixed(3))
+    : null;
+  if (settleMs === null) reasons.push("settling-interval-unavailable");
+  else if (settleMs < settleRequirementMs) reasons.push("insufficient-settling-interval");
+  return {
+    completeIndexEligible: reasons.length === 0,
+    settleMs,
+    settleRequirementMs,
+    requiredSignals: required,
+    reasons,
+  };
+}
+
 function hashFiles(root, predicate = () => true) {
   const hash = crypto.createHash("sha256");
   const files = walkRegularFiles(root).filter((file) => predicate(file.relative)).sort((a, b) => a.relative.localeCompare(b.relative));
@@ -1053,6 +1089,8 @@ module.exports = {
   walkRegularFiles,
   writeSyntheticVault,
   PROFILE_CLOCK_ALIGNMENT_TOLERANCE_MS,
+  INDEX_SETTLE_REQUIREMENT_MS,
+  assessCompleteIndexReadiness,
   SUBSYSTEM_ANONYMOUS,
   SUBSYSTEM_FUNCTION_PATTERN,
   SUBSYSTEM_MANAGED_EXTRA_IDS,

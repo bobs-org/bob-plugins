@@ -435,66 +435,70 @@ function laneTraceCollectScript() {
 // installed before the window starts so readiness reached during startup is
 // not misreported as an in-window milestone. The renderer stores only elapsed
 // milliseconds and nulls; no vault data is inspected or retained.
-function indexMilestoneInstallScript(idleMs, windowId) {
-  const duration = Number(idleMs);
+function indexMilestoneInstallScript(idleMs, windowId, expectedPluginIds = []) {
   const idleWindowId = String(windowId || "all-enabled:idle:idle:0");
+  const expected = Array.isArray(expectedPluginIds) ? expectedPluginIds.filter((id) => typeof id === "string") : [];
   return `(() => {
     const state=window.__bobPerf;
     if(!state) return {status:"unavailable",reason:"profiler-state-missing"};
     if(state.__bobPerfIndexMilestones) return {status:"active",reason:null};
-    const limit=${JSON.stringify(duration)};
     const target=${JSON.stringify(idleWindowId)};
     const milestones={metadataCacheCleanMs:null,dataviewIndexReadyMs:null,tasksWarmMs:null};
-    const seen={metadataCacheClean:false,dataviewIndexReady:false,tasksWarm:false};
+    const readyAt={metadataCache:null,dataviewIndex:null,tasks:null};
     const app=window.app;
     const cache=app&&app.metadataCache;
     const plugins=app&&app.plugins&&app.plugins.plugins||{};
-    const dataview=plugins.dataview||null;
-    const dataviewIndex=dataview&&dataview.index||null;
-    const tasksPlugin=plugins["obsidian-tasks-plugin"]||null;
-    const tasksApi=[tasksPlugin&&tasksPlugin.apiV1,tasksPlugin&&tasksPlugin.api,tasksPlugin].find((api)=>api&&typeof api.getState==="function")||null;
-    const clean=()=>{
-      if(!cache) return false;
-      try { return typeof cache.isCacheClean==="function"?cache.isCacheClean()===true:cache.inProgressTaskCount===0; }
-      catch { return false; }
+    const expectedPlugins=new Set(${JSON.stringify(expected)});
+    const metadata=()=>{
+      if(!cache) return {availability:"unavailable",ready:false,reason:"metadata-cache-missing"};
+      try {
+        if(typeof cache.isCacheClean==="function") return {availability:"available",ready:cache.isCacheClean()===true,reason:null};
+        if(typeof cache.inProgressTaskCount==="number") return {availability:"available",ready:cache.inProgressTaskCount===0,reason:null};
+        return {availability:"unavailable",ready:false,reason:"clean-signal-missing"};
+      } catch { return {availability:"unavailable",ready:false,reason:"clean-signal-throws"}; }
     };
-    const dataviewReady=()=>{
-      try { return Boolean(dataviewIndex&&dataviewIndex.initialized===true); }
-      catch { return false; }
+    const dataview=()=>{
+      const plugin=plugins.dataview||null;
+      if(!plugin) return expectedPlugins.has("dataview")
+        ? {availability:"unavailable",ready:false,reason:"expected-plugin-not-loaded"}
+        : {availability:"absent",ready:false,reason:null};
+      try {
+        const index=plugin.index;
+        if(!index||typeof index!=="object") return {availability:"unavailable",ready:false,reason:"index-api-missing"};
+        if(typeof index.initialized!=="boolean") return {availability:"unavailable",ready:false,reason:"initialized-signal-missing"};
+        return {availability:"available",ready:index.initialized===true,reason:null};
+      } catch { return {availability:"unavailable",ready:false,reason:"index-api-throws"}; }
     };
-    const tasksWarm=()=>{
-      try { return Boolean(tasksApi&&tasksApi.getState()==="Warm"); }
-      catch { return false; }
+    const tasks=()=>{
+      const plugin=plugins["obsidian-tasks-plugin"]||null;
+      if(!plugin) return expectedPlugins.has("obsidian-tasks-plugin")
+        ? {availability:"unavailable",ready:false,reason:"expected-plugin-not-loaded"}
+        : {availability:"absent",ready:false,reason:null};
+      try {
+        const api=[plugin.apiV1,plugin.api,plugin].find((candidate)=>candidate&&typeof candidate.getState==="function")||null;
+        if(!api) return {availability:"unavailable",ready:false,reason:"state-api-missing"};
+        const value=api.getState();
+        if(typeof value!=="string") return {availability:"unavailable",ready:false,reason:"state-signal-invalid"};
+        return {availability:"available",ready:value==="Warm",reason:null};
+      } catch { return {availability:"unavailable",ready:false,reason:"state-api-throws"}; }
     };
-    // These values may already be ready when monitoring begins. In that case
-    // their transition predates the idle window and the report must keep null.
-    seen.metadataCacheClean=clean();
-    seen.dataviewIndexReady=dataviewReady();
-    seen.tasksWarm=tasksWarm();
-    const mark=(name,key,ready)=>{
-      if(seen[name]||!ready) return;
-      seen[name]=true;
-      let idle=null;
-      for(let i=state.windows.length-1;i>=0;i--){if(state.windows[i]&&state.windows[i].id===target){idle=state.windows[i];break;}}
+    const probes={metadataCache:metadata,dataviewIndex:dataview,tasks:tasks};
+    const keys={metadataCache:"metadataCacheCleanMs",dataviewIndex:"dataviewIndexReadyMs",tasks:"tasksWarmMs"};
+    const observe=()=>{
       const now=performance.now();
-      if(idle&&Number.isFinite(Number(idle.startMs))){
-        const elapsed=now-Number(idle.startMs);
-        if(elapsed>=0&&elapsed<limit) milestones[key]=Number(elapsed.toFixed(3));
+      for(const [name,read] of Object.entries(probes)){
+        let result;
+        try { result=read(); } catch { result={availability:"unavailable",ready:false,reason:"probe-throws"}; }
+        if(result&&result.availability==="available"&&result.ready===true&&readyAt[name]===null) readyAt[name]=now;
       }
     };
+    observe();
     const refs=[];
     if(cache&&typeof cache.on==="function"){
-      try { refs.push([cache,cache.on("resolved",()=>mark("metadataCacheClean","metadataCacheCleanMs",clean()))]); } catch {}
-      if(dataview){
-        try { refs.push([cache,cache.on("dataview:index-ready",()=>mark("dataviewIndexReady","dataviewIndexReadyMs",true))]); } catch {}
-      }
+      try { refs.push([cache,cache.on("resolved",observe)]); } catch {}
     }
-    const timer=window.setInterval(()=>{
-      mark("metadataCacheClean","metadataCacheCleanMs",clean());
-      mark("dataviewIndexReady","dataviewIndexReadyMs",dataviewReady());
-      mark("tasksWarm","tasksWarmMs",tasksWarm());
-    },200);
-    const tracker={milestones,timer,refs};
+    const timer=window.setInterval(observe,200);
+    const tracker={milestones,readyAt,probes,keys,timer,refs,target,expectedDataview:expectedPlugins.has("dataview")};
     state.__bobPerfIndexMilestones=tracker;
     return {status:"active",reason:null};
   })()`;
@@ -504,15 +508,39 @@ function indexMilestoneCollectScript() {
   return `(() => {
     const state=window.__bobPerf;
     const tracker=state&&state.__bobPerfIndexMilestones;
-    if(!tracker) return {metadataCacheCleanMs:null,dataviewIndexReadyMs:null,tasksWarmMs:null};
+    if(!tracker) return {
+      indexMilestones:{metadataCacheCleanMs:null,dataviewIndexReadyMs:null,tasksWarmMs:null},
+      indexSignals:{metadataCache:{availability:"unavailable",status:"unavailable",required:true,readyBeforeWindow:false,observedReadyAfterWindow:false},dataviewIndex:{availability:"unavailable",status:"unavailable",required:false,readyBeforeWindow:false,observedReadyAfterWindow:false},tasks:{availability:"unavailable",status:"unavailable",required:false,readyBeforeWindow:false,observedReadyAfterWindow:false},windowObserved:false},
+    };
     try { window.clearInterval(tracker.timer); } catch {}
     for(const [emitter,ref] of tracker.refs||[]){try{if(emitter&&typeof emitter.offref==="function") emitter.offref(ref);}catch{}}
+    let idle=null;
+    for(let i=(state.windows||[]).length-1;i>=0;i--){if(state.windows[i]&&state.windows[i].id===tracker.target){idle=state.windows[i];break;}}
+    const start=idle&&idle.startMs!==null&&idle.startMs!==undefined&&Number.isFinite(Number(idle.startMs))?Number(idle.startMs):null;
+    const end=idle&&idle.endMs!==null&&idle.endMs!==undefined&&Number.isFinite(Number(idle.endMs))?Number(idle.endMs):null;
+    const windowObserved=start!==null&&end!==null&&end>=start;
+    const signals={};
+    for(const [name,read] of Object.entries(tracker.probes||{})){
+      let current;
+      try { current=read(); } catch { current={availability:"unavailable",ready:false,reason:"probe-throws"}; }
+      const first=tracker.readyAt[name];
+      const ready=Number.isFinite(first)?first:null;
+      const required=name==="metadataCache"||(name==="dataviewIndex"&&tracker.expectedDataview===true);
+      let status=current.availability;
+      let inWindowMs=null;
+      let readyBeforeWindow=false;
+      let observedReadyAfterWindow=false;
+      if(current.availability==="available"){
+        if(ready===null){status="not-observed-ready";}
+        else if(start!==null&&ready<start){status="ready-before-window";readyBeforeWindow=true;}
+        else if(windowObserved&&ready>=start&&ready<end){status="ready-in-window";inWindowMs=Number((ready-start).toFixed(3));}
+        else {status="not-observed-ready";observedReadyAfterWindow=end!==null&&ready>=end;}
+      }
+      signals[name]={availability:current.availability,status,required,readyInWindowMs:inWindowMs,readyBeforeWindow,observedReadyAfterWindow,reason:current.reason||null};
+      if(inWindowMs!==null) tracker.milestones[tracker.keys[name]]=inWindowMs;
+    }
     state.__bobPerfIndexMilestones=null;
-    return {
-      metadataCacheCleanMs:tracker.milestones.metadataCacheCleanMs,
-      dataviewIndexReadyMs:tracker.milestones.dataviewIndexReadyMs,
-      tasksWarmMs:tracker.milestones.tasksWarmMs,
-    };
+    return {indexMilestones:tracker.milestones,indexSignals:{...signals,windowObserved}};
   })()`;
 }
 

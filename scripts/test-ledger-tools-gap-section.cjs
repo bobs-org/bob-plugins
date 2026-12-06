@@ -28,6 +28,9 @@ class TestRangeSetBuilder {
 }
 const testEditorInfoField = { name: "test-editor-info" };
 const testLivePreviewField = { name: "test-live-preview" };
+const testStateField = {
+  define: (config) => ({ kind: "state-field", config }),
+};
 const testDecoration = (kind, spec = {}) => ({ kind, ...spec });
 const testDecorationApi = {
   none: { kind: "none" },
@@ -58,11 +61,15 @@ Module._load = function loadGapSectionObsidian(request, parent, isMain) {
     return {
       Prec: { highest: (value) => value },
       RangeSetBuilder: TestRangeSetBuilder,
+      StateField: testStateField,
     };
   }
   if (request === "@codemirror/view") {
     return {
-      EditorView: { updateListener: { of: (listener) => ({ listener }) } },
+      EditorView: {
+        updateListener: { of: (listener) => ({ listener }) },
+        decorations: { from: (field, get) => ({ kind: "decorations-from", field, get }) },
+      },
       keymap: { of: (value) => value },
       ViewPlugin: testViewPlugin,
       Decoration: testDecorationApi,
@@ -592,6 +599,16 @@ test("Live Preview rebuilds at the caret boundary and on document edits", () => 
   };
   const extension = plugin.createGapSectionPaintExtension();
   assert.ok(extension && extension.cls);
+  let registeredExtension = null;
+  plugin.registerEditorExtension = (value) => { registeredExtension = value; };
+  plugin.register = () => {};
+  plugin.setupGapSectionFreshness = () => {};
+  plugin.setupGapSectionPaint();
+  assert.ok(Array.isArray(registeredExtension), "ghost StateField and inline paint extension are registered together");
+  assert.equal(registeredExtension[0].kind, "state-field");
+  assert.equal(registeredExtension[1].cls.name, extension.cls.name);
+  const decorationsProvider = registeredExtension[0].config.provide(registeredExtension[0]);
+  assert.equal(decorationsProvider.kind, "decorations-from", "block-capable decorations are provided by the StateField");
   const doc = Text.of(["## Gaps", "- **0935** chill", "body"]);
   const stateFor = (stateDoc, head) => ({
     doc: stateDoc,

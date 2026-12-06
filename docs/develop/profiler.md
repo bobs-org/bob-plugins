@@ -69,11 +69,18 @@ state that gesture coverage was not requested, and contain no three-scenario ges
 matrix. For both profile modes, `startup.idleWindowRequestedMs` records the requested
 duration and `startup.idleWindowActualMs` records the elapsed sampling window;
 `startup.idleWindowMs` remains the requested duration for existing consumers.
-Background-only samples also record `startup.indexMilestones`, with idle-window-relative
-times for metadata-cache clean, Dataview index ready, and Tasks Warm. A milestone is
-`null` when its readiness transition happened before the window, the plugin does not
-expose that signal, or readiness did not occur before the window ended. Metadata cache
-clean is observed from the pre-window `resolved` listener and a 200 ms readiness poll.
+Background-only samples keep `startup.indexMilestones` as numeric-or-null times for
+metadata-cache clean, Dataview index ready, and Tasks Warm. Additive
+`startup.indexReadiness` evidence labels each signal `ready-before-window`,
+`ready-in-window`, `not-observed-ready`, `absent`, or `unavailable`; it records the
+installation-to-window-start interval explicitly. Readiness comes from the running
+plugin API. A missing or throwing API is unavailable, never ready. A transition exactly
+at the half-open window end is outside the window. Metadata cache clean and an installed
+Dataview index must be affirmatively ready for complete-index eligibility; Tasks Warm
+remains informational. The report gives eligibility and its settling interval. The
+matched burst scorer rejects any unknown or late signal, less than 10 seconds of
+settling, or sample without 19 enabled, expected, and loaded plugins. The metadata
+`resolved` hook and 200 ms poll are disposed after collection.
 
 `--lane-trace` attributes idle Long Tasks to `bob-ledger-tools` burst-refresh lanes
 from outside the plugin; it works with and without `--background-only`. After the

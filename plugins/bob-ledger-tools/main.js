@@ -204805,7 +204805,8 @@ class BobLedgerToolsGapSectionPaintMixin {
         extension &&
         typeof this.registerEditorExtension === "function"
       ) {
-        this.registerEditorExtension(extension);
+        const ghostField = gapSectionCreateGhostStateField(this);
+        this.registerEditorExtension(ghostField ? [ghostField, extension] : extension);
       }
       if (typeof this.register === "function") {
         this.register(() => this.teardownGapSectionPaint());
@@ -205444,12 +205445,12 @@ class BobLedgerToolsGapSectionPaintMixin {
           continue;
         }
       }
-      // Ghost rows: one block widget after the last row (or the heading
-      // when the section holds no rows yet). Decoration only — clicking
-      // opens the card, never writes.
+      // The StateField owns block ghost rows. Keep this viewport check for
+      // freshness scheduling, but never provide a block decoration here:
+      // CodeMirror rejects block decorations from a ViewPlugin.
       try {
         const ghosts = sectionPaint.ghosts;
-        if (ghosts.length > 0 && typeof WidgetType === "function") {
+        if (ghosts.length > 0) {
           let anchor = lastRowLine;
           if (!anchor && Number.isInteger(model.headerNumber)) {
             try {
@@ -205460,58 +205461,6 @@ class BobLedgerToolsGapSectionPaintMixin {
           }
           if (anchor && inRange(anchor.from)) {
             if (pluginState) pluginState.rowsInViewport = true;
-            const date = model.noteDate;
-            const ghostKey = ghosts
-              .map((ghost) => ghost.pin + ":" + ghost.minutes)
-              .join(",");
-            const widget = new (class extends WidgetType {
-              constructor() {
-                super();
-                this.key = "gap-ghosts|" + date + "|" + ghostKey;
-              }
-              eq(other) {
-                return Boolean(other && other.key === this.key);
-              }
-              toDOM() {
-                const host =
-                  typeof document !== "undefined" && document
-                    ? document.createElement("div")
-                    : null;
-                if (!host) {
-                  return null;
-                }
-                host.setAttribute("class", "bob-gap-ghosts");
-                for (const ghost of ghosts) {
-                  try {
-                    const node = buildGapSectionGhostElement(
-                      typeof document !== "undefined"
-                        ? document
-                        : null,
-                      ghost,
-                      ({ pin }) =>
-                        self.gapSectionOpenGhost(date, pin),
-                    );
-                    if (
-                      node &&
-                      typeof host.appendChild === "function"
-                    ) {
-                      host.appendChild(node);
-                    }
-                  } catch (error) {
-                    continue;
-                  }
-                }
-                return host;
-              }
-              ignoreEvent() {
-                return false;
-              }
-            })();
-            builder.add(
-              anchor.to,
-              anchor.to,
-              Decoration.widget({ widget, side: 1, block: true }),
-            );
           }
         }
       } catch (error) {
@@ -205568,6 +205517,114 @@ class BobLedgerToolsGapSectionPaintMixin {
     } catch (error) {
       // Editor refresh is best-effort.
     }
+  }
+}
+
+function gapSectionCreateGhostStateField(plugin) {
+  try {
+    if (!StateField || typeof StateField.define !== "function") return null;
+    if (!EditorView || !EditorView.decorations || typeof EditorView.decorations.from !== "function") return null;
+    return StateField.define({
+      create: (state) => gapSectionGhostDecorations(plugin, state),
+      update: (current, transaction) => {
+        try {
+          if (transaction.docChanged) return gapSectionGhostDecorations(plugin, transaction.state);
+          const refresh = ensureSnoozeMarksRefresh();
+          for (const effect of transaction.effects || []) {
+            if (effect === refresh || (refresh && effect && typeof effect.is === "function" && effect.is(refresh))) {
+              return gapSectionGhostDecorations(plugin, transaction.state);
+            }
+          }
+          for (const field of [editorLivePreviewField, editorInfoField]) {
+            if (!field) continue;
+            try {
+              if (transaction.startState.field(field) !== transaction.state.field(field)) {
+                return gapSectionGhostDecorations(plugin, transaction.state);
+              }
+            } catch (error) {
+              // Obsidian fields may be absent during initial setup.
+            }
+          }
+        } catch (error) {
+          return gapSectionGhostDecorations(plugin, transaction && transaction.state);
+        }
+        return current;
+      },
+      provide: (field) => EditorView.decorations.from(field, (value) => value || Decoration.none),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+function gapSectionGhostDecorations(plugin, state) {
+  try {
+    if (!Decoration || !RangeSetBuilder || typeof WidgetType !== "function" || !state || !state.doc) return Decoration && Decoration.none;
+    if (!state.field(editorLivePreviewField)) return Decoration.none;
+    const info = state.field(editorInfoField);
+    const sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
+    if (!sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) return Decoration.none;
+    let text = "";
+    try {
+      const facts = editorDocumentFacts(state.doc);
+      text = facts ? facts.text() : state.doc.toString();
+    } catch (error) {
+      text = state.doc.toString();
+    }
+    const model = plugin.gapSectionClassify(sourcePath, String(text || "").replace(/\r\n/g, "\n"));
+    if (!model || !Array.isArray(model.rows)) return Decoration.none;
+    const sectionPaint = gapSectionPaintModel({
+      rows: model.rows,
+      ribbon: model.ribbon,
+      decoded: model.decoded,
+      nowMinute: plugin.gapSectionNowMinute(),
+      fetchedAt: model.fetchedAt,
+    });
+    if (!sectionPaint.ghosts.length) return Decoration.none;
+    let anchor = null;
+    const painted = Array.from(sectionPaint.paints.entries()).sort((left, right) => right[0] - left[0]);
+    for (const [lineNumber, paint] of painted) {
+      if (!paint || paint.tone === "none") continue;
+      try {
+        anchor = state.doc.line(lineNumber);
+        break;
+      } catch (error) {
+        // A stale row line does not prevent later rows from anchoring.
+      }
+    }
+    if (!anchor && Number.isInteger(model.headerNumber)) {
+      try { anchor = state.doc.line(model.headerNumber); } catch (error) { anchor = null; }
+    }
+    if (!anchor) return Decoration.none;
+    const date = model.noteDate || "";
+    const ghostKey = sectionPaint.ghosts.map((ghost) => ghost.pin + ":" + ghost.minutes).join(",");
+    const widget = new (class extends WidgetType {
+      constructor() {
+        super();
+        this.key = "gap-ghosts|" + date + "|" + ghostKey;
+      }
+      eq(other) { return Boolean(other && other.key === this.key); }
+      toDOM() {
+        const host = typeof document !== "undefined" && document ? document.createElement("div") : null;
+        if (!host) return null;
+        host.setAttribute("class", "bob-gap-ghosts");
+        for (const ghost of sectionPaint.ghosts) {
+          try {
+            const node = buildGapSectionGhostElement(document, ghost, ({ pin }) => plugin.gapSectionOpenGhost(date, pin));
+            if (node && typeof host.appendChild === "function") host.appendChild(node);
+          } catch (error) {
+            continue;
+          }
+        }
+        return host;
+      }
+      ignoreEvent() { return false; }
+    })();
+    const builder = new RangeSetBuilder();
+    builder.add(anchor.to, anchor.to, Decoration.widget({ widget, side: 1, block: true }));
+    return builder.finish();
+  } catch (error) {
+    return Decoration && Decoration.none;
   }
 }
 // ---- src/278f-plugin-gap-section-paint-reading.js ----

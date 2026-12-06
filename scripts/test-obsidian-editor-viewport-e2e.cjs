@@ -33,6 +33,8 @@ test("viewport fixture uses canonical daily and bank notes and carries each prob
     "copy: viewport synthetic payload",
     "run: bob version",
     "## Events",
+    "## Gaps",
+    "Synthetic gap anchor",
     "## Pomodoros",
   ]) assert.ok(fixture.main.includes(token), "fixture is missing " + token);
   assert.match(fixture.bank, /\$12\.00 Synthetic bank row/);

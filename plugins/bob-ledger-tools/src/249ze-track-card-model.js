@@ -1,8 +1,5 @@
-// Track Card model (bob-cli-tz track_card): pure presentation input for one
-// stored track page. The shell is local-first — title, kicker, tally, and
-// rail come from the note frontmatter plus the cached album report item —
-// and never spawns bob or writes the vault. The host makes species and
-// capability decisions; the model only shapes an eligible track.
+// Track Card model (bob-cli-tz track_card): local-first presentation input
+// for one eligible page, with no bob spawn or vault write.
 const TRACK_CARD_KIND = "track";
 const TRACK_CARD_CAPABILITY = "album_tracks_v1";
 // Every stored frontmatter key on a track page is bob-owned and read-only.
@@ -16,9 +13,9 @@ const TRACK_CARD_MANAGED_KEYS = Object.freeze({
   title: true,
   aliases: true,
   summary: true,
+  section_numbers: true,
 });
 const TRACK_CARD_DESCRIPTIONS_CAPABILITY = "album_choice_descriptions_v1";
-
 // One album-schema choice entry read from album frontmatter (`record.fields.*.values`):
 // a plain label string, or the mapping form `{label, parent, description}` from
 // the subtrack outline. Delegates to `albumChoiceEntry` so mapping-form
@@ -889,8 +886,9 @@ function trackCardMemberLinkKind(target) {
   }
 }
 
-function trackCardMemberRows(headings, links = []) {
+function trackCardMemberRows(headings, links = [], frontmatter = null) {
   try {
+    const numberedPage = trackCardNumberingEnabled(frontmatter);
     const list = Array.isArray(headings) ? headings : [];
     const ordered = list.slice().sort((left, right) => {
       const leftLine = (() => {
@@ -957,8 +955,15 @@ function trackCardMemberRows(headings, links = []) {
       }
       const firstLink = linkEntries.find((entry) => entry.line > line && entry.line < nextLine) || null;
       const kind = firstLink ? trackCardMemberLinkKind(firstLink.target) : "record";
+      const strictKind = numberedPage ? trackCardStrictHeadingKind(heading, ordered, links) : "body";
+      const number = numberedPage && (strictKind === "section" || strictKind === "record")
+        ? trackCardSectionNumber(text)
+        : null;
+      const title = numberedPage && (strictKind === "section" || strictKind === "record")
+        ? trackCardDenumber(text)
+        : text;
       const depth = kind === "section" ? Math.max(0, level - 1) : Math.max(0, level - 2);
-      const titleKey = `${level}:${text.toLocaleLowerCase()}`;
+      const titleKey = `${level}:${title.toLocaleLowerCase()}`;
       const occurrence = (occurrences.get(titleKey) || 0) + 1;
       occurrences.set(titleKey, occurrence);
       const headingIndex = headingIndices.get(level) || 0;
@@ -966,17 +971,18 @@ function trackCardMemberRows(headings, links = []) {
       let linkText = "";
       if (kind === "record") {
         const source = typeof trackCardOpenRecordTarget === "function"
-          ? trackCardOpenRecordTarget(ordered, links, line)
+          ? trackCardOpenRecordTarget(ordered, links, line, frontmatter)
           : null;
         linkText = source && typeof source.linkText === "string" ? source.linkText : "";
         if (!linkText && firstLink) {
-          linkText = `${firstLink.target.split("#")[0]}#${text}`;
+          linkText = `${firstLink.target.split("#")[0]}#${title}`;
         }
       } else if (firstLink) {
         linkText = firstLink.target.split("#")[0].split("^")[0].trim();
       }
       rows.push(Object.freeze({
-        title: text,
+        title,
+        number,
         line,
         level,
         depth,

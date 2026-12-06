@@ -34,7 +34,7 @@ function trackCardSectionLinkTarget(target) {
   }
 }
 
-function trackCardOpenRecordTarget(headings, links, cursorLine) {
+function trackCardOpenRecordTarget(headings, links, cursorLine, frontmatter = null) {
   try {
     const ordered = (Array.isArray(headings) ? headings : [])
       .filter((heading) => heading && Number.isInteger(Number(heading.level))
@@ -60,6 +60,18 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
       return trackCardSectionLinkTarget(first.link) ? "section" : "record";
     };
     const kinds = ordered.map((_, index) => headingKind(index));
+    const numberedPage = typeof trackCardNumberingEnabled === "function"
+      && trackCardNumberingEnabled(frontmatter);
+    const displayedHeading = (heading) => {
+      const strictKind = numberedPage && typeof trackCardStrictHeadingKind === "function"
+        ? trackCardStrictHeadingKind(heading, ordered, links)
+        : "body";
+      const raw = String(heading?.heading || "").trim();
+      return numberedPage && (strictKind === "section" || strictKind === "record")
+        && typeof trackCardDenumber === "function"
+        ? trackCardDenumber(raw)
+        : raw;
+    };
     const recordIndices = ordered
       .map((_, index) => index)
       .filter((index) => kinds[index] === "record");
@@ -125,7 +137,7 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
     }
     if (!ownLink || trackCardSectionLinkTarget(ownLink.link)) return null;
     const targetPath = String(ownLink.link || "").trim().replace(/#.*$/, "").replace(/\^.*$/, "");
-    const headingText = String(targetHeading?.heading || "").trim();
+    const headingText = displayedHeading(targetHeading);
     // The label is the enclosing H2 record/section title, as before for flat pages.
     let labelHeading = targetHeading;
     for (let scan = targetIndex; scan >= 0; scan -= 1) {
@@ -134,7 +146,7 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
         break;
       }
     }
-    const label = String(labelHeading?.heading || "").trim();
+    const label = displayedHeading(labelHeading);
     if (!targetPath || !headingText || !label) return null;
     const sourceLevel = Number(targetHeading.level) === 2 ? 1 : Number(targetHeading.level) - 1;
     return Object.freeze({
@@ -349,7 +361,7 @@ class BobLedgerToolsTrackCardUxMixin {
       } else if (Number.isInteger(position)) {
         line = position;
       }
-      return trackCardOpenRecordTarget(cache?.headings, cache?.links, line);
+      return trackCardOpenRecordTarget(cache?.headings, cache?.links, line, this.trackCardFrontmatter?.(trackCardPath(path)));
     } catch (_) {
       return null;
     }
@@ -368,9 +380,9 @@ class BobLedgerToolsTrackCardUxMixin {
     }
   }
 
-  trackCardFirstRecordTarget(cache) {
+  trackCardFirstRecordTarget(cache, frontmatter = null) {
     try {
-      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, 0);
+      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, 0, frontmatter);
       // Cursor at line 0 already resolves to the first section when one
       // exists, so this is the first-record fallback for cursors outside
       // any record section.
@@ -400,9 +412,10 @@ class BobLedgerToolsTrackCardUxMixin {
     } catch (_) {}
     try {
       const cache = this.app?.metadataCache?.getFileCache?.(view.file);
-      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, line);
+      const frontmatter = this.trackCardFrontmatter?.(sourcePath);
+      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, line, frontmatter);
       if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
-      const first = this.trackCardFirstRecordTarget(cache);
+      const first = this.trackCardFirstRecordTarget(cache, frontmatter);
       if (first && await this.trackCardOpenTarget(first, sourcePath, event)) return true;
     } catch (_) {}
     new Notice("No record section at this location");
@@ -419,6 +432,7 @@ class BobLedgerToolsTrackCardUxMixin {
     try {
       const file = this.app?.vault?.getAbstractFileByPath?.(sourcePath);
       const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+      const frontmatter = this.trackCardFrontmatter?.(sourcePath);
       const atCursor = typeof this.trackCardOpenTargetFor === "function"
         ? this.trackCardOpenTargetFor(sourcePath, null)
         : null;
@@ -426,7 +440,7 @@ class BobLedgerToolsTrackCardUxMixin {
       // the cursor is outside any record section it still yields the first
       // section via line 0, so prefer it and fall back to the explicit first
       // record only when the cursor lookup has no cache.
-      const target = atCursor || this.trackCardFirstRecordTarget(cache);
+      const target = atCursor || this.trackCardFirstRecordTarget(cache, frontmatter);
       if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
     } catch (_) {}
     new Notice("No record section at this location");

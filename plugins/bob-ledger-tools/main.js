@@ -138025,11 +138025,8 @@ class BobLedgerToolsRootCardFootMixin {
   }
 }
 // ---- src/249ze-track-card-model.js ----
-// Track Card model (bob-cli-tz track_card): pure presentation input for one
-// stored track page. The shell is local-first — title, kicker, tally, and
-// rail come from the note frontmatter plus the cached album report item —
-// and never spawns bob or writes the vault. The host makes species and
-// capability decisions; the model only shapes an eligible track.
+// Track Card model (bob-cli-tz track_card): local-first presentation input
+// for one eligible page, with no bob spawn or vault write.
 const TRACK_CARD_KIND = "track";
 const TRACK_CARD_CAPABILITY = "album_tracks_v1";
 // Every stored frontmatter key on a track page is bob-owned and read-only.
@@ -138043,9 +138040,9 @@ const TRACK_CARD_MANAGED_KEYS = Object.freeze({
   title: true,
   aliases: true,
   summary: true,
+  section_numbers: true,
 });
 const TRACK_CARD_DESCRIPTIONS_CAPABILITY = "album_choice_descriptions_v1";
-
 // One album-schema choice entry read from album frontmatter (`record.fields.*.values`):
 // a plain label string, or the mapping form `{label, parent, description}` from
 // the subtrack outline. Delegates to `albumChoiceEntry` so mapping-form
@@ -138916,8 +138913,9 @@ function trackCardMemberLinkKind(target) {
   }
 }
 
-function trackCardMemberRows(headings, links = []) {
+function trackCardMemberRows(headings, links = [], frontmatter = null) {
   try {
+    const numberedPage = trackCardNumberingEnabled(frontmatter);
     const list = Array.isArray(headings) ? headings : [];
     const ordered = list.slice().sort((left, right) => {
       const leftLine = (() => {
@@ -138984,8 +138982,15 @@ function trackCardMemberRows(headings, links = []) {
       }
       const firstLink = linkEntries.find((entry) => entry.line > line && entry.line < nextLine) || null;
       const kind = firstLink ? trackCardMemberLinkKind(firstLink.target) : "record";
+      const strictKind = numberedPage ? trackCardStrictHeadingKind(heading, ordered, links) : "body";
+      const number = numberedPage && (strictKind === "section" || strictKind === "record")
+        ? trackCardSectionNumber(text)
+        : null;
+      const title = numberedPage && (strictKind === "section" || strictKind === "record")
+        ? trackCardDenumber(text)
+        : text;
       const depth = kind === "section" ? Math.max(0, level - 1) : Math.max(0, level - 2);
-      const titleKey = `${level}:${text.toLocaleLowerCase()}`;
+      const titleKey = `${level}:${title.toLocaleLowerCase()}`;
       const occurrence = (occurrences.get(titleKey) || 0) + 1;
       occurrences.set(titleKey, occurrence);
       const headingIndex = headingIndices.get(level) || 0;
@@ -138993,17 +138998,18 @@ function trackCardMemberRows(headings, links = []) {
       let linkText = "";
       if (kind === "record") {
         const source = typeof trackCardOpenRecordTarget === "function"
-          ? trackCardOpenRecordTarget(ordered, links, line)
+          ? trackCardOpenRecordTarget(ordered, links, line, frontmatter)
           : null;
         linkText = source && typeof source.linkText === "string" ? source.linkText : "";
         if (!linkText && firstLink) {
-          linkText = `${firstLink.target.split("#")[0]}#${text}`;
+          linkText = `${firstLink.target.split("#")[0]}#${title}`;
         }
       } else if (firstLink) {
         linkText = firstLink.target.split("#")[0].split("^")[0].trim();
       }
       rows.push(Object.freeze({
-        title: text,
+        title,
+        number,
         line,
         level,
         depth,
@@ -139016,6 +139022,62 @@ function trackCardMemberRows(headings, links = []) {
     return Object.freeze(rows);
   } catch (_) {
     return Object.freeze([]);
+  }
+}
+// ---- src/249ze1-track-card-numbering.js ----
+// The page gate and strict generated-heading classifier shared by Track Card
+// rows and UX. Keep prose's one-token grammar byte-for-byte compatible.
+const TRACK_CARD_SECTION_NUMBER = /^(\d{1,3}\.|\d{1,3}(?:\.\d{1,3})+\.?)(?:[ \t]+|$)/;
+
+function trackCardSectionNumber(text) {
+  try {
+    const match = TRACK_CARD_SECTION_NUMBER.exec(String(text || "").trim());
+    return match ? match[1] : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardDenumber(text) {
+  try {
+    let title = String(text || "").trim();
+    const match = TRACK_CARD_SECTION_NUMBER.exec(title);
+    if (match) title = title.slice(match[0].length);
+    return title.replace(/^(\d{1,3})\\\.(?=[ \t]|$)/, "$1.");
+  } catch (_) {
+    return String(text || "").trim();
+  }
+}
+
+function trackCardNumberingEnabled(frontmatter) {
+  return Boolean(frontmatter && typeof frontmatter === "object"
+    && frontmatter.section_numbers === true);
+}
+
+// Generated member metadata sits on heading line + 2, starts in column 0,
+// and records carry the `↗` alias. Requiring that exact marker keeps links in
+// authored body headings out of the numbering classifier.
+function trackCardStrictHeadingKind(heading, headings, links = []) {
+  try {
+    const line = Number(heading?.position?.start?.line ?? heading?.line);
+    if (!Number.isInteger(line)) return "body";
+    const nextLine = (Array.isArray(headings) ? headings : [])
+      .map((candidate) => Number(candidate?.position?.start?.line ?? candidate?.line))
+      .filter((candidateLine) => Number.isInteger(candidateLine) && candidateLine > line)
+      .reduce((nearest, candidateLine) => Math.min(nearest, candidateLine), Number.POSITIVE_INFINITY);
+    const meta = (Array.isArray(links) ? links : []).filter((entry) => {
+      const start = entry?.position?.start;
+      const linkLine = Number(start?.line ?? entry?.line);
+      const col = Number(start?.col ?? entry?.col ?? 0);
+      return linkLine === line + 2 && linkLine < nextLine && col === 0;
+    }).sort((left, right) => Number(left?.position?.start?.col || left?.col || 0)
+      - Number(right?.position?.start?.col || right?.col || 0))[0];
+    if (!meta || typeof meta.link !== "string") return "body";
+    if (trackCardMemberLinkKind(meta.link) === "section") return "section";
+    const alias = typeof meta.displayText === "string" ? meta.displayText.trim() : "";
+    return /^↗(?:\s|$)/u.test(alias) ? "record" : "body";
+  } catch (_) {
+    return "body";
   }
 }
 // ---- src/249zf0-track-card-header-region.js ----
@@ -141490,7 +141552,7 @@ function trackCardSectionLinkTarget(target) {
   }
 }
 
-function trackCardOpenRecordTarget(headings, links, cursorLine) {
+function trackCardOpenRecordTarget(headings, links, cursorLine, frontmatter = null) {
   try {
     const ordered = (Array.isArray(headings) ? headings : [])
       .filter((heading) => heading && Number.isInteger(Number(heading.level))
@@ -141516,6 +141578,18 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
       return trackCardSectionLinkTarget(first.link) ? "section" : "record";
     };
     const kinds = ordered.map((_, index) => headingKind(index));
+    const numberedPage = typeof trackCardNumberingEnabled === "function"
+      && trackCardNumberingEnabled(frontmatter);
+    const displayedHeading = (heading) => {
+      const strictKind = numberedPage && typeof trackCardStrictHeadingKind === "function"
+        ? trackCardStrictHeadingKind(heading, ordered, links)
+        : "body";
+      const raw = String(heading?.heading || "").trim();
+      return numberedPage && (strictKind === "section" || strictKind === "record")
+        && typeof trackCardDenumber === "function"
+        ? trackCardDenumber(raw)
+        : raw;
+    };
     const recordIndices = ordered
       .map((_, index) => index)
       .filter((index) => kinds[index] === "record");
@@ -141581,7 +141655,7 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
     }
     if (!ownLink || trackCardSectionLinkTarget(ownLink.link)) return null;
     const targetPath = String(ownLink.link || "").trim().replace(/#.*$/, "").replace(/\^.*$/, "");
-    const headingText = String(targetHeading?.heading || "").trim();
+    const headingText = displayedHeading(targetHeading);
     // The label is the enclosing H2 record/section title, as before for flat pages.
     let labelHeading = targetHeading;
     for (let scan = targetIndex; scan >= 0; scan -= 1) {
@@ -141590,7 +141664,7 @@ function trackCardOpenRecordTarget(headings, links, cursorLine) {
         break;
       }
     }
-    const label = String(labelHeading?.heading || "").trim();
+    const label = displayedHeading(labelHeading);
     if (!targetPath || !headingText || !label) return null;
     const sourceLevel = Number(targetHeading.level) === 2 ? 1 : Number(targetHeading.level) - 1;
     return Object.freeze({
@@ -141805,7 +141879,7 @@ class BobLedgerToolsTrackCardUxMixin {
       } else if (Number.isInteger(position)) {
         line = position;
       }
-      return trackCardOpenRecordTarget(cache?.headings, cache?.links, line);
+      return trackCardOpenRecordTarget(cache?.headings, cache?.links, line, this.trackCardFrontmatter?.(trackCardPath(path)));
     } catch (_) {
       return null;
     }
@@ -141824,9 +141898,9 @@ class BobLedgerToolsTrackCardUxMixin {
     }
   }
 
-  trackCardFirstRecordTarget(cache) {
+  trackCardFirstRecordTarget(cache, frontmatter = null) {
     try {
-      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, 0);
+      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, 0, frontmatter);
       // Cursor at line 0 already resolves to the first section when one
       // exists, so this is the first-record fallback for cursors outside
       // any record section.
@@ -141856,9 +141930,10 @@ class BobLedgerToolsTrackCardUxMixin {
     } catch (_) {}
     try {
       const cache = this.app?.metadataCache?.getFileCache?.(view.file);
-      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, line);
+      const frontmatter = this.trackCardFrontmatter?.(sourcePath);
+      const target = trackCardOpenRecordTarget(cache?.headings, cache?.links, line, frontmatter);
       if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
-      const first = this.trackCardFirstRecordTarget(cache);
+      const first = this.trackCardFirstRecordTarget(cache, frontmatter);
       if (first && await this.trackCardOpenTarget(first, sourcePath, event)) return true;
     } catch (_) {}
     new Notice("No record section at this location");
@@ -141875,6 +141950,7 @@ class BobLedgerToolsTrackCardUxMixin {
     try {
       const file = this.app?.vault?.getAbstractFileByPath?.(sourcePath);
       const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+      const frontmatter = this.trackCardFrontmatter?.(sourcePath);
       const atCursor = typeof this.trackCardOpenTargetFor === "function"
         ? this.trackCardOpenTargetFor(sourcePath, null)
         : null;
@@ -141882,7 +141958,7 @@ class BobLedgerToolsTrackCardUxMixin {
       // the cursor is outside any record section it still yields the first
       // section via line 0, so prefer it and fall back to the explicit first
       // record only when the cursor lookup has no cache.
-      const target = atCursor || this.trackCardFirstRecordTarget(cache);
+      const target = atCursor || this.trackCardFirstRecordTarget(cache, frontmatter);
       if (target && await this.trackCardOpenTarget(target, sourcePath, event)) return true;
     } catch (_) {}
     new Notice("No record section at this location");
@@ -147659,7 +147735,7 @@ function trackRecordsFrontmatter(plugin, path) {
   }
 }
 
-function trackRecordsHeadings(plugin, path) {
+function trackRecordsHeadings(plugin, path, frontmatter = null) {
   try {
     const cache = plugin && plugin.app && plugin.app.metadataCache;
     const vault = plugin && plugin.app && plugin.app.vault;
@@ -147669,7 +147745,7 @@ function trackRecordsHeadings(plugin, path) {
     const entry = cache.getFileCache(file);
     const headings = entry && Array.isArray(entry.headings) ? entry.headings : [];
     const links = entry && Array.isArray(entry.links) ? entry.links : [];
-    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings, links) : [];
+    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings, links, frontmatter) : [];
   } catch (_) {
     return [];
   }
@@ -147711,7 +147787,7 @@ function trackRecordsAppliesFor(plugin, context = {}) {
     // Empty tracks are valid pages with a teaching strip, not errors: an
     // empty catalog gets no cabinet.
     if (model.isEmpty === true) return null;
-    const rows = trackRecordsHeadings(plugin, path);
+    const rows = trackRecordsHeadings(plugin, path, frontmatter);
     const reportCount = Number.isInteger(model.count) && model.count > 0 ? model.count : 0;
     if (rows.length === 0 && reportCount === 0) return null;
     const record = {
@@ -148832,6 +148908,7 @@ function albumHeaderFieldModel(field) {
     list: field?.list === true,
     required: field?.required === true,
     suggest: field?.suggest === true,
+    numbered: field?.numbered === true,
     // Preserve presence independently from the typed value. In particular,
     // false, zero, an empty string, and an empty list are all real defaults.
     defaultPresent: hasDefault,
@@ -149141,6 +149218,7 @@ function albumHeaderKindText(field) {
     } else bits.push(kind);
   }
   if (field.suggest) bits.push("suggest");
+  if (field.numbered) bits.push("numbered");
   return bits.join(" · ");
 }
 
@@ -253410,6 +253488,11 @@ try {
       TRACK_CARD_KIND,
       TRACK_CARD_CAPABILITY,
       TRACK_CARD_MANAGED_KEYS,
+      TRACK_CARD_SECTION_NUMBER,
+      trackCardSectionNumber,
+      trackCardDenumber,
+      trackCardNumberingEnabled,
+      trackCardStrictHeadingKind,
       trackCardPath,
       trackCardParsePath,
       trackCardChoiceEntry,

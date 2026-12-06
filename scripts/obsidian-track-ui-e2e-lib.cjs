@@ -326,6 +326,29 @@ function requiredNoteNames(options = {}) {
   return names;
 }
 
+// Turn a freshly generated leaf page into an opt-in numbering fixture while
+// preserving bob's generated metadata lines and writer trailer. Only H2
+// headings followed by the generated `↗` record meta line are numbered.
+function numberedLeafTrackFixture(markdown) {
+  const lines = String(markdown || "").split(/\r?\n/);
+  const opener = lines.indexOf("---");
+  const closer = lines.indexOf("---", opener + 1);
+  if (opener !== 0 || closer < 1) throw new Error("numbered track fixture needs frontmatter");
+  if (!lines.slice(opener + 1, closer).some((line) => /^section_numbers:\s*true\s*$/.test(line))) {
+    lines.splice(closer, 0, "section_numbers: true");
+  }
+  let number = 0;
+  for (let index = closer + 1; index < lines.length; index += 1) {
+    const heading = /^## (.+)$/.exec(lines[index]);
+    const meta = lines[index + 2] || "";
+    if (!heading || !/^\[\[[^\]]+\|↗\s/.test(meta)) continue;
+    number += 1;
+    lines[index] = `## ${number}. ${heading[1]}`;
+  }
+  if (!number) throw new Error("numbered track fixture has no generated record headings");
+  return { source: lines.join("\n"), count: number };
+}
+
 function assertHasCallout(content, callout) {
   const text = String(content || "");
   if (!new RegExp(`> \\[!${callout}\\]`).test(text)) return { ok: false, reason: `missing [${callout}] callout` };
@@ -722,6 +745,7 @@ module.exports = {
   acceptanceNoteNames,
   fixtureNotes,
   requiredNoteNames,
+  numberedLeafTrackFixture,
   assertHasCallout,
   assertTrackHead,
   assertListShape,

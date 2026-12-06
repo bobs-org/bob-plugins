@@ -265,6 +265,51 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
 
   const LIKED = "eat/tracks/status/liked.md";
   await owned(LIKED, "preview", `acceptance-liked-described-${theme}`);
+  await owned(LIKED, "live", `acceptance-numbered-live-${theme}`);
+  const numbered = await client.evaluate(`(async () => {
+    const app = window.app;
+    const plugin = app?.plugins?.plugins?.["bob-ledger-tools"];
+    const view = app?.workspace?.activeLeaf?.view || null;
+    const path = ${JSON.stringify(LIKED)};
+    const cache = view?.file ? app.metadataCache.getFileCache(view.file) : null;
+    const heading = (cache?.headings || []).find((item) => item.level === 2 && /^1\\. /.test(item.heading || ""));
+    if (!plugin || !view?.editor || !heading) return { ok: false, reason: "numbered record heading unavailable" };
+    view.editor.setCursor({ line: heading.position.start.line, ch: 3 });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const notice = plugin.trackCardShowEditNotice({ path, position: null, view: view.editor.cm });
+    const guardLabels = Array.from(notice?.noticeEl?.querySelectorAll?.("button") || []).map((button) => button.textContent.trim());
+    notice?.hide?.();
+    const workspace = app.workspace;
+    const originalOpenLinkText = workspace.openLinkText.bind(workspace);
+    let opened = null;
+    workspace.openLinkText = async (...args) => {
+      opened = args;
+      return originalOpenLinkText(...args);
+    };
+    try {
+      await plugin.trackCardOpenRecordAtCursor(view.editor, view, {});
+    } finally {
+      workspace.openLinkText = originalOpenLinkText;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return {
+      ok: true,
+      heading: heading.heading,
+      guardLabels,
+      target: opened?.[0] || "",
+      source: opened?.[1] || "",
+      openedPath: app.workspace.activeLeaf?.view?.file?.path || "",
+    };
+  })()`).catch((error) => ({ ok: false, reason: String(error?.message || error) }));
+  report.probes[`acceptance-numbered-record-${theme}`] = numbered;
+  assertCheck(`acceptance-numbered-edit-guard-label-${theme}`,
+    numbered?.guardLabels?.[0] === "Open A One",
+    `heading=${numbered?.heading || ""} labels=${brief(numbered?.guardLabels)}`);
+  assertCheck(`acceptance-numbered-open-record-${theme}`,
+    numbered?.target === "eat/a-one#A One" && numbered?.source === LIKED
+      && numbered?.openedPath === "eat/a-one.md",
+    `target=${numbered?.target || ""} opened=${numbered?.openedPath || ""}`);
+  await owned(LIKED, "preview", `acceptance-numbered-return-${theme}`);
   const likedHead = await client.evaluate(`(() => {
     const card = document.querySelector(".bob-track-card");
     const subtitle = card?.querySelector(".bob-property-card-subtitle");

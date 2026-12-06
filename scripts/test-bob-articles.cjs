@@ -121,13 +121,14 @@ function articlePlan(overrides = {}) {
   };
 }
 
-function outlineFixture({ editorText = "saved prose", cachedText = "saved prose", runPlan = null } = {}) {
+function outlineFixture({ editorText = "saved prose", cachedText = "saved prose", runPlan = null,
+  frontmatter = { type: "[[prose]]" } } = {}) {
   const file = { path: "outline.md" };
   const view = { file, editor: { getValue: () => editorText } };
   const calls = [];
   let cachedReads = 0;
   const app = {
-    metadataCache: { getFileCache: () => ({ frontmatter: { type: "[[prose]]" } }) },
+    metadataCache: { getFileCache: () => ({ frontmatter }) },
     vault: { cachedRead: async () => { cachedReads += 1; return cachedText; } },
     workspace: { getLeavesOfType: () => [{ view }] },
   };
@@ -244,6 +245,16 @@ test("outline planning reads saved file text for an empty editor and retries not
   await staleBuffer.plugin.articleRefreshOutlineFromBuffer(staleBuffer.file.path, staleBuffer.view);
   assert.deepEqual(staleBuffer.calls.map((call) => call[2]), ["old tab buffer", "saved prose"]);
   assert.equal(staleBuffer.plugin.api.prose.snapshot(staleBuffer.file.path).status, "ready");
+});
+
+test("section_numbers on a track page does not request a Prose outline or look", async () => {
+  const fixture = outlineFixture({
+    frontmatter: { type: "[[track]]", section_numbers: true },
+  });
+  await fixture.plugin.articleEnsureOutline({ file: fixture.file, view: fixture.view });
+  assert.equal(fixture.calls.length, 0);
+  assert.equal(fixture.plugin.articleOutlines?.has(fixture.file.path) || false, false);
+  assert.equal(fixture.plugin.api.prose.snapshot(fixture.file.path), null);
 });
 
 test("outline retries re-read edits and never retry permanent failures", async () => {
@@ -440,6 +451,7 @@ test("article detection accepts scalar and list frontmatter values", () => {
   assert.equal(helpers.articleHasArticleType({ type: "[[article]]" }), true);
   assert.equal(helpers.articleHasArticleType({ type: ["project", "article"] }), true);
   assert.equal(helpers.articleHasArticleType({ type: "[[project]]" }), false);
+  assert.equal(helpers.articleHasArticleType({ type: "[[track]]", section_numbers: true }), false);
 });
 
 test("prose detection accepts the canonical and legacy spellings, scalar, list, or mixed", () => {
@@ -869,12 +881,13 @@ test("inline moves to the parent before writing away the source note", async () 
 });
 
 test("toggle state turns numbering on only from an explicit false", () => {
-  assert.equal(helpers.articleSectionNumbersToggleState({ section_numbers: false }), "on");
-  assert.equal(helpers.articleSectionNumbersToggleState({ section_numbers: "false" }), "on");
-  assert.equal(helpers.articleSectionNumbersToggleState({ section_numbers: true }), "off");
-  assert.equal(helpers.articleSectionNumbersToggleState({ section_numbers: "sometimes" }), "off");
+  assert.equal(helpers.articleSectionNumbersToggleState({ type: "[[prose]]", section_numbers: false }), "on");
+  assert.equal(helpers.articleSectionNumbersToggleState({ type: "[[prose]]", section_numbers: "false" }), "on");
+  assert.equal(helpers.articleSectionNumbersToggleState({ type: "[[prose]]", section_numbers: true }), "off");
+  assert.equal(helpers.articleSectionNumbersToggleState({ type: "[[prose]]", section_numbers: "sometimes" }), "off");
   assert.equal(helpers.articleSectionNumbersToggleState({ type: "[[prose]]" }), "off");
-  assert.equal(helpers.articleSectionNumbersToggleState(null), "off");
+  assert.equal(helpers.articleSectionNumbersToggleState({ type: "[[track]]", section_numbers: true }), null);
+  assert.equal(helpers.articleSectionNumbersToggleState(null), null);
 });
 
 function toggleFixture(frontmatter, runPlan) {

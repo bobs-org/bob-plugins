@@ -225,6 +225,14 @@ function selfTest() {
   if (!notes["eat/a-one.md"].includes("> [!quote] Recipe note")) throw new Error("eat must carry an authored quote title");
   if (!notes["play.md"].includes("tracks: [turn, mode]")) throw new Error("play must track turn and mode");
   if (!notes["play/g-one.md"].includes("turn: first")) throw new Error("play must carry the turn choice");
+  const numberedFixture = lib.numberedLeafTrackFixture([
+    "---", 'type: "[[track]]"', "---", "", "## One", "", "[[records/one|↗ Record]]", "",
+    "## Authored", "", "A body heading without generated record metadata.", "",
+  ].join("\n"));
+  if (numberedFixture.count !== 1 || !numberedFixture.source.includes("section_numbers: true")
+    || !numberedFixture.source.includes("## 1. One")) {
+    throw new Error("numbered leaf fixture must gate and number only generated record headings");
+  }
   const parsed = lib.parseArgs(["-s", "-o", "/tmp/out", "-r", "/tmp/report.json"]);
   if (!parsed.selfTest || parsed.out !== "/tmp/out" || parsed.report !== "/tmp/report.json") {
     throw new Error("parseArgs failed");
@@ -1150,7 +1158,14 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   for (const generated of [likedAbs, archivedAbs, turnAbs, soloAbs, ...generatedPaths.slice(4).map((name) => path.join(vaultDir, name))]) {
     if (!fs.existsSync(generated)) throw new Error(`sync did not generate ${path.relative(vaultDir, generated)}`);
   }
-  const likedBody = fs.readFileSync(likedAbs, "utf8");
+  let likedBody = fs.readFileSync(likedAbs, "utf8");
+  let numberedFixtureCount = 0;
+  if (suiteName === lib.ACCEPTANCE_SUITE) {
+    const numbered = lib.numberedLeafTrackFixture(likedBody);
+    likedBody = numbered.source;
+    numberedFixtureCount = numbered.count;
+    fs.writeFileSync(likedAbs, likedBody);
+  }
   const headCheck = lib.assertTrackHead(likedBody);
   if (!headCheck.ok) throw new Error(`generated track head rejected: ${headCheck.reason}`);
   if (!lib.hasTrackTrailer(likedBody)) throw new Error("generated track misses the writer trailer");
@@ -1198,6 +1213,10 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   record("track-head-real", true, "liked head passes assertTrackHead");
   record("track-trailer-real", true, "liked trailer present");
   record("variants-derive-clean", true, "header/body variants differ with trailer intact");
+  if (suiteName === lib.ACCEPTANCE_SUITE) {
+    record("numbered-track-fixture", numberedFixtureCount > 0,
+      `section_numbers: true; numbered ${numberedFixtureCount} record headings`);
+  }
   let child = null;
   let client = null;
   let exitInfo = null;

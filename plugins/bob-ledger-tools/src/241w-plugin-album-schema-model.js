@@ -62,6 +62,7 @@ function albumHeaderKindText(field) {
     } else bits.push(kind);
   }
   if (field.suggest) bits.push("suggest");
+  if (field.numbered) bits.push("numbered");
   return bits.join(" · ");
 }
 

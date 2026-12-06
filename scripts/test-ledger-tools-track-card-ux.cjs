@@ -345,6 +345,41 @@ test("open-record never opens a section link as a record", () => {
   assert.ok(!String(onSection?.linkText || "").includes("/tracks/"), "a section cursor never resolves to a track link");
 });
 
+test("numbered open-record fragments and guard labels use strict generated heading titles", () => {
+  const headings = [
+    { heading: "1. Section", level: 2, position: { start: { line: 0 } } },
+    { heading: "1.1 1\\. Record", level: 3, position: { start: { line: 4 } } },
+    { heading: "2.0 Architecture", level: 3, position: { start: { line: 8 } } },
+  ];
+  const links = [
+    { link: "album/tracks/section/root/child", displayText: "↓ Child", position: { start: { line: 2, col: 0 } } },
+    { link: "records/one", displayText: "↗ Record", position: { start: { line: 6, col: 0 } } },
+    { link: "sources/architecture", displayText: "Architecture", position: { start: { line: 10, col: 0 } } },
+  ];
+  const numbered = { section_numbers: true };
+  assert.deepEqual(H.trackCardOpenRecordTarget(headings, links, 5, numbered), {
+    linkText: "records/one#1. Record", label: "Section", heading: "1. Record", sourceLevel: 2,
+  });
+  assert.deepEqual(H.trackCardOpenRecordTarget(headings, links, 9, numbered), {
+    linkText: "sources/architecture#2.0 Architecture", label: "Section",
+    heading: "2.0 Architecture", sourceLevel: 2,
+  }, "body headings keep their title even when their text looks like a number");
+  const unnumbered = H.trackCardOpenRecordTarget(headings, links, 5);
+  assert.equal(unnumbered.linkText, "records/one#1.1 1\\. Record");
+  assert.equal(unnumbered.label, "1. Section");
+
+  const plugin = pluginObject();
+  const file = { path: TRACK_PATH };
+  plugin.app = {
+    vault: { getAbstractFileByPath: () => file },
+    metadataCache: { getFileCache: () => ({ headings, links }) },
+  };
+  plugin.trackCardFrontmatter = () => numbered;
+  assert.deepEqual(plugin.trackCardOpenTargetFor(TRACK_PATH, 5), {
+    linkText: "records/one#1. Record", label: "Section", heading: "1. Record", sourceLevel: 2,
+  }, "the target used by the Edit Guard is de-numbered too");
+});
+
 test("the open-record command falls back to the first record outside any section", async () => {
   const plugin = pluginObject();
   const file = { path: TRACK_PATH };

@@ -558,13 +558,13 @@ test("the Properties foot stamp is truthful and every generated key is managed",
     const frontmatter = {
       parent: "[[eat]]", type: "[[track]]", album: "[[eat]]", track_field: "status",
       track_value: "liked", title: "💚 Liked", aliases: ["Eat · Status · Liked"],
-      summary: "Places I want to go back to.",
+      summary: "Places I want to go back to.", section_numbers: true,
     };
     const spec = build.trackCardFootSpec("eat/tracks/status/liked.md", {
       state, plural: "restaurants", fieldLabel: "Status", label: "💚 Liked", frontmatter,
     });
     assert.equal(spec.stamp.text, expected, `${state}/${sync}`);
-    for (const key of ["parent", "type", "album", "track_field", "track_value", "title", "aliases", "summary"]) {
+    for (const key of ["parent", "type", "album", "track_field", "track_value", "title", "aliases", "summary", "section_numbers"]) {
       const row = spec.inventory.rows.find((item) => item.key === key);
       assert.ok(row && ["card", "managed"].includes(row.group), `${key} is outside the editable Properties group`);
       assert.notEqual(row.group, "loose", `${key} must not land in the loose group`);
@@ -779,8 +779,8 @@ test("cabinet rows keep only the member H2s in order", () => {
     { heading: "  ", level: 2 },
   ]);
   assert.deepEqual(rows, [
-    { title: "AGENTS.md Files are Not Enough", line: 12, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 0, linkText: "" },
-    { title: "Glossary and Decisions Memory Webs", line: 20, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 1, linkText: "" },
+    { title: "AGENTS.md Files are Not Enough", number: null, line: 12, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 0, linkText: "" },
+    { title: "Glossary and Decisions Memory Webs", number: null, line: 20, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 1, linkText: "" },
   ]);
   assert.deepEqual(H.trackCardMemberRows([]), []);
   assert.deepEqual(H.trackCardMemberRows(null), []);
@@ -796,8 +796,8 @@ test("duplicate member titles keep exact occurrence and source link mapping", ()
     { link: "eat/second", position: { start: { line: 11, col: 0 } } },
   ];
   assert.deepEqual(H.trackCardMemberRows(headings, links), [
-    { title: "Same", line: 4, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 0, linkText: "eat/first#Same" },
-    { title: "Same", line: 10, level: 2, depth: 0, kind: "record", occurrence: 2, headingIndex: 1, linkText: "eat/second#Same" },
+    { title: "Same", number: null, line: 4, level: 2, depth: 0, kind: "record", occurrence: 1, headingIndex: 0, linkText: "eat/first#Same" },
+    { title: "Same", number: null, line: 10, level: 2, depth: 0, kind: "record", occurrence: 2, headingIndex: 1, linkText: "eat/second#Same" },
   ]);
 });
 
@@ -822,6 +822,45 @@ test("cabinet rows classify chapter sections by meta-link target at any level", 
   assert.equal(rows[2].kind, "record");
   assert.equal(rows[2].level, 3);
   assert.equal(rows[2].depth, 1);
+});
+
+test("numbered member rows use the strict metadata classifier and prose token grammar", () => {
+  const headings = [
+    { heading: "Root record", level: 2, position: { start: { line: 0 } } },
+    { heading: "1. Section", level: 2, position: { start: { line: 4 } } },
+    { heading: "1.1 1\\. Introduction", level: 3, position: { start: { line: 8 } } },
+    { heading: "2.0 Architecture", level: 3, position: { start: { line: 12 } } },
+    { heading: "1. Duplicate", level: 3, position: { start: { line: 16 } } },
+    { heading: "2. Duplicate", level: 3, position: { start: { line: 20 } } },
+  ];
+  const links = [
+    { link: "records/root", displayText: "↗ Record", position: { start: { line: 2, col: 0 } } },
+    { link: "album/tracks/section/root/child", displayText: "↓ Child", position: { start: { line: 6, col: 0 } } },
+    { link: "records/intro", displayText: "↗ Record", position: { start: { line: 10, col: 0 } } },
+    { link: "sources/architecture", displayText: "Architecture source", position: { start: { line: 14, col: 0 } } },
+    { link: "records/duplicate-one", displayText: "↗ Record", position: { start: { line: 18, col: 0 } } },
+    { link: "records/duplicate-two", displayText: "↗ Record", position: { start: { line: 22, col: 0 } } },
+  ];
+  const rows = H.trackCardMemberRows(headings, links, { section_numbers: true });
+  assert.deepEqual(rows.map(({ title, number, kind, occurrence }) => ({ title, number, kind, occurrence })), [
+    { title: "Root record", number: null, kind: "record", occurrence: 1 },
+    { title: "Section", number: "1.", kind: "section", occurrence: 1 },
+    { title: "1. Introduction", number: "1.1", kind: "record", occurrence: 1 },
+    { title: "2.0 Architecture", number: null, kind: "record", occurrence: 1 },
+    { title: "Duplicate", number: "1.", kind: "record", occurrence: 1 },
+    { title: "Duplicate", number: "2.", kind: "record", occurrence: 2 },
+  ]);
+  assert.equal(H.trackCardStrictHeadingKind(headings[1], headings, links), "section");
+  assert.equal(H.trackCardStrictHeadingKind(headings[2], headings, links), "record");
+  assert.equal(H.trackCardStrictHeadingKind(headings[3], headings, links), "body");
+  assert.equal(rows[2].linkText, "records/intro#1. Introduction");
+  assert.equal(H.trackCardDenumber("1. 1\\. Introduction"), "1. Introduction");
+  assert.equal(H.trackCardDenumber("30 Burger"), "30 Burger");
+  assert.equal(H.trackCardDenumber("2024 taxes"), "2024 taxes");
+
+  const unnumbered = H.trackCardMemberRows(headings.slice(0, 2), links.slice(0, 2));
+  assert.equal(unnumbered[1].title, "1. Section");
+  assert.equal(unnumbered[1].number, null);
 });
 
 test("Records cabinet rows nest chapter sections around their source records", () => {

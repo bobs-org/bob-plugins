@@ -258,6 +258,25 @@ The meta line's `↗ <Noun>` link opens that section's source record; there is n
 click-to-open on the heading itself, so cursor placement in Live Preview Vim
 stays clean.
 
+## Numbered headings
+
+The card recognizes numbered headings only when the generated track page has
+`section_numbers: true` in its frontmatter. It removes at most one leading
+section token from record and subtrack titles used by open-record links, the
+Edit Guard, and the Records cabinet. The token follows Prose's heading grammar:
+`1.`, `1.2`, or `1.2.3`. A title that starts with an escaped token such as
+`1\. Introduction` is shown as `1. Introduction` after the page number is
+removed.
+
+The classifier uses bob's generated metadata line: a column-zero link to a path
+under `/tracks/` marks a section; a `↗` link to a record marks a record. Other
+headings are body headings and keep their authored text. Pages without the
+literal `section_numbers: true` gate keep every heading unchanged, including
+titles that happen to start with a number. The `section_numbers` frontmatter key
+is bob-owned on tracks, so it stays locked in Properties. The Album Schema Card
+shows a field's `numbered` setting as read-only beside `suggest`; configure that
+field in the album schema.
+
 The card is absent in Source mode, where the stored page already reads as a
 clean document.
 

@@ -178,6 +178,7 @@ function albumHeaderFieldModel(field) {
     list: field?.list === true,
     required: field?.required === true,
     suggest: field?.suggest === true,
+    numbered: field?.numbered === true,
     // Preserve presence independently from the typed value. In particular,
     // false, zero, an empty string, and an empty list are all real defaults.
     defaultPresent: hasDefault,

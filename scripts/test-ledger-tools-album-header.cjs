@@ -648,7 +648,7 @@ test("a walk_by album's schema line ends with a display-only walks-by pill", () 
 test("chip rows cover kinds, flags, grouping, legacy, and empty teaching copy", () => {
   const { app } = fixture();
   const fields = [
-    { key: "status", label: "Status", kind: "choices", required: true, list: false,
+    { key: "status", label: "Status", kind: "choices", required: true, list: false, suggest: true, numbered: true,
       choices: [{ value: "to_try", label: "🔖 To try", count: 11 }, { value: "liked", label: "💚 Liked", count: 86 }] },
     { key: "category", label: "Category", kind: "text", required: true, list: false, suggest: true, filled: 12, choices: [] },
     { key: "location", label: "Location", kind: "text", required: true, list: false, suggest: true, choices: [] },
@@ -664,6 +664,8 @@ test("chip rows cover kinds, flags, grouping, legacy, and empty teaching copy", 
   })), "eat.md", { sourcePath: "eat.md", metadataCache: app.metadataCache, vault: app.vault });
   const presented = model.fields.map((field) => helpers.albumHeaderPresentField(field, model));
   assert.equal(presented[0].groupsIndex, true);
+  assert.equal(presented[0].numbered, true);
+  assert.equal(presented[0].kindText, "suggest · numbered");
   assert.equal(presented[2].subgroupsIndex, true);
   assert.equal(presented[0].choices[0].display, "🔖 To try 11");
   assert.equal(presented[1].kindText, "text · suggest");
@@ -681,6 +683,7 @@ test("chip rows cover kinds, flags, grouping, legacy, and empty teaching copy", 
   assert.equal(header.querySelectorAll(".bob-album-schema-field").length, 7);
   assert.equal(header.querySelector(".bob-album-schema-legacy").textContent, "old_status");
   assert.equal(header.querySelector(".bob-album-schema-required").getAttribute("aria-label"), "required");
+  assert.match(header.textContent, /suggest · numbered/, "numbered is visible as a read-only field pill");
   const emptyRoot = node(doc, "div", "markdown-preview-view");
   const empty = fixture(album({ fields: [] }));
   empty.plugin.paintAlbumHeaderReading(emptyRoot, "eat.md");

@@ -207,11 +207,19 @@ test("the track predicate claims exactly [[track]]", () => {
 });
 
 test("a track note mounts the track species (bob-cli-tz track_card)", () => {
-  const track = { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "liked" };
+  const track = {
+    type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "liked",
+    section_numbers: true,
+  };
   assert.equal(
     H.propertyCardNoteSpecies({ path: "eat/tracks/status/liked.md", frontmatter: track, today: TODAY }),
     "track",
     "a track mounts the Track Card",
+  );
+  assert.equal(
+    H.proseNoteCardModel({ path: "eat/tracks/status/liked.md", frontmatter: track }),
+    null,
+    "section_numbers on a track does not mount a Prose Card",
   );
   assert.equal(
     H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: { type: ["[[track]]", "[[record]]"] }, today: TODAY }),

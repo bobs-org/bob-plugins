@@ -123,10 +123,10 @@ function articleHasArticleType(frontmatter) {
   return values.some((value) => ARTICLE_PROSE_TYPE_NAMES.includes(articleNormalizeType(value)));
 }
 
-// Toggle section numbers turns numbering on only when the note says
-// `section_numbers: false`; any other value (absent, true, or malformed)
-// means numbering is on today, so the toggle turns it off.
+// Read the prose note's current section-number setting for its toggle. Other
+// note species have no prose numbering state, even if they reuse this key.
 function articleSectionNumbersToggleState(frontmatter) {
+  if (!articleHasArticleType(frontmatter)) return null;
   const value = frontmatter && typeof frontmatter === "object" ? frontmatter.section_numbers : undefined;
   const off = value === false || (typeof value === "string" && value.trim().toLowerCase() === "false");
   return off ? "on" : "off";

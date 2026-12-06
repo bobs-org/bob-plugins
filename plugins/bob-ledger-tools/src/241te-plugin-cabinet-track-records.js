@@ -34,7 +34,7 @@ function trackRecordsFrontmatter(plugin, path) {
   }
 }
 
-function trackRecordsHeadings(plugin, path) {
+function trackRecordsHeadings(plugin, path, frontmatter = null) {
   try {
     const cache = plugin && plugin.app && plugin.app.metadataCache;
     const vault = plugin && plugin.app && plugin.app.vault;
@@ -44,7 +44,7 @@ function trackRecordsHeadings(plugin, path) {
     const entry = cache.getFileCache(file);
     const headings = entry && Array.isArray(entry.headings) ? entry.headings : [];
     const links = entry && Array.isArray(entry.links) ? entry.links : [];
-    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings, links) : [];
+    return typeof trackCardMemberRows === "function" ? trackCardMemberRows(headings, links, frontmatter) : [];
   } catch (_) {
     return [];
   }
@@ -86,7 +86,7 @@ function trackRecordsAppliesFor(plugin, context = {}) {
     // Empty tracks are valid pages with a teaching strip, not errors: an
     // empty catalog gets no cabinet.
     if (model.isEmpty === true) return null;
-    const rows = trackRecordsHeadings(plugin, path);
+    const rows = trackRecordsHeadings(plugin, path, frontmatter);
     const reportCount = Number.isInteger(model.count) && model.count > 0 ? model.count : 0;
     if (rows.length === 0 && reportCount === 0) return null;
     const record = {

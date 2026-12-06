@@ -321,6 +321,7 @@
         ...measureStripMarks(strip),
         ...measureStripRefs(strip),
         ...measureStripRibbon(strip),
+        ...measureStripTones(strip),
       };
     }
 
@@ -434,9 +435,101 @@
     }
 
     function parseCssRgb(value) {
-      const match = /rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)/i.exec(String(value || ""));
-      if (!match) return null;
-      return [Number(match[1]), Number(match[2]), Number(match[3])];
+      const text = String(value || "");
+      let match = /rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)/i.exec(text);
+      if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+      match = /rgba?\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)/i.exec(text);
+      if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+      match = /color\(\s*srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)/i.exec(text);
+      if (match) return [Number(match[1]) * 255, Number(match[2]) * 255, Number(match[3]) * 255];
+      return null;
+    }
+
+    function opaqueBackground(node) {
+      let bgNode = node;
+      let bg = parseCssRgb(getComputedStyle(bgNode).backgroundColor);
+      while (bgNode && (!bg || (bg[0] === 0 && bg[1] === 0 && bg[2] === 0 && String(getComputedStyle(bgNode).backgroundColor).includes("0)")))) {
+        bgNode = bgNode.parentElement;
+        if (!bgNode) break;
+        bg = parseCssRgb(getComputedStyle(bgNode).backgroundColor);
+      }
+      return bg;
+    }
+
+    function toneContrast(color, bg) {
+      const fg = parseCssRgb(color);
+      if (!fg || !bg) return null;
+      return Math.round(contrastRatio(fg, bg) * 100) / 100;
+    }
+
+    // (aa) Worked green / Gaps red identity inks on the figure only.
+    function measureStripTones(strip) {
+      const out = {
+        workedHasTone: false,
+        gapsHasTone: false,
+        workedInk: null,
+        gapsInk: null,
+        workedUnitInk: null,
+        gapsUnitInk: null,
+        workedContrast: null,
+        gapsContrast: null,
+        workedUnitContrast: null,
+        gapsUnitContrast: null,
+        workedMutedMatch: null,
+        gapsMutedMatch: null,
+        ribbonLabelInks: [],
+        ribbonLabelContrasts: [],
+        openHintInk: null,
+        openHintMutedMatch: null,
+        leakedTones: [],
+        emptyHasInk: false,
+      };
+      try {
+        const head = strip.querySelector(".bob-day-strip-head");
+        const mutedColor = head ? getComputedStyle(head).color : "";
+        const bg = opaqueBackground(strip);
+        for (const fact of strip.querySelectorAll(".bob-day-strip-fact")) {
+          const id = fact.getAttribute("data-day-strip-metric") || "";
+          const value = fact.querySelector(".bob-day-strip-value");
+          if (!value) continue;
+          const tone = value.getAttribute("data-tone");
+          const num = value.querySelector(".bob-day-strip-num") || value;
+          const unit = value.querySelector(".bob-day-strip-unit");
+          const ink = getComputedStyle(num).color;
+          const unitInk = unit ? getComputedStyle(unit).color : null;
+          const isEmpty = value.classList.contains("bob-day-strip-value-empty") || value.classList.contains("bob-day-strip-value-skeleton");
+          if (tone && id !== "worked" && id !== "gaps") out.leakedTones.push(id);
+          if (id === "worked") {
+            out.workedHasTone = tone === "worked";
+            out.workedInk = ink;
+            out.workedUnitInk = unitInk;
+            out.workedContrast = toneContrast(ink, bg);
+            out.workedUnitContrast = unitInk ? toneContrast(unitInk, bg) : null;
+            out.workedMutedMatch = Boolean(mutedColor) && ink === mutedColor;
+          } else if (id === "gaps") {
+            out.gapsHasTone = tone === "gaps";
+            out.gapsInk = ink;
+            out.gapsUnitInk = unitInk;
+            out.gapsContrast = toneContrast(ink, bg);
+            out.gapsUnitContrast = unitInk ? toneContrast(unitInk, bg) : null;
+            out.gapsMutedMatch = Boolean(mutedColor) && ink === mutedColor;
+          }
+          if (isEmpty && tone) out.emptyHasInk = true;
+        }
+        for (const label of strip.querySelectorAll(".bob-day-strip-ribbon-label")) {
+          const ink = getComputedStyle(label).color;
+          out.ribbonLabelInks.push(ink);
+          out.ribbonLabelContrasts.push(toneContrast(ink, opaqueBackground(label)));
+        }
+        const openHint = strip.querySelector(".bob-day-strip-hint-open");
+        if (openHint) {
+          out.openHintInk = getComputedStyle(openHint).color;
+          out.openHintMutedMatch = Boolean(mutedColor) && out.openHintInk === mutedColor;
+        }
+      } catch (error) {
+        // Tone measurement never breaks the matrix.
+      }
+      return out;
     }
 
     function relativeLuminance(rgb) {

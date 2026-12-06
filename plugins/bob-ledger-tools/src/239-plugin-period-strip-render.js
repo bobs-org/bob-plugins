@@ -107,10 +107,20 @@ function periodStripRenderFact(doc, fact, model, handlers) {
   }
   const runs = typeof dayStripValueRuns === "function" ? dayStripValueRuns(fact.display) : [{ kind: "word", text: fact.display }];
   const isWord = runs.length === 1 && runs[0].kind === "word";
+  const isEmpty = fact.display === "–" && !skeleton;
+  const paintTone = Boolean(
+    fact.tone &&
+    model.state === "ready" &&
+    !model.stale &&
+    !skeleton &&
+    fact.display &&
+    !isEmpty
+  );
   const value = statsEl(doc, "span", {
     class: "bob-period-strip-value"
-      + (fact.display === "–" && !skeleton ? " bob-period-strip-value-empty" : isWord ? " bob-period-strip-value-word" : "")
+      + (isEmpty ? " bob-period-strip-value-empty" : isWord ? " bob-period-strip-value-word" : "")
       + (skeleton ? " bob-period-strip-value-skeleton" : ""),
+    "data-tone": paintTone ? fact.tone : null,
   });
   if (value) {
     for (const run of runs) {

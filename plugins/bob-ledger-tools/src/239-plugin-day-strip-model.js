@@ -116,6 +116,22 @@ function dayStripMarkState(unit, point) {
   return point.value > 0 ? "met" : "missed";
 }
 
+// The capture panel's day-metric inks: Worked wears green and counted Gaps
+// wear red, only for a positive, finite, reported minute value. Twin of Bob
+// Mac Capture `CaptureAgendaDayRibbon.gapsTone` and the title row's
+// `minutes > 0` Worked rule. Never reads `display`.
+function statsMetricTone(id, unit, value, quality) {
+  try {
+    if (id !== "worked" && id !== "gaps") return null;
+    if (unit !== "minutes") return null;
+    if (quality === "missing" || quality === "not_tracked") return null;
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+    return id === "worked" ? "worked" : "gaps";
+  } catch (error) {
+    return null;
+  }
+}
+
 // Pure selection of bob's typical-day reference. Never computes a
 // median, relation, or sentence: it only classifies `point.typical`.
 function dayStripBlankRef() {
@@ -245,6 +261,7 @@ function dayStripBuildFact(metric, report, day, dateWords) {
     caption: null,
     value: point && typeof point.value === "number" ? point.value : null,
     provisional: Boolean(point && point.provisional === true),
+    tone: statsMetricTone(metricId, unit, point && point.value, quality),
   };
 }
 
@@ -481,6 +498,7 @@ function dayStripModel(report, day, context) {
         caption: null,
         value: null,
         provisional: false,
+        tone: null,
       }));
       const mix = { segments: [], legend: [], overflow: [], overflowDefault: { count: 0, title: "" }, empty: false, omitted: false, skeleton: true, dimension: "root_parent", title: "Time by root parent" };
       const themes = { segments: [], legend: [], overflow: [], overflowDefault: { count: 0, title: "" }, empty: false, omitted: false, skeleton: true, dimension: "theme", title: "Time by type" };

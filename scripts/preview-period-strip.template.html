@@ -87,6 +87,95 @@
       { id: "skeleton", title: "First load · skeleton", report: null },
     ];
     function statsDocFor(el) { return (el && el.ownerDocument) || document; }
+    function parseCssRgb(value) {
+      const text = String(value || "");
+      let match = /rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)/i.exec(text);
+      if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+      match = /rgba?\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)/i.exec(text);
+      if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+      match = /color\(\s*srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)/i.exec(text);
+      if (match) return [Number(match[1]) * 255, Number(match[2]) * 255, Number(match[3]) * 255];
+      return null;
+    }
+    function relativeLuminance(rgb) {
+      const channel = (value) => {
+        const c = Number(value) / 255;
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * channel(rgb[0]) + 0.7152 * channel(rgb[1]) + 0.0722 * channel(rgb[2]);
+    }
+    function contrastRatio(fg, bg) {
+      const a = relativeLuminance(fg);
+      const b = relativeLuminance(bg);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    }
+    function opaqueBackground(node) {
+      let bgNode = node;
+      let bg = parseCssRgb(getComputedStyle(bgNode).backgroundColor);
+      while (bgNode && (!bg || (bg[0] === 0 && bg[1] === 0 && bg[2] === 0 && String(getComputedStyle(bgNode).backgroundColor).includes("0)")))) {
+        bgNode = bgNode.parentElement;
+        if (!bgNode) break;
+        bg = parseCssRgb(getComputedStyle(bgNode).backgroundColor);
+      }
+      return bg;
+    }
+    function measurePeriodTones(host) {
+      const out = {
+        workedHasTone: false,
+        gapsHasTone: false,
+        workedInk: null,
+        gapsInk: null,
+        workedUnitInk: null,
+        gapsUnitInk: null,
+        workedContrast: null,
+        gapsContrast: null,
+        workedUnitContrast: null,
+        gapsUnitContrast: null,
+        coverageHintInk: null,
+        coverageHintMutedMatch: null,
+        leakedTones: [],
+      };
+      try {
+        const strip = host.querySelector(".bob-period-strip") || host;
+        const head = strip.querySelector(".bob-period-strip-head");
+        const mutedColor = head ? getComputedStyle(head).color : "";
+        const bg = opaqueBackground(strip);
+        for (const fact of strip.querySelectorAll(".bob-period-strip-fact")) {
+          const id = fact.getAttribute("data-period-strip-metric") || "";
+          const value = fact.querySelector(".bob-period-strip-value");
+          if (!value) continue;
+          const tone = value.getAttribute("data-tone");
+          const num = value.querySelector(".bob-period-strip-num") || value;
+          const unit = value.querySelector(".bob-period-strip-unit");
+          const ink = getComputedStyle(num).color;
+          const unitInk = unit ? getComputedStyle(unit).color : null;
+          const fg = parseCssRgb(ink);
+          const unitFg = unitInk ? parseCssRgb(unitInk) : null;
+          if (tone && id !== "worked" && id !== "gaps") out.leakedTones.push(id);
+          if (id === "worked") {
+            out.workedHasTone = tone === "worked";
+            out.workedInk = ink;
+            out.workedUnitInk = unitInk;
+            out.workedContrast = fg && bg ? Math.round(contrastRatio(fg, bg) * 100) / 100 : null;
+            out.workedUnitContrast = unitFg && bg ? Math.round(contrastRatio(unitFg, bg) * 100) / 100 : null;
+          } else if (id === "gaps") {
+            out.gapsHasTone = tone === "gaps";
+            out.gapsInk = ink;
+            out.gapsUnitInk = unitInk;
+            out.gapsContrast = fg && bg ? Math.round(contrastRatio(fg, bg) * 100) / 100 : null;
+            out.gapsUnitContrast = unitFg && bg ? Math.round(contrastRatio(unitFg, bg) * 100) / 100 : null;
+          }
+        }
+        const coverage = strip.querySelector(".bob-period-strip-coverage-hint");
+        if (coverage) {
+          out.coverageHintInk = getComputedStyle(coverage).color;
+          out.coverageHintMutedMatch = Boolean(mutedColor) && out.coverageHintInk === mutedColor;
+        }
+      } catch (error) {
+        // Tone measurement never breaks the matrix.
+      }
+      return out;
+    }
     function statsElShim(doc, tag, attrs, text) {
       const el = doc.createElement(tag);
       for (const [key, value] of Object.entries(attrs || {})) {
@@ -201,6 +290,7 @@
             noOverflow: host.scrollWidth <= host.clientWidth + 1 && (!chart || chart.scrollWidth <= chart.clientWidth + 1),
             overlap,
             proportional,
+            ...measurePeriodTones(host),
           });
         }
         return { measurements };

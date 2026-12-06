@@ -419,6 +419,14 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
   const skeletonMark = skeleton && fact.unit === "bool";
   const isWord = !markNode && !skeletonMark && runs.length === 1 && runs[0].kind === "word";
   const isEmpty = fact.display === "–" && !skeleton;
+  const paintTone = Boolean(
+    fact.tone &&
+    model.state === "ready" &&
+    !model.stale &&
+    !isEmpty &&
+    !markNode &&
+    !skeletonMark
+  );
   const value = statsEl(doc, "span", {
     class: "bob-day-strip-value"
       + (isEmpty ? " bob-day-strip-value-empty" : isWord ? " bob-day-strip-value-word" : "")
@@ -426,6 +434,7 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
       + (markNode || skeletonMark ? " bob-day-strip-value-mark" : "")
       + (markNode && arrive ? " bob-day-strip-mark-arrive" : ""),
     title: fact.quality === "not_tracked" && fact.since ? "Tracking since " + fact.since : null,
+    "data-tone": paintTone ? fact.tone : null,
   });
   if (markNode) {
     if (value && value.setAttribute) value.setAttribute("data-mark", fact.mark);

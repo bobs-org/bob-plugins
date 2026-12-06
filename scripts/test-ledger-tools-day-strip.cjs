@@ -1062,3 +1062,91 @@ test("lane legends and bars keep Worked meaning while the hint opens Off-clock",
   const bars = byClass(root, "bob-day-strip-bar");
   assert.ok(bars.length >= 1);
 });
+
+test("statsMetricTone inks only positive finite worked and gaps minutes", () => {
+  const cases = [
+    ["worked positive", "worked", "minutes", 65, "ok", "worked"],
+    ["gaps positive", "gaps", "minutes", 35, "ok", "gaps"],
+    ["worked zero", "worked", "minutes", 0, "ok", null],
+    ["gaps zero", "gaps", "minutes", 0, "ok", null],
+    ["negative", "worked", "minutes", -5, "ok", null],
+    ["NaN", "worked", "minutes", Number.NaN, "ok", null],
+    ["missing", "worked", "minutes", 65, "missing", null],
+    ["not_tracked", "gaps", "minutes", 35, "not_tracked", null],
+    ["warning still inks", "worked", "minutes", 65, "warning", "worked"],
+    ["non-minutes", "worked", "count", 65, "ok", null],
+    ["other metric", "reviewed", "minutes", 65, "ok", null],
+  ];
+  for (const [name, id, unit, value, quality, expected] of cases) {
+    assert.equal(helpers.statsMetricTone(id, unit, value, quality), expected, name);
+  }
+  assert.equal(helpers.statsMetricTone("worked", "minutes", 1, "ok"), "worked");
+  assert.doesNotThrow(() => helpers.statsMetricTone(null, null, null, null));
+});
+
+function factValue(root, metricId) {
+  const fact = byAttribute(root, "data-day-strip-metric", metricId)[0];
+  return fact ? byClass(fact, "bob-day-strip-value")[0] : null;
+}
+
+test("ready Day strip paints data-tone only on WORKED and GAPS figures", () => {
+  const today = modelFor(fixtures.today);
+  const worked = today.facts.find((fact) => fact.id === "worked");
+  const gaps = today.facts.find((fact) => fact.id === "gaps");
+  assert.equal(worked.tone, "worked");
+  assert.equal(gaps.tone, "gaps");
+  const { root } = paint(today);
+  assert.equal(factValue(root, "worked").getAttribute("data-tone"), "worked");
+  assert.equal(factValue(root, "gaps").getAttribute("data-tone"), "gaps");
+  for (const id of ["reviewed", "done", "created", "review_closed"]) {
+    assert.equal(factValue(root, id).getAttribute("data-tone"), null, `${id} never carries data-tone`);
+  }
+  const workedFact = byAttribute(root, "data-day-strip-metric", "worked")[0];
+  const gapsFact = byAttribute(root, "data-day-strip-metric", "gaps")[0];
+  assert.equal(factValue(root, "worked").textContent, worked.display);
+  assert.equal(factValue(root, "gaps").textContent, gaps.display);
+  assert.equal(workedFact.getAttribute("aria-label"), worked.ariaLabel);
+  assert.equal(gapsFact.getAttribute("aria-label"), gaps.ariaLabel);
+  assert.equal(workedFact.getAttribute("title"), worked.tooltip);
+  assert.equal(gapsFact.getAttribute("title"), gaps.tooltip);
+});
+
+test("zero, missing, skeleton, and stale Day strips carry no data-tone", () => {
+  const zero = modelFor(fixtures.noPomodoros);
+  assert.equal(zero.facts.find((fact) => fact.id === "worked").tone, null);
+  const { root: zeroRoot } = paint(zero);
+  assert.equal(factValue(zeroRoot, "worked").getAttribute("data-tone"), null);
+  assert.equal(factValue(zeroRoot, "gaps").getAttribute("data-tone"), null);
+
+  const missing = modelFor(fixtures.missingWarning);
+  const { root: missingRoot } = paint(missing);
+  assert.equal(factValue(missingRoot, "reviewed").getAttribute("data-tone"), null);
+  assert.equal(factValue(missingRoot, "reviewed").textContent, "–");
+
+  const skeleton = helpers.dayStripModel(null, fixtures.today.day, { localToday: fixtures.today.localToday });
+  for (const fact of skeleton.facts) assert.equal(fact.tone, null, `${fact.id} skeleton tone`);
+  const { root: skeletonRoot } = paint(skeleton);
+  for (const fact of skeleton.facts) {
+    assert.equal(factValue(skeletonRoot, fact.id).getAttribute("data-tone"), null, `${fact.id} skeleton paint`);
+  }
+
+  const stale = modelFor(fixtures.today, { stale: true, error: { code: "timeout", title: "bob stats timed out" } });
+  assert.equal(stale.facts.find((fact) => fact.id === "worked").tone, "worked");
+  const { root: staleRoot } = paint(stale);
+  assert.ok((staleRoot.getAttribute("class") || "").split(/\s+/).includes("bob-day-strip-stale"));
+  assert.equal(factValue(staleRoot, "worked").getAttribute("data-tone"), null);
+  assert.equal(factValue(staleRoot, "gaps").getAttribute("data-tone"), null);
+});
+
+test("Day strip identity inks live in the Mac palette stylesheet", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8");
+  assert.match(css, /CaptureDayMetricStyle\.swift/);
+  assert.match(css, /body\s*\{[^}]*--bob-stats-green:\s*#248A3D/s);
+  assert.match(css, /body\s*\{[^}]*--bob-stats-red:\s*#D70015/s);
+  assert.match(css, /\.theme-dark\s*\{[^}]*--bob-stats-green:\s*#30D158/s);
+  assert.match(css, /\.theme-dark\s*\{[^}]*--bob-stats-red:\s*#FF453A/s);
+  assert.match(css, /prefers-contrast:\s*more[\s\S]*#30DB5B/);
+  assert.match(css, /prefers-contrast:\s*more[\s\S]*#FF6961/);
+  assert.match(css, /\.bob-day-strip-stale\s+\.bob-day-strip-ribbon-label\s*\{[^}]*--text-muted/s);
+  assert.match(css, /forced-colors:\s*active[\s\S]*\.bob-day-strip-value\[data-tone\][\s\S]*CanvasText/);
+});

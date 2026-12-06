@@ -540,6 +540,62 @@ function checkMeasurement(item, context) {
       }
     }
   }
+  // (aa) Worked green and counted Gaps red: identity inks on the figure only.
+  if (!context.forcedColors) {
+    const base = String(item.state || "").replace(/-(roots|themes)$/, "");
+    const green = paletteInk(context.theme, "green");
+    const red = paletteInk(context.theme, "red");
+    const isInk = (value, want) => Boolean(value) && rgbKey(value) === rgbKey(want);
+    if (Array.isArray(item.leakedTones) && item.leakedTones.length) {
+      failures.push(`data-tone leaked onto ${item.leakedTones.join(", ")}`);
+    }
+    if (item.emptyHasInk) failures.push(`empty or skeleton value carries data-tone`);
+    if (item.workedHasTone) {
+      if (!isInk(item.workedInk, green)) failures.push(`WORKED ink is ${item.workedInk} (want ${green})`);
+      if (item.workedUnitInk && isGrayRgb(item.workedUnitInk)) failures.push(`WORKED unit is gray (${item.workedUnitInk})`);
+      if (typeof item.workedContrast === "number" && item.workedContrast < 3) {
+        failures.push(`WORKED contrast ${item.workedContrast}:1 is below 3:1`);
+      }
+      if (typeof item.workedUnitContrast === "number" && item.workedUnitContrast < 4.5) {
+        failures.push(`WORKED unit contrast ${item.workedUnitContrast}:1 is below 4.5:1`);
+      }
+    } else if (item.workedInk && (isInk(item.workedInk, green) || isInk(item.workedInk, red))) {
+      failures.push(`WORKED without data-tone computes palette ink (${item.workedInk})`);
+    }
+    if (item.gapsHasTone) {
+      if (!isInk(item.gapsInk, red)) failures.push(`GAPS ink is ${item.gapsInk} (want ${red})`);
+      if (item.gapsUnitInk && isGrayRgb(item.gapsUnitInk)) failures.push(`GAPS unit is gray (${item.gapsUnitInk})`);
+      if (typeof item.gapsContrast === "number" && item.gapsContrast < 3) {
+        failures.push(`GAPS contrast ${item.gapsContrast}:1 is below 3:1`);
+      }
+      if (typeof item.gapsUnitContrast === "number" && item.gapsUnitContrast < 4.5) {
+        failures.push(`GAPS unit contrast ${item.gapsUnitContrast}:1 is below 4.5:1`);
+      }
+    } else if (item.gapsInk && (isInk(item.gapsInk, green) || isInk(item.gapsInk, red))) {
+      failures.push(`GAPS without data-tone computes palette ink (${item.gapsInk})`);
+    }
+    if (base === "stale") {
+      if (item.workedHasTone || item.gapsHasTone) failures.push(`stale frame still carries data-tone`);
+      if (item.workedInk && item.workedMutedMatch !== true) failures.push(`stale WORKED is not muted (${item.workedInk})`);
+      if (item.gapsInk && item.gapsMutedMatch !== true) failures.push(`stale GAPS is not muted (${item.gapsInk})`);
+    }
+    if (base === "skeleton" || base === "no-pomodoros") {
+      if (item.workedHasTone || item.gapsHasTone) failures.push(`${base} carries data-tone`);
+    }
+    if (base !== "stale") {
+      for (let index = 0; index < (item.ribbonLabelInks || []).length; index += 1) {
+        const ink = item.ribbonLabelInks[index];
+        if (!isInk(ink, red)) failures.push(`ribbon gap label is ${ink} (want ${red})`);
+        const contrast = (item.ribbonLabelContrasts || [])[index];
+        if (typeof contrast === "number" && contrast < 4.5) {
+          failures.push(`ribbon gap label contrast ${contrast}:1 is below 4.5:1`);
+        }
+      }
+    }
+    if (item.openHintInk && item.openHintMutedMatch !== true) {
+      failures.push(`open-gap hint is not muted (${item.openHintInk})`);
+    }
+  }
   return failures;
 }
 
@@ -563,6 +619,15 @@ function isGrayRgb(value) {
   const rgb = parseRgb(value);
   if (!rgb) return true;
   return Math.max(...rgb) - Math.min(...rgb) < 16;
+}
+
+const STATS_INK = {
+  light: { green: "rgb(36, 138, 61)", red: "rgb(215, 0, 21)" },
+  dark: { green: "rgb(48, 209, 88)", red: "rgb(255, 69, 58)" },
+};
+
+function paletteInk(theme, which) {
+  return (STATS_INK[theme] || STATS_INK.light)[which];
 }
 
 function checkMarkInks(measurements) {
@@ -601,7 +666,7 @@ function matrixMarkdown(matrix, browser, revision, interactionChecks) {
     "- An Obsidian baseline stylesheet (30 px inline-flex buttons, link colours, rendered line-height) loads before the production CSS, so a `<button>` regression fails the matrix.",
     "- Grid: light and dark themes × 360, 410, 540, 700, and 900 px note columns × ribbon states (open gap, running, doubtful, hidden) plus the full state set in both plus roots/themes for eight lanes cases plus Reading view, plus 540 px forced-colors and reduced-motion passes.",
     `- Height budgets (16 px base): both ≤${DAY_STRIP_HEIGHT_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_WRAPPED} px wrapped; single-lane ≤${DAY_STRIP_HEIGHT_ONE_LANE_ONE_LINE} px one-line / ≤${DAY_STRIP_HEIGHT_ONE_LANE_WRAPPED} px wrapped; a painted hint adds ≤${DAY_STRIP_HINT_HEIGHT} px and the painted ribbon adds an explicit ≤${DAY_STRIP_RIBBON_HEIGHT} px (44.8 px measured with the doubtful warning row, 24.5 px otherwise). Ribbon-off, hint-less strips keep the lane budgets. The long-labels case is relaxed: geometry is enforced, height is reported.`,
-    "- Geometry checks: (a) every strip descendant's box lies inside the strip's box (±0.5 px); (b) no two facts overlap, line 1 and line 2 never overlap, lanes never overlap, and legend items and meta never overlap; (c) values share a baseline within each wrapped line (≤1 px); (d) skeleton, today, and old-bob heights match at every width (≤0.5 px); (e) the height budget holds; (f) the today and wide-values facts fit on one line at 540 and 700; (g) the strip contains no `button` element; (h) forcing hover on a fact never shifts its box, and forcing `:focus-visible` shows an outline; (i) the strip precedes `.bob-plan` in the DOM with its bottom 6–16 px above the badges' top; (j) every lane bar spans the strip's content width (±1 px) and the last painted bar is the strip's last line box; (k) no legend label is truncated and no legend item spills past its box; (l) at every width, per legend, the visible counter equals that lane's segments minus its visible items, with screenshotDay showing all four roots at 540 and 700 px and at least three at 410 px; (m) ready cells with ≤8 non-gray root segments carry pairwise distinct bar hues and matching legend dots; theme swatches are square with a radius below half their width and match their segment background, and themeCollision adjacent coloured segments compute different backgrounds; (n) ready and stale values render at least 2× their heads; (o) every fact aria-label starts with `<label> <display>` and, when a reference is ready or short, includes bob's words, and no value holds a warning; (p) folded rows start without a hairline at 410 px while wider rows draw every hairline; (q) the no-Pomodoros bar shows its track colour; (r) every `.bob-day-strip-mark` is square within ±0.5 px, measures 0.95–1.12× its value's computed font size, lies inside its value box, and has its vertical centre within 1 px of the value box centre; (s) in ready cells the met, missed, and pending marks compute three distinct non-gray rim/ring colours, and in stale cells the mark ink computes to the muted text colour; (t) the switch anchor is identical across the three views for every switchable fixture; (u) single-lane views paint one lane row and bar with the chosen lane; (v) skeleton height equals ready height per view; (w) the switch marks are square at the legend dot size with a round roots mark, a rounded themes mark, a transparent off mark with a ring, and a 20×14 box inside the top row; (x) every fact has exactly one aria-hidden reference line; reference lines share a baseline within 0.5 px on each wrapped row; no reference clips; marks are square, inside their line, and vertically centred on the number; the line's colour contrasts at least 4.5:1 in light and dark; (y) the painted ribbon sits above the lanes with one tab stop and bob's summary label, legend halves never overlap, labels paint only on labelled gaps and never collide, and hidden, old-bob, skeleton, and no-span strips paint no ribbon row; (z) forced-colors and reduced-motion render the 540 px light matrix without crashes or new geometry failures.",
+    "- Geometry checks: (a) every strip descendant's box lies inside the strip's box (±0.5 px); (b) no two facts overlap, line 1 and line 2 never overlap, lanes never overlap, and legend items and meta never overlap; (c) values share a baseline within each wrapped line (≤1 px); (d) skeleton, today, and old-bob heights match at every width (≤0.5 px); (e) the height budget holds; (f) the today and wide-values facts fit on one line at 540 and 700; (g) the strip contains no `button` element; (h) forcing hover on a fact never shifts its box, and forcing `:focus-visible` shows an outline; (i) the strip precedes `.bob-plan` in the DOM with its bottom 6–16 px above the badges' top; (j) every lane bar spans the strip's content width (±1 px) and the last painted bar is the strip's last line box; (k) no legend label is truncated and no legend item spills past its box; (l) at every width, per legend, the visible counter equals that lane's segments minus its visible items, with screenshotDay showing all four roots at 540 and 700 px and at least three at 410 px; (m) ready cells with ≤8 non-gray root segments carry pairwise distinct bar hues and matching legend dots; theme swatches are square with a radius below half their width and match their segment background, and themeCollision adjacent coloured segments compute different backgrounds; (n) ready and stale values render at least 2× their heads; (o) every fact aria-label starts with `<label> <display>` and, when a reference is ready or short, includes bob's words, and no value holds a warning; (p) folded rows start without a hairline at 410 px while wider rows draw every hairline; (q) the no-Pomodoros bar shows its track colour; (r) every `.bob-day-strip-mark` is square within ±0.5 px, measures 0.95–1.12× its value's computed font size, lies inside its value box, and has its vertical centre within 1 px of the value box centre; (s) in ready cells the met, missed, and pending marks compute three distinct non-gray rim/ring colours, and in stale cells the mark ink computes to the muted text colour; (t) the switch anchor is identical across the three views for every switchable fixture; (u) single-lane views paint one lane row and bar with the chosen lane; (v) skeleton height equals ready height per view; (w) the switch marks are square at the legend dot size with a round roots mark, a rounded themes mark, a transparent off mark with a ring, and a 20×14 box inside the top row; (x) every fact has exactly one aria-hidden reference line; reference lines share a baseline within 0.5 px on each wrapped row; no reference clips; marks are square, inside their line, and vertically centred on the number; the line's colour contrasts at least 4.5:1 in light and dark; (y) the painted ribbon sits above the lanes with one tab stop and bob's summary label, legend halves never overlap, labels paint only on labelled gaps and never collide, and hidden, old-bob, skeleton, and no-span strips paint no ribbon row; (z) forced-colors and reduced-motion render the 540 px light matrix without crashes or new geometry failures; (aa) in ready light and dark cells with positive values, WORKED and GAPS numerals compute the Mac palette inks, their units are a non-gray mix at ≥4.5:1, numerals contrast ≥3:1 against the strip, ribbon gap labels compute the red ink at ≥4.5:1, the open-gap hint stays muted, and zero, missing, skeleton, and stale values never compute either ink.",
     "",
     "| Width | Theme | State | View | Strip height | Budget | Fact rows | Overflow | Facts overlap | Lines overlap | Legend overlap | Value baseline spread | Skeleton delta | Button | Result | Screenshot |",
     "| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |",
@@ -812,7 +877,7 @@ async function main() {
       const emulated = await client.evaluate(`window.dayStripPreview.renderMatrix(540, "light")`);
       const modeFailures = [];
       for (const item of emulated.measurements) {
-        let itemFailures = checkMeasurement(item, { width: 540, theme: "light" });
+        let itemFailures = checkMeasurement(item, { width: 540, theme: "light", forcedColors: dropContrast });
         if (dropContrast) itemFailures = itemFailures.filter((failure) => !/contrast/i.test(failure));
         if (itemFailures.length) modeFailures.push(`${item.state}: ${itemFailures.join("; ")}`);
       }

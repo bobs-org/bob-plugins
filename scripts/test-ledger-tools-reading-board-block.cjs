@@ -1198,7 +1198,8 @@ test("reading board stylesheet contract: selectors, layout, tabular-nums, motion
   const css = fs.readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
   const marker = "Reading Board block (bob-cli-99.3)";
   assert.ok(css.includes(marker), "reading board section exists");
-  const section = css.slice(css.indexOf(marker));
+  const next = css.indexOf("/* Stats Strip identity inks.");
+  const section = css.slice(css.indexOf(marker), next === -1 ? undefined : next);
   for (const selector of [
     ".bob-reading-board",
     ".bob-reading-board-lanes",

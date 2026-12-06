@@ -362,6 +362,92 @@ test("period show args are one audited call per period", () => {
   assert.deepEqual(helpers.periodStripShowArgs("2026-W45"), ["periods", "show", "2026-W45", "-f", "json"]);
 });
 
+function withGaps(report, extra = {}) {
+  const clone = JSON.parse(JSON.stringify(report));
+  clone.facts = Array.isArray(clone.facts) ? clone.facts.slice() : [];
+  clone.facts.push({
+    metric: "gaps",
+    label: "Gaps",
+    unit: "minutes",
+    display: extra.display || "2h 15m",
+    value: extra.value === undefined ? 135 : extra.value,
+    quality: extra.quality || "ok",
+    so_far: extra.so_far === true,
+  });
+  if (extra.worked != null) {
+    const worked = clone.facts.find((fact) => fact.metric === "worked");
+    Object.assign(worked, extra.worked);
+  }
+  return clone;
+}
+
+function periodFactValue(root, metricId) {
+  const fact = findAll(root, (node) => node.getAttribute("data-period-strip-metric") === metricId)[0];
+  return fact ? byClass(fact, "bob-period-strip-value")[0] : null;
+}
+
+test("ready period strip paints data-tone only on WORKED and GAPS figures", () => {
+  const report = withGaps(closed);
+  const model = helpers.periodStripModel(report, "2026-W44", { laneView: "both" });
+  const worked = model.facts.find((fact) => fact.id === "worked");
+  const gaps = model.facts.find((fact) => fact.id === "gaps");
+  assert.equal(worked.tone, "worked");
+  assert.equal(gaps.tone, "gaps");
+  const { root } = paint(model);
+  assert.equal(periodFactValue(root, "worked").getAttribute("data-tone"), "worked");
+  assert.equal(periodFactValue(root, "gaps").getAttribute("data-tone"), "gaps");
+  for (const id of ["reviewed", "done", "created", "review_closed"]) {
+    assert.equal(periodFactValue(root, id).getAttribute("data-tone"), null, `${id} never carries data-tone`);
+  }
+  const workedFact = findAll(root, (node) => node.getAttribute("data-period-strip-metric") === "worked")[0];
+  const gapsFact = findAll(root, (node) => node.getAttribute("data-period-strip-metric") === "gaps")[0];
+  assert.equal(periodFactValue(root, "worked").textContent, worked.display);
+  assert.equal(periodFactValue(root, "gaps").textContent, gaps.display);
+  assert.equal(workedFact.getAttribute("aria-label"), worked.ariaLabel);
+  assert.equal(gapsFact.getAttribute("aria-label"), gaps.ariaLabel);
+  assert.equal(workedFact.getAttribute("title"), worked.tooltip || null);
+  assert.equal(gapsFact.getAttribute("title"), gaps.tooltip || null);
+});
+
+test("zero, missing, skeleton, and stale period strips carry no data-tone", () => {
+  const zero = helpers.periodStripModel(withGaps(closed, { worked: { value: 0, display: "0m" }, value: 0, display: "0m" }), "2026-W44");
+  assert.equal(zero.facts.find((fact) => fact.id === "worked").tone, null);
+  assert.equal(zero.facts.find((fact) => fact.id === "gaps").tone, null);
+  const { root: zeroRoot } = paint(zero);
+  assert.equal(periodFactValue(zeroRoot, "worked").getAttribute("data-tone"), null);
+  assert.equal(periodFactValue(zeroRoot, "gaps").getAttribute("data-tone"), null);
+
+  const missing = helpers.periodStripModel(withGaps(closed, {
+    worked: { value: null, display: "–", quality: "missing" },
+    value: null,
+    display: "–",
+    quality: "missing",
+  }), "2026-W44");
+  const { root: missingRoot } = paint(missing);
+  assert.equal(periodFactValue(missingRoot, "worked").getAttribute("data-tone"), null);
+  assert.equal(periodFactValue(missingRoot, "gaps").getAttribute("data-tone"), null);
+
+  const skeleton = helpers.periodStripModel(null, "2026-W45", { laneView: "both" });
+  for (const fact of skeleton.facts) assert.equal(fact.tone, null, `${fact.id} skeleton tone`);
+  const { root: skeletonRoot } = paint(skeleton);
+  for (const fact of skeleton.facts) {
+    assert.equal(periodFactValue(skeletonRoot, fact.id).getAttribute("data-tone"), null, `${fact.id} skeleton paint`);
+  }
+
+  const stale = helpers.periodStripModel(withGaps(closed), "2026-W44", { stale: true });
+  assert.equal(stale.facts.find((fact) => fact.id === "worked").tone, "worked");
+  const { root: staleRoot } = paint(stale);
+  assert.equal(periodFactValue(staleRoot, "worked").getAttribute("data-tone"), null);
+  assert.equal(periodFactValue(staleRoot, "gaps").getAttribute("data-tone"), null);
+});
+
+test("period strip identity inks share the Mac palette stylesheet", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8");
+  assert.match(css, /\.bob-period-strip-value\[data-tone="worked"\]/);
+  assert.match(css, /\.bob-period-strip-value\[data-tone="gaps"\]/);
+  assert.match(css, /forced-colors:\s*active[\s\S]*\.bob-period-strip-value\[data-tone\][\s\S]*CanvasText/);
+});
+
 // The fences live on the real plugin, not just the helpers: a mixin that is
 // defined but never installed leaves `bob-stats-strip` and `bob-period-parts`
 // as plain code blocks in every period note.

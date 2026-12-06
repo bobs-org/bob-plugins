@@ -73,6 +73,67 @@ function displayShort(minutes) {
   return minutes >= 600 ? `${Math.floor((minutes + 30) / 60)}h` : displayMinutes(minutes);
 }
 
+const STATS_INK = {
+  light: { green: "rgb(36, 138, 61)", red: "rgb(215, 0, 21)" },
+  dark: { green: "rgb(48, 209, 88)", red: "rgb(255, 69, 58)" },
+};
+
+function parseRgb(value) {
+  const text = String(value || "").trim();
+  let match = text.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+  match = text.match(/rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/i);
+  if (match) return [Number(match[1]), Number(match[2]), Number(match[3])];
+  match = text.match(/color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/i);
+  if (match) return [Number(match[1]) * 255, Number(match[2]) * 255, Number(match[3]) * 255];
+  return null;
+}
+
+function rgbKey(value) {
+  const rgb = parseRgb(value);
+  return rgb ? rgb.map((n) => Math.round(n)).join(",") : String(value || "");
+}
+
+function isGrayRgb(value) {
+  const rgb = parseRgb(value);
+  if (!rgb) return true;
+  return Math.max(...rgb) - Math.min(...rgb) < 16;
+}
+
+function checkPeriodTones(item, theme) {
+  const failures = [];
+  if (item.state === "future" || item.state === "skeleton") return failures;
+  const palette = STATS_INK[theme] || STATS_INK.light;
+  const isInk = (value, want) => Boolean(value) && rgbKey(value) === rgbKey(want);
+  if (Array.isArray(item.leakedTones) && item.leakedTones.length) {
+    failures.push(`data-tone leaked onto ${item.leakedTones.join(", ")}`);
+  }
+  if (item.workedHasTone) {
+    if (!isInk(item.workedInk, palette.green)) failures.push(`WORKED ink is ${item.workedInk} (want ${palette.green})`);
+    if (item.workedUnitInk && isGrayRgb(item.workedUnitInk)) failures.push(`WORKED unit is gray (${item.workedUnitInk})`);
+    if (typeof item.workedContrast === "number" && item.workedContrast < 3) {
+      failures.push(`WORKED contrast ${item.workedContrast}:1 is below 3:1`);
+    }
+    if (typeof item.workedUnitContrast === "number" && item.workedUnitContrast < 4.5) {
+      failures.push(`WORKED unit contrast ${item.workedUnitContrast}:1 is below 4.5:1`);
+    }
+  }
+  if (item.gapsHasTone) {
+    if (!isInk(item.gapsInk, palette.red)) failures.push(`GAPS ink is ${item.gapsInk} (want ${palette.red})`);
+    if (item.gapsUnitInk && isGrayRgb(item.gapsUnitInk)) failures.push(`GAPS unit is gray (${item.gapsUnitInk})`);
+    if (typeof item.gapsContrast === "number" && item.gapsContrast < 3) {
+      failures.push(`GAPS contrast ${item.gapsContrast}:1 is below 3:1`);
+    }
+    if (typeof item.gapsUnitContrast === "number" && item.gapsUnitContrast < 4.5) {
+      failures.push(`GAPS unit contrast ${item.gapsUnitContrast}:1 is below 4.5:1`);
+    }
+  }
+  if (item.coverageHintInk && (isInk(item.coverageHintInk, palette.green) || isInk(item.coverageHintInk, palette.red))) {
+    failures.push(`coverage hint computes palette ink (${item.coverageHintInk})`);
+  }
+  return failures;
+}
+
 // The production painter consumes bob's charts/stacks contract. The older
 // fixtures predate it, so preview fixtures add chart-shaped sample data here.
 function addPreviewCharts(source) {
@@ -192,6 +253,18 @@ function addPreviewCharts(source) {
     if (!child || !child.worked || typeof child.worked.display_short === "string") continue;
     const value = Number(child.worked.value) || 0;
     child.worked.display_short = displayShort(value);
+  }
+  if (Array.isArray(report.facts) && !report.facts.some((fact) => fact && fact.metric === "gaps")) {
+    const worked = report.facts.find((fact) => fact && fact.metric === "worked");
+    report.facts.push({
+      metric: "gaps",
+      label: "Gaps",
+      unit: "minutes",
+      display: "2h 15m",
+      value: 135,
+      quality: "ok",
+      so_far: Boolean(worked && worked.so_far),
+    });
   }
   return report;
 }
@@ -338,6 +411,9 @@ async function main() {
             if (!item.noOverflow) failures.push(`${item.state} ${item.kind} ${view} ${width}px ${theme}: horizontal overflow`);
             if (item.overlap) failures.push(`${item.state} ${item.kind} ${view} ${width}px ${theme}: caption/value overlap`);
             if (!item.proportional) failures.push(`${item.state} ${item.kind} ${view} ${width}px ${theme}: chart pieces do not match their minute proportions`);
+            for (const failure of checkPeriodTones(item, theme)) {
+              failures.push(`${item.state} ${item.kind} ${view} ${width}px ${theme}: ${failure}`);
+            }
           }
           if ((width === 320 || width === 410) && view !== "when") {
             const legendFit = await client.evaluate(`(() => {

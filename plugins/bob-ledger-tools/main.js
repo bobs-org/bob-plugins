@@ -62682,6 +62682,22 @@ function dayStripMarkState(unit, point) {
   return point.value > 0 ? "met" : "missed";
 }
 
+// The capture panel's day-metric inks: Worked wears green and counted Gaps
+// wear red, only for a positive, finite, reported minute value. Twin of Bob
+// Mac Capture `CaptureAgendaDayRibbon.gapsTone` and the title row's
+// `minutes > 0` Worked rule. Never reads `display`.
+function statsMetricTone(id, unit, value, quality) {
+  try {
+    if (id !== "worked" && id !== "gaps") return null;
+    if (unit !== "minutes") return null;
+    if (quality === "missing" || quality === "not_tracked") return null;
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+    return id === "worked" ? "worked" : "gaps";
+  } catch (error) {
+    return null;
+  }
+}
+
 // Pure selection of bob's typical-day reference. Never computes a
 // median, relation, or sentence: it only classifies `point.typical`.
 function dayStripBlankRef() {
@@ -62811,6 +62827,7 @@ function dayStripBuildFact(metric, report, day, dateWords) {
     caption: null,
     value: point && typeof point.value === "number" ? point.value : null,
     provisional: Boolean(point && point.provisional === true),
+    tone: statsMetricTone(metricId, unit, point && point.value, quality),
   };
 }
 
@@ -63047,6 +63064,7 @@ function dayStripModel(report, day, context) {
         caption: null,
         value: null,
         provisional: false,
+        tone: null,
       }));
       const mix = { segments: [], legend: [], overflow: [], overflowDefault: { count: 0, title: "" }, empty: false, omitted: false, skeleton: true, dimension: "root_parent", title: "Time by root parent" };
       const themes = { segments: [], legend: [], overflow: [], overflowDefault: { count: 0, title: "" }, empty: false, omitted: false, skeleton: true, dimension: "theme", title: "Time by type" };
@@ -64934,6 +64952,14 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
   const skeletonMark = skeleton && fact.unit === "bool";
   const isWord = !markNode && !skeletonMark && runs.length === 1 && runs[0].kind === "word";
   const isEmpty = fact.display === "–" && !skeleton;
+  const paintTone = Boolean(
+    fact.tone &&
+    model.state === "ready" &&
+    !model.stale &&
+    !isEmpty &&
+    !markNode &&
+    !skeletonMark
+  );
   const value = statsEl(doc, "span", {
     class: "bob-day-strip-value"
       + (isEmpty ? " bob-day-strip-value-empty" : isWord ? " bob-day-strip-value-word" : "")
@@ -64941,6 +64967,7 @@ function dayStripRenderFact(doc, fact, model, handlers, arrive) {
       + (markNode || skeletonMark ? " bob-day-strip-value-mark" : "")
       + (markNode && arrive ? " bob-day-strip-mark-arrive" : ""),
     title: fact.quality === "not_tracked" && fact.since ? "Tracking since " + fact.since : null,
+    "data-tone": paintTone ? fact.tone : null,
   });
   if (markNode) {
     if (value && value.setAttribute) value.setAttribute("data-mark", fact.mark);
@@ -70845,6 +70872,9 @@ function periodStripBuildFact(fact) {
       }
       : null,
     unit: typeof fact.unit === "string" ? fact.unit : "",
+    tone: typeof statsMetricTone === "function"
+      ? statsMetricTone(metric, typeof fact.unit === "string" ? fact.unit : "", fact.value, quality)
+      : null,
   };
 }
 
@@ -71103,6 +71133,7 @@ function periodStripModel(report, periodId, context) {
         value: null,
         offClock: null,
         unit: "",
+        tone: null,
       }));
       return { state: "skeleton", periodId: classified.id, kind, facts, columns: [], children: [], groups: [], lanes: { view: laneView, shown: ["roots", "themes"], switchable: false }, roots: null, themes: null, metaText: "", stale: false, error: null, ariaLabel: periodStripKindTitle(kind) + " stats for " + classified.id + ". Loading." };
     }
@@ -71775,10 +71806,20 @@ function periodStripRenderFact(doc, fact, model, handlers) {
   }
   const runs = typeof dayStripValueRuns === "function" ? dayStripValueRuns(fact.display) : [{ kind: "word", text: fact.display }];
   const isWord = runs.length === 1 && runs[0].kind === "word";
+  const isEmpty = fact.display === "–" && !skeleton;
+  const paintTone = Boolean(
+    fact.tone &&
+    model.state === "ready" &&
+    !model.stale &&
+    !skeleton &&
+    fact.display &&
+    !isEmpty
+  );
   const value = statsEl(doc, "span", {
     class: "bob-period-strip-value"
-      + (fact.display === "–" && !skeleton ? " bob-period-strip-value-empty" : isWord ? " bob-period-strip-value-word" : "")
+      + (isEmpty ? " bob-period-strip-value-empty" : isWord ? " bob-period-strip-value-word" : "")
       + (skeleton ? " bob-period-strip-value-skeleton" : ""),
+    "data-tone": paintTone ? fact.tone : null,
   });
   if (value) {
     for (const run of runs) {
@@ -249592,7 +249633,7 @@ module.exports.helpers = {
   statsWindowLanesSkeleton,
   paintStatsWindowLanes,
   dayStripValueRuns,
-  dayStripMarkState,
+  dayStripMarkState, statsMetricTone,
   dayStripRef,
   dayStripOffClockHint,
   dayStripRenderHint,

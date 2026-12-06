@@ -7709,6 +7709,25 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   }
 }
 
+/* Stats Strip identity inks. Twin of bob-mac-capture's
+   Sources/BobMacCapture/CaptureDayMetricStyle.swift; a change lands in both.
+   Worked wears green and counted Gaps wear red. `.bob-stats` keeps its own
+   scoped `--bob-stats-green` for dash tiles. */
+body {
+  --bob-stats-green: #248A3D;
+  --bob-stats-red: #D70015;
+}
+.theme-dark {
+  --bob-stats-green: #30D158;
+  --bob-stats-red: #FF453A;
+}
+@media (prefers-contrast: more) {
+  .theme-dark {
+    --bob-stats-green: #30DB5B;
+    --bob-stats-red: #FF6961;
+  }
+}
+
 /* Day strip: a row of stacked stats above the plan badges. The last
    painted bar is the separator above the badges. A quiet switch on the
    top lane row chooses the lanes. No card, border, background, shadow, or
@@ -7887,6 +7906,20 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   font-weight: 600;
   letter-spacing: 0;
 }
+.bob-day-strip-value[data-tone="worked"],
+.bob-period-strip-value[data-tone="worked"] {
+  --bob-stats-metric-ink: var(--bob-stats-green);
+  color: var(--bob-stats-metric-ink);
+}
+.bob-day-strip-value[data-tone="gaps"],
+.bob-period-strip-value[data-tone="gaps"] {
+  --bob-stats-metric-ink: var(--bob-stats-red);
+  color: var(--bob-stats-metric-ink);
+}
+.bob-day-strip-value[data-tone] .bob-day-strip-unit,
+.bob-period-strip-value[data-tone] .bob-period-strip-unit {
+  color: color-mix(in srgb, var(--bob-stats-metric-ink) 70%, var(--text-muted));
+}
 .bob-day-strip-value-word .bob-day-strip-word {
   font-size: 0.66em;
   font-weight: 600;
@@ -7900,10 +7933,10 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   overflow: visible;
 }
 .bob-day-strip-value-mark[data-mark="met"] {
-  --bob-day-strip-mark-ink: var(--color-green, var(--interactive-accent));
+  --bob-day-strip-mark-ink: var(--bob-stats-green);
 }
 .bob-day-strip-value-mark[data-mark="missed"] {
-  --bob-day-strip-mark-ink: var(--color-red, var(--interactive-accent));
+  --bob-day-strip-mark-ink: var(--bob-stats-red);
 }
 .bob-day-strip-value-mark[data-mark="pending"] {
   --bob-day-strip-mark-ink: var(--task-status-in-progress, var(--color-yellow, var(--interactive-accent)));
@@ -8002,6 +8035,7 @@ body:not(.bob-root-marks) .bob-root-mark-native {
 }
 /* a cached frame after a failed refresh steps back a shade so it never reads as live */
 .bob-day-strip-stale .bob-day-strip-value:not(.bob-day-strip-value-empty) { color: var(--text-muted); }
+.bob-day-strip-stale .bob-day-strip-value .bob-day-strip-unit { color: var(--text-muted); }
 .bob-day-strip-stale .bob-day-strip-value-mark {
   --bob-day-strip-mark-ink: var(--text-muted);
 }
@@ -8324,6 +8358,12 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   .bob-day-strip-value-mark {
     --bob-day-strip-mark-ink: CanvasText;
   }
+  .bob-day-strip-value[data-tone],
+  .bob-day-strip-value[data-tone] .bob-day-strip-unit,
+  .bob-period-strip-value[data-tone],
+  .bob-period-strip-value[data-tone] .bob-period-strip-unit {
+    color: CanvasText;
+  }
   .bob-day-strip-mark-disc {
     fill: none;
   }
@@ -8461,12 +8501,15 @@ span.bob-day-strip-ribbon-warning[role="link"] {
   top: -13px;
   left: 50%;
   transform: translateX(-50%);
-  color: var(--text-muted);
+  color: var(--bob-stats-red);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   background: var(--background-primary);
   padding: 0 3px;
+}
+.bob-day-strip-stale .bob-day-strip-ribbon-label {
+  color: var(--text-muted);
 }
 
 .bob-day-strip-ribbon-open {
@@ -8506,7 +8549,7 @@ span.bob-day-strip-ribbon-warning[role="link"] {
 
 .bob-day-strip-ribbon-flash {
   margin-left: 0.4em;
-  color: var(--color-green, var(--text-muted));
+  color: var(--bob-stats-green);
   font-size: 11px;
 }
 

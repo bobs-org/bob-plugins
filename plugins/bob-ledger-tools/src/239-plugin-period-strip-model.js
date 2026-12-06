@@ -220,6 +220,9 @@ function periodStripBuildFact(fact) {
       }
       : null,
     unit: typeof fact.unit === "string" ? fact.unit : "",
+    tone: typeof statsMetricTone === "function"
+      ? statsMetricTone(metric, typeof fact.unit === "string" ? fact.unit : "", fact.value, quality)
+      : null,
   };
 }
 
@@ -478,6 +481,7 @@ function periodStripModel(report, periodId, context) {
         value: null,
         offClock: null,
         unit: "",
+        tone: null,
       }));
       return { state: "skeleton", periodId: classified.id, kind, facts, columns: [], children: [], groups: [], lanes: { view: laneView, shown: ["roots", "themes"], switchable: false }, roots: null, themes: null, metaText: "", stale: false, error: null, ariaLabel: periodStripKindTitle(kind) + " stats for " + classified.id + ". Loading." };
     }

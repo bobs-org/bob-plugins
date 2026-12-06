@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.8 |
+| Version | 1.187.9 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -425,8 +425,9 @@ that day as stacked stats (uppercase label over value over typical-day line on
 each numeric fact), then the shared day ribbon, then two lanes on the same
 working minutes: the root-parent legend with `so far · HH:MM` over the
 root-parent bar, then a type legend over the full-width type bar separating
-the strip from the badges — painted from bob's Stats report; it never writes
-the vault. The sixth fact is GAPS (settled uncovered minutes). Noted gaps add a `◦ N noted` caption. The top-lane switch cycles both
+the strip from the badges — painted from bob's Stats report. The sixth
+fact is GAPS. WORKED is green; counted GAPS are red.
+Noted gaps add a `◦ N noted` caption. The top-lane switch cycles both
 bars → root parents only → types only for every daily note at once; the choice
 is remembered on this device. Closed review shows a green check, red ✕, or
 yellow In Progress half-ring while today's review stays open. The roots bar
@@ -441,8 +442,12 @@ Place one explicitly with a `bob-day-stats` fence in any note, optionally with
 
 The ribbon paints one `day_span`: session beads, dashed off-clock beads, neutral gap hairlines (`labelled` only), open-gap thread to now, running bead at now. Noted gaps wear a hollow ring (`◦`); the tooltip carries `· ◦ <text>`. No span, or older bob, means no ribbon. Hover shows Gap Time; gap clicks copy `x=~HHMM` or open the card (`n`/Alt+Click), sessions open lines, blank opens Stats. Left/Right walk, Enter acts, `◆` rows jump to lines. A 60-second clock advances the live edge. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the ribbon while leaving GAPS available.
 
-Strips add When: aligned week ribbons and clipped period spans. Week rows
-inherit the compact rings and append `◦ N of M` when any gap is noted. The per-device view is separate from Day Strip visibility; live weeks share its timer. Navigation opens days/ranges; Alt+Enter opens Stats with `gaps` focused. Older Bob falls back to supported charts.
+Period strips share those inks. Strips add When: aligned week ribbons and
+clipped period spans. Week rows inherit the compact rings and append
+`◦ N of M` when any gap is noted. The per-device view is separate; live weeks share its
+timer. Navigation opens days/ranges;
+Alt+Enter opens Stats with `gaps` focused. Older Bob falls back to
+supported charts.
 
 Week `bob-period-parts` Days Summary shows each day's `**Headline:**` instead of mostly shares. Text wraps to two lines; hover shows the full text. Planned future headlines stay faint. Day columns include headlines in their strip tooltips. Older bob keeps mostly shares and omits headline tooltip text.
 

@@ -30,6 +30,7 @@ class BobLedgerToolsGapNoteCardMixin {
       supported: () => this.gapNotesSupported(),
       open: (args, options) => this.gapNotesOpen(args, options),
       offerForLine: (line) => this.gapNoteOfferForLine(line),
+      claimGapRow: (editor, view) => this.gapNoteClaimRow(editor, view),
     });
   }
 
@@ -122,6 +123,55 @@ class BobLedgerToolsGapNoteCardMixin {
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: "open-failed", message: String(error && error.message || error) };
+    }
+  }
+
+  // Ctrl+Enter/Alt+G entry point for a `## Gaps` row of a canonical daily
+  // note. Resolves true when the key is claimed: the card opened, or a
+  // Notice explained why the row cannot hold a note. Resolves false when
+  // the cursor is not on a gap row, so the caller falls through.
+  async gapNoteClaimRow(editor, view) {
+    try {
+      const precheck = gapNoteRowClaimPrecheck(editor, view);
+      if (!precheck) return false;
+      if (typeof this.logHistoryIsDesktop === "function" && !this.logHistoryIsDesktop()) {
+        return false;
+      }
+      const supported = await this.gapNotesSupported();
+      if (!supported) return false;
+      const fetched = await this.gapNotesSpawnFetch(
+        ["gaps", "list", "-D", precheck.date, "-f", "json"],
+        gapNoteListDecodeReport,
+        "bob gaps list",
+      );
+      if (!fetched || !fetched.ok || !fetched.report) return false;
+      const match = gapNoteClaimMatchReport(fetched.report, precheck.line);
+      if (!match) return false;
+      if (match.kind === "stale") {
+        try {
+          new Notice(`Gap row is stale (${match.reason || "stale"}) — nothing written.`);
+        } catch (_error) {}
+        return true;
+      }
+      if (match.kind === "covered") {
+        try {
+          new Notice(gapNoteRefusalMessage("gap_note_pin_covered"));
+        } catch (_error) {}
+        return true;
+      }
+      if (match.kind === "outside") {
+        try {
+          new Notice(gapNoteRefusalMessage("gap_note_outside_span"));
+        } catch (_error) {}
+        return true;
+      }
+      const opened = await this.gapNotesOpen(
+        { date: precheck.date, pin: match.pin, gap: match.gap || undefined, initialText: match.text || undefined },
+        undefined,
+      );
+      return Boolean(opened && opened.ok === true);
+    } catch (_error) {
+      return false;
     }
   }
 

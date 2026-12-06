@@ -43,6 +43,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Edit note properties | `edit-note-properties` | — |
 | Edit record | `edit-record` | — |
 | Expand Bob snippet | `expand-ledger-time-range-snippet` | — |
+| Gap Notes: note a gap | `note-gap` | Alt+G |
 | Go to the Snoozed row | `go-to-snoozed-row` | — |
 | Go to today's Task Link | `go-to-today-task-link` | — |
 | Jump to current Pomodoro line | `jump-to-current-pomodoro` | Ctrl+9 |
@@ -675,7 +676,7 @@ struck links, and unresolved hops stay quiet.
 
 ## Gap Note card
 
-`api.gapNotes` (v1) opens the card for an offer or date+pin: kicker, prompt, neighbour mini-ribbon, USED BEFORE band; the fill chip copies `x=~HHMM`. `Esc`/`Ctrl+[` back out, `q` types, blank `Enter` skips. Saves dry-run then apply twin-guarded; refusals stay inline. `supported()` probes once per session. Rules: [Gap Notes](https://bobs-org.github.io/gap-notes/).
+`api.gapNotes` (v3) opens the card for an offer or pin: full kicker and ribbon, notes prefill, today-only fill. `Esc` back out, blank `Enter` skips. `claimGapRow` routes `## Gaps` Ctrl+Enter to the card. **Gap Notes: note a gap** (`Alt+G`) claims the row or opens a picker. Rules: [Gap Notes](https://bobs-org.github.io/gap-notes/).
 
 `api.projectLifecycle` delegates to bob.
 

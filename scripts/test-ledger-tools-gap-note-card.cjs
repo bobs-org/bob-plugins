@@ -188,9 +188,16 @@ function stubPlugin(app, overrides = {}) {
   };
 }
 
+function todayIso() {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 test("gap note modal renders the kicker, prompt, and fill chip", () => {
   const app = stubApp();
-  const modal = openCard(app, stubPlugin(app), helpers.gapNoteOpenRequest({ offer: sampleOffer() }));
+  const today = todayIso();
+  const modal = openCard(app, stubPlugin(app), helpers.gapNoteOpenRequest({ offer: sampleOffer({ date: today, key: `${today}@1115` }) }));
   assert.match(textOf(modal.contentEl), /GAP · 11:15–13:15 · 2h 00m/);
   assert.equal(modal.inputEl.attributes.placeholder, "What filled it?");
   assert.match(textOf(modal.contentEl), /MEET/);
@@ -200,11 +207,53 @@ test("gap note modal renders the kicker, prompt, and fill chip", () => {
 
 test("gap note modal renders a pin request without an offer ribbon", () => {
   const app = stubApp();
-  const modal = openCard(app, stubPlugin(app), helpers.gapNoteOpenRequest({ date: "2026-12-01", pin: "0845" }));
+  const modal = openCard(app, stubPlugin(app), helpers.gapNoteOpenRequest({ date: todayIso(), pin: "0845" }));
   assert.match(textOf(modal.contentEl), /GAP · 08:45/);
   assert.equal(modal.inputEl.attributes.placeholder, "What filled it?");
   assert.match(textOf(modal.contentEl), /record it x=~0845/);
   modal.close();
+});
+
+test("gap note modal hides the fill chip on past days", () => {
+  const app = stubApp();
+  const modal = openCard(app, stubPlugin(app), helpers.gapNoteOpenRequest({ date: "2026-12-01", pin: "0845" }));
+  assert.match(textOf(modal.contentEl), /GAP · 08:45/);
+  assert.doesNotMatch(textOf(modal.contentEl), /record it x=~/);
+  modal.close();
+});
+
+test("gap note modal shows the full kicker, ribbon, and prefill for a resolved gap", () => {
+  const app = stubApp();
+  const request = helpers.gapNoteOpenRequest({
+    date: todayIso(),
+    pin: "11:15",
+    initialText: "lunch with Sam",
+    gap: {
+      start: "11:15",
+      end: "13:15",
+      display: "2h 00m",
+      minutes: 120,
+      open: false,
+      before: { name: "MEET", start: "10:45", end: "11:15" },
+      after: { name: "BUILD", start: "13:15", end: "13:15" },
+    },
+  });
+  assert.equal(request.kind, "pin");
+  assert.equal(request.pin, "1115");
+  const modal = openCard(app, stubPlugin(app), request);
+  assert.match(textOf(modal.contentEl), /GAP · 11:15–13:15 · 2h 00m/);
+  assert.match(textOf(modal.contentEl), /MEET.*BUILD/);
+  assert.equal(modal.inputEl.value, "lunch with Sam");
+  assert.match(textOf(modal.contentEl), /record it x=~1115/);
+  modal.close();
+});
+
+test("gap note pin context drops invalid gap shapes to the pin kicker", () => {
+  const request = helpers.gapNoteOpenRequest({ date: todayIso(), pin: "0845", gap: { start: "nope" } });
+  assert.equal(request.kind, "pin");
+  assert.equal(request.start, undefined);
+  assert.equal(helpers.gapNotePinContextKicker(request), null);
+  assert.equal(helpers.gapNotePinContextKicker({ kind: "offer" }), null);
 });
 
 test("blank enter skips without saving", async () => {
@@ -344,4 +393,246 @@ test("gapNotes.open refuses invalid requests and unsupported bobs", async () => 
     },
   });
   assert.deepEqual((await old.gapNotesOpen({ date: "2026-12-01", pin: "0845" })).reason, "unsupported");
+});
+
+test("gap note daily path accepts only canonical YYYYMMDD stems", () => {
+  assert.equal(helpers.gapNoteDateFromDailyPath("2026/20261201.md"), "2026-12-01");
+  assert.equal(helpers.gapNoteDateFromDailyPath("20261201.md"), "2026-12-01");
+  assert.equal(helpers.gapNoteDateFromDailyPath("2026/20261201_poms.md"), null);
+  assert.equal(helpers.gapNoteDateFromDailyPath("2026/20261201_done.md"), null);
+  assert.equal(helpers.gapNoteDateFromDailyPath("projects/notes.md"), null);
+  assert.equal(helpers.gapNoteDateFromDailyPath(null), null);
+  assert.equal(helpers.gapNoteDateFromDailyPath("2026/20261340.md"), null);
+});
+
+function claimEditor(lines, line) {
+  return {
+    getCursor: () => ({ line, ch: 2 }),
+    getValue: () => lines.join("\n"),
+  };
+}
+
+function claimView(path) {
+  return { file: { path } };
+}
+
+const CLAIM_LINES = ["## Gaps", "- **0835**", "- **0900** lunch with Sam"];
+
+test("gap note row precheck gates daily notes and bold rows", () => {
+  assert.deepEqual(
+    helpers.gapNoteRowClaimPrecheck(claimEditor(CLAIM_LINES, 1), claimView("2026/20261201.md")),
+    { date: "2026-12-01", line: 2 },
+  );
+  assert.equal(helpers.gapNoteRowClaimPrecheck(claimEditor(CLAIM_LINES, 0), claimView("2026/20261201.md")), null);
+  assert.equal(helpers.gapNoteRowClaimPrecheck(claimEditor(CLAIM_LINES, 1), claimView("projects/notes.md")), null);
+  assert.equal(helpers.gapNoteRowClaimPrecheck(claimEditor(["- [ ] task"], 0), claimView("2026/20261201.md")), null);
+  assert.equal(helpers.gapNoteRowClaimPrecheck(null, claimView("2026/20261201.md")), null);
+  assert.equal(helpers.gapNoteRowClaimPrecheck(claimEditor(CLAIM_LINES, 1), null), null);
+});
+
+function claimReport() {
+  return {
+    schema_version: 1,
+    ok: true,
+    date: "2026-12-01",
+    day_span: {
+      segments: [
+        { kind: "session", name: "MEET", start: "08:05", end: "08:35", clock: "worked", hue: null },
+        { kind: "gap", start: "08:35", end: "09:10", minutes: 35 },
+        { kind: "session", name: "BUILD", start: "09:10", end: "09:40", clock: "worked", hue: null },
+      ],
+    },
+    gaps: [
+      {
+        start: "08:35",
+        end: "09:10",
+        minutes: 35,
+        display: "35m",
+        open: false,
+        noteworthy: true,
+        notes: [{ at: "09:00", text: "lunch with Sam", line: 3, start: "08:35", end: "09:10", minutes: 35 }],
+        empty: { at: "08:35", line: 2 },
+      },
+    ],
+    covered: [{ at: "10:00", text: "covered note", line: 4 }],
+    outside: [{ at: "07:00", text: "early note", line: 5, reason: "before_span" }],
+    stale_empty: [{ at: "11:00", line: 6, reason: "covered" }],
+  };
+}
+
+test("gap note list decode accepts the v1 report and rejects the rest", () => {
+  const report = claimReport();
+  assert.equal(helpers.gapNoteListDecodeReport(JSON.stringify(report), "").ok, true);
+  assert.deepEqual(helpers.gapNoteListDecodeReport(JSON.stringify(report), "").report.gaps.length, 1);
+  assert.equal(helpers.gapNoteListDecodeReport("not json", "boom").code, "bad-json");
+  assert.equal(helpers.gapNoteListDecodeReport(JSON.stringify({ schema_version: 2, ok: true }), "").code, "schema-mismatch");
+  assert.equal(helpers.gapNoteListDecodeReport(JSON.stringify({ schema_version: 1, ok: false, error: { code: "nope", message: "no" } }), "").code, "nope");
+  assert.equal(helpers.gapNoteListDecodeReport(JSON.stringify({ schema_version: 1, ok: true }), "").code, "bad-shape");
+});
+
+test("gap note claim match resolves notes, bullets, and refusals by line", () => {
+  const report = claimReport();
+  const empty = helpers.gapNoteClaimMatchReport(report, 2);
+  assert.equal(empty.kind, "empty");
+  assert.equal(empty.pin, "0835");
+  assert.equal(empty.gap.start, "08:35");
+  const note = helpers.gapNoteClaimMatchReport(report, 3);
+  assert.equal(note.kind, "note");
+  assert.equal(note.pin, "0900");
+  assert.equal(note.text, "lunch with Sam");
+  assert.equal(note.gap.display, "35m");
+  assert.equal(helpers.gapNoteClaimMatchReport(report, 6).kind, "stale");
+  assert.equal(helpers.gapNoteClaimMatchReport(report, 6).reason, "covered");
+  assert.equal(helpers.gapNoteClaimMatchReport(report, 4).kind, "covered");
+  assert.equal(helpers.gapNoteClaimMatchReport(report, 5).kind, "outside");
+  assert.equal(helpers.gapNoteClaimMatchReport(report, 7), null);
+  assert.equal(helpers.gapNoteClaimMatchReport(null, 2), null);
+});
+
+test("gap note gap context carries neighbours for the mini-ribbon", () => {
+  const report = claimReport();
+  const context = helpers.gapNoteGapContext(report, report.gaps[0]);
+  assert.equal(context.start, "08:35");
+  assert.equal(context.before.name, "MEET");
+  assert.equal(context.after.name, "BUILD");
+  assert.equal(helpers.gapNoteGapContext(report, { start: "nope" }), null);
+  assert.equal(helpers.gapNoteGapContext({ gaps: [] }, report.gaps[0]).before, undefined);
+});
+
+function claimHost({ report, opened = [], notices = null } = {}) {
+  const host = Object.assign(Object.create(helpers.BobLedgerToolsGapNoteCardMixin.prototype), {
+    app: stubApp(),
+    gapNotesSupport: { checked: true, supported: true },
+    logHistoryIsDesktop: () => true,
+    async gapNotesSpawnFetch() {
+      return { ok: true, report };
+    },
+    async gapNotesOpen(args) {
+      opened.push(args);
+      return { ok: true };
+    },
+  });
+  return host;
+}
+
+test("gapNotes.claimGapRow opens the card for a needs-note bullet", async () => {
+  const opened = [];
+  const host = claimHost({ report: claimReport(), opened });
+  const claimed = await host.gapNoteClaimRow(claimEditor(CLAIM_LINES, 1), claimView("2026/20261201.md"));
+  assert.equal(claimed, true);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].date, "2026-12-01");
+  assert.equal(opened[0].pin, "0835");
+  assert.equal(opened[0].gap.display, "35m");
+});
+
+test("gapNotes.claimGapRow opens the card prefilled for an authored note", async () => {
+  const opened = [];
+  const host = claimHost({ report: claimReport(), opened });
+  const claimed = await host.gapNoteClaimRow(claimEditor(CLAIM_LINES, 2), claimView("2026/20261201.md"));
+  assert.equal(claimed, true);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].pin, "0900");
+  assert.equal(opened[0].initialText, "lunch with Sam");
+});
+
+test("gapNotes.claimGapRow notices stale rows and falls through elsewhere", async () => {
+  TestNotice.messages.length = 0;
+  const staleLines = [...CLAIM_LINES, "- filler", "- filler", "- **1100**"];
+  const host = claimHost({ report: claimReport() });
+  assert.equal(await host.gapNoteClaimRow(claimEditor(staleLines, 5), claimView("2026/20261201.md")), true);
+  assert.ok(TestNotice.messages.some((message) => message.includes("stale (covered)")));
+  const covered = claimHost({ report: claimReport() });
+  assert.equal(await covered.gapNoteClaimRow(claimEditor([...CLAIM_LINES, "- **1000** x"], 3), claimView("2026/20261201.md")), true);
+  assert.ok(TestNotice.messages.some((message) => message.includes("inside a session")));
+  const miss = claimHost({ report: claimReport() });
+  const missLines = ["## Gaps", "- **0835**", "- **0900** lunch", "- **1000** x", "- **0700** y", "- **1100**", "- **2359**"];
+  assert.equal(await miss.gapNoteClaimRow(claimEditor(missLines, 6), claimView("2026/20261201.md")), false);
+  assert.equal(await miss.gapNoteClaimRow(claimEditor(CLAIM_LINES, 1), claimView("projects/notes.md")), false);
+});
+
+test("gapNotes.claimGapRow api entry resolves false without a bob", async () => {
+  const host = claimHost({ report: claimReport() });
+  host.gapNotesSupport = { checked: true, supported: false };
+  host.gapNotesSpawnFetch = async () => { throw new Error("must not spawn"); };
+  assert.equal(await host.gapNoteClaimRow(claimEditor(CLAIM_LINES, 1), claimView("2026/20261201.md")), false);
+});
+
+test("gap note picker orders needs-note and unnoted gaps before noted ones", () => {
+  const items = helpers.gapNotePickerItems(claimReport());
+  assert.equal(items.length, 1);
+  assert.equal(items[0].status, "needs-note");
+  assert.equal(items[0].pin, "0835");
+  assert.match(items[0].label, /needs a note/);
+  const mixed = {
+    gaps: [
+      { start: "10:00", end: "10:30", minutes: 30, display: "30m", open: false, notes: [{ at: "10:00", text: "done" }] },
+      { start: "08:35", end: "09:10", minutes: 35, display: "35m", open: false, notes: [], empty: { at: "08:35", line: 2 } },
+      { start: "09:30", end: "09:50", minutes: 20, display: "20m", open: false, notes: [] },
+      { start: "12:00", end: "12:30", minutes: 30, display: "30m", open: true, notes: [] },
+    ],
+  };
+  const ordered = helpers.gapNotePickerItems(mixed);
+  assert.deepEqual(ordered.map((item) => item.status), ["needs-note", "unnoted", "noted"]);
+  assert.equal(ordered[1].pin, "0930");
+  assert.equal(ordered[2].noteText, "done");
+  assert.deepEqual(helpers.gapNotePickerItems(null), []);
+});
+
+test("gap note picker filters by pin and text", () => {
+  const item = { pin: "0835", label: "08:35–09:10 · 35m · needs a note" };
+  assert.equal(helpers.gapNotePickerMatches(item, ""), true);
+  assert.equal(helpers.gapNotePickerMatches(item, "0835"), true);
+  assert.equal(helpers.gapNotePickerMatches(item, "needs"), true);
+  assert.equal(helpers.gapNotePickerMatches(item, "lunch"), false);
+});
+
+test("gap note picker keyboard moves, filters, and chooses", async () => {
+  const opened = [];
+  const app = stubApp();
+  const modal = new helpers.GapNotePickerModal(app, {
+    async gapNotesOpen(args) {
+      opened.push(args);
+      return { ok: true };
+    },
+  }, { date: "2026-12-01", items: helpers.gapNotePickerItems(claimReport()) });
+  modal.open();
+  assert.match(textOf(modal.contentEl), /needs a note/);
+  modal.handlePickerKey({ key: "ArrowDown", target: modal.inputEl, preventDefault() {}, stopPropagation() {} });
+  assert.equal(modal.selected, 0);
+  modal.handlePickerKey({ key: "Enter", target: modal.inputEl, preventDefault() {}, stopPropagation() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].pin, "0835");
+  assert.equal(modal.isOpen, false);
+});
+
+test("gap note picker escape, q, and ctrl+[ close without opening", async () => {
+  const opened = [];
+  const plugin = {
+    async gapNotesOpen(args) {
+      opened.push(args);
+      return { ok: true };
+    },
+  };
+  for (const event of [
+    { key: "Escape", target: null, preventDefault() {}, stopPropagation() {} },
+    { key: "q", target: null, preventDefault() {}, stopPropagation() {} },
+    { key: "[", code: "BracketLeft", ctrlKey: true, target: null, preventDefault() {}, stopPropagation() {} },
+  ]) {
+    const modal = new helpers.GapNotePickerModal(stubApp(), plugin, { date: "2026-12-01", items: helpers.gapNotePickerItems(claimReport()) });
+    modal.open();
+    modal.handlePickerKey(event);
+    assert.equal(modal.isOpen, false);
+  }
+  assert.equal(opened.length, 0);
+});
+
+test("gap note picker date falls back to today outside daily notes", () => {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  assert.equal(helpers.gapNotePickerDateForView({}, { file: { path: "2026/20261201.md" } }), "2026-12-01");
+  assert.equal(helpers.gapNotePickerDateForView({}, { file: { path: "projects/notes.md" } }), today);
+  assert.equal(helpers.gapNotePickerDateForView({}, null), today);
 });

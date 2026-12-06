@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
   TaskStatusCyclerPlugin,
+  MarkdownView,
   helpers,
   createTextEditor,
   createCompleteAtCursorPlugin,
@@ -156,4 +157,108 @@ test("close prompt reports a line it cannot relocate", async () => {
   });
   assert.deepEqual(result, { prompted: false, reason: "line-unknown" });
   assert.equal(fetched, 0);
+});
+
+function gapRowEditor() {
+  return createTextEditor(["## Gaps", "- **0835**", "- **0900** lunch with Sam"].join("\n"), { line: 1, ch: 2 });
+}
+
+function gapRowPlugin(editor, gapNotes) {
+  const plugin = new TaskStatusCyclerPlugin();
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "2026/20261201.md" } });
+  plugin.app = {
+    plugins: { plugins: gapNotes ? { "bob-ledger-tools": { api: { gapNotes } } } : {} },
+    workspace: {
+      getActiveFile: () => view.file,
+      getActiveViewOfType: () => view,
+    },
+  };
+  return { plugin, view };
+}
+
+function claimV3(overrides = {}) {
+  return {
+    version: 3,
+    claimGapRow: async () => true,
+    ...overrides,
+  };
+}
+
+test("gapNotesClaimApi accepts only the v3 claim API", () => {
+  const editor = gapRowEditor();
+  assert.equal(gapRowPlugin(editor, null).plugin.gapNotesClaimApi(), null);
+  assert.equal(gapRowPlugin(editor, { version: 2, claimGapRow: async () => true }).plugin.gapNotesClaimApi(), null);
+  assert.equal(gapRowPlugin(editor, { version: 3 }).plugin.gapNotesClaimApi(), null);
+  assert.ok(gapRowPlugin(editor, claimV3()).plugin.gapNotesClaimApi());
+});
+
+test("cyclerGapRowLikelyAtCursor gates daily notes and bold rows", () => {
+  const { plugin, view } = gapRowPlugin(gapRowEditor(), claimV3());
+  assert.equal(plugin.cyclerGapRowLikelyAtCursor(view.editor, view), true);
+  const heading = createTextEditor(["## Gaps", "- **0835**"].join("\n"), { line: 0, ch: 0 });
+  assert.equal(plugin.cyclerGapRowLikelyAtCursor(heading, view), false);
+  const task = createTextEditor(["- [ ] task"].join("\n"), { line: 0, ch: 0 });
+  assert.equal(plugin.cyclerGapRowLikelyAtCursor(task, view), false);
+  const other = Object.assign(new MarkdownView(), { editor: view.editor, file: { path: "projects/notes.md" } });
+  assert.equal(plugin.cyclerGapRowLikelyAtCursor(view.editor, other), false);
+  assert.equal(plugin.cyclerGapRowLikelyAtCursor(null, view), false);
+});
+
+test("Ctrl+Enter checking reports a claimable gap row", () => {
+  const editor = gapRowEditor();
+  const { plugin, view } = gapRowPlugin(editor, claimV3());
+  assert.equal(plugin.handleToggleOpenDoneCommand(true, editor, view), true);
+});
+
+test("Ctrl+Enter on a gap row claims the key and skips the task toggle", async () => {
+  const editor = gapRowEditor();
+  const calls = [];
+  const { plugin, view } = gapRowPlugin(editor, claimV3({
+    claimGapRow: async (claimedEditor, claimedView) => {
+      calls.push([claimedEditor, claimedView]);
+      return true;
+    },
+  }));
+  assert.equal(plugin.handleToggleOpenDoneCommand(false, editor, view), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], editor);
+  assert.equal(calls[0][1], view);
+});
+
+test("Ctrl+Enter falls back to the ordinary toggle when the claim declines", async () => {
+  const editor = gapRowEditor();
+  const { plugin, view } = gapRowPlugin(editor, claimV3({ claimGapRow: async () => false }));
+  const resumed = [];
+  const original = plugin.handleToggleOpenDoneAfterBank;
+  plugin.handleToggleOpenDoneAfterBank = function afterBank(...args) {
+    resumed.push(args[0]);
+    return original.apply(this, args);
+  };
+  assert.equal(plugin.handleToggleOpenDoneCommand(false, editor, view), true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(resumed, [false]);
+  plugin.handleToggleOpenDoneAfterBank = original;
+});
+
+test("Ctrl+Enter on a gap row keeps today's behavior without the v3 API", () => {
+  const editor = gapRowEditor();
+  const { plugin, view } = gapRowPlugin(editor, { version: 2, offerForLine: async () => ({}), open: async () => ({}) });
+  assert.equal(plugin.handleToggleOpenDoneCommand(true, editor, view), false);
+  assert.equal(plugin.handleToggleOpenDoneCommand(false, editor, view), false);
+  assert.equal(editor.getValue(), ["## Gaps", "- **0835**", "- **0900** lunch with Sam"].join("\n"));
+});
+
+test("Vim Ctrl+Enter on a gap row claims the key for the card", async () => {
+  const editor = gapRowEditor();
+  const calls = [];
+  const { plugin } = gapRowPlugin(editor, claimV3({
+    claimGapRow: async () => {
+      calls.push(true);
+      return true;
+    },
+  }));
+  plugin.handleVimTaskToggleOpenDone();
+  assert.equal(calls.length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.length, 1);
 });

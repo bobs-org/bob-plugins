@@ -150,6 +150,19 @@ class TaskStatusCyclerVimMixin {
       this.cyclerBankHandleOpenDone(view.editor, view, vimBank);
       return;
     }
+    // Gap Note rows claim Ctrl+Enter for the Gap Note card, right after
+    // the bank-row branch. The claim resolves async; a decline replays
+    // the ordinary toggle below.
+    if (this.cyclerGapNoteRowClaim(view.editor, view, false, () => this.handleVimTaskToggleOpenDoneAfterBank(view))) {
+      return;
+    }
+    this.handleVimTaskToggleOpenDoneAfterBank(view);
+  }
+
+  handleVimTaskToggleOpenDoneAfterBank(view) {
+    if (!view || !view.editor) {
+      return;
+    }
     if (this.cyclerReqGuardRefuse(view.editor, "ctrl-enter", false)) {
       return;
     }

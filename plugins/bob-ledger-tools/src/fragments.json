@@ -309,6 +309,7 @@
   "249zf3-track-card-editor.js",
   "249zf4-track-card-lifecycle.js",
   "249zg-track-card-ux.js",
+  "249zh-plugin-gap-note-picker.js",
   "241b-plugin-notebook-catalog-model.js",
   "241c-plugin-notebook-catalog-dom.js",
   "241d-plugin-notebook-catalog.js",

@@ -62,6 +62,13 @@ behind; the prompt runs only on desktop, stays silent on an older bob, and a
 skip is remembered for the session (see Gap Note prompts in
 [bob-ledger-tools](bob-ledger-tools.md#gap-note-prompts)).
 
+`Ctrl+Enter` on a `## Gaps` row of a canonical daily note hands off to the
+Gap Note card through ledger-tools `api.gapNotes` v3, right after the
+bank-row branch: empty bullets and authored notes open the card in place,
+stale/covered/outside rows get a Notice, anything else falls back to the
+ordinary toggle. Older ledger-tools keeps today's behavior; Vim claims the
+same way.
+
 When Ctrl+Enter closes a MEET that carries later meetings with an open
 Pomodoro below it, the created continuation moves after the last open
 Pomodoro block. The cursor moves to the first open Pomodoro below the closed

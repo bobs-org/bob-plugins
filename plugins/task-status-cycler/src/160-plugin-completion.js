@@ -144,6 +144,39 @@ class TaskStatusCyclerCompletionMixin {
       this.cyclerBankHandleOpenDone(editor, view, openDoneBank);
       return true;
     }
+    // Gap Note rows claim Ctrl+Enter for the Gap Note card, right after
+    // the bank-row branch. The claim resolves async; a decline replays
+    // the ordinary toggle below.
+    if (this.cyclerGapNoteRowClaim(editor, view, checking, (fallbackChecking) =>
+      this.handleToggleOpenDoneAfterBank(fallbackChecking, editor, view))) {
+      return true;
+    }
+    return this.handleToggleOpenDoneAfterBank(checking, editor, view);
+  }
+
+  // Shared async gap-row dispatch for both Ctrl+Enter entry points.
+  // Returns true when the gap path owns the key: checking reports the
+  // row claimable, otherwise the async claim runs and `resumeOrdinary`
+  // replays the ordinary toggle only when the row is not a gap row.
+  cyclerGapNoteRowClaim(editor, view, checking, resumeOrdinary) {
+    try {
+      const api = this.gapNotesClaimApi();
+      if (!api) return false;
+      if (!this.cyclerGapRowLikelyAtCursor(editor, view)) return false;
+      if (checking) return true;
+      void api.claimGapRow(editor, view).then(
+        (claimed) => {
+          if (claimed !== true) resumeOrdinary(false);
+        },
+        () => resumeOrdinary(false),
+      );
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  handleToggleOpenDoneAfterBank(checking, editor, view) {
     if (this.cyclerReqGuardRefuse(editor, "ctrl-enter", checking)) return true;
     const taskStatus = this.getActiveTaskStatus(editor);
     if (!this.isOpenDoneTaskStatus(taskStatus)) {

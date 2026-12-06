@@ -148,6 +148,15 @@ class BobLedgerToolsPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "note-gap",
+      name: "Gap Notes: note a gap",
+      hotkeys: [{ modifiers: ["Alt"], key: "G" }],
+      editorCallback: (editor, view) => {
+        void this.openGapNotePickerCommand(editor, view);
+      },
+    });
+
     this.registerEditorExtension(
       Prec.highest(
         keymap.of([

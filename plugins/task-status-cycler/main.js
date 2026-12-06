@@ -27832,6 +27832,19 @@ class TaskStatusCyclerVimMixin {
       this.cyclerBankHandleOpenDone(view.editor, view, vimBank);
       return;
     }
+    // Gap Note rows claim Ctrl+Enter for the Gap Note card, right after
+    // the bank-row branch. The claim resolves async; a decline replays
+    // the ordinary toggle below.
+    if (this.cyclerGapNoteRowClaim(view.editor, view, false, () => this.handleVimTaskToggleOpenDoneAfterBank(view))) {
+      return;
+    }
+    this.handleVimTaskToggleOpenDoneAfterBank(view);
+  }
+
+  handleVimTaskToggleOpenDoneAfterBank(view) {
+    if (!view || !view.editor) {
+      return;
+    }
     if (this.cyclerReqGuardRefuse(view.editor, "ctrl-enter", false)) {
       return;
     }
@@ -31097,6 +31110,39 @@ class TaskStatusCyclerCompletionMixin {
       this.cyclerBankHandleOpenDone(editor, view, openDoneBank);
       return true;
     }
+    // Gap Note rows claim Ctrl+Enter for the Gap Note card, right after
+    // the bank-row branch. The claim resolves async; a decline replays
+    // the ordinary toggle below.
+    if (this.cyclerGapNoteRowClaim(editor, view, checking, (fallbackChecking) =>
+      this.handleToggleOpenDoneAfterBank(fallbackChecking, editor, view))) {
+      return true;
+    }
+    return this.handleToggleOpenDoneAfterBank(checking, editor, view);
+  }
+
+  // Shared async gap-row dispatch for both Ctrl+Enter entry points.
+  // Returns true when the gap path owns the key: checking reports the
+  // row claimable, otherwise the async claim runs and `resumeOrdinary`
+  // replays the ordinary toggle only when the row is not a gap row.
+  cyclerGapNoteRowClaim(editor, view, checking, resumeOrdinary) {
+    try {
+      const api = this.gapNotesClaimApi();
+      if (!api) return false;
+      if (!this.cyclerGapRowLikelyAtCursor(editor, view)) return false;
+      if (checking) return true;
+      void api.claimGapRow(editor, view).then(
+        (claimed) => {
+          if (claimed !== true) resumeOrdinary(false);
+        },
+        () => resumeOrdinary(false),
+      );
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  handleToggleOpenDoneAfterBank(checking, editor, view) {
     if (this.cyclerReqGuardRefuse(editor, "ctrl-enter", checking)) return true;
     const taskStatus = this.getActiveTaskStatus(editor);
     if (!this.isOpenDoneTaskStatus(taskStatus)) {
@@ -33475,6 +33521,54 @@ function gapNoteCloseLedgerApi(app) {
 }
 
 class TaskStatusCyclerGapNotePromptsMixin {
+  // Gap Note row claim (api.gapNotes v3): the `## Gaps` row Ctrl+Enter
+  // path. The frozen `{ claimGapRow }` pair, or null when ledger-tools is
+  // missing, older, or malformed. Never throws.
+  gapNotesClaimApi() {
+    try {
+      const plugins = this.app && this.app.plugins;
+      const holder = plugins && plugins.plugins && plugins.plugins["bob-ledger-tools"]
+        ? plugins.plugins["bob-ledger-tools"]
+        : plugins && typeof plugins.getPlugin === "function"
+          ? plugins.getPlugin("bob-ledger-tools")
+          : null;
+      const api = holder && holder.api ? holder.api : null;
+      const gapNotes = api && api.gapNotes ? api.gapNotes : null;
+      if (!gapNotes || !(Number(gapNotes.version) >= 3)) return null;
+      if (typeof gapNotes.claimGapRow !== "function") return null;
+      return gapNotes;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  // Sync gate for the gap-row claim: the cursor sits on a column-0
+  // `- **…**` row of a canonical `YYYYMMDD` daily note. Ledger-tools
+  // re-checks authoritatively inside `claimGapRow`; a decline falls back
+  // to the ordinary toggle, so this gate stays loose on purpose.
+  cyclerGapRowLikelyAtCursor(editor, view) {
+    try {
+      const path = view && view.file && typeof view.file.path === "string" ? view.file.path : null;
+      if (typeof path !== "string" || !/(^|\/)(\d{4})(\d{2})(\d{2})\.md$/i.test(path)) return false;
+      if (!editor || typeof editor.getCursor !== "function" || typeof editor.getValue !== "function") return false;
+      const cursor = editor.getCursor();
+      if (!cursor || !Number.isInteger(cursor.line) || cursor.line < 0) return false;
+      // Prefer the single cursor line: Ctrl+Enter runs this on every
+      // keypress, so never copy the whole buffer to find one row.
+      if (typeof editor.getLine === "function") {
+        try {
+          const row = editor.getLine(cursor.line);
+          if (typeof row === "string") return /^- \*\*.+\*\*/.test(row);
+        } catch (_error) {}
+      }
+      if (typeof editor.getValue !== "function") return false;
+      const lines = String(editor.getValue() || "").split("\n");
+      const row = lines[cursor.line];
+      return typeof row === "string" && /^- \*\*.+\*\*/.test(row);
+    } catch (_error) {
+      return false;
+    }
+  }
   async maybePromptGapNoteAfterPomodoroClose(context = {}) {
     try {
       const active = context && typeof context === "object" ? context : {};

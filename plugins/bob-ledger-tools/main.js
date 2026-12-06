@@ -45100,6 +45100,15 @@ class BobLedgerToolsPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "note-gap",
+      name: "Gap Notes: note a gap",
+      hotkeys: [{ modifiers: ["Alt"], key: "G" }],
+      editorCallback: (editor, view) => {
+        void this.openGapNotePickerCommand(editor, view);
+      },
+    });
+
     this.registerEditorExtension(
       Prec.highest(
         keymap.of([
@@ -135623,7 +135632,7 @@ Object.assign(BobLedgerToolsRefNoteCardMixin.prototype, {
 // so the card modal and its tests share one implementation.
 
 const GAP_NOTE_RECALL_KIND = "gap";
-const GAP_NOTES_API_VERSION = 2;
+const GAP_NOTES_API_VERSION = 3;
 const GAP_NOTE_MAX_CHARS = 200;
 
 function gapNoteNormalizeBead(bead) {
@@ -135694,7 +135703,53 @@ function gapNoteOpenRequest(args) {
   const date = gapNoteNormalizeDate(input.date);
   const pin = typeof input.pin === "string" || Number.isInteger(input.pin) ? gapNotesParsePin(input.pin) : null;
   if (!date || pin === null) return null;
-  return Object.freeze({ kind: "pin", date, pin: gapNotesFormatHhmm(pin) });
+  const request = { kind: "pin", date, pin: gapNotesFormatHhmm(pin) };
+  const gap = gapNoteNormalizePinGap(input.gap);
+  if (gap) {
+    request.start = gap.start;
+    request.end = gap.end;
+    request.display = gap.display;
+    request.minutes = gap.minutes;
+    request.open = gap.open;
+    if (gap.before) request.before = gap.before;
+    if (gap.after) request.after = gap.after;
+  }
+  if (typeof input.initialText === "string" && input.initialText.trim()) {
+    request.initialText = input.initialText.trim();
+  }
+  return Object.freeze(request);
+}
+
+// Gap geometry resolved from `bob gaps list -D DATE -f json` for a pin
+// request: the full kicker and neighbour mini-ribbon without an offer.
+// Invalid shapes are dropped so the card falls back to the pin kicker.
+function gapNoteNormalizePinGap(input) {
+  if (!input || typeof input !== "object") return null;
+  const start = typeof input.start === "string" ? input.start.trim() : "";
+  const end = typeof input.end === "string" ? input.end.trim() : "";
+  const display = typeof input.display === "string" ? input.display.trim() : "";
+  if (!/^\d{1,2}:\d{2}$/.test(start) || gapNotesWallMinutes(start) === null) return null;
+  if (end !== "now" && (!/^\d{1,2}:\d{2}$/.test(end) || gapNotesWallMinutes(end) === null)) return null;
+  if (!display) return null;
+  const minutes = Number(input.minutes);
+  if (!Number.isFinite(minutes) || minutes <= 0) return null;
+  return Object.freeze({
+    start,
+    end,
+    display,
+    minutes,
+    open: input.open === true,
+    before: gapNoteNormalizeBead(input.before),
+    after: gapNoteNormalizeBead(input.after),
+  });
+}
+
+function gapNotePinContextKicker(request) {
+  if (!request || typeof request !== "object" || request.kind !== "pin") return null;
+  if (typeof request.start !== "string" || !request.start) return null;
+  if (typeof request.end !== "string" || !request.end) return null;
+  if (typeof request.display !== "string" || !request.display) return null;
+  return `GAP · ${request.start}–${request.end} · ${request.display}`;
 }
 
 function gapNoteCardDate(request) {
@@ -135841,6 +135896,157 @@ const gapNoteCardCopy = Object.freeze({
   saveNotice: (receipt) => (receipt ? gapNoteReceiptText(receipt) : "◦ Noted."),
   fillCopied: (fill) => `Copied ${fill} — paste it on the gap instead.`,
 });
+
+// Canonical daily-note date from a vault path: only an exact `YYYYMMDD`
+// stem counts, so `_poms`/`_done` sidecars never claim the key.
+function gapNoteDateFromDailyPath(path) {
+  try {
+    const raw = String(path || "");
+    const stem = raw.split("/").pop().replace(/\.md$/i, "");
+    const match = /^(\d{4})(\d{2})(\d{2})$/.exec(stem);
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const check = new Date(year, month - 1, day);
+    if (check.getFullYear() !== year || check.getMonth() + 1 !== month || check.getDate() !== day) return null;
+    return `${match[1]}-${match[2]}-${match[3]}`;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Sync pre-check for Ctrl+Enter/Alt+G gap-row routing: the cursor sits on a
+// column-0 `- **…**` row of a canonical daily note. Bob's list report makes
+// the authoritative call; anything else falls through to the caller.
+function gapNoteRowClaimPrecheck(editor, view) {
+  try {
+    const path = view && view.file && typeof view.file.path === "string" ? view.file.path : null;
+    const date = gapNoteDateFromDailyPath(path);
+    if (!date) return null;
+    if (!editor || typeof editor.getCursor !== "function" || typeof editor.getValue !== "function") return null;
+    const cursor = editor.getCursor();
+    if (!cursor || !Number.isInteger(cursor.line) || cursor.line < 0) return null;
+    // Prefer the single cursor line: Ctrl+Enter runs this on every
+    // keypress, so never copy the whole buffer to find one row.
+    let row = null;
+    if (typeof editor.getLine === "function") {
+      try {
+        row = editor.getLine(cursor.line);
+      } catch (_error) {
+        row = null;
+      }
+    }
+    if (typeof row !== "string") {
+      if (typeof editor.getValue !== "function") return null;
+      const lines = String(editor.getValue() || "").split("\n");
+      row = lines[cursor.line];
+    }
+    if (typeof row !== "string" || !/^- \*\*.+\*\*/.test(row)) return null;
+    return { date, line: cursor.line + 1 };
+  } catch (_error) {
+    return null;
+  }
+}
+
+function gapNoteListDecodeReport(stdout, stderr) {
+  let body;
+  try {
+    body = JSON.parse(String(stdout == null ? "" : stdout));
+  } catch (_error) {
+    return { ok: false, code: "bad-json", message: "bob gaps list returned output that is not JSON.", detail: gapNoteFirstLine(stderr) };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, code: "bad-shape", message: "bob gaps list returned an unexpected JSON shape.", detail: gapNoteFirstLine(stderr) };
+  }
+  if (body.schema_version !== 1) {
+    return { ok: false, code: "schema-mismatch", message: `bob gaps list returned schema ${String(body.schema_version)}; this plugin reads schema 1.`, detail: gapNoteFirstLine(stderr) };
+  }
+  if (body.ok !== true) {
+    const inner = body.error && typeof body.error === "object" ? body.error : {};
+    return {
+      ok: false,
+      code: typeof inner.code === "string" && inner.code ? inner.code : "refused",
+      message: typeof inner.message === "string" && inner.message ? inner.message : "bob gaps list refused the day — nothing claimed.",
+      detail: gapNoteFirstLine(stderr),
+    };
+  }
+  if (!Array.isArray(body.gaps)) {
+    return { ok: false, code: "bad-shape", message: "bob gaps list returned no gap rows.", detail: gapNoteFirstLine(stderr) };
+  }
+  return { ok: true, report: body };
+}
+
+// Neighbour sessions around a gap entry, shaped like an offer's before/after
+// beads so the card's mini-ribbon renders unchanged.
+function gapNoteGapContext(report, gap) {
+  if (!gap || typeof gap !== "object") return null;
+  const start = typeof gap.start === "string" ? gap.start.trim() : "";
+  const end = typeof gap.end === "string" ? gap.end.trim() : "";
+  const display = typeof gap.display === "string" ? gap.display.trim() : "";
+  const minutes = Number(gap.minutes);
+  if (!start || !end || !display || !Number.isFinite(minutes) || minutes <= 0) return null;
+  const context = { start, end, display, minutes, open: gap.open === true };
+  try {
+    const segments = report && Array.isArray(report.day_span && report.day_span.segments) ? report.day_span.segments : [];
+    const before = segments.filter((segment) => segment && segment.kind === "session" && segment.end === start).pop() || null;
+    const after = segments.find((segment) => segment && segment.kind === "session" && segment.start === end) || null;
+    if (before && typeof before.name === "string" && before.name) {
+      context.before = { name: before.name, start: before.start, end: before.end, clock: before.clock, hue: before.hue };
+    }
+    if (after && typeof after.name === "string" && after.name) {
+      context.after = {
+        name: after.name,
+        start: after.start,
+        end: after.end,
+        clock: after.clock,
+        hue: after.hue,
+        ...(gap.open === true ? { running: true } : {}),
+      };
+    }
+  } catch (_error) {}
+  return context;
+}
+
+// Classify a 1-based cursor line against a decoded list report. Notes and
+// needs-note bullets resolve to a card request; stale, covered, and outside
+// rows resolve to a Notice; anything else is not a gap row.
+function gapNoteClaimMatchReport(report, line) {
+  const oneBased = Number(line);
+  if (!report || typeof report !== "object" || !Number.isInteger(oneBased) || oneBased < 1) return null;
+  const gaps = Array.isArray(report.gaps) ? report.gaps : [];
+  for (const gap of gaps) {
+    if (!gap || typeof gap !== "object") continue;
+    const notes = Array.isArray(gap.notes) ? gap.notes : [];
+    for (const note of notes) {
+      if (note && note.line === oneBased) {
+        const pin = typeof note.at === "string" ? gapNotesParsePin(note.at) : null;
+        if (pin === null) continue;
+        return { kind: "note", pin: gapNotesFormatHhmm(pin), text: typeof note.text === "string" ? note.text : "", gap: gapNoteGapContext(report, gap) };
+      }
+    }
+    if (gap.empty && typeof gap.empty === "object" && gap.empty.line === oneBased) {
+      const pin = typeof gap.empty.at === "string" ? gapNotesParsePin(gap.empty.at) : null;
+      if (pin === null) continue;
+      return { kind: "empty", pin: gapNotesFormatHhmm(pin), text: "", gap: gapNoteGapContext(report, gap) };
+    }
+  }
+  const stale = Array.isArray(report.stale_empty) ? report.stale_empty : [];
+  for (const bullet of stale) {
+    if (bullet && bullet.line === oneBased) {
+      return { kind: "stale", reason: typeof bullet.reason === "string" && bullet.reason ? bullet.reason : "stale", pin: typeof bullet.at === "string" ? bullet.at : null };
+    }
+  }
+  const covered = Array.isArray(report.covered) ? report.covered : [];
+  for (const row of covered) {
+    if (row && row.line === oneBased) return { kind: "covered", pin: typeof row.at === "string" ? row.at : null };
+  }
+  const outside = Array.isArray(report.outside) ? report.outside : [];
+  for (const row of outside) {
+    if (row && row.line === oneBased) return { kind: "outside", pin: typeof row.at === "string" ? row.at : null };
+  }
+  return null;
+}
 // ---- src/249y-plugin-gap-note-card-modal.js ----
 // Gap Note card modal: the note card from the Gap Notes visual language.
 // The kicker and prompt come verbatim from bob's offer display; the
@@ -135904,7 +136110,21 @@ class GapNoteModal extends gapNoteModalBase() {
 
   gapNoteKicker() {
     if (this.offer) return this.offer.display.kicker;
+    const contextKicker = gapNotePinContextKicker(this.request);
+    if (contextKicker) return contextKicker;
     return `GAP · ${this.pin.slice(0, 2)}:${this.pin.slice(2)}`;
+  }
+
+  gapNoteRibbon() {
+    if (this.offer) return gapNoteMiniRibbonText(this.offer);
+    if (this.request && (this.request.before || this.request.after)) {
+      return gapNoteMiniRibbonText({
+        before: this.request.before || null,
+        after: this.request.after || null,
+        open: this.request.open === true,
+      });
+    }
+    return "";
   }
 
   gapNotePrompt() {
@@ -135931,7 +136151,7 @@ class GapNoteModal extends gapNoteModalBase() {
     const header = contentEl.createDiv({ cls: "bob-gap-note-header" });
     header.createDiv({ cls: "bob-gap-note-ring", text: "◦" });
     header.createDiv({ cls: "bob-gap-note-kicker", text: this.gapNoteKicker() });
-    const ribbonText = this.offer ? gapNoteMiniRibbonText(this.offer) : "";
+    const ribbonText = this.gapNoteRibbon();
     if (ribbonText) {
       contentEl.createDiv({ cls: "bob-gap-note-ribbon", text: ribbonText });
     }
@@ -135941,6 +136161,11 @@ class GapNoteModal extends gapNoteModalBase() {
       cls: "bob-gap-note-input",
       attr: { type: "text", placeholder: this.gapNotePrompt(), "aria-label": this.gapNotePrompt(), autocomplete: "off", spellcheck: "false" },
     });
+    if (this.inputEl && typeof this.request.initialText === "string" && this.request.initialText && !this.inputEl.value) {
+      try {
+        this.inputEl.value = this.request.initialText;
+      } catch (_error) {}
+    }
     this.inputEl.addEventListener("input", () => this.gapNoteClearError());
     this.inputEl.addEventListener("keydown", (event) => this.handleCardKey(event));
     const bandHost = contentEl.createDiv({ cls: "bob-gap-note-recall" });
@@ -135951,7 +136176,9 @@ class GapNoteModal extends gapNoteModalBase() {
     noteButton.addEventListener("click", () => { void this.confirmNote(); });
     const skipButton = actions.createEl("button", { cls: "mod-ghost bob-gap-note-skip", text: "esc skip" });
     skipButton.addEventListener("click", () => this.skipNote());
-    const fill = this.gapNoteFill();
+    // The fill chip records live time: hide it on past days, where x=~HHMM
+    // fills the wrong clock.
+    const fill = gapNoteIsTodayDate(this.dateText) ? this.gapNoteFill() : null;
     if (fill) {
       const fillButton = actions.createEl("button", { cls: "mod-ghost bob-gap-note-fill", text: `record it ${fill} ⧉` });
       fillButton.setAttribute("title", "Copy the fill to record this time instead");
@@ -136223,6 +136450,7 @@ class BobLedgerToolsGapNoteCardMixin {
       supported: () => this.gapNotesSupported(),
       open: (args, options) => this.gapNotesOpen(args, options),
       offerForLine: (line) => this.gapNoteOfferForLine(line),
+      claimGapRow: (editor, view) => this.gapNoteClaimRow(editor, view),
     });
   }
 
@@ -136315,6 +136543,55 @@ class BobLedgerToolsGapNoteCardMixin {
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: "open-failed", message: String(error && error.message || error) };
+    }
+  }
+
+  // Ctrl+Enter/Alt+G entry point for a `## Gaps` row of a canonical daily
+  // note. Resolves true when the key is claimed: the card opened, or a
+  // Notice explained why the row cannot hold a note. Resolves false when
+  // the cursor is not on a gap row, so the caller falls through.
+  async gapNoteClaimRow(editor, view) {
+    try {
+      const precheck = gapNoteRowClaimPrecheck(editor, view);
+      if (!precheck) return false;
+      if (typeof this.logHistoryIsDesktop === "function" && !this.logHistoryIsDesktop()) {
+        return false;
+      }
+      const supported = await this.gapNotesSupported();
+      if (!supported) return false;
+      const fetched = await this.gapNotesSpawnFetch(
+        ["gaps", "list", "-D", precheck.date, "-f", "json"],
+        gapNoteListDecodeReport,
+        "bob gaps list",
+      );
+      if (!fetched || !fetched.ok || !fetched.report) return false;
+      const match = gapNoteClaimMatchReport(fetched.report, precheck.line);
+      if (!match) return false;
+      if (match.kind === "stale") {
+        try {
+          new Notice(`Gap row is stale (${match.reason || "stale"}) — nothing written.`);
+        } catch (_error) {}
+        return true;
+      }
+      if (match.kind === "covered") {
+        try {
+          new Notice(gapNoteRefusalMessage("gap_note_pin_covered"));
+        } catch (_error) {}
+        return true;
+      }
+      if (match.kind === "outside") {
+        try {
+          new Notice(gapNoteRefusalMessage("gap_note_outside_span"));
+        } catch (_error) {}
+        return true;
+      }
+      const opened = await this.gapNotesOpen(
+        { date: precheck.date, pin: match.pin, gap: match.gap || undefined, initialText: match.text || undefined },
+        undefined,
+      );
+      return Boolean(opened && opened.ok === true);
+    } catch (_error) {
+      return false;
     }
   }
 
@@ -142263,6 +142540,320 @@ class BobLedgerToolsTrackCardUxMixin {
       const afterListen = read();
       if (afterListen) finish(afterListen);
     });
+  }
+}
+// ---- src/249zh-plugin-gap-note-picker.js ----
+// Gap Note picker: the Alt+G keyboard-first list over
+// `bob gaps list -D DAY -f json`. Needs-note and unnoted gaps come first,
+// noted gaps after. Enter opens the card with the gap's kicker, ribbon,
+// and prefill; Esc, q, and Ctrl+[ close. Works on past days with no
+// `## Gaps` section yet, because bob reads the ledger, not the bullets.
+
+function gapNotePickerDateForView(app, view) {
+  try {
+    const path = view && view.file && typeof view.file.path === "string" ? view.file.path : null;
+    const daily = gapNoteDateFromDailyPath(path);
+    if (daily) return daily;
+  } catch (_error) {}
+  try {
+    if (typeof formatLocalDate === "function") return formatLocalDate(new Date());
+  } catch (_error) {}
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+// Flatten a decoded list report into picker rows: settled gaps only, the
+// live open tail never stores a note. Needs-note bullets resolve to their
+// bullet pin; unnoted gaps to the gap start; noted gaps prefill the first
+// note. Needs-note and unnoted rows sort before noted rows, by start.
+function gapNotePickerItems(report) {
+  const items = [];
+  try {
+    const gaps = report && Array.isArray(report.gaps) ? report.gaps : [];
+    for (const gap of gaps) {
+      if (!gap || typeof gap !== "object" || gap.open === true) continue;
+      const start = typeof gap.start === "string" ? gap.start.trim() : "";
+      const end = typeof gap.end === "string" ? gap.end.trim() : "";
+      const display = typeof gap.display === "string" ? gap.display.trim() : "";
+      const minutes = Number(gap.minutes);
+      if (!start || !end || !display || !Number.isFinite(minutes) || minutes <= 0) continue;
+      const notes = Array.isArray(gap.notes) ? gap.notes.filter((note) => note && typeof note === "object") : [];
+      const context = gapNoteGapContext(report, gap);
+      if (gap.empty && typeof gap.empty === "object" && typeof gap.empty.at === "string") {
+        const pin = gapNotesParsePin(gap.empty.at);
+        if (pin === null) continue;
+        items.push({
+          status: "needs-note",
+          pin: gapNotesFormatHhmm(pin),
+          label: `${start}–${end} · ${display} · needs a note`,
+          hint: "needs a note",
+          noteText: "",
+          gap: context,
+          sortKey: start,
+        });
+      } else if (notes.length === 0) {
+        const pin = gapNotesParsePin(start);
+        if (pin === null) continue;
+        items.push({
+          status: "unnoted",
+          pin: gapNotesFormatHhmm(pin),
+          label: `${start}–${end} · ${display} · unnoted`,
+          hint: "unnoted",
+          noteText: "",
+          gap: context,
+          sortKey: start,
+        });
+      } else {
+        const first = notes[0];
+        const pin = typeof first.at === "string" ? gapNotesParsePin(first.at) : null;
+        if (pin === null) continue;
+        const text = typeof first.text === "string" ? first.text : "";
+        items.push({
+          status: "noted",
+          pin: gapNotesFormatHhmm(pin),
+          label: `${start}–${end} · ${display} · ${text}${notes.length > 1 ? ` (+${notes.length - 1})` : ""}`,
+          hint: "noted",
+          noteText: text,
+          gap: context,
+          sortKey: start,
+        });
+      }
+    }
+  } catch (_error) {}
+  const rank = (item) => (item.status === "noted" ? 1 : 0);
+  items.sort((left, right) => rank(left) - rank(right) || (left.sortKey < right.sortKey ? -1 : left.sortKey > right.sortKey ? 1 : 0));
+  return items;
+}
+
+function gapNotePickerMatches(item, query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return true;
+  return `${item.pin} ${item.label}`.toLowerCase().includes(needle);
+}
+
+class GapNotePickerModal extends gapNoteModalBase() {
+  constructor(app, plugin, args = {}) {
+    super(app);
+    this.plugin = plugin || null;
+    this.dateText = typeof args.date === "string" ? args.date : null;
+    this.items = Array.isArray(args.items) ? args.items : [];
+    this.selected = 0;
+    this.query = "";
+    this.settled = false;
+    this.inputEl = null;
+    this.listEl = null;
+  }
+
+  visibleItems() {
+    return this.items.filter((item) => gapNotePickerMatches(item, this.query));
+  }
+
+  onOpen() {
+    const { contentEl } = this;
+    if (contentEl && typeof contentEl.empty === "function") contentEl.empty();
+    else if (contentEl) while (contentEl.firstChild) contentEl.removeChild(contentEl.firstChild);
+    if (this.modalEl && typeof this.modalEl.addClass === "function") {
+      this.modalEl.addClass("bob-gap-note-picker-modal");
+      this.modalEl.setAttribute("role", "dialog");
+      this.modalEl.setAttribute("aria-modal", "true");
+      this.modalEl.setAttribute("aria-label", "Note a gap");
+    }
+    if (contentEl && typeof contentEl.addClass === "function") contentEl.addClass("bob-gap-note-picker");
+    contentEl.createDiv({ cls: "bob-gap-note-picker-kicker", text: `GAPS · ${this.dateText || ""}` });
+    // bob-text: literal gap picker filter
+    this.inputEl = contentEl.createEl("input", {
+      cls: "bob-gap-note-picker-input",
+      attr: { type: "text", placeholder: "Type to filter · Enter notes the gap", "aria-label": "Filter gaps", autocomplete: "off", spellcheck: "false" },
+    });
+    this.inputEl.addEventListener("input", () => {
+      this.query = String(this.inputEl.value == null ? "" : this.inputEl.value);
+      this.selected = 0;
+      this.renderList();
+    });
+    this.listEl = contentEl.createDiv({ cls: "bob-gap-note-picker-list" });
+    contentEl.addEventListener("keydown", (event) => this.handlePickerKey(event));
+    this.inputEl.addEventListener("keydown", (event) => this.handlePickerKey(event));
+    this.renderList();
+    const win = this.gapNotePickerWindow();
+    if (win && typeof win.setTimeout === "function") {
+      win.setTimeout(() => {
+        try {
+          if (this.inputEl && typeof this.inputEl.focus === "function") this.inputEl.focus();
+        } catch (_error) {}
+      }, 0);
+    }
+  }
+
+  gapNotePickerWindow() {
+    try {
+      if (this.containerEl && this.containerEl.ownerDocument && this.containerEl.ownerDocument.defaultView) {
+        return this.containerEl.ownerDocument.defaultView;
+      }
+    } catch (_error) {}
+    return typeof window !== "undefined" ? window : null;
+  }
+
+  renderList() {
+    if (!this.listEl) return;
+    if (typeof this.listEl.empty === "function") this.listEl.empty();
+    else while (this.listEl.firstChild) this.listEl.removeChild(this.listEl.firstChild);
+    const visible = this.visibleItems();
+    if (this.selected >= visible.length) this.selected = Math.max(0, visible.length - 1);
+    visible.forEach((item, index) => {
+      const row = this.listEl.createDiv({ cls: `bob-gap-note-picker-row${index === this.selected ? " is-selected" : ""}` });
+      row.setAttribute("data-gap-pin", item.pin);
+      row.createSpan({ cls: `bob-gap-note-picker-status bob-gap-note-picker-status-${item.status}`, text: item.status === "noted" ? "◦" : "▫" });
+      row.createSpan({ cls: "bob-gap-note-picker-label", text: item.label });
+      row.addEventListener("click", () => {
+        this.selected = index;
+        void this.chooseSelected();
+      });
+    });
+    if (!visible.length) {
+      this.listEl.createDiv({ cls: "bob-gap-note-picker-empty", text: "No gaps match — nothing written." });
+    }
+  }
+
+  moveSelection(delta) {
+    const visible = this.visibleItems();
+    if (!visible.length) return;
+    this.selected = (this.selected + delta + visible.length) % visible.length;
+    this.renderList();
+  }
+
+  handlePickerKey(event) {
+    if (!event || this.settled) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    const key = String(event.key || "");
+    const hasCtrl = event.ctrlKey === true;
+    const hasMeta = event.metaKey === true;
+    const hasAlt = event.altKey === true;
+    if (hasCtrl && !hasMeta && !hasAlt && (event.code === "BracketLeft" || key === "[")) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePicker();
+      return;
+    }
+    if (key === "Escape" && !hasCtrl && !hasMeta && !hasAlt) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePicker();
+      return;
+    }
+    if ((key === "q" || key === "Q") && !hasCtrl && !hasMeta && !hasAlt) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closePicker();
+      return;
+    }
+    if ((key === "ArrowDown" || ((key === "n" || key === "N") && hasCtrl)) && !hasMeta && !hasAlt) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.moveSelection(1);
+      return;
+    }
+    if ((key === "ArrowUp" || ((key === "p" || key === "P") && hasCtrl)) && !hasMeta && !hasAlt) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.moveSelection(-1);
+      return;
+    }
+    if (key === "Enter" && !hasCtrl && !hasMeta && !hasAlt) {
+      event.preventDefault();
+      event.stopPropagation();
+      void this.chooseSelected();
+    }
+  }
+
+  async chooseSelected() {
+    if (this.settled) return;
+    const visible = this.visibleItems();
+    const item = visible[this.selected] || null;
+    if (!item || !this.dateText) {
+      this.closePicker();
+      return;
+    }
+    this.settled = true;
+    try {
+      if (this.plugin && typeof this.plugin.gapNotesOpen === "function") {
+        await this.plugin.gapNotesOpen(
+          { date: this.dateText, pin: item.pin, gap: item.gap || undefined, initialText: item.noteText || undefined },
+          undefined,
+        );
+      }
+    } catch (_error) {}
+    try {
+      this.close();
+    } catch (_error) {}
+  }
+
+  closePicker() {
+    if (this.settled) return;
+    this.settled = true;
+    try {
+      this.close();
+    } catch (_error) {}
+  }
+
+  onClose() {
+    this.settled = true;
+    this.inputEl = null;
+    this.listEl = null;
+  }
+}
+
+class BobLedgerToolsGapNotePickerMixin {
+  async openGapNotePickerCommand(editor, view) {
+    try {
+      const precheck = gapNoteRowClaimPrecheck(editor, view);
+      if (precheck) {
+        const claimed = await this.gapNoteClaimRow(editor, view);
+        if (claimed === true) return true;
+      }
+      return await this.openGapNotePicker(editor, view);
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  async openGapNotePicker(editor, view) {
+    try {
+      if (typeof this.logHistoryIsDesktop === "function" && !this.logHistoryIsDesktop()) {
+        return false;
+      }
+      const supported = await this.gapNotesSupported();
+      if (!supported) {
+        try {
+          new Notice("Gap Notes need a newer bob — update bob-cli and try again.");
+        } catch (_error) {}
+        return false;
+      }
+      const date = gapNotePickerDateForView(this.app, view);
+      if (!date) return false;
+      const fetched = await this.gapNotesSpawnFetch(
+        ["gaps", "list", "-D", date, "-f", "json"],
+        gapNoteListDecodeReport,
+        "bob gaps list",
+      );
+      if (!fetched || !fetched.ok || !fetched.report) return false;
+      const items = gapNotePickerItems(fetched.report);
+      if (!items.length) {
+        try {
+          new Notice("No gaps to note — nothing written.");
+        } catch (_error) {}
+        return true;
+      }
+      const modal = new GapNotePickerModal(this.app, this, { date, items });
+      try {
+        modal.open();
+      } catch (error) {
+        return false;
+      }
+      return true;
+    } catch (_error) {
+      return false;
+    }
   }
 }
 // ---- src/241b-plugin-notebook-catalog-model.js ----
@@ -248931,6 +249522,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsVimTopRevealMixin,
   BobLedgerToolsGapNoteCardMixin,
   BobLedgerToolsGapNotePromptsMixin,
+  BobLedgerToolsGapNotePickerMixin,
 ]);
 // ---- src/320-plan-lane-and-config.js ----
 
@@ -255359,11 +255951,18 @@ Object.assign(module.exports.helpers, {
   GAP_NOTE_RECALL_KIND,
   GAP_NOTES_API_VERSION,
   gapNoteNormalizeOffer,
+  gapNoteNormalizePinGap,
+  gapNotePinContextKicker,
   gapNoteOpenRequest,
   gapNoteCardDate,
   gapNoteCardPin,
   gapNoteDailyPathForDate,
   gapNoteIsTodayDate,
+  gapNoteDateFromDailyPath,
+  gapNoteRowClaimPrecheck,
+  gapNoteListDecodeReport,
+  gapNoteGapContext,
+  gapNoteClaimMatchReport,
   gapNoteFillText,
   gapNoteReceiptText,
   gapNoteRefusalMessage,
@@ -255376,6 +255975,11 @@ Object.assign(module.exports.helpers, {
   BobLedgerToolsGapNoteCardMixin,
   gapNoteOfferDecodeReport,
   BobLedgerToolsGapNotePromptsMixin,
+  gapNotePickerDateForView,
+  gapNotePickerItems,
+  gapNotePickerMatches,
+  GapNotePickerModal,
+  BobLedgerToolsGapNotePickerMixin,
 });
 // ---- src/394-gap-section-exports.js ----
 // Gap section paint entry points for the `## Gaps` section paint

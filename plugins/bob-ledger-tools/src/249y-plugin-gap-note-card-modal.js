@@ -60,7 +60,21 @@ class GapNoteModal extends gapNoteModalBase() {
 
   gapNoteKicker() {
     if (this.offer) return this.offer.display.kicker;
+    const contextKicker = gapNotePinContextKicker(this.request);
+    if (contextKicker) return contextKicker;
     return `GAP · ${this.pin.slice(0, 2)}:${this.pin.slice(2)}`;
+  }
+
+  gapNoteRibbon() {
+    if (this.offer) return gapNoteMiniRibbonText(this.offer);
+    if (this.request && (this.request.before || this.request.after)) {
+      return gapNoteMiniRibbonText({
+        before: this.request.before || null,
+        after: this.request.after || null,
+        open: this.request.open === true,
+      });
+    }
+    return "";
   }
 
   gapNotePrompt() {
@@ -87,7 +101,7 @@ class GapNoteModal extends gapNoteModalBase() {
     const header = contentEl.createDiv({ cls: "bob-gap-note-header" });
     header.createDiv({ cls: "bob-gap-note-ring", text: "◦" });
     header.createDiv({ cls: "bob-gap-note-kicker", text: this.gapNoteKicker() });
-    const ribbonText = this.offer ? gapNoteMiniRibbonText(this.offer) : "";
+    const ribbonText = this.gapNoteRibbon();
     if (ribbonText) {
       contentEl.createDiv({ cls: "bob-gap-note-ribbon", text: ribbonText });
     }
@@ -97,6 +111,11 @@ class GapNoteModal extends gapNoteModalBase() {
       cls: "bob-gap-note-input",
       attr: { type: "text", placeholder: this.gapNotePrompt(), "aria-label": this.gapNotePrompt(), autocomplete: "off", spellcheck: "false" },
     });
+    if (this.inputEl && typeof this.request.initialText === "string" && this.request.initialText && !this.inputEl.value) {
+      try {
+        this.inputEl.value = this.request.initialText;
+      } catch (_error) {}
+    }
     this.inputEl.addEventListener("input", () => this.gapNoteClearError());
     this.inputEl.addEventListener("keydown", (event) => this.handleCardKey(event));
     const bandHost = contentEl.createDiv({ cls: "bob-gap-note-recall" });
@@ -107,7 +126,9 @@ class GapNoteModal extends gapNoteModalBase() {
     noteButton.addEventListener("click", () => { void this.confirmNote(); });
     const skipButton = actions.createEl("button", { cls: "mod-ghost bob-gap-note-skip", text: "esc skip" });
     skipButton.addEventListener("click", () => this.skipNote());
-    const fill = this.gapNoteFill();
+    // The fill chip records live time: hide it on past days, where x=~HHMM
+    // fills the wrong clock.
+    const fill = gapNoteIsTodayDate(this.dateText) ? this.gapNoteFill() : null;
     if (fill) {
       const fillButton = actions.createEl("button", { cls: "mod-ghost bob-gap-note-fill", text: `record it ${fill} ⧉` });
       fillButton.setAttribute("title", "Copy the fill to record this time instead");

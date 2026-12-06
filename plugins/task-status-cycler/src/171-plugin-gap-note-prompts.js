@@ -25,6 +25,54 @@ function gapNoteCloseLedgerApi(app) {
 }
 
 class TaskStatusCyclerGapNotePromptsMixin {
+  // Gap Note row claim (api.gapNotes v3): the `## Gaps` row Ctrl+Enter
+  // path. The frozen `{ claimGapRow }` pair, or null when ledger-tools is
+  // missing, older, or malformed. Never throws.
+  gapNotesClaimApi() {
+    try {
+      const plugins = this.app && this.app.plugins;
+      const holder = plugins && plugins.plugins && plugins.plugins["bob-ledger-tools"]
+        ? plugins.plugins["bob-ledger-tools"]
+        : plugins && typeof plugins.getPlugin === "function"
+          ? plugins.getPlugin("bob-ledger-tools")
+          : null;
+      const api = holder && holder.api ? holder.api : null;
+      const gapNotes = api && api.gapNotes ? api.gapNotes : null;
+      if (!gapNotes || !(Number(gapNotes.version) >= 3)) return null;
+      if (typeof gapNotes.claimGapRow !== "function") return null;
+      return gapNotes;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  // Sync gate for the gap-row claim: the cursor sits on a column-0
+  // `- **…**` row of a canonical `YYYYMMDD` daily note. Ledger-tools
+  // re-checks authoritatively inside `claimGapRow`; a decline falls back
+  // to the ordinary toggle, so this gate stays loose on purpose.
+  cyclerGapRowLikelyAtCursor(editor, view) {
+    try {
+      const path = view && view.file && typeof view.file.path === "string" ? view.file.path : null;
+      if (typeof path !== "string" || !/(^|\/)(\d{4})(\d{2})(\d{2})\.md$/i.test(path)) return false;
+      if (!editor || typeof editor.getCursor !== "function" || typeof editor.getValue !== "function") return false;
+      const cursor = editor.getCursor();
+      if (!cursor || !Number.isInteger(cursor.line) || cursor.line < 0) return false;
+      // Prefer the single cursor line: Ctrl+Enter runs this on every
+      // keypress, so never copy the whole buffer to find one row.
+      if (typeof editor.getLine === "function") {
+        try {
+          const row = editor.getLine(cursor.line);
+          if (typeof row === "string") return /^- \*\*.+\*\*/.test(row);
+        } catch (_error) {}
+      }
+      if (typeof editor.getValue !== "function") return false;
+      const lines = String(editor.getValue() || "").split("\n");
+      const row = lines[cursor.line];
+      return typeof row === "string" && /^- \*\*.+\*\*/.test(row);
+    } catch (_error) {
+      return false;
+    }
+  }
   async maybePromptGapNoteAfterPomodoroClose(context = {}) {
     try {
       const active = context && typeof context === "object" ? context : {};

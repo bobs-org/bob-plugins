@@ -3,6 +3,7 @@ try {
   if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       createArrangement,
+      schemaArrangeAbsoluteOrderOps,
       compileAlbumArrangement,
       compileBankArrangement,
       simulateAlbumOps,

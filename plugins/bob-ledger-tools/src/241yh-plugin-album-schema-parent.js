@@ -179,7 +179,9 @@ function albumSchemaParentFormatPreview(report, model, field, choiceKey) {
   if (change) {
     const before = Array.isArray(change.before) ? change.before : [];
     const after = Array.isArray(change.after) ? change.after : [];
-    if (!before.length && after.length) head = `Creates ${crumb(after)}`;
+    // An empty old parent is also a valid move from the root. Only a choice
+    // absent from the current schema is a newly-created track/page.
+    if (!before.length && after.length && !choice) head = `Creates ${crumb(after)}`;
     else head = `${label}: ${crumb(before)} → ${crumb(after)}`;
   } else if (label) {
     head = label;

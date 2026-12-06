@@ -83,12 +83,12 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     this.paintSchemaCard("select");
   }
 
-  schemaStage(kind, targetKey = this.selectedKey, focusName = null) {
+  schemaStage(kind, targetKey = this.selectedKey, focusName = null, stageOptions = null) {
     if (!this.session || !this.schemaFresh() || this.sessionState?.busy) {
       this.paintSchemaCard("session");
       return false;
     }
-    this.stage = { kind, targetKey };
+    this.stage = { kind, targetKey, ...(stageOptions && typeof stageOptions === "object" ? stageOptions : {}) };
     this.stageDraft = this.schemaCreateStageDraft(this.stage);
     if (typeof focusName === "string" && focusName) {
       this.stageDraft.focusName = focusName;

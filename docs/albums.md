@@ -172,7 +172,9 @@ field). The strip shows only keys valid for the current selection, wrapping
 to at most two lines, with `⋯` opening an **All actions** list so every
 gesture keeps a visible button equivalent, including **Walk records by this
 field** / **Stop walking records by this field** on an eligible choices
-row. Previews run automatically
+row. On eligible single-value choices, the strip and **All actions** also show
+**Add subtrack C** beside **Add choice c**; each choice chip has a `＋` button
+for the same action. Previews run automatically
 as you type; there is no **Preview this edit** button. Stage buttons are
 **Save ⏎** (enabled when the current preview can apply, or while Enter is
 latched) and **Cancel esc**. Opening an edit stage (Enter on a field, choice,
@@ -181,6 +183,17 @@ the editor so the whole stage, the status rule, and the hint strip are in view,
 with the focused input visible inside the stage. **Save ⏎** / **Cancel esc**
 stay pinned at the stage's bottom edge. Closing the stage scrolls the edited
 row back into view.
+
+On a single-value Choices field with a valid outline, `C` or the chip's `＋`
+opens **New subtrack** under the selected choice. It starts at that parent's
+last child slot, previews the new page when the field is tracked, and saves
+quietly with one Enter. This uses the card's subtrack vocabulary even when
+`tracks: false`; it never changes `tracks:` for you. A Parent row appears first
+in choice add and edit stages, showing the emoji breadcrumb and landing slot.
+`Change… ⌥P` or Alt+P opens the inline picker; after a parent pick, focus returns
+to the stage input. A changed Parent is loud: its shared Move consequence is
+shown and the primary action reads **Move & save ⏎**. Choose the destination,
+review its preview, then save; a pending preview keeps the same latch behavior.
 
 Every gesture dry-runs through `bob albums update` first and Enter applies
 only the exact envelope whose dry run succeeded. A save that meets another
@@ -245,9 +258,11 @@ Parent action hidden. Every choice carries a one-sentence Description beside its
 emoji; every field carries a Description that says what belongs in it and how
 to decide it. Both are two-row soft-line fields (Enter saves, newlines fold
 away) with a quiet `86/100` counter that warns past 100 and flags past 140.
-The choice Description input shows the previous and next sibling
-(`Nearby · …`) so authors write boundaries, and its tooltip is the stored
-meaning. Adding a choice requires the Description once the album report
+For eligible single-value choices, the Description stage replaces `Nearby`
+with live **Siblings** and **Under** context: destination siblings nearest the
+landing slot first, plus the parent's label and Description. Roots omit
+**Under**. Other choice fields keep the previous/next `Nearby` context, and the
+tooltip is the stored meaning. Adding a choice requires the Description once the album report
 advertises `album_choice_descriptions_v1` — a blank save shows “Add one
 sentence: what makes a … this?” and the envelope carries the key only then,
 so older bobs keep working. Add field places a required Description under
@@ -351,7 +366,8 @@ The editor is keyboard-first with visible button equivalents for every
 gesture (on the hint strip, or under `⋯`): `↑`/`↓` (or `j`/`k`, `←`/`→`
 across choices) move selection, `Enter` edits the selected row or saves a
 pending arrangement (latching while that revision's preview is pending),
-`a` adds a field, `c` adds a choice, `p` opens the Parent picker on a selected
+`a` adds a field, `c` adds a sibling choice, `C` adds a last-child subtrack,
+`p` opens the Parent picker on a selected
 choice, `!` and `s` stage required/suggest
 toggles, `w` stages walking records by the selected single-value choices
 field, or unsets it on the current walk field, `Ctrl+J`/`Ctrl+K` jump to

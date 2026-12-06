@@ -687,6 +687,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
             return null;
           }
           if (!startOp) return null;
+          if (Array.isArray(startOp)) {
+            const ops = startOp.map((op) => op && typeof op === "object" ? { ...op } : op);
+            let addAt = -1;
+            for (let index = ops.length - 1; index >= 0; index -= 1) {
+              if (ops[index]?.op === "choice.add") { addAt = index; break; }
+            }
+            if (addAt < 0) return null;
+            ops[addAt] = { ...ops[addAt], description };
+            return ops;
+          }
           return { ...startOp, description };
         }
         if (stage.kind === "field-add" && startOp && startOp.op === "field.add") {

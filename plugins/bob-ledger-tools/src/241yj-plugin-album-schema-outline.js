@@ -286,8 +286,8 @@ function albumSchemaOutlinePaintGroup(doc, host, field, options, ctx, parentKey,
     });
     let chip;
     if (options?.editable === true && typeof albumSchemaCardPaintChoiceChip === "function") {
-      albumSchemaCardPaintChoiceChip(doc, group, field, choice, choiceOptions);
-      chip = group.children?.[group.children.length - 1] || null;
+      chip = albumSchemaCardPaintChoiceChip(doc, group, field, choice, choiceOptions)
+        || group.children?.[group.children.length - 1] || null;
     } else {
       chip = albumSchemaOutlinePaintReadOnlyChip(doc, group, field, choice);
     }
@@ -360,10 +360,11 @@ function albumSchemaCardPaintChoiceCloud(doc, host, field, options) {
             ? schemaArrangeChoiceScopeFor(presented, value, projected)
             : scope,
         });
+        let chip = null;
         if (typeof albumSchemaCardPaintChoiceChip === "function") {
-          albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
+          chip = albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
         }
-        const chip = cloud.children?.[cloud.children.length - 1] || null;
+        chip = chip || cloud.children?.[cloud.children.length - 1] || null;
         if (chip && typeof albumSchemaCardDecorateArrangeNode === "function") {
           albumSchemaCardDecorateArrangeNode(
             chip,
@@ -383,8 +384,8 @@ function albumSchemaCardPaintChoiceCloud(doc, host, field, options) {
               ? schemaArrangeChoiceScopeFor(presented, value, projected)
               : scope,
           });
-          albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions);
-          const chip = cloud.children?.[cloud.children.length - 1] || null;
+          const chip = albumSchemaCardPaintChoiceChip(doc, cloud, presented, choice, choiceOptions)
+            || cloud.children?.[cloud.children.length - 1] || null;
           if (chip && typeof albumSchemaCardDecorateArrangeNode === "function") {
             albumSchemaCardDecorateArrangeNode(
               chip,

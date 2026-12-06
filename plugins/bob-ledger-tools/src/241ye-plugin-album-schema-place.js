@@ -18,16 +18,21 @@ function schemaGhostDefaultFor(model, stage, arrangement = null) {
         ? choiceTree.fromChoices(field.choices || [], { list: false }) : null;
       const eligible = tree && !tree.held;
       const selectedValue = target.kind === "choice" ? String(target.choice?.value ?? "") : "";
-      const scope = eligible && selectedValue
-        ? schemaArrangeChoiceScopeFor(field, selectedValue, arrangement)
-        : schemaArrangeChoiceScope(field.key);
+      const parentValue = stage.subtrack === true || stage.parentPicked === true
+        ? selectedValue
+        : null;
+      const scope = eligible && parentValue !== null
+        ? schemaArrangeChoiceScope(field.key, parentValue || null)
+        : eligible && selectedValue
+          ? schemaArrangeChoiceScopeFor(field, selectedValue, arrangement)
+          : schemaArrangeChoiceScope(field.key);
       const order = arrangement && typeof arrangement.projected === "function"
         ? arrangement.projected(scope) || []
         : eligible
           ? (tree.childrenOf?.[schemaArrangeParseChoiceScope(scope)?.parent || ""] || []).slice()
           : (Array.isArray(field.choices) ? field.choices : []).map((choice) => String(choice?.value ?? ""));
       let gap = order.length;
-      if (target.kind === "choice") {
+      if (target.kind === "choice" && stage.parentLast !== true) {
         const index = order.indexOf(selectedValue);
         if (index >= 0) gap = index + 1;
       }

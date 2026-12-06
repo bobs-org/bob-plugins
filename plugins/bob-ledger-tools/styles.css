@@ -11081,6 +11081,47 @@ button.bob-album-yaml-done {
   margin: 0.15em 0.2em 0.15em 0;
   background: var(--background-modifier-hover);
 }
+.bob-album-schema-choice-with-action {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  min-width: 0;
+  gap: 0.15em;
+  margin: 0.15em 0.2em 0.15em 0;
+  box-sizing: border-box;
+}
+.bob-album-schema-choice-cloud.is-outline .bob-album-schema-choice-with-action {
+  display: flex;
+  width: 100%;
+  margin: 0.05em 0;
+}
+.bob-album-schema-choice-with-action > .bob-album-schema-choice-button {
+  min-width: 0;
+  flex: 1 1 auto;
+  margin: 0;
+}
+.bob-album-schema-choice-cloud.is-outline .bob-album-schema-choice-with-action > .bob-album-schema-choice-button {
+  width: auto;
+}
+.bob-album-schema-add-subtrack {
+  flex: 0 0 auto;
+  align-self: center;
+  min-width: 2em;
+  padding: 0.15em 0.35em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+}
+.bob-album-schema-add-subtrack:hover:not(:disabled),
+.bob-album-schema-add-subtrack:focus-visible {
+  border-color: var(--interactive-accent);
+  color: var(--text-normal);
+}
+.bob-album-schema-add-subtrack:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .bob-album-schema-add-choice,
 .bob-album-schema-add-field {
   color: var(--text-muted);
@@ -14067,6 +14108,29 @@ li[data-bob-records-pretty="true"] > .bob-records-native { display: none; }
   white-space: nowrap;
   min-width: 0;
   flex: 1 1 auto;
+}
+.bob-album-schema-parent-stage-row {
+  margin: 0.35em 0;
+  padding: 0.25em 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.bob-album-schema-parent-picker {
+  margin: 0.25em 0 0.45em;
+  padding-inline-start: 0.5em;
+  border-inline-start: 2px solid var(--background-modifier-border);
+}
+.bob-album-schema-outline-held {
+  display: inline-block;
+  margin-inline-start: 0.45em;
+  color: var(--text-warning);
+  font-size: 0.82em;
+}
+.bob-album-schema-choice-with-action.is-arrange-moved {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+.bob-album-schema-choice-with-action.is-arrange-saving {
+  opacity: 0.75;
 }
 @media (forced-colors: active) {
   .bob-album-schema-parent-choice.is-highlighted {

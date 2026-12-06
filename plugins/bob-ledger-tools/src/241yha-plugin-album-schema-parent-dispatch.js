@@ -206,6 +206,9 @@
           if (!host || !doc) return;
           const report = options?.state?.preview || null;
           const modal = options?.modal || null;
+          // The inline edit/add stages have their own shared Parent preview
+          // painter. Let it render the move crumb and page consequence once.
+          if (["choice", "choice-add"].includes(modal?.stage?.kind)) return;
           const target = modal?.stage?.kind === "choice-parent" && typeof albumSchemaTargetByKey === "function"
             ? albumSchemaTargetByKey(options?.model, modal.stage.targetKey)
             : null;

@@ -302,6 +302,81 @@ test("c adds after a nested child and writes the parent's pre-order position aft
   modal.close();
 });
 
+test("C and the chip affordance add a described last child with Parent and sibling context", async () => {
+  const choices = [
+    { value: "a", label: "🧱 A", description: "The first chapter." },
+    { value: "b", label: "B", description: "A sibling chapter." },
+    { value: "c", label: "C", parent: "a", description: "An existing child." },
+    { value: "d", label: "D", parent: "a", description: "Another existing child." },
+  ];
+  const { modal } = openCard({ fields: [
+    { key: "section", label: "Section", kind: "choices", list: false, choices },
+  ] }, ["album_subtracks_v1", "album_choice_descriptions_v1"]);
+  modal.selectedKey = "choice:section:a";
+  const plus = modal.contentEl.querySelector('.bob-album-schema-add-subtrack');
+  assert.ok(plus, "each eligible choice exposes a plus affordance");
+  assert.equal(plus.getAttribute("data-target-key"), "choice:section:a");
+
+  assert.equal(modal.schemaStartAddSubtrack("choice:section:a"), true);
+  assert.equal(modal.stage?.kind, "choice-add");
+  assert.equal(modal.stage?.subtrack, true);
+  assert.equal(modal.contentEl.querySelector(".bob-album-schema-stage")?.children?.[0]?.textContent, "New subtrack");
+  assert.equal(modal.schemaAddGhost.scope, "choices:section|a");
+  assert.equal(modal.schemaAddGhost.gap, 2, "C starts at the destination's last-child gap");
+  const parentRow = modal.contentEl.querySelector(".bob-album-schema-parent-stage-row");
+  assert.match(parentRow?.textContent || "", /Parent.*A.*last of 3/);
+  const context = modal.contentEl.querySelector(".bob-album-schema-subtrack-context");
+  assert.match(context?.textContent || "", /Siblings.*D.*C/);
+  assert.match(context?.textContent || "", /Under.*A.*The first chapter/);
+
+  modal.schemaInput("choiceLabel").value = "New child";
+  modal.schemaInput("choiceDescription").value = "A chapter inside A.";
+  modal.schemaQueueStagePreview(false);
+  await modal.session.previewNow();
+  const ops = modal.session.getState().draftOps;
+  assert.ok(ops.length > 1, "the one envelope may include tidy moves before the add");
+  assert.deepEqual(ops.at(-1), {
+    op: "choice.add", field: "section", label: "New child", position: 3,
+    description: "A chapter inside A.", parent: "a",
+  });
+  modal.close();
+});
+
+test("the edit stage embeds Parent and merges a parent move with label edits", async () => {
+  const choices = [
+    { value: "a", label: "A" },
+    { value: "b", label: "B" },
+    { value: "c", label: "C", parent: "a" },
+  ];
+  const { modal, plugin } = openCard({ fields: [
+    { key: "section", label: "Section", kind: "choices", list: false, choices },
+  ] }, ["album_subtracks_v1"]);
+  plugin.apiAlbumUpdatePreview = async () => ({ ok: true, report: {
+    ok: true, changed: false, consequence: "move", per_op: [],
+    tracks: [{ field: "section", choices: [{ key: "b", before: [], after: ["A"] }] }],
+  } });
+  modal.selectedKey = "choice:section:b";
+  assert.equal(modal.schemaStage("choice", modal.selectedKey), true);
+  assert.ok(modal.contentEl.querySelector(".bob-album-schema-parent-stage-row"));
+  modal.schemaInput("choiceLabel").value = "B renamed";
+  modal.schemaStageInput({ target: modal.schemaInput("choiceLabel") });
+  modal.schemaAction("parent-change");
+  assert.equal(modal.stage?.kind, "choice", "the inline picker remains in the edit stage");
+  assert.equal(modal.stageDraft?.parentPickerOpen, true);
+  assert.ok(modal.contentEl.querySelector("[data-schema-input=\"parentFilter\"]"));
+  modal.schemaAction("pick-parent:a");
+  await modal.session.previewNow();
+  const ops = modal.session.getState().draftOps;
+  assert.equal(ops[0].op, "choice.set");
+  assert.equal(ops[0].value, "b");
+  assert.equal(ops[0].set.parent, "a");
+  assert.equal(ops[0].set.label, "B renamed");
+  assert.ok(ops.some((op) => op.op === "choice.move"), "compiler includes declared-order landing moves");
+  assert.equal(modal.contentEl.querySelector('[data-schema-action="apply"]')?.textContent, "Move & save ⏎");
+  assert.match(modal.contentEl.querySelector(".bob-album-schema-tracks-preview")?.textContent || "", /B: Section.*→.*A/);
+  modal.close();
+});
+
 test("quiet saves on one Enter while loud needs Confirm save", async () => {
   const { modal, plugin } = openCard();
   plugin.apiAlbumUpdatePreview = async () => ({

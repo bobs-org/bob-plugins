@@ -340,7 +340,7 @@ async function selfTest(options = {}) {
       const { entry } = albumFingerprint(bobBin, vaultDir, "outline");
       return entry.fields.find((field) => field?.key === "section");
     };
-    const assertCompileRoundTrip = (label, envelope, { tracksMove = null, sync = false } = {}) => {
+    const assertCompileRoundTrip = (label, envelope, { tracksMove = null, tracksRewrite = null, sync = false } = {}) => {
       const beforeYaml = fs.readFileSync(outlineYamlPath, "utf8");
       const beforeFingerprint = albumFingerprint(bobBin, vaultDir, "outline").fingerprint;
       const beforeHashes = hashNotes(vaultDir);
@@ -353,10 +353,16 @@ async function selfTest(options = {}) {
       const moves = tracksMove
         ? (dry.parsed.tracks || []).flatMap((field) => field?.moves || [])
         : [];
+      const rewrites = tracksRewrite
+        ? (dry.parsed.tracks || []).flatMap((field) => field?.rewrites || [])
+        : [];
       if (tracksMove) {
         if (!moves.some((move) => move.key === tracksMove)) {
           fail(`${label} preview omitted the ${tracksMove} track move: ${JSON.stringify(dry.parsed.tracks)}`);
         }
+      }
+      if (tracksRewrite && !rewrites.some((rewrite) => String(rewrite).endsWith(`/${tracksRewrite}.md`))) {
+        fail(`${label} preview omitted the ${tracksRewrite} track rewrite: ${JSON.stringify(dry.parsed.tracks)}`);
       }
       if (JSON.stringify(hashNotes(vaultDir)) !== JSON.stringify(beforeHashes)) fail(`${label} preview wrote vault bytes`);
       if (commitCount() !== commitsBeforePreview) fail(`${label} preview changed the commit count`);
@@ -372,6 +378,11 @@ async function selfTest(options = {}) {
         for (const move of moves) {
           if (!fs.existsSync(path.join(vaultDir, move.to))) {
             fail(`${label}: sync must place the ${move.key} track at ${move.to}`);
+          }
+        }
+        for (const rewrite of rewrites) {
+          if (!fs.existsSync(path.join(vaultDir, rewrite))) {
+            fail(`${label}: sync must write the ${tracksRewrite} track at ${rewrite}`);
           }
         }
       }
@@ -764,23 +775,60 @@ async function selfTest(options = {}) {
     const added = addNested.choicesAfterApply.choices.find((choice) => choice.value === "new_child");
     if (!added || added.parent !== "parent") fail("nested add must keep the selected sibling's parent");
 
-    // Reparent a subtree to a parent with an existing child. The compiler
-    // emits the parent change and declared-order landing moves, with the
-    // subtree last; bob reports and syncs the moved track page.
+    // The C stage uses this same compiler at the destination parent's last
+    // child gap, and the writer's inverse must remove the new track cleanly.
+    const subtrackField = outlineChoices();
+    const parentChildren = helpers.choiceTree.fromChoices(subtrackField.choices).childrenOf.parent || [];
+    const subtrackOps = helpers.schemaArrangeCompileChoiceAdd(subtrackField, {
+      op: "choice.add", field: "section", label: "Writer child",
+      description: "A chapter inside Parent.",
+    }, {
+      scope: helpers.schemaArrangeChoiceScope("section", "parent"),
+      gap: parentChildren.length,
+    });
+    if (!Array.isArray(subtrackOps) || subtrackOps.at(-1)?.op !== "choice.add"
+      || subtrackOps.at(-1).parent !== "parent" || subtrackOps.at(-1).position !== 4) {
+      fail(`C must compile a last child in outline pre-order: ${JSON.stringify(subtrackOps)}`);
+    }
+    const subtrackAdd = assertCompileRoundTrip("C last-child add", {
+      schema_version: 1,
+      expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
+      ops: subtrackOps,
+    }, { tracksRewrite: "writer_child", sync: true });
+    const writerChild = subtrackAdd.choicesAfterApply.choices.find((choice) => choice.value === "writer_child");
+    if (!writerChild || writerChild.parent !== "parent"
+      || writerChild.description !== "A chapter inside Parent.") {
+      fail(`C add must write the new child and its description: ${JSON.stringify(writerChild)}`);
+    }
+
+    // The edit stage combines label, description, and a loud parent move in
+    // one envelope. Its inverse restores the original schema bytes and track.
     const parentField = outlineChoices();
     const parentOps = helpers.schemaArrangeCompileParent(parentField, "moved", "destination");
     if (!parentOps?.ok || parentOps.ops[0]?.op !== "choice.set"
       || parentOps.ops[0]?.set?.parent !== "destination") {
       fail(`subtree reparent must compile parent first: ${JSON.stringify(parentOps)}`);
     }
+    const editOps = parentOps.ops.map((op) => ({ ...op }));
+    const editSet = editOps.find((op) => op.op === "choice.set" && op.value === "moved");
+    editSet.set = {
+      ...editSet.set,
+      label: "Moved chapter",
+      description: "A chapter moved under Destination.",
+    };
     const parentMove = assertCompileRoundTrip("subtree reparent last", {
       schema_version: 1,
       expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
-      ops: parentOps.ops,
+      ops: editOps,
     }, { tracksMove: "moved", sync: true });
     const movedTree = helpers.choiceTree.fromChoices(parentMove.choicesAfterApply.choices);
     if (JSON.stringify(movedTree.childrenOf.destination) !== JSON.stringify(["existing", "moved"])) {
       fail(`reparented subtree must land last: ${JSON.stringify(movedTree.childrenOf.destination)}`);
+    }
+    const movedChoice = parentMove.choicesAfterApply.choices.find((choice) => choice.value === "moved");
+    if (movedChoice?.label !== "Moved chapter"
+      || movedChoice?.description !== "A chapter moved under Destination.") {
+      fail(`edit stage must save label, description, and Parent together: ${JSON.stringify(movedChoice)}`);
     }
     if (!fs.existsSync(path.join(vaultDir, "outline/tracks/section/parent/moved.md"))) {
       fail("undo sync must restore the original track path");

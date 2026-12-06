@@ -1105,7 +1105,8 @@ test("CLI options have aliases, sorted help, and the full scenario matrix is def
   assert.equal(perf.parseArgs(["-v", "/vault", "-p", "/tmp/plugins"]).pluginRoot, "/tmp/plugins");
   assert.equal(perf.parseArgs(["-v", "/vault", "--plugin-root", "/tmp/plugins"]).pluginRoot, "/tmp/plugins");
   assert.equal(perf.parseArgs(["-v", "/vault", "-i", ".5"]).idleMs, 0.5);
-  for (const value of ["0", "-1", "120001", "Infinity", "NaN", "1e3"]) {
+  assert.equal(perf.parseArgs(["-v", "/vault", "-g", "-i", "300000"]).idleMs, 300000);
+  for (const value of ["0", "-1", "300001", "Infinity", "NaN", "1e3"]) {
     assert.throws(() => perf.parseArgs(["-v", "/vault", "-i", value]), /finite positive duration/u);
   }
   assert.throws(() => perf.parseArgs(["-v", "/vault", "-g", "-s", "third-party-only"]), /all-enabled scenario/u);

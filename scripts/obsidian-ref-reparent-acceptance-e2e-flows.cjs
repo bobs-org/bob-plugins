@@ -195,12 +195,15 @@ async function openRefPropertyEditor(client, shared, notePath) {
 }
 
 async function clickPropertyRow(client, settingId) {
-  return client.evaluate(`(() => {
+  const clicked = await client.evaluate(`(() => {
     const row = document.querySelector('[data-property-row="setting::${settingId}"]');
     if (!row) return false;
+    row.focus();
     row.click();
     return true;
   })()`);
+  if (clicked) await sendKey(client, "Enter");
+  return clicked;
 }
 
 async function beginYamlExcursion(client, shared, notePath) {

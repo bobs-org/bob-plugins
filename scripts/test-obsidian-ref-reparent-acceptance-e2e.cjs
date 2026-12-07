@@ -28,6 +28,7 @@ test("reparent flows cover every required gesture without stubbing the move", ()
   assert.match(source, /containsTask: ranges\.some/);
   assert.match(source, /did not park the active review walk/);
   assert.match(source, /data-property-row="setting::\$\{settingId\}"/);
+  assert.match(source, /if \(clicked\) await sendKey\(client, "Enter"\)/);
   assert.match(source, /visibleItems/);
   assert.doesNotMatch(source, /stubExecFile|__seedController/i);
   assert.match(source, /app\.workspace\.iterateAllLeaves/);

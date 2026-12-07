@@ -410,6 +410,10 @@ const flows = {
     if (JSON.stringify(commitPaths) !== JSON.stringify(["bob.md", "ref/papers/live_sase.md", "sase.md"].sort())) {
       throw new Error("pushed reparent commit touched an unexpected scope: " + JSON.stringify(commitPaths));
     }
+    await until(async () => {
+      const panes = await readPanes();
+      return !panes.source.text.includes(`^${blockId}`) && panes.destination.text.includes(`^${blockId}`) ? panes : null;
+    }, "open task panes refresh after the reparent apply", 30000, 100);
     const paneState = await readPanes();
     if (paneState.source.path !== source || !paneState.source.text || paneState.source.text.includes(`^${blockId}`)) {
       throw new Error("open source pane did not show the removed task: " + JSON.stringify(paneState));
@@ -743,24 +747,36 @@ const flows = {
     await shared.openNote(client, ref, "live");
     const second = await openSplitNote(client, ref);
     if (!second.ok) throw new Error("could not create second copy for conflict test");
-    await client.evaluate(`(() => {
+    const conflictSetup = await client.evaluate(`(() => {
       const leaves = [];
       app.workspace.iterateAllLeaves((leaf) => { if (leaf.view?.file?.path === ${JSON.stringify(ref)} && leaf.view?.editor) leaves.push(leaf.view); });
-      if (leaves.length < 2) return { count: leaves.length };
+      if (leaves.length < 2) return { count: leaves.length, texts: leaves.map((view) => view.editor.getValue()) };
       leaves[0].editor.setValue(leaves[0].editor.getValue() + "\\nConflicting pane one.\\n");
       leaves[1].editor.setValue(leaves[1].editor.getValue() + "\\nConflicting pane two.\\n");
-      return { count: leaves.length };
+      return { count: leaves.length, texts: leaves.map((view) => view.editor.getValue()) };
     })()`);
+    if (conflictSetup.count < 2 || new Set(conflictSetup.texts).size < 2) {
+      throw new Error("acceptance setup did not create two divergent open copies: " + JSON.stringify(conflictSetup));
+    }
     const beforeConflictCalls = reparentCalls(ctx).length;
     await sendKey(client, "-", { ctrl: true, shift: true });
     await waitForPicker(client, ref);
+    const conflictOpenState = await client.evaluate(`(() => {
+      const plugin = app.plugins.plugins["bob-ledger-tools"];
+      const session = plugin?.refReparentPickerActive?.session;
+      return { openViewConflict: session?.openViewConflict || null, notePath: session?.notePath || "" };
+    })()`);
     const refusal = await searchPicker(client, "sase", "sase", { allowFailure: true });
     if (refusal.status !== "failed" && !/Two open panes|conflict|save/i.test(refusal.text)) {
       await sendKey(client, "Enter");
       await shared.sleep(800);
     }
     const afterConflictCalls = reparentCalls(ctx).slice(beforeConflictCalls);
-    if (afterConflictCalls.length !== 0) throw new Error("two divergent open copies spawned Bob before save conflict refusal");
+    if (afterConflictCalls.length !== 0) {
+      throw new Error("two divergent open copies spawned Bob before save conflict refusal: " + JSON.stringify({
+        calls: afterConflictCalls.map((row) => row.args), conflictSetup, conflictOpenState,
+      }));
+    }
     const conflictState = await client.evaluate(`({ open: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), text: app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.session?.announced || "" })`);
     if (!/two open panes|conflict|save/i.test(`${conflictState.text} ${refusal.text}`)) throw new Error("save conflict was not surfaced in the shared picker: " + JSON.stringify({ conflictState, refusal }));
     await sendKey(client, "Escape");

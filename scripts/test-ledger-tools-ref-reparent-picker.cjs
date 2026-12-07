@@ -251,6 +251,31 @@ test("a confirmed capability opens one picker and focuses it on repeat", async (
   assert.equal(plugin.refReparentPickerActiveModal(), null);
 });
 
+test("divergent open copies block preview and apply for the picker session", async () => {
+  const views = [
+    {
+      getViewType: () => "markdown",
+      file: { path: "ref/papers/attention.md" },
+      editor: { getValue: () => "first unsaved copy" },
+      save: async () => assert.fail("conflicting copies must not be saved"),
+    },
+    {
+      getViewType: () => "markdown",
+      file: { path: "ref/papers/attention.md" },
+      editor: { getValue: () => "second unsaved copy" },
+      save: async () => assert.fail("conflicting copies must not be saved"),
+    },
+  ];
+  const plugin = makePlugin({ app: makeApp({ views }) });
+  const modal = await openPicker(plugin);
+  assert.equal(modal.session.openViewConflict.code, "conflict");
+  assert.match(modal.session.previewState.message, /Two open panes/);
+  assert.equal(plugin.__pickerCalls.previews.length, 0, "a conflicted pane never reaches Bob preview");
+  assert.equal(await modal.commitSelection(), false);
+  assert.equal(plugin.__pickerCalls.applies.length, 0, "a conflicted pane never reaches Bob apply");
+  modal.close();
+});
+
 // --- Rows, selection, and Lives-under presentation ---
 
 test("rows pin the disabled current home first, then direct children", async () => {

@@ -308,6 +308,7 @@ function refReparentPickerCreateSession(plugin, notePath, options = {}) {
     epoch: 0,
     previewTimer: null,
     previewState: { status: "idle", route: "", epoch: 0, result: null },
+    openViewConflict: null,
     committing: false,
     committed: false,
     closed: false,
@@ -396,6 +397,15 @@ async function refReparentPickerRunPreview(session, epoch, onPaint) {
   if (session.closed || epoch !== session.epoch || session.committed) return;
   if (!row) {
     session.previewState = { status: "idle", route: "", epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+    paint();
+    return;
+  }
+  if (session.openViewConflict) {
+    session.previewState = {
+      status: "failed", route: row.route, epoch, result: null,
+      notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey,
+      message: session.openViewConflict.message,
+    };
     paint();
     return;
   }
@@ -761,6 +771,10 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     const session = this.session;
     const plugin = this.plugin;
     if (!session || session.closed || session.committing || session.committed) return false;
+    if (session.openViewConflict) {
+      this.announce(session.openViewConflict.message);
+      return false;
+    }
     const row = refReparentPickerSelectedRow(session);
     if (!row) {
       const current = session.ranked && session.ranked.current ? session.ranked.current.route : session.currentParent;
@@ -917,6 +931,9 @@ class BobLedgerToolsRefReparentPickerMixin {
         return true;
       }
       const session = refReparentPickerCreateSession(this, path, opts);
+      if (typeof refReparentPickerFindViewConflict === "function") {
+        session.openViewConflict = refReparentPickerFindViewConflict(this, [path]);
+      }
       const modal = new RefReparentPickerModal(this.app, this, session);
       try {
         this.refReparentPickerActive = modal;

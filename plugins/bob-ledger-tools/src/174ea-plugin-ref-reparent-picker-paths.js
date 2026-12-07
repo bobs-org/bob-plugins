@@ -10,6 +10,67 @@
 // unsaved buffer would be silently overwritten by the CLI write.
 // Conflicting open copies are detected before any save; a relevant view
 // that cannot be saved fails closed.
+function refReparentPickerFindViewConflict(plugin, paths) {
+  try {
+    const wanted = new Set(
+      (Array.isArray(paths) ? paths : []).map((item) => String(item || "").replace(/\\/g, "/")).filter(Boolean),
+    );
+    if (!wanted.size) return null;
+    const workspace = plugin && plugin.app && plugin.app.workspace;
+    const iterateLeaves = workspace && typeof workspace.iterateAllLeaves === "function"
+      ? (visit) => workspace.iterateAllLeaves(visit)
+      : (workspace && typeof workspace.getLeavesOfType === "function"
+        ? (visit) => {
+            let leaves = [];
+            try {
+              leaves = workspace.getLeavesOfType("markdown") || [];
+            } catch (_) {
+              leaves = [];
+            }
+            for (const leaf of leaves) visit({ view: leaf && leaf.view ? leaf.view : leaf });
+          }
+        : null);
+    if (!iterateLeaves) return null;
+    const textsByPath = new Map();
+    const addText = (path, text) => {
+      if (typeof text !== "string") return;
+      if (!textsByPath.has(path)) textsByPath.set(path, new Set());
+      textsByPath.get(path).add(text);
+    };
+    if (typeof propertyEditorYamlEditorTexts === "function") {
+      for (const path of wanted) {
+        let texts = [];
+        try {
+          texts = propertyEditorYamlEditorTexts(plugin && plugin.app, path) || [];
+        } catch (_) {
+          texts = [];
+        }
+        for (const text of texts) addText(path, text);
+      }
+    }
+    iterateLeaves((leaf) => {
+      try {
+        const view = leaf && leaf.view;
+        if (!view) return;
+        const type = typeof view.getViewType === "function" ? view.getViewType() : "markdown";
+        if (type !== "markdown") return;
+        const path = view.file && view.file.path ? String(view.file.path).replace(/\\/g, "/") : "";
+        if (!path || !wanted.has(path)) return;
+        const editor = view.editor;
+        if (editor && typeof editor.getValue === "function") addText(path, String(editor.getValue()));
+      } catch (_) {}
+    });
+    for (const [path, set] of textsByPath) {
+      if (set.size > 1) {
+        return { ok: false, code: "conflict", path, message: `Two open panes show different edits for ${path}; save or close one and try again.` };
+      }
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function refReparentPickerSaveViews(plugin, paths) {
   try {
     const wanted = new Set(
@@ -31,44 +92,9 @@ async function refReparentPickerSaveViews(plugin, paths) {
           }
         : null);
     if (!iterateLeaves) return { ok: true, saved: 0 };
-    // Detect divergent open copies before any save, reusing the excursion
-    // editor-text helper and the enumerated leaves together.
-    try {
-      const textsByPath = new Map();
-      const addText = (path, text) => {
-        if (typeof text !== "string") return;
-        if (!textsByPath.has(path)) textsByPath.set(path, new Set());
-        textsByPath.get(path).add(text);
-      };
-      if (typeof propertyEditorYamlEditorTexts === "function") {
-        for (const path of wanted) {
-          let texts = [];
-          try {
-            texts = propertyEditorYamlEditorTexts(plugin && plugin.app, path) || [];
-          } catch (_) {
-            texts = [];
-          }
-          for (const text of texts) addText(path, text);
-        }
-      }
-      iterateLeaves((leaf) => {
-        try {
-          const view = leaf && leaf.view;
-          if (!view) return;
-          const type = typeof view.getViewType === "function" ? view.getViewType() : "markdown";
-          if (type !== "markdown") return;
-          const path = view.file && view.file.path ? String(view.file.path).replace(/\\/g, "/") : "";
-          if (!path || !wanted.has(path)) return;
-          const editor = view.editor;
-          if (editor && typeof editor.getValue === "function") addText(path, String(editor.getValue()));
-        } catch (_) {}
-      });
-      for (const [path, set] of textsByPath) {
-        if (set.size > 1) {
-          return { ok: false, code: "conflict", message: `Two open panes show different edits for ${path}; save or close one and try again.` };
-        }
-      }
-    } catch (_) {}
+    // Recheck after the preview resolves, and before saving or applying.
+    const conflict = refReparentPickerFindViewConflict(plugin, [...wanted]);
+    if (conflict) return conflict;
     const views = [];
     let unsavable = false;
     iterateLeaves((leaf) => {

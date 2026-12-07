@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.16 |
+| Version | 1.187.17 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -91,7 +91,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 ## Property-card cabinets
 
 Child catalogs render as [cabinets](cabinets.md) above the Properties
-cabinet. `-` arms the pick on every card and shows what `--` will do; `-0`
+cabinet. `-` arms the pick on every card, previewing `--`; `-0`
 toggles Properties; `--` takes one ladder step. `=` edits the species, and
 `+` opens the Property Editor. Bare `_` is Vim's first-non-blank motion.
 
@@ -139,7 +139,8 @@ Rules: Enter edits, `+` adds, Alt+J/K reorders loudly, Ctrl+D removes. Quiet
 Enter saves; loud Enter confirms `G→H`; lock-busy Enter retries for ≤10m.
 `Esc`/`q`/`Ctrl+[` backs out, then closes with editor focus. Ctrl+Z steps back;
 closing during save writes. `↗ YAML` / Ctrl+E uses the excursion; Done needs a
-valid report. Painting is read-only, including mobile.
+valid report and verifies the pane left Source. Painting is read-only,
+including mobile.
 
 On a waiting bank row, Task Status Cycler routes Ctrl+Enter to
 `api.bank` v2 `claimRowClose` in Category. Enter accepts; hotkeys choose

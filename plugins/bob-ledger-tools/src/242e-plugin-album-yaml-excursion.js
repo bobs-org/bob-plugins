@@ -68,6 +68,19 @@ function albumYamlExcursionOwnPath(record) {
   return typeof albumHeaderPath === "function" ? albumHeaderPath(record.albumPath || "") : String(record.albumPath || "");
 }
 
+function albumYamlViewStateParts(value) {
+  const state = value && typeof value === "object" && value.state && typeof value.state === "object"
+    ? value.state
+    : value && typeof value === "object" ? value : {};
+  return { mode: typeof state.mode === "string" ? state.mode : "", source: state.source === true };
+}
+
+function albumYamlViewModeMatches(priorState, currentState) {
+  const prior = albumYamlViewStateParts(priorState);
+  const current = albumYamlViewStateParts(currentState);
+  return prior.mode === current.mode && prior.source === current.source;
+}
+
 // Done mounts just above the pane's `.view-content`, under the view header
 // (styled to the top left). The pane bottom is where Obsidian's floating status
 // bar (and the walker footer it carries) paints, and notices stack at the top
@@ -132,7 +145,34 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
   teardownAlbumYamlExcursion() {
     this.albumYamlExcursionDisposed = true;
     try {
-      for (const leaf of Array.from(this.albumYamlExcursions?.keys?.() || [])) {
+      for (const [leaf, record] of Array.from(this.albumYamlExcursions?.entries?.() || [])) {
+        try {
+          const ownPath = typeof albumYamlExcursionOwnPath === "function"
+            ? albumYamlExcursionOwnPath(record)
+            : record?.albumPath;
+          let currentPath = "";
+          try {
+            currentPath = leaf?.view?.file?.path
+              ? (typeof albumHeaderPath === "function" ? albumHeaderPath(leaf.view.file.path) : String(leaf.view.file.path))
+              : "";
+          } catch (_) { currentPath = ""; }
+          if (currentPath && ownPath && currentPath === ownPath && record?.viewState) {
+            try {
+              const prior = record.viewState;
+              const priorState = prior && prior.state && typeof prior.state === "object" ? prior.state : prior;
+              if (typeof leaf?.view?.getState === "function" && typeof leaf?.view?.setState === "function") {
+                const current = leaf.view.getState();
+                if (!albumYamlViewModeMatches(prior, current)) {
+                  void Promise.resolve(leaf.view.setState({
+                    ...((current && typeof current === "object") ? current : {}),
+                    mode: priorState.mode,
+                    source: priorState.source === true,
+                  }, { history: false })).catch(() => {});
+                }
+              }
+            } catch (_) {}
+          }
+        } catch (_) {}
         try { this.albumYamlExcursionClear(leaf); } catch (_) {}
       }
     } catch (_) {}
@@ -178,6 +218,81 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
     }
   }
 
+  async albumYamlExcursionRestoreView(leaf, record, path) {
+    const prior = record && record.viewState ? record.viewState : null;
+    if (!prior) return { ok: true, restored: false };
+    if (typeof leaf?.setViewState !== "function" && typeof leaf?.openFile !== "function") {
+      return { ok: true, restored: false };
+    }
+    const ownPath = path
+      || (typeof albumYamlExcursionOwnPath === "function" ? albumYamlExcursionOwnPath(record) : record.albumPath)
+      || "";
+    const priorState = prior && prior.state && typeof prior.state === "object" ? prior.state : prior;
+    const priorMode = priorState && typeof priorState.mode === "string" ? priorState.mode : "";
+    const priorSource = priorState ? priorState.source === true : false;
+    record.restoring = true;
+    try {
+      if (prior && typeof leaf?.setViewState === "function") {
+        const next = {
+          ...(prior || {}),
+          type: prior.type || "markdown",
+          state: { ...(priorState || {}), ...(ownPath ? { file: ownPath } : {}) },
+        };
+        await leaf.setViewState(next);
+      } else if (priorState && typeof leaf?.openFile === "function") {
+        const file = this.app?.vault?.getAbstractFileByPath?.(ownPath) || { path: ownPath };
+        await leaf.openFile(file, { state: { ...(priorState || {}), file: ownPath } });
+      } else {
+        try { record.restoring = false; } catch (_) {}
+        return { ok: false, reason: "restore-failed" };
+      }
+    } catch (error) {
+      try { record.restoring = false; } catch (_) {}
+      return { ok: false, reason: "restore-failed", message: String((error && error.message) || error) };
+    }
+    let current = null;
+    let hasCurrent = false;
+    try {
+      if (typeof leaf?.view?.getState === "function") {
+        current = leaf.view.getState();
+        hasCurrent = true;
+      }
+    } catch (_) { hasCurrent = false; }
+    if (!hasCurrent) {
+      try { record.restoring = false; } catch (_) {}
+      return { ok: true, restored: true };
+    }
+    try {
+      if (typeof albumYamlViewModeMatches === "function" && albumYamlViewModeMatches(prior, current)) {
+        try { record.restoring = false; } catch (_) {}
+        return { ok: true, restored: true };
+      }
+    } catch (_) {}
+    try {
+      if (typeof leaf?.view?.setState === "function") {
+        const base = current && typeof current === "object" ? current : {};
+        await leaf.view.setState({ ...base, mode: priorMode, source: priorSource }, { history: false });
+      } else {
+        try { record.restoring = false; } catch (_) {}
+        return { ok: false, reason: "restore-unconfirmed" };
+      }
+    } catch (error) {
+      try { record.restoring = false; } catch (_) {}
+      return { ok: false, reason: "restore-failed", message: String((error && error.message) || error) };
+    }
+    let confirmed = null;
+    try {
+      confirmed = typeof leaf?.view?.getState === "function" ? leaf.view.getState() : null;
+    } catch (_) { confirmed = null; }
+    try { record.restoring = false; } catch (_) {}
+    try {
+      if (confirmed && typeof albumYamlViewModeMatches === "function" && albumYamlViewModeMatches(prior, confirmed)) {
+        return { ok: true, restored: true };
+      }
+    } catch (_) {}
+    return { ok: false, reason: "restore-unconfirmed" };
+  }
+
   albumYamlExcursionBegin(leaf, details = {}) {
     if (!leaf) return null;
     if (!(this.albumYamlExcursions instanceof Map)) this.albumYamlExcursions = new Map();
@@ -191,6 +306,20 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
       ? notePath
       : (typeof albumHeaderPath === "function" ? albumHeaderPath(details.albumPath || "") : String(details.albumPath || ""));
     if (!albumPath) return null;
+    let carriedViewState = null;
+    let carriedDerived = null;
+    try {
+      const existing = this.albumYamlExcursions.get(leaf) || null;
+      if (existing) {
+        const existingPath = typeof albumYamlExcursionOwnPath === "function"
+          ? albumYamlExcursionOwnPath(existing)
+          : existing.albumPath;
+        if (existingPath && existingPath === albumPath) {
+          if (existing.viewState) carriedViewState = existing.viewState;
+          if (Array.isArray(existing.derivedSnapshot)) carriedDerived = existing.derivedSnapshot;
+        }
+      }
+    } catch (_) { carriedViewState = null; carriedDerived = null; }
     try { this.albumYamlExcursionClear(leaf); } catch (_) {}
     const recordPath = kind === "record"
       ? (typeof albumHeaderPath === "function" ? albumHeaderPath(details.recordPath || "") : String(details.recordPath || ""))
@@ -200,13 +329,17 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
       recordPath,
       notePath,
       kind,
-      viewState: details.viewState || null,
+      viewState: carriedViewState || details.viewState || null,
       selectedKey: typeof details.selectedKey === "string" ? details.selectedKey : "stats",
       selectedField: typeof details.selectedField === "string" ? details.selectedField : (typeof details.selectedKey === "string" ? details.selectedKey : ""),
       selectedSection: typeof details.selectedSection === "string" ? details.selectedSection : "categories",
       selection: details.selection && typeof details.selection === "object" ? { ...details.selection } : null,
       reopenCard: details.reopenCard === true,
       restoring: false,
+      parked: false,
+      derivedSnapshot: Array.isArray(details.derivedSnapshot)
+        ? details.derivedSnapshot.map((entry) => ({ ...(entry || {}) }))
+        : (carriedDerived ? carriedDerived.map((entry) => ({ ...(entry || {}) })) : null),
       fingerprint: typeof details.fingerprint === "string" ? details.fingerprint : "",
       startedAt: Date.now(),
       doneEl: null,
@@ -257,17 +390,26 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
     return el;
   }
 
-  albumYamlExcursionClear(leaf) {
-    if (!leaf || !(this.albumYamlExcursions instanceof Map)) return false;
-    const record = this.albumYamlExcursions.get(leaf);
-    if (!record) return false;
+  albumYamlExcursionUnmount(leaf, record) {
+    const target = record || (leaf && this.albumYamlExcursions instanceof Map ? this.albumYamlExcursions.get(leaf) : null);
+    if (!target) return false;
     try {
-      const el = record.doneEl;
+      const el = target.doneEl;
       if (el) {
         if (typeof el.remove === "function") el.remove();
         else if (el.parentNode && typeof el.parentNode.removeChild === "function") el.parentNode.removeChild(el);
       }
     } catch (_) {}
+    try { target.doneEl = null; } catch (_) {}
+    try { target.container = null; } catch (_) {}
+    return true;
+  }
+
+  albumYamlExcursionClear(leaf) {
+    if (!leaf || !(this.albumYamlExcursions instanceof Map)) return false;
+    const record = this.albumYamlExcursions.get(leaf);
+    if (!record) return false;
+    try { this.albumYamlExcursionUnmount(leaf, record); } catch (_) {}
     try {
       this.albumYamlExcursions.delete(leaf);
     } catch (_) {}
@@ -281,16 +423,66 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
       : "";
     for (const [leaf, record] of Array.from(this.albumYamlExcursions.entries())) {
       try {
+        if (record.restoring) continue;
         const leafPath = leaf?.view?.file?.path
           ? (typeof albumHeaderPath === "function" ? albumHeaderPath(leaf.view.file.path) : String(leaf.view.file.path))
           : openPath;
         const ownPath = typeof albumYamlExcursionOwnPath === "function"
           ? albumYamlExcursionOwnPath(record)
           : record.albumPath;
-        if (!record.restoring && openPath && leafPath && openPath !== ownPath && leafPath !== ownPath) {
-          this.albumYamlExcursionClear(leaf);
-        } else if (!openPath && !leafPath) {
-          this.albumYamlExcursionClear(leaf);
+        if (!openPath && !leafPath) {
+          try { this.albumYamlExcursionClear(leaf); } catch (_) {}
+          continue;
+        }
+        if (openPath && ownPath && openPath !== ownPath) {
+          if (!record.parked) {
+            try { this.albumYamlExcursionUnmount(leaf, record); } catch (_) {}
+            record.parked = true;
+          }
+          try {
+            const prior = record.viewState;
+            if (prior && typeof leaf?.view?.getState === "function" && typeof leaf?.view?.setState === "function") {
+              const pendingOpen = openPath;
+              void Promise.resolve().then(async () => {
+                try {
+                  if (this.albumYamlExcursions.get(leaf) !== record || !record.parked) return;
+                  let livePath = "";
+                  try {
+                    livePath = leaf?.view?.file?.path
+                      ? (typeof albumHeaderPath === "function" ? albumHeaderPath(leaf.view.file.path) : String(leaf.view.file.path))
+                      : "";
+                  } catch (_) { livePath = ""; }
+                  if (livePath && livePath !== pendingOpen) return;
+                  let current = null;
+                  try { current = leaf.view.getState(); } catch (_) { current = null; }
+                  if (!current || current.mode !== "source" || current.source !== true) return;
+                  if (typeof albumYamlViewModeMatches === "function" && albumYamlViewModeMatches(prior, current)) return;
+                  const priorState = prior && prior.state && typeof prior.state === "object" ? prior.state : prior;
+                  const base = current && typeof current === "object" ? current : {};
+                  await leaf.view.setState({
+                    ...base,
+                    mode: priorState.mode,
+                    source: priorState.source === true,
+                  }, { history: false });
+                } catch (_) {}
+              }).catch(() => {});
+            }
+          } catch (_) {}
+          continue;
+        }
+        if (openPath && ownPath && openPath === ownPath && record.parked) {
+          let current = null;
+          try { current = typeof leaf?.view?.getState === "function" ? leaf.view.getState() : null; } catch (_) { current = null; }
+          const matchesPrior = current && record.viewState && typeof albumYamlViewModeMatches === "function"
+            ? albumYamlViewModeMatches(record.viewState, current)
+            : false;
+          const isRawSource = Boolean(current && current.mode === "source" && current.source === true);
+          if (matchesPrior) {
+            try { this.albumYamlExcursionClear(leaf); } catch (_) {}
+          } else if (isRawSource || !current) {
+            record.parked = false;
+            try { this.albumYamlExcursionMount(leaf, record); } catch (_) {}
+          }
         }
       } catch (_) {}
     }
@@ -415,21 +607,24 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
       return { ok: false, reason: decision.reason, focus: decision.focus || null };
     }
     if (!this.albumYamlExcursionStillCurrent(leaf, record)) return { ok: false, reason: "stale-excursion" };
-    let restoreError = null;
+    let restore = { ok: true, restored: false };
     try {
-      const prior = record.viewState;
-      if (prior && typeof leaf.setViewState === "function") {
-        await leaf.setViewState(prior);
-      } else if (prior && prior.state && typeof leaf.openFile === "function") {
-        const file = this.app?.vault?.getAbstractFileByPath?.(record.albumPath) || { path: record.albumPath };
-        await leaf.openFile(file, { state: { ...(prior.state || {}), file: record.albumPath } });
+      if (typeof this.albumYamlExcursionRestoreView === "function") {
+        restore = await this.albumYamlExcursionRestoreView(leaf, record, record.albumPath);
       }
     } catch (error) {
-      restoreError = error;
+      restore = { ok: false, reason: "restore-failed", message: String((error && error.message) || error) };
     }
     if (!this.albumYamlExcursionStillCurrent(leaf, record)) return { ok: false, reason: "stale-excursion" };
-    if (restoreError) {
-      return { ok: false, reason: "restore-failed", message: String(restoreError.message || restoreError) };
+    if (!restore || restore.ok !== true) {
+      if (restore && restore.reason === "restore-unconfirmed") {
+        try { new Notice("Couldn't leave Source — press Done again"); } catch (_) {}
+      }
+      return {
+        ok: false,
+        reason: "restore-failed",
+        ...(restore && restore.message ? { message: restore.message } : {}),
+      };
     }
     try { this.albumYamlExcursionClear(leaf); } catch (_) {}
     try {

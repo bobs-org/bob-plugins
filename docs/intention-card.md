@@ -212,9 +212,10 @@ when empty); closed subjects land on Reflection.
 | = | Climb day → week → quarter → year |
 | y | Open Source on the selected field (YAML excursion) |
 
-Done on a YAML excursion validates with a fresh dry run. Invalid YAML or
-malformed intentions keep Source open with a notice; a valid note returns to
-the prior view and reopens the card editor on the same field.
+Done on a YAML excursion validates with a fresh dry run and verifies the pane
+really left Source. Invalid YAML or malformed intentions keep Source open with a
+notice; a valid note returns to the prior view and reopens the card editor on
+the same field.
 
 The line under the rows always lists the browse keys; moving the selection never
 replaces it, and an outcome such as Saved or Undone stays only until the next move

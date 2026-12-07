@@ -121,3 +121,56 @@ test("registry still opens every canonical subject, including empty ones", () =>
   }
   assert.equal(H.intentionCardSubjectForPath("all_time.md", today), null);
 });
+
+test("intention YAML Done restores the view from raw Source", async () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.albumYamlExcursions = new Map();
+  plugin.albumYamlExcursionDisposed = false;
+  plugin.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  plugin.intentionCardNavigationToday = () => "2026-11-19";
+  plugin.apiIntentionUpdatePreview = async () => ({ ok: true, report: { ok: true, warnings: [] } });
+  const viewState = { mode: "source", source: true };
+  const leaf = {
+    view: {
+      file: { path: "2026/20261119.md" },
+      editor: {},
+      getState: () => ({ ...viewState }),
+      setState: async (next) => {
+        if (next && typeof next.mode === "string") viewState.mode = next.mode;
+        viewState.source = next ? next.source === true : false;
+      },
+    },
+    async getViewState() {
+      return { type: "markdown", state: { ...viewState, file: leaf.view.file.path } };
+    },
+    async setViewState(next) {
+      const s = (next && next.state) || {};
+      if (s.mode) viewState.mode = s.mode;
+      viewState.source = s.source === true;
+      if (s.file) leaf.view.file.path = s.file;
+    },
+    async openFile(file, options) {
+      leaf.view.file = file;
+      const s = (options && options.state) || {};
+      if (s.mode) viewState.mode = s.mode;
+      viewState.source = s.source === true;
+    },
+  };
+  plugin.app = {
+    workspace: { activeLeaf: leaf, getLeavesOfType: () => [leaf] },
+    vault: { getAbstractFileByPath: (path) => ({ path }) },
+  };
+  const record = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "intentions",
+    albumPath: "2026/20261119.md",
+    viewState: { type: "markdown", state: { mode: "source", source: false, file: "2026/20261119.md" } },
+    selectedKey: "summary",
+    reopenCard: true,
+  });
+  let reopened = null;
+  plugin.openIntentionCard = async (options) => { reopened = options; return { modal: {} }; };
+  const outcome = await plugin.intentionCardYamlDoneAttempt(leaf, record);
+  assert.deepEqual(outcome, { ok: true, reopened: true });
+  assert.equal(leaf.view.getState().source, false, "the view leaves raw Source");
+  assert.equal(reopened.filePath, "2026/20261119.md");
+});

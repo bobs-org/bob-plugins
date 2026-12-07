@@ -75,6 +75,72 @@ function propertyEditorYamlIssueLine(report) {
   return 1;
 }
 
+function propertyEditorDerivedValueJson(value) {
+  try {
+    return JSON.stringify(value === undefined ? null : value);
+  } catch (_) {
+    try { return String(value === undefined || value === null ? "" : value); } catch (_) { return ""; }
+  }
+}
+
+function propertyEditorIsDerivedRow(row) {
+  try {
+    if (typeof propertyEditorRoleOf === "function") return propertyEditorRoleOf(row) === "derived";
+  } catch (_) {}
+  const role = row && typeof row.role === "string" ? row.role.trim().toLowerCase() : "";
+  return role === "derived";
+}
+
+function propertyEditorDerivedSnapshot(report) {
+  const rows = report && Array.isArray(report.properties) ? report.properties : [];
+  const seen = new Map();
+  const snapshot = [];
+  for (const row of rows) {
+    if (!row || typeof row.key !== "string" || !row.key) continue;
+    const count = seen.get(row.key) || 0;
+    seen.set(row.key, count + 1);
+    if (!propertyEditorIsDerivedRow(row)) continue;
+    snapshot.push({
+      key: row.key,
+      occurrence: count,
+      line: Number.isInteger(row.line) ? row.line : null,
+      valueJson: propertyEditorDerivedValueJson(row.value),
+      reason: typeof row.reason === "string" ? row.reason : "",
+    });
+  }
+  return snapshot;
+}
+
+function propertyEditorDerivedChanges(before, report) {
+  const snapshot = Array.isArray(before) ? before : [];
+  if (!snapshot.length) return [];
+  const rows = report && Array.isArray(report.properties) ? report.properties : [];
+  const byKey = new Map();
+  for (const row of rows) {
+    if (!row || typeof row.key !== "string" || !row.key) continue;
+    if (!propertyEditorIsDerivedRow(row)) continue;
+    const list = byKey.get(row.key) || [];
+    list.push(row);
+    byKey.set(row.key, list);
+  }
+  const changes = [];
+  for (const entry of snapshot) {
+    if (!entry || typeof entry.key !== "string") continue;
+    const list = byKey.get(entry.key) || [];
+    const occurrence = Number.isInteger(entry.occurrence) && entry.occurrence >= 0 ? entry.occurrence : 0;
+    const after = occurrence < list.length ? list[occurrence] : null;
+    const afterJson = after ? propertyEditorDerivedValueJson(after.value) : null;
+    if (afterJson === null || afterJson !== entry.valueJson) {
+      changes.push({
+        key: entry.key,
+        occurrence,
+        reason: (after && typeof after.reason === "string" && after.reason) || entry.reason || "",
+      });
+    }
+  }
+  return changes;
+}
+
 function propertyEditorEntryLeafAlive(plugin, leaf) {
   if (!leaf) return false;
   try {
@@ -488,6 +554,10 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
     }
     if (!line && report) line = propertyEditorYamlIssueLine(report);
     if (!line) line = 1;
+    let derivedSnapshot = null;
+    try {
+      if (typeof propertyEditorDerivedSnapshot === "function") derivedSnapshot = propertyEditorDerivedSnapshot(report);
+    } catch (_) { derivedSnapshot = null; }
     let record = null;
     try {
       if (typeof this.albumYamlExcursionBegin === "function") {
@@ -498,6 +568,7 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
           selectedKey: (selection && selection.key) || key,
           selection,
           reopenCard: true,
+          ...(derivedSnapshot ? { derivedSnapshot } : {}),
         });
       }
     } catch (_) {
@@ -531,6 +602,11 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
       } else {
         return { ok: false, reason: "missing-leaf" };
       }
+      try {
+        if (typeof leaf?.view?.setState === "function") {
+          await leaf.view.setState({ ...(leaf.view.getState?.() || {}), mode: "source", source: true }, { history: false });
+        }
+      } catch (_) {}
       const editor = leaf && leaf.view && leaf.view.editor;
       const cursorLine = target - 1;
       try {
@@ -575,27 +651,27 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
       try { new Notice(save?.message || "Saving the note pane failed — fix it before Done."); } catch (_) {}
       return { ok: false, reason: (save && save.code) || "save-failed" };
     }
-    let restoreError = null;
+    let restore = { ok: true, restored: false };
     try {
-      record.restoring = true;
-      if (record.viewState && typeof leaf.setViewState === "function") {
-        await leaf.setViewState(record.viewState);
-      } else if (record.viewState && record.viewState.state && typeof leaf.openFile === "function") {
-        const file = (this.app && this.app.vault
-          && typeof this.app.vault.getAbstractFileByPath === "function"
-          && this.app.vault.getAbstractFileByPath(ownPath)) || { path: ownPath };
-        await leaf.openFile(file, { state: { ...(record.viewState.state || {}), file: ownPath } });
+      if (typeof this.albumYamlExcursionRestoreView === "function") {
+        restore = await this.albumYamlExcursionRestoreView(leaf, record, ownPath);
       }
     } catch (error) {
-      restoreError = error;
+      restore = { ok: false, reason: "restore-failed", message: String((error && error.message) || error) };
     }
-    record.restoring = false;
     if (typeof this.albumYamlExcursionForLeaf === "function"
-      && this.albumYamlExcursionForLeaf(leaf) !== record && !restoreError) {
+      && this.albumYamlExcursionForLeaf(leaf) !== record && (!restore || restore.ok === true)) {
       return { ok: false, reason: "stale-excursion" };
     }
-    if (restoreError) {
-      return { ok: false, reason: "restore-failed", message: String(restoreError.message || restoreError) };
+    if (!restore || restore.ok !== true) {
+      if (restore && restore.reason === "restore-unconfirmed") {
+        try { new Notice("Couldn't leave Source — press Done again"); } catch (_) {}
+      }
+      return {
+        ok: false,
+        reason: "restore-failed",
+        ...(restore && restore.message ? { message: restore.message } : {}),
+      };
     }
     try {
       if (typeof this.albumYamlExcursionClear === "function") this.albumYamlExcursionClear(leaf);
@@ -613,11 +689,13 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
         : { key: typeof record.selectedKey === "string" ? record.selectedKey : "", ordinal: 0, line: null });
     let selection = wanted;
     let key = wanted && typeof wanted.key === "string" ? wanted.key : "";
+    let afterReport = null;
     try {
       if (typeof this.apiPropertyShow === "function") {
         const outcome = await this.apiPropertyShow(ownPath);
-        const rows = outcome && outcome.ok === true && outcome.report && Array.isArray(outcome.report.properties)
-          ? outcome.report.properties
+        afterReport = outcome && outcome.ok === true && outcome.report ? outcome.report : null;
+        const rows = afterReport && Array.isArray(afterReport.properties)
+          ? afterReport.properties
           : null;
         if (rows) {
           if (typeof propertyEditorYamlReopenSelection === "function") {
@@ -641,6 +719,19 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
             key = rows.length && typeof rows[0].key === "string" ? rows[0].key : "";
             selection = key ? { key, ordinal: 0, line: Number.isInteger(rows[0].line) ? rows[0].line : null } : wanted;
           }
+        }
+      }
+    } catch (_) {}
+    try {
+      const before = record ? record.derivedSnapshot : null;
+      if (Array.isArray(before) && before.length && afterReport && typeof propertyEditorDerivedChanges === "function") {
+        const changes = propertyEditorDerivedChanges(before, afterReport);
+        for (const change of changes || []) {
+          if (!change || typeof change.key !== "string" || !change.key) continue;
+          const reason = typeof change.reason === "string" && change.reason ? change.reason.trim() : "";
+          const suffix = reason ? ` — ${reason.replace(/\s+$/, "")}` : "";
+          const text = `\u201C${change.key}\u201D is derived${suffix} Bob will restore it.`;
+          try { new Notice(text); } catch (_) {}
         }
       }
     } catch (_) {}

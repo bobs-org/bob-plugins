@@ -310,10 +310,13 @@ no enabled apply action.
 ## YAML escape and recovery
 
 Press `y` / Ctrl+E on a property to jump to its source line in YAML. **Done**
-returns to the prior view and reopens the editor on the same property. Maps,
-opaque values, invalid or unclosed frontmatter, and duplicate keys use this
-escape for repair; Bob never authorizes a write against a damaged or ambiguous
-frontmatter mapping.
+checks that the pane really left Source and stays up with “Couldn't leave
+Source — press Done again” if it did not; leaving the note parks the excursion
+and restores your mode on the new note, and Back resumes it with Done
+remounted. Editing a derived value warns — “<key>” is derived — <bob reason>
+Bob will restore it — and Done still reopens normally. Maps, opaque values,
+invalid or unclosed frontmatter, and duplicate keys use this escape for repair;
+Bob never authorizes a write against a damaged or ambiguous frontmatter mapping.
 
 When Bob is too old to report `props_v1`, cached rows remain visible and edits
 are disabled with **Update bob to edit properties here — y opens YAML**. An

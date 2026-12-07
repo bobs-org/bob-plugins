@@ -116,6 +116,24 @@ class BobLedgerToolsPropertyUpdateMixin {
   // button, restore the leaf's pre-excursion mode where the leaf still
   // shows a note, and say so instead of leaving the dead button.
   propertyCleanupStalePropsExcursion(leaf, record, filePath) {
+    const target = filePath || "";
+    try {
+      if (typeof this.albumYamlExcursionRestoreView === "function" && record && record.viewState) {
+        void Promise.resolve().then(async () => {
+          try {
+            await this.albumYamlExcursionRestoreView(leaf, record, target);
+          } catch (_) {}
+          try {
+            if (typeof this.albumYamlExcursionClear === "function") this.albumYamlExcursionClear(leaf);
+          } catch (_) {}
+        }).catch(() => {
+          try {
+            if (typeof this.albumYamlExcursionClear === "function") this.albumYamlExcursionClear(leaf);
+          } catch (_) {}
+        });
+        return;
+      }
+    } catch (_) {}
     try {
       if (typeof this.albumYamlExcursionClear === "function") this.albumYamlExcursionClear(leaf);
     } catch (_) {}
@@ -124,7 +142,7 @@ class BobLedgerToolsPropertyUpdateMixin {
       if (viewState && leaf && typeof leaf.setViewState === "function") {
         const next = {
           ...viewState,
-          state: { ...(viewState.state || {}), ...(filePath ? { file: filePath } : {}) },
+          state: { ...(viewState.state || {}), ...(target ? { file: target } : {}) },
         };
         void Promise.resolve(leaf.setViewState(next)).catch(() => {});
       }

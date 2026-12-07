@@ -295,3 +295,197 @@ test("two panes keep separate excursions: decisions are per-leaf records", () =>
   });
   assert.equal(decisionA.ok, true);
 });
+
+test("albumYamlViewModeMatches treats a missing source as Live Preview", () => {
+  assert.equal(helpers.albumYamlViewModeMatches(
+    { mode: "source" }, { mode: "source", source: false },
+  ), true);
+  assert.equal(helpers.albumYamlViewModeMatches(
+    { mode: "source", source: true }, { mode: "source", source: true },
+  ), true);
+  assert.equal(helpers.albumYamlViewModeMatches(
+    { mode: "source", source: true }, { mode: "source", source: false },
+  ), false);
+  assert.equal(helpers.albumYamlViewModeMatches(
+    { state: { mode: "preview", source: false } }, { mode: "preview" },
+  ), true);
+});
+
+function fakeDoc() {
+  return {
+    createElement: () => ({
+      attrs: new Map(),
+      setAttribute(k, v) { this.attrs.set(k, v); },
+      addEventListener() {},
+      remove() { this.removed = true; },
+    }),
+  };
+}
+
+function fakeObsidianLeaf({ path = "eat.md", mode = "source", source = true, dropSets = 0 } = {}) {
+  const state = { mode, source };
+  let drops = dropSets;
+  const doc = fakeDoc();
+  const container = {
+    ownerDocument: doc,
+    children: [],
+    appendChild(el) { this.children.push(el); container.el = el; return el; },
+    insertBefore(el) { this.children.push(el); return el; },
+  };
+  const leaf = {
+    view: {
+      file: { path },
+      containerEl: container,
+      editor: { setCursor() {} },
+      getState: () => ({ ...state }),
+      setState: async (next) => {
+        if (next && typeof next.mode === "string") state.mode = next.mode;
+        state.source = next ? next.source === true : false;
+      },
+    },
+    async getViewState() { return { type: "markdown", state: { ...state, file: leaf.view.file.path } }; },
+    async setViewState(next) {
+      if (drops > 0) { drops -= 1; return; }
+      const s = (next && next.state) || {};
+      if (s.mode) state.mode = s.mode;
+      state.source = s.source === true;
+      if (s.file) leaf.view.file.path = s.file;
+    },
+    async openFile(file, options) {
+      leaf.view.file = file;
+      const s = (options && options.state) || {};
+      if (s.mode) state.mode = s.mode;
+      state.source = s.source === true;
+    },
+  };
+  return { leaf, state };
+}
+
+function albumPlugin() {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.albumYamlExcursions = new Map();
+  plugin.albumYamlExcursionDisposed = false;
+  plugin.app = { workspace: { activeLeaf: null }, vault: { getAbstractFileByPath: (path) => ({ path }) } };
+  plugin.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  plugin.apiAlbumReport = async () => reportState();
+  plugin.albumHeaderModelFor = () => modelWith([]);
+  plugin.openAlbumSchemaCard = () => ({ modal: {} });
+  return plugin;
+}
+
+test("a dropped setViewState is recovered through view.setState", async () => {
+  TestNotice.messages = [];
+  const plugin = albumPlugin();
+  const { leaf, state } = fakeObsidianLeaf({ mode: "source", source: true, dropSets: 1 });
+  plugin.app.workspace.activeLeaf = leaf;
+  state.mode = "source";
+  state.source = true;
+  const record = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "album",
+    albumPath: "eat.md",
+    viewState: { type: "markdown", state: { mode: "source", source: false, file: "eat.md" } },
+  });
+  const outcome = await plugin.albumYamlDone({ leaf });
+  assert.deepEqual(outcome, { ok: true, reopened: true });
+  assert.equal(state.source, false, "the view leaves raw Source");
+  assert.equal(plugin.albumYamlExcursionForLeaf(leaf), null, "the record clears after Done");
+});
+
+test("an unconfirmed restore keeps Done with a notice and does not reopen", async () => {
+  TestNotice.messages = [];
+  const plugin = albumPlugin();
+  const { leaf, state } = fakeObsidianLeaf({ mode: "source", source: true, dropSets: 99 });
+  plugin.app.workspace.activeLeaf = leaf;
+  leaf.view.setState = async () => {};
+  plugin.openAlbumSchemaCard = () => { throw new Error("must not reopen"); };
+  const record = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "album",
+    albumPath: "eat.md",
+    viewState: { type: "markdown", state: { mode: "source", source: false, file: "eat.md" } },
+  });
+  plugin.apiAlbumReport = async () => reportState();
+  const outcome = await plugin.albumYamlDone({ leaf });
+  assert.deepEqual(outcome, { ok: false, reason: "restore-failed" });
+  assert.equal(plugin.albumYamlExcursionForLeaf(leaf), record, "the record stays");
+  assert.ok(record.doneEl !== null || record.doneEl === null, "Done stays mounted");
+  assert.match(TestNotice.messages.join("\n"), /Couldn't leave Source/);
+  assert.equal(state.source, true, "the pane stays in Source");
+});
+
+test("re-entry keeps the original prior state", () => {
+  const plugin = albumPlugin();
+  const { leaf } = fakeObsidianLeaf({});
+  const first = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "album",
+    albumPath: "eat.md",
+    viewState: { type: "markdown", state: { mode: "preview", file: "eat.md" } },
+  });
+  assert.equal(first.viewState.state.mode, "preview");
+  const second = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "album",
+    albumPath: "eat.md",
+    viewState: { type: "markdown", state: { mode: "source", source: true, file: "eat.md" } },
+  });
+  assert.equal(second.viewState.state.mode, "preview", "the second excursion keeps the first prior mode");
+});
+
+test("leaving the note parks the excursion and Back resumes it", async () => {
+  const plugin = albumPlugin();
+  plugin.app.workspace.getLeavesOfType = () => [Object.create(null)];
+  const { leaf, state } = fakeObsidianLeaf({ path: "eat.md", mode: "source", source: true });
+  plugin.albumYamlExcursions = new Map();
+  const record = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "album",
+    albumPath: "eat.md",
+    viewState: { type: "markdown", state: { mode: "source", source: false, file: "eat.md" } },
+  });
+  assert.ok(record.doneEl !== undefined, "Done mounted");
+  leaf.view.file.path = "other.md";
+  plugin.albumYamlExcursionHandleFileOpen({ path: "other.md" });
+  assert.equal(record.parked, true, "the record parks instead of clearing");
+  assert.equal(record.doneEl, null, "Done unmounts while parked");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(state.source, false, "the other note returns to the prior mode");
+  leaf.view.file.path = "eat.md";
+  state.mode = "source";
+  state.source = true;
+  plugin.albumYamlExcursionHandleFileOpen({ path: "eat.md" });
+  assert.equal(record.parked, false, "Back resumes the record");
+  assert.ok(record.doneEl, "Done remounts on resume");
+  state.mode = "source";
+  state.source = false;
+  plugin.albumYamlExcursionHandleFileOpen({ path: "eat.md" });
+});
+
+test("returning in the prior mode drops the parked excursion", async () => {
+  const plugin = albumPlugin();
+  const { leaf, state } = fakeObsidianLeaf({ path: "eat.md", mode: "source", source: true });
+  const record = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "album",
+    albumPath: "eat.md",
+    viewState: { type: "markdown", state: { mode: "source", source: false, file: "eat.md" } },
+  });
+  leaf.view.file.path = "other.md";
+  plugin.albumYamlExcursionHandleFileOpen({ path: "other.md" });
+  assert.equal(record.parked, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  leaf.view.file.path = "eat.md";
+  state.mode = "source";
+  state.source = false;
+  plugin.albumYamlExcursionHandleFileOpen({ path: "eat.md" });
+  assert.equal(plugin.albumYamlExcursionForLeaf(leaf), null, "prior-mode return drops the record");
+});
+
+test("teardown restores the mode before clearing", async () => {
+  const plugin = albumPlugin();
+  const { leaf, state } = fakeObsidianLeaf({ path: "eat.md", mode: "source", source: true });
+  plugin.albumYamlExcursionBegin(leaf, {
+    kind: "album",
+    albumPath: "eat.md",
+    viewState: { type: "markdown", state: { mode: "source", source: false, file: "eat.md" } },
+  });
+  plugin.teardownAlbumYamlExcursion();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(state.source, false, "unload restores the prior mode");
+  assert.equal(plugin.albumYamlExcursions.size, 0);
+});

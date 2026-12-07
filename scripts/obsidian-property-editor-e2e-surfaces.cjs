@@ -255,6 +255,94 @@ async function runSurfaceAcceptance(ctx) {
       && !probe.rows.some((row) => row.key === "type" && row.selected),
     probe);
 
+  // Edited round trip: change the key's line in Source, then Done restores
+  // Live Preview with no Done button left behind.
+  await closePropertyEditor(client);
+  await shared.openNote(client, "surfaces.md", "live");
+  probe = await openPropertyEditor(client, "surfaces.md", { key: "edit_me" });
+  await propertyRowClick(client, "edit_me");
+  await sendKey(client, "y");
+  await shared.waitFor(client, yamlStateSource(), (value) => value?.done, "edited YAML excursion mounted");
+  await client.evaluate(`(async () => {
+    const view = app.workspace.activeLeaf?.view;
+    const text = view?.editor?.getValue?.() ?? "";
+    const next = text.replace(/edit_me:\\s*".*?"/, 'edit_me: "edited-via-yaml"');
+    if (next !== text) view.editor.setValue(next);
+  })()`);
+  await finishYamlExcursion(client, "edited surfaces edit_me");
+  probe = await waitForEditor(client, (value) => value.open && value.rows.some((row) => row.key === "edit_me" && row.selected),
+    "Done reopens the edited key");
+  const editedView = await client.evaluate("app.workspace.activeLeaf.view.getState()");
+  addCheck(report, "Edited round trip restores Live Preview", editedView.source === false, editedView);
+  const editedDoneLeft = await client.evaluate(`Boolean(document.querySelector("[data-album-yaml-done]"))`);
+  addCheck(report, "Edited round trip leaves no Done button", editedDoneLeft === false, { editedDoneLeft });
+  const editedBytes = fs.readFileSync(surfacesPath, "utf8");
+  addCheck(report, "Edited round trip writes the YAML edit",
+    lib.yamlHasScalar(editedBytes, "edit_me", "edited-via-yaml"), { editedBytes });
+
+  // Busy leaf at Done: a non-awaited openFile keeps the leaf busy while Done
+  // runs. Done must still land in Live Preview through the verified restore.
+  await closePropertyEditor(client);
+  probe = await openPropertyEditor(client, "surfaces.md", { key: "edit_me" });
+  await propertyRowClick(client, "edit_me");
+  await sendKey(client, "y");
+  await shared.waitFor(client, yamlStateSource(), (value) => value?.done, "busy YAML excursion mounted");
+  const busy = await client.evaluate(`(async () => {
+    const leaf = app.workspace.activeLeaf;
+    const file = app.vault.getAbstractFileByPath("surfaces.md");
+    const pending = leaf.openFile(file, { state: { mode: "source", source: true } });
+    const plugin = app.plugins.plugins["bob-ledger-tools"];
+    const done = await plugin.albumYamlDone({ leaf });
+    try { await pending; } catch (_) {}
+    return {
+      done,
+      state: leaf?.view?.getState?.() || null,
+      hasDone: Boolean(document.querySelector("[data-album-yaml-done]")),
+    };
+  })()`, 20_000);
+  addCheck(report, "Busy leaf at Done restores Live Preview", busy?.state?.source === false, busy);
+  addCheck(report, "Busy leaf at Done leaves no Done button", busy?.hasDone === false, busy);
+  try {
+    probe = await waitForEditor(client, (value) => value.open && value.readSettled, "editor reopened after busy Done");
+  } catch (_) {}
+  await closePropertyEditor(client);
+
+  // Navigate away and back: leaving the excursion leaf parks it and restores
+  // the other note's mode; Back resumes the excursion with Done remounted.
+  await shared.openNote(client, "surfaces.md", "live");
+  probe = await openPropertyEditor(client, "surfaces.md", { key: "edit_me" });
+  await propertyRowClick(client, "edit_me");
+  await sendKey(client, "y");
+  await shared.waitFor(client, yamlStateSource(), (value) => value?.done, "park YAML excursion mounted");
+  await client.evaluate(`(async () => {
+    const leaf = app.workspace.activeLeaf;
+    const file = app.vault.getAbstractFileByPath("ordinary.md");
+    await leaf.openFile(file);
+  })()`, 20_000);
+  await shared.sleep(400);
+  const parked = await client.evaluate(`(() => {
+    const view = app.workspace.activeLeaf?.view;
+    return {
+      path: view?.file?.path || "",
+      source: view?.getState?.()?.source === true,
+      done: Boolean(document.querySelector("[data-album-yaml-done]")),
+    };
+  })()`);
+  addCheck(report, "Leaving the excursion parks Done", parked.path === "ordinary.md" && parked.done === false, parked);
+  addCheck(report, "Parked excursion restores the other note mode", parked.source === false, parked);
+  await client.evaluate(`(() => {
+    const leaf = app.workspace.activeLeaf;
+    if (leaf?.history && typeof leaf.history.back === "function") leaf.history.back();
+  })()`);
+  const resumed = await shared.waitFor(client, yamlStateSource(),
+    (value) => value?.path === "surfaces.md" && value?.done === true, "parked excursion resumed on Back");
+  addCheck(report, "Back resumes the parked excursion", resumed?.done === true && resumed?.source === true, resumed);
+  await finishYamlExcursion(client, "parked excursion Done");
+  probe = await waitForEditor(client, (value) => value.open && value.readSettled, "editor reopened after parked Done");
+  const parkedDoneView = await client.evaluate("app.workspace.activeLeaf.view.getState()");
+  addCheck(report, "Parked Done restores Live Preview", parkedDoneView.source === false, parkedDoneView);
+  await closePropertyEditor(client);
+
   // Close keys: Esc/q/Ctrl+[ peel menu, then stage, then modal. q types in a field.
   await closePropertyEditor(client);
   await shared.openNote(client, "ordinary.md", "live");

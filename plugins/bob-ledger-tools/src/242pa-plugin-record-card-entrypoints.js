@@ -167,18 +167,25 @@ class BobLedgerToolsRecordCardMixin {
       return { ok: false, reason: save?.code || "save-failed" };
     }
     if (!this.albumYamlExcursionStillCurrent(leaf, record)) return { ok: false, reason: "stale-excursion" };
-    let restoreError = null;
+    let restore = { ok: true, restored: false };
     try {
-      record.restoring = true;
-      if (record.viewState && typeof leaf.setViewState === "function") await leaf.setViewState(record.viewState);
-      else if (record.viewState?.state && typeof leaf.openFile === "function") {
-        const file = this.app?.vault?.getAbstractFileByPath?.(ownPath) || { path: ownPath };
-        await leaf.openFile(file, { state: { ...record.viewState.state, file: ownPath } });
+      if (typeof this.albumYamlExcursionRestoreView === "function") {
+        restore = await this.albumYamlExcursionRestoreView(leaf, record, ownPath);
       }
-    } catch (error) { restoreError = error; }
-    record.restoring = false;
-    if (this.albumYamlExcursionForLeaf(leaf) !== record && !restoreError) return { ok: false, reason: "stale-excursion" };
-    if (restoreError) return { ok: false, reason: "restore-failed", message: String(restoreError.message || restoreError) };
+    } catch (error) {
+      restore = { ok: false, reason: "restore-failed", message: String((error && error.message) || error) };
+    }
+    if (this.albumYamlExcursionForLeaf(leaf) !== record && (!restore || restore.ok === true)) return { ok: false, reason: "stale-excursion" };
+    if (!restore || restore.ok !== true) {
+      if (restore && restore.reason === "restore-unconfirmed") {
+        try { new Notice("Couldn't leave Source — press Done again"); } catch (_) {}
+      }
+      return {
+        ok: false,
+        reason: "restore-failed",
+        ...(restore && restore.message ? { message: restore.message } : {}),
+      };
+    }
     this.albumYamlExcursionClear(leaf);
     if (record.reopenCard !== false) {
       const opened = await this.openRecordCard({

@@ -1309,16 +1309,27 @@ test("valid bank YAML Done restores the prior view and reopens the card selectio
   plugin.albumYamlExcursionDisposed = false;
   plugin.albumYamlExcursions = new Map();
   plugin.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  const viewState = { mode: "source", source: true };
   const leaf = {
-    view: { file: { path: "bank.md" }, editor: {} },
+    view: {
+      file: { path: "bank.md" },
+      editor: {},
+      getState: () => ({ ...viewState }),
+      setState: async (next) => {
+        if (next && typeof next.mode === "string") viewState.mode = next.mode;
+        viewState.source = next ? next.source === true : false;
+      },
+    },
     setViewState: async (state) => {
       leaf.view.file.path = state.state.file;
+      if (state.state && typeof state.state.mode === "string") viewState.mode = state.state.mode;
+      viewState.source = state.state ? state.state.source === true : false;
       plugin.albumYamlExcursionHandleFileOpen({ path: state.state.file });
     },
   };
   const selection = { type: "category", key: "groceries", group: "Everyday", id: "category:groceries" };
   const record = {
-    albumPath: "bank.md", kind: "bank", viewState: { state: { file: "daily.md" } },
+    albumPath: "bank.md", kind: "bank", viewState: { state: { mode: "source", source: false, file: "bank.md" } },
     selectedSection: "rules", selection, reopenCard: true,
   };
   plugin.albumYamlExcursions.set(leaf, record);
@@ -1328,7 +1339,8 @@ test("valid bank YAML Done restores the prior view and reopens the card selectio
   assert.deepEqual(result, { ok: true, reopened: true });
   assert.deepEqual(reopenedOptions, { report: configReport(), section: "rules", selection });
   assert.equal(plugin.albumYamlExcursions.has(leaf), false);
-  assert.equal(leaf.view.file.path, "daily.md");
+  assert.equal(leaf.view.file.path, "bank.md");
+  assert.equal(leaf.view.getState().source, false, "the view leaves raw Source");
 });
 
 test("Setup card shows Setup on desktop valid/invalid and YAML where Source repair is primary", () => {

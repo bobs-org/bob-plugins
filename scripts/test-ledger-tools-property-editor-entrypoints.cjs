@@ -716,6 +716,7 @@ test("Done saves, restores the leaf mode, and reopens the same surviving key", a
     selection: { key: "count", ordinal: 0, line: 5 },
     reopenCard: true,
   });
+  leaf.view.viewState = { type: "markdown", state: { mode: "source", source: true, file: "notes/groceries.md" } };
   const saved = [];
   inst.albumYamlSaveExcursionEditors = async (paths) => { saved.push(paths); return { ok: true }; };
   inst.apiPropertyShow = async () => ({
@@ -728,6 +729,7 @@ test("Done saves, restores the leaf mode, and reopens the same surviving key", a
   assert.deepEqual(outcome, { ok: true, reopened: true });
   assert.deepEqual(saved, [["notes/groceries.md"]], "every target pane saves before Done restores");
   assert.equal(leaf.workspaceState.state.mode, "preview", "the leaf mode is restored");
+  assert.equal(leaf.view.getState().source, false, "the view leaves raw Source");
   assert.equal(reopened[0].filePath, "notes/groceries.md");
   assert.equal(reopened[0].key, "count");
   assert.deepEqual(reopened[0].selection, { key: "count", ordinal: 0, line: 5 });
@@ -831,5 +833,72 @@ test("Done reopens recovery mode when the YAML stays damaged", async () => {
   assert.deepEqual(outcome, { ok: true, reopened: true });
   assert.equal(reopened[0].filePath, "notes/groceries.md");
   assert.equal(reopened[0].key, "title", "the kept key reopens in recovery");
+});
+
+test("props excursion snapshots derived rows and warns once per changed value", async () => {
+  const inst = makeEntrypoints(makeApp());
+  const before = showReport([
+    wireRow({ key: "parent", line: 3, value: "[[bob]]", role: "derived", owner: "reading task", reason: "Projected from where the reading task lives; move the task." }),
+    wireRow({ key: "title", line: 2, value: "Hello", role: "loose" }),
+  ]);
+  inst.apiPropertyShow = async () => ({ ok: true, report: before });
+  const started = await inst.propertyEditorStartYamlExcursion({ filePath: "notes/groceries.md", key: "parent" });
+  assert.equal(started.ok, true);
+  const leaf = inst.app.workspace.activeLeaf;
+  const record = inst.albumYamlExcursionForLeaf(leaf);
+  assert.ok(Array.isArray(record.derivedSnapshot), "the excursion stores a derived snapshot");
+  assert.equal(record.derivedSnapshot.length, 1);
+  assert.equal(record.derivedSnapshot[0].key, "parent");
+  TestNotice.messages = [];
+  inst.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  inst.apiPropertyShow = async () => ({
+    ok: true,
+    report: showReport([
+      wireRow({ key: "parent", line: 3, value: "[[sase_blog]]", role: "derived", owner: "reading task", reason: "Projected from where the reading task lives; move the task." }),
+      wireRow({ key: "title", line: 2, value: "Hello", role: "loose" }),
+    ]),
+  });
+  const reopened = [];
+  inst.openPropertyEditor = async (options) => { reopened.push(options); return { ok: true, modal: {} }; };
+  const outcome = await inst.propertyEditorYamlDoneAttempt(leaf, record);
+  assert.deepEqual(outcome, { ok: true, reopened: true });
+  assert.equal(reopened.length, 1, "Done still reopens after a derived warning");
+  const warnings = TestNotice.messages.filter((message) => message.includes("is derived"));
+  assert.equal(warnings.length, 1, "one notice per changed derived value");
+  assert.match(warnings[0], /parent/);
+  assert.match(warnings[0], /Bob will restore it/);
+});
+
+test("props Done stays quiet for loose edits", async () => {
+  const inst = makeEntrypoints(makeApp());
+  inst.apiPropertyShow = async () => ({
+    ok: true,
+    report: showReport([wireRow({ key: "title", line: 2, value: "Hello", role: "loose" })]),
+  });
+  await inst.propertyEditorStartYamlExcursion({ filePath: "notes/groceries.md", key: "title" });
+  const leaf = inst.app.workspace.activeLeaf;
+  const record = inst.albumYamlExcursionForLeaf(leaf);
+  TestNotice.messages = [];
+  inst.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  inst.apiPropertyShow = async () => ({
+    ok: true,
+    report: showReport([wireRow({ key: "title", line: 2, value: "Changed", role: "loose" })]),
+  });
+  inst.openPropertyEditor = async () => ({ ok: true, modal: {} });
+  const outcome = await inst.propertyEditorYamlDoneAttempt(leaf, record);
+  assert.deepEqual(outcome, { ok: true, reopened: true });
+  assert.equal(TestNotice.messages.filter((message) => message.includes("is derived")).length, 0);
+});
+
+test("props excursion keeps the original view state on re-entry", async () => {
+  const inst = makeEntrypoints(makeApp());
+  inst.apiPropertyShow = async () => ({ ok: true, report: showReport([wireRow({ key: "title", line: 2 })]) });
+  await inst.propertyEditorStartYamlExcursion({ filePath: "notes/groceries.md", key: "title" });
+  const leaf = inst.app.workspace.activeLeaf;
+  const first = inst.albumYamlExcursionForLeaf(leaf);
+  const prior = first.viewState;
+  await inst.propertyEditorStartYamlExcursion({ filePath: "notes/groceries.md", key: "title" });
+  const second = inst.albumYamlExcursionForLeaf(leaf);
+  assert.equal(second.viewState, prior, "the second excursion keeps the first prior view");
 });
 

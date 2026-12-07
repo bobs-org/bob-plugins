@@ -416,10 +416,12 @@ the owning album directly, or a record note's actual `parent:` link; missing, cy
 ambiguous, or non-album parents teach instead of guessing. An invalid album
 still opens with its lint and the YAML path. A **Done** button rides along
 into Source mode for that album's pane: it shares a pending save across clicks,
-checks pane identity after each asynchronous step, forces a fresh report, and
-only returns and reopens the editor when Bob reports a valid schema. Navigation,
-pane close, or unload during save/report/restore abandons the excursion without
-reopening a stale editor; invalid schemas stay on the diagnostic line.
+checks pane identity after each asynchronous step, forces a fresh report, verifies
+the pane really left Source, and only returns and reopens the editor when Bob
+reports a valid schema. Leaving the note parks the excursion and restores your
+mode; Back resumes it. Navigation, pane close, or unload during save/report
+abandons the excursion without reopening a stale editor; invalid schemas stay on
+the diagnostic line.
 
 On Obsidian mobile the summary and chips still render from last-good album
 data with an edit-in-YAML hint. The Schema button and write gestures are

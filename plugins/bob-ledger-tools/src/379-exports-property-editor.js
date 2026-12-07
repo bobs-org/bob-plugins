@@ -169,6 +169,8 @@ try {
       propertyEditorEntryResolvePath,
       propertyEditorHandoffSpecies,
       propertyEditorYamlIssueLine,
+      propertyEditorDerivedSnapshot,
+      propertyEditorDerivedChanges,
       propertyEditorEntryLeafFor,
       propertyEditorEntryLeafAlive,
       propertyEditorEntryLeafShows,

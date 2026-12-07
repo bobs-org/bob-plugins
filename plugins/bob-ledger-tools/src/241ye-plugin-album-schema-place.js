@@ -300,9 +300,11 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (!arrangement || typeof arrangement.legalGaps !== "function") return false;
       const order = arrangement.projected(scope) || [];
       if (!order.includes(String(id))) return false;
-      const session = typeof createSchemaDragSession === "function"
-        ? createSchemaDragSession({ scope, id: String(id), order, legalGaps: arrangement.legalGaps(scope, String(id)) })
-        : null;
+      const depth = this.schemaDepthDragSessionFor?.(scope, id, event) || null;
+      const session = depth
+        || (typeof createSchemaDragSession === "function"
+          ? createSchemaDragSession({ scope, id: String(id), order, legalGaps: arrangement.legalGaps(scope, String(id)) })
+          : null);
       if (!session) return false;
       try { event?.preventDefault?.(); } catch (_) {}
       this.schemaDrag = { session, pointerId: event?.pointerId ?? null, scope, id: String(id) };
@@ -331,6 +333,105 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     }
   },
 
+  schemaDepthDragSessionFor(scope, id, event) {
+    try {
+      const key = String(id ?? "");
+      const parsed = typeof schemaArrangeParseChoiceScope === "function"
+        ? schemaArrangeParseChoiceScope(scope)
+        : null;
+      if (!parsed || !key) return null;
+      const field = (Array.isArray(this.schemaModel?.fields) ? this.schemaModel.fields : [])
+        .find((item) => String(item?.key || "") === parsed.field);
+      if (!field || field.kind !== "choices" || field.list === true) return null;
+      if (this.schemaModel?.subtracksCapable !== true) return null;
+      const presented = typeof albumHeaderPresentField === "function"
+        ? albumHeaderPresentField(field, this.schemaModel)
+        : field;
+      if (typeof albumSchemaOutlineWantsTree === "function" && !albumSchemaOutlineWantsTree(presented)) {
+        return null;
+      }
+      const state = typeof albumSchemaSubtrackFieldState === "function"
+        ? albumSchemaSubtrackFieldState(this.schemaModel, field)
+        : null;
+      if (!state || state.eligible !== true || state.held === true) return null;
+      const tree = typeof schemaStructureProjectedTree === "function"
+        ? schemaStructureProjectedTree(this, field)
+        : null;
+      if (!tree || tree.held) return null;
+      if (!Object.prototype.hasOwnProperty.call(tree.parentOf || {}, key)) return null;
+      const startX = Number(event?.clientX);
+      if (!Number.isFinite(startX)) return null;
+      const card = this.schemaCardEl?.() || this.contentEl;
+      const rects = typeof schemaDragCollectFieldRects === "function"
+        ? schemaDragCollectFieldRects(card, this.schemaArrangement, parsed.field)
+        : new Map();
+      const indentPx = typeof schemaDepthDragIndentPx === "function"
+        ? schemaDepthDragIndentPx(rects, tree.parentOf, (row) => choiceTree.depthOf(tree, row))
+        : null;
+      if (!Number.isFinite(Number(indentPx)) || Number(indentPx) <= 0) return null;
+      const rows = typeof schemaDepthDragRows === "function" ? schemaDepthDragRows(tree, key) : [];
+      const fromScope = typeof schemaArrangeChoiceScopeFor === "function"
+        ? schemaArrangeChoiceScopeFor(field, key, this.schemaArrangement)
+        : scope;
+      if (typeof createSchemaDepthDragSession !== "function") return null;
+      return createSchemaDepthDragSession({
+        scope: fromScope || scope,
+        id: key,
+        order: this.schemaArrangement.projected(fromScope || scope) || [],
+        legalGaps: typeof this.schemaArrangement.legalGaps === "function"
+          ? this.schemaArrangement.legalGaps(fromScope || scope, key)
+          : [],
+        fieldKey: parsed.field,
+        startX,
+        indentPx,
+        rows,
+        parentOf: tree.parentOf,
+        currentDepth: choiceTree.depthOf(tree, key),
+        currentParent: tree.parentOf[key] ?? null,
+        subtreeHeight: choiceTree.subtreeHeight(tree, key),
+      });
+    } catch (_) {
+      return null;
+    }
+  },
+
+  schemaDepthDragParentLabel(parent) {
+    try {
+      if (parent == null || parent === "") return "";
+      const fieldKey = this.schemaDrag?.session?.fieldKey || "";
+      return schemaArrangeAlbumLabelFor(this.schemaModel, schemaArrangeChoiceScope(fieldKey), String(parent));
+    } catch (_) {
+      return String(parent ?? "");
+    }
+  },
+
+  schemaDragDepthMove(clientX, clientY, hoverScope) {
+    try {
+      const drag = this.schemaDrag;
+      const session = drag?.session;
+      if (!session || session.kind !== "depth") return false;
+      const card = this.schemaCardEl?.() || this.contentEl;
+      const rects = typeof schemaDragCollectFieldRects === "function"
+        ? schemaDragCollectFieldRects(card, this.schemaArrangement, session.fieldKey)
+        : new Map();
+      const order = (session.rows || []).map((row) => row.key);
+      const gap = typeof schemaDragGapFromPoint === "function"
+        ? schemaDragGapFromPoint(order, session.id, rects, { x: clientX, y: clientY }, "vertical")
+        : null;
+      session.moveTo(Number.isInteger(gap) ? gap : session.gap, hoverScope, clientX);
+      if (typeof schemaDragPaintSessionCaret === "function") {
+        schemaDragPaintSessionCaret(card, session, (parent) => this.schemaDepthDragParentLabel(parent));
+      }
+      try {
+        const scroller = this.contentEl || card;
+        if (typeof schemaDragAutoscrollStep === "function") schemaDragAutoscrollStep(scroller, clientY);
+      } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
   schemaDragOnMove(event) {
     try {
       const drag = this.schemaDrag;
@@ -338,6 +439,18 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       if (drag.pointerId !== undefined && drag.pointerId !== null
         && event?.pointerId !== undefined && event.pointerId !== drag.pointerId) return false;
       try { event?.preventDefault?.(); } catch (_) {}
+      if (drag.session.kind === "depth") {
+        let hoverScope = drag.scope;
+        try {
+          const card = this.schemaCardEl?.() || this.contentEl;
+          const doc = card?.ownerDocument || (typeof document !== "undefined" ? document : null);
+          const found = typeof schemaDragScopeAtPoint === "function"
+            ? schemaDragScopeAtPoint(doc, event?.clientX, event?.clientY)
+            : null;
+          if (found) hoverScope = found;
+        } catch (_) {}
+        return this.schemaDragDepthMove(event?.clientX, event?.clientY, hoverScope);
+      }
       const card = this.schemaCardEl?.() || this.contentEl;
       const rects = typeof schemaDragCollectRects === "function"
         ? schemaDragCollectRects(card, drag.scope)
@@ -385,6 +498,9 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     try {
       const drag = this.schemaDrag;
       if (!drag?.session) return false;
+      if (drag.session.kind === "depth") {
+        return this.schemaDragDepthMove(clientX, clientY, hoverScope === undefined ? drag.scope : hoverScope);
+      }
       const card = this.schemaCardEl?.() || this.contentEl;
       const rects = typeof schemaDragCollectRects === "function"
         ? schemaDragCollectRects(card, drag.scope)
@@ -428,10 +544,17 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         return true;
       }
       const verdict = typeof session.drop === "function" ? session.drop() : { ok: false, code: "no-gap" };
+      if (session.kind === "depth" && verdict.ok && verdict.kind === "depth") {
+        return this.schemaDepthDragApply(session, verdict);
+      }
       if (!verdict.ok) {
         this.paintSchemaCard?.("body");
         if (verdict.code === "out-of-scope") {
           schemaArrangeAnnounce(card, "Choices stay in their field; fields stay in place. Drag snapped back.");
+        } else if (session.kind === "depth"
+          && (verdict.code === "depth-cap" || verdict.code === "gap-fit")
+          && typeof schemaDepthDragRefusalCopy === "function") {
+          schemaArrangeAnnounce(card, schemaDepthDragRefusalCopy(verdict.plan));
         }
         return true;
       }
@@ -451,17 +574,73 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         this.schemaArrangeSyncDraft?.();
         this.paintSchemaCard?.("body");
         if (typeof schemaArrangePlayFlip === "function") schemaArrangePlayFlip(card, before);
-        const projected = this.schemaArrangement.projected(session.scope) || [];
-        const index = projected.indexOf(session.id);
-        if (index >= 0) {
-          const label = typeof schemaArrangeAlbumLabelFor === "function"
-            ? schemaArrangeAlbumLabelFor(this.schemaModel, session.scope, session.id)
-            : session.id;
-          const message = typeof albumSchemaOutlineMoveAnnounce === "function"
-            ? albumSchemaOutlineMoveAnnounce(this.schemaModel, session.scope, session.id, index, projected.length)
-            : `${label}, position ${index + 1} of ${projected.length}`;
-          schemaArrangeAnnounce(card, message);
+        this.schemaDragAnnounceLanded(session.scope, session.id);
+        return true;
+      }
+      this.paintSchemaCard?.("body");
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
+  schemaDragAnnounceLanded(scope, id) {
+    try {
+      const card = this.schemaCardEl?.() || this.contentEl;
+      const projected = this.schemaArrangement.projected(scope) || [];
+      const index = projected.indexOf(id);
+      if (index < 0) return;
+      const label = typeof schemaArrangeAlbumLabelFor === "function"
+        ? schemaArrangeAlbumLabelFor(this.schemaModel, scope, id)
+        : id;
+      const message = typeof albumSchemaOutlineMoveAnnounce === "function"
+        ? albumSchemaOutlineMoveAnnounce(this.schemaModel, scope, id, index, projected.length)
+        : `${label}, position ${index + 1} of ${projected.length}`;
+      schemaArrangeAnnounce(card, message);
+    } catch (_) {}
+  },
+
+  schemaDepthDragApply(session, verdict) {
+    try {
+      const card = this.schemaCardEl?.() || this.contentEl;
+      const field = (Array.isArray(this.schemaModel?.fields) ? this.schemaModel.fields : [])
+        .find((item) => String(item?.key || "") === String(session.fieldKey || ""));
+      this.schemaEnsureArrangement?.();
+      if (!field || !this.schemaArrangement) {
+        this.paintSchemaCard?.("body");
+        return true;
+      }
+      const tree = typeof schemaStructureProjectedTree === "function"
+        ? schemaStructureProjectedTree(this, field)
+        : null;
+      const fromScope = typeof schemaArrangeChoiceScopeFor === "function"
+        ? schemaArrangeChoiceScopeFor(field, session.id, this.schemaArrangement)
+        : session.scope;
+      const toScope = typeof schemaArrangeChoiceScope === "function"
+        ? schemaArrangeChoiceScope(session.fieldKey, verdict.parent)
+        : session.scope;
+      if (tree && !tree.held && typeof choiceTree?.transfer === "function") {
+        const check = choiceTree.transfer(tree, session.id, verdict.parent, verdict.index);
+        if (!check || check.refused) {
+          this.paintSchemaCard?.("body");
+          schemaArrangeAnnounce(card, check?.reason === "depth-cap"
+            ? "Already 16 levels deep."
+            : "Could not move there. Drag snapped back.");
+          return true;
         }
+      }
+      const before = typeof schemaArrangeCollectRects === "function"
+        ? schemaArrangeCollectRects(card)
+        : new Map();
+      const result = this.schemaArrangement.transfer(fromScope, toScope, session.id, verdict.index);
+      this.schemaHintMode = null;
+      if (result?.ok) {
+        this.schemaArrangeConfirm = false;
+        this.schemaClearEnterLatch?.();
+        this.schemaArrangeSyncDraft?.();
+        this.paintSchemaCard?.("body");
+        if (typeof schemaArrangePlayFlip === "function") schemaArrangePlayFlip(card, before);
+        this.schemaDragAnnounceLanded(toScope, session.id);
         return true;
       }
       this.paintSchemaCard?.("body");

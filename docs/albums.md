@@ -347,7 +347,14 @@ leading edge, dragging lifts the item and paints a 2 px insertion caret, the
 editor autoscrolls near its edges, a drop outside the item's scope shows a
 not-allowed caret and snaps back, and `Esc`, `q`, or `Ctrl+[` cancels the
 drag. Drops call the
-same `placeAtGap` and one-envelope save pipeline as the keys.
+same `placeAtGap` and one-envelope save pipeline as the keys. In a nested
+outline, a deliberate sideways push of at least one indent step changes depth
+instead of reordering: the caret indents to the chosen depth and names
+`↳ ‹parent›` (or `↰ top`), legal depths run from the row below's depth up to
+one past the row above's, bounded by the 16-level cap and never into the
+dragged subtree, and plain vertical drags stay among siblings. A
+depth-changing drop records a pending transfer and saves like any other
+arrangement — loud with a second `Enter` when a parent changes.
 
 `Enter` saves the whole arrangement through the unchanged guarded session:
 it compiles `field.move` and tree-aware `choice.move`/`choice.set` ops,

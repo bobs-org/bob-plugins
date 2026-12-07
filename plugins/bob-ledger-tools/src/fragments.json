@@ -177,6 +177,7 @@
   "241al-plugin-cabinet-host-catalogs.js",
   "241xa-plugin-schema-arrange-model.js",
   "241xb-plugin-schema-arrange-dom.js",
+  "241xbb-plugin-schema-depth-drag.js",
   "241xc-plugin-card-close-keys.js",
   "241xd-plugin-soft-line-field.js",
   "241z-plugin-album-update.js",

@@ -11932,6 +11932,25 @@ input.bob-emoji-slot-fallback {
   background: var(--text-error, var(--text-muted));
   cursor: not-allowed;
 }
+.bob-album-schema-insert-caret.has-depth {
+  width: auto;
+  min-height: 0;
+  padding: 0.1em 0 0.1em 0.3em;
+  background: transparent;
+  border-left: 2px solid var(--interactive-accent);
+  border-radius: 0;
+}
+.bob-album-schema-insert-caret.has-depth.is-not-allowed {
+  border-left-color: var(--text-error, var(--text-muted));
+  background: transparent;
+}
+.bob-album-schema-depth-caret-label {
+  font-size: var(--font-ui-smaller, 0.85em);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .bob-album-schema-pending-bar {
   margin: 0.15em 0;
   color: var(--text-normal);

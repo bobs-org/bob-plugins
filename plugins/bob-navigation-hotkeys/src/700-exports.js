@@ -562,7 +562,7 @@ module.exports.helpers = {
   prepareTaskMoveBlockIdentities,
   rewriteTaskMoveBlockLinks,
   rewriteTaskMoveReferences,
-  planTaskMoveAcrossFiles,
+  planTaskMoveAcrossFiles, parseTaskMoveReadingTaskLine, applyTaskMoveResidenceText, formatTaskMoveReferenceResidenceNotice, formatTaskMoveDestinationPickerSubtitle,
   planSplitBullets,
   listTaskSplitCandidates,
   isTaskSplitDrawerTitle,

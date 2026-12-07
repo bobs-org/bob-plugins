@@ -498,6 +498,13 @@ class BobNavigationHotkeysMoveCommitMixin {
         plan.blockedOnDestinationCount,
         plan.recoveredOnMoveCount,
       );
+    moveNoticeText += formatTaskMoveReferenceResidenceNotice(
+      plan.refParents,
+      destinationName,
+    );
+    if (Array.isArray(plan.refWarnings) && plan.refWarnings.length > 0) {
+      moveNoticeText += " · reference residence needs scan";
+    }
     try {
       const relocated = Array.isArray(result.relocated) ? result.relocated : [];
       if (relocated.length > 0) {

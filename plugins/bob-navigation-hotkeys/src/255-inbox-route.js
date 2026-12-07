@@ -349,10 +349,14 @@ function formatInboxRouteMoveNotice(options = {}) {
     options.blocked,
     options.recovered,
   );
-  if (count === 1) {
-    return `Moved to ${name}${suffix}`;
-  }
-  return `Moved ${count} tasks to ${name}${suffix}`;
+  const moved = count === 1
+    ? "Moved to " + name + suffix
+    : "Moved " + count + " tasks to " + name + suffix;
+  const residence = formatTaskMoveReferenceResidenceNotice(options.refParents, name);
+  const warning = Array.isArray(options.refWarnings) && options.refWarnings.length > 0
+    ? " · reference residence needs scan"
+    : "";
+  return moved + residence + warning;
 }
 
 function truncateInboxRouteText(text, limit = INBOX_ROUTE_TASK_SUBTITLE_LIMIT) {

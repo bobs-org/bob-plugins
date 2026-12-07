@@ -262,6 +262,15 @@ function planTaskMoveAcrossFiles(options = {}) {
     }
   }
 
+  const residence = planTaskMoveReferenceResidence({
+    changes,
+    movedBlocks,
+    sourcePath,
+    destinationPath,
+    otherContents,
+    idReplacements: identities.idReplacements,
+  });
+
   // Design §5 commitment transfer for a move into a blocked project: the
   // moved tasks lose their lanes to `[?]`. The destination project's `^prj`
   // prerequisites rise to the strongest moved lane; each moved open task's
@@ -379,6 +388,8 @@ function planTaskMoveAcrossFiles(options = {}) {
     promotedOnMoveCount,
     pomodoroCleanup,
     pomodoroCleanupPath,
+    refParents: residence.updates,
+    refWarnings: residence.warnings,
   });
 }
 

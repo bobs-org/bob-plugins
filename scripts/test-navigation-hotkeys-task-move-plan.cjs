@@ -1,9 +1,121 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const {
   helpers,
 } = require("./navigation-hotkeys-harness.cjs");
+
+const residenceVectorsPath = path.join(
+  __dirname,
+  "../plugins/bob-navigation-hotkeys/scripts/fixtures/ref_residence/vectors.json",
+);
+const residenceVectors = JSON.parse(fs.readFileSync(residenceVectorsPath, "utf8"));
+
+test("task-move residence JavaScript twin matches every shared golden vector", () => {
+  assert.equal(residenceVectors.version, 1);
+  assert.ok(Array.isArray(residenceVectors.cases) && residenceVectors.cases.length > 0);
+  for (const vector of residenceVectors.cases) {
+    const result = helpers.applyTaskMoveResidenceText(
+      vector.ref_note,
+      vector.task_line,
+      vector.route,
+      vector.old_block_id,
+    );
+    assert.deepEqual({
+      outcome: result.outcome,
+      reason: result.reason,
+      parent_before: result.parentBefore,
+      parent_after: result.parentAfter,
+      embed_before: result.embedBefore,
+      embed_after: result.embedAfter,
+      embed_updated: result.embedUpdated,
+      note_after: result.noteAfter,
+    }, vector.expected, vector.id + " " + vector.name);
+  }
+});
+
+test("task-move residence fixture remains byte-identical to bob-cli", (t) => {
+  const canonical = path.resolve(
+    __dirname,
+    "../../../../../tests/fixtures/ref_residence/vectors.json",
+  );
+  if (!fs.existsSync(canonical)) {
+    t.diagnostic("bob-cli fixture is not beside this checkout; local mirrored fixture still runs");
+    return;
+  }
+  assert.ok(
+    fs.readFileSync(residenceVectorsPath).equals(fs.readFileSync(canonical)),
+    "plugin vectors match bob-cli byte for byte",
+  );
+});
+
+test("task moves update the reference parent and embed in the shared move plan", () => {
+  const source = "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper\n";
+  const destination = [
+    "---",
+    'type: "[[area]]"',
+    "---",
+    "# Sase Blog",
+    "",
+    "## Tasks",
+    "",
+  ].join("\n");
+  const refNote = [
+    "---",
+    "title: Paper",
+    'parent: "[[bob]]"',
+    "---",
+    "# Paper",
+    "",
+    "![[bob#^ref-paper]]",
+    "",
+  ].join("\n");
+  const discovery = helpers.discoverMovableObsidianTaskTargets(source, 0, 0);
+  const plan = helpers.planTaskMoveAcrossFiles({
+    sourcePath: "bob.md",
+    destinationPath: "sase_blog.md",
+    sourceContent: source,
+    destinationContent: destination,
+    otherContents: new Map([["ref/papers/paper.md", refNote]]),
+    targets: discovery.targets,
+  });
+  assert.equal(plan.valid, true, plan.error);
+  assert.equal(plan.refParents.length, 1);
+  assert.equal(plan.refParents[0].title, "Paper");
+  assert.equal(plan.refParents[0].to, "sase_blog");
+  const movedRef = plan.changes.get("ref/papers/paper.md").after;
+  assert.ok(movedRef.includes('parent: "[[sase_blog]]"'));
+  assert.ok(movedRef.includes("![[sase_blog#^ref-paper]]"));
+});
+
+test("task-move picker and naming toast identify a reference follow", () => {
+  assert.equal(
+    helpers.formatTaskMoveDestinationPickerSubtitle({
+      selectedCount: 1,
+      visibleCount: 4,
+      allCount: 4,
+      referenceFollows: true,
+    }),
+    "1 selected task · 4 destinations · 📖 reference follows",
+  );
+  assert.equal(
+    helpers.formatTaskMoveDestinationPickerSubtitle({
+      selectedCount: 1,
+      visibleCount: 4,
+      allCount: 4,
+      referenceFollows: false,
+    }),
+    "1 selected task · 4 destinations",
+  );
+  assert.equal(
+    helpers.formatTaskMoveReferenceResidenceNotice(
+      [{ title: "Paper" }],
+      "Sase Blog",
+    ),
+    " · 📖 Paper now lives under Sase Blog",
+  );
+});
 
 test("task moves carry the Depends-On line and repath stranded same-note links", () => {
   const source = [

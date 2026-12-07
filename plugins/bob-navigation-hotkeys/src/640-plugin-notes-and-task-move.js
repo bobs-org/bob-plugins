@@ -743,6 +743,16 @@ class BobNavigationHotkeysNotesMoveMixin {
       // the gesture lock is held the key is swallowed with no write. The
       // Pomodoro bullet and entry contexts use different pickers and never
       // match a landing, so only this task path captures.
+      const cursorRange = ranges.ranges.find((range) =>
+        Number.isInteger(range.startLine) &&
+        Number.isInteger(range.endLineExclusive) &&
+        cursor.line >= range.startLine &&
+        cursor.line < range.endLineExclusive,
+      );
+      const referenceFollows = Boolean(
+        cursorRange &&
+        parseTaskMoveReadingTaskLine(cursorRange.lines && cursorRange.lines[0]),
+      );
       let reviewOrigin = null;
       try {
         if (typeof this.captureReviewGesture === "function") {
@@ -770,6 +780,7 @@ class BobNavigationHotkeysNotesMoveMixin {
         countExplicit: options.countExplicit === true,
         discovery,
         ranges: ranges.ranges,
+        referenceFollows,
         reviewOrigin,
       });
       const picker = new TaskMoveDestinationPickerModal(

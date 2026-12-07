@@ -696,6 +696,37 @@ test("commitInboxRoute moves the verified task with its children", async () => {
   assert.deepEqual(opened, []);
 });
 
+test("commitInboxRoute carries a reading reference and names its residence", async () => {
+  const { plugin, store, editor } = routedCommitFixture();
+  const readingTask =
+    "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper";
+  replaceSourceLine(editor, 5, readingTask);
+  store.set("ref/papers/paper.md", [
+    "---",
+    "title: Paper",
+    'parent: "[[mac_inbox]]"',
+    "---",
+    "# Paper",
+    "",
+    "![[mac_inbox#^ref-paper]]",
+    "",
+  ].join("\n"));
+  const liveSource = editor.getValue();
+  const discovery = helpers.discoverMovableObsidianTaskTargets(liveSource, 5, 0);
+  const expected = helpers.captureInboxRouteExpected(discovery.targets);
+  const result = await plugin.commitInboxRoute({
+    editor,
+    sourcePath: "mac_inbox.md",
+    startLine: 5,
+    expected,
+    destinationPath: "Health.md",
+  });
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(result.notice, "Moved to Health · 📖 Paper now lives under Health");
+  assert.ok(store.get("ref/papers/paper.md").includes('parent: "[[Health]]"'));
+  assert.ok(store.get("ref/papers/paper.md").includes("![[Health#^ref-paper]]"));
+});
+
 test("commitInboxRoute settles the complete routed batch before its guarded writes", async () => {
   const { plugin, store, editor, sourceContent } = routedCommitFixture();
   const seen = [];

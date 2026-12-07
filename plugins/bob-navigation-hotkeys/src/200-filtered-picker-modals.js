@@ -509,9 +509,6 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   constructor(app, plugin, destinations, session) {
     const selectedCount = session.discovery.actualCount;
     const requestedCount = session.discovery.requestedCount;
-    const clampedText = session.discovery.clamped
-      ? ` · requested ${requestedCount}; reached end of note`
-      : "";
     super(app, {
       items: destinations,
       title: "Move tasks to note",
@@ -521,11 +518,14 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       resultsLabel: "Task move destinations",
       emptyText: "No matching areas or open projects",
       getSubtitle: (visible, all) => {
-        const shown =
-          visible.length === all.length
-            ? `${all.length} destination${all.length === 1 ? "" : "s"}`
-            : `showing ${visible.length} of ${all.length} destinations`;
-        return `${selectedCount} selected task${selectedCount === 1 ? "" : "s"} · ${shown}${clampedText}`;
+        return formatTaskMoveDestinationPickerSubtitle({
+          selectedCount,
+          visibleCount: visible.length,
+          allCount: all.length,
+          clamped: session.discovery.clamped === true,
+          requestedCount,
+          referenceFollows: session.referenceFollows === true,
+        });
       },
       filterItem: (entry, query) =>
         childNoteMatchesQuery(entry.file, entry.noteInfo, query),

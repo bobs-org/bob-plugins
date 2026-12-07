@@ -886,6 +886,8 @@ class BobNavigationHotkeysInboxRouteMixin {
           destinationName: result.destinationName,
           blocked: result.plan && result.plan.blockedOnDestinationCount,
           recovered: result.plan && result.plan.recoveredOnMoveCount,
+          refParents: result.plan && result.plan.refParents,
+          refWarnings: result.plan && result.plan.refWarnings,
         }),
         handledRefs,
         reason: null,

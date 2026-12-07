@@ -118,6 +118,7 @@
   "242-relation-complete-effects.js",
   "245-task-link-lane.js",
   "250-task-move.js",
+  "251-task-move-residence.js",
   "255-inbox-route.js",
   "256-task-split-plan.js",
   "257-task-split-apply.js",

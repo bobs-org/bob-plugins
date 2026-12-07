@@ -1035,6 +1035,20 @@ test("bare task move command opens one uncounted target in Vim normal mode", () 
   assert.equal(picker.session.discovery.actualCount, 1);
 });
 
+test("reading task move picker says the reference follows", () => {
+  const { editor, plugin, view } = createTaskMovePickerHarness();
+  editor.content =
+    "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper";
+  assert.equal(plugin.openTaskMoveOrPomodoroBulletPicker(editor, view), true);
+  const picker = plugin.activeTaskMoveDestinationPicker;
+  assert.ok(picker instanceof helpers.TaskMoveDestinationPickerModal);
+  assert.equal(picker.session.referenceFollows, true);
+  assert.match(
+    picker.getSubtitle(picker.items, picker.items),
+    /📖 reference follows/,
+  );
+});
+
 test("already handled task move event leaves pending Vim state alone", () => {
   const plugin = new NavigationHotkeysPlugin();
   const inputState = { prefixRepeat: ["2"] };
@@ -1265,7 +1279,14 @@ test("runtime task move groups open-editor source and destination changes", asyn
   notices.length = 0;
   const sourceFile = { path: "Source.md", basename: "Source", extension: "md" };
   const destinationFile = { path: "Dest.md", basename: "Dest", extension: "md" };
-  const sourceContent = "- [ ] #task Move ^move\n- [ ] #task Stay ^stay";
+  const refFile = {
+    path: "ref/papers/paper.md",
+    basename: "paper",
+    extension: "md",
+  };
+  const sourceContent =
+    "- [ ] #task #ref [[ref/papers/paper|Paper]] [created::2026-12-01] ^ref-paper\n" +
+    "- [ ] #task Stay ^stay";
   const destinationContent = [
     "---",
     "type: \"[[project]]\"",
@@ -1275,16 +1296,31 @@ test("runtime task move groups open-editor source and destination changes", asyn
     "",
     "- [ ] #task Existing ^existing",
   ].join("\n");
+  const refContent = [
+    "---",
+    "title: Paper",
+    'parent: "[[Source]]"',
+    "---",
+    "# Paper",
+    "",
+    "![[Source#^ref-paper]]",
+    "",
+  ].join("\n");
   const sourceEditor = new TransactionEditor(sourceContent, { line: 0, ch: 3 });
   const destinationEditor = new TransactionEditor(destinationContent, { line: 6, ch: 0 });
+  const contents = new Map([
+    [sourceFile.path, sourceContent],
+    [destinationFile.path, destinationContent],
+    [refFile.path, refContent],
+  ]);
   const plugin = new NavigationHotkeysPlugin();
   plugin.filePositions = new Map();
   plugin.app = {
     vault: {
-      getMarkdownFiles: () => [sourceFile, destinationFile],
-      cachedRead: async () => "",
-      process: async () => {
-        throw new Error("open editors should not use vault.process");
+      getMarkdownFiles: () => [sourceFile, destinationFile, refFile],
+      cachedRead: async (file) => contents.get(file.path),
+      process: async (file, transform) => {
+        contents.set(file.path, transform(contents.get(file.path)));
       },
     },
     workspace: {
@@ -1304,6 +1340,7 @@ test("runtime task move groups open-editor source and destination changes", asyn
       : path === destinationFile.path
         ? destinationEditor
         : null;
+  plugin.focusTaskMoveDestination = async () => true;
   const discovery = helpers.discoverMovableObsidianTaskTargets(sourceContent, 0, 0);
   const session = {
     sourceFile,
@@ -1318,10 +1355,16 @@ test("runtime task move groups open-editor source and destination changes", asyn
   assert.equal(result, true);
   assert.equal(sourceEditor.undoGroups, 1);
   assert.equal(destinationEditor.undoGroups, 1);
-  assert.doesNotMatch(sourceEditor.content, /#task Move/);
-  assert.match(destinationEditor.content, /#task Move \[id:: Dest__move\] \^move/);
+  assert.doesNotMatch(sourceEditor.content, /Paper/);
+  assert.match(destinationEditor.content, /#task #ref \[\[ref\/papers\/paper\|Paper\]\]/);
+  assert.match(destinationEditor.content, /\^ref-paper/);
+  assert.ok(contents.get(refFile.path).includes('parent: "[[Dest]]"'));
+  assert.ok(contents.get(refFile.path).includes("![[Dest#^ref-paper]]"));
   assert.deepEqual(sourceEditor.cursor, { line: 0, ch: 3 });
-  assert.match(notices.at(-1), /Moved 1 task to Dest/);
+  assert.equal(
+    notices.at(-1),
+    "Moved 1 task to Dest · 📖 Paper now lives under Dest",
+  );
 });
 
 test("runtime move into a blocked project removes its live and Snoozed rows, preserving the next section", async () => {

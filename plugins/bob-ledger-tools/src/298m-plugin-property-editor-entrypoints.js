@@ -558,6 +558,12 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
     try {
       if (typeof propertyEditorDerivedSnapshot === "function") derivedSnapshot = propertyEditorDerivedSnapshot(report);
     } catch (_) { derivedSnapshot = null; }
+    let parentBaseline = null;
+    try {
+      if (typeof this.refYamlCaptureFromEditor === "function" && typeof source === "string") {
+        parentBaseline = this.refYamlCaptureFromEditor(filePath, source, report);
+      }
+    } catch (_) { parentBaseline = null; }
     let record = null;
     try {
       if (typeof this.albumYamlExcursionBegin === "function") {
@@ -569,6 +575,7 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
           selection,
           reopenCard: true,
           ...(derivedSnapshot ? { derivedSnapshot } : {}),
+          ...(parentBaseline ? { parentBaseline } : {}),
         });
       }
     } catch (_) {
@@ -673,6 +680,26 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
         ...(restore && restore.message ? { message: restore.message } : {}),
       };
     }
+    let latestSource = null;
+    try {
+      latestSource = await propertyEditorEntryReadSource(this, ownPath);
+    } catch (_) {
+      latestSource = null;
+    }
+    let offerHandled = false;
+    try {
+      if (record.parentBaseline && typeof this.propertyEditorYamlOfferAfterDone === "function") {
+        const offered = await this.propertyEditorYamlOfferAfterDone(leaf, record, {
+          source: typeof latestSource === "string" ? latestSource : "",
+          returnFocus: leaf && leaf.view && leaf.view.editor ? leaf.view.editor : null,
+        });
+        if (offered && offered.handled === true) offerHandled = true;
+      }
+    } catch (_) {}
+    if (typeof this.albumYamlExcursionStillCurrent === "function"
+        && !this.albumYamlExcursionStillCurrent(leaf, record)) {
+      return { ok: false, reason: "stale-excursion" };
+    }
     try {
       if (typeof this.albumYamlExcursionClear === "function") this.albumYamlExcursionClear(leaf);
     } catch (_) {}
@@ -728,6 +755,7 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
         const changes = propertyEditorDerivedChanges(before, afterReport);
         for (const change of changes || []) {
           if (!change || typeof change.key !== "string" || !change.key) continue;
+          if (offerHandled && change.key === "parent") continue;
           const reason = typeof change.reason === "string" && change.reason ? change.reason.trim() : "";
           const suffix = reason ? ` — ${reason.replace(/\s+$/, "")}` : "";
           const text = `\u201C${change.key}\u201D is derived${suffix} Bob will restore it.`;

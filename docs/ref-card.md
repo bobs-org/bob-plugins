@@ -64,8 +64,11 @@ reading task, as with Reading), and File name opens Command Mode while
 copying `bob ref rename <stem> <NEW>`. Adding, removing, reordering, or retyping
 fields — and any edit to `id`, `status`, `parent`, `ref_type`, pointers, hashes, or
 `pipeline_version` — is refused, as are PDF writes, scans, task creation, and bundle
-moves. `y` stays the YAML escape; Esc, `q`, and Ctrl+`[` back out of stages and close
-the editor.
+moves. `y` stays the YAML escape. Done on a changed task-owned `parent:`
+offers **Move the reading task to X?** (Enter runs `bob ref reparent`; Esc,
+`q`, and Ctrl+`[` restore only that span). Missing capability is put-back-only
+and names `Ctrl+Shift+M` on the reading task. Esc, `q`, and Ctrl+`[` also back
+out of stages and close the editor.
 
 The card paints when the note passes the
 Ref species and library-path checks. It replaces the ordinary title only when a matching

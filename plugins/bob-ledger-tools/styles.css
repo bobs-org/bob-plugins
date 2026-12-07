@@ -16628,6 +16628,29 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   .bob-property-editor-stage-note.is-diagnostic { border: 1px solid CanvasText; }
 }
 
+/* YAML parent reparent offer after a props Source excursion. */
+.bob-ref-yaml-offer-title {
+  font-size: var(--font-ui-medium);
+  line-height: 1.35;
+  margin-block-end: 0.35em;
+}
+.bob-ref-yaml-offer-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin-block-end: 0.75em;
+}
+.bob-ref-yaml-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+.bob-ref-yaml-offer-status:empty { display: none; }
+.bob-ref-yaml-offer-status {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin-block-start: 0.65em;
+}
+
 /* Property editor add-flow name stage (bob-cli-pf.4.1.4). */
 .bob-property-editor-stage.is-name .bob-property-editor-stage-suggestion {
   display: inline-flex;

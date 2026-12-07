@@ -53,6 +53,16 @@ try {
       refReparentPickerSchedulePreview,
       refReparentPickerRunPreview,
       refReparentPickerPreviewText,
+      // Guarded YAML parent offer (yaml-reparent-offer phase).
+      BobLedgerToolsRefYamlReparentOfferMixin,
+      RefYamlReparentOfferModal,
+      refYamlParentSpan,
+      refYamlNoteIsTaskOwnedRef,
+      refYamlCaptureParentBaseline,
+      refYamlOfferDecide,
+      refYamlRestoreParentSpan,
+      refYamlOfferPrompt,
+      refYamlOfferHint,
     });
   }
 } catch (error) {

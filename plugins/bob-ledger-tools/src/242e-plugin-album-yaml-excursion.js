@@ -308,6 +308,7 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
     if (!albumPath) return null;
     let carriedViewState = null;
     let carriedDerived = null;
+    let carriedParentBaseline = null;
     try {
       const existing = this.albumYamlExcursions.get(leaf) || null;
       if (existing) {
@@ -317,9 +318,10 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
         if (existingPath && existingPath === albumPath) {
           if (existing.viewState) carriedViewState = existing.viewState;
           if (Array.isArray(existing.derivedSnapshot)) carriedDerived = existing.derivedSnapshot;
+          if (existing.parentBaseline) carriedParentBaseline = existing.parentBaseline;
         }
       }
-    } catch (_) { carriedViewState = null; carriedDerived = null; }
+    } catch (_) { carriedViewState = null; carriedDerived = null; carriedParentBaseline = null; }
     try { this.albumYamlExcursionClear(leaf); } catch (_) {}
     const recordPath = kind === "record"
       ? (typeof albumHeaderPath === "function" ? albumHeaderPath(details.recordPath || "") : String(details.recordPath || ""))
@@ -341,6 +343,7 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
         ? details.derivedSnapshot.map((entry) => ({ ...(entry || {}) }))
         : (carriedDerived ? carriedDerived.map((entry) => ({ ...(entry || {}) })) : null),
       fingerprint: typeof details.fingerprint === "string" ? details.fingerprint : "",
+      parentBaseline: kind === "props" ? (carriedParentBaseline || details.parentBaseline || null) : null,
       startedAt: Date.now(),
       doneEl: null,
       container: null,

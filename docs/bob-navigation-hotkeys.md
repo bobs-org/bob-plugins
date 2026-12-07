@@ -205,12 +205,12 @@ editor commits through Bob's `setting.set parent`. Root-parent grouping reads
 the new tree; the next `bob task reconcile` repairs inherited
 `#prj_is_blocked`. See the [Cross-plugin API reference](https://bobs-org.github.io/develop/plugins/plugin-apis/).
 
-On an exact library reference note (`type: [[ref]]` under `ref/`),
-`Ctrl+Shift+-` opens the shared reference home picker with no `parent:`
-write. The picker pins the current home as a disabled `current` row and
-previews candidates through `bob ref reparent -d`; success reads "now lives
-under X". Without the capability it points at `Ctrl+Shift+M` on the reading
-task.
+On an exact library reference (`type: [[ref]]` under `ref/`), `Ctrl+Shift+-`
+opens the home picker (no `parent:` write): current home pinned `current`,
+preview via `bob ref reparent -d`, success "now lives under X". YAML Done
+offers **Move the reading task to X?** when `parent:` changed; Enter applies,
+Esc/`q`/Ctrl+`[` restore that span. No capability: put-back-only, names
+`Ctrl+Shift+M` on the reading task.
 
 ## Deleting the current file
 

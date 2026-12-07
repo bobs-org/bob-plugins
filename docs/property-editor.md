@@ -314,9 +314,16 @@ checks that the pane really left Source and stays up with “Couldn't leave
 Source — press Done again” if it did not; leaving the note parks the excursion
 and restores your mode on the new note, and Back resumes it with Done
 remounted. Editing a derived value warns — “<key>” is derived — <bob reason>
-Bob will restore it — and Done still reopens normally. Maps, opaque values,
-invalid or unclosed frontmatter, and duplicate keys use this escape for repair;
-Bob never authorizes a write against a damaged or ambiguous frontmatter mapping.
+Bob will restore it — and Done still reopens normally. On a task-owned library
+ref, a changed `parent:` offers **Move the reading task to X?** instead:
+Enter runs `bob ref reparent`; Esc, `q`, or Ctrl+`[` restore only that span
+(quoting, comments, line endings, or a previously absent field) and keep
+other edits. Invalid parents, missing capability, a later parent edit,
+duplicates, a save failure, or a dirty pane get put-back or a conflict
+notice. A CLI refusal keeps the offer; an applied write is never YAML-rolled.
+Maps, opaque values, invalid or unclosed frontmatter, and duplicate keys use
+this escape for repair; Bob never authorizes a write against a damaged or
+ambiguous frontmatter mapping.
 
 When Bob is too old to report `props_v1`, cached rows remain visible and edits
 are disabled with **Update bob to edit properties here — y opens YAML**. An

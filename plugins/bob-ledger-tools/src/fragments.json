@@ -101,6 +101,8 @@
   "174c-plugin-ref-reparent-model.js",
   "174d-plugin-ref-reparent-api.js",
   "174e-plugin-ref-reparent-picker.js",
+  "174f-plugin-ref-yaml-parent-span.js",
+  "174g-plugin-ref-yaml-reparent-offer.js",
   "175-plugin-notebooks-api.js",
   "177-plugin-project-lifecycle-api.js",
   "176-plugin-task-settle-api.js",

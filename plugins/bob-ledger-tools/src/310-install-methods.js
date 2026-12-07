@@ -151,6 +151,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskRelateMixin,
   BobLedgerToolsRefReparentMixin,
   BobLedgerToolsRefReparentPickerMixin,
+  BobLedgerToolsRefYamlReparentOfferMixin,
   BobLedgerToolsProjectLifecycleMixin,
   BobLedgerToolsTaskSettleMixin,
   BobLedgerToolsTaskSettlePendingMixin,

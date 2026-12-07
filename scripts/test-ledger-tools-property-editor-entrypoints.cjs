@@ -902,3 +902,129 @@ test("props excursion keeps the original view state on re-entry", async () => {
   assert.equal(second.viewState, prior, "the second excursion keeps the first prior view");
 });
 
+test("task-owned library refs capture the original parent span and skip its derived warning", async () => {
+  const path = "ref/papers/attention.md";
+  const original = "---\ntype: \"[[ref]]\"\nparent: \"[[reading]]\"\ntitle: Attention\n---\nbody\n";
+  const inst = makeEntrypoints(makeApp({
+    files: [path],
+    activePath: path,
+    frontmatter: { type: "[[ref]]", parent: "[[reading]]" },
+  }));
+  inst.app.vault.read = async () => original;
+  const report = showReport([
+    wireRow({ key: "parent", line: 3, value: "[[reading]]", role: "derived", owner: "reading task", reason: "Projected from where the reading task lives; move the task." }),
+    wireRow({ key: "title", line: 4, value: "Attention", role: "loose" }),
+  ]);
+  report.path = path;
+  report.note_kind = "reference";
+  report.contract = { settings: [{ id: "parent", action: "ref_reparent" }] };
+  inst.apiPropertyShow = async () => ({ ok: true, report });
+  const started = await inst.propertyEditorStartYamlExcursion({ filePath: path, key: "parent" });
+  assert.equal(started.ok, true);
+  const leaf = inst.app.workspace.activeLeaf;
+  const record = inst.albumYamlExcursionForLeaf(leaf);
+  assert.ok(record.parentBaseline, "the original parent span is captured");
+  assert.equal(record.parentBaseline.span.route, "reading");
+  const again = await inst.propertyEditorStartYamlExcursion({ filePath: path, key: "parent" });
+  assert.equal(again.ok, true);
+  assert.equal(inst.albumYamlExcursionForLeaf(leaf).parentBaseline, record.parentBaseline, "re-entry keeps the original span");
+
+  TestNotice.messages = [];
+  inst.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  inst.app.vault.read = async () => "---\ntype: \"[[ref]]\"\nparent: \"[[sase_blog]]\"\ntitle: Attention\n---\nbody\n";
+  inst.propertyEditorYamlOfferAfterDone = async () => ({ handled: true, ok: true, action: "put-back" });
+  inst.apiPropertyShow = async () => ({
+    ok: true,
+    report: showReport([
+      wireRow({ key: "parent", line: 3, value: "[[sase_blog]]", role: "derived", owner: "reading task", reason: "Projected from where the reading task lives; move the task." }),
+      wireRow({ key: "title", line: 4, value: "Attention", role: "loose" }),
+    ]),
+  });
+  inst.openPropertyEditor = async () => ({ ok: true, modal: {} });
+  const outcome = await inst.propertyEditorYamlDoneAttempt(leaf, inst.albumYamlExcursionForLeaf(leaf));
+  assert.deepEqual(outcome, { ok: true, reopened: true });
+  assert.equal(TestNotice.messages.filter((message) => message.includes("is derived")).length, 0, "the handled parent does not warn");
+});
+
+test("ordinary notes still warn on derived parent and never capture a baseline", async () => {
+  const inst = makeEntrypoints(makeApp());
+  inst.apiPropertyShow = async () => ({
+    ok: true,
+    report: showReport([wireRow({ key: "parent", line: 3, value: "[[bob]]", role: "derived", owner: "reading task" })]),
+  });
+  await inst.propertyEditorStartYamlExcursion({ filePath: "notes/groceries.md", key: "parent" });
+  const record = inst.albumYamlExcursionForLeaf(inst.app.workspace.activeLeaf);
+  assert.equal(record.parentBaseline, null);
+});
+
+test("failed restores never present the YAML parent offer", async () => {
+  const path = "ref/papers/attention.md";
+  const inst = makeEntrypoints(makeApp({
+    files: [path],
+    activePath: path,
+    frontmatter: { type: "[[ref]]", parent: "[[reading]]" },
+  }));
+  let offered = 0;
+  inst.propertyEditorYamlOfferAfterDone = async () => { offered += 1; return { handled: true }; };
+  const leaf = inst.app.workspace.activeLeaf;
+  const record = inst.albumYamlExcursionBegin(leaf, {
+    kind: "props",
+    notePath: path,
+    parentBaseline: { notePath: path, span: { raw: 'parent: "[[reading]]"\n' } },
+    selectedKey: "parent",
+  });
+  inst.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  inst.albumYamlExcursionRestoreView = async () => ({ ok: false, reason: "restore-failed" });
+  inst.openPropertyEditor = async () => ({ ok: true });
+  const failed = await inst.propertyEditorYamlDoneAttempt(leaf, record);
+  assert.deepEqual(failed, { ok: false, reason: "restore-failed" });
+  assert.equal(offered, 0);
+});
+
+test("failed saves never present the YAML parent offer", async () => {
+  const path = "ref/papers/attention.md";
+  const inst = makeEntrypoints(makeApp({
+    files: [path],
+    activePath: path,
+    frontmatter: { type: "[[ref]]", parent: "[[reading]]" },
+  }));
+  let offered = 0;
+  inst.propertyEditorYamlOfferAfterDone = async () => { offered += 1; return { handled: true }; };
+  const leaf = inst.app.workspace.activeLeaf;
+  const record = inst.albumYamlExcursionBegin(leaf, {
+    kind: "props",
+    notePath: path,
+    parentBaseline: { notePath: path, span: { raw: 'parent: "[[reading]]"\n' } },
+    selectedKey: "parent",
+  });
+  inst.albumYamlSaveExcursionEditors = async () => ({ ok: false, code: "save-failed", message: "nope" });
+  inst.openPropertyEditor = async () => ({ ok: true });
+  const failed = await inst.propertyEditorYamlDoneAttempt(leaf, record);
+  assert.deepEqual(failed, { ok: false, reason: "save-failed" });
+  assert.equal(offered, 0);
+});
+
+test("a closed or replaced leaf after the offer does not reopen another note", async () => {
+  const path = "ref/papers/attention.md";
+  const inst = makeEntrypoints(makeApp({ files: [path], activePath: path }));
+  const leaf = inst.app.workspace.activeLeaf;
+  const record = inst.albumYamlExcursionBegin(leaf, {
+    kind: "props",
+    notePath: path,
+    viewState: leaf.workspaceState,
+    parentBaseline: { notePath: path, span: { raw: 'parent: "[[reading]]"\n' } },
+    selectedKey: "parent",
+    reopenCard: true,
+  });
+  inst.albumYamlSaveExcursionEditors = async () => ({ ok: true });
+  inst.propertyEditorYamlOfferAfterDone = async () => {
+    inst.albumYamlExcursionClear(leaf);
+    return { handled: true, ok: true, action: "put-back" };
+  };
+  let opened = 0;
+  inst.openPropertyEditor = async () => { opened += 1; return { ok: true }; };
+  const outcome = await inst.propertyEditorYamlDoneAttempt(leaf, record);
+  assert.deepEqual(outcome, { ok: false, reason: "stale-excursion" });
+  assert.equal(opened, 0);
+});
+

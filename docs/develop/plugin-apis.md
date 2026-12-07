@@ -247,6 +247,12 @@ after a CLI write. After any reported apply the visible reference, task, and
 property data refreshes. `q` and `Ctrl+[` delegate to `Esc` (`q` stays
 typeable in the search field), and cancellation restores the invoking focus.
 
+The Property Editor YAML excursion captures that task-owned `parent:` span
+and, on Done, offers an explicit `refReparent` apply when it changed. Enter
+never auto-commits. Esc, `q`, and Ctrl+`[` restore only those bytes behind a
+preimage guard. A CLI refusal keeps the offer; `refresh` results are never
+YAML-rolled; missing capability is put-back-only.
+
 `bank.fetch(options)` returns cached, generation-guarded `list` / `report`
 documents; `subscribe(spec, subscriber)` registers a mount's date or month
 requirements and `invalidate(reason)` revalidates on hub or canonical month

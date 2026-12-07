@@ -45909,7 +45909,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       // Reading Board data teardown is best-effort.
     }
     try { this.teardownRefLibraryReport?.(); } catch (error) {}
-    try { this.teardownRecordCard?.(); this.teardownRefReparentPicker?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
+    try { this.teardownRecordCard?.(); this.teardownRefReparentPicker?.(); this.teardownRefYamlReparentOffer?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
     try { propertyCardAdoptReleaseAll(); } catch (_) {}
     try { propertyCardTitleSlotReleaseAll(); } catch (_) {}
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
@@ -49837,6 +49837,941 @@ class BobLedgerToolsRefReparentPickerMixin {
     try {
       refReparentPickerInstanceSeq += 1;
     } catch (_) {}
+  }
+}
+// ---- src/174f-plugin-ref-yaml-parent-span.js ----
+// Exact parent-field spans for the YAML reparent offer (yaml-reparent-offer
+// phase of plan:202612/ref_reparent_obsidian_gestures.md). Pure and DOM-free:
+// capture the original `parent:` bytes (quoting, comments, line endings, or
+// an absent field), compare them with the latest parent after Done, and
+// restore only that span behind a preimage guard. Nothing here writes the
+// vault or spawns bob.
+const REF_YAML_PARENT_KEY_RE = /^parent[ \t]*:(.*)$/;
+const REF_YAML_TRAILING_COMMENT_RE = /([ \t]+#.*)$/;
+const REF_YAML_QUOTED_TRAILING_COMMENT_RE = /^([ \t]+#.*)$/;
+const REF_YAML_FENCE_RE = /^(---|\.\.\.)\s*$/;
+
+function refYamlEmptySpan(state, extras = {}) {
+  return Object.freeze({
+    state,
+    start: -1,
+    end: -1,
+    raw: "",
+    route: "",
+    comment: "",
+    lineEnding: "\n",
+    count: 0,
+    ...extras,
+  });
+}
+
+function refYamlSplitLines(sourceText) {
+  const text = String(sourceText == null ? "" : sourceText);
+  const lines = [];
+  let index = 0;
+  let lineEnding = "\n";
+  let endingSeen = false;
+  while (index <= text.length) {
+    const next = text.indexOf("\n", index);
+    if (next < 0) {
+      if (index < text.length || lines.length === 0) {
+        lines.push({ text: text.slice(index), start: index, end: text.length, ending: "" });
+      }
+      break;
+    }
+    const hasCR = next > index && text[next - 1] === "\r";
+    const ending = hasCR ? "\r\n" : "\n";
+    if (!endingSeen) {
+      lineEnding = ending;
+      endingSeen = true;
+    }
+    lines.push({
+      text: text.slice(index, hasCR ? next - 1 : next),
+      start: index,
+      end: next + 1,
+      ending,
+    });
+    index = next + 1;
+    if (index >= text.length) break;
+  }
+  return { text, lines, lineEnding: endingSeen ? lineEnding : "\n" };
+}
+
+function refYamlFindFrontmatter(sourceText) {
+  const split = refYamlSplitLines(sourceText);
+  const { text, lines, lineEnding } = split;
+  if (!lines.length) return { state: "none", text, lines, lineEnding };
+  const first = String(lines[0].text || "").replace(/^\uFEFF/, "").trim();
+  if (first !== "---") return { state: "none", text, lines, lineEnding };
+  let close = -1;
+  for (let index = 1; index < lines.length; index += 1) {
+    if (REF_YAML_FENCE_RE.test(String(lines[index].text || "").trim())) {
+      close = index;
+      break;
+    }
+  }
+  if (close < 0) return { state: "unclosed", text, lines, lineEnding, open: 0 };
+  return {
+    state: "closed",
+    text,
+    lines,
+    lineEnding,
+    open: 0,
+    close,
+    yamlStart: lines[0].end,
+    yamlEnd: lines[close].start,
+  };
+}
+
+function refYamlParentKeys(lines, close) {
+  const found = [];
+  const end = close < 0 ? lines.length : close;
+  for (let index = 1; index < end; index += 1) {
+    const match = REF_YAML_PARENT_KEY_RE.exec(String(lines[index].text || ""));
+    if (match) found.push({ index, remainder: match[1], line: lines[index] });
+  }
+  return found;
+}
+
+function refYamlWikiTarget(inner) {
+  const text = String(inner || "");
+  let end = text.length;
+  const pipe = text.indexOf("|");
+  const hash = text.indexOf("#");
+  if (pipe !== -1) end = Math.min(end, pipe);
+  if (hash !== -1) end = Math.min(end, hash);
+  return text.slice(0, end).trim();
+}
+
+function refYamlScalarTarget(value) {
+  const text = String(value || "").trim();
+  const wiki = /^\[\[([\s\S]*?)\]\]$/.exec(text);
+  if (wiki) return refYamlWikiTarget(wiki[1]);
+  return text.replace(/^["']|["']$/g, "").trim();
+}
+
+function refYamlIsContinuation(lineText) {
+  return /^[ \t]/.test(String(lineText || ""));
+}
+
+function refYamlCollectContinuation(lines, start, close) {
+  const collected = [];
+  let index = start;
+  const end = close < 0 ? lines.length : close;
+  while (index < end) {
+    const line = lines[index];
+    const text = String(line.text || "");
+    if (REF_YAML_FENCE_RE.test(text.trim())) break;
+    if (refYamlIsContinuation(text)) {
+      collected.push(line);
+      index += 1;
+      continue;
+    }
+    if (text.trim() === "") {
+      let look = index + 1;
+      let hasIndented = false;
+      while (look < end) {
+        const next = String(lines[look].text || "");
+        if (REF_YAML_FENCE_RE.test(next.trim())) break;
+        if (refYamlIsContinuation(next)) { hasIndented = true; break; }
+        if (next.trim() !== "") break;
+        look += 1;
+      }
+      if (!hasIndented) break;
+      collected.push(line);
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  return collected;
+}
+
+function refYamlSplitComment(remainder, innerEnd) {
+  const after = remainder.slice(innerEnd);
+  const commentMatch = REF_YAML_QUOTED_TRAILING_COMMENT_RE.exec(after);
+  if (commentMatch) {
+    return { raw: remainder.slice(0, innerEnd), comment: commentMatch[1] };
+  }
+  return { raw: remainder, comment: "" };
+}
+
+function refYamlValueSpan(lines, keyIndex, remainder, close, lineEnding) {
+  const rest = remainder == null ? "" : String(remainder);
+  const trimmed = rest.trimStart();
+  if (trimmed === "") {
+    const continuation = refYamlCollectContinuation(lines, keyIndex + 1, close);
+    if (continuation.length) {
+      return {
+        kind: "list",
+        endIndex: keyIndex + continuation.length,
+        endLine: continuation[continuation.length - 1],
+        comment: "",
+        target: "",
+      };
+    }
+    return {
+      kind: "scalar",
+      endIndex: keyIndex,
+      endLine: lines[keyIndex],
+      comment: "",
+      target: "",
+    };
+  }
+
+  const quote = trimmed[0];
+  if (quote === '"' || quote === "'") {
+    const quoteAt = rest.indexOf(quote);
+    const afterQuote = rest.slice(quoteAt + 1);
+    const closeAt = afterQuote.indexOf(quote);
+    if (closeAt === -1) {
+      return {
+        kind: "malformed",
+        endIndex: keyIndex,
+        endLine: lines[keyIndex],
+        comment: "",
+        target: refYamlScalarTarget(trimmed),
+      };
+    }
+    const inner = afterQuote.slice(0, closeAt);
+    const innerEnd = quoteAt + 1 + closeAt + 1;
+    const split = refYamlSplitComment(rest, innerEnd);
+    return {
+      kind: "scalar",
+      endIndex: keyIndex,
+      endLine: lines[keyIndex],
+      comment: split.comment,
+      target: refYamlScalarTarget(inner),
+    };
+  }
+
+  const wikiStart = rest.indexOf("[[");
+  const wikiEnd = wikiStart === -1 ? -1 : rest.indexOf("]]", wikiStart + 2);
+  if (wikiStart !== -1 && wikiEnd !== -1) {
+    const inner = rest.slice(wikiStart + 2, wikiEnd);
+    const innerEnd = wikiEnd + 2;
+    const split = refYamlSplitComment(rest, innerEnd);
+    return {
+      kind: "scalar",
+      endIndex: keyIndex,
+      endLine: lines[keyIndex],
+      comment: split.comment,
+      target: refYamlWikiTarget(inner),
+    };
+  }
+
+  const commentMatch = REF_YAML_TRAILING_COMMENT_RE.exec(rest);
+  const comment = commentMatch ? commentMatch[1] : "";
+  return {
+    kind: "scalar",
+    endIndex: keyIndex,
+    endLine: lines[keyIndex],
+    comment,
+    target: refYamlScalarTarget(comment ? rest.slice(0, rest.length - comment.length) : rest),
+  };
+}
+
+function refYamlSpanFromRange(text, startLine, endLine, extras) {
+  const start = startLine.start;
+  const end = endLine.end;
+  return Object.freeze({
+    state: extras.state,
+    start,
+    end,
+    raw: text.slice(start, end),
+    route: extras.route || "",
+    comment: extras.comment || "",
+    lineEnding: extras.lineEnding,
+    count: extras.count || 1,
+  });
+}
+
+// Exact parent field in `sourceText`: byte offsets of the whole field
+// (key, value, comment, continuation, and its line ending). Absent fields
+// report a zero-width insertion point just after the opening fence.
+function refYamlParentSpan(sourceText) {
+  const found = refYamlFindFrontmatter(sourceText);
+  if (found.state === "none") return refYamlEmptySpan("no-frontmatter", { lineEnding: found.lineEnding });
+  if (found.state === "unclosed") return refYamlEmptySpan("unclosed", { lineEnding: found.lineEnding });
+  const keys = refYamlParentKeys(found.lines, found.close);
+  if (keys.length === 0) {
+    return Object.freeze({
+      state: "absent",
+      start: found.yamlStart,
+      end: found.yamlStart,
+      raw: "",
+      route: "",
+      comment: "",
+      lineEnding: found.lineEnding,
+      count: 0,
+    });
+  }
+  if (keys.length > 1) {
+    return Object.freeze({
+      state: "duplicate",
+      start: keys[0].line.start,
+      end: keys[0].line.end,
+      raw: found.text.slice(keys[0].line.start, keys[0].line.end),
+      route: "",
+      comment: "",
+      lineEnding: found.lineEnding,
+      count: keys.length,
+    });
+  }
+  const key = keys[0];
+  const value = refYamlValueSpan(found.lines, key.index, key.remainder, found.close, found.lineEnding);
+  let endLine = value.endLine || key.line;
+  if (value.kind === "list") {
+    const continuation = refYamlCollectContinuation(found.lines, key.index + 1, found.close);
+    if (continuation.length) endLine = continuation[continuation.length - 1];
+  }
+  const route = value.kind === "scalar"
+    ? (typeof refReparentRouteOf === "function" ? refReparentRouteOf(value.target) : refYamlScalarTarget(value.target))
+    : "";
+  return refYamlSpanFromRange(found.text, key.line, endLine, {
+    state: value.kind,
+    route,
+    comment: value.comment,
+    lineEnding: found.lineEnding,
+    count: 1,
+  });
+}
+
+function refYamlRowLooksTaskOwned(row) {
+  if (!row || typeof row !== "object") return false;
+  const role = String(row.role || "").trim().toLowerCase();
+  const owner = String(row.owner || "").trim().toLowerCase();
+  if (role === "derived" && owner.includes("reading task")) return true;
+  if (row.settingAction === "ref_reparent" || row.action === "ref_reparent") return true;
+  return false;
+}
+
+// Positive evidence only: an exact library ref whose parent is owned by
+// the reading task. Frontmatter-owned refs never qualify, and a missing
+// report never infers consent.
+function refYamlNoteIsTaskOwnedRef(path, report, frontmatter) {
+  try {
+    const notePath = typeof refReparentNotePath === "function" ? refReparentNotePath(path) : String(path || "");
+    if (!notePath) return false;
+    const fm = frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter) ? frontmatter : {};
+    const library = (typeof refReparentIsRefLibraryNote === "function" && refReparentIsRefLibraryNote(notePath, fm))
+      || (report && report.note_kind === "reference"
+        && typeof refReparentIsRefLibraryNote === "function"
+        && refReparentIsRefLibraryNote(notePath, { type: "[[ref]]" }));
+    if (!library) return false;
+    const rows = report && Array.isArray(report.properties) ? report.properties : [];
+    const parentRows = rows.filter((row) => row && row.key === "parent");
+    if (parentRows.some(refYamlRowLooksTaskOwned)) return true;
+    const settings = report && report.contract && Array.isArray(report.contract.settings)
+      ? report.contract.settings
+      : [];
+    const setting = settings.find((entry) => entry && entry.id === "parent");
+    if (setting && setting.action === "ref_reparent") return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function refYamlCaptureParentBaseline(input = {}) {
+  try {
+    const path = typeof refReparentNotePath === "function"
+      ? refReparentNotePath(input.path || input.notePath || "")
+      : String(input.path || input.notePath || "");
+    const source = typeof input.source === "string" ? input.source : null;
+    if (!path || source == null) return null;
+    if (!refYamlNoteIsTaskOwnedRef(path, input.report, input.frontmatter)) return null;
+    return Object.freeze({
+      notePath: path,
+      fingerprint: input.report && typeof input.report.fingerprint === "string" ? input.report.fingerprint : "",
+      span: refYamlParentSpan(source),
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+function refYamlOfferPrompt(route) {
+  const name = String(route || "").trim() || "that parent";
+  return `Move the reading task to ${name}?`;
+}
+
+function refYamlOfferHint() {
+  return "⏎ move · Esc put back";
+}
+
+function refYamlOfferDecide(input = {}) {
+  const baseline = input.baseline;
+  if (!baseline || !baseline.span) return { kind: "none" };
+  const source = typeof input.source === "string" ? input.source : "";
+  const current = refYamlParentSpan(source);
+  const original = baseline.span;
+  if (current.state === original.state && current.raw === original.raw && current.route === original.route) {
+    return { kind: "none", current, original };
+  }
+  const changed = { notePath: baseline.notePath, span: current };
+  const availability = input.availability && typeof input.availability === "object"
+    ? input.availability
+    : { available: false };
+  const fallback = typeof refReparentPickerFallbackNotice === "function"
+    ? refReparentPickerFallbackNotice()
+    : "Changing where this reference lives here would be reverted — open its reading task and press Ctrl+Shift+M on it instead.";
+  if (current.state === "duplicate" || current.state === "unclosed" || current.state === "malformed" || current.state === "list") {
+    const reason = current.state === "list"
+      ? "A list parent cannot move the reading task."
+      : current.state === "duplicate"
+        ? "Duplicate parent keys cannot move the reading task."
+        : "The parent field is malformed and cannot move the reading task.";
+    return {
+      kind: "put-back", executable: false, reason, current, original, changed, route: "",
+    };
+  }
+  if (availability.available !== true) {
+    return {
+      kind: "put-back",
+      executable: false,
+      reason: availability.message || fallback,
+      current,
+      original,
+      changed,
+      route: current.route,
+    };
+  }
+  const valid = current.state === "scalar"
+    && current.route
+    && (typeof refReparentRouteValid === "function" ? refReparentRouteValid(current.route) : false);
+  if (!valid) {
+    const route = current.route;
+    return {
+      kind: "put-back",
+      executable: false,
+      reason: route
+        ? `${route} is not a root area, project, or inbox route.`
+        : "That parent is not a residence.",
+      current,
+      original,
+      changed,
+      route,
+    };
+  }
+  return {
+    kind: "offer",
+    executable: true,
+    route: current.route,
+    prompt: refYamlOfferPrompt(current.route),
+    hint: refYamlOfferHint(),
+    current,
+    original,
+    changed,
+  };
+}
+
+// Restore only the original parent span. The current parent bytes must
+// still match the changed preimage captured at Done; a later parent edit,
+// duplicate key, or malformed field refuses instead of a blind replace.
+function refYamlRestoreParentSpan(currentText, originalSpan, changedSpan) {
+  const text = String(currentText == null ? "" : currentText);
+  if (!originalSpan || !changedSpan) return { ok: false, reason: "missing-span" };
+  const current = refYamlParentSpan(text);
+  if (current.state === "unclosed" || current.state === "duplicate" || current.state === "malformed") {
+    return { ok: false, reason: current.state };
+  }
+  if (current.raw !== changedSpan.raw || current.state !== changedSpan.state) {
+    return { ok: false, reason: "stale" };
+  }
+  if (originalSpan.state === "absent" || originalSpan.raw === "") {
+    if (current.state === "absent") return { ok: true, content: text, changed: false };
+    return {
+      ok: true,
+      content: text.slice(0, current.start) + text.slice(current.end),
+      changed: true,
+    };
+  }
+  if (current.state === "absent") {
+    return {
+      ok: true,
+      content: text.slice(0, current.start) + originalSpan.raw + text.slice(current.end),
+      changed: true,
+    };
+  }
+  if (current.raw === originalSpan.raw) return { ok: true, content: text, changed: false };
+  return {
+    ok: true,
+    content: text.slice(0, current.start) + originalSpan.raw + text.slice(current.end),
+    changed: true,
+  };
+}
+// ---- src/174g-plugin-ref-yaml-reparent-offer.js ----
+// Guarded YAML parent offer after a props Source excursion
+// (yaml-reparent-offer phase of plan:202612/ref_reparent_obsidian_gestures.md).
+// On Done, a task-owned library ref whose parent changed gets an explicit
+// offer: Enter runs `bob ref reparent`; Esc, q, and Ctrl+[ restore only the
+// original parent span. Enter never auto-commits from the return itself.
+const RefYamlReparentOfferModalBase = typeof Modal === "function" ? Modal : class {};
+
+function refYamlOfferFrontmatter(plugin, notePath) {
+  try {
+    if (typeof refReparentPickerFrontmatter === "function") return refReparentPickerFrontmatter(plugin, notePath);
+  } catch (_) {}
+  return {};
+}
+
+function refYamlOfferEditorTexts(plugin, path) {
+  try {
+    if (typeof propertyEditorYamlEditorTexts === "function") return propertyEditorYamlEditorTexts(plugin && plugin.app, path);
+  } catch (_) {}
+  return [];
+}
+
+function refYamlOfferLeafShows(leaf, path) {
+  try {
+    const seen = leaf && leaf.view && leaf.view.file && leaf.view.file.path;
+    const want = typeof refReparentNotePath === "function" ? refReparentNotePath(path) : String(path || "");
+    const have = typeof refReparentNotePath === "function" ? refReparentNotePath(seen) : String(seen || "");
+    return Boolean(want && have && want === have);
+  } catch (_) {
+    return false;
+  }
+}
+
+class RefYamlReparentOfferModal extends RefYamlReparentOfferModalBase {
+  constructor(app, plugin, session) {
+    super(app);
+    this.plugin = plugin;
+    this.session = session;
+    this.offerOpen = false;
+    this.settled = false;
+  }
+
+  open() {
+    if (this.offerOpen) return this;
+    this.offerOpen = true;
+    try {
+      return super.open();
+    } catch (error) {
+      this.offerOpen = false;
+      throw error;
+    }
+  }
+
+  close() {
+    if (!this.offerOpen) return super.close();
+    this.offerOpen = false;
+    if (!this.settled) this.queuePutBack();
+    else this.abandon("stale-excursion");
+    return super.close();
+  }
+
+  onOpen() {
+    const session = this.session;
+    const host = this.contentEl;
+    if (!host) {
+      this.queuePutBack();
+      return;
+    }
+    if (typeof host.empty === "function") host.empty();
+    const useObsidian = typeof host.createDiv === "function";
+    if (this.modalEl && typeof this.modalEl.setAttribute === "function") {
+      this.modalEl.setAttribute("role", "dialog");
+      this.modalEl.setAttribute("aria-modal", "true");
+      this.modalEl.setAttribute("aria-label", session.decision.prompt || "Move the reading task?");
+    }
+    if (useObsidian) {
+      const title = host.createDiv({ cls: "bob-ref-yaml-offer-title" });
+      if (session.decision.executable === true) {
+        title.appendText("Move the reading task to ");
+        title.createEl("strong", { text: session.decision.route });
+        title.appendText("?");
+      } else {
+        title.setText(session.decision.reason || "That parent cannot move the reading task.");
+      }
+      const hint = host.createDiv({ cls: "bob-ref-yaml-offer-hint" });
+      hint.setText(session.decision.executable === true
+        ? (session.decision.hint || refYamlOfferHint())
+        : "Esc put back");
+      const actions = host.createDiv({ cls: "bob-ref-yaml-offer-actions" });
+      if (session.decision.executable === true) {
+        const move = actions.createEl("button", { cls: "mod-cta", text: "Move", attr: { type: "button" } });
+        move.addEventListener("click", () => { void this.commitMove(); });
+      }
+      const putBack = actions.createEl("button", { text: "Put back", attr: { type: "button" } });
+      putBack.addEventListener("click", () => this.queuePutBack());
+      const keyHost = this.modalEl || host;
+      if (keyHost && typeof keyHost.addEventListener === "function") {
+        keyHost.addEventListener("keydown", (event) => this.handleKeydown(event));
+      }
+    }
+    this.paintReason();
+  }
+
+  onClose() {
+    const session = this.session;
+    if (session && this.plugin && this.plugin.refYamlOfferActive === this) {
+      try { this.plugin.refYamlOfferActive = null; } catch (_) {}
+    }
+    if (session && session.returnFocus && typeof session.returnFocus.focus === "function") {
+      try { session.returnFocus.focus(); } catch (_) {}
+    }
+  }
+
+  paintReason() {
+    const session = this.session;
+    if (!session || !this.contentEl) return;
+    const host = this.contentEl;
+    let status = null;
+    try {
+      status = typeof host.querySelector === "function"
+        ? host.querySelector(".bob-ref-yaml-offer-status")
+        : null;
+    } catch (_) { status = null; }
+    if (!status && typeof host.createDiv === "function") {
+      status = host.createDiv({ cls: "bob-ref-yaml-offer-status", attr: { role: "status", "aria-live": "polite" } });
+    }
+    if (status) {
+      const text = session.announced || "";
+      if (typeof status.setText === "function") status.setText(text);
+      else status.textContent = text;
+    }
+  }
+
+  announce(message) {
+    const session = this.session;
+    if (session) session.announced = String(message || "");
+    try { if (typeof Notice !== "undefined") new Notice(message); } catch (_) {}
+    this.paintReason();
+  }
+
+  handleKeydown(event) {
+    if (!event || !this.offerOpen) return;
+    const hasCtrl = event.ctrlKey === true;
+    const hasMeta = event.metaKey === true;
+    const hasAlt = event.altKey === true;
+    if (event.key === "Escape" || event.key === "Esc") {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      this.queuePutBack();
+      return;
+    }
+    if (hasCtrl && !hasMeta && !hasAlt && (event.code === "BracketLeft" || event.key === "[")) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      this.queuePutBack();
+      return;
+    }
+    if (!hasCtrl && !hasMeta && !hasAlt && (event.key === "q" || event.key === "Q")) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      this.queuePutBack();
+      return;
+    }
+    if (event.key === "Enter" && this.session && this.session.decision.executable === true) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      void this.commitMove();
+    }
+  }
+
+  abandon(reason) {
+    const session = this.session;
+    if (!session || session.result) return;
+    const result = { handled: true, ok: false, action: "stale", reason: reason || "stale-excursion" };
+    session.result = result;
+    const done = session.onDone;
+    if (typeof done === "function") {
+      try { done(result); } catch (_) {}
+    }
+  }
+
+  finish(result) {
+    if (this.settled) return;
+    this.settled = true;
+    const session = this.session;
+    if (session) session.result = result;
+    try { this.close(); } catch (_) {}
+    const done = session && session.onDone;
+    if (typeof done === "function" && session && session.result === result) {
+      try { done(result); } catch (_) {}
+    }
+  }
+
+  queuePutBack() {
+    if (this.settled) return;
+    const session = this.session;
+    if (session && session.putBackInFlight) return;
+    if (session) session.putBackInFlight = true;
+    void this.runPutBack();
+  }
+
+  async runPutBack() {
+    const session = this.session;
+    const plugin = this.plugin;
+    try {
+      const restored = await plugin.refYamlPutBackParent(session);
+      this.finish(restored);
+    } catch (error) {
+      this.finish({
+        handled: true,
+        ok: false,
+        action: "conflict",
+        reason: "save-failed",
+        message: String((error && error.message) || error || "Couldn't put the original parent back."),
+      });
+    }
+  }
+
+  async commitMove() {
+    const session = this.session;
+    const plugin = this.plugin;
+    if (!session || this.settled || session.committing) return false;
+    if (session.decision.executable !== true) return false;
+    session.committing = true;
+    try {
+      const moved = await plugin.refYamlApplyParentMove(session);
+      if (!moved) return false;
+      if (moved.keepOpen === true) {
+        this.announce(moved.message || "That parent was refused.");
+        return false;
+      }
+      this.finish(moved);
+      return true;
+    } finally {
+      session.committing = false;
+    }
+  }
+}
+
+class BobLedgerToolsRefYamlReparentOfferMixin {
+  teardownRefYamlReparentOffer() {
+    try {
+      this.refYamlOfferSeq = (this.refYamlOfferSeq || 0) + 1;
+    } catch (_) {}
+    try {
+      const active = this.refYamlOfferActive;
+      this.refYamlOfferActive = null;
+      if (active && active.offerOpen === true) {
+        try { active.settled = true; } catch (_) {}
+        try { active.close(); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  refYamlCaptureFromEditor(path, source, report) {
+    try {
+      return refYamlCaptureParentBaseline({
+        path,
+        source,
+        report,
+        frontmatter: refYamlOfferFrontmatter(this, path),
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async refYamlReadNoteSource(path) {
+    try {
+      if (typeof propertyEditorEntryReadSource === "function") {
+        return await propertyEditorEntryReadSource(this, path);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  refYamlEditorsConflict(path, diskText) {
+    const texts = refYamlOfferEditorTexts(this, path);
+    return texts.some((text) => typeof text === "string" && text !== diskText);
+  }
+
+  async refYamlWriteNoteSource(path, nextText, expectedText) {
+    const vault = this.app && this.app.vault;
+    let live = null;
+    try {
+      live = await this.refYamlReadNoteSource(path);
+    } catch (_) {
+      live = null;
+    }
+    if (typeof live !== "string") {
+      return { ok: false, reason: "save-failed", message: "Couldn't read the note to restore its parent." };
+    }
+    if (typeof expectedText === "string" && live !== expectedText) {
+      return { ok: false, reason: "stale", message: "The note changed — put-back refused." };
+    }
+    if (this.refYamlEditorsConflict(path, live)) {
+      return { ok: false, reason: "conflicting-editor", message: "The note is open with other unsaved edits — put-back refused." };
+    }
+    const file = vault && typeof vault.getAbstractFileByPath === "function"
+      ? vault.getAbstractFileByPath(path)
+      : null;
+    if (!file || typeof vault.modify !== "function") {
+      return { ok: false, reason: "save-failed", message: "Couldn't write the restored parent." };
+    }
+    try {
+      await vault.modify(file, nextText);
+    } catch (error) {
+      return { ok: false, reason: "save-failed", message: String((error && error.message) || error) };
+    }
+    try {
+      const leaves = this.app && this.app.workspace && typeof this.app.workspace.getLeavesOfType === "function"
+        ? this.app.workspace.getLeavesOfType("markdown") || []
+        : [];
+      for (const leaf of leaves) {
+        try {
+          if (!refYamlOfferLeafShows(leaf, path)) continue;
+          const editor = leaf.view && leaf.view.editor;
+          if (editor && typeof editor.getValue === "function" && editor.getValue() === live && typeof editor.setValue === "function") {
+            editor.setValue(nextText);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return { ok: true };
+  }
+
+  async refYamlPutBackParent(session) {
+    const path = session && session.notePath;
+    const original = session && session.decision && session.decision.original;
+    const changed = session && session.decision && session.decision.changed && session.decision.changed.span;
+    if (!path || !original || !changed) {
+      return { handled: true, ok: false, action: "conflict", reason: "missing-span", message: "The original parent is no longer available." };
+    }
+    let live = null;
+    try { live = await this.refYamlReadNoteSource(path); } catch (_) { live = null; }
+    if (typeof live !== "string") {
+      return { handled: true, ok: false, action: "conflict", reason: "save-failed", message: "Couldn't read the note to restore its parent." };
+    }
+    const planned = refYamlRestoreParentSpan(live, original, changed);
+    if (!planned.ok) {
+      const message = planned.reason === "stale"
+        ? "The parent changed again — put-back refused."
+        : planned.reason === "duplicate"
+          ? "Duplicate parent keys cannot be put back blindly."
+          : "Couldn't restore the original parent.";
+      return { handled: true, ok: false, action: "conflict", reason: planned.reason, message };
+    }
+    if (planned.changed !== true) {
+      return { handled: true, ok: true, action: "put-back", restored: false };
+    }
+    const written = await this.refYamlWriteNoteSource(path, planned.content, live);
+    if (!written.ok) {
+      return { handled: true, ok: false, action: "conflict", reason: written.reason, message: written.message };
+    }
+    return { handled: true, ok: true, action: "put-back", restored: true };
+  }
+
+  async refYamlApplyParentMove(session) {
+    const path = session && session.notePath;
+    const route = session && session.decision && session.decision.route;
+    if (!path || !route) {
+      return { handled: true, ok: false, keepOpen: true, message: "Changing where a reference lives needs the reference and a parent." };
+    }
+    try {
+      if (typeof this.refYamlReadNoteSource === "function") {
+        const exists = this.app && this.app.vault && typeof this.app.vault.getAbstractFileByPath === "function"
+          ? this.app.vault.getAbstractFileByPath(path)
+          : null;
+        if (!exists) {
+          return { handled: true, ok: false, action: "conflict", reason: "missing-note", message: "That reference is gone." };
+        }
+      }
+    } catch (_) {}
+    let result = null;
+    try {
+      result = await this.apiRefReparent(path, route, { dryRun: false });
+    } catch (error) {
+      result = { ok: false, status: "failed", refresh: false, nothingWritten: true, message: String((error && error.message) || error) };
+    }
+    let described = null;
+    try {
+      described = typeof this.refReparentApi === "function" ? this.refReparentApi().describe(result) : null;
+    } catch (_) { described = null; }
+    if (result && result.refresh === true) {
+      try {
+        if (typeof refReparentPickerRefresh === "function") refReparentPickerRefresh(this);
+      } catch (_) {}
+      return {
+        handled: true,
+        ok: true,
+        action: "moved",
+        result,
+        message: described ? described.toast : (result.message || "The move finished."),
+      };
+    }
+    if (result && result.nothingWritten === true) {
+      return {
+        handled: true,
+        ok: false,
+        keepOpen: true,
+        action: "refused",
+        result,
+        message: described ? described.toast : (result.message || "That parent was refused."),
+      };
+    }
+    return {
+      handled: true,
+      ok: false,
+      action: "conflict",
+      result,
+      message: described ? described.toast : (result && result.message) || "The move did not report back.",
+    };
+  }
+
+  propertyEditorYamlOfferAfterDone(leaf, record, context = {}) {
+    if (!record || !record.parentBaseline) return Promise.resolve({ handled: false });
+    const decision = refYamlOfferDecide({
+      baseline: record.parentBaseline,
+      source: typeof context.source === "string" ? context.source : "",
+      availability: typeof this.refReparentAvailability === "function" ? this.refReparentAvailability() : { available: false },
+    });
+    if (!decision || decision.kind === "none") return Promise.resolve({ handled: false });
+    if (record.offerPromise) return record.offerPromise;
+    const seq = (this.refYamlOfferSeq || 0);
+    const run = this.refYamlPresentOffer(leaf, record, decision, context, seq).finally(() => {
+      if (record.offerPromise === run) record.offerPromise = null;
+    });
+    record.offerPromise = run;
+    return run;
+  }
+
+  refYamlPresentOffer(leaf, record, decision, context, seq) {
+    const plugin = this;
+    return new Promise((resolve) => {
+      try {
+        if (this.refYamlOfferSeq !== seq) {
+          resolve({ handled: true, ok: false, action: "stale", reason: "stale-excursion" });
+          return;
+        }
+        const session = {
+          notePath: record.notePath || (record.parentBaseline && record.parentBaseline.notePath) || "",
+          decision,
+          leaf,
+          record,
+          source: context.source,
+          returnFocus: context.returnFocus || null,
+          announced: decision.executable === true ? "" : (decision.reason || ""),
+          onDone: (result) => {
+            if (plugin.refYamlOfferSeq !== seq) {
+              resolve({ handled: true, ok: false, action: "stale", reason: "stale-excursion" });
+              return;
+            }
+            resolve(result && typeof result === "object" ? result : { handled: true, ok: false, action: "conflict" });
+          },
+        };
+        const modal = new RefYamlReparentOfferModal(this.app, this, session);
+        this.refYamlOfferActive = modal;
+        modal.open();
+        if (modal.offerOpen !== true) {
+          resolve({ handled: true, ok: false, action: "conflict", reason: "open-failed", message: "Couldn't open the move offer." });
+        }
+      } catch (error) {
+        resolve({
+          handled: true,
+          ok: false,
+          action: "conflict",
+          reason: "open-failed",
+          message: String((error && error.message) || error),
+        });
+      }
+    });
   }
 }
 // ---- src/175-plugin-notebooks-api.js ----
@@ -94200,6 +95135,7 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
     if (!albumPath) return null;
     let carriedViewState = null;
     let carriedDerived = null;
+    let carriedParentBaseline = null;
     try {
       const existing = this.albumYamlExcursions.get(leaf) || null;
       if (existing) {
@@ -94209,9 +95145,10 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
         if (existingPath && existingPath === albumPath) {
           if (existing.viewState) carriedViewState = existing.viewState;
           if (Array.isArray(existing.derivedSnapshot)) carriedDerived = existing.derivedSnapshot;
+          if (existing.parentBaseline) carriedParentBaseline = existing.parentBaseline;
         }
       }
-    } catch (_) { carriedViewState = null; carriedDerived = null; }
+    } catch (_) { carriedViewState = null; carriedDerived = null; carriedParentBaseline = null; }
     try { this.albumYamlExcursionClear(leaf); } catch (_) {}
     const recordPath = kind === "record"
       ? (typeof albumHeaderPath === "function" ? albumHeaderPath(details.recordPath || "") : String(details.recordPath || ""))
@@ -94233,6 +95170,7 @@ class BobLedgerToolsAlbumYamlExcursionMixin {
         ? details.derivedSnapshot.map((entry) => ({ ...(entry || {}) }))
         : (carriedDerived ? carriedDerived.map((entry) => ({ ...(entry || {}) })) : null),
       fingerprint: typeof details.fingerprint === "string" ? details.fingerprint : "",
+      parentBaseline: kind === "props" ? (carriedParentBaseline || details.parentBaseline || null) : null,
       startedAt: Date.now(),
       doneEl: null,
       container: null,
@@ -243838,6 +244776,12 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
     try {
       if (typeof propertyEditorDerivedSnapshot === "function") derivedSnapshot = propertyEditorDerivedSnapshot(report);
     } catch (_) { derivedSnapshot = null; }
+    let parentBaseline = null;
+    try {
+      if (typeof this.refYamlCaptureFromEditor === "function" && typeof source === "string") {
+        parentBaseline = this.refYamlCaptureFromEditor(filePath, source, report);
+      }
+    } catch (_) { parentBaseline = null; }
     let record = null;
     try {
       if (typeof this.albumYamlExcursionBegin === "function") {
@@ -243849,6 +244793,7 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
           selection,
           reopenCard: true,
           ...(derivedSnapshot ? { derivedSnapshot } : {}),
+          ...(parentBaseline ? { parentBaseline } : {}),
         });
       }
     } catch (_) {
@@ -243953,6 +244898,26 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
         ...(restore && restore.message ? { message: restore.message } : {}),
       };
     }
+    let latestSource = null;
+    try {
+      latestSource = await propertyEditorEntryReadSource(this, ownPath);
+    } catch (_) {
+      latestSource = null;
+    }
+    let offerHandled = false;
+    try {
+      if (record.parentBaseline && typeof this.propertyEditorYamlOfferAfterDone === "function") {
+        const offered = await this.propertyEditorYamlOfferAfterDone(leaf, record, {
+          source: typeof latestSource === "string" ? latestSource : "",
+          returnFocus: leaf && leaf.view && leaf.view.editor ? leaf.view.editor : null,
+        });
+        if (offered && offered.handled === true) offerHandled = true;
+      }
+    } catch (_) {}
+    if (typeof this.albumYamlExcursionStillCurrent === "function"
+        && !this.albumYamlExcursionStillCurrent(leaf, record)) {
+      return { ok: false, reason: "stale-excursion" };
+    }
     try {
       if (typeof this.albumYamlExcursionClear === "function") this.albumYamlExcursionClear(leaf);
     } catch (_) {}
@@ -244008,6 +244973,7 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
         const changes = propertyEditorDerivedChanges(before, afterReport);
         for (const change of changes || []) {
           if (!change || typeof change.key !== "string" || !change.key) continue;
+          if (offerHandled && change.key === "parent") continue;
           const reason = typeof change.reason === "string" && change.reason ? change.reason.trim() : "";
           const suffix = reason ? ` — ${reason.replace(/\s+$/, "")}` : "";
           const text = `\u201C${change.key}\u201D is derived${suffix} Bob will restore it.`;
@@ -255185,6 +256151,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskRelateMixin,
   BobLedgerToolsRefReparentMixin,
   BobLedgerToolsRefReparentPickerMixin,
+  BobLedgerToolsRefYamlReparentOfferMixin,
   BobLedgerToolsProjectLifecycleMixin,
   BobLedgerToolsTaskSettleMixin,
   BobLedgerToolsTaskSettlePendingMixin,
@@ -258726,6 +259693,16 @@ try {
       refReparentPickerSchedulePreview,
       refReparentPickerRunPreview,
       refReparentPickerPreviewText,
+      // Guarded YAML parent offer (yaml-reparent-offer phase).
+      BobLedgerToolsRefYamlReparentOfferMixin,
+      RefYamlReparentOfferModal,
+      refYamlParentSpan,
+      refYamlNoteIsTaskOwnedRef,
+      refYamlCaptureParentBaseline,
+      refYamlOfferDecide,
+      refYamlRestoreParentSpan,
+      refYamlOfferPrompt,
+      refYamlOfferHint,
     });
   }
 } catch (error) {

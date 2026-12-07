@@ -429,6 +429,25 @@ test("re-entry keeps the original prior state", () => {
   assert.equal(second.viewState.state.mode, "preview", "the second excursion keeps the first prior mode");
 });
 
+test("props re-entry keeps the original parent baseline", () => {
+  const plugin = albumPlugin();
+  const { leaf } = fakeObsidianLeaf({ path: "ref/papers/attention.md" });
+  const baseline = Object.freeze({ notePath: "ref/papers/attention.md", span: { raw: 'parent: "[[reading]]"\n' } });
+  const first = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "props",
+    notePath: "ref/papers/attention.md",
+    parentBaseline: baseline,
+    viewState: { type: "markdown", state: { mode: "preview", file: "ref/papers/attention.md" } },
+  });
+  assert.equal(first.parentBaseline, baseline);
+  const second = plugin.albumYamlExcursionBegin(leaf, {
+    kind: "props",
+    notePath: "ref/papers/attention.md",
+    parentBaseline: Object.freeze({ notePath: "ref/papers/attention.md", span: { raw: 'parent: "[[sase_blog]]"\n' } }),
+  });
+  assert.equal(second.parentBaseline, baseline, "re-entry keeps the original parent span");
+});
+
 test("leaving the note parks the excursion and Back resumes it", async () => {
   const plugin = albumPlugin();
   plugin.app.workspace.getLeavesOfType = () => [Object.create(null)];

@@ -523,14 +523,18 @@ const flows = {
         if (await client.evaluate(`Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen)`)) throw new Error("Reading row opened the residence picker");
         await shared.openNote(client, item.path, "live");
         await openRefPropertyEditor(client, shared, item.path);
+        await client.evaluate(`navigator.clipboard.writeText("")`);
         const filenameClicked = await clickPropertyRow(client, "file_name");
         if (!filenameClicked) throw new Error("File name row is missing");
-        await shared.sleep(300);
-        const routes = await client.evaluate(`({ picker: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), editor: Boolean(app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal?.isOpen) })`);
-        if (routes.picker || routes.editor) throw new Error("File name route did not hand off to the existing rename route: " + JSON.stringify(routes));
+        const renameCommand = "bob ref rename live_sase <NEW>";
+        await until(async () => await client.evaluate(`navigator.clipboard.readText().catch(() => "")`) === renameCommand, "File name route copies the existing rename command");
+        const routes = await client.evaluate(`(async () => ({ picker: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), editor: Boolean(app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal?.isOpen), clipboard: await navigator.clipboard.readText() }))()`);
+        if (routes.picker || !routes.editor || routes.clipboard !== renameCommand) throw new Error("File name route did not hand off to the existing rename route: " + JSON.stringify(routes));
+        await sendKey(client, "Escape");
+        await until(async () => !(await client.evaluate(`Boolean(app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal?.isOpen)`)), "File name route editor closes after dismissal");
       }
     }
-    return { ok: true, rows, screenshots: report.screenshots.map((shot) => shot.path), fileNameRoute: "property editor closed through its existing rename handoff", readingRoute: "opened the reading task" };
+    return { ok: true, rows, screenshots: report.screenshots.map((shot) => shot.path), fileNameRoute: "copied the existing rename command while the editor stayed open until dismissal", readingRoute: "opened the reading task" };
   },
 
   "yaml-offer-enter-moves-each-dismissal-restores": async (ctx) => {

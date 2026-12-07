@@ -29,6 +29,9 @@ test("reparent flows cover every required gesture without stubbing the move", ()
   assert.match(source, /did not park the active review walk/);
   assert.match(source, /data-property-row="setting::\$\{settingId\}"/);
   assert.match(source, /if \(clicked\) await sendKey\(client, "Enter"\)/);
+  assert.match(source, /bob ref rename live_sase <NEW>/);
+  assert.match(source, /routes\.picker \|\| !routes\.editor \|\| routes\.clipboard !== renameCommand/);
+  assert.match(source, /File name route editor closes after dismissal/);
   assert.match(source, /path: "ref\/papers\/live_sase\.md", target: "bob", label: "task-owned"/);
   assert.match(source, /visibleItems/);
   assert.doesNotMatch(source, /stubExecFile|__seedController/i);

@@ -492,7 +492,7 @@ const flows = {
     await shared.setTheme(client, "light");
     await shared.setViewport(client, 1400, 1000);
     const cases = [
-      { path: "ref/papers/live_sase.md", target: "sase", label: "task-owned" },
+      { path: "ref/papers/live_sase.md", target: "bob", label: "task-owned" },
       { path: "ref/papers/frontmatter_owned.md", target: "bob", label: "frontmatter-owned" },
     ];
     const rows = [];

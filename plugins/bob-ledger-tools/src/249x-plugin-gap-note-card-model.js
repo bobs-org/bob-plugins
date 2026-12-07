@@ -348,6 +348,52 @@ function gapNoteListDecodeReport(stdout, stderr) {
   return { ok: true, report: body };
 }
 
+// Join a pin to one `bob gaps list` entry: interval match, or an exact
+// `notes[].at` / `empty.at` hit for the open tail and other edge pins.
+// Prefill is only the authored note whose `at` equals this pin.
+function gapNoteMatchReportPin(report, pin) {
+  try {
+    const pinMinutes = gapNotesParsePin(pin);
+    if (pinMinutes === null) return null;
+    if (!report || typeof report !== "object") return null;
+    const gaps = Array.isArray(report.gaps) ? report.gaps : [];
+    let found = null;
+    for (const gap of gaps) {
+      if (!gap || typeof gap !== "object") continue;
+      const start = gapNotesParsePin(gap.start);
+      const end = gapNotesParsePin(gap.end);
+      let holds = start !== null && end !== null && start <= pinMinutes && pinMinutes < end;
+      if (!holds) {
+        const notes = Array.isArray(gap.notes) ? gap.notes : [];
+        for (const note of notes) {
+          if (note && gapNotesParsePin(note.at) === pinMinutes) {
+            holds = true;
+            break;
+          }
+        }
+      }
+      if (!holds && gap.empty && typeof gap.empty === "object" && gapNotesParsePin(gap.empty.at) === pinMinutes) {
+        holds = true;
+      }
+      if (!holds) continue;
+      found = gap;
+      break;
+    }
+    if (!found) return null;
+    let text = "";
+    const notes = Array.isArray(found.notes) ? found.notes : [];
+    for (const note of notes) {
+      if (note && gapNotesParsePin(note.at) === pinMinutes) {
+        text = typeof note.text === "string" ? note.text.trim() : "";
+        break;
+      }
+    }
+    return { gap: gapNoteGapContext(report, found), text };
+  } catch (_error) {
+    return null;
+  }
+}
+
 // Neighbour sessions around a gap entry, shaped like an offer's before/after
 // beads so the card's mini-ribbon renders unchanged.
 function gapNoteGapContext(report, gap) {

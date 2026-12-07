@@ -676,7 +676,7 @@ struck links, and unresolved hops stay quiet.
 
 ## Gap Note card
 
-`api.gapNotes` (v3) opens the card for an offer or pin: full kicker and ribbon, notes prefill, today-only fill. `Esc` back out, blank `Enter` skips. `claimGapRow` routes `## Gaps` Ctrl+Enter to the card. **Gap Notes: note a gap** (`Alt+G`) claims the row or opens a picker. Rules: [Gap Notes](https://bobs-org.github.io/gap-notes/).
+`api.gapNotes` (v3) opens the card for an offer or pin. Resolves kicker, mini-ribbon, note text from `bob gaps list -D DATE -f json`; older bob keeps a bare kicker. Openers: row claim, Alt+G picker, Day Strip, Stats Dash Add/Edit, ghost rows. `Esc` back out, blank `Enter` skips. Rules: [Gap Notes](https://bobs-org.github.io/gap-notes/).
 
 `api.projectLifecycle` delegates to bob.
 

@@ -23,6 +23,32 @@ function gapNotesSupportDecode(stdout, stderr, exitCode) {
   };
 }
 
+// Bare `{date, pin}` opens fetch `bob gaps list` so the card can show
+// the full kicker, mini-ribbon, and exact-pin prefill. Callers that
+// already supplied context skip the fetch. Failures keep the bare pin.
+async function gapNotesResolvePinRequest(plugin, request) {
+  if (!request || request.kind === "offer") return request;
+  if (request.start || request.end || request.initialText) return request;
+  try {
+    const fetched = await plugin.gapNotesSpawnFetch(
+      ["gaps", "list", "-D", request.date, "-f", "json"],
+      gapNoteListDecodeReport,
+      "bob gaps list",
+    );
+    if (!fetched || !fetched.ok || !fetched.report) return request;
+    const match = gapNoteMatchReportPin(fetched.report, request.pin);
+    if (!match) return request;
+    return gapNoteOpenRequest({
+      date: request.date,
+      pin: request.pin,
+      gap: match.gap || undefined,
+      initialText: match.text || undefined,
+    }) || request;
+  } catch (_error) {
+    return request;
+  }
+}
+
 class BobLedgerToolsGapNoteCardMixin {
   gapNotesApi() {
     return Object.freeze({
@@ -99,9 +125,10 @@ class BobLedgerToolsGapNoteCardMixin {
         } catch (_error) {}
         return { ok: false, reason: "unsupported" };
       }
-      const offer = request.kind === "offer" ? request.offer : null;
+      const resolved = await gapNotesResolvePinRequest(this, request);
+      const offer = resolved.kind === "offer" ? resolved.offer : null;
       const outerDone = options && typeof options.onDone === "function" ? options.onDone : null;
-      const modal = new GapNoteModal(this.app, this, request, {
+      const modal = new GapNoteModal(this.app, this, resolved, {
         onDone: (result) => {
           // A skipped offer is a dismissal: later prompts for the same key
           // stay silent until the gap grows by a full threshold.

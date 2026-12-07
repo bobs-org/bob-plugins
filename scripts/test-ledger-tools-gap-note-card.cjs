@@ -499,6 +499,133 @@ test("gap note gap context carries neighbours for the mini-ribbon", () => {
   assert.equal(helpers.gapNoteGapContext({ gaps: [] }, report.gaps[0]).before, undefined);
 });
 
+function unnotedGapReport() {
+  const report = claimReport();
+  report.gaps = [
+    {
+      start: "10:00",
+      end: "10:40",
+      minutes: 40,
+      display: "40m",
+      open: false,
+      noteworthy: true,
+      notes: [],
+    },
+    report.gaps[0],
+  ];
+  return report;
+}
+
+test("gap note pin match joins geometry and exact-pin text", () => {
+  const unnoted = helpers.gapNoteMatchReportPin(unnotedGapReport(), "1000");
+  assert.equal(unnoted.gap.start, "10:00");
+  assert.equal(unnoted.gap.display, "40m");
+  assert.equal(unnoted.text, "");
+  const report = claimReport();
+  const mid = helpers.gapNoteMatchReportPin(report, "0900");
+  assert.equal(mid.gap.start, "08:35");
+  assert.equal(mid.text, "lunch with Sam");
+  const other = helpers.gapNoteMatchReportPin(report, "0840");
+  assert.equal(other.gap.start, "08:35");
+  assert.equal(other.text, "");
+  const empty = helpers.gapNoteMatchReportPin(report, "0835");
+  assert.equal(empty.gap.start, "08:35");
+  assert.equal(empty.text, "");
+  assert.equal(helpers.gapNoteMatchReportPin(report, "1200"), null);
+  assert.equal(helpers.gapNoteMatchReportPin(null, "0835"), null);
+  assert.equal(helpers.gapNoteMatchReportPin({ gaps: "nope" }, "0835"), null);
+  assert.equal(helpers.gapNoteMatchReportPin(report, "9999"), null);
+});
+
+function captureOpenedCard() {
+  const opened = [];
+  const proto = helpers.GapNoteModal.prototype;
+  const original = proto.open;
+  proto.open = function openCaptured() {
+    opened.push(this);
+    return original.apply(this, arguments);
+  };
+  return {
+    opened,
+    restore() {
+      proto.open = original;
+    },
+  };
+}
+
+test("gapNotes.open resolves a bare pin into kicker, ribbon, and prefill", async () => {
+  const capture = captureOpenedCard();
+  try {
+    const host = mixinHost({
+      gapNotesSupport: { checked: true, supported: true },
+      async gapNotesSpawnFetch(args) {
+        assert.deepEqual(args, ["gaps", "list", "-D", "2026-12-01", "-f", "json"]);
+        return { ok: true, report: claimReport() };
+      },
+    });
+    const result = await host.gapNotesOpen({ date: "2026-12-01", pin: "0900" });
+    assert.equal(result.ok, true);
+    assert.equal(capture.opened.length, 1);
+    const modal = capture.opened[0];
+    assert.match(textOf(modal.contentEl), /GAP · 08:35–09:10 · 35m/);
+    assert.match(textOf(modal.contentEl), /MEET.*BUILD/);
+    assert.equal(modal.inputEl.value, "lunch with Sam");
+    assert.doesNotMatch(textOf(modal.contentEl), /record it x=~/);
+    modal.close();
+  } finally {
+    capture.restore();
+  }
+});
+
+test("gapNotes.open keeps the bare pin kicker when the list fetch fails", async () => {
+  const capture = captureOpenedCard();
+  try {
+    const host = mixinHost({
+      gapNotesSupport: { checked: true, supported: true },
+      async gapNotesSpawnFetch() {
+        return { ok: false, code: "bad-json", message: "boom" };
+      },
+    });
+    const result = await host.gapNotesOpen({ date: "2026-12-01", pin: "0845" });
+    assert.equal(result.ok, true);
+    assert.equal(capture.opened.length, 1);
+    const modal = capture.opened[0];
+    assert.match(textOf(modal.contentEl), /GAP · 08:45/);
+    assert.doesNotMatch(textOf(modal.contentEl), /08:45–/);
+    assert.equal(modal.inputEl.value || "", "");
+    modal.close();
+  } finally {
+    capture.restore();
+  }
+});
+
+test("gapNotes.open skips the list fetch when context is already supplied", async () => {
+  const capture = captureOpenedCard();
+  let fetches = 0;
+  try {
+    const host = mixinHost({
+      gapNotesSupport: { checked: true, supported: true },
+      async gapNotesSpawnFetch() {
+        fetches += 1;
+        throw new Error("must not spawn");
+      },
+    });
+    const result = await host.gapNotesOpen({
+      date: "2026-12-01",
+      pin: "0845",
+      initialText: "already here",
+      gap: { start: "08:35", end: "09:10", display: "35m", minutes: 35 },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(fetches, 0);
+    assert.equal(capture.opened.length, 1);
+    assert.equal(capture.opened[0].inputEl.value, "already here");
+    capture.opened[0].close();
+  } finally {
+    capture.restore();
+  }
+});
+
 function claimHost({ report, opened = [], notices = null } = {}) {
   const host = Object.assign(Object.create(helpers.BobLedgerToolsGapNoteCardMixin.prototype), {
     app: stubApp(),

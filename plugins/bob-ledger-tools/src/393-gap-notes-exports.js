@@ -13,6 +13,7 @@ Object.assign(module.exports.helpers, {
   gapNoteRowClaimPrecheck,
   gapNoteListDecodeReport,
   gapNoteGapContext,
+  gapNoteMatchReportPin,
   gapNoteClaimMatchReport,
   gapNoteFillText,
   gapNoteReceiptText,

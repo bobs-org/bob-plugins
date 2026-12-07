@@ -300,7 +300,7 @@ const flows = {
     await sendKey(client, "-", { ctrl: true, shift: true });
     await waitForPicker(client, ref);
     const preview = await searchPicker(client, "bob", "bob");
-    if (!preview.text || !/now lives under bob/i.test(preview.text)) throw new Error("real preview consequence omitted the destination: " + JSON.stringify(preview));
+    if (!preview.text || !/will live under bob/i.test(preview.text)) throw new Error("real preview consequence omitted the destination: " + JSON.stringify(preview));
     const callsBefore = reparentCalls(ctx).length;
     await sendKey(client, "Enter");
     await waitForDisk(ctx, ref, (text) => /parent:\s*"\[\[bob\]\]"/.test(text), "reference parent applied under Bob");
@@ -453,7 +453,7 @@ const flows = {
       const current = preview.rows.find((row) => row.current && row.disabled);
       if (!current) throw new Error(`${item.label} picker did not show a disabled current residence: ${JSON.stringify(preview.rows)}`);
       if (!preview.rows.some((row) => row.route === item.target && !row.disabled)) throw new Error(`${item.label} picker omitted eligible ${item.target}`);
-      if (!/now lives under/i.test(preview.text)) throw new Error(`${item.label} preview did not explain the consequence: ${preview.text}`);
+      if (!/will live under/i.test(preview.text)) throw new Error(`${item.label} preview did not explain the consequence: ${preview.text}`);
       const shot = await shared.capture(client, outDir, `ref-reparent-lives-under-${item.label}-light`, 1400, "light", "picker");
       report.screenshots.push({ ...shot, name: `ref-reparent-lives-under-${item.label}-light`, reference: item.path, preview: preview.text, visualVerdict: "pending inspection" });
       rows.push({ label: item.label, reference: item.path, action: parent.action || null, route: parent.route, current, target: item.target, preview: preview.text, eligible: preview.rows.filter((row) => !row.disabled).map((row) => row.route) });

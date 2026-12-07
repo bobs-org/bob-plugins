@@ -113,8 +113,8 @@ function fakeSession(options = {}) {
 
 function infosApp() {
   return {
-    metadataCache: {
-      getAllPropertyInfos() {
+    metadataTypeManager: {
+      getAllProperties() {
         return {
           tags: { name: "tags", type: "tags", count: 12 },
           cssclasses: { name: "cssclasses", type: "multitext", count: 4 },
@@ -123,6 +123,11 @@ function infosApp() {
           count: { name: "count", type: "number", count: 5 },
           done: { name: "done", type: "checkbox", count: 1 },
         };
+      },
+    },
+    metadataCache: {
+      getAllPropertyInfos() {
+        throw new Error("deprecated MetadataCache API must not be called when MetadataTypeManager is available");
       },
       getFileCache() { return { frontmatter: { stray: "nope" } }; },
     },
@@ -178,7 +183,8 @@ test("insertion anchors are source keys, not group indexes, and empty notes have
 });
 
 test("name inventory uses types and counts, falls back without inventing types, and keeps order", () => {
-  const infos = H.propertyEditorPropertyInfos(infosApp());
+  const app = infosApp();
+  const infos = H.propertyEditorPropertyInfos(app);
   assert.equal(infos.source, "infos");
   assert.deepEqual(infos.rows.map((row) => [row.name, row.type, row.count, row.wireKind]), [
     ["tags", "tags", 12, "tags"],

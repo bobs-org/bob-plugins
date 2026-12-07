@@ -244648,9 +244648,16 @@ function propertyEditorSortPropertyInfos(rows) {
 
 function propertyEditorPropertyInfosFromApi(app) {
   try {
-    const fn = app?.metadataCache?.getAllPropertyInfos;
+    // Obsidian moved the vault-wide property catalog to MetadataTypeManager.
+    // Prefer the current API so opening the property editor does not emit
+    // MetadataCache's deprecation warning; keep the cache method for older
+    // Obsidian versions that do not expose the manager yet.
+    const manager = app?.metadataTypeManager;
+    const managerFn = manager?.getAllProperties;
+    const cache = app?.metadataCache;
+    const fn = typeof managerFn === "function" ? managerFn : cache?.getAllPropertyInfos;
     if (typeof fn !== "function") return null;
-    const raw = fn.call(app.metadataCache);
+    const raw = fn.call(typeof managerFn === "function" ? manager : cache);
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const rows = [];
     for (const [key, info] of Object.entries(raw)) {

@@ -774,6 +774,24 @@ and parity comparison. The full test command also checks that Ledger Tools
 owns the `\p` Pomodoro-increment mapping and Navigation Hotkeys
 owns `\s` for tab pinning.
 
+## Reference reparent acceptance
+
+`scripts/obsidian-ref-reparent-acceptance-e2e.cjs` drives the safe reference
+reparent gestures in a disposable Obsidian profile and scratch Git vault with
+a local bare remote, using a workspace-built bob and real plugin lifecycle.
+It covers the hotkey move, the managed-embed route, the Lives under picker
+layout, the YAML offer, the old-binary and missing-ledger guidance, and the
+delayed-apply and save-conflict guards, asserting final disk bytes and editor
+state. Run it on athena from bob-plugins with `BOB_BIN` pointing at the
+freshly built bob and `BOB_CLI_DIR` at its opened checkout:
+
+```bash
+xvfb-run -a node --experimental-websocket scripts/obsidian-ref-reparent-acceptance-e2e.cjs --out <evidence-dir> --report <report.json>
+```
+
+`scripts/test-obsidian-ref-reparent-acceptance-e2e.cjs` wires the flow
+inventory and offline self-test into normal tests.
+
 ## Related
 
 - [Plugin architecture](architecture.md) — generated bundles and inventory files.

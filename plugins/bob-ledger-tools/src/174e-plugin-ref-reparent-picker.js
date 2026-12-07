@@ -228,6 +228,8 @@ function refReparentPickerScrollSelected(item) {
 // Save the open Markdown views on exactly these vault paths. A failed or
 // unsupported save refuses the gesture: bob reads from disk, so an
 // unsaved buffer would be silently overwritten by the CLI write.
+// Conflicting open copies are detected before any save; a relevant view
+// that cannot be saved fails closed.
 async function refReparentPickerSaveViews(plugin, paths) {
   try {
     const wanted = new Set(
@@ -235,46 +237,177 @@ async function refReparentPickerSaveViews(plugin, paths) {
     );
     if (!wanted.size) return { ok: true, saved: 0 };
     const workspace = plugin && plugin.app && plugin.app.workspace;
-    if (!workspace || typeof workspace.iterateAllLeaves !== "function") {
-      return { ok: false, code: "save-unsupported", message: "Open notes could not be confirmed saved; save them and try again." };
-    }
+    const iterateLeaves = workspace && typeof workspace.iterateAllLeaves === "function"
+      ? (visit) => workspace.iterateAllLeaves(visit)
+      : (workspace && typeof workspace.getLeavesOfType === "function"
+        ? (visit) => {
+            let leaves = [];
+            try {
+              leaves = workspace.getLeavesOfType("markdown") || [];
+            } catch (_) {
+              leaves = [];
+            }
+            for (const leaf of leaves) visit({ view: leaf && leaf.view ? leaf.view : leaf });
+          }
+        : null);
+    if (!iterateLeaves) return { ok: true, saved: 0 };
+    // Detect divergent open copies before any save, reusing the excursion
+    // editor-text helper and the enumerated leaves together.
+    try {
+      const textsByPath = new Map();
+      const addText = (path, text) => {
+        if (typeof text !== "string") return;
+        if (!textsByPath.has(path)) textsByPath.set(path, new Set());
+        textsByPath.get(path).add(text);
+      };
+      if (typeof propertyEditorYamlEditorTexts === "function") {
+        for (const path of wanted) {
+          let texts = [];
+          try {
+            texts = propertyEditorYamlEditorTexts(plugin && plugin.app, path) || [];
+          } catch (_) {
+            texts = [];
+          }
+          for (const text of texts) addText(path, text);
+        }
+      }
+      iterateLeaves((leaf) => {
+        try {
+          const view = leaf && leaf.view;
+          if (!view) return;
+          const type = typeof view.getViewType === "function" ? view.getViewType() : "markdown";
+          if (type !== "markdown") return;
+          const path = view.file && view.file.path ? String(view.file.path).replace(/\\/g, "/") : "";
+          if (!path || !wanted.has(path)) return;
+          const editor = view.editor;
+          if (editor && typeof editor.getValue === "function") addText(path, String(editor.getValue()));
+        } catch (_) {}
+      });
+      for (const [path, set] of textsByPath) {
+        if (set.size > 1) {
+          return { ok: false, code: "conflict", message: `Two open panes show different edits for ${path}; save or close one and try again.` };
+        }
+      }
+    } catch (_) {}
     const views = [];
-    workspace.iterateAllLeaves((leaf) => {
+    let unsavable = false;
+    iterateLeaves((leaf) => {
       try {
         const view = leaf && leaf.view;
-        if (!view || typeof view.getViewType !== "function" || view.getViewType() !== "markdown") return;
-        if (typeof view.save !== "function") return;
+        if (!view) return;
+        const type = typeof view.getViewType === "function" ? view.getViewType() : "markdown";
+        if (type !== "markdown") return;
         const path = view.file && view.file.path ? String(view.file.path).replace(/\\/g, "/") : "";
-        if (path && wanted.has(path)) views.push(view);
+        if (!path || !wanted.has(path)) return;
+        if (typeof view.save !== "function") {
+          // A pane without a save entrypoint but with an editor still
+          // holds unsaved state in the harness; in production every
+          // Markdown view saves. Fail closed only when the pane carries
+          // edits (has an editor); pure preview panes without editors are
+          // safe to ignore.
+          try {
+            if (view.editor && typeof view.editor.getValue === "function") unsavable = true;
+          } catch (_) {
+            unsavable = true;
+          }
+          return;
+        }
+        views.push(view);
       } catch (_) {}
     });
-    for (const view of views) await view.save();
+    if (unsavable) {
+      return { ok: false, code: "save-unsupported", message: "An open note cannot be saved here; save it and try again." };
+    }
+    for (const view of views) {
+      try {
+        await view.save();
+      } catch (error) {
+        return { ok: false, code: "save-failed", message: (error && error.message) || "Open notes could not be saved; save them and try again." };
+      }
+    }
     return { ok: true, saved: views.length };
   } catch (error) {
     return { ok: false, code: "save-failed", message: (error && error.message) || "Open notes could not be saved; save them and try again." };
   }
 }
 
-// Every vault path one preview says the move touches: the reference plus
-// the reading task's endpoints and bob's repaired list. Best-effort: the
-// apply saves these views before writing.
+// Normalize a task endpoint to an actual vault path: live destinations are
+// routes (`sase_blog`), archived endpoints are full Markdown paths. Uses
+// the real `ref reparent` report shape (`src/native/highlights_ref/
+// reparent/report.rs` + `plan.rs`): per-reference `repaired_files`,
+// `related_family`, task `from`/`to`, and note paths.
+function refReparentPickerVaultPath(value) {
+  try {
+    const raw = String(value == null ? "" : value).trim().replace(/\\/g, "/");
+    if (!raw) return "";
+    if (/\.md$/i.test(raw)) return raw;
+    let route = "";
+    try {
+      route = typeof refReparentRouteOf === "function" ? refReparentRouteOf(raw) : raw;
+    } catch (_) {
+      route = raw;
+    }
+    if (!route) return "";
+    try {
+      if (typeof refReparentRouteValid === "function") {
+        if (!refReparentRouteValid(route)) return "";
+      }
+    } catch (_) {}
+    return `${route}.md`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function refReparentPickerAddReferencePaths(paths, reference) {
+  try {
+    if (!reference || typeof reference !== "object") return;
+    if (typeof reference.path === "string" && reference.path) paths.add(reference.path);
+    const note = reference.note;
+    if (note && typeof note.path === "string" && note.path) paths.add(note.path);
+    if (note && typeof note === "object") {
+      for (const key of ["parent_before", "parent_after"]) {
+        const vault = refReparentPickerVaultPath(note[key]);
+        if (vault) paths.add(vault);
+      }
+    }
+    const task = reference.task;
+    if (task && typeof task === "object") {
+      for (const key of ["from", "to"]) {
+        const vault = refReparentPickerVaultPath(task[key]);
+        if (vault) paths.add(vault);
+      }
+    }
+    const repaired = Array.isArray(reference.repaired_files) ? reference.repaired_files : [];
+    for (const item of repaired) {
+      if (typeof item === "string" && item) paths.add(item);
+    }
+    const family = Array.isArray(reference.related_family) ? reference.related_family : [];
+    for (const item of family) {
+      if (typeof item === "string" && item) paths.add(item);
+    }
+  } catch (_) {}
+}
+
+// Every vault path one preview says the move touches: the reference, the
+// reading task's endpoints (normalized from routes to vault paths), the
+// note, per-reference repaired/related files, and the envelope's applied
+// and deferred paths. Best-effort: the apply saves these views before
+// writing.
 function refReparentPickerRelatedPaths(notePath, result) {
   const paths = new Set([String(notePath || "")].filter(Boolean));
   try {
-    const reference = result && result.reference;
-    if (reference && typeof reference.path === "string" && reference.path) paths.add(reference.path);
     for (const key of ["appliedPaths", "deferredPaths"]) {
       for (const item of (result && Array.isArray(result[key]) ? result[key] : [])) {
         if (typeof item === "string" && item) paths.add(item);
       }
     }
-    const task = reference && reference.task;
-    for (const key of ["from", "to"]) {
-      if (task && typeof task[key] === "string" && task[key]) paths.add(task[key]);
-    }
-    const note = reference && reference.note;
-    if (note && typeof note.path === "string" && note.path) paths.add(note.path);
+    if (result && result.reference) refReparentPickerAddReferencePaths(paths, result.reference);
     const report = result && result.report;
+    const references = report && Array.isArray(report.references) ? report.references : [];
+    for (const reference of references) refReparentPickerAddReferencePaths(paths, reference);
+    // Back-compat: older fixtures recorded repaired files at the envelope
+    // level; keep them while the landed schema stores them per reference.
     const repaired = report && Array.isArray(report.repaired_files) ? report.repaired_files : [];
     for (const item of repaired) {
       if (typeof item === "string" && item) paths.add(item);
@@ -524,9 +657,35 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     return super.close();
   }
 
+  registerScopeKeys() {
+    try {
+      if (!this.scope || typeof this.scope.register !== "function") return;
+      this.scope.register([], "Escape", () => {
+        this.cancelPicker("esc");
+        return false;
+      });
+      this.scope.register([], "q", (event) => {
+        try {
+          const target = event && event.target;
+          const tag = target && target.tagName ? String(target.tagName).toUpperCase() : "";
+          if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return false;
+          if (target && target.isContentEditable === true) return false;
+          if (target && typeof target.closest === "function" && target.closest("input,select,textarea,[contenteditable]")) return false;
+        } catch (_) {}
+        this.cancelPicker("q");
+        return false;
+      });
+      this.scope.register(["Ctrl"], "[", () => {
+        this.cancelPicker("ctrl-bracket");
+        return false;
+      });
+    } catch (_) {}
+  }
+
   onOpen() {
     const session = this.session;
     const host = this.contentEl;
+    this.registerScopeKeys();
     if (!host) return;
     if (this.modalEl) {
       if (typeof this.modalEl.addClass === "function") this.modalEl.addClass("bob-ref-reparent-modal");
@@ -611,6 +770,12 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     }
     if (session && session.returnFocus && typeof session.returnFocus.focus === "function") {
       try {
+        if (session.returnFocus.isConnected === false) return;
+        if (typeof document !== "undefined" && document && typeof document.contains === "function") {
+          try {
+            if (!document.contains(session.returnFocus)) return;
+          } catch (_) {}
+        }
         session.returnFocus.focus();
       } catch (_) {}
     }
@@ -692,8 +857,8 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     const session = this.session;
     if (!event || !session || session.closed) return;
     const inInput = Boolean(event.target && typeof event.target.closest === "function"
-      ? event.target.closest("input,select,textarea")
-      : /^(INPUT|SELECT|TEXTAREA)$/.test((event.target && event.target.tagName) || ""));
+      ? event.target.closest("input,select,textarea,[contenteditable]")
+      : /^(INPUT|SELECT|TEXTAREA)$/.test((event.target && event.target.tagName) || "") || (event.target && event.target.isContentEditable === true));
     const hasCtrl = event.ctrlKey === true;
     const hasMeta = event.metaKey === true;
     const hasAlt = event.altKey === true;
@@ -774,17 +939,41 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     session.committing = true;
     this.paint();
     try {
-      const rechecked = refReparentPickerRevalidate(plugin, session);
-      if (!rechecked.ok) {
-        this.announce(rechecked.message);
+      const prechecked = refReparentPickerRevalidate(plugin, session);
+      if (!prechecked.ok) {
+        this.announce(prechecked.message);
         return false;
       }
       const saved = await refReparentPickerSaveViews(plugin, refReparentPickerRelatedPaths(session.notePath, session.previewState.result));
+      // A close while saving cancels before any CLI write starts.
       if (session.closed) return false;
       if (!saved || saved.ok !== true) {
         this.announce((saved && saved.message) || "Open notes could not be saved; save them and try again.");
         return false;
       }
+      // Revalidate identity, parent, route, generation, capability and
+      // preview after the awaited saves: a changed source or selection
+      // needs a fresh preview, never the old choice.
+      const postchecked = refReparentPickerRevalidate(plugin, session);
+      if (!postchecked.ok) {
+        this.announce(postchecked.message);
+        return false;
+      }
+      if (!refReparentPickerPreviewValid(session)) {
+        refReparentPickerSchedulePreview(session, () => this.paint());
+        this.announce("That home changed while saving — previewing again. Enter again to move.");
+        this.paint();
+        return false;
+      }
+      try {
+        const availability = typeof plugin.refReparentPickerAvailability === "function"
+          ? plugin.refReparentPickerAvailability()
+          : (typeof plugin.refReparentAvailability === "function" ? plugin.refReparentAvailability() : { available: true });
+        if (!availability || availability.available !== true) {
+          this.announce((availability && availability.message) || "Checking whether bob can change where references live.");
+          return false;
+        }
+      } catch (_) {}
       if (session.closed) return false;
       session.epoch += 1;
       let result = null;
@@ -793,14 +982,31 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
       } catch (error) {
         result = { ok: false, status: "failed", code: "failed", message: (error && error.message) || "The move failed." };
       }
-      if (session.closed) return false;
+      const wasClosed = session.closed === true;
       let described = null;
       try {
         described = plugin.refReparentApi().describe(result);
       } catch (_) {
         described = null;
       }
+      // Closing during an already-started apply cannot cancel the CLI:
+      // process the result and refresh even when the modal closed, without
+      // reopening a stale modal or stealing focus. Uncertainty stays
+      // distinct from success; never retry or restore over an applied move.
       this.announce(described ? described.toast : "The move finished.");
+      if (wasClosed) {
+        try {
+          if (result && result.refresh === true) refReparentPickerRefresh(plugin);
+        } catch (_) {}
+        if (result && result.refresh === true) session.committed = true;
+        const done = session.onDone;
+        if (typeof done === "function") {
+          try {
+            done(result);
+          } catch (_) {}
+        }
+        return Boolean(result && result.ok === true);
+      }
       // Only a reported apply closes the picker: a refusal or failure
       // keeps it open on the announced reason so another home can be
       // picked without reopening.

@@ -1,0 +1,56 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { test } = require("node:test");
+const runner = require("./obsidian-ref-reparent-acceptance-e2e.cjs");
+const flows = require("./obsidian-ref-reparent-acceptance-e2e-flows.cjs");
+
+test("reparent flows cover every required gesture without stubbing the move", () => {
+  assert.deepEqual([...flows.FLOW_NAMES].sort(), [
+    "delayed-apply-dismissal-and-save-conflicts",
+    "hotkey-moves-reference-task-embed-parent-together",
+    "lives-under-picker-layout-and-consequence",
+    "managed-embed-keeps-pane-and-cursor",
+    "old-binary-and-missing-ledger-never-write",
+    "yaml-offer-enter-moves-each-dismissal-restores",
+  ].sort());
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-ref-reparent-acceptance-e2e-flows.cjs"), "utf8");
+  assert.match(source, /Ctrl\+Shift\+-/);
+  assert.match(source, /managed-embed/);
+  assert.match(source, /Lives under/);
+  assert.match(source, /yaml-offer/i);
+  assert.match(source, /old-binary|missing-ledger/i);
+  assert.match(source, /delayed-apply/i);
+  assert.doesNotMatch(source, /stubExecFile|__seedController/i);
+});
+
+test("reparent runner reuses the Ref Card harness and records live evidence", () => {
+  const source = fs.readFileSync(path.join(__dirname, "obsidian-ref-reparent-acceptance-e2e.cjs"), "utf8");
+  assert.match(source, /obsidian-record-card-e2e\.cjs/);
+  assert.match(source, /obsidian-ref-card-acceptance-e2e\.cjs/);
+  assert.match(source, /isolated profile\/vault/);
+  assert.match(source, /no-console-exceptions/);
+  assert.match(source, /cli-invocations-recorded/);
+  assert.match(source, /BOB_BIN/);
+  assert.match(source, /BOB_CLI_DIR/);
+  assert.match(source, /xvfb-run/);
+  assert.match(source, /visualVerdict: "pending"/);
+});
+
+test("offline self-test runs without launching Obsidian", () => {
+  runner.selfTest();
+  const result = spawnSync(process.execPath, [path.join(__dirname, "obsidian-ref-reparent-acceptance-e2e.cjs"), "--self-test"], {
+    encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /no Obsidian launched/);
+});
+
+test("runner arguments reject missing values and unknown options", () => {
+  assert.equal(runner.parseArgs(["--self-test", "--out", "/tmp/reparent"]).selfTest, true);
+  assert.throws(() => runner.parseArgs(["--out"]), /requires/);
+  assert.throws(() => runner.parseArgs(["--unknown"]), /Unknown argument/);
+});

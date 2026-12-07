@@ -15,7 +15,7 @@ function refFile(path = "ref/papers/attention.md") {
   return { path, basename: path.split("/").pop().replace(/\.md$/i, "") };
 }
 
-function makeApp({ files = [], frontmatterByPath = {}, ledgerApi = undefined } = {}) {
+function makeApp({ files = [], frontmatterByPath = {}, blocksByPath = {}, ledgerApi = undefined } = {}) {
   const plugins = {};
   if (ledgerApi !== undefined) plugins["bob-ledger-tools"] = { api: ledgerApi };
   return {
@@ -24,7 +24,10 @@ function makeApp({ files = [], frontmatterByPath = {}, ledgerApi = undefined } =
       getAbstractFileByPath: (path) => files.find((file) => file.path === path) || null,
     },
     metadataCache: {
-      getFileCache: (file) => ({ frontmatter: (file && frontmatterByPath[file.path]) || {} }),
+      getFileCache: (file) => ({
+        frontmatter: (file && frontmatterByPath[file.path]) || {},
+        ...(file && blocksByPath[file.path] ? { blocks: blocksByPath[file.path] } : {}),
+      }),
     },
     workspace: {},
     plugins: { plugins },
@@ -169,10 +172,30 @@ test("Ctrl+Shift+- without capability shows the reading-task guidance", () => {
   assert.match(notices[notices.length - 1], /Ctrl\+Shift\+M/);
 });
 
-test("Ctrl+Shift+- without the ledger api or on plain notes falls through", () => {
+test("Ctrl+Shift+- without the ledger api consumes with guidance, never the generic writer", () => {
+  notices.length = 0;
   const frontmatterByPath = { "ref/papers/attention.md": { type: "[[ref]]" } };
   const noLedger = makeNavPlugin(makeApp({ files: [refFile()], frontmatterByPath }));
-  assert.equal(noLedger.openRefReparentInsteadOfParentPicker(refFile()), false);
+  assert.equal(noLedger.openRefReparentInsteadOfParentPicker(refFile()), true, "handled: the generic picker stays closed");
+  assert.match(notices[notices.length - 1], /reverted/);
+});
+
+test("Ctrl+Shift+- version skew and failed openers consume with guidance", () => {
+  notices.length = 0;
+  const frontmatterByPath = { "ref/papers/attention.md": { type: "[[ref]]" } };
+  const skewed = availableLedgerApi();
+  skewed.api.openRefReparent.version = 2;
+  const skewedPlugin = makeNavPlugin(makeApp({ files: [refFile()], frontmatterByPath, ledgerApi: skewed.api }));
+  assert.equal(skewedPlugin.openRefReparentInsteadOfParentPicker(refFile()), true);
+  assert.deepEqual(skewed.calls.open, [], "a version skew never dispatches");
+  assert.match(notices[notices.length - 1], /reverted/);
+  const failing = availableLedgerApi();
+  failing.api.openRefReparent = Object.assign(() => null, { version: 1 });
+  const failingPlugin = makeNavPlugin(makeApp({ files: [refFile()], frontmatterByPath, ledgerApi: failing.api }));
+  assert.equal(failingPlugin.openRefReparentInsteadOfParentPicker(refFile()), true, "a failed opener never falls through");
+});
+
+test("Ctrl+Shift+- on plain notes falls through", () => {
   const holder = availableLedgerApi();
   const plain = makeNavPlugin(makeApp({
     files: [{ path: "projects/x.md", basename: "x" }],
@@ -190,6 +213,7 @@ function managedApp(overrides = {}) {
   return makeApp({
     files,
     frontmatterByPath: { "ref/papers/attention.md": { type: "[[ref]]" }, "memory.md": {} },
+    blocksByPath: { "memory.md": { "ref-attention": { line: 3 } } },
     ...overrides,
   });
 }
@@ -236,11 +260,30 @@ test("managed embeds need a resolvable reading task and a ref note", () => {
   const area = makeNavPlugin(makeApp({
     files: [{ path: "areas/x.md", basename: "x" }, { path: "memory.md", basename: "memory" }],
     frontmatterByPath: { "areas/x.md": { type: "[[area]]" } },
+    blocksByPath: { "memory.md": { "ref-x": { line: 1 } } },
     ledgerApi: holder.api,
   }));
   const areaEditor = editorWith("# T\n\n![[memory.md#^ref-x]]\n", 2);
   assert.equal(area.refReparentManagedEmbedAtCursor(areaEditor, { file: { path: "areas/x.md", basename: "x" } }), null);
   assert.deepEqual(holder.calls.open, [], "non-ref notes keep the existing task-move flow");
+});
+
+test("managed embeds fail closed on unrelated and missing block ids", () => {
+  const holder = availableLedgerApi();
+  const app = managedApp({ ledgerApi: holder.api });
+  const plugin = makeNavPlugin(app);
+  const arbitrary = editorWith("# Title\n\n![[memory.md#^arbitrary-non-task]]\n", 2);
+  assert.equal(plugin.refReparentManagedEmbedAtCursor(arbitrary, { file: refFile() }), null, "an arbitrary block never takes the reference path");
+  const missing = editorWith("# Title\n\n![[memory.md#^ref-missing]]\n", 2);
+  assert.equal(plugin.refReparentManagedEmbedAtCursor(missing, { file: refFile() }), null, "a missing block fails closed");
+  const stale = makeNavPlugin(makeApp({
+    files: [refFile(), { path: "memory.md", basename: "memory" }],
+    frontmatterByPath: { "ref/papers/attention.md": { type: "[[ref]]" } },
+    ledgerApi: holder.api,
+  }));
+  const staleEditor = editorWith(REF_BODY, 2);
+  assert.equal(stale.refReparentManagedEmbedAtCursor(staleEditor, { file: refFile() }), null, "stale cache without blocks fails closed");
+  assert.deepEqual(holder.calls.open, [], "nothing spawns on unrelated or stale evidence");
 });
 
 test("managed embeds without capability fall through to the existing flow", () => {

@@ -693,7 +693,18 @@ class BobLedgerToolsPropertyEditorEntrypointsMixin {
           source: typeof latestSource === "string" ? latestSource : "",
           returnFocus: leaf && leaf.view && leaf.view.editor ? leaf.view.editor : null,
         });
-        if (offered && offered.handled === true) offerHandled = true;
+        if (offered && offered.handled === true) {
+          if (offered.ok === true) {
+            // The offer flow accounts for the parent only on success;
+            // failures keep the exact original span for retry.
+            offerHandled = true;
+          } else {
+            try {
+              new Notice(offered.message || "The parent offer failed — fix it and press Done again.");
+            } catch (_) {}
+            return { ok: false, reason: (offered && offered.reason) || "offer-failed", ...(offered && offered.message ? { message: offered.message } : {}) };
+          }
+        }
       }
     } catch (_) {}
     if (typeof this.albumYamlExcursionStillCurrent === "function"

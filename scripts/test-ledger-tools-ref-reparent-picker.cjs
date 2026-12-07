@@ -508,6 +508,77 @@ test("related preview paths join the pre-apply save", () => {
   }
 });
 
+test("related paths normalize live routes and read per-reference repaired files", () => {
+  const result = {
+    ...previewedResult("sase_blog"),
+    reference: {
+      path: "ref/papers/attention.md",
+      task: { from: "reading.md", to: "sase_blog" },
+      note: { path: "ref/papers/attention.md" },
+      repaired_files: ["ref/papers/attention.md", "reading.md"],
+      related_family: ["ref/papers/sibling.md"],
+    },
+    report: {
+      references: [
+        {
+          path: "ref/papers/attention.md",
+          task: { from: "reading.md", to: "sase_blog" },
+          note: { path: "ref/papers/attention.md" },
+          repaired_files: ["extra.md"],
+          related_family: ["ref/papers/other.md"],
+        },
+      ],
+    },
+  };
+  const paths = H.refReparentPickerRelatedPaths("ref/papers/attention.md", result);
+  for (const expected of ["ref/papers/attention.md", "reading.md", "sase_blog.md", "extra.md", "ref/papers/sibling.md", "ref/papers/other.md"]) {
+    assert.ok(paths.includes(expected), expected);
+  }
+  assert.ok(!paths.includes("sase_blog"), "a bare route never leaks without its vault path");
+});
+
+test("conflicting open copies refuse before any save", async () => {
+  const plugin = makePlugin({});
+  const first = {
+    getViewType: () => "markdown",
+    file: { path: "reading.md" },
+    editor: { getValue: () => "one" },
+    save: async () => { throw new Error("must not save on conflict"); },
+  };
+  const second = {
+    getViewType: () => "markdown",
+    file: { path: "reading.md" },
+    editor: { getValue: () => "two" },
+    save: async () => { throw new Error("must not save on conflict"); },
+  };
+  const app = makeApp({ views: [first, second] });
+  Object.assign(plugin.app, app);
+  const saved = await H.refReparentPickerSaveViews(plugin, ["reading.md"]);
+  assert.equal(saved.ok, false);
+  assert.equal(saved.code, "conflict");
+  assert.match(saved.message, /Two open panes/);
+});
+
+test("closing during an already-started apply still refreshes without reopening", async () => {
+  let release = null;
+  const plugin = makePlugin({
+    applyImpl: () => new Promise((resolve) => {
+      release = () => resolve(appliedResult("sase_blog"));
+    }),
+  });
+  const modal = await openPicker(plugin);
+  assert.equal(H.refReparentPickerPreviewValid(modal.session), true);
+  const applying = modal.commitSelection();
+  await flush(2);
+  modal.close();
+  assert.equal(modal.session.closed, true);
+  release();
+  const outcome = await applying;
+  assert.equal(outcome, true, "the deferred apply reports its real outcome");
+  assert.ok(plugin.__pickerCalls.refreshes > 0, "one apply records one refresh even after close");
+  assert.equal(modal.pickerOpen, false, "no stale modal reopens");
+});
+
 // --- Modal keys and focus ---
 
 test("q types in the search field but closes the picker elsewhere", async () => {

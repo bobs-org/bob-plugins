@@ -45,6 +45,7 @@ try {
       refReparentPickerPaintRow,
       refReparentPickerSaveViews,
       refReparentPickerRelatedPaths,
+      refReparentPickerVaultPath,
       refReparentPickerRevalidate,
       refReparentPickerRefresh,
       refReparentPickerCreateSession,

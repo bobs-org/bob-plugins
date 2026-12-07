@@ -201,14 +201,21 @@ class BobNavigationHotkeysRefReparentDispatchMixin {
     }
   }
 
-  // Ctrl+Shift+- on an exact library ref note: the shared picker owns it,
-  // or the capability-absent guidance when bob cannot reparent. Returns
-  // true when handled so the generic parent picker stays closed.
+  // Ctrl+Shift+- on an exact library ref note: the shared picker owns it.
+  // Once an exact reference is detected, a missing/incompatible ledger API,
+  // an unavailable capability, or a failed opener consumes the gesture with
+  // guidance; it never falls through to the generic local parent writer.
+  // Ordinary non-reference parent editing is unchanged (returns false).
   openRefReparentInsteadOfParentPicker(file) {
     try {
       if (!this.isRefLibraryNoteFile(file)) return false;
       const api = lookupNavRefReparentApi(this.app);
-      if (!api) return false;
+      if (!api) {
+        try {
+          new Notice(navRefReparentNoCapabilityNotice());
+        } catch (_) {}
+        return true;
+      }
       let availability = null;
       try {
         availability = api.refReparent.available();
@@ -219,16 +226,62 @@ class BobNavigationHotkeysRefReparentDispatchMixin {
         new Notice(navRefReparentNoCapabilityNotice());
         return true;
       }
-      const opened = api.open(file.path, { source: "hotkey" });
-      return opened !== false && opened != null;
+      let opened = null;
+      try {
+        opened = api.open(file.path, { source: "hotkey" });
+      } catch (_) {
+        opened = null;
+      }
+      if (opened === false || opened == null) {
+        try {
+          new Notice(navRefReparentNoCapabilityNotice());
+        } catch (_) {}
+        return true;
+      }
+      return true;
+    } catch (_) {
+      try {
+        if (this && typeof this.isRefLibraryNoteFile === "function" && file && this.isRefLibraryNoteFile(file)) {
+          try {
+            new Notice(navRefReparentNoCapabilityNotice());
+          } catch (_) {}
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+  }
+
+  // True when the embed block resolves to a reading task: the target file
+  // carries the block in its metadata cache and the block id names a
+  // reading task (`^ref-…`). Missing, version-skewed, or stale evidence
+  // fails closed so an arbitrary embed never takes the reference path.
+  refReparentBlockIsReadingTask(targetFile, blockId) {
+    try {
+      if (!targetFile || typeof blockId !== "string" || !blockId) return false;
+      if (!/^ref-/i.test(blockId)) return false;
+      const cache = this.app && this.app.metadataCache;
+      if (!cache || typeof cache.getFileCache !== "function") return false;
+      let entry = null;
+      try {
+        entry = cache.getFileCache(targetFile);
+      } catch (_) {
+        entry = null;
+      }
+      if (!entry || typeof entry !== "object") return false;
+      const blocks = entry.blocks;
+      if (!blocks || typeof blocks !== "object") return false;
+      if (typeof blocks.has === "function") return blocks.has(blockId);
+      return Object.prototype.hasOwnProperty.call(blocks, blockId);
     } catch (_) {
       return false;
     }
   }
 
   // The managed reading-task embed under the cursor: the ref note's own
-  // managed embed whose link target resolves to a Markdown note. An
-  // arbitrary body embed is never sufficient.
+  // managed embed whose link target resolves to a Markdown note *and* whose
+  // block id resolves to a reading task. An arbitrary body embed — even to
+  // an existing Markdown file — is never sufficient.
   refReparentManagedEmbedAtCursor(editor, view) {
     try {
       const file = (view && view.file) || this.getActiveMarkdownFile();
@@ -251,6 +304,7 @@ class BobNavigationHotkeysRefReparentDispatchMixin {
         resolved = null;
       }
       if (!resolved || (typeof this.isMarkdownFile === "function" && !this.isMarkdownFile(resolved))) return null;
+      if (!this.refReparentBlockIsReadingTask(resolved, parsed.blockId)) return null;
       return { notePath: file.path, target: parsed.target, blockId: parsed.blockId };
     } catch (_) {
       return null;

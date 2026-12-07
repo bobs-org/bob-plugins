@@ -458,6 +458,58 @@ test("unchanged parent and missing baseline never open the offer", async () => {
   assert.deepEqual(skipped, { handled: false });
 });
 
+test("first-ever Done opens the offer without seeded lifecycle state", async () => {
+  const original = noteSource();
+  const changed = noteSource({ parent: 'parent: "[[sase_blog]]"' });
+  const { plugin, path, leaf } = makePlugin({ source: original, changed });
+  delete plugin.refYamlOfferSeq;
+  delete plugin.refYamlOfferActive;
+  const record = {
+    notePath: path,
+    parentBaseline: H.refYamlCaptureParentBaseline({
+      path, source: original, report: ownedReport(), frontmatter: { type: "[[ref]]" },
+    }),
+  };
+  const pending = plugin.propertyEditorYamlOfferAfterDone(leaf, record, { source: changed });
+  await flush();
+  const modal = plugin.refYamlOfferActive;
+  assert.ok(modal && modal.offerOpen, "real setup opens the modal on first Done");
+  pressKey(modal, "Escape");
+  const result = await pending;
+  assert.equal(result.action, "put-back");
+});
+
+test("a deferred apply plus dismissal never restores over the move", async () => {
+  const original = noteSource();
+  const changed = noteSource({ parent: 'parent: "[[sase_blog]]"' });
+  let release = null;
+  const { plugin, path, leaf, vault } = makePlugin({
+    source: original,
+    changed,
+    applyImpl: () => new Promise((resolve) => {
+      release = () => resolve({ ok: true, status: "applied", refresh: true, nothingWritten: false, message: "moved" });
+    }),
+  });
+  const record = {
+    notePath: path,
+    parentBaseline: H.refYamlCaptureParentBaseline({
+      path, source: original, report: ownedReport(), frontmatter: { type: "[[ref]]" },
+    }),
+  };
+  const pending = plugin.propertyEditorYamlOfferAfterDone(leaf, record, { source: changed });
+  await flush();
+  const modal = plugin.refYamlOfferActive;
+  pressKey(modal, "Enter");
+  await flush(4);
+  pressKey(modal, "Escape");
+  await flush(2);
+  assert.equal(modal.settled, false, "dismissal during commit never settles as put-back");
+  release();
+  const result = await pending;
+  assert.equal(result.action, "moved");
+  assert.match(vault.files.get(path), /sase_blog/, "no stale restore runs over the applied move");
+});
+
 test("repeated Done and double Enter share one offer and apply once", async () => {
   const original = noteSource();
   const changed = noteSource({ parent: 'parent: "[[sase_blog]]"' });

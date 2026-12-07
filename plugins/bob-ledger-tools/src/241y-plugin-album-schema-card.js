@@ -565,6 +565,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
       return { ok: false, code: "not-previewed", message: "Enter is inert until a current preview succeeds." };
     }
     this.schemaClearEnterLatch();
+    this.schemaTrackSyncState = null;
     const result = await this.session.apply();
     this.sessionState = this.session.getState();
     if (result?.ok && result.changed) {
@@ -575,6 +576,9 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     }
     const state = this.schemaPlugin?.albumReportState?.();
     if (state) this.schemaAlbumState(state);
+    if (result?.ok && result.changed) {
+      await this.schemaFollowTrackConsequences?.(result.report);
+    }
     if (this.sessionState.refusal?.kind === "stale") void this.schemaRefreshAfterStale();
     this.paintSchemaCard("body");
     return result;
@@ -947,10 +951,14 @@ class BobLedgerToolsAlbumSchemaCardMixin {
       plugin: this,
     });
     const field = options && typeof options.field === "string" ? options.field : "";
+    const choice = options && typeof options.choice === "string" ? options.choice : "";
     if (field) {
       try {
         const targets = typeof modal.schemaTargets === "function" ? modal.schemaTargets() : [];
-        const want = `field:${field}`;
+        const choiceKey = choice ? "choice:" + field + ":" + choice : "";
+        const fieldKey = "field:" + field;
+        const want = choiceKey && targets.some((target) => target && target.key === choiceKey)
+          ? choiceKey : fieldKey;
         if (targets.some((target) => target && target.key === want)) {
           modal.selectedKey = want;
           modal.selectedIndex = Math.max(0, targets.findIndex((target) => target && target.key === want));

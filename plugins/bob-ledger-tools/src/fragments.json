@@ -348,6 +348,7 @@
   "241yj-plugin-album-schema-outline.js",
   "241yk-plugin-album-schema-subtrack-stages.js",
   "241yl-plugin-album-schema-structure.js",
+  "241ym-plugin-album-schema-track-sync.js",
   "242f-plugin-emoji-slot-model.js",
   "242g-plugin-emoji-slot-dom.js",
   "242h-plugin-bank-emoji-slot.js",

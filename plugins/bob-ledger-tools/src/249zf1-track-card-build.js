@@ -434,11 +434,12 @@ class BobLedgerToolsTrackCardBuildMixin {
         try { new Notice("Could not open the Schema Card."); } catch (_) {}
         return { ok: false, reason: "missing track" };
       }
+      const choice = String(model?.value || "").trim();
       if (typeof this.openAlbumSchemaEntry === "function") {
-        return await this.openAlbumSchemaEntry({ filePath: albumPath, field });
+        return await this.openAlbumSchemaEntry({ filePath: albumPath, field, choice });
       }
       if (typeof this.openAlbumSchemaCard === "function") {
-        return await this.openAlbumSchemaCard(null, albumPath, { field });
+        return await this.openAlbumSchemaCard(null, albumPath, { field, choice });
       }
     } catch (_) {}
     try { new Notice("Could not open the Schema Card."); } catch (_) {}

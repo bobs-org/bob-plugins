@@ -251,6 +251,196 @@ test("record field entry survives the host modal's initial focus and preserves C
   }
 });
 
+test("Schema Card opens on a track choice and falls back to its field when the choice is gone", () => {
+  const { plugin, model } = openCard();
+  const selected = plugin.openAlbumSchemaCard(model, "eat.md", {
+    field: "status",
+    choice: "to_try",
+  }).modal;
+  assert.equal(selected.selectedKey, "choice:status:to_try");
+  selected.close();
+  const missing = plugin.openAlbumSchemaCard(model, "eat.md", {
+    field: "status",
+    choice: "removed",
+  }).modal;
+  assert.equal(missing.selectedKey, "field:status");
+  missing.close();
+});
+
+test("a Track entrypoint forwards its stored field and choice to the Schema Card", async () => {
+  const { plugin, model } = openCard();
+  const albumFile = { path: "eat.md" };
+  const target = helpers.albumResolveSchemaTargetForFile("eat/tracks/status/to_try.md", {
+    frontmatter: {
+      type: "[[track]]",
+      album: "[[eat]]",
+      track_field: "status",
+      track_value: "to_try",
+    },
+    metadataCache: { getFirstLinkpathDest: () => albumFile },
+    vault: { getAbstractFileByPath: (path) => path === "eat.md" ? albumFile : null },
+    report: plugin.albumReportState().report,
+  });
+  assert.equal(target.kind, "track");
+  assert.equal(target.field, "status");
+  assert.equal(target.choice, "to_try");
+  plugin.albumSchemaEntryTargetForFile = () => target;
+  plugin.albumHeaderModelFor = () => model;
+  let opened;
+  plugin.openAlbumSchemaCard = (...args) => { opened = args; return { ok: true }; };
+  await plugin.openAlbumSchemaEntry({ filePath: "eat/tracks/status/to_try.md" });
+  assert.deepEqual(opened, [model, "eat.md", { field: "status", choice: "to_try" }]);
+});
+
+test("track consequences report refresh, held pages, and a sync-only retry", async () => {
+  const consequence = helpers.albumSchemaTrackConsequence({
+    tracks: [{
+      field: "status",
+      moves: [{ from: "eat/tracks/status/to_try.md", to: "eat/tracks/status/loved/to_try.md" }],
+      rewrites: ["eat/tracks/status/loved.md"],
+    }],
+  });
+  assert.deepEqual(consequence, {
+    moves: [{ from: "eat/tracks/status/to_try.md", to: "eat/tracks/status/loved/to_try.md" }],
+    rewrites: ["eat/tracks/status/loved.md"],
+  });
+  assert.equal(helpers.albumSchemaTrackConsequence({ tracks: [] }), null);
+
+  const refreshed = {
+    ok: true,
+    refreshed: {
+      stale: false,
+      report: {
+        albums: [{
+          path: "eat.md",
+          tracks: {
+            state: "current",
+            items: [{ path: "eat/tracks/status/loved.md", state: "current" }],
+            orphans: [],
+          },
+        }],
+      },
+    },
+  };
+  const fresh = helpers.albumSchemaTrackSyncAssessment(refreshed, "eat.md", consequence);
+  assert.equal(fresh.kind, "refreshed");
+  assert.equal(fresh.moved, 1);
+  assert.equal(helpers.albumSchemaTrackSyncStatusText(fresh), "Saved · tracks refreshed · 1 page moved");
+
+  const held = helpers.albumSchemaTrackSyncAssessment({
+    ...refreshed,
+    refreshed: {
+      ...refreshed.refreshed,
+      report: {
+        albums: [{
+          path: "eat.md",
+          tracks: {
+            state: "stale",
+            items: [{ path: "eat/tracks/status/loved.md", state: "edited" }],
+            orphans: [{ path: "eat/tracks/status/to_try.md", bob_written: true }],
+          },
+        }],
+      },
+    },
+  }, "eat.md", consequence);
+  assert.equal(held.kind, "held");
+  assert.deepEqual(held.heldPaths, ["eat/tracks/status/to_try.md", "eat/tracks/status/loved.md"]);
+  assert.equal(helpers.albumSchemaTrackSyncStatusText(held), "Saved · 2 tracks held — edited by hand");
+  assert.equal(helpers.albumSchemaTrackSyncStatusText({ kind: "failed" }), "Saved · tracks could not refresh");
+
+  const { plugin, modal } = openCard();
+  let mutations = 0;
+  let syncs = 0;
+  modal.session.apply = async () => { mutations += 1; return { ok: true, changed: true }; };
+  plugin.apiAlbumSync = async (options) => {
+    syncs += 1;
+    assert.deepEqual(options, { automatic: true });
+    return {
+      ok: true,
+      refreshed: {
+        stale: false,
+        report: { albums: [{ path: "eat.md", tracks: { state: "current", items: [], orphans: [] } }] },
+      },
+    };
+  };
+  modal.schemaTrackSyncState = { kind: "failed", moves: [], rewrites: [] };
+  await modal.schemaRetryTrackSync();
+  assert.equal(syncs, 1);
+  assert.equal(mutations, 0, "Retry sync never replays the schema mutation");
+  assert.equal(modal.schemaTrackSyncState.kind, "refreshed");
+
+  const movedTo = { path: "eat/tracks/status/loved/to_try.md" };
+  const followed = [];
+  const matchingLeaf = {
+    view: { file: { path: "eat/tracks/status/to_try.md" } },
+    openFile: async (file) => followed.push(file.path),
+  };
+  const otherLeaf = {
+    view: { file: { path: "eat/tracks/status/skip.md" } },
+    openFile: async (file) => followed.push("wrong:" + file.path),
+  };
+  plugin.app.workspace.getLeavesOfType = () => [matchingLeaf, otherLeaf];
+  plugin.app.vault.getAbstractFileByPath = (path) => path === movedTo.path ? movedTo : null;
+  await modal.schemaFollowMovedTrackPages([{
+    from: "eat/tracks/status/to_try.md",
+    to: movedTo.path,
+  }]);
+  assert.deepEqual(followed, [movedTo.path]);
+
+  TestNotice.messages.length = 0;
+  let repainted = false;
+  modal.paintSchemaCard = () => { repainted = true; };
+  modal.schemaTrackSyncState = { kind: "failed" };
+  plugin.albumSchemaCardModal = null;
+  modal.schemaAnnounceTrackSyncOutcome();
+  assert.equal(repainted, false);
+  assert.deepEqual(TestNotice.messages, ["Saved · tracks could not refresh"]);
+  modal.close();
+});
+
+test("a successful schema apply requests album sync for its track consequence", async () => {
+  const { plugin, modal } = openCard();
+  const calls = [];
+  modal.session = {
+    getState: () => ({ status: "browsing", canApply: true }),
+    noteGenerationChanged: () => {},
+    apply: async () => ({
+      ok: true,
+      changed: true,
+      report: {
+        tracks: [{
+          moves: [{ from: "eat/tracks/status/to_try.md", to: "eat/tracks/status/skip/to_try.md" }],
+          rewrites: ["eat/tracks/status/skip.md"],
+        }],
+      },
+    }),
+  };
+  plugin.apiAlbumSync = async (options) => {
+    calls.push(options);
+    return {
+      ok: true,
+      refreshed: {
+        stale: false,
+        report: {
+          albums: [{
+            path: "eat.md",
+            tracks: {
+              state: "current",
+              items: [],
+              orphans: [],
+            },
+          }],
+        },
+      },
+    };
+  };
+  const result = await modal.schemaApplyCurrentPreview();
+  assert.equal(result.changed, true);
+  assert.deepEqual(calls, [{ automatic: true }]);
+  assert.equal(modal.schemaTrackSyncState.kind, "refreshed");
+  modal.close();
+});
+
 test("selection and session paints keep body and stage input nodes", async () => {
   const { modal, plugin } = openCard();
   const field = modal.contentEl.querySelector('[data-target-key="field:status"]');

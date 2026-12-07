@@ -136,6 +136,35 @@ function cabinetTracksReportContext(plugin, path) {
   };
 }
 
+function cabinetTracksCanAddSubtrack(plugin, entry, current) {
+  try {
+    if (!plugin || !current || typeof plugin.albumHeaderDesktop !== "function"
+      || plugin.albumHeaderDesktop() !== true) return false;
+    const reportState = typeof plugin.albumReportState === "function" ? plugin.albumReportState() : null;
+    const report = reportState && reportState.report;
+    if (!report || reportState.stale === true || reportState.unavailable === true || reportState.refreshing === true) return false;
+    if (!Array.isArray(report.capabilities) || !report.capabilities.includes("album_subtracks_v1")) return false;
+    if (typeof plugin.albumHeaderModelFor !== "function" || typeof plugin.openAlbumSchemaCard !== "function") return false;
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks || tracks.state === "held") return false;
+    const trackField = (Array.isArray(tracks.fields) ? tracks.fields : [])
+      .find((field) => field && field.key === current.field);
+    if (!trackField || trackField.list !== false || trackField.held === true) return false;
+    const schemaField = (Array.isArray(entry.fields) ? entry.fields : [])
+      .find((field) => field && field.key === current.field);
+    if (!schemaField || !["choice", "choices"].includes(String(schemaField.kind || "")) || schemaField.list === true) return false;
+    const item = albumTrackItemForKey(entry, current.field, current.value);
+    if (!item || !item.path) return false;
+    const parts = [current.stem, "tracks", current.field, ...(current.ancestors || []), current.value];
+    const expected = parts.join("/") + ".md";
+    const normalize = (value) => typeof albumHeaderPath === "function" ? albumHeaderPath(value) : String(value || "").replace(/\\/g, "/");
+    if (normalize(item.path) !== normalize(expected)) return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function cabinetTracksReportMeta(plugin) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
@@ -422,6 +451,10 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
           const built = cabinetTracksTreeNode(plugin, doc, child, current, sourcePath, depth + 1, album);
           if (built) nested.appendChild(built);
         }
+        if (isCurrent && cabinetTracksCanAddSubtrack(plugin, album, current)) {
+          const ghost = cabinetTracksSubtrackGhost(plugin, doc, album, current);
+          if (ghost) nested.appendChild(ghost);
+        }
         details.appendChild(nested);
       }
       listItem.appendChild(details);
@@ -434,8 +467,51 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
         link.appendChild(tally);
       }
       listItem.appendChild(link);
+      if (isCurrent && cabinetTracksCanAddSubtrack(plugin, album, current)) {
+        const nested = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-tree");
+        const ghost = cabinetTracksSubtrackGhost(plugin, doc, album, current);
+        if (nested && ghost) {
+          nested.appendChild(ghost);
+          listItem.appendChild(nested);
+        }
+      }
     }
     return listItem;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetTracksSubtrackGhost(plugin, doc, album, current) {
+  try {
+    const row = cabinetTracksEl(doc, "li", "bob-cabinet-tracks-subtrack-row");
+    const button = cabinetTracksEl(doc, "button", "bob-cabinet-tracks-subtrack");
+    if (!row || !button) return null;
+    button.setAttribute("type", "button");
+    button.setAttribute("aria-label", "Add subtrack under " + current.value);
+    button.setAttribute("title", "Add a subtrack under this track");
+    cabinetTracksSetText(button, "＋ subtrack");
+    button.addEventListener?.("click", (event) => {
+      try { event?.preventDefault?.(); event?.stopPropagation?.(); } catch (_) {}
+      try {
+        const model = plugin.albumHeaderModelFor(album.path);
+        if (!model) return;
+        const opened = plugin.openAlbumSchemaCard(model, album.path, {
+          field: current.field,
+          choice: current.value,
+        });
+        const modal = opened && opened.modal;
+        const key = "choice:" + current.field + ":" + current.value;
+        if (!modal) return;
+        modal.schemaSelect?.(key);
+        const started = modal.schemaStartAddSubtrack?.(key, event);
+        if (started !== true) {
+          try { new Notice("Could not start Add subtrack — refresh the album and retry."); } catch (_) {}
+        }
+      } catch (_) {}
+    });
+    row.appendChild(button);
+    return row;
   } catch (_) {
     return null;
   }

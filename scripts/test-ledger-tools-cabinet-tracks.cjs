@@ -321,6 +321,81 @@ test("a Track Card Tracks cabinet renders a nested choice tree with its current 
   assert.deepEqual(opened, [{ target: "eat/tracks/status/root/branch/deep.md", source: "eat/tracks/status/root/branch/deep.md" }]);
 });
 
+test("a Track Card Tracks cabinet offers a desktop subtrack ghost only for a capable outline", () => {
+  const entry = trackEntry();
+  const selected = [];
+  const started = [];
+  const modal = {
+    schemaSelect: (key) => selected.push(key),
+    schemaStartAddSubtrack: (key) => { started.push(key); return true; },
+  };
+  const plugin = trackPlugin(entry, {
+    albumHeaderDesktop: () => true,
+    albumHeaderModelFor: (path) => ({ path }),
+    openAlbumSchemaCard: (model, path, options) => {
+      assert.equal(model.path, "eat.md");
+      assert.equal(path, "eat.md");
+      assert.deepEqual(options, { field: "status", choice: "loved" });
+      return { ok: true, modal };
+    },
+  });
+  plugin.albumReportState = () => ({
+    report: {
+      ...trackReport(entry),
+      capabilities: ["record_values_v1", "album_tracks_v1", "album_subtracks_v1"],
+    },
+    stale: false,
+    reportGeneration: 7,
+  });
+  const doc = new Document();
+  const container = doc.createElement("div");
+  H.cabinetTracksBuildBody(plugin, {
+    doc,
+    path: "eat/tracks/status/loved.md",
+    container,
+  });
+  const ghost = container.querySelector("button.bob-cabinet-tracks-subtrack");
+  assert.ok(ghost);
+  assert.equal(ghost.textContent, "＋ subtrack");
+  ghost.fire("click");
+  assert.deepEqual(selected, ["choice:status:loved"]);
+  assert.deepEqual(started, ["choice:status:loved"]);
+
+  const mobile = trackPlugin(entry, {
+    albumHeaderDesktop: () => false,
+    albumHeaderModelFor: () => ({}),
+    openAlbumSchemaCard: () => ({ modal }),
+  });
+  mobile.albumReportState = plugin.albumReportState;
+  const mobileContainer = doc.createElement("div");
+  H.cabinetTracksBuildBody(mobile, {
+    doc,
+    path: "eat/tracks/status/loved.md",
+    container: mobileContainer,
+  });
+  assert.equal(mobileContainer.querySelector("button.bob-cabinet-tracks-subtrack"), null);
+
+  const held = trackEntry();
+  held.tracks.fields[0].held = true;
+  const heldPlugin = trackPlugin(held, {
+    albumHeaderDesktop: () => true,
+    albumHeaderModelFor: () => ({}),
+    openAlbumSchemaCard: () => ({ modal }),
+  });
+  heldPlugin.albumReportState = () => ({
+    report: { ...trackReport(held), capabilities: ["album_subtracks_v1"] },
+    stale: false,
+    reportGeneration: 7,
+  });
+  const heldContainer = doc.createElement("div");
+  H.cabinetTracksBuildBody(heldPlugin, {
+    doc,
+    path: "eat/tracks/status/loved.md",
+    container: heldContainer,
+  });
+  assert.equal(heldContainer.querySelector("button.bob-cabinet-tracks-subtrack"), null);
+});
+
 test("tracks cabinet body mutes empty values and teaches when off", () => {
   const doc = new Document();
   const entry = trackEntry();

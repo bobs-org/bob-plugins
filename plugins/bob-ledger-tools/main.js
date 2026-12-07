@@ -91988,7 +91988,14 @@ function albumResolveSchemaTargetForFile(filePath, context = {}) {
         message: `${stem || "This track"}'s album ${albumStem || resolvedPath} is not an album — run Sync albums and retry.`,
       };
     }
-    return { ok: true, kind: "track", albumPath: resolvedPath, filePath: normalized };
+    return {
+      ok: true,
+      kind: "track",
+      albumPath: resolvedPath,
+      filePath: normalized,
+      field: typeof frontmatter.track_field === "string" ? frontmatter.track_field.trim() : "",
+      choice: typeof frontmatter.track_value === "string" ? frontmatter.track_value.trim() : "",
+    };
   }
   return {
     ok: false, reason: "not-album-or-record", kind,
@@ -92100,8 +92107,14 @@ class BobLedgerToolsAlbumEntryMixin {
       return { ok: false, reason: "unavailable", albumPath: target.albumPath };
     }
     try {
-      const field = typeof options.field === "string" ? options.field : "";
-      return this.openAlbumSchemaCard(model, target.albumPath, field ? { field } : {});
+      const field = typeof options.field === "string" && options.field.trim()
+        ? options.field.trim() : String(target.field || "");
+      const choice = typeof options.choice === "string" && options.choice.trim()
+        ? options.choice.trim() : String(target.choice || "");
+      const selection = {};
+      if (field) selection.field = field;
+      if (choice) selection.choice = choice;
+      return this.openAlbumSchemaCard(model, target.albumPath, selection);
     } catch (error) {
       try { new Notice("Could not open the Schema Card."); } catch (_) {}
       return { ok: false, reason: "open-failed", albumPath: target.albumPath };
@@ -141321,11 +141334,12 @@ class BobLedgerToolsTrackCardBuildMixin {
         try { new Notice("Could not open the Schema Card."); } catch (_) {}
         return { ok: false, reason: "missing track" };
       }
+      const choice = String(model?.value || "").trim();
       if (typeof this.openAlbumSchemaEntry === "function") {
-        return await this.openAlbumSchemaEntry({ filePath: albumPath, field });
+        return await this.openAlbumSchemaEntry({ filePath: albumPath, field, choice });
       }
       if (typeof this.openAlbumSchemaCard === "function") {
-        return await this.openAlbumSchemaCard(null, albumPath, { field });
+        return await this.openAlbumSchemaCard(null, albumPath, { field, choice });
       }
     } catch (_) {}
     try { new Notice("Could not open the Schema Card."); } catch (_) {}
@@ -149393,6 +149407,35 @@ function cabinetTracksReportContext(plugin, path) {
   };
 }
 
+function cabinetTracksCanAddSubtrack(plugin, entry, current) {
+  try {
+    if (!plugin || !current || typeof plugin.albumHeaderDesktop !== "function"
+      || plugin.albumHeaderDesktop() !== true) return false;
+    const reportState = typeof plugin.albumReportState === "function" ? plugin.albumReportState() : null;
+    const report = reportState && reportState.report;
+    if (!report || reportState.stale === true || reportState.unavailable === true || reportState.refreshing === true) return false;
+    if (!Array.isArray(report.capabilities) || !report.capabilities.includes("album_subtracks_v1")) return false;
+    if (typeof plugin.albumHeaderModelFor !== "function" || typeof plugin.openAlbumSchemaCard !== "function") return false;
+    const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
+    if (!tracks || tracks.state === "held") return false;
+    const trackField = (Array.isArray(tracks.fields) ? tracks.fields : [])
+      .find((field) => field && field.key === current.field);
+    if (!trackField || trackField.list !== false || trackField.held === true) return false;
+    const schemaField = (Array.isArray(entry.fields) ? entry.fields : [])
+      .find((field) => field && field.key === current.field);
+    if (!schemaField || !["choice", "choices"].includes(String(schemaField.kind || "")) || schemaField.list === true) return false;
+    const item = albumTrackItemForKey(entry, current.field, current.value);
+    if (!item || !item.path) return false;
+    const parts = [current.stem, "tracks", current.field, ...(current.ancestors || []), current.value];
+    const expected = parts.join("/") + ".md";
+    const normalize = (value) => typeof albumHeaderPath === "function" ? albumHeaderPath(value) : String(value || "").replace(/\\/g, "/");
+    if (normalize(item.path) !== normalize(expected)) return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function cabinetTracksReportMeta(plugin) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
@@ -149679,6 +149722,10 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
           const built = cabinetTracksTreeNode(plugin, doc, child, current, sourcePath, depth + 1, album);
           if (built) nested.appendChild(built);
         }
+        if (isCurrent && cabinetTracksCanAddSubtrack(plugin, album, current)) {
+          const ghost = cabinetTracksSubtrackGhost(plugin, doc, album, current);
+          if (ghost) nested.appendChild(ghost);
+        }
         details.appendChild(nested);
       }
       listItem.appendChild(details);
@@ -149691,8 +149738,51 @@ function cabinetTracksTreeNode(plugin, doc, node, current, sourcePath, depth = 0
         link.appendChild(tally);
       }
       listItem.appendChild(link);
+      if (isCurrent && cabinetTracksCanAddSubtrack(plugin, album, current)) {
+        const nested = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-tree");
+        const ghost = cabinetTracksSubtrackGhost(plugin, doc, album, current);
+        if (nested && ghost) {
+          nested.appendChild(ghost);
+          listItem.appendChild(nested);
+        }
+      }
     }
     return listItem;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetTracksSubtrackGhost(plugin, doc, album, current) {
+  try {
+    const row = cabinetTracksEl(doc, "li", "bob-cabinet-tracks-subtrack-row");
+    const button = cabinetTracksEl(doc, "button", "bob-cabinet-tracks-subtrack");
+    if (!row || !button) return null;
+    button.setAttribute("type", "button");
+    button.setAttribute("aria-label", "Add subtrack under " + current.value);
+    button.setAttribute("title", "Add a subtrack under this track");
+    cabinetTracksSetText(button, "＋ subtrack");
+    button.addEventListener?.("click", (event) => {
+      try { event?.preventDefault?.(); event?.stopPropagation?.(); } catch (_) {}
+      try {
+        const model = plugin.albumHeaderModelFor(album.path);
+        if (!model) return;
+        const opened = plugin.openAlbumSchemaCard(model, album.path, {
+          field: current.field,
+          choice: current.value,
+        });
+        const modal = opened && opened.modal;
+        const key = "choice:" + current.field + ":" + current.value;
+        if (!modal) return;
+        modal.schemaSelect?.(key);
+        const started = modal.schemaStartAddSubtrack?.(key, event);
+        if (started !== true) {
+          try { new Notice("Could not start Add subtrack — refresh the album and retry."); } catch (_) {}
+        }
+      } catch (_) {}
+    });
+    row.appendChild(button);
+    return row;
   } catch (_) {
     return null;
   }
@@ -153662,6 +153752,23 @@ function albumSchemaCardPaintStatus(card, options, doc) {
     const pending = options.arrange.pendingText || "Saving…";
     notebookSetText(host, `Saving… · ${pending}`);
     filled = true;
+  } else if (card?.schemaTrackSyncState?.kind) {
+    const syncState = card.schemaTrackSyncState;
+    notebookSetText(host, albumSchemaTrackSyncStatusText(syncState));
+    filled = true;
+    if (syncState.kind === "failed") {
+      albumSchemaCardButton(doc, host, "Retry sync", {
+        action: "retry-track-sync",
+        className: "bob-album-schema-action",
+        ariaLabel: "Retry tracks sync",
+      });
+    } else if (syncState.kind === "held") {
+      albumSchemaCardButton(doc, host, "Open", {
+        action: "open-held-track",
+        className: "bob-album-schema-action",
+        ariaLabel: "Open the track edited by hand",
+      });
+    }
   } else if (options?.arrange?.savedFlash && !report && !state.refusal) {
     notebookSetText(host, "Saved · u undo");
     filled = true;
@@ -154612,6 +154719,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
       return { ok: false, code: "not-previewed", message: "Enter is inert until a current preview succeeds." };
     }
     this.schemaClearEnterLatch();
+    this.schemaTrackSyncState = null;
     const result = await this.session.apply();
     this.sessionState = this.session.getState();
     if (result?.ok && result.changed) {
@@ -154622,6 +154730,9 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     }
     const state = this.schemaPlugin?.albumReportState?.();
     if (state) this.schemaAlbumState(state);
+    if (result?.ok && result.changed) {
+      await this.schemaFollowTrackConsequences?.(result.report);
+    }
     if (this.sessionState.refusal?.kind === "stale") void this.schemaRefreshAfterStale();
     this.paintSchemaCard("body");
     return result;
@@ -154994,10 +155105,14 @@ class BobLedgerToolsAlbumSchemaCardMixin {
       plugin: this,
     });
     const field = options && typeof options.field === "string" ? options.field : "";
+    const choice = options && typeof options.choice === "string" ? options.choice : "";
     if (field) {
       try {
         const targets = typeof modal.schemaTargets === "function" ? modal.schemaTargets() : [];
-        const want = `field:${field}`;
+        const choiceKey = choice ? "choice:" + field + ":" + choice : "";
+        const fieldKey = "field:" + field;
+        const want = choiceKey && targets.some((target) => target && target.key === choiceKey)
+          ? choiceKey : fieldKey;
         if (targets.some((target) => target && target.key === want)) {
           modal.selectedKey = want;
           modal.selectedIndex = Math.max(0, targets.findIndex((target) => target && target.key === want));
@@ -161251,6 +161366,210 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       } catch (_) {}
     };
   } catch (_) {}
+})();
+// ---- src/241ym-plugin-album-schema-track-sync.js ----
+// Track projection follow-through for the album Schema Card. The schema
+// writer remains the only writer of album data; this asks the existing
+// single-flight album sync to refresh stored Track pages after a consequence.
+function albumSchemaTrackPathKey(path) {
+  try {
+    const text = String(path || "").trim();
+    if (!text) return "";
+    return typeof albumHeaderPath === "function" ? albumHeaderPath(text) : text.replace(/\\/g, "/");
+  } catch (_) {
+    return "";
+  }
+}
+
+function albumSchemaTrackConsequence(report) {
+  try {
+    const entries = Array.isArray(report?.tracks) ? report.tracks : [];
+    if (!entries.length) return null;
+    const moves = [];
+    const rewrites = [];
+    for (const entry of entries) {
+      for (const move of Array.isArray(entry?.moves) ? entry.moves : []) {
+        const from = albumSchemaTrackPathKey(move?.from);
+        const to = albumSchemaTrackPathKey(move?.to);
+        if (from && to && from !== to) moves.push({ from, to });
+      }
+      for (const path of Array.isArray(entry?.rewrites) ? entry.rewrites : []) {
+        const key = albumSchemaTrackPathKey(path);
+        if (key) rewrites.push(key);
+      }
+    }
+    const uniqueMoves = [];
+    const seenMoves = new Set();
+    for (const move of moves) {
+      const key = move.from + "\u0000" + move.to;
+      if (seenMoves.has(key)) continue;
+      seenMoves.add(key);
+      uniqueMoves.push(move);
+    }
+    return {
+      moves: uniqueMoves,
+      rewrites: [...new Set(rewrites)],
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function albumSchemaTrackSyncAssessment(result, albumPath, consequence = {}) {
+  const failed = { kind: "failed", moved: 0, heldPaths: [], movedMoves: [] };
+  try {
+    const refreshed = result && result.refreshed;
+    if (!result || result.ok !== true || !refreshed || !refreshed.report
+      || refreshed.stale === true || refreshed.unavailable === true) return failed;
+    const entry = albumSchemaEntryReportAlbum(refreshed.report, albumPath);
+    const tracks = entry && entry.tracks;
+    if (!tracks || typeof tracks !== "object" || tracks.state === "held") return failed;
+    const orphans = new Set((Array.isArray(tracks.orphans) ? tracks.orphans : [])
+      .map((item) => albumSchemaTrackPathKey(item && item.path)).filter(Boolean));
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    const edited = new Set(items.filter((item) => item && item.state === "edited")
+      .map((item) => albumSchemaTrackPathKey(item.path)).filter(Boolean));
+    const moves = Array.isArray(consequence.moves) ? consequence.moves : [];
+    const rewrites = Array.isArray(consequence.rewrites) ? consequence.rewrites : [];
+    const heldPaths = [];
+    const held = new Set();
+    const affected = [
+      ...moves.map((move) => albumSchemaTrackPathKey(move && move.from)),
+      ...rewrites.map(albumSchemaTrackPathKey),
+    ];
+    for (const path of affected) {
+      if (!path || held.has(path)) continue;
+      if (orphans.has(path) || edited.has(path)) {
+        held.add(path);
+        heldPaths.push(path);
+      }
+    }
+    const movedMoves = moves.filter((move) => move && !held.has(albumSchemaTrackPathKey(move.from)));
+    return {
+      kind: heldPaths.length ? "held" : "refreshed",
+      moved: movedMoves.length,
+      heldPaths,
+      movedMoves,
+    };
+  } catch (_) {
+    return failed;
+  }
+}
+
+function albumSchemaTrackSyncStatusText(state) {
+  if (state?.kind === "refreshing") return "Saved · refreshing tracks…";
+  if (state?.kind === "failed") return "Saved · tracks could not refresh";
+  if (state?.kind === "held") {
+    const count = Array.isArray(state.heldPaths) ? state.heldPaths.length : 0;
+    return "Saved · " + count + " track" + (count === 1 ? "" : "s") + " held — edited by hand";
+  }
+  if (state?.kind === "refreshed") {
+    const count = Number.isInteger(state.moved) ? state.moved : 0;
+    return "Saved · tracks refreshed · " + count + " page" + (count === 1 ? "" : "s") + " moved";
+  }
+  return "";
+}
+
+Object.assign(AlbumSchemaCardModal.prototype, {
+  async schemaFollowTrackConsequences(report) {
+    const consequence = albumSchemaTrackConsequence(report);
+    if (!consequence) return false;
+    this.schemaTrackSyncState = { kind: "refreshing", ...consequence };
+    try { this.paintSchemaCard("session"); } catch (_) {}
+    await this.schemaRunTrackSync();
+    return true;
+  },
+
+  async schemaRunTrackSync() {
+    const current = this.schemaTrackSyncState;
+    if (!current || !this.schemaPlugin) return false;
+    let result;
+    try {
+      result = typeof this.schemaPlugin.apiAlbumSync === "function"
+        ? await this.schemaPlugin.apiAlbumSync({ automatic: true })
+        : null;
+    } catch (error) {
+      result = { ok: false, error };
+    }
+    const assessment = albumSchemaTrackSyncAssessment(result, this.schemaSourcePath, current);
+    this.schemaTrackSyncState = { ...current, ...assessment };
+    if (assessment.kind !== "failed") {
+      await this.schemaFollowMovedTrackPages(assessment.movedMoves);
+    }
+    this.schemaAnnounceTrackSyncOutcome();
+    return assessment;
+  },
+
+  async schemaRetryTrackSync() {
+    if (this.schemaTrackSyncState?.kind !== "failed") return false;
+    this.schemaTrackSyncState = { ...this.schemaTrackSyncState, kind: "refreshing" };
+    try { this.paintSchemaCard("session"); } catch (_) {}
+    await this.schemaRunTrackSync();
+    return true;
+  },
+
+  async schemaOpenHeldTrack() {
+    const path = this.schemaTrackSyncState?.heldPaths?.[0];
+    if (!path || !this.schemaPlugin) return false;
+    try {
+      if (typeof this.schemaPlugin.trackCardOpenPath === "function") {
+        await this.schemaPlugin.trackCardOpenPath(path, this.schemaSourcePath);
+        return true;
+      }
+      const workspace = this.schemaPlugin.app?.workspace;
+      if (workspace && typeof workspace.openLinkText === "function") {
+        await workspace.openLinkText(path, this.schemaSourcePath, false);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  },
+
+  async schemaFollowMovedTrackPages(moves) {
+    try {
+      const plugin = this.schemaPlugin;
+      const workspace = plugin?.app?.workspace;
+      const vault = plugin?.app?.vault;
+      if (!workspace || typeof workspace.getLeavesOfType !== "function"
+        || !vault || typeof vault.getAbstractFileByPath !== "function") return;
+      const leaves = workspace.getLeavesOfType("markdown") || [];
+      for (const move of Array.isArray(moves) ? moves : []) {
+        const from = albumSchemaTrackPathKey(move?.from);
+        const to = albumSchemaTrackPathKey(move?.to);
+        if (!from || !to) continue;
+        const target = vault.getAbstractFileByPath(to);
+        if (!target) continue;
+        for (const leaf of leaves) {
+          const openPath = albumSchemaTrackPathKey(leaf?.view?.file?.path);
+          if (openPath !== from || typeof leaf?.openFile !== "function") continue;
+          try { await leaf.openFile(target); } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  },
+
+  schemaAnnounceTrackSyncOutcome() {
+    const text = albumSchemaTrackSyncStatusText(this.schemaTrackSyncState);
+    const plugin = this.schemaPlugin;
+    const stillOpen = plugin?.albumSchemaCardModal === this && this.contentEl?.isConnected !== false;
+    if (stillOpen) {
+      try { this.paintSchemaCard("session"); } catch (_) {}
+    } else if (text) {
+      try { new Notice(text); } catch (_) {}
+    }
+  },
+});
+
+(function albumSchemaTrackSyncDispatch() {
+  const prototype = AlbumSchemaCardModal.prototype;
+  const prior = prototype.schemaAction;
+  if (typeof prior !== "function" || prototype.__schemaTrackSyncDispatch) return;
+  prototype.__schemaTrackSyncDispatch = true;
+  prototype.schemaAction = function schemaActionTrackSync(action, ...rest) {
+    if (action === "retry-track-sync") return this.schemaRetryTrackSync();
+    if (action === "open-held-track") return this.schemaOpenHeldTrack();
+    return prior.call(this, action, ...rest);
+  };
 })();
 // ---- src/242f-plugin-emoji-slot-model.js ----
 // Pure model for the album and bank Emoji Slot. The shared component resolves
@@ -255996,6 +256315,9 @@ try {
       albumSchemaEntryParentTarget,
       albumSchemaEntryReportAlbum,
       albumResolveSchemaTargetForFile,
+      albumSchemaTrackConsequence,
+      albumSchemaTrackSyncAssessment,
+      albumSchemaTrackSyncStatusText,
       albumSchemaEntryTeach,
       albumYamlErrorFocus,
       albumYamlDoneDecision,

@@ -17536,6 +17536,20 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
 .bob-cabinet-tracks-tree-link:hover,
 .bob-cabinet-tracks-tree-link:focus-visible { color: var(--text-accent, var(--text-normal)); text-decoration: underline; }
 .bob-cabinet-tracks-tree-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.bob-cabinet-tracks-subtrack-row { padding-block: 0.08em; }
+.bob-cabinet-tracks-subtrack {
+  padding: 0.12em 0.25em;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+.bob-cabinet-tracks-subtrack:hover,
+.bob-cabinet-tracks-subtrack:focus-visible { color: var(--text-accent, var(--text-normal)); }
+.bob-cabinet-tracks-subtrack:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .bob-cabinet-tracks-tree-node.is-current > .bob-cabinet-tracks-tree-link,
 .bob-cabinet-tracks-summary .bob-cabinet-tracks-tree-link[aria-current="page"] {
   color: var(--text-accent, var(--text-normal));

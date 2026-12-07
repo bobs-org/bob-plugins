@@ -1267,6 +1267,23 @@ function stubPlugin() {
   return plugin;
 }
 
+test("the Track Card Schema action targets its own field and choice", async () => {
+  const plugin = stubPlugin();
+  let opened;
+  plugin.openAlbumSchemaEntry = async (options) => { opened = options; return { ok: true }; };
+  const result = await plugin.trackCardOpenSchemaAt({
+    albumPath: "eat.md",
+    field: "status",
+    value: "liked",
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(opened, {
+    filePath: "eat.md",
+    field: "status",
+    choice: "liked",
+  });
+});
+
 function nodeText(node) {
   const parts = [];
   const walk = (current) => {

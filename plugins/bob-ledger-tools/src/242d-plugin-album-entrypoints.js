@@ -231,7 +231,14 @@ function albumResolveSchemaTargetForFile(filePath, context = {}) {
         message: `${stem || "This track"}'s album ${albumStem || resolvedPath} is not an album — run Sync albums and retry.`,
       };
     }
-    return { ok: true, kind: "track", albumPath: resolvedPath, filePath: normalized };
+    return {
+      ok: true,
+      kind: "track",
+      albumPath: resolvedPath,
+      filePath: normalized,
+      field: typeof frontmatter.track_field === "string" ? frontmatter.track_field.trim() : "",
+      choice: typeof frontmatter.track_value === "string" ? frontmatter.track_value.trim() : "",
+    };
   }
   return {
     ok: false, reason: "not-album-or-record", kind,
@@ -343,8 +350,14 @@ class BobLedgerToolsAlbumEntryMixin {
       return { ok: false, reason: "unavailable", albumPath: target.albumPath };
     }
     try {
-      const field = typeof options.field === "string" ? options.field : "";
-      return this.openAlbumSchemaCard(model, target.albumPath, field ? { field } : {});
+      const field = typeof options.field === "string" && options.field.trim()
+        ? options.field.trim() : String(target.field || "");
+      const choice = typeof options.choice === "string" && options.choice.trim()
+        ? options.choice.trim() : String(target.choice || "");
+      const selection = {};
+      if (field) selection.field = field;
+      if (choice) selection.choice = choice;
+      return this.openAlbumSchemaCard(model, target.albumPath, selection);
     } catch (error) {
       try { new Notice("Could not open the Schema Card."); } catch (_) {}
       return { ok: false, reason: "open-failed", albumPath: target.albumPath };

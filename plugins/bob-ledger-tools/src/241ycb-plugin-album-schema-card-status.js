@@ -57,6 +57,23 @@ function albumSchemaCardPaintStatus(card, options, doc) {
     const pending = options.arrange.pendingText || "Saving…";
     notebookSetText(host, `Saving… · ${pending}`);
     filled = true;
+  } else if (card?.schemaTrackSyncState?.kind) {
+    const syncState = card.schemaTrackSyncState;
+    notebookSetText(host, albumSchemaTrackSyncStatusText(syncState));
+    filled = true;
+    if (syncState.kind === "failed") {
+      albumSchemaCardButton(doc, host, "Retry sync", {
+        action: "retry-track-sync",
+        className: "bob-album-schema-action",
+        ariaLabel: "Retry tracks sync",
+      });
+    } else if (syncState.kind === "held") {
+      albumSchemaCardButton(doc, host, "Open", {
+        action: "open-held-track",
+        className: "bob-album-schema-action",
+        ariaLabel: "Open the track edited by hand",
+      });
+    }
   } else if (options?.arrange?.savedFlash && !report && !state.refusal) {
     notebookSetText(host, "Saved · u undo");
     filled = true;

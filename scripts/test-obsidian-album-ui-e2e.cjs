@@ -75,6 +75,45 @@ test("album UI e2e probes nested outline overflow at 375px", () => {
   assert.match(source, /setViewport\(client, 375, 812\)/);
 });
 
+test("album UI e2e keeps Chromium SingletonSocket under a short /tmp profile", () => {
+  const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
+  assert.match(source, /function shortTmpRoot/);
+  assert.match(source, /TMPDIR: tmpRoot/);
+  assert.match(source, /path\.join\(tmpRoot, "bob-album-ui-e2e-"\)/);
+});
+
+test("album UI e2e isolates cabinet defaults so Schema starts open", () => {
+  const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
+  assert.match(source, /schema: open/);
+  assert.match(source, /BOB_CONFIG_FILE: bobConfigPath/);
+  assert.match(source, /text: "-"/);
+});
+
+test("album UI e2e walks subtrack gestures and captures outline/stage/picker/pending shots", () => {
+  const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
+  const walk = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-schema-subtrack-e2e-lib.cjs"), "utf8");
+  const lib = require("./obsidian-album-schema-subtrack-e2e-lib.cjs");
+  assert.match(source, /runSubtrackAcceptanceWalk/);
+  assert.match(source, /obsidian-album-schema-subtrack-e2e-lib/);
+  assert.match(walk, /subtrack-add-C/);
+  assert.match(walk, /subtrack-parent-p/);
+  assert.match(walk, /subtrack-nest-lift-batch/);
+  assert.match(walk, /subtrack-drag/);
+  assert.match(walk, /subtrack-lift-remove/);
+  assert.match(walk, /subtrack-undo-restores-yaml/);
+  assert.match(walk, /schemaStructureNestOrLift/);
+  assert.match(walk, /schemaDragBegin/);
+  assert.match(walk, /schemaOpenLiftRemoveStage/);
+  assert.match(walk, /schemaCancelStage/);
+  assert.match(source, /choiceDescription/);
+  const shots = lib.requiredShots();
+  assert.equal(shots.length, 16);
+  for (const stem of ["outline", "add-subtrack", "picker", "pending"]) {
+    assert.ok(shots.some((name) => name.includes(stem) && name.includes("desktop-light")));
+    assert.ok(shots.some((name) => name.includes(stem) && name.includes("375-dark")));
+  }
+});
+
 test("album UI e2e captures the Emoji Slot in both themes", () => {
   const source = require("node:fs").readFileSync(path.join(__dirname, "obsidian-album-ui-e2e.cjs"), "utf8");
   assert.match(source, /\[data-emoji-well\]/);

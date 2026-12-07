@@ -446,7 +446,7 @@ page with a divider tile (the choice emoji, else the Lucide `tag` icon),
 data-driven dek chips (the stored tally plus the report's `of N`, `newest`,
 and group chips when current), one provenance slot, Records, Tracks, and
 read-only Properties cabinets, and the walk rail; `=` and `Ctrl+Shift+P` open
-the album Schema Card at the track's field.
+the album Schema Card at this track's own choice (its field in view).
 
 Tracks are reachable where Bryan already looks. The Album Card gains a
 Tracks cabinet between Records and Outline: one row per tracked field with
@@ -472,7 +472,7 @@ fallback) resolved from the track's metadata cache.
 The offline wrappers `scripts/test-obsidian-album-ui-e2e.cjs` and
 `scripts/test-obsidian-album-schema-writer-e2e.cjs` are part of `npm test`;
 run the real CDP walkthrough with an explicitly verified Bob binary:
-`BOB_BIN=/path/to/bob xvfb-run -a node scripts/obsidian-album-ui-e2e.cjs -e /snap/bin/obsidian -r /tmp/album-schema.json -o /tmp/album-schema-shots`.
+`BOB_BIN=/path/to/bob xvfb-run -a node scripts/obsidian-album-ui-e2e.cjs -e /snap/obsidian/current/app/obsidian -r /tmp/album-schema.json -o /tmp/album-schema-shots`.
 Its JSON report records Bob's path and version. Run the writer acceptance with
 `BOB_BIN=/path/to/bob node scripts/obsidian-album-schema-writer-e2e.cjs --self-test`.
 The wrappers report their real-Bob checks as skipped when `BOB_BIN` is absent.
@@ -484,7 +484,14 @@ and retry, cleanup, byte preservation, the debounced sync, and the Schema
 Card walk: header, palette, record-parent, title-row album fallback with
 Task Card priority, keyboard-only edit and Undo, previewed apply with a
 double-Apply guard, two-pane stale refusal, YAML Done with invalid repair,
-async Done navigation/unload guards, and light/dark screenshots near 375 px. The writer wrapper proves the
+async Done navigation/unload guards, and light/dark screenshots near 375 px.
+The same harness then walks subtrack authoring on a scratch vault: `C` add,
+keyboard-only `p` reparent, a batched `>` nest and `<` lift, sibling drag plus
+a sideways depth drag, and Lift-and-remove, asserting one git commit per save,
+YAML restored after the undo chain, track pages moved after post-apply sync,
+and preview page counts matching disk. It captures the outline, add-subtrack
+stage, Parent picker, and pending badges in light and dark at desktop width
+and at 375 px. The writer wrapper proves the
 preview/apply/Undo envelope, stale and used-removal refusals, typed
 semantics, single-commit and linear-history guarantees, sync-only retry,
 source validation plus stale-Undo refusal, and a held-`bob_sync.lock` wait

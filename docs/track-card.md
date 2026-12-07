@@ -92,8 +92,9 @@ with this choice (`Name @<album>/`, then `- <field>:: <choice key>` with the
 canonical field key and choice key, so `bob capture --dry-run` plans a record
 carrying the track's field value for scalar and list Choices fields alike);
 the Notice names what was copied. **⊞ Schema** opens the album Schema Card at
-this track's field ("Album field settings — edits the album's schema, not this
-page"). The `=` key opens the same Schema Card at this track's field.
+this track's own choice, with its field in view ("Album field settings — edits
+the album's schema, not this page"). The `=` key opens the same Schema Card at
+this track's own choice (its field in view).
 `Ctrl+Shift+P` on a track does the same, reading the track's field from cached
 frontmatter and never falling through to the bullet picker. Each record's meta
 line already carries its own `↗ <Noun>` link to the source record; the header

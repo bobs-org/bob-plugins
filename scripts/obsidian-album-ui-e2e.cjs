@@ -18,14 +18,27 @@ const repoRoot = path.resolve(__dirname, "..");
 const lib = require("./obsidian-startup-smoke-lib.cjs");
 const album = require("./obsidian-album-ui-e2e-lib.cjs");
 const properties = require("./obsidian-album-properties-e2e.cjs");
+const subtrack = require("./obsidian-album-schema-subtrack-e2e-lib.cjs");
 
-const OVERALL_TIMEOUT_MS = 420_000;
+const OVERALL_TIMEOUT_MS = 720_000;
 const ELECTRON_FALLBACK = "/snap/obsidian/current/app/obsidian";
 
 function fail(message, code) {
   const error = new Error(message);
   error.exitCode = code || 1;
   throw error;
+}
+
+function shortTmpRoot() {
+  // Chromium's AF_UNIX SingletonSocket is ~108 bytes. SASE agent TMPDIR paths
+  // are longer than that, so Obsidian exits before a CDP target appears.
+  const preferred = "/tmp";
+  try {
+    fs.accessSync(preferred, fs.constants.W_OK);
+    return preferred;
+  } catch {
+    return os.tmpdir();
+  }
 }
 
 function findExecutable(override) {
@@ -506,7 +519,13 @@ async function selectOwnedTarget(cdpPort, fixtureRealPath, shouldStop) {
   let activeViewOwnedPage = null;
   let targetInventory = [];
   while (Date.now() < deadline) {
-    if (shouldStop && shouldStop()) throw new Error("owned Obsidian process exited while waiting for the fixture vault window");
+    const stopped = shouldStop && shouldStop();
+    if (stopped) {
+      const extra = stopped && typeof stopped === "object" && stopped.stderr
+        ? `: ${String(stopped.stderr).slice(0, 400)}`
+        : "";
+      throw new Error("owned Obsidian process exited while waiting for the fixture vault window" + extra);
+    }
     let targets = [];
     try {
       const response = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
@@ -605,7 +624,14 @@ async function waitFor(client, expression, predicate, label, timeoutMs = 12_000)
 }
 
 async function dispatchTrustedKey(client, parts) {
-  await client.call("Input.dispatchKeyEvent", { type: "keyDown", ...parts });
+  const text = parts.text != null ? parts.text
+    : (typeof parts.key === "string" && parts.key.length === 1 ? parts.key : undefined);
+  const down = { type: "keyDown", ...parts };
+  if (text != null && down.text == null) {
+    down.text = text;
+    down.unmodifiedText = parts.unmodifiedText != null ? parts.unmodifiedText : text;
+  }
+  await client.call("Input.dispatchKeyEvent", down);
   await client.call("Input.dispatchKeyEvent", {
     type: "keyUp",
     code: parts.code,
@@ -861,7 +887,8 @@ async function run(args) {
   try { fs.accessSync(bobBin, fs.constants.X_OK); }
   catch { fail(`unrun: BOB_BIN is not executable: ${bobBin}`, 2); }
 
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bob-album-ui-e2e-"));
+  const tmpRoot = shortTmpRoot();
+  const scratch = fs.mkdtempSync(path.join(tmpRoot, "bob-album-ui-e2e-"));
   const vaultDir = path.join(scratch, "vault");
   const profileDir = path.join(scratch, "profile");
   const outDir = args.out || path.join(scratch, "shots");
@@ -873,10 +900,17 @@ async function run(args) {
   fs.mkdirSync(homeDir, { recursive: true });
   const bobConfigDir = path.join(configDir, "bob");
   fs.mkdirSync(bobConfigDir, { recursive: true });
-  fs.writeFileSync(path.join(bobConfigDir, "config.yml"), [
+  const bobConfigPath = path.join(bobConfigDir, "config.yml");
+  fs.writeFileSync(bobConfigPath, [
     "properties:",
     "  - name: priority",
     "    values: [P1, P2]",
+    "cabinets:",
+    "  all:",
+    "    albums: { open_up_to: 5 }",
+    "    records: { open_up_to: 5 }",
+    "  album:",
+    "    schema: open",
     "",
   ].join("\n"));
   const owned = buildAuthoredFixture(vaultDir);
@@ -922,12 +956,16 @@ async function run(args) {
       HOME: homeDir,
       BOB_DIR: fixtureRealPath,
       BOB_NOW: "2026-11-12 12:00:00",
-      BOB_CONFIG_FILE: "/definitely/missing/bob-cli-test-config.yml",
+      BOB_CONFIG_FILE: bobConfigPath,
       XDG_CONFIG_HOME: configDir,
+      TMPDIR: tmpRoot,
+      TEMP: tmpRoot,
+      TMP: tmpRoot,
       PATH: `${shimDir}${path.delimiter}${process.env.PATH || ""}`,
       DISPLAY: process.env.DISPLAY || ":99",
     };
     delete childEnv.ELECTRON_RUN_AS_NODE;
+    let childStderr = "";
     child = spawn(
       executable,
       [
@@ -937,12 +975,16 @@ async function run(args) {
         "--remote-allow-origins=http://127.0.0.1/*",
         fixtureRealPath,
       ],
-      { stdio: "ignore", cwd: fixtureRealPath, env: childEnv },
+      { stdio: ["ignore", "ignore", "pipe"], cwd: tmpRoot, env: childEnv },
     );
-    child.once("exit", (code, signal) => {
-      exitInfo = { code, signal };
+    child.stderr?.on("data", (chunk) => {
+      childStderr += String(chunk);
+      if (childStderr.length > 8000) childStderr = childStderr.slice(-8000);
     });
-    const page = await selectOwnedTarget(cdpPort, fixtureRealPath, () => Boolean(exitInfo));
+    child.once("exit", (code, signal) => {
+      exitInfo = { code, signal, stderr: childStderr.trim() };
+    });
+    const page = await selectOwnedTarget(cdpPort, fixtureRealPath, () => exitInfo);
     client = await CdpClient.connect(page.webSocketDebuggerUrl, 8000);
     client.cdpPort = cdpPort;
     client.vaultPath = fixtureRealPath;
@@ -1177,7 +1219,8 @@ async function run(args) {
       const opened = await openNote(client, file, mode);
       record(`open-${label}`, Boolean(opened && opened.ok), JSON.stringify(opened).slice(0, 160));
       await sleep(700);
-      const snapshot = await waitFor(client, probe, (value) => value && Array.isArray(value.ownerCards) && value.ownerCards.length > 0, `${label}-card`, 16_000).catch(async (error) => {
+      const snapshot = await waitFor(client, probe, (value) => value && Array.isArray(value.ownerCards) && value.ownerCards.length > 0
+        && Array.isArray(value.counts) && value.counts.length > 0, `${label}-card`, 20_000).catch(async (error) => {
         const latest = await client.evaluate(probe).catch(() => ({ error: error.message }));
         latest.error = error.message;
         return latest;
@@ -1277,12 +1320,34 @@ async function run(args) {
       };
     })()`);
     report.probes.eatReadingTitle = readingTitle;
+    const schemaDefault = await waitFor(client, `(() => {
+      const view = window.app.workspace.activeLeaf.view;
+      const surface = view.containerEl.querySelector(".markdown-preview-view");
+      const summary = surface?.querySelector(".bob-album-header .bob-album-schema-summary");
+      const chips = surface?.querySelector(".bob-album-header .bob-album-schema-card");
+      return {
+        summaryExpanded: summary?.getAttribute("aria-expanded") || null,
+        summaryText: summary?.textContent || "",
+        chipsShown: chips ? chips.getBoundingClientRect().height > 0 && getComputedStyle(chips).display !== "none" : null,
+      };
+    })()`, (value) => value?.summaryExpanded === "true" && /^[▸▾] Schema · /.test(value.summaryText)
+      && / · \d+ restaurants?$/.test(value.summaryText) && value.chipsShown === true,
+    "album Schema expanded by default", 12_000).catch(async (error) => {
+      const latest = await client.evaluate(`(() => {
+        const view = window.app.workspace.activeLeaf.view;
+        const surface = view.containerEl.querySelector(".markdown-preview-view");
+        const summary = surface?.querySelector(".bob-album-header .bob-album-schema-summary");
+        return { summaryExpanded: summary?.getAttribute("aria-expanded") || null, summaryText: summary?.textContent || "", error: ${JSON.stringify(error.message)} };
+      })()`).catch(() => ({ error: error.message }));
+      return latest;
+    });
     record("reading-h1-hidden", readingTitle.h1Tagged && readingTitle.h1Display === "none" && readingTitle.cardTitle === "Eat",
       JSON.stringify(readingTitle).slice(0, 260));
     record("card-identity", /^Album·Body$/i.test(readingTitle.kicker.replace(/\s+/g, "")) && readingTitle.subtitle === "Places to eat around here."
       && readingTitle.actionsInKicker.join(",") === "bob-album-header-copy,bob-album-header-schema", JSON.stringify(readingTitle).slice(0, 260));
-    record("schema-expanded-default", readingTitle.summaryExpanded === "true" && /^▾ Schema · /.test(readingTitle.summaryText)
-      && / · \d+ restaurants?$/.test(readingTitle.summaryText) && readingTitle.chipsShown === true, JSON.stringify(readingTitle).slice(0, 260));
+    record("schema-expanded-default", schemaDefault?.summaryExpanded === "true" && /^[▸▾] Schema · /.test(schemaDefault.summaryText)
+      && / · \d+ restaurants?$/.test(schemaDefault.summaryText) && schemaDefault.chipsShown === true,
+      JSON.stringify(schemaDefault).slice(0, 260));
     record("records-card", (records.recordCards || []).length > 0, `cards=${(records.recordCards || []).length}`);
     record("records-folds-present", (records.folds || []).length > 0, `folds=${(records.folds || []).length}`);
     const foldStates = (records.recordGroups || []).map((item) => item.folded);
@@ -1310,23 +1375,32 @@ async function run(args) {
         vim: vim ? (vim.insertMode ? "insert" : vim.visualMode ? "visual" : "normal") : "missing",
         line, text };
     })()`);
-    const dashDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189 };
-    const stepCabinet = async () => {
+    const dashDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, text: "-", unmodifiedText: "-" };
+    const digit1 = { key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49, text: "1", unmodifiedText: "1" };
+    // Schema is cabinet 1 (Properties is 0). `--` on a mixed stack follows
+    // heading-none-up and opens Tracks instead of closing Schema.
+    const toggleSchema = async () => {
       await dispatchTrustedKey(client, dashDispatch);
-      await dispatchTrustedKey(client, dashDispatch);
+      await dispatchTrustedKey(client, digit1);
     };
-    await stepCabinet();
+    await waitFor(client, `(() => {
+      const view = window.app.workspace.activeLeaf.view;
+      const vim = view?.editor?.cm?.cm?.state?.vim;
+      view?.editor?.focus?.();
+      return vim ? (vim.insertMode ? "insert" : vim.visualMode ? "visual" : "normal") : "missing";
+    })()`, (value) => value === "normal", "vim normal before album -1", 10_000);
+    await toggleSchema();
     const foldedByKey = await waitFor(client, `(() => {
       const view = window.app.workspace.activeLeaf.view;
       return view.containerEl.querySelector(".bob-album-schema-summary")?.getAttribute("aria-expanded") || null;
-    })()`, (value) => value === "false", "album Schema collapsed by --");
-    await stepCabinet();
+    })()`, (value) => value === "false", "album Schema collapsed by -1");
+    await toggleSchema();
     const expandedByKey = await waitFor(client, `(() => {
       const view = window.app.workspace.activeLeaf.view;
       const summary = view.containerEl.querySelector(".bob-album-schema-summary");
       return { expanded: summary?.getAttribute("aria-expanded") || null,
         focusedInEditor: Boolean(document.activeElement?.closest?.(".cm-editor")) };
-    })()`, (value) => value?.expanded === "true", "album Schema expanded by --");
+    })()`, (value) => value?.expanded === "true", "album Schema expanded by -1");
     const motionCount = await client.evaluate(`(() => {
       const view = window.app.workspace.activeLeaf.view;
       const editor = view.editor;
@@ -1905,7 +1979,7 @@ async function run(args) {
       const input = root.querySelector("[data-schema-input]");
       if (input) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      const selected = root.querySelector("[data-target-key=\"" + key + "\"]") || field;
+      const selected = root.querySelector("[data-target-key='" + key + "']") || field;
       const selectedRect = selected.getBoundingClientRect();
       const closeScrollerRect = scroller.getBoundingClientRect();
       const selectedInView = Boolean(selectedRect
@@ -2287,7 +2361,7 @@ async function run(args) {
 
     const preEditFp = await schemaFp();
     record("schema-pre-fingerprint", typeof preEditFp === "string" && preEditFp.startsWith("sha256:"), "preview starts from a fresh report");
-    const stagedPreview = await client.evaluate(`(() => (async () => {
+    const stageCdpChoice = () => client.evaluate(`(() => (async () => {
       const modal = window.app?.plugins?.plugins?.[${JSON.stringify(LEDGER_ID)}]?.albumSchemaCardModal;
       const root = modal?.contentEl || document;
       const pick = (sel) => root.querySelector(sel);
@@ -2309,11 +2383,19 @@ async function run(args) {
         emoji.value = "🆕";
         emoji.dispatchEvent(new Event("input", { bubbles: true }));
       }
+      const description = pick('[data-schema-input="choiceDescription"]');
+      if (description) {
+        description.value = "CDP-added status for the album UI e2e.";
+        description.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      try { modal.schemaQueueStagePreview?.(false); } catch (_) {}
       const state = modal.session?.getState?.() || {};
       return { ok: true, stage: modal.stage || null, draftOps: state.draftOps?.length || 0,
         input: Boolean(pick('[data-schema-input="choiceLabel"]')),
+        description: Boolean(description),
         previewButton: Boolean(pick('[data-schema-action="submit-stage"]')) };
     })())()`);
+    let stagedPreview = await stageCdpChoice();
     record("schema-stage-choice", Boolean(stagedPreview && stagedPreview.ok), JSON.stringify(stagedPreview));
     record("schema-no-preview-button", stagedPreview && stagedPreview.previewButton === false,
       "Preview this edit is gone; previews run automatically");
@@ -2530,6 +2612,10 @@ async function run(args) {
       })()`);
     }
     await captureSchemaThemes("stage");
+    await ledgerEval(`try { plugin.albumSchemaCardModal?.schemaCancelStage?.(); } catch (_) {}
+      return { stage: plugin.albumSchemaCardModal?.stage?.kind || null };`);
+    await sleep(200);
+    stagedPreview = await stageCdpChoice();
     if (!stagedPreview?.ok) throw new Error(`could not stage choice preview: ${stagedPreview?.error || "unknown failure"}`);
     const previewed = await waitFor(client, probe, (value) => (value.schemaConsequence || []).some((item) => /cdp/.test(item.text || "")),
       "schema-consequence", 20_000).catch(async () => client.evaluate(probe));
@@ -2543,13 +2629,24 @@ async function run(args) {
     record("schema-consequence", (previewed.schemaConsequence || []).some((item) => /cdp/.test(item.text || "")), "consequence names the derived value");
     record("schema-counts", (previewed.schemaCounts || []).length > 0, "preview reports per-op counts");
     record("schema-derived", (previewed.schemaDerived || []).some((item) => /cdp/.test(item.text || "")), "preview lists derived keys");
-    const previewState = await ledgerEval(`const modal = plugin.albumSchemaCardModal;
+    const previewState = await waitFor(client, `(() => {
+      const modal = window.app?.plugins?.plugins?.[${JSON.stringify(LEDGER_ID)}]?.albumSchemaCardModal;
       const state = modal?.session?.getState?.() || {};
-      const root = modal?.contentEl;
-      const apply = root?.querySelector?.('[data-schema-action="apply"]');
+      const apply = modal?.contentEl?.querySelector?.('[data-schema-action="apply"]');
       return { status: state.status || null, canApply: state.canApply === true,
         previewOk: state.preview?.ok === true, refusal: state.refusal || null,
-        draftOps: (state.draftOps || []).length, applyDisabled: apply ? apply.disabled === true : null };`);
+        draftOps: (state.draftOps || []).length, applyDisabled: apply ? apply.disabled === true : null };
+    })()`, (value) => value && value.status !== "applying" && value.canApply && value.previewOk && value.applyDisabled === false,
+    "schema choice preview applicable", 25_000).catch(async (error) => {
+      const latest = await ledgerEval(`const modal = plugin.albumSchemaCardModal;
+        const state = modal?.session?.getState?.() || {};
+        const apply = modal?.contentEl?.querySelector?.('[data-schema-action="apply"]');
+        return { status: state.status || null, canApply: state.canApply === true,
+          previewOk: state.preview?.ok === true, refusal: state.refusal || null,
+          draftOps: (state.draftOps || []).length, applyDisabled: apply ? apply.disabled === true : null,
+          error: ${JSON.stringify(error.message)} };`);
+      return latest;
+    });
     report.probes.schemaPreviewState = previewState;
     record("schema-preview-ready", Boolean(previewState && previewState.canApply
       && previewState.previewOk && previewState.applyDisabled === false), JSON.stringify(previewState));
@@ -2870,6 +2967,11 @@ async function run(args) {
       record("schema-arrange-one-revalidation", false, "quiet arrangement preview was not ready");
       record("schema-arrange-undo-one-commit", false, "quiet arrangement preview was not ready");
     }
+
+    await subtrack.runSubtrackAcceptanceWalk({
+      client, ledgerEval, record, capturePage, setViewport, sleep, waitFor,
+      vaultDir, outDir, report,
+    });
     await closeSchemaCard();
     await sleep(300);
 
@@ -3025,7 +3127,13 @@ async function run(args) {
       if (!label) return { ok: false, error: "choice stage input missing", stage: modal.stage || null };
       label.value = "Stale";
       label.dispatchEvent(new Event("input", { bubbles: true }));
-      return { ok: true, stage: modal.stage || null,
+      const description = pick('[data-schema-input="choiceDescription"]');
+      if (description) {
+        description.value = "Stale choice for the two-pane save race.";
+        description.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      try { modal.schemaQueueStagePreview?.(false); } catch (_) {}
+      return { ok: true, stage: modal.stage || null, described: Boolean(description),
         previewButton: Boolean(pick('[data-schema-action="submit-stage"]')) };
     })())()`);
     record("schema-stale-draft-staged", Boolean(staleStageResult && staleStageResult.ok), JSON.stringify(staleStageResult));

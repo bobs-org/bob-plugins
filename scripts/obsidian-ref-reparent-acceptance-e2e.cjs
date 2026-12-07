@@ -54,7 +54,7 @@ function acceptanceFixtureEntries(entries = {}) {
   return Object.assign(seeded, {
     "ref/papers/live_sase.md": [
       "---", 'type: "[[ref]]"', "id: live_sase", "title: Live Sase", 'parent: "[[sase]]"', "status: ready", "---", "",
-      "# Live Sase", "", "Some notes.", "", "![[sase#^ref-live-sase]]", "", "## Annotations", "",
+      "# Live Sase", "", "![[sase#^ref-live-sase]]", "", "Some notes.", "", "## Annotations", "",
       "- [h:: existing annotation] [page:: 2]", "",
     ].join("\n"),
     "ref/papers/live_bob.md": [
@@ -102,6 +102,10 @@ function selfTest() {
   assert.deepEqual(PLUGIN_IDS, ["bob-ledger-tools", "bob-navigation-hotkeys", "task-status-cycler"]);
   const seeded = acceptanceFixtureEntries({ "sase.md": "---\ntype: [[area]]\n---\n" });
   assert.ok(seeded["ref/papers/live_sase.md"].includes("^ref-live-sase"), "fixture seeds a managed reading-task embed");
+  assert.ok(
+    seeded["ref/papers/live_sase.md"].includes("# Live Sase\n\n![[sase#^ref-live-sase]]\n\nSome notes."),
+    "the managed reading-task embed occupies its designated slot before authored prose",
+  );
   assert.ok(seeded["ref/papers/frontmatter_owned.md"].includes('type: "[[ref]]"'), "fixture seeds a frontmatter-owned reference");
   assert.ok(seeded["sase.md"].includes("^reparent-ordinary"), "fixture seeds an ordinary walk task");
   assert.equal(seeded["2026/20261120.md"], undefined, "ordinary walk task has no duplicate daily-note copy");

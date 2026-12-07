@@ -617,7 +617,7 @@ test("a vault modify notifies only the session for that path", async () => {
   session.close();
 });
 
-test("rename and delete close the open modal and clear dead Done buttons", () => {
+test("rename and delete close the open modal and clear dead Done buttons", async () => {
   TestNotice.messages = [];
   const { plugin, emitVault } = makeWriteSafetyPlugin();
   const modal = {
@@ -645,6 +645,7 @@ test("rename and delete close the open modal and clear dead Done buttons", () =>
   emitVault("rename", { path: "notes/b.md" }, "notes/a.md");
   assert.equal(modal.closes, 1, "rename closes the open modal instead of stranding it");
   assert.ok(TestNotice.messages.some((message) => /renamed/i.test(message)), "rename says so");
+  await flushMicrotasks();
   assert.equal(plugin.albumYamlExcursions.size, 0, "the dead Done button is removed");
   assert.equal(leaf.restored.length, 1, "the leaf mode restores where possible");
   assert.equal(leaf.restored[0].state.file, "notes/b.md", "restore follows the renamed file");

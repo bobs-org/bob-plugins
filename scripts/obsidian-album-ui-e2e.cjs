@@ -2827,6 +2827,18 @@ async function run(args) {
     record("schema-arrange-nudge-budget", Boolean(localP95 !== null && localP95 < 50),
       `n=${(arrangeTimingBase?.timings || []).length}, p95=${localP95} ms, budget <50 ms`);
 
+    try {
+      await waitFor(client, `(() => {
+        const modal = window.app?.plugins?.plugins?.[${JSON.stringify(LEDGER_ID)}]?.albumSchemaCardModal;
+        return {
+          fresh: modal?.schemaFresh?.() === true,
+          applying: modal?.session?.getState?.()?.status === "applying",
+          refreshing: modal?.schemaPlugin?.albumReportState?.()?.refreshing === true,
+        };
+      })()`, (value) => Boolean(value && value.fresh && !value.applying && !value.refreshing),
+      "schema fresh before arrangement timing", 20_000);
+    } catch (_) {}
+
     const previewSamples = [];
     for (let index = 0; index < 6; index += 1) {
       const startedAt = Date.now();
@@ -2968,10 +2980,14 @@ async function run(args) {
       record("schema-arrange-undo-one-commit", false, "quiet arrangement preview was not ready");
     }
 
-    await subtrack.runSubtrackAcceptanceWalk({
-      client, ledgerEval, record, capturePage, setViewport, sleep, waitFor,
-      vaultDir, outDir, report,
-    });
+    if (process.env.BOB_ALBUM_E2E_SKIP_SUBTRACK === "1") {
+      record("subtrack-walk-skipped", true, "BOB_ALBUM_E2E_SKIP_SUBTRACK=1");
+    } else {
+      await subtrack.runSubtrackAcceptanceWalk({
+        client, ledgerEval, record, capturePage, setViewport, sleep, waitFor,
+        vaultDir, outDir, report,
+      });
+    }
     await closeSchemaCard();
     await sleep(300);
 

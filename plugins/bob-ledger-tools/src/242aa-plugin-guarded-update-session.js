@@ -39,6 +39,25 @@ function guardedUpdateAfterFingerprint(report, fallback) {
   return typeof fallback === "string" ? fallback : "";
 }
 
+function guardedUpdateCloneOps(ops) {
+  return (Array.isArray(ops) ? ops : []).map((op) => (op && typeof op === "object" ? { ...op } : op));
+}
+
+function guardedUpdateOpsEqual(left, right) {
+  try {
+    return JSON.stringify(Array.isArray(left) ? left : []) === JSON.stringify(Array.isArray(right) ? right : []);
+  } catch (_) {
+    return false;
+  }
+}
+
+function guardedUpdateUndoRecord(inverseOps, afterFingerprint) {
+  return {
+    inverseOps: guardedUpdateCloneOps(inverseOps),
+    afterFingerprint: typeof afterFingerprint === "string" ? afterFingerprint : "",
+  };
+}
+
 function guardedUpdateIsLockBusy(outcome, failureFromReport) {
   if (!outcome || outcome.ok !== true || !outcome.report || outcome.report.ok === true) {
     return false;
@@ -126,6 +145,7 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
     ? init.savePaths.map((path) => String(path || "")).filter(Boolean)
     : [ownPath];
   const allowDirectApply = init.allowDirectApply === true;
+  const undoHistory = init.undoHistory === true;
   const extras = guardedUpdateJsonObject(init.snapshotExtras) ? init.snapshotExtras : {};
   const copy = guardedUpdateCopy(init.copy);
   const debounceMs = Number.isFinite(init.debounceMs) && init.debounceMs >= 0
@@ -162,6 +182,7 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
     refusal: null,
     syncWarning: null,
     undo: null,
+    undoStack: [],
     applyPromise: null,
     previewTimer: null,
     previewFlight: null,
@@ -175,10 +196,8 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
   try {
     const seed = init && init.undo;
     if (seed && Array.isArray(seed.inverseOps) && seed.inverseOps.length > 0) {
-      session.undo = {
-        inverseOps: seed.inverseOps.map((op) => (op && typeof op === "object" ? { ...op } : op)),
-        afterFingerprint: typeof seed.afterFingerprint === "string" ? seed.afterFingerprint : "",
-      };
+      session.undo = guardedUpdateUndoRecord(seed.inverseOps, seed.afterFingerprint);
+      if (undoHistory) session.undoStack.push(session.undo);
     }
   } catch (_) {}
 
@@ -754,11 +773,21 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
           return { ok: true, changed: false, report, refreshed: outcome.refreshed || null };
         }
         const afterFingerprint = guardedUpdateAfterFingerprint(report, session.expect);
-        session.expect = afterFingerprint;
-        session.undo = {
-          inverseOps: Array.isArray(report.inverse_ops) ? report.inverse_ops : [],
+        const appliedOps = session.draftOps.slice();
+        const record = guardedUpdateUndoRecord(
+          Array.isArray(report.inverse_ops) ? report.inverse_ops : [],
           afterFingerprint,
-        };
+        );
+        session.expect = afterFingerprint;
+        if (undoHistory) {
+          const top = session.undoStack[session.undoStack.length - 1];
+          if (top && guardedUpdateOpsEqual(appliedOps, top.inverseOps)) session.undoStack.pop();
+          else if (record.inverseOps.length) session.undoStack.push(record);
+          const next = session.undoStack[session.undoStack.length - 1];
+          session.undo = next ? guardedUpdateUndoRecord(next.inverseOps, next.afterFingerprint) : null;
+        } else {
+          session.undo = record;
+        }
         session.revision += 1;
         session.draftOps = [];
         session.preview = null;

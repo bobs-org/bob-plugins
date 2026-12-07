@@ -327,6 +327,36 @@ test("track consequences report refresh, held pages, and a sync-only retry", asy
   assert.equal(fresh.moved, 1);
   assert.equal(helpers.albumSchemaTrackSyncStatusText(fresh), "Saved · tracks refreshed · 1 page moved");
 
+  const staleOwnWrites = helpers.albumSchemaTrackSyncAssessment({
+    ok: true,
+    refreshed: {
+      stale: true,
+      unavailable: false,
+      report: refreshed.refreshed.report,
+    },
+  }, "eat.md", consequence);
+  assert.equal(staleOwnWrites.kind, "refreshed", "stale-after-own-writes is refreshed, not failed");
+  assert.equal(staleOwnWrites.moved, 1);
+
+  const joinedFlight = helpers.albumSchemaTrackSyncAssessment({
+    ok: true,
+    refreshed: {
+      stale: true,
+      report: {
+        albums: [{
+          path: "eat.md",
+          tracks: {
+            state: "current",
+            items: [{ path: "eat/tracks/status/loved/to_try.md", state: "current" }],
+            orphans: [],
+          },
+        }],
+      },
+    },
+  }, "eat.md", consequence);
+  assert.equal(joinedFlight.kind, "refreshed", "a joined automatic flight with stale-after-own-writes is refreshed");
+  assert.equal(joinedFlight.moved, 1);
+
   const held = helpers.albumSchemaTrackSyncAssessment({
     ...refreshed,
     refreshed: {
@@ -347,6 +377,43 @@ test("track consequences report refresh, held pages, and a sync-only retry", asy
   assert.deepEqual(held.heldPaths, ["eat/tracks/status/to_try.md", "eat/tracks/status/loved.md"]);
   assert.equal(helpers.albumSchemaTrackSyncStatusText(held), "Saved · 2 tracks held — edited by hand");
   assert.equal(helpers.albumSchemaTrackSyncStatusText({ kind: "failed" }), "Saved · tracks could not refresh");
+
+  const damagedCatalog = helpers.albumSchemaTrackSyncAssessment({
+    ok: false,
+    error: {
+      code: "sync-refused",
+      message: "bob albums sync found a damaged catalog or could not complete.",
+    },
+    report: {
+      ok: false,
+      changed: ["eat/tracks/status/loved.md"],
+      albums: [{
+        path: "eat.md",
+        tracks: {
+          state: "current",
+          items: [{ path: "eat/tracks/status/loved.md", state: "current" }],
+          orphans: [],
+        },
+      }],
+    },
+    refreshed: {
+      stale: true,
+      unavailable: false,
+      report: refreshed.refreshed.report,
+    },
+  }, "eat.md", consequence);
+  assert.equal(damagedCatalog.kind, "refreshed",
+    "vault-wide damaged catalog still refreshes when this album's tracks were written");
+  assert.equal(damagedCatalog.moved, 1);
+
+  const damagedNoWrite = helpers.albumSchemaTrackSyncAssessment({
+    ok: false,
+    error: { code: "sync-refused" },
+    report: { ok: false, changed: [], albums: [] },
+    refreshed: { stale: false, unavailable: true, report: null },
+  }, "eat.md", consequence);
+  assert.equal(damagedNoWrite.kind, "failed",
+    "a refused sync that did not run still fails");
 
   const { plugin, modal } = openCard();
   let mutations = 0;
@@ -434,8 +501,71 @@ test("a successful schema apply requests album sync for its track consequence", 
       },
     };
   };
+  plugin.albumSyncTrailing = true;
+  plugin.albumSyncDebounceTimer = 99;
+  plugin.albumClearTimeout = () => { plugin.albumSyncDebounceTimer = null; };
+  plugin.albumSetTimeout = (fn) => { fn(); return 1; };
+  plugin.albumCancelPendingSync = function albumCancelPendingSync() {
+    this.albumSyncTrailing = false;
+    this.albumClearTimeout(this.albumSyncDebounceTimer);
+    this.albumSyncDebounceTimer = null;
+  };
+  plugin.albumUpdateOwnPaths = new Set();
+  plugin.albumUpdateOwnPathsStore = function albumUpdateOwnPathsStore() {
+    if (!(this.albumUpdateOwnPaths instanceof Set)) this.albumUpdateOwnPaths = new Set();
+    return this.albumUpdateOwnPaths;
+  };
   const result = await modal.schemaApplyCurrentPreview();
   assert.equal(result.changed, true);
+  assert.deepEqual(calls, [{ automatic: true }]);
+  assert.equal(modal.schemaTrackSyncState.kind, "refreshed");
+  assert.equal(plugin.albumSyncTrailing, false, "follow-through consumes the apply's trailing sync");
+  assert.equal(plugin.albumSyncDebounceTimer, null);
+  assert.equal(plugin.albumUpdateOwnPaths.has("eat.md"), false);
+  modal.close();
+});
+
+test("a schema apply with no track moves still runs one follow-through sync", async () => {
+  const { plugin, modal } = openCard();
+  const calls = [];
+  modal.session = {
+    getState: () => ({ status: "browsing", canApply: true }),
+    noteGenerationChanged: () => {},
+    apply: async () => ({ ok: true, changed: true, report: { tracks: [] } }),
+  };
+  plugin.apiAlbumSync = async (options) => {
+    calls.push(options);
+    return {
+      ok: false,
+      error: { code: "sync-refused" },
+      report: {
+        ok: false,
+        changed: ["eat/tracks/status/loved.md"],
+        albums: [{
+          path: "eat.md",
+          tracks: { state: "current", items: [], orphans: [] },
+        }],
+      },
+      refreshed: {
+        stale: false,
+        unavailable: false,
+        report: {
+          albums: [{
+            path: "eat.md",
+            tracks: { state: "current", items: [], orphans: [] },
+          }],
+        },
+      },
+    };
+  };
+  plugin.albumCancelPendingSync = function albumCancelPendingSync() {};
+  plugin.albumSetTimeout = (fn) => { fn(); return 1; };
+  plugin.albumUpdateOwnPaths = new Set();
+  plugin.albumUpdateOwnPathsStore = function albumUpdateOwnPathsStore() {
+    if (!(this.albumUpdateOwnPaths instanceof Set)) this.albumUpdateOwnPaths = new Set();
+    return this.albumUpdateOwnPaths;
+  };
+  await modal.schemaApplyCurrentPreview();
   assert.deepEqual(calls, [{ automatic: true }]);
   assert.equal(modal.schemaTrackSyncState.kind, "refreshed");
   modal.close();

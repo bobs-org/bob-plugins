@@ -93,7 +93,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 Child catalogs render as [cabinets](cabinets.md) above the Properties
 cabinet. `-` arms the pick on every card, previewing `--`; `-0`
 toggles Properties; `--` takes one ladder step. `=` edits the species, and
-`+` opens the Property Editor. Bare `_` is Vim's first-non-blank motion.
+`+` opens the Property Editor.
 
 ## Bank cards and the bank badge
 

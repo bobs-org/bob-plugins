@@ -172,6 +172,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
       stem: model.stem,
       albumPath: model.path,
       expect: model.schemaFingerprint,
+      undoHistory: true,
     }, albumUpdateServiceDeps(plugin, {
       saveEditors: (paths) => albumSchemaSaveOpenEditors(plugin, paths),
       onChange: (state) => {

@@ -30,6 +30,11 @@ function eatYaml(vaultDir) {
   }
 }
 
+function eatFrontmatter(text) {
+  const match = /^---\n[\s\S]*?\n---/.exec(String(text || ""));
+  return match ? match[0] : String(text || "");
+}
+
 function listTrackFiles(vaultDir) {
   const root = path.join(vaultDir, "eat", "tracks");
   const out = [];
@@ -62,6 +67,30 @@ function gitCount(vaultDir) {
     cwd: vaultDir, encoding: "utf8", timeout: 10_000,
   });
   return result.status === 0 ? Number(String(result.stdout || "").trim()) : 0;
+}
+
+function gitLogSubjects(vaultDir, count) {
+  const n = Math.max(0, Number(count) || 0);
+  if (n === 0) return [];
+  const result = spawnSync("git", ["log", "-n", String(n), "--format=%s"], {
+    cwd: vaultDir, encoding: "utf8", timeout: 10_000,
+  });
+  if (result.status !== 0) return [];
+  return String(result.stdout || "").split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+function classifyAlbumCommits(subjects) {
+  const schema = [];
+  const sync = [];
+  const other = [];
+  for (const subject of Array.isArray(subjects) ? subjects : []) {
+    if (/^albums: update /.test(subject)) schema.push(subject);
+    else if (/^albums: sync /.test(subject)) sync.push(subject);
+    else if (/^vault\(/.test(subject) || /\.obsidian\//.test(subject) || /workspace\.json/.test(subject)) {
+      // Obsidian profile/workspace auto-commits are not schema or sync envelopes.
+    } else other.push(subject);
+  }
+  return { schema, sync, other };
 }
 
 function previewPages(preview) {
@@ -326,26 +355,50 @@ async function runSubtrackAcceptanceWalk(ctx) {
     const tracksAfter = hashTracks(vaultDir);
     const changed = diskTrackDelta(tracksBefore, tracksAfter);
     const delta = commitsAfter - commitsBefore;
+    const subjects = gitLogSubjects(vaultDir, delta);
+    const classified = classifyAlbumCommits(subjects);
     const mutated = yamlAfter !== yamlBefore || changed.length > 0;
-    // Schema apply is one envelope commit; post-apply track sync may add a
-    // second albums-sync commit. Both are one save unit for this walk.
-    const commitOk = mutated && delta >= 1 && delta <= 3;
+    const commitOk = mutated
+      && classified.schema.length === 1
+      && classified.sync.length <= 1
+      && classified.other.length === 0;
+    const syncOk = sync?.kind === "refreshed";
     record(`subtrack-${name}-one-commit`, commitOk,
-      `commits ${commitsBefore} -> ${commitsAfter} (delta=${delta}); mutated=${mutated}; sync=${JSON.stringify(sync)}`);
+      `commits ${commitsBefore} -> ${commitsAfter} (delta=${delta}); schema=${classified.schema.length} sync=${classified.sync.length} other=${classified.other.length}; mutated=${mutated}; subjects=${JSON.stringify(subjects)}; syncState=${JSON.stringify(sync)}`);
+    record(`subtrack-${name}-sync-refreshed`, syncOk,
+      `sync=${JSON.stringify(sync)}; previewPages=${pages.length} diskDelta=${changed.length}`);
     await clearStage();
     record(`subtrack-${name}-yaml-changed`, yamlAfter !== yamlBefore, "album YAML mutated");
     if (pages.length) {
-      const movedOnDisk = changed.length > 0 || sync?.kind === "refreshed";
-      record(`subtrack-${name}-preview-pages`, movedOnDisk,
-        `previewPages=${pages.length} diskDelta=${changed.length} sync=${sync?.kind || "none"}`);
+      const pagesOk = syncOk && changed.length === pages.length;
+      record(`subtrack-${name}-preview-pages`, pagesOk,
+        `previewPages=${pages.length} diskDelta=${changed.length} sync=${sync?.kind || "none"} preview=${JSON.stringify(pages)} disk=${JSON.stringify(changed)}`);
     }
     report.probes[`subtrack${name[0].toUpperCase()}${name.slice(1)}`] = {
-      ready, settled, sync, commitOk, changed, previewPages: pages,
+      ready, settled, sync, commitOk, classified, changed, previewPages: pages, subjects,
     };
-    return { ok: commitOk, sync, changed, pages, yamlAfter };
+    return { ok: commitOk, sync, changed, pages, yamlAfter, classified };
   };
 
+  const fillChoice = (label, description) => ledgerEval(`
+    const modal = plugin.albumSchemaCardModal;
+    const set = (name, value) => {
+      const input = modal?.schemaInput?.(name) || modal?.contentEl?.querySelector?.('[data-schema-input="' + name + '"]');
+      if (!input) return false;
+      input.focus?.();
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    };
+    const okLabel = set("choiceLabel", ${JSON.stringify(label)});
+    const okDescription = set("choiceDescription", ${JSON.stringify(description)});
+    try { modal.schemaQueueStagePreview?.(false); } catch (_) {}
+    return { label: okLabel, description: okDescription, stage: modal?.stage?.kind || null,
+      title: String(modal?.contentEl?.querySelector?.(".bob-album-schema-stage")?.textContent || "").slice(0, 160) };
+  `);
+
   const yamlStart = eatYaml(vaultDir);
+  const tracksStart = hashTracks(vaultDir);
   const gitStart = gitCount(vaultDir);
   record("subtrack-start-yaml", Boolean(yamlStart), `eat.md ${yamlStart.length} bytes`);
 
@@ -366,21 +419,7 @@ async function runSubtrackAcceptanceWalk(ctx) {
       `);
     }
     record("subtrack-add-C", Boolean(add && (add.stage === "choice-add" || add.ok)), JSON.stringify(add));
-    await ledgerEval(`
-      const modal = plugin.albumSchemaCardModal;
-      const set = (name, value) => {
-        const input = modal?.schemaInput?.(name) || modal?.contentEl?.querySelector?.('[data-schema-input="' + name + '"]');
-        if (!input) return false;
-        input.focus?.();
-        input.value = value;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        return true;
-      };
-      const label = set("choiceLabel", "Macros");
-      const description = set("choiceDescription", "Keyboard macros under Liked.");
-      try { modal.schemaQueueStagePreview?.(false); } catch (_) {}
-      return { label, description, stage: modal?.stage?.kind || null, title: String(modal?.contentEl?.querySelector?.(".bob-album-schema-stage")?.textContent || "").slice(0, 160) };
-    `);
+    await fillChoice("Macros", "Keyboard macros under Liked.");
     await captureMatrix("add-subtrack");
     const addSave = await saveGesture("add", { loud: false });
 
@@ -574,8 +613,65 @@ async function runSubtrackAcceptanceWalk(ctx) {
       record("subtrack-lift-remove-one-commit", false, "lift-remove stage did not open");
     }
 
+    await clearStage();
+    const scratchParent = await selectChoice("to_try");
+    record("subtrack-select-to-try-for-scratch", Boolean(scratchParent && scratchParent.ok), JSON.stringify(scratchParent));
+    let addScratch = await dispatchRowKey({ key: "c", code: "KeyC" });
+    if (addScratch?.stage !== "choice-add") {
+      addScratch = await ledgerEval(`
+        const modal = plugin.albumSchemaCardModal;
+        try { if (modal?.stage) modal.schemaCancelStage(); } catch (_) {}
+        const ok = modal?.schemaStartAddChoice?.() === true || (modal?.schemaAction?.("add-choice"), modal?.stage?.kind === "choice-add");
+        return { ok: ok === true || modal?.stage?.kind === "choice-add", stage: modal?.stage?.kind || null };
+      `);
+    }
+    record("subtrack-scratch-parent-c", addScratch?.stage === "choice-add" || addScratch?.ok === true, JSON.stringify(addScratch));
+    await fillChoice("Scratch", "Unused parent for lift-and-remove.");
+    const scratchParentSave = await saveGesture("scratch-parent", { loud: false });
+    const scratchChildSelect = await selectChoice("scratch");
+    record("subtrack-select-scratch", Boolean(scratchChildSelect && scratchChildSelect.ok), JSON.stringify(scratchChildSelect));
+    let addScratchling = await dispatchRowKey({ key: "C", code: "KeyC", shiftKey: true });
+    if (addScratchling?.stage !== "choice-add") {
+      addScratchling = await ledgerEval(`
+        const modal = plugin.albumSchemaCardModal;
+        const ok = modal?.schemaStartAddSubtrack?.("choice:status:scratch") === true
+          || (modal?.schemaAction?.("add-subtrack"), modal?.stage?.kind === "choice-add");
+        return { ok: ok === true || modal?.stage?.kind === "choice-add", stage: modal?.stage?.kind || null,
+          subtrack: modal?.stage?.subtrack === true };
+      `);
+    }
+    record("subtrack-scratch-child-C", addScratchling?.stage === "choice-add" || addScratchling?.ok === true, JSON.stringify(addScratchling));
+    await fillChoice("Scratchling", "Unused child under Scratch.");
+    await saveGesture("scratch-child", { loud: false });
+    await selectChoice("scratch");
+    let unusedLift = await dispatchRowKey({ key: "d", code: "KeyD", ctrlKey: true });
+    if (unusedLift?.stage !== "choice-lift-remove") {
+      unusedLift = await ledgerEval(`
+        const modal = plugin.albumSchemaCardModal;
+        try { if (modal?.stage) modal.schemaCancelStage(); } catch (_) {}
+        const opened = modal?.schemaOpenLiftRemoveStage?.("choice:status:scratch") === true;
+        return { ok: opened || modal?.stage?.kind === "choice-lift-remove", stage: modal?.stage?.kind || null,
+          title: String(modal?.contentEl?.querySelector?.(".bob-album-schema-stage-title")?.textContent || "") };
+      `);
+    }
+    record("subtrack-lift-remove-unused", Boolean(unusedLift && (unusedLift.stage === "choice-lift-remove" || unusedLift.ok)),
+      JSON.stringify(unusedLift));
+    let unusedSave = { ok: false };
+    if ((await snapshot()).stage === "choice-lift-remove") {
+      unusedSave = await saveGesture("lift-remove-unused", { loud: true });
+    } else {
+      record("subtrack-lift-remove-unused-one-commit", false, "unused Lift N & remove stage did not open");
+    }
+    const yamlAfterLift = eatYaml(vaultDir);
+    const scratchGone = !/scratch:/.test(yamlAfterLift) && !/\n\s+scratch\n/.test(yamlAfterLift);
+    const scratchlingPresent = /scratchling:/.test(yamlAfterLift) || /\n\s+scratchling\n/.test(yamlAfterLift);
+    const scratchlingIsRoot = /scratchling:/.test(yamlAfterLift)
+      && !/scratchling:[\s\S]{0,80}parent:/.test(yamlAfterLift);
+    record("subtrack-lift-remove-unused-child-slot", Boolean(unusedSave.ok && scratchGone && scratchlingPresent && scratchlingIsRoot),
+      `scratchGone=${scratchGone} scratchlingPresent=${scratchlingPresent} scratchlingIsRoot=${scratchlingIsRoot}; yaml=${yamlAfterLift.slice(0, 400)}`);
+
     const undoUntil = async () => {
-      let remaining = 6;
+      let remaining = 16;
       let lastYaml = eatYaml(vaultDir);
       while (remaining > 0) {
         remaining -= 1;
@@ -588,13 +684,27 @@ async function runSubtrackAcceptanceWalk(ctx) {
           try { if (modal?.schemaArrangeDirty?.()) modal.schemaArrangeRevert?.(); } catch (_) {}
           return true;
         `);
-        const undo = await dispatchRowKey({ key: "u", code: "KeyU" });
-        if (!undo?.prevented) {
-          await ledgerEval(`
-            const modal = plugin.albumSchemaCardModal;
-            try { modal?.schemaArrangeStepBackOrUndo?.(); } catch (_) {}
-            return true;
-          `);
+        const clicked = await ledgerEval(`
+          const modal = plugin.albumSchemaCardModal;
+          const undo = modal?.contentEl?.querySelector?.('[data-schema-action="undo"]');
+          if (undo && undo.disabled !== true) { undo.click(); return { via: "button" }; }
+          const result = modal?.session?.stageUndo?.();
+          if (result?.ok) {
+            try { modal.sessionState = modal.session.getState(); } catch (_) {}
+            try { modal.paintSchemaCard?.("session"); } catch (_) {}
+            return { via: "stageUndo" };
+          }
+          return { via: null, undoAvailable: modal?.session?.getState?.()?.undoAvailable === true };
+        `);
+        if (!clicked?.via) {
+          const undo = await dispatchRowKey({ key: "u", code: "KeyU" });
+          if (!undo?.prevented) {
+            await ledgerEval(`
+              const modal = plugin.albumSchemaCardModal;
+              try { modal?.schemaArrangeStepBackOrUndo?.(); } catch (_) {}
+              return true;
+            `);
+          }
         }
         let snap = await snapshot();
         if (!snap.canApply || !snap.previewOk) {
@@ -624,8 +734,12 @@ async function runSubtrackAcceptanceWalk(ctx) {
       return { restored: eatYaml(vaultDir) === yamlStart, left: remaining };
     };
     const undone = await undoUntil();
+    const yamlEnd = eatYaml(vaultDir);
     record("subtrack-undo-restores-yaml", Boolean(undone.restored),
-      `git ${gitStart} -> ${gitCount(vaultDir)}; restored=${undone.restored}`);
+      `git ${gitStart} -> ${gitCount(vaultDir)}; restored=${undone.restored}; frontmatter=${eatFrontmatter(yamlEnd) === eatFrontmatter(yamlStart)}; left=${undone.left}`);
+    record("subtrack-undo-tracks-follow", Boolean(undone.restored)
+      && JSON.stringify(hashTracks(vaultDir)) === JSON.stringify(tracksStart),
+      `tracks match walk-start after undo=${JSON.stringify(hashTracks(vaultDir)) === JSON.stringify(tracksStart)}`);
     const missingShots = requiredShots().filter((name) => !fs.existsSync(path.join(outDir, name)));
     record("subtrack-screenshot-matrix", missingShots.length === 0,
       missingShots.length ? `missing=${missingShots.join(",")}` : `captured ${requiredShots().length}`);
@@ -644,4 +758,6 @@ module.exports = {
   runSubtrackAcceptanceWalk,
   requiredShots,
   SHOT_STEMS,
+  classifyAlbumCommits,
+  eatFrontmatter,
 };

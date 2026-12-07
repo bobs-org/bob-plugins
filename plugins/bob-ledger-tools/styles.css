@@ -10968,6 +10968,10 @@ button.bob-album-yaml-done {
   flex-direction: column;
   flex-wrap: nowrap;
   align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   overflow-x: hidden;
 }
 .bob-album-schema-choice-cloud [data-depth],
@@ -10986,12 +10990,14 @@ button.bob-album-yaml-done {
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
 }
 .bob-album-schema-outline-group {
   position: relative;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
   margin: 0;
@@ -11020,11 +11026,12 @@ button.bob-album-yaml-done {
 .bob-album-schema-choice-cloud.is-outline .bob-album-schema-choice-button,
 .bob-album-schema-choice-cloud.is-outline .bob-album-schema-choice {
   display: flex;
-  width: 100%;
   max-width: 100%;
   min-width: 0;
   margin: 0.05em 0;
   box-sizing: border-box;
+  align-self: stretch;
+  overflow: hidden;
 }
 .bob-album-schema-choice-cloud.is-outline .bob-album-schema-add-choice {
   width: auto;
@@ -11092,8 +11099,11 @@ button.bob-album-yaml-done {
 }
 .bob-album-schema-choice-cloud.is-outline .bob-album-schema-choice-with-action {
   display: flex;
-  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin: 0.05em 0;
+  align-self: stretch;
+  overflow: hidden;
 }
 .bob-album-schema-choice-with-action > .bob-album-schema-choice-button {
   min-width: 0;

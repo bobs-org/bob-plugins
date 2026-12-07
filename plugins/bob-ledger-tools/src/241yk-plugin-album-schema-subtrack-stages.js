@@ -235,6 +235,7 @@ function albumSchemaSubtrackPickerPaint(modal, panel, row, field, stage, options
   const caption = notebookCreateEl(doc, "span", "bob-album-schema-control-label");
   notebookSetText(caption, "Filter parents");
   label.appendChild(caption);
+  // bob-text: literal album schema parent picker filter
   const input = notebookCreateEl(doc, "input", "bob-album-schema-input bob-album-schema-parent-filter");
   input.setAttribute("type", "text");
   input.setAttribute("data-schema-input", "parentFilter");

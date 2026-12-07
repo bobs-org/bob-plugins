@@ -100,7 +100,21 @@ test("album UI e2e walks subtrack gestures and captures outline/stage/picker/pen
   assert.match(walk, /subtrack-nest-lift-batch/);
   assert.match(walk, /subtrack-drag/);
   assert.match(walk, /subtrack-lift-remove/);
+  assert.match(walk, /subtrack-lift-remove-unused/);
+  assert.match(walk, /classifyAlbumCommits/);
+  assert.match(walk, /albums: update /);
+  assert.match(walk, /albums: sync /);
+  const classified = lib.classifyAlbumCommits([
+    "albums: update eat.md (add choice)",
+    "albums: sync (25 notes)",
+    "vault(athena): 1 file - .obsidian/workspace.json",
+    "workspace.json autosave",
+  ]);
+  assert.equal(classified.schema.length, 1);
+  assert.equal(classified.sync.length, 1);
+  assert.equal(classified.other.length, 0, "Obsidian workspace auto-commits are not extra product commits");
   assert.match(walk, /subtrack-undo-restores-yaml/);
+  assert.match(walk, /subtrack-undo-tracks-follow/);
   assert.match(walk, /schemaStructureNestOrLift/);
   assert.match(walk, /schemaDragBegin/);
   assert.match(walk, /schemaOpenLiftRemoveStage/);

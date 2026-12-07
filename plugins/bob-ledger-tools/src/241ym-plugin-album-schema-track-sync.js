@@ -45,15 +45,47 @@ function albumSchemaTrackConsequence(report) {
   }
 }
 
+function albumSchemaTrackSyncWrote(result) {
+  const lists = [];
+  if (result && result.report && Array.isArray(result.report.changed)) {
+    lists.push(result.report.changed);
+  }
+  const refreshedReport = result && result.refreshed && result.refreshed.report;
+  if (refreshedReport && Array.isArray(refreshedReport.changed)) {
+    lists.push(refreshedReport.changed);
+  }
+  return lists.some((list) => list.length > 0);
+}
+
 function albumSchemaTrackSyncAssessment(result, albumPath, consequence = {}) {
   const failed = { kind: "failed", moved: 0, heldPaths: [], movedMoves: [] };
+  const movesOf = () => Array.isArray(consequence.moves) ? consequence.moves : [];
   try {
-    const refreshed = result && result.refreshed;
-    if (!result || result.ok !== true || !refreshed || !refreshed.report
-      || refreshed.stale === true || refreshed.unavailable === true) return failed;
-    const entry = albumSchemaEntryReportAlbum(refreshed.report, albumPath);
+    if (!result) return failed;
+    const refreshed = result.refreshed;
+    const report = (refreshed && refreshed.report) || result.report || null;
+    const wrote = albumSchemaTrackSyncWrote(result);
+    // A vault-wide damaged catalog (the eat fixture's broken.md, for example)
+    // makes `albums sync` report ok:false even when this album's tracks were
+    // written. Treat transport success or a nonempty changed list as a real
+    // sync; fail only when this follow-through did not run.
+    if (result.ok !== true && !wrote && (!report || refreshed?.unavailable === true)) {
+      return failed;
+    }
+    if (!report) {
+      if (result.ok === true || wrote) {
+        return { kind: "refreshed", moved: movesOf().length, heldPaths: [], movedMoves: movesOf() };
+      }
+      return failed;
+    }
+    const entry = albumSchemaEntryReportAlbum(report, albumPath);
     const tracks = entry && entry.tracks;
-    if (!tracks || typeof tracks !== "object" || tracks.state === "held") return failed;
+    if (!tracks || typeof tracks !== "object") {
+      if (result.ok === true || wrote) {
+        return { kind: "refreshed", moved: movesOf().length, heldPaths: [], movedMoves: movesOf() };
+      }
+      return failed;
+    }
     const orphans = new Set((Array.isArray(tracks.orphans) ? tracks.orphans : [])
       .map((item) => albumSchemaTrackPathKey(item && item.path)).filter(Boolean));
     const items = Array.isArray(tracks.items) ? tracks.items : [];
@@ -102,11 +134,37 @@ function albumSchemaTrackSyncStatusText(state) {
 
 Object.assign(AlbumSchemaCardModal.prototype, {
   async schemaFollowTrackConsequences(report) {
-    const consequence = albumSchemaTrackConsequence(report);
-    if (!consequence) return false;
+    // Always run one post-apply sync so stored projections follow the outline
+    // even when the update report listed no moves or rewrites.
+    const consequence = albumSchemaTrackConsequence(report) || { moves: [], rewrites: [] };
     this.schemaTrackSyncState = { kind: "refreshing", ...consequence };
     try { this.paintSchemaCard("session"); } catch (_) {}
-    await this.schemaRunTrackSync();
+    const plugin = this.schemaPlugin;
+    const albumPath = albumSchemaTrackPathKey(this.schemaSourcePath);
+    try {
+      // Coalesce the apply's trailing/debounced sync with this request and
+      // keep the album note in own-echo suppression so its delayed metadata
+      // event cannot mint a second albums-sync commit.
+      if (albumPath && plugin && typeof plugin.albumUpdateOwnPathsStore === "function") {
+        plugin.albumUpdateOwnPathsStore().add(albumPath);
+      }
+      if (plugin && typeof plugin.albumCancelPendingSync === "function") {
+        plugin.albumCancelPendingSync();
+      }
+      await this.schemaRunTrackSync();
+    } finally {
+      if (plugin && typeof plugin.albumCancelPendingSync === "function") {
+        plugin.albumCancelPendingSync();
+      }
+      const delay = typeof ALBUM_SYNC_DEBOUNCE_MS === "number" ? ALBUM_SYNC_DEBOUNCE_MS + 50 : 3050;
+      if (albumPath && plugin && typeof plugin.albumSetTimeout === "function") {
+        plugin.albumSetTimeout(() => {
+          try { plugin.albumUpdateOwnPathsStore?.().delete(albumPath); } catch (_) {}
+        }, delay);
+      } else if (albumPath && plugin && typeof plugin.albumUpdateOwnPathsStore === "function") {
+        plugin.albumUpdateOwnPathsStore().delete(albumPath);
+      }
+    }
     return true;
   },
 

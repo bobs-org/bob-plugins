@@ -807,6 +807,75 @@ test("u stages the inverse on the preview-and-Enter path without reconstruction"
   }
 });
 
+test("undoHistory walks back through stacked envelopes and does not redo", async () => {
+  const deps = makeSessionDeps();
+  let applyCount = 0;
+  deps.setApplyImpl(async () => {
+    applyCount += 1;
+    if (applyCount === 1) {
+      return {
+        ok: true,
+        report: updateReport({
+          dry_run: false,
+          inverse_ops: [{ op: "undo-a" }],
+          after_fingerprint: "sha256:a",
+        }),
+        refreshed: null, wrote: true, unknown: false,
+      };
+    }
+    if (applyCount === 2) {
+      return {
+        ok: true,
+        report: updateReport({
+          dry_run: false,
+          inverse_ops: [{ op: "undo-b" }],
+          after_fingerprint: "sha256:b",
+        }),
+        refreshed: null, wrote: true, unknown: false,
+      };
+    }
+    const ops = JSON.parse(deps.calls.lastApplyEnvelope || '{"ops":[]}').ops;
+    const undoingB = ops[0] && ops[0].op === "undo-b";
+    return {
+      ok: true,
+      report: updateReport({
+        dry_run: false,
+        inverse_ops: [{ op: "redo" }],
+        after_fingerprint: undoingB ? "sha256:a" : "sha256:before",
+      }),
+      refreshed: null, wrote: true, unknown: false,
+    };
+  });
+  const session = createAlbumUpdateSession({ stem: "eat", expect: "sha256:before", undoHistory: true }, deps);
+  try {
+    session.setDraft([{ op: "a" }]);
+    deps.timers.tick(ALBUM_UPDATE_PREVIEW_DEBOUNCE_MS);
+    await flushMicrotasks();
+    await session.apply();
+    session.setDraft([{ op: "b" }]);
+    deps.timers.tick(ALBUM_UPDATE_PREVIEW_DEBOUNCE_MS);
+    await flushMicrotasks();
+    await session.apply();
+    assert.equal(session.getState().expect, "sha256:b");
+    assert.equal(session.stageUndo().ok, true);
+    deps.timers.tick(ALBUM_UPDATE_PREVIEW_DEBOUNCE_MS);
+    await flushMicrotasks();
+    await session.apply();
+    assert.deepEqual(JSON.parse(deps.calls.lastApplyEnvelope).ops, [{ op: "undo-b" }]);
+    assert.equal(session.getState().expect, "sha256:a");
+    assert.equal(session.getState().undoAvailable, true);
+    assert.equal(session.stageUndo().ok, true);
+    deps.timers.tick(ALBUM_UPDATE_PREVIEW_DEBOUNCE_MS);
+    await flushMicrotasks();
+    await session.apply();
+    assert.deepEqual(JSON.parse(deps.calls.lastApplyEnvelope).ops, [{ op: "undo-a" }]);
+    assert.equal(session.getState().undoAvailable, false);
+    assert.equal(session.stageUndo().ok, false);
+  } finally {
+    session.close();
+  }
+});
+
 test("refusals keep the draft unconfirmed and never retry automatically", async () => {
   const deps = makeSessionDeps();
   deps.setPreviewImpl(async () => ({

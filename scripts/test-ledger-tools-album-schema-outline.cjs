@@ -364,6 +364,46 @@ test("first-nest helper FLIPs only when a cloud newly gains is-outline", () => {
   assert.equal(again, false, "already nested clouds do not FLIP again");
 });
 
+test("narrow outline CSS draws rails with padding and keeps chips stretching", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8");
+  const outline = css.slice(css.indexOf(".bob-album-schema-outline {"), css.indexOf(".bob-album-schema-detail:has(.bob-album-schema-choice[data-depth])"));
+  assert.match(outline, /\.bob-album-schema-outline-group \{[\s\S]*padding-left:\s*var\(--bob-outline-step\)/);
+  assert.match(outline, /\.bob-album-schema-outline-group \{[\s\S]*box-sizing:\s*border-box/);
+  assert.match(outline, /--bob-outline-cap:\s*3/);
+  const chipRule = outline.slice(outline.indexOf(".bob-album-schema-choice-cloud.is-outline .bob-album-schema-choice-button"));
+  const chipBody = chipRule.slice(chipRule.indexOf("{"), chipRule.indexOf("}"));
+  assert.equal(/(?:^|[^-])width:\s*100%/.test(chipBody), false,
+    "outline chips must not use width 100% on a shrink-to-fit parent");
+  const { host, cloud } = paint({
+    key: "section", label: "Section", kind: "choices", list: false, hasNesting: true,
+    choices: (() => {
+      const choices = [];
+      let parent = "";
+      const labels = [];
+      for (let index = 0; index < 7; index += 1) {
+        const value = `n${index}`;
+        choices.push({
+          value,
+          label: `Nested choice with a deliberately long label that would overflow a 375px card ${index}`,
+          parent: parent || undefined,
+          ancestorLabels: labels.slice(),
+        });
+        labels.push(`Nested choice with a deliberately long label that would overflow a 375px card ${index}`);
+        parent = value;
+      }
+      return choices;
+    })(),
+  }, { editable: false, outlineCap: 3, outlineWidth: 375 });
+  assert.ok(cloud.classList.contains("is-outline"));
+  const over = host.querySelectorAll(".bob-album-schema-outline-group")
+    .filter((node) => (node.getAttribute("class") || "").includes("is-over-cap"));
+  assert.ok(over.length >= 1, "rows past the narrow cap drop indent");
+  const deep = host.querySelectorAll('[role="treeitem"]')
+    .find((node) => node.getAttribute("data-outline-key") === "n6");
+  assert.ok(deep);
+  assert.ok(deep.getAttribute("title"), "truncated chips keep a full-text tooltip");
+});
+
 test("nested move announcements name the parent", () => {
   const model = {
     fields: [nestedField()],

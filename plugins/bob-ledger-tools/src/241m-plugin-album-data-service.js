@@ -335,14 +335,16 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumKnownStemsStore().add(stem);
       }
     }
-    if (options.invalidate !== false) {
-      this.apiAlbumInvalidate(options.reason || "markdown-change");
-    }
-    // Track files still invalidate the cached list above (debounced
-    // revalidate), but they never schedule a sync: bob's own sync writes
-    // echo back through this same path and must not start a trailing sync.
     const isTrackPath = typeof albumIsTrackPath === "function" &&
       albumIsTrackPath(path, this.albumKnownStemsStore());
+    const ownSyncEcho = isTrackPath && Boolean(this.albumSyncFlight || this.albumSyncBusy);
+    if (options.invalidate !== false && !ownSyncEcho) {
+      this.apiAlbumInvalidate(options.reason || "markdown-change");
+    }
+    // Track files never schedule a sync: bob's own sync writes echo back
+    // through this same path and must not start a trailing sync. During an
+    // in-flight sync they also skip invalidate, so the post-sync revalidate
+    // is not immediately marked stale by those same writes.
     if (
       !isTrackPath &&
       this.albumMetadataReady &&
@@ -435,6 +437,13 @@ class BobLedgerToolsAlbumDataMixin {
     }
     this.albumFrontmatterByPath = next;
     this.albumMetadataReady = true;
+  }
+
+  albumCancelPendingSync() {
+    this.albumSyncTrailing = false;
+    this.albumClearTimeout(this.albumSyncDebounceTimer);
+    this.albumSyncDebounceTimer = null;
+    return true;
   }
 
   albumScheduleSync(reason = "frontmatter-change") {

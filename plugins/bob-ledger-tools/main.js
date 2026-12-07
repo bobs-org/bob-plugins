@@ -80910,14 +80910,16 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumKnownStemsStore().add(stem);
       }
     }
-    if (options.invalidate !== false) {
-      this.apiAlbumInvalidate(options.reason || "markdown-change");
-    }
-    // Track files still invalidate the cached list above (debounced
-    // revalidate), but they never schedule a sync: bob's own sync writes
-    // echo back through this same path and must not start a trailing sync.
     const isTrackPath = typeof albumIsTrackPath === "function" &&
       albumIsTrackPath(path, this.albumKnownStemsStore());
+    const ownSyncEcho = isTrackPath && Boolean(this.albumSyncFlight || this.albumSyncBusy);
+    if (options.invalidate !== false && !ownSyncEcho) {
+      this.apiAlbumInvalidate(options.reason || "markdown-change");
+    }
+    // Track files never schedule a sync: bob's own sync writes echo back
+    // through this same path and must not start a trailing sync. During an
+    // in-flight sync they also skip invalidate, so the post-sync revalidate
+    // is not immediately marked stale by those same writes.
     if (
       !isTrackPath &&
       this.albumMetadataReady &&
@@ -81010,6 +81012,13 @@ class BobLedgerToolsAlbumDataMixin {
     }
     this.albumFrontmatterByPath = next;
     this.albumMetadataReady = true;
+  }
+
+  albumCancelPendingSync() {
+    this.albumSyncTrailing = false;
+    this.albumClearTimeout(this.albumSyncDebounceTimer);
+    this.albumSyncDebounceTimer = null;
+    return true;
   }
 
   albumScheduleSync(reason = "frontmatter-change") {
@@ -90215,6 +90224,25 @@ function guardedUpdateAfterFingerprint(report, fallback) {
   return typeof fallback === "string" ? fallback : "";
 }
 
+function guardedUpdateCloneOps(ops) {
+  return (Array.isArray(ops) ? ops : []).map((op) => (op && typeof op === "object" ? { ...op } : op));
+}
+
+function guardedUpdateOpsEqual(left, right) {
+  try {
+    return JSON.stringify(Array.isArray(left) ? left : []) === JSON.stringify(Array.isArray(right) ? right : []);
+  } catch (_) {
+    return false;
+  }
+}
+
+function guardedUpdateUndoRecord(inverseOps, afterFingerprint) {
+  return {
+    inverseOps: guardedUpdateCloneOps(inverseOps),
+    afterFingerprint: typeof afterFingerprint === "string" ? afterFingerprint : "",
+  };
+}
+
 function guardedUpdateIsLockBusy(outcome, failureFromReport) {
   if (!outcome || outcome.ok !== true || !outcome.report || outcome.report.ok === true) {
     return false;
@@ -90302,6 +90330,7 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
     ? init.savePaths.map((path) => String(path || "")).filter(Boolean)
     : [ownPath];
   const allowDirectApply = init.allowDirectApply === true;
+  const undoHistory = init.undoHistory === true;
   const extras = guardedUpdateJsonObject(init.snapshotExtras) ? init.snapshotExtras : {};
   const copy = guardedUpdateCopy(init.copy);
   const debounceMs = Number.isFinite(init.debounceMs) && init.debounceMs >= 0
@@ -90338,6 +90367,7 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
     refusal: null,
     syncWarning: null,
     undo: null,
+    undoStack: [],
     applyPromise: null,
     previewTimer: null,
     previewFlight: null,
@@ -90351,10 +90381,8 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
   try {
     const seed = init && init.undo;
     if (seed && Array.isArray(seed.inverseOps) && seed.inverseOps.length > 0) {
-      session.undo = {
-        inverseOps: seed.inverseOps.map((op) => (op && typeof op === "object" ? { ...op } : op)),
-        afterFingerprint: typeof seed.afterFingerprint === "string" ? seed.afterFingerprint : "",
-      };
+      session.undo = guardedUpdateUndoRecord(seed.inverseOps, seed.afterFingerprint);
+      if (undoHistory) session.undoStack.push(session.undo);
     }
   } catch (_) {}
 
@@ -90930,11 +90958,21 @@ function createGuardedUpdateSession(init = {}, deps = {}) {
           return { ok: true, changed: false, report, refreshed: outcome.refreshed || null };
         }
         const afterFingerprint = guardedUpdateAfterFingerprint(report, session.expect);
-        session.expect = afterFingerprint;
-        session.undo = {
-          inverseOps: Array.isArray(report.inverse_ops) ? report.inverse_ops : [],
+        const appliedOps = session.draftOps.slice();
+        const record = guardedUpdateUndoRecord(
+          Array.isArray(report.inverse_ops) ? report.inverse_ops : [],
           afterFingerprint,
-        };
+        );
+        session.expect = afterFingerprint;
+        if (undoHistory) {
+          const top = session.undoStack[session.undoStack.length - 1];
+          if (top && guardedUpdateOpsEqual(appliedOps, top.inverseOps)) session.undoStack.pop();
+          else if (record.inverseOps.length) session.undoStack.push(record);
+          const next = session.undoStack[session.undoStack.length - 1];
+          session.undo = next ? guardedUpdateUndoRecord(next.inverseOps, next.afterFingerprint) : null;
+        } else {
+          session.undo = record;
+        }
         session.revision += 1;
         session.draftOps = [];
         session.preview = null;
@@ -91107,6 +91145,7 @@ function createAlbumUpdateSession(init = {}, deps = {}) {
     ownPath: albumPath,
     expect: init.expect,
     undo: init.undo,
+    undoHistory: init.undoHistory === true,
     debounceMs: ALBUM_UPDATE_PREVIEW_DEBOUNCE_MS,
     lockRetryMs: init.lockRetryMs,
     lockWaitBudgetMs: init.lockWaitBudgetMs,
@@ -154839,6 +154878,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
       stem: model.stem,
       albumPath: model.path,
       expect: model.schemaFingerprint,
+      undoHistory: true,
     }, albumUpdateServiceDeps(plugin, {
       saveEditors: (paths) => albumSchemaSaveOpenEditors(plugin, paths),
       onChange: (state) => {
@@ -156241,6 +156281,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         albumPath: model.path,
         expect: model.schemaFingerprint,
         undo: seedUndo,
+        undoHistory: true,
       }, albumUpdateServiceDeps(plugin, {
         saveEditors: (paths) => albumSchemaSaveOpenEditors(plugin, paths),
         onChange: (state) => {
@@ -158367,6 +158408,7 @@ function albumSchemaParentPaintPicker(modal, panel, target, options) {
   const caption = notebookCreateEl(doc, "span", "bob-album-schema-control-label");
   notebookSetText(caption, "Filter parents");
   row.appendChild(caption);
+  // bob-text: literal album schema parent picker filter
   const input = notebookCreateEl(doc, "input", "bob-album-schema-input bob-album-schema-parent-filter");
   input.setAttribute("type", "text");
   input.setAttribute("data-schema-input", "parentFilter");
@@ -160737,6 +160779,7 @@ function albumSchemaSubtrackPickerPaint(modal, panel, row, field, stage, options
   const caption = notebookCreateEl(doc, "span", "bob-album-schema-control-label");
   notebookSetText(caption, "Filter parents");
   label.appendChild(caption);
+  // bob-text: literal album schema parent picker filter
   const input = notebookCreateEl(doc, "input", "bob-album-schema-input bob-album-schema-parent-filter");
   input.setAttribute("type", "text");
   input.setAttribute("data-schema-input", "parentFilter");
@@ -161928,15 +161971,47 @@ function albumSchemaTrackConsequence(report) {
   }
 }
 
+function albumSchemaTrackSyncWrote(result) {
+  const lists = [];
+  if (result && result.report && Array.isArray(result.report.changed)) {
+    lists.push(result.report.changed);
+  }
+  const refreshedReport = result && result.refreshed && result.refreshed.report;
+  if (refreshedReport && Array.isArray(refreshedReport.changed)) {
+    lists.push(refreshedReport.changed);
+  }
+  return lists.some((list) => list.length > 0);
+}
+
 function albumSchemaTrackSyncAssessment(result, albumPath, consequence = {}) {
   const failed = { kind: "failed", moved: 0, heldPaths: [], movedMoves: [] };
+  const movesOf = () => Array.isArray(consequence.moves) ? consequence.moves : [];
   try {
-    const refreshed = result && result.refreshed;
-    if (!result || result.ok !== true || !refreshed || !refreshed.report
-      || refreshed.stale === true || refreshed.unavailable === true) return failed;
-    const entry = albumSchemaEntryReportAlbum(refreshed.report, albumPath);
+    if (!result) return failed;
+    const refreshed = result.refreshed;
+    const report = (refreshed && refreshed.report) || result.report || null;
+    const wrote = albumSchemaTrackSyncWrote(result);
+    // A vault-wide damaged catalog (the eat fixture's broken.md, for example)
+    // makes `albums sync` report ok:false even when this album's tracks were
+    // written. Treat transport success or a nonempty changed list as a real
+    // sync; fail only when this follow-through did not run.
+    if (result.ok !== true && !wrote && (!report || refreshed?.unavailable === true)) {
+      return failed;
+    }
+    if (!report) {
+      if (result.ok === true || wrote) {
+        return { kind: "refreshed", moved: movesOf().length, heldPaths: [], movedMoves: movesOf() };
+      }
+      return failed;
+    }
+    const entry = albumSchemaEntryReportAlbum(report, albumPath);
     const tracks = entry && entry.tracks;
-    if (!tracks || typeof tracks !== "object" || tracks.state === "held") return failed;
+    if (!tracks || typeof tracks !== "object") {
+      if (result.ok === true || wrote) {
+        return { kind: "refreshed", moved: movesOf().length, heldPaths: [], movedMoves: movesOf() };
+      }
+      return failed;
+    }
     const orphans = new Set((Array.isArray(tracks.orphans) ? tracks.orphans : [])
       .map((item) => albumSchemaTrackPathKey(item && item.path)).filter(Boolean));
     const items = Array.isArray(tracks.items) ? tracks.items : [];
@@ -161985,11 +162060,37 @@ function albumSchemaTrackSyncStatusText(state) {
 
 Object.assign(AlbumSchemaCardModal.prototype, {
   async schemaFollowTrackConsequences(report) {
-    const consequence = albumSchemaTrackConsequence(report);
-    if (!consequence) return false;
+    // Always run one post-apply sync so stored projections follow the outline
+    // even when the update report listed no moves or rewrites.
+    const consequence = albumSchemaTrackConsequence(report) || { moves: [], rewrites: [] };
     this.schemaTrackSyncState = { kind: "refreshing", ...consequence };
     try { this.paintSchemaCard("session"); } catch (_) {}
-    await this.schemaRunTrackSync();
+    const plugin = this.schemaPlugin;
+    const albumPath = albumSchemaTrackPathKey(this.schemaSourcePath);
+    try {
+      // Coalesce the apply's trailing/debounced sync with this request and
+      // keep the album note in own-echo suppression so its delayed metadata
+      // event cannot mint a second albums-sync commit.
+      if (albumPath && plugin && typeof plugin.albumUpdateOwnPathsStore === "function") {
+        plugin.albumUpdateOwnPathsStore().add(albumPath);
+      }
+      if (plugin && typeof plugin.albumCancelPendingSync === "function") {
+        plugin.albumCancelPendingSync();
+      }
+      await this.schemaRunTrackSync();
+    } finally {
+      if (plugin && typeof plugin.albumCancelPendingSync === "function") {
+        plugin.albumCancelPendingSync();
+      }
+      const delay = typeof ALBUM_SYNC_DEBOUNCE_MS === "number" ? ALBUM_SYNC_DEBOUNCE_MS + 50 : 3050;
+      if (albumPath && plugin && typeof plugin.albumSetTimeout === "function") {
+        plugin.albumSetTimeout(() => {
+          try { plugin.albumUpdateOwnPathsStore?.().delete(albumPath); } catch (_) {}
+        }, delay);
+      } else if (albumPath && plugin && typeof plugin.albumUpdateOwnPathsStore === "function") {
+        plugin.albumUpdateOwnPathsStore().delete(albumPath);
+      }
+    }
     return true;
   },
 

@@ -352,7 +352,7 @@ test("Parent action and p key open a Move stage whose pick keeps the stage and p
   const action = helpers.albumSchemaCardAllActions(model, {
     fresh: true, selectedKey: "choice:section:intro", state: {},
   }).find((item) => item.action === "parent");
-  assert.equal(action.text, "Parent");
+  assert.equal(action.text, "Parent…  p");
   assert.equal(action.enabled, true);
 
   const listHint = helpers.albumSchemaCardHintItems(model, {

@@ -597,6 +597,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         albumPath: model.path,
         expect: model.schemaFingerprint,
         undo: seedUndo,
+        undoHistory: true,
       }, albumUpdateServiceDeps(plugin, {
         saveEditors: (paths) => albumSchemaSaveOpenEditors(plugin, paths),
         onChange: (state) => {

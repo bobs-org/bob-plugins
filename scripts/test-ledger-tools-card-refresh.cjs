@@ -129,10 +129,20 @@ test("Track Card ignores unrelated writes, refreshes relevant open tracks, and s
   const plugin = pluginWithEvents({ leaves: [markdownLeaf(track)], files });
   plugin.trackCardSourceCache = new Map([[track, "cached source"]]);
   plugin.trackCardSourceFlights = new Map();
-  plugin.apiAlbumSubscribe = () => () => {};
+  let albumSubscriber = null;
+  plugin.apiAlbumSubscribe = (fn) => {
+    albumSubscriber = fn;
+    try {
+      fn(typeof plugin.albumReportState === "function" ? plugin.albumReportState() : { report: null });
+    } catch (_) {}
+    return () => {};
+  };
   let refreshes = 0;
   plugin.scheduleTrackCardRefresh = () => { refreshes += 1; };
   plugin.trackCardOnSetup();
+  assert.equal(typeof albumSubscriber, "function", "the album subscriber is captured");
+  assert.equal((plugin.registers || []).length, 1, "unload releases the album subscription through register");
+  refreshes = 0;
 
   assert.equal(plugin._metadata.names().includes("resolved"), false, "unfiltered resolved is gone");
   plugin._metadata.emit("changed", { path: "notes/unrelated.md" });
@@ -165,6 +175,111 @@ test("Track Card ignores unrelated writes, refreshes relevant open tracks, and s
   plugin._metadata.emit("changed", { path: track });
   plugin._vault.emit("create", { path: track });
   assert.equal(refreshes, before + 1, "unload leaves the listeners bound only through registerEvent; flags are cleared");
+  assert.equal(plugin.trackCardMetaBound, false);
+  assert.equal(plugin.trackCardVaultBound, false);
+});
+
+test("Track Card album subscriber gates on open leaf and visible album key", () => {
+  const track = "eat/tracks/status/liked.md";
+  const files = {
+    [track]: { frontmatter: { type: "[[track]]", parent: "[[eat]]" } },
+    "eat.md": { frontmatter: { type: "[[album]]" } },
+  };
+  const plugin = pluginWithEvents({ leaves: [], files });
+  plugin.trackCardSourceCache = new Map();
+  plugin.trackCardSourceFlights = new Map();
+  plugin.trackCardSyncEpisodes = new Map();
+  let subscriber = null;
+  let released = false;
+  plugin.apiAlbumSubscribe = (fn) => {
+    subscriber = fn;
+    try {
+      fn(typeof plugin.albumReportState === "function" ? plugin.albumReportState() : { report: null });
+    } catch (_) {}
+    return () => { released = true; };
+  };
+  let refreshes = 0;
+  plugin.scheduleTrackCardRefresh = () => { refreshes += 1; };
+  let clears = 0;
+  const originalClear = plugin.trackCardClearSyncedEpisodes?.bind(plugin);
+  plugin.trackCardClearSyncedEpisodes = (state) => {
+    clears += 1;
+    try { return originalClear?.(state); } catch (_) {}
+  };
+  plugin.trackCardOnSetup();
+  assert.equal(typeof subscriber, "function", "the album subscriber is captured");
+  assert.equal((plugin.registers || []).length, 1, "unload releases the subscription through register");
+  assert.equal(refreshes, 0, "no track leaf means setup notification schedules no refresh");
+  const clearsAfterSetup = clears;
+  assert.ok(clearsAfterSetup >= 1, "setup notification still clears synced episodes");
+
+  const idleState = { report: null, error: null, stale: false };
+  subscriber(idleState);
+  subscriber({ ...idleState });
+  subscriber({ ...idleState, stale: true });
+  assert.equal(refreshes, 0, "several notifications with no track leaf schedule 0 refreshes");
+  assert.equal(clears, clearsAfterSetup + 3, "clear runs for each notification with no leaf");
+
+  const openTrack = () => {
+    plugin._workspace.getLeavesOfType = () => [markdownLeaf(track)];
+    plugin._workspace.activeLeaf = markdownLeaf(track);
+    plugin._workspace.iterateAllLeaves = (fn) => fn(markdownLeaf(track));
+  };
+  const closeTracks = () => {
+    plugin._workspace.getLeavesOfType = () => [];
+    plugin._workspace.activeLeaf = null;
+    plugin._workspace.iterateAllLeaves = () => {};
+  };
+  openTrack();
+  plugin.albumReport = null;
+  plugin.albumSyncFlight = null;
+  plugin.albumSyncBusy = false;
+  plugin.albumSyncTrailing = false;
+  plugin.albumSyncDebounceTimer = null;
+  plugin.albumSyncError = null;
+  subscriber({ report: null, error: null, stale: false });
+  assert.equal(refreshes, 1, "first notification after a track page opens refreshes");
+
+  const beforeInvalidation = refreshes;
+  subscriber({ report: null, error: null, stale: true });
+  subscriber({ report: null, error: null, stale: false });
+  assert.equal(refreshes, beforeInvalidation, "pure invalidation with the same report schedules 0");
+
+  const reportA = { id: "A" };
+  plugin.albumReport = reportA;
+  subscriber({ report: reportA, error: null, stale: false });
+  assert.equal(refreshes, beforeInvalidation + 1, "a changed report object schedules exactly 1");
+  subscriber({ report: reportA, error: null, stale: true });
+  assert.equal(refreshes, beforeInvalidation + 1, "same report with stale flag schedules 0");
+
+  plugin.albumSyncFlight = { generation: 1 };
+  subscriber({ report: reportA, error: null, stale: false });
+  assert.equal(refreshes, beforeInvalidation + 2, "idle to running sync schedules 1");
+  plugin.albumSyncFlight = null;
+  subscriber({ report: reportA, error: null, stale: false });
+  assert.equal(refreshes, beforeInvalidation + 3, "running to idle sync schedules 1");
+
+  const failure = { code: "timeout", message: "list timed out" };
+  subscriber({ report: reportA, error: failure, stale: true });
+  assert.equal(refreshes, beforeInvalidation + 4, "a new identical error schedules 1");
+  subscriber({ report: reportA, error: { ...failure }, stale: true });
+  assert.equal(refreshes, beforeInvalidation + 4, "a repeated identical error schedules 0");
+  subscriber({ report: reportA, error: { code: "timeout", message: "different message" }, stale: true });
+  assert.equal(refreshes, beforeInvalidation + 5, "a different error message schedules 1");
+
+  plugin.albumSyncError = null;
+  plugin.albumSyncFlight = null;
+  plugin.albumReport = reportA;
+  closeTracks();
+  subscriber({ report: reportA, error: { code: "timeout", message: "different message" }, stale: true });
+  assert.equal(refreshes, beforeInvalidation + 5, "closed leaves schedule 0 while clearing the key");
+  openTrack();
+  subscriber({ report: reportA, error: { code: "timeout", message: "different message" }, stale: true });
+  assert.equal(refreshes, beforeInvalidation + 6, "next notification after close and reopen refreshes");
+
+  assert.equal(released, false, "release not yet called");
+  plugin.trackCardOnDisposeStart();
+  plugin.trackCardOnDisposeEnd();
   assert.equal(plugin.trackCardMetaBound, false);
   assert.equal(plugin.trackCardVaultBound, false);
 });

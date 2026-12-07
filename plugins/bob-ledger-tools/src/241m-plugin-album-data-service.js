@@ -128,11 +128,25 @@ class BobLedgerToolsAlbumDataMixin {
           return this.albumReportState();
         }
         if (result && result.ok && result.report) {
-          this.albumReport = result.report;
-          this.albumReportGeneration = generation;
-          this.albumReportStale = generation < (this.albumVaultGeneration || 0);
-          this.albumReportError = null;
-          this.albumRememberStems(result.report);
+          const nextRaw = typeof result.raw === "string" ? result.raw : null;
+          const currentRaw = typeof this.albumReportRaw === "string" ? this.albumReportRaw : null;
+          if (nextRaw !== null && currentRaw !== null && nextRaw === currentRaw && this.albumReport) {
+            // Unrelated writes revalidate to byte-identical output: keep the
+            // existing report object so subscriber identity keys stay stable.
+            // Generation, staleness, error, and stems still advance.
+            this.albumReportGeneration = generation;
+            this.albumReportStale = generation < (this.albumVaultGeneration || 0);
+            this.albumReportError = null;
+            this.albumRememberStems(result.report);
+          } else {
+            this.albumReport = result.report;
+            if (nextRaw !== null) this.albumReportRaw = nextRaw;
+            else this.albumReportRaw = null;
+            this.albumReportGeneration = generation;
+            this.albumReportStale = generation < (this.albumVaultGeneration || 0);
+            this.albumReportError = null;
+            this.albumRememberStems(result.report);
+          }
         } else {
           this.albumReportStale = Boolean(this.albumReport);
           this.albumReportError = result || {
@@ -602,6 +616,7 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumDataEpoch = (this.albumDataEpoch || 0) + 1;
     this.albumVaultGeneration = 0;
     this.albumReport = null;
+    this.albumReportRaw = null;
     this.albumReportGeneration = -1;
     this.albumReportStale = true;
     this.albumReportError = null;
@@ -710,6 +725,7 @@ class BobLedgerToolsAlbumDataMixin {
       this.albumKnownStems.clear();
     }
     this.albumReport = null;
+    this.albumReportRaw = null;
     this.albumReportError = null;
     this.albumSyncBusy = false;
     this.albumSyncError = null;

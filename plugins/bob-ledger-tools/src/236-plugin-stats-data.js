@@ -624,7 +624,9 @@ function bobSpawnJson(args, decode, options = {}) {
         };
       }
       if (result && result.ok) {
-        return { ok: true, report: result.report, exitCode };
+        const outcome = { ok: true, report: result.report, exitCode };
+        if (typeof result.raw === "string") outcome.raw = result.raw;
+        return outcome;
       }
       const failure = result && typeof result === "object" ? result : {};
       const outcome = {

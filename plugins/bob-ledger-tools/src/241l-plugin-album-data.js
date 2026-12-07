@@ -375,7 +375,10 @@ function albumDecodeListReport(stdout, stderr = "") {
   }
   // `ok: false` is a valid list: invalid albums stay visible with their
   // counts and issues. Transport failure is different from invalid content.
-  return { ok: true, report: albumIndexReport(body) };
+  // Carry the raw stdout text so the service can keep report identity when
+  // the list output is byte-identical (`bob albums list` is deterministic
+  // for an unchanged vault; verified identical twice on 2026-12-07).
+  return { ok: true, report: albumIndexReport(body), raw: String(stdout === undefined ? "" : stdout) };
 }
 
 function albumDecodeSyncReport(stdout, stderr = "") {

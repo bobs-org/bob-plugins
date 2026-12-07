@@ -59239,7 +59239,9 @@ function bobSpawnJson(args, decode, options = {}) {
         };
       }
       if (result && result.ok) {
-        return { ok: true, report: result.report, exitCode };
+        const outcome = { ok: true, report: result.report, exitCode };
+        if (typeof result.raw === "string") outcome.raw = result.raw;
+        return outcome;
       }
       const failure = result && typeof result === "object" ? result : {};
       const outcome = {
@@ -83479,7 +83481,10 @@ function albumDecodeListReport(stdout, stderr = "") {
   }
   // `ok: false` is a valid list: invalid albums stay visible with their
   // counts and issues. Transport failure is different from invalid content.
-  return { ok: true, report: albumIndexReport(body) };
+  // Carry the raw stdout text so the service can keep report identity when
+  // the list output is byte-identical (`bob albums list` is deterministic
+  // for an unchanged vault; verified identical twice on 2026-12-07).
+  return { ok: true, report: albumIndexReport(body), raw: String(stdout === undefined ? "" : stdout) };
 }
 
 function albumDecodeSyncReport(stdout, stderr = "") {
@@ -83956,11 +83961,25 @@ class BobLedgerToolsAlbumDataMixin {
           return this.albumReportState();
         }
         if (result && result.ok && result.report) {
-          this.albumReport = result.report;
-          this.albumReportGeneration = generation;
-          this.albumReportStale = generation < (this.albumVaultGeneration || 0);
-          this.albumReportError = null;
-          this.albumRememberStems(result.report);
+          const nextRaw = typeof result.raw === "string" ? result.raw : null;
+          const currentRaw = typeof this.albumReportRaw === "string" ? this.albumReportRaw : null;
+          if (nextRaw !== null && currentRaw !== null && nextRaw === currentRaw && this.albumReport) {
+            // Unrelated writes revalidate to byte-identical output: keep the
+            // existing report object so subscriber identity keys stay stable.
+            // Generation, staleness, error, and stems still advance.
+            this.albumReportGeneration = generation;
+            this.albumReportStale = generation < (this.albumVaultGeneration || 0);
+            this.albumReportError = null;
+            this.albumRememberStems(result.report);
+          } else {
+            this.albumReport = result.report;
+            if (nextRaw !== null) this.albumReportRaw = nextRaw;
+            else this.albumReportRaw = null;
+            this.albumReportGeneration = generation;
+            this.albumReportStale = generation < (this.albumVaultGeneration || 0);
+            this.albumReportError = null;
+            this.albumRememberStems(result.report);
+          }
         } else {
           this.albumReportStale = Boolean(this.albumReport);
           this.albumReportError = result || {
@@ -84430,6 +84449,7 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumDataEpoch = (this.albumDataEpoch || 0) + 1;
     this.albumVaultGeneration = 0;
     this.albumReport = null;
+    this.albumReportRaw = null;
     this.albumReportGeneration = -1;
     this.albumReportStale = true;
     this.albumReportError = null;
@@ -84538,6 +84558,7 @@ class BobLedgerToolsAlbumDataMixin {
       this.albumKnownStems.clear();
     }
     this.albumReport = null;
+    this.albumReportRaw = null;
     this.albumReportError = null;
     this.albumSyncBusy = false;
     this.albumSyncError = null;
@@ -146208,6 +146229,74 @@ function trackCardHandleSourceEvent(plugin, file, extraPath) {
   return relevant;
 }
 
+// Visible album key for the Track Card: what the card renders from the
+// album bus. Report uses object identity (stabilized in 241m when the list
+// output is unchanged); errors use code + message because each failed list
+// builds a new error object; sync uses the running/failed/idle snapshot.
+function trackCardAlbumRefreshKey(plugin, state) {
+  let report = null;
+  try {
+    report = typeof plugin?.trackCardReport === "function" ? plugin.trackCardReport() : null;
+  } catch (_) {
+    report = null;
+  }
+  if (!report) {
+    try { report = state?.report || null; } catch (_) { report = null; }
+  }
+  let errorCode = "";
+  let errorMessage = "";
+  try {
+    const error = state?.error || null;
+    if (error) {
+      errorCode = typeof error.code === "string" ? error.code : "";
+      errorMessage = typeof error.message === "string" ? error.message : "";
+    }
+  } catch (_) {}
+  let sync = "idle";
+  try {
+    const snapshot = typeof plugin?.trackCardSyncSnapshot === "function" ? plugin.trackCardSyncSnapshot() : "idle";
+    sync = typeof snapshot === "string" && snapshot ? snapshot : "idle";
+  } catch (_) {
+    sync = "idle";
+  }
+  return { report, errorCode, errorMessage, sync };
+}
+
+function trackCardAlbumRefreshKeyEquals(left, right) {
+  if (!left || !right) return false;
+  try {
+    return left.report === right.report
+      && left.errorCode === right.errorCode
+      && left.errorMessage === right.errorMessage
+      && left.sync === right.sync;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Album-bus subscriber: always clear synced episodes (state maintenance),
+// then refresh only when a track page is open in some leaf and the visible
+// album key differs from the last notification that scheduled a refresh.
+// While no track leaf is open the remembered key is cleared, so the first
+// notification after a track page opens refreshes.
+function trackCardHandleAlbumState(plugin, state) {
+  try { plugin?.trackCardClearSyncedEpisodes?.(state); } catch (_) {}
+  let hasLeaf = false;
+  try { hasLeaf = trackCardHasOpenLeaf(plugin) === true; } catch (_) { hasLeaf = false; }
+  if (!hasLeaf) {
+    try { plugin.trackCardLastAlbumRefreshKey = null; } catch (_) {}
+    return false;
+  }
+  let key = null;
+  try { key = trackCardAlbumRefreshKey(plugin, state); } catch (_) { key = null; }
+  let last = null;
+  try { last = plugin.trackCardLastAlbumRefreshKey || null; } catch (_) { last = null; }
+  if (last && key && trackCardAlbumRefreshKeyEquals(last, key)) return false;
+  try { plugin.trackCardLastAlbumRefreshKey = key; } catch (_) {}
+  try { plugin?.scheduleTrackCardRefresh?.(); } catch (_) {}
+  return true;
+}
+
 class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnSetup() {
     this.trackCardActive = true;
@@ -146233,8 +146322,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     try {
       if (typeof this.apiAlbumSubscribe === "function" && typeof this.register === "function") {
         const release = this.apiAlbumSubscribe((state) => {
-          try { this.trackCardClearSyncedEpisodes?.(state); } catch (_) {}
-          this.scheduleTrackCardRefresh();
+          trackCardHandleAlbumState(this, state);
         });
         if (typeof release === "function") this.register(release);
       }
@@ -146265,6 +146353,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnDisposeStart() {
     this.trackCardActive = false;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    try { this.trackCardLastAlbumRefreshKey = null; } catch (_) {}
     try { this.trackCardClearReadingSecnos?.(); } catch (_) {}
     try { trackCardReleaseHeaderClaims((entry) => entry.plugin === this); } catch (_) {}
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
@@ -146285,6 +146374,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   }
 
   trackCardOnDisposeEnd() {
+    try { this.trackCardLastAlbumRefreshKey = null; } catch (_) {}
     try { this.trackCardSourceCache?.clear?.(); } catch (_) {}
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}
@@ -262561,6 +262651,9 @@ try {
       trackCardPathIsRelevant,
       trackCardHasOpenLeaf,
       trackCardHandleSourceEvent,
+      trackCardAlbumRefreshKey,
+      trackCardAlbumRefreshKeyEquals,
+      trackCardHandleAlbumState,
       trackCardChoiceEntry,
       trackCardChoiceLabel,
       trackCardChoiceDescription,

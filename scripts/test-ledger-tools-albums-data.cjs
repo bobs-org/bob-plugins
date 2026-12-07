@@ -645,6 +645,74 @@ test("failed refresh keeps last good data stale and retries only on new demand",
   }
 });
 
+test("identical list output keeps report identity while generation, stale, and notify advance", async () => {
+  const { plugin } = makeAlbumPlugin();
+  let notifications = 0;
+  plugin.albumSubscribers.add(() => { notifications += 1; });
+  const firstPayload = decodedList();
+  const secondPayload = decodedList();
+  assert.equal(firstPayload.raw, secondPayload.raw, "identical vault decodes to identical raw stdout");
+  let calls = 0;
+  plugin.albumSpawnList = async () => {
+    calls += 1;
+    return calls === 1 ? firstPayload : secondPayload;
+  };
+  try {
+    const first = await plugin.apiAlbumReport({ wait: true });
+    assert.ok(first.report, "first fetch installs a report");
+    assert.equal(first.stale, false);
+    assert.equal(first.error, null);
+    const installed = plugin.albumReport;
+    const notifiedAfterFirst = notifications;
+    assert.ok(notifiedAfterFirst > 0, "first fetch notifies");
+
+    plugin.apiAlbumInvalidate("unrelated-write");
+    const second = await plugin.apiAlbumReport({ wait: true });
+    assert.strictEqual(second.report, installed, "identical output keeps the report object identity");
+    assert.strictEqual(plugin.albumReport, installed);
+    assert.equal(second.reportGeneration, 1, "generation still advances");
+    assert.equal(second.stale, false);
+    assert.equal(second.error, null);
+    assert.ok(notifications > notifiedAfterFirst, "identical revalidate still notifies");
+  } finally {
+    plugin.teardownAlbumData();
+  }
+});
+
+test("changed list output replaces the report and failures keep the old report", async () => {
+  const { plugin } = makeAlbumPlugin();
+  plugin.albumSubscribers.add(() => {});
+  const firstPayload = decodedList();
+  const changedPayload = decodedList({
+    albums: [healthyAlbum({ summary: "A changed scope." }), brokenAlbum()],
+  });
+  assert.notEqual(firstPayload.raw, changedPayload.raw, "changed vault decodes to different raw stdout");
+  let mode = "first";
+  plugin.albumSpawnList = async () => {
+    if (mode === "first") return firstPayload;
+    if (mode === "changed") return changedPayload;
+    return { ok: false, code: "timeout", message: "list timed out" };
+  };
+  try {
+    const first = await plugin.apiAlbumReport({ wait: true });
+    const installed = first.report;
+    mode = "changed";
+    const changed = await plugin.apiAlbumReport({ force: true, wait: true });
+    assert.notStrictEqual(changed.report, installed, "changed output replaces the report");
+    assert.equal(changed.stale, false);
+    assert.equal(changed.error, null);
+    const afterChange = changed.report;
+
+    mode = "failed";
+    const failed = await plugin.apiAlbumReport({ force: true, wait: true });
+    assert.strictEqual(failed.report, afterChange, "a failed list keeps the old report");
+    assert.equal(failed.stale, true);
+    assert.equal(failed.error.code, "timeout");
+  } finally {
+    plugin.teardownAlbumData();
+  }
+});
+
 test("unload clears subscriptions and prevents a late list result from repainting", async () => {
   const { plugin } = makeAlbumPlugin();
   const flight = deferred();

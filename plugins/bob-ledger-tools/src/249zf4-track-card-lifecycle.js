@@ -122,6 +122,74 @@ function trackCardHandleSourceEvent(plugin, file, extraPath) {
   return relevant;
 }
 
+// Visible album key for the Track Card: what the card renders from the
+// album bus. Report uses object identity (stabilized in 241m when the list
+// output is unchanged); errors use code + message because each failed list
+// builds a new error object; sync uses the running/failed/idle snapshot.
+function trackCardAlbumRefreshKey(plugin, state) {
+  let report = null;
+  try {
+    report = typeof plugin?.trackCardReport === "function" ? plugin.trackCardReport() : null;
+  } catch (_) {
+    report = null;
+  }
+  if (!report) {
+    try { report = state?.report || null; } catch (_) { report = null; }
+  }
+  let errorCode = "";
+  let errorMessage = "";
+  try {
+    const error = state?.error || null;
+    if (error) {
+      errorCode = typeof error.code === "string" ? error.code : "";
+      errorMessage = typeof error.message === "string" ? error.message : "";
+    }
+  } catch (_) {}
+  let sync = "idle";
+  try {
+    const snapshot = typeof plugin?.trackCardSyncSnapshot === "function" ? plugin.trackCardSyncSnapshot() : "idle";
+    sync = typeof snapshot === "string" && snapshot ? snapshot : "idle";
+  } catch (_) {
+    sync = "idle";
+  }
+  return { report, errorCode, errorMessage, sync };
+}
+
+function trackCardAlbumRefreshKeyEquals(left, right) {
+  if (!left || !right) return false;
+  try {
+    return left.report === right.report
+      && left.errorCode === right.errorCode
+      && left.errorMessage === right.errorMessage
+      && left.sync === right.sync;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Album-bus subscriber: always clear synced episodes (state maintenance),
+// then refresh only when a track page is open in some leaf and the visible
+// album key differs from the last notification that scheduled a refresh.
+// While no track leaf is open the remembered key is cleared, so the first
+// notification after a track page opens refreshes.
+function trackCardHandleAlbumState(plugin, state) {
+  try { plugin?.trackCardClearSyncedEpisodes?.(state); } catch (_) {}
+  let hasLeaf = false;
+  try { hasLeaf = trackCardHasOpenLeaf(plugin) === true; } catch (_) { hasLeaf = false; }
+  if (!hasLeaf) {
+    try { plugin.trackCardLastAlbumRefreshKey = null; } catch (_) {}
+    return false;
+  }
+  let key = null;
+  try { key = trackCardAlbumRefreshKey(plugin, state); } catch (_) { key = null; }
+  let last = null;
+  try { last = plugin.trackCardLastAlbumRefreshKey || null; } catch (_) { last = null; }
+  if (last && key && trackCardAlbumRefreshKeyEquals(last, key)) return false;
+  try { plugin.trackCardLastAlbumRefreshKey = key; } catch (_) {}
+  try { plugin?.scheduleTrackCardRefresh?.(); } catch (_) {}
+  return true;
+}
+
 class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnSetup() {
     this.trackCardActive = true;
@@ -147,8 +215,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     try {
       if (typeof this.apiAlbumSubscribe === "function" && typeof this.register === "function") {
         const release = this.apiAlbumSubscribe((state) => {
-          try { this.trackCardClearSyncedEpisodes?.(state); } catch (_) {}
-          this.scheduleTrackCardRefresh();
+          trackCardHandleAlbumState(this, state);
         });
         if (typeof release === "function") this.register(release);
       }
@@ -179,6 +246,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnDisposeStart() {
     this.trackCardActive = false;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    try { this.trackCardLastAlbumRefreshKey = null; } catch (_) {}
     try { this.trackCardClearReadingSecnos?.(); } catch (_) {}
     try { trackCardReleaseHeaderClaims((entry) => entry.plugin === this); } catch (_) {}
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
@@ -199,6 +267,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   }
 
   trackCardOnDisposeEnd() {
+    try { this.trackCardLastAlbumRefreshKey = null; } catch (_) {}
     try { this.trackCardSourceCache?.clear?.(); } catch (_) {}
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.trackCardSurfaceScopes?.clear?.(); } catch (_) {}

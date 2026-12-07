@@ -28,6 +28,24 @@ const REF_REPARENT_PICKER_PREVIEW_DEBOUNCE_MS = 150;
 const REF_REPARENT_PICKER_ROW_LIMIT = 50;
 const REF_REPARENT_PICKER_ACTION = "ref_reparent";
 
+function refReparentPickerObsidianSetIcon() {
+  try {
+    const obsidian = require("obsidian");
+    return obsidian && typeof obsidian.setIcon === "function" ? obsidian.setIcon : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function refReparentPickerApplyIcon(el, name) {
+  if (!el || !name) return;
+  const setIcon = refReparentPickerObsidianSetIcon();
+  if (typeof setIcon !== "function") return;
+  try {
+    setIcon(el, name);
+  } catch (_) {}
+}
+
 // The capability-absent guidance shared by every entry point: a direct
 // ref-parent write would be reverted, so the reading-task mover owns it.
 function refReparentPickerFallbackNotice() {
@@ -130,6 +148,81 @@ function refReparentPickerHueFor(plugin, path) {
     }
   } catch (_) {}
   return "";
+}
+
+function refReparentPickerPaintHue(item, hue) {
+  const value = hue ? String(hue) : "";
+  const attr = value
+    ? { "data-hue": value, title: `Hue ${value}`, "aria-label": `Hue ${value}` }
+    : {};
+  item.createSpan({
+    cls: value ? "bob-parent-row-hue" : "bob-parent-row-hue is-empty",
+    attr,
+  });
+}
+
+function refReparentPickerPaintRow(item, row, plugin) {
+  let hue = "";
+  try {
+    hue = refReparentPickerHueFor(plugin, row && row.path);
+  } catch (_) {
+    hue = "";
+  }
+  refReparentPickerPaintHue(item, hue);
+  const text = item.createDiv({ cls: "bob-ref-reparent-row-text" });
+  text.createSpan({
+    cls: "bob-parent-row-name",
+    text: String((row && (row.basename || row.route)) || ""),
+  });
+  const parent = row && row.parent ? String(row.parent) : "";
+  if (parent) {
+    text.createDiv({ cls: "bob-ref-reparent-row-meta", text: `under ${parent}` });
+  }
+  const badges = item.createDiv({ cls: "bob-ref-reparent-row-badges" });
+  const kind = String((row && row.kind) || "note");
+  badges.createSpan({ cls: "bob-parent-row-kind", text: kind, attr: { "data-kind": kind } });
+  if (row && row.current) {
+    badges.createSpan({ cls: "bob-ref-reparent-chip is-current", text: "current" });
+  }
+  if (row && row.child) {
+    badges.createSpan({ cls: "bob-ref-reparent-chip is-sub", text: "sub-project" });
+  }
+}
+
+function refReparentPickerScrollSelected(item) {
+  if (!item) return;
+  if (typeof item.scrollIntoView === "function") {
+    try {
+      item.scrollIntoView({ block: "nearest" });
+    } catch (_) {}
+  }
+  const align = () => {
+    try {
+      if (!item.isConnected) return;
+      const parent = typeof item.closest === "function"
+        ? item.closest(".bob-ref-reparent-results")
+        : item.parentElement;
+      if (!parent || typeof parent.getBoundingClientRect !== "function") return;
+      if (typeof item.getBoundingClientRect !== "function") return;
+      if (typeof parent.scrollTop !== "number") return;
+      const itemBox = item.getBoundingClientRect();
+      const parentBox = parent.getBoundingClientRect();
+      if (itemBox.bottom > parentBox.bottom + 1) {
+        parent.scrollTop += itemBox.bottom - parentBox.bottom;
+      }
+      const nextBox = item.getBoundingClientRect();
+      const nextParent = parent.getBoundingClientRect();
+      if (nextBox.top < nextParent.top - 1) {
+        parent.scrollTop -= nextParent.top - nextBox.top;
+      }
+    } catch (_) {}
+  };
+  align();
+  if (typeof requestAnimationFrame === "function") {
+    try {
+      requestAnimationFrame(align);
+    } catch (_) {}
+  }
 }
 
 // Save the open Markdown views on exactly these vault paths. A failed or
@@ -435,14 +528,23 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     const session = this.session;
     const host = this.contentEl;
     if (!host) return;
+    if (this.modalEl) {
+      if (typeof this.modalEl.addClass === "function") this.modalEl.addClass("bob-ref-reparent-modal");
+      else this.modalEl.classList?.add?.("bob-ref-reparent-modal");
+    }
+    if (typeof host.addClass === "function") host.addClass("bob-ref-reparent");
+    else host.classList?.add?.("bob-ref-reparent");
     if (typeof host.empty === "function") host.empty();
     const doc = (host.ownerDocument) || (typeof document !== "undefined" ? document : null);
     const useObsidian = typeof host.createDiv === "function";
     const header = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-header" }) : null;
     if (header) {
-      header.createDiv({ cls: "bob-ref-reparent-title", text: "Change reference home" });
+      const icon = header.createDiv({ cls: "bob-ref-reparent-header-icon", attr: { "aria-hidden": "true" } });
+      refReparentPickerApplyIcon(icon, "network");
+      const headerText = header.createDiv({ cls: "bob-ref-reparent-header-text" });
+      headerText.createDiv({ cls: "bob-ref-reparent-title", text: "Change reference home" });
       const stem = session.notePath.split("/").pop().replace(/\.md$/i, "");
-      header.createDiv({
+      headerText.createDiv({
         cls: "bob-ref-reparent-subtitle",
         text: session.currentParent ? `${stem} · now lives under ${session.currentParent}` : `${stem} · no current home recorded`,
       });
@@ -450,6 +552,8 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     const search = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-search" }) : null;
     this.inputEl = null;
     if (search) {
+      const searchIcon = search.createDiv({ cls: "bob-ref-reparent-search-icon", attr: { "aria-hidden": "true" } });
+      refReparentPickerApplyIcon(searchIcon, "search");
       // bob-text: literal reference home picker query
       this.inputEl = search.createEl("input", { cls: "bob-ref-reparent-input", attr: { type: "text", placeholder: "Type a home name…", "aria-label": "Type a home name" } });
       this.inputEl.value = session.query;
@@ -470,7 +574,7 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
       for (const hint of [["↑↓", "navigate"], ["↵", "move"], ["esc", "cancel"]]) {
         const group = footer.createDiv({ cls: "bob-ref-reparent-hint" });
         group.createEl("kbd", { text: hint[0] });
-        group.createSpan({ text: hint[1] });
+        group.createSpan({ cls: "bob-ref-reparent-hint-label", text: hint[1] });
       }
       if (typeof host.addEventListener === "function") host.addEventListener("keydown", (event) => this.handleKeydown(event));
       void doc;
@@ -493,6 +597,12 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
   }
 
   onClose() {
+    if (this.modalEl) {
+      try {
+        if (typeof this.modalEl.removeClass === "function") this.modalEl.removeClass("bob-ref-reparent-modal");
+        else this.modalEl.classList?.remove?.("bob-ref-reparent-modal");
+      } catch (_) {}
+    }
     const session = this.session;
     if (session && this.plugin && this.plugin.refReparentPickerActive === this) {
       try {
@@ -530,20 +640,14 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     this.resultsEl.empty();
     rows.forEach((row, index) => {
       const selected = index === session.selectedIndex;
+      const attr = { role: "option", "aria-selected": selected ? "true" : "false" };
+      if (row.disabled) attr["aria-disabled"] = "true";
       const item = this.resultsEl.createDiv({
         cls: `bob-ref-reparent-row${selected ? " is-selected" : ""}${row.disabled ? " is-current" : ""}`,
-        attr: { role: "option", "aria-selected": selected ? "true" : "false" },
+        attr,
       });
-      item.createSpan({ cls: "bob-parent-row-kind", text: String(row.kind || "note") });
-      let hue = "";
-      try {
-        hue = refReparentPickerHueFor(this.plugin, row.path);
-      } catch (_) {
-        hue = "";
-      }
-      if (hue) item.createSpan({ cls: "bob-parent-row-hue", attr: { "data-hue": String(hue), title: `Hue ${hue}`, "aria-label": `Hue ${hue}` } });
-      const name = item.createSpan({ cls: "bob-parent-row-name" });
-      name.setText(`${row.basename || row.route}${row.current ? " · current" : ""}${row.child ? " · sub" : ""}`);
+      refReparentPickerPaintRow(item, row, this.plugin);
+      if (selected) refReparentPickerScrollSelected(item);
       if (typeof item.addEventListener === "function") {
         item.addEventListener("click", () => {
           if (row.disabled) return;
@@ -559,6 +663,7 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     if (this.statusEl) {
       const preview = refReparentPickerPreviewText(session);
       if (typeof this.statusEl.empty === "function") this.statusEl.empty();
+      if (typeof this.statusEl.setAttribute === "function") this.statusEl.setAttribute("data-kind", preview.kind);
       if (typeof this.statusEl.setText === "function") this.statusEl.setText(preview.text);
       else this.statusEl.textContent = preview.text;
     }

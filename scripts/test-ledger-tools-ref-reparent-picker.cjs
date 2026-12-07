@@ -8,7 +8,9 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const Module = require("node:module");
 
-const { ModalStub } = require("./modal-harness.cjs");
+const fs = require("node:fs");
+const path = require("node:path");
+const { ElementStub, ModalStub } = require("./modal-harness.cjs");
 
 const notices = [];
 class RecordingNotice {
@@ -48,6 +50,18 @@ function collectText(node) {
   const kids = Array.isArray(node.children) ? node.children.map(collectText).join("") : "";
   return `${own}${kids}`;
 }
+
+function findByClass(node, name) {
+  if (!node) return null;
+  if (Array.isArray(node.classes) && node.classes.includes(name)) return node;
+  for (const kid of node.children || []) {
+    const found = findByClass(kid, name);
+    if (found) return found;
+  }
+  return null;
+}
+
+
 
 function frontmatterOf(overrides = {}) {
   return { type: "[[ref]]", parent: "[[reading]]", ...overrides };
@@ -253,11 +267,83 @@ test("rows pin the disabled current home first, then direct children", async () 
   const items = modal.resultsEl.children.filter((child) => child.classes.includes("bob-ref-reparent-row"));
   assert.equal(items.length, 3);
   assert.ok(items[0].classes.includes("is-current"), "the current row carries the Lives-under badge class");
-  assert.ok(collectText(items[0]).includes("current"), "the current row names its badge");
-  const kinds = items.map((item) => collectText(item.children.find((kid) => kid.classes.includes("bob-parent-row-kind"))));
+  assert.equal(items[0].getAttribute("aria-disabled"), "true");
+  const currentChip = findByClass(items[0], "bob-ref-reparent-chip");
+  assert.ok(currentChip && currentChip.classes.includes("is-current"));
+  assert.equal(collectText(currentChip), "current");
+  const kinds = items.map((item) => collectText(findByClass(item, "bob-parent-row-kind")));
   assert.deepEqual(kinds, ["area", "project", "inbox"]);
+  const names = items.map((item) => collectText(findByClass(item, "bob-parent-row-name")));
+  assert.deepEqual(names, ["reading", "sase_blog", "inbox"]);
+  const subChip = findByClass(items[1], "bob-ref-reparent-chip");
+  assert.ok(subChip && subChip.classes.includes("is-sub"));
+  assert.equal(collectText(subChip), "sub-project");
   assert.ok(items[1].classes.includes("is-selected"));
   modal.close();
+});
+
+test("row hue pips, parent meta, and modal shell classes follow the restyle", async () => {
+  const plugin = makePlugin({});
+  plugin.pomodoroHomeResolve = (notePath) => (notePath === "sase_blog.md" ? { hue: "blue" } : { hue: "" });
+  const modal = await openPicker(plugin);
+  assert.ok(modal.modalEl.classes.includes("bob-ref-reparent-modal"));
+  assert.ok(modal.contentEl.classes.includes("bob-ref-reparent"));
+  const items = modal.resultsEl.children.filter((child) => child.classes.includes("bob-ref-reparent-row"));
+  const currentPip = findByClass(items[0], "bob-parent-row-hue");
+  const childPip = findByClass(items[1], "bob-parent-row-hue");
+  assert.ok(currentPip.classes.includes("is-empty"));
+  assert.equal(currentPip.getAttribute("data-hue"), undefined);
+  assert.equal(childPip.getAttribute("data-hue"), "blue");
+  assert.equal(collectText(findByClass(items[1], "bob-ref-reparent-row-meta")), "under reading");
+  assert.equal(findByClass(items[0], "bob-ref-reparent-row-meta"), null);
+  modal.close();
+  assert.equal(modal.modalEl.classes.includes("bob-ref-reparent-modal"), false);
+});
+
+test("moveSelection scrolls the newly selected row into view", async () => {
+  const seen = [];
+  const original = ElementStub.prototype.scrollIntoView;
+  ElementStub.prototype.scrollIntoView = function scrollIntoViewSpy(options) {
+    seen.push({ classes: this.classes.slice(), options });
+    return original.call(this, options);
+  };
+  try {
+    const plugin = makePlugin({});
+    const modal = await openPicker(plugin);
+    seen.length = 0;
+    modal.moveSelection(1);
+    assert.equal(modal.session.selectedRoute, "inbox");
+    const scrolled = seen.filter((entry) => entry.classes.includes("is-selected"));
+    assert.ok(scrolled.length >= 1, "the selected row scrolls into view");
+    assert.deepEqual(scrolled[scrolled.length - 1].options, { block: "nearest" });
+    modal.close();
+  } finally {
+    ElementStub.prototype.scrollIntoView = original;
+  }
+});
+
+test("the status line records preview kind after refused and ready dry runs", async () => {
+  const refused = makePlugin({ previewImpl: (_notePath, route) => refusedResult(route) });
+  const refusedModal = await openPicker(refused);
+  assert.equal(refusedModal.statusEl.getAttribute("data-kind"), "refusal");
+  refusedModal.close();
+  const ready = makePlugin({});
+  const readyModal = await openPicker(ready);
+  assert.equal(readyModal.statusEl.getAttribute("data-kind"), "ready");
+  readyModal.close();
+});
+
+test("the stylesheet contracts the restyled picker shell, rows, and hue pips", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8");
+  assert.match(css, /\.modal\.bob-ref-reparent-modal\s*\{/);
+  assert.match(css, /\.bob-ref-reparent-results\s*\{[^}]*overflow-y:\s*auto/s);
+  assert.match(css, /\.bob-ref-reparent-row\.is-selected\s*\{/);
+  assert.match(css, /\.bob-ref-reparent-row\.is-current\s*\{/);
+  assert.match(css, /\.bob-parent-row-kind\s*[,\{]/);
+  assert.match(css, /\.bob-property-editor-stage-suggestion\.is-parent-row\s*\{/);
+  for (const hue of ["blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red"]) {
+    assert.match(css, new RegExp(`\\.bob-parent-row-hue\\[data-hue="${hue}"\\]`));
+  }
 });
 
 test("a current-only residence leaves no selectable row and Enter names it", async () => {

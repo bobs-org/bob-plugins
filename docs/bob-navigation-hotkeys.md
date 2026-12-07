@@ -206,11 +206,11 @@ the new tree; the next `bob task reconcile` repairs inherited
 `#prj_is_blocked`. See the [Cross-plugin API reference](https://bobs-org.github.io/develop/plugins/plugin-apis/).
 
 On an exact library reference (`type: [[ref]]` under `ref/`), `Ctrl+Shift+-`
-opens the home picker (no `parent:` write): current home pinned `current`,
-preview via `bob ref reparent -d`, success "now lives under X". YAML Done
-offers **Move the reading task to X?** when `parent:` changed; Enter applies,
-Esc/`q`/Ctrl+`[` restore that span. No capability: put-back-only, names
-`Ctrl+Shift+M` on the reading task.
+opens the home picker (no `parent:` write): hue pip, name, `under X`,
+Area/Project/Inbox badge, `current`/`sub-project` chips; current pinned.
+Preview via `bob ref reparent -d`; success "now lives under X". YAML Done
+offers **Move the reading task to X?**; Enter applies, Esc/`q`/Ctrl+`[`
+restore. No capability: put-back-only; `Ctrl+Shift+M` on the reading task.
 
 ## Deleting the current file
 

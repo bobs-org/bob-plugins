@@ -42,6 +42,7 @@ try {
       refReparentPickerFrontmatter,
       refReparentPickerNoteExists,
       refReparentPickerHueFor,
+      refReparentPickerPaintRow,
       refReparentPickerSaveViews,
       refReparentPickerRelatedPaths,
       refReparentPickerRevalidate,

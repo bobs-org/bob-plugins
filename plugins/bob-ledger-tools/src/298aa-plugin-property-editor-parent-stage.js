@@ -213,7 +213,9 @@ function propertyEditorPaintParentStage(doc, host, options, modal) {
       button.setAttribute("aria-selected", options.parentSelected === index ? "true" : "false");
       if (options.parentSelected === index) button.classList?.add?.("is-selected");
       const kind = propertyEditorCreateEl(doc, "span", "bob-parent-row-kind");
-      propertyEditorSetText(kind, String(candidate.kind || "note"));
+      const kindValue = String(candidate.kind || "note");
+      kind.setAttribute("data-kind", kindValue);
+      propertyEditorSetText(kind, kindValue);
       button.appendChild(kind);
       if (candidate.hue) {
         const pip = propertyEditorCreateEl(doc, "span", "bob-parent-row-hue");

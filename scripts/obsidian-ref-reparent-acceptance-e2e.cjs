@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real-Obsidian acceptance for safe reference reparent gestures (landing tale
-// plan:202612/ref_reparent_gestures_landing.md). Sibling to the Ref Card
+// plan:202612/ref_reparent_real_acceptance_landing.md). Sibling to the Ref Card
 // runner: reuses its isolated profile/vault, CDP and subprocess logging
 // infrastructure, with reparent-specific flows alongside
 // obsidian-ref-card-acceptance-e2e-flows.cjs.
@@ -13,13 +13,17 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const shared = require("./obsidian-record-card-e2e.cjs");
-const cardRunner = require("./obsidian-ref-card-acceptance-e2e.cjs");
 const flows = require("./obsidian-ref-reparent-acceptance-e2e-flows.cjs");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const PLUGIN_ID = "bob-ledger-tools";
+const PLUGIN_IDS = Object.freeze(["bob-ledger-tools", "bob-navigation-hotkeys", "task-status-cycler"]);
 const ELECTRON_FALLBACK = "/snap/obsidian/current/app/obsidian";
-const FIXTURE_VAULT = path.resolve(__dirname, "..", "..", "..", "tests", "fixtures", "ref_tasks", "vault");
+
+function fixtureVaultPath(cliDir = process.env.BOB_CLI_DIR) {
+  if (!cliDir || !String(cliDir).trim()) throw new Error("BOB_CLI_DIR is required to locate tests/fixtures/ref_tasks/vault");
+  return path.resolve(cliDir, "tests", "fixtures", "ref_tasks", "vault");
+}
 
 function parseArgs(argv) {
   const args = { executable: null, out: null, report: null, selfTest: false, help: false };
@@ -41,20 +45,44 @@ function parseArgs(argv) {
   return args;
 }
 
-function fixtureEntries() {
+function acceptanceFixtureEntries(entries = {}) {
+  const seeded = { ...entries };
+  if (seeded["sase.md"] != null) {
+    seeded["sase.md"] = String(seeded["sase.md"]).replace(/\n$/, "")
+      + "\n\n- [ ] #task Walk-owned ordinary task [id:: reparent-ordinary] ^reparent-ordinary\n";
+  }
+  return Object.assign(seeded, {
+    "ref/papers/live_sase.md": [
+      "---", 'type: "[[ref]]"', "id: live_sase", "title: Live Sase", 'parent: "[[sase]]"', "status: ready", "---", "",
+      "# Live Sase", "", "Some notes.", "", "![[sase#^ref-live-sase]]", "", "## Annotations", "",
+      "- [h:: existing annotation] [page:: 2]", "",
+    ].join("\n"),
+    "ref/papers/live_bob.md": [
+      "---", 'type: "[[ref]]"', "id: live_bob", "title: Live Bob", 'parent: "[[bob]]"', "status: ready", "---", "",
+      "# Live Bob", "", "![[bob#^ref-live-bob]]", "", "## Other context", "", "![[sase#^orphan-bare]]", "",
+    ].join("\n"),
+    "ref/papers/frontmatter_owned.md": [
+      "---", 'type: "[[ref]]"', "id: frontmatter_owned", "title: Frontmatter Owned", 'parent: "[[sase]]"', "status: ready", "---", "",
+      "# Frontmatter Owned", "", "No reading task owns this residence.", "",
+    ].join("\n"),
+  });
+}
+
+function fixtureEntries(cliDir = process.env.BOB_CLI_DIR) {
   const entries = {};
+  const fixtureVault = fixtureVaultPath(cliDir);
   const walk = (dir) => {
     for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, item.name);
       if (item.isDirectory()) walk(full);
       else if (item.isFile()) {
-        const relative = path.relative(FIXTURE_VAULT, full).split(path.sep).join("/");
+        const relative = path.relative(fixtureVault, full).split(path.sep).join("/");
         entries[relative] = fs.readFileSync(full);
       }
     }
   };
-  walk(FIXTURE_VAULT);
-  return entries;
+  walk(fixtureVault);
+  return acceptanceFixtureEntries(entries);
 }
 
 function selfTest() {
@@ -69,7 +97,29 @@ function selfTest() {
   ]) assert.ok(flows.FLOW_NAMES.includes(name), name);
   assert.equal(typeof flows.runFlows, "function");
   assert.equal(typeof shared.CdpClient, "function");
-  assert.equal(typeof cardRunner.writeBobShim, "function");
+  assert.equal(typeof writeReparentBobShim, "function");
+  assert.equal(fixtureVaultPath("/tmp/bob-cli"), path.join("/tmp/bob-cli", "tests", "fixtures", "ref_tasks", "vault"));
+  assert.deepEqual(PLUGIN_IDS, ["bob-ledger-tools", "bob-navigation-hotkeys", "task-status-cycler"]);
+  const seeded = acceptanceFixtureEntries({ "sase.md": "---\ntype: [[area]]\n---\n" });
+  assert.ok(seeded["ref/papers/live_sase.md"].includes("^ref-live-sase"), "fixture seeds a managed reading-task embed");
+  assert.ok(seeded["ref/papers/frontmatter_owned.md"].includes('type: "[[ref]]"'), "fixture seeds a frontmatter-owned reference");
+  assert.ok(seeded["sase.md"].includes("^reparent-ordinary"), "fixture seeds an ordinary walk task");
+  assert.equal(seeded["2026/20261120.md"], undefined, "ordinary walk task has no duplicate daily-note copy");
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bob-ref-reparent-shim-self-test-"));
+  try {
+    const shimPath = writeReparentBobShim(path.join(temp, "shim"), path.join(temp, "log.jsonl"), "/bin/true", path.join(temp, "flags"));
+    const parsed = require("node:child_process").spawnSync(process.execPath, ["--check", shimPath], { encoding: "utf8" });
+    assert.equal(parsed.status, 0, "reparent bob shim must parse: " + parsed.stderr);
+    const source = fs.readFileSync(shimPath, "utf8");
+    for (const marker of ["ref-reparent-delay-ms", "catalog-no-ref-reparent", "append({ event: 'start'", "append({ event: 'finish'"]) {
+      assert.ok(source.includes(marker), "shim supports " + marker);
+    }
+    const vault = path.join(temp, "vault");
+    fs.mkdirSync(vault, { recursive: true });
+    writePlugin(vault);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8")), PLUGIN_IDS);
+    for (const id of PLUGIN_IDS) assert.ok(fs.existsSync(path.join(vault, ".obsidian", "plugins", id, "main.js")), id + " is installed");
+  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   assert.throws(() => parseArgs(["--bogus"]), /Unknown argument/);
   assert.throws(() => parseArgs(["--out"]), /requires/);
   assert.doesNotThrow(() => parseArgs(["--self-test", "--out", "/tmp/reparent-evidence"]));
@@ -78,12 +128,15 @@ function selfTest() {
 
 function writePlugin(vaultDir) {
   const obsidian = path.join(vaultDir, ".obsidian");
-  const pluginDir = path.join(obsidian, "plugins", PLUGIN_ID);
-  fs.mkdirSync(pluginDir, { recursive: true });
-  for (const file of ["manifest.json", "main.js", "styles.css"]) {
-    fs.copyFileSync(path.join(REPO_ROOT, "plugins", PLUGIN_ID, file), path.join(pluginDir, file));
+  for (const id of PLUGIN_IDS) {
+    const pluginDir = path.join(obsidian, "plugins", id);
+    fs.mkdirSync(pluginDir, { recursive: true });
+    for (const file of ["manifest.json", "main.js", "styles.css"]) {
+      const source = path.join(REPO_ROOT, "plugins", id, file);
+      if (fs.existsSync(source)) fs.copyFileSync(source, path.join(pluginDir, file));
+    }
   }
-  fs.writeFileSync(path.join(obsidian, "community-plugins.json"), JSON.stringify([PLUGIN_ID], null, 2));
+  fs.writeFileSync(path.join(obsidian, "community-plugins.json"), JSON.stringify(PLUGIN_IDS, null, 2));
   fs.writeFileSync(path.join(obsidian, "core-plugins.json"), JSON.stringify([
     "file-explorer", "command-palette", "page-preview", "properties", "canvas",
   ], null, 2));
@@ -91,6 +144,45 @@ function writePlugin(vaultDir) {
     livePreview: true, showInlineTitle: true, propertiesInDocument: "visible", readableLineLength: true,
     vimMode: true, alwaysUpdateLinks: false,
   }, null, 2));
+}
+
+function writeReparentBobShim(shimDir, logPath, realBob, flagDir) {
+  fs.mkdirSync(shimDir, { recursive: true });
+  fs.mkdirSync(flagDir, { recursive: true });
+  const shim = path.join(shimDir, "bob");
+  fs.writeFileSync(shim, `#!/usr/bin/env node
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+const real = ${JSON.stringify(realBob)};
+const log = ${JSON.stringify(logPath)};
+const flags = ${JSON.stringify(flagDir)};
+const append = (row) => { try { fs.appendFileSync(log, JSON.stringify(row) + "\\n"); } catch (_) {} };
+const has = (name) => fs.existsSync(flags + "/" + name);
+const readNumber = (name) => Number(fs.readFileSync(flags + "/" + name, "utf8")) || 0;
+const wait = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const inputAt = args.findIndex((arg, index) => (arg === "-i" || arg === "--input") && args[index + 1] === "-");
+const input = inputAt >= 0 ? fs.readFileSync(0, "utf8") : undefined;
+const reparent = args[0] === "ref" && args[1] === "reparent";
+const catalog = args[0] === "__catalog" && args[1] === "--protocol" && args[2] === "1";
+append({ event: 'start', at: new Date().toISOString(), pid: process.pid, args, cwd: process.cwd(), input });
+if (reparent && has("ref-reparent-delay-ms")) wait(readNumber("ref-reparent-delay-ms"));
+const result = spawnSync(real, args, { encoding: "utf8", env: process.env, input, timeout: 90000, maxBuffer: 32 * 1024 * 1024 });
+let stdout = String(result.stdout || "");
+if (catalog && has("catalog-no-ref-reparent") && result.status === 0) {
+  try {
+    const body = JSON.parse(stdout);
+    if (Array.isArray(body.features)) body.features = body.features.filter((feature) => feature !== "props_ref_reparent_v1");
+    stdout = JSON.stringify(body) + "\\n";
+  } catch (_) {}
+}
+append({ event: 'finish', at: new Date().toISOString(), pid: process.pid, args, exitCode: result.status, signal: result.signal || null, stdout, stderr: String(result.stderr || "") });
+if (stdout) process.stdout.write(stdout);
+if (result.stderr) process.stderr.write(result.stderr);
+process.exit(result.status == null ? 1 : result.status);
+`);
+  fs.chmodSync(shim, 0o755);
+  return shim;
 }
 
 function sha256(bytes) {
@@ -122,10 +214,18 @@ async function run(args) {
     fs.accessSync(executable, fs.constants.X_OK);
     report.executable = executable;
     const entries = fixtureEntries();
-    const pluginDir = path.join(REPO_ROOT, "plugins", PLUGIN_ID);
+    const gitSha = String(require("node:child_process").spawnSync("git", ["-C", REPO_ROOT, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout || "").trim();
     report.plugin = {
-      version: JSON.parse(fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8")).version,
-      sourceSha: String(require("node:child_process").spawnSync("git", ["-C", REPO_ROOT, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout || "").trim(),
+      sourceSha: process.env.BOB_PLUGINS_SOURCE_SHA || gitSha,
+      sourceTreeSha256: shared.hashSourceTree(REPO_ROOT),
+      plugins: Object.fromEntries(PLUGIN_IDS.map((id) => {
+        const dir = path.join(REPO_ROOT, "plugins", id);
+        return [id, {
+          version: JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")).version,
+          sourceTreeSha256: shared.hashSourceTree(dir),
+          mainJsSha256: sha256(fs.readFileSync(path.join(dir, "main.js"))),
+        }];
+      })),
     };
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bob-ref-reparent-acceptance-"));
     const vaultDir = path.join(scratch, "vault");
@@ -142,7 +242,7 @@ async function run(args) {
     writePlugin(vaultDir);
     const flagDir = path.join(profileDir, "flags");
     fs.mkdirSync(flagDir, { recursive: true });
-    const shim = cardRunner.writeBobShim(shimDir, bobLog, bob.path, flagDir);
+    const shim = writeReparentBobShim(shimDir, bobLog, bob.path, flagDir);
     shared.initScratchGit(vaultDir);
     const vaultReal = fs.realpathSync(vaultDir);
     shared.seedProfile(profileDir, vaultReal);
@@ -180,7 +280,12 @@ async function run(args) {
     });
     await client.call("Runtime.enable");
     report.pluginStartup = await shared.trustCommunityPlugins(client);
-    await shared.waitFor(client, `Boolean(app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}]) && app.workspace.layoutReady`, Boolean, "reparent plugin startup", 45000);
+    await shared.waitFor(client, `Boolean(app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}]) && Boolean(app.plugins.plugins["bob-navigation-hotkeys"]) && Boolean(app.plugins.plugins["task-status-cycler"]) && app.workspace.layoutReady`, Boolean, "ledger, navigation, and task status plugins startup", 45000);
+    const capability = await shared.waitFor(client, `(() => {
+      const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
+      try { return plugin?.refReparentAvailability?.() || null; } catch (_) { return null; }
+    })()`, (value) => value?.status === "confirmed" && value.available === true, "real props_ref_reparent_v1 catalog capability", 45000);
+    report.capability = capability;
     await shared.collapseSidebars(client);
     const attempt = async (name, fn) => {
       try {
@@ -190,11 +295,14 @@ async function run(args) {
         check(name, false, { error: String(error?.stack || error) });
       }
     };
-    await flows.runFlows({ client, shared, check, attempt, vaultReal, flagDir, flows: flows.flows });
+    await flows.runFlows({ client, shared, check, attempt, vaultReal, flagDir, bobLog, outDir, report, flows: flows.flows });
     check("no-console-exceptions", report.consoleExceptions.length === 0, report.consoleExceptions);
     const unexpectedErrors = report.consoleErrors.filter((text) => !/lib\/pdfjs\//.test(text));
     check("no-unexpected-console-errors", unexpectedErrors.length === 0, unexpectedErrors);
     check("cli-invocations-recorded", fs.existsSync(bobLog), { path: bobLog });
+    report.bobInvocations = fs.existsSync(bobLog)
+      ? fs.readFileSync(bobLog, "utf8").split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line))
+      : [];
     report.visualReview = "pending";
     report.visualVerdict = "pending";
     report.verdict = report.checks.every((row) => row.status === "pass") ? "GO" : "NO-GO";
@@ -243,4 +351,4 @@ async function main(argv) {
 }
 
 if (require.main === module) void main(process.argv.slice(2));
-module.exports = { HELP, FLOW_NAMES: flows.FLOW_NAMES, parseArgs, selfTest, run, fixtureEntries };
+module.exports = { HELP, FLOW_NAMES: flows.FLOW_NAMES, PLUGIN_IDS, parseArgs, selfTest, run, fixtureEntries, fixtureVaultPath, acceptanceFixtureEntries, writePlugin, writeReparentBobShim };

@@ -783,11 +783,15 @@ owns `\s` for tab pinning.
 `scripts/obsidian-ref-reparent-acceptance-e2e.cjs` drives the safe reference
 reparent gestures in a disposable Obsidian profile and scratch Git vault with
 a local bare remote, using a workspace-built bob and real plugin lifecycle.
-It covers the hotkey move, the managed-embed route, the Lives under picker
-layout, the YAML offer, the old-binary and missing-ledger guidance, and the
-delayed-apply and save-conflict guards, asserting final disk bytes and editor
-state. Run it on athena from bob-plugins with `BOB_BIN` pointing at the
-freshly built bob and `BOB_CLI_DIR` at its opened checkout:
+It verifies real catalog-gated plugin startup and logs every bob invocation.
+The flows cover the reference hotkey move and scratch remote commit, managed
+embed and ordinary-task routing (including review-walk parking), the task-owned
+and frontmatter-owned Lives under rows, the first-use YAML offer and its three
+dismissal keys, capability and API-version fallbacks, delayed apply, and a
+divergent-pane save conflict. The report includes disk and pane state, focus,
+light-theme screenshots, and the visual review verdict. Run it on athena from
+bob-plugins with `BOB_BIN` pointing at the freshly built bob and `BOB_CLI_DIR`
+at its opened checkout:
 
 ```bash
 xvfb-run -a node --experimental-websocket scripts/obsidian-ref-reparent-acceptance-e2e.cjs --out <evidence-dir> --report <report.json>

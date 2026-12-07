@@ -24,13 +24,16 @@ test("reparent flows cover every required gesture without stubbing the move", ()
   assert.match(source, /yaml-offer/i);
   assert.match(source, /old-binary|missing-ledger/i);
   assert.match(source, /delayed-apply/i);
+  assert.match(source, /review walk landing on the ordinary task/);
+  assert.match(source, /did not park the active review walk/);
+  assert.match(source, /visibleItems/);
   assert.doesNotMatch(source, /stubExecFile|__seedController/i);
 });
 
 test("reparent runner reuses the Ref Card harness and records live evidence", () => {
   const source = fs.readFileSync(path.join(__dirname, "obsidian-ref-reparent-acceptance-e2e.cjs"), "utf8");
   assert.match(source, /obsidian-record-card-e2e\.cjs/);
-  assert.match(source, /obsidian-ref-card-acceptance-e2e\.cjs/);
+  assert.match(source, /writeReparentBobShim/);
   assert.match(source, /isolated profile\/vault/);
   assert.match(source, /no-console-exceptions/);
   assert.match(source, /cli-invocations-recorded/);

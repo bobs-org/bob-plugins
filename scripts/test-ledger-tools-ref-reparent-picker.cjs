@@ -537,6 +537,23 @@ test("related paths normalize live routes and read per-reference repaired files"
   assert.ok(!paths.includes("sase_blog"), "a bare route never leaks without its vault path");
 });
 
+test("reported apply refreshes the real task-query and plan/dashboard lanes", () => {
+  const calls = [];
+  const plugin = {
+    app: { workspace: { trigger: (event) => calls.push(["workspace.trigger", event]) } },
+    propertyEditorRefreshDrawers: () => calls.push(["propertyEditorRefreshDrawers"]),
+    scheduleRefNoteCardRefresh: () => calls.push(["scheduleRefNoteCardRefresh"]),
+    schedulePlanBlockRerender: () => calls.push(["schedulePlanBlockRerender"]),
+  };
+  H.refReparentPickerRefresh(plugin);
+  assert.deepEqual(calls, [
+    ["propertyEditorRefreshDrawers"],
+    ["scheduleRefNoteCardRefresh"],
+    ["workspace.trigger", "obsidian-tasks-plugin:reload-open-search-results"],
+    ["schedulePlanBlockRerender"],
+  ]);
+});
+
 test("conflicting open copies refuse before any save", async () => {
   const plugin = makePlugin({});
   const first = {

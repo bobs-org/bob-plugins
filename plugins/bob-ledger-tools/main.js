@@ -106929,6 +106929,11 @@ function propertyCardHostEnsure(plugin, name, create, type) {
   return plugin[name];
 }
 
+function propertyCardHostLaneKey(kind) {
+  const name = typeof kind === "string" && kind.trim() ? kind.trim() : "property-card";
+  return `property-card-${name}`;
+}
+
 function createPropertyCardHost(options) {
   const plugin = options.plugin;
   const fields = options.fields || {};
@@ -107212,6 +107217,7 @@ function createPropertyCardHost(options) {
       try { options.onDisposeStart?.(); } catch (_) {}
       unschedule(plugin[fields.refreshTimer]);
       plugin[fields.refreshTimer] = null;
+      try { plugin.burstRefreshCoordinator?.cancel?.(propertyCardHostLaneKey(kind)); } catch (_) {}
       for (const timer of timers().values()) unschedule(timer);
       timers().clear();
       pending().clear();
@@ -107362,12 +107368,27 @@ function createPropertyCardHost(options) {
     },
 
     scheduleRefresh() {
-      if (!isActive() || plugin[fields.refreshTimer] != null) return;
-      plugin[fields.refreshTimer] = schedule(() => {
+      if (!isActive()) return;
+      const lane = propertyCardHostLaneKey(kind);
+      const run = () => {
         plugin[fields.refreshTimer] = null;
         if (!isActive()) return;
         controller.refresh();
-      }, PROPERTY_CARD_HOST_REFRESH_MS);
+      };
+      const coordinator = plugin.burstRefreshCoordinator;
+      const burstOwns = Boolean(
+        coordinator
+        && typeof plugin.burstRefreshScheduleLane === "function"
+        && (coordinator.isActive() || coordinator.hasQueued(lane)),
+      );
+      if (burstOwns) {
+        unschedule(plugin[fields.refreshTimer]);
+        plugin[fields.refreshTimer] = null;
+        plugin.burstRefreshScheduleLane(lane, fields.refreshTimer, run);
+        return;
+      }
+      if (plugin[fields.refreshTimer] != null) return;
+      plugin[fields.refreshTimer] = schedule(run, PROPERTY_CARD_HOST_REFRESH_MS);
     },
 
     refresh() {
@@ -141121,6 +141142,64 @@ const ROOT_CARD_HOST_SURFACE_CLASS = "bob-root-card-surface";
 const ROOT_CARD_READING_PRIORITY = 46;
 const rootCardNodeSignatures = new WeakMap();
 
+function rootCardParentIsRoot(frontmatter) {
+  try {
+    const parent = frontmatter && typeof frontmatter === "object" ? frontmatter.parent : "";
+    let stem = "";
+    if (typeof trackCardLinkStem === "function") stem = trackCardLinkStem(parent);
+    else {
+      let text = typeof parent === "string" ? parent.trim() : "";
+      const wikilink = /^\[\[([^\]]+)\]\]$/.exec(text);
+      if (wikilink) text = wikilink[1].split("|")[0].split("#")[0].trim();
+      stem = text.replace(/\.md$/i, "").trim();
+    }
+    return stem === "root";
+  } catch (_) {
+    return false;
+  }
+}
+
+function rootCardPathIsDatedOrAllTime(path) {
+  const key = vaultRootPathText(path);
+  if (!key) return false;
+  return key === "all_time.md" || /\d{4}/.test(key);
+}
+
+function rootCardPathCanChangeMembership(path, file, plugin) {
+  const key = vaultRootPathText(path);
+  if (!key) return false;
+  if (/^[^/]+\.md$/i.test(key)) return true;
+  try {
+    const target = file && typeof file === "object" ? file : { path: key };
+    const fm = plugin?.app?.metadataCache?.getFileCache?.(target)?.frontmatter;
+    if (rootCardParentIsRoot(fm)) return true;
+  } catch (_) {}
+  return false;
+}
+
+function rootCardPathIsRelevant(path, file, plugin, options = {}) {
+  const key = vaultRootPathText(path);
+  if (!key) return false;
+  if (vaultRootIsPath(key) || rootCardPathIsDatedOrAllTime(key)) return true;
+  if (options.membership === true) return rootCardPathCanChangeMembership(key, file, plugin);
+  return false;
+}
+
+function rootCardHandleSourceEvent(plugin, file, extraPath, options = {}) {
+  if (plugin?.rootCardActive === false) return false;
+  const paths = [];
+  if (typeof extraPath === "string" && extraPath) paths.push(extraPath);
+  if (file && typeof file.path === "string") paths.push(file.path);
+  else if (typeof file === "string" && file) paths.push(file);
+  for (const path of paths) {
+    if (rootCardPathIsRelevant(path, file, plugin, options)) {
+      try { plugin.scheduleRootCardRefresh?.(); } catch (_) {}
+      return true;
+    }
+  }
+  return false;
+}
+
 function rootCardMountedInSurface(root, sourcePath) {
   const path = vaultRootPathText(sourcePath);
   if (!root || !path) return false;
@@ -141365,20 +141444,18 @@ class BobLedgerToolsRootCardMixin {
       const cache = this.app?.metadataCache;
       if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.rootCardMetaBound) {
         this.rootCardMetaBound = true;
-        this.registerEvent(cache.on("resolved", () => this.scheduleRootCardRefresh()));
-        this.registerEvent(cache.on("changed", (file) => {
-          const path = vaultRootPathText(file?.path);
-          if (vaultRootIsPath(path) || /\d{4}/.test(path) || path === "all_time.md") this.scheduleRootCardRefresh();
-        }));
+        this.registerEvent(cache.on("changed", (file) => rootCardHandleSourceEvent(this, file)));
       }
     } catch (_) {}
     try {
       const vault = this.app?.vault;
       if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.rootCardVaultBound) {
         this.rootCardVaultBound = true;
-        for (const name of ["create", "modify", "delete"]) {
-          this.registerEvent(vault.on(name, () => this.scheduleRootCardRefresh()));
-        }
+        this.registerEvent(vault.on("create", (file) => rootCardHandleSourceEvent(this, file, null, { membership: true })));
+        this.registerEvent(vault.on("delete", (file) => rootCardHandleSourceEvent(this, file, null, { membership: true })));
+        this.registerEvent(vault.on("rename", (file, oldPath) => {
+          rootCardHandleSourceEvent(this, file, oldPath, { membership: true });
+        }));
       }
     } catch (_) {}
   }
@@ -145421,6 +145498,127 @@ class BobLedgerToolsTrackCardEditorMixin {
 // Track Card lifecycle fragment (bob-cli-tz track_card): setup/teardown and
 // refresh scheduling. Same script scope as the host core; installed as
 // BobLedgerToolsTrackCardLifecycleMixin.
+
+// Managed `parent` of a track page: the album note for a root track, else the
+// parent track encoded in the path's ancestor chain. Identity is the path
+// grammar, never a vault read.
+function trackCardManagedParentPath(path) {
+  try {
+    const parsed = trackCardParsePath(path);
+    if (!parsed) return "";
+    const ancestors = Array.isArray(parsed.ancestors) ? parsed.ancestors : [];
+    if (!ancestors.length) return `${parsed.stem}.md`;
+    const parentValue = ancestors[ancestors.length - 1];
+    const parentAncestors = ancestors.slice(0, -1);
+    return [parsed.stem, "tracks", parsed.field, ...parentAncestors, `${parentValue}.md`].join("/");
+  } catch (_) {
+    return "";
+  }
+}
+
+function trackCardFrontmatterForPath(plugin, path) {
+  try {
+    const key = trackCardPath(path);
+    if (!key) return null;
+    const file = plugin?.app?.vault?.getAbstractFileByPath?.(key) || { path: key };
+    const cache = plugin?.app?.metadataCache?.getFileCache?.(file);
+    const fm = cache?.frontmatter;
+    return fm && typeof fm === "object" && !Array.isArray(fm) ? fm : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardPathIsAlbumNote(path, plugin) {
+  const key = trackCardPath(path);
+  if (!key) return false;
+  const frontmatter = trackCardFrontmatterForPath(plugin, key) || {};
+  try {
+    if (typeof propertyCardNoteSpecies === "function"
+      && propertyCardNoteSpecies({ path: key, frontmatter }) === "album") {
+      return true;
+    }
+  } catch (_) {}
+  try {
+    if (typeof noteCardAlbumKind === "function" && noteCardAlbumKind(frontmatter) === true) return true;
+  } catch (_) {}
+  return false;
+}
+
+function trackCardPathIsCacheable(path, plugin) {
+  const key = trackCardPath(path);
+  if (!key) return false;
+  if (typeof trackCardParsePath === "function" && trackCardParsePath(key)) return true;
+  try {
+    if (plugin?.trackCardSourceCache?.has?.(key)) return true;
+  } catch (_) {}
+  return false;
+}
+
+function trackCardCollectOpenPaths(plugin) {
+  const found = [];
+  const seen = new Set();
+  const add = (leaf) => {
+    try {
+      const key = trackCardPath(leaf?.view?.file?.path);
+      if (!key || seen.has(key)) return;
+      if (typeof trackCardParsePath === "function" && !trackCardParsePath(key)) return;
+      seen.add(key);
+      found.push(key);
+    } catch (_) {}
+  };
+  try {
+    for (const leaf of plugin?.app?.workspace?.getLeavesOfType?.("markdown") || []) add(leaf);
+  } catch (_) {}
+  try { add(plugin?.app?.workspace?.activeLeaf); } catch (_) {}
+  try { plugin?.app?.workspace?.iterateAllLeaves?.((leaf) => add(leaf)); } catch (_) {}
+  return found;
+}
+
+function trackCardHasOpenLeaf(plugin) {
+  return trackCardCollectOpenPaths(plugin).length > 0;
+}
+
+function trackCardPathIsRelevant(path, plugin) {
+  const key = trackCardPath(path);
+  if (!key) return false;
+  if (typeof trackCardParsePath === "function" && trackCardParsePath(key)) return true;
+  if (trackCardPathIsAlbumNote(key, plugin)) return true;
+  const related = [];
+  try { related.push(...trackCardCollectOpenPaths(plugin)); } catch (_) {}
+  try {
+    const cache = plugin?.trackCardSourceCache;
+    if (cache instanceof Map) related.push(...cache.keys());
+  } catch (_) {}
+  for (const other of related) {
+    try {
+      if (typeof trackCardManagedParentPath === "function" && trackCardManagedParentPath(other) === key) return true;
+      const parsed = typeof trackCardParsePath === "function" ? trackCardParsePath(other) : null;
+      if (parsed && `${parsed.stem}.md` === key) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+function trackCardHandleSourceEvent(plugin, file, extraPath) {
+  if (plugin?.trackCardActive !== true) return false;
+  const paths = [];
+  if (typeof extraPath === "string" && extraPath) paths.push(extraPath);
+  if (file && typeof file.path === "string") paths.push(file.path);
+  else if (typeof file === "string" && file) paths.push(file);
+  let relevant = false;
+  for (const path of paths) {
+    if (trackCardPathIsCacheable(path, plugin)) {
+      try { plugin.trackCardInvalidateSource?.(path); } catch (_) {}
+    }
+    if (trackCardPathIsRelevant(path, plugin)) relevant = true;
+  }
+  if (relevant && trackCardHasOpenLeaf(plugin)) {
+    try { plugin.scheduleTrackCardRefresh?.(); } catch (_) {}
+  }
+  return relevant;
+}
+
 class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnSetup() {
     this.trackCardActive = true;
@@ -145456,33 +145654,20 @@ class BobLedgerToolsTrackCardLifecycleMixin {
       const cache = this.app?.metadataCache;
       if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.trackCardMetaBound) {
         this.trackCardMetaBound = true;
-        this.registerEvent(cache.on("resolved", () => this.scheduleTrackCardRefresh()));
-        this.registerEvent(cache.on("changed", (file) => {
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
-        }));
+        this.registerEvent(cache.on("changed", (file) => trackCardHandleSourceEvent(this, file)));
       }
       const vault = this.app?.vault;
       if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.trackCardVaultBound) {
         this.trackCardVaultBound = true;
-        this.registerEvent(vault.on("create", (file) => {
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
-        }));
-        this.registerEvent(vault.on("modify", (file) => {
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
-        }));
+        this.registerEvent(vault.on("create", (file) => trackCardHandleSourceEvent(this, file)));
+        this.registerEvent(vault.on("modify", (file) => trackCardHandleSourceEvent(this, file)));
         this.registerEvent(vault.on("rename", (file, oldPath) => {
           try { propertyCardFootRenamePath?.(oldPath, file?.path); } catch (_) {}
-          this.trackCardInvalidateSource(oldPath);
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
+          trackCardHandleSourceEvent(this, file, oldPath);
         }));
         this.registerEvent(vault.on("delete", (file) => {
           try { propertyCardFootReleasePath?.(file?.path); } catch (_) {}
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
+          trackCardHandleSourceEvent(this, file);
         }));
       }
     } catch (_) {}
@@ -151635,7 +151820,13 @@ function cabinetProseRegisterProvider(plugin) {
       if (vault && typeof vault.on === "function") {
         for (const event of ["create", "delete", "rename"]) {
           try {
-            const ref = vault.on(event, () => scheduleDelayedReconcile([1200], true));
+            const ref = vault.on(event, () => {
+              if (typeof cabinetTreeRebuildSchedule === "function") {
+                cabinetTreeRebuildSchedule(plugin, { forceRebuild: true });
+              } else {
+                scheduleDelayedReconcile([1200], true);
+              }
+            });
             if (ref) plugin.registerEvent?.(ref);
           } catch (_) {}
         }
@@ -151643,6 +151834,7 @@ function cabinetProseRegisterProvider(plugin) {
     } catch (_) {}
     const release = () => {
       let ok = false;
+      try { cabinetTreeRebuildClear?.(plugin); } catch (_) {}
       try { ok = unregister() === true; } catch (_) {}
       try {
         if (typeof onChangeRelease === "function") onChangeRelease();
@@ -151699,6 +151891,83 @@ class BobLedgerToolsCabinetProseMixin {
       if (typeof cabinetProseTeardownPlugin === "function") cabinetProseTeardownPlugin(this);
     } catch (_) {}
     return true;
+  }
+}
+// ---- src/241tcb-plugin-cabinet-tree-rebuild.js ----
+// Shared delayed tree-index rebuild for the Prose and Branches cabinets.
+// Vault create/delete/rename used to start duplicate 1,200 ms timers; both
+// now share this scheduler and run the rebuild through a burst lane.
+const CABINET_TREE_REBUILD_LANE = "cabinet-tree-rebuild";
+const CABINET_TREE_REBUILD_MS = 1200;
+
+function cabinetTreeRebuildRun(plugin, forceRebuild) {
+  try {
+    if (forceRebuild) plugin.navGroupsTreeBumpGeneration?.();
+    if (typeof plugin.navGroupsTreeTablesFresh === "function"
+      && plugin.navGroupsTreeTablesFresh() !== true) {
+      plugin.navGroupsTreeScheduleWarm?.();
+    } else if (forceRebuild) {
+      plugin.navGroupsTreeScheduleWarm?.();
+    }
+  } catch (_) {}
+  try { if (typeof cabinetProseScheduleMountedReconcile === "function") cabinetProseScheduleMountedReconcile(plugin); } catch (_) {}
+  try { if (typeof cabinetBranchesScheduleMountedReconcile === "function") cabinetBranchesScheduleMountedReconcile(plugin); } catch (_) {}
+}
+
+function cabinetTreeRebuildClear(plugin) {
+  if (!plugin) return false;
+  const timer = plugin.cabinetTreeRebuildTimer;
+  plugin.cabinetTreeRebuildTimer = null;
+  plugin.cabinetTreeRebuildForce = false;
+  if (timer != null) {
+    try {
+      if (typeof plugin.albumClearTimeout === "function") plugin.albumClearTimeout(timer);
+      else clearTimeout(timer);
+    } catch (_) {}
+  }
+  try { plugin.burstRefreshCoordinator?.cancel?.(CABINET_TREE_REBUILD_LANE); } catch (_) {}
+  return true;
+}
+
+function cabinetTreeRebuildSchedule(plugin, options = {}) {
+  try {
+    if (!plugin) return false;
+    if (plugin.cabinetBranchesUnregister === null && plugin.cabinetProseUnregister === null) return false;
+    plugin.cabinetTreeRebuildForce = Boolean(plugin.cabinetTreeRebuildForce) || options.forceRebuild === true;
+    const work = () => {
+      const force = plugin.cabinetTreeRebuildForce === true;
+      plugin.cabinetTreeRebuildForce = false;
+      plugin.cabinetTreeRebuildTimer = null;
+      cabinetTreeRebuildRun(plugin, force);
+    };
+    const coordinator = plugin.burstRefreshCoordinator;
+    if (coordinator && typeof plugin.burstRefreshScheduleLane === "function"
+      && (coordinator.isActive() || coordinator.hasQueued(CABINET_TREE_REBUILD_LANE))) {
+      if (plugin.cabinetTreeRebuildTimer != null) {
+        try {
+          if (typeof plugin.albumClearTimeout === "function") plugin.albumClearTimeout(plugin.cabinetTreeRebuildTimer);
+          else clearTimeout(plugin.cabinetTreeRebuildTimer);
+        } catch (_) {}
+        plugin.cabinetTreeRebuildTimer = null;
+      }
+      plugin.burstRefreshScheduleLane(CABINET_TREE_REBUILD_LANE, "cabinetTreeRebuildTimer", work);
+      return true;
+    }
+    if (plugin.cabinetTreeRebuildTimer != null) return true;
+    const schedule = typeof plugin.albumSetTimeout === "function"
+      ? (fn, ms) => plugin.albumSetTimeout(fn, ms)
+      : (fn, ms) => setTimeout(fn, ms);
+    plugin.cabinetTreeRebuildTimer = schedule(() => {
+      plugin.cabinetTreeRebuildTimer = null;
+      if (typeof plugin.burstRefreshRunLane === "function") {
+        plugin.burstRefreshRunLane(CABINET_TREE_REBUILD_LANE, work);
+      } else {
+        work();
+      }
+    }, CABINET_TREE_REBUILD_MS);
+    return true;
+  } catch (_) {
+    return false;
   }
 }
 // ---- src/241td-plugin-cabinet-branches.js ----
@@ -151962,6 +152231,7 @@ function cabinetBranchesBuildBody(plugin, options = {}) {
 
 function cabinetBranchesHandleBuilt(plugin) {
   try {
+    if (!cabinetBranchesAnyMounted(plugin)) return 0;
     const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
     if (!plugin || !mounts || typeof mounts[Symbol.iterator] !== "function") return 0;
     const children = cabinetBranchesReadChildren(plugin, CABINET_BRANCHES_PATH);
@@ -151991,11 +152261,47 @@ function cabinetBranchesHandleBuilt(plugin) {
   }
 }
 
+function cabinetBranchesAnyMounted(plugin) {
+  try {
+    const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+    if (!plugin || !mounts || typeof mounts[Symbol.iterator] !== "function") return false;
+    for (const mount of mounts) {
+      try {
+        if (mount?.plugin !== plugin) continue;
+        if (cabinetBranchesPath(mount.path) === CABINET_BRANCHES_PATH) return true;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return false;
+}
+
+let cabinetBranchesRaf = 0;
+const cabinetBranchesRafPlugins = new Set();
+
+function cabinetBranchesCancelFrame() {
+  if (!cabinetBranchesRaf) return;
+  try {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(cabinetBranchesRaf);
+    else clearTimeout(cabinetBranchesRaf);
+  } catch (_) {}
+  cabinetBranchesRaf = 0;
+}
+
 function cabinetBranchesScheduleMountedReconcile(plugin) {
   try {
-    const reconcile = () => { try { cabinetBranchesHandleBuilt(plugin); } catch (_) {} };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(reconcile);
-    else if (typeof setTimeout === "function") setTimeout(reconcile, 0);
+    if (!cabinetBranchesAnyMounted(plugin)) return false;
+    cabinetBranchesRafPlugins.add(plugin);
+    if (cabinetBranchesRaf) return true;
+    const reconcile = () => {
+      cabinetBranchesRaf = 0;
+      const plugins = Array.from(cabinetBranchesRafPlugins);
+      cabinetBranchesRafPlugins.clear();
+      for (const item of plugins) {
+        try { cabinetBranchesHandleBuilt(item); } catch (_) {}
+      }
+    };
+    if (typeof requestAnimationFrame === "function") cabinetBranchesRaf = requestAnimationFrame(reconcile);
+    else if (typeof setTimeout === "function") cabinetBranchesRaf = setTimeout(reconcile, 0);
     else reconcile();
     return true;
   } catch (_) {
@@ -152025,6 +152331,8 @@ function cabinetBranchesClearLastDigests() {
 }
 
 function cabinetBranchesResetForTests() {
+  try { cabinetBranchesCancelFrame(); } catch (_) {}
+  try { cabinetBranchesRafPlugins.clear(); } catch (_) {}
   return cabinetBranchesClearLastDigests();
 }
 
@@ -152053,18 +152361,6 @@ function cabinetBranchesRegisterProvider(plugin) {
     try {
       onBuiltRelease = plugin.navGroupsTreeOnBuilt?.(() => cabinetBranchesHandleBuilt(plugin)) || null;
     } catch (_) {}
-    const scheduleDelayedReconcile = (delays, forceRebuild = false) => {
-      for (const delay of delays) {
-        setTimeout(() => {
-          try {
-            if (forceRebuild) plugin.navGroupsTreeBumpGeneration?.();
-            if (plugin.navGroupsTreeTablesFresh?.() !== true) plugin.navGroupsTreeScheduleWarm?.();
-            else if (forceRebuild) plugin.navGroupsTreeScheduleWarm?.();
-            cabinetBranchesScheduleMountedReconcile(plugin);
-          } catch (_) {}
-        }, delay);
-      }
-    };
     try {
       const metadataCache = plugin.app?.metadataCache;
       if (metadataCache && typeof metadataCache.on === "function") {
@@ -152076,13 +152372,20 @@ function cabinetBranchesRegisterProvider(plugin) {
       const vault = plugin.app?.vault;
       if (vault && typeof vault.on === "function") {
         for (const event of ["create", "delete", "rename"]) {
-          const ref = vault.on(event, () => scheduleDelayedReconcile([1200], true));
+          const ref = vault.on(event, () => {
+            if (typeof cabinetTreeRebuildSchedule === "function") {
+              cabinetTreeRebuildSchedule(plugin, { forceRebuild: true });
+            }
+          });
           if (ref) plugin.registerEvent?.(ref);
         }
       }
     } catch (_) {}
     const release = () => {
       let ok = false;
+      try { cabinetTreeRebuildClear?.(plugin); } catch (_) {}
+      try { cabinetBranchesRafPlugins.delete(plugin); } catch (_) {}
+      try { if (cabinetBranchesRafPlugins.size === 0) cabinetBranchesCancelFrame(); } catch (_) {}
       try { ok = unregister() === true; } catch (_) {}
       try { onChangeRelease?.(); } catch (_) {}
       try { onBuiltRelease?.(); } catch (_) {}
@@ -261007,6 +261310,7 @@ try {
       propertyCardReadingScope,
       propertyCardNodeBelongs,
       createPropertyCardHost,
+      propertyCardHostLaneKey,
       propertyCardFoldChoice,
       propertyCardFoldChoiceFromStored,
       propertyCardFoldHiddenBody,
@@ -261403,6 +261707,12 @@ try {
       trackCardStrictHeadingKind,
       trackCardPath,
       trackCardParsePath,
+      trackCardManagedParentPath,
+      trackCardPathIsAlbumNote,
+      trackCardPathIsCacheable,
+      trackCardPathIsRelevant,
+      trackCardHasOpenLeaf,
+      trackCardHandleSourceEvent,
       trackCardChoiceEntry,
       trackCardChoiceLabel,
       trackCardChoiceDescription,
@@ -261555,6 +261865,10 @@ try {
       VAULT_ROOT_CARD_KIND,
       vaultRootPathText,
       vaultRootIsPath,
+      rootCardPathIsDatedOrAllTime,
+      rootCardPathCanChangeMembership,
+      rootCardPathIsRelevant,
+      rootCardHandleSourceEvent,
       vaultRootCardStem,
       vaultRootCardTitleModel,
       vaultRootCardLint,
@@ -261818,6 +262132,9 @@ try {
       cabinetProseChildDek,
       cabinetProseBuildBody,
       cabinetProseHandleBuilt,
+      cabinetProseScheduleMountedReconcile,
+      cabinetTreeRebuildSchedule,
+      cabinetTreeRebuildClear,
       cabinetProseClearMountDigests,
       cabinetProseResetForTests,
       cabinetProseRegisterProvider,
@@ -261843,6 +262160,12 @@ try {
       cabinetBranchesOpenSummary,
       cabinetBranchesBuildBody,
       cabinetBranchesHandleBuilt,
+      cabinetBranchesAnyMounted,
+      cabinetBranchesScheduleMountedReconcile,
+      cabinetTreeRebuildSchedule,
+      cabinetTreeRebuildClear,
+      CABINET_TREE_REBUILD_LANE,
+      CABINET_TREE_REBUILD_MS,
       cabinetBranchesResetForTests,
       cabinetBranchesRegisterProvider,
       cabinetBranchesTeardownPlugin,

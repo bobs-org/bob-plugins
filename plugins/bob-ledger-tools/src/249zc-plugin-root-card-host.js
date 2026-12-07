@@ -7,6 +7,64 @@ const ROOT_CARD_HOST_SURFACE_CLASS = "bob-root-card-surface";
 const ROOT_CARD_READING_PRIORITY = 46;
 const rootCardNodeSignatures = new WeakMap();
 
+function rootCardParentIsRoot(frontmatter) {
+  try {
+    const parent = frontmatter && typeof frontmatter === "object" ? frontmatter.parent : "";
+    let stem = "";
+    if (typeof trackCardLinkStem === "function") stem = trackCardLinkStem(parent);
+    else {
+      let text = typeof parent === "string" ? parent.trim() : "";
+      const wikilink = /^\[\[([^\]]+)\]\]$/.exec(text);
+      if (wikilink) text = wikilink[1].split("|")[0].split("#")[0].trim();
+      stem = text.replace(/\.md$/i, "").trim();
+    }
+    return stem === "root";
+  } catch (_) {
+    return false;
+  }
+}
+
+function rootCardPathIsDatedOrAllTime(path) {
+  const key = vaultRootPathText(path);
+  if (!key) return false;
+  return key === "all_time.md" || /\d{4}/.test(key);
+}
+
+function rootCardPathCanChangeMembership(path, file, plugin) {
+  const key = vaultRootPathText(path);
+  if (!key) return false;
+  if (/^[^/]+\.md$/i.test(key)) return true;
+  try {
+    const target = file && typeof file === "object" ? file : { path: key };
+    const fm = plugin?.app?.metadataCache?.getFileCache?.(target)?.frontmatter;
+    if (rootCardParentIsRoot(fm)) return true;
+  } catch (_) {}
+  return false;
+}
+
+function rootCardPathIsRelevant(path, file, plugin, options = {}) {
+  const key = vaultRootPathText(path);
+  if (!key) return false;
+  if (vaultRootIsPath(key) || rootCardPathIsDatedOrAllTime(key)) return true;
+  if (options.membership === true) return rootCardPathCanChangeMembership(key, file, plugin);
+  return false;
+}
+
+function rootCardHandleSourceEvent(plugin, file, extraPath, options = {}) {
+  if (plugin?.rootCardActive === false) return false;
+  const paths = [];
+  if (typeof extraPath === "string" && extraPath) paths.push(extraPath);
+  if (file && typeof file.path === "string") paths.push(file.path);
+  else if (typeof file === "string" && file) paths.push(file);
+  for (const path of paths) {
+    if (rootCardPathIsRelevant(path, file, plugin, options)) {
+      try { plugin.scheduleRootCardRefresh?.(); } catch (_) {}
+      return true;
+    }
+  }
+  return false;
+}
+
 function rootCardMountedInSurface(root, sourcePath) {
   const path = vaultRootPathText(sourcePath);
   if (!root || !path) return false;
@@ -251,20 +309,18 @@ class BobLedgerToolsRootCardMixin {
       const cache = this.app?.metadataCache;
       if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.rootCardMetaBound) {
         this.rootCardMetaBound = true;
-        this.registerEvent(cache.on("resolved", () => this.scheduleRootCardRefresh()));
-        this.registerEvent(cache.on("changed", (file) => {
-          const path = vaultRootPathText(file?.path);
-          if (vaultRootIsPath(path) || /\d{4}/.test(path) || path === "all_time.md") this.scheduleRootCardRefresh();
-        }));
+        this.registerEvent(cache.on("changed", (file) => rootCardHandleSourceEvent(this, file)));
       }
     } catch (_) {}
     try {
       const vault = this.app?.vault;
       if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.rootCardVaultBound) {
         this.rootCardVaultBound = true;
-        for (const name of ["create", "modify", "delete"]) {
-          this.registerEvent(vault.on(name, () => this.scheduleRootCardRefresh()));
-        }
+        this.registerEvent(vault.on("create", (file) => rootCardHandleSourceEvent(this, file, null, { membership: true })));
+        this.registerEvent(vault.on("delete", (file) => rootCardHandleSourceEvent(this, file, null, { membership: true })));
+        this.registerEvent(vault.on("rename", (file, oldPath) => {
+          rootCardHandleSourceEvent(this, file, oldPath, { membership: true });
+        }));
       }
     } catch (_) {}
   }

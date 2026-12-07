@@ -16,6 +16,7 @@ try {
       propertyCardReadingScope,
       propertyCardNodeBelongs,
       createPropertyCardHost,
+      propertyCardHostLaneKey,
       propertyCardFoldChoice,
       propertyCardFoldChoiceFromStored,
       propertyCardFoldHiddenBody,

@@ -329,6 +329,11 @@ function propertyCardHostEnsure(plugin, name, create, type) {
   return plugin[name];
 }
 
+function propertyCardHostLaneKey(kind) {
+  const name = typeof kind === "string" && kind.trim() ? kind.trim() : "property-card";
+  return `property-card-${name}`;
+}
+
 function createPropertyCardHost(options) {
   const plugin = options.plugin;
   const fields = options.fields || {};
@@ -612,6 +617,7 @@ function createPropertyCardHost(options) {
       try { options.onDisposeStart?.(); } catch (_) {}
       unschedule(plugin[fields.refreshTimer]);
       plugin[fields.refreshTimer] = null;
+      try { plugin.burstRefreshCoordinator?.cancel?.(propertyCardHostLaneKey(kind)); } catch (_) {}
       for (const timer of timers().values()) unschedule(timer);
       timers().clear();
       pending().clear();
@@ -762,12 +768,27 @@ function createPropertyCardHost(options) {
     },
 
     scheduleRefresh() {
-      if (!isActive() || plugin[fields.refreshTimer] != null) return;
-      plugin[fields.refreshTimer] = schedule(() => {
+      if (!isActive()) return;
+      const lane = propertyCardHostLaneKey(kind);
+      const run = () => {
         plugin[fields.refreshTimer] = null;
         if (!isActive()) return;
         controller.refresh();
-      }, PROPERTY_CARD_HOST_REFRESH_MS);
+      };
+      const coordinator = plugin.burstRefreshCoordinator;
+      const burstOwns = Boolean(
+        coordinator
+        && typeof plugin.burstRefreshScheduleLane === "function"
+        && (coordinator.isActive() || coordinator.hasQueued(lane)),
+      );
+      if (burstOwns) {
+        unschedule(plugin[fields.refreshTimer]);
+        plugin[fields.refreshTimer] = null;
+        plugin.burstRefreshScheduleLane(lane, fields.refreshTimer, run);
+        return;
+      }
+      if (plugin[fields.refreshTimer] != null) return;
+      plugin[fields.refreshTimer] = schedule(run, PROPERTY_CARD_HOST_REFRESH_MS);
     },
 
     refresh() {

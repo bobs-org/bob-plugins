@@ -1,6 +1,127 @@
 // Track Card lifecycle fragment (bob-cli-tz track_card): setup/teardown and
 // refresh scheduling. Same script scope as the host core; installed as
 // BobLedgerToolsTrackCardLifecycleMixin.
+
+// Managed `parent` of a track page: the album note for a root track, else the
+// parent track encoded in the path's ancestor chain. Identity is the path
+// grammar, never a vault read.
+function trackCardManagedParentPath(path) {
+  try {
+    const parsed = trackCardParsePath(path);
+    if (!parsed) return "";
+    const ancestors = Array.isArray(parsed.ancestors) ? parsed.ancestors : [];
+    if (!ancestors.length) return `${parsed.stem}.md`;
+    const parentValue = ancestors[ancestors.length - 1];
+    const parentAncestors = ancestors.slice(0, -1);
+    return [parsed.stem, "tracks", parsed.field, ...parentAncestors, `${parentValue}.md`].join("/");
+  } catch (_) {
+    return "";
+  }
+}
+
+function trackCardFrontmatterForPath(plugin, path) {
+  try {
+    const key = trackCardPath(path);
+    if (!key) return null;
+    const file = plugin?.app?.vault?.getAbstractFileByPath?.(key) || { path: key };
+    const cache = plugin?.app?.metadataCache?.getFileCache?.(file);
+    const fm = cache?.frontmatter;
+    return fm && typeof fm === "object" && !Array.isArray(fm) ? fm : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function trackCardPathIsAlbumNote(path, plugin) {
+  const key = trackCardPath(path);
+  if (!key) return false;
+  const frontmatter = trackCardFrontmatterForPath(plugin, key) || {};
+  try {
+    if (typeof propertyCardNoteSpecies === "function"
+      && propertyCardNoteSpecies({ path: key, frontmatter }) === "album") {
+      return true;
+    }
+  } catch (_) {}
+  try {
+    if (typeof noteCardAlbumKind === "function" && noteCardAlbumKind(frontmatter) === true) return true;
+  } catch (_) {}
+  return false;
+}
+
+function trackCardPathIsCacheable(path, plugin) {
+  const key = trackCardPath(path);
+  if (!key) return false;
+  if (typeof trackCardParsePath === "function" && trackCardParsePath(key)) return true;
+  try {
+    if (plugin?.trackCardSourceCache?.has?.(key)) return true;
+  } catch (_) {}
+  return false;
+}
+
+function trackCardCollectOpenPaths(plugin) {
+  const found = [];
+  const seen = new Set();
+  const add = (leaf) => {
+    try {
+      const key = trackCardPath(leaf?.view?.file?.path);
+      if (!key || seen.has(key)) return;
+      if (typeof trackCardParsePath === "function" && !trackCardParsePath(key)) return;
+      seen.add(key);
+      found.push(key);
+    } catch (_) {}
+  };
+  try {
+    for (const leaf of plugin?.app?.workspace?.getLeavesOfType?.("markdown") || []) add(leaf);
+  } catch (_) {}
+  try { add(plugin?.app?.workspace?.activeLeaf); } catch (_) {}
+  try { plugin?.app?.workspace?.iterateAllLeaves?.((leaf) => add(leaf)); } catch (_) {}
+  return found;
+}
+
+function trackCardHasOpenLeaf(plugin) {
+  return trackCardCollectOpenPaths(plugin).length > 0;
+}
+
+function trackCardPathIsRelevant(path, plugin) {
+  const key = trackCardPath(path);
+  if (!key) return false;
+  if (typeof trackCardParsePath === "function" && trackCardParsePath(key)) return true;
+  if (trackCardPathIsAlbumNote(key, plugin)) return true;
+  const related = [];
+  try { related.push(...trackCardCollectOpenPaths(plugin)); } catch (_) {}
+  try {
+    const cache = plugin?.trackCardSourceCache;
+    if (cache instanceof Map) related.push(...cache.keys());
+  } catch (_) {}
+  for (const other of related) {
+    try {
+      if (typeof trackCardManagedParentPath === "function" && trackCardManagedParentPath(other) === key) return true;
+      const parsed = typeof trackCardParsePath === "function" ? trackCardParsePath(other) : null;
+      if (parsed && `${parsed.stem}.md` === key) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+function trackCardHandleSourceEvent(plugin, file, extraPath) {
+  if (plugin?.trackCardActive !== true) return false;
+  const paths = [];
+  if (typeof extraPath === "string" && extraPath) paths.push(extraPath);
+  if (file && typeof file.path === "string") paths.push(file.path);
+  else if (typeof file === "string" && file) paths.push(file);
+  let relevant = false;
+  for (const path of paths) {
+    if (trackCardPathIsCacheable(path, plugin)) {
+      try { plugin.trackCardInvalidateSource?.(path); } catch (_) {}
+    }
+    if (trackCardPathIsRelevant(path, plugin)) relevant = true;
+  }
+  if (relevant && trackCardHasOpenLeaf(plugin)) {
+    try { plugin.scheduleTrackCardRefresh?.(); } catch (_) {}
+  }
+  return relevant;
+}
+
 class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnSetup() {
     this.trackCardActive = true;
@@ -36,33 +157,20 @@ class BobLedgerToolsTrackCardLifecycleMixin {
       const cache = this.app?.metadataCache;
       if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.trackCardMetaBound) {
         this.trackCardMetaBound = true;
-        this.registerEvent(cache.on("resolved", () => this.scheduleTrackCardRefresh()));
-        this.registerEvent(cache.on("changed", (file) => {
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
-        }));
+        this.registerEvent(cache.on("changed", (file) => trackCardHandleSourceEvent(this, file)));
       }
       const vault = this.app?.vault;
       if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function" && !this.trackCardVaultBound) {
         this.trackCardVaultBound = true;
-        this.registerEvent(vault.on("create", (file) => {
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
-        }));
-        this.registerEvent(vault.on("modify", (file) => {
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
-        }));
+        this.registerEvent(vault.on("create", (file) => trackCardHandleSourceEvent(this, file)));
+        this.registerEvent(vault.on("modify", (file) => trackCardHandleSourceEvent(this, file)));
         this.registerEvent(vault.on("rename", (file, oldPath) => {
           try { propertyCardFootRenamePath?.(oldPath, file?.path); } catch (_) {}
-          this.trackCardInvalidateSource(oldPath);
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
+          trackCardHandleSourceEvent(this, file, oldPath);
         }));
         this.registerEvent(vault.on("delete", (file) => {
           try { propertyCardFootReleasePath?.(file?.path); } catch (_) {}
-          this.trackCardInvalidateSource(file?.path);
-          this.scheduleTrackCardRefresh();
+          trackCardHandleSourceEvent(this, file);
         }));
       }
     } catch (_) {}

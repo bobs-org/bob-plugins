@@ -611,7 +611,13 @@ function cabinetProseRegisterProvider(plugin) {
       if (vault && typeof vault.on === "function") {
         for (const event of ["create", "delete", "rename"]) {
           try {
-            const ref = vault.on(event, () => scheduleDelayedReconcile([1200], true));
+            const ref = vault.on(event, () => {
+              if (typeof cabinetTreeRebuildSchedule === "function") {
+                cabinetTreeRebuildSchedule(plugin, { forceRebuild: true });
+              } else {
+                scheduleDelayedReconcile([1200], true);
+              }
+            });
             if (ref) plugin.registerEvent?.(ref);
           } catch (_) {}
         }
@@ -619,6 +625,7 @@ function cabinetProseRegisterProvider(plugin) {
     } catch (_) {}
     const release = () => {
       let ok = false;
+      try { cabinetTreeRebuildClear?.(plugin); } catch (_) {}
       try { ok = unregister() === true; } catch (_) {}
       try {
         if (typeof onChangeRelease === "function") onChangeRelease();

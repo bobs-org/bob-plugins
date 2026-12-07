@@ -330,6 +330,7 @@
   "241t-plugin-album-records.js",
   "241tb-plugin-cabinet-records.js",
   "241tc-plugin-cabinet-prose.js",
+  "241tcb-plugin-cabinet-tree-rebuild.js",
   "241td-plugin-cabinet-branches.js",
   "241te-plugin-cabinet-track-records.js",
   "241tf-plugin-cabinet-tracks.js",

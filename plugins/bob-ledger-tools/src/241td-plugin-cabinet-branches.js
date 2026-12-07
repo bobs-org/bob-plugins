@@ -258,6 +258,7 @@ function cabinetBranchesBuildBody(plugin, options = {}) {
 
 function cabinetBranchesHandleBuilt(plugin) {
   try {
+    if (!cabinetBranchesAnyMounted(plugin)) return 0;
     const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
     if (!plugin || !mounts || typeof mounts[Symbol.iterator] !== "function") return 0;
     const children = cabinetBranchesReadChildren(plugin, CABINET_BRANCHES_PATH);
@@ -287,11 +288,47 @@ function cabinetBranchesHandleBuilt(plugin) {
   }
 }
 
+function cabinetBranchesAnyMounted(plugin) {
+  try {
+    const mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+    if (!plugin || !mounts || typeof mounts[Symbol.iterator] !== "function") return false;
+    for (const mount of mounts) {
+      try {
+        if (mount?.plugin !== plugin) continue;
+        if (cabinetBranchesPath(mount.path) === CABINET_BRANCHES_PATH) return true;
+      } catch (_) {}
+    }
+  } catch (_) {}
+  return false;
+}
+
+let cabinetBranchesRaf = 0;
+const cabinetBranchesRafPlugins = new Set();
+
+function cabinetBranchesCancelFrame() {
+  if (!cabinetBranchesRaf) return;
+  try {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(cabinetBranchesRaf);
+    else clearTimeout(cabinetBranchesRaf);
+  } catch (_) {}
+  cabinetBranchesRaf = 0;
+}
+
 function cabinetBranchesScheduleMountedReconcile(plugin) {
   try {
-    const reconcile = () => { try { cabinetBranchesHandleBuilt(plugin); } catch (_) {} };
-    if (typeof requestAnimationFrame === "function") requestAnimationFrame(reconcile);
-    else if (typeof setTimeout === "function") setTimeout(reconcile, 0);
+    if (!cabinetBranchesAnyMounted(plugin)) return false;
+    cabinetBranchesRafPlugins.add(plugin);
+    if (cabinetBranchesRaf) return true;
+    const reconcile = () => {
+      cabinetBranchesRaf = 0;
+      const plugins = Array.from(cabinetBranchesRafPlugins);
+      cabinetBranchesRafPlugins.clear();
+      for (const item of plugins) {
+        try { cabinetBranchesHandleBuilt(item); } catch (_) {}
+      }
+    };
+    if (typeof requestAnimationFrame === "function") cabinetBranchesRaf = requestAnimationFrame(reconcile);
+    else if (typeof setTimeout === "function") cabinetBranchesRaf = setTimeout(reconcile, 0);
     else reconcile();
     return true;
   } catch (_) {
@@ -321,6 +358,8 @@ function cabinetBranchesClearLastDigests() {
 }
 
 function cabinetBranchesResetForTests() {
+  try { cabinetBranchesCancelFrame(); } catch (_) {}
+  try { cabinetBranchesRafPlugins.clear(); } catch (_) {}
   return cabinetBranchesClearLastDigests();
 }
 
@@ -349,18 +388,6 @@ function cabinetBranchesRegisterProvider(plugin) {
     try {
       onBuiltRelease = plugin.navGroupsTreeOnBuilt?.(() => cabinetBranchesHandleBuilt(plugin)) || null;
     } catch (_) {}
-    const scheduleDelayedReconcile = (delays, forceRebuild = false) => {
-      for (const delay of delays) {
-        setTimeout(() => {
-          try {
-            if (forceRebuild) plugin.navGroupsTreeBumpGeneration?.();
-            if (plugin.navGroupsTreeTablesFresh?.() !== true) plugin.navGroupsTreeScheduleWarm?.();
-            else if (forceRebuild) plugin.navGroupsTreeScheduleWarm?.();
-            cabinetBranchesScheduleMountedReconcile(plugin);
-          } catch (_) {}
-        }, delay);
-      }
-    };
     try {
       const metadataCache = plugin.app?.metadataCache;
       if (metadataCache && typeof metadataCache.on === "function") {
@@ -372,13 +399,20 @@ function cabinetBranchesRegisterProvider(plugin) {
       const vault = plugin.app?.vault;
       if (vault && typeof vault.on === "function") {
         for (const event of ["create", "delete", "rename"]) {
-          const ref = vault.on(event, () => scheduleDelayedReconcile([1200], true));
+          const ref = vault.on(event, () => {
+            if (typeof cabinetTreeRebuildSchedule === "function") {
+              cabinetTreeRebuildSchedule(plugin, { forceRebuild: true });
+            }
+          });
           if (ref) plugin.registerEvent?.(ref);
         }
       }
     } catch (_) {}
     const release = () => {
       let ok = false;
+      try { cabinetTreeRebuildClear?.(plugin); } catch (_) {}
+      try { cabinetBranchesRafPlugins.delete(plugin); } catch (_) {}
+      try { if (cabinetBranchesRafPlugins.size === 0) cabinetBranchesCancelFrame(); } catch (_) {}
       try { ok = unregister() === true; } catch (_) {}
       try { onChangeRelease?.(); } catch (_) {}
       try { onBuiltRelease?.(); } catch (_) {}

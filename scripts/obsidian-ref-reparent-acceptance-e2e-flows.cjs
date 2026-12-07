@@ -9,12 +9,12 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const FLOW_NAMES = Object.freeze([
-  "hotkey-moves-reference-task-embed-parent-together",
-  "managed-embed-keeps-pane-and-cursor",
   "lives-under-picker-layout-and-consequence",
+  "managed-embed-keeps-pane-and-cursor",
   "yaml-offer-enter-moves-each-dismissal-restores",
   "old-binary-and-missing-ledger-never-write",
   "delayed-apply-dismissal-and-save-conflicts",
+  "hotkey-moves-reference-task-embed-parent-together",
 ]);
 
 const KEY_TABLE = Object.freeze({
@@ -298,16 +298,40 @@ const flows = {
     const destLeaf = await client.evaluate("app.workspace.activeLeaf?.id || ''");
     await openSplitNote(client, ref);
     const refLeaf = await client.evaluate("app.workspace.activeLeaf?.id || ''");
+    const readPanes = () => client.evaluate(`(() => {
+      const read = (id) => {
+        let leaf = null;
+        app.workspace.iterateAllLeaves((candidate) => {
+          if (candidate?.id === id) leaf = candidate;
+        });
+        return { path: leaf?.view?.file?.path || "", text: leaf?.view?.editor?.getValue?.() || "" };
+      };
+      return {
+        source: read(${JSON.stringify(sourceLeaf)}),
+        destination: read(${JSON.stringify(destLeaf)}),
+        ref: read(${JSON.stringify(refLeaf)}),
+      };
+    })()`);
+    const panesBefore = await readPanes();
+    if (panesBefore.source.path !== source || panesBefore.destination.path !== dest || panesBefore.ref.path !== ref) {
+      throw new Error("split-pane setup did not retain the three expected notes: " + JSON.stringify(panesBefore));
+    }
     const beforeRef = disk(ctx, ref);
     const beforeSource = disk(ctx, source);
     const blockId = "ref-live-sase";
     const annotation = "- [h:: existing annotation] [page:: 2]";
     const refViewBefore = await client.evaluate(`(() => {
-      const leaf = app.workspace.getLeafById(${JSON.stringify(refLeaf)});
+      let leaf = null;
+      app.workspace.iterateAllLeaves((candidate) => {
+        if (candidate?.id === ${JSON.stringify(refLeaf)}) leaf = candidate;
+      });
       return leaf?.view?.editor?.getValue?.() || "";
     })()`);
     await client.evaluate(`(() => {
-      const leaf = app.workspace.getLeafById(${JSON.stringify(refLeaf)});
+      let leaf = null;
+      app.workspace.iterateAllLeaves((candidate) => {
+        if (candidate?.id === ${JSON.stringify(refLeaf)}) leaf = candidate;
+      });
       const editor = leaf?.view?.editor;
       if (!editor) return false;
       editor.setValue(editor.getValue() + "\\nUnsaved acceptance edit that must survive the CLI move.\\n");
@@ -356,15 +380,13 @@ const flows = {
     if (JSON.stringify(commitPaths) !== JSON.stringify(["bob.md", "ref/papers/live_sase.md", "sase.md"].sort())) {
       throw new Error("pushed reparent commit touched an unexpected scope: " + JSON.stringify(commitPaths));
     }
-    const paneState = await client.evaluate(`(() => {
-      const read = (id) => {
-        const leaf = app.workspace.getLeafById(id);
-        return { path: leaf?.view?.file?.path || "", text: leaf?.view?.editor?.getValue?.() || "" };
-      };
-      return { source: read(${JSON.stringify(sourceLeaf)}), destination: read(${JSON.stringify(destLeaf)}), ref: read(${JSON.stringify(refLeaf)}) };
-    })()`);
-    if (!paneState.source.text || paneState.source.text.includes(`^${blockId}`)) throw new Error("open source pane did not show the removed task");
-    if (!paneState.destination.text.includes(`^${blockId}`)) throw new Error("open destination pane did not show the moved task");
+    const paneState = await readPanes();
+    if (paneState.source.path !== source || !paneState.source.text || paneState.source.text.includes(`^${blockId}`)) {
+      throw new Error("open source pane did not show the removed task: " + JSON.stringify(paneState));
+    }
+    if (paneState.destination.path !== dest || !paneState.destination.text.includes(`^${blockId}`)) {
+      throw new Error("open destination pane did not show the moved task: " + JSON.stringify(paneState));
+    }
     const notices = await client.evaluate(`Array.from(document.querySelectorAll(".notice")).map((node) => node.textContent || "")`);
     if (!notices.some((text) => /now lives under bob/i.test(text))) throw new Error("user toast omitted the real move consequence: " + JSON.stringify(notices));
     return { ok: true, cliArgs: args, commit: { sha: commitSha, remote, subject, paths: commitPaths }, paneState, consequence: preview.text, toast: notices, invariants: { blockId, id: "live_sase", annotation, unsavedEdit: true } };
@@ -419,13 +441,16 @@ const flows = {
     const ordinary = await wait(client, `(() => {
       const nav = app.plugins.plugins["bob-navigation-hotkeys"];
       const picker = nav?.activeTaskMoveDestinationPicker;
+      const ranges = Array.isArray(picker?.session?.ranges) ? picker.session.ranges : [];
       return picker ? {
-        open: true, blockId: picker.session?.ranges?.[0]?.blockId || "",
+        open: true,
+        containsTask: ranges.some((range) => Array.isArray(range?.lines)
+          && range.lines.some((line) => String(line).includes("^reparent-ordinary"))),
         reviewOrigin: picker.session?.reviewOrigin || null,
         query: picker.inputEl?.value || "",
       } : null;
     })()`, (value) => value?.open === true, "ordinary task JS mover", 20000);
-    if (ordinary.blockId !== "reparent-ordinary") throw new Error("ordinary task did not use its real JS task-move picker: " + JSON.stringify(ordinary));
+    if (!ordinary.containsTask) throw new Error("ordinary task did not use its real JS task-move picker: " + JSON.stringify(ordinary));
     if (!ordinary.reviewOrigin || !landed.landing) throw new Error("ordinary task mover did not capture the active review-walk landing: " + JSON.stringify({ ordinary, landed }));
     const ordinaryCalls = startedCalls(ctx).slice(beforeOrdinary);
     if (reparentCalls(ctx, ordinaryCalls).length !== 0) throw new Error("ordinary task Ctrl+Shift+M invoked ref reparent");
@@ -456,7 +481,7 @@ const flows = {
     if (parked.current || parked.landing || !parked.anchor || parked.busy) throw new Error("ordinary task move did not park the active review walk: " + JSON.stringify(parked));
     const afterOrdinary = startedCalls(ctx).slice(beforeOrdinary);
     if (reparentCalls(ctx, afterOrdinary).length !== 0) throw new Error("ordinary task JS move spawned ref reparent");
-    return { ok: true, managed, arbitrary: { opened: arbitrary, spawned: reparentCalls(ctx, afterArbitrary).length }, ordinary: { blockId: ordinary.blockId, reviewOrigin: ordinary.reviewOrigin, parked, destination: "bob.md", movedTask: moved.includes("^reparent-ordinary"), spawned: reparentCalls(ctx, afterOrdinary).length } };
+    return { ok: true, managed, arbitrary: { opened: arbitrary, spawned: reparentCalls(ctx, afterArbitrary).length }, ordinary: { containsTask: ordinary.containsTask, reviewOrigin: ordinary.reviewOrigin, parked, destination: "bob.md", movedTask: moved.includes("^reparent-ordinary"), spawned: reparentCalls(ctx, afterOrdinary).length } };
   },
 
   "lives-under-picker-layout-and-consequence": async (ctx) => {

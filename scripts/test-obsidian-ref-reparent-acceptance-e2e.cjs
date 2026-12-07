@@ -25,10 +25,18 @@ test("reparent flows cover every required gesture without stubbing the move", ()
   assert.match(source, /old-binary|missing-ledger/i);
   assert.match(source, /delayed-apply/i);
   assert.match(source, /landOnReviewTask\(client, "\^reparent-ordinary"\)/);
+  assert.match(source, /containsTask: ranges\.some/);
   assert.match(source, /did not park the active review walk/);
   assert.match(source, /data-property-row="setting::\$\{settingId\}"/);
   assert.match(source, /visibleItems/);
   assert.doesNotMatch(source, /stubExecFile|__seedController/i);
+  assert.match(source, /app\.workspace\.iterateAllLeaves/);
+  assert.doesNotMatch(source, /getLeafById/);
+  assert.equal(
+    flows.FLOW_NAMES.indexOf("hotkey-moves-reference-task-embed-parent-together"),
+    flows.FLOW_NAMES.length - 1,
+    "the fixture-mutating reference move runs last",
+  );
 });
 
 test("reparent runner reuses the Ref Card harness and records live evidence", () => {

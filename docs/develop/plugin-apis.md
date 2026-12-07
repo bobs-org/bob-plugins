@@ -109,6 +109,7 @@ now Notice, with the destination-name segment omitted.
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
+| `refReparent` | 1 | Callable: change a reference's residence through `bob ref reparent`; synchronous availability and cached residence candidates. |
 | `bank` | 2 | Fetch cached `bob bank list` / `report` JSON, subscribe mounts, and run guarded acknowledgment and Category card actions. |
 | `bankWalk` | 1 | Serve the read-only bank-row walk snapshot, the shared step/day planners, cursor locate, live-buffer identity resolution, the session anchor, and the Category-card busy flag behind `]b` / `[b` and `]B` / `[B`. |
 | `periodNotes` | 2 | Open or create a canonical period note through `bob periods ensure`; v2 refuses pre-adoption past targets unless `allowPreAdoption`. |
@@ -181,6 +182,55 @@ attachments }`, with bob's saved path, embed, reuse result, and source details.
 Both methods return `{ ok: false, code, message }` on failure and refuse to
 spawn bob outside the desktop app. The namespace version is 1; the root api
 version stays unchanged.
+
+`refReparent` is a callable namespace (version 1, additive; the root api stays
+v3). `refReparent(notePath, route, { dryRun })` runs
+`bob ref reparent <notePath> <route> -f json` with the resolved bob binary and
+the vault's `BOB_DIR`, adding `-d` for a preview; `preview(notePath, route)`
+and `apply(notePath, route)` are shorthands. Applies use bob's normal online
+sync, never `-o`. Calls resolve and never reject. On mobile they resolve
+`status: "unavailable"`, `code: "desktop_only"`, and spawn nothing. A path
+already known to lack the capability resolves `code: "unsupported"` without
+spawning, and an older bob's usage error reads the same way. A second apply
+for the same note while one runs resolves `busy`.
+
+Each result keeps bob's full schema-1 report in `report` (and its matching
+`references[]` entry in `reference`), even when bob exits nonzero with
+`ok: false`. `status` is `previewed`, `unchanged`, or `applied` (with
+`ok: true`); `refused` when bob wrote nothing; `partial`, `uncommitted`, or
+`sync_failed` when files were applied but bob could not finish; `unknown`
+after an apply whose outcome cannot be read, such as a timeout or unreadable
+output; or `unavailable`, `invalid`, `busy`, or `failed`. `applied` and
+`committed` mirror bob's booleans. `refresh` is true whenever anything may
+have changed, and `nothingWritten` is true only when nothing was. Callers
+refresh visible data on `refresh` and never retry or restore over it.
+`moveBack` (`{ label: "move back", route }`) names the old parent after an
+applied move; it is a new reparent, not an exact undo. `describe(result)`
+returns report-driven `{ tone, headline, lines, toast, refresh, moveBack }`
+wording; success reads "X now lives under Y."
+
+`available()` is synchronous and never spawns. It returns
+`{ available, status, message }`, available only when the current bob path
+confirmed `props_ref_reparent_v1`. The capability settles on the same
+per-bob-path cache and lifecycle `bob __catalog --protocol 1` probe as the
+property contracts. A reference note's `props show` report adds positive
+evidence. Transient failures stay unconfirmed without revoking a confirmed
+path, and a binary without the feature is re-probed only a bounded number of
+times. `probe()` is for explicit gestures: it resets that bound and resolves
+the availability after one catalog probe.
+
+`candidates({ force })` loads residence candidates on explicit open from one
+cached `bob capture-targets -f json` per bob path. The cache is reused while
+fresh, and a failed reload keeps the last good rows. `candidatesSnapshot()`
+returns `{ status, targets, all, error, stale, loading }` without spawning,
+and `invalidateCandidates()` marks the cache stale. Candidates are the inbox,
+root areas, and non-terminal root projects. Notebooks, records, the vault
+root note, and nested routes are excluded. Bob's dry run stays the authority
+for every other refusal. `rows(snapshot, { currentParent, query, limit })`
+ranks cached rows without spawning. It pins the current parent first as a
+disabled `current` row, even when it is no longer eligible, then lists that
+parent's direct project children (by each target's `parent`), then the
+remaining matches in bob's order.
 
 `bank.fetch(options)` returns cached, generation-guarded `list` / `report`
 documents; `subscribe(spec, subscriber)` registers a mount's date or month

@@ -21,7 +21,8 @@
 // carries the contract is also positive evidence. An ordinary note's show
 // report deliberately omits the settings capability, so it never establishes
 // absence and never downgrades a confirmed contract. The catalog probe needs
-// no open note and runs from the same lifecycle events (never paint).
+// no open note and runs from the same lifecycle events (never paint). The
+// same catalog settles `props_ref_reparent_v1` for api.refReparent (174d).
 //
 // The Add file property command wrapper (S1 id
 // `markdown:add-metadata-property`) routes currently owned document scopes
@@ -325,7 +326,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (!(this.propertyCapabilityByBobPath instanceof Map)) this.propertyCapabilityByBobPath = new Map();
       let entry = this.propertyCapabilityByBobPath.get(lookup);
       if (!entry || typeof entry !== "object") {
-        entry = { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, reason: "" };
+        entry = { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "" };
         this.propertyCapabilityByBobPath.set(lookup, entry);
       }
       if (entry.contract !== "confirmed" && entry.contract !== "absent" && entry.contract !== "unconfirmed") {
@@ -334,8 +335,10 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (entry.refContract !== "confirmed" && entry.refContract !== "absent" && entry.refContract !== "unconfirmed") {
         entry.refContract = "unknown";
       }
+      if (!["confirmed", "absent", "unconfirmed"].includes(entry.refReparent)) entry.refReparent = "unknown";
       if (!Number.isInteger(entry.contractAttempts)) entry.contractAttempts = 0;
       if (!Number.isInteger(entry.refContractAttempts)) entry.refContractAttempts = 0;
+      if (!Number.isInteger(entry.refReparentAttempts)) entry.refReparentAttempts = 0;
       return { entry, key: lookup };
     } catch (_) {
       return { entry: null, key: "" };
@@ -348,7 +351,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       const entry = this.propertyCapabilityByBobPath instanceof Map
         ? this.propertyCapabilityByBobPath.get(lookup)
         : null;
-      if (!entry) return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, reason: "", key: lookup };
+      if (!entry) return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: lookup };
       return {
         status: entry.status || "unknown",
         contract: entry.contract || "unknown",
@@ -356,11 +359,13 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         attempts: entry.attempts || 0,
         contractAttempts: entry.contractAttempts || 0,
         refContractAttempts: entry.refContractAttempts || 0,
+        refReparent: entry.refReparent || "unknown",
+        refReparentAttempts: entry.refReparentAttempts || 0,
         reason: entry.reason || "",
         key: lookup,
       };
     } catch (_) {
-      return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, reason: "", key: "" };
+      return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: "" };
     }
   }
 
@@ -435,7 +440,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         ? this.propertyCapabilityEntry()
         : { entry: null, key: this.propertyCapabilityCurrentBobKey() };
       const key = ensured.key;
-      const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, reason: "" };
+      const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "" };
       if (!ensured.entry && this.propertyCapabilityByBobPath instanceof Map) {
         this.propertyCapabilityByBobPath.set(key, entry);
       }
@@ -450,6 +455,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (outcome && outcome.ok === false && outcome.code === "needs-bob") {
         entry.contract = "absent";
         entry.refContract = "absent";
+        entry.refReparent = "absent";
       } else if (report && report.ok === true && propertyCapabilityReportHasContract(report)) {
         entry.contract = "confirmed";
       }
@@ -457,6 +463,8 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         && propertyCapabilityReportHasRefContract(report)) {
         entry.refContract = "confirmed";
       }
+      // A reference report naming the reparent action is positive-only too.
+      if (report && report.ok === true && refReparentReportHasCapability(report)) entry.refReparent = "confirmed";
       if (classified.status === "confirmed") {
         entry.status = "confirmed";
         try { this.propertyCapability = true; } catch (_) {}
@@ -566,7 +574,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
           const ensured = typeof this.propertyCapabilityEntry === "function"
             ? this.propertyCapabilityEntry(key)
             : { entry: null };
-          const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, reason: "" };
+          const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "" };
           if (!ensured.entry && this.propertyCapabilityByBobPath instanceof Map) {
             this.propertyCapabilityByBobPath.set(key, entry);
           }
@@ -604,14 +612,17 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         ? this.propertyCapabilityEntry()
         : { entry: null, key: this.propertyCapabilityCurrentBobKey() };
       const key = ensured.key;
-      const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, reason: "" };
+      const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "" };
       if (!ensured.entry && this.propertyCapabilityByBobPath instanceof Map) {
         this.propertyCapabilityByBobPath.set(key, entry);
       }
       // Both contracts settle from one probe, so a confirmed generic slot
       // alone never parks the schedule: the reference slot still needs its
       // own observation before `=` may open the settings mode.
-      if (entry.contract === "confirmed" && entry.refContract === "confirmed") return "confirmed";
+      // The reparent slot rides the same probe; a missing reparent action
+      // re-probes only to the bounded attempts (see refReparentCapabilitySettled).
+      if (entry.contract === "confirmed" && entry.refContract === "confirmed"
+        && this.refReparentCapabilitySettled(entry)) return "confirmed";
       // Absence re-probes like the generic probe: an upgraded binary is
       // detected on a later lifecycle event.
       if (entry.contract === "unconfirmed" && entry.contractAttempts >= PROPERTY_CAPABILITY_MAX_PROBE_ATTEMPTS
@@ -665,7 +676,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       const ensured = typeof this.propertyCapabilityEntry === "function"
         ? this.propertyCapabilityEntry(key)
         : { entry: null };
-      const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, reason: "" };
+      const entry = ensured.entry || { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "" };
       if (!ensured.entry && this.propertyCapabilityByBobPath instanceof Map) {
         this.propertyCapabilityByBobPath.set(key, entry);
       }
@@ -678,9 +689,11 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         entry.refContract = "absent";
         entry.refContractAttempts = (entry.refContractAttempts || 0) + 1;
       } else {
-        entry.refContract = "unconfirmed";
+        // A transient failure never revokes a confirmed slot.
+        if (entry.refContract !== "confirmed") entry.refContract = "unconfirmed";
         entry.refContractAttempts = (entry.refContractAttempts || 0) + 1;
       }
+      this.refReparentCapabilitySettleCatalog(entry, outcome);
       if (classified.status === "confirmed") {
         entry.contract = "confirmed";
         try {
@@ -695,7 +708,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         try { propertyCardFrontmatterCoordinatorCapabilityChanged?.(this, "absent"); } catch (_) {}
         return "absent";
       }
-      entry.contract = "unconfirmed";
+      if (entry.contract !== "confirmed") entry.contract = "unconfirmed";
       entry.contractAttempts = (entry.contractAttempts || 0) + 1;
       return "unconfirmed";
     } catch (_) {

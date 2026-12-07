@@ -826,7 +826,9 @@ test("a failed summary opener releases the scope before native fallback", async 
 
 // --- Typed settings contract evidence (props_contract_v1, bob-cli-pl.9.1.1) ---
 
-function catalogReport(features = ["props_v1", "props_contract_v1", "props_ref_contract_v1"]) {
+// The current bob catalog: both settings contracts plus the reference
+// reparent action (`props_ref_reparent_v1`).
+function catalogReport(features = ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"]) {
   return {
     schema_version: 1, ok: true, protocol: 1, bob_version: "0.0.0-test",
     features, sections: [], roots: [], aliases: [], entries: [], excluded: [],
@@ -858,7 +860,7 @@ test("contract helpers: catalog argv, decode, classify, and report evidence", ()
 
   const decoded = H.propertyDecodeCatalogReport(JSON.stringify(catalogReport()), "", 0);
   assert.equal(decoded.ok, true);
-  assert.deepEqual(decoded.report.features, ["props_v1", "props_contract_v1", "props_ref_contract_v1"]);
+  assert.deepEqual(decoded.report.features, ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"]);
 
   assert.equal(H.propertyDecodeCatalogReport("not json", "", 0).ok, false);
   assert.equal(H.propertyDecodeCatalogReport(JSON.stringify({ ok: true, protocol: 1 }), "", 0).ok, false);

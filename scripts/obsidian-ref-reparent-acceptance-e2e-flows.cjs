@@ -115,6 +115,24 @@ async function focusEditor(client) {
   })()`);
 }
 
+async function closePropertyEditor(client, label) {
+  const isOpen = () => client.evaluate(`Boolean(app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal?.isOpen)`);
+  if (!(await isOpen())) return false;
+  await sendKey(client, "Escape");
+  await until(async () => !(await isOpen()), label, 15000, 100);
+  return true;
+}
+
+async function waitForPropertyEditor(client, notePath, label) {
+  return until(async () => {
+    const state = await client.evaluate(`(() => {
+      const modal = app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal;
+      return modal?.isOpen ? { path: modal.filePath || "", rendered: Boolean(document.querySelector(".bob-property-editor")) } : null;
+    })()`);
+    return state?.path === notePath && state.rendered ? state : null;
+  }, label, 20000, 100);
+}
+
 async function landOnReviewTask(client, taskMarker, maxSteps = 80) {
   const state = () => client.evaluate(`(() => {
     const nav = app.plugins.plugins["bob-navigation-hotkeys"];
@@ -211,16 +229,21 @@ async function clickPropertyRow(client, settingId) {
 }
 
 async function beginYamlExcursion(client, shared, notePath) {
+  // A completed YAML offer deliberately returns to the Ref Card. Close that
+  // card before starting another excursion so the test's '=' and 'y' reach a
+  // fresh editor gesture instead of an already-open modal.
+  await closePropertyEditor(client, `previous Ref Card closes before ${notePath} Source`);
   await shared.openNote(client, notePath, "live");
+  await until(() => activePath(client).then((active) => active === notePath), `active reference note ${notePath}`, 15000, 100);
   const initial = await client.evaluate(`(() => {
     const plugin = app.plugins.plugins["bob-ledger-tools"];
     return { sequence: plugin?.refYamlOfferSeq ?? null, active: Boolean(plugin?.refYamlOfferActive) };
   })()`);
   await focusEditor(client);
   await sendKey(client, "=");
-  const wait = require("./obsidian-record-card-e2e.cjs").waitFor;
-  await wait(client, `Boolean(app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal?.isOpen)`, Boolean, "reference properties before Source", 20000);
+  await waitForPropertyEditor(client, notePath, "reference properties before Source");
   await sendKey(client, "y");
+  const wait = require("./obsidian-record-card-e2e.cjs").waitFor;
   await wait(client, `(() => {
     const view = app.workspace.activeLeaf?.view;
     return view?.getMode?.() === "source" && Boolean(document.querySelector("[data-album-yaml-done]"));
@@ -552,12 +575,17 @@ const flows = {
     await waitForDisk(ctx, "sase.md", (text) => text.includes("^ref-live-bob"), "YAML Enter moves reading task to Sase");
     await waitForDisk(ctx, "bob.md", (text) => !text.includes("^ref-live-bob"), "YAML Enter removes reading task from Bob");
     await waitForDisk(ctx, ref, (text) => /parent:\s*"\[\[sase\]\]"/.test(text), "YAML Enter persists new reference parent");
+    await until(async () => {
+      const state = await client.evaluate(`({ offerOpen: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refYamlOfferActive?.offerOpen), modal: app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal || null })`);
+      return !state.offerOpen && state.modal?.isOpen === true && state.modal.filePath === ref ? state : null;
+    }, "Ref Card reopens after accepted YAML move", 20000, 100);
     const acceptedCalls = reparentCalls(ctx).slice(initialCalls);
     if (acceptedCalls.length !== 1) throw new Error(`YAML Enter must invoke exactly one ref reparent, saw ${acceptedCalls.length}`);
     const appliedText = disk(ctx, ref);
     if (!appliedText.includes("id: live_bob") || !appliedText.includes("![[sase#^ref-live-bob]]")) throw new Error("YAML reparent changed reference identity or failed to move its managed embed");
     if (!disk(ctx, "sase.md").includes("[fresh:: 2026-11-20]")) throw new Error("YAML reading-task move lost Bob's freshness stamp");
     if (!appliedText.includes("Unrelated acceptance edit accepted.")) throw new Error("accepted YAML edit lost its unrelated body change");
+    await closePropertyEditor(client, "Ref Card closes after accepted YAML move");
     const dismissals = [];
     for (const [index, gesture] of ["Escape", "q", "Ctrl+["].entries()) {
       const marker = `dismiss-${gesture.replace(/[^a-z]/gi, "-").toLowerCase()}`;
@@ -576,6 +604,8 @@ const flows = {
       const restoredText = await waitForDisk(ctx, ref, (text) => text.includes(beforeLine), `${gesture} restores exact original parent span`);
       if (!restoredText.includes(`Unrelated acceptance edit ${marker}.`)) throw new Error(`${gesture} put-back lost the unrelated body edit`);
       if (restoredText.includes(changed)) throw new Error(`${gesture} left the changed parent span behind`);
+      await waitForPropertyEditor(client, ref, `Ref Card reopens after ${gesture} put-back`);
+      await closePropertyEditor(client, `Ref Card closes after ${gesture} put-back`);
       dismissals.push({ gesture, originalParent: beforeLine, changedParent: changed, unrelatedEdit: marker, restored: true, focus: index === 0 ? "inside-modal" : "outside-modal" });
     }
     const calls = reparentCalls(ctx).slice(initialCalls);

@@ -37,7 +37,9 @@ It launches Obsidian on synthetic canonical daily (`YYYY/YYYYMMDD.md`) and bank
 (`bank/YYYY-MM.md`) notes, plus a cross-note dependency target. It requires Tasks
 and Dataview, with Live Preview inline-field pills enabled. Set
 `BOB_E2E_TASKS_PLUGIN_DIR` or `BOB_E2E_DATAVIEW_PLUGIN_DIR` to choose installed
-builds outside `~/bob/.obsidian/plugins/`.
+builds outside `~/bob/.obsidian/plugins/`. Set `BOB_BIN` to a bob build; the
+scratch shim answers only `version` without it, which fails coverage. It also
+renders and clicks a Gaps ghost row and fails on a CodeMirror `RangeError`.
 
 The runner scrolls to each fixture family and verifies visible marks in the active
 editor, then exercises scrolling, folds, edits, undo/redo, modes, selections, file

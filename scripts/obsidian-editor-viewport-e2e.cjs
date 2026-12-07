@@ -755,9 +755,7 @@ async function seedGapGhostFixture(client, fixture) {
   const seeded = await client.evaluate(`(()=>{
     const plugin=app.plugins?.plugins?.[${JSON.stringify(PLUGINS[0])}];
     if(!plugin||typeof plugin.gapSectionStatsRequestForDay!=="function"||typeof plugin.statsCacheSet!=="function")return false;
-    const request=plugin.gapSectionStatsRequestForDay(${JSON.stringify(fixture.isoDate)});
-    if(!request||!request.key)return false;
-    plugin.statsCacheSet(request.key,{day_spans:[{
+    const report={day_spans:[{
       version:1,date:${JSON.stringify(fixture.isoDate)},state:"closed",quality:"ok",as_of:${JSON.stringify(fixture.isoDate + "T23:59:00")},
       span:{start:"09:00",end:"10:00",minutes:60},
       segments:[
@@ -766,7 +764,19 @@ async function seedGapGhostFixture(client, fixture) {
       ],
       gap_notes:{threshold_minutes:15,noted:1,noteworthy:2,covered:[],outside:[],display:{summary:"1 of 2"}},
       display:{span:"1h",tracked:"30m",gaps:"30m",coverage:"50%",summary:""},
-    }]});
+    }]};
+    // The day's request key depends on the cached default report: seeding the
+    // default key for today redirects the day to a range request. Seed every
+    // key the chooser selects until the painter's key is stable.
+    let key=null;
+    for(let attempt=0;attempt<4;attempt+=1){
+      const request=plugin.gapSectionStatsRequestForDay(${JSON.stringify(fixture.isoDate)});
+      if(!request||!request.key)return false;
+      if(request.key===key)break;
+      if(attempt===3)return false;
+      key=request.key;
+      plugin.statsCacheSet(key,report);
+    }
     window.__bobGapGhostOpen=null;
     window.__bobGapGhostErrors=[];
     const record=(event)=>{

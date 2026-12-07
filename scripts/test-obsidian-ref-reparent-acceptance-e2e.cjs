@@ -26,6 +26,7 @@ test("reparent flows cover every required gesture without stubbing the move", ()
   assert.match(source, /delayed-apply/i);
   assert.match(source, /landOnReviewTask\(client, "\^reparent-ordinary"\)/);
   assert.match(source, /did not park the active review walk/);
+  assert.match(source, /data-property-row="setting::\$\{settingId\}"/);
   assert.match(source, /visibleItems/);
   assert.doesNotMatch(source, /stubExecFile|__seedController/i);
 });
@@ -39,6 +40,8 @@ test("reparent runner reuses the Ref Card harness and records live evidence", ()
   assert.match(source, /cli-invocations-recorded/);
   assert.match(source, /BOB_BIN/);
   assert.match(source, /BOB_CLI_DIR/);
+  assert.match(source, /findTasksPluginSource/);
+  assert.match(source, /obsidian-tasks-plugin/);
   assert.match(source, /xvfb-run/);
   assert.match(source, /visualVerdict: "pending"/);
 });

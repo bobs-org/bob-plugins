@@ -116,8 +116,18 @@ function selfTest() {
     }
     const vault = path.join(temp, "vault");
     fs.mkdirSync(vault, { recursive: true });
-    writePlugin(vault);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8")), PLUGIN_IDS);
+    const tasksSource = path.join(temp, "tasks-plugin");
+    fs.mkdirSync(tasksSource, { recursive: true });
+    fs.writeFileSync(path.join(tasksSource, "manifest.json"), JSON.stringify({ id: "obsidian-tasks-plugin", version: "test" }));
+    fs.writeFileSync(path.join(tasksSource, "main.js"), "// tasks plugin fixture\n");
+    fs.writeFileSync(path.join(tasksSource, "styles.css"), "/* tasks plugin fixture */\n");
+    writePlugin(vault, { tasksPluginSource: tasksSource });
+    const enabled = JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "community-plugins.json"), "utf8"));
+    assert.deepEqual(enabled, [...PLUGIN_IDS, "obsidian-tasks-plugin"]);
+    assert.ok(fs.existsSync(path.join(vault, ".obsidian", "plugins", "obsidian-tasks-plugin", "main.js")));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(vault, ".obsidian", "plugins", "obsidian-tasks-plugin", "data.json"), "utf8")), {
+      globalFilter: "#task", taskFormat: "dataview",
+    });
     for (const id of PLUGIN_IDS) assert.ok(fs.existsSync(path.join(vault, ".obsidian", "plugins", id, "main.js")), id + " is installed");
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   assert.throws(() => parseArgs(["--bogus"]), /Unknown argument/);
@@ -126,17 +136,44 @@ function selfTest() {
   return true;
 }
 
-function writePlugin(vaultDir) {
-  const obsidian = path.join(vaultDir, ".obsidian");
-  for (const id of PLUGIN_IDS) {
-    const pluginDir = path.join(obsidian, "plugins", id);
-    fs.mkdirSync(pluginDir, { recursive: true });
-    for (const file of ["manifest.json", "main.js", "styles.css"]) {
-      const source = path.join(REPO_ROOT, "plugins", id, file);
-      if (fs.existsSync(source)) fs.copyFileSync(source, path.join(pluginDir, file));
+function copyPluginFiles(sourceDir, targetDir) {
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const file of ["manifest.json", "main.js", "styles.css"]) {
+    const source = path.join(sourceDir, file);
+    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(targetDir, file));
+  }
+}
+
+function findTasksPluginSource() {
+  const configured = process.env.BOB_E2E_TASKS_PLUGIN_DIR;
+  const candidates = configured
+    ? [path.resolve(configured)]
+    : [
+      path.join(os.homedir(), "bob", ".obsidian", "plugins", "obsidian-tasks-plugin"),
+      "/home/bryan/bob/.obsidian/plugins/obsidian-tasks-plugin",
+    ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, "main.js")) && fs.existsSync(path.join(candidate, "manifest.json"))) {
+      return candidate;
     }
   }
-  fs.writeFileSync(path.join(obsidian, "community-plugins.json"), JSON.stringify(PLUGIN_IDS, null, 2));
+  if (configured) {
+    throw new Error(`BOB_E2E_TASKS_PLUGIN_DIR does not contain main.js and manifest.json: ${path.resolve(configured)}`);
+  }
+  return null;
+}
+
+function writePlugin(vaultDir, { tasksPluginSource = null } = {}) {
+  const obsidian = path.join(vaultDir, ".obsidian");
+  for (const id of PLUGIN_IDS) {
+    copyPluginFiles(path.join(REPO_ROOT, "plugins", id), path.join(obsidian, "plugins", id));
+  }
+  const enabledPlugins = [...PLUGIN_IDS];
+  if (tasksPluginSource) {
+    copyPluginFiles(tasksPluginSource, path.join(obsidian, "plugins", "obsidian-tasks-plugin"));
+    enabledPlugins.push("obsidian-tasks-plugin");
+  }
+  fs.writeFileSync(path.join(obsidian, "community-plugins.json"), JSON.stringify(enabledPlugins, null, 2));
   fs.writeFileSync(path.join(obsidian, "core-plugins.json"), JSON.stringify([
     "file-explorer", "command-palette", "page-preview", "properties", "canvas",
   ], null, 2));
@@ -147,6 +184,7 @@ function writePlugin(vaultDir) {
     livePreview: true, showInlineTitle: true, propertiesInDocument: "visible", readableLineLength: true,
     vimMode: true, alwaysUpdateLinks: false,
   }, null, 2));
+  return { enabledPlugins, tasksPluginSource };
 }
 
 function writeReparentBobShim(shimDir, logPath, realBob, flagDir) {
@@ -216,6 +254,13 @@ async function run(args) {
     const executable = args.executable || process.env.OBSIDIAN_BIN || ELECTRON_FALLBACK;
     fs.accessSync(executable, fs.constants.X_OK);
     report.executable = executable;
+    const tasksPluginSource = findTasksPluginSource();
+    if (!tasksPluginSource) throw new Error("Tasks plugin bundle is required for the ordinary review-walk acceptance flow; set BOB_E2E_TASKS_PLUGIN_DIR or install it in ~/bob/.obsidian/plugins/obsidian-tasks-plugin");
+    const tasksPluginManifest = JSON.parse(fs.readFileSync(path.join(tasksPluginSource, "manifest.json"), "utf8"));
+    report.prerequisites.push({ name: "obsidian-tasks-plugin", status: "pass", detail: {
+      source: tasksPluginSource, version: tasksPluginManifest.version || null,
+      mainJsSha256: sha256(fs.readFileSync(path.join(tasksPluginSource, "main.js"))),
+    } });
     const entries = fixtureEntries();
     const gitSha = String(require("node:child_process").spawnSync("git", ["-C", REPO_ROOT, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout || "").trim();
     report.plugin = {
@@ -242,7 +287,7 @@ async function run(args) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, content);
     }
-    writePlugin(vaultDir);
+    writePlugin(vaultDir, { tasksPluginSource });
     const flagDir = path.join(profileDir, "flags");
     fs.mkdirSync(flagDir, { recursive: true });
     const shim = writeReparentBobShim(shimDir, bobLog, bob.path, flagDir);
@@ -283,7 +328,7 @@ async function run(args) {
     });
     await client.call("Runtime.enable");
     report.pluginStartup = await shared.trustCommunityPlugins(client);
-    await shared.waitFor(client, `Boolean(app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}]) && Boolean(app.plugins.plugins["bob-navigation-hotkeys"]) && Boolean(app.plugins.plugins["task-status-cycler"]) && app.workspace.layoutReady`, Boolean, "ledger, navigation, and task status plugins startup", 45000);
+    await shared.waitFor(client, `Boolean(app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}]) && Boolean(app.plugins.plugins["bob-navigation-hotkeys"]) && Boolean(app.plugins.plugins["task-status-cycler"]) && Boolean(app.plugins.plugins["obsidian-tasks-plugin"]) && app.workspace.layoutReady`, Boolean, "ledger, navigation, task status, and Tasks plugins startup", 45000);
     const capability = await shared.waitFor(client, `(() => {
       const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
       try { return plugin?.refReparentAvailability?.() || null; } catch (_) { return null; }
@@ -354,4 +399,4 @@ async function main(argv) {
 }
 
 if (require.main === module) void main(process.argv.slice(2));
-module.exports = { HELP, FLOW_NAMES: flows.FLOW_NAMES, PLUGIN_IDS, parseArgs, selfTest, run, fixtureEntries, fixtureVaultPath, acceptanceFixtureEntries, writePlugin, writeReparentBobShim };
+module.exports = { HELP, FLOW_NAMES: flows.FLOW_NAMES, PLUGIN_IDS, parseArgs, selfTest, run, fixtureEntries, fixtureVaultPath, acceptanceFixtureEntries, findTasksPluginSource, writePlugin, writeReparentBobShim };

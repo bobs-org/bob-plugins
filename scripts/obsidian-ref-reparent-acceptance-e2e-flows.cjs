@@ -196,7 +196,7 @@ async function openRefPropertyEditor(client, shared, notePath) {
 
 async function clickPropertyRow(client, settingId) {
   return client.evaluate(`(() => {
-    const row = document.querySelector('[data-property-key="setting::${settingId}"]');
+    const row = document.querySelector('[data-property-row="setting::${settingId}"]');
     if (!row) return false;
     row.click();
     return true;
@@ -339,9 +339,9 @@ const flows = {
       throw new Error("reparent used a non-online or malformed CLI argv: " + JSON.stringify(args));
     }
     const remote = git(ctx, ["rev-parse", "origin/master"]);
-    const commitReport = completedReparentReports(ctx).filter((row) => row.exitCode === 0
+    const commitReport = await until(() => completedReparentReports(ctx).filter((row) => row.exitCode === 0
       && row.args?.[2] === ref && !row.args?.includes("-d"))
-      .at(-1)?.report;
+      .at(-1)?.report || null, "completed online reparent report", 25_000, 50);
     if (!commitReport?.applied || !commitReport?.committed || commitReport.sync?.pushed !== true) {
       throw new Error("Bob did not report the scoped reparent commit as pushed: " + JSON.stringify(commitReport));
     }

@@ -11,9 +11,13 @@ function gapNotesLineRecords(source) {
   const text = String(source == null ? "" : source);
   const records = [];
   let cursor = 0;
+  // The next `\r` is searched again only once the cursor passes it, so a
+  // note without carriage returns scans its text once instead of once per
+  // line (the per-keystroke Gaps painter parses whole daily notes).
+  let cr = text.indexOf("\r");
   while (cursor < text.length) {
     let end = text.indexOf("\n", cursor);
-    let cr = text.indexOf("\r", cursor);
+    if (cr >= 0 && cr < cursor) cr = text.indexOf("\r", cursor);
     if (end < 0 || (cr >= 0 && cr < end)) end = cr;
     if (end < 0) {
       records.push({ text: text.slice(cursor), start: cursor, end: text.length, nextStart: text.length, eol: "" });

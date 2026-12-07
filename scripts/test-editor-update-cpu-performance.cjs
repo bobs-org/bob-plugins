@@ -8,9 +8,11 @@
 //
 // Coverage: the historical workload keeps its original registered ViewPlugins
 // and timings. A separate expanded workload covers the migrated task, link,
-// daily-context, structure, bank, and chip renderer families together.
-// Per-provider identities and decoration counts are reported so the historical
-// subset is never mistaken for the whole renderer.
+// daily-context, structure, bank, Gaps-section, and chip renderer families
+// together. Per-provider identities and decoration counts are reported so the
+// historical subset is never mistaken for the whole renderer. A coverage
+// guard runs each plugin's production onload and fails when a registered
+// editor extension is neither a timed hotspot nor a commented exemption.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -63,6 +65,26 @@ class FakePluginBase {
     return handle;
   }
   registerDomEvent() {}
+  addStatusBarItem() {
+    const item = {
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addClass() {},
+      removeClass() {},
+      toggleClass() {},
+      setText() {},
+      setAttr() {},
+      setAttribute() {},
+      addEventListener() {},
+      removeEventListener() {},
+      empty() {},
+      remove() {},
+      createSpan: () => item,
+      createEl: () => item,
+      createDiv: () => item,
+    };
+    return item;
+  }
 }
 
 const StubStateEffect = {
@@ -181,6 +203,7 @@ Module._load = function loadSyntheticEditorStubs(request, parent, isMain) {
       EditorView: {
         updateListener: { of: (listener) => ({ _syntheticUpdateListener: true, listener }) },
         domEventHandlers: (handlers) => ({ _syntheticDomEvents: true, handlers }),
+        decorations: { from: (field, get) => ({ _syntheticDecorationsFrom: true, field, get }) },
       },
       keymap: { of: (value) => ({ _syntheticKeymap: true, value }) },
       ViewPlugin: StubViewPlugin,
@@ -287,6 +310,125 @@ function buildBankLines() {
   return lines;
 }
 
+// Timed Pomodoro ledger rows and a `## Gaps` section for the expanded daily
+// fixture. The seeded stats report is the day Bob computes from these rows:
+// a covered pin, a noted gap with a child bullet, a needs-note bullet, and an
+// unnoted gap that renders a ghost row.
+const GAP_FIXTURE_DAY = "2026-11-30";
+const GAP_TIMED_LEDGER_ROWS = [
+  "- [x] (**0600-0625** [t:: 25m]) \u2014 FOCUS",
+  "- [x] (**0700-0725** [t:: 25m]) \u2014 FOCUS",
+  "- [x] (**0730-0755** [t:: 25m]) \u2014 WRITING",
+  "- [x] (**0830-0855** [t:: 25m]) \u2014 DECKS",
+  "- [x] (**0930-0955** [t:: 25m]) \u2014 ADMIN",
+];
+const GAP_SECTION_LINES = [
+  "## Gaps",
+  "- **0710** standup notes",
+  "- **0755** coffee and email",
+  "\t- inbox zero attempt",
+  "- **0855**",
+  "",
+];
+
+function gapFixtureReport() {
+  const session = (start, end, name) => ({ kind: "session", start, end, minutes: 25, name });
+  return {
+    day_spans: [{
+      version: 1,
+      date: GAP_FIXTURE_DAY,
+      state: "closed",
+      quality: "ok",
+      as_of: `${GAP_FIXTURE_DAY}T09:55:00`,
+      span: { start: "06:00", end: "09:55", minutes: 235 },
+      display: { span: "3h 55m", tracked: "2h 5m", gaps: "1h 50m", coverage: "53%", summary: "53% tracked" },
+      segments: [
+        session("06:00", "06:25", "FOCUS"),
+        { kind: "gap", start: "06:25", end: "07:00", minutes: 35 },
+        session("07:00", "07:25", "FOCUS"),
+        { kind: "gap", start: "07:25", end: "07:30", minutes: 5 },
+        session("07:30", "07:55", "WRITING"),
+        {
+          kind: "gap",
+          start: "07:55",
+          end: "08:30",
+          minutes: 35,
+          notes: [{ at: "07:55", text: "coffee and email", line: null, start: "07:55", end: "08:30", minutes: 35 }],
+        },
+        session("08:30", "08:55", "DECKS"),
+        { kind: "gap", start: "08:55", end: "09:30", minutes: 35 },
+        session("09:30", "09:55", "ADMIN"),
+      ],
+      gap_notes: {
+        noted: 1,
+        noteworthy: 3,
+        noted_minutes: 35,
+        threshold_minutes: 15,
+        empty_count: 1,
+        empty: [{ at: "0855", line: null, start: "08:55", end: "09:30", minutes: 35 }],
+        covered: [{
+          at: "07:10",
+          text: "standup notes",
+          line: null,
+          session: { name: "FOCUS", start: "07:00", end: "07:25", line: null },
+        }],
+        display: { summary: "\u25CB 1 of 3 noted \u00B7 35m of 1h 45m" },
+      },
+    }],
+  };
+}
+
+// Seed the Day Strip stats cache the way a finished fetch does, under the
+// request key the Gaps painter resolves for the fixture day.
+function seedGapFixtureStats(ledger) {
+  const report = gapFixtureReport();
+  const first = ledger.gapSectionStatsRequestForDay(GAP_FIXTURE_DAY);
+  assert.ok(first && first.key, "the Gaps painter resolves a stats request for the fixture day");
+  ledger.statsCacheSet(first.key, report);
+  const settled = ledger.gapSectionStatsRequestForDay(GAP_FIXTURE_DAY);
+  if (settled.key && settled.key !== first.key) ledger.statsCacheSet(settled.key, report);
+}
+
+function expandedDailyLines() {
+  const { lines } = buildDailyLines();
+  const dailyLines = lines.slice();
+  const pomodoros = dailyLines.indexOf("## Pomodoros");
+  assert.notEqual(pomodoros, -1, "daily fixture has its Pomodoros section");
+  dailyLines.splice(pomodoros + 1, 0, ...GAP_TIMED_LEDGER_ROWS);
+  const tasksSection = dailyLines.indexOf("## Tasks");
+  assert.notEqual(tasksSection, -1, "daily fixture has its normal task section");
+  dailyLines.splice(tasksSection, 0,
+    "- [ ] () \u2014 WRITE",
+    "\t- [[#^woken-target]]",
+    "",
+    ...GAP_SECTION_LINES,
+  );
+  dailyLines.push(
+    "",
+    "- [ ] #task Woken link owner [[#^woken-target]] ^woken-owner",
+    "- [*] #task Woken target [type:: BUILD] [root:: bob] ^woken-target",
+    "",
+    "## Snoozed",
+    "- ~~**0930** [[#^woken-target]]~~ \u00B7 woke 09:32",
+  );
+  return dailyLines;
+}
+
+function sourceSha() {
+  try {
+    return require("node:child_process")
+      .execSync("git rev-parse HEAD", {
+        encoding: "utf8",
+        cwd: require("node:path").resolve(__dirname, ".."),
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+      .trim();
+  } catch (error) {
+    // Scratch copies for cross-host calibration carry no .git directory.
+    return process.env.EDITOR_GATE_SOURCE_SHA || "unknown";
+  }
+}
+
 function makeDoc(lines) {
   return Text.of(lines);
 }
@@ -297,6 +439,14 @@ function lineOffset(lines, lineIndex) {
   return offset;
 }
 
+// Obsidian keeps one editor-info value per open file, so a transaction that
+// does not switch files compares equal on that field.
+const editorInfoByPath = new Map();
+function editorInfoFor(path) {
+  if (!editorInfoByPath.has(path)) editorInfoByPath.set(path, { file: { path } });
+  return editorInfoByPath.get(path);
+}
+
 function stateFor(doc, { live = true, path = "2026/20261130.md", cursor = 0, selectionRanges = null, codeSpans = [] } = {}) {
   const range = { from: cursor, to: cursor, head: cursor, anchor: cursor };
   const ranges = Array.isArray(selectionRanges) ? selectionRanges : [range];
@@ -305,7 +455,7 @@ function stateFor(doc, { live = true, path = "2026/20261130.md", cursor = 0, sel
     _codeSpans: codeSpans,
     field(field) {
       if (field === editorLivePreviewField) return live;
-      if (field === editorInfoField) return { file: { path } };
+      if (field === editorInfoField) return editorInfoFor(path);
       throw new Error("Unknown state field");
     },
     selection: { ranges, main: ranges[0] || range },
@@ -591,19 +741,99 @@ const EXPANDED_HOTSPOTS = [
   "createRelationChipExtension",
   "createNoReplyPillExtension",
   "createPomodoroHomeChipExtension",
+  // Registered by setupBlockMarks in both workloads (timed before it was named).
+  "createBlockMarkFoldExtension",
+  // The Gaps painter registers its ghost-row StateField beside the row-paint
+  // ViewPlugin; both run on every daily-note transaction and are timed.
+  "createGapSectionPaintExtension",
+  // Heading, catalog, and header renderers rebuild on every document and
+  // viewport change in any note, returning early unless the note is theirs.
+  "createNoteReadyHeadingExtension",
+  "createNotebookCatalogExtension",
+  "createAlbumCatalogExtension",
+  "createProjectsCatalogExtension",
+  "createAreasCatalogExtension",
+  "createAlbumRecordsExtension",
+  "createNotebookHeaderExtension",
+  "createSubscriptionHeaderExtension",
 ];
 
-// Expanded ceilings use max run-best × 1.25, rounded up to 0.5 ms, from six
-// unchanged-tree athena runs (three each on Node 22.14.0 and 20.19.2) recorded
-// in docs/develop/editor-performance.md.
+// Card hosts registered by their setup methods rather than a factory. The
+// shared property-card host rebuilds them on every document and viewport
+// change in any note; each adapter returns early unless the note is its kind.
+const EXPANDED_HOST_HOTSPOTS = [
+  "setupBankSetup:ViewPlugin",
+  "setupAlbumHeader:ViewPlugin",
+  "setupHomeCard:ViewPlugin",
+  "setupProseNoteCard:ViewPlugin",
+  "setupRecordSheet:ViewPlugin",
+  "setupIntentionCard:ViewPlugin",
+  "setupNotebookCard:ViewPlugin",
+  "setupRootCard:ViewPlugin",
+  "setupRefNoteCard:ViewPlugin",
+  "setupTrackCard:ViewPlugin",
+  "setupCabinetHostCatalogs:StateField",
+];
+
+// Expanded ceilings use max run-best × 1.25, rounded up to 0.5 ms, over twelve
+// accepted unchanged-tree runs under one-minute load 5: six on athena (Node
+// 22.14.0) and six on apollo (three each on Node 22.14.0 and 24.15.0), recorded
+// in docs/develop/editor-performance.md. Apollo on Node 22.14.0 sets every
+// maximum, so athena runs with roughly 2× headroom.
 const EXPANDED_BUDGETS_MS = Object.freeze({
-  typing: 47.5,
-  cursorAndScroll: 34.5,
-  selection: 1.5,
-  viewport: 34,
+  typing: 73,
+  cursorAndScroll: 54,
+  selection: 3.5,
+  viewport: 55,
 });
 
 const ALL_HOTSPOTS = [...HISTORICAL_HOTSPOTS, ...EXPANDED_HOTSPOTS];
+const HOTSPOT_LABELS = new Set([...ALL_HOTSPOTS, ...EXPANDED_HOST_HOTSPOTS].map((name) => `ledger:${name}`));
+
+// bob-chips ViewPlugin classes; the workload times every one it registers.
+const CHIPS_HOTSPOTS = ["PainterClass", "PluginClass"];
+
+// Production editor extensions the CPU gate deliberately does not time,
+// keyed `plugin:createXExtension` for factory output (or anything registered
+// in the same call), otherwise `plugin:<registering setup method or onload>:
+// <kind>`; bob-chips ViewPlugins are keyed by class. Values are production
+// registration counts, so adding or removing a registration under an exempt
+// identity fails the coverage guard as well. None of these builds editor
+// decorations on a document, viewport, or selection update.
+const UNMEASURED_EDITOR_EXTENSIONS = Object.freeze({
+  // Update listeners: task-settle intent (selection only), daily-location
+  // capture, freshness-footer context, relation-overlay refresh scheduling,
+  // and the property-card title-slot rescue. The title-slot listener is
+  // still invoked by both timed workloads through its production helper.
+  "ledger:onload:updateListener": 5,
+  // Task-settle blur handler: runs on editor blur, not per update.
+  "ledger:onload:domEvents": 1,
+  // Tab snippet expansion and the bank Enter keymap run only on their keys.
+  "ledger:onload:keymap": 1,
+  "ledger:setupBankActions:keymap": 1,
+  // Track Card edit-burst sync: a cached per-view species check returns at
+  // once for every editor that is not showing a track page.
+  "ledger:setupTrackCardUx:updateListener": 1,
+  // Copy-chip source flash: maps an effect-armed mark through edits and
+  // builds nothing until a chip click arms it.
+  "chips:StateField": 1,
+});
+
+// Instance-shaped adapter so timed StateFields run through the same dispatch
+// loops as ViewPlugins: create on construction, update once per transaction.
+function stateFieldUnderTest(spec) {
+  return class StateFieldUnderTest {
+    constructor(view) {
+      this.decorations = spec.create(view.state);
+    }
+
+    update(update) {
+      for (const transaction of update.transactions || []) {
+        this.decorations = spec.update(this.decorations, transaction);
+      }
+    }
+  };
+}
 
 function fakeApp() {
   return {
@@ -633,6 +863,70 @@ function fakeApp() {
   };
 }
 
+function extensionKind(extension) {
+  if (extension._syntheticViewPlugin) return "ViewPlugin";
+  if (extension._syntheticStateField) return "StateField";
+  if (extension._syntheticUpdateListener) return "updateListener";
+  if (extension._syntheticKeymap) return "keymap";
+  if (extension._syntheticDomEvents) return "domEvents";
+  return "other";
+}
+
+// Run production setup with every create*Extension factory and setup* entry
+// point wrapped, so each registerEditorExtension call carries an identity:
+// the factory that built the extension (or a factory registered in the same
+// call), otherwise the innermost setup method (or `onload`) plus its kind.
+// The wrappers only label specs; registration itself is unchanged.
+function captureEditorRegistrations(plugin, pluginId, run) {
+  const factoryLabels = new WeakMap();
+  const names = new Set();
+  for (let proto = Object.getPrototypeOf(plugin); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+    for (const name of Object.getOwnPropertyNames(proto)) names.add(name);
+  }
+  const scopes = [];
+  for (const name of names) {
+    const original = plugin[name];
+    if (typeof original !== "function") continue;
+    if (/^create\w*Extension$/.test(name)) {
+      plugin[name] = function productionFactoryLabel(...args) {
+        const extension = original.apply(this, args);
+        if (extension && typeof extension === "object") factoryLabels.set(extension, name);
+        return extension;
+      };
+    } else if (/^setup\w*$/.test(name)) {
+      plugin[name] = function productionSetupScope(...args) {
+        scopes.push(name);
+        try {
+          return original.apply(this, args);
+        } finally {
+          scopes.pop();
+        }
+      };
+    }
+  }
+  const calls = [];
+  const register = plugin.registerEditorExtension;
+  plugin.registerEditorExtension = function captureEditorRegistration(extension) {
+    calls.push({ extension, scope: scopes[scopes.length - 1] || "onload" });
+    return register.call(this, extension);
+  };
+  run();
+  const registered = [];
+  const flatten = (extension, factory, scope) => {
+    if (Array.isArray(extension)) {
+      // The Gaps ghost-row StateField rides beside its ViewPlugin's output.
+      const family = extension.map((entry) => factoryLabels.get(entry)).find(Boolean);
+      for (const entry of extension) flatten(entry, factoryLabels.get(entry) || family || factory, scope);
+      return;
+    }
+    if (!extension || typeof extension !== "object") return;
+    const label = factory ? `${pluginId}:${factory}` : `${pluginId}:${scope}:${extensionKind(extension)}`;
+    registered.push({ label, extension });
+  };
+  for (const { extension, scope } of calls) flatten(extension, factoryLabels.get(extension), scope);
+  return registered;
+}
+
 function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) {
   const ledger = new LedgerToolsPlugin(fakeApp());
   ledger.blockMarksEnabled = true;
@@ -641,29 +935,30 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
   ledger.blockMarkResumeDocuments = new WeakSet();
   ledger.blockMarkResumeWindows = new WeakSet();
   ledger.registerDomEvent = () => {};
-
-  const extensionLabels = new WeakMap();
-  for (const name of ALL_HOTSPOTS) {
-    const original = ledger[name];
-    ledger[name] = function productionFactoryLabel(...args) {
-      const extension = original.apply(this, args);
-      if (extension && typeof extension === "object") extensionLabels.set(extension, `ledger:${name}`);
-      return extension;
-    };
+  if (includeExpanded) {
+    ledger.snoozeMarksEnabled = true;
+    ledger.taskLinkMarksEnabled = true;
+    ledger.freesMarksEnabled = true;
+    ledger.dependencyChipsEnabled = true;
   }
 
-  // These are the production entry points that register each target hotspot.
-  // Factory wrappers only attach labels to their returned specs for coverage.
-  ledger.setupTaskReqMarks();
-  ledger.setupTaskDrawerMarks();
-  ledger.setupTaskAnatomyMarks();
-  ledger.setupLedgerTypeMarks();
-  ledger.setupBlockMarks();
-  ledger.setupMailLinkMarks();
-  ledger.setupGmailOpenHint();
-  ledger.setupBankMarks();
-  ledger.setupPomodoroThemeChips();
-  ledger.setupGcalEvents();
+  // The legacy workload calls the production entry points of its historical
+  // hotspots; the expanded workload runs the production onload, so it times
+  // every editor extension production registers except the exemptions.
+  const registered = captureEditorRegistrations(ledger, "ledger", includeExpanded
+    ? () => ledger.onload()
+    : () => {
+      ledger.setupTaskReqMarks();
+      ledger.setupTaskDrawerMarks();
+      ledger.setupTaskAnatomyMarks();
+      ledger.setupLedgerTypeMarks();
+      ledger.setupBlockMarks();
+      ledger.setupMailLinkMarks();
+      ledger.setupGmailOpenHint();
+      ledger.setupBankMarks();
+      ledger.setupPomodoroThemeChips();
+      ledger.setupGcalEvents();
+    });
   ledger.taskTagMarksEnabled = true;
   ledger.taskReqMarksEnabled = true;
   ledger.taskDrawerMarksActive = true;
@@ -682,32 +977,8 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
     ledger.taskLinkMarksEnabled = true;
     ledger.freesMarksEnabled = true;
     ledger.dependencyChipsEnabled = true;
-    ledger.setupFreshnessMarks();
-    ledger.setupTaskTagMarks();
-    ledger.setupPriorityMarks();
-    ledger.setupDateMarks();
-    ledger.setupTaskThemeMarks();
-    ledger.setupProgressMarks();
-    ledger.setupUnblockedGlyph();
-    ledger.setupTodayMarks();
-    ledger.setupSnoozeMarks();
-    ledger.setupTaskLinkMarks();
-    ledger.setupOffClockLinkChips();
-    ledger.setupKeepMovingMarks();
-    ledger.setupFreesMarks();
-    ledger.setupDependencyChips();
-    ledger.setupNoReplyPills();
-    ledger.setupPomodoroHomeChips();
+    seedGapFixtureStats(ledger);
   }
-  function flattenRegistered(extension, label) {
-    if (Array.isArray(extension)) {
-      return extension.flatMap((entry) => flattenRegistered(entry, label));
-    }
-    return extension ? [{ label, extension }] : [];
-  }
-  const registered = ledger.extensions.flatMap((extension) => (
-    flattenRegistered(extension, extensionLabels.get(extension) || "ledger:other")
-  ));
 
   // Exact production registration expression from lifecycle setupEditorExtensions().
   const titleSlotExtension = LedgerToolsPlugin.helpers.propertyCardTitleSlotEditorExtension();
@@ -717,8 +988,14 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
   const updateListeners = [{ label: "ledger:updateListener:titleSlot", listener: titleSlotExtension.listener }];
 
   const viewPlugins = registered
-    .filter(({ extension }) => extension && extension._syntheticViewPlugin && typeof extension.cls === "function")
-    .map(({ label, extension }) => ({ label, cls: extension.cls }));
+    .filter(({ label, extension }) => extension && (
+      (extension._syntheticViewPlugin && typeof extension.cls === "function")
+      || (extension._syntheticStateField && HOTSPOT_LABELS.has(label))
+    ))
+    .map(({ label, extension }) => ({
+      label,
+      cls: extension._syntheticStateField ? stateFieldUnderTest(extension.spec) : extension.cls,
+    }));
   // Keep the original timed composition available as the legacy comparison.
   // It is finalized only after bob-chips settles, as it was before the editor
   // hot-path phases. The expanded acceptance test measures every provider,
@@ -757,22 +1034,7 @@ function buildWorkload(dailyLines, bankLines, { includeExpanded = false } = {}) 
 }
 
 test("expanded editor workload registers and paints migrated renderer families", async () => {
-  const { lines: baseLines } = buildDailyLines();
-  const dailyLines = baseLines.slice();
-  const tasksSection = dailyLines.indexOf("## Tasks");
-  assert.notEqual(tasksSection, -1, "daily fixture has its normal task section");
-  dailyLines.splice(tasksSection, 0,
-    "- [ ] () — WRITE",
-    "\t- [[#^woken-target]]",
-  );
-  dailyLines.push(
-    "",
-    "- [ ] #task Woken link owner [[#^woken-target]] ^woken-owner",
-    "- [*] #task Woken target [type:: BUILD] [root:: bob] ^woken-target",
-    "",
-    "## Snoozed",
-    "- ~~**0930** [[#^woken-target]]~~ · woke 09:32",
-  );
+  const dailyLines = expandedDailyLines();
   const bankLines = buildBankLines();
   const workload = buildWorkload(dailyLines, bankLines, { includeExpanded: true });
   await workload.settleChips();
@@ -832,6 +1094,26 @@ test("expanded editor workload registers and paints migrated renderer families",
   }
   const totalDecorations = coverage.reduce((sum, entry) => sum + entry.decorations, 0);
   assert.ok(totalDecorations > 0, "expanded workload produces editor output");
+  assert.deepEqual(
+    coverage.filter((entry) => entry.label.startsWith("ledger:") && !HOTSPOT_LABELS.has(entry.label)).map((entry) => entry.label),
+    [],
+    "every timed ledger-tools provider is a named hotspot",
+  );
+
+  // The Gaps painter and its ghost StateField paint the seeded day, and the
+  // painter views are tracked in the Set its freshness readers walk.
+  const gapEntries = instances.filter((entry) => entry.label === "ledger:createGapSectionPaintExtension");
+  assert.equal(gapEntries.length, 2, "Gaps row paint and ghost rows are both timed");
+  const gapAdds = gapEntries.flatMap((entry) => entry.instance.decorations.adds || []);
+  for (const tone of ["noted", "covered", "needs-note"]) {
+    assert.ok(gapAdds.some((range) => String(range.value.class || "").includes(`bob-gap-row--${tone}`)), `Gaps ${tone} row paint`);
+  }
+  assert.ok(gapAdds.some((range) => range.value.block === true), "Gaps ghost row for the unnoted gap");
+  assert.ok(workload.ledger.gapSectionPaintViews instanceof Set, "Gaps painter views are tracked in a Set");
+  assert.ok(
+    gapEntries.some((entry) => workload.ledger.gapSectionPaintViews.has(entry.instance)),
+    "the Gaps painter registers its view with the freshness tracker",
+  );
   console.log(`[expanded-coverage] ${JSON.stringify({
     registeredAndUpdated: EXPANDED_HOTSPOTS,
     paintedProviders: coverage.filter((entry) => entry.decorations > 0).map(({ label, decorations }) => ({ label, decorations })),
@@ -876,6 +1158,20 @@ test("expanded editor workload registers and paints migrated renderer families",
     `viewport movement scans each source line at most once (${JSON.stringify(viewportCounters)})`);
   assert.ok(viewportCounters.unaffectedDecorationReuses > 0, "incremental updates retain unaffected decoration objects");
   console.log(`[expanded-update-counters] ${JSON.stringify({ selection: selectionCounters, viewport: viewportCounters })}`);
+
+  const gapPlugins = workload.viewPlugins.filter((entry) => entry.label === "ledger:createGapSectionPaintExtension");
+  helpers.gapSectionMemoCountersReset();
+  const memoView = makeView(dailyLines);
+  const memoInstances = instantiateAll(gapPlugins, memoView);
+  const afterConstruct = helpers.gapSectionMemoCountersSnapshot();
+  dispatchTyping(memoInstances, [], memoView);
+  dispatchTyping(memoInstances, [], memoView);
+  dispatchViewport(memoInstances, [], memoView);
+  dispatchViewport(memoInstances, [], memoView);
+  const afterMovement = helpers.gapSectionMemoCountersSnapshot();
+  assert.equal(afterMovement.parses, afterConstruct.parses, "edits outside the Gaps section and viewport moves never reparse it");
+  assert.ok(afterMovement.carried - afterConstruct.carried >= 2, "each edit outside the section carries the parse");
+  assert.equal(afterMovement.ribbonBuilds, afterConstruct.ribbonBuilds, "the cached stats entry builds its ribbon once");
 
   const summarize = (samples) => {
     const sorted = samples.cpuSamples.map((sample) => sample / BATCH_OPS).sort((a, b) => a - b);
@@ -943,6 +1239,9 @@ test("expanded editor workload registers and paints migrated renderer families",
     ["selection", selection],
     ["viewport", viewport],
   ];
+  // Log before asserting so a run over a ceiling still reports its samples.
+  const sha = sourceSha();
+  console.log(`[expanded-budgets] min/best/median/p95 ms per op; typing ${format(typing)}; cursor+scroll ${format(cursor)}; selection ${format(selection)}; viewport ${format(viewport)}; ceilings ms/op ${JSON.stringify(EXPANDED_BUDGETS_MS)}; first-use ms ${JSON.stringify(Object.fromEntries(Object.entries(firstUse).map(([name, value]) => [name, Number(value.toFixed(2))])))}; fixture ${dailyLines.length} daily + ${bankLines.length} bank lines; clock ${cpuClockSource()}; load ${os.loadavg().map((value) => value.toFixed(1)).join("/")} on ${os.cpus().length} CPUs; node ${process.version} host ${os.hostname()} sha ${sha}`);
   for (const [name, summary] of expandedResults) {
     const budgetName = name === "cursor+scroll" ? "cursorAndScroll" : name;
     assert.ok(
@@ -950,10 +1249,94 @@ test("expanded editor workload registers and paints migrated renderer families",
       `${name} expanded best ${summary.best.toFixed(2)} ms/op exceeds ${EXPANDED_BUDGETS_MS[budgetName]} ms/op`,
     );
   }
-  const sha = require("node:child_process")
-    .execSync("git rev-parse HEAD", { encoding: "utf8", cwd: require("node:path").resolve(__dirname, "..") })
-    .trim();
-  console.log(`[expanded-budgets] min/best/median/p95 ms per op; typing ${format(typing)}; cursor+scroll ${format(cursor)}; selection ${format(selection)}; viewport ${format(viewport)}; ceilings ms/op ${JSON.stringify(EXPANDED_BUDGETS_MS)}; first-use ms ${JSON.stringify(Object.fromEntries(Object.entries(firstUse).map(([name, value]) => [name, Number(value.toFixed(2))])))}; fixture ${dailyLines.length} daily + ${bankLines.length} bank lines; clock ${cpuClockSource()}; load ${os.loadavg().map((value) => value.toFixed(1)).join("/")} on ${os.cpus().length} CPUs; node ${process.version} host ${os.hostname()} sha ${sha}`);
+
+  // Gaps-section painter alone (row-paint ViewPlugin plus ghost StateField):
+  // typing outside the section (memo carry), typing inside it (reparse),
+  // cursor plus scroll, and viewport-only movement. Diagnostic, not budgeted.
+  const gapSectionLine = dailyLines.indexOf("- **0755** coffee and email");
+  assert.ok(gapSectionLine > VISIBLE_FROM_LINE && gapSectionLine < VISIBLE_TO_LINE, "the Gaps section is in the home viewport");
+  const gapViews = (typingLine = null) => {
+    const gapView = makeView(dailyLines);
+    if (typingLine !== null) gapView._typingLine = typingLine;
+    return { view: gapView, instances: instantiateAll(gapPlugins, gapView) };
+  };
+  const gapSample = (sets, dispatch) => summarize(sampleCpuWork(() => () => {
+    for (let index = 0; index < BATCH_OPS; index += 1) {
+      const set = sets[index % sets.length];
+      dispatch(set.instances, [], set.view);
+    }
+  }, { warmups: 3, samples: 7 }));
+  helpers.gapSectionMemoCountersReset();
+  const gapSection = {
+    typingOutside: gapSample([gapViews(), gapViews()], dispatchTyping),
+    typingInside: gapSample([gapViews(gapSectionLine), gapViews(gapSectionLine)], dispatchTyping),
+    cursorAndScroll: gapSample([gapViews()], dispatchCursor),
+    viewport: gapSample([gapViews()], dispatchViewport),
+  };
+  const gapFormat = (summary) => `${summary.min.toFixed(3)}/${summary.median.toFixed(3)}/${summary.p95.toFixed(3)}`;
+  console.log(`[gap-section] min/median/p95 ms per op; typing outside ${gapFormat(gapSection.typingOutside)}; typing inside ${gapFormat(gapSection.typingInside)}; cursor+scroll ${gapFormat(gapSection.cursorAndScroll)}; viewport ${gapFormat(gapSection.viewport)}; memo ${JSON.stringify(helpers.gapSectionMemoCountersSnapshot())}; host ${os.hostname()} sha ${sha}`);
+});
+
+// Every editor extension each plugin's production onload registers, by the
+// identities the hotspot and exemption lists use.
+async function productionEditorIdentities() {
+  const ledger = new LedgerToolsPlugin(fakeApp());
+  ledger.registerDomEvent = () => {};
+  const ledgerIdentities = captureEditorRegistrations(ledger, "ledger", () => ledger.onload())
+    .map((entry) => entry.label);
+  const chips = new ChipsPlugin(fakeApp());
+  chips.copyChipEditorViews = new Set();
+  await chips.onload();
+  const chipsIdentities = [];
+  const flattenChips = (extension) => {
+    if (Array.isArray(extension)) {
+      extension.forEach(flattenChips);
+      return;
+    }
+    if (!extension || typeof extension !== "object") return;
+    const kind = extensionKind(extension);
+    chipsIdentities.push(kind === "ViewPlugin" && extension.cls && extension.cls.name
+      ? `chips:${extension.cls.name}`
+      : `chips:${kind}`);
+  };
+  (chips.extensions || []).forEach(flattenChips);
+  return [...ledgerIdentities, ...chipsIdentities];
+}
+
+function editorCoverageGaps(identities) {
+  const timed = new Set([...HOTSPOT_LABELS, ...CHIPS_HOTSPOTS.map((name) => `chips:${name}`)]);
+  const counts = new Map();
+  for (const identity of identities) counts.set(identity, (counts.get(identity) || 0) + 1);
+  const exempt = (identity) => Object.prototype.hasOwnProperty.call(UNMEASURED_EDITOR_EXTENSIONS, identity);
+  return {
+    unmeasured: [...counts.keys()].filter((identity) => !timed.has(identity) && !exempt(identity)).sort(),
+    miscounted: Object.entries(UNMEASURED_EDITOR_EXTENSIONS)
+      .filter(([identity, expected]) => (counts.get(identity) || 0) !== expected)
+      .map(([identity, expected]) => `${identity}: expected ${expected}, saw ${counts.get(identity) || 0}`),
+    unregistered: [...timed].filter((identity) => !counts.has(identity)).sort(),
+  };
+}
+
+test("every production editor extension is timed or explicitly exempt", async () => {
+  const identities = await productionEditorIdentities();
+  const gaps = editorCoverageGaps(identities);
+  assert.deepEqual(
+    gaps.unmeasured,
+    [],
+    "add each new editor extension to a hotspot list (the expanded workload runs production onload) " +
+      `or document it in UNMEASURED_EDITOR_EXTENSIONS: ${JSON.stringify(gaps.unmeasured)}`,
+  );
+  assert.deepEqual(gaps.miscounted, [], "exempt registration counts match production onload");
+  assert.deepEqual(gaps.unregistered, [], "every hotspot is registered by production onload");
+
+  // The guard itself: an unlisted renderer and an extra exempt-kind
+  // registration both fail.
+  const probe = editorCoverageGaps([...identities, "ledger:createFutureMarkExtension", "ledger:onload:updateListener"]);
+  assert.deepEqual(probe.unmeasured, ["ledger:createFutureMarkExtension"]);
+  assert.deepEqual(probe.miscounted, [
+    `ledger:onload:updateListener: expected ${UNMEASURED_EDITOR_EXTENSIONS["ledger:onload:updateListener"]}, saw ${UNMEASURED_EDITOR_EXTENSIONS["ledger:onload:updateListener"] + 1}`,
+  ]);
+  console.log(`[editor-coverage] ${identities.length} production registrations; timed ${identities.filter((identity) => !Object.prototype.hasOwnProperty.call(UNMEASURED_EDITOR_EXTENSIONS, identity)).length}; exempt ${JSON.stringify(UNMEASURED_EDITOR_EXTENSIONS)}`);
 });
 
 test("calendar event scans carry unaffected rows across a same-line event edit", async () => {
@@ -1673,6 +2056,8 @@ function decorationSize(decorations) {
 function instantiateAll(viewPlugins, view) {
   return viewPlugins.map(({ label, cls }) => {
     const instance = new cls(view);
+    // CodeMirror ViewPlugin classes may omit update(); it is then a no-op.
+    if (typeof instance.update !== "function") instance.update = () => {};
     return { label, instance, updateCalls: 0 };
   });
 }
@@ -1925,9 +2310,7 @@ test("synthetic editor updates fit CPU budgets (typing vs cursor)", async () => 
   const viewportMedian = viewportSorted[Math.floor(viewportSorted.length / 2)];
   const viewportP95 = viewportSorted[Math.min(viewportSorted.length - 1, Math.ceil(0.95 * viewportSorted.length) - 1)];
 
-  const sha = require("node:child_process")
-    .execSync("git rev-parse HEAD", { encoding: "utf8", cwd: require("node:path").resolve(__dirname, "..") })
-    .trim();
+  const sha = sourceSha();
   const detail =
     `synthetic editor updates: typing best ${typingBest.toFixed(2)} median ${typingMedian.toFixed(2)} p95 ${typingP95.toFixed(2)} ms/op ` +
     `(budget ${TYPING_BUDGET_MS} ms; batch ${BATCH_OPS} ops x${typing.cpuSamples.length}; per-op [${typingPerOp.map((v) => v.toFixed(2)).join(", ")}]); ` +

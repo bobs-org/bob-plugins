@@ -662,8 +662,8 @@ test("Live Preview rebuilds at the caret boundary and on document edits", () => 
   plugin.gapSectionPaintViews = new Set();
   plugin.gapSectionPaintAvailable = () => true;
   plugin.gapSectionAfterLivePreviewBuild = () => {};
-  plugin.gapSectionClassify = (_path, text) => {
-    const lines = text.split("\n");
+  plugin.gapSectionClassifyDoc = (_path, doc) => {
+    const lines = doc.toString().split("\n");
     const rowIndex = lines.findIndex((line) => line.includes("**0935**"));
     return rowIndex < 0 ? null : {
       rows: [noteRow(rowIndex + 1, "0935")],

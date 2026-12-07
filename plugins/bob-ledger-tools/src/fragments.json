@@ -453,6 +453,7 @@
   "278c-plugin-snooze-row-paint-history.js",
   "278d-plugin-gap-section-model.js",
   "278e-plugin-gap-section-paint.js",
+  "278ea-plugin-gap-section-memo.js",
   "278f-plugin-gap-section-paint-reading.js",
   "278g-plugin-gap-section-freshness.js",
   "278-plugin-relation-model.js",

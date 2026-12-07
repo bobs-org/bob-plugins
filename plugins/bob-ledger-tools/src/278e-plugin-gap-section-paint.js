@@ -89,49 +89,40 @@ class BobLedgerToolsGapSectionPaintMixin {
     }
   }
 
-  // Classify the current daily-note document for gap paint. Returns the
-  // flattened rows of every `## Gaps` section plus the ribbon model for
-  // the day, or null when paint stays neutral (no section, non-daily
-  // path). A cold stats cache still paints structural rings and pins.
-  // Never throws.
+  // Classify a daily-note document for gap paint: the rows of every
+  // `## Gaps` section plus the day's ribbon model, or null when paint stays
+  // neutral (no section, non-daily path). A cold stats cache still paints
+  // structural rings and pins. `prior` is `{ startDoc, changes }` from the
+  // producing transaction, letting the `278ea` memo carry an unchanged
+  // section across edits elsewhere in the note. Never throws.
+  gapSectionClassifyDoc(sourcePath, doc, prior) {
+    try {
+      if (typeof sourcePath !== "string" || !sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) {
+        return null;
+      }
+      return this.gapSectionModelForParse(sourcePath, gapSectionParseForDoc(doc, prior));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Text form of `gapSectionClassifyDoc` for callers that hold only source
+  // text; parses without the per-document memo. Never throws.
   gapSectionClassify(sourcePath, text) {
     try {
-      if (
-        typeof sourcePath !== "string" ||
-        !sourcePath ||
-        !PLAN_DAILY_PATH_RE.test(sourcePath)
-      ) {
+      if (typeof sourcePath !== "string" || !sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) {
         return null;
       }
-      const content = typeof text === "string" ? text : "";
-      if (!content) {
+      return this.gapSectionModelForParse(sourcePath, gapSectionParseText(typeof text === "string" ? text : ""));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  gapSectionModelForParse(sourcePath, parse) {
+    try {
+      if (!parse || !Array.isArray(parse.rows)) {
         return null;
-      }
-      let sections = null;
-      try {
-        sections =
-          typeof gapNotesParseAllSections === "function"
-            ? gapNotesParseAllSections(content)
-            : null;
-      } catch (error) {
-        sections = null;
-      }
-      if (!Array.isArray(sections) || sections.length === 0) {
-        return null;
-      }
-      const first = sections[0] || null;
-      if (!first) {
-        return null;
-      }
-      const rows = [];
-      for (const section of sections) {
-        const list =
-          section && Array.isArray(section.rows)
-            ? section.rows
-            : [];
-        for (const row of list) {
-          rows.push(row);
-        }
       }
       let noteDate = "";
       try {
@@ -155,45 +146,15 @@ class BobLedgerToolsGapSectionPaintMixin {
         noteDate && /^\d{4}-\d{2}-\d{2}$/.test(noteDate)
           ? this.gapSectionDayReport(noteDate)
           : null;
-      let ribbon = null;
-      let decoded = null;
-      if (cached && cached.report) {
-        try {
-          ribbon =
-            typeof dayRibbonBuild === "function"
-              ? dayRibbonBuild(cached.report, noteDate, {
-                  localToday: today,
-                  fetchedAt: cached.fetchedAt,
-                })
-              : null;
-        } catch (error) {
-          ribbon = null;
-        }
-        if (!ribbon || ribbon.present !== true) {
-          ribbon = null;
-        }
-        try {
-          decoded =
-            ribbon && ribbon.daySpan
-              ? gapSectionDecodeNotes(ribbon.daySpan)
-              : null;
-        } catch (error) {
-          decoded = null;
-        }
-      }
-      return {
-        sections,
-        headerNumber: Number.isInteger(first.headerNumber)
-          ? first.headerNumber
-          : null,
-        rows,
+      const ribbon = gapSectionRibbonFor(this, noteDate, today, cached);
+      return gapSectionModelFor(parse, {
         noteDate,
         today,
-        ribbon,
-        decoded,
+        ribbon: ribbon.ribbon,
+        decoded: ribbon.decoded,
         requestKey: cached && cached.key ? cached.key : null,
         fetchedAt: cached ? cached.fetchedAt : null,
-      };
+      });
     } catch (error) {
       return null;
     }
@@ -239,6 +200,9 @@ class BobLedgerToolsGapSectionPaintMixin {
               this.view = view;
               this.decorations = plugin.buildGapSectionDecorations(view, {
                 pluginState: this,
+                prior: update && update.startState
+                  ? { startDoc: update.startState.doc, changes: update.changes }
+                  : null,
               });
             }
           } catch (error) {
@@ -419,10 +383,7 @@ class BobLedgerToolsGapSectionPaintMixin {
       if (!doc || typeof doc.toString !== "function") {
         return finish(Decoration.none);
       }
-      let rawText = "";
-      try { const facts = editorDocumentFacts(doc); rawText = facts ? facts.text() : doc.toString(); } catch (error) { rawText = doc.toString(); }
-      const text = rawText.replace(/\r\n/g, "\n");
-      const model = this.gapSectionClassify(sourcePath, text);
+      const model = this.gapSectionClassifyDoc(sourcePath, doc, options && options.prior);
       if (!model || !Array.isArray(model.rows)) {
         return finish(Decoration.none);
       }
@@ -474,13 +435,7 @@ class BobLedgerToolsGapSectionPaintMixin {
         caretLine = null;
       }
       const self = this;
-      const sectionPaint = gapSectionPaintModel({
-        rows: model.rows,
-        ribbon: model.ribbon,
-        decoded: model.decoded,
-        nowMinute: this.gapSectionNowMinute(),
-        fetchedAt: model.fetchedAt,
-      });
+      const sectionPaint = gapSectionPaintModelFor(model, this.gapSectionNowMinute());
       const paintByLine = sectionPaint.paints;
       if (pluginState) pluginState.liveTailStale = sectionPaint.liveTailStale;
       // Heading summary chip after the `## Gaps` header line, added
@@ -743,7 +698,12 @@ function gapSectionCreateGhostStateField(plugin) {
       create: (state) => gapSectionGhostDecorations(plugin, state),
       update: (current, transaction) => {
         try {
-          if (transaction.docChanged) return gapSectionGhostDecorations(plugin, transaction.state);
+          if (transaction.docChanged) {
+            return gapSectionGhostDecorations(plugin, transaction.state, {
+              startDoc: transaction.startState && transaction.startState.doc,
+              changes: transaction.changes,
+            });
+          }
           const refresh = ensureSnoozeMarksRefresh();
           for (const effect of transaction.effects || []) {
             if (effect === refresh || (refresh && effect && typeof effect.is === "function" && effect.is(refresh))) {
@@ -772,29 +732,16 @@ function gapSectionCreateGhostStateField(plugin) {
   }
 }
 
-function gapSectionGhostDecorations(plugin, state) {
+function gapSectionGhostDecorations(plugin, state, prior) {
   try {
     if (!Decoration || !RangeSetBuilder || typeof WidgetType !== "function" || !state || !state.doc) return Decoration && Decoration.none;
     if (!state.field(editorLivePreviewField)) return Decoration.none;
     const info = state.field(editorInfoField);
     const sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
     if (!sourcePath || !PLAN_DAILY_PATH_RE.test(sourcePath)) return Decoration.none;
-    let text = "";
-    try {
-      const facts = editorDocumentFacts(state.doc);
-      text = facts ? facts.text() : state.doc.toString();
-    } catch (error) {
-      text = state.doc.toString();
-    }
-    const model = plugin.gapSectionClassify(sourcePath, String(text || "").replace(/\r\n/g, "\n"));
+    const model = plugin.gapSectionClassifyDoc(sourcePath, state.doc, prior);
     if (!model || !Array.isArray(model.rows)) return Decoration.none;
-    const sectionPaint = gapSectionPaintModel({
-      rows: model.rows,
-      ribbon: model.ribbon,
-      decoded: model.decoded,
-      nowMinute: plugin.gapSectionNowMinute(),
-      fetchedAt: model.fetchedAt,
-    });
+    const sectionPaint = gapSectionPaintModelFor(model, plugin.gapSectionNowMinute());
     if (!sectionPaint.ghosts.length) return Decoration.none;
     let anchor = null;
     const painted = Array.from(sectionPaint.paints.entries()).sort((left, right) => right[0] - left[0]);

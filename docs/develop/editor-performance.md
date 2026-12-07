@@ -101,7 +101,7 @@ still involved and is a migration target unless the row calls out a structural r
 | `plugins/bob-ledger-tools/src/275-plugin-today-marks.js` | D/V/E/M | Uses shared visible-line facts, cached syntax exclusions, and cached Today rows; selection is deliberately ignored. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, current-day refresh preserved. |
 | `plugins/bob-ledger-tools/src/277a-plugin-snooze-marks.js` | D/V/E/M | Uses shared visible-line facts, cached syntax exclusions, and snooze context; selection is deliberately ignored. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, clock/snapshot inputs stay separate. |
 | `plugins/bob-ledger-tools/src/278a-plugin-snooze-row-paint.js` | D/V/E/M | Uses shared document text with dirty-line scoping; selection independent. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates through one visibility predicate, full-note classification unchanged. |
-| `plugins/bob-ledger-tools/src/278e-plugin-gap-section-paint.js` | D/V/S(boundary)/E/M | Document edits rebuild the small section in full; selection rebuilds only when crossing a painted row; visible rows revalidate the shared Day Strip stats cache. | Gap-notes paint; caret movement elsewhere reuses the decoration set. |
+| `plugins/bob-ledger-tools/src/278e-plugin-gap-section-paint.js` | D/V/S(boundary)/E/M | The row painter and ghost-row StateField share `278ea` memos: a per-document Gaps parse is carried across edits that touch no Gaps region, structural line, or earlier line count, and the ribbon, model, and paint reuse their inputs' identities. Selection rebuilds only when crossing a painted row; visible rows revalidate the shared Day Strip stats cache. | Gap-notes paint (`bob-cli-s9.19.5`); timed in the expanded gate, caret movement elsewhere reuses the decoration set. |
 | `plugins/bob-ledger-tools/src/278-plugin-relation-model.js` | D/V/S/E | Scans visible relation/task lines using the relation index. | Link-marks; preserve relation grammar and refresh effects. |
 | `plugins/bob-ledger-tools/src/279-plugin-pomodoro-theme-chips.js` | D/V/S/M | Per-document section/fence context, visible theme rows; selection updates only affected lines. | Daily-context; preserve configured/unconfigured hue and clock inputs. |
 | `plugins/bob-ledger-tools/src/279-plugin-root-marks.js` | D/V/S/E | Uses shared visible-line facts and cached syntax exclusions. | Task-marks (`bob-cli-s9.15.1.4`); bounded dirty-line updates, root semantics preserved. |
@@ -149,12 +149,27 @@ still involved and is a migration target unless the row calls out a structural r
 `scripts/test-editor-update-cpu-performance.cjs` builds its historical timing
 composition after bob-chips settles, preserving `chips:livePreview` in typing, cursor,
 selection, and viewport timing. Task drawer and anatomy stay outside this legacy
-comparison and are measured under separate expanded ceilings. The gate also exercises
-the migrated providers through their production setup methods. The expanded fixture
+comparison and are measured under separate expanded ceilings. The expanded workload runs
+bob-ledger-tools' production `onload()` and times every registered extension named in
+`EXPANDED_HOTSPOTS` (factory output) or `EXPANDED_HOST_HOTSPOTS` (card-host, catalog,
+and cabinet registrations keyed by setup method and kind), including StateFields such
+as the Gaps ghost rows. The expanded fixture
 records provider identities and painted output,
 then checks shared document facts, selection-only updates, viewport movement, and
-decoration reuse. Provider-specific test files remain the source of representative
-output for renderer states that require explicit mail, clock, task, or relation data.
+decoration reuse. Its daily note carries timed ledger rows and a `## Gaps` section with
+noted, covered, and needs-note rows plus a ghost row, seeded from a stubbed Day Strip
+stats report; the gate asserts the painted classes, the block ghost, and that typing
+outside the section and viewport moves carry the memoized parse instead of reparsing.
+
+A coverage guard runs the production `onload()` of bob-ledger-tools and bob-chips and
+fails when a registered editor extension is in neither hotspot list nor the commented
+`UNMEASURED_EDITOR_EXTENSIONS` exemption list. The exemptions are behavioral update
+listeners, a blur handler, keymaps, and the effect-armed copy-chip flash field; none
+builds decorations on a document, viewport, or selection update. Each records its
+production registration count, so adding a registration under an exempt identity also
+fails until it is timed or deliberately exempted. Provider-specific test files remain the
+source of representative output for renderer states that require explicit mail,
+clock, task, or relation data.
 The [profiler guide](profiler.md) records the CPU measurement method and real-Obsidian
 acceptance commands.
 
@@ -171,10 +186,121 @@ candidate, interleaved, for at least three rounds on each runtime (`node` and
 `/usr/bin/node`). Record load, source SHA (or scratch SHA plus working-diff hash), and
 typing and cursor best/median values. Never commit the baseline tree or profiles.
 
+## Current cross-host expanded calibration
+
+The expanded ceilings were recalibrated for `bob-cli-s9.19.5` after the workload moved
+to production `onload()` and gained the Gaps painter, card hosts, catalogs, and the
+note-ready heading. That workload times 58 of 68 production registrations; the
+earlier 1.5 ms selection ceiling then failed one unchanged-tree athena run at
+1.55 ms. The legacy ceilings and their calibration below are unchanged.
+
+Every sample ran the full gate file with three warmups and seven batches of 20
+operations. The fixture was 2,020 daily lines plus 127 bank lines. Trees and runtimes:
+
+- **Base tree.** bob-plugins `0fd09b571dca385612b66b75bd7a30b8a0e85254` plus this
+  phase's uncommitted diff (digest `864a82dc2417`), before the ceilings were edited.
+- **Final tree.** The same diff rebased onto
+  `2293a177e1f1f738e3b70b8df3af2c8af80b00ff` (digest `b461ead846a9`), with the new
+  ceilings. The three intervening commits change only the reference-reparent picker.
+- **Digests.** Each digest is the first 12 hex digits of the SHA-256 of
+  `git diff HEAD --binary` plus untracked files.
+- **Athena (64 CPUs).** Node 22.14.0 from nvm, timed with `process.cpuUsage()`.
+- **Apollo (16 vCPUs), base tree.** Each apollo run used a temporary `rsync` copy
+  without `.git` or `node_modules`, then `npm ci`. For the base tree, the copy carried
+  athena's Node 22.14.0 binary and npm 11.4.2 (`process.cpuUsage()`).
+- **Apollo, final tree.** This copy used apollo's own nvm Node 24.15.0 and npm 11.12.1,
+  the runtime its interactive shells and agents use; its system `/usr/bin/node` is
+  18.19.1. On Node 23.9 and later, the gate times only the main thread through
+  `process.threadCpuUsage()`.
+- **Copy checks.** Each copy's files and `node_modules` hashed identically to athena's.
+  `EDITOR_GATE_SOURCE_SHA` supplied the source identity, and the copies were deleted
+  afterward.
+
+A sample counts only when the one-minute load is below 5 at run start and run
+end. Background jobs pushed apollo's first three base-tree attempts to loads of
+14.3–22.7, with expanded typing bests of 71.14–84.38 ms. Those attempts were rejected.
+Accepted runs started only after the load stayed below 5 for 20 seconds.
+
+Each expanded cell shows best / median / p95 in milliseconds per operation (best
+equals min). For base-tree rows, "Result" reports the gate under the old ceilings; for
+final-tree rows, under the new ceilings.
+
+| Host, runtime, tree | Run | Typing | Cursor + scroll | Selection | Viewport | Legacy typing / cursor best | Load start → end | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| athena, 22.14.0, base | 1 | 36.99 / 38.42 / 46.41 | 26.04 / 28.30 / 29.49 | 1.55 / 1.69 / 1.83 | 25.59 / 26.32 / 27.90 | 7.18 / 3.46 | 2.02 → 2.19 | selection over 1.5 |
+| athena, 22.14.0, base | 2 | 38.29 / 39.87 / 49.11 | 25.70 / 26.54 / 28.49 | 1.43 / 1.48 / 1.56 | 25.20 / 25.97 / 27.34 | 7.18 / 3.64 | 2.19 → 2.30 | PASS |
+| athena, 22.14.0, base | 3 | 37.05 / 38.93 / 45.94 | 26.08 / 27.56 / 31.85 | 1.43 / 1.52 / 1.70 | 24.80 / 26.17 / 26.79 | 7.26 / 3.49 | 2.30 → 2.41 | PASS |
+| apollo, 22.14.0, base | 1 | 57.53 / 61.70 / 72.85 | 41.32 / 44.36 / 46.37 | 2.53 / 3.43 / 4.03 | 42.28 / 42.56 / 46.10 | 12.06 / 5.94 | 3.16 → 3.20 | expanded over |
+| apollo, 22.14.0, base | 2 | 57.67 / 62.20 / 70.64 | 42.94 / 47.51 / 63.46 | 2.66 / 2.89 / 3.07 | 43.79 / 46.38 / 48.26 | 12.68 / — | 2.94 → 3.35 | expanded and legacy typing over |
+| apollo, 22.14.0, base | 3 | 58.13 / 62.20 / 77.73 | 41.52 / 42.83 / 44.49 | 2.69 / 2.94 / 3.05 | 42.68 / 44.35 / 45.09 | 12.71 / — | 3.68 → 3.85 | expanded and legacy typing over |
+| athena, 22.14.0, final | 1 | 37.13 / 38.95 / 43.65 | 25.29 / 27.26 / 28.75 | 1.40 / 1.47 / 1.61 | 25.56 / 25.95 / 27.73 | 7.30 / 3.41 | 2.77 → 2.75 | PASS |
+| athena, 22.14.0, final | 2 | 37.81 / 40.45 / 46.82 | 26.70 / 27.98 / 29.78 | 1.53 / 1.69 / 1.77 | 25.19 / 27.14 / 27.62 | 6.58 / 3.52 | 2.40 → 2.93 | PASS |
+| athena, 22.14.0, final | 3 | 35.40 / 40.39 / 44.80 | 25.91 / 27.43 / 32.55 | 1.45 / 1.48 / 1.58 | 25.26 / 25.95 / 26.91 | 7.27 / 3.44 | 2.60 → 3.13 | PASS |
+| apollo, 24.15.0, final | 1 | 49.65 / 52.33 / 61.87 | 38.47 / 39.30 / 41.23 | 2.40 / 2.64 / 3.40 | 37.31 / 39.30 / 41.66 | 9.09 / 5.05 | 2.07 → 2.06 | PASS |
+| apollo, 24.15.0, final | 2 | 47.86 / 51.57 / 54.15 | 37.47 / 38.71 / 39.85 | 2.45 / 2.60 / 2.90 | 36.99 / 40.52 / 45.87 | 9.20 / 5.18 | 1.83 → 2.51 | PASS |
+| apollo, 24.15.0, final | 3 | 49.57 / 53.39 / 60.02 | 37.50 / 42.40 / 47.92 | 2.30 / 2.64 / 3.70 | 36.56 / 38.80 / 48.38 | 10.09 / 5.85 | 2.54 → 3.20 | PASS |
+
+The legacy typing check failed on apollo base-tree runs 2 and 3 before it logged a
+cursor value. Their legacy typing bests come from the failure messages.
+
+Each ceiling is the maximum best over all twelve accepted samples. The Node 22.14.0
+apollo samples set every maximum.
+
+| Expanded workload | Athena max (6 runs) | Apollo 22.14.0 max | Apollo 24.15.0 max | Calculation | Old ceiling | New ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Typing | 38.29 ms | 58.13 ms | 49.65 ms | 58.13 × 1.25 = 72.6625 | 47.5 ms | 73 ms |
+| Cursor + scroll | 26.70 ms | 42.94 ms | 38.47 ms | 42.94 × 1.25 = 53.675 | 34.5 ms | 54 ms |
+| Selection | 1.55 ms | 2.69 ms | 2.45 ms | 2.69 × 1.25 = 3.3625 | 1.5 ms | 3.5 ms |
+| Viewport | 25.59 ms | 43.79 ms | 37.31 ms | 43.79 × 1.25 = 54.7375 | 34 ms | 55 ms |
+
+On the same Node 22.14.0 runtime and base tree, apollo ran 1.5–1.7× slower than
+athena. Under the new ceilings, apollo's own Node 24.15.0 has 1.4–1.5× headroom,
+which leaves room for the agent load behind the earlier apollo cursor + scroll
+failure. Athena has 1.9–2.3× headroom. The legacy ceilings stay athena-calibrated:
+they passed all three apollo Node 24.15.0 runs but failed two of three base-tree runs
+under the copied Node 22.14.0 binary. The coverage guard counted 68 production
+registrations, 58 of them timed, on both trees.
+
+### Gaps-section per-op cost
+
+`createGapSectionPaintExtension` (row painter plus ghost-row StateField) was measured
+alone on athena with Node 22.14.0 and the same 2,020-line daily fixture. Base
+`0fd09b57` and this phase's candidate ran interleaved for three rounds, 20 operations
+per batch. Values are milliseconds per operation; ranges span the rounds.
+
+| Workload | Base min / median | Candidate min / median |
+| --- | ---: | ---: |
+| Typing outside the section | 5.9 / 6.4–6.6 | 0.36–0.40 / 0.46–0.61 |
+| Typing inside the section | 5.8–6.1 / 6.26–6.30 | 0.92–1.06 / 1.17–1.26 |
+| Cursor + scroll | 2.7 / 2.80–2.87 | 0.12 / 0.13–0.24 |
+| Viewport only | 2.7 / 2.77–2.83 | 0.10 / 0.11–0.13 |
+
+Before this phase, the line-record scan behind the parse searched for `\r` from every
+line start. On a note without carriage returns, each search ran to the end of the
+note, which made the parse quadratic: about 2.7 ms of 2.8 ms per parse. The base
+painter also reparsed and rebuilt the ribbon on every rebuild, which ran on each
+document edit and viewport move. Now the scan is linear,
+and `278ea` carries the parse across unrelated edits. The gate's `[gap-section]`
+diagnostic logs medians for every accepted run that reached it; base-tree athena run 1
+stopped at its selection assertion. Values are ranges over those runs, in
+milliseconds per operation.
+
+| Workload | Athena, 22.14.0 (5 runs) | Apollo, 24.15.0 (3 runs) |
+| --- | ---: | ---: |
+| Typing outside the section | 0.22–0.28 | 0.25–0.30 |
+| Typing inside the section | 1.01–1.11 | 1.15–1.45 |
+| Cursor + scroll | 0.11–0.81 | 0.15–0.25 |
+| Viewport only | 0.10–0.21 | 0.10–0.15 |
+
+In every run, the counters record 200 carried parses (typing outside), 206 fresh
+parses (typing inside plus view setup), 806 same-document hits, and no ribbon
+rebuilds.
+
 ## Earlier single-runtime CPU calibration (superseded)
 
 The Node 22-only measurements in this section are retained as history. The
-current gate ceilings come from the cross-runtime samples below.
+current expanded ceilings come from the cross-host calibration above; the legacy
+ceilings come from the cross-runtime samples below.
 
 Three unchanged-tree runs were collected on athena at plugin SHA
 `33490e2e64e2d69011af008809572895b8f1be5a`, Node `v22.14.0`, 64 CPUs, and
@@ -223,7 +349,10 @@ selection adds no materialization or common-line scan, viewport adds no
 materialization and stays within one scan per daily line, and
 selection-independent providers retain their decoration objects.
 
-## Current cross-runtime calibration and bundle deltas
+## Cross-runtime calibration and bundle deltas
+
+The legacy ceilings below remain current. The expanded rows of the final ceiling table
+are superseded by the cross-host expanded calibration above.
 
 The final same-harness comparison and unchanged-tree calibration ran on athena
 with 64 CPUs, `process.cpuUsage()`, three warmups, and seven measured batches

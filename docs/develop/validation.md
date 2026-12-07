@@ -150,10 +150,14 @@ plus performance suites.
 The bundle-budget gate enforces reviewed byte ceilings and never raises them
 automatically. The serial editor CPU gate exercises production providers and bob-chips
 Live Preview, checking output parity, shared facts, selection, viewport movement, and
-reuse. It uses `process.cpuUsage()`, three warmups, and seven batches of 20 operations.
-Legacy ceilings are 12.5 ms for typing and 6.5 ms for cursor plus scroll; expanded
-ceilings are 47.5, 34.5, 1.5, and 34 ms. Calibration used three unchanged-tree runs
-on each of Node 20.19.2 and 22.14.0.
+reuse. It uses `process.threadCpuUsage()` on Node 23.9 and later, otherwise
+`process.cpuUsage()`, with three warmups and seven batches of 20 operations. Legacy
+ceilings are 12.5 ms for typing and 6.5 ms for cursor plus scroll, calibrated from
+three unchanged-tree athena runs on each of Node 20.19.2 and 22.14.0. Expanded ceilings
+are 73 ms for typing, 54 ms for cursor plus scroll, 3.5 ms for selection, and 55 ms for
+viewport, calibrated from six athena and six apollo runs on Node 22.14.0 and 24.15.0. A
+coverage guard fails when a production editor extension is neither timed nor
+explicitly exempt.
 
 The [editor performance inventory](editor-performance.md) holds the detailed A/B,
 calibration samples, hashes, bundle sizes, and growth attribution.

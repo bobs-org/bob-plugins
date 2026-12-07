@@ -15,10 +15,20 @@ Object.assign(AlbumSchemaCardModal.prototype, {
           pendingText = schemaArrangePendingText(this.schemaArrangement, this.schemaModel);
           projected = this.schemaArrangement.scopes();
           deltas = {};
-          for (const scope of this.schemaArrangement.scopeIds()) {
-            for (const id of this.schemaArrangement.projected(scope)) {
-              const delta = this.schemaArrangement.delta(scope, id);
-              if (Number.isInteger(delta) && delta !== 0) deltas[`${scope}:${id}`] = delta;
+          try {
+            const structure = typeof schemaArrangeStructureDeltas === "function"
+              ? schemaArrangeStructureDeltas(this.schemaArrangement, this.schemaModel)
+              : null;
+            if (structure && structure.deltas && Object.keys(structure.deltas).length) {
+              deltas = structure.deltas;
+            }
+          } catch (_) {}
+          if (!deltas || !Object.keys(deltas).length) {
+            for (const scope of this.schemaArrangement.scopeIds()) {
+              for (const id of this.schemaArrangement.projected(scope)) {
+                const delta = this.schemaArrangement.delta(scope, id);
+                if (Number.isInteger(delta) && delta !== 0) deltas[`${scope}:${id}`] = delta;
+              }
             }
           }
         }

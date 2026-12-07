@@ -449,3 +449,68 @@ test("FLIP plans use stable ids and old minus new geometry", () => {
     x: { dx: 4, dy: 4 },
   });
 });
+
+test("structure deltas classify nest, lift, and sibling moves from net parents", () => {
+  const model = { subtracksCapable: true, fields: [nestedField()] };
+  const arrangement = createArrangement({ scopes: helpers.schemaArrangeScopesFromAlbumModel(model) });
+  assert.deepEqual(arrangement.transfer("choices:section", "choices:section|a", "b", 2), {
+    ok: true, clamped: false,
+  });
+  const nested = helpers.schemaArrangeStructureDeltas(arrangement, model);
+  assert.equal(nested.nests, 1);
+  assert.equal(nested.lifts, 0);
+  assert.equal(nested.deltas["choices:section|a:b"].kind, "nest");
+  assert.match(helpers.schemaArrangeDeltaBadge(nested.deltas["choices:section|a:b"]), /↳/);
+  const pendingNest = helpers.schemaArrangePendingText(arrangement, model);
+  assert.match(pendingNest, /↳ 1 nest/);
+  assert.match(pendingNest, /⏎ preview/);
+  assert.equal(arrangement.stepBack(), true);
+
+  assert.deepEqual(arrangement.transfer("choices:section|a", "choices:section", "c", 1), {
+    ok: true, clamped: false,
+  });
+  const lifted = helpers.schemaArrangeStructureDeltas(arrangement, model);
+  assert.equal(lifted.lifts, 1);
+  assert.equal(lifted.deltas["choices:section:c"].kind, "lift");
+  assert.match(helpers.schemaArrangeDeltaBadge(lifted.deltas["choices:section:c"]), /↰/);
+  const pendingLift = helpers.schemaArrangePendingText(arrangement, model);
+  assert.match(pendingLift, /↰ 1 lift/);
+  arrangement.transfer("choices:section", "choices:section|a", "b", 1);
+  const mixed = helpers.schemaArrangeStructureDeltas(arrangement, model);
+  assert.ok(mixed.nests >= 1 && mixed.lifts >= 1);
+  const pendingMixed = helpers.schemaArrangePendingText(arrangement, model);
+  assert.match(pendingMixed, /↳/);
+  assert.match(pendingMixed, /↰/);
+  assert.match(pendingMixed, /⏎ preview/);
+});
+
+test("numeric delta badges stay the sibling-reorder path", () => {
+  assert.equal(helpers.schemaArrangeDeltaBadge(-2), "↑2");
+  assert.equal(helpers.schemaArrangeDeltaBadge(3), "↓3");
+  assert.equal(helpers.schemaArrangeDeltaBadge({ kind: "nest", parent: "Macros" }), "↳ Macros");
+  assert.equal(helpers.schemaArrangeDeltaBadge({ kind: "lift", parent: "top" }), "↰ top");
+  assert.equal(helpers.schemaArrangeDeltaBadge({ kind: "move", delta: -1 }), "↑1");
+});
+
+test("lift-and-remove compiles liftChildren then choice.remove", () => {
+  const field = nestedField();
+  const compiled = helpers.schemaArrangeCompileLiftRemove(field, "a");
+  assert.equal(compiled.ok, true);
+  assert.equal(compiled.childCount, 2);
+  assert.ok(compiled.ops.some((op) => op.op === "choice.set" || op.op === "choice.move"));
+  assert.deepEqual(compiled.ops.at(-1), { op: "choice.remove", field: "section", value: "a" });
+  const tree = helpers.choiceTree.fromChoices(field.choices);
+  const lifted = helpers.choiceTree.liftChildren(tree, "a");
+  const replayed = helpers.choiceTree.replay(
+    helpers.choiceTree.entries(lifted),
+    [{ op: "choice.remove", value: "a" }],
+  );
+  assert.equal(replayed.ok, true);
+  assert.ok(!replayed.tree.declared.includes("a"));
+  assert.deepEqual(replayed.tree.parentOf.c, null);
+  const blocked = helpers.schemaArrangeCompileLiftRemove(
+    { ...field, choices: [{ value: "a", parent: "missing" }, { value: "b" }] },
+    "a",
+  );
+  assert.equal(blocked.ok, false);
+});

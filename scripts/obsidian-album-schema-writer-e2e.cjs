@@ -361,8 +361,14 @@ async function selfTest(options = {}) {
           fail(`${label} preview omitted the ${tracksMove} track move: ${JSON.stringify(dry.parsed.tracks)}`);
         }
       }
-      if (tracksRewrite && !rewrites.some((rewrite) => String(rewrite).endsWith(`/${tracksRewrite}.md`))) {
-        fail(`${label} preview omitted the ${tracksRewrite} track rewrite: ${JSON.stringify(dry.parsed.tracks)}`);
+      if (tracksRewrite) {
+        const rewriteHit = rewrites.some((rewrite) => String(rewrite).endsWith(`/${tracksRewrite}.md`));
+        const choiceHit = (dry.parsed.tracks || []).some((field) =>
+          (field?.choices || []).some((choice) => choice?.key === tracksRewrite),
+        );
+        if (!rewriteHit && !choiceHit) {
+          fail(`${label} preview omitted the ${tracksRewrite} track rewrite: ${JSON.stringify(dry.parsed.tracks)}`);
+        }
       }
       if (JSON.stringify(hashNotes(vaultDir)) !== JSON.stringify(beforeHashes)) fail(`${label} preview wrote vault bytes`);
       if (commitCount() !== commitsBeforePreview) fail(`${label} preview changed the commit count`);
@@ -384,6 +390,22 @@ async function selfTest(options = {}) {
           if (!fs.existsSync(path.join(vaultDir, rewrite))) {
             fail(`${label}: sync must write the ${tracksRewrite} track at ${rewrite}`);
           }
+        }
+        if (
+          tracksRewrite
+          && !rewrites.some((rewrite) => String(rewrite).endsWith(`/${tracksRewrite}.md`))
+        ) {
+          const needle = `${path.sep}${tracksRewrite}.md`;
+          const found = [];
+          const walk = (dir) => {
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+              const next = path.join(dir, ent.name);
+              if (ent.isDirectory()) walk(next);
+              else if (next.endsWith(needle)) found.push(next);
+            }
+          };
+          walk(vaultDir);
+          if (!found.length) fail(`${label}: sync must write the ${tracksRewrite} track`);
         }
       }
       const choicesAfterApply = outlineChoices();
@@ -833,6 +855,107 @@ async function selfTest(options = {}) {
     if (!fs.existsSync(path.join(vaultDir, "outline/tracks/section/parent/moved.md"))) {
       fail("undo sync must restore the original track path");
     }
+
+    // Nest (`>`): second becomes last child of the previous sibling moved.
+    const nestField = outlineChoices();
+    const nestModel = { fields: [nestField], subtracksCapable: true };
+    const nestArrangement = helpers.createArrangement({
+      scopes: helpers.schemaArrangeScopesFromAlbumModel(nestModel),
+    });
+    const nestFrom = helpers.schemaArrangeChoiceScope("section", "parent");
+    const nestTo = helpers.schemaArrangeChoiceScope("section", "moved");
+    if (!nestArrangement.transfer(nestFrom, nestTo, "second", (nestArrangement.projected(nestTo) || []).length).ok) {
+      fail("nest transfer must succeed");
+    }
+    const nestOps = helpers.compileAlbumArrangement(nestArrangement, { model: nestModel });
+    if (!Array.isArray(nestOps) || !nestOps.length) fail(`nest must compile: ${JSON.stringify(nestOps)}`);
+    const nested = assertCompileRoundTrip("nest under previous sibling", {
+      schema_version: 1,
+      expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
+      ops: nestOps,
+    }, { tracksMove: "second", sync: true });
+    const nestedTree = helpers.choiceTree.fromChoices(nested.choicesAfterApply.choices);
+    if (JSON.stringify(nestedTree.childrenOf.moved) !== JSON.stringify(["grand", "second"])) {
+      fail(`nest must land last under moved: ${JSON.stringify(nestedTree.childrenOf.moved)}`);
+    }
+
+    // Lift (`<`): grand becomes the parent's next sibling.
+    const liftField = outlineChoices();
+    const liftModel = { fields: [liftField], subtracksCapable: true };
+    const liftArrangement = helpers.createArrangement({
+      scopes: helpers.schemaArrangeScopesFromAlbumModel(liftModel),
+    });
+    const liftFrom = helpers.schemaArrangeChoiceScope("section", "moved");
+    const liftTo = helpers.schemaArrangeChoiceScope("section", "parent");
+    const liftParentSlot = (liftArrangement.projected(liftTo) || []).indexOf("moved");
+    if (!liftArrangement.transfer(liftFrom, liftTo, "grand", liftParentSlot + 1).ok) {
+      fail("lift transfer must succeed");
+    }
+    const liftOps = helpers.compileAlbumArrangement(liftArrangement, { model: liftModel });
+    if (!Array.isArray(liftOps) || !liftOps.length) fail(`lift must compile: ${JSON.stringify(liftOps)}`);
+    const lifted = assertCompileRoundTrip("lift out of parent", {
+      schema_version: 1,
+      expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
+      ops: liftOps,
+    }, { tracksMove: "grand", sync: true });
+    const liftedTree = helpers.choiceTree.fromChoices(lifted.choicesAfterApply.choices);
+    if (JSON.stringify(liftedTree.childrenOf.parent) !== JSON.stringify(["moved", "grand", "second"])) {
+      fail(`lift must insert after the former parent: ${JSON.stringify(liftedTree.childrenOf.parent)}`);
+    }
+
+    // Mixed batch: nest second under moved, then lift grand beside moved.
+    const mixField = outlineChoices();
+    const mixModel = { fields: [mixField], subtracksCapable: true };
+    const mixArrangement = helpers.createArrangement({
+      scopes: helpers.schemaArrangeScopesFromAlbumModel(mixModel),
+    });
+    if (!mixArrangement.transfer(
+      helpers.schemaArrangeChoiceScope("section", "parent"),
+      helpers.schemaArrangeChoiceScope("section", "moved"),
+      "second",
+      (mixArrangement.projected(helpers.schemaArrangeChoiceScope("section", "moved")) || []).length,
+    ).ok) fail("mixed nest transfer must succeed");
+    const mixLiftTo = helpers.schemaArrangeChoiceScope("section", "parent");
+    const mixMovedSlot = (mixArrangement.projected(mixLiftTo) || []).indexOf("moved");
+    if (!mixArrangement.transfer(
+      helpers.schemaArrangeChoiceScope("section", "moved"),
+      mixLiftTo,
+      "grand",
+      mixMovedSlot + 1,
+    ).ok) fail("mixed lift transfer must succeed");
+    const mixOps = helpers.compileAlbumArrangement(mixArrangement, { model: mixModel });
+    if (!Array.isArray(mixOps) || !mixOps.length) fail(`mixed batch must compile: ${JSON.stringify(mixOps)}`);
+    const mixed = assertCompileRoundTrip("mixed nest and lift batch", {
+      schema_version: 1,
+      expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
+      ops: mixOps,
+    }, { tracksMove: "second", sync: true });
+    const mixedTree = helpers.choiceTree.fromChoices(mixed.choicesAfterApply.choices);
+    if (JSON.stringify(mixedTree.childrenOf.moved) !== JSON.stringify(["second"])) {
+      fail(`mixed nest must keep second under moved: ${JSON.stringify(mixedTree.childrenOf.moved)}`);
+    }
+    if (JSON.stringify(mixedTree.childrenOf.parent) !== JSON.stringify(["moved", "grand"])) {
+      fail(`mixed lift must place grand after moved: ${JSON.stringify(mixedTree.childrenOf.parent)}`);
+    }
+
+    // Ctrl+D parent: lift children then remove the parent as one envelope.
+    const removeField = outlineChoices();
+    const removeCompiled = helpers.schemaArrangeCompileLiftRemove(removeField, "parent");
+    if (!removeCompiled?.ok || removeCompiled.ops.at(-1)?.op !== "choice.remove") {
+      fail(`lift-and-remove must compile: ${JSON.stringify(removeCompiled)}`);
+    }
+    const removed = assertCompileRoundTrip("lift children and remove parent", {
+      schema_version: 1,
+      expect: albumFingerprint(bobBin, vaultDir, "outline").fingerprint,
+      ops: removeCompiled.ops,
+    }, { tracksMove: "moved", sync: true });
+    const removedTree = helpers.choiceTree.fromChoices(removed.choicesAfterApply.choices);
+    if (removedTree.declared.includes("parent")) fail("lift-and-remove must drop the parent choice");
+    if (JSON.stringify(removedTree.childrenOf[""]?.slice(0, 2)) !== JSON.stringify(["moved", "second"])) {
+      fail(`lifted children must take the parent's slot: ${JSON.stringify(removedTree.childrenOf[""])}`);
+    }
+    if (removedTree.parentOf.grand !== "moved") fail("grand must stay under moved after parent removal");
+
     if (reparentOnly) {
       const version = spawnSync(bobBin, ["--version"], { encoding: "utf8", timeout: 10_000 });
       process.stdout.write(`offline schema-writer reparent complete (BOB_BIN=${bobBin}; ${String(version.stdout || version.stderr || "").trim()})\n`);

@@ -76,7 +76,93 @@ function schemaArrangeIsLoudAlbumReport(report) {
   }
 }
 
+function schemaArrangeParentOf(arrangement, fieldKey, id, which = "projected") {
+  try {
+    const key = String(id ?? "");
+    const field = String(fieldKey || "");
+    if (!arrangement || !key || !field) return undefined;
+    const read = which === "saved"
+      ? (scope) => arrangement.saved?.(scope) || []
+      : (scope) => arrangement.projected?.(scope) || [];
+    for (const scope of arrangement.scopeIds?.() || []) {
+      const parsed = schemaArrangeParseChoiceScope(scope);
+      if (!parsed || parsed.field !== field) continue;
+      if ((read(scope) || []).includes(key)) return parsed.parent == null ? null : String(parsed.parent);
+    }
+  } catch (_) {}
+  return undefined;
+}
+
+function schemaArrangeDepthFromParents(arrangement, fieldKey, id, which) {
+  let depth = 0;
+  let cursor = schemaArrangeParentOf(arrangement, fieldKey, id, which);
+  const seen = new Set();
+  while (cursor) {
+    if (seen.has(cursor)) break;
+    seen.add(cursor);
+    depth += 1;
+    cursor = schemaArrangeParentOf(arrangement, fieldKey, cursor, which);
+  }
+  return depth;
+}
+
+function schemaArrangeStructureDeltas(arrangement, model) {
+  const deltas = {};
+  const result = { deltas, nests: 0, lifts: 0, moves: 0 };
+  try {
+    if (!arrangement || typeof arrangement.scopeIds !== "function") return result;
+    const seen = new Set();
+    for (const scope of arrangement.scopeIds()) {
+      const parsed = schemaArrangeParseChoiceScope(scope);
+      if (!parsed) continue;
+      for (const id of arrangement.projected(scope) || []) {
+        const token = `${parsed.field}\0${id}`;
+        if (seen.has(token)) continue;
+        seen.add(token);
+        const savedParent = schemaArrangeParentOf(arrangement, parsed.field, id, "saved");
+        const projectedParent = schemaArrangeParentOf(arrangement, parsed.field, id, "projected");
+        if (savedParent === undefined || projectedParent === undefined) continue;
+        const arrangeId = `${scope}:${id}`;
+        if (String(savedParent ?? "") !== String(projectedParent ?? "")) {
+          const savedDepth = schemaArrangeDepthFromParents(arrangement, parsed.field, id, "saved");
+          const nextDepth = schemaArrangeDepthFromParents(arrangement, parsed.field, id, "projected");
+          const kind = nextDepth > savedDepth ? "nest" : "lift";
+          const parentLabel = projectedParent
+            ? schemaArrangeAlbumLabelFor(model, schemaArrangeChoiceScope(parsed.field), projectedParent)
+            : "top";
+          deltas[arrangeId] = { kind, parent: parentLabel, parentId: projectedParent };
+          if (kind === "nest") result.nests += 1;
+          else result.lifts += 1;
+        } else {
+          const delta = arrangement.delta(scope, id);
+          if (Number.isInteger(delta) && delta !== 0) {
+            deltas[arrangeId] = { kind: "move", delta };
+            result.moves += 1;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+  return result;
+}
+
+function schemaArrangeStructureSummary(arrangement, model) {
+  return schemaArrangeStructureDeltas(arrangement, model);
+}
+
 function schemaArrangeDeltaBadge(delta) {
+  if (delta && typeof delta === "object" && !Array.isArray(delta)) {
+    if (delta.kind === "nest") {
+      const parent = String(delta.parent || "").trim();
+      return parent ? `↳ ${parent}` : "↳";
+    }
+    if (delta.kind === "lift") {
+      const parent = String(delta.parent || "top").trim() || "top";
+      return `↰ ${parent}`;
+    }
+    if (delta.kind === "move") return schemaArrangeDeltaBadge(delta.delta);
+    return "";
+  }
   const value = Number(delta);
   if (!Number.isInteger(value) || value === 0) return "";
   return value < 0 ? `↑${-value}` : `↓${value}`;
@@ -87,6 +173,27 @@ function schemaArrangePendingText(arrangement, model, options = {}) {
     if (!arrangement || typeof arrangement.summary !== "function") return "";
     const summary = arrangement.summary();
     if (!summary || !summary.dirty) return "";
+    const stepLabel = typeof options.stepLabel === "string" && options.stepLabel
+      ? options.stepLabel
+      : "u step back";
+    const tidy = schemaArrangeTidyFields(arrangement, model);
+    const tidyText = tidy.length
+      ? ` · also tidies ${tidy.map((label) => `${label}'s`).join(" and ")} YAML into outline order · no pages move`
+      : "";
+    const structure = schemaArrangeStructureDeltas(arrangement, model);
+    if (structure.nests > 0 || structure.lifts > 0) {
+      const parts = [];
+      if (structure.nests > 0) {
+        parts.push(`↳ ${structure.nests} nest${structure.nests === 1 ? "" : "s"}`);
+      }
+      if (structure.lifts > 0) {
+        parts.push(`↰ ${structure.lifts} lift${structure.lifts === 1 ? "" : "s"}`);
+      }
+      if (structure.moves > 0) {
+        parts.push(`↕ ${structure.moves} move${structure.moves === 1 ? "" : "s"}`);
+      }
+      return `${parts.join(" · ")} · ⏎ preview · esc revert · ${stepLabel}${tidyText}`;
+    }
     const count = Number(summary.moveCount || summary.count || 0);
     if (!count) return "";
     const noun = count === 1 ? "move" : "moves";
@@ -95,9 +202,6 @@ function schemaArrangePendingText(arrangement, model, options = {}) {
     const labelFor = typeof options.labelFor === "function"
       ? options.labelFor
       : (scope, id) => schemaArrangeAlbumLabelFor(model, scope, id);
-    const stepLabel = typeof options.stepLabel === "string" && options.stepLabel
-      ? options.stepLabel
-      : "u step back";
     if (count === 1 && moved.length === 1) {
       const entry = moved[0];
       const scope = typeof entry === "string" ? null : entry?.scope;
@@ -113,13 +217,32 @@ function schemaArrangePendingText(arrangement, model, options = {}) {
         detail = ` · ${label} ${from + 1} → ${to + 1}`;
       }
     }
-    const tidy = schemaArrangeTidyFields(arrangement, model);
-    const tidyText = tidy.length
-      ? ` · also tidies ${tidy.map((label) => `${label}'s`).join(" and ")} YAML into outline order · no pages move`
-      : "";
     return `↕ ${count} ${noun}${detail}${tidyText} · ⏎ save · esc revert · ${stepLabel}`;
   } catch (_) {
     return "";
+  }
+}
+
+function schemaArrangeCompileLiftRemove(field, value) {
+  try {
+    const choices = Array.isArray(field?.choices) ? field.choices : [];
+    const key = String(value ?? "");
+    const fieldKey = String(field?.key || "");
+    if (!key || !fieldKey) return { ok: false, code: "missing" };
+    const saved = choiceTree.fromChoices(choices, { list: field?.list === true });
+    if (!saved || saved.held) return { ok: false, code: saved?.held ? "held" : "compile-mismatch" };
+    const kids = (saved.childrenOf?.[key] || []).slice();
+    const lifted = choiceTree.liftChildren(saved, key);
+    if (!lifted || lifted.refused) return { ok: false, code: lifted?.reason || "lift-refused", copy: lifted?.copy };
+    const compiled = choiceTree.compile(choices, lifted, { list: false });
+    if (!compiled?.ok || !Array.isArray(compiled.ops)) {
+      return { ok: false, code: compiled?.code || "compile-mismatch" };
+    }
+    const ops = compiled.ops.map((op) => ({ ...op, field: fieldKey }));
+    ops.push({ op: "choice.remove", field: fieldKey, value: key });
+    return { ok: true, ops, childCount: kids.length };
+  } catch (_) {
+    return { ok: false, code: "compile-mismatch" };
   }
 }
 

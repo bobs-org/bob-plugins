@@ -309,7 +309,12 @@ explicit rebase.
 Reorders arrange locally and save as one envelope. On a single-value Choices
 field, `Alt+J`/`K`, `Alt+Shift+J/K`, `m`, and pointer drag stay within the
 selected choice's sibling group; moving a parent carries its descendants as a
-block. `c` adds immediately after a selected choice under the same parent, or
+block. `>` nests the selection as the last child of the previous sibling; `<`
+lifts it out as the parent's next sibling. Both are pending arrangement
+transfers, batchable with sibling moves, and refuse with a bump plus copy at
+the edges (nothing above to nest under, already top level, 16-level depth
+cap, list field, or held outline). Albums without `album_subtracks_v1` hide
+the gestures. `c` adds immediately after a selected choice under the same parent, or
 adds a root at the end from the field row. List fields and held outlines keep
 the flat declared-order behavior. A write to a single-value Choices field
 stores choices in outline pre-order. If its YAML is out of that order, the
@@ -321,11 +326,14 @@ the first or last slot, and
 `m` (or `Alt+M`) opens Move to… gap badges (letters except `q`, two
 characters past 25 gaps; `q` leaves hint mode) where typing a badge drops the
 item. Moved rows keep an accent ring and
-a delta badge (`↑4`, `↓2`), position changes animate with 140 ms FLIP
+a delta badge (`↑4`, `↓2`); a nested choice paints `↳ ‹new parent›` and a
+lifted choice paints `↰ top` or `↰ ‹new parent›`. Position changes animate with 140 ms FLIP
 (`prefers-reduced-motion` disables it), and a polite live region announces
 “label, position X of N”. While moves are pending the hint strip becomes a
 pending bar such as `↕ 1 move · 🔍 label 15 → 11 · ⏎ save · esc revert ·
-u step back`; other gestures are unavailable and flash that bar.
+u step back`; a parent-changing batch names its kinds
+(`↳ 1 nest · ↰ 1 lift · ↕ 2 moves · ⏎ preview · esc revert · u step back`).
+Other gestures are unavailable and flash that bar.
 
 Adding a choice or field shows a dashed ghost chip or row at its landing slot;
 for nested choices the ghost stays in the target sibling group and previews
@@ -345,7 +353,7 @@ same `placeAtGap` and one-envelope save pipeline as the keys.
 it compiles `field.move` and tree-aware `choice.move`/`choice.set` ops,
 simulates them to prove the projection, and previews once. Quiet arrangements
 save on the first `Enter`; loud ones (index grouping changed, pages move, any
-newly-invalid count, or warnings)
+parent change, any newly-invalid count, or warnings)
 paint amber with bob's consequence and need a second `Enter` (or **Confirm
 save**). A pending preview latches `Enter`; any further move clears the
 latch. Saves run in the background with a shimmer: the editor stays navigable
@@ -375,7 +383,10 @@ the next/previous field (from a chip,
 `Ctrl+K` first returns to its own field, and jumps stop at the ends),
 `1`–`9` jump straight to field N as painted, pending moves included,
 `Alt+J`/`K` (with `Shift` for ends and `m` gaps) arrange,
-`Ctrl+D` stages removal, `y` jumps to Source, `u` steps back or previews
+`>` nests under the previous sibling, `<` lifts out,
+`Ctrl+D` stages removal (a parent with subtracks opens a teaching stage whose
+primary **Lift N & remove ⏎** compiles `liftChildren` plus `choice.remove` as
+one loud envelope), `y` jumps to Source, `u` steps back or previews
 Undo, and `Esc`, `q`, or `Ctrl+[` closes the All actions list, then cancels
 an open stage, then leaves hint mode, then reverts pending moves, then closes
 from plain browsing through one dispatch that survives Obsidian's

@@ -476,6 +476,120 @@ test("refusal keeps the arrangement pending; u and esc walk the ladder; gap hint
   modal.close();
 });
 
+function nestedCard() {
+  return openCard({
+    fields: [{
+      key: "section", label: "Section", kind: "choices", list: false, line: 8,
+      choices: [
+        { value: "intro", label: "👋 Intro" },
+        { value: "what", label: "🧱 What is SASE?" },
+        { value: "macros", label: "🧩 Macros", parent: "what" },
+        { value: "keymaps", label: "⌨️ Keymaps", parent: "macros" },
+        { value: "themes", label: "🎨 Themes", parent: "macros" },
+        { value: "future", label: "🔭 Future" },
+      ],
+    }],
+  }, ["album_subtracks_v1"]);
+}
+
+test("nest and lift are pending transfers with structure badges and refusals", () => {
+  const { modal } = nestedCard();
+  modal.selectedKey = "choice:section:future";
+  assert.equal(modal.schemaStructureNestOrLift("nest"), true);
+  assert.equal(modal.schemaArrangeDirty(), true);
+  assert.deepEqual(modal.schemaArrangement.projected("choices:section|what").at(-1), "future");
+  const nestBadge = helpers.schemaArrangeDeltaBadge(
+    helpers.schemaArrangeStructureDeltas(modal.schemaArrangement, modal.schemaModel)
+      .deltas["choices:section|what:future"],
+  );
+  assert.match(nestBadge, /↳/);
+  assert.match(helpers.schemaArrangePendingText(modal.schemaArrangement, modal.schemaModel), /↳ 1 nest/);
+  assert.equal(modal.schemaArrangeIsLoud().loud, true);
+  assert.ok(modal.schemaArrangeIsLoud().reasons.includes("parent"));
+  const nestOps = modal.session.getState().draftOps;
+  assert.ok(nestOps.length, "nest compiles a pending envelope");
+  assert.ok(nestOps.every((op) => op.field === "section"));
+  modal.schemaArrangeStepBackOrUndo();
+  assert.equal(modal.schemaArrangeDirty(), false);
+
+  modal.selectedKey = "choice:section:macros";
+  assert.equal(modal.schemaStructureNestOrLift("lift"), true);
+  assert.deepEqual(modal.schemaArrangement.projected("choices:section"), ["intro", "what", "macros", "future"]);
+  const liftBadge = helpers.schemaArrangeDeltaBadge(
+    helpers.schemaArrangeStructureDeltas(modal.schemaArrangement, modal.schemaModel)
+      .deltas["choices:section:macros"],
+  );
+  assert.match(liftBadge, /↰/);
+  modal.schemaArrangeRevert();
+
+  modal.selectedKey = "choice:section:intro";
+  assert.equal(modal.schemaStructureNestOrLift("nest"), false);
+  assert.match(modal.contentEl.querySelector("[data-arrange-announcer]")?.textContent || "",
+    /Nothing above .*Intro to nest under/);
+  modal.selectedKey = "choice:section:future";
+  assert.equal(modal.schemaStructureNestOrLift("lift"), false);
+  assert.match(modal.contentEl.querySelector("[data-arrange-announcer]")?.textContent || "",
+    /already top level/i);
+
+  modal.selectedKey = "choice:section:future";
+  modal.schemaOnKeyDown({
+    key: ">", preventDefault() {}, target: { closest: () => null },
+  });
+  assert.equal(modal.schemaArrangeDirty(), true, "> nests from the key handler");
+  modal.schemaOnKeyDown({
+    key: "<", preventDefault() {}, target: { closest: () => null },
+  });
+  assert.deepEqual(modal.schemaArrangement.projected("choices:section"), ["intro", "what", "future"]);
+  const actions = helpers.albumSchemaCardAllActions(modal.schemaModel, modal.schemaPaintOptions());
+  assert.ok(actions.some((item) => item.action === "nest"));
+  assert.ok(actions.some((item) => item.action === "lift"));
+  modal.close();
+});
+
+test("albums without subtracks hide nest and lift; list fields refuse", () => {
+  const flat = openCard();
+  flat.modal.selectedKey = "choice:status:cooking";
+  assert.equal(flat.modal.schemaStructureNestOrLift("nest"), false);
+  const hidden = helpers.albumSchemaCardAllActions(flat.modal.schemaModel, flat.modal.schemaPaintOptions());
+  assert.equal(hidden.some((item) => item.action === "nest" || item.action === "lift"), false);
+  flat.modal.close();
+
+  const listed = openCard({
+    fields: [{
+      key: "tags", label: "Tags", kind: "choices", list: true, line: 8,
+      choices: [{ value: "a", label: "A" }, { value: "b", label: "B" }],
+    }],
+  }, ["album_subtracks_v1"]);
+  listed.modal.selectedKey = "choice:tags:b";
+  assert.equal(listed.modal.schemaStructureNestOrLift("nest"), false);
+  assert.match(listed.modal.contentEl.querySelector("[data-arrange-announcer]")?.textContent || "",
+    /single-value field/);
+  listed.modal.close();
+});
+
+test("Ctrl+D on a parent opens lift-and-remove; a leaf still removes immediately", () => {
+  const { modal } = nestedCard();
+  modal.selectedKey = "choice:section:macros";
+  modal.schemaRemoveSelected();
+  assert.equal(modal.stage?.kind, "choice-lift-remove");
+  const ops = modal.session.getState().draftOps;
+  assert.ok(ops.length, "lift-remove queues a compiled envelope");
+  assert.deepEqual(ops.at(-1), { op: "choice.remove", field: "section", value: "macros" });
+  const panel = modal.contentEl.querySelector('[data-schema-stage="choice-lift-remove"]');
+  assert.match(panel?.textContent || "", /has 2 subtracks/);
+  assert.match(panel?.textContent || "", /Lift 2 & remove/);
+  modal.schemaCancelStage();
+  assert.equal(modal.stage, null);
+
+  modal.selectedKey = "choice:section:future";
+  modal.schemaRemoveSelected();
+  assert.equal(modal.stage, null);
+  assert.deepEqual(modal.session.getState().draftOps, [
+    { op: "choice.remove", field: "section", value: "future" },
+  ]);
+  modal.close();
+});
+
 test("close-during-save records the plugin-level undo and seeds a reopened card", async () => {
   const { modal, plugin } = openCard();
   plugin.apiAlbumUpdatePreview = async () => ({

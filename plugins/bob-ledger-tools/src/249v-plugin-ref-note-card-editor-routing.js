@@ -68,13 +68,67 @@ function refNoteCardEmbedTarget(target) {
   }
 }
 
-// Dispatch an owned-elsewhere row to its owner. Reading and residence open
-// the reading task; the file name routes to `bob ref rename`. Never throws.
+// Dispatch an owned-elsewhere row to its owner. Reading opens the reading
+// task; residence (the Lives under row) opens the shared reference home
+// picker through `bob ref reparent` when that capability is confirmed, else
+// keeps the existing jump-to-reading-task path; the file name routes to
+// `bob ref rename`. Never throws.
+function refNoteCardEditorReparentConfirmed(plugin) {
+  try {
+    if (plugin && typeof plugin.refReparentAvailability === "function") {
+      return plugin.refReparentAvailability().available === true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+// Enter on Lives under with a confirmed reparent capability: close the
+// editor and open the shared picker. Works for task-owned rows (which
+// carry `action: ref_reparent`) and frontmatter-owned references (by
+// reference kind plus parent-row identity) alike. Without capability the
+// caller keeps the legacy reading-task path.
+async function refNoteCardEditorOpenRefReparent(modal, entry) {
+  void entry;
+  try {
+    const plugin = modal && modal.propertyPlugin;
+    const path = (modal && modal.filePath) || "";
+    if (!plugin || typeof plugin.refReparentOpenPicker !== "function") {
+      return { ok: false, message: "Changing where this reference lives needs the desktop app." };
+    }
+    if (typeof refReparentNotePath === "function" ? !refReparentNotePath(path) : !path) {
+      return { ok: false, message: "That reference path is not a vault Markdown note." };
+    }
+    let opened = null;
+    try {
+      opened = plugin.refReparentOpenPicker(path, { source: "ref-card" });
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      return { ok: false, message: "Changing where this reference lives is unavailable right now." };
+    }
+    try {
+      if (modal && typeof modal.close === "function") modal.close();
+    } catch (_) {}
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: String((error && error.message) || error || "That row could not be opened.") };
+  }
+}
+
 async function refNoteCardEditorFollowRoute(modal, entry) {
   try {
     const row = entry && entry.row;
     const route = row && row.settingRoute;
-    if (route === "reading_task") return await refNoteCardEditorOpenReadingTask(modal, entry);
+    if (route === "reading_task") {
+      const plugin = modal && modal.propertyPlugin;
+      const isParentRow = row && row.settingId === "parent";
+      const isReference = Boolean(modal && modal.report && modal.report.note_kind === "reference" && isParentRow);
+      if (isReference && refNoteCardEditorReparentConfirmed(plugin)) {
+        return await refNoteCardEditorOpenRefReparent(modal, entry);
+      }
+      return await refNoteCardEditorOpenReadingTask(modal, entry);
+    }
     if (route === "ref_rename") return await refNoteCardEditorOpenRename(modal, entry);
     return { ok: false, message: "That row is owned elsewhere." };
   } catch (error) {
@@ -82,8 +136,9 @@ async function refNoteCardEditorFollowRoute(modal, entry) {
   }
 }
 
-// Enter on Reading or Lives under opens the reading task (the note's managed
-// embed target). With no target the note is a legacy reference: say so and
+// Enter on Reading opens the reading task (the note's managed embed
+// target); Lives under reaches here only without a confirmed reparent
+// capability. With no target the note is a legacy reference: say so and
 // stay in the editor.
 async function refNoteCardEditorOpenReadingTask(modal, entry) {
   const row = entry && entry.row;

@@ -269,6 +269,7 @@ test("owned rows refuse generic edits and route instead", async () => {
   assert.equal(H.propertyEditorCanMutate(reading.row), false);
   assert.deepEqual(H.propertyEditorSettingsActionForRow(reading.row), {
     action: "reference-route", key: "Reading", route: "reading_task",
+    settingId: "reading", settingAction: "",
   });
   modal.selectedId = reading.id;
   await H.propertyEditorSettingsDelete(modal);
@@ -379,6 +380,83 @@ test("Enter on Reading opens the reading task; legacy notes stay with a notice",
   assert.equal(refused.ok, false);
   assert.match(legacyModal.announce, /legacy reference/);
   assert.deepEqual(opened.length, 1, "no navigation without a target");
+});
+
+test("task-owned parent rows keep bob's ref_reparent action through the adapters", () => {
+  const show = refReport();
+  show.contract.settings.find((entry) => entry.id === "parent").action = "ref_reparent";
+  const modal = modalFor(show);
+  modal.propertyEditorReconcile(show);
+  const parent = H.propertyEditorSettingsFindEntry(modal, "setting::parent");
+  assert.equal(parent.row.settingRoute, "reading_task");
+  assert.equal(parent.row.settingAction, "ref_reparent");
+  assert.deepEqual(H.propertyEditorSettingsActionForRow(parent.row), {
+    action: "reference-route", key: "Lives under", route: "reading_task",
+    settingId: "parent", settingAction: "ref_reparent",
+  });
+});
+
+test("Lives under opens the shared picker when reparent is confirmed, else the reading task", async () => {
+  const opened = [];
+  const app = { workspace: { openLinkText: async (link, source, leaf) => { opened.push([link, source, leaf]); } } };
+  const plugin = {
+    app,
+    refReparentAvailability: () => ({ available: true, status: "confirmed", message: "", key: "k" }),
+    refReparentOpenPicker: (path, options) => { opened.push(["picker", path, options]); return { picker: true }; },
+  };
+  const show = refReport();
+  show.contract.settings.find((entry) => entry.id === "parent").action = "ref_reparent";
+  const modal = modalFor(show, {}, plugin);
+  let closed = 0;
+  modal.close = () => { closed += 1; };
+  modal.propertyEditorReconcile(show);
+  const parent = H.propertyEditorSettingsFindEntry(modal, "setting::parent");
+  const followed = await modal.propertyEditorActivate(parent);
+  assert.equal(followed.ok, true);
+  assert.deepEqual(opened, [["picker", "ref/attention_is_all_you_need.md", { source: "ref-card" }]]);
+  assert.equal(closed, 1, "the editor closes under the shared picker");
+  // Reading still opens the reading task even with a confirmed capability.
+  const reading = H.propertyEditorSettingsFindEntry(modal, "setting::reading");
+  const tasked = await modal.propertyEditorActivate(reading);
+  assert.equal(tasked.ok, true);
+  assert.deepEqual(opened[1], ["memory.md#^ref-attention", "ref/attention_is_all_you_need.md", false]);
+});
+
+test("a frontmatter-owned reference opens the picker by kind and row identity", async () => {
+  const opened = [];
+  const app = { workspace: {} };
+  const plugin = {
+    app,
+    refReparentAvailability: () => ({ available: true, status: "confirmed", message: "", key: "k" }),
+    refReparentOpenPicker: (path, options) => { opened.push([path, options]); return { picker: true }; },
+  };
+  const owned = refContract().settings.map((entry) => entry.id === "parent"
+    ? { ...entry, target: undefined, reason: "No reading-task residence" }
+    : entry);
+  const show = refReport({ contract: refContract({ settings: owned }) });
+  const modal = modalFor(show, {}, plugin);
+  modal.close = () => {};
+  modal.propertyEditorReconcile(show);
+  const parent = H.propertyEditorSettingsFindEntry(modal, "setting::parent");
+  assert.equal(parent.row.settingAction, "", "no action without a reading task");
+  assert.equal(parent.row.settingTarget, "");
+  const followed = await modal.propertyEditorActivate(parent);
+  assert.equal(followed.ok, true);
+  assert.deepEqual(opened, [["ref/attention_is_all_you_need.md", { source: "ref-card" }]]);
+});
+
+test("Lives under without capability keeps the jump-to-reading-task path", async () => {
+  const opened = [];
+  const app = { workspace: { openLinkText: async (link, source, leaf) => { opened.push([link, source, leaf]); } } };
+  const show = refReport();
+  show.contract.settings.find((entry) => entry.id === "parent").action = "ref_reparent";
+  const modal = modalFor(show, {}, { app });
+  modal.close = () => {};
+  modal.propertyEditorReconcile(show);
+  const parent = H.propertyEditorSettingsFindEntry(modal, "setting::parent");
+  const followed = await modal.propertyEditorActivate(parent);
+  assert.equal(followed.ok, true);
+  assert.deepEqual(opened, [["memory.md#^ref-attention", "ref/attention_is_all_you_need.md", false]]);
 });
 
 test("Enter on File name opens Command Mode when present and always copies the rename", async () => {

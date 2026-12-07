@@ -45423,6 +45423,16 @@ class BobLedgerToolsPlugin extends Plugin {
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
       taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
       refReparent: this.refReparentApi(), // v1: callable bob ref reparent + residence model
+      openRefReparent: Object.assign( // shared reference home picker for every entry point
+        (notePath, options) => {
+          try {
+            return this.refReparentOpenPicker(notePath, options);
+          } catch (_) {
+            return false;
+          }
+        },
+        { version: REF_REPARENT_PICKER_API_VERSION },
+      ),
       projectLifecycle: this.projectLifecycleApi(), // v1: bob-owned project lifecycle
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),
@@ -45899,7 +45909,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       // Reading Board data teardown is best-effort.
     }
     try { this.teardownRefLibraryReport?.(); } catch (error) {}
-    try { this.teardownRecordCard?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
+    try { this.teardownRecordCard?.(); this.teardownRefReparentPicker?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
     try { propertyCardAdoptReleaseAll(); } catch (_) {}
     try { propertyCardTitleSlotReleaseAll(); } catch (_) {}
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
@@ -49042,6 +49052,791 @@ class BobLedgerToolsRefReparentMixin {
     this.refReparentCandidateFlight = null;
     this.refReparentCandidateCache = null;
     this.refReparentApplying = new Set();
+  }
+}
+// ---- src/174e-plugin-ref-reparent-picker.js ----
+// Shared reference home-picker controller (reparent-surfaces phase of
+// plan:202612/ref_reparent_obsidian_gestures.md). All reference entry
+// points — Ctrl+Shift+- on a library ref note, Ctrl+Shift+M on its managed
+// reading-task embed, and the Ref Card's Lives under row — open this one
+// picker through `api.openRefReparent(notePath, options)`. It shares the
+// reparent-service candidates, preview, and commit handling from 174c/174d
+// and reuses the Lives-under row presentation (kind, hue pip, current
+// badge) and hue helpers from 298aa. Reference residence never issues
+// `bob props` parent writes; every write is `bob ref reparent`.
+//
+// Guarantees, all covered by the picker tests:
+// - debounced dry runs after candidate selection, with generation tokens
+//   scoped to the note, route, picker instance, and bob path; stale
+//   responses after change/close are dropped;
+// - at most one mutation per gesture: Enter commits only the current
+//   validated selection, double Enter is a single apply, and closing
+//   cancels pending work;
+// - open Markdown views on affected paths are saved before a CLI
+//   preview/apply, and a failed save refuses without spawning;
+// - the source context is revalidated after awaited work (the note still
+//   exists, its parent is unchanged since the preview); nothing restores an
+//   obsolete whole-note snapshot after a CLI write — the picker never
+//   writes editor content at all;
+// - after any reported apply the visible reference/task/property data is
+//   refreshed; a transport timeout never claims nothing changed.
+const REF_REPARENT_PICKER_API_VERSION = 1;
+const REF_REPARENT_PICKER_PREVIEW_DEBOUNCE_MS = 150;
+const REF_REPARENT_PICKER_ROW_LIMIT = 50;
+const REF_REPARENT_PICKER_ACTION = "ref_reparent";
+
+// The capability-absent guidance shared by every entry point: a direct
+// ref-parent write would be reverted, so the reading-task mover owns it.
+function refReparentPickerFallbackNotice() {
+  return "Changing where this reference lives here would be reverted — open its reading task and press Ctrl+Shift+M on it instead.";
+}
+
+// Exact library ref notes (`type: [[ref]]`, under `ref/`): the same rule
+// the Ref Card species check applies (240t), reduced to the two facts the
+// hotkey dispatchers can read. Hidden directories, asset bundles, and
+// generated/conflict copies never qualify.
+function refReparentPickerTypeNames(value) {
+  try {
+    if (Array.isArray(value)) return value.flatMap((part) => refReparentPickerTypeNames(part));
+    if (typeof value !== "string") return [];
+    let text = value.trim();
+    if (!text) return [];
+    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+      text = text.slice(1, -1).trim();
+    }
+    if (text.startsWith("[[") && text.endsWith("]]") && /^\[\[[^\[\]]+\]\]$/.test(text)) {
+      text = text.slice(2, -2).split("|")[0].split("#")[0].trim();
+    } else if (text.startsWith("[") && text.endsWith("]")) {
+      return text.slice(1, -1).split(",").flatMap((part) => refReparentPickerTypeNames(part));
+    }
+    if (text.startsWith("- ")) return refReparentPickerTypeNames(text.slice(2));
+    if (text.startsWith("[[") && text.endsWith("]]")) {
+      text = text.slice(2, -2).split("|")[0].split("#")[0].trim();
+    }
+    text = text.replace(/\.md$/i, "").trim().toLowerCase();
+    return text ? [text] : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function refReparentIsRefLibraryNote(path, frontmatter) {
+  try {
+    const key = String(path || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+    if (!key || !/^ref\//.test(key) || !/\.md$/i.test(key)) return false;
+    for (const segment of key.split("/")) {
+      if (!segment || segment.startsWith(".")) return false;
+      if (segment === "_generated" || segment === "_templates" || segment === "_conflicts") return false;
+      if (segment === "ref_history") return false;
+      if (/\.assets$/i.test(segment)) return false;
+    }
+    const base = key.split("/").pop() || "";
+    if (/\(conflict/i.test(base) || /conflicted copy/i.test(base) || /\.sync-conflict\./i.test(base)) return false;
+    const fm = frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter) ? frontmatter : {};
+    const names = refReparentPickerTypeNames(fm.type);
+    return names.length === 1 && names[0] === "ref";
+  } catch (_) {
+    return false;
+  }
+}
+
+// The current residence route from note frontmatter: a scalar parent only.
+// Lists, duplicate keys, and missing parents read as "" so the dry run
+// stays the authority and no current row is pinned.
+function refReparentPickerCurrentParentRoute(frontmatter) {
+  try {
+    const fm = frontmatter && typeof frontmatter === "object" && !Array.isArray(frontmatter) ? frontmatter : {};
+    if (typeof fm.parent !== "string") return "";
+    return refReparentRouteOf(fm.parent);
+  } catch (_) {
+    return "";
+  }
+}
+
+function refReparentPickerFrontmatter(plugin, notePath) {
+  try {
+    const app = plugin && plugin.app;
+    const vault = app && app.vault;
+    const cache = app && app.metadataCache;
+    if (!vault || !cache || typeof vault.getAbstractFileByPath !== "function") return {};
+    const file = vault.getAbstractFileByPath(notePath);
+    if (!file) return {};
+    const entry = typeof cache.getFileCache === "function" ? cache.getFileCache(file) : null;
+    return (entry && entry.frontmatter && typeof entry.frontmatter === "object") ? entry.frontmatter : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function refReparentPickerNoteExists(plugin, notePath) {
+  try {
+    const vault = plugin && plugin.app && plugin.app.vault;
+    if (!vault || typeof vault.getAbstractFileByPath !== "function") return false;
+    return vault.getAbstractFileByPath(notePath) != null;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Hue for one residence row, through the Lives-under helper in 298aa so
+// the picker pips match the Area/Project stage exactly.
+function refReparentPickerHueFor(plugin, path) {
+  try {
+    if (typeof propertyEditorParentHueFor === "function") {
+      return propertyEditorParentHueFor({ propertyPlugin: plugin, app: plugin && plugin.app }, path) || "";
+    }
+  } catch (_) {}
+  return "";
+}
+
+// Save the open Markdown views on exactly these vault paths. A failed or
+// unsupported save refuses the gesture: bob reads from disk, so an
+// unsaved buffer would be silently overwritten by the CLI write.
+async function refReparentPickerSaveViews(plugin, paths) {
+  try {
+    const wanted = new Set(
+      (Array.isArray(paths) ? paths : []).map((item) => String(item || "").replace(/\\/g, "/")).filter(Boolean),
+    );
+    if (!wanted.size) return { ok: true, saved: 0 };
+    const workspace = plugin && plugin.app && plugin.app.workspace;
+    if (!workspace || typeof workspace.iterateAllLeaves !== "function") {
+      return { ok: false, code: "save-unsupported", message: "Open notes could not be confirmed saved; save them and try again." };
+    }
+    const views = [];
+    workspace.iterateAllLeaves((leaf) => {
+      try {
+        const view = leaf && leaf.view;
+        if (!view || typeof view.getViewType !== "function" || view.getViewType() !== "markdown") return;
+        if (typeof view.save !== "function") return;
+        const path = view.file && view.file.path ? String(view.file.path).replace(/\\/g, "/") : "";
+        if (path && wanted.has(path)) views.push(view);
+      } catch (_) {}
+    });
+    for (const view of views) await view.save();
+    return { ok: true, saved: views.length };
+  } catch (error) {
+    return { ok: false, code: "save-failed", message: (error && error.message) || "Open notes could not be saved; save them and try again." };
+  }
+}
+
+// Every vault path one preview says the move touches: the reference plus
+// the reading task's endpoints and bob's repaired list. Best-effort: the
+// apply saves these views before writing.
+function refReparentPickerRelatedPaths(notePath, result) {
+  const paths = new Set([String(notePath || "")].filter(Boolean));
+  try {
+    const reference = result && result.reference;
+    if (reference && typeof reference.path === "string" && reference.path) paths.add(reference.path);
+    for (const key of ["appliedPaths", "deferredPaths"]) {
+      for (const item of (result && Array.isArray(result[key]) ? result[key] : [])) {
+        if (typeof item === "string" && item) paths.add(item);
+      }
+    }
+    const task = reference && reference.task;
+    for (const key of ["from", "to"]) {
+      if (task && typeof task[key] === "string" && task[key]) paths.add(task[key]);
+    }
+    const note = reference && reference.note;
+    if (note && typeof note.path === "string" && note.path) paths.add(note.path);
+    const report = result && result.report;
+    const repaired = report && Array.isArray(report.repaired_files) ? report.repaired_files : [];
+    for (const item of repaired) {
+      if (typeof item === "string" && item) paths.add(item);
+    }
+  } catch (_) {}
+  return [...paths];
+}
+
+// Revalidate the source context after awaited work: the note still exists
+// and its parent is unchanged since the preview. Never restores anything.
+function refReparentPickerRevalidate(plugin, session) {
+  try {
+    if (!refReparentPickerNoteExists(plugin, session.notePath)) {
+      return { ok: false, message: "The reference note is gone; the move was not started." };
+    }
+    const now = refReparentPickerCurrentParentRoute(refReparentPickerFrontmatter(plugin, session.notePath));
+    if (now !== session.previewParent) {
+      return { ok: false, message: "The parent changed while the panel was open — close and try again." };
+    }
+    return { ok: true };
+  } catch (_) {
+    return { ok: false, message: "The reference could not be rechecked; the move was not started." };
+  }
+}
+
+// Refresh visible reference/task/property data after any reported apply.
+// Best-effort and guarded: every path is optional.
+function refReparentPickerRefresh(plugin) {
+  try {
+    if (plugin && typeof plugin.propertyEditorRefreshDrawers === "function") plugin.propertyEditorRefreshDrawers();
+  } catch (_) {}
+  try {
+    if (plugin && typeof plugin.scheduleRefNoteCardRefresh === "function") plugin.scheduleRefNoteCardRefresh();
+  } catch (_) {}
+  try {
+    if (plugin && typeof plugin.apiBurstRefresh === "function") plugin.apiBurstRefresh();
+  } catch (_) {}
+}
+
+// --- Session: the shared controller behind every entry point ---
+
+let refReparentPickerInstanceSeq = 0;
+
+function refReparentPickerCreateSession(plugin, notePath, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const session = {
+    id: (refReparentPickerInstanceSeq += 1),
+    plugin,
+    notePath,
+    bobKey: "",
+    currentParent: "",
+    previewParent: "",
+    query: typeof opts.initialQuery === "string" ? opts.initialQuery : "",
+    snapshot: null,
+    ranked: { rows: [], current: null, total: 0, query: "" },
+    selectedIndex: -1,
+    selectedRoute: "",
+    epoch: 0,
+    previewTimer: null,
+    previewState: { status: "idle", route: "", epoch: 0, result: null },
+    committing: false,
+    committed: false,
+    closed: false,
+    returnFocus: null,
+    onDone: typeof opts.onDone === "function" ? opts.onDone : null,
+    source: typeof opts.source === "string" ? opts.source : "",
+    previewDelayMs: Number.isInteger(opts.previewDelayMs) ? opts.previewDelayMs : REF_REPARENT_PICKER_PREVIEW_DEBOUNCE_MS,
+    schedule: typeof opts.schedule === "function" ? opts.schedule : ((fn, ms) => setTimeout(fn, ms)),
+    announced: "",
+  };
+  try {
+    session.bobKey = typeof plugin.refReparentBobKey === "function" ? plugin.refReparentBobKey() : "";
+  } catch (_) {
+    session.bobKey = "";
+  }
+  try {
+    session.currentParent = refReparentPickerCurrentParentRoute(refReparentPickerFrontmatter(plugin, notePath));
+    session.previewParent = session.currentParent;
+  } catch (_) {}
+  try {
+    if (typeof document !== "undefined" && document.activeElement) session.returnFocus = document.activeElement;
+  } catch (_) {
+    session.returnFocus = null;
+  }
+  if (opts.returnFocus && typeof opts.returnFocus.focus === "function") session.returnFocus = opts.returnFocus;
+  return session;
+}
+
+function refReparentPickerSelectableRows(session) {
+  return (session.ranked.rows || []).filter((row) => row && row.disabled !== true);
+}
+
+function refReparentPickerRerank(session) {
+  try {
+    const ranked = typeof session.plugin.refReparentApi === "function"
+      ? session.plugin.refReparentApi().rows(session.snapshot, { currentParent: session.currentParent, query: session.query, limit: REF_REPARENT_PICKER_ROW_LIMIT })
+      : { rows: [], current: null, total: 0, query: "" };
+    session.ranked = ranked && Array.isArray(ranked.rows) ? ranked : { rows: [], current: null, total: 0, query: "" };
+  } catch (_) {
+    session.ranked = { rows: [], current: null, total: 0, query: "" };
+  }
+  const selectable = refReparentPickerSelectableRows(session);
+  const still = selectable.findIndex((row) => row.route === session.selectedRoute);
+  if (still >= 0) {
+    session.selectedIndex = session.ranked.rows.indexOf(selectable[still]);
+  } else {
+    const first = session.ranked.rows.findIndex((row) => row && row.disabled !== true);
+    session.selectedIndex = first;
+    session.selectedRoute = first >= 0 ? session.ranked.rows[first].route : "";
+  }
+}
+
+function refReparentPickerSelectedRow(session) {
+  const row = session.ranked.rows[session.selectedIndex];
+  return row && row.disabled !== true ? row : null;
+}
+
+// A preview validates exactly one generation: the note, route, picker
+// instance, and bob path it was scheduled for.
+function refReparentPickerPreviewValid(session) {
+  const state = session.previewState;
+  const row = refReparentPickerSelectedRow(session);
+  if (!row || state.status !== "ok" || !state.result) return false;
+  if (state.route !== row.route) return false;
+  if (state.epoch !== session.epoch) return false;
+  if (state.notePath !== session.notePath || state.instanceId !== session.id) return false;
+  try {
+    if (state.bobKey !== (typeof session.plugin.refReparentBobKey === "function" ? session.plugin.refReparentBobKey() : "")) return false;
+  } catch (_) {
+    return false;
+  }
+  return true;
+}
+
+function refReparentPickerClearTimer(session) {
+  try {
+    if (session.previewTimer !== null && session.previewTimer !== undefined) clearTimeout(session.previewTimer);
+  } catch (_) {}
+  session.previewTimer = null;
+}
+
+async function refReparentPickerRunPreview(session, epoch, onPaint) {
+  const plugin = session.plugin;
+  const row = refReparentPickerSelectedRow(session);
+  const paint = typeof onPaint === "function" ? onPaint : () => {};
+  if (session.closed || epoch !== session.epoch || session.committed) return;
+  if (!row) {
+    session.previewState = { status: "idle", route: "", epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+    paint();
+    return;
+  }
+  session.previewState = { status: "pending", route: row.route, epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+  paint();
+  const saved = await refReparentPickerSaveViews(plugin, [session.notePath]);
+  if (session.closed || epoch !== session.epoch || session.committed) return;
+  if (!saved || saved.ok !== true) {
+    session.previewState = {
+      status: "failed", route: row.route, epoch, result: null,
+      notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey,
+      message: (saved && saved.message) || "Open notes could not be saved; save them and try again.",
+    };
+    paint();
+    return;
+  }
+  let result = null;
+  try {
+    result = await plugin.apiRefReparent(session.notePath, row.route, { dryRun: true });
+  } catch (error) {
+    result = { ok: false, status: "failed", code: "failed", message: (error && error.message) || "The preview failed." };
+  }
+  if (session.closed || epoch !== session.epoch || session.committed) return;
+  if (result && (result.status === "previewed" || result.status === "unchanged")) {
+    session.previewState = { status: "ok", route: row.route, epoch, result, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+  } else {
+    session.previewState = { status: "failed", route: row.route, epoch, result, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+  }
+  paint();
+}
+
+function refReparentPickerSchedulePreview(session, onPaint) {
+  refReparentPickerClearTimer(session);
+  const epoch = session.epoch;
+  session.previewTimer = session.schedule(() => {
+    session.previewTimer = null;
+    void refReparentPickerRunPreview(session, epoch, onPaint);
+  }, session.previewDelayMs);
+}
+
+function refReparentPickerPreviewText(session) {
+  const state = session.previewState;
+  const row = refReparentPickerSelectedRow(session);
+  if (state.status === "pending" && state.route) return { kind: "checking", text: `Previewing a move under ${state.route}…` };
+  if (state.status === "ok" && state.result) {
+    try {
+      const described = session.plugin.refReparentApi().describe(state.result);
+      return { kind: "ready", text: [described.headline, ...described.lines].filter(Boolean).join("\n") };
+    } catch (_) {
+      return { kind: "ready", text: "Preview ready — Enter moves, Esc cancels." };
+    }
+  }
+  if (state.status === "failed") {
+    if (state.result) {
+      try {
+        const described = session.plugin.refReparentApi().describe(state.result);
+        return { kind: "refusal", text: [described.headline, ...described.lines].filter(Boolean).join("\n") };
+      } catch (_) {}
+    }
+    return { kind: "refusal", text: state.message || "The preview failed." };
+  }
+  if (!row) {
+    if ((session.ranked.rows || []).length) return { kind: "ready", text: "That note already lives here — pick a new home or Esc to cancel." };
+    return { kind: "ready", text: "No home matches — keep typing." };
+  }
+  return { kind: "ready", text: "Previewing… pick a home." };
+}
+
+const RefReparentPickerModalBase = typeof Modal === "function" ? Modal : class {};
+
+class RefReparentPickerModal extends RefReparentPickerModalBase {
+  constructor(app, plugin, session) {
+    super(app);
+    this.plugin = plugin;
+    this.session = session;
+    this.pickerOpen = false;
+  }
+
+  open() {
+    if (this.pickerOpen) return this;
+    this.pickerOpen = true;
+    try {
+      return super.open();
+    } catch (error) {
+      this.pickerOpen = false;
+      throw error;
+    }
+  }
+
+  close() {
+    if (!this.pickerOpen) return super.close();
+    this.pickerOpen = false;
+    const session = this.session;
+    if (session) {
+      session.closed = true;
+      session.epoch += 1;
+      refReparentPickerClearTimer(session);
+    }
+    return super.close();
+  }
+
+  onOpen() {
+    const session = this.session;
+    const host = this.contentEl;
+    if (!host) return;
+    if (typeof host.empty === "function") host.empty();
+    const doc = (host.ownerDocument) || (typeof document !== "undefined" ? document : null);
+    const useObsidian = typeof host.createDiv === "function";
+    const header = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-header" }) : null;
+    if (header) {
+      header.createDiv({ cls: "bob-ref-reparent-title", text: "Change reference home" });
+      const stem = session.notePath.split("/").pop().replace(/\.md$/i, "");
+      header.createDiv({
+        cls: "bob-ref-reparent-subtitle",
+        text: session.currentParent ? `${stem} · now lives under ${session.currentParent}` : `${stem} · no current home recorded`,
+      });
+    }
+    const search = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-search" }) : null;
+    this.inputEl = null;
+    if (search) {
+      // bob-text: literal reference home picker query
+      this.inputEl = search.createEl("input", { cls: "bob-ref-reparent-input", attr: { type: "text", placeholder: "Type a home name…", "aria-label": "Type a home name" } });
+      this.inputEl.value = session.query;
+      this.inputEl.addEventListener("input", () => {
+        session.query = String(this.inputEl.value || "");
+        session.epoch += 1;
+        session.previewState = { status: "idle", route: "", epoch: session.epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+        refReparentPickerRerank(session);
+        refReparentPickerSchedulePreview(session, () => this.paint());
+        this.paint();
+      });
+      this.inputEl.addEventListener("keydown", (event) => this.handleKeydown(event));
+    }
+    this.statusEl = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-status", attr: { role: "status", "aria-live": "polite" } }) : null;
+    this.resultsEl = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-results", attr: { role: "listbox", "aria-label": "Home notes" } }) : null;
+    if (useObsidian) {
+      const footer = host.createDiv({ cls: "bob-ref-reparent-footer" });
+      for (const hint of [["↑↓", "navigate"], ["↵", "move"], ["esc", "cancel"]]) {
+        const group = footer.createDiv({ cls: "bob-ref-reparent-hint" });
+        group.createEl("kbd", { text: hint[0] });
+        group.createSpan({ text: hint[1] });
+      }
+      if (typeof host.addEventListener === "function") host.addEventListener("keydown", (event) => this.handleKeydown(event));
+      void doc;
+    }
+    this.paint();
+    void this.refreshCandidates();
+    if (this.inputEl && typeof this.inputEl.focus === "function") {
+      const input = this.inputEl;
+      try {
+        (session.schedule || ((fn) => fn()))(() => {
+          try {
+            if (this.pickerOpen && this.inputEl === input) {
+              input.focus();
+              if (typeof input.select === "function") input.select();
+            }
+          } catch (_) {}
+        }, 0);
+      } catch (_) {}
+    }
+  }
+
+  onClose() {
+    const session = this.session;
+    if (session && this.plugin && this.plugin.refReparentPickerActive === this) {
+      try {
+        this.plugin.refReparentPickerActive = null;
+      } catch (_) {}
+    }
+    if (session && session.returnFocus && typeof session.returnFocus.focus === "function") {
+      try {
+        session.returnFocus.focus();
+      } catch (_) {}
+    }
+  }
+
+  async refreshCandidates() {
+    const session = this.session;
+    if (!session || session.closed) return;
+    this.paint();
+    let snapshot = null;
+    try {
+      snapshot = await session.plugin.refReparentLoadCandidates();
+    } catch (_) {
+      snapshot = null;
+    }
+    if (!session || session.closed) return;
+    session.snapshot = snapshot;
+    refReparentPickerRerank(session);
+    refReparentPickerSchedulePreview(session, () => this.paint());
+    this.paint();
+  }
+
+  paint() {
+    const session = this.session;
+    if (!session || !this.resultsEl) return;
+    const rows = session.ranked.rows || [];
+    this.resultsEl.empty();
+    rows.forEach((row, index) => {
+      const selected = index === session.selectedIndex;
+      const item = this.resultsEl.createDiv({
+        cls: `bob-ref-reparent-row${selected ? " is-selected" : ""}${row.disabled ? " is-current" : ""}`,
+        attr: { role: "option", "aria-selected": selected ? "true" : "false" },
+      });
+      item.createSpan({ cls: "bob-parent-row-kind", text: String(row.kind || "note") });
+      let hue = "";
+      try {
+        hue = refReparentPickerHueFor(this.plugin, row.path);
+      } catch (_) {
+        hue = "";
+      }
+      if (hue) item.createSpan({ cls: "bob-parent-row-hue", attr: { "data-hue": String(hue), title: `Hue ${hue}`, "aria-label": `Hue ${hue}` } });
+      const name = item.createSpan({ cls: "bob-parent-row-name" });
+      name.setText(`${row.basename || row.route}${row.current ? " · current" : ""}${row.child ? " · sub" : ""}`);
+      if (typeof item.addEventListener === "function") {
+        item.addEventListener("click", () => {
+          if (row.disabled) return;
+          session.selectedIndex = index;
+          session.selectedRoute = row.route;
+          session.epoch += 1;
+          session.previewState = { status: "idle", route: "", epoch: session.epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+          refReparentPickerSchedulePreview(session, () => this.paint());
+          this.paint();
+        });
+      }
+    });
+    if (this.statusEl) {
+      const preview = refReparentPickerPreviewText(session);
+      if (typeof this.statusEl.empty === "function") this.statusEl.empty();
+      if (typeof this.statusEl.setText === "function") this.statusEl.setText(preview.text);
+      else this.statusEl.textContent = preview.text;
+    }
+  }
+
+  moveSelection(delta) {
+    const session = this.session;
+    const rows = session.ranked.rows || [];
+    if (!rows.length) return;
+    let next = session.selectedIndex;
+    for (let step = 0; step < rows.length; step += 1) {
+      next = (next + delta + rows.length) % rows.length;
+      if (rows[next] && rows[next].disabled !== true) break;
+    }
+    if (rows[next] && rows[next].disabled !== true && next !== session.selectedIndex) {
+      session.selectedIndex = next;
+      session.selectedRoute = rows[next].route;
+      session.epoch += 1;
+      session.previewState = { status: "idle", route: "", epoch: session.epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
+      refReparentPickerSchedulePreview(session, () => this.paint());
+      this.paint();
+    }
+  }
+
+  handleKeydown(event) {
+    const session = this.session;
+    if (!event || !session || session.closed) return;
+    const inInput = Boolean(event.target && typeof event.target.closest === "function"
+      ? event.target.closest("input,select,textarea")
+      : /^(INPUT|SELECT|TEXTAREA)$/.test((event.target && event.target.tagName) || ""));
+    const hasCtrl = event.ctrlKey === true;
+    const hasMeta = event.metaKey === true;
+    const hasAlt = event.altKey === true;
+    if (hasCtrl && !hasMeta && !hasAlt && (event.code === "BracketLeft" || event.key === "[")) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      this.cancelPicker("ctrl-bracket");
+      return;
+    }
+    if (!hasCtrl && !hasMeta && !hasAlt && (event.key === "q" || event.key === "Q") && !inInput) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      this.cancelPicker("q");
+      return;
+    }
+    if (event.key === "ArrowDown" && !inInput) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      this.moveSelection(1);
+      return;
+    }
+    if (event.key === "ArrowUp" && !inInput) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      this.moveSelection(-1);
+      return;
+    }
+    if (inInput && !hasCtrl && !hasMeta && !hasAlt && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      this.moveSelection(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (event.key === "Enter") {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      void this.commitSelection();
+    }
+  }
+
+  cancelPicker(_kind) {
+    const session = this.session;
+    if (session) {
+      session.closed = true;
+      session.epoch += 1;
+      refReparentPickerClearTimer(session);
+    }
+    try {
+      this.close();
+    } catch (_) {}
+  }
+
+  announce(message) {
+    const session = this.session;
+    if (session) session.announced = String(message || "");
+    try {
+      if (typeof Notice !== "undefined") new Notice(message);
+    } catch (_) {}
+  }
+
+  async commitSelection() {
+    const session = this.session;
+    const plugin = this.plugin;
+    if (!session || session.closed || session.committing || session.committed) return false;
+    const row = refReparentPickerSelectedRow(session);
+    if (!row) {
+      const current = session.ranked && session.ranked.current ? session.ranked.current.route : session.currentParent;
+      if (current) {
+        const stem = session.notePath.split("/").pop().replace(/\.md$/i, "");
+        this.announce(`${stem} already lives under ${current}.`);
+      }
+      return false;
+    }
+    if (!refReparentPickerPreviewValid(session)) {
+      refReparentPickerSchedulePreview(session, () => this.paint());
+      session.announced = "Previewing that home — Enter again to move.";
+      this.paint();
+      return false;
+    }
+    session.committing = true;
+    this.paint();
+    try {
+      const rechecked = refReparentPickerRevalidate(plugin, session);
+      if (!rechecked.ok) {
+        this.announce(rechecked.message);
+        return false;
+      }
+      const saved = await refReparentPickerSaveViews(plugin, refReparentPickerRelatedPaths(session.notePath, session.previewState.result));
+      if (session.closed) return false;
+      if (!saved || saved.ok !== true) {
+        this.announce((saved && saved.message) || "Open notes could not be saved; save them and try again.");
+        return false;
+      }
+      if (session.closed) return false;
+      session.epoch += 1;
+      let result = null;
+      try {
+        result = await plugin.apiRefReparent(session.notePath, row.route, { dryRun: false });
+      } catch (error) {
+        result = { ok: false, status: "failed", code: "failed", message: (error && error.message) || "The move failed." };
+      }
+      if (session.closed) return false;
+      let described = null;
+      try {
+        described = plugin.refReparentApi().describe(result);
+      } catch (_) {
+        described = null;
+      }
+      this.announce(described ? described.toast : "The move finished.");
+      // Only a reported apply closes the picker: a refusal or failure
+      // keeps it open on the announced reason so another home can be
+      // picked without reopening.
+      if (!result || result.refresh !== true) {
+        this.paint();
+        return false;
+      }
+      try {
+        refReparentPickerRefresh(plugin);
+      } catch (_) {}
+      session.committed = true;
+      const done = session.onDone;
+      try {
+        this.close();
+      } catch (_) {}
+      if (typeof done === "function") {
+        try {
+          done(result);
+        } catch (_) {}
+      }
+      return Boolean(result && result.ok === true);
+    } finally {
+      session.committing = false;
+    }
+  }
+}
+
+class BobLedgerToolsRefReparentPickerMixin {
+  refReparentPickerAvailability() {
+    try {
+      if (typeof this.refReparentAvailability === "function") return this.refReparentAvailability();
+    } catch (_) {}
+    return { available: false, status: "unknown", message: "", key: "" };
+  }
+
+  refReparentPickerActiveModal() {
+    try {
+      return this.refReparentPickerActive || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // The single shared opener for every reference entry point. Synchronous
+  // and never throws: returns the picker modal, or false when the gesture
+  // cannot start (bad path, not a library ref, capability unconfirmed, or
+  // no desktop). Callers show their own guidance when it returns false.
+  refReparentOpenPicker(notePath, options = {}) {
+    try {
+      const opts = options && typeof options === "object" ? options : {};
+      const path = refReparentNotePath(notePath);
+      if (!path) return false;
+      if (typeof this.refReparentIsDesktop === "function" && !this.refReparentIsDesktop()) return false;
+      const availability = this.refReparentPickerAvailability();
+      if (!availability || availability.available !== true) return false;
+      if (!refReparentIsRefLibraryNote(path, refReparentPickerFrontmatter(this, path))) return false;
+      const active = this.refReparentPickerActiveModal();
+      if (active && active.pickerOpen === true) {
+        try {
+          if (active.inputEl && typeof active.inputEl.focus === "function") active.inputEl.focus();
+        } catch (_) {}
+        return true;
+      }
+      const session = refReparentPickerCreateSession(this, path, opts);
+      const modal = new RefReparentPickerModal(this.app, this, session);
+      try {
+        this.refReparentPickerActive = modal;
+      } catch (_) {}
+      modal.open();
+      return modal.pickerOpen === true ? modal : false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  teardownRefReparentPicker() {
+    try {
+      const active = this.refReparentPickerActiveModal();
+      this.refReparentPickerActive = null;
+      if (active && active.pickerOpen === true) active.close();
+    } catch (_) {}
+    try {
+      refReparentPickerInstanceSeq += 1;
+    } catch (_) {}
   }
 }
 // ---- src/175-plugin-notebooks-api.js ----
@@ -137075,13 +137870,67 @@ function refNoteCardEmbedTarget(target) {
   }
 }
 
-// Dispatch an owned-elsewhere row to its owner. Reading and residence open
-// the reading task; the file name routes to `bob ref rename`. Never throws.
+// Dispatch an owned-elsewhere row to its owner. Reading opens the reading
+// task; residence (the Lives under row) opens the shared reference home
+// picker through `bob ref reparent` when that capability is confirmed, else
+// keeps the existing jump-to-reading-task path; the file name routes to
+// `bob ref rename`. Never throws.
+function refNoteCardEditorReparentConfirmed(plugin) {
+  try {
+    if (plugin && typeof plugin.refReparentAvailability === "function") {
+      return plugin.refReparentAvailability().available === true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+// Enter on Lives under with a confirmed reparent capability: close the
+// editor and open the shared picker. Works for task-owned rows (which
+// carry `action: ref_reparent`) and frontmatter-owned references (by
+// reference kind plus parent-row identity) alike. Without capability the
+// caller keeps the legacy reading-task path.
+async function refNoteCardEditorOpenRefReparent(modal, entry) {
+  void entry;
+  try {
+    const plugin = modal && modal.propertyPlugin;
+    const path = (modal && modal.filePath) || "";
+    if (!plugin || typeof plugin.refReparentOpenPicker !== "function") {
+      return { ok: false, message: "Changing where this reference lives needs the desktop app." };
+    }
+    if (typeof refReparentNotePath === "function" ? !refReparentNotePath(path) : !path) {
+      return { ok: false, message: "That reference path is not a vault Markdown note." };
+    }
+    let opened = null;
+    try {
+      opened = plugin.refReparentOpenPicker(path, { source: "ref-card" });
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      return { ok: false, message: "Changing where this reference lives is unavailable right now." };
+    }
+    try {
+      if (modal && typeof modal.close === "function") modal.close();
+    } catch (_) {}
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: String((error && error.message) || error || "That row could not be opened.") };
+  }
+}
+
 async function refNoteCardEditorFollowRoute(modal, entry) {
   try {
     const row = entry && entry.row;
     const route = row && row.settingRoute;
-    if (route === "reading_task") return await refNoteCardEditorOpenReadingTask(modal, entry);
+    if (route === "reading_task") {
+      const plugin = modal && modal.propertyPlugin;
+      const isParentRow = row && row.settingId === "parent";
+      const isReference = Boolean(modal && modal.report && modal.report.note_kind === "reference" && isParentRow);
+      if (isReference && refNoteCardEditorReparentConfirmed(plugin)) {
+        return await refNoteCardEditorOpenRefReparent(modal, entry);
+      }
+      return await refNoteCardEditorOpenReadingTask(modal, entry);
+    }
     if (route === "ref_rename") return await refNoteCardEditorOpenRename(modal, entry);
     return { ok: false, message: "That row is owned elsewhere." };
   } catch (error) {
@@ -137089,8 +137938,9 @@ async function refNoteCardEditorFollowRoute(modal, entry) {
   }
 }
 
-// Enter on Reading or Lives under opens the reading task (the note's managed
-// embed target). With no target the note is a legacy reference: say so and
+// Enter on Reading opens the reading task (the note's managed embed
+// target); Lives under reaches here only without a confirmed reparent
+// capability. With no target the note is a legacy reference: say so and
 // stay in the editor.
 async function refNoteCardEditorOpenReadingTask(modal, entry) {
   const row = entry && entry.row;
@@ -248781,6 +249631,10 @@ function propertyEditorSettingsEntry(setting, report) {
     .filter(Boolean).join(" · ");
   const route = typeof setting.route === "string" ? setting.route : "";
   const target = typeof setting.target === "string" ? setting.target : "";
+  // Bob's owned-row action (for example `ref_reparent` on a task-owned
+  // reference parent row) survives the adapter so routers can tell a
+  // reference reparent from a plain reading-task open.
+  const action = typeof setting.action === "string" ? setting.action : "";
   const row = {
     key: setting.label, line: null, end_line: null, value: details, kind: "text",
     role: "setting", owner: "bob", editor: null, reason: setting.help,
@@ -248792,7 +249646,7 @@ function propertyEditorSettingsEntry(setting, report) {
     disabledReason: setting.disabled
       ? (typeof setting.reason === "string" && setting.reason ? setting.reason : `${setting.label} is disabled for this note.`)
       : "",
-    settingRoute: route, settingTarget: target,
+    settingRoute: route, settingTarget: target, settingAction: action,
     issues: setting.issues || [],
     warning, isGhost: setting.declared !== true, propertyEntryType: "setting",
   };
@@ -249005,7 +249859,10 @@ function propertyEditorSettingsActionForRow(row) {
   }
   if (kind === "reference-route") {
     if (!row.settingRoute) return { action: "locked", reason: row.disabledReason || `“${row.key}” is owned elsewhere.`, key: row.key };
-    return { action: "reference-route", key: row.key, route: row.settingRoute };
+    return {
+      action: "reference-route", key: row.key, route: row.settingRoute,
+      settingId: row.settingId || "", settingAction: row.settingAction || "",
+    };
   }
   if (row && row.key === "done_tasks") {
     return row.archiveTarget
@@ -254327,6 +255184,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskMergeMixin,
   BobLedgerToolsTaskRelateMixin,
   BobLedgerToolsRefReparentMixin,
+  BobLedgerToolsRefReparentPickerMixin,
   BobLedgerToolsProjectLifecycleMixin,
   BobLedgerToolsTaskSettleMixin,
   BobLedgerToolsTaskSettlePendingMixin,
@@ -257844,6 +258702,30 @@ try {
       refReparentCandidateRows,
       refReparentConsequenceLines,
       refReparentDescribe,
+      // Shared home picker (reparent-surfaces phase).
+      BobLedgerToolsRefReparentPickerMixin,
+      RefReparentPickerModal,
+      REF_REPARENT_PICKER_API_VERSION,
+      REF_REPARENT_PICKER_PREVIEW_DEBOUNCE_MS,
+      REF_REPARENT_PICKER_ROW_LIMIT,
+      refReparentPickerFallbackNotice,
+      refReparentPickerTypeNames,
+      refReparentIsRefLibraryNote,
+      refReparentPickerCurrentParentRoute,
+      refReparentPickerFrontmatter,
+      refReparentPickerNoteExists,
+      refReparentPickerHueFor,
+      refReparentPickerSaveViews,
+      refReparentPickerRelatedPaths,
+      refReparentPickerRevalidate,
+      refReparentPickerRefresh,
+      refReparentPickerCreateSession,
+      refReparentPickerRerank,
+      refReparentPickerSelectedRow,
+      refReparentPickerPreviewValid,
+      refReparentPickerSchedulePreview,
+      refReparentPickerRunPreview,
+      refReparentPickerPreviewText,
     });
   }
 } catch (error) {

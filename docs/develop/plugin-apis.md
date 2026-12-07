@@ -232,6 +232,21 @@ disabled `current` row, even when it is no longer eligible, then lists that
 parent's direct project children (by each target's `parent`), then the
 remaining matches in bob's order.
 
+`openRefReparent(notePath, options)` (version 1, additive; the root api stays
+v3) opens the one shared reference home picker every entry point routes
+through: `Ctrl+Shift+-` on a library ref note, `Ctrl+Shift+M` on its managed
+reading-task embed, and the Ref Card's Lives under row. It is synchronous and
+never throws, returning the picker modal or a falsy value when the gesture
+cannot start. The picker reuses the Lives under row presentation and debounces
+dry runs per selection with generation tokens scoped to the note, route,
+picker instance, and bob path. Enter commits only the current validated
+selection — one mutation per gesture — and closing cancels pending work. Open
+views on affected paths are saved before a CLI preview or apply, and the
+source note is revalidated afterwards; nothing restores an editor snapshot
+after a CLI write. After any reported apply the visible reference, task, and
+property data refreshes. `q` and `Ctrl+[` delegate to `Esc` (`q` stays
+typeable in the search field), and cancellation restores the invoking focus.
+
 `bank.fetch(options)` returns cached, generation-guarded `list` / `report`
 documents; `subscribe(spec, subscriber)` registers a mount's date or month
 requirements and `invalidate(reason)` revalidates on hub or canonical month

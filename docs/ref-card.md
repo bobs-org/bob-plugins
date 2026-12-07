@@ -57,8 +57,10 @@ Source, and Aliases — each with Bob's validation and a previewed, undoable
 `bob props` write. Title also retitles a matching first-body H1 in the same atomic
 write, syncs marker-held fields to the PDF marker at the next writing scan, and names
 the reading task's unchanged link text with a jump to it. Three owned-elsewhere rows
-stay read-only with Bob's reason: Reading and Lives under open the reading task (a
-legacy note without one says so instead), and File name opens Command Mode while
+stay read-only with Bob's reason: Reading opens the reading task (a
+legacy note without one says so instead), Lives under opens Change reference
+home through `bob ref reparent` when that capability is confirmed (else the
+reading task, as with Reading), and File name opens Command Mode while
 copying `bob ref rename <stem> <NEW>`. Adding, removing, reordering, or retyping
 fields — and any edit to `id`, `status`, `parent`, `ref_type`, pointers, hashes, or
 `pipeline_version` — is refused, as are PDF writes, scans, task creation, and bundle

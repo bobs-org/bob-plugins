@@ -100,6 +100,7 @@
   "174b-plugin-task-relate-api.js",
   "174c-plugin-ref-reparent-model.js",
   "174d-plugin-ref-reparent-api.js",
+  "174e-plugin-ref-reparent-picker.js",
   "175-plugin-notebooks-api.js",
   "177-plugin-project-lifecycle-api.js",
   "176-plugin-task-settle-api.js",

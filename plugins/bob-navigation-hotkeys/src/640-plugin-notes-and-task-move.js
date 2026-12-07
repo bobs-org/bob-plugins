@@ -488,6 +488,16 @@ class BobNavigationHotkeysNotesMoveMixin {
       }
     }
 
+    // A managed reading-task embed of a library ref note takes the shared
+    // reference picker, keeping the reference pane and cursor. Real reading
+    // tasks, counted moves, Pomodoro moves, and req refusals keep their
+    // existing dispatcher behavior; without the capability this falls
+    // through to the same task-move path as before.
+    if (typeof this.openRefReparentFromManagedEmbed === "function"
+      && this.openRefReparentFromManagedEmbed(editor, view)) {
+      return true;
+    }
+
     return this.openTaskMoveDestinationPicker(editor, view, options);
   }
 

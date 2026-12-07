@@ -166,6 +166,10 @@ function propertyEditorSettingsEntry(setting, report) {
     .filter(Boolean).join(" · ");
   const route = typeof setting.route === "string" ? setting.route : "";
   const target = typeof setting.target === "string" ? setting.target : "";
+  // Bob's owned-row action (for example `ref_reparent` on a task-owned
+  // reference parent row) survives the adapter so routers can tell a
+  // reference reparent from a plain reading-task open.
+  const action = typeof setting.action === "string" ? setting.action : "";
   const row = {
     key: setting.label, line: null, end_line: null, value: details, kind: "text",
     role: "setting", owner: "bob", editor: null, reason: setting.help,
@@ -177,7 +181,7 @@ function propertyEditorSettingsEntry(setting, report) {
     disabledReason: setting.disabled
       ? (typeof setting.reason === "string" && setting.reason ? setting.reason : `${setting.label} is disabled for this note.`)
       : "",
-    settingRoute: route, settingTarget: target,
+    settingRoute: route, settingTarget: target, settingAction: action,
     issues: setting.issues || [],
     warning, isGhost: setting.declared !== true, propertyEntryType: "setting",
   };
@@ -390,7 +394,10 @@ function propertyEditorSettingsActionForRow(row) {
   }
   if (kind === "reference-route") {
     if (!row.settingRoute) return { action: "locked", reason: row.disabledReason || `“${row.key}” is owned elsewhere.`, key: row.key };
-    return { action: "reference-route", key: row.key, route: row.settingRoute };
+    return {
+      action: "reference-route", key: row.key, route: row.settingRoute,
+      settingId: row.settingId || "", settingAction: row.settingAction || "",
+    };
   }
   if (row && row.key === "done_tasks") {
     return row.archiveTarget

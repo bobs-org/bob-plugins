@@ -471,6 +471,16 @@ class BobLedgerToolsPlugin extends Plugin {
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
       taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
       refReparent: this.refReparentApi(), // v1: callable bob ref reparent + residence model
+      openRefReparent: Object.assign( // shared reference home picker for every entry point
+        (notePath, options) => {
+          try {
+            return this.refReparentOpenPicker(notePath, options);
+          } catch (_) {
+            return false;
+          }
+        },
+        { version: REF_REPARENT_PICKER_API_VERSION },
+      ),
       projectLifecycle: this.projectLifecycleApi(), // v1: bob-owned project lifecycle
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),

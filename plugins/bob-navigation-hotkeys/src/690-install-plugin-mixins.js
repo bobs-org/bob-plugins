@@ -101,6 +101,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysImageZoomMixin,
   BobNavigationHotkeysLinkParseMixin,
   BobNavigationHotkeysParentChangeMixin,
+  BobNavigationHotkeysRefReparentDispatchMixin,
   BobNavigationHotkeysNotebookCreateMixin,
   BobNavigationHotkeysWindowLayoutMixin,
   BobNavigationHotkeysWindowTabActionsMixin,

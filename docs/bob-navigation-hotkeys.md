@@ -187,27 +187,30 @@ mobile, and any display preference or off switch.
 hotkey: macOS Option may change `Ctrl+Alt+-` reporting, and Obsidian's matcher
 is unverified there. On `root.md`, `Ctrl+-` reports “Already at the vault root.”
 
-Change parent preselects the current parent. Typing replaces it; Backspace
-clears it and suggests current parent, grandparent (`up a level`), recent, then
-most-used. Search ranks exact, prefix, word-start, substring, path, fuzzy; ties
-use current parent, areas/open projects, child count, recency. Rows show
-child-picker badges, `current` / `up a level` / `recent`, a faint child count,
-and Album or Record icons. **MOVES TO** / **STAYS UNDER** previews ancestry.
-Albums may parent under any-status areas/projects; records under albums.
+Change parent preselects the current parent; typing replaces it, Backspace
+suggesting current parent, grandparent, recent, then most-used. Search ranks
+exact, prefix, word-start, substring, path, fuzzy; rows badge `current` /
+`up a level` / `recent` with counts. **MOVES TO** / **STAYS
+UNDER** previews ancestry. Albums may parent under any-status areas/projects;
+records under albums.
 
 Enter/click rewrites only `parent:` as a canonical quoted wikilink, preserving
-trailing comments and line endings. Missing keys go first in YAML; absent
-frontmatter becomes three lines. It explains and refuses cycles, stale edits,
-unclosed frontmatter, duplicate keys, unquotable names, and [notebook parent
-rules](notebook-gestures.md); Enter rechecks the live vault. No note is created;
-one editor undo reverts the write.
+comments and line endings; missing keys go first, absent frontmatter becomes
+three lines. It refuses cycles, stale edits, unclosed frontmatter, duplicate
+keys, unquotable names, and [notebook parent rules](notebook-gestures.md). No
+note is created; one undo reverts.
 
-`api.parentPicker` v1 gives this ranking read-only: `list(sourcePath, query?,
-limit?)` serves the Property Editor's Lives under stage;
-`choose(sourcePath, { candidatePath? })` validates a headless pick or opens the
-panel. The editor commits through Bob's `setting.set parent`. Root-parent
-grouping uses the new tree at read time; the next `bob task reconcile` repairs
-inherited `#prj_is_blocked`. See the [Cross-plugin API reference](https://bobs-org.github.io/develop/plugins/plugin-apis/).
+`api.parentPicker` v1 exposes the ranking read-only (`list`, `choose`); the
+editor commits through Bob's `setting.set parent`. Root-parent grouping reads
+the new tree; the next `bob task reconcile` repairs inherited
+`#prj_is_blocked`. See the [Cross-plugin API reference](https://bobs-org.github.io/develop/plugins/plugin-apis/).
+
+On an exact library reference note (`type: [[ref]]` under `ref/`),
+`Ctrl+Shift+-` opens the shared reference home picker with no `parent:`
+write. The picker pins the current home as a disabled `current` row and
+previews candidates through `bob ref reparent -d`; success reads "now lives
+under X". Without the capability it points at `Ctrl+Shift+M` on the reading
+task.
 
 ## Deleting the current file
 
@@ -222,13 +225,11 @@ Obsidian's Deleted files setting controls trash behavior.
 ## Pomodoro gestures
 
 On a Pomodoro sub-bullet, the move keymap takes that bullet and the next N
-siblings with descendants into another open same-note Pomodoro, or creates a
-new `- [ ] () — NAME` below the current entry from an uppercased,
-em-dash-stripped picker name. `=` creates a destination named from the source's
-normalized name; `=NAME` extracts every matching component of a merged source
-into a placeholder with the selected subtrees. Duplicate destination bullets
-merge; moving the last owned content deletes the source. Nested `#task` lines
-route to this move.
+siblings with descendants into another open same-note Pomodoro, or creates one
+from an uppercased, em-dash-stripped name. `=` names a destination from the
+source; `=NAME` extracts every matching component of a merged source.
+Duplicate destination bullets merge; moving the last owned content deletes the
+source. Nested `#task` lines route to this move.
 
 On an entry line, Enter moves/deletes the whole entry, typing renames it, and
 `Ctrl+X` merges a highlighted open current/future entry in one undo: a timed
@@ -329,12 +330,17 @@ lines stay unchanged. BLOCKED rows show `🔒 waits on N`,
 open tasks from task/dependency lines, chips, Task Links, or the `Edit task
 dependencies` command; blockquotes refuse. A landed review answer advances once.
 
+On a library reference note, `Ctrl+Shift+M` on its managed reading-task
+embed (the `![[target#^ref-…]]` line) opens the same picker and
+keeps the pane and cursor; other embeds fall through, as do gestures
+without the capability.
+
 `Ctrl+Shift+M` moves/focuses the current task; `N<Ctrl+Shift+M>` also takes the
 next N movable tasks. Moves do not advance review; `]s` / `[s` resumes at the
 moved row's walk neighbour. `Ctrl+O` returns to the post-removal source seam;
 `Ctrl+I` returns to the first moved task without undoing. Move and inbox-route
-destinations include areas and open projects only (not albums, records, or
-`bob vault-sync` `_conflicts/`); Open child note hides `_generated/` notes.
+destinations are areas and open projects only. Open child note hides
+`_generated/` notes.
 
 **Create project note from task** converts an open task in an area/project;
 `Ctrl+Shift+Alt+N` is a custom vault binding. On `^prj` it reverses the

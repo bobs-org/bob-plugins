@@ -4,6 +4,13 @@ class BobNavigationHotkeysParentChangeMixin {
     if (!file) {
       return false;
     }
+    // Exact library ref notes never reach the generic parent picker: the
+    // shared reference home picker owns them, and no direct ref-parent
+    // write occurs. Non-references keep the current path untouched.
+    if (typeof this.openRefReparentInsteadOfParentPicker === "function"
+      && this.openRefReparentInsteadOfParentPicker(file)) {
+      return true;
+    }
 
     let active = this.activeParentNotePicker;
     if (

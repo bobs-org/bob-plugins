@@ -259,6 +259,7 @@
   "630-plugin-vim-link-and-leaves.js",
   "640-plugin-notes-and-task-move.js",
   "641-album-record-link-guard.js",
+  "641b-plugin-ref-reparent-dispatch.js",
   "641-plugin-copy-card.js",
   "642-task-move-write.js",
   "650-plugin-move-commit.js",
@@ -364,5 +365,6 @@
   "747-section-map-exports.js",
   "748-highlights-open-cue-exports.js",
   "749-shared-config-snapshot-exports.js",
-  "751-project-cancel-exports.js"
+  "751-project-cancel-exports.js",
+  "752-plugin-ref-reparent-dispatch-exports.js"
 ]

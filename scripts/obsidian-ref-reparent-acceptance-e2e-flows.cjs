@@ -59,6 +59,10 @@ function reparentCalls(ctx, rows = startedCalls(ctx)) {
   return rows.filter((row) => row.args?.[0] === "ref" && row.args?.[1] === "reparent");
 }
 
+function liveReparentCalls(ctx, rows = startedCalls(ctx)) {
+  return reparentCalls(ctx, rows).filter((row) => !row.args.includes("-d"));
+}
+
 function completedReparentReports(ctx) {
   return logRows(ctx).filter((row) => row.event === "finish"
     && row.args?.[0] === "ref" && row.args?.[1] === "reparent")
@@ -557,8 +561,8 @@ const flows = {
     const dismissals = [];
     for (const [index, gesture] of ["Escape", "q", "Ctrl+["].entries()) {
       const marker = `dismiss-${gesture.replace(/[^a-z]/gi, "-").toLowerCase()}`;
-      const current = await startYamlChange(ctx, ref, "bob", marker);
       const beforeLine = disk(ctx, ref).split(/\r?\n/).find((line) => /^parent\s*:/.test(line));
+      const current = await startYamlChange(ctx, ref, "bob", marker);
       const changed = current.edit.changedParent;
       if (!changed.includes("bob")) throw new Error(`${gesture} scenario did not edit parent to Bob`);
       if (!/Unrelated acceptance edit/.test(disk(ctx, ref))) throw new Error(`${gesture} source excursion did not persist its unrelated edit before offer`);
@@ -659,7 +663,7 @@ const flows = {
     const delayFlag = path.join(flagDir, "ref-reparent-delay-ms");
     await shared.openNote(client, ref, "live");
     fs.writeFileSync(delayFlag, "2500");
-    const beforeCalls = reparentCalls(ctx).length;
+    const beforeCalls = liveReparentCalls(ctx).length;
     await focusEditor(client);
     await sendKey(client, "-", { ctrl: true, shift: true });
     await waitForPicker(client, ref);
@@ -678,14 +682,14 @@ const flows = {
     })()`);
     if (!refreshProbe) throw new Error("could not observe the existing refresh lane");
     await sendKey(client, "Enter");
-    await until(async () => reparentCalls(ctx).length > beforeCalls, "delayed real reparent spawn", 12000, 50);
+    await until(async () => liveReparentCalls(ctx).length > beforeCalls, "delayed real reparent spawn", 12000, 50);
     await sendKey(client, "Escape");
     await waitForDisk(ctx, ref, (text) => /parent:\s*"\[\[bob\]\]"/.test(text), "delayed applied parent reaches disk", 30000);
     await until(async () => {
       const state = await client.evaluate(`({ open: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), refresh: window.__refReparentRefreshProbe || null })`);
       return !state.open && state.refresh?.plan > 0 && state.refresh?.taskEvent > 0 ? state : null;
     }, "delayed apply refresh and no stale picker", 20000);
-    const delayed = reparentCalls(ctx).slice(beforeCalls);
+    const delayed = liveReparentCalls(ctx).slice(beforeCalls);
     if (delayed.length !== 1) throw new Error(`delayed apply should spawn once, got ${delayed.length}`);
     const focus = await activePath(client);
     if (focus !== ref) throw new Error(`closing during apply stole focus from the reference pane (${focus})`);

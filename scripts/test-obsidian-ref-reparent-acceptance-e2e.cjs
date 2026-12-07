@@ -22,8 +22,22 @@ test("reparent flows cover every required gesture without stubbing the move", ()
   assert.match(source, /managed-embed/);
   assert.match(source, /Lives under/);
   assert.match(source, /yaml-offer/i);
+  const yamlStart = source.indexOf('"yaml-offer-enter-moves-each-dismissal-restores": async');
+  const oldBinaryStart = source.indexOf('"old-binary-and-missing-ledger-never-write": async');
+  const yamlFlow = source.slice(yamlStart, oldBinaryStart);
+  assert.ok(yamlStart >= 0 && oldBinaryStart > yamlStart, "YAML offer flow exists");
+  assert.ok(
+    yamlFlow.indexOf("const beforeLine = disk(ctx, ref)") < yamlFlow.indexOf("const current = await startYamlChange(ctx, ref, \"bob\", marker)"),
+    "dismissal captures the original parent span before editing it",
+  );
   assert.match(source, /old-binary|missing-ledger/i);
   assert.match(source, /delayed-apply/i);
+  assert.match(source, /function liveReparentCalls\(ctx, rows = startedCalls\(ctx\)\) \{[\s\S]*?filter\(\(row\) => !row\.args\.includes\("-d"\)\)/);
+  const delayedStart = source.indexOf('"delayed-apply-dismissal-and-save-conflicts": async');
+  const delayedFlow = source.slice(delayedStart);
+  assert.ok(delayedStart >= 0, "delayed apply flow exists");
+  assert.match(delayedFlow, /liveReparentCalls\(ctx\)\.length > beforeCalls/);
+  assert.match(delayedFlow, /const delayed = liveReparentCalls\(ctx\)\.slice\(beforeCalls\)/);
   assert.match(source, /landOnReviewTask\(client, "\^reparent-ordinary"\)/);
   assert.match(source, /containsTask: ranges\.some/);
   assert.match(source, /did not park the active review walk/);

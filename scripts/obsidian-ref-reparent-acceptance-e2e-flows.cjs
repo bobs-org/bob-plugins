@@ -59,6 +59,16 @@ function reparentCalls(ctx, rows = startedCalls(ctx)) {
   return rows.filter((row) => row.args?.[0] === "ref" && row.args?.[1] === "reparent");
 }
 
+function completedReparentReports(ctx) {
+  return logRows(ctx).filter((row) => row.event === "finish"
+    && row.args?.[0] === "ref" && row.args?.[1] === "reparent")
+    .map((row) => {
+      let report = null;
+      try { report = JSON.parse(row.stdout || ""); } catch (_) {}
+      return { ...row, report };
+    });
+}
+
 function commandCalls(ctx, rows = startedCalls(ctx), command) {
   return rows.filter((row) => row.args?.[0] === command);
 }
@@ -172,6 +182,12 @@ async function openRefPropertyEditor(client, shared, notePath) {
   const wait = require("./obsidian-record-card-e2e.cjs").waitFor;
   await wait(client, `Boolean(app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal?.isOpen)`, Boolean, `Ref Card editor for ${notePath}`, 20000);
   await wait(client, `Boolean(document.querySelector(".bob-property-editor"))`, Boolean, `rendered properties for ${notePath}`, 20000);
+  await wait(client, `(() => {
+    const report = app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal?.report;
+    return report?.note_kind === "reference"
+      && Array.isArray(report.contract?.settings)
+      && report.contract.settings.some((row) => row?.id === "parent");
+  })()`, Boolean, `loaded reference settings for ${notePath}`, 30000);
   return client.evaluate(`(() => {
     const modal = app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal;
     return { path: modal?.filePath || "", focusSettings: modal?.focusSettings === true, report: modal?.report || null };
@@ -322,11 +338,24 @@ const flows = {
     if (args[0] !== "ref" || args[1] !== "reparent" || !args.includes("-f") || !args.includes("json") || args.includes("-o")) {
       throw new Error("reparent used a non-online or malformed CLI argv: " + JSON.stringify(args));
     }
-    const head = git(ctx, ["rev-parse", "HEAD"]);
     const remote = git(ctx, ["rev-parse", "origin/master"]);
-    const subject = git(ctx, ["log", "-1", "--pretty=%s"]);
-    if (head !== remote) throw new Error("scratch origin did not receive the scoped reparent commit");
-    if (!/bob ref reparent live_sase -> bob/.test(subject)) throw new Error("scratch commit subject does not record the move: " + subject);
+    const commitReport = completedReparentReports(ctx).filter((row) => row.exitCode === 0
+      && row.args?.[2] === ref && !row.args?.includes("-d"))
+      .at(-1)?.report;
+    if (!commitReport?.applied || !commitReport?.committed || commitReport.sync?.pushed !== true) {
+      throw new Error("Bob did not report the scoped reparent commit as pushed: " + JSON.stringify(commitReport));
+    }
+    const commitSha = commitReport.commit?.sha;
+    if (!commitSha) throw new Error("Bob omitted the scoped reparent commit SHA");
+    git(ctx, ["merge-base", "--is-ancestor", commitSha, "origin/master"]);
+    const subject = git(ctx, ["show", "-s", "--format=%s", commitSha]);
+    if (subject !== commitReport.commit.subject || !/bob ref reparent live_sase -> bob/.test(subject)) {
+      throw new Error("pushed reparent commit subject does not record the move: " + subject);
+    }
+    const commitPaths = git(ctx, ["show", "--format=", "--name-only", commitSha]).split(/\r?\n/).filter(Boolean).sort();
+    if (JSON.stringify(commitPaths) !== JSON.stringify(["bob.md", "ref/papers/live_sase.md", "sase.md"].sort())) {
+      throw new Error("pushed reparent commit touched an unexpected scope: " + JSON.stringify(commitPaths));
+    }
     const paneState = await client.evaluate(`(() => {
       const read = (id) => {
         const leaf = app.workspace.getLeafById(id);
@@ -338,7 +367,7 @@ const flows = {
     if (!paneState.destination.text.includes(`^${blockId}`)) throw new Error("open destination pane did not show the moved task");
     const notices = await client.evaluate(`Array.from(document.querySelectorAll(".notice")).map((node) => node.textContent || "")`);
     if (!notices.some((text) => /now lives under bob/i.test(text))) throw new Error("user toast omitted the real move consequence: " + JSON.stringify(notices));
-    return { ok: true, cliArgs: args, commit: { head, remote, subject }, paneState, consequence: preview.text, toast: notices, invariants: { blockId, id: "live_sase", annotation, unsavedEdit: true } };
+    return { ok: true, cliArgs: args, commit: { sha: commitSha, remote, subject, paths: commitPaths }, paneState, consequence: preview.text, toast: notices, invariants: { blockId, id: "live_sase", annotation, unsavedEdit: true } };
   },
 
   "managed-embed-keeps-pane-and-cursor": async (ctx) => {
@@ -524,49 +553,72 @@ const flows = {
     await shared.openNote(client, ref, "live");
     const flags = require("node:path");
     const hiddenFlag = flags.join(flagDir, "catalog-no-ref-reparent");
-    fs.writeFileSync(hiddenFlag, "1");
-    const availability = await client.evaluate(`(async () => {
-      const plugin = app.plugins.plugins["bob-ledger-tools"];
-      const entry = plugin?.propertyCapabilityEntry?.();
-      if (entry?.entry) { entry.entry.refReparent = "unknown"; entry.entry.refReparentAttempts = 0; }
-      return await plugin?.refReparentProbeCapability?.();
-    })()`);
-    if (availability?.status !== "absent" || availability.available) throw new Error("real catalog shim did not hide props_ref_reparent_v1: " + JSON.stringify(availability));
-    const beforeBytes = disk(ctx, ref);
-    const beforeCalls = startedCalls(ctx);
-    await focusEditor(client);
-    await sendKey(client, "-", { ctrl: true, shift: true });
-    await shared.sleep(500);
-    const oldBinaryState = await client.evaluate(`({ picker: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), text: Array.from(document.querySelectorAll(".notice")).map((node) => node.textContent || "") })`);
-    if (oldBinaryState.picker || !oldBinaryState.text.some((text) => /would be reverted|Ctrl\+Shift\+M/i.test(text))) throw new Error("old-binary guidance did not consume the real hotkey: " + JSON.stringify(oldBinaryState));
-    const afterOldBinary = startedCalls(ctx).slice(beforeCalls.length);
-    if (reparentCalls(ctx, afterOldBinary).length !== 0 || commandCalls(ctx, afterOldBinary, "props").length !== 0) throw new Error("old-binary exact ref reached a generic parent writer or reparent command");
-    if (disk(ctx, ref) !== beforeBytes) throw new Error("old-binary fallback changed reference bytes");
-    fs.unlinkSync(hiddenFlag);
-    await client.evaluate(`(async () => {
-      const plugin = app.plugins.plugins["bob-ledger-tools"];
-      const slot = plugin?.propertyCapabilityEntry?.()?.entry;
-      if (slot) { slot.refReparent = "unknown"; slot.refReparentAttempts = 0; }
-      return await plugin?.refReparentProbeCapability?.();
-    })()`);
-    const apiState = await client.evaluate(`(() => {
-      const api = app.plugins.plugins["bob-ledger-tools"]?.api;
-      const fn = api?.openRefReparent;
-      if (typeof fn !== "function") return { ok: false, reason: "missing-opener" };
-      fn.version = 999;
-      return { ok: true, version: fn.version };
-    })()`);
-    if (!apiState.ok) throw new Error("could not prepare real navigation version-skew fallback: " + JSON.stringify(apiState));
-    const beforeSkew = startedCalls(ctx);
-    await sendKey(client, "-", { ctrl: true, shift: true });
-    await shared.sleep(500);
-    const skewState = await client.evaluate(`({ picker: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), text: Array.from(document.querySelectorAll(".notice")).map((node) => node.textContent || "") })`);
-    if (skewState.picker || !skewState.text.some((text) => /would be reverted|Ctrl\+Shift\+M/i.test(text))) throw new Error("version-skew fallback did not consume the real hotkey: " + JSON.stringify(skewState));
-    const afterSkew = startedCalls(ctx).slice(beforeSkew.length);
-    if (reparentCalls(ctx, afterSkew).length !== 0 || commandCalls(ctx, afterSkew, "props").length !== 0) throw new Error("version-skew exact ref reached a generic parent writer or reparent command");
-    if (disk(ctx, ref) !== beforeBytes) throw new Error("version-skew fallback changed reference bytes");
-    await client.evaluate(`(() => { const fn = app.plugins.plugins["bob-ledger-tools"]?.api?.openRefReparent; if (fn) fn.version = 1; return true; })()`);
-    return { ok: true, oldBinary: { availability, guidance: oldBinaryState.text, spawnedCalls: afterOldBinary.map((row) => row.args) }, versionSkew: { version: apiState.version, guidance: skewState.text, spawnedCalls: afterSkew.map((row) => row.args) }, writes: false };
+    await until(async () => client.evaluate(`(() => {
+      const nav = app.plugins.plugins["bob-navigation-hotkeys"];
+      const file = app.vault.getAbstractFileByPath(${JSON.stringify(ref)});
+      return Boolean(file && nav?.isRefLibraryNoteFile?.(file));
+    })()`), "reference frontmatter in the metadata cache", 15000, 100);
+    try {
+      fs.writeFileSync(hiddenFlag, "1");
+      const availability = await client.evaluate(`(async () => {
+        const plugin = app.plugins.plugins["bob-ledger-tools"];
+        const entry = plugin?.propertyCapabilityEntry?.();
+        if (entry?.entry) { entry.entry.refReparent = "unknown"; entry.entry.refReparentAttempts = 0; }
+        return await plugin?.refReparentProbeCapability?.();
+      })()`);
+      if (availability?.status !== "absent" || availability.available) throw new Error("real catalog shim did not hide props_ref_reparent_v1: " + JSON.stringify(availability));
+      const beforeBytes = disk(ctx, ref);
+      const beforeCalls = startedCalls(ctx);
+      await focusEditor(client);
+      await sendKey(client, "-", { ctrl: true, shift: true });
+      const oldBinaryState = await until(async () => {
+        const state = await client.evaluate(`({ picker: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), text: Array.from(document.querySelectorAll(".notice")).map((node) => node.textContent || "") })`);
+        return state.picker || state.text.some((text) => /would be reverted|Ctrl\+Shift\+M/i.test(text)) ? state : null;
+      }, "old-binary fallback guidance", 8000, 100);
+      if (oldBinaryState.picker || !oldBinaryState.text.some((text) => /would be reverted|Ctrl\+Shift\+M/i.test(text))) throw new Error("old-binary guidance did not consume the real hotkey: " + JSON.stringify(oldBinaryState));
+      const afterOldBinary = startedCalls(ctx).slice(beforeCalls.length);
+      if (reparentCalls(ctx, afterOldBinary).length !== 0 || commandCalls(ctx, afterOldBinary, "props").length !== 0) throw new Error("old-binary exact ref reached a generic parent writer or reparent command");
+      if (disk(ctx, ref) !== beforeBytes) throw new Error("old-binary fallback changed reference bytes");
+      fs.unlinkSync(hiddenFlag);
+      await client.evaluate(`(async () => {
+        const plugin = app.plugins.plugins["bob-ledger-tools"];
+        const slot = plugin?.propertyCapabilityEntry?.()?.entry;
+        if (slot) { slot.refReparent = "unknown"; slot.refReparentAttempts = 0; }
+        return await plugin?.refReparentProbeCapability?.();
+      })()`);
+      const apiState = await client.evaluate(`(() => {
+        const api = app.plugins.plugins["bob-ledger-tools"]?.api;
+        const fn = api?.openRefReparent;
+        if (typeof fn !== "function") return { ok: false, reason: "missing-opener" };
+        fn.version = 999;
+        return { ok: true, version: fn.version };
+      })()`);
+      if (!apiState.ok) throw new Error("could not prepare real navigation version-skew fallback: " + JSON.stringify(apiState));
+      const beforeSkew = startedCalls(ctx);
+      await sendKey(client, "-", { ctrl: true, shift: true });
+      const skewState = await until(async () => {
+        const state = await client.evaluate(`({ picker: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen), text: Array.from(document.querySelectorAll(".notice")).map((node) => node.textContent || "") })`);
+        return state.picker || state.text.some((text) => /would be reverted|Ctrl\+Shift\+M/i.test(text)) ? state : null;
+      }, "version-skew fallback guidance", 8000, 100);
+      if (skewState.picker || !skewState.text.some((text) => /would be reverted|Ctrl\+Shift\+M/i.test(text))) throw new Error("version-skew fallback did not consume the real hotkey: " + JSON.stringify(skewState));
+      const afterSkew = startedCalls(ctx).slice(beforeSkew.length);
+      if (reparentCalls(ctx, afterSkew).length !== 0 || commandCalls(ctx, afterSkew, "props").length !== 0) throw new Error("version-skew exact ref reached a generic parent writer or reparent command");
+      if (disk(ctx, ref) !== beforeBytes) throw new Error("version-skew fallback changed reference bytes");
+      await client.evaluate(`(() => { const fn = app.plugins.plugins["bob-ledger-tools"]?.api?.openRefReparent; if (fn) fn.version = 1; return true; })()`);
+      return { ok: true, oldBinary: { availability, guidance: oldBinaryState.text, spawnedCalls: afterOldBinary.map((row) => row.args) }, versionSkew: { version: apiState.version, guidance: skewState.text, spawnedCalls: afterSkew.map((row) => row.args) }, writes: false };
+    } finally {
+      try { if (fs.existsSync(hiddenFlag)) fs.unlinkSync(hiddenFlag); } catch (_) {}
+      try { await client.evaluate(`(async () => {
+        const plugin = app.plugins.plugins["bob-ledger-tools"];
+        const slot = plugin?.propertyCapabilityEntry?.()?.entry;
+        if (slot) { slot.refReparent = "unknown"; slot.refReparentAttempts = 0; }
+        try { await plugin?.refReparentProbeCapability?.(); } catch (_) {}
+        const fn = plugin?.api?.openRefReparent;
+        if (fn) fn.version = 1;
+        try { plugin?.refReparentPickerActive?.close?.(); } catch (_) {}
+        return true;
+      })()`); } catch (_) {}
+    }
   },
 
   "delayed-apply-dismissal-and-save-conflicts": async (ctx) => {

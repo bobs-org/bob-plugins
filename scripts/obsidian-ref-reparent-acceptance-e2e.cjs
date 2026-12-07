@@ -140,6 +140,9 @@ function writePlugin(vaultDir) {
   fs.writeFileSync(path.join(obsidian, "core-plugins.json"), JSON.stringify([
     "file-explorer", "command-palette", "page-preview", "properties", "canvas",
   ], null, 2));
+  const tasksPluginDir = path.join(obsidian, "plugins", "obsidian-tasks-plugin");
+  fs.mkdirSync(tasksPluginDir, { recursive: true });
+  fs.writeFileSync(path.join(tasksPluginDir, "data.json"), JSON.stringify({ globalFilter: "#task", taskFormat: "dataview" }, null, 2));
   fs.writeFileSync(path.join(obsidian, "app.json"), JSON.stringify({
     livePreview: true, showInlineTitle: true, propertiesInDocument: "visible", readableLineLength: true,
     vimMode: true, alwaysUpdateLinks: false,

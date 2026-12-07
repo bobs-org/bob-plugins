@@ -20,6 +20,7 @@
     "profile:obsidian": "xvfb-run -a node --experimental-websocket scripts/obsidian-perf.cjs",
     "smoke:obsidian": "node scripts/obsidian-startup-smoke.cjs",
     "test:e2e:cabinets": "xvfb-run -a node scripts/obsidian-cabinets-e2e.cjs",
+    "test:e2e:track-card-look": "node scripts/obsidian-track-card-look-e2e.cjs",
     "test:e2e:root-card": "xvfb-run -a node scripts/obsidian-root-card-e2e.cjs",
     "test:e2e:editor-viewport": "xvfb-run -a node --experimental-websocket scripts/obsidian-editor-viewport-e2e.cjs",
     "benchmark:dependency-gestures": "node scripts/dependency-gestures-incremental-benchmark.cjs"

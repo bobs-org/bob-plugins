@@ -277,6 +277,12 @@ is bob-owned on tracks, so it stays locked in Properties. The Album Schema Card
 shows a field's `numbered` setting as read-only beside `suggest`; configure that
 field in the album schema.
 
+On numbered pages, Reading and Live Preview wrap only the generated heading
+token. It uses Prose's muted, normal-weight, tabular-number style; in wide
+Reading panes the number hangs in the left gutter, while narrow panes, Live
+Preview, and print keep it inline. The Records cabinet shows the same token in
+a muted number column and keeps the title and source link de-numbered.
+
 The card is absent in Source mode, where the stored page already reads as a
 clean document.
 
@@ -317,6 +323,11 @@ writes one combined report:
   card and an absorbed header in Live Preview and Reading view; a narrow pane
   and 200% zoom without horizontal overflow; a keyboard-only cabinet toggle;
   and unchanged vault bytes.
+- `look`: a numbered leaf with 88 records and a numbered nested chapter in
+  light and dark themes. It checks Reading and Live Preview token styles, the
+  wide hanging gutter, narrow and print inline fallbacks, the Records cabinet
+  number column, 200% zoom clipping, plugin-unload cleanup, and unchanged
+  vault bytes. Run both themes with `npm run test:e2e:track-card-look`.
 
 ```sh
 BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \
@@ -326,7 +337,7 @@ BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \
   -o /tmp/track-card-shots
 ```
 
-Add `--suite acceptance` (or `baseline`, `mounts`, `ownership`, `floor`) to
+Add `--suite acceptance` (or `baseline`, `mounts`, `ownership`, `floor`, `look`) to
 run one suite, and `--theme dark` to run it under the dark base theme
 (`light` is the default). Reports record each check, the theme, the plugin
 commit and built `main.js` hash, the bob version, and the tested header

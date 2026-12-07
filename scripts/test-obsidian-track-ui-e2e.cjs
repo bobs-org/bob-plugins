@@ -111,8 +111,8 @@ test("track list shape requires the tracks capability", () => {
 
 test("every suite is implemented and the default run executes all of them in order", () => {
   assert.equal(lib.parseArgs([]).suite, "all");
-  for (const suite of ["baseline", "mounts", "ownership", "floor", "acceptance"]) assert.equal(lib.isImplementedSuite(suite), true, suite);
-  assert.deepEqual(lib.suitesFor("all"), ["baseline", "mounts", "ownership", "floor", "acceptance"]);
+  for (const suite of ["baseline", "mounts", "ownership", "floor", "acceptance", "look"]) assert.equal(lib.isImplementedSuite(suite), true, suite);
+  assert.deepEqual(lib.suitesFor("all"), ["baseline", "mounts", "ownership", "floor", "acceptance", "look"]);
   assert.deepEqual(lib.suitesFor("ownership"), ["ownership"]);
   assert.deepEqual(lib.suitesFor("floor"), ["floor"]);
   assert.deepEqual(lib.suitesFor("acceptance"), ["acceptance"]);
@@ -122,6 +122,27 @@ test("every suite is implemented and the default run executes all of them in ord
   assert.match(lib.HELP_TEXT, /default: all/);
   assert.equal(lib.resolveBobBin({}), "bob");
   assert.equal(lib.resolveBobBin({ BOB_BIN: " /x/bob " }), "/x/bob");
+});
+
+test("numbered chapter look fixture preserves the generated section/record classifier shape", () => {
+  const source = [
+    "---", 'type: "[[track]]"', "---", "",
+    "## Root record", "", "[[album/records/root|↗ Record]]", "",
+    "## Branch", "", "[[album/tracks/section/root/branch|↓ Section]]", "",
+    "### Child record", "", "[[album/records/child|↗ Record]]", "",
+    "### Grandchild", "", "[[album/tracks/section/root/branch/deep|↓ Section]]", "",
+    "#### Deep record", "", "[[album/records/deep|↗ Record]]", "",
+  ].join("\n");
+  const numbered = lib.numberedChapterTrackFixture(source);
+  assert.deepEqual({ count: numbered.count, sections: numbered.sectionCount, records: numbered.recordCount }, {
+    count: 4, sections: 2, records: 2,
+  });
+  assert.match(numbered.source, /section_numbers: true/);
+  assert.match(numbered.source, /## 1\. Branch/);
+  assert.match(numbered.source, /### 1\.1 Child record/);
+  assert.match(numbered.source, /### 1\.2 Grandchild/);
+  assert.match(numbered.source, /#### 1\.2\.1 Deep record/);
+  assert.match(numbered.source, /## Root record\n/);
 });
 
 test("the edited-header variant breaks the stored header grammar and keeps the trailer", () => {

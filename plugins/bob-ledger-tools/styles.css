@@ -17465,7 +17465,22 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
 }
 .bob-track-records-list { display: block; min-inline-size: 0; }
 .bob-track-records-row { display: flex; align-items: baseline; gap: 0.4em; padding-block: 0.1em; }
+.bob-track-records-list.is-numbered .bob-track-records-row {
+  display: grid;
+  grid-template-columns: minmax(3ch, max-content) minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 0.4em;
+}
+.bob-track-records-number {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-normal);
+  text-align: end;
+  white-space: nowrap;
+}
+.bob-track-records-number.is-empty { visibility: hidden; }
 .bob-track-records-copy { display: flex; flex-direction: column; min-inline-size: 0; flex: 1; }
+.bob-track-records-list.is-numbered .bob-track-records-copy { grid-column: 2; }
 .bob-track-records-lede {
   color: var(--text-muted);
   font-size: 0.82em;
@@ -17507,6 +17522,7 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   color: var(--text-faint);
   text-decoration: none;
 }
+.bob-track-records-list.is-numbered .bob-track-records-open { grid-column: 3; }
 .bob-track-records-open:hover { color: var(--text-accent, var(--text-normal)); }
 .bob-track-records-open:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .bob-track-records-empty { color: var(--text-muted); font-size: 0.88em; }
@@ -17618,6 +17634,41 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   font-size: 1.02em;
 }
 .bob-track-card-surface .cm-line.bob-track-card-writer-trailer { display: none !important; }
+.bob-track-card-surface .bob-track-secno {
+  color: var(--text-muted);
+  font-weight: var(--font-normal);
+  font-variant-numeric: tabular-nums;
+}
+.bob-track-card-surface.markdown-preview-view {
+  container-type: inline-size;
+  container-name: bob-track-card;
+}
+.bob-track-card-surface.markdown-preview-view .markdown-preview-sizer,
+.bob-track-card-surface.markdown-preview-view :is(h1, h2, h3, h4, h5, h6) {
+  overflow: visible;
+}
+.bob-track-card-surface.markdown-preview-view :is(h1, h2, h3, h4, h5, h6) {
+  position: relative;
+}
+@container bob-track-card (min-width: 46rem) {
+  .bob-track-card-surface.markdown-preview-view :is(h1, h2, h3, h4, h5, h6) .bob-track-secno {
+    position: absolute;
+    right: 100%;
+    width: max-content;
+    margin-right: 0.85rem;
+    text-align: right;
+    white-space: nowrap;
+  }
+}
+@media print {
+  .bob-track-card-surface .bob-track-secno {
+    position: static !important;
+    margin-right: 0.4em;
+    width: auto;
+    text-align: inherit;
+    white-space: inherit;
+  }
+}
 @media (forced-colors: active) {
   .bob-track-card { border-color: CanvasText; border-inline-start-color: CanvasText; }
   .bob-track-card-surface .el-h2 > h2,

@@ -87,6 +87,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTrackCardReadingMixin,
   BobLedgerToolsTrackCardEditorMixin,
   BobLedgerToolsTrackCardLifecycleMixin,
+  BobLedgerToolsTrackCardLookMixin,
   BobLedgerToolsTrackCardUxMixin,
   BobLedgerToolsRecordSheetMixin,
   BobLedgerToolsRecordSheetTitleMixin,

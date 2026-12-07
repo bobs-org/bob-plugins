@@ -9,6 +9,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
     if (!(this.trackCardSourceFlights instanceof Map)) this.trackCardSourceFlights = new Map();
     if (!(this.trackCardSurfaceScopes instanceof Set)) this.trackCardSurfaceScopes = new Set();
     if (!(this.trackCardFootTracked instanceof Set)) this.trackCardFootTracked = new Set();
+    try { this.trackCardSetupSecnoLook?.(); } catch (_) {}
     try { this.setupTrackCardUx?.(); } catch (_) {}
     try { propertyCardFrontmatterCoordinatorBind?.(this, TRACK_CARD_HOST_KIND); } catch (_) {}
     try {
@@ -70,6 +71,7 @@ class BobLedgerToolsTrackCardLifecycleMixin {
   trackCardOnDisposeStart() {
     this.trackCardActive = false;
     this.trackCardEpoch = (this.trackCardEpoch || 0) + 1;
+    try { this.trackCardClearReadingSecnos?.(); } catch (_) {}
     try { trackCardReleaseHeaderClaims((entry) => entry.plugin === this); } catch (_) {}
     try { this.trackCardSourceFlights?.clear?.(); } catch (_) {}
     try { this.teardownTrackCardUx?.(); } catch (_) {}

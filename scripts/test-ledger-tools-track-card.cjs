@@ -863,6 +863,28 @@ test("numbered member rows use the strict metadata classifier and prose token gr
   assert.equal(unnumbered[1].number, null);
 });
 
+test("track heading look ranges include only strict numbered section and record tokens", () => {
+  const source = [
+    "---", "section_numbers: true", "---", "",
+    "## 1. 📘 Chapter", "", "[[album/tracks/section/chapter|↓ Section]]", "",
+    "### 1.1 1\\. Introduction", "", "[[records/intro#1. Introduction|↗ Record]]", "",
+    "#### 9. Body heading", "", "[[records/body|Body link]]", "",
+    "```md", "## 3. Code heading", "", "[[album/tracks/section/code|↓ Section]]", "```", "",
+  ].join("\n");
+  const rows = H.trackCardSecnoSourceRows(source, { section_numbers: true });
+  assert.deepEqual(rows.filter((row) => row.number).map(({ line, number, title, kind }) => ({ line, number, title, kind })), [
+    { line: 4, number: "1.", title: "📘 Chapter", kind: "section" },
+    { line: 8, number: "1.1", title: "1. Introduction", kind: "record" },
+  ]);
+  assert.deepEqual(H.trackCardSecnoRangesFromSource(source, { section_numbers: true }).map(({ line, from, to, token }) => ({ line, from, to, token })), [
+    { line: 4, from: 3, to: 5, token: "1." },
+    { line: 8, from: 4, to: 7, token: "1.1" },
+  ]);
+  assert.equal(H.trackCardSecnoMarkdownRange("### 1.2.3 😀 Setup", "1.2.3").from, 4);
+  assert.equal(H.trackCardSecnoMarkdownRange("### 1.2.3 😀 Setup", "1.2"), null);
+  assert.deepEqual(H.trackCardSecnoRangesFromSource(source, {}), []);
+});
+
 test("Records cabinet rows nest chapter sections around their source records", () => {
   const report = trackReport();
   const trackPath = "eat/tracks/status/liked.md";
@@ -909,6 +931,27 @@ test("Records cabinet rows nest chapter sections around their source records", (
   const nested = findNodes(nestedSection, (node) => hasClass(node, "bob-track-records-children"))[0];
   const grandchild = findNodes(nested, (node) => hasClass(node, "bob-track-records-row"))[0];
   assert.equal(grandchild.getAttribute("data-heading-level"), "4");
+});
+
+test("numbered Records cabinet rows show the token and keep actions de-numbered", () => {
+  const doc = stubDoc();
+  const built = H.trackRecordsRowEl(doc, {
+    title: "Introduction",
+    number: "1.2",
+    kind: "record",
+    depth: 1,
+    level: 3,
+    line: 8,
+    linkText: "records/intro#Introduction",
+  }, null, true);
+  assert.ok(built);
+  const number = built.item.children[0];
+  assert.equal(number.getAttribute("class"), "bob-track-records-number");
+  assert.equal(number.getAttribute("data-number"), "1.2");
+  assert.equal(nodeText(number), "1.2");
+  assert.equal(built.button.getAttribute("title"), "Introduction");
+  assert.equal(built.open.getAttribute("aria-label"), "Open Introduction in its source note");
+  assert.equal(built.open.getAttribute("href"), "records/intro#Introduction");
 });
 
 test("Reading row jumps use the supplied preview scope for duplicate member headings", () => {
@@ -1101,6 +1144,10 @@ test("the tile forms and card regions ship in styles.css", () => {
     ".bob-track-card-featured-quote",
     ".bob-track-card-writer-trailer",
     ".bob-track-card-surface .cm-line.HyperMD-header-2",
+    ".bob-track-card-surface .bob-track-secno",
+    "container-name: bob-track-card",
+    ".bob-track-records-list.is-numbered",
+    ".bob-track-records-number",
     "--bob-area-aqua-rgb",
     '.callout[data-callout="track"]',
     "lucide-disc-3",

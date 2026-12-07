@@ -24,6 +24,7 @@ const lib = require("./obsidian-track-ui-e2e-lib.cjs");
 const ownership = require("./obsidian-track-ui-e2e-ownership.cjs");
 const floor = require("./obsidian-track-ui-e2e-floor.cjs");
 const acceptance = require("./obsidian-track-ui-e2e-acceptance.cjs");
+const look = require("./obsidian-track-card-look-e2e.cjs");
 const smoke = require("./obsidian-startup-smoke-lib.cjs");
 
 const OVERALL_TIMEOUT_MS = 420_000;
@@ -246,7 +247,7 @@ function selfTest() {
   if (!["baseline", "mounts", "ownership", "floor", "acceptance"].every((suite) => lib.isImplementedSuite(suite))) {
     throw new Error("baseline, mounts, ownership, floor, and acceptance suites must all be implemented");
   }
-  if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership,floor,acceptance") throw new Error("all must expand to every suite in order");
+  if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership,floor,acceptance,look") throw new Error("all must expand to every suite in order");
   if (lib.suitesFor("ownership").join(",") !== "ownership" || lib.suitesFor("nope").length !== 0) {
     throw new Error("a named suite runs alone and unknown suites run nothing");
   }
@@ -1081,7 +1082,8 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   fs.mkdirSync(homeDir, { recursive: true });
   const bobConfigDir = path.join(configDir, "bob");
   fs.mkdirSync(bobConfigDir, { recursive: true });
-  buildTrackFixture(vaultDir, { floor: suiteName === "floor", acceptance: suiteName === lib.ACCEPTANCE_SUITE, theme: args.theme });
+  const acceptanceFixture = suiteName === lib.ACCEPTANCE_SUITE || suiteName === lib.LOOK_SUITE;
+  buildTrackFixture(vaultDir, { floor: suiteName === "floor", acceptance: acceptanceFixture, theme: args.theme });
   const bobConfigPath = path.join(bobConfigDir, "config.yml");
   if (suiteName === "floor") {
     fs.writeFileSync(bobConfigPath, [
@@ -1147,8 +1149,10 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   const archivedAbs = path.join(vaultDir, "eat/tracks/status/archived.md");
   const turnAbs = path.join(vaultDir, "play/tracks/turn/first.md");
   const soloAbs = path.join(vaultDir, "play/tracks/mode/solo.md");
+  const ledgerAbs = path.join(vaultDir, "ledger/tracks/status/cleared.md");
+  const nestedRootAbs = path.join(vaultDir, "nested/tracks/section/root.md");
   const generatedPaths = ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md"];
-  if (suiteName === lib.ACCEPTANCE_SUITE) generatedPaths.push(
+  if (acceptanceFixture) generatedPaths.push(
     "nested/tracks/section/root.md",
     "nested/tracks/section/root/branch.md",
     "nested/tracks/section/root/peer.md",
@@ -1160,11 +1164,19 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   }
   let likedBody = fs.readFileSync(likedAbs, "utf8");
   let numberedFixtureCount = 0;
+  let numberedChapterCounts = null;
   if (suiteName === lib.ACCEPTANCE_SUITE) {
     const numbered = lib.numberedLeafTrackFixture(likedBody);
     likedBody = numbered.source;
     numberedFixtureCount = numbered.count;
     fs.writeFileSync(likedAbs, likedBody);
+  } else if (suiteName === lib.LOOK_SUITE) {
+    const leaf = lib.numberedLeafTrackFixture(fs.readFileSync(ledgerAbs, "utf8"));
+    fs.writeFileSync(ledgerAbs, leaf.source);
+    const chapter = lib.numberedChapterTrackFixture(fs.readFileSync(nestedRootAbs, "utf8"));
+    fs.writeFileSync(nestedRootAbs, chapter.source);
+    numberedFixtureCount = leaf.count;
+    numberedChapterCounts = { count: chapter.count, sections: chapter.sectionCount, records: chapter.recordCount };
   }
   const headCheck = lib.assertTrackHead(likedBody);
   if (!headCheck.ok) throw new Error(`generated track head rejected: ${headCheck.reason}`);
@@ -1198,7 +1210,7 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
     theme: lib.themeLabel(args.theme),
     generatedTracks: ["eat/tracks/status/liked.md", "eat/tracks/status/archived.md", "play/tracks/turn/first.md", "play/tracks/mode/solo.md",
       ...(suiteName === "floor" ? ["quiet/tracks/mood/calm.md", "play/tracks/difficulty/easy.md"] : []),
-      ...(suiteName === lib.ACCEPTANCE_SUITE ? ["saga/tracks/phase/turn.md", "ledger/tracks/status/cleared.md", "subscriptions/tracks/cadence/daily.md", "palette/tracks/hue/vermilion.md", "palette/tracks/hue/amber.md",
+      ...(acceptanceFixture ? ["saga/tracks/phase/turn.md", "ledger/tracks/status/cleared.md", "subscriptions/tracks/cadence/daily.md", "palette/tracks/hue/vermilion.md", "palette/tracks/hue/amber.md",
         "nested/tracks/section/root.md", "nested/tracks/section/root/branch.md", "nested/tracks/section/root/peer.md", "nested/tracks/section/root/branch/deep.md", "nested/tracks/section/root/peer/empty.md"] : [])],
     checks: [],
     screenshots: [],
@@ -1213,9 +1225,13 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   record("track-head-real", true, "liked head passes assertTrackHead");
   record("track-trailer-real", true, "liked trailer present");
   record("variants-derive-clean", true, "header/body variants differ with trailer intact");
-  if (suiteName === lib.ACCEPTANCE_SUITE) {
+  if (suiteName === lib.ACCEPTANCE_SUITE || suiteName === lib.LOOK_SUITE) {
     record("numbered-track-fixture", numberedFixtureCount > 0,
       `section_numbers: true; numbered ${numberedFixtureCount} record headings`);
+    if (suiteName === lib.LOOK_SUITE) {
+      record("numbered-chapter-fixture", numberedChapterCounts?.sections > 0 && numberedChapterCounts?.records > 0,
+        JSON.stringify(numberedChapterCounts));
+    }
   }
   let child = null;
   let client = null;
@@ -1290,6 +1306,11 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
       });
     } else if (suiteName === lib.ACCEPTANCE_SUITE) {
       await acceptance.runAcceptanceScenario({
+        client, record, report, vaultDir, beforeHashes, outDir,
+        h: { openNote, waitFor, capturePage, setViewport, sleep, hashNotes },
+      });
+    } else if (suiteName === lib.LOOK_SUITE) {
+      await look.runTrackCardLookScenario({
         client, record, report, vaultDir, beforeHashes, outDir,
         h: { openNote, waitFor, capturePage, setViewport, sleep, hashNotes },
       });

@@ -163,7 +163,7 @@ function trackRecordsRowDescription(plugin, row) {
   }
 }
 
-function trackRecordsRowEl(doc, row, plugin = null) {
+function trackRecordsRowEl(doc, row, plugin = null, numberedPage = false) {
   try {
     const item = doc.createElement("div");
     item.setAttribute("class", "bob-cabinet-row bob-track-records-row");
@@ -173,6 +173,18 @@ function trackRecordsRowEl(doc, row, plugin = null) {
     item.setAttribute("data-heading-level", String(Number.isInteger(row.level) ? row.level : 2));
     if (Number.isInteger(row.line)) item.setAttribute("data-source-line", String(row.line));
     if (Number.isInteger(row.occurrence)) item.setAttribute("data-occurrence", String(row.occurrence));
+    if (numberedPage) {
+      const number = doc.createElement("span");
+      number.setAttribute("class", "bob-track-records-number");
+      if (row.number) {
+        number.setAttribute("data-number", row.number);
+        number.appendChild(doc.createTextNode(row.number));
+      } else {
+        number.setAttribute("aria-hidden", "true");
+        number.setAttribute("class", "bob-track-records-number is-empty");
+      }
+      item.appendChild(number);
+    }
     const button = doc.createElement("button");
     button.setAttribute("type", "button");
     button.setAttribute("class", "bob-track-records-link");
@@ -269,7 +281,7 @@ function trackRecordsMemberTree(rows) {
   }
 }
 
-function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen, plugin = null) {
+function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen, plugin = null, numberedPage = false) {
   try {
     const row = node && node.row ? node.row : null;
     if (!row) return;
@@ -277,7 +289,7 @@ function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen, plugin 
       const group = doc.createElement("div");
       group.setAttribute("class", "bob-track-records-section");
       group.setAttribute("data-heading-level", String(row.level || 2));
-      const built = trackRecordsRowEl(doc, row, plugin);
+      const built = trackRecordsRowEl(doc, row, plugin, numberedPage);
       if (built) {
         built.item.classList?.add?.("bob-track-records-section-row");
         built.button.addEventListener?.("click", (event) => onJump(row, event));
@@ -289,13 +301,13 @@ function trackRecordsAppendMemberNode(parent, doc, node, onJump, onOpen, plugin 
         const nested = doc.createElement("div");
         nested.setAttribute("class", "bob-track-records-children");
         nested.setAttribute("role", "list");
-        for (const child of children) trackRecordsAppendMemberNode(nested, doc, child, onJump, onOpen, plugin);
+        for (const child of children) trackRecordsAppendMemberNode(nested, doc, child, onJump, onOpen, plugin, numberedPage);
         group.appendChild(nested);
       }
       parent.appendChild(group);
       return;
     }
-    const built = trackRecordsRowEl(doc, row, plugin);
+    const built = trackRecordsRowEl(doc, row, plugin, numberedPage);
     if (!built) return;
     built.button.addEventListener?.("click", (event) => onJump(row, event));
     built.open?.addEventListener?.("click", (event) => onOpen(row, event));
@@ -332,7 +344,8 @@ function trackRecordsBuildBody(plugin, options = {}) {
     const rows = (record && Array.isArray(record.rows) ? record.rows : null)
       || trackRecordsHeadings(plugin, path);
     const list = doc.createElement("div");
-    list.setAttribute("class", "bob-track-records-list");
+    const numberedPage = trackCardNumberingEnabled(trackRecordsFrontmatter(plugin, path));
+    list.setAttribute("class", `bob-track-records-list${numberedPage ? " is-numbered" : ""}`);
     list.setAttribute("role", "list");
     if (!rows.length) {
       const empty = doc.createElement("div");
@@ -372,7 +385,7 @@ function trackRecordsBuildBody(plugin, options = {}) {
         try { event?.stopPropagation?.(); } catch (_) {}
         try { void plugin.trackCardOpenTarget?.({ linkText: row.linkText }, path, event); } catch (_) {}
       };
-    for (const node of trackRecordsMemberTree(rows)) trackRecordsAppendMemberNode(list, doc, node, onJump, onOpen, plugin);
+    for (const node of trackRecordsMemberTree(rows)) trackRecordsAppendMemberNode(list, doc, node, onJump, onOpen, plugin, numberedPage);
     container.appendChild(list);
   } catch (_) {}
 }

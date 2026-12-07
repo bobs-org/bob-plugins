@@ -16,8 +16,9 @@ const EAT_STATUS_RULE = "Whether we have eaten here yet and whether we would go 
 const BASELINE_SUITE = "baseline";
 const ALL_SUITE = "all";
 const ACCEPTANCE_SUITE = "acceptance";
-const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor", ACCEPTANCE_SUITE];
-const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor", ACCEPTANCE_SUITE];
+const LOOK_SUITE = "look";
+const KNOWN_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor", ACCEPTANCE_SUITE, LOOK_SUITE];
+const IMPLEMENTED_SUITES = [BASELINE_SUITE, "mounts", "ownership", "floor", ACCEPTANCE_SUITE, LOOK_SUITE];
 
 const HELP_TEXT = [
   "Usage: node scripts/obsidian-track-ui-e2e.cjs [OPTIONS]",
@@ -31,7 +32,7 @@ const HELP_TEXT = [
   "  -o, --out DIRECTORY     Screenshot output directory",
   "  -r, --report PATH       Write the structured JSON report to PATH",
   "  -s, --self-test         Run offline self-tests (no Obsidian needed)",
-  "  --suite NAME            E2E suite to run: baseline, mounts, ownership, floor, acceptance, or all (default: all)",
+  "  --suite NAME            E2E suite to run: baseline, mounts, ownership, floor, acceptance, look, or all (default: all)",
   "  --theme NAME            Obsidian base theme: light (moonstone) or dark (obsidian) (default: light)",
 ].join("\n");
 
@@ -347,6 +348,50 @@ function numberedLeafTrackFixture(markdown) {
   }
   if (!number) throw new Error("numbered track fixture has no generated record headings");
   return { source: lines.join("\n"), count: number };
+}
+
+// Number a generated chapter page for the Track Card visual fixture. Its
+// heading membership is read from bob's metadata lines, and sibling records
+// and sections share one counter at each level as they do in the renderer.
+function numberedChapterTrackFixture(markdown) {
+  const lines = String(markdown || "").split(/\r?\n/);
+  const opener = lines.indexOf("---");
+  const closer = lines.indexOf("---", opener + 1);
+  if (opener !== 0 || closer < 1) throw new Error("numbered chapter fixture needs frontmatter");
+  if (!lines.slice(opener + 1, closer).some((line) => /^section_numbers:\s*true\s*$/.test(line))) {
+    lines.splice(closer, 0, "section_numbers: true");
+  }
+  const headings = [];
+  for (let index = closer + 1; index < lines.length; index += 1) {
+    const match = /^(#{2,6})\s+(.+)$/.exec(lines[index]);
+    if (!match) continue;
+    const meta = lines[index + 2] || "";
+    const link = /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/.exec(meta);
+    const target = link ? link[1] : "";
+    const alias = link ? String(link[2] || "").trim() : "";
+    const kind = /\/tracks\//i.test(target) ? "section" : /^↗(?:\s|$)/u.test(alias) ? "record" : "body";
+    headings.push({ index, level: match[1].length, title: match[2], kind });
+  }
+  const hasSections = headings.some((heading) => heading.kind === "section");
+  const counters = [];
+  let count = 0;
+  for (const heading of headings) {
+    if (heading.kind !== "section" && heading.kind !== "record") continue;
+    if (hasSections && heading.kind === "record" && heading.level === 2) continue;
+    const depth = heading.level - 1;
+    counters[depth] = (counters[depth] || 0) + 1;
+    for (let deeper = depth + 1; deeper < counters.length; deeper += 1) counters[deeper] = 0;
+    const parts = [];
+    for (let level = 1; level <= depth; level += 1) parts.push(counters[level] || 1);
+    const token = `${parts.join(".")}${depth === 1 ? "." : ""}`;
+    const marks = /^(#{2,6}\s+)/.exec(lines[heading.index]);
+    lines[heading.index] = `${marks[1]}${token} ${heading.title}`;
+    count += 1;
+  }
+  const sectionCount = headings.filter((heading) => heading.kind === "section").length;
+  const recordCount = headings.filter((heading) => heading.kind === "record" && !(hasSections && heading.level === 2)).length;
+  if (!count || !sectionCount || !recordCount) throw new Error("numbered chapter fixture needs section and record headings");
+  return { source: lines.join("\n"), count, sectionCount, recordCount };
 }
 
 function assertHasCallout(content, callout) {
@@ -729,6 +774,7 @@ module.exports = {
   BASELINE_SUITE,
   ALL_SUITE,
   ACCEPTANCE_SUITE,
+  LOOK_SUITE,
   KNOWN_SUITES,
   IMPLEMENTED_SUITES,
   parseArgs,
@@ -746,6 +792,7 @@ module.exports = {
   fixtureNotes,
   requiredNoteNames,
   numberedLeafTrackFixture,
+  numberedChapterTrackFixture,
   assertHasCallout,
   assertTrackHead,
   assertListShape,

@@ -42,6 +42,7 @@ class BobLedgerToolsTrackCardEditorMixin {
         || typeof Decoration === "undefined" || typeof RangeSetBuilder === "undefined") return null;
       const styles = trackHeaderBodyStyleLines(sourceText);
       const classes = new Map();
+      const marks = [];
       const add = (line, name) => {
         if (!Number.isInteger(line) || line < 0) return;
         const names = classes.get(line) || new Set();
@@ -67,6 +68,23 @@ class BobLedgerToolsTrackCardEditorMixin {
       for (const quote of styles.quotes || []) {
         for (let line = quote.from; line <= quote.to; line += 1) add(line, "bob-track-card-featured-quote");
       }
+      const frontmatter = typeof this.trackCardFrontmatter === "function"
+        ? this.trackCardFrontmatter(path)
+        : {};
+      if (trackCardNumberingEnabled(frontmatter)) {
+        for (const range of trackCardSecnoRangesFromSource(sourceText, frontmatter)) {
+          try {
+            const line = view.state.doc.line(range.line + 1);
+            const from = line.from + range.from;
+            const to = line.from + range.to;
+            if (from < to) marks.push({
+              from,
+              to,
+              decoration: Decoration.mark({ class: "bob-track-secno" }),
+            });
+          } catch (_) {}
+        }
+      }
       const headerPlan = typeof trackCardRegionPlanFor === "function"
         ? trackCardRegionPlanFor(sourceText, path)
         : null;
@@ -75,13 +93,14 @@ class BobLedgerToolsTrackCardEditorMixin {
       if (headerOwned && styles.trailerLine != null && headerPlan?.trailerLine !== styles.trailerLine + 1) {
         add(styles.trailerLine, "bob-track-card-writer-trailer");
       }
-      return Array.from(classes, ([number, names]) => {
+      const lineMarks = Array.from(classes, ([number, names]) => {
         try {
           const line = view.state.doc.line(number + 1);
           const decoration = Decoration.line({ attributes: { class: Array.from(names).join(" ") } });
           return { from: line.from, to: line.from, decoration };
         } catch (_) { return null; }
-      }).filter(Boolean).sort((a, b) => a.from - b.from || a.to - b.to);
+      }).filter(Boolean);
+      return lineMarks.concat(marks).sort((a, b) => a.from - b.from || a.to - b.to);
     } catch (_) {
       return null;
     }

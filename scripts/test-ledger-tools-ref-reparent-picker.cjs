@@ -537,7 +537,7 @@ test("related paths normalize live routes and read per-reference repaired files"
   assert.ok(!paths.includes("sase_blog"), "a bare route never leaks without its vault path");
 });
 
-test("reported apply refreshes the real task-query and plan/dashboard lanes", () => {
+test("reported apply refreshes the real task-query and plan/dashboard lanes", async () => {
   const calls = [];
   const plugin = {
     app: { workspace: { trigger: (event) => calls.push(["workspace.trigger", event]) } },
@@ -545,13 +545,77 @@ test("reported apply refreshes the real task-query and plan/dashboard lanes", ()
     scheduleRefNoteCardRefresh: () => calls.push(["scheduleRefNoteCardRefresh"]),
     schedulePlanBlockRerender: () => calls.push(["schedulePlanBlockRerender"]),
   };
-  H.refReparentPickerRefresh(plugin);
+  await H.refReparentPickerRefresh(plugin);
   assert.deepEqual(calls, [
     ["propertyEditorRefreshDrawers"],
     ["scheduleRefNoteCardRefresh"],
     ["workspace.trigger", "obsidian-tasks-plugin:reload-open-search-results"],
     ["schedulePlanBlockRerender"],
   ]);
+});
+
+test("reported apply refreshes saved open panes and preserves editor state without overwriting later edits", async () => {
+  const disk = new Map([
+    ["sase.md", "source before"],
+    ["bob.md", "destination before"],
+    ["ref/papers/attention.md", "reference before"],
+    ["notes.md", "unchanged note"],
+  ]);
+  const views = [];
+  const makeView = (path, original, cursorLine) => {
+    let text = original;
+    let cursor = { line: cursorLine, ch: 2 };
+    let selectionFrom = cursor;
+    let selectionTo = cursor;
+    const scrollDOM = { scrollTop: cursorLine * 10, scrollLeft: 3 };
+    const editor = {
+      cm: { scrollDOM },
+      getValue: () => text,
+      getCursor: (which) => which === "from" ? selectionFrom : which === "to" ? selectionTo : cursor,
+      setCursor: (next) => { cursor = next; },
+      setSelection: (from, to) => { selectionFrom = from; selectionTo = to; cursor = to; },
+    };
+    const view = {
+      file: { path },
+      editor,
+      setViewData: async (next) => { text = next; },
+      state: () => ({ text, cursor, selectionFrom, selectionTo, scrollTop: scrollDOM.scrollTop, scrollLeft: scrollDOM.scrollLeft }),
+    };
+    views.push(view);
+    return view;
+  };
+  const source = makeView("sase.md", "source before", 4);
+  const destination = makeView("bob.md", "destination before", 7);
+  const reference = makeView("ref/papers/attention.md", "reference before", 2);
+  const edited = makeView("notes.md", "unchanged note", 1);
+  const plugin = {
+    app: {
+      vault: {
+        getAbstractFileByPath: (path) => disk.has(path) ? { path } : null,
+        read: async (file) => disk.get(file.path),
+      },
+      workspace: { iterateAllLeaves: (visit) => views.forEach((view) => visit({ view })) },
+    },
+  };
+  const paths = ["sase.md", "bob.md", "ref/papers/attention.md", "notes.md"];
+  const snapshots = H.refReparentPickerSnapshotOpenViews(plugin, paths);
+  assert.equal(snapshots.length, 4, "only affected markdown panes are captured");
+  disk.set("sase.md", "source after move");
+  disk.set("bob.md", "destination after move");
+  disk.set("ref/papers/attention.md", "reference after move");
+  disk.set("notes.md", "disk note update");
+  // A user edit after the save must survive while other affected views refresh.
+  edited.editor.getValue = () => "new unrelated edit";
+  const result = await H.refReparentPickerRefreshOpenViews(plugin, paths, snapshots);
+  assert.equal(result.updated, 3);
+  assert.deepEqual(result.conflicts, ["notes.md"]);
+  assert.equal(source.editor.getValue(), "source after move");
+  assert.equal(destination.editor.getValue(), "destination after move");
+  assert.equal(reference.editor.getValue(), "reference after move");
+  assert.deepEqual(source.state().cursor, { line: 4, ch: 2 });
+  assert.equal(source.state().scrollTop, 40);
+  assert.equal(source.state().scrollLeft, 3);
+  assert.equal(edited.editor.getValue(), "new unrelated edit");
 });
 
 test("conflicting open copies refuse before any save", async () => {

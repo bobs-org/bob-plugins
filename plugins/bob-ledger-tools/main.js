@@ -49305,7 +49305,28 @@ function refReparentPickerRevalidate(plugin, session) {
 
 // Refresh visible reference/task/property data after any reported apply.
 // Best-effort and guarded: every path is optional.
-function refReparentPickerRefresh(plugin) {
+async function refReparentPickerRefresh(plugin, result, snapshots, notePath, previewResult) {
+  let viewRefresh = { updated: 0, conflicts: [], failures: [] };
+  try {
+    if (typeof refReparentPickerRefreshOpenViews === "function") {
+      const paths = new Set();
+      const candidates = [result, previewResult].filter((value) => value && typeof value === "object");
+      for (const candidate of candidates) {
+        const sourcePath = notePath || candidate.notePath || "";
+        if (typeof refReparentPickerRelatedPaths !== "function") {
+          if (sourcePath) paths.add(String(sourcePath));
+          continue;
+        }
+        for (const path of refReparentPickerRelatedPaths(sourcePath, candidate)) paths.add(path);
+      }
+      viewRefresh = await refReparentPickerRefreshOpenViews(plugin, [...paths], snapshots);
+      if ((viewRefresh.conflicts && viewRefresh.conflicts.length) || (viewRefresh.failures && viewRefresh.failures.length)) {
+        try {
+          if (typeof Notice !== "undefined") new Notice("A note changed during the move or could not refresh; close and reopen it to see the saved result.");
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
   try {
     if (plugin && typeof plugin.propertyEditorRefreshDrawers === "function") plugin.propertyEditorRefreshDrawers();
   } catch (_) {}
@@ -49324,6 +49345,7 @@ function refReparentPickerRefresh(plugin) {
     // panes to reload from the updated source/destination notes.
     if (plugin && typeof plugin.schedulePlanBlockRerender === "function") plugin.schedulePlanBlockRerender();
   } catch (_) {}
+  return viewRefresh;
 }
 
 // --- Session: the shared controller behind every entry point ---
@@ -49823,13 +49845,17 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
         this.announce(prechecked.message);
         return false;
       }
-      const saved = await refReparentPickerSaveViews(plugin, refReparentPickerRelatedPaths(session.notePath, session.previewState.result));
+      const affectedPaths = refReparentPickerRelatedPaths(session.notePath, session.previewState.result);
+      const saved = await refReparentPickerSaveViews(plugin, affectedPaths);
       // A close while saving cancels before any CLI write starts.
       if (session.closed) return false;
       if (!saved || saved.ok !== true) {
         this.announce((saved && saved.message) || "Open notes could not be saved; save them and try again.");
         return false;
       }
+      const savedViewSnapshots = typeof refReparentPickerSnapshotOpenViews === "function"
+        ? refReparentPickerSnapshotOpenViews(plugin, affectedPaths)
+        : [];
       // Revalidate identity, parent, route, generation, capability and
       // preview after the awaited saves: a changed source or selection
       // needs a fresh preview, never the old choice.
@@ -49875,7 +49901,9 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
       this.announce(described ? described.toast : "The move finished.");
       if (wasClosed) {
         try {
-          if (result && result.refresh === true) refReparentPickerRefresh(plugin);
+          if (result && result.refresh === true) {
+            await refReparentPickerRefresh(plugin, result, savedViewSnapshots, session.notePath, session.previewState.result);
+          }
         } catch (_) {}
         if (result && result.refresh === true) session.committed = true;
         const done = session.onDone;
@@ -49894,7 +49922,7 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
         return false;
       }
       try {
-        refReparentPickerRefresh(plugin);
+        await refReparentPickerRefresh(plugin, result, savedViewSnapshots, session.notePath, session.previewState.result);
       } catch (_) {}
       session.committed = true;
       const done = session.onDone;
@@ -50084,6 +50112,131 @@ async function refReparentPickerSaveViews(plugin, paths) {
   } catch (error) {
     return { ok: false, code: "save-failed", message: (error && error.message) || "Open notes could not be saved; save them and try again." };
   }
+}
+
+// Capture the exact editor state after the affected open notes have been
+// saved and before the disk-based CLI mutation. A later refresh can then
+// update only unchanged buffers and leave edits made while the CLI runs
+// intact.
+function refReparentPickerSnapshotOpenViews(plugin, paths) {
+  try {
+    const wanted = new Set(
+      (Array.isArray(paths) ? paths : []).map((item) => String(item || "").replace(/\\/g, "/")).filter(Boolean),
+    );
+    if (!wanted.size) return [];
+    const workspace = plugin && plugin.app && plugin.app.workspace;
+    if (!workspace) return [];
+    const snapshots = [];
+    const visit = (leaf) => {
+      try {
+        const view = leaf && leaf.view ? leaf.view : leaf;
+        if (!view) return;
+        const type = typeof view.getViewType === "function" ? view.getViewType() : "markdown";
+        if (type !== "markdown") return;
+        const path = view.file && view.file.path ? String(view.file.path).replace(/\\/g, "/") : "";
+        const editor = view.editor;
+        if (!path || !wanted.has(path) || !editor || typeof editor.getValue !== "function") return;
+        let cursor = null;
+        let from = null;
+        let to = null;
+        try { cursor = editor.getCursor(); } catch (_) {}
+        try { from = editor.getCursor("from"); } catch (_) {}
+        try { to = editor.getCursor("to"); } catch (_) {}
+        const scroller = editor.cm && editor.cm.scrollDOM
+          ? editor.cm.scrollDOM
+          : (view.containerEl && typeof view.containerEl.querySelector === "function"
+            ? view.containerEl.querySelector(".cm-scroller")
+            : null);
+        snapshots.push({
+          path,
+          view,
+          text: String(editor.getValue()),
+          cursor,
+          from,
+          to,
+          scrollTop: scroller && Number.isFinite(scroller.scrollTop) ? scroller.scrollTop : null,
+          scrollLeft: scroller && Number.isFinite(scroller.scrollLeft) ? scroller.scrollLeft : null,
+        });
+      } catch (_) {}
+    };
+    if (typeof workspace.iterateAllLeaves === "function") {
+      workspace.iterateAllLeaves(visit);
+    } else if (typeof workspace.getLeavesOfType === "function") {
+      const leaves = workspace.getLeavesOfType("markdown") || [];
+      for (const leaf of leaves) visit(leaf);
+    }
+    return snapshots;
+  } catch (_) {
+    return [];
+  }
+}
+
+// Refresh saved task/reference panes after bob reports an apply. The
+// pre-write snapshot is a guard against replacing edits made while the CLI
+// was running; a pane already refreshed by Obsidian's file watcher is also
+// accepted when it matches disk exactly.
+async function refReparentPickerRefreshOpenViews(plugin, paths, snapshots) {
+  const result = { updated: 0, conflicts: [], failures: [] };
+  try {
+    const wanted = new Set(
+      (Array.isArray(paths) ? paths : []).map((item) => String(item || "").replace(/\\/g, "/")).filter(Boolean),
+    );
+    const rows = Array.isArray(snapshots) ? snapshots : [];
+    if (!wanted.size || !rows.length) return result;
+    const vault = plugin && plugin.app && plugin.app.vault;
+    if (!vault || typeof vault.read !== "function" || typeof vault.getAbstractFileByPath !== "function") return result;
+    for (const snapshot of rows) {
+      try {
+        const path = String(snapshot && snapshot.path || "").replace(/\\/g, "/");
+        const view = snapshot && snapshot.view;
+        if (!wanted.has(path) || !view || !view.file || String(view.file.path || "").replace(/\\/g, "/") !== path) continue;
+        const editor = view.editor;
+        if (!editor || typeof editor.getValue !== "function") continue;
+        const file = vault.getAbstractFileByPath(path);
+        if (!file) {
+          result.failures.push(path);
+          continue;
+        }
+        const diskText = await vault.read(file);
+        const currentText = String(editor.getValue());
+        if (currentText === diskText) continue;
+        if (currentText !== snapshot.text) {
+          result.conflicts.push(path);
+          continue;
+        }
+        if (typeof view.setViewData === "function") {
+          await view.setViewData(diskText, false);
+        } else if (typeof editor.setValue === "function") {
+          editor.setValue(diskText);
+        } else {
+          result.failures.push(path);
+          continue;
+        }
+        const refreshedEditor = view.editor || editor;
+        try {
+          if (snapshot.from && snapshot.to && typeof refreshedEditor.setSelection === "function") {
+            refreshedEditor.setSelection(snapshot.from, snapshot.to);
+          } else if (snapshot.cursor && typeof refreshedEditor.setCursor === "function") {
+            refreshedEditor.setCursor(snapshot.cursor);
+          }
+        } catch (_) {}
+        try {
+          const scroller = refreshedEditor.cm && refreshedEditor.cm.scrollDOM
+            ? refreshedEditor.cm.scrollDOM
+            : (view.containerEl && typeof view.containerEl.querySelector === "function"
+              ? view.containerEl.querySelector(".cm-scroller")
+              : null);
+          if (scroller && snapshot.scrollTop != null) scroller.scrollTop = snapshot.scrollTop;
+          if (scroller && snapshot.scrollLeft != null) scroller.scrollLeft = snapshot.scrollLeft;
+        } catch (_) {}
+        result.updated += 1;
+      } catch (_) {
+        const path = String(snapshot && snapshot.path || "");
+        if (path) result.failures.push(path);
+      }
+    }
+  } catch (_) {}
+  return result;
 }
 
 // Normalize a task endpoint to an actual vault path: live destinations are
@@ -50757,9 +50910,10 @@ class RefYamlReparentOfferModal extends RefYamlReparentOfferModalBase {
         ? (session.decision.hint || refYamlOfferHint())
         : "Esc put back");
       const actions = host.createDiv({ cls: "bob-ref-yaml-offer-actions" });
+      let moveButton = null;
       if (session.decision.executable === true) {
-        const move = actions.createEl("button", { cls: "mod-cta", text: "Move", attr: { type: "button" } });
-        move.addEventListener("click", () => { void this.commitMove(); });
+        moveButton = actions.createEl("button", { cls: "mod-cta", text: "Move", attr: { type: "button" } });
+        moveButton.addEventListener("click", () => { void this.commitMove(); });
       }
       const putBack = actions.createEl("button", { text: "Put back", attr: { type: "button" } });
       putBack.addEventListener("click", () => this.queuePutBack());
@@ -50767,6 +50921,10 @@ class RefYamlReparentOfferModal extends RefYamlReparentOfferModalBase {
       if (keyHost && typeof keyHost.addEventListener === "function") {
         keyHost.addEventListener("keydown", (event) => this.handleKeydown(event));
       }
+      // Enter is the explicit consent gesture advertised by the offer. Put
+      // focus on its Move action so keyboard input reaches this layer even
+      // when the Props Source button that opened it was removed.
+      try { if (moveButton && typeof moveButton.focus === "function") moveButton.focus(); } catch (_) {}
     }
     this.paintReason();
   }
@@ -51239,17 +51397,34 @@ class BobLedgerToolsRefYamlReparentOfferMixin {
         }
       }
     } catch (_) {}
-    // Save open views on the reference before the disk-based CLI move.
-    // Production workspaces enumerate leaves via iterateAllLeaves; the
-    // unit harness lacks it and Done already saved the reference, so skip
-    // there. The picker path always saves via the same helper.
+    // Save the reference and both residence notes before the disk-based
+    // CLI move. Production workspaces enumerate leaves via iterateAllLeaves;
+    // the unit harness lacks it and Done already saved the reference, so
+    // skip there. The picker path saves through the same helper.
+    let savedViewSnapshots = [];
+    let expectedRelated = null;
     try {
       const workspace = this && this.app && this.app.workspace;
       if (typeof refReparentPickerSaveViews === "function" && workspace && typeof workspace.iterateAllLeaves === "function") {
-        const saved = await refReparentPickerSaveViews(this, [path]);
+        expectedRelated = {
+          reference: {
+            path,
+            task: {
+              from: session.decision && session.decision.original && session.decision.original.route,
+              to: route,
+            },
+          },
+        };
+        const affectedPaths = typeof refReparentPickerRelatedPaths === "function"
+          ? refReparentPickerRelatedPaths(path, expectedRelated)
+          : [path];
+        const saved = await refReparentPickerSaveViews(this, affectedPaths);
         if (!saved || saved.ok !== true) {
           return { handled: true, ok: false, keepOpen: true, action: "conflict", reason: saved ? saved.code : "save-failed", message: (saved && saved.message) || "Open notes could not be saved; save them and try again." };
         }
+        savedViewSnapshots = typeof refReparentPickerSnapshotOpenViews === "function"
+          ? refReparentPickerSnapshotOpenViews(this, affectedPaths)
+          : [];
         const regated = await refYamlOfferRevalidateSession(this, session);
         if (!regated.ok) {
           return { handled: true, ok: false, action: "conflict", reason: regated.reason, message: regated.message };
@@ -51268,7 +51443,9 @@ class BobLedgerToolsRefYamlReparentOfferMixin {
     } catch (_) { described = null; }
     if (result && result.refresh === true) {
       try {
-        if (typeof refReparentPickerRefresh === "function") refReparentPickerRefresh(this);
+        if (typeof refReparentPickerRefresh === "function") {
+          await refReparentPickerRefresh(this, result, savedViewSnapshots, path, expectedRelated);
+        }
       } catch (_) {}
       return {
         handled: true,
@@ -260930,6 +261107,8 @@ try {
       refReparentPickerHueFor,
       refReparentPickerPaintRow,
       refReparentPickerSaveViews,
+      refReparentPickerSnapshotOpenViews,
+      refReparentPickerRefreshOpenViews,
       refReparentPickerRelatedPaths,
       refReparentPickerVaultPath,
       refReparentPickerRevalidate,

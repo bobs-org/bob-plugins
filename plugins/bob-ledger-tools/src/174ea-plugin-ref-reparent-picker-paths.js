@@ -111,6 +111,131 @@ async function refReparentPickerSaveViews(plugin, paths) {
   }
 }
 
+// Capture the exact editor state after the affected open notes have been
+// saved and before the disk-based CLI mutation. A later refresh can then
+// update only unchanged buffers and leave edits made while the CLI runs
+// intact.
+function refReparentPickerSnapshotOpenViews(plugin, paths) {
+  try {
+    const wanted = new Set(
+      (Array.isArray(paths) ? paths : []).map((item) => String(item || "").replace(/\\/g, "/")).filter(Boolean),
+    );
+    if (!wanted.size) return [];
+    const workspace = plugin && plugin.app && plugin.app.workspace;
+    if (!workspace) return [];
+    const snapshots = [];
+    const visit = (leaf) => {
+      try {
+        const view = leaf && leaf.view ? leaf.view : leaf;
+        if (!view) return;
+        const type = typeof view.getViewType === "function" ? view.getViewType() : "markdown";
+        if (type !== "markdown") return;
+        const path = view.file && view.file.path ? String(view.file.path).replace(/\\/g, "/") : "";
+        const editor = view.editor;
+        if (!path || !wanted.has(path) || !editor || typeof editor.getValue !== "function") return;
+        let cursor = null;
+        let from = null;
+        let to = null;
+        try { cursor = editor.getCursor(); } catch (_) {}
+        try { from = editor.getCursor("from"); } catch (_) {}
+        try { to = editor.getCursor("to"); } catch (_) {}
+        const scroller = editor.cm && editor.cm.scrollDOM
+          ? editor.cm.scrollDOM
+          : (view.containerEl && typeof view.containerEl.querySelector === "function"
+            ? view.containerEl.querySelector(".cm-scroller")
+            : null);
+        snapshots.push({
+          path,
+          view,
+          text: String(editor.getValue()),
+          cursor,
+          from,
+          to,
+          scrollTop: scroller && Number.isFinite(scroller.scrollTop) ? scroller.scrollTop : null,
+          scrollLeft: scroller && Number.isFinite(scroller.scrollLeft) ? scroller.scrollLeft : null,
+        });
+      } catch (_) {}
+    };
+    if (typeof workspace.iterateAllLeaves === "function") {
+      workspace.iterateAllLeaves(visit);
+    } else if (typeof workspace.getLeavesOfType === "function") {
+      const leaves = workspace.getLeavesOfType("markdown") || [];
+      for (const leaf of leaves) visit(leaf);
+    }
+    return snapshots;
+  } catch (_) {
+    return [];
+  }
+}
+
+// Refresh saved task/reference panes after bob reports an apply. The
+// pre-write snapshot is a guard against replacing edits made while the CLI
+// was running; a pane already refreshed by Obsidian's file watcher is also
+// accepted when it matches disk exactly.
+async function refReparentPickerRefreshOpenViews(plugin, paths, snapshots) {
+  const result = { updated: 0, conflicts: [], failures: [] };
+  try {
+    const wanted = new Set(
+      (Array.isArray(paths) ? paths : []).map((item) => String(item || "").replace(/\\/g, "/")).filter(Boolean),
+    );
+    const rows = Array.isArray(snapshots) ? snapshots : [];
+    if (!wanted.size || !rows.length) return result;
+    const vault = plugin && plugin.app && plugin.app.vault;
+    if (!vault || typeof vault.read !== "function" || typeof vault.getAbstractFileByPath !== "function") return result;
+    for (const snapshot of rows) {
+      try {
+        const path = String(snapshot && snapshot.path || "").replace(/\\/g, "/");
+        const view = snapshot && snapshot.view;
+        if (!wanted.has(path) || !view || !view.file || String(view.file.path || "").replace(/\\/g, "/") !== path) continue;
+        const editor = view.editor;
+        if (!editor || typeof editor.getValue !== "function") continue;
+        const file = vault.getAbstractFileByPath(path);
+        if (!file) {
+          result.failures.push(path);
+          continue;
+        }
+        const diskText = await vault.read(file);
+        const currentText = String(editor.getValue());
+        if (currentText === diskText) continue;
+        if (currentText !== snapshot.text) {
+          result.conflicts.push(path);
+          continue;
+        }
+        if (typeof view.setViewData === "function") {
+          await view.setViewData(diskText, false);
+        } else if (typeof editor.setValue === "function") {
+          editor.setValue(diskText);
+        } else {
+          result.failures.push(path);
+          continue;
+        }
+        const refreshedEditor = view.editor || editor;
+        try {
+          if (snapshot.from && snapshot.to && typeof refreshedEditor.setSelection === "function") {
+            refreshedEditor.setSelection(snapshot.from, snapshot.to);
+          } else if (snapshot.cursor && typeof refreshedEditor.setCursor === "function") {
+            refreshedEditor.setCursor(snapshot.cursor);
+          }
+        } catch (_) {}
+        try {
+          const scroller = refreshedEditor.cm && refreshedEditor.cm.scrollDOM
+            ? refreshedEditor.cm.scrollDOM
+            : (view.containerEl && typeof view.containerEl.querySelector === "function"
+              ? view.containerEl.querySelector(".cm-scroller")
+              : null);
+          if (scroller && snapshot.scrollTop != null) scroller.scrollTop = snapshot.scrollTop;
+          if (scroller && snapshot.scrollLeft != null) scroller.scrollLeft = snapshot.scrollLeft;
+        } catch (_) {}
+        result.updated += 1;
+      } catch (_) {
+        const path = String(snapshot && snapshot.path || "");
+        if (path) result.failures.push(path);
+      }
+    }
+  } catch (_) {}
+  return result;
+}
+
 // Normalize a task endpoint to an actual vault path: live destinations are
 // routes (`sase_blog`), archived endpoints are full Markdown paths. Uses
 // the real `ref reparent` report shape (`src/native/highlights_ref/

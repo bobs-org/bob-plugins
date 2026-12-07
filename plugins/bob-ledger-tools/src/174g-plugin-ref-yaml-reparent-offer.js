@@ -122,9 +122,10 @@ class RefYamlReparentOfferModal extends RefYamlReparentOfferModalBase {
         ? (session.decision.hint || refYamlOfferHint())
         : "Esc put back");
       const actions = host.createDiv({ cls: "bob-ref-yaml-offer-actions" });
+      let moveButton = null;
       if (session.decision.executable === true) {
-        const move = actions.createEl("button", { cls: "mod-cta", text: "Move", attr: { type: "button" } });
-        move.addEventListener("click", () => { void this.commitMove(); });
+        moveButton = actions.createEl("button", { cls: "mod-cta", text: "Move", attr: { type: "button" } });
+        moveButton.addEventListener("click", () => { void this.commitMove(); });
       }
       const putBack = actions.createEl("button", { text: "Put back", attr: { type: "button" } });
       putBack.addEventListener("click", () => this.queuePutBack());
@@ -132,6 +133,10 @@ class RefYamlReparentOfferModal extends RefYamlReparentOfferModalBase {
       if (keyHost && typeof keyHost.addEventListener === "function") {
         keyHost.addEventListener("keydown", (event) => this.handleKeydown(event));
       }
+      // Enter is the explicit consent gesture advertised by the offer. Put
+      // focus on its Move action so keyboard input reaches this layer even
+      // when the Props Source button that opened it was removed.
+      try { if (moveButton && typeof moveButton.focus === "function") moveButton.focus(); } catch (_) {}
     }
     this.paintReason();
   }
@@ -604,17 +609,34 @@ class BobLedgerToolsRefYamlReparentOfferMixin {
         }
       }
     } catch (_) {}
-    // Save open views on the reference before the disk-based CLI move.
-    // Production workspaces enumerate leaves via iterateAllLeaves; the
-    // unit harness lacks it and Done already saved the reference, so skip
-    // there. The picker path always saves via the same helper.
+    // Save the reference and both residence notes before the disk-based
+    // CLI move. Production workspaces enumerate leaves via iterateAllLeaves;
+    // the unit harness lacks it and Done already saved the reference, so
+    // skip there. The picker path saves through the same helper.
+    let savedViewSnapshots = [];
+    let expectedRelated = null;
     try {
       const workspace = this && this.app && this.app.workspace;
       if (typeof refReparentPickerSaveViews === "function" && workspace && typeof workspace.iterateAllLeaves === "function") {
-        const saved = await refReparentPickerSaveViews(this, [path]);
+        expectedRelated = {
+          reference: {
+            path,
+            task: {
+              from: session.decision && session.decision.original && session.decision.original.route,
+              to: route,
+            },
+          },
+        };
+        const affectedPaths = typeof refReparentPickerRelatedPaths === "function"
+          ? refReparentPickerRelatedPaths(path, expectedRelated)
+          : [path];
+        const saved = await refReparentPickerSaveViews(this, affectedPaths);
         if (!saved || saved.ok !== true) {
           return { handled: true, ok: false, keepOpen: true, action: "conflict", reason: saved ? saved.code : "save-failed", message: (saved && saved.message) || "Open notes could not be saved; save them and try again." };
         }
+        savedViewSnapshots = typeof refReparentPickerSnapshotOpenViews === "function"
+          ? refReparentPickerSnapshotOpenViews(this, affectedPaths)
+          : [];
         const regated = await refYamlOfferRevalidateSession(this, session);
         if (!regated.ok) {
           return { handled: true, ok: false, action: "conflict", reason: regated.reason, message: regated.message };
@@ -633,7 +655,9 @@ class BobLedgerToolsRefYamlReparentOfferMixin {
     } catch (_) { described = null; }
     if (result && result.refresh === true) {
       try {
-        if (typeof refReparentPickerRefresh === "function") refReparentPickerRefresh(this);
+        if (typeof refReparentPickerRefresh === "function") {
+          await refReparentPickerRefresh(this, result, savedViewSnapshots, path, expectedRelated);
+        }
       } catch (_) {}
       return {
         handled: true,

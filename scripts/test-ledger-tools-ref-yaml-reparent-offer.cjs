@@ -47,6 +47,16 @@ function collectText(node) {
   return `${own}${kids}`;
 }
 
+function findByClass(node, name) {
+  if (!node) return null;
+  if (Array.isArray(node.classes) && node.classes.includes(name)) return node;
+  for (const kid of node.children || []) {
+    const found = findByClass(kid, name);
+    if (found) return found;
+  }
+  return null;
+}
+
 function noteSource(overrides = {}) {
   const parent = Object.prototype.hasOwnProperty.call(overrides, "parent")
     ? overrides.parent
@@ -316,6 +326,7 @@ test("Done offer Enter moves and never YAML-rolls an applied result", async () =
   const modal = plugin.refYamlOfferActive;
   assert.ok(modal && modal.offerOpen);
   assert.match(collectText(modal.contentEl), /sase_blog/);
+  assert.equal(findByClass(modal.contentEl, "mod-cta")?.focused, true, "Enter targets the explicit Move action");
   pressKey(modal, "Enter");
   const result = await pending;
   assert.equal(result.action, "moved");

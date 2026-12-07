@@ -244,7 +244,28 @@ function refReparentPickerRevalidate(plugin, session) {
 
 // Refresh visible reference/task/property data after any reported apply.
 // Best-effort and guarded: every path is optional.
-function refReparentPickerRefresh(plugin) {
+async function refReparentPickerRefresh(plugin, result, snapshots, notePath, previewResult) {
+  let viewRefresh = { updated: 0, conflicts: [], failures: [] };
+  try {
+    if (typeof refReparentPickerRefreshOpenViews === "function") {
+      const paths = new Set();
+      const candidates = [result, previewResult].filter((value) => value && typeof value === "object");
+      for (const candidate of candidates) {
+        const sourcePath = notePath || candidate.notePath || "";
+        if (typeof refReparentPickerRelatedPaths !== "function") {
+          if (sourcePath) paths.add(String(sourcePath));
+          continue;
+        }
+        for (const path of refReparentPickerRelatedPaths(sourcePath, candidate)) paths.add(path);
+      }
+      viewRefresh = await refReparentPickerRefreshOpenViews(plugin, [...paths], snapshots);
+      if ((viewRefresh.conflicts && viewRefresh.conflicts.length) || (viewRefresh.failures && viewRefresh.failures.length)) {
+        try {
+          if (typeof Notice !== "undefined") new Notice("A note changed during the move or could not refresh; close and reopen it to see the saved result.");
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
   try {
     if (plugin && typeof plugin.propertyEditorRefreshDrawers === "function") plugin.propertyEditorRefreshDrawers();
   } catch (_) {}
@@ -263,6 +284,7 @@ function refReparentPickerRefresh(plugin) {
     // panes to reload from the updated source/destination notes.
     if (plugin && typeof plugin.schedulePlanBlockRerender === "function") plugin.schedulePlanBlockRerender();
   } catch (_) {}
+  return viewRefresh;
 }
 
 // --- Session: the shared controller behind every entry point ---
@@ -762,13 +784,17 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
         this.announce(prechecked.message);
         return false;
       }
-      const saved = await refReparentPickerSaveViews(plugin, refReparentPickerRelatedPaths(session.notePath, session.previewState.result));
+      const affectedPaths = refReparentPickerRelatedPaths(session.notePath, session.previewState.result);
+      const saved = await refReparentPickerSaveViews(plugin, affectedPaths);
       // A close while saving cancels before any CLI write starts.
       if (session.closed) return false;
       if (!saved || saved.ok !== true) {
         this.announce((saved && saved.message) || "Open notes could not be saved; save them and try again.");
         return false;
       }
+      const savedViewSnapshots = typeof refReparentPickerSnapshotOpenViews === "function"
+        ? refReparentPickerSnapshotOpenViews(plugin, affectedPaths)
+        : [];
       // Revalidate identity, parent, route, generation, capability and
       // preview after the awaited saves: a changed source or selection
       // needs a fresh preview, never the old choice.
@@ -814,7 +840,9 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
       this.announce(described ? described.toast : "The move finished.");
       if (wasClosed) {
         try {
-          if (result && result.refresh === true) refReparentPickerRefresh(plugin);
+          if (result && result.refresh === true) {
+            await refReparentPickerRefresh(plugin, result, savedViewSnapshots, session.notePath, session.previewState.result);
+          }
         } catch (_) {}
         if (result && result.refresh === true) session.committed = true;
         const done = session.onDone;
@@ -833,7 +861,7 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
         return false;
       }
       try {
-        refReparentPickerRefresh(plugin);
+        await refReparentPickerRefresh(plugin, result, savedViewSnapshots, session.notePath, session.previewState.result);
       } catch (_) {}
       session.committed = true;
       const done = session.onDone;

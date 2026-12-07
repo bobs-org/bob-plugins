@@ -576,8 +576,16 @@ const flows = {
     await waitForDisk(ctx, "bob.md", (text) => !text.includes("^ref-live-bob"), "YAML Enter removes reading task from Bob");
     await waitForDisk(ctx, ref, (text) => /parent:\s*"\[\[sase\]\]"/.test(text), "YAML Enter persists new reference parent");
     await until(async () => {
-      const state = await client.evaluate(`({ offerOpen: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refYamlOfferActive?.offerOpen), modal: app.plugins.plugins["bob-ledger-tools"]?.propertyEditorModal || null })`);
-      return !state.offerOpen && state.modal?.isOpen === true && state.modal.filePath === ref ? state : null;
+      const state = await client.evaluate(`(() => {
+        const plugin = app.plugins.plugins["bob-ledger-tools"];
+        const modal = plugin?.propertyEditorModal;
+        return {
+          offerOpen: Boolean(plugin?.refYamlOfferActive?.offerOpen),
+          modalOpen: modal?.isOpen === true,
+          modalPath: modal?.filePath || "",
+        };
+      })()`);
+      return !state.offerOpen && state.modalOpen && state.modalPath === ref ? state : null;
     }, "Ref Card reopens after accepted YAML move", 20000, 100);
     const acceptedCalls = reparentCalls(ctx).slice(initialCalls);
     if (acceptedCalls.length !== 1) throw new Error(`YAML Enter must invoke exactly one ref reparent, saw ${acceptedCalls.length}`);

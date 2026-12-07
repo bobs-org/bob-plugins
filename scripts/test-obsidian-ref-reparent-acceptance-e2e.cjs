@@ -36,6 +36,9 @@ test("reparent flows cover every required gesture without stubbing the move", ()
   assert.match(source, /await closePropertyEditor\(client, `previous Ref Card closes before/);
   assert.match(source, /Ref Card reopens after accepted YAML move/);
   assert.match(source, /Ref Card reopens after \$\{gesture\} put-back/);
+  assert.match(yamlFlow, /modalOpen: modal\?\.isOpen === true/);
+  assert.match(yamlFlow, /modalPath: modal\?\.filePath \|\| ""/);
+  assert.doesNotMatch(yamlFlow, /modal:\s*plugin\?\.propertyEditorModal/);
   assert.match(source, /function liveReparentCalls\(ctx, rows = startedCalls\(ctx\)\) \{[\s\S]*?filter\(\(row\) => !row\.args\.includes\("-d"\)\)/);
   const delayedStart = source.indexOf('"delayed-apply-dismissal-and-save-conflicts": async');
   const delayedFlow = source.slice(delayedStart);

@@ -18,13 +18,13 @@ test("reparent flows cover every required gesture without stubbing the move", ()
     "yaml-offer-enter-moves-each-dismissal-restores",
   ].sort());
   const source = fs.readFileSync(path.join(__dirname, "obsidian-ref-reparent-acceptance-e2e-flows.cjs"), "utf8");
-  assert.match(source, /Ctrl\+Shift\+-/);
+  assert.match(source, /sendKey\(client, ["']-["'], \{ ctrl: true, shift: true \}\)/);
   assert.match(source, /managed-embed/);
   assert.match(source, /Lives under/);
   assert.match(source, /yaml-offer/i);
   assert.match(source, /old-binary|missing-ledger/i);
   assert.match(source, /delayed-apply/i);
-  assert.match(source, /review walk landing on the ordinary task/);
+  assert.match(source, /landOnReviewTask\(client, "\^reparent-ordinary"\)/);
   assert.match(source, /did not park the active review walk/);
   assert.match(source, /visibleItems/);
   assert.doesNotMatch(source, /stubExecFile|__seedController/i);

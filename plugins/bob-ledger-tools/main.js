@@ -49313,7 +49313,16 @@ function refReparentPickerRefresh(plugin) {
     if (plugin && typeof plugin.scheduleRefNoteCardRefresh === "function") plugin.scheduleRefNoteCardRefresh();
   } catch (_) {}
   try {
-    if (plugin && typeof plugin.apiBurstRefresh === "function") plugin.apiBurstRefresh();
+    const workspace = plugin && plugin.app && plugin.app.workspace;
+    if (workspace && typeof workspace.trigger === "function" && typeof TODAY_RELOAD_EVENT === "string") {
+      workspace.trigger(TODAY_RELOAD_EVENT);
+    }
+  } catch (_) {}
+  try {
+    // This existing refresh fans out through the plan-block lane to ready
+    // and dashboard lane badges. The Tasks event above asks open task query
+    // panes to reload from the updated source/destination notes.
+    if (plugin && typeof plugin.schedulePlanBlockRerender === "function") plugin.schedulePlanBlockRerender();
   } catch (_) {}
 }
 

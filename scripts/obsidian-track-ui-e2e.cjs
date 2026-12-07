@@ -244,8 +244,25 @@ function selfTest() {
   if (lib.parseArgs(["--theme", "obsidian"]).theme !== "dark") throw new Error("--theme obsidian must select the dark base");
   if (lib.themeAppearance("dark").theme !== "obsidian") throw new Error("dark appearance must use the obsidian base");
   if (lib.themeAppearance("light").theme !== "moonstone") throw new Error("light appearance must use the moonstone base");
-  if (!["baseline", "mounts", "ownership", "floor", "acceptance"].every((suite) => lib.isImplementedSuite(suite))) {
-    throw new Error("baseline, mounts, ownership, floor, and acceptance suites must all be implemented");
+  if (!["baseline", "mounts", "ownership", "floor", "acceptance", "look"].every((suite) => lib.isImplementedSuite(suite))) {
+    throw new Error("baseline, mounts, ownership, floor, acceptance, and look suites must all be implemented");
+  }
+  const lookNotes = lib.fixtureNotes({ look: true });
+  for (const name of lib.requiredNoteNames({ look: true })) {
+    if (!lookNotes[name] || !String(lookNotes[name]).trim()) throw new Error(`missing look fixture note ${name}`);
+  }
+  if (!lookNotes["ledger.md"].includes("numbered: true")) throw new Error("look ledger status must opt into numbering");
+  if (!lookNotes["nested.md"].includes("numbered: true")) throw new Error("look nested section must opt into numbering");
+  if (acceptanceNotes["ledger.md"].includes("numbered: true")) throw new Error("acceptance ledger must stay unnumbered");
+  if (acceptanceNotes["nested.md"].includes("numbered: true")) throw new Error("acceptance nested must stay unnumbered");
+  const syncedSample = [
+    "---", 'type: "[[track]]"', "section_numbers: true", "---", "",
+    "## 1. One", "", "[[records/one|↗ Record]]", "",
+    "## Plain", "", "[[records/two|↗ Record]]", "",
+  ].join("\n");
+  const syncedCounts = lib.countSyncedNumberedHeadings(syncedSample);
+  if (syncedCounts.count !== 1 || syncedCounts.records !== 1 || syncedCounts.sections !== 0) {
+    throw new Error(`synced numbering counter must count real headings: ${JSON.stringify(syncedCounts)}`);
   }
   if (lib.suitesFor("all").join(",") !== "baseline,mounts,ownership,floor,acceptance,look") throw new Error("all must expand to every suite in order");
   if (lib.suitesFor("ownership").join(",") !== "ownership" || lib.suitesFor("nope").length !== 0) {
@@ -1083,7 +1100,8 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   const bobConfigDir = path.join(configDir, "bob");
   fs.mkdirSync(bobConfigDir, { recursive: true });
   const acceptanceFixture = suiteName === lib.ACCEPTANCE_SUITE || suiteName === lib.LOOK_SUITE;
-  buildTrackFixture(vaultDir, { floor: suiteName === "floor", acceptance: acceptanceFixture, theme: args.theme });
+  const lookFixture = suiteName === lib.LOOK_SUITE;
+  buildTrackFixture(vaultDir, { floor: suiteName === "floor", acceptance: acceptanceFixture, look: lookFixture, theme: args.theme });
   const bobConfigPath = path.join(bobConfigDir, "config.yml");
   if (suiteName === "floor") {
     fs.writeFileSync(bobConfigPath, [
@@ -1144,6 +1162,17 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
   if (!caps.includes("album_tracks_v1")) {
     throw new Error("bob binary does not report album_tracks_v1; rebuild from bob-cli master");
   }
+  if (lookFixture && !caps.includes("album_track_numbers_v1")) {
+    const reason = "unrun: bob binary does not report album_track_numbers_v1; rebuild bob from bob-cli master for the look suite";
+    if (writeReport && args.report) {
+      fs.writeFileSync(args.report, JSON.stringify({
+        suite: suiteName, pass: false, unrun: true, reason, executable, realBob: bobBin,
+        plugin: pluginBuildIdentity(), capabilities: caps, checks: [], failures: ["album_track_numbers_v1"],
+        screenshots: [], probes: {},
+      }, null, 2));
+    }
+    fail(reason, 2);
+  }
   const likedRel = "eat/tracks/status/liked.md";
   const likedAbs = path.join(vaultDir, likedRel);
   const archivedAbs = path.join(vaultDir, "eat/tracks/status/archived.md");
@@ -1171,12 +1200,32 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
     numberedFixtureCount = numbered.count;
     fs.writeFileSync(likedAbs, likedBody);
   } else if (suiteName === lib.LOOK_SUITE) {
-    const leaf = lib.numberedLeafTrackFixture(fs.readFileSync(ledgerAbs, "utf8"));
-    fs.writeFileSync(ledgerAbs, leaf.source);
-    const chapter = lib.numberedChapterTrackFixture(fs.readFileSync(nestedRootAbs, "utf8"));
-    fs.writeFileSync(nestedRootAbs, chapter.source);
-    numberedFixtureCount = leaf.count;
-    numberedChapterCounts = { count: chapter.count, sections: chapter.sectionCount, records: chapter.recordCount };
+    const leafBody = fs.readFileSync(ledgerAbs, "utf8");
+    const chapterBody = fs.readFileSync(nestedRootAbs, "utf8");
+    for (const [label, body] of [["leaf", leafBody], ["chapter", chapterBody]]) {
+      if (!/^section_numbers:\s*true\s*$/m.test(body)) {
+        throw new Error(`${label} track misses section_numbers: true; the look suite needs real numbered sync`);
+      }
+      const headed = lib.assertTrackHead(body);
+      if (!headed.ok) throw new Error(`${label} track head rejected: ${headed.reason}`);
+      if (!lib.hasTrackTrailer(body)) throw new Error(`${label} track misses the writer trailer`);
+    }
+    const leafCounts = lib.countSyncedNumberedHeadings(leafBody);
+    const chapterCounts = lib.countSyncedNumberedHeadings(chapterBody);
+    if (!leafCounts.count || leafCounts.sections !== 0 || !leafCounts.records) {
+      throw new Error(`leaf track needs numbered records without sections: ${JSON.stringify(leafCounts)}`);
+    }
+    if (!chapterCounts.count || !chapterCounts.sections || !chapterCounts.records) {
+      throw new Error(`chapter track needs numbered sections and records: ${JSON.stringify(chapterCounts)}`);
+    }
+    numberedFixtureCount = leafCounts.count;
+    numberedChapterCounts = {
+      count: chapterCounts.count,
+      sections: chapterCounts.sections,
+      records: chapterCounts.records,
+      headings: chapterCounts.headings,
+      leafHeadings: leafCounts.headings,
+    };
   }
   const headCheck = lib.assertTrackHead(likedBody);
   if (!headCheck.ok) throw new Error(`generated track head rejected: ${headCheck.reason}`);
@@ -1313,6 +1362,8 @@ async function runTrackSuite(args, suiteName = args.suite, options = {}) {
       await look.runTrackCardLookScenario({
         client, record, report, vaultDir, beforeHashes, outDir,
         h: { openNote, waitFor, capturePage, setViewport, sleep, hashNotes },
+        expectedChapterTokens: numberedChapterCounts?.count || 0,
+        expectedChapterHeadings: numberedChapterCounts?.headings || 0,
       });
     } else {
     // View order one: Reading first, then Live Preview.

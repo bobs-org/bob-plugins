@@ -265,9 +265,12 @@ The card recognizes numbered headings only when the generated track page has
 `section_numbers: true` in its frontmatter. It removes at most one leading
 section token from record and subtrack titles used by open-record links, the
 Edit Guard, and the Records cabinet. The token follows Prose's heading grammar:
-`1.`, `1.2`, or `1.2.3`. A title that starts with an escaped token such as
-`1\. Introduction` is shown as `1. Introduction` after the page number is
-removed.
+`1.`, `1.2`, or `1.2.3`. De-numbering undoes bob's one-backslash escape for any
+token-shaped title: after the page number is removed, `1\. Introduction`
+recovers `1. Introduction`, `1\.5 million users` recovers `1.5 million users`,
+and `1\.16.0 changelog` recovers `1.16.0 changelog`. Titles such as `1\.x`,
+`30 Burger`, and `2024 taxes` stay untouched, as does every title on an
+unnumbered page.
 
 The classifier uses bob's generated metadata line: a column-zero link to a path
 under `/tracks/` marks a section; a `↗` link to a record marks a record. Other
@@ -325,10 +328,14 @@ writes one combined report:
   and 200% zoom without horizontal overflow; a keyboard-only cabinet toggle;
   and unchanged vault bytes.
 - `look`: a numbered leaf with 88 records and a numbered nested chapter in
-  light and dark themes. It checks Reading and Live Preview token styles, the
-  wide hanging gutter, narrow and print inline fallbacks, the Records cabinet
-  number column, 200% zoom clipping, plugin-unload cleanup, and unchanged
-  vault bytes. Run both themes with `npm run test:e2e:track-card-look`.
+  light and dark themes, both built by real `numbered: true` sync (the ledger
+  `status` field and the nested `section` field) so the pages stay exactly as
+  `bob albums sync` wrote them. It needs a bob reporting
+  `album_track_numbers_v1`, otherwise the suite reports unrun. It checks Reading
+  and Live Preview token styles, the wide hanging gutter, narrow and print
+  inline fallbacks, the Records cabinet number column, 200% zoom clipping,
+  plugin-unload cleanup, and unchanged vault bytes. Run both themes with
+  `npm run test:e2e:track-card-look`.
 
 ```sh
 BOB_BIN="$(command -v bob)" xvfb-run -a node --experimental-websocket \

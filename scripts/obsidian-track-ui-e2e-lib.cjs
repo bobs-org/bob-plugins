@@ -163,7 +163,8 @@ function trackRecordNote({ album, type, title, fields, created, body }) {
 // Acceptance albums: the representative track set the acceptance matrix runs
 // over. A long walk line, an emoji-less album, a 16-choice field, and an
 // 88-record track. Sparse choices double as extra empty-track coverage.
-function acceptanceNotes() {
+function acceptanceNotes(options = {}) {
+  const look = options?.look === true;
   const notes = {
     "saga.md": albumNote({
       parent: "body",
@@ -205,7 +206,9 @@ function acceptanceNotes() {
       emoji: "🧾",
       tracks: "[status]",
       fields: {
-        status: "{required: true, values: {cleared: Cleared, pending: Pending}}",
+        status: look
+          ? "{required: true, numbered: true, values: {cleared: Cleared, pending: Pending}}"
+          : "{required: true, values: {cleared: Cleared, pending: Pending}}",
       },
     }),
     "nested.md": albumNote({
@@ -216,7 +219,9 @@ function acceptanceNotes() {
       emoji: "📚",
       tracks: "[section]",
       fields: {
-        section: `{required: true, values: {root: {label: "📚 Root chapter", description: "The spine of the book."}, branch: {label: "📘 Branch chapter", parent: root, description: "A mid-level chapter."}, peer: {label: "📗 Peer chapter", parent: root}, deep: {label: "🧭 Deep section", parent: branch, description: "The nested leaf."}, empty: {label: "🫙 Empty stub", parent: peer}}}`,
+        section: look
+          ? `{required: true, numbered: true, values: {root: {label: "📚 Root chapter", description: "The spine of the book."}, branch: {label: "📘 Branch chapter", parent: root, description: "A mid-level chapter."}, peer: {label: "📗 Peer chapter", parent: root}, deep: {label: "🧭 Deep section", parent: branch, description: "The nested leaf."}, empty: {label: "🫙 Empty stub", parent: peer}}}`
+          : `{required: true, values: {root: {label: "📚 Root chapter", description: "The spine of the book."}, branch: {label: "📘 Branch chapter", parent: root, description: "A mid-level chapter."}, peer: {label: "📗 Peer chapter", parent: root}, deep: {label: "🧭 Deep section", parent: branch, description: "The nested leaf."}, empty: {label: "🫙 Empty stub", parent: peer}}}`,
       },
     }),
   };
@@ -254,6 +259,7 @@ function acceptanceNoteNames() {
 function fixtureNotes(options = {}) {
   const floor = options?.floor === true;
   const acceptance = options?.acceptance === true;
+  const look = options?.look === true;
   const featured = "A long, carefully chosen featured value that is rendered as a quote directly beneath this record's generated metadata line for Track Card styling acceptance.";
   const notes = {
     "area.md": '---\nparent: "[[type]]"\n---\n\n# Area\n',
@@ -304,7 +310,7 @@ function fixtureNotes(options = {}) {
     }),
     "play/g-one.md": playRecordNote({ title: "G One", turn: "first", mode: "solo", ...(floor ? { difficulty: "easy" } : {}) }),
     "play/g-two.md": playRecordNote({ title: "G Two", turn: "second", mode: "solo", ...(floor ? { difficulty: "hard" } : {}) }),
-    ...(acceptance ? acceptanceNotes() : {}),
+    ...((acceptance || look) ? acceptanceNotes({ look }) : {}),
   };
   if (floor) {
     notes["quiet.md"] = albumNote({
@@ -323,7 +329,7 @@ function fixtureNotes(options = {}) {
 function requiredNoteNames(options = {}) {
   const names = ["area.md", "type.md", "body.md", "eat.md", "eat/a-one.md", "eat/a-two.md", "eat/a-three.md", "eat/b-one.md", "play.md", "play/g-one.md", "play/g-two.md"];
   if (options?.floor === true) names.push("quiet.md", "quiet/q-one.md");
-  if (options?.acceptance === true) names.push(...acceptanceNoteNames());
+  if (options?.acceptance === true || options?.look === true) names.push(...acceptanceNoteNames());
   return names;
 }
 
@@ -392,6 +398,40 @@ function numberedChapterTrackFixture(markdown) {
   const recordCount = headings.filter((heading) => heading.kind === "record" && !(hasSections && heading.level === 2)).length;
   if (!count || !sectionCount || !recordCount) throw new Error("numbered chapter fixture needs section and record headings");
   return { source: lines.join("\n"), count, sectionCount, recordCount };
+}
+
+// Count already-numbered section and record headings in real `bob albums sync`
+// bytes. The look suite stays on the writer's own pages, so this replaces the
+// hand-numbering fixtures: it proves the synced pages carry `section_numbers`
+// numbering without rewriting them.
+function countSyncedNumberedHeadings(markdown) {
+  const lines = String(markdown || "").split(/\r?\n/);
+  const token = /^(\d{1,3}\.|\d{1,3}(?:\.\d{1,3})+\.?)(?:[ \t]+|$)/;
+  let count = 0;
+  let sections = 0;
+  let records = 0;
+  let headings = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^(#{2,6})\s+(.+)$/.exec(lines[index]);
+    if (!match) continue;
+    headings += 1;
+    if (!token.test(match[2])) continue;
+    const meta = lines[index + 2] || "";
+    const first = /\[\[([^\]]+)\]\]/.exec(meta);
+    if (!first) continue;
+    const inside = String(first[1] || "");
+    const pipe = inside.indexOf("|");
+    const target = pipe < 0 ? inside.trim() : inside.slice(0, pipe).trim();
+    const alias = pipe < 0 ? "" : inside.slice(pipe + 1).trim();
+    if (/\/tracks\//i.test(target)) {
+      count += 1;
+      sections += 1;
+    } else if (/^↗(?:\s|$)/u.test(alias)) {
+      count += 1;
+      records += 1;
+    }
+  }
+  return { count, sections, records, headings };
 }
 
 function assertHasCallout(content, callout) {
@@ -793,6 +833,7 @@ module.exports = {
   requiredNoteNames,
   numberedLeafTrackFixture,
   numberedChapterTrackFixture,
+  countSyncedNumberedHeadings,
   assertHasCallout,
   assertTrackHead,
   assertListShape,

@@ -140203,7 +140203,9 @@ function trackCardDenumber(text) {
     let title = String(text || "").trim();
     const match = TRACK_CARD_SECTION_NUMBER.exec(title);
     if (match) title = title.slice(match[0].length);
-    return title.replace(/^(\d{1,3})\\\.(?=[ \t]|$)/, "$1.");
+    const candidate = title.replace(/^(\d{1,3})\\\./, "$1.");
+    if (candidate !== title && TRACK_CARD_SECTION_NUMBER.exec(candidate)) return candidate;
+    return title;
   } catch (_) {
     return String(text || "").trim();
   }

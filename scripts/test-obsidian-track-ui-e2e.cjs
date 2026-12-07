@@ -124,6 +124,23 @@ test("every suite is implemented and the default run executes all of them in ord
   assert.equal(lib.resolveBobBin({ BOB_BIN: " /x/bob " }), "/x/bob");
 });
 
+test("look fixtures come from real numbered sync instead of hand numbering", () => {
+  const lookNotes = lib.fixtureNotes({ look: true });
+  for (const name of lib.requiredNoteNames({ look: true })) assert.ok(lookNotes[name], name);
+  assert.match(lookNotes["ledger.md"], /numbered: true/);
+  assert.match(lookNotes["nested.md"], /numbered: true/);
+  const plain = lib.fixtureNotes({ acceptance: true });
+  assert.ok(!plain["ledger.md"].includes("numbered: true"));
+  assert.ok(!plain["nested.md"].includes("numbered: true"));
+  const synced = [
+    "---", 'type: "[[track]]"', "section_numbers: true", "---", "",
+    "## 1. One", "", "[[records/one|↗ Record]]", "",
+    "## 1. Branch", "", "[[album/tracks/section/root/branch|↓ Section]]", "",
+    "## Plain", "", "[[records/two|↗ Record]]", "",
+  ].join("\n");
+  assert.deepEqual(lib.countSyncedNumberedHeadings(synced), { count: 2, sections: 1, records: 1, headings: 3 });
+});
+
 test("numbered chapter look fixture preserves the generated section/record classifier shape", () => {
   const source = [
     "---", 'type: "[[track]]"', "---", "",

@@ -855,6 +855,10 @@ test("numbered member rows use the strict metadata classifier and prose token gr
   assert.equal(H.trackCardStrictHeadingKind(headings[3], headings, links), "body");
   assert.equal(rows[2].linkText, "records/intro#1. Introduction");
   assert.equal(H.trackCardDenumber("1. 1\\. Introduction"), "1. Introduction");
+  assert.equal(H.trackCardDenumber("3. 1\\.5 million users"), "1.5 million users");
+  assert.equal(H.trackCardDenumber("1\\.5 million users"), "1.5 million users");
+  assert.equal(H.trackCardDenumber("2.1 1\\.16.0 changelog"), "1.16.0 changelog");
+  assert.equal(H.trackCardDenumber("1\\.x"), "1\\.x");
   assert.equal(H.trackCardDenumber("30 Burger"), "30 Burger");
   assert.equal(H.trackCardDenumber("2024 taxes"), "2024 taxes");
 

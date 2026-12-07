@@ -93,7 +93,15 @@ async function tapKey(client, parts) {
 }
 
 function brief(value) {
-  return JSON.stringify(value).slice(0, 900);
+  try {
+    return String(JSON.stringify(value) ?? "").slice(0, 900);
+  } catch (_) {
+    try {
+      return String(value).slice(0, 900);
+    } catch (_) {
+      return "";
+    }
+  }
 }
 
 async function runAcceptanceScenario({ client, record, report, vaultDir, beforeHashes, outDir, h }) {
@@ -272,11 +280,30 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
     const view = app?.workspace?.activeLeaf?.view || null;
     const path = ${JSON.stringify(LIKED)};
     const cache = view?.file ? app.metadataCache.getFileCache(view.file) : null;
-    const heading = (cache?.headings || []).find((item) => item.level === 2 && /^1\\. /.test(item.heading || ""));
-    if (!plugin || !view?.editor || !heading) return { ok: false, reason: "numbered record heading unavailable" };
+    const heading = (cache?.headings || []).find((item) => item.level === 2 && /^\\d{1,3}\\. A One$/.test(item.heading || ""));
+    if (!plugin || !view?.editor || !heading) return {
+      ok: false,
+      reason: "numbered record heading unavailable",
+      diag: {
+        hasPlugin: Boolean(plugin),
+        hasEditor: Boolean(view?.editor),
+        mode: typeof view?.getMode === "function" ? view.getMode() : null,
+        sourceMode: view?.sourceMode === true,
+        path: view?.file?.path || null,
+        cacheNull: cache == null,
+        headings: (cache?.headings || []).map((item) => ({ level: item.level, heading: item.heading })),
+      },
+    };
     view.editor.setCursor({ line: heading.position.start.line, ch: 3 });
     await new Promise((resolve) => setTimeout(resolve, 80));
-    const notice = plugin.trackCardShowEditNotice({ path, position: null, view: view.editor.cm });
+    let cursor = null;
+    try { cursor = view.editor.getCursor?.() || null; } catch (_) {}
+    let offset = null;
+    try {
+      const cm = view.editor.cm;
+      if (cm?.state?.doc?.line) offset = cm.state.doc.line(heading.position.start.line + 1).from + 3;
+    } catch (_) {}
+    const notice = plugin.trackCardShowEditNotice({ path, position: offset, view: view.editor.cm });
     const guardLabels = Array.from(notice?.noticeEl?.querySelectorAll?.("button") || []).map((button) => button.textContent.trim());
     notice?.hide?.();
     const workspace = app.workspace;
@@ -295,6 +322,8 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
     return {
       ok: true,
       heading: heading.heading,
+      cursor,
+      offset,
       guardLabels,
       target: opened?.[0] || "",
       source: opened?.[1] || "",
@@ -304,7 +333,7 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
   report.probes[`acceptance-numbered-record-${theme}`] = numbered;
   assertCheck(`acceptance-numbered-edit-guard-label-${theme}`,
     numbered?.guardLabels?.[0] === "Open A One",
-    `heading=${numbered?.heading || ""} labels=${brief(numbered?.guardLabels)}`);
+    `heading=${numbered?.heading || ""} labels=${brief(numbered?.guardLabels)} diag=${brief(numbered?.diag)} reason=${numbered?.reason || ""}`);
   assertCheck(`acceptance-numbered-open-record-${theme}`,
     numbered?.target === "eat/a-one#A One" && numbered?.source === LIKED
       && numbered?.openedPath === "eat/a-one.md",

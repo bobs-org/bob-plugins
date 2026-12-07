@@ -380,6 +380,19 @@ test("numbered open-record fragments and guard labels use strict generated headi
   }, "the target used by the Edit Guard is de-numbered too");
 });
 
+test("multi-part escaped titles de-number to their exact source title", () => {
+  const headings = [
+    { heading: "1.1 1\\.5 million users", level: 3, position: { start: { line: 4 } } },
+  ];
+  const links = [
+    { link: "records/million", displayText: "↗ Record", position: { start: { line: 6, col: 0 } } },
+  ];
+  const numbered = { section_numbers: true };
+  assert.deepEqual(H.trackCardOpenRecordTarget(headings, links, 5, numbered), {
+    linkText: "records/million#1.5 million users", label: "1.5 million users", heading: "1.5 million users", sourceLevel: 2,
+  });
+});
+
 test("the open-record command falls back to the first record outside any section", async () => {
   const plugin = pluginObject();
   const file = { path: TRACK_PATH };

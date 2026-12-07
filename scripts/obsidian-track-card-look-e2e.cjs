@@ -50,6 +50,17 @@ const LOOK_PROBE = `(() => {
   };
 })()`;
 
+const SETTLE_PROBE = `(() => {
+  const view = window.app?.workspace?.activeLeaf?.view || null;
+  const root = view?.containerEl || document;
+  return {
+    path: view?.file?.path || "",
+    mode: typeof view?.getMode === "function" ? view.getMode() : "",
+    sourceMode: view?.sourceMode === true,
+    count: root.querySelectorAll(".bob-track-secno").length,
+  };
+})()`;
+
 const CABINET_PROBE = `(() => {
   const view = window.app?.workspace?.activeLeaf?.view || null;
   const root = view?.containerEl || document;
@@ -72,10 +83,22 @@ const CABINET_PROBE = `(() => {
   };
 })()`;
 
-function brief(value) { return JSON.stringify(value).slice(0, 900); }
+function brief(value) {
+  try {
+    return String(JSON.stringify(value) ?? "").slice(0, 900);
+  } catch (_) {
+    try {
+      return String(value).slice(0, 900);
+    } catch (_) {
+      return "";
+    }
+  }
+}
 
-async function runTrackCardLookScenario({ client, record, report, outDir, h }) {
+async function runTrackCardLookScenario({ client, record, report, outDir, h, expectedChapterTokens = 0, expectedChapterHeadings = 0 }) {
   const theme = report.theme || "light";
+  const chapterTokens = Number(expectedChapterTokens) > 0 ? Number(expectedChapterTokens) : 1;
+  const chapterHeadings = Number(expectedChapterHeadings) > 0 ? Number(expectedChapterHeadings) : 1;
   const assertCheck = (name, ok, detail) => {
     record(name, ok, detail);
     if (!ok) throw new Error(`${name}: ${detail}`);
@@ -85,16 +108,104 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h }) {
     await h.capturePage(client, file);
     report.screenshots.push(file);
   };
-  const open = async (file, mode, name) => {
-    const result = await h.openNote(client, file, mode);
-    assertCheck(`${name}-open`, result?.ok === true, brief(result));
+  const scrollPreview = async (toBottom) => {
+    await client.evaluate(`(() => {
+      const view = window.app?.workspace?.activeLeaf?.view || null;
+      const scroller = view?.previewMode?.containerEl?.querySelector?.(".markdown-preview-view")
+        || view?.containerEl?.querySelector?.(".markdown-preview-view") || null;
+      if (scroller) scroller.scrollTop = ${toBottom ? "scroller.scrollHeight" : "0"};
+      return Boolean(scroller);
+    })()`).catch(() => false);
+  };
+  const settle = async (file, mode, name, minCount = 1, stable = 8) => {
     const expectedMode = mode === "preview" ? "preview" : "source";
-    const probe = await h.waitFor(client, LOOK_PROBE, (value) =>
-      value?.path === file && value.mode === expectedMode && value.count > 0
-      && (mode !== "live" || value.sourceMode === false), name, 25_000);
+    // Below-fold sections only render once visible: sweep the preview top
+    // to bottom and back so the settle below observes the whole note, then
+    // leave the scroll at the top for the probes and screenshots.
+    if (mode === "preview") {
+      await scrollPreview(true);
+      await h.sleep(800);
+      await scrollPreview(false);
+    }
+    // Wait for a settled full token set, not the first wrapped heading:
+    // an emulated viewport change re-renders the current page, and opening
+    // the next page mid-render overlaps stale plus fresh spans. The count
+    // must hold steady across polls, not merely reach the bar once. The
+    // settle probe is read-only on purpose: the full probe writes a
+    // reference node and forces layout, which starves the render it polls.
+    // Live Editor decorations churn with the viewport, so live settles on
+    // a shorter window than Reading.
+    const history = [];
+    try {
+      await h.waitFor(client, SETTLE_PROBE, (value) => {
+        if (value?.path !== file || value.mode !== expectedMode
+          || (mode === "live" && value.sourceMode !== false)) { history.length = 0; return false; }
+        history.push(value.count);
+        if (history.length > stable) history.shift();
+        return history.length === stable && history.every((count) => count === history[0]) && history[0] >= minCount;
+      }, name, 20_000);
+    } catch (error) {
+      const snapshot = await client.evaluate(`(async () => {
+        const app = window.app;
+        const plugin = app?.plugins?.plugins?.["bob-ledger-tools"];
+        const view = app?.workspace?.activeLeaf?.view || null;
+        const root = view?.containerEl || document;
+        const target = window.app?.vault?.getAbstractFileByPath?.(${JSON.stringify(file)});
+        const cache = target ? window.app?.metadataCache?.getFileCache?.(target) : null;
+        let fileBytes = -1;
+        try {
+          const text = target ? await window.app.vault.read(target) : "";
+          fileBytes = String(text || "").length;
+        } catch (_) {}
+        let cachedBytes = -1;
+        try {
+          const text = plugin?.trackCardSourceCache?.get?.(${JSON.stringify(file)});
+          cachedBytes = typeof text === "string" ? text.length : -1;
+        } catch (_) {}
+        return {
+          cacheHeadings: (cache?.headings || []).length,
+          cacheLinks: (cache?.links || []).length,
+          fileBytes,
+          sourceCacheBytes: cachedBytes,
+          domH2: root.querySelectorAll("h1, h2, h3, h4, h5, h6").length,
+        };
+      })()`).catch((snapshotError) => ({ snapshotError: String(snapshotError?.message || snapshotError) }));
+      report.probes[`${name}-snapshot`] = { history: history.slice(-12), snapshot };
+      throw error;
+    }
+    const probe = await client.evaluate(LOOK_PROBE).catch((error) => ({ probeError: String(error?.message || error) }));
     report.probes[name] = probe;
-    assertCheck(`${name}-tokens`, probe.count > 0, brief(probe));
     return probe;
+  };
+  const open = async (file, mode, name, minCount = 1, minHeadings = 1, stable = 8) => {
+    // The wrap classifier reads the metadata cache, which indexes
+    // asynchronously on a fresh vault: opening before the cache carries
+    // every heading wraps only the indexed prefix, permanently for this
+    // render. Gate the open on the cache, not the clock.
+    await h.waitFor(client, `(() => {
+      const target = window.app?.vault?.getAbstractFileByPath?.(${JSON.stringify(file)});
+      const cache = target ? window.app?.metadataCache?.getFileCache?.(target) : null;
+      return { headings: (cache?.headings || []).length };
+    })()`, (value) => (value?.headings || 0) >= minHeadings, `${name}-cache`, 30_000);
+    // One fresh render usually settles once every input is warm; a render
+    // that stalls mid-pipeline (its post-processors never re-run) stays
+    // short forever, so retry the open itself a bounded number of times
+    // rather than waiting longer on a dead render. Every attempt asserts
+    // the full bar, so a persistent product stall still fails loudly.
+    let lastError = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const result = await h.openNote(client, file, mode);
+      assertCheck(`${name}-open`, result?.ok === true, brief(result));
+      const attemptName = attempt === 1 ? name : `${name}-retry${attempt}`;
+      try {
+        const probe = await settle(file, mode, attemptName, minCount, stable);
+        assertCheck(`${name}-tokens`, probe.count >= minCount, brief(probe));
+        return probe;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError;
   };
   const checkTokenStyles = (name, probe) => {
     const weight = Number(probe.weight);
@@ -115,8 +226,20 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h }) {
       : probe.position === "static"), brief(probe));
   };
 
+  // Collapse first, on the fresh workspace: every preview step then runs
+  // without a live-to-preview mode switch under the emulated narrow
+  // viewport, which stalls the preview render on athena. Live Preview runs
+  // after print, and the unload check re-opens the leaf at full width.
+  await client.evaluate(`(() => {
+    try {
+      window.app?.workspace?.leftSplit?.collapse?.();
+      window.app?.workspace?.rightSplit?.collapse?.();
+    } catch (_) {}
+    return Boolean(window.app?.workspace?.leftSplit) || Boolean(window.app?.workspace?.rightSplit);
+  })()`).catch(() => false);
+  await h.sleep(400);
   await client.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-  const chapterReading = await open(CHAPTER, "preview", `look-chapter-reading-wide-${theme}`);
+  const chapterReading = await open(CHAPTER, "preview", `look-chapter-reading-wide-${theme}`, chapterTokens, chapterHeadings);
   assertCheck(`look-chapter-has-section-and-record-${theme}`,
     chapterReading.numbers.some((number) => number.includes(".")) && chapterReading.count >= 2,
     brief(chapterReading));
@@ -139,39 +262,54 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h }) {
       && cabinet.buttonTitle === cabinet.title && cabinet.aria.includes(cabinet.title)
       && cabinet.href && cabinet.numberVariant.includes("tabular-nums"), brief(cabinet));
 
-  const chapterLive = await open(CHAPTER, "live", `look-chapter-live-wide-${theme}`);
-  checkTokenStyles(`look-live-style-${theme}`, chapterLive);
-  checkHanging(`look-live-inline-${theme}`, chapterLive, false);
-  await shot("chapter-live-wide");
-
   await client.call("Emulation.setDeviceMetricsOverride", { width: 360, height: 820, deviceScaleFactor: 1, mobile: false });
-  const narrow = await open(CHAPTER, "preview", `look-chapter-reading-narrow-${theme}`);
+  await settle(CHAPTER, "preview", `look-chapter-settled-narrow-${theme}`, chapterTokens);
+  const narrow = await open(CHAPTER, "preview", `look-chapter-reading-narrow-${theme}`, chapterTokens, chapterHeadings);
+  assertCheck(`look-narrow-pane-measurable-${theme}`,
+    narrow?.paneRect && (narrow.paneRect.right - narrow.paneRect.left) >= 300,
+    brief(narrow?.paneRect));
   checkHanging(`look-reading-inline-narrow-${theme}`, narrow, false);
   await shot("chapter-reading-narrow");
 
+  // Zoom and print stay on the chapter page: opening a second file right
+  // after an emulated viewport change overlaps the teardown render with the
+  // fresh build and leaves duplicate rendered sections behind on athena.
+  // The chapter's dotted 1.2.1 token is the widest clip candidate.
   await client.call("Emulation.setDeviceMetricsOverride", { width: 640, height: 900, deviceScaleFactor: 2, mobile: false });
-  const zoom = await open(LEAF, "preview", `look-leaf-reading-zoom200-${theme}`);
+  await settle(CHAPTER, "preview", `look-chapter-settled-zoom-${theme}`, chapterTokens);
+  const zoom = await open(CHAPTER, "preview", `look-chapter-reading-zoom200-${theme}`, chapterTokens, chapterHeadings);
   const wideNumber = await client.evaluate(`(() => {
     const root = window.app?.workspace?.activeLeaf?.view?.containerEl || document;
-    const token = Array.from(root.querySelectorAll(".bob-track-secno")).find((node) => (node.textContent || "").trim() === "88.");
+    const token = Array.from(root.querySelectorAll(".bob-track-secno")).find((node) => (node.textContent || "").trim() === "1.2.1");
     if (!token) return null;
     const rect = token.getBoundingClientRect();
     const pane = root.querySelector(".markdown-preview-view")?.getBoundingClientRect();
     return { text: token.textContent.trim(), left: rect.left, right: rect.right, paneLeft: pane?.left, paneRight: pane?.right, position: getComputedStyle(token).position };
   })()`).catch(() => null);
   report.probes[`look-zoom200-number-${theme}`] = wideNumber;
-  assertCheck(`look-zoom200-multidigit-fits-${theme}`, zoom.count >= 10 && wideNumber?.text === "88."
+  assertCheck(`look-zoom200-multidigit-fits-${theme}`, zoom.count >= chapterTokens && wideNumber?.text === "1.2.1"
     && wideNumber.left >= wideNumber.paneLeft - 1 && wideNumber.right <= wideNumber.paneRight + 1,
     brief({ zoom, wideNumber }));
-  await shot("leaf-reading-zoom200");
+  await shot("chapter-reading-zoom200");
 
   await client.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await client.call("Emulation.setEmulatedMedia", { media: "print" });
-  const print = await open(LEAF, "preview", `look-leaf-reading-print-${theme}`);
+  await settle(CHAPTER, "preview", `look-chapter-settled-print-${theme}`, chapterTokens);
+  const print = await open(CHAPTER, "preview", `look-chapter-reading-print-${theme}`, chapterTokens, chapterHeadings);
   checkHanging(`look-print-inline-${theme}`, print, false);
-  await shot("leaf-reading-print");
+  await shot("chapter-reading-print");
   await client.call("Emulation.setEmulatedMedia", { media: "" });
+  await settle(CHAPTER, "preview", `look-chapter-settled-live-${theme}`, chapterTokens);
 
+  const chapterLive = await open(CHAPTER, "live", `look-chapter-live-wide-${theme}`, chapterTokens, chapterHeadings, 3);
+  checkTokenStyles(`look-live-style-${theme}`, chapterLive);
+  checkHanging(`look-live-inline-${theme}`, chapterLive, false);
+  await shot("chapter-live-wide");
+
+  // Unload runs on the live chapter view: reopening the leaf here would be
+  // another cross-file open, which overlaps the teardown render with the
+  // fresh build and leaves duplicate sections behind on athena. The disable
+  // check counts spans document-wide, so the active view does not matter.
   const disabled = await client.evaluate(`(async () => {
     await window.app.plugins.disablePlugin("bob-ledger-tools");
     await new Promise((resolve) => setTimeout(resolve, 150));

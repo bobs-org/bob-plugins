@@ -164,22 +164,11 @@ Unicode code point. `onChange(callback)` subscribes to atomic map publications
 and returns an unsubscribe function. Task text and status prefer the Tasks
 cache and fall back to indexed note text, including read-only `done/` notes.
 
-The index scans relation-bearing Markdown files in idle chunks, including
-`done/`, and updates from metadata changes, vault create/delete/rename events,
-and the active editor's unsaved text. The initial scan publishes at most one
-not-ready snapshot and one completed snapshot, independent of chunk count;
-chunks accumulate parsed facts without requesting a rebuild. The completed
-snapshot includes the current active-editor overlay. Target-resolution reads
-may publish after that completed snapshot. A live edit, rename, or delete
-during a scan wins over its older scan read. Vault, metadata, overlay, and
-those later publishes coalesce to one rebuild per microtask. A pending rebuild
-flushes on any `api.relationIndex` v1 read (`generation`, `ready`, `outgoing`,
-`incoming`, `labelSuggestions`) so those calls observe the latest maps.
-Frequent `ready()` polling does not rebuild per chunk. The Tasks-backed task
-memo is reused for every rebuild in the same turn. Relation targets are
-resolved with Obsidian's link resolver and cached block IDs. Consumers render
-from this live index; they do not read the generated `LINKED FROM` mirror as
-source data.
+The index scans relation-bearing files in idle chunks and updates from
+metadata, vault, and editor events. It publishes at most one not-ready and
+one completed snapshot; a pending rebuild flushes on any v1 read so calls
+observe fresh maps. Targets resolve with Obsidian's resolver and cached IDs;
+consumers render from this index, not the generated `LINKED FROM` mirror.
 
 `relationLabels.rows(query?, { hidden })` and `hiddenCount()` expose the
 catalog and folded hidden preferences. `hide(name)`, `unhide(name)`, and
@@ -217,14 +206,11 @@ only; a missing, v1, false, or throwing claim falls back to today's
 
 `bankWalk` is namespace version 1. `snapshot()` returns a frozen
 `{ available, reason?, generation, scope, counts, entries, days, files }`
-document (WAITING while any row waits, else ALL) and never throws; `plan()`
-is the pure step/day planner with the cursor-plus-anchor origin ladder;
-`locate()` classifies the cursor; `resolve()` replays identity against the
-live editor buffer (block ID, then exact line, then unique text in the day)
-at the payee start; `anchor()` / `setAnchor()` carry the session landing;
-`busy()` is true while the Category card modal is open. Nav keys, the footer
-panel, and the Category card all read this one snapshot and planner, so arms
-and jumps can never disagree. The top-level ledger api version is unchanged.
+document (WAITING while any row waits, else ALL) and never throws; `plan()` is
+the pure step/day planner, `locate()` classifies the cursor, `resolve()`
+replays identity at the payee start, and `busy()` is true while the Category
+card is open. All readers share one snapshot and planner. The top-level ledger
+api version is unchanged.
 
 `periodNotes` v2 adds a `pre-adoption` refusal on past targets whose ISO
 week-year has no week note (`allowPreAdoption` bypasses it). `navGroups` v1
@@ -261,20 +247,11 @@ optional source-path/component context so mounted views can refresh with their
 lifecycle.
 
 `laneWalk.queue()` returns `{ available, reason?, date?, entries, counts? }`
-with `entries` in walk order (PENDING, then NEXT, then READY; path, then
-1-based line) and `counts` (`pending`, `next`, `ready`, `total`,
-`todayPending`, `todayNext`, `todayReady`, `reviewReady`). Each entry
-carries `key`, `path`, `line`, `lineNumber`, `originalMarkdown`, `text`,
-`blockId`, `lane` (`pending` | `next` | `ready`), `laneLabel`, `created`,
-`rank`, `total`, `laneRank`, and `laneTotal`. PENDING / NEXT use the same
-gating as the lane budget (Tasks array, Warm cache, ready Today cache);
-READY uses that same Tasks and Today gate plus the freshness review gate
-`readyBudget` uses, so READY `entries.length` equals `readyBudget().count`
-on the same Tasks and freshness snapshot, and per PENDING / NEXT lane
-`entries.length` equals the `dashboardLaneBudget` section. The call reports
-`reason: "tasks" | "today" | "error"` when unavailable. The result is
-memoized on the Tasks array identity, the local date text, the Today
-generation, and the freshness snapshot identity, and the call never throws.
+with `entries` in walk order and `counts` per lane. Each entry carries its
+key, path, line, text, block ID, lane, and ranks. PENDING / NEXT share the
+lane-budget gate; READY adds the freshness gate, so entry counts match the
+budgets on the same snapshot. The call reports `reason` when unavailable,
+memoizes on Tasks, date, Today, and freshness identity, and never throws.
 
 The `freshness` namespace advertises
 `trackerReview`, `checklistTiers`, and

@@ -7,6 +7,8 @@ const {
   Plugin,
   helpers,
   createEditor,
+  noticeMessages,
+  resetNotices,
 } = require("./block-id-prompt-harness.cjs");
 
 function makePlugin() {
@@ -292,4 +294,162 @@ test("BlockIdPromptModal without onSettled behaves as before", async () => {
   modal.contentEl = { empty: () => {} };
   modal.onClose();
   assert.equal(fakePlugin.promptOpen, false);
+});
+
+test("nameLine refuses fenced bullets without a prompt or write", async () => {
+  const cases = [
+    ["- ```", "  - hidden", "  ```"],
+    ["    ```", "    - hidden", "    ```"],
+    ["  ```", "  - hidden", "  ```"],
+    ["  ~~~", "  - hidden", "  ~~~"],
+    ["- ~~~", "  - hidden", "  ~~~"],
+  ];
+  for (const lines of cases) {
+    const plugin = makePlugin();
+    let opened = false;
+    plugin.openBlockIdNamingPrompt = () => {
+      opened = true;
+    };
+    const api = helpers.createBlockIdNamingApi(plugin);
+    const editor = createEditor(lines.join("\n"));
+    const before = editor.getValue();
+    const outcome = await api.nameLine({
+      editor,
+      file: file(),
+      line: 1,
+      expectedText: lines[1],
+    });
+    assert.deepEqual(outcome, {
+      state: "refused",
+      reason: "line is in a code fence",
+    }, JSON.stringify(lines));
+    assert.equal(opened, false, "no prompt opens");
+    assert.equal(editor.getValue(), before, "no write lands");
+    assert.equal(plugin.promptOpen, false, "promptOpen stays false");
+  }
+  const ordinary = ["- note", "  - nested note", "- next"];
+  const ordinaryPlugin = makePlugin();
+  let ordinaryOpened = null;
+  ordinaryPlugin.openBlockIdNamingPrompt = (source) => {
+    ordinaryOpened = source;
+  };
+  const ordinaryApi = helpers.createBlockIdNamingApi(ordinaryPlugin);
+  const ordinaryEditor = createEditor(ordinary.join("\n"));
+  const pending = ordinaryApi.nameLine({
+    editor: ordinaryEditor,
+    file: file(),
+    line: 1,
+    expectedText: "  - nested note",
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(ordinaryOpened, "ordinary nested note still opens");
+  ordinaryOpened.onSettled({ state: "cancelled" });
+  assert.deepEqual(await pending, { state: "cancelled" });
+});
+
+test("apiNaming suppresses the generic add notice but keeps standalone flows", async () => {
+  const plugin = makePlugin();
+  plugin.suppressEditorScans = () => {};
+  const line = "- Try mergiraf";
+  const editor = createEditor(line);
+  const built = helpers.buildBlockIdNamingSource(editor, file(), 0, line);
+  assert.ok(!built.refused);
+  assert.equal(built.source.apiNaming, true);
+  resetNotices();
+  const accepted = await plugin.submitBlockId(built.source, "try-mergiraf");
+  assert.equal(accepted, true);
+  assert.equal(editor.getValue(), "- Try mergiraf ^try-mergiraf");
+  assert.deepEqual([...noticeMessages], []);
+  resetNotices();
+  const plainEditor = createEditor("- standalone");
+  const plainAccepted = await plugin.submitBlockId({
+    kind: "direct-add",
+    editor: plainEditor,
+    sourcePath: "Note.md",
+    line: 0,
+    startCh: "- standalone".length,
+    endCh: "- standalone".length,
+    addMode: "append",
+    rangeStartLine: 0,
+    rangeEndLine: 0,
+    expectedBlockText: "- standalone",
+    previewText: "- standalone",
+  }, "standalone-id");
+  assert.equal(plainAccepted, true);
+  assert.deepEqual([...noticeMessages], ["Added block ID"]);
+  resetNotices();
+});
+
+test("BlockIdPromptModal settles exactly once on close-during-save orderings", async () => {
+  async function closeDuringSave(settleWith) {
+    const settlements = [];
+    let release = null;
+    const gate = new Promise((resolve, reject) => {
+      release = { resolve, reject };
+    });
+    const fakePlugin = {
+      submitBlockId: () => gate,
+      cancelBlockIdPrompt: () => {},
+      lastPromptKey: null,
+      promptOpen: true,
+    };
+    const modal = new helpers.BlockIdPromptModal(
+      {},
+      fakePlugin,
+      { onSettled: (result) => settlements.push(result) },
+    );
+    modal.input = { getValue: () => "my-id" };
+    modal.close = () => {};
+    modal.contentEl = { empty: () => {} };
+    const submitting = modal.submit();
+    modal.onClose();
+    assert.equal(fakePlugin.promptOpen, false);
+    assert.deepEqual(settlements, []);
+    if (settleWith === "resolve-true") {
+      release.resolve(true);
+    } else if (settleWith === "resolve-false") {
+      release.resolve(false);
+    } else {
+      release.reject(new Error("write failed"));
+    }
+    await submitting;
+    return { settlements, modal, fakePlugin };
+  }
+  {
+    const { settlements } = await closeDuringSave("resolve-true");
+    assert.deepEqual(settlements, [{ state: "named", id: "my-id" }]);
+  }
+  {
+    const { settlements } = await closeDuringSave("resolve-false");
+    assert.deepEqual(settlements, [{ state: "cancelled" }]);
+  }
+  {
+    const { settlements } = await closeDuringSave("reject");
+    assert.deepEqual(settlements, [{ state: "cancelled" }]);
+  }
+  {
+    const settlements = [];
+    const fakePlugin = {
+      submitBlockId: async () => true,
+      cancelBlockIdPrompt: () => {},
+      lastPromptKey: null,
+      promptOpen: true,
+    };
+    const modal = new helpers.BlockIdPromptModal(
+      {},
+      fakePlugin,
+      { onSettled: (result) => settlements.push(result) },
+    );
+    modal.input = { getValue: () => "my-id" };
+    modal.close = () => {};
+    const first = modal.submit();
+    const second = modal.submit();
+    await first;
+    await second;
+    modal.contentEl = { empty: () => {} };
+    modal.onClose();
+    modal.onClose();
+    assert.deepEqual(settlements, [{ state: "named", id: "my-id" }]);
+    assert.equal(fakePlugin.promptOpen, false);
+  }
 });

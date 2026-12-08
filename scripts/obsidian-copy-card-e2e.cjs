@@ -553,6 +553,7 @@ async function runE2e(args) {
     out: outDir,
   };
   let namedIdForBytes = null;
+  let enterNamedIdForBytes = null;
   const record = (name, ok, detail) => {
     report.cases.push({ name, ok: Boolean(ok), detail: detail || "" });
     console.log((ok ? "PASS " : "FAIL ") + name + (detail ? " (" + String(detail).slice(0, 240) + ")" : ""));
@@ -847,6 +848,46 @@ async function runE2e(args) {
     const namedNotice = await client.evaluate("(() => { const doc=" + appDocProbe() + "; return Array.from(doc.querySelectorAll('.notice')).map(el=>String(el.textContent||'').trim()).slice(-1)[0]||''; })()");
     record("name-and-copy-B-saves-line-and-copies-link", Boolean(namedClip && namedClip.ok && namedClip.value === expectedBulletLink && namedLine && namedNotice.includes("Named ^" + namedId) && namedNotice.includes("copied " + expectedBulletLink)), JSON.stringify({ id: namedId, clip: namedClip && namedClip.value, notice: namedNotice }));
 
+    await writeClipboard(client, "copy-card-bullet-enter-sentinel");
+    const beforeEnterBytes = await client.evaluate("(() => window.app.workspace.activeLeaf.view.editor.getValue())()");
+    const beforeEnterNotices = await client.evaluate("(() => { const doc=" + appDocProbe() + "; return Array.from(doc.querySelectorAll('.notice')).map(el=>String(el.textContent||'').trim()); })()");
+    await openCardAt(client, fixture.TASKS.id.noIdBulletTitle2, true);
+    await dispatchKey(client, { key: "b" });
+    const enterNamePrompt = await waitFor(client,
+      "(() => { const doc=" + appDocProbe() + "; const modal=Array.from(doc.querySelectorAll('.modal')).find(el=>/^Block ID/.test((el.querySelector('h2')||{}).textContent||'')); const input=modal&&modal.querySelector('input'); return modal&&input?{open:true,value:input.value}:null; })()",
+      (value) => value && value.open && value.value,
+      "Block ID prompt for B/Enter name-and-copy",
+    );
+    const enterNameId = enterNamePrompt.value;
+    enterNamedIdForBytes = enterNameId;
+    await dispatchKey(client, { key: "Enter" });
+    const expectedEnterNameLink = "[[Copy card e2e#^" + enterNameId + "]]";
+    const enterNameClip = await waitForClipboard(client, expectedEnterNameLink);
+    const afterEnterBytes = await waitFor(client,
+      "(() => window.app.workspace.activeLeaf.view.editor.getValue())()",
+      (value) => value && value.includes(fixture.TASKS.id.noIdBulletTitle2 + " ^" + enterNameId),
+      "named second note bullet line",
+    );
+    const afterEnterNotices = await client.evaluate("(() => { const doc=" + appDocProbe() + "; return Array.from(doc.querySelectorAll('.notice')).map(el=>String(el.textContent||'').trim()); })()");
+    const enterNameNotice = (afterEnterNotices || []).slice(-1)[0] || "";
+    const newEnterNotices = (afterEnterNotices || []).slice((beforeEnterNotices || []).length);
+    let onlyTargetChanged = false;
+    try {
+      const beforeLines = String(beforeEnterBytes || "").split("\n");
+      const afterLines = String(afterEnterBytes || "").split("\n");
+      const diffs = [];
+      for (let i = 0; i < Math.max(beforeLines.length, afterLines.length); i += 1) {
+        if ((beforeLines[i] || "") !== (afterLines[i] || "")) diffs.push(i);
+      }
+      onlyTargetChanged = diffs.length === 1 &&
+        (beforeLines[diffs[0]] || "") === "  - " + fixture.TASKS.id.noIdBulletTitle2 &&
+        (afterLines[diffs[0]] || "") === "  - " + fixture.TASKS.id.noIdBulletTitle2 + " ^" + enterNameId &&
+        String(afterEnterBytes || "").includes(fixture.TASKS.id.noIdBulletTitle + " ^" + namedId);
+    } catch (error) {
+      onlyTargetChanged = false;
+    }
+    record("name-and-copy-B-Enter-saves-line-and-copies-link", Boolean(enterNameClip && enterNameClip.ok && enterNameClip.value === expectedEnterNameLink && afterEnterBytes && enterNameNotice.includes("Named ^" + enterNameId) && enterNameNotice.includes("copied " + expectedEnterNameLink) && newEnterNotices.length === 1 && !newEnterNotices.some((text) => text === "Added block ID") && onlyTargetChanged), JSON.stringify({ id: enterNameId, clip: enterNameClip && enterNameClip.value, notice: enterNameNotice, newNotices: newEnterNotices.length, onlyTargetChanged }));
+
     await openCardAt(client, "Copy card e2e#^" + fixture.TASKS.id.blockId, true);
     card = await client.evaluate(cardProbeExpression());
     const sameNoteDivider = await client.evaluate("(() => { const root=document.querySelector('.bob-copy-card'); const divider=root&&root.querySelector('.bob-copy-card-divider:not(.is-chip)'); return String((divider&&divider.querySelector('.bob-copy-card-divider-label')||{}).textContent||'').trim(); })()");
@@ -1125,11 +1166,15 @@ async function runE2e(args) {
     await closeCard(client);
 
     const afterBytes = fs.readFileSync(scratch.noteFile);
-    const expectedNote = scratch.noteBytes.toString().replace(
+    let expectedNote = scratch.noteBytes.toString().replace(
       "  - " + fixture.TASKS.id.noIdBulletTitle + "\n",
       "  - " + fixture.TASKS.id.noIdBulletTitle + " ^" + namedIdForBytes + "\n",
     );
-    record("scratch-note-only-saved-name-changed-bytes", namedIdForBytes !== null && afterBytes.toString() === expectedNote);
+    expectedNote = expectedNote.replace(
+      "  - " + fixture.TASKS.id.noIdBulletTitle2 + "\n",
+      "  - " + fixture.TASKS.id.noIdBulletTitle2 + " ^" + enterNamedIdForBytes + "\n",
+    );
+    record("scratch-note-only-saved-name-changed-bytes", namedIdForBytes !== null && enterNamedIdForBytes !== null && afterBytes.toString() === expectedNote);
     const screenshots = fixture.assertScreenshotList(report.screenshots);
     record("light-dark-screenshot-coverage", screenshots.ok, screenshots.missing.join(", "));
     report.pass = report.cases.every((item) => item.ok);

@@ -359,12 +359,23 @@ class BlockIdPromptModal extends Modal {
     }
 
     this.submitting = true;
+    let accepted = false;
     try {
-      const accepted = await this.plugin.submitBlockId(this.source, id);
+      accepted = await this.plugin.submitBlockId(this.source, id);
+    } catch (error) {
+      accepted = false;
+    }
+    try {
       if (accepted) {
         this.completed = true;
         this.settleBlockIdNaming({ state: "named", id });
-        this.close();
+        try {
+          this.close();
+        } catch (error) {
+          // Closing an already-closed modal is a no-op for settlement.
+        }
+      } else if (this.closed) {
+        this.settleBlockIdNaming({ state: "cancelled" });
       }
     } finally {
       this.submitting = false;

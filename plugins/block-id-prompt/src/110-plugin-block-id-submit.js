@@ -184,7 +184,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       );
     }
 
-    new Notice("Added block ID");
+    if (!source || source.apiNaming !== true) {
+      new Notice("Added block ID");
+    }
     return true;
   }
 

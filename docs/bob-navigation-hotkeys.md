@@ -506,15 +506,10 @@ tasks stay with `]s`; they are not in the READY lane. The walk lists
 PENDING first, then NEXT, then READY, in dash order; inside a lane it
 moves top to bottom through each note.
 
-Each press steps one entry from the cursor when the cursor is on a live
-entry, else from today's anchor when the anchored task is still listed in
-the same lane, else by inserting the anchor's `(lane, path, line)` tuple
-into the current sort order and continuing. When the cursor or
-a live anchor resolves to a task whose current lane differs from the
-anchor's lane, the origin stays the anchor tuple in the **anchor's** lane,
-so the walk does not teleport into the new lane. With no origin, `]w` lands on
-the first entry and `[w` on the last. Steps wrap at the ends and the toast
-names the wrap. `N]w` / `N[w` take N steps in one landing.
+Each press steps from the cursor on a live entry, else today's anchor in
+the same lane, else the anchor tuple in sort order. A cursor or anchor in
+another lane keeps the anchor's lane as origin. With no origin, `]w` lands
+first and `[w` last. Steps wrap with a toast; `N]w` / `N[w` take N steps.
 
 `]W` / `[W` jump to the first task of the next / previous non-empty lane
 and cycle at the ends (READY → PENDING, PENDING → READY). Empty lanes are

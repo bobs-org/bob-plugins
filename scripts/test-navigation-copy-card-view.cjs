@@ -980,8 +980,8 @@ test("openCopyCard: naming API closes first, names captured line, and copies the
   });
   plugin.readDependencyVaultFileList = () => ["A note.md"];
   const writes = [];
-  const oldNavigator = global.navigator;
-  global.navigator = { clipboard: { writeText: async (value) => writes.push(value) } };
+  const previousClipboard = globalThis.navigator && globalThis.navigator.clipboard;
+  globalThis.navigator.clipboard = { writeText: async (value) => writes.push(value) };
   notices.length = 0;
   openedModals.length = 0;
   try {
@@ -1000,7 +1000,207 @@ test("openCopyCard: naming API closes first, names captured line, and copies the
     assert.deepEqual(writes, ["[[A note#^named-note]]"]);
     assert.deepEqual(notices, ["Named ^named-note · copied [[A note#^named-note]]"]);
   } finally {
-    global.navigator = oldNavigator;
+    globalThis.navigator.clipboard = previousClipboard;
+  }
+});
+
+test("openCopyCard: name-and-copy cancellation is silent with unchanged clipboard", async () => {
+  const content = "- A bare note bullet";
+  const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];
+  const namingApi = { version: 1, async nameLine() { return { state: "cancelled" }; } };
+  const { plugin } = makePluginForGuards({
+    activeFile: { path: "A note.md", extension: "md" },
+    editor: singleCursorEditor(content, selections),
+    plugins: { "block-id-prompt": { api: { blockIdNaming: namingApi } } },
+  });
+  plugin.readDependencyVaultFileList = () => ["A note.md"];
+  const writes = [];
+  const previousClipboard = globalThis.navigator && globalThis.navigator.clipboard;
+  globalThis.navigator.clipboard = { writeText: async (value) => writes.push(value) };
+  notices.length = 0;
+  openedModals.length = 0;
+  try {
+    plugin.openCopyCard();
+    const modal = openedModals[0];
+    modal.handleCopyCardKey(keyEvent("b"));
+    await nextTurn();
+    await nextTurn();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(notices, []);
+  } finally {
+    globalThis.navigator.clipboard = previousClipboard;
+  }
+});
+
+test("openCopyCard: name-and-copy refusal reports its reason", async () => {
+  const content = "- A bare note bullet";
+  const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];
+  const namingApi = {
+    version: 1,
+    async nameLine() { return { state: "refused", reason: "the bullet changed" }; },
+  };
+  const { plugin } = makePluginForGuards({
+    activeFile: { path: "A note.md", extension: "md" },
+    editor: singleCursorEditor(content, selections),
+    plugins: { "block-id-prompt": { api: { blockIdNaming: namingApi } } },
+  });
+  plugin.readDependencyVaultFileList = () => ["A note.md"];
+  const writes = [];
+  const previousClipboard = globalThis.navigator && globalThis.navigator.clipboard;
+  globalThis.navigator.clipboard = { writeText: async (value) => writes.push(value) };
+  notices.length = 0;
+  openedModals.length = 0;
+  try {
+    plugin.openCopyCard();
+    openedModals[0].handleCopyCardKey(keyEvent("b"));
+    await nextTurn();
+    await nextTurn();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(notices, ["the bullet changed"]);
+  } finally {
+    globalThis.navigator.clipboard = previousClipboard;
+  }
+});
+
+test("openCopyCard: named-but-not-copied keeps the name and reports the clipboard failure", async () => {
+  const content = "- A bare note bullet";
+  const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];
+  const namingApi = {
+    version: 1,
+    async nameLine() { return { state: "named", id: "named-note" }; },
+  };
+  const { plugin } = makePluginForGuards({
+    activeFile: { path: "A note.md", extension: "md" },
+    editor: singleCursorEditor(content, selections),
+    plugins: { "block-id-prompt": { api: { blockIdNaming: namingApi } } },
+  });
+  plugin.readDependencyVaultFileList = () => ["A note.md"];
+  const previousClipboard = globalThis.navigator && globalThis.navigator.clipboard;
+  globalThis.navigator.clipboard = { writeText: async () => { throw new Error("denied"); } };
+  notices.length = 0;
+  openedModals.length = 0;
+  try {
+    plugin.openCopyCard();
+    openedModals[0].handleCopyCardKey(keyEvent("b"));
+    await nextTurn();
+    await nextTurn();
+    assert.equal(notices.length, 1);
+    assert.match(notices[0], /^Named \^named-note · couldn't copy: /);
+  } finally {
+    globalThis.navigator.clipboard = previousClipboard;
+  }
+});
+
+test("openCopyCard: absent or old naming API leaves the bullet row dimmed", () => {
+  const content = "- A bare note bullet";
+  const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];
+  for (const plugins of [
+    {},
+    { "block-id-prompt": {} },
+    { "block-id-prompt": { api: {} } },
+    { "block-id-prompt": { api: { blockIdNaming: { version: 0 } } } },
+    { "block-id-prompt": { api: { blockIdNaming: { version: 1 } } } },
+  ]) {
+    openedModals.length = 0;
+    const { plugin } = makePluginForGuards({
+      activeFile: { path: "A note.md", extension: "md" },
+      editor: singleCursorEditor(content, selections),
+      plugins,
+    });
+    plugin.readDependencyVaultFileList = () => ["A note.md"];
+    plugin.openCopyCard();
+    const row = openedModals[0].copyCardModel.rows.find((entry) => entry.id === "bullet-link");
+    assert.equal(row.state, "unavailable");
+    assert.ok(!row.action);
+    assert.equal(row.reason, "none yet · Ctrl+6 names one");
+    openedModals[0].close();
+  }
+});
+
+test("openCopyCard: a stale name flow never copies or notifies after a newer open", async () => {
+  const content = "- A bare note bullet";
+  const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];
+  let release = null;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const namingApi = {
+    version: 1,
+    async nameLine() {
+      await gate;
+      return { state: "named", id: "stale-note" };
+    },
+  };
+  const { plugin } = makePluginForGuards({
+    activeFile: { path: "A note.md", extension: "md" },
+    editor: singleCursorEditor(content, selections),
+    plugins: { "block-id-prompt": { api: { blockIdNaming: namingApi } } },
+  });
+  plugin.readDependencyVaultFileList = () => ["A note.md"];
+  const writes = [];
+  const previousClipboard = globalThis.navigator && globalThis.navigator.clipboard;
+  globalThis.navigator.clipboard = { writeText: async (value) => writes.push(value) };
+  notices.length = 0;
+  openedModals.length = 0;
+  try {
+    plugin.openCopyCard();
+    const stale = openedModals[0];
+    stale.handleCopyCardKey(keyEvent("b"));
+    await nextTurn();
+    plugin.openCopyCard();
+    assert.equal(openedModals.length, 2);
+    release();
+    await nextTurn();
+    await nextTurn();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(notices, []);
+    openedModals[1].close();
+  } finally {
+    globalThis.navigator.clipboard = previousClipboard;
+  }
+});
+
+test("openCopyCard: name-and-copy writes the bullet line and copies one notice", async () => {
+  let text = "- A bare note bullet";
+  const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];
+  const editor = {
+    getValue: () => text,
+    getLine: () => text,
+    listSelections: () => selections,
+    replaceRange: (replacement, from) => {
+      text = text.slice(0, from.ch) + replacement + text.slice(from.ch);
+    },
+  };
+  const namingApi = {
+    version: 1,
+    async nameLine({ editor: target, line, expectedText }) {
+      assert.equal(target, editor);
+      assert.equal(line, 0);
+      assert.equal(expectedText, "- A bare note bullet");
+      target.replaceRange(" ^real-note", { line: 0, ch: expectedText.length }, { line: 0, ch: expectedText.length });
+      return { state: "named", id: "real-note" };
+    },
+  };
+  const { plugin } = makePluginForGuards({
+    activeFile: { path: "A note.md", extension: "md" },
+    editor,
+    plugins: { "block-id-prompt": { api: { blockIdNaming: namingApi } } },
+  });
+  plugin.readDependencyVaultFileList = () => ["A note.md"];
+  const writes = [];
+  const previousClipboard = globalThis.navigator && globalThis.navigator.clipboard;
+  globalThis.navigator.clipboard = { writeText: async (value) => writes.push(value) };
+  notices.length = 0;
+  openedModals.length = 0;
+  try {
+    plugin.openCopyCard();
+    openedModals[0].handleCopyCardKey(keyEvent("b"));
+    await nextTurn();
+    await nextTurn();
+    await nextTurn();
+    assert.equal(text, "- A bare note bullet ^real-note");
+    assert.deepEqual(writes, ["[[A note#^real-note]]"]);
+    assert.deepEqual(notices, ["Named ^real-note · copied [[A note#^real-note]]"]);
+  } finally {
+    globalThis.navigator.clipboard = previousClipboard;
   }
 });
 

@@ -11,6 +11,7 @@ const TASKS = Object.freeze({
     noteBulletTitle: "A note under the records task",
     noteBulletBlockId: "copy-card-task-note",
     noIdBulletTitle: "A note bullet without an ID",
+    noIdBulletTitle2: "A second note bullet without an ID",
   }),
   bullet: Object.freeze({
     title: "$20.00 Google Cloud 4l2t4",
@@ -60,6 +61,7 @@ function seedNote() {
     "  - a child note for the records task",
     "  - " + TASKS.id.noteBulletTitle + " ^" + TASKS.id.noteBulletBlockId,
     "  - " + TASKS.id.noIdBulletTitle,
+    "  - " + TASKS.id.noIdBulletTitle2,
     "- [ ] #task " + TASKS.taskChip.title + " ^" + TASKS.taskChip.blockId,
     "  - Task chip single: ``copy[deploy]: run `just check` once ``",
     "- [ ] #task " + TASKS.taskChipPair.title + " ^" + TASKS.taskChipPair.blockId,

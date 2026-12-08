@@ -14009,12 +14009,23 @@ class BlockIdPromptModal extends Modal {
     }
 
     this.submitting = true;
+    let accepted = false;
     try {
-      const accepted = await this.plugin.submitBlockId(this.source, id);
+      accepted = await this.plugin.submitBlockId(this.source, id);
+    } catch (error) {
+      accepted = false;
+    }
+    try {
       if (accepted) {
         this.completed = true;
         this.settleBlockIdNaming({ state: "named", id });
-        this.close();
+        try {
+          this.close();
+        } catch (error) {
+          // Closing an already-closed modal is a no-op for settlement.
+        }
+      } else if (this.closed) {
+        this.settleBlockIdNaming({ state: "cancelled" });
       }
     } finally {
       this.submitting = false;
@@ -16480,7 +16491,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       );
     }
 
-    new Notice("Added block ID");
+    if (!source || source.apiNaming !== true) {
+      new Notice("Added block ID");
+    }
     return true;
   }
 
@@ -21425,6 +21438,109 @@ function taskLinksTermTiers(cache, rows, term) {
 // write, or `{ state: "refused", reason }` without opening a prompt. It never
 // rejects. List items are single-line blocks, so the ID lands on the given
 // line even when it has nested children.
+const BLOCK_ID_NAMING_NESTED_OPEN_RE = /^(\s*)(`{3,}|~{3,})(.*)$/;
+const BLOCK_ID_NAMING_NESTED_CLOSE_RE = /^(\s*)(`{3,}|~{3,})\s*$/;
+const BLOCK_ID_NAMING_LIST_PREFIX_RE = /^\s*(?:[-+*]|\d+[.)])\s+(.*)$/;
+
+function blockIdNamingFenceOpening(line) {
+  const text = String(line || "");
+  const direct = text.match(BLOCK_ID_NAMING_NESTED_OPEN_RE);
+  if (direct) {
+    const marker = direct[2];
+    const info = direct[3] || "";
+    if (!(marker.charAt(0) === "`" && info.includes("`"))) {
+      return {
+        indent: direct[1].length,
+        markerChar: marker.charAt(0),
+        markerLength: marker.length,
+      };
+    }
+  }
+  const prefixed = text.match(BLOCK_ID_NAMING_LIST_PREFIX_RE);
+  if (prefixed) {
+    const remainder = prefixed[1] || "";
+    const nested = remainder.match(BLOCK_ID_NAMING_NESTED_OPEN_RE);
+    if (nested) {
+      const marker = nested[2];
+      const info = nested[3] || "";
+      if (!(marker.charAt(0) === "`" && info.includes("`"))) {
+        const leading = (text.match(/^\s*/) || [""])[0].length;
+        return {
+          indent: leading,
+          markerChar: marker.charAt(0),
+          markerLength: marker.length,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function blockIdNamingFenceCloses(line, opening) {
+  if (!opening) {
+    return false;
+  }
+  const text = String(line || "");
+  const candidates = [text];
+  const prefixed = text.match(BLOCK_ID_NAMING_LIST_PREFIX_RE);
+  if (prefixed) {
+    candidates.push(prefixed[1] || "");
+  }
+  for (const candidate of candidates) {
+    const match = candidate.match(BLOCK_ID_NAMING_NESTED_CLOSE_RE);
+    if (!match) {
+      continue;
+    }
+    if (match[2].charAt(0) !== opening.markerChar) {
+      continue;
+    }
+    if (match[2].length < opening.markerLength) {
+      continue;
+    }
+    const indent = candidate === text
+      ? match[1].length
+      : (text.match(/^\s*/) || [""])[0].length;
+    if (indent <= opening.indent + 3) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function blockIdNamingLineIsInFence(lines, lineIndex) {
+  const sourceLines = Array.isArray(lines) ? lines : [];
+  if (
+    !Number.isInteger(lineIndex) ||
+    lineIndex < 0 ||
+    lineIndex >= sourceLines.length
+  ) {
+    return false;
+  }
+  let inFence = null;
+  for (let index = 0; index <= lineIndex; index += 1) {
+    const line = String(sourceLines[index] || "");
+    if (inFence) {
+      const atTarget = index === lineIndex;
+      const closes = blockIdNamingFenceCloses(line, inFence);
+      if (closes) {
+        inFence = null;
+      }
+      if (atTarget) {
+        return true;
+      }
+      continue;
+    }
+    const opening = blockIdNamingFenceOpening(line);
+    if (opening) {
+      inFence = opening;
+      if (index === lineIndex) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function buildBlockIdNamingSource(editor, file, line, expectedText) {
   if (
     !editor ||
@@ -21460,14 +21576,12 @@ function buildBlockIdNamingSource(editor, file, line, expectedText) {
     return { refused: "the bullet changed" };
   }
 
-  let inFence = false;
   try {
-    inFence = lineIsInsideCodeFence(editor, line);
+    if (blockIdNamingLineIsInFence(lines, line)) {
+      return { refused: "line is in a code fence" };
+    }
   } catch (error) {
     return { refused: "no Markdown file or editor" };
-  }
-  if (inFence) {
-    return { refused: "line is in a code fence" };
   }
 
   const frontmatterEnd = taskWikilinkFrontmatterEnd(lines);
@@ -21512,6 +21626,7 @@ function buildBlockIdNamingSource(editor, file, line, expectedText) {
         { startLine: line, endLine: line },
         null,
       ),
+      apiNaming: true,
     },
   };
 }
@@ -24554,6 +24669,9 @@ module.exports.helpers = {
   TASK_LINKS_LINE_NOTICE,
   TASK_LINKED_FROM_LINE_NOTICE,
   lineIsInsideCodeFence,
+  blockIdNamingFenceOpening,
+  blockIdNamingFenceCloses,
+  blockIdNamingLineIsInFence,
   listItemBodyBounds,
   localTodayParts,
   mergeCoveringEdits,

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.18 |
+| Version | 1.187.19 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -528,11 +528,13 @@ footer: a gold bulb pill counting what a default `bob gkeep pull` would take,
 a chevron connector, and an inbox-tray count of open top-level tasks in the
 inbox tree (`inbox.md` and every area note below it via `parent`, e.g.
 `mac_inbox.md` and `gkeep_inbox.md`; project and untyped notes do not count).
+The Keep segment follows bob's Keep indicator rule and is pinned to the
+K1–K14 vectors in bob-cli `docs/gkeep.md`.
 Segments appear only while above zero; the item disappears when both are zero.
 The bulb is gold when fresh, dashed when last-known; it hides when its count
 is unknown or Keep is unverified. After sign-in expires, a dashed
-`lightbulb-off` pill still shows; the item also hides while Keep is
-unconfigured or before the first status read.
+`lightbulb-off` pill still shows; the item also hides while unconfigured or
+before the first read.
 
 The Keep count comes from `bob gkeep status`; the inbox-tree count recomputes
 from the Tasks cache on every `obsidian-tasks-plugin:cache-update`, and the
@@ -540,9 +542,8 @@ tray stays hidden until Tasks is ready. The plugin never reads the vault file,
 a credential, or decides backoff. It runs `bob gkeep status -r` after layout
 settles, on focus/visibility/online events, and when `next_check_at` arrives
 — only while Obsidian is visible, focused, and has seen input in the last ten
-minutes. Unattended checks wait for input; idle focus re-reads Bob's cached
-status at most every ten seconds (every ten minutes while unconfigured). Bob
-still applies its freshness, budget, and backoff gates.
+minutes. Unattended checks wait for input; idle focus re-reads the cache every
+ten seconds (ten minutes while unconfigured).
 
 Click a fresh bulb to open Command Mode at a dry-run `gkeep pull` preview; a
 stale bulb checks now, and after sign-in expires the bulb opens the `gkeep

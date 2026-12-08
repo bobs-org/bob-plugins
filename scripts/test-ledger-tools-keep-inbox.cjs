@@ -1,5 +1,9 @@
 // Keep inbox indicator tests (keep-indicator-view): pure view model,
 // parity fixture, tooltips/aria, paint skipping, DOM render, and spawn wiring.
+// Pin TZ so keepInboxClockText / keepInboxFullDateText (local Clock::hhmm)
+// stay deterministic across hosts.
+process.env.TZ = "UTC";
+
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");

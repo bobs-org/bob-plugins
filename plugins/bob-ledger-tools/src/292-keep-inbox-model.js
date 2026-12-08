@@ -261,9 +261,9 @@ function keepInboxClockText(date) {
       return "";
     }
     return (
-      keepInboxPad2(date.getUTCHours()) +
+      keepInboxPad2(date.getHours()) +
       ":" +
-      keepInboxPad2(date.getUTCMinutes())
+      keepInboxPad2(date.getMinutes())
     );
   } catch (error) {
     return "";
@@ -275,8 +275,8 @@ function keepInboxFullDateText(date) {
     if (!(date instanceof Date)) {
       return "";
     }
-    const month = KEEP_INBOX_MONTHS[date.getUTCMonth()] || "";
-    const day = date.getUTCDate();
+    const month = KEEP_INBOX_MONTHS[date.getMonth()] || "";
+    const day = date.getDate();
     return month + " " + day + ", " + keepInboxClockText(date);
   } catch (error) {
     return "";
@@ -284,7 +284,7 @@ function keepInboxFullDateText(date) {
 }
 
 // Relative age for tooltips: `just now` (<1m), `N min ago`, `N h ago`,
-// else `Oct 30, 18:02`. UTC keeps tests deterministic.
+// else `Oct 30, 18:02`. Local HH:MM matches bob's Clock::hhmm; tests pin TZ.
 function keepInboxRelativeAge(checkedAt, nowMs) {
   try {
     const date = keepInboxParseTime(checkedAt);
@@ -360,6 +360,10 @@ function keepInboxBreakdownParts(pull) {
   } catch (error) {
     return [];
   }
+}
+
+function keepInboxNotesToPull(total) {
+  return total === 1 ? "1 note to pull" : total + " notes to pull";
 }
 
 function keepInboxStaysParts(stays) {
@@ -689,7 +693,7 @@ function keepInboxFreshView(opts, nowMs, keep) {
     const total = Number(keep.pull.total);
     const breakdown = keepInboxBreakdownParts(keep.pull).join(" · ");
     const stays = keepInboxStaysParts(keep.stays).join(" · ");
-    const lines = ["Google Keep · " + total + " notes to pull"];
+    const lines = ["Google Keep · " + keepInboxNotesToPull(total)];
     if (breakdown) {
       lines.push(breakdown);
     }
@@ -731,9 +735,10 @@ function keepInboxStaleView(opts, nowMs, keep) {
     const total = Number(keep.pull.total);
     const checkedDate = keepInboxParseTime(keep.checked_at);
     const asOf = checkedDate ? keepInboxClockText(checkedDate) : "";
+    const notes = keepInboxNotesToPull(total);
     const firstLine = asOf
-      ? "Google Keep · " + total + " notes to pull, as of " + asOf
-      : "Google Keep · " + total + " notes to pull";
+      ? "Google Keep · " + notes + ", as of " + asOf
+      : "Google Keep · " + notes;
     const breakdown = keepInboxBreakdownParts(keep.pull).join(" · ");
     const lines = [firstLine];
     if (breakdown) {

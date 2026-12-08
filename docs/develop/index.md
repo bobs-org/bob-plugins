@@ -13,6 +13,7 @@ documentation inventory, test suites, and deployment workflow.
 - [Real Obsidian profiler](profiler.md) — isolated gestures, background measurements, and lane traces.
 - [Cross-plugin APIs](plugin-apis.md) — versioned runtime interfaces between plugins.
 - [Task settle v1](task-settle.md) — frozen ledger-tools settle provider contract.
+- [Reference reparent v1](ref-reparent.md) — ledger-tools reference reparent service and home picker.
 
 ## Maintenance tasks
 

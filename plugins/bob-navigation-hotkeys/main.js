@@ -9591,6 +9591,8 @@ function planDependencyEdit(args = {}) {
     resolveLinkpath,
     blocksLinesEnabled: args.blocksLinesEnabled === true,
     today: args.recovery && args.recovery.today,
+    ...(args.dependentBlockId ? { dependentBlockId: args.dependentBlockId } : {}),
+    ...(args.reservedIds ? { reservedIds: args.reservedIds } : {}),
   });
   const nextContent = blocksPlan.nextContent;
   const lineEdits = dependencyPlanLineEdits(structural, blocksPlan.lineEdits);
@@ -9640,6 +9642,7 @@ function planDependencyEdit(args = {}) {
     preparations: Object.freeze(preparations),
     blocksFollowUps: blocksPlan.blocksFollowUps,
     blocksFailedPaths: blocksPlan.failedPaths,
+    mintedDependent: blocksPlan.mintedDependent || null,
     promotions: Object.freeze(promotions),
     blockParent,
     recoverParent,
@@ -12104,6 +12107,7 @@ function planTieChange(args = {}) {
       (to === "owner-waits" && (pair.tie === "depends_in" || pair.tie === "depends_both")) ||
       (to === "other-waits" && (pair.tie === "depends_out" || pair.tie === "depends_both"));
     const dependency = [];
+    const tieOverrides = mintConfirmOverridesFrom(args.dependentBlockIds);
     const planFor = (dependentRef, add, remove) => {
       const content = notes.get(dependentRef.path);
       const located = tieFindTaskLine(notes, dependentRef.path, dependentRef.blockId);
@@ -12111,6 +12115,8 @@ function planTieChange(args = {}) {
         return null;
       }
       try {
+        const overrideKey = mintConfirmKey(dependentRef.path, located.line);
+        const overrideId = tieOverrides.get(overrideKey);
         const planned = planDependencyEdit({
           content,
           parentLine: located.line,
@@ -12121,6 +12127,7 @@ function planTieChange(args = {}) {
           vaultFiles,
           resolveLinkpath,
           blocksLinesEnabled: false,
+          ...(overrideId ? { dependentBlockId: overrideId } : {}),
         });
         return planned && planned.ok ? planned : null;
       } catch (_error) {
@@ -12148,11 +12155,13 @@ function planTieChange(args = {}) {
       }
     }
     const dependencyPlans = [];
+    const tieMinted = [];
     for (const edit of edits) {
       const preview = planFor(edit.dependent, edit.add, edit.remove);
       if (!preview) {
         return refuse("plan-failed", "The dependency edit could not be planned");
       }
+      if (preview.mintedDependent) tieMinted.push(preview.mintedDependent);
       dependencyPlans.push(
         Object.freeze({
           dependent: edit.dependent,
@@ -12191,6 +12200,7 @@ function planTieChange(args = {}) {
         })),
       ),
       dependencyPlans: Object.freeze(dependencyPlans),
+      mintedDependents: Object.freeze(tieMinted.slice()),
       links: links.deltas,
       mirrors: links.mirrors,
       idsNeeded,
@@ -13881,7 +13891,7 @@ function planBlocksForDependencyEdit(args = {}) {
   const original = String(args.content || "");
   let nextContent = String(args.nextContent === undefined ? original : args.nextContent);
   if (args.blocksLinesEnabled !== true) {
-    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]) });
+    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]), mintedDependent: null });
   }
   const parentPath = normalizeVaultRelativePath(args.parentPath || "");
   const parentLine = Math.floor(Number(args.parentLine));
@@ -13894,7 +13904,7 @@ function planBlocksForDependencyEdit(args = {}) {
   const originalLines = original.split(/\r?\n/);
   const nextLines = nextContent.split(/\r?\n/);
   if (!parentPath || !Number.isInteger(parentLine) || !isObsidianTaskAtLine(original, parentLine)) {
-    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]) });
+    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]), mintedDependent: null });
   }
 
   const oldByKey = new Map();
@@ -13926,15 +13936,40 @@ function planBlocksForDependencyEdit(args = {}) {
     return Boolean(state && state.open);
   });
   if (mintNeeded && eligibleNewOwners.length === 0) mintNeeded = false;
+  let mintedDependent = null;
   if (mintNeeded) {
     const used = new Set();
     for (const match of String(nextContent).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
-    dependentBlockId = mintDependentBlockId(originalLines[parentLine], used);
-    nextLines[parentLine] = appendBlockIdToLine(nextLines[parentLine], dependentBlockId);
-    nextContent = nextLines.join(nextContent.includes("\r\n") ? "\r\n" : "\n");
+    const reserved = args.reservedIds instanceof Set ? args.reservedIds : new Set(args.reservedIds || []);
+    for (const id of reserved) {
+      const normalized = normalizeBulletPropertyValue(id);
+      if (normalized) used.add(normalized);
+    }
+    const suggestedId = mintDependentBlockId(originalLines[parentLine], used);
+    const overrideId = normalizeBulletPropertyValue(args.dependentBlockId || "");
+    // An override never applies to a line that already has an ID: mintNeeded
+    // guarantees the line is id-less here.
+    if (overrideId) {
+      dependentBlockId = overrideId;
+      nextLines[parentLine] = appendBlockIdToLine(nextLines[parentLine], dependentBlockId);
+      nextContent = nextLines.join(nextContent.includes("\r\n") ? "\r\n" : "\n");
+      mintedDependent = null;
+    } else {
+      dependentBlockId = suggestedId;
+      nextLines[parentLine] = appendBlockIdToLine(nextLines[parentLine], dependentBlockId);
+      nextContent = nextLines.join(nextContent.includes("\r\n") ? "\r\n" : "\n");
+      mintedDependent = buildMintConfirmRequest({
+        path: parentPath,
+        line: parentLine,
+        rawLine: originalLines[parentLine],
+        suggestedId,
+        reason: "blocks",
+        note: parentPath,
+      });
+    }
   }
   if (!dependentBlockId) {
-    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]) });
+    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]), mintedDependent: null });
   }
 
   const dependentIdentity = blocksIdentity(parentPath, dependentBlockId);
@@ -14018,6 +14053,7 @@ function planBlocksForDependencyEdit(args = {}) {
     blocksFollowUps: Object.freeze(followUps),
     failedPaths: Object.freeze([...failedPaths]),
     lineEdits: Object.freeze(lineEdits),
+    mintedDependent,
   });
 }
 
@@ -14113,6 +14149,253 @@ function applyDependencyPlanLines(lines, parentIndex, parentText, sameNoteTarget
     sourceLines[at] = lineText;
   }
   return { lines: sourceLines, lineEnding: ending };
+}
+// ---- src/083a-mint-confirm-seam.js ----
+// Mint-confirm seam shared helpers (phase bob-cli-vu.1).
+// Pure planner overrides + confirmMintedIds callback plumbing sit here so
+// near-limit fragments (080, 580, 420, ...) stay under 1000 lines.
+function mintConfirmKey(path, line) {
+  return `${normalizeVaultRelativePath(path || "")}\x00${Math.floor(Number(line))}`;
+}
+
+function normalizeMintConfirmOverrideId(id) {
+  return normalizeBulletPropertyValue(id || "");
+}
+
+function buildMintConfirmRequest(entry = {}) {
+  const path = normalizeVaultRelativePath(entry.path || "");
+  const line = Math.floor(Number(entry.line));
+  const suggestedId = normalizeBulletPropertyValue(entry.suggestedId || "");
+  const reason = String(entry.reason || "blocks");
+  const rawLine = String(entry.rawLine || "");
+  const key = mintConfirmKey(path, line);
+  const note = String(entry.note || path);
+  return Object.freeze({ key, path, line, rawLine, suggestedId, reason, note });
+}
+
+function mintConfirmOverridesFrom(input) {
+  const out = new Map();
+  if (input instanceof Map) {
+    for (const [key, value] of input) {
+      const id = normalizeMintConfirmOverrideId(value);
+      if (key && id) out.set(String(key), id);
+    }
+    return out;
+  }
+  if (input && typeof input === "object") {
+    for (const key of Object.keys(input)) {
+      const id = normalizeMintConfirmOverrideId(input[key]);
+      if (key && id) out.set(String(key), id);
+    }
+  }
+  return out;
+}
+
+function mintConfirmRequestsKeySet(requests) {
+  return new Set((Array.isArray(requests) ? requests : []).map((entry) => String(entry && entry.key || "")));
+}
+
+// Validate override ids: non-empty, block-id grammar, distinct.
+function validateMintConfirmOverrides(requests, overrides) {
+  const keys = mintConfirmRequestsKeySet(requests);
+  if (overrides.size !== keys.size) return false;
+  for (const key of keys) {
+    if (!overrides.has(key)) return false;
+  }
+  const seen = new Set();
+  const re = typeof BULLET_PROPERTY_BLOCK_ID_RE !== "undefined" ? BULLET_PROPERTY_BLOCK_ID_RE : /^[A-Za-z0-9-]+$/;
+  for (const id of overrides.values()) {
+    if (!id || !re.test(id)) return false;
+    if (seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
+async function runMintConfirmCallback(requests, confirmMintedIds) {
+  if (typeof confirmMintedIds !== "function") return { status: "no-callback" };
+  if (!Array.isArray(requests) || requests.length === 0) return { status: "no-mints" };
+  let result = null;
+  try {
+    result = await confirmMintedIds(requests.map((entry) => Object.freeze({ ...entry })));
+  } catch (_error) {
+    return { status: "error", reason: "confirm-threw" };
+  }
+  if (result === null || result === undefined) return { status: "cancelled" };
+  const overrides = mintConfirmOverridesFrom(result);
+  // A callback returning an empty map for non-empty requests drops every
+  // confirmed id: refuse rather than writing.
+  if (overrides.size === 0) return { status: "cancelled" };
+  if (!validateMintConfirmOverrides(requests, overrides)) return { status: "mismatch" };
+  return { status: "confirmed", overrides };
+}
+
+function mintConfirmCancelledResult() {
+  return Object.freeze({ ok: false, reason: "block-id-cancelled" });
+}
+
+function mintConfirmStaleResult() {
+  return Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true });
+}
+
+// Pure relation "would mint" pre-pass. Lists the sources that would gain a
+// `^id` for a LINKED FROM mirror. No writes. `args.files` is a Map of
+// path -> content; `args.sources` are `{path,line?,blockId?}`; add/remove/
+// relabel are target refs `{path,blockId}`. `sourceBlockIds` overrides, when
+// given, satisfy a would-be mint so it is not reported.
+function planRelationSourceMints(args = {}) {
+  const files = args.files instanceof Map ? args.files : new Map(Object.entries(args.files || {}));
+  const vaultFiles = Array.isArray(args.vaultFiles) ? args.vaultFiles : [...files.keys()];
+  const resolveLinkpath = typeof args.resolveLinkpath === "function" ? args.resolveLinkpath : null;
+  const linkedFromLinesEnabled = args.linkedFromLinesEnabled === true;
+  const previousDailyPath = args.previousDailyPath || "";
+  const overrides = mintConfirmOverridesFrom(args.sourceBlockIds);
+  if (!linkedFromLinesEnabled) return Object.freeze([]);
+  const targets = [...(args.add || []), ...(args.remove || []), ...(args.relabel || [])];
+  const uniqueTargets = [];
+  const seenTargets = new Set();
+  for (const target of targets) {
+    const path = normalizeVaultRelativePath(target && target.path);
+    const blockId = normalizeBulletPropertyValue(target && target.blockId);
+    if (!path || !blockId) continue;
+    const key = `${path}\x00${blockId}`;
+    if (seenTargets.has(key)) continue;
+    seenTargets.add(key);
+    uniqueTargets.push({ path, blockId });
+  }
+  const writableMirrors = uniqueTargets.filter((target) => {
+    try {
+      return relationPathIsWritable(target.path, previousDailyPath) === true;
+    } catch (_error) {
+      return false;
+    }
+  });
+  if (writableMirrors.length === 0) return Object.freeze([]);
+  const out = [];
+  for (const source of Array.isArray(args.sources) ? args.sources : []) {
+    const path = normalizeVaultRelativePath(source && source.path);
+    if (!path || !files.has(path)) continue;
+    const content = String(files.get(path) || "");
+    const lines = content.split(/\r?\n/);
+    let sourceLine = Math.floor(Number(source && source.line));
+    const sourceBlockIdHint = normalizeBulletPropertyValue(source && source.blockId);
+    if (sourceBlockIdHint) {
+      const found = findTaskLineByTrailingBlockId(lines, sourceBlockIdHint);
+      if (found !== null) sourceLine = found;
+    }
+    if (!Number.isInteger(sourceLine) || sourceLine < 0 || sourceLine >= lines.length) continue;
+    const liveBlockId = getTrailingBlockId(lines[sourceLine] || "");
+    if (liveBlockId) continue;
+    const key = mintConfirmKey(path, sourceLine);
+    if (overrides.has(key)) continue;
+    // Mirror need comes from the LINKS plan report: any add/relabel/remove
+    // that changes the line requires the source identity.
+    let report = null;
+    try {
+      const children = findLinksChildren(lines, sourceLine);
+      const existingRows = children.flatMap((index) =>
+        relationLinksRows(path, lines[index], resolveLinkpath, vaultFiles),
+      );
+      const linkFor = (target) => storedRelationLinkForTarget(existingRows, target, path, vaultFiles);
+      const planned = planLinksEdit(content, sourceLine, {
+        add: (args.add || []).map((target) => ({ link: linkFor(target), label: target.label })),
+        remove: (args.remove || []).map((target) => linkFor(target)),
+        relabel: (args.relabel || []).map((target) => ({ link: linkFor(target), label: target.label })),
+      });
+      if (!planned.ok) continue;
+      report = planned.report;
+    } catch (_error) {
+      continue;
+    }
+    const changed = report && ((report.added || []).length + (report.relabeled || []).length + (report.removed || []).length) > 0;
+    if (!changed) continue;
+    const used = new Set();
+    for (const match of String(content).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
+    const suggestedId = mintDependentBlockId(lines[sourceLine], used);
+    out.push(buildMintConfirmRequest({
+      path,
+      line: sourceLine,
+      rawLine: lines[sourceLine],
+      suggestedId,
+      reason: "relation",
+      note: path,
+    }));
+  }
+  return Object.freeze(out);
+}
+
+function collectDependencyMintRequests(plan, secondPlan) {
+  if (plan && Array.isArray(plan.mintedDependents) && plan.mintedDependents.length > 0) return plan.mintedDependents;
+  const out = [];
+  if (plan && plan.mintedDependent) out.push(plan.mintedDependent);
+  if (secondPlan && secondPlan.mintedDependent) {
+    if (!out.some((entry) => entry.key === secondPlan.mintedDependent.key)) out.push(secondPlan.mintedDependent);
+  }
+  return Object.freeze(out);
+}
+
+async function mintConfirmDependencyPlans({ plan, secondPlan, secondDependent, confirmMintedIds, ctx }) {
+  const requests = collectDependencyMintRequests(plan, secondPlan);
+  if (!requests || requests.length === 0) return { ok: true, plan, secondPlan };
+  if (typeof confirmMintedIds !== "function") return { ok: true, plan, secondPlan };
+  const decided = await runMintConfirmCallback(requests, confirmMintedIds);
+  if (decided.status === "cancelled") return { ok: false, result: mintConfirmCancelledResult() };
+  if (decided.status === "mismatch" || decided.status === "error") return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+  if (decided.status !== "confirmed") return { ok: true, plan, secondPlan };
+  const overrides = decided.overrides;
+  const firstKey = requests.length > 0 ? requests[0].key : null;
+  const secondKey = requests.length > 1 ? requests[1].key : (secondPlan && secondPlan.mintedDependent ? secondPlan.mintedDependent.key : null);
+  const firstOverride = firstKey ? overrides.get(firstKey) : null;
+  const secondOverride = secondKey ? overrides.get(secondKey) : null;
+  const baseRecovery = { registry: ctx.registry, today: ctx.today, vaultContents: ctx.vaultContents, markUnblockedLine: ctx.markUnblockedLine, ...(ctx.scopeFlags || {}) };
+  let first;
+  try {
+    first = planDependencyEdit({ content: ctx.content, parentLine: ctx.parentLine, parentPath: ctx.parentPath, add: ctx.add, remove: ctx.remove, files: ctx.files, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, ...(ctx.blocksExisting ? { blocksExisting: ctx.blocksExisting } : {}), mirrorTouch: ctx.mirrorTouch, ...(ctx.lanes ? { projectLaneStatuses: ctx.lanes } : {}), recovery: baseRecovery, ...(firstOverride ? { dependentBlockId: firstOverride } : {}) });
+  } catch (_error) {
+    return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+  }
+  if (!first.ok) return { ok: false, result: Object.freeze({ ok: false, reason: first.reason || "changed — reopen" }) };
+  if (first.mintedDependent) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+  let second = secondPlan;
+  if (ctx.secondDependent && (Array.isArray(ctx.secondDependent.add) || Array.isArray(ctx.secondDependent.remove))) {
+    const secondAdd = Array.isArray(ctx.secondDependent.add) ? ctx.secondDependent.add : [];
+    const secondRemove = Array.isArray(ctx.secondDependent.remove) ? ctx.secondDependent.remove : [];
+    if (secondAdd.length > 0 || secondRemove.length > 0) {
+      const mapped = mapLineThroughLineEdits(ctx.secondDependent.parentLine, first.lineEdits);
+      if (mapped === null) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen" }) };
+      const secondFiles = new Map(ctx.files);
+      secondFiles.set(ctx.parentPath, first.nextContent);
+      try {
+        second = planDependencyEdit({ content: first.nextContent, parentLine: mapped, parentPath: ctx.parentPath, add: secondAdd, remove: secondRemove, files: secondFiles, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, mirrorTouch: ctx.mirrorTouch, ...(ctx.lanes ? { projectLaneStatuses: ctx.lanes } : {}), recovery: baseRecovery, ...(secondOverride ? { dependentBlockId: secondOverride } : {}) });
+      } catch (_error) {
+        return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+      }
+      if (!second.ok) return { ok: false, result: Object.freeze({ ok: false, reason: second.reason || "changed — reopen" }) };
+      if (second.mintedDependent) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+      const composed = composeTieDependencyPlans(first, second);
+      return { ok: true, plan: composed, secondPlan: second };
+    }
+  }
+  return { ok: true, plan: first, secondPlan: second };
+}
+
+async function mintConfirmBlocksPlans({ plan, confirmMintedIds, ctx }) {
+  const requests = Array.isArray(plan.mintedDependents) ? plan.mintedDependents : [];
+  if (!requests || requests.length === 0) return { ok: true, plan };
+  if (typeof confirmMintedIds !== "function") return { ok: true, plan };
+  const decided = await runMintConfirmCallback(requests, confirmMintedIds);
+  if (decided.status === "cancelled") return { ok: false, result: mintConfirmCancelledResult() };
+  if (decided.status === "mismatch" || decided.status === "error") return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+  if (decided.status !== "confirmed") return { ok: true, plan };
+  let replanned;
+  try {
+    replanned = planBlocksEdit({ sources: ctx.sources, add: ctx.add, remove: ctx.remove, files: ctx.files, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, stamper: ctx.stamper, dateText: ctx.dateText, projectLaneStatusesByPath: ctx.lanesByPath, recovery: ctx.recovery, dependentBlockIds: decided.overrides });
+  } catch (_error) {
+    return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+  }
+  if (!replanned.ok) return { ok: false, result: Object.freeze({ ok: false, reason: replanned.reason || "changed — reopen" }) };
+  if (Array.isArray(replanned.mintedDependents) && replanned.mintedDependents.length > 0) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
+  return { ok: true, plan: replanned };
 }
 // ---- src/084-blocks-stage-plan.js ----
 // Reverse Blocks writer planner (`docs/task-dependencies.md` §15.6).
@@ -14622,7 +14905,9 @@ function planBlocksEdit(args = {}) {
       dependentWrites: Object.freeze([]),
       preparations: Object.freeze([]),
       pomodoroTargets: Object.freeze([]),
+      mintedDependents: Object.freeze([]),
     });
+  const dependentOverrides = mintConfirmOverridesFrom(args.dependentBlockIds);
   const filesMap = new Map();
   const rawFiles = args.files;
   if (rawFiles instanceof Map) {
@@ -14742,6 +15027,7 @@ function planBlocksEdit(args = {}) {
       added: Object.freeze([]),
       removed: Object.freeze([]),
       takesLane: null,
+      mintedDependents: Object.freeze([]),
     });
   }
 
@@ -14763,6 +15049,7 @@ function planBlocksEdit(args = {}) {
   const allPreparations = identityPreps.slice();
   const addedDrafts = [];
   const removedDrafts = [];
+  const allMintedDependents = [];
   let takesLane = null;
   const recordTakes = (promotions, tPath, trackedSources) => {
     for (const promo of Array.isArray(promotions) ? promotions : []) {
@@ -14814,6 +15101,8 @@ function planBlocksEdit(args = {}) {
         isProjectLifecycleTaskLine(
           String(working.split(/\r?\n/)[entry.line] || ""),
         );
+      const overrideKey = mintConfirmKey(tPath, entry.line);
+      const overrideId = dependentOverrides.get(overrideKey);
       const plan = planDependencyEdit({
         content: working,
         parentLine: entry.line,
@@ -14826,10 +15115,12 @@ function planBlocksEdit(args = {}) {
         blocksLinesEnabled,
         ...(sourceIsPrj ? { projectLaneStatuses: lanes } : {}),
         recovery: noteRecovery,
+        ...(overrideId ? { dependentBlockId: overrideId } : {}),
       });
       if (!plan.ok) {
         return fail(plan.reason);
       }
+      if (plan.mintedDependent) allMintedDependents.push(plan.mintedDependent);
       allPreparations.push(...(plan.preparations || []));
       recordTakes(plan.promotions, tPath, trackedSources);
       let nextWorking = plan.nextContent;
@@ -15001,6 +15292,7 @@ function planBlocksEdit(args = {}) {
     notePlans: Object.freeze(notePlans),
     vaultFiles: Object.freeze(vaultFiles),
     blocksLinesEnabled,
+    mintedDependents: Object.freeze(allMintedDependents.slice()),
   });
 }
 // ---- src/090-local-task-ids.js ----
@@ -19146,7 +19438,12 @@ function resolveCopyCardTaskLink(lines, selections) {
   ) {
     return null;
   }
-  const link = parseLinkPickerTaskLink(sourceLines[head.line]);
+  const sourceLine = String(sourceLines[head.line] || "");
+  const trailingId = getTrailingBlockIdSpan(sourceLine);
+  const taskLinkLine = trailingId
+    ? sourceLine.slice(0, trailingId.start)
+    : sourceLine;
+  const link = parseLinkPickerTaskLink(taskLinkLine);
   return link ? Object.freeze({ ...link, line: head.line }) : null;
 }
 
@@ -19464,10 +19761,10 @@ function copyCardBulletDisplayText(line) {
   if (!match) {
     return "(empty bullet)";
   }
-  const body = text
+  const withoutBlockId = text.replace(BULLET_PROPERTY_TRAILING_BLOCK_ID_RE, "");
+  const body = withoutBlockId
     .slice(match[0].length)
     .replace(/^\[[^\]\n]\][ \t]+/, "")
-    .replace(BULLET_PROPERTY_TRAILING_BLOCK_ID_RE, "")
     .replace(BULLET_PROPERTY_TASKS_INLINE_FIELD_RE, "")
     .replace(BULLET_PROPERTY_TASKS_EMOJI_DATE_RE, "")
     .replace(/[ \t]{2,}/g, " ")
@@ -19475,9 +19772,10 @@ function copyCardBulletDisplayText(line) {
   return body || "(empty bullet)";
 }
 
-function copyCardBulletFenceMap(lines, contexts) {
+function copyCardBulletFenceMap(lines, contexts, blockId) {
   const fenced = new Array(lines.length).fill(false);
   let nestedFence = null;
+  let occurrences = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const context = contexts[index];
     const line = String(lines[index] || "");
@@ -19500,9 +19798,13 @@ function copyCardBulletFenceMap(lines, contexts) {
     if (opening) {
       nestedFence = opening;
       fenced[index] = true;
+      continue;
+    }
+    if (blockId && getTrailingBlockId(line) === blockId) {
+      occurrences += 1;
     }
   }
-  return fenced;
+  return { fenced, occurrences };
 }
 
 function copyCardBulletTaskOwner(lines, line, contexts) {
@@ -19620,7 +19922,9 @@ function resolveCopyCardBullet(lines, selections) {
     ) {
       return COPY_CARD_NONE_BULLET;
     }
-    const fenced = copyCardBulletFenceMap(sourceLines, contexts);
+    const blockId = getTrailingBlockId(sourceLines[line]);
+    const fenceScan = copyCardBulletFenceMap(sourceLines, contexts, blockId);
+    const fenced = fenceScan.fenced;
     if (fenced[line]) {
       return COPY_CARD_NONE_BULLET;
     }
@@ -19628,15 +19932,8 @@ function resolveCopyCardBullet(lines, selections) {
     if (isObsidianTaskAtLine(content, line, contexts, sourceLines)) {
       return COPY_CARD_NONE_BULLET;
     }
-    const blockId = getTrailingBlockId(sourceLines[line]);
     if (blockId) {
-      let occurrences = 0;
-      for (let index = 0; index < sourceLines.length; index += 1) {
-        if (fenced[index] || getTrailingBlockId(sourceLines[index]) !== blockId) {
-          continue;
-        }
-        occurrences += 1;
-      }
+      const occurrences = fenceScan.occurrences;
       return freezeCopyCardValue({
         state: occurrences > 1 ? "duplicate" : "ready",
         line,
@@ -68459,6 +68756,8 @@ function planCountedLocalTaskDependency(
   const subtreeLanes = Array.isArray(options.subtreeLaneStatuses)
     ? options.subtreeLaneStatuses
     : null;
+  const countedOverrides = mintConfirmOverridesFrom(options.dependentBlockIds);
+  const countedMinted = [];
   for (const tracked of trackedSources) {
     const target = tracked.snapshot;
     if (!Number.isInteger(tracked.line)) {
@@ -68474,6 +68773,8 @@ function planCountedLocalTaskDependency(
     const parentIsPrj = isProjectLifecycleTaskLine(
       String(beforeLinesForLanes[tracked.line] || ""),
     );
+    const countedOverrideKey = mintConfirmKey(filePath, tracked.line);
+    const countedOverrideId = countedOverrides.get(countedOverrideKey);
     const parentPlan = planDependencyEdit({
       content: nextContent,
       parentLine: tracked.line,
@@ -68488,6 +68789,7 @@ function planCountedLocalTaskDependency(
         ? { projectLaneStatuses: subtreeLanes }
         : {}),
       recovery: options.recovery,
+      ...(countedOverrideId ? { dependentBlockId: countedOverrideId } : {}),
     });
     if (!parentPlan.ok) {
       return Object.freeze({
@@ -68553,6 +68855,7 @@ function planCountedLocalTaskDependency(
     if (Array.isArray(parentPlan.blocksFollowUps)) {
       blocksFollowUps.push(...parentPlan.blocksFollowUps);
     }
+    if (parentPlan.mintedDependent) countedMinted.push(parentPlan.mintedDependent);
     parentPlans.push(parentPlan);
     sourceResults.push({
       target,
@@ -68637,6 +68940,7 @@ function planCountedLocalTaskDependency(
     cursorLine: mappedCursorLine,
     blocksFollowUps: Object.freeze(blocksFollowUps),
     pomodoroTargets: collectDependencyPlanPomodoroTargets(parentPlans),
+    mintedDependents: Object.freeze(countedMinted.slice()),
     tieDropped,
     tieMirrorDropped,
     tieSkipped: Object.freeze(tieSkipped),
@@ -88593,10 +88897,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     return await countedWrite();
   }
 
-  // Counted (`N<Ctrl+Shift+P>`) vault-wide commits: the existing
-  // add-to-all / remove-from-all semantics, one writer transaction per
-  // source task, with the target re-read fresh. Rows without a block id
-  // detour through one `+ id` prompt first.
+  // Counted vault-wide commits.
   async chooseVaultCountedDependency(item) {
     const sessionValidation = validateCountedTaskSession(
       this.getEditorContent(),
@@ -88948,11 +89249,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     return true;
   }
 
-  // Apply one vault-wide counted toggle: linked everywhere removes from
-  // every source, otherwise unlinked sources gain the link. One gesture
-  // plans every source on one working copy bottom-up, refuses before any
-  // write when any source fails to plan, then commits once; the notice
-  // counts only sources that actually changed.
+  // Vault-wide counted toggle.
   async applyVaultCountedDependencyRefWithoutInboxRoute(snapshot) {
     const sessionValidation = validateCountedTaskSession(
       this.getEditorContent(),
@@ -89101,6 +89398,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
         vaultCountedSubtreePrep.lanes.length > 0
       ? vaultCountedSubtreePrep.lanes
       : null;
+    const vaultMintOverrides = mintConfirmOverridesFrom(snapshot.dependentBlockIds);
     for (const tracked of trackedVaultSources) {
       if (!Number.isInteger(tracked.line)) {
         new Notice(
@@ -89123,6 +89421,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
         isProjectLifecycleTaskLine(
           String(String(working).split(/\r?\n/)[tracked.line] || ""),
         );
+      const vaultMintOverrideId = vaultMintOverrides.get(mintConfirmKey(ownerPath, tracked.line));
       const plan = planDependencyEdit({
         content: working,
         parentLine: tracked.line,
@@ -89146,6 +89445,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
           ),
           ...navNoteScopeFlags(ownerPath),
         },
+        ...(vaultMintOverrideId ? { dependentBlockId: vaultMintOverrideId } : {}),
       });
       if (!plan.ok) {
         new Notice(
@@ -89180,6 +89480,17 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
           return false;
         }
         other.line = mapped;
+      }
+    }
+    const vaultMintRequests = countedPomodoroPlans.map((entry) => entry.mintedDependent).filter(Boolean);
+    if (vaultMintRequests.length > 0) {
+      if (snapshot.dependentBlockIds) return this.refuseDependencyStale();
+      const vaultConfirmFn = snapshot.confirmMintedIds || this.confirmMintedIds;
+      if (typeof vaultConfirmFn === "function") {
+        const vaultDecided = await runMintConfirmCallback(vaultMintRequests, vaultConfirmFn);
+        if (vaultDecided.status === "cancelled") return false;
+        if (vaultDecided.status !== "confirmed") return this.refuseDependencyStale();
+        return this.applyVaultCountedDependencyRefWithoutInboxRoute({ ...snapshot, dependentBlockIds: vaultDecided.overrides, confirmMintedIds: undefined });
       }
     }
     const preparations = mergeTargetPreparations(rawPreparations);
@@ -97441,6 +97752,8 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
           },
         )
       : null;
+    const batchMintOverrides = mintConfirmOverridesFrom(batch.dependentBlockIds);
+    const batchMintOverrideId = batchMintOverrides.get(mintConfirmKey(filePath, this.cursor.line));
     const plan = planDependencyEdit({
       content: workingContent,
       parentLine: this.cursor.line,
@@ -97465,10 +97778,22 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         markUnblockedLine: navFreshnessMarkUnblockedLine(freshnessApi),
         ...navNoteScopeFlags(filePath),
       },
+      ...(batchMintOverrideId ? { dependentBlockId: batchMintOverrideId } : {}),
     });
     if (!plan.ok) {
       new Notice(dependencyPlanFailureNotice(plan.reason, "update"));
       return false;
+    }
+    const batchMintRequests = plan.mintedDependent ? [plan.mintedDependent] : [];
+    if (batchMintRequests.length > 0) {
+      if (batch.dependentBlockIds) return this.refuseDependencyStale();
+      const batchConfirmFn = batch.confirmMintedIds || this.confirmMintedIds;
+      if (typeof batchConfirmFn === "function") {
+        const batchDecided = await runMintConfirmCallback(batchMintRequests, batchConfirmFn);
+        if (batchDecided.status === "cancelled") return false;
+        if (batchDecided.status !== "confirmed") return this.refuseDependencyStale();
+        return this.executeDependencyBatchWithoutInboxRoute({ ...batch, dependentBlockIds: batchDecided.overrides, confirmMintedIds: undefined });
+      }
     }
     // Tie absorption (§22): a new dependency absorbs the pair's plain
     // links. Same-note batches fold every side into the single-transaction
@@ -106001,7 +106326,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
 
     this.addCommand({
       id: "copy-active-file-path",
-      name: "Copy card: path, link, block ID, or template",
+      name: "Copy card: path, link, block ID, bullet link, template",
       hotkeys: [{ modifiers: ["Mod"], key: "Y" }],
       callback: () => this.openCopyCard(),
     });
@@ -122764,14 +123089,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
     );
   }
 
-  // Single-transaction Depends-On writer (`docs/task-dependencies.md` §6.6).
-  // Plans with `planDependencyEdit`, prepares cross-note targets first (an
-  // unused target id is acceptable, a link to an unprepared target is not),
-  // then commits the dependent's note in one editor transaction: the line,
-  // the field, same-note target ids, and status effects, plus
-  // `[fresh:: today]`. `args.editor` + `args.filePath` select the live same-
-  // note flow; `args.content` + `args.files` drive the pure/test flow.
-  // `args.stamper` overrides the freshness stamper (tests inject one).
+  // Single-transaction Depends-On writer (§6.6).
   async applyDependencyEdit(args = {}) {
     try {
       const editor =
@@ -122992,6 +123310,12 @@ class BobNavigationHotkeysPropertyDependencyMixin {
             : mappedSecondLine;
           plan = composeTieDependencyPlans(plan, secondPlan);
         }
+      }
+      if (typeof args.confirmMintedIds === "function" && mirrorTouch !== true) {
+        const mcCtx = { content, parentPath, parentLine, add, remove, files, vaultFiles: this.readDependencyVaultFileList(), resolveLinkpath, blocksLinesEnabled: (args.blocksLinesEnabled !== undefined ? args.blocksLinesEnabled === true : loadBlocksLinesEnabled()), blocksExisting, mirrorTouch, lanes: (subtreePrep && subtreePrep.lanes.length > 0 ? subtreePrep.lanes : null), registry, vaultContents, scopeFlags, today: args.today || new Date(), markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null), secondDependent };
+        const mc = await mintConfirmDependencyPlans({ plan, secondPlan, secondDependent, confirmMintedIds: args.confirmMintedIds, ctx: mcCtx });
+        if (!mc.ok) return mc.result;
+        plan = mc.plan; secondPlan = mc.secondPlan;
       }
       if (!plan.changed) {
         // The dependent's bytes can already match (a hand-typed canonical
@@ -125480,7 +125804,7 @@ class BobNavigationHotkeysBlocksEditMixin {
           : typeof this.getFreshnessDateText === "function"
             ? this.getFreshnessDateText()
             : undefined;
-      const plan = planBlocksEdit({
+      let plan = planBlocksEdit({
         sources: liveSources,
         add: liveAdd,
         remove: liveRemove,
@@ -125504,6 +125828,15 @@ class BobNavigationHotkeysBlocksEditMixin {
       });
       if (!plan.ok) {
         return refuse(plan.reason);
+      }
+      if (typeof args.confirmMintedIds === "function" && Array.isArray(plan.mintedDependents) && plan.mintedDependents.length > 0) {
+        const mc = await mintConfirmBlocksPlans({ plan, confirmMintedIds: args.confirmMintedIds, ctx: { sources: liveSources, add: liveAdd, remove: liveRemove, files, vaultFiles, resolveLinkpath, blocksLinesEnabled, stamper, dateText, lanesByPath, recovery: { registry, today, vaultContents, markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null) } } });
+        if (!mc.ok) {
+          const failed = mc.result;
+          if (failed && failed.reason === "block-id-cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, committed: Object.freeze([]), failed: Object.freeze([]), pomodoro: null, blocksFailed: Object.freeze([]) });
+          return refuse((failed && failed.reason) || "changed — reopen", (failed && failed.notice) || null);
+        }
+        plan = mc.plan;
       }
       if (!plan.changed) {
         return Object.freeze({
@@ -126481,6 +126814,18 @@ class BobNavigationHotkeysRelationEditMixin {
           }
         }
       }
+      let sourceOverrides = mintConfirmOverridesFrom(args.sourceBlockIds);
+      {
+        const preRequests = planRelationSourceMints({ sources: liveSources.map((entry) => ({ path: entry.path, line: entry.line, blockId: entry.blockId })), add: liveAdd, remove: liveRemove, relabel: liveRelabel, files, vaultFiles, resolveLinkpath, linkedFromLinesEnabled, previousDailyPath: (dailyPaths && dailyPaths.previous) || "" });
+        if (preRequests.length > 0 && typeof args.confirmMintedIds === "function") {
+          const decided = await runMintConfirmCallback(preRequests, args.confirmMintedIds);
+          if (decided.status === "cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, stale: false, cancelEffects: null, closeEffects: null, committed: Object.freeze([]), failed: Object.freeze([]), mirrorFailed: Object.freeze([]), completedIdentities: Object.freeze([]) });
+          if (decided.status !== "confirmed") return refuse(stale, stale);
+          sourceOverrides = decided.overrides;
+          const recheck = planRelationSourceMints({ sources: liveSources.map((entry) => ({ path: entry.path, line: entry.line, blockId: entry.blockId })), add: liveAdd, remove: liveRemove, relabel: liveRelabel, files, vaultFiles, resolveLinkpath, linkedFromLinesEnabled, previousDailyPath: (dailyPaths && dailyPaths.previous) || "", sourceBlockIds: sourceOverrides });
+          if (recheck.length > 0) return refuse(stale, stale);
+        }
+      }
 
       const sourceWrites = new Map();
       const followUps = [];
@@ -126723,22 +127068,21 @@ class BobNavigationHotkeysRelationEditMixin {
             planned.report.relabeled.length > 0 ||
             planned.report.removed.length > 0);
         if (needsMirror && !sourceBlockId) {
-          const used = new Set();
-          for (const match of String(content).matchAll(
-            /\^([A-Za-z0-9-]+)(?=\s|$)/g,
-          )) {
-            used.add(match[1]);
+          const overrideKey = mintConfirmKey(source.path, sourceLine);
+          const overrideId = sourceOverrides.get(overrideKey);
+          if (overrideId) {
+            sourceBlockId = overrideId;
+            const mintedLines = content.split(/\r?\n/);
+            mintedLines[sourceLine] = appendBlockIdToLine(mintedLines[sourceLine], sourceBlockId);
+            content = mintedLines.join(relationLineEnding(content));
+          } else {
+            const used = new Set();
+            for (const match of String(content).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
+            sourceBlockId = mintDependentBlockId(content.split(/\r?\n/)[sourceLine], used);
+            const mintedLines = content.split(/\r?\n/);
+            mintedLines[sourceLine] = appendBlockIdToLine(mintedLines[sourceLine], sourceBlockId);
+            content = mintedLines.join(relationLineEnding(content));
           }
-          sourceBlockId = mintDependentBlockId(
-            content.split(/\r?\n/)[sourceLine],
-            used,
-          );
-          const mintedLines = content.split(/\r?\n/);
-          mintedLines[sourceLine] = appendBlockIdToLine(
-            mintedLines[sourceLine],
-            sourceBlockId,
-          );
-          content = mintedLines.join(relationLineEnding(content));
         }
         stageWrite(source.path, original, content);
         if (needsMirror && sourceBlockId) {
@@ -128755,6 +129099,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks: combinedTieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
           secondDependent: {
             parentPath: second.dependent.path,
             parentLine: secondLocated.line,
@@ -128776,6 +129121,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks: combinedTieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
           secondDependent: {
             parentPath: second.dependent.path,
             parentLine: secondLocated.line,
@@ -128846,6 +129192,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
         });
       } else {
         const targetChanges = wantsAdd ? [dependent] : [dependent];
@@ -128857,6 +129204,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
         });
       }
       dependencyOutcomes.push(outcome);
@@ -128919,6 +129267,7 @@ class BobNavigationHotkeysTieChangeMixin {
           (preparation) => normalizeVaultRelativePath(preparation.path || "") === plainSource.path,
         ),
         today: options.today,
+        confirmMintedIds: options.confirmMintedIds,
       });
       linkSucceeded = Boolean(
         linkOutcome &&
@@ -129009,6 +129358,7 @@ function composeTieDependencyPlans(first, second) {
     pomodoroTargets: unionRefs(one.pomodoroTargets || [], two.pomodoroTargets || []),
     project,
   });
+  const minted = [...(first.mintedDependent ? [first.mintedDependent] : []), ...(second.mintedDependent ? [second.mintedDependent] : [])];
   return Object.freeze({
     ...first,
     nextContent: second.nextContent,
@@ -129023,6 +129373,8 @@ function composeTieDependencyPlans(first, second) {
     added: Object.freeze([...(first.added || []), ...(second.added || [])]),
     removed: Object.freeze([...(first.removed || []), ...(second.removed || [])]),
     changed: first.changed === true || second.changed === true,
+    mintedDependent: minted.length > 0 ? minted[0] : (first.mintedDependent || null),
+    mintedDependents: Object.freeze(minted),
   });
 }
 
@@ -165889,3 +166241,21 @@ try {
 } catch (error) {
   // Test exports are best-effort.
 }
+// ---- src/753-mint-confirm-exports.js ----
+// Mint-confirm seam exports. Sibling fragment so src/700-exports.js stays
+// under the 1000-line cap.
+Object.assign(module.exports.helpers, {
+  mintConfirmKey,
+  normalizeMintConfirmOverrideId,
+  buildMintConfirmRequest,
+  mintConfirmOverridesFrom,
+  mintConfirmRequestsKeySet,
+  validateMintConfirmOverrides,
+  runMintConfirmCallback,
+  mintConfirmCancelledResult,
+  mintConfirmStaleResult,
+  planRelationSourceMints,
+  collectDependencyMintRequests,
+  mintConfirmDependencyPlans,
+  mintConfirmBlocksPlans,
+});

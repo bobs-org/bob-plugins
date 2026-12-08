@@ -362,7 +362,7 @@ class BobNavigationHotkeysBlocksEditMixin {
           : typeof this.getFreshnessDateText === "function"
             ? this.getFreshnessDateText()
             : undefined;
-      const plan = planBlocksEdit({
+      let plan = planBlocksEdit({
         sources: liveSources,
         add: liveAdd,
         remove: liveRemove,
@@ -386,6 +386,15 @@ class BobNavigationHotkeysBlocksEditMixin {
       });
       if (!plan.ok) {
         return refuse(plan.reason);
+      }
+      if (typeof args.confirmMintedIds === "function" && Array.isArray(plan.mintedDependents) && plan.mintedDependents.length > 0) {
+        const mc = await mintConfirmBlocksPlans({ plan, confirmMintedIds: args.confirmMintedIds, ctx: { sources: liveSources, add: liveAdd, remove: liveRemove, files, vaultFiles, resolveLinkpath, blocksLinesEnabled, stamper, dateText, lanesByPath, recovery: { registry, today, vaultContents, markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null) } } });
+        if (!mc.ok) {
+          const failed = mc.result;
+          if (failed && failed.reason === "block-id-cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, committed: Object.freeze([]), failed: Object.freeze([]), pomodoro: null, blocksFailed: Object.freeze([]) });
+          return refuse((failed && failed.reason) || "changed — reopen", (failed && failed.notice) || null);
+        }
+        plan = mc.plan;
       }
       if (!plan.changed) {
         return Object.freeze({

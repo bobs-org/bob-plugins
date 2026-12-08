@@ -67,10 +67,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     return await countedWrite();
   }
 
-  // Counted (`N<Ctrl+Shift+P>`) vault-wide commits: the existing
-  // add-to-all / remove-from-all semantics, one writer transaction per
-  // source task, with the target re-read fresh. Rows without a block id
-  // detour through one `+ id` prompt first.
+  // Counted vault-wide commits.
   async chooseVaultCountedDependency(item) {
     const sessionValidation = validateCountedTaskSession(
       this.getEditorContent(),
@@ -422,11 +419,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     return true;
   }
 
-  // Apply one vault-wide counted toggle: linked everywhere removes from
-  // every source, otherwise unlinked sources gain the link. One gesture
-  // plans every source on one working copy bottom-up, refuses before any
-  // write when any source fails to plan, then commits once; the notice
-  // counts only sources that actually changed.
+  // Vault-wide counted toggle.
   async applyVaultCountedDependencyRefWithoutInboxRoute(snapshot) {
     const sessionValidation = validateCountedTaskSession(
       this.getEditorContent(),
@@ -575,6 +568,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
         vaultCountedSubtreePrep.lanes.length > 0
       ? vaultCountedSubtreePrep.lanes
       : null;
+    const vaultMintOverrides = mintConfirmOverridesFrom(snapshot.dependentBlockIds);
     for (const tracked of trackedVaultSources) {
       if (!Number.isInteger(tracked.line)) {
         new Notice(
@@ -597,6 +591,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
         isProjectLifecycleTaskLine(
           String(String(working).split(/\r?\n/)[tracked.line] || ""),
         );
+      const vaultMintOverrideId = vaultMintOverrides.get(mintConfirmKey(ownerPath, tracked.line));
       const plan = planDependencyEdit({
         content: working,
         parentLine: tracked.line,
@@ -620,6 +615,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
           ),
           ...navNoteScopeFlags(ownerPath),
         },
+        ...(vaultMintOverrideId ? { dependentBlockId: vaultMintOverrideId } : {}),
       });
       if (!plan.ok) {
         new Notice(
@@ -654,6 +650,17 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
           return false;
         }
         other.line = mapped;
+      }
+    }
+    const vaultMintRequests = countedPomodoroPlans.map((entry) => entry.mintedDependent).filter(Boolean);
+    if (vaultMintRequests.length > 0) {
+      if (snapshot.dependentBlockIds) return this.refuseDependencyStale();
+      const vaultConfirmFn = snapshot.confirmMintedIds || this.confirmMintedIds;
+      if (typeof vaultConfirmFn === "function") {
+        const vaultDecided = await runMintConfirmCallback(vaultMintRequests, vaultConfirmFn);
+        if (vaultDecided.status === "cancelled") return false;
+        if (vaultDecided.status !== "confirmed") return this.refuseDependencyStale();
+        return this.applyVaultCountedDependencyRefWithoutInboxRoute({ ...snapshot, dependentBlockIds: vaultDecided.overrides, confirmMintedIds: undefined });
       }
     }
     const preparations = mergeTargetPreparations(rawPreparations);

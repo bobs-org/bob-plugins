@@ -349,14 +349,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
     );
   }
 
-  // Single-transaction Depends-On writer (`docs/task-dependencies.md` §6.6).
-  // Plans with `planDependencyEdit`, prepares cross-note targets first (an
-  // unused target id is acceptable, a link to an unprepared target is not),
-  // then commits the dependent's note in one editor transaction: the line,
-  // the field, same-note target ids, and status effects, plus
-  // `[fresh:: today]`. `args.editor` + `args.filePath` select the live same-
-  // note flow; `args.content` + `args.files` drive the pure/test flow.
-  // `args.stamper` overrides the freshness stamper (tests inject one).
+  // Single-transaction Depends-On writer (§6.6).
   async applyDependencyEdit(args = {}) {
     try {
       const editor =
@@ -577,6 +570,12 @@ class BobNavigationHotkeysPropertyDependencyMixin {
             : mappedSecondLine;
           plan = composeTieDependencyPlans(plan, secondPlan);
         }
+      }
+      if (typeof args.confirmMintedIds === "function" && mirrorTouch !== true) {
+        const mcCtx = { content, parentPath, parentLine, add, remove, files, vaultFiles: this.readDependencyVaultFileList(), resolveLinkpath, blocksLinesEnabled: (args.blocksLinesEnabled !== undefined ? args.blocksLinesEnabled === true : loadBlocksLinesEnabled()), blocksExisting, mirrorTouch, lanes: (subtreePrep && subtreePrep.lanes.length > 0 ? subtreePrep.lanes : null), registry, vaultContents, scopeFlags, today: args.today || new Date(), markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null), secondDependent };
+        const mc = await mintConfirmDependencyPlans({ plan, secondPlan, secondDependent, confirmMintedIds: args.confirmMintedIds, ctx: mcCtx });
+        if (!mc.ok) return mc.result;
+        plan = mc.plan; secondPlan = mc.secondPlan;
       }
       if (!plan.changed) {
         // The dependent's bytes can already match (a hand-typed canonical

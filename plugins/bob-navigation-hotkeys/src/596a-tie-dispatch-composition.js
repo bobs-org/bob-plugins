@@ -40,6 +40,7 @@ function composeTieDependencyPlans(first, second) {
     pomodoroTargets: unionRefs(one.pomodoroTargets || [], two.pomodoroTargets || []),
     project,
   });
+  const minted = [...(first.mintedDependent ? [first.mintedDependent] : []), ...(second.mintedDependent ? [second.mintedDependent] : [])];
   return Object.freeze({
     ...first,
     nextContent: second.nextContent,
@@ -54,6 +55,8 @@ function composeTieDependencyPlans(first, second) {
     added: Object.freeze([...(first.added || []), ...(second.added || [])]),
     removed: Object.freeze([...(first.removed || []), ...(second.removed || [])]),
     changed: first.changed === true || second.changed === true,
+    mintedDependent: minted.length > 0 ? minted[0] : (first.mintedDependent || null),
+    mintedDependents: Object.freeze(minted),
   });
 }
 

@@ -202,6 +202,8 @@ function planCountedLocalTaskDependency(
   const subtreeLanes = Array.isArray(options.subtreeLaneStatuses)
     ? options.subtreeLaneStatuses
     : null;
+  const countedOverrides = mintConfirmOverridesFrom(options.dependentBlockIds);
+  const countedMinted = [];
   for (const tracked of trackedSources) {
     const target = tracked.snapshot;
     if (!Number.isInteger(tracked.line)) {
@@ -217,6 +219,8 @@ function planCountedLocalTaskDependency(
     const parentIsPrj = isProjectLifecycleTaskLine(
       String(beforeLinesForLanes[tracked.line] || ""),
     );
+    const countedOverrideKey = mintConfirmKey(filePath, tracked.line);
+    const countedOverrideId = countedOverrides.get(countedOverrideKey);
     const parentPlan = planDependencyEdit({
       content: nextContent,
       parentLine: tracked.line,
@@ -231,6 +235,7 @@ function planCountedLocalTaskDependency(
         ? { projectLaneStatuses: subtreeLanes }
         : {}),
       recovery: options.recovery,
+      ...(countedOverrideId ? { dependentBlockId: countedOverrideId } : {}),
     });
     if (!parentPlan.ok) {
       return Object.freeze({
@@ -296,6 +301,7 @@ function planCountedLocalTaskDependency(
     if (Array.isArray(parentPlan.blocksFollowUps)) {
       blocksFollowUps.push(...parentPlan.blocksFollowUps);
     }
+    if (parentPlan.mintedDependent) countedMinted.push(parentPlan.mintedDependent);
     parentPlans.push(parentPlan);
     sourceResults.push({
       target,
@@ -380,6 +386,7 @@ function planCountedLocalTaskDependency(
     cursorLine: mappedCursorLine,
     blocksFollowUps: Object.freeze(blocksFollowUps),
     pomodoroTargets: collectDependencyPlanPomodoroTargets(parentPlans),
+    mintedDependents: Object.freeze(countedMinted.slice()),
     tieDropped,
     tieMirrorDropped,
     tieSkipped: Object.freeze(tieSkipped),

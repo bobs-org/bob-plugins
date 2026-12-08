@@ -286,6 +286,18 @@ class BobNavigationHotkeysRelationEditMixin {
           }
         }
       }
+      let sourceOverrides = mintConfirmOverridesFrom(args.sourceBlockIds);
+      {
+        const preRequests = planRelationSourceMints({ sources: liveSources.map((entry) => ({ path: entry.path, line: entry.line, blockId: entry.blockId })), add: liveAdd, remove: liveRemove, relabel: liveRelabel, files, vaultFiles, resolveLinkpath, linkedFromLinesEnabled, previousDailyPath: (dailyPaths && dailyPaths.previous) || "" });
+        if (preRequests.length > 0 && typeof args.confirmMintedIds === "function") {
+          const decided = await runMintConfirmCallback(preRequests, args.confirmMintedIds);
+          if (decided.status === "cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, stale: false, cancelEffects: null, closeEffects: null, committed: Object.freeze([]), failed: Object.freeze([]), mirrorFailed: Object.freeze([]), completedIdentities: Object.freeze([]) });
+          if (decided.status !== "confirmed") return refuse(stale, stale);
+          sourceOverrides = decided.overrides;
+          const recheck = planRelationSourceMints({ sources: liveSources.map((entry) => ({ path: entry.path, line: entry.line, blockId: entry.blockId })), add: liveAdd, remove: liveRemove, relabel: liveRelabel, files, vaultFiles, resolveLinkpath, linkedFromLinesEnabled, previousDailyPath: (dailyPaths && dailyPaths.previous) || "", sourceBlockIds: sourceOverrides });
+          if (recheck.length > 0) return refuse(stale, stale);
+        }
+      }
 
       const sourceWrites = new Map();
       const followUps = [];
@@ -528,22 +540,21 @@ class BobNavigationHotkeysRelationEditMixin {
             planned.report.relabeled.length > 0 ||
             planned.report.removed.length > 0);
         if (needsMirror && !sourceBlockId) {
-          const used = new Set();
-          for (const match of String(content).matchAll(
-            /\^([A-Za-z0-9-]+)(?=\s|$)/g,
-          )) {
-            used.add(match[1]);
+          const overrideKey = mintConfirmKey(source.path, sourceLine);
+          const overrideId = sourceOverrides.get(overrideKey);
+          if (overrideId) {
+            sourceBlockId = overrideId;
+            const mintedLines = content.split(/\r?\n/);
+            mintedLines[sourceLine] = appendBlockIdToLine(mintedLines[sourceLine], sourceBlockId);
+            content = mintedLines.join(relationLineEnding(content));
+          } else {
+            const used = new Set();
+            for (const match of String(content).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
+            sourceBlockId = mintDependentBlockId(content.split(/\r?\n/)[sourceLine], used);
+            const mintedLines = content.split(/\r?\n/);
+            mintedLines[sourceLine] = appendBlockIdToLine(mintedLines[sourceLine], sourceBlockId);
+            content = mintedLines.join(relationLineEnding(content));
           }
-          sourceBlockId = mintDependentBlockId(
-            content.split(/\r?\n/)[sourceLine],
-            used,
-          );
-          const mintedLines = content.split(/\r?\n/);
-          mintedLines[sourceLine] = appendBlockIdToLine(
-            mintedLines[sourceLine],
-            sourceBlockId,
-          );
-          content = mintedLines.join(relationLineEnding(content));
         }
         stageWrite(source.path, original, content);
         if (needsMirror && sourceBlockId) {

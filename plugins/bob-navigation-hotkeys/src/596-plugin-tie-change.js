@@ -451,6 +451,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks: combinedTieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
           secondDependent: {
             parentPath: second.dependent.path,
             parentLine: secondLocated.line,
@@ -472,6 +473,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks: combinedTieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
           secondDependent: {
             parentPath: second.dependent.path,
             parentLine: secondLocated.line,
@@ -542,6 +544,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
         });
       } else {
         const targetChanges = wantsAdd ? [dependent] : [dependent];
@@ -553,6 +556,7 @@ class BobNavigationHotkeysTieChangeMixin {
           tieLinks,
           taskIdPreparations: sameNotePreparations,
           today: options.today,
+          confirmMintedIds: options.confirmMintedIds,
         });
       }
       dependencyOutcomes.push(outcome);
@@ -615,6 +619,7 @@ class BobNavigationHotkeysTieChangeMixin {
           (preparation) => normalizeVaultRelativePath(preparation.path || "") === plainSource.path,
         ),
         today: options.today,
+        confirmMintedIds: options.confirmMintedIds,
       });
       linkSucceeded = Boolean(
         linkOutcome &&

@@ -63,7 +63,7 @@ function planBlocksForDependencyEdit(args = {}) {
   const original = String(args.content || "");
   let nextContent = String(args.nextContent === undefined ? original : args.nextContent);
   if (args.blocksLinesEnabled !== true) {
-    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]) });
+    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]), mintedDependent: null });
   }
   const parentPath = normalizeVaultRelativePath(args.parentPath || "");
   const parentLine = Math.floor(Number(args.parentLine));
@@ -76,7 +76,7 @@ function planBlocksForDependencyEdit(args = {}) {
   const originalLines = original.split(/\r?\n/);
   const nextLines = nextContent.split(/\r?\n/);
   if (!parentPath || !Number.isInteger(parentLine) || !isObsidianTaskAtLine(original, parentLine)) {
-    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]) });
+    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]), mintedDependent: null });
   }
 
   const oldByKey = new Map();
@@ -108,15 +108,40 @@ function planBlocksForDependencyEdit(args = {}) {
     return Boolean(state && state.open);
   });
   if (mintNeeded && eligibleNewOwners.length === 0) mintNeeded = false;
+  let mintedDependent = null;
   if (mintNeeded) {
     const used = new Set();
     for (const match of String(nextContent).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
-    dependentBlockId = mintDependentBlockId(originalLines[parentLine], used);
-    nextLines[parentLine] = appendBlockIdToLine(nextLines[parentLine], dependentBlockId);
-    nextContent = nextLines.join(nextContent.includes("\r\n") ? "\r\n" : "\n");
+    const reserved = args.reservedIds instanceof Set ? args.reservedIds : new Set(args.reservedIds || []);
+    for (const id of reserved) {
+      const normalized = normalizeBulletPropertyValue(id);
+      if (normalized) used.add(normalized);
+    }
+    const suggestedId = mintDependentBlockId(originalLines[parentLine], used);
+    const overrideId = normalizeBulletPropertyValue(args.dependentBlockId || "");
+    // An override never applies to a line that already has an ID: mintNeeded
+    // guarantees the line is id-less here.
+    if (overrideId) {
+      dependentBlockId = overrideId;
+      nextLines[parentLine] = appendBlockIdToLine(nextLines[parentLine], dependentBlockId);
+      nextContent = nextLines.join(nextContent.includes("\r\n") ? "\r\n" : "\n");
+      mintedDependent = null;
+    } else {
+      dependentBlockId = suggestedId;
+      nextLines[parentLine] = appendBlockIdToLine(nextLines[parentLine], dependentBlockId);
+      nextContent = nextLines.join(nextContent.includes("\r\n") ? "\r\n" : "\n");
+      mintedDependent = buildMintConfirmRequest({
+        path: parentPath,
+        line: parentLine,
+        rawLine: originalLines[parentLine],
+        suggestedId,
+        reason: "blocks",
+        note: parentPath,
+      });
+    }
   }
   if (!dependentBlockId) {
-    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]) });
+    return Object.freeze({ nextContent, blocksFollowUps: Object.freeze([]), failedPaths: Object.freeze([]), lineEdits: Object.freeze([]), mintedDependent: null });
   }
 
   const dependentIdentity = blocksIdentity(parentPath, dependentBlockId);
@@ -200,6 +225,7 @@ function planBlocksForDependencyEdit(args = {}) {
     blocksFollowUps: Object.freeze(followUps),
     failedPaths: Object.freeze([...failedPaths]),
     lineEdits: Object.freeze(lineEdits),
+    mintedDependent,
   });
 }
 

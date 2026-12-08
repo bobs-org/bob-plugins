@@ -627,6 +627,7 @@ function planTieChange(args = {}) {
       (to === "owner-waits" && (pair.tie === "depends_in" || pair.tie === "depends_both")) ||
       (to === "other-waits" && (pair.tie === "depends_out" || pair.tie === "depends_both"));
     const dependency = [];
+    const tieOverrides = mintConfirmOverridesFrom(args.dependentBlockIds);
     const planFor = (dependentRef, add, remove) => {
       const content = notes.get(dependentRef.path);
       const located = tieFindTaskLine(notes, dependentRef.path, dependentRef.blockId);
@@ -634,6 +635,8 @@ function planTieChange(args = {}) {
         return null;
       }
       try {
+        const overrideKey = mintConfirmKey(dependentRef.path, located.line);
+        const overrideId = tieOverrides.get(overrideKey);
         const planned = planDependencyEdit({
           content,
           parentLine: located.line,
@@ -644,6 +647,7 @@ function planTieChange(args = {}) {
           vaultFiles,
           resolveLinkpath,
           blocksLinesEnabled: false,
+          ...(overrideId ? { dependentBlockId: overrideId } : {}),
         });
         return planned && planned.ok ? planned : null;
       } catch (_error) {
@@ -671,11 +675,13 @@ function planTieChange(args = {}) {
       }
     }
     const dependencyPlans = [];
+    const tieMinted = [];
     for (const edit of edits) {
       const preview = planFor(edit.dependent, edit.add, edit.remove);
       if (!preview) {
         return refuse("plan-failed", "The dependency edit could not be planned");
       }
+      if (preview.mintedDependent) tieMinted.push(preview.mintedDependent);
       dependencyPlans.push(
         Object.freeze({
           dependent: edit.dependent,
@@ -714,6 +720,7 @@ function planTieChange(args = {}) {
         })),
       ),
       dependencyPlans: Object.freeze(dependencyPlans),
+      mintedDependents: Object.freeze(tieMinted.slice()),
       links: links.deltas,
       mirrors: links.mirrors,
       idsNeeded,

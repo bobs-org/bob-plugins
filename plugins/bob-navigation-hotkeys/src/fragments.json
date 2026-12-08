@@ -27,6 +27,7 @@
   "089-warm-candidate-reader-twin.js",
   "082-blocks-mint.js",
   "083-blocks-dependency-plan.js",
+  "083a-mint-confirm-seam.js",
   "084-blocks-stage-plan.js",
   "090-local-task-ids.js",
   "091-snooze-rows-twin.js",
@@ -367,5 +368,6 @@
   "748-highlights-open-cue-exports.js",
   "749-shared-config-snapshot-exports.js",
   "751-project-cancel-exports.js",
-  "752-plugin-ref-reparent-dispatch-exports.js"
+  "752-plugin-ref-reparent-dispatch-exports.js",
+  "753-mint-confirm-exports.js"
 ]

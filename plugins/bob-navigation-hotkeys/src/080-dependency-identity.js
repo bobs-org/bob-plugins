@@ -668,6 +668,8 @@ function planDependencyEdit(args = {}) {
     resolveLinkpath,
     blocksLinesEnabled: args.blocksLinesEnabled === true,
     today: args.recovery && args.recovery.today,
+    ...(args.dependentBlockId ? { dependentBlockId: args.dependentBlockId } : {}),
+    ...(args.reservedIds ? { reservedIds: args.reservedIds } : {}),
   });
   const nextContent = blocksPlan.nextContent;
   const lineEdits = dependencyPlanLineEdits(structural, blocksPlan.lineEdits);
@@ -717,6 +719,7 @@ function planDependencyEdit(args = {}) {
     preparations: Object.freeze(preparations),
     blocksFollowUps: blocksPlan.blocksFollowUps,
     blocksFailedPaths: blocksPlan.failedPaths,
+    mintedDependent: blocksPlan.mintedDependent || null,
     promotions: Object.freeze(promotions),
     blockParent,
     recoverParent,

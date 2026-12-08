@@ -648,6 +648,8 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
           },
         )
       : null;
+    const batchMintOverrides = mintConfirmOverridesFrom(batch.dependentBlockIds);
+    const batchMintOverrideId = batchMintOverrides.get(mintConfirmKey(filePath, this.cursor.line));
     const plan = planDependencyEdit({
       content: workingContent,
       parentLine: this.cursor.line,
@@ -672,10 +674,22 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         markUnblockedLine: navFreshnessMarkUnblockedLine(freshnessApi),
         ...navNoteScopeFlags(filePath),
       },
+      ...(batchMintOverrideId ? { dependentBlockId: batchMintOverrideId } : {}),
     });
     if (!plan.ok) {
       new Notice(dependencyPlanFailureNotice(plan.reason, "update"));
       return false;
+    }
+    const batchMintRequests = plan.mintedDependent ? [plan.mintedDependent] : [];
+    if (batchMintRequests.length > 0) {
+      if (batch.dependentBlockIds) return this.refuseDependencyStale();
+      const batchConfirmFn = batch.confirmMintedIds || this.confirmMintedIds;
+      if (typeof batchConfirmFn === "function") {
+        const batchDecided = await runMintConfirmCallback(batchMintRequests, batchConfirmFn);
+        if (batchDecided.status === "cancelled") return false;
+        if (batchDecided.status !== "confirmed") return this.refuseDependencyStale();
+        return this.executeDependencyBatchWithoutInboxRoute({ ...batch, dependentBlockIds: batchDecided.overrides, confirmMintedIds: undefined });
+      }
     }
     // Tie absorption (§22): a new dependency absorbs the pair's plain
     // links. Same-note batches fold every side into the single-transaction

@@ -505,7 +505,9 @@ function planBlocksEdit(args = {}) {
       dependentWrites: Object.freeze([]),
       preparations: Object.freeze([]),
       pomodoroTargets: Object.freeze([]),
+      mintedDependents: Object.freeze([]),
     });
+  const dependentOverrides = mintConfirmOverridesFrom(args.dependentBlockIds);
   const filesMap = new Map();
   const rawFiles = args.files;
   if (rawFiles instanceof Map) {
@@ -625,6 +627,7 @@ function planBlocksEdit(args = {}) {
       added: Object.freeze([]),
       removed: Object.freeze([]),
       takesLane: null,
+      mintedDependents: Object.freeze([]),
     });
   }
 
@@ -646,6 +649,7 @@ function planBlocksEdit(args = {}) {
   const allPreparations = identityPreps.slice();
   const addedDrafts = [];
   const removedDrafts = [];
+  const allMintedDependents = [];
   let takesLane = null;
   const recordTakes = (promotions, tPath, trackedSources) => {
     for (const promo of Array.isArray(promotions) ? promotions : []) {
@@ -697,6 +701,8 @@ function planBlocksEdit(args = {}) {
         isProjectLifecycleTaskLine(
           String(working.split(/\r?\n/)[entry.line] || ""),
         );
+      const overrideKey = mintConfirmKey(tPath, entry.line);
+      const overrideId = dependentOverrides.get(overrideKey);
       const plan = planDependencyEdit({
         content: working,
         parentLine: entry.line,
@@ -709,10 +715,12 @@ function planBlocksEdit(args = {}) {
         blocksLinesEnabled,
         ...(sourceIsPrj ? { projectLaneStatuses: lanes } : {}),
         recovery: noteRecovery,
+        ...(overrideId ? { dependentBlockId: overrideId } : {}),
       });
       if (!plan.ok) {
         return fail(plan.reason);
       }
+      if (plan.mintedDependent) allMintedDependents.push(plan.mintedDependent);
       allPreparations.push(...(plan.preparations || []));
       recordTakes(plan.promotions, tPath, trackedSources);
       let nextWorking = plan.nextContent;
@@ -884,5 +892,6 @@ function planBlocksEdit(args = {}) {
     notePlans: Object.freeze(notePlans),
     vaultFiles: Object.freeze(vaultFiles),
     blocksLinesEnabled,
+    mintedDependents: Object.freeze(allMintedDependents.slice()),
   });
 }

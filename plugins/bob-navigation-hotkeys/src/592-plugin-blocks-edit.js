@@ -301,17 +301,21 @@ class BobNavigationHotkeysBlocksEditMixin {
           }
         }
       }
+      const mintConfirmPreimages = new Map(files);
+      for (const [path, content] of originalFiles) mintConfirmPreimages.set(path, content);
+      let guardFiles = new Map();
       if (liveAdd.length > 0) {
+        guardFiles = await this.readBlocksEditGuardNotes(
+          files,
+          liveSources,
+          vaultFiles,
+          resolveLinkpath,
+        );
         const guard = checkBlocksEditGuards({
           sources: liveSources,
           add: liveAdd,
           remove: liveRemove,
-          files: await this.readBlocksEditGuardNotes(
-            files,
-            liveSources,
-            vaultFiles,
-            resolveLinkpath,
-          ),
+          files: guardFiles,
         });
         if (!guard.ok) {
           return refuse(guard.reason, guard.notice);
@@ -388,7 +392,16 @@ class BobNavigationHotkeysBlocksEditMixin {
         return refuse(plan.reason);
       }
       if (typeof args.confirmMintedIds === "function" && Array.isArray(plan.mintedDependents) && plan.mintedDependents.length > 0) {
-        const mc = await mintConfirmBlocksPlans({ plan, confirmMintedIds: args.confirmMintedIds, ctx: { sources: liveSources, add: liveAdd, remove: liveRemove, files, vaultFiles, resolveLinkpath, blocksLinesEnabled, stamper, dateText, lanesByPath, recovery: { registry, today, vaultContents, markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null) } } });
+        const mcCtx = {
+          sources: liveSources, add: liveAdd, remove: liveRemove, files, vaultFiles, resolveLinkpath,
+          blocksLinesEnabled, stamper, dateText, lanesByPath,
+          recovery: { registry, today, vaultContents, markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null) },
+          revalidate: () => revalidateBlocksMintSnapshot(this, {
+            preimages: mintConfirmPreimages, args, vaultFiles, blocksLinesEnabled, registry, vaultContents,
+            sources, add, remove, taskIdPreparations, guardFiles, today, lanesByPath, mcCtx,
+          }),
+        };
+        const mc = await mintConfirmBlocksPlans({ plan, confirmMintedIds: args.confirmMintedIds, ctx: mcCtx });
         if (!mc.ok) {
           const failed = mc.result;
           if (failed && failed.reason === "block-id-cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, committed: Object.freeze([]), failed: Object.freeze([]), pomodoro: null, blocksFailed: Object.freeze([]) });

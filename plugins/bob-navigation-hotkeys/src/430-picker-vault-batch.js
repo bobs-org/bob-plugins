@@ -614,6 +614,8 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     const registry = await readTasksStatusRegistry(
       this.plugin ? this.plugin.app : null,
     );
+    const blocksLinesEnabled = loadBlocksLinesEnabled();
+    const vaultFiles = this.plugin ? this.plugin.readDependencyVaultFileList() : null;
     const vaultContents =
       this.plugin &&
       needsDependencyRecoverySnapshot(workingContent, this.cursor.line, removeRefs, false, addRefs)
@@ -650,13 +652,11 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
       add: addRefs,
       remove: removeRefs,
       files: { [filePath]: workingContent },
-      vaultFiles: this.plugin
-        ? this.plugin.readDependencyVaultFileList()
-        : null,
+      vaultFiles,
       resolveLinkpath: this.plugin
         ? this.plugin.dependencyLinkpathResolver()
         : null,
-      blocksLinesEnabled: loadBlocksLinesEnabled(),
+      blocksLinesEnabled,
       ...(batchSubtreePrep && batchSubtreePrep.lanes.length > 0
         ? { projectLaneStatuses: batchSubtreePrep.lanes }
         : {}),
@@ -681,6 +681,18 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         const batchDecided = await runMintConfirmCallback(batchMintRequests, batchConfirmFn);
         if (batchDecided.status === "cancelled") return false;
         if (batchDecided.status !== "confirmed") return this.refuseDependencyStale();
+        const freshContent = String(this.editor && this.editor.getValue ? this.editor.getValue() || "" : "");
+        if (freshContent !== originalContent || loadBlocksLinesEnabled() !== blocksLinesEnabled) return this.refuseDependencyStale();
+        const freshVaultFiles = this.plugin ? this.plugin.readDependencyVaultFileList() : null;
+        if (JSON.stringify(freshVaultFiles) !== JSON.stringify(vaultFiles)) return this.refuseDependencyStale();
+        const freshRegistry = await readTasksStatusRegistry(this.plugin ? this.plugin.app : null);
+        if (JSON.stringify(mintConfirmStableValue(freshRegistry)) !== JSON.stringify(mintConfirmStableValue(registry))) return this.refuseDependencyStale();
+        const freshWorkingContent = workingLines.join(originalContent.includes("\r\n") ? "\r\n" : "\n");
+        const freshVaultContents = this.plugin && needsDependencyRecoverySnapshot(freshWorkingContent, this.cursor.line, removeRefs, false, addRefs)
+          ? await this.plugin.readDependencyRecoveryVaultContents(filePath, freshWorkingContent)
+          : null;
+        if (JSON.stringify(mintConfirmStableValue(freshVaultContents)) !== JSON.stringify(mintConfirmStableValue(vaultContents))) return this.refuseDependencyStale();
+        if (!validateMintConfirmOverridesAgainstFiles(batchMintRequests, batchDecided.overrides, new Map([[filePath, originalContent]]))) return this.refuseDependencyStale();
         return this.executeDependencyBatchWithoutInboxRoute({ ...batch, dependentBlockIds: batchDecided.overrides, confirmMintedIds: undefined });
       }
     }

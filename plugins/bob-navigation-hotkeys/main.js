@@ -14221,13 +14221,75 @@ async function runMintConfirmCallback(requests, confirmMintedIds) {
   } catch (_error) {
     return { status: "error", reason: "confirm-threw" };
   }
-  if (result === null || result === undefined) return { status: "cancelled" };
+  if (result === null) return { status: "cancelled" };
+  // The callback contract is deliberately exact: only null cancels, and a
+  // malformed or partial decision must never be mistaken for cancellation or
+  // silently fall back to a newly minted ID.
+  if (!(result instanceof Map)) return { status: "mismatch" };
   const overrides = mintConfirmOverridesFrom(result);
-  // A callback returning an empty map for non-empty requests drops every
-  // confirmed id: refuse rather than writing.
-  if (overrides.size === 0) return { status: "cancelled" };
   if (!validateMintConfirmOverrides(requests, overrides)) return { status: "mismatch" };
   return { status: "confirmed", overrides };
+}
+
+async function readMintConfirmFreshFiles(plugin, expectedFiles, editor, parentPath) {
+  if (!(expectedFiles instanceof Map) || !plugin || typeof plugin.readDependencyNoteContent !== "function") return null;
+  const fresh = new Map();
+  for (const path of expectedFiles.keys()) {
+    let content = null;
+    try {
+      if (editor && normalizeVaultRelativePath(path) === normalizeVaultRelativePath(parentPath) && typeof editor.getValue === "function") {
+        content = String(editor.getValue() || "");
+      } else {
+        content = await plugin.readDependencyNoteContent(path, editor || null, parentPath || "");
+      }
+    } catch (_error) {
+      return null;
+    }
+    if (content === null || content === undefined) return null;
+    fresh.set(normalizeVaultRelativePath(path), String(content));
+  }
+  return fresh;
+}
+
+function mintConfirmSnapshotMatches(expectedFiles, freshFiles) {
+  if (!(expectedFiles instanceof Map) || !(freshFiles instanceof Map) || expectedFiles.size !== freshFiles.size) return false;
+  for (const [path, content] of expectedFiles) {
+    if (!freshFiles.has(path) || String(freshFiles.get(path)) !== String(content)) return false;
+  }
+  return true;
+}
+
+function mintConfirmStableValue(value) {
+  if (value instanceof Map) return [...value.entries()].map(([key, item]) => [key, mintConfirmStableValue(item)]);
+  if (value instanceof Set) return [...value].map(mintConfirmStableValue).sort((a, b) => String(a).localeCompare(String(b)));
+  if (Array.isArray(value)) return value.map(mintConfirmStableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, mintConfirmStableValue(value[key])]));
+  }
+  return value;
+}
+
+function validateMintConfirmOverridesAgainstFiles(requests, overrides, files) {
+  if (!(files instanceof Map) || !validateMintConfirmOverrides(requests, overrides)) return false;
+  const reservedByPath = new Map();
+  for (const request of requests || []) {
+    const path = normalizeVaultRelativePath(request && request.path || "");
+    const content = files.get(path);
+    if (typeof content !== "string") return false;
+    const line = Math.floor(Number(request && request.line));
+    const rawLine = String(request && request.rawLine || "");
+    const lines = content.split(/\r?\n/);
+    if (!Number.isInteger(line) || lines[line] !== rawLine || getTrailingBlockId(lines[line] || "")) return false;
+    let reserved = reservedByPath.get(path);
+    if (!reserved) {
+      reserved = new Set();
+      reservedByPath.set(path, reserved);
+    }
+    const validation = validateBlockIdCandidate(overrides.get(String(request.key || "")), content, { reservedIds: reserved });
+    if (!validation.valid) return false;
+    reserved.add(validation.id);
+  }
+  return true;
 }
 
 function mintConfirmCancelledResult() {
@@ -14343,40 +14405,48 @@ async function mintConfirmDependencyPlans({ plan, secondPlan, secondDependent, c
   if (decided.status === "mismatch" || decided.status === "error") return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   if (decided.status !== "confirmed") return { ok: true, plan, secondPlan };
   const overrides = decided.overrides;
+  let liveCtx = ctx;
+  if (typeof ctx.revalidate === "function") {
+    let refreshed = null;
+    try { refreshed = await ctx.revalidate(requests, overrides); } catch (_error) { refreshed = null; }
+    if (!refreshed || refreshed.ok !== true) return { ok: false, result: mintConfirmStaleResult() };
+    liveCtx = refreshed.ctx || ctx;
+  }
+  if (!validateMintConfirmOverridesAgainstFiles(requests, overrides, liveCtx.files)) return { ok: false, result: mintConfirmStaleResult() };
   const firstKey = requests.length > 0 ? requests[0].key : null;
   const secondKey = requests.length > 1 ? requests[1].key : (secondPlan && secondPlan.mintedDependent ? secondPlan.mintedDependent.key : null);
   const firstOverride = firstKey ? overrides.get(firstKey) : null;
   const secondOverride = secondKey ? overrides.get(secondKey) : null;
-  const baseRecovery = { registry: ctx.registry, today: ctx.today, vaultContents: ctx.vaultContents, markUnblockedLine: ctx.markUnblockedLine, ...(ctx.scopeFlags || {}) };
+  const baseRecovery = { registry: liveCtx.registry, today: liveCtx.today, vaultContents: liveCtx.vaultContents, markUnblockedLine: liveCtx.markUnblockedLine, ...(liveCtx.scopeFlags || {}) };
   let first;
   try {
-    first = planDependencyEdit({ content: ctx.content, parentLine: ctx.parentLine, parentPath: ctx.parentPath, add: ctx.add, remove: ctx.remove, files: ctx.files, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, ...(ctx.blocksExisting ? { blocksExisting: ctx.blocksExisting } : {}), mirrorTouch: ctx.mirrorTouch, ...(ctx.lanes ? { projectLaneStatuses: ctx.lanes } : {}), recovery: baseRecovery, ...(firstOverride ? { dependentBlockId: firstOverride } : {}) });
+    first = planDependencyEdit({ content: liveCtx.content, parentLine: liveCtx.parentLine, parentPath: liveCtx.parentPath, add: liveCtx.add, remove: liveCtx.remove, files: liveCtx.files, vaultFiles: liveCtx.vaultFiles, resolveLinkpath: liveCtx.resolveLinkpath, blocksLinesEnabled: liveCtx.blocksLinesEnabled, ...(liveCtx.blocksExisting ? { blocksExisting: liveCtx.blocksExisting } : {}), mirrorTouch: liveCtx.mirrorTouch, ...(liveCtx.lanes ? { projectLaneStatuses: liveCtx.lanes } : {}), recovery: { registry: liveCtx.registry, today: liveCtx.today, vaultContents: liveCtx.vaultContents, markUnblockedLine: liveCtx.markUnblockedLine, ...(liveCtx.scopeFlags || {}) }, ...(firstOverride ? { dependentBlockId: firstOverride } : {}) });
   } catch (_error) {
     return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   }
   if (!first.ok) return { ok: false, result: Object.freeze({ ok: false, reason: first.reason || "changed — reopen" }) };
   if (first.mintedDependent) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   let second = secondPlan;
-  if (ctx.secondDependent && (Array.isArray(ctx.secondDependent.add) || Array.isArray(ctx.secondDependent.remove))) {
-    const secondAdd = Array.isArray(ctx.secondDependent.add) ? ctx.secondDependent.add : [];
-    const secondRemove = Array.isArray(ctx.secondDependent.remove) ? ctx.secondDependent.remove : [];
+  if (liveCtx.secondDependent && (Array.isArray(liveCtx.secondDependent.add) || Array.isArray(liveCtx.secondDependent.remove))) {
+    const secondAdd = Array.isArray(liveCtx.secondDependent.add) ? liveCtx.secondDependent.add : [];
+    const secondRemove = Array.isArray(liveCtx.secondDependent.remove) ? liveCtx.secondDependent.remove : [];
     if (secondAdd.length > 0 || secondRemove.length > 0) {
-      const mapped = mapLineThroughLineEdits(ctx.secondDependent.parentLine, first.lineEdits);
+      const mapped = mapLineThroughLineEdits(liveCtx.secondDependent.parentLine, first.lineEdits);
       if (mapped === null) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen" }) };
-      const secondFiles = new Map(ctx.files);
-      secondFiles.set(ctx.parentPath, first.nextContent);
+      const secondFiles = new Map(liveCtx.files);
+      secondFiles.set(liveCtx.parentPath, first.nextContent);
       try {
-        second = planDependencyEdit({ content: first.nextContent, parentLine: mapped, parentPath: ctx.parentPath, add: secondAdd, remove: secondRemove, files: secondFiles, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, mirrorTouch: ctx.mirrorTouch, ...(ctx.lanes ? { projectLaneStatuses: ctx.lanes } : {}), recovery: baseRecovery, ...(secondOverride ? { dependentBlockId: secondOverride } : {}) });
+        second = planDependencyEdit({ content: first.nextContent, parentLine: mapped, parentPath: liveCtx.parentPath, add: secondAdd, remove: secondRemove, files: secondFiles, vaultFiles: liveCtx.vaultFiles, resolveLinkpath: liveCtx.resolveLinkpath, blocksLinesEnabled: liveCtx.blocksLinesEnabled, mirrorTouch: liveCtx.mirrorTouch, ...(liveCtx.lanes ? { projectLaneStatuses: liveCtx.lanes } : {}), recovery: baseRecovery, ...(secondOverride ? { dependentBlockId: secondOverride } : {}) });
       } catch (_error) {
         return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
       }
       if (!second.ok) return { ok: false, result: Object.freeze({ ok: false, reason: second.reason || "changed — reopen" }) };
       if (second.mintedDependent) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
       const composed = composeTieDependencyPlans(first, second);
-      return { ok: true, plan: composed, secondPlan: second };
+      return { ok: true, plan: composed, secondPlan: second, ctx: liveCtx };
     }
   }
-  return { ok: true, plan: first, secondPlan: second };
+  return { ok: true, plan: first, secondPlan: second, ctx: liveCtx };
 }
 
 async function mintConfirmBlocksPlans({ plan, confirmMintedIds, ctx }) {
@@ -14387,15 +14457,251 @@ async function mintConfirmBlocksPlans({ plan, confirmMintedIds, ctx }) {
   if (decided.status === "cancelled") return { ok: false, result: mintConfirmCancelledResult() };
   if (decided.status === "mismatch" || decided.status === "error") return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   if (decided.status !== "confirmed") return { ok: true, plan };
+  let liveCtx = ctx;
+  if (typeof ctx.revalidate === "function") {
+    let refreshed = null;
+    try { refreshed = await ctx.revalidate(requests, decided.overrides); } catch (_error) { refreshed = null; }
+    if (!refreshed || refreshed.ok !== true) return { ok: false, result: mintConfirmStaleResult() };
+    liveCtx = refreshed.ctx || ctx;
+  }
+  if (!validateMintConfirmOverridesAgainstFiles(requests, decided.overrides, liveCtx.files)) return { ok: false, result: mintConfirmStaleResult() };
   let replanned;
   try {
-    replanned = planBlocksEdit({ sources: ctx.sources, add: ctx.add, remove: ctx.remove, files: ctx.files, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, stamper: ctx.stamper, dateText: ctx.dateText, projectLaneStatusesByPath: ctx.lanesByPath, recovery: ctx.recovery, dependentBlockIds: decided.overrides });
+    replanned = planBlocksEdit({ sources: liveCtx.sources, add: liveCtx.add, remove: liveCtx.remove, files: liveCtx.files, vaultFiles: liveCtx.vaultFiles, resolveLinkpath: liveCtx.resolveLinkpath, blocksLinesEnabled: liveCtx.blocksLinesEnabled, stamper: liveCtx.stamper, dateText: liveCtx.dateText, projectLaneStatusesByPath: liveCtx.lanesByPath, recovery: liveCtx.recovery, dependentBlockIds: decided.overrides });
   } catch (_error) {
     return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   }
   if (!replanned.ok) return { ok: false, result: Object.freeze({ ok: false, reason: replanned.reason || "changed — reopen" }) };
   if (Array.isArray(replanned.mintedDependents) && replanned.mintedDependents.length > 0) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
-  return { ok: true, plan: replanned };
+  return { ok: true, plan: replanned, ctx: liveCtx };
+}
+// ---- src/083b-mint-confirm-revalidation.js ----
+// Fresh reads and guard rechecks after a mint-confirm prompt resolves.
+// Kept separate because the writers already sit near the fragment size cap.
+async function revalidateDependencyMintSnapshot(plugin, state) {
+  const freshFiles = await readMintConfirmFreshFiles(plugin, state.preimages, state.editor, state.parentPath);
+  if (!mintConfirmSnapshotMatches(state.preimages, freshFiles)) return { ok: false };
+  const freshVaultFiles = plugin.readDependencyVaultFileList() || [...freshFiles.keys()];
+  if (JSON.stringify(mintConfirmStableValue(freshVaultFiles)) !== JSON.stringify(mintConfirmStableValue(state.vaultFiles))) return { ok: false };
+  const freshBlocksLinesEnabled = state.args.blocksLinesEnabled !== undefined ? state.args.blocksLinesEnabled === true : loadBlocksLinesEnabled();
+  if (freshBlocksLinesEnabled !== state.blocksLinesEnabled) return { ok: false };
+  const freshRegistry = state.args.registry || (await readTasksStatusRegistry(plugin.app));
+  if (JSON.stringify(mintConfirmStableValue(freshRegistry)) !== JSON.stringify(mintConfirmStableValue(state.registry))) return { ok: false };
+  const freshContent = String(freshFiles.get(state.parentPath) || "");
+  const freshPreparedParent = applyTiePromptPreparations(freshContent, state.parentPath, state.taskIdPreparations);
+  if (freshPreparedParent === null) return { ok: false };
+  freshFiles.set(state.parentPath, freshPreparedParent);
+  const freshResolveLinkpath = plugin.dependencyLinkpathResolver();
+  const freshVaultContents = state.args.vaultContents !== undefined
+    ? state.args.vaultContents
+    : needsDependencyRecoverySnapshot(freshPreparedParent, state.parentLine, state.remove, state.mirrorTouch, state.add)
+      ? await plugin.readDependencyRecoveryVaultContents(state.parentPath, freshPreparedParent)
+      : null;
+  if (JSON.stringify(mintConfirmStableValue(freshVaultContents)) !== JSON.stringify(mintConfirmStableValue(state.vaultContents))) return { ok: false };
+  const freshSubtreePrep = await plugin.prepareSubtreeForDependencyPlan(
+    state.parentPath,
+    freshPreparedParent,
+    { files: freshFiles, add: state.add, remove: state.remove, mirrorTouch: state.mirrorTouch, today: state.today },
+  );
+  if (JSON.stringify(mintConfirmStableValue(freshSubtreePrep && freshSubtreePrep.lanes || [])) !== JSON.stringify(mintConfirmStableValue(state.subtreePrep && state.subtreePrep.lanes || []))) return { ok: false };
+  return {
+    ok: true,
+    ctx: {
+      ...state,
+      content: freshPreparedParent,
+      files: freshFiles,
+      vaultFiles: freshVaultFiles,
+      resolveLinkpath: freshResolveLinkpath,
+      blocksLinesEnabled: freshBlocksLinesEnabled,
+      lanes: freshSubtreePrep && freshSubtreePrep.lanes.length > 0 ? freshSubtreePrep.lanes : null,
+      registry: freshRegistry,
+      vaultContents: freshVaultContents,
+      markUnblockedLine: navFreshnessMarkUnblockedLine(typeof plugin.getFreshnessApi === "function" ? plugin.getFreshnessApi() : null),
+      subtreePrep: freshSubtreePrep,
+    },
+  };
+}
+
+async function revalidateBlocksMintSnapshot(plugin, state) {
+  const freshFiles = await readMintConfirmFreshFiles(plugin, state.preimages, null, "");
+  if (!mintConfirmSnapshotMatches(state.preimages, freshFiles)) return { ok: false };
+  const freshVaultFiles = plugin.readDependencyVaultFileList() || [...freshFiles.keys()];
+  if (JSON.stringify(mintConfirmStableValue(freshVaultFiles)) !== JSON.stringify(mintConfirmStableValue(state.vaultFiles))) return { ok: false };
+  const freshBlocksLinesEnabled = state.args.blocksLinesEnabled !== undefined ? state.args.blocksLinesEnabled === true : loadBlocksLinesEnabled();
+  if (freshBlocksLinesEnabled !== state.blocksLinesEnabled) return { ok: false };
+  const freshRegistry = state.args.registry || (await readTasksStatusRegistry(plugin.app));
+  if (JSON.stringify(mintConfirmStableValue(freshRegistry)) !== JSON.stringify(mintConfirmStableValue(state.registry))) return { ok: false };
+  for (const path of new Set(state.taskIdPreparations.map((entry) => normalizeVaultRelativePath(entry.path || "")))) {
+    if (!path || !freshFiles.has(path)) continue;
+    const prepared = applyTiePromptPreparations(freshFiles.get(path), path, state.taskIdPreparations);
+    if (prepared === null) return { ok: false };
+    freshFiles.set(path, prepared);
+  }
+  const locateFresh = (refs) => {
+    const located = [];
+    for (const ref of refs) {
+      const row = relocateBlocksEditRef(ref, freshFiles.get(normalizeVaultRelativePath(ref && ref.path)));
+      if (!row) return null;
+      located.push(row);
+    }
+    return located;
+  };
+  const freshSources = locateFresh(state.sources);
+  const freshAdd = locateFresh(state.add);
+  const freshRemove = locateFresh(state.remove);
+  if (!freshSources || !freshAdd || !freshRemove) return { ok: false };
+  const freshResolveLinkpath = plugin.dependencyLinkpathResolver();
+  if (freshAdd.length > 0) {
+    const freshGuardFiles = await plugin.readBlocksEditGuardNotes(freshFiles, freshSources, freshVaultFiles, freshResolveLinkpath);
+    const freshGuard = checkBlocksEditGuards({ sources: freshSources, add: freshAdd, remove: freshRemove, files: freshGuardFiles });
+    if (!freshGuard.ok || JSON.stringify(mintConfirmStableValue(freshGuardFiles)) !== JSON.stringify(mintConfirmStableValue(state.guardFiles))) return { ok: false };
+  }
+  const freshLanesByPath = new Map();
+  for (const ref of freshAdd) {
+    const path = normalizeVaultRelativePath(ref && ref.path);
+    if (!path || freshLanesByPath.has(path) || !freshFiles.has(path)) continue;
+    const prep = await plugin.prepareSubtreeForDependencyPlan(path, freshFiles.get(path), { files: freshFiles, add: freshSources, remove: [], today: state.today });
+    if (prep && Array.isArray(prep.lanes) && prep.lanes.length > 0) freshLanesByPath.set(path, prep.lanes);
+  }
+  if (JSON.stringify(mintConfirmStableValue(freshLanesByPath)) !== JSON.stringify(mintConfirmStableValue(state.lanesByPath))) return { ok: false };
+  const freshVaultContents = freshRemove.length > 0
+    ? await plugin.readDependencyRecoveryVaultContents(freshSources[0] && freshSources[0].path, freshFiles.get(normalizeVaultRelativePath((freshSources[0] && freshSources[0].path) || "")) || "")
+    : null;
+  if (JSON.stringify(mintConfirmStableValue(freshVaultContents)) !== JSON.stringify(mintConfirmStableValue(state.vaultContents))) return { ok: false };
+  return {
+    ok: true,
+    ctx: {
+      ...state.mcCtx,
+      sources: freshSources, add: freshAdd, remove: freshRemove,
+      files: freshFiles, vaultFiles: freshVaultFiles,
+      resolveLinkpath: freshResolveLinkpath,
+      blocksLinesEnabled: freshBlocksLinesEnabled,
+      lanesByPath: freshLanesByPath,
+      recovery: { ...state.mcCtx.recovery, registry: freshRegistry, vaultContents: freshVaultContents },
+    },
+  };
+}
+
+async function revalidateRelationMintSnapshot(plugin, state) {
+  const freshFiles = await readMintConfirmFreshFiles(plugin, state.preimages, null, "");
+  if (!mintConfirmSnapshotMatches(state.preimages, freshFiles)) return null;
+  const freshVaultFiles = plugin.readDependencyVaultFileList() || [...freshFiles.keys()];
+  if (JSON.stringify(mintConfirmStableValue(freshVaultFiles)) !== JSON.stringify(mintConfirmStableValue(state.vaultFiles))) return null;
+  const freshLines = state.args.linkedFromLinesEnabled !== undefined ? state.args.linkedFromLinesEnabled === true : loadRelationsLinkedFromLinesEnabled();
+  const freshMentions = state.args.linkedFromMentionsEnabled !== undefined ? state.args.linkedFromMentionsEnabled === true : loadRelationsLinkedFromMentionsEnabled();
+  if (freshLines !== state.linkedFromLinesEnabled || freshMentions !== state.linkedFromMentionsEnabled) return null;
+  if (!state.hasInjectedClosePolicy && JSON.stringify(mintConfirmStableValue(loadRelationsCloseLabels())) !== JSON.stringify(mintConfirmStableValue(state.closeLabels))) return null;
+  const resolveLinkpath = plugin.dependencyLinkpathResolver();
+  return { files: freshFiles, vaultFiles: freshVaultFiles, resolveLinkpath };
+}
+
+async function revalidateLocalDependencyMintSnapshot(plugin, state) {
+  const freshContent = String(state.editor && state.editor.getValue ? state.editor.getValue() || "" : "");
+  if (freshContent !== state.originalContent) return { ok: false };
+  const freshVaultFiles = plugin.readDependencyVaultFileList();
+  if (JSON.stringify(mintConfirmStableValue(freshVaultFiles)) !== JSON.stringify(mintConfirmStableValue(state.vaultFiles))) return { ok: false };
+  const freshBlocksLinesEnabled = loadBlocksLinesEnabled();
+  if (freshBlocksLinesEnabled !== state.blocksLinesEnabled) return { ok: false };
+  return {
+    ok: true,
+    ctx: {
+      content: state.content,
+      parentPath: state.parentPath,
+      parentLine: state.parentLine,
+      add: state.add,
+      remove: [],
+      files: new Map([[state.parentPath, state.content]]),
+      vaultFiles: freshVaultFiles,
+      resolveLinkpath: plugin.dependencyLinkpathResolver(),
+      blocksLinesEnabled: freshBlocksLinesEnabled,
+    },
+  };
+}
+
+async function revalidateCountedLocalMintSnapshot(plugin, state) {
+  const freshContent = String(state.editor && state.editor.getValue ? state.editor.getValue() || "" : "");
+  if (freshContent !== state.originalContent || loadBlocksLinesEnabled() !== state.blocksLinesEnabled) return { ok: false };
+  const freshVaultFiles = plugin.readDependencyVaultFileList();
+  if (JSON.stringify(mintConfirmStableValue(freshVaultFiles)) !== JSON.stringify(mintConfirmStableValue(state.vaultFiles))) return { ok: false };
+  const freshRegistry = await readTasksStatusRegistry(plugin.app);
+  if (JSON.stringify(mintConfirmStableValue(freshRegistry)) !== JSON.stringify(mintConfirmStableValue(state.registry))) return { ok: false };
+  const freshVaultContents = state.operation === "remove" && state.hasQuestionSource
+    ? await plugin.readDependencyRecoveryVaultContents(state.parentPath, freshContent)
+    : null;
+  if (JSON.stringify(mintConfirmStableValue(freshVaultContents)) !== JSON.stringify(mintConfirmStableValue(state.vaultContents))) return { ok: false };
+  const freshSubtree = await plugin.prepareSubtreeForDependencyPlan(
+    state.parentPath,
+    freshContent,
+    {
+      files: new Map([[state.parentPath, freshContent]]),
+      add: state.operation === "add" ? [true] : [],
+      remove: state.operation === "remove" ? [true] : [],
+      today: state.today,
+    },
+  );
+  if (JSON.stringify(mintConfirmStableValue(freshSubtree && freshSubtree.lanes || [])) !== JSON.stringify(mintConfirmStableValue(state.subtreePrep && state.subtreePrep.lanes || []))) return { ok: false };
+  return { ok: true, files: new Map([[state.parentPath, freshContent]]) };
+}
+
+async function revalidateCountedVaultMintSnapshot(plugin, state) {
+  const freshFiles = await readMintConfirmFreshFiles(plugin, state.preimages, state.editor, state.parentPath);
+  if (!mintConfirmSnapshotMatches(state.preimages, freshFiles)) return null;
+  const freshVaultFiles = plugin.readDependencyVaultFileList();
+  if (JSON.stringify(mintConfirmStableValue(freshVaultFiles)) !== JSON.stringify(mintConfirmStableValue(state.vaultFiles))) return null;
+  if (loadBlocksLinesEnabled() !== state.blocksLinesEnabled) return null;
+  const freshRegistry = await readTasksStatusRegistry(plugin.app);
+  if (JSON.stringify(mintConfirmStableValue(freshRegistry)) !== JSON.stringify(mintConfirmStableValue(state.registry))) return null;
+  const freshContent = String(freshFiles.get(state.parentPath) || "");
+  const freshVaultContents = state.needsRecovery
+    ? await plugin.readDependencyRecoveryVaultContents(state.parentPath, freshContent)
+    : null;
+  if (JSON.stringify(mintConfirmStableValue(freshVaultContents)) !== JSON.stringify(mintConfirmStableValue(state.vaultContents))) return null;
+  const freshSubtree = typeof plugin.prepareSubtreeForDependencyPlan === "function"
+    ? await plugin.prepareSubtreeForDependencyPlan(
+        state.parentPath,
+        freshContent,
+        { files: new Map([[state.parentPath, freshContent]]), add: state.remove ? [] : [true], remove: state.remove ? [true] : [], today: state.today },
+      )
+    : null;
+  if (JSON.stringify(mintConfirmStableValue(freshSubtree && freshSubtree.lanes || [])) !== JSON.stringify(mintConfirmStableValue(state.subtreeLanes || []))) return null;
+  return freshFiles;
+}
+
+function withMintConfirmRequestIdentity(request, path, line, rawLine, note) {
+  return Object.freeze({
+    ...request,
+    key: mintConfirmKey(path, line),
+    path: normalizeVaultRelativePath(path),
+    line,
+    rawLine: String(rawLine || ""),
+    note: String(note || path || ""),
+  });
+}
+
+function trackCountedMintSources(targets) {
+  return (Array.isArray(targets) ? targets : []).map((snapshot) => ({ snapshot, line: snapshot.line }));
+}
+
+function countedVaultMintNeedsRecovery(remove, content, sources) {
+  return Boolean(remove) && String(content || "").split(/\r?\n/).some((line, index) =>
+    (sources || []).some((source) => source.line === index) && getObsidianTaskCheckboxStatus(String(line || "")) === "?",
+  );
+}
+
+function consumeMintConfirmOverride(overrides, consumed, path, line) {
+  const key = mintConfirmKey(path, line);
+  const id = overrides.get(key);
+  if (id) consumed.add(key);
+  return id;
+}
+
+async function confirmCountedVaultMintBatch(plugin, requests, confirmFn, state) {
+  const decided = await runMintConfirmCallback(requests, confirmFn);
+  if (decided.status === "cancelled") return { cancelled: true };
+  if (decided.status !== "confirmed") return { ok: false };
+  const files = await revalidateCountedVaultMintSnapshot(plugin, state);
+  if (!files || !validateMintConfirmOverridesAgainstFiles(requests, decided.overrides, files)) return { ok: false };
+  return { ok: true, overrides: decided.overrides };
 }
 // ---- src/084-blocks-stage-plan.js ----
 // Reverse Blocks writer planner (`docs/task-dependencies.md` §15.6).
@@ -15050,6 +15356,7 @@ function planBlocksEdit(args = {}) {
   const addedDrafts = [];
   const removedDrafts = [];
   const allMintedDependents = [];
+  const consumedDependentOverrideKeys = new Set();
   let takesLane = null;
   const recordTakes = (promotions, tPath, trackedSources) => {
     for (const promo of Array.isArray(promotions) ? promotions : []) {
@@ -15080,7 +15387,7 @@ function planBlocksEdit(args = {}) {
     // stale index (a same-note prerequisite above can gain a BLOCKS line,
     // and an emptied one is deleted).
     const tracked = rows
-      .map((row) => ({ row, line: row.line, plan: null }))
+      .map((row) => ({ row, line: row.line, requestLine: row.line, requestRawLine: row.text, plan: null }))
       .sort((first, second) => second.line - first.line);
     const trackedSources = sources
       .filter((row) => row.path === tPath)
@@ -15101,8 +15408,9 @@ function planBlocksEdit(args = {}) {
         isProjectLifecycleTaskLine(
           String(working.split(/\r?\n/)[entry.line] || ""),
         );
-      const overrideKey = mintConfirmKey(tPath, entry.line);
+      const overrideKey = mintConfirmKey(tPath, entry.requestLine);
       const overrideId = dependentOverrides.get(overrideKey);
+      if (overrideId) consumedDependentOverrideKeys.add(overrideKey);
       const plan = planDependencyEdit({
         content: working,
         parentLine: entry.line,
@@ -15120,7 +15428,15 @@ function planBlocksEdit(args = {}) {
       if (!plan.ok) {
         return fail(plan.reason);
       }
-      if (plan.mintedDependent) allMintedDependents.push(plan.mintedDependent);
+      if (plan.mintedDependent) {
+        allMintedDependents.push(Object.freeze({
+          ...plan.mintedDependent,
+          key: mintConfirmKey(tPath, entry.requestLine),
+          line: entry.requestLine,
+          rawLine: entry.requestRawLine,
+          note: tPath,
+        }));
+      }
       allPreparations.push(...(plan.preparations || []));
       recordTakes(plan.promotions, tPath, trackedSources);
       let nextWorking = plan.nextContent;
@@ -15274,6 +15590,9 @@ function planBlocksEdit(args = {}) {
   const dependentChanged = dependentWrites.some(
     (entry) => entry.nextContent !== entry.original,
   );
+  if (consumedDependentOverrideKeys.size !== dependentOverrides.size) {
+    return fail("changed — reopen");
+  }
   const changed = sourceChanged || dependentChanged;
   return Object.freeze({
     ok: true,
@@ -68833,6 +69152,8 @@ function planCountedLocalTaskDependency(
   const trackedSources = orderedTargets.map((target) => ({
     snapshot: target,
     line: target.line,
+    requestLine: target.line,
+    requestRawLine: target.rawLine,
   }));
   // §13.19: counted batches process `^prj` roots with the subtree lanes
   // the writer read up front (`options.subtreeLaneStatuses`), so commitment
@@ -68843,6 +69164,7 @@ function planCountedLocalTaskDependency(
     : null;
   const countedOverrides = mintConfirmOverridesFrom(options.dependentBlockIds);
   const countedMinted = [];
+  const consumedCountedOverrideKeys = new Set();
   for (const tracked of trackedSources) {
     const target = tracked.snapshot;
     if (!Number.isInteger(tracked.line)) {
@@ -68858,8 +69180,9 @@ function planCountedLocalTaskDependency(
     const parentIsPrj = isProjectLifecycleTaskLine(
       String(beforeLinesForLanes[tracked.line] || ""),
     );
-    const countedOverrideKey = mintConfirmKey(filePath, tracked.line);
+    const countedOverrideKey = mintConfirmKey(filePath, tracked.requestLine);
     const countedOverrideId = countedOverrides.get(countedOverrideKey);
+    if (countedOverrideId) consumedCountedOverrideKeys.add(countedOverrideKey);
     const parentPlan = planDependencyEdit({
       content: nextContent,
       parentLine: tracked.line,
@@ -68940,7 +69263,15 @@ function planCountedLocalTaskDependency(
     if (Array.isArray(parentPlan.blocksFollowUps)) {
       blocksFollowUps.push(...parentPlan.blocksFollowUps);
     }
-    if (parentPlan.mintedDependent) countedMinted.push(parentPlan.mintedDependent);
+    if (parentPlan.mintedDependent) {
+      countedMinted.push(Object.freeze({
+        ...parentPlan.mintedDependent,
+        key: mintConfirmKey(filePath, tracked.requestLine),
+        line: tracked.requestLine,
+        rawLine: tracked.requestRawLine,
+        note: normalizeVaultRelativePath(filePath),
+      }));
+    }
     parentPlans.push(parentPlan);
     sourceResults.push({
       target,
@@ -68952,6 +69283,15 @@ function planCountedLocalTaskDependency(
   const changedTaskCount = sourceResults.filter(
     (entry) => entry.dependencyChanged || entry.navigationChanged,
   ).length;
+  if (consumedCountedOverrideKeys.size !== countedOverrides.size) {
+    return Object.freeze({
+      valid: false,
+      stale: true,
+      error: "The counted task set changed while the picker was open",
+      content: text,
+      changed: false,
+    });
+  }
   const firstSnapshot = session.targets[0];
   const firstTracked = trackedSources.find(
     (entry) => entry.snapshot === firstSnapshot,
@@ -88219,7 +88559,7 @@ function isMintConfirmCancelled(outcome) {
   );
 }
 
-async function mintConfirmCountedPlan(plan, confirmMintedIds, replan) {
+async function mintConfirmCountedPlan(plan, confirmMintedIds, replan, revalidate) {
   const requests =
     plan && Array.isArray(plan.mintedDependents) ? plan.mintedDependents : [];
   if (!requests.length) return { ok: true, plan };
@@ -88231,8 +88571,22 @@ async function mintConfirmCountedPlan(plan, confirmMintedIds, replan) {
   if (decided.status !== "confirmed") {
     return { ok: false, result: mintConfirmStaleResult() };
   }
+  if (typeof revalidate !== "function") return { ok: false, result: mintConfirmStaleResult() };
+  let fresh = null;
+  try { fresh = await revalidate(requests, decided.overrides); } catch (_error) { fresh = null; }
+  if (!fresh || fresh.ok !== true || !validateMintConfirmOverridesAgainstFiles(requests, decided.overrides, fresh.files)) {
+    return { ok: false, result: mintConfirmStaleResult() };
+  }
   let next;
   try {
+    const freshPlan = replan(new Map());
+    if (!freshPlan || freshPlan.valid !== true) return { ok: false, result: mintConfirmStaleResult() };
+    const freshRequests = Array.isArray(freshPlan.mintedDependents)
+      ? freshPlan.mintedDependents
+      : freshPlan.mintedDependent ? [freshPlan.mintedDependent] : [];
+    if (freshRequests.length !== requests.length || freshRequests.some((entry, index) => entry.key !== requests[index].key || entry.rawLine !== requests[index].rawLine)) {
+      return { ok: false, result: mintConfirmStaleResult() };
+    }
     next = replan(decided.overrides);
   } catch (_error) {
     return { ok: false, result: mintConfirmStaleResult() };
@@ -88246,9 +88600,9 @@ async function mintConfirmCountedPlan(plan, confirmMintedIds, replan) {
   return { ok: true, plan: next };
 }
 
-async function confirmCountedLocalTaskMint(plugin, plan, options, replan) {
+async function confirmCountedLocalTaskMint(plugin, plan, options, replan, revalidate) {
   const confirmFn = resolvePickerMintConfirmFn(plugin, options);
-  const result = await mintConfirmCountedPlan(plan, confirmFn, replan);
+  const result = await mintConfirmCountedPlan(plan, confirmFn, replan, revalidate);
   if (result.ok) return result;
   if (isMintConfirmCancelled(result.result)) {
     return { ok: false, cancelled: true, plan };
@@ -89332,320 +89686,6 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     return this.applyVaultCountedDependencyRef(snapshot);
   }
 
-  // Counted CURRENT toggle-off: ↵ on a fully linked CURRENT row removes
-  // that prerequisite from every source task. A same-note target that still
-  // resolves keeps the counted one-transaction planner; anything else
-  // (cross-note, or a target whose note is gone) plans every source on one
-  // working copy bottom-up and commits once, so a missing target is always
-  // removable.
-  async removeCountedDependencyWithoutInboxRoute(item) {
-    const sessionValidation = validateCountedTaskSession(
-      this.getEditorContent(),
-      this.taskSession,
-    );
-    if (!sessionValidation.valid) {
-      new Notice(`${sessionValidation.error}; no tasks were updated`);
-      return false;
-    }
-    const ownerPath = normalizeVaultRelativePath(this.filePath || "");
-    const blockId = normalizeBulletPropertyValue(
-      item.blockId || item.existingBlockId || "",
-    );
-    const targetPath = normalizeVaultRelativePath(
-      item.path || ownerPath,
-    );
-    if (!ownerPath || !blockId) {
-      new Notice("⛓ Could not remove dependency (missing link target)");
-      return false;
-    }
-    // A CURRENT row may be linked on only some sources: the counted
-    // one-transaction planner toggles, so it runs only when every source
-    // carries the link. Otherwise every linked source is planned onto one
-    // working copy and removed in the single commit below.
-    if (targetPath === ownerPath) {
-      const content = String(this.editor.getValue() || "");
-      const contentLines = content.split(/\r?\n/);
-      const found = findTaskLineByTrailingBlockId(contentLines, blockId);
-      if (found !== null && isObsidianTaskAtLine(content, found)) {
-        const targetText = String(contentLines[found] || "");
-        const targetIdField = findBulletPropertyField(targetText, "id");
-        const aliases = new Set(
-          [
-            dependencyTargetId(targetText, ownerPath, blockId),
-            targetIdField
-              ? normalizeBulletPropertyValue(targetIdField.value)
-              : "",
-            blockId,
-          ]
-            .map(normalizeBulletPropertyValue)
-            .filter(Boolean),
-        );
-        const everyLinked = (this.taskSession.targets || []).every(
-          (target) => {
-            const field = findBulletPropertyField(
-              String(target.rawLine || ""),
-              "dependsOn",
-            );
-            const values = new Set(
-              field ? parseLocalTaskIdList(field.value) : [],
-            );
-            return [...aliases].some((alias) => values.has(alias));
-          },
-        );
-        if (everyLinked) {
-          return this.plugin.applyCountedLocalTaskDependency(
-            this.editor,
-            this.cursor,
-            this.filePath,
-            this.taskSession,
-            {
-              line: found,
-              rawLine: contentLines[found],
-              displayText: item.displayText,
-              existingIdField: item.existingIdField || null,
-              existingBlockId: blockId,
-            },
-          );
-        }
-      }
-    }
-    // One gesture plans every source on one working copy, refusing before
-    // any write when any source fails to plan, then commits once (one Ctrl+Z)
-    // with one summary notice — the same shape as the counted add above. The
-    // notice counts only sources that changed. Keep immutable source snapshots
-    // for reporting plus mutable current positions: every tracked source is
-    // mapped through each plan's sequential `lineEdits` (Depends-On structure
-    // plus same-note BLOCKS shifts) before the next plan reads it.
-    const ordered = (this.taskSession.targets || [])
-      .slice()
-      .sort((first, second) => second.line - first.line);
-    const trackedRemovals = ordered.map((target) => ({
-      snapshot: target,
-      line: target.line,
-    }));
-    const originalContent = String(this.editor.getValue() || "");
-    const removeRef = { path: targetPath, blockId };
-    const resolveLinkpath =
-      this.plugin && typeof this.plugin.dependencyLinkpathResolver === "function"
-        ? this.plugin.dependencyLinkpathResolver()
-        : null;
-    const vaultFiles =
-      this.plugin && typeof this.plugin.readDependencyVaultFileList === "function"
-        ? this.plugin.readDependencyVaultFileList()
-        : null;
-    const registry = this.plugin
-      ? await readTasksStatusRegistry(this.plugin.app)
-      : null;
-    const baseFiles = new Map();
-    baseFiles.set(ownerPath, originalContent);
-    {
-      const wanted = new Set([targetPath]);
-      for (const target of ordered) {
-        if (!Number.isInteger(target.line)) {
-          continue;
-        }
-        const collection = collectDependencyNavigationBullets(originalContent, target.line);
-        if (collection.reason) {
-          continue;
-        }
-        for (const entry of collection.targets) {
-          const entryPath = dependencyPathForLinkNote(
-            entry.note,
-            ownerPath,
-            resolveLinkpath,
-          );
-          if (entryPath) {
-            wanted.add(entryPath);
-          }
-        }
-      }
-      for (const wantedPath of wanted) {
-        if (baseFiles.has(wantedPath)) {
-          continue;
-        }
-        const loaded = await this.plugin.readDependencyNoteContent(
-          wantedPath,
-          null,
-          ownerPath,
-        );
-        if (loaded !== null) {
-          baseFiles.set(wantedPath, String(loaded));
-        }
-      }
-    }
-    const removeNeedsSnapshot = String(originalContent || "")
-      .split(/\r?\n/)
-      .some((line, index) => {
-        if (!ordered.some((target) => target.line === index)) {
-          return false;
-        }
-        return getObsidianTaskCheckboxStatus(String(line || "")) === "?";
-      });
-    const baseVaultContents =
-      this.plugin && removeNeedsSnapshot
-        ? await this.plugin.readDependencyRecoveryVaultContents(ownerPath, originalContent)
-        : null;
-    const today = new Date();
-    // §13.19: counted batches process `^prj` roots with the subtree lanes
-    // read up front, and plan each descendant note once after the commit.
-    const sameNoteSubtreePrep = this.plugin &&
-      typeof this.plugin.prepareSubtreeForDependencyPlan === "function"
-      ? await this.plugin.prepareSubtreeForDependencyPlan(
-          ownerPath,
-          originalContent,
-          {
-            files: new Map([[ownerPath, originalContent]]),
-            add: [],
-            remove: [true],
-            today,
-          },
-        )
-      : null;
-    const sameNoteSubtreeLanes = sameNoteSubtreePrep &&
-        sameNoteSubtreePrep.lanes.length > 0
-      ? sameNoteSubtreePrep.lanes
-      : null;
-    let working = originalContent;
-    let removed = 0;
-    const rawPreparations = [];
-    const blocksFollowUps = [];
-    for (const tracked of trackedRemovals) {
-      const target = tracked.snapshot;
-      if (!Number.isInteger(tracked.line)) {
-        new Notice(
-          `⛓ Could not update the counted task (invalid line); no tasks were updated`,
-        );
-        return false;
-      }
-      const planFiles = new Map(baseFiles);
-      planFiles.set(ownerPath, working);
-      const sourceIsPrj = sameNoteSubtreeLanes &&
-        isProjectLifecycleTaskLine(
-          String(String(working).split(/\r?\n/)[tracked.line] || ""),
-        );
-      const plan = planDependencyEdit({
-        content: working,
-        parentLine: tracked.line,
-        parentPath: ownerPath,
-        add: [],
-        remove: [removeRef],
-        files: planFiles,
-        vaultFiles,
-        resolveLinkpath,
-        blocksLinesEnabled: loadBlocksLinesEnabled(),
-        ...(sourceIsPrj ? { projectLaneStatuses: sameNoteSubtreeLanes } : {}),
-        recovery: {
-          registry,
-          today,
-          vaultContents: baseVaultContents,
-          markUnblockedLine: navFreshnessMarkUnblockedLine(
-            this.plugin &&
-              typeof this.plugin.getFreshnessApi === "function"
-              ? this.plugin.getFreshnessApi()
-              : null,
-          ),
-          ...navNoteScopeFlags(ownerPath),
-        },
-      });
-      if (!plan.ok) {
-        new Notice(
-          plan.reason === "in-blockquote"
-            ? "⛓ Dependencies can't be edited inside a blockquote; no tasks were updated"
-            : `⛓ Could not update the task on line ${tracked.line + 1} (${plan.reason}); no tasks were updated`,
-        );
-        return false;
-      }
-      rawPreparations.push(...(plan.preparations || []));
-      if (Array.isArray(plan.blocksFollowUps)) {
-        blocksFollowUps.push(...plan.blocksFollowUps);
-      }
-      if (plan.changed) {
-        removed += 1;
-        let nextWorking = plan.nextContent;
-        const stampAt = Number.isInteger(plan.parentLineNext)
-          ? plan.parentLineNext
-          : tracked.line;
-        if (this.plugin && typeof this.plugin.stampDependencyParentLine === "function") {
-          nextWorking = this.plugin.stampDependencyParentLine(nextWorking, stampAt);
-        }
-        working = nextWorking;
-      }
-      for (const other of trackedRemovals) {
-        const mapped = mapLineThroughLineEdits(other.line, plan.lineEdits);
-        if (mapped === null) {
-          new Notice(
-            `⛓ Could not update the counted task (changed — reopen); no tasks were updated`,
-          );
-          return false;
-        }
-        other.line = mapped;
-      }
-    }
-    const preparations = mergeTargetPreparations(rawPreparations);
-    for (const preparation of preparations) {
-      let result = null;
-      try {
-        result = await this.plugin.prepareDependencyTargetNote(preparation.path, preparation);
-      } catch (_error) {
-        result = { ok: false, reason: "target-preparation-threw" };
-      }
-      if (!result || result.ok !== true) {
-        new Notice(
-          `⛓ Could not prepare the dependency removal (${(result && result.reason) || "target-preparation-failed"}); no tasks were updated`,
-        );
-        return false;
-      }
-    }
-    if (working === originalContent) {
-      new Notice("No dependencies changed");
-      return false;
-    }
-    // A concurrent edit refuses with `changed — reopen` and reopens the
-    // stage fresh, like every other stale stage path (§6.4).
-    if (String(this.editor.getValue() || "") !== originalContent) {
-      return this.refuseDependencyStale();
-    }
-    if (!navApplySettledEditorPostimage(
-      this.plugin,
-      this.editor,
-      ownerPath,
-      originalContent,
-      working,
-      { annotation: BLOCKS_MACHINE_WRITE_ANNOTATION, today },
-    ).ok) {
-      new Notice("Could not update counted dependencies; no tasks were updated");
-      return false;
-    }
-    // §13.19: descendants land after the counted commit; a stale one is
-    // skipped and counted, never rolled back.
-    let sameNoteSubtree = null;
-    if (this.plugin && typeof this.plugin.applySubtreePassesForRoots === "function") {
-      try {
-        sameNoteSubtree = await this.plugin.applySubtreePassesForRoots(
-          [
-            {
-              path: ownerPath,
-              beforeText: originalContent,
-              afterText: String(this.editor.getValue() || "") || working,
-            },
-          ],
-          { today: new Date() },
-        );
-      } catch (_error) {
-        sameNoteSubtree = null;
-      }
-    }
-    const sameNoteSuffix = sameNoteSubtree
-      ? subtreePassNoticeSuffix(sameNoteSubtree)
-      : "";
-    await this.plugin.finishBlocksFollowUps(
-      blocksFollowUps,
-      `⛓ Removed from ${removed} task${removed === 1 ? "" : "s"}${
-        sameNoteSuffix ? ` ${sameNoteSuffix}` : ""
-      }`,
-    );
-    return true;
-  }
 
   // Vault-wide counted toggle.
   async applyVaultCountedDependencyRefWithoutInboxRoute(snapshot) {
@@ -89746,11 +89786,10 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     const orderedSources = (this.taskSession.targets || [])
       .slice()
       .sort((first, second) => second.line - first.line);
-    const trackedVaultSources = orderedSources.map((target) => ({
-      snapshot: target,
-      line: target.line,
-    }));
+    const trackedVaultSources = trackCountedMintSources(orderedSources);
     const originalContent = String(this.editor.getValue() || "");
+    const mintConfirmPreimages = new Map(files);
+    mintConfirmPreimages.set(ownerPath, originalContent);
     let working = originalContent;
     let changedSources = 0;
     const rawPreparations = [];
@@ -89763,20 +89802,12 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     const countedRegistry = this.plugin
       ? await readTasksStatusRegistry(this.plugin.app)
       : null;
-    const countedNeedsRecovery =
-      Boolean(snapshot.remove) &&
-      String(originalContent || "")
-        .split(/\r?\n/)
-        .some((line, index) => {
-          if (!orderedSources.some((target) => target.line === index)) {
-            return false;
-          }
-          return getObsidianTaskCheckboxStatus(String(line || "")) === "?";
-        });
+    const countedNeedsRecovery = countedVaultMintNeedsRecovery(snapshot.remove, originalContent, orderedSources);
     const countedVaultContents =
       this.plugin && countedNeedsRecovery
         ? await this.plugin.readDependencyRecoveryVaultContents(ownerPath, originalContent)
         : null;
+    const countedToday = new Date();
     // §13.19: counted batches process `^prj` roots with the subtree lanes
     // read up front, and plan each descendant note once after the commit.
     const vaultCountedSubtreePrep = this.plugin &&
@@ -89788,7 +89819,7 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
             files: new Map([[ownerPath, originalContent]]),
             add: snapshot.remove ? [] : [true],
             remove: snapshot.remove ? [true] : [],
-            today: new Date(),
+            today: countedToday,
           },
         )
       : null;
@@ -89797,6 +89828,8 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
       ? vaultCountedSubtreePrep.lanes
       : null;
     const vaultMintOverrides = mintConfirmOverridesFrom(snapshot.dependentBlockIds);
+    const consumedVaultMintOverrideKeys = new Set();
+    const blocksLinesEnabled = loadBlocksLinesEnabled();
     for (const tracked of trackedVaultSources) {
       if (!Number.isInteger(tracked.line)) {
         new Notice(
@@ -89819,8 +89852,8 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
         isProjectLifecycleTaskLine(
           String(String(working).split(/\r?\n/)[tracked.line] || ""),
         );
-      const vaultMintOverrideId = vaultMintOverrides.get(mintConfirmKey(ownerPath, tracked.line));
-      const plan = planDependencyEdit({
+      const vaultMintOverrideId = consumeMintConfirmOverride(vaultMintOverrides, consumedVaultMintOverrideKeys, ownerPath, tracked.snapshot.line);
+      let plan = planDependencyEdit({
         content: working,
         parentLine: tracked.line,
         parentPath: ownerPath,
@@ -89829,11 +89862,11 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
         files: planFiles,
         vaultFiles,
         resolveLinkpath,
-        blocksLinesEnabled: loadBlocksLinesEnabled(),
+        blocksLinesEnabled,
         ...(vaultSourceIsPrj ? { projectLaneStatuses: vaultCountedSubtreeLanes } : {}),
         recovery: {
           registry: countedRegistry,
-          today: new Date(),
+          today: countedToday,
           vaultContents: countedVaultContents,
           markUnblockedLine: navFreshnessMarkUnblockedLine(
             this.plugin &&
@@ -89852,6 +89885,9 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
             : `⛓ Could not update the task on line ${tracked.line + 1} (${plan.reason}); no tasks were updated`,
         );
         return false;
+      }
+      if (plan.mintedDependent) {
+        plan = { ...plan, mintedDependent: withMintConfirmRequestIdentity(plan.mintedDependent, ownerPath, tracked.snapshot.line, tracked.snapshot.rawLine, ownerPath) };
       }
       countedPomodoroPlans.push(plan);
       rawPreparations.push(...(plan.preparations || []));
@@ -89880,15 +89916,21 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
         other.line = mapped;
       }
     }
+    if (consumedVaultMintOverrideKeys.size !== vaultMintOverrides.size) return this.refuseDependencyStale();
     const vaultMintRequests = countedPomodoroPlans.map((entry) => entry.mintedDependent).filter(Boolean);
     if (vaultMintRequests.length > 0) {
       if (snapshot.dependentBlockIds) return this.refuseDependencyStale();
       const vaultConfirmFn = snapshot.confirmMintedIds || this.confirmMintedIds;
       if (typeof vaultConfirmFn === "function") {
-        const vaultDecided = await runMintConfirmCallback(vaultMintRequests, vaultConfirmFn);
-        if (vaultDecided.status === "cancelled") return false;
-        if (vaultDecided.status !== "confirmed") return this.refuseDependencyStale();
-        return this.applyVaultCountedDependencyRefWithoutInboxRoute({ ...snapshot, dependentBlockIds: vaultDecided.overrides, confirmMintedIds: undefined });
+        const vaultDecision = await confirmCountedVaultMintBatch(this.plugin, vaultMintRequests, vaultConfirmFn, {
+          preimages: mintConfirmPreimages, editor: this.editor, parentPath: ownerPath,
+          vaultFiles, blocksLinesEnabled, registry: countedRegistry,
+          needsRecovery: countedNeedsRecovery, vaultContents: countedVaultContents,
+          remove: snapshot.remove, today: countedToday, subtreeLanes: vaultCountedSubtreeLanes,
+        });
+        if (vaultDecision.cancelled) return false;
+        if (!vaultDecision.ok) return this.refuseDependencyStale();
+        return this.applyVaultCountedDependencyRefWithoutInboxRoute({ ...snapshot, dependentBlockIds: vaultDecision.overrides, confirmMintedIds: undefined });
       }
     }
     const preparations = mergeTargetPreparations(rawPreparations);
@@ -90225,6 +90267,341 @@ class BulletPropertyPickerCountedDependencyMixin extends FilteredPickerModal {
     }
     return await inboxWrite();
   }
+}
+// ---- src/421-picker-counted-removal.js ----
+class BulletPropertyPickerCountedRemovalMixin extends FilteredPickerModal {
+  // Counted CURRENT toggle-off: ↵ on a fully linked CURRENT row removes
+  // that prerequisite from every source task. A same-note target that still
+  // resolves keeps the counted one-transaction planner; anything else
+  // (cross-note, or a target whose note is gone) plans every source on one
+  // working copy bottom-up and commits once, so a missing target is always
+  // removable.
+  async removeCountedDependencyWithoutInboxRoute(item) {
+    const sessionValidation = validateCountedTaskSession(
+      this.getEditorContent(),
+      this.taskSession,
+    );
+    if (!sessionValidation.valid) {
+      new Notice(`${sessionValidation.error}; no tasks were updated`);
+      return false;
+    }
+    const ownerPath = normalizeVaultRelativePath(this.filePath || "");
+    const blockId = normalizeBulletPropertyValue(
+      item.blockId || item.existingBlockId || "",
+    );
+    const targetPath = normalizeVaultRelativePath(
+      item.path || ownerPath,
+    );
+    if (!ownerPath || !blockId) {
+      new Notice("⛓ Could not remove dependency (missing link target)");
+      return false;
+    }
+    // A CURRENT row may be linked on only some sources: the counted
+    // one-transaction planner toggles, so it runs only when every source
+    // carries the link. Otherwise every linked source is planned onto one
+    // working copy and removed in the single commit below.
+    if (targetPath === ownerPath) {
+      const content = String(this.editor.getValue() || "");
+      const contentLines = content.split(/\r?\n/);
+      const found = findTaskLineByTrailingBlockId(contentLines, blockId);
+      if (found !== null && isObsidianTaskAtLine(content, found)) {
+        const targetText = String(contentLines[found] || "");
+        const targetIdField = findBulletPropertyField(targetText, "id");
+        const aliases = new Set(
+          [
+            dependencyTargetId(targetText, ownerPath, blockId),
+            targetIdField
+              ? normalizeBulletPropertyValue(targetIdField.value)
+              : "",
+            blockId,
+          ]
+            .map(normalizeBulletPropertyValue)
+            .filter(Boolean),
+        );
+        const everyLinked = (this.taskSession.targets || []).every(
+          (target) => {
+            const field = findBulletPropertyField(
+              String(target.rawLine || ""),
+              "dependsOn",
+            );
+            const values = new Set(
+              field ? parseLocalTaskIdList(field.value) : [],
+            );
+            return [...aliases].some((alias) => values.has(alias));
+          },
+        );
+        if (everyLinked) {
+          return this.plugin.applyCountedLocalTaskDependency(
+            this.editor,
+            this.cursor,
+            this.filePath,
+            this.taskSession,
+            {
+              line: found,
+              rawLine: contentLines[found],
+              displayText: item.displayText,
+              existingIdField: item.existingIdField || null,
+              existingBlockId: blockId,
+            },
+          );
+        }
+      }
+    }
+    // One gesture plans every source on one working copy, refusing before
+    // any write when any source fails to plan, then commits once (one Ctrl+Z)
+    // with one summary notice — the same shape as the counted add above. The
+    // notice counts only sources that changed. Keep immutable source snapshots
+    // for reporting plus mutable current positions: every tracked source is
+    // mapped through each plan's sequential `lineEdits` (Depends-On structure
+    // plus same-note BLOCKS shifts) before the next plan reads it.
+    const ordered = (this.taskSession.targets || [])
+      .slice()
+      .sort((first, second) => second.line - first.line);
+    const trackedRemovals = ordered.map((target) => ({
+      snapshot: target,
+      line: target.line,
+    }));
+    const originalContent = String(this.editor.getValue() || "");
+    const removeRef = { path: targetPath, blockId };
+    const resolveLinkpath =
+      this.plugin && typeof this.plugin.dependencyLinkpathResolver === "function"
+        ? this.plugin.dependencyLinkpathResolver()
+        : null;
+    const vaultFiles =
+      this.plugin && typeof this.plugin.readDependencyVaultFileList === "function"
+        ? this.plugin.readDependencyVaultFileList()
+        : null;
+    const registry = this.plugin
+      ? await readTasksStatusRegistry(this.plugin.app)
+      : null;
+    const baseFiles = new Map();
+    baseFiles.set(ownerPath, originalContent);
+    {
+      const wanted = new Set([targetPath]);
+      for (const target of ordered) {
+        if (!Number.isInteger(target.line)) {
+          continue;
+        }
+        const collection = collectDependencyNavigationBullets(originalContent, target.line);
+        if (collection.reason) {
+          continue;
+        }
+        for (const entry of collection.targets) {
+          const entryPath = dependencyPathForLinkNote(
+            entry.note,
+            ownerPath,
+            resolveLinkpath,
+          );
+          if (entryPath) {
+            wanted.add(entryPath);
+          }
+        }
+      }
+      for (const wantedPath of wanted) {
+        if (baseFiles.has(wantedPath)) {
+          continue;
+        }
+        const loaded = await this.plugin.readDependencyNoteContent(
+          wantedPath,
+          null,
+          ownerPath,
+        );
+        if (loaded !== null) {
+          baseFiles.set(wantedPath, String(loaded));
+        }
+      }
+    }
+    const mintConfirmPreimages = new Map(baseFiles);
+    mintConfirmPreimages.set(ownerPath, originalContent);
+    const blocksLinesEnabled = loadBlocksLinesEnabled();
+    const removeNeedsSnapshot = String(originalContent || "")
+      .split(/\r?\n/)
+      .some((line, index) => {
+        if (!ordered.some((target) => target.line === index)) {
+          return false;
+        }
+        return getObsidianTaskCheckboxStatus(String(line || "")) === "?";
+      });
+    const baseVaultContents =
+      this.plugin && removeNeedsSnapshot
+        ? await this.plugin.readDependencyRecoveryVaultContents(ownerPath, originalContent)
+        : null;
+    const today = new Date();
+    // §13.19: counted batches process `^prj` roots with the subtree lanes
+    // read up front, and plan each descendant note once after the commit.
+    const sameNoteSubtreePrep = this.plugin &&
+      typeof this.plugin.prepareSubtreeForDependencyPlan === "function"
+      ? await this.plugin.prepareSubtreeForDependencyPlan(
+          ownerPath,
+          originalContent,
+          {
+            files: new Map([[ownerPath, originalContent]]),
+            add: [],
+            remove: [true],
+            today,
+          },
+        )
+      : null;
+    const sameNoteSubtreeLanes = sameNoteSubtreePrep &&
+        sameNoteSubtreePrep.lanes.length > 0
+      ? sameNoteSubtreePrep.lanes
+      : null;
+    let working = originalContent;
+    let removed = 0;
+    const rawPreparations = [];
+    const blocksFollowUps = [];
+    for (const tracked of trackedRemovals) {
+      const target = tracked.snapshot;
+      if (!Number.isInteger(tracked.line)) {
+        new Notice(
+          `⛓ Could not update the counted task (invalid line); no tasks were updated`,
+        );
+        return false;
+      }
+      const planFiles = new Map(baseFiles);
+      planFiles.set(ownerPath, working);
+      const sourceIsPrj = sameNoteSubtreeLanes &&
+        isProjectLifecycleTaskLine(
+          String(String(working).split(/\r?\n/)[tracked.line] || ""),
+        );
+      const plan = planDependencyEdit({
+        content: working,
+        parentLine: tracked.line,
+        parentPath: ownerPath,
+        add: [],
+        remove: [removeRef],
+        files: planFiles,
+        vaultFiles,
+        resolveLinkpath,
+        blocksLinesEnabled,
+        ...(sourceIsPrj ? { projectLaneStatuses: sameNoteSubtreeLanes } : {}),
+        recovery: {
+          registry,
+          today,
+          vaultContents: baseVaultContents,
+          markUnblockedLine: navFreshnessMarkUnblockedLine(
+            this.plugin &&
+              typeof this.plugin.getFreshnessApi === "function"
+              ? this.plugin.getFreshnessApi()
+              : null,
+          ),
+          ...navNoteScopeFlags(ownerPath),
+        },
+      });
+      if (!plan.ok) {
+        new Notice(
+          plan.reason === "in-blockquote"
+            ? "⛓ Dependencies can't be edited inside a blockquote; no tasks were updated"
+            : `⛓ Could not update the task on line ${tracked.line + 1} (${plan.reason}); no tasks were updated`,
+        );
+        return false;
+      }
+      rawPreparations.push(...(plan.preparations || []));
+      if (Array.isArray(plan.blocksFollowUps)) {
+        blocksFollowUps.push(...plan.blocksFollowUps);
+      }
+      if (plan.changed) {
+        removed += 1;
+        let nextWorking = plan.nextContent;
+        const stampAt = Number.isInteger(plan.parentLineNext)
+          ? plan.parentLineNext
+          : tracked.line;
+        if (this.plugin && typeof this.plugin.stampDependencyParentLine === "function") {
+          nextWorking = this.plugin.stampDependencyParentLine(nextWorking, stampAt);
+        }
+        working = nextWorking;
+      }
+      for (const other of trackedRemovals) {
+        const mapped = mapLineThroughLineEdits(other.line, plan.lineEdits);
+        if (mapped === null) {
+          new Notice(
+            `⛓ Could not update the counted task (changed — reopen); no tasks were updated`,
+          );
+          return false;
+        }
+        other.line = mapped;
+      }
+    }
+    // Recheck all source and target inputs after asynchronous reads/planning,
+    // before any target preparation can write into another note.
+    const freshMintFiles = await readMintConfirmFreshFiles(
+      this.plugin,
+      mintConfirmPreimages,
+      this.editor,
+      ownerPath,
+    );
+    if (
+      !mintConfirmSnapshotMatches(mintConfirmPreimages, freshMintFiles) ||
+      String(this.editor.getValue() || "") !== originalContent ||
+      JSON.stringify(mintConfirmStableValue(this.plugin.readDependencyVaultFileList())) !==
+        JSON.stringify(mintConfirmStableValue(vaultFiles)) ||
+      loadBlocksLinesEnabled() !== blocksLinesEnabled
+    ) {
+      return this.refuseDependencyStale();
+    }
+    const preparations = mergeTargetPreparations(rawPreparations);
+    for (const preparation of preparations) {
+      let result = null;
+      try {
+        result = await this.plugin.prepareDependencyTargetNote(preparation.path, preparation);
+      } catch (_error) {
+        result = { ok: false, reason: "target-preparation-threw" };
+      }
+      if (!result || result.ok !== true) {
+        new Notice(
+          `⛓ Could not prepare the dependency removal (${(result && result.reason) || "target-preparation-failed"}); no tasks were updated`,
+        );
+        return false;
+      }
+    }
+    if (working === originalContent) {
+      new Notice("No dependencies changed");
+      return false;
+    }
+    // A concurrent edit refuses with `changed — reopen` and reopens the
+    // stage fresh, like every other stale stage path (§6.4).
+    if (!navApplySettledEditorPostimage(
+      this.plugin,
+      this.editor,
+      ownerPath,
+      originalContent,
+      working,
+      { annotation: BLOCKS_MACHINE_WRITE_ANNOTATION, today },
+    ).ok) {
+      new Notice("Could not update counted dependencies; no tasks were updated");
+      return false;
+    }
+    // §13.19: descendants land after the counted commit; a stale one is
+    // skipped and counted, never rolled back.
+    let sameNoteSubtree = null;
+    if (this.plugin && typeof this.plugin.applySubtreePassesForRoots === "function") {
+      try {
+        sameNoteSubtree = await this.plugin.applySubtreePassesForRoots(
+          [
+            {
+              path: ownerPath,
+              beforeText: originalContent,
+              afterText: String(this.editor.getValue() || "") || working,
+            },
+          ],
+          { today: new Date() },
+        );
+      } catch (_error) {
+        sameNoteSubtree = null;
+      }
+    }
+    const sameNoteSuffix = sameNoteSubtree
+      ? subtreePassNoticeSuffix(sameNoteSubtree)
+      : "";
+    await this.plugin.finishBlocksFollowUps(
+      blocksFollowUps,
+      `⛓ Removed from ${removed} task${removed === 1 ? "" : "s"}${
+        sameNoteSuffix ? ` ${sameNoteSuffix}` : ""
+      }`,
+    );
+    return true;
+  }
+
 }
 // ---- src/425-picker-blocks-stage.js ----
 // Blocks… stage picker (`docs/task-dependencies.md` §15.3–§15.5).
@@ -98122,6 +98499,8 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     const registry = await readTasksStatusRegistry(
       this.plugin ? this.plugin.app : null,
     );
+    const blocksLinesEnabled = loadBlocksLinesEnabled();
+    const vaultFiles = this.plugin ? this.plugin.readDependencyVaultFileList() : null;
     const vaultContents =
       this.plugin &&
       needsDependencyRecoverySnapshot(workingContent, this.cursor.line, removeRefs, false, addRefs)
@@ -98158,13 +98537,11 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
       add: addRefs,
       remove: removeRefs,
       files: { [filePath]: workingContent },
-      vaultFiles: this.plugin
-        ? this.plugin.readDependencyVaultFileList()
-        : null,
+      vaultFiles,
       resolveLinkpath: this.plugin
         ? this.plugin.dependencyLinkpathResolver()
         : null,
-      blocksLinesEnabled: loadBlocksLinesEnabled(),
+      blocksLinesEnabled,
       ...(batchSubtreePrep && batchSubtreePrep.lanes.length > 0
         ? { projectLaneStatuses: batchSubtreePrep.lanes }
         : {}),
@@ -98189,6 +98566,18 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         const batchDecided = await runMintConfirmCallback(batchMintRequests, batchConfirmFn);
         if (batchDecided.status === "cancelled") return false;
         if (batchDecided.status !== "confirmed") return this.refuseDependencyStale();
+        const freshContent = String(this.editor && this.editor.getValue ? this.editor.getValue() || "" : "");
+        if (freshContent !== originalContent || loadBlocksLinesEnabled() !== blocksLinesEnabled) return this.refuseDependencyStale();
+        const freshVaultFiles = this.plugin ? this.plugin.readDependencyVaultFileList() : null;
+        if (JSON.stringify(freshVaultFiles) !== JSON.stringify(vaultFiles)) return this.refuseDependencyStale();
+        const freshRegistry = await readTasksStatusRegistry(this.plugin ? this.plugin.app : null);
+        if (JSON.stringify(mintConfirmStableValue(freshRegistry)) !== JSON.stringify(mintConfirmStableValue(registry))) return this.refuseDependencyStale();
+        const freshWorkingContent = workingLines.join(originalContent.includes("\r\n") ? "\r\n" : "\n");
+        const freshVaultContents = this.plugin && needsDependencyRecoverySnapshot(freshWorkingContent, this.cursor.line, removeRefs, false, addRefs)
+          ? await this.plugin.readDependencyRecoveryVaultContents(filePath, freshWorkingContent)
+          : null;
+        if (JSON.stringify(mintConfirmStableValue(freshVaultContents)) !== JSON.stringify(mintConfirmStableValue(vaultContents))) return this.refuseDependencyStale();
+        if (!validateMintConfirmOverridesAgainstFiles(batchMintRequests, batchDecided.overrides, new Map([[filePath, originalContent]]))) return this.refuseDependencyStale();
         return this.executeDependencyBatchWithoutInboxRoute({ ...batch, dependentBlockIds: batchDecided.overrides, confirmMintedIds: undefined });
       }
     }
@@ -101512,6 +101901,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerMintConfirmMixin,
   BulletPropertyPickerFilterRenderMixin,
   BulletPropertyPickerCountedDependencyMixin,
+  BulletPropertyPickerCountedRemovalMixin,
   BulletPropertyPickerBlocksStageMixin,
   BulletPropertyPickerRelationStageMixin,
   BulletPropertyPickerRelationStageViewMixin,
@@ -122693,6 +123083,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
     let countedSubtreePrep = null;
     let countedPomodoroPrep = null;
     if (plan.changed) {
+      const countedSubtreeToday = new Date();
       countedSubtreePrep = await this.prepareSubtreeForDependencyPlan(
         normalizedPath,
         writeContext.content,
@@ -122700,7 +123091,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           files: new Map([[normalizedPath, writeContext.content]]),
           add: plan.operation === "add" ? [true] : [],
           remove: plan.operation === "remove" ? [true] : [],
-          today: new Date(),
+          today: countedSubtreeToday,
         },
       );
       if (
@@ -122726,6 +123117,11 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
         planCountedLocalTaskDependency(writeContext.content, session, dependencyTask, filePath, {
           ...countedOptions, dependentBlockIds: overrides, recovery: countedRecovery,
           ...(countedSubtreePrep && countedSubtreePrep.lanes.length > 0 ? { subtreeLaneStatuses: countedSubtreePrep.lanes } : {}),
+        }), () => revalidateCountedLocalMintSnapshot(this, {
+          editor: cm, originalContent: writeContext.content, parentPath: normalizedPath,
+          blocksLinesEnabled: countedOptions.blocksLinesEnabled, vaultFiles: countedOptions.vaultFiles,
+          registry: countedRecovery.registry, vaultContents: countedRecovery.vaultContents,
+          operation: plan.operation, hasQuestionSource, today: countedSubtreeToday, subtreePrep: countedSubtreePrep,
         }));
       if (!countedMint.ok) { if (!countedMint.cancelled) new Notice(countedMint.notice); return false; }
       plan = countedMint.plan;
@@ -123604,9 +124000,12 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         }
         files.set(filePath, loaded);
       }
+      const mintConfirmPreimages = new Map(files);
+      mintConfirmPreimages.set(parentPath, originalContent);
+      const vaultFiles = this.readDependencyVaultFileList() || [...files.keys()];
       const mirrorTouch = args.mirrorTouch === true;
-      const registry = args.registry || (await readTasksStatusRegistry(this.app));
-      const vaultContents =
+      let registry = args.registry || (await readTasksStatusRegistry(this.app));
+      let vaultContents =
         args.vaultContents !== undefined
           ? args.vaultContents
           : needsDependencyRecoverySnapshot(content, parentLine, remove, mirrorTouch, add)
@@ -123615,11 +124014,15 @@ class BobNavigationHotkeysPropertyDependencyMixin {
       const scopeFlags = navNoteScopeFlags(parentPath);
       // §13.19: read the sub-project descendants before planning, so
       // commitment transfer sees the lanes the pass is about to block.
-      const subtreePrep = await this.prepareSubtreeForDependencyPlan(
+      let subtreePrep = await this.prepareSubtreeForDependencyPlan(
         parentPath,
         content,
         { files, add, remove, mirrorTouch, today: args.today || new Date() },
       );
+      let blocksLinesEnabled =
+        args.blocksLinesEnabled !== undefined
+          ? args.blocksLinesEnabled === true
+          : loadBlocksLinesEnabled();
       let plan = planDependencyEdit({
         content,
         parentLine,
@@ -123627,12 +124030,9 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         add,
         remove,
         files,
-        vaultFiles: this.readDependencyVaultFileList(),
+        vaultFiles,
         resolveLinkpath,
-        blocksLinesEnabled:
-          args.blocksLinesEnabled !== undefined
-            ? args.blocksLinesEnabled === true
-            : loadBlocksLinesEnabled(),
+        blocksLinesEnabled,
         ...(blocksExisting ? { blocksExisting } : {}),
         mirrorTouch,
         ...(subtreePrep && subtreePrep.lanes.length > 0
@@ -123653,10 +124053,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
       if (!plan.ok) {
         return Object.freeze({ ok: false, reason: plan.reason });
       }
-      // Same-note reversal (§22 one-undo): an optional second dependent edit
-      // in the same note folds into this transaction, so one Ctrl+Z restores
-      // the prior tie. Both edits share the guards already checked by
-      // `planTieChange`; lane transfer, stamps, and consumption run once.
+      // Same-note reversal folds both dependent edits into one guarded transaction and undo group.
       let secondPlan = null;
       let secondParentLineNext = null;
       let secondBlockIdBefore = "";
@@ -123692,12 +124089,9 @@ class BobNavigationHotkeysPropertyDependencyMixin {
             add: secondAdd,
             remove: secondRemove,
             files: secondFiles,
-            vaultFiles: this.readDependencyVaultFileList(),
+            vaultFiles,
             resolveLinkpath,
-            blocksLinesEnabled:
-              args.blocksLinesEnabled !== undefined
-                ? args.blocksLinesEnabled === true
-                : loadBlocksLinesEnabled(),
+            blocksLinesEnabled,
             mirrorTouch,
             ...(subtreePrep && subtreePrep.lanes.length > 0
               ? { projectLaneStatuses: subtreePrep.lanes }
@@ -123725,14 +124119,18 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         }
       }
       if (typeof args.confirmMintedIds === "function" && mirrorTouch !== true) {
-        const mcCtx = { content, parentPath, parentLine, add, remove, files, vaultFiles: this.readDependencyVaultFileList(), resolveLinkpath, blocksLinesEnabled: (args.blocksLinesEnabled !== undefined ? args.blocksLinesEnabled === true : loadBlocksLinesEnabled()), blocksExisting, mirrorTouch, lanes: (subtreePrep && subtreePrep.lanes.length > 0 ? subtreePrep.lanes : null), registry, vaultContents, scopeFlags, today: args.today || new Date(), markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null), secondDependent };
+        const mcCtx = { content, parentPath, parentLine, add, remove, files, vaultFiles, resolveLinkpath,
+          blocksLinesEnabled, blocksExisting, mirrorTouch, lanes: subtreePrep && subtreePrep.lanes.length > 0 ? subtreePrep.lanes : null,
+          registry, vaultContents, scopeFlags, today: args.today || new Date(), secondDependent,
+          markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null),
+          revalidate: () => revalidateDependencyMintSnapshot(this, { ...mcCtx, preimages: mintConfirmPreimages, editor, taskIdPreparations, subtreePrep, args }),
+        };
         const mc = await mintConfirmDependencyPlans({ plan, secondPlan, secondDependent, confirmMintedIds: args.confirmMintedIds, ctx: mcCtx });
         if (!mc.ok) return mc.result;
         plan = mc.plan; secondPlan = mc.secondPlan;
       }
       if (!plan.changed) {
-        // The dependent's bytes can already match (a hand-typed canonical
-        // line) while cross-note BLOCKS follow-ups still have work (BW10).
+        // An unchanged dependency line may still have cross-note BLOCKS follow-ups.
         if ((plan.blocksFollowUps || []).length > 0) {
           let blocks = Object.freeze({ ok: true, failed: Object.freeze([]) });
           try {
@@ -126156,17 +126554,21 @@ class BobNavigationHotkeysBlocksEditMixin {
           }
         }
       }
+      const mintConfirmPreimages = new Map(files);
+      for (const [path, content] of originalFiles) mintConfirmPreimages.set(path, content);
+      let guardFiles = new Map();
       if (liveAdd.length > 0) {
+        guardFiles = await this.readBlocksEditGuardNotes(
+          files,
+          liveSources,
+          vaultFiles,
+          resolveLinkpath,
+        );
         const guard = checkBlocksEditGuards({
           sources: liveSources,
           add: liveAdd,
           remove: liveRemove,
-          files: await this.readBlocksEditGuardNotes(
-            files,
-            liveSources,
-            vaultFiles,
-            resolveLinkpath,
-          ),
+          files: guardFiles,
         });
         if (!guard.ok) {
           return refuse(guard.reason, guard.notice);
@@ -126243,7 +126645,16 @@ class BobNavigationHotkeysBlocksEditMixin {
         return refuse(plan.reason);
       }
       if (typeof args.confirmMintedIds === "function" && Array.isArray(plan.mintedDependents) && plan.mintedDependents.length > 0) {
-        const mc = await mintConfirmBlocksPlans({ plan, confirmMintedIds: args.confirmMintedIds, ctx: { sources: liveSources, add: liveAdd, remove: liveRemove, files, vaultFiles, resolveLinkpath, blocksLinesEnabled, stamper, dateText, lanesByPath, recovery: { registry, today, vaultContents, markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null) } } });
+        const mcCtx = {
+          sources: liveSources, add: liveAdd, remove: liveRemove, files, vaultFiles, resolveLinkpath,
+          blocksLinesEnabled, stamper, dateText, lanesByPath,
+          recovery: { registry, today, vaultContents, markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null) },
+          revalidate: () => revalidateBlocksMintSnapshot(this, {
+            preimages: mintConfirmPreimages, args, vaultFiles, blocksLinesEnabled, registry, vaultContents,
+            sources, add, remove, taskIdPreparations, guardFiles, today, lanesByPath, mcCtx,
+          }),
+        };
+        const mc = await mintConfirmBlocksPlans({ plan, confirmMintedIds: args.confirmMintedIds, ctx: mcCtx });
         if (!mc.ok) {
           const failed = mc.result;
           if (failed && failed.reason === "block-id-cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, committed: Object.freeze([]), failed: Object.freeze([]), pomodoro: null, blocksFailed: Object.freeze([]) });
@@ -127098,7 +127509,7 @@ class BobNavigationHotkeysRelationEditMixin {
             }))
           : [];
       const direction = args.direction === "from" ? "from" : "to";
-      const resolveLinkpath = this.dependencyLinkpathResolver();
+      let resolveLinkpath = this.dependencyLinkpathResolver();
       const linkedFromLinesEnabled =
         args.linkedFromLinesEnabled !== undefined
           ? args.linkedFromLinesEnabled === true
@@ -127176,6 +127587,7 @@ class BobNavigationHotkeysRelationEditMixin {
         }
       }
       const originalFiles = new Map(files);
+      const mintConfirmPreimages = new Map(files);
       const taskIdPreparations = Array.isArray(args.taskIdPreparations)
         ? args.taskIdPreparations
         : [];
@@ -127235,11 +127647,25 @@ class BobNavigationHotkeysRelationEditMixin {
           if (decided.status === "cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, stale: false, cancelEffects: null, closeEffects: null, committed: Object.freeze([]), failed: Object.freeze([]), mirrorFailed: Object.freeze([]), completedIdentities: Object.freeze([]) });
           if (decided.status !== "confirmed") return refuse(stale, stale);
           sourceOverrides = decided.overrides;
+          const fresh = await revalidateRelationMintSnapshot(this, {
+            preimages: mintConfirmPreimages, vaultFiles, args, linkedFromLinesEnabled,
+            linkedFromMentionsEnabled, hasInjectedClosePolicy, closeLabels,
+          });
+          if (!fresh) return refuse(stale, stale);
+          files.clear();
+          for (const [path, content] of fresh.files) files.set(path, content);
+          resolveLinkpath = fresh.resolveLinkpath;
+          for (const path of new Set(taskIdPreparations.map((entry) => normalizeVaultRelativePath(entry.path || "")))) {
+            if (!path || !files.has(path)) continue;
+            const prepared = applyTiePromptPreparations(files.get(path), path, taskIdPreparations);
+            if (prepared === null) return refuse(stale, stale);
+            files.set(path, prepared);
+          }
+          if (!validateMintConfirmOverridesAgainstFiles(preRequests, sourceOverrides, files)) return refuse(stale, stale);
           const recheck = planRelationSourceMints({ sources: liveSources.map((entry) => ({ path: entry.path, line: entry.line, blockId: entry.blockId })), add: liveAdd, remove: liveRemove, relabel: liveRelabel, files, vaultFiles, resolveLinkpath, linkedFromLinesEnabled, previousDailyPath: (dailyPaths && dailyPaths.previous) || "", sourceBlockIds: sourceOverrides });
           if (recheck.length > 0) return refuse(stale, stale);
         }
       }
-
       const sourceWrites = new Map();
       const followUps = [];
       const committed = [];
@@ -127389,9 +127815,7 @@ class BobNavigationHotkeysRelationEditMixin {
               vaultFiles,
             );
             if (planned.report.removed.includes(link)) {
-              // §19: the mirror loop below may downgrade this pair to
-              // `(💬 mentions)`; the pair key lets composition filter the
-              // plain removal then (the mirror loop runs after this block).
+              // The mirror loop may downgrade this pair; the key replaces a plain removal.
               noticeRemoved.push({
                 ...noticeRow(target),
                 downgradePairKey: `${source.path}\u0000${target.path}\u0000${target.blockId}`,
@@ -127481,7 +127905,7 @@ class BobNavigationHotkeysRelationEditMixin {
             planned.report.relabeled.length > 0 ||
             planned.report.removed.length > 0);
         if (needsMirror && !sourceBlockId) {
-          const overrideKey = mintConfirmKey(source.path, sourceLine);
+          const overrideKey = mintConfirmKey(source.path, source.line);
           const overrideId = sourceOverrides.get(overrideKey);
           if (overrideId) {
             sourceBlockId = overrideId;
@@ -127557,14 +127981,11 @@ class BobNavigationHotkeysRelationEditMixin {
                   label: addLabel ? addLabel.label || null : null,
                 },
               ];
-          // NOTE: linkedFromDesiredAfterDelta drops an identity listed in
-          // both add and remove, so a downgrade replaces instead of removing.
+          // An add plus remove replaces an identity in linkedFromDesiredAfterDelta.
           let removeIds = isRemove ? [sourceIdentity] : [];
-          // §19 unlink downgrade: a removed relation whose source still
-          // mentions the target becomes `(💬 mentions)` (MN8/M7).
+          // Preserve `(💬 mentions)` when the source still mentions the target.
           if (isRemove && !addLabel) {
-            // Same-note mirror inserts above can shift lines: re-resolve the
-            // source owner by ^id before evaluating M7.
+            // Mirror inserts shift lines; re-resolve the source by ^id.
             let downgradeSourceLine = sourceLine;
             try {
               const freshSourceLines = contentOf(source.path).split(/\r?\n/);
@@ -127573,7 +127994,7 @@ class BobNavigationHotkeysRelationEditMixin {
                 : null;
               if (relocated !== null) downgradeSourceLine = relocated;
             } catch (_relocateError) {
-              // Fall through with the loop's source line.
+              // Keep the loop's source line when its ID is not locatable.
             }
             const downgradeLabel = this.mentionDowngradeLabelForRemove({
               sourcePath: source.path,
@@ -127834,14 +128255,12 @@ class BobNavigationHotkeysRelationEditMixin {
           return write && write.original === write.nextContent;
         });
       const committedDowngraded = noticeDowngraded.filter((entry) => !entry.relationSourcePath || committedSet.has(entry.relationSourcePath));
-      // §19: downgraded pairs report the unlink notice naming the mention
-      // source, never the plain `Unlinked` line.
+      // Downgrades report the mention unlink, not a plain `Unlinked` line.
       const downgradeNotice = committedDowngraded.length > 0
         ? committedDowngraded.map((entry) => relationMentionUnlinkNotice(entry.description || "that task")).join(" · ")
         : null;
       const committedNoticeAdded = noticeAdded.filter((entry) => !entry.relationSourcePath || committedSet.has(entry.relationSourcePath));
-      // §19: downgraded pairs report the unlink notice, never the plain
-      // removal, even when the mirror loop ran after the notice rows above.
+      // A later mirror downgrade still replaces the earlier removal notice.
       const committedNoticeRemoved = noticeRemoved.filter((entry) =>
         (!entry.relationSourcePath || committedSet.has(entry.relationSourcePath)) &&
         !downgradedPairs.has(entry.downgradePairKey),
@@ -127859,8 +128278,7 @@ class BobNavigationHotkeysRelationEditMixin {
             previousDaily: previousDailySkipped,
             mirrorFailed: [],
           }), cancelStayedCancelled, completeStayedDone);
-      // A downgrade-only gesture reports only the unlink notice; mixed
-      // gestures join both.
+      // Downgrade-only gestures report unlink; mixed gestures report both.
       const relationNotice = unchanged
         ? null
         : downgradeNotice && !hasBaseChanges
@@ -131320,6 +131738,9 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       new Notice("Could not identify the current note");
       return false;
     }
+    const vaultFiles = this.readDependencyVaultFileList();
+    const resolveLinkpath = this.dependencyLinkpathResolver();
+    const blocksLinesEnabled = loadBlocksLinesEnabled();
     const plan = planDependencyEdit({
       content,
       parentLine: cursor.line,
@@ -131327,9 +131748,9 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       add: [{ path: filePath, blockId: linkBlockId }],
       remove: [],
       files: { [filePath]: content },
-      vaultFiles: this.readDependencyVaultFileList(),
-      resolveLinkpath: this.dependencyLinkpathResolver(),
-      blocksLinesEnabled: loadBlocksLinesEnabled(),
+      vaultFiles,
+      resolveLinkpath,
+      blocksLinesEnabled,
     });
     if (!plan.ok) {
       new Notice(dependencyPlanFailureNotice(plan.reason, "add"));
@@ -131393,10 +131814,14 @@ class BobNavigationHotkeysDependencyMirrorMixin {
           parentLine: cursor.line,
           add: [{ path: filePath, blockId: linkBlockId }],
           remove: [],
-          files: { [filePath]: content },
-          vaultFiles: this.readDependencyVaultFileList(),
-          resolveLinkpath: this.dependencyLinkpathResolver(),
-          blocksLinesEnabled: loadBlocksLinesEnabled(),
+          files: new Map([[filePath, content]]),
+          vaultFiles,
+          resolveLinkpath,
+          blocksLinesEnabled,
+          revalidate: () => revalidateLocalDependencyMintSnapshot(this, {
+            editor: cm, originalContent, content, parentPath: filePath, parentLine: cursor.line,
+            add: [{ path: filePath, blockId: linkBlockId }], vaultFiles, blocksLinesEnabled,
+          }),
         });
         if (!mc.ok) {
           if (!mc.cancelled) new Notice(mc.notice);
@@ -166745,6 +167170,10 @@ Object.assign(module.exports.helpers, {
   mintConfirmRequestsKeySet,
   validateMintConfirmOverrides,
   runMintConfirmCallback,
+  readMintConfirmFreshFiles,
+  mintConfirmSnapshotMatches,
+  mintConfirmStableValue,
+  validateMintConfirmOverridesAgainstFiles,
   mintConfirmCancelledResult,
   mintConfirmStaleResult,
   planRelationSourceMints,

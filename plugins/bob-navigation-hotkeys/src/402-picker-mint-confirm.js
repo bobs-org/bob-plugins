@@ -55,7 +55,7 @@ function isMintConfirmCancelled(outcome) {
   );
 }
 
-async function mintConfirmCountedPlan(plan, confirmMintedIds, replan) {
+async function mintConfirmCountedPlan(plan, confirmMintedIds, replan, revalidate) {
   const requests =
     plan && Array.isArray(plan.mintedDependents) ? plan.mintedDependents : [];
   if (!requests.length) return { ok: true, plan };
@@ -67,8 +67,22 @@ async function mintConfirmCountedPlan(plan, confirmMintedIds, replan) {
   if (decided.status !== "confirmed") {
     return { ok: false, result: mintConfirmStaleResult() };
   }
+  if (typeof revalidate !== "function") return { ok: false, result: mintConfirmStaleResult() };
+  let fresh = null;
+  try { fresh = await revalidate(requests, decided.overrides); } catch (_error) { fresh = null; }
+  if (!fresh || fresh.ok !== true || !validateMintConfirmOverridesAgainstFiles(requests, decided.overrides, fresh.files)) {
+    return { ok: false, result: mintConfirmStaleResult() };
+  }
   let next;
   try {
+    const freshPlan = replan(new Map());
+    if (!freshPlan || freshPlan.valid !== true) return { ok: false, result: mintConfirmStaleResult() };
+    const freshRequests = Array.isArray(freshPlan.mintedDependents)
+      ? freshPlan.mintedDependents
+      : freshPlan.mintedDependent ? [freshPlan.mintedDependent] : [];
+    if (freshRequests.length !== requests.length || freshRequests.some((entry, index) => entry.key !== requests[index].key || entry.rawLine !== requests[index].rawLine)) {
+      return { ok: false, result: mintConfirmStaleResult() };
+    }
     next = replan(decided.overrides);
   } catch (_error) {
     return { ok: false, result: mintConfirmStaleResult() };
@@ -82,9 +96,9 @@ async function mintConfirmCountedPlan(plan, confirmMintedIds, replan) {
   return { ok: true, plan: next };
 }
 
-async function confirmCountedLocalTaskMint(plugin, plan, options, replan) {
+async function confirmCountedLocalTaskMint(plugin, plan, options, replan, revalidate) {
   const confirmFn = resolvePickerMintConfirmFn(plugin, options);
-  const result = await mintConfirmCountedPlan(plan, confirmFn, replan);
+  const result = await mintConfirmCountedPlan(plan, confirmFn, replan, revalidate);
   if (result.ok) return result;
   if (isMintConfirmCancelled(result.result)) {
     return { ok: false, cancelled: true, plan };

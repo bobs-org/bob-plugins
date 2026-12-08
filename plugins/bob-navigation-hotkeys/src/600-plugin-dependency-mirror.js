@@ -127,6 +127,9 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       new Notice("Could not identify the current note");
       return false;
     }
+    const vaultFiles = this.readDependencyVaultFileList();
+    const resolveLinkpath = this.dependencyLinkpathResolver();
+    const blocksLinesEnabled = loadBlocksLinesEnabled();
     const plan = planDependencyEdit({
       content,
       parentLine: cursor.line,
@@ -134,9 +137,9 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       add: [{ path: filePath, blockId: linkBlockId }],
       remove: [],
       files: { [filePath]: content },
-      vaultFiles: this.readDependencyVaultFileList(),
-      resolveLinkpath: this.dependencyLinkpathResolver(),
-      blocksLinesEnabled: loadBlocksLinesEnabled(),
+      vaultFiles,
+      resolveLinkpath,
+      blocksLinesEnabled,
     });
     if (!plan.ok) {
       new Notice(dependencyPlanFailureNotice(plan.reason, "add"));
@@ -200,10 +203,14 @@ class BobNavigationHotkeysDependencyMirrorMixin {
           parentLine: cursor.line,
           add: [{ path: filePath, blockId: linkBlockId }],
           remove: [],
-          files: { [filePath]: content },
-          vaultFiles: this.readDependencyVaultFileList(),
-          resolveLinkpath: this.dependencyLinkpathResolver(),
-          blocksLinesEnabled: loadBlocksLinesEnabled(),
+          files: new Map([[filePath, content]]),
+          vaultFiles,
+          resolveLinkpath,
+          blocksLinesEnabled,
+          revalidate: () => revalidateLocalDependencyMintSnapshot(this, {
+            editor: cm, originalContent, content, parentPath: filePath, parentLine: cursor.line,
+            add: [{ path: filePath, blockId: linkBlockId }], vaultFiles, blocksLinesEnabled,
+          }),
         });
         if (!mc.ok) {
           if (!mc.cancelled) new Notice(mc.notice);

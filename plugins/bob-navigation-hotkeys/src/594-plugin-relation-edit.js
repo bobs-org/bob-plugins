@@ -157,7 +157,7 @@ class BobNavigationHotkeysRelationEditMixin {
             }))
           : [];
       const direction = args.direction === "from" ? "from" : "to";
-      const resolveLinkpath = this.dependencyLinkpathResolver();
+      let resolveLinkpath = this.dependencyLinkpathResolver();
       const linkedFromLinesEnabled =
         args.linkedFromLinesEnabled !== undefined
           ? args.linkedFromLinesEnabled === true
@@ -235,6 +235,7 @@ class BobNavigationHotkeysRelationEditMixin {
         }
       }
       const originalFiles = new Map(files);
+      const mintConfirmPreimages = new Map(files);
       const taskIdPreparations = Array.isArray(args.taskIdPreparations)
         ? args.taskIdPreparations
         : [];
@@ -294,11 +295,25 @@ class BobNavigationHotkeysRelationEditMixin {
           if (decided.status === "cancelled") return Object.freeze({ ok: false, reason: "block-id-cancelled", notice: null, stale: false, cancelEffects: null, closeEffects: null, committed: Object.freeze([]), failed: Object.freeze([]), mirrorFailed: Object.freeze([]), completedIdentities: Object.freeze([]) });
           if (decided.status !== "confirmed") return refuse(stale, stale);
           sourceOverrides = decided.overrides;
+          const fresh = await revalidateRelationMintSnapshot(this, {
+            preimages: mintConfirmPreimages, vaultFiles, args, linkedFromLinesEnabled,
+            linkedFromMentionsEnabled, hasInjectedClosePolicy, closeLabels,
+          });
+          if (!fresh) return refuse(stale, stale);
+          files.clear();
+          for (const [path, content] of fresh.files) files.set(path, content);
+          resolveLinkpath = fresh.resolveLinkpath;
+          for (const path of new Set(taskIdPreparations.map((entry) => normalizeVaultRelativePath(entry.path || "")))) {
+            if (!path || !files.has(path)) continue;
+            const prepared = applyTiePromptPreparations(files.get(path), path, taskIdPreparations);
+            if (prepared === null) return refuse(stale, stale);
+            files.set(path, prepared);
+          }
+          if (!validateMintConfirmOverridesAgainstFiles(preRequests, sourceOverrides, files)) return refuse(stale, stale);
           const recheck = planRelationSourceMints({ sources: liveSources.map((entry) => ({ path: entry.path, line: entry.line, blockId: entry.blockId })), add: liveAdd, remove: liveRemove, relabel: liveRelabel, files, vaultFiles, resolveLinkpath, linkedFromLinesEnabled, previousDailyPath: (dailyPaths && dailyPaths.previous) || "", sourceBlockIds: sourceOverrides });
           if (recheck.length > 0) return refuse(stale, stale);
         }
       }
-
       const sourceWrites = new Map();
       const followUps = [];
       const committed = [];
@@ -448,9 +463,7 @@ class BobNavigationHotkeysRelationEditMixin {
               vaultFiles,
             );
             if (planned.report.removed.includes(link)) {
-              // §19: the mirror loop below may downgrade this pair to
-              // `(💬 mentions)`; the pair key lets composition filter the
-              // plain removal then (the mirror loop runs after this block).
+              // The mirror loop may downgrade this pair; the key replaces a plain removal.
               noticeRemoved.push({
                 ...noticeRow(target),
                 downgradePairKey: `${source.path}\u0000${target.path}\u0000${target.blockId}`,
@@ -540,7 +553,7 @@ class BobNavigationHotkeysRelationEditMixin {
             planned.report.relabeled.length > 0 ||
             planned.report.removed.length > 0);
         if (needsMirror && !sourceBlockId) {
-          const overrideKey = mintConfirmKey(source.path, sourceLine);
+          const overrideKey = mintConfirmKey(source.path, source.line);
           const overrideId = sourceOverrides.get(overrideKey);
           if (overrideId) {
             sourceBlockId = overrideId;
@@ -616,14 +629,11 @@ class BobNavigationHotkeysRelationEditMixin {
                   label: addLabel ? addLabel.label || null : null,
                 },
               ];
-          // NOTE: linkedFromDesiredAfterDelta drops an identity listed in
-          // both add and remove, so a downgrade replaces instead of removing.
+          // An add plus remove replaces an identity in linkedFromDesiredAfterDelta.
           let removeIds = isRemove ? [sourceIdentity] : [];
-          // §19 unlink downgrade: a removed relation whose source still
-          // mentions the target becomes `(💬 mentions)` (MN8/M7).
+          // Preserve `(💬 mentions)` when the source still mentions the target.
           if (isRemove && !addLabel) {
-            // Same-note mirror inserts above can shift lines: re-resolve the
-            // source owner by ^id before evaluating M7.
+            // Mirror inserts shift lines; re-resolve the source by ^id.
             let downgradeSourceLine = sourceLine;
             try {
               const freshSourceLines = contentOf(source.path).split(/\r?\n/);
@@ -632,7 +642,7 @@ class BobNavigationHotkeysRelationEditMixin {
                 : null;
               if (relocated !== null) downgradeSourceLine = relocated;
             } catch (_relocateError) {
-              // Fall through with the loop's source line.
+              // Keep the loop's source line when its ID is not locatable.
             }
             const downgradeLabel = this.mentionDowngradeLabelForRemove({
               sourcePath: source.path,
@@ -893,14 +903,12 @@ class BobNavigationHotkeysRelationEditMixin {
           return write && write.original === write.nextContent;
         });
       const committedDowngraded = noticeDowngraded.filter((entry) => !entry.relationSourcePath || committedSet.has(entry.relationSourcePath));
-      // §19: downgraded pairs report the unlink notice naming the mention
-      // source, never the plain `Unlinked` line.
+      // Downgrades report the mention unlink, not a plain `Unlinked` line.
       const downgradeNotice = committedDowngraded.length > 0
         ? committedDowngraded.map((entry) => relationMentionUnlinkNotice(entry.description || "that task")).join(" · ")
         : null;
       const committedNoticeAdded = noticeAdded.filter((entry) => !entry.relationSourcePath || committedSet.has(entry.relationSourcePath));
-      // §19: downgraded pairs report the unlink notice, never the plain
-      // removal, even when the mirror loop ran after the notice rows above.
+      // A later mirror downgrade still replaces the earlier removal notice.
       const committedNoticeRemoved = noticeRemoved.filter((entry) =>
         (!entry.relationSourcePath || committedSet.has(entry.relationSourcePath)) &&
         !downgradedPairs.has(entry.downgradePairKey),
@@ -918,8 +926,7 @@ class BobNavigationHotkeysRelationEditMixin {
             previousDaily: previousDailySkipped,
             mirrorFailed: [],
           }), cancelStayedCancelled, completeStayedDone);
-      // A downgrade-only gesture reports only the unlink notice; mixed
-      // gestures join both.
+      // Downgrade-only gestures report unlink; mixed gestures report both.
       const relationNotice = unchanged
         ? null
         : downgradeNotice && !hasBaseChanges

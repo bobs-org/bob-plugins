@@ -68,13 +68,75 @@ async function runMintConfirmCallback(requests, confirmMintedIds) {
   } catch (_error) {
     return { status: "error", reason: "confirm-threw" };
   }
-  if (result === null || result === undefined) return { status: "cancelled" };
+  if (result === null) return { status: "cancelled" };
+  // The callback contract is deliberately exact: only null cancels, and a
+  // malformed or partial decision must never be mistaken for cancellation or
+  // silently fall back to a newly minted ID.
+  if (!(result instanceof Map)) return { status: "mismatch" };
   const overrides = mintConfirmOverridesFrom(result);
-  // A callback returning an empty map for non-empty requests drops every
-  // confirmed id: refuse rather than writing.
-  if (overrides.size === 0) return { status: "cancelled" };
   if (!validateMintConfirmOverrides(requests, overrides)) return { status: "mismatch" };
   return { status: "confirmed", overrides };
+}
+
+async function readMintConfirmFreshFiles(plugin, expectedFiles, editor, parentPath) {
+  if (!(expectedFiles instanceof Map) || !plugin || typeof plugin.readDependencyNoteContent !== "function") return null;
+  const fresh = new Map();
+  for (const path of expectedFiles.keys()) {
+    let content = null;
+    try {
+      if (editor && normalizeVaultRelativePath(path) === normalizeVaultRelativePath(parentPath) && typeof editor.getValue === "function") {
+        content = String(editor.getValue() || "");
+      } else {
+        content = await plugin.readDependencyNoteContent(path, editor || null, parentPath || "");
+      }
+    } catch (_error) {
+      return null;
+    }
+    if (content === null || content === undefined) return null;
+    fresh.set(normalizeVaultRelativePath(path), String(content));
+  }
+  return fresh;
+}
+
+function mintConfirmSnapshotMatches(expectedFiles, freshFiles) {
+  if (!(expectedFiles instanceof Map) || !(freshFiles instanceof Map) || expectedFiles.size !== freshFiles.size) return false;
+  for (const [path, content] of expectedFiles) {
+    if (!freshFiles.has(path) || String(freshFiles.get(path)) !== String(content)) return false;
+  }
+  return true;
+}
+
+function mintConfirmStableValue(value) {
+  if (value instanceof Map) return [...value.entries()].map(([key, item]) => [key, mintConfirmStableValue(item)]);
+  if (value instanceof Set) return [...value].map(mintConfirmStableValue).sort((a, b) => String(a).localeCompare(String(b)));
+  if (Array.isArray(value)) return value.map(mintConfirmStableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, mintConfirmStableValue(value[key])]));
+  }
+  return value;
+}
+
+function validateMintConfirmOverridesAgainstFiles(requests, overrides, files) {
+  if (!(files instanceof Map) || !validateMintConfirmOverrides(requests, overrides)) return false;
+  const reservedByPath = new Map();
+  for (const request of requests || []) {
+    const path = normalizeVaultRelativePath(request && request.path || "");
+    const content = files.get(path);
+    if (typeof content !== "string") return false;
+    const line = Math.floor(Number(request && request.line));
+    const rawLine = String(request && request.rawLine || "");
+    const lines = content.split(/\r?\n/);
+    if (!Number.isInteger(line) || lines[line] !== rawLine || getTrailingBlockId(lines[line] || "")) return false;
+    let reserved = reservedByPath.get(path);
+    if (!reserved) {
+      reserved = new Set();
+      reservedByPath.set(path, reserved);
+    }
+    const validation = validateBlockIdCandidate(overrides.get(String(request.key || "")), content, { reservedIds: reserved });
+    if (!validation.valid) return false;
+    reserved.add(validation.id);
+  }
+  return true;
 }
 
 function mintConfirmCancelledResult() {
@@ -190,40 +252,48 @@ async function mintConfirmDependencyPlans({ plan, secondPlan, secondDependent, c
   if (decided.status === "mismatch" || decided.status === "error") return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   if (decided.status !== "confirmed") return { ok: true, plan, secondPlan };
   const overrides = decided.overrides;
+  let liveCtx = ctx;
+  if (typeof ctx.revalidate === "function") {
+    let refreshed = null;
+    try { refreshed = await ctx.revalidate(requests, overrides); } catch (_error) { refreshed = null; }
+    if (!refreshed || refreshed.ok !== true) return { ok: false, result: mintConfirmStaleResult() };
+    liveCtx = refreshed.ctx || ctx;
+  }
+  if (!validateMintConfirmOverridesAgainstFiles(requests, overrides, liveCtx.files)) return { ok: false, result: mintConfirmStaleResult() };
   const firstKey = requests.length > 0 ? requests[0].key : null;
   const secondKey = requests.length > 1 ? requests[1].key : (secondPlan && secondPlan.mintedDependent ? secondPlan.mintedDependent.key : null);
   const firstOverride = firstKey ? overrides.get(firstKey) : null;
   const secondOverride = secondKey ? overrides.get(secondKey) : null;
-  const baseRecovery = { registry: ctx.registry, today: ctx.today, vaultContents: ctx.vaultContents, markUnblockedLine: ctx.markUnblockedLine, ...(ctx.scopeFlags || {}) };
+  const baseRecovery = { registry: liveCtx.registry, today: liveCtx.today, vaultContents: liveCtx.vaultContents, markUnblockedLine: liveCtx.markUnblockedLine, ...(liveCtx.scopeFlags || {}) };
   let first;
   try {
-    first = planDependencyEdit({ content: ctx.content, parentLine: ctx.parentLine, parentPath: ctx.parentPath, add: ctx.add, remove: ctx.remove, files: ctx.files, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, ...(ctx.blocksExisting ? { blocksExisting: ctx.blocksExisting } : {}), mirrorTouch: ctx.mirrorTouch, ...(ctx.lanes ? { projectLaneStatuses: ctx.lanes } : {}), recovery: baseRecovery, ...(firstOverride ? { dependentBlockId: firstOverride } : {}) });
+    first = planDependencyEdit({ content: liveCtx.content, parentLine: liveCtx.parentLine, parentPath: liveCtx.parentPath, add: liveCtx.add, remove: liveCtx.remove, files: liveCtx.files, vaultFiles: liveCtx.vaultFiles, resolveLinkpath: liveCtx.resolveLinkpath, blocksLinesEnabled: liveCtx.blocksLinesEnabled, ...(liveCtx.blocksExisting ? { blocksExisting: liveCtx.blocksExisting } : {}), mirrorTouch: liveCtx.mirrorTouch, ...(liveCtx.lanes ? { projectLaneStatuses: liveCtx.lanes } : {}), recovery: { registry: liveCtx.registry, today: liveCtx.today, vaultContents: liveCtx.vaultContents, markUnblockedLine: liveCtx.markUnblockedLine, ...(liveCtx.scopeFlags || {}) }, ...(firstOverride ? { dependentBlockId: firstOverride } : {}) });
   } catch (_error) {
     return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   }
   if (!first.ok) return { ok: false, result: Object.freeze({ ok: false, reason: first.reason || "changed — reopen" }) };
   if (first.mintedDependent) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   let second = secondPlan;
-  if (ctx.secondDependent && (Array.isArray(ctx.secondDependent.add) || Array.isArray(ctx.secondDependent.remove))) {
-    const secondAdd = Array.isArray(ctx.secondDependent.add) ? ctx.secondDependent.add : [];
-    const secondRemove = Array.isArray(ctx.secondDependent.remove) ? ctx.secondDependent.remove : [];
+  if (liveCtx.secondDependent && (Array.isArray(liveCtx.secondDependent.add) || Array.isArray(liveCtx.secondDependent.remove))) {
+    const secondAdd = Array.isArray(liveCtx.secondDependent.add) ? liveCtx.secondDependent.add : [];
+    const secondRemove = Array.isArray(liveCtx.secondDependent.remove) ? liveCtx.secondDependent.remove : [];
     if (secondAdd.length > 0 || secondRemove.length > 0) {
-      const mapped = mapLineThroughLineEdits(ctx.secondDependent.parentLine, first.lineEdits);
+      const mapped = mapLineThroughLineEdits(liveCtx.secondDependent.parentLine, first.lineEdits);
       if (mapped === null) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen" }) };
-      const secondFiles = new Map(ctx.files);
-      secondFiles.set(ctx.parentPath, first.nextContent);
+      const secondFiles = new Map(liveCtx.files);
+      secondFiles.set(liveCtx.parentPath, first.nextContent);
       try {
-        second = planDependencyEdit({ content: first.nextContent, parentLine: mapped, parentPath: ctx.parentPath, add: secondAdd, remove: secondRemove, files: secondFiles, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, mirrorTouch: ctx.mirrorTouch, ...(ctx.lanes ? { projectLaneStatuses: ctx.lanes } : {}), recovery: baseRecovery, ...(secondOverride ? { dependentBlockId: secondOverride } : {}) });
+        second = planDependencyEdit({ content: first.nextContent, parentLine: mapped, parentPath: liveCtx.parentPath, add: secondAdd, remove: secondRemove, files: secondFiles, vaultFiles: liveCtx.vaultFiles, resolveLinkpath: liveCtx.resolveLinkpath, blocksLinesEnabled: liveCtx.blocksLinesEnabled, mirrorTouch: liveCtx.mirrorTouch, ...(liveCtx.lanes ? { projectLaneStatuses: liveCtx.lanes } : {}), recovery: baseRecovery, ...(secondOverride ? { dependentBlockId: secondOverride } : {}) });
       } catch (_error) {
         return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
       }
       if (!second.ok) return { ok: false, result: Object.freeze({ ok: false, reason: second.reason || "changed — reopen" }) };
       if (second.mintedDependent) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
       const composed = composeTieDependencyPlans(first, second);
-      return { ok: true, plan: composed, secondPlan: second };
+      return { ok: true, plan: composed, secondPlan: second, ctx: liveCtx };
     }
   }
-  return { ok: true, plan: first, secondPlan: second };
+  return { ok: true, plan: first, secondPlan: second, ctx: liveCtx };
 }
 
 async function mintConfirmBlocksPlans({ plan, confirmMintedIds, ctx }) {
@@ -234,13 +304,21 @@ async function mintConfirmBlocksPlans({ plan, confirmMintedIds, ctx }) {
   if (decided.status === "cancelled") return { ok: false, result: mintConfirmCancelledResult() };
   if (decided.status === "mismatch" || decided.status === "error") return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   if (decided.status !== "confirmed") return { ok: true, plan };
+  let liveCtx = ctx;
+  if (typeof ctx.revalidate === "function") {
+    let refreshed = null;
+    try { refreshed = await ctx.revalidate(requests, decided.overrides); } catch (_error) { refreshed = null; }
+    if (!refreshed || refreshed.ok !== true) return { ok: false, result: mintConfirmStaleResult() };
+    liveCtx = refreshed.ctx || ctx;
+  }
+  if (!validateMintConfirmOverridesAgainstFiles(requests, decided.overrides, liveCtx.files)) return { ok: false, result: mintConfirmStaleResult() };
   let replanned;
   try {
-    replanned = planBlocksEdit({ sources: ctx.sources, add: ctx.add, remove: ctx.remove, files: ctx.files, vaultFiles: ctx.vaultFiles, resolveLinkpath: ctx.resolveLinkpath, blocksLinesEnabled: ctx.blocksLinesEnabled, stamper: ctx.stamper, dateText: ctx.dateText, projectLaneStatusesByPath: ctx.lanesByPath, recovery: ctx.recovery, dependentBlockIds: decided.overrides });
+    replanned = planBlocksEdit({ sources: liveCtx.sources, add: liveCtx.add, remove: liveCtx.remove, files: liveCtx.files, vaultFiles: liveCtx.vaultFiles, resolveLinkpath: liveCtx.resolveLinkpath, blocksLinesEnabled: liveCtx.blocksLinesEnabled, stamper: liveCtx.stamper, dateText: liveCtx.dateText, projectLaneStatusesByPath: liveCtx.lanesByPath, recovery: liveCtx.recovery, dependentBlockIds: decided.overrides });
   } catch (_error) {
     return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
   }
   if (!replanned.ok) return { ok: false, result: Object.freeze({ ok: false, reason: replanned.reason || "changed — reopen" }) };
   if (Array.isArray(replanned.mintedDependents) && replanned.mintedDependents.length > 0) return { ok: false, result: Object.freeze({ ok: false, reason: "changed — reopen", notice: "changed — reopen", stale: true }) };
-  return { ok: true, plan: replanned };
+  return { ok: true, plan: replanned, ctx: liveCtx };
 }

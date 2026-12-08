@@ -650,6 +650,7 @@ function planBlocksEdit(args = {}) {
   const addedDrafts = [];
   const removedDrafts = [];
   const allMintedDependents = [];
+  const consumedDependentOverrideKeys = new Set();
   let takesLane = null;
   const recordTakes = (promotions, tPath, trackedSources) => {
     for (const promo of Array.isArray(promotions) ? promotions : []) {
@@ -680,7 +681,7 @@ function planBlocksEdit(args = {}) {
     // stale index (a same-note prerequisite above can gain a BLOCKS line,
     // and an emptied one is deleted).
     const tracked = rows
-      .map((row) => ({ row, line: row.line, plan: null }))
+      .map((row) => ({ row, line: row.line, requestLine: row.line, requestRawLine: row.text, plan: null }))
       .sort((first, second) => second.line - first.line);
     const trackedSources = sources
       .filter((row) => row.path === tPath)
@@ -701,8 +702,9 @@ function planBlocksEdit(args = {}) {
         isProjectLifecycleTaskLine(
           String(working.split(/\r?\n/)[entry.line] || ""),
         );
-      const overrideKey = mintConfirmKey(tPath, entry.line);
+      const overrideKey = mintConfirmKey(tPath, entry.requestLine);
       const overrideId = dependentOverrides.get(overrideKey);
+      if (overrideId) consumedDependentOverrideKeys.add(overrideKey);
       const plan = planDependencyEdit({
         content: working,
         parentLine: entry.line,
@@ -720,7 +722,15 @@ function planBlocksEdit(args = {}) {
       if (!plan.ok) {
         return fail(plan.reason);
       }
-      if (plan.mintedDependent) allMintedDependents.push(plan.mintedDependent);
+      if (plan.mintedDependent) {
+        allMintedDependents.push(Object.freeze({
+          ...plan.mintedDependent,
+          key: mintConfirmKey(tPath, entry.requestLine),
+          line: entry.requestLine,
+          rawLine: entry.requestRawLine,
+          note: tPath,
+        }));
+      }
       allPreparations.push(...(plan.preparations || []));
       recordTakes(plan.promotions, tPath, trackedSources);
       let nextWorking = plan.nextContent;
@@ -874,6 +884,9 @@ function planBlocksEdit(args = {}) {
   const dependentChanged = dependentWrites.some(
     (entry) => entry.nextContent !== entry.original,
   );
+  if (consumedDependentOverrideKeys.size !== dependentOverrides.size) {
+    return fail("changed — reopen");
+  }
   const changed = sourceChanged || dependentChanged;
   return Object.freeze({
     ok: true,

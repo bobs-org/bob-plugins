@@ -220,6 +220,49 @@ test("Esc / modal close resolves null and writes nothing", async () => {
   assert.equal(notices.length, before);
 });
 
+test("canceling a counted confirm after its first ID writes nothing", async () => {
+  resetNotices();
+  const content = [
+    "- [ ] #task First dependent",
+    "- [ ] #task Second dependent",
+    "- [ ] #task Source ^source",
+  ].join("\n");
+  const { modal, editor, plugin } = stubbedModal(content);
+  plugin.app.workspace.getLeavesOfType = () => [
+    { view: { file: { path: "Tasks.md" }, editor } },
+  ];
+  plugin.activeBulletPropertyPicker = modal;
+  let release;
+  const shown = new Promise((resolve) => { release = resolve; });
+  const write = plugin.applyBlocksEdit({
+    sources: [{ path: "Tasks.md", line: 2, blockId: "source" }],
+    add: [{ path: "Tasks.md", line: 0 }, { path: "Tasks.md", line: 1 }],
+    remove: [],
+    confirmMintedIds: (requests) => {
+      const pending = modal.promptMintedBlockIds(requests);
+      release(requests);
+      return pending;
+    },
+  });
+  let requests;
+  try {
+    requests = await shown;
+    assert.equal(requests.length, 2);
+    assert.equal(modal.pendingMintConfirm.requests.length, 2);
+    modal.confirmBlockId({ valid: true, id: "first-custom" });
+    assert.equal(modal.pendingMintConfirm.index, 1);
+    modal.cancelMintConfirm();
+    const outcome = await write;
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.reason, "block-id-cancelled");
+    assert.equal(editor.content, content);
+    assert.equal(editor.undoGroups, 0);
+    assert.equal(await plugin.app.vault.cachedRead({ path: "Tasks.md" }), content);
+  } finally {
+    closeModalQuietly(modal);
+  }
+});
+
 test("target +id still comes first; mint-confirm is a later mode", async () => {
   const content = "- [ ] #task Dependent\n- [ ] #task Target";
   const { modal, editor } = stubbedModal(content);
@@ -553,6 +596,76 @@ test("LG12/LG33: counted Links-to asks one source at a time", async () => {
       (String(editor.content).match(/🪢 \*\*LINKS:\*\* \[\[#\^target\]\]/g) || []).length,
       2,
     );
+  } finally {
+    closeModalQuietly(modal);
+  }
+});
+
+test("LG12: multi-source relation keeps custom IDs keyed to original lines", async () => {
+  resetNotices();
+  const content = [
+    "- [ ] #task Target ^target",
+    "- [ ] #task First source",
+    "- [ ] #task Second source",
+    "- [ ] #task Third source",
+  ].join("\n");
+  const sources = [
+    { path: "Tasks.md", line: 1, blockId: null, rawLine: "- [ ] #task First source" },
+    { path: "Tasks.md", line: 2, blockId: null, rawLine: "- [ ] #task Second source" },
+    { path: "Tasks.md", line: 3, blockId: null, rawLine: "- [ ] #task Third source" },
+  ];
+  const { modal, editor } = relationModal(content, "to", { sources });
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [{ path: "Tasks.md", line: 0, blockId: "target", displayText: "Target" }],
+    remove: [],
+    relabel: [],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    assert.deepEqual(modal.pendingMintConfirm.requests.map((entry) => entry.key), [
+      "Tasks.md\x001",
+      "Tasks.md\x002",
+      "Tasks.md\x003",
+    ]);
+    modal.confirmBlockId({ valid: true, id: "first-custom" });
+    modal.confirmBlockId({ valid: true, id: "second-custom" });
+    modal.confirmBlockId({ valid: true, id: "third-custom" });
+    assert.equal(await write, true);
+    assert.match(editor.content, /First source \^first-custom/);
+    assert.match(editor.content, /Second source \^second-custom/);
+    assert.match(editor.content, /Third source \^third-custom/);
+    assert.equal((editor.content.match(/LINKS:/g) || []).length, 3);
+  } finally {
+    closeModalQuietly(modal);
+  }
+});
+
+test("LG12: canceling the second relation ID discards the first accepted ID", async () => {
+  resetNotices();
+  const content = [
+    "- [ ] #task Target ^target",
+    "- [ ] #task First source",
+    "- [ ] #task Second source",
+  ].join("\n");
+  const { modal, editor } = relationModal(content, "to", {
+    sources: [
+      { path: "Tasks.md", line: 1, blockId: null, rawLine: "- [ ] #task First source" },
+      { path: "Tasks.md", line: 2, blockId: null, rawLine: "- [ ] #task Second source" },
+    ],
+  });
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [{ path: "Tasks.md", line: 0, blockId: "target", displayText: "Target" }],
+    remove: [],
+    relabel: [],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    modal.confirmBlockId({ valid: true, id: "first-confirmed" });
+    assert.equal(modal.pendingMintConfirm.index, 1);
+    modal.cancelMintConfirm();
+    assert.equal(await write, false);
+    assert.equal(editor.content, content);
+    assert.equal(editor.undoGroups, 0);
   } finally {
     closeModalQuietly(modal);
   }

@@ -524,6 +524,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
     let countedSubtreePrep = null;
     let countedPomodoroPrep = null;
     if (plan.changed) {
+      const countedSubtreeToday = new Date();
       countedSubtreePrep = await this.prepareSubtreeForDependencyPlan(
         normalizedPath,
         writeContext.content,
@@ -531,7 +532,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           files: new Map([[normalizedPath, writeContext.content]]),
           add: plan.operation === "add" ? [true] : [],
           remove: plan.operation === "remove" ? [true] : [],
-          today: new Date(),
+          today: countedSubtreeToday,
         },
       );
       if (
@@ -557,6 +558,11 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
         planCountedLocalTaskDependency(writeContext.content, session, dependencyTask, filePath, {
           ...countedOptions, dependentBlockIds: overrides, recovery: countedRecovery,
           ...(countedSubtreePrep && countedSubtreePrep.lanes.length > 0 ? { subtreeLaneStatuses: countedSubtreePrep.lanes } : {}),
+        }), () => revalidateCountedLocalMintSnapshot(this, {
+          editor: cm, originalContent: writeContext.content, parentPath: normalizedPath,
+          blocksLinesEnabled: countedOptions.blocksLinesEnabled, vaultFiles: countedOptions.vaultFiles,
+          registry: countedRecovery.registry, vaultContents: countedRecovery.vaultContents,
+          operation: plan.operation, hasQuestionSource, today: countedSubtreeToday, subtreePrep: countedSubtreePrep,
         }));
       if (!countedMint.ok) { if (!countedMint.cancelled) new Notice(countedMint.notice); return false; }
       plan = countedMint.plan;

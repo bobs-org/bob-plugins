@@ -20,9 +20,18 @@ const startup = require("./obsidian-startup-smoke-lib.cjs");
 
 const OVERALL_TIMEOUT_MS = 180_000;
 const NOTE_PATH = "sase_blog.md";
+const RELATION_NOTE_PATH = "relation_batch.md";
 const DEPENDENT = "Add support for a new tag that hides a note bullet from tracks.";
+const DEPENDENT_ID = "add-support-new";
 const TARGET = "Ship the mint-confirm prerequisite";
 const TARGET_ID = "ship-mint-confirm";
+const RELATION_ID = "hand-picked-source";
+const RELATION_BATCH_NOTE = [
+  "- [ ] #task Batch target ^batch-target",
+  "- [ ] #task First batch source",
+  "- [ ] #task Second batch source",
+  "",
+].join("\n");
 
 const NOTE = [
   "# sase_blog",
@@ -61,6 +70,8 @@ const HELP_TEXT = [
   "  -o, --out DIRECTORY     Screenshot output directory",
   "  -r, --report PATH       Write the structured JSON report to PATH",
   "  -s, --self-test         Run offline self-tests (no Obsidian needed)",
+  "",
+  "Set BOB_E2E_NAV_PLUGIN_DIR to load bob-navigation-hotkeys from a deployed plugin directory.",
 ].join("\n");
 
 function parseArgs(argv) {
@@ -185,12 +196,28 @@ function writeBobConfig(configHome) {
 
 function writeFixture(vaultDir) {
   fs.writeFileSync(path.join(vaultDir, NOTE_PATH), NOTE);
+  fs.writeFileSync(path.join(vaultDir, RELATION_NOTE_PATH), RELATION_BATCH_NOTE);
   const enabled = [];
+  let navPlugin = null;
   for (const plugin of readExpectedPlugins()) {
+    const configuredNavDir = plugin.id === "bob-navigation-hotkeys"
+      ? process.env.BOB_E2E_NAV_PLUGIN_DIR
+      : null;
+    const sourceDir = configuredNavDir ? path.resolve(configuredNavDir) : path.join(repoRoot, "plugins", plugin.id);
+    if (configuredNavDir && (!fs.existsSync(path.join(sourceDir, "main.js")) || !fs.existsSync(path.join(sourceDir, "manifest.json")))) {
+      throw new Error(`BOB_E2E_NAV_PLUGIN_DIR does not contain main.js and manifest.json: ${sourceDir}`);
+    }
     copyPluginFiles(
-      path.join(repoRoot, "plugins", plugin.id),
+      sourceDir,
       path.join(vaultDir, ".obsidian", "plugins", plugin.id),
     );
+    if (plugin.id === "bob-navigation-hotkeys") {
+      navPlugin = {
+        source: sourceDir,
+        deployed: Boolean(configuredNavDir),
+        mainSha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(sourceDir, "main.js"))).digest("hex"),
+      };
+    }
     enabled.push(plugin.id);
   }
   const tasksSource = findTasksPluginSource();
@@ -206,9 +233,9 @@ function writeFixture(vaultDir) {
   fs.writeFileSync(path.join(vaultDir, ".obsidian", "community-plugins.json"), JSON.stringify(enabled, null, 2));
   fs.writeFileSync(
     path.join(vaultDir, ".obsidian", "app.json"),
-    JSON.stringify({ livePreview: true, vimMode: false, showLineNumber: false }, null, 2),
+    JSON.stringify({ livePreview: true, vimMode: true, showLineNumber: false }, null, 2),
   );
-  return { note: NOTE_PATH, tasksPlugin: Boolean(tasksSource), enabled };
+  return { note: NOTE_PATH, tasksPlugin: Boolean(tasksSource), enabled, navPlugin };
 }
 
 function seedProfileVault(profileDir, vaultRealPath) {
@@ -305,8 +332,11 @@ const PICKER_PROBE = `(() => {
   return {
     pickerOpen: Boolean(picker && picker.pickerOpen),
     stage: picker ? picker.stage : null,
+    relationStage: Boolean(picker && picker.relationStage),
+    taskCount: picker && picker.taskSession && Array.isArray(picker.taskSession.targets) ? picker.taskSession.targets.length : 0,
     blockIdMode: picker ? picker.blockIdMode : null,
     inputValue: picker && picker.inputEl ? String(picker.inputEl.value || "") : "",
+    inputFocused: Boolean(picker && picker.inputEl && document.activeElement === picker.inputEl),
     subtitle: picker && picker.stage === "blockid" && picker.options && typeof picker.options.getSubtitle === "function"
       ? String(picker.options.getSubtitle() || "")
       : "",
@@ -375,14 +405,36 @@ async function waitFor(client, predicate, label, timeoutMs = 15_000) {
   throw new Error(`timed out waiting for ${label}: ${JSON.stringify(last)}`);
 }
 
-async function closePicker(client) {
-  await client.evaluate(`(() => {
-    const nav = window.app.plugins.plugins["bob-navigation-hotkeys"];
-    const picker = nav && nav.activeBulletPropertyPicker;
-    if (picker && typeof picker.close === "function") picker.close();
-    return true;
-  })()`);
-  await waitFor(client, (value) => !value.pickerOpen, "picker closed", 8_000);
+async function dispatchKey(client, key, options = {}) {
+  const code = options.code || (key.length === 1 ? `Key${key.toUpperCase()}` : key);
+  const keyCode = options.keyCode || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+  const modifiers = options.modifiers || 0;
+  const base = { key, code, modifiers, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode };
+  await client.call("Input.dispatchKeyEvent", { ...base, type: "keyDown" });
+  await client.call("Input.dispatchKeyEvent", { ...base, type: "keyUp" });
+  await sleep(80);
+}
+
+async function shortcut(client, key) {
+  await dispatchKey(client, key, { modifiers: 10 }); // Ctrl + Shift
+}
+
+async function replaceInputText(client, value) {
+  await dispatchKey(client, "a", { modifiers: 2 });
+  await client.call("Input.insertText", { text: String(value) });
+  await sleep(150);
+}
+
+async function filterAndChoose(client, title, stagePredicate, label) {
+  await waitFor(client, (value) => value.pickerOpen && value.inputFocused && stagePredicate(value), `${label} input focus`);
+  await replaceInputText(client, title);
+  const filtered = await waitFor(
+    client,
+    (value) => value.pickerOpen && stagePredicate(value) && value.titles.some((entry) => String(entry).includes(title)),
+    `${label} filtered row`,
+  );
+  await dispatchKey(client, "Enter", { keyCode: 13 });
+  return filtered;
 }
 
 async function runSelfTest() {
@@ -444,7 +496,7 @@ async function runE2e(parsed) {
   child.once("exit", (code, signal) => { processExit = `code=${code} signal=${signal || "none"}`; });
   let client = null;
   const cases = [];
-  const report = { executable, vault: fixtureRealPath, cases, pass: false };
+  const report = { executable, vault: fixtureRealPath, pluginBundle: fixture.navPlugin, cases, pass: false };
   const record = (name, ok, detail) => {
     cases.push({ name, ok: Boolean(ok), detail: detail || "" });
     console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` (${detail})` : ""}`);
@@ -501,41 +553,14 @@ async function runE2e(parsed) {
     record("fixture-note-open", Boolean(opened && opened.ok), JSON.stringify(opened));
     if (!opened || !opened.ok) throw new Error("could not open mint-confirm fixture");
 
-    const openedStage = await client.evaluate(`(() => (async () => {
-      const nav = window.app.plugins.plugins["bob-navigation-hotkeys"];
-      if (!nav || typeof nav.openBulletPropertyPicker !== "function") return { ok: false, error: "no picker" };
-      const view = window.app.workspace.activeLeaf.view;
-      const opened = nav.openBulletPropertyPicker(view.editor, { initialProperty: "dependsOn" });
-      const picker = nav.activeBulletPropertyPicker;
-      return {
-        ok: opened !== false,
-        opened,
-        pickerOpen: Boolean(picker && picker.pickerOpen),
-        stage: picker ? picker.stage : null,
-      };
-    })())()`);
-    record("depends-on-stage-opened", Boolean(openedStage && openedStage.ok), JSON.stringify(openedStage));
-    await waitFor(
+    await shortcut(client, "B");
+    const dependsRow = await filterAndChoose(
       client,
-      (value) =>
-        value.pickerOpen &&
-        value.stage !== "blockid" &&
-        Array.isArray(value.titles) &&
-        value.titles.some((title) => String(title).includes(TARGET)),
-      "target row in Depends on stage",
-      30_000,
+      TARGET,
+      (value) => value.stage === "value" && !value.relationStage,
+      "Depends on",
     );
-
-    // chooseVaultTaskDependency awaits mint-confirm; fire it and poll the stage.
-    const chosen = await client.evaluate(`(() => {
-      const picker = window.app.plugins.plugins["bob-navigation-hotkeys"].activeBulletPropertyPicker;
-      const items = Array.isArray(picker.items) ? picker.items : [];
-      const item = items.find((entry) => entry && String(entry.displayText || "").includes(${JSON.stringify(TARGET)}));
-      if (!item) return { ok: false, error: "target row missing", titles: items.map((entry) => entry && entry.displayText) };
-      picker.chooseVaultTaskDependency(item);
-      return { ok: true, started: true };
-    })()`);
-    record("picked-id-prerequisite", Boolean(chosen && chosen.ok), JSON.stringify(chosen));
+    record("depends-on-row-selected-by-keyboard", dependsRow.titles.some((title) => String(title).includes(TARGET)));
     const prompted = await waitFor(
       client,
       (value) => value.pickerOpen && value.stage === "blockid" && value.blockIdMode === "mint-confirm",
@@ -543,17 +568,13 @@ async function runE2e(parsed) {
     );
     record(
       "mint-confirm-prefilled",
-      Boolean(prompted.inputValue) && prompted.blockIdMode === "mint-confirm",
+      prompted.inputValue === DEPENDENT_ID && prompted.blockIdMode === "mint-confirm",
       JSON.stringify({ value: prompted.inputValue, subtitle: prompted.subtitle }),
     );
     const shot = await captureScreenshot(client, parsed.out, "mint-confirm-prompt.png");
     if (shot) record("screenshot", true, shot);
 
-    const accepted = await client.evaluate(`(() => {
-      const picker = window.app.plugins.plugins["bob-navigation-hotkeys"].activeBulletPropertyPicker;
-      const id = picker.inputEl ? picker.inputEl.value : "";
-      return picker.confirmBlockId({ valid: true, id, task: picker.pendingTask });
-    })()`);
+    await dispatchKey(client, "Enter", { keyCode: 13 });
     const written = await waitFor(
       client,
       (value) => value.editorValue.includes(`^${prompted.inputValue}`) && value.editorValue.includes("DEPENDS ON"),
@@ -561,51 +582,125 @@ async function runE2e(parsed) {
     );
     record(
       "accept-writes-id-and-depends-on",
-      written.editorValue.includes(`^${prompted.inputValue}`) && written.editorValue.includes("BLOCKS"),
-      JSON.stringify({ applied: accepted, snippet: written.editorValue.slice(0, 240) }),
+      written.editorValue.includes(`^${DEPENDENT_ID}`) &&
+        written.editorValue.includes("[dependsOn:: sase_blog__ship-mint-confirm]") &&
+        written.editorValue.includes("⛓️ **DEPENDS ON:** [[#^ship-mint-confirm]]") &&
+        written.editorValue.includes("🧱 **BLOCKS:** [[#^add-support-new]]"),
+      JSON.stringify({ id: prompted.inputValue, snippet: written.editorValue.slice(0, 240) }),
     );
-    await closePicker(client);
+    await dispatchKey(client, "z", { modifiers: 2 });
+    const undone = await waitFor(client, (value) => value.editorValue === NOTE, "one undo after Depends on");
+    record("one-undo-restores", undone.editorValue === NOTE, undone.editorValue === NOTE ? "byte-identical" : undone.editorValue.slice(0, 200));
 
-    const undone = await client.evaluate(`(() => {
-      const view = window.app.workspace.activeLeaf.view;
-      if (view && view.editor && typeof view.editor.undo === "function") view.editor.undo();
-      return view.editor.getValue();
-    })()`);
-    record("one-undo-restores", undone === NOTE, undone === NOTE ? "byte-identical" : undone.slice(0, 200));
-
-    await client.evaluate(`(() => (async () => {
-      const nav = window.app.plugins.plugins["bob-navigation-hotkeys"];
+    await client.evaluate(`(() => {
       const view = window.app.workspace.activeLeaf.view;
       const lines = view.editor.getValue().split(/\\r?\\n/);
       const line = lines.findIndex((item) => item.includes(${JSON.stringify(`#task ${DEPENDENT}`)}));
       view.editor.setCursor({ line, ch: 0 });
-      await nav.openBulletPropertyPicker(view.editor, { initialProperty: "dependsOn" });
+      view.editor.focus();
+      return line;
+    })()`);
+    await shortcut(client, "L");
+    const relationRow = await filterAndChoose(
+      client,
+      TARGET,
+      (value) => value.stage === "value" && value.relationStage,
+      "Links to",
+    );
+    record("links-to-row-selected-by-keyboard", relationRow.titles.some((title) => String(title).includes(TARGET)));
+    const relationPrompt = await waitFor(client, (value) => value.pickerOpen && value.stage === "blockid" && value.blockIdMode === "mint-confirm", "relation mint-confirm stage");
+    record("relation-mint-confirm-prefilled", Boolean(relationPrompt.inputValue) && relationPrompt.subtitle.includes("LINKED FROM"), relationPrompt.subtitle);
+    const relationShot = await captureScreenshot(client, parsed.out, "relation-mint-confirm-prompt.png");
+    if (relationShot) record("relation-screenshot", true, relationShot);
+    await replaceInputText(client, RELATION_ID);
+    const custom = await waitFor(client, (value) => value.blockIdMode === "mint-confirm" && value.inputValue === RELATION_ID, "custom relation ID");
+    await dispatchKey(client, "Enter", { keyCode: 13 });
+    const relationWritten = await waitFor(
+      client,
+      (value) => value.editorValue.includes(`^${RELATION_ID}`) && value.editorValue.includes("LINKED FROM"),
+      "custom relation write",
+    );
+    record("custom-relation-id-and-mirrors", relationWritten.editorValue.includes("LINKS:") && relationWritten.editorValue.includes("LINKED FROM"), relationWritten.editorValue.slice(0, 300));
+    await dispatchKey(client, "z", { modifiers: 2 });
+    const relationUndone = await waitFor(client, (value) => value.editorValue === NOTE, "one undo after Links to");
+    record("relation-one-undo-restores", relationUndone.editorValue === NOTE);
+
+    await client.evaluate(`(() => {
+      const view = window.app.workspace.activeLeaf.view;
+      const lines = view.editor.getValue().split(/\\r?\\n/);
+      const line = lines.findIndex((item) => item.includes(${JSON.stringify(`#task ${DEPENDENT}`)}));
+      view.editor.setCursor({ line, ch: 0 });
+      view.editor.focus();
+      return line;
+    })()`);
+    await shortcut(client, "L");
+    await filterAndChoose(client, TARGET, (value) => value.stage === "value" && value.relationStage, "Links to cancellation");
+    await waitFor(client, (value) => value.pickerOpen && value.stage === "blockid" && value.blockIdMode === "mint-confirm", "relation mint-confirm before Escape");
+    await dispatchKey(client, "Escape", { keyCode: 27 });
+    const afterEsc = await waitFor(client, (value) => !value.pickerOpen, "Escape cancellation closes picker");
+    record("esc-writes-nothing", afterEsc.editorValue === NOTE, afterEsc.editorValue === NOTE ? "byte-identical" : afterEsc.editorValue.slice(0, 200));
+
+    await client.evaluate(`(() => (async () => {
+      const file = window.app.vault.getAbstractFileByPath(${JSON.stringify(RELATION_NOTE_PATH)});
+      if (!file) return false;
+      const leaf = window.app.workspace.getLeaf(false);
+      await leaf.openFile(file, { state: { mode: "source", source: true } });
+      const view = leaf.view;
+      if (view && view.setState) await view.setState({ mode: "source", source: true }, { history: false });
+      if (!view || !view.editor) return false;
+      view.editor.setCursor({ line: 1, ch: 0 });
+      view.editor.focus();
       return true;
     })())()`);
+    await dispatchKey(client, "Escape", { keyCode: 27 });
+    await dispatchKey(client, "2", { code: "Digit2", keyCode: 50 });
+    await shortcut(client, "L");
     await waitFor(
       client,
-      (value) =>
-        value.pickerOpen &&
-        value.stage !== "blockid" &&
-        Array.isArray(value.titles) &&
-        value.titles.some((title) => String(title).includes(TARGET)),
-      "target row after undo",
+      (value) => value.pickerOpen && value.stage === "value" && value.relationStage && value.taskCount === 2,
+      "counted two-source Links to stage",
       30_000,
     );
-    await client.evaluate(`(() => {
-      const picker = window.app.plugins.plugins["bob-navigation-hotkeys"].activeBulletPropertyPicker;
-      const items = Array.isArray(picker.items) ? picker.items : [];
-      const item = items.find((entry) => entry && String(entry.displayText || "").includes(${JSON.stringify(TARGET)}));
-      if (item) picker.chooseVaultTaskDependency(item);
-      return Boolean(item);
-    })()`);
-    await waitFor(client, (value) => value.stage === "blockid" && value.blockIdMode === "mint-confirm", "mint-confirm before Esc");
-    await closePicker(client);
-    const afterEsc = await client.evaluate(`(() => {
-      const view = window.app.workspace.activeLeaf.view;
-      return view.editor.getValue();
-    })()`);
-    record("esc-writes-nothing", afterEsc === NOTE, afterEsc === NOTE ? "byte-identical" : afterEsc.slice(0, 200));
+    const batchRow = await filterAndChoose(
+      client,
+      "Batch target",
+      (value) => value.stage === "value" && value.relationStage && value.taskCount === 2,
+      "counted Links to",
+    );
+    record("counted-relation-row-selected-by-keyboard", batchRow.titles.some((title) => String(title).includes("Batch target")));
+    const firstBatchPrompt = await waitFor(
+      client,
+      (value) => value.pickerOpen && value.stage === "blockid" && value.blockIdMode === "mint-confirm" && value.subtitle.includes("ID 1 of 2"),
+      "first counted relation ID",
+    );
+    record("counted-relation-prompts-each-source", firstBatchPrompt.subtitle.includes("ID 1 of 2"), firstBatchPrompt.subtitle);
+    const batchShot = await captureScreenshot(client, parsed.out, "relation-batch-first-mint-prompt.png");
+    if (batchShot) record("relation-batch-screenshot", true, batchShot);
+    await replaceInputText(client, "first-batch-source");
+    await dispatchKey(client, "Enter", { keyCode: 13 });
+    const secondBatchPrompt = await waitFor(
+      client,
+      (value) => value.pickerOpen && value.stage === "blockid" && value.blockIdMode === "mint-confirm" && value.subtitle.includes("ID 2 of 2"),
+      "second counted relation ID",
+    );
+    await replaceInputText(client, "second-batch-source");
+    await dispatchKey(client, "Enter", { keyCode: 13 });
+    const batchWritten = await waitFor(
+      client,
+      (value) => value.editorValue.includes("^first-batch-source") && value.editorValue.includes("^second-batch-source") && value.editorValue.includes("LINKED FROM"),
+      "counted relation custom IDs and mirrors",
+    );
+    const batchLines = batchWritten.editorValue.split(/\r?\n/);
+    const firstLine = batchLines.find((line) => line.includes("First batch source")) || "";
+    const secondLine = batchLines.find((line) => line.includes("Second batch source")) || "";
+    record(
+      "counted-relation-custom-IDs-and-mirrors",
+      firstLine.endsWith("^first-batch-source") && secondLine.endsWith("^second-batch-source") && batchWritten.editorValue.includes("[[#^first-batch-source]]") && batchWritten.editorValue.includes("[[#^second-batch-source]]"),
+      JSON.stringify({ firstLine, secondLine, subtitle: secondBatchPrompt.subtitle }),
+    );
+    await dispatchKey(client, "z", { modifiers: 2 });
+    const batchUndone = await waitFor(client, (value) => value.editorValue === RELATION_BATCH_NOTE, "one undo after counted Links to");
+    record("counted-relation-one-undo-restores", batchUndone.editorValue === RELATION_BATCH_NOTE);
 
     report.pass = cases.every((entry) => entry.ok);
     if (!report.pass) throw new Error("mint-confirm e2e cases failed");

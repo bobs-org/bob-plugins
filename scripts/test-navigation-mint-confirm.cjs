@@ -205,6 +205,28 @@ test("mint-confirm: planBlocksEdit aggregates mintedDependents and honors overri
   assert.equal(replanned.ok, true);
   assert.equal(replanned.mintedDependents.length, 1);
   assert.notEqual(replanned.mintedDependents[0].suggestedId, "my-first");
+  const allConfirmed = helpers.planBlocksEdit({
+    sources: [{ path: "T.md", line: 2, blockId: "s" }],
+    add: [{ path: "T.md", line: 0 }, { path: "T.md", line: 1 }],
+    remove: [],
+    files,
+    vaultFiles: ["T.md"],
+    resolveLinkpath: null,
+    blocksLinesEnabled: true,
+    dependentBlockIds: new Map([
+      [plan.mintedDependents[0].key, "my-first"],
+      [plan.mintedDependents[1].key, "my-second"],
+    ]),
+  });
+  assert.equal(allConfirmed.ok, true, allConfirmed.reason);
+  assert.equal(allConfirmed.mintedDependents.length, 0);
+  const writtenTasks = allConfirmed.sourceWrites.map((entry) => entry.nextContent).join("\n");
+  for (const [index, request] of plan.mintedDependents.entries()) {
+    const taskTitle = files.get("T.md").split(/\r?\n/)[request.line].match(/#task ([^[]+)/)?.[1].trim();
+    const customId = index === 0 ? "my-first" : "my-second";
+    assert.ok(taskTitle, `mint request has original task at line ${request.line}`);
+    assert.match(writtenTasks, new RegExp(`#task ${taskTitle} .* \\^${customId}`));
+  }
 });
 
 test("mint-confirm: relation pre-pass lists sources it would mint (reason relation)", () => {
@@ -288,7 +310,7 @@ test("mint-confirm: applyDependencyEdit override writes in place of the mint", a
       return new Map([[key, "my-own-id"]]);
     },
   });
-  assert.equal(outcome.ok, true);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome));
   assert.equal(seen.length, 1);
   assert.match(e.getValue(), /\^my-own-id/);
 });
@@ -340,6 +362,196 @@ test("mint-confirm: applyDependencyEdit re-plan mismatch refuses with changed �
   assert.equal(outcome.ok, false);
   assert.equal(outcome.reason, "changed — reopen");
   assert.equal(e.getValue(), before);
+});
+
+test("mint-confirm callback cancels only on null and rejects malformed decisions", async () => {
+  const requests = [{ key: "Tasks.md\x000", path: "Tasks.md", line: 0, rawLine: "- [ ] #task One" }];
+  assert.equal((await helpers.runMintConfirmCallback(requests, async () => null)).status, "cancelled");
+  assert.equal((await helpers.runMintConfirmCallback(requests, async () => undefined)).status, "mismatch");
+  assert.equal((await helpers.runMintConfirmCallback(requests, async () => ({}))).status, "mismatch");
+  assert.equal((await helpers.runMintConfirmCallback(requests, async () => new Map())).status, "mismatch");
+  assert.equal((await helpers.runMintConfirmCallback(requests, async () => new Map([
+    [requests[0].key, "chosen"],
+    ["Tasks.md\x0099", "extra"],
+  ]))).status, "mismatch");
+});
+
+test("mint-confirm: a source edit during the prompt refuses without applying the gesture", async () => {
+  const before = "- [ ] #task Dependent\n- [ ] #task Prerequisite ^target";
+  const h = makePlugin({ "Tasks.md": before });
+  const e = new TestEditor(before);
+  h.openEditors.set("Tasks.md", e);
+  const external = before.replace("#task Dependent", "#task Dependent ^external-id");
+  const outcome = await h.plugin.applyDependencyEdit({
+    editor: e,
+    parentPath: "Tasks.md",
+    parentLine: 0,
+    add: [{ path: "Tasks.md", blockId: "target" }],
+    confirmMintedIds: async (requests) => {
+      e.content = external;
+      return new Map([[requests[0].key, "confirmed-id"]]);
+    },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.reason, "changed — reopen");
+  assert.equal(e.getValue(), external);
+  assert.equal(e.undoGroups, 0);
+  assert.equal(h.store.get("Tasks.md"), before);
+});
+
+test("mint-confirm: stale source is caught before cross-note target preparation", async () => {
+  const source = "- [ ] #task Source";
+  const target = "- [ ] #task Target ^target";
+  const h = makePlugin({ "Source.md": source, "Target.md": target });
+  const e = new TestEditor(source);
+  h.openEditors.set("Source.md", e);
+  let targetPreparations = 0;
+  const prepare = h.plugin.prepareDependencyTargetNote.bind(h.plugin);
+  h.plugin.prepareDependencyTargetNote = async (...args) => {
+    targetPreparations += 1;
+    return prepare(...args);
+  };
+  const external = `${source}\nexternal edit`;
+  const outcome = await h.plugin.applyDependencyEdit({
+    editor: e,
+    parentPath: "Source.md",
+    parentLine: 0,
+    add: [{ path: "Target.md", blockId: "target" }],
+    confirmMintedIds: async (requests) => {
+      e.content = external;
+      return new Map([[requests[0].key, "source-id"]]);
+    },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.reason, "changed — reopen");
+  assert.equal(e.getValue(), external);
+  assert.equal(e.undoGroups, 0);
+  assert.equal(h.store.get("Target.md"), target);
+  assert.equal(targetPreparations, 0);
+});
+
+test("mint-confirm: a target ID conflict during the prompt refuses the source write", async () => {
+  const source = "- [ ] #task Dependent";
+  const target = "- [ ] #task Prerequisite ^target";
+  const h = makePlugin({ "Tasks.md": source, "Other.md": target });
+  const e = new TestEditor(source);
+  h.openEditors.set("Tasks.md", e);
+  const outcome = await h.plugin.applyDependencyEdit({
+    editor: e,
+    parentPath: "Tasks.md",
+    parentLine: 0,
+    add: [{ path: "Other.md", blockId: "target" }],
+    confirmMintedIds: async (requests) => {
+      h.store.set("Other.md", `${target}\n- [ ] #task External ^chosen-id`);
+      return new Map([[requests[0].key, "chosen-id"]]);
+    },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.reason, "changed — reopen");
+  assert.equal(e.getValue(), source);
+  assert.equal(e.undoGroups, 0);
+  assert.match(h.store.get("Other.md"), /External \^chosen-id/);
+  assert.doesNotMatch(e.getValue(), /DEPENDS ON|\^chosen-id/);
+});
+
+test("mint-confirm: Blocks rereads the source after confirmation before writing", async () => {
+  const source = "- [ ] #task Source ^source";
+  const dependent = "- [ ] #task Dependent";
+  const h = makePlugin({ "T.md": `${dependent}\n${source}` });
+  const before = h.store.get("T.md");
+  const outcome = await h.plugin.applyBlocksEdit({
+    sources: [{ path: "T.md", line: 1, blockId: "source" }],
+    add: [{ path: "T.md", line: 0 }],
+    remove: [],
+    confirmMintedIds: async (requests) => {
+      h.store.set("T.md", `${before}\nexternal edit`);
+      return new Map([[requests[0].key, "confirmed-dependent"]]);
+    },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.reason, "changed — reopen");
+  assert.equal(h.store.get("T.md"), `${before}\nexternal edit`);
+  assert.doesNotMatch(h.store.get("T.md"), /\^confirmed-dependent/);
+});
+
+test("mint-confirm: relation refuses a target changed while the source ID prompt is open", async () => {
+  const source = "- [ ] #task Source";
+  const target = "- [ ] #task Target ^target";
+  const h = makePlugin({ "Source.md": source, "Target.md": target });
+  const e = new TestEditor(source);
+  h.openEditors.set("Source.md", e);
+  const outcome = await h.plugin.applyRelationEdit({
+    sources: [{ path: "Source.md", line: 0 }],
+    add: [{ path: "Target.md", blockId: "target" }],
+    linkedFromLinesEnabled: true,
+    confirmMintedIds: async (requests) => {
+      h.store.set("Target.md", `${target}\n- [ ] #task New target ^new-target`);
+      return new Map([[requests[0].key, "source-id"]]);
+    },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(e.getValue(), source);
+  assert.equal(e.undoGroups, 0);
+  assert.equal(h.store.get("Source.md"), source);
+  assert.match(h.store.get("Target.md"), /New target \^new-target/);
+});
+
+test("mint-confirm: counted planner keeps each custom ID on its original task", () => {
+  const before = [
+    "- [ ] #task Target ^target",
+    "- [ ] #task First source",
+    "- [ ] #task Second source",
+  ].join("\n");
+  const session = helpers.discoverCountedObsidianTaskTargets(before, 1, 1);
+  const target = helpers.getOpenLocalTasks(before).find((task) => task.existingBlockId === "target");
+  const options = { blocksLinesEnabled: true, vaultFiles: ["Tasks.md"] };
+  const preview = helpers.planCountedLocalTaskDependency(before, session, target, "Tasks.md", options);
+  assert.equal(preview.valid, true, preview.error);
+  assert.equal(preview.mintedDependents.length, 2);
+  const requestKeyAtLine = new Map(preview.mintedDependents.map((entry) => [entry.line, entry.key]));
+  const overrides = new Map([
+    [requestKeyAtLine.get(1), "first-custom"],
+    [requestKeyAtLine.get(2), "second-custom"],
+  ]);
+  const confirmed = helpers.planCountedLocalTaskDependency(before, session, target, "Tasks.md", {
+    ...options,
+    dependentBlockIds: overrides,
+  });
+  assert.equal(confirmed.valid, true, confirmed.error);
+  assert.match(confirmed.content, /#task First source .* \^first-custom/);
+  assert.match(confirmed.content, /#task Second source .* \^second-custom/);
+});
+
+test("mint-confirm: counted source edits during confirmation refuse before the counted write", async () => {
+  const before = [
+    "- [ ] #task First source",
+    "- [ ] #task Second source",
+    "- [ ] #task Target ^target",
+  ].join("\n");
+  const h = makePlugin({ "Tasks.md": before });
+  const e = new TestEditor(before);
+  h.openEditors.set("Tasks.md", e);
+  h.plugin.getActiveMarkdownView = () => ({ editor: e, file: { path: "Tasks.md", extension: "md" } });
+  const session = helpers.discoverCountedObsidianTaskTargets(before, 0, 1);
+  const target = helpers.getOpenLocalTasks(before).find((task) => task.existingBlockId === "target");
+  const external = `${before}\nexternal edit`;
+  const applied = await h.plugin.applyCountedLocalTaskDependency(
+    e,
+    { line: 0, ch: 0 },
+    "Tasks.md",
+    session,
+    target,
+    {
+      confirmMintedIds: async (requests) => {
+        e.content = external;
+        return new Map(requests.map((request, index) => [request.key, `confirmed-${index}`]));
+      },
+    },
+  );
+  assert.equal(applied, false);
+  assert.equal(e.getValue(), external);
+  assert.equal(e.undoGroups, 0);
+  assert.equal(h.store.get("Tasks.md"), before);
 });
 
 test("mint-confirm: removals and lines with IDs never call the callback", async () => {

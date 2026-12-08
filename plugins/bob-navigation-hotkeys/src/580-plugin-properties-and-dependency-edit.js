@@ -451,9 +451,12 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         }
         files.set(filePath, loaded);
       }
+      const mintConfirmPreimages = new Map(files);
+      mintConfirmPreimages.set(parentPath, originalContent);
+      const vaultFiles = this.readDependencyVaultFileList() || [...files.keys()];
       const mirrorTouch = args.mirrorTouch === true;
-      const registry = args.registry || (await readTasksStatusRegistry(this.app));
-      const vaultContents =
+      let registry = args.registry || (await readTasksStatusRegistry(this.app));
+      let vaultContents =
         args.vaultContents !== undefined
           ? args.vaultContents
           : needsDependencyRecoverySnapshot(content, parentLine, remove, mirrorTouch, add)
@@ -462,11 +465,15 @@ class BobNavigationHotkeysPropertyDependencyMixin {
       const scopeFlags = navNoteScopeFlags(parentPath);
       // §13.19: read the sub-project descendants before planning, so
       // commitment transfer sees the lanes the pass is about to block.
-      const subtreePrep = await this.prepareSubtreeForDependencyPlan(
+      let subtreePrep = await this.prepareSubtreeForDependencyPlan(
         parentPath,
         content,
         { files, add, remove, mirrorTouch, today: args.today || new Date() },
       );
+      let blocksLinesEnabled =
+        args.blocksLinesEnabled !== undefined
+          ? args.blocksLinesEnabled === true
+          : loadBlocksLinesEnabled();
       let plan = planDependencyEdit({
         content,
         parentLine,
@@ -474,12 +481,9 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         add,
         remove,
         files,
-        vaultFiles: this.readDependencyVaultFileList(),
+        vaultFiles,
         resolveLinkpath,
-        blocksLinesEnabled:
-          args.blocksLinesEnabled !== undefined
-            ? args.blocksLinesEnabled === true
-            : loadBlocksLinesEnabled(),
+        blocksLinesEnabled,
         ...(blocksExisting ? { blocksExisting } : {}),
         mirrorTouch,
         ...(subtreePrep && subtreePrep.lanes.length > 0
@@ -500,10 +504,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
       if (!plan.ok) {
         return Object.freeze({ ok: false, reason: plan.reason });
       }
-      // Same-note reversal (§22 one-undo): an optional second dependent edit
-      // in the same note folds into this transaction, so one Ctrl+Z restores
-      // the prior tie. Both edits share the guards already checked by
-      // `planTieChange`; lane transfer, stamps, and consumption run once.
+      // Same-note reversal folds both dependent edits into one guarded transaction and undo group.
       let secondPlan = null;
       let secondParentLineNext = null;
       let secondBlockIdBefore = "";
@@ -539,12 +540,9 @@ class BobNavigationHotkeysPropertyDependencyMixin {
             add: secondAdd,
             remove: secondRemove,
             files: secondFiles,
-            vaultFiles: this.readDependencyVaultFileList(),
+            vaultFiles,
             resolveLinkpath,
-            blocksLinesEnabled:
-              args.blocksLinesEnabled !== undefined
-                ? args.blocksLinesEnabled === true
-                : loadBlocksLinesEnabled(),
+            blocksLinesEnabled,
             mirrorTouch,
             ...(subtreePrep && subtreePrep.lanes.length > 0
               ? { projectLaneStatuses: subtreePrep.lanes }
@@ -572,14 +570,18 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         }
       }
       if (typeof args.confirmMintedIds === "function" && mirrorTouch !== true) {
-        const mcCtx = { content, parentPath, parentLine, add, remove, files, vaultFiles: this.readDependencyVaultFileList(), resolveLinkpath, blocksLinesEnabled: (args.blocksLinesEnabled !== undefined ? args.blocksLinesEnabled === true : loadBlocksLinesEnabled()), blocksExisting, mirrorTouch, lanes: (subtreePrep && subtreePrep.lanes.length > 0 ? subtreePrep.lanes : null), registry, vaultContents, scopeFlags, today: args.today || new Date(), markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null), secondDependent };
+        const mcCtx = { content, parentPath, parentLine, add, remove, files, vaultFiles, resolveLinkpath,
+          blocksLinesEnabled, blocksExisting, mirrorTouch, lanes: subtreePrep && subtreePrep.lanes.length > 0 ? subtreePrep.lanes : null,
+          registry, vaultContents, scopeFlags, today: args.today || new Date(), secondDependent,
+          markUnblockedLine: navFreshnessMarkUnblockedLine(typeof this.getFreshnessApi === "function" ? this.getFreshnessApi() : null),
+          revalidate: () => revalidateDependencyMintSnapshot(this, { ...mcCtx, preimages: mintConfirmPreimages, editor, taskIdPreparations, subtreePrep, args }),
+        };
         const mc = await mintConfirmDependencyPlans({ plan, secondPlan, secondDependent, confirmMintedIds: args.confirmMintedIds, ctx: mcCtx });
         if (!mc.ok) return mc.result;
         plan = mc.plan; secondPlan = mc.secondPlan;
       }
       if (!plan.changed) {
-        // The dependent's bytes can already match (a hand-typed canonical
-        // line) while cross-note BLOCKS follow-ups still have work (BW10).
+        // An unchanged dependency line may still have cross-note BLOCKS follow-ups.
         if ((plan.blocksFollowUps || []).length > 0) {
           let blocks = Object.freeze({ ok: true, failed: Object.freeze([]) });
           try {

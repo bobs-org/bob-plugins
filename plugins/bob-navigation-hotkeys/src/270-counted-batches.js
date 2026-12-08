@@ -194,6 +194,8 @@ function planCountedLocalTaskDependency(
   const trackedSources = orderedTargets.map((target) => ({
     snapshot: target,
     line: target.line,
+    requestLine: target.line,
+    requestRawLine: target.rawLine,
   }));
   // §13.19: counted batches process `^prj` roots with the subtree lanes
   // the writer read up front (`options.subtreeLaneStatuses`), so commitment
@@ -204,6 +206,7 @@ function planCountedLocalTaskDependency(
     : null;
   const countedOverrides = mintConfirmOverridesFrom(options.dependentBlockIds);
   const countedMinted = [];
+  const consumedCountedOverrideKeys = new Set();
   for (const tracked of trackedSources) {
     const target = tracked.snapshot;
     if (!Number.isInteger(tracked.line)) {
@@ -219,8 +222,9 @@ function planCountedLocalTaskDependency(
     const parentIsPrj = isProjectLifecycleTaskLine(
       String(beforeLinesForLanes[tracked.line] || ""),
     );
-    const countedOverrideKey = mintConfirmKey(filePath, tracked.line);
+    const countedOverrideKey = mintConfirmKey(filePath, tracked.requestLine);
     const countedOverrideId = countedOverrides.get(countedOverrideKey);
+    if (countedOverrideId) consumedCountedOverrideKeys.add(countedOverrideKey);
     const parentPlan = planDependencyEdit({
       content: nextContent,
       parentLine: tracked.line,
@@ -301,7 +305,15 @@ function planCountedLocalTaskDependency(
     if (Array.isArray(parentPlan.blocksFollowUps)) {
       blocksFollowUps.push(...parentPlan.blocksFollowUps);
     }
-    if (parentPlan.mintedDependent) countedMinted.push(parentPlan.mintedDependent);
+    if (parentPlan.mintedDependent) {
+      countedMinted.push(Object.freeze({
+        ...parentPlan.mintedDependent,
+        key: mintConfirmKey(filePath, tracked.requestLine),
+        line: tracked.requestLine,
+        rawLine: tracked.requestRawLine,
+        note: normalizeVaultRelativePath(filePath),
+      }));
+    }
     parentPlans.push(parentPlan);
     sourceResults.push({
       target,
@@ -313,6 +325,15 @@ function planCountedLocalTaskDependency(
   const changedTaskCount = sourceResults.filter(
     (entry) => entry.dependencyChanged || entry.navigationChanged,
   ).length;
+  if (consumedCountedOverrideKeys.size !== countedOverrides.size) {
+    return Object.freeze({
+      valid: false,
+      stale: true,
+      error: "The counted task set changed while the picker was open",
+      content: text,
+      changed: false,
+    });
+  }
   const firstSnapshot = session.targets[0];
   const firstTracked = trackedSources.find(
     (entry) => entry.snapshot === firstSnapshot,

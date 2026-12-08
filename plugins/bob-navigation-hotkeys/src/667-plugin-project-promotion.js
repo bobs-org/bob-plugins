@@ -57,9 +57,11 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(sourceDependencyBlock.error);
       return false;
     }
-    const sourceChildLines = sourceBlock.childLines.filter(
-      (_line, index) => !sourceDependencyBlock.lineIndices.includes(index + 1),
+    const promotionLinks = splitProjectPromotionManagedLinks(
+      sourceBlock.lines[0],
+      sourceBlock.childLines,
     );
+    const sourceChildLines = promotionLinks.seedChildLines;
     const createdDate = formatProjectTaskCreatedDate(new Date());
     let convertedChildTaskLines = [];
     let convertedChildSections = [];
@@ -142,6 +144,15 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(trashed ? `${message}; nothing was promoted` : `${message}; delete ${createdFile.basename} before retrying`);
       return true;
     };
+    const convertedManagedLinkLines = rebaseProjectPromotionManagedLinkLines(
+      promotionLinks.carried,
+      {
+        sourcePath,
+        destinationPath: createdPath,
+        movedBlockIds: childBlockIds,
+        sourceBlockIds: collectTaskMoveBlockIds(sourceSnapshot),
+      },
+    );
     let seedResult = null;
     try {
       await this.app.vault.process(createdFile, (content) => {
@@ -151,6 +162,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
           childTaskLines: convertedChildTaskLines,
           sections: convertedChildSections,
           managedLogLines: convertedManagedLogLines,
+          managedLinkLines: convertedManagedLinkLines,
         });
         return seedResult.content;
       });
@@ -170,14 +182,18 @@ class BobNavigationHotkeysProjectPromotionMixin {
       await failBeforeReference("The task logs could not be added");
       return true;
     }
+    if (convertedManagedLinkLines.length > 0 && !seedResult.managedLinksInserted) {
+      await failBeforeReference("The task's relation lines could not be added");
+      return true;
+    }
     const sectionsHandled = (seedResult.sectionsInserted || 0) + (seedResult.sectionsCreated || 0);
     if (convertedChildSections.length > 0 && sectionsHandled < convertedChildSections.length) {
       await failBeforeReference("A section could not be added");
       return true;
     }
     let projectContent = seedResult.content;
-    // Tie audit (§22): promotion preserves Depends-On onto a freshly seeded
-    // project note with no LINKS lines, so no new pair can carry a plain link.
+    // Tie audit (§22): Depends-On is inserted as the first `^prj` child after
+    // any carried LINKS / MOVED lines are already on the seeded note.
     if (dependencyRefs.length > 0) {
       const files = new Map([[createdFile.path, projectContent]]);
       for (const target of dependencyRefs) {
@@ -390,7 +406,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
       return true;
     }
     try {
-      const check = removeTaskBlockFromContent(revalidateSource, sourceBlock);
+      const check = removeProjectPromotionSourceTask(revalidateSource, sourceBlock);
       if (!check.removed) {
         await failBeforeReference("Source task changed while choosing");
         return true;
@@ -570,33 +586,28 @@ class BobNavigationHotkeysProjectPromotionMixin {
       }
     }
     let updatedLinkCount = pickedRows.length;
-    if (parsedTask.blockId && blockIdBacklinkRewrites.length > 0) {
-      const writtenPaths = new Set(ledgerResults.map((entry) => entry.path));
-      const remaining = blockIdBacklinkRewrites.filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)));
-      if (remaining.length > 0 && !projectIsBlocked) {
-        const rewriteResult = await this.applyBlockIdLinkRewrites(remaining, createdFile.basename);
-        updatedLinkCount += rewriteResult.updatedLinkCount;
-        if (rewriteResult.failed) {
-          new Notice(`Created project, but ${rewriteResult.failedLinkCount} block ${rewriteResult.failedLinkCount === 1 ? "link" : "links"} could not be updated; source task was kept`);
-          return true;
-        }
-      } else if (remaining.length > 0 && projectIsBlocked) {
-        const rewriteResult = await this.applyBlockIdLinkRewrites(remaining.map((rewrite) => ({ ...rewrite })), createdFile.basename, "prj");
-        void rewriteResult;
-      }
-    }
-    let removedSourceTask = false;
-    try {
-      await this.app.vault.process(sourceFile, (content) => {
-        const result = removeTaskBlockFromContent(content, sourceBlock);
-        removedSourceTask = result.removed;
-        return result.content;
-      });
-    } catch (error) {
-      new Notice("Created project, but could not remove the source task");
+    const writtenPaths = new Set(ledgerResults.map((entry) => entry.path));
+    const remaining = parsedTask.blockId && blockIdBacklinkRewrites.length > 0
+      ? blockIdBacklinkRewrites.filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)))
+      : [];
+    const sourceWrite = await writeProjectPromotionSourceNote(this, {
+      sourceFile,
+      sourcePath,
+      sourceBlock,
+      remaining,
+      createdBasename: createdFile.basename,
+      projectIsBlocked,
+    });
+    updatedLinkCount += sourceWrite.updatedLinkCount;
+    if (sourceWrite.keptBecauseRewritesFailed) {
+      new Notice(`Created project, but ${sourceWrite.failedLinkCount} block ${sourceWrite.failedLinkCount === 1 ? "link" : "links"} could not be updated; source task was kept`);
       return true;
     }
-    if (!removedSourceTask) {
+    if (sourceWrite.errorNotice) {
+      new Notice(sourceWrite.errorNotice);
+      return true;
+    }
+    if (!sourceWrite.removed) {
       new Notice("Created project, but the source task changed and was not removed");
       return true;
     }

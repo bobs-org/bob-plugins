@@ -1399,3 +1399,116 @@ test("promotion: requirement-less seed removes the placeholder for an empty ## T
   assert.doesNotMatch(emptied.content, /REPLACE WITH TASK DESCRIPTION/);
   assert.match(emptied.content, /## Tasks/);
 });
+
+test("splitProjectPromotionManagedLinks drops mirrors and carries LINKS/MOVED with subtrees", () => {
+  const split = helpers.splitProjectPromotionManagedLinks(
+    "- [ ] #task Finish the draft ^v1-draft",
+    [
+      "\t- 🧱 **BLOCKS:** [[#^intro-v1]] • [[other#^prj]]",
+      "\t- ⛓️ **DEPENDS ON:** [[done/x#^a]]",
+      "\t- 🪢 **LINKED FROM:** [[#^mv]] (💬 mentions)",
+      "\t- 🪢 **LINKS:** inspired by [[#^keep]]",
+      "\t\t- nested relation note",
+      "\t- 🧱 **MOVED:** [[#^old]] → [[other#^new]]",
+      "\t- 🧩 **Sub-projects:** [[#^child]]",
+      "\t- a leftover note",
+    ],
+  );
+  assert.deepEqual(split.seedChildLines, ["\t- a leftover note"]);
+  assert.deepEqual(
+    split.carried.map((entry) => entry.kind),
+    ["links", "moved"],
+  );
+  assert.deepEqual(split.carried[0].lines, [
+    "\t- 🪢 **LINKS:** inspired by [[#^keep]]",
+    "\t\t- nested relation note",
+  ]);
+  assert.deepEqual(split.carried[1].lines, [
+    "\t- 🧱 **MOVED:** [[#^old]] → [[other#^new]]",
+  ]);
+});
+
+test("rebaseProjectPromotionManagedLinkLines rebases stay-behind targets and keeps promoted children same-note", () => {
+  const split = helpers.splitProjectPromotionManagedLinks(
+    "- [ ] #task Finish the draft ^v1-draft",
+    [
+      "\t- 🪢 **LINKS:** inspired by [[#^keep]] • see [[#^child]]",
+      "\t- 🧱 **MOVED:** [[#^old]] → [[other#^new]]",
+    ],
+  );
+  const rebased = helpers.rebaseProjectPromotionManagedLinkLines(split.carried, {
+    sourcePath: "sase_blog.md",
+    destinationPath: "sase_blog_v1_draft.md",
+    movedBlockIds: ["child"],
+    sourceBlockIds: ["keep", "old", "v1-draft", "child"],
+  });
+  assert.deepEqual(rebased, [
+    "\t- 🪢 **LINKS:** inspired by [[sase_blog#^keep]] • see [[#^child]]",
+    "\t- 🧱 **MOVED:** [[sase_blog#^old]] → [[other#^new]]",
+  ]);
+});
+
+test("buildProjectContentFromTask inserts carried LINKS before managed logs", () => {
+  const content = [
+    "- [ ] #task #prj (REPLACE WITH PROJECT COMPLETION CRITERIA) #hide ^prj",
+    "",
+    "## Tasks",
+    "",
+    "- [ ] #task (REPLACE WITH TASK DESCRIPTION)",
+  ].join("\n");
+  const result = helpers.buildProjectContentFromTask(
+    content,
+    { description: "Finish the draft", priority: null },
+    {
+      managedLogLines: ["\t- 🗓️ **SCHEDULE LOG**"],
+      managedLinkLines: ["\t- 🪢 **LINKS:** inspired by [[sase_blog#^keep]]"],
+    },
+  );
+  assert.equal(result.seeded, true);
+  assert.equal(result.managedLogsInserted, true);
+  assert.equal(result.managedLinksInserted, true);
+  assert.equal(
+    result.content,
+    [
+      "- [ ] #task #prj Finish the draft #hide ^prj",
+      "\t- 🪢 **LINKS:** inspired by [[sase_blog#^keep]]",
+      "\t- 🗓️ **SCHEDULE LOG**",
+      "",
+      "## Tasks",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("removeProjectPromotionSourceTask ignores generated-mirror drift and refuses authored edits", () => {
+  const snapshot = {
+    startLine: 0,
+    lines: [
+      "- [ ] #task Finish the draft ^v1-draft",
+      "\t- 🧱 **BLOCKS:** [[#^intro-v1]]",
+      "\t- ⛓️ **DEPENDS ON:** [[done/x#^a]]",
+      "\t- 🪢 **LINKED FROM:** [[#^mv]] (💬 mentions)",
+      "\t- a leftover note",
+    ],
+  };
+  const droppedMirror = [
+    "- [ ] #task Finish the draft ^v1-draft",
+    "\t- ⛓️ **DEPENDS ON:** [[done/x#^a]]",
+    "\t- a leftover note",
+    "",
+    "- [ ] #task Keep this ^keep",
+  ].join("\n");
+  const dropped = helpers.removeProjectPromotionSourceTask(droppedMirror, snapshot);
+  assert.equal(dropped.removed, true);
+  assert.doesNotMatch(dropped.content, /\^v1-draft/);
+  assert.match(dropped.content, /\^keep/);
+
+  const authored = [
+    "- [ ] #task Finish the draft ^v1-draft",
+    "\t- ⛓️ **DEPENDS ON:** [[done/x#^a]]",
+    "\t- a changed note",
+  ].join("\n");
+  const refused = helpers.removeProjectPromotionSourceTask(authored, snapshot);
+  assert.equal(refused.removed, false);
+  assert.equal(refused.content, authored);
+});

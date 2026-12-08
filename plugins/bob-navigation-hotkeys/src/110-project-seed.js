@@ -627,6 +627,7 @@ function insertProjectSectionNotes(content, sections) {
 // tasks into the `## Tasks` section. Returns a result object:
 //   seeded               - the `^prj` completion placeholder was found & filled
 //   managedLogsInserted  - managed-log lines were inserted under `^prj`
+//   managedLinksInserted - carried LINKS / MOVED lines were inserted under `^prj`
 //   tasksInserted        - child tasks were inserted into `## Tasks`
 //   tasksSectionMissing  - child tasks were requested but `## Tasks` was absent
 //   content              - the rewritten content (unchanged when not seeded)
@@ -637,6 +638,7 @@ function buildProjectContentFromTask(content, parsedTask, options = {}) {
       content: text,
       seeded: false,
       managedLogsInserted: false,
+      managedLinksInserted: false,
       tasksInserted: false,
       tasksSectionMissing: false,
       sectionsInserted: 0,
@@ -667,6 +669,22 @@ function buildProjectContentFromTask(content, parsedTask, options = {}) {
     if (managedLogResult.inserted) {
       nextContent = managedLogResult.content;
       managedLogsInserted = true;
+    }
+  }
+
+  const managedLinkLines = Array.isArray(options.managedLinkLines)
+    ? options.managedLinkLines
+    : [];
+  let managedLinksInserted = false;
+  if (managedLinkLines.length > 0) {
+    // Insert after logs so lifecycleIndex+1 places links before them.
+    const managedLinkResult = insertProjectManagedLinkLines(
+      nextContent,
+      managedLinkLines,
+    );
+    if (managedLinkResult.inserted) {
+      nextContent = managedLinkResult.content;
+      managedLinksInserted = true;
     }
   }
 
@@ -756,6 +774,7 @@ function buildProjectContentFromTask(content, parsedTask, options = {}) {
     content: nextContent,
     seeded: true,
     managedLogsInserted,
+    managedLinksInserted,
     tasksInserted,
     tasksSectionMissing,
     sectionsInserted,

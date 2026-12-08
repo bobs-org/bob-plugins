@@ -107,6 +107,7 @@
   "210-rename-and-line-context.js",
   "211-parent-frontmatter-plan.js",
   "212-project-conversion.js",
+  "212a-project-promotion-relations.js",
   "215-project-blocking.js",
   "216-project-dependency-stage.js",
   "217-project-subprojects.js",
@@ -280,6 +281,7 @@
   "667-plugin-project-promotion.js",
   "667b-project-promotion-receipt.js",
   "667a-plugin-project-promotion-verdicts.js",
+  "667c-project-promotion-source-write.js",
   "670-plugin-project-files.js",
   "671-delete-guard-model.js",
   "672-delete-confirm-modal.js",
@@ -372,5 +374,6 @@
   "749-shared-config-snapshot-exports.js",
   "751-project-cancel-exports.js",
   "752-plugin-ref-reparent-dispatch-exports.js",
-  "753-mint-confirm-exports.js"
+  "753-mint-confirm-exports.js",
+  "754-project-promotion-relations-exports.js"
 ]

@@ -21740,6 +21740,7 @@ function insertProjectSectionNotes(content, sections) {
 // tasks into the `## Tasks` section. Returns a result object:
 //   seeded               - the `^prj` completion placeholder was found & filled
 //   managedLogsInserted  - managed-log lines were inserted under `^prj`
+//   managedLinksInserted - carried LINKS / MOVED lines were inserted under `^prj`
 //   tasksInserted        - child tasks were inserted into `## Tasks`
 //   tasksSectionMissing  - child tasks were requested but `## Tasks` was absent
 //   content              - the rewritten content (unchanged when not seeded)
@@ -21750,6 +21751,7 @@ function buildProjectContentFromTask(content, parsedTask, options = {}) {
       content: text,
       seeded: false,
       managedLogsInserted: false,
+      managedLinksInserted: false,
       tasksInserted: false,
       tasksSectionMissing: false,
       sectionsInserted: 0,
@@ -21780,6 +21782,22 @@ function buildProjectContentFromTask(content, parsedTask, options = {}) {
     if (managedLogResult.inserted) {
       nextContent = managedLogResult.content;
       managedLogsInserted = true;
+    }
+  }
+
+  const managedLinkLines = Array.isArray(options.managedLinkLines)
+    ? options.managedLinkLines
+    : [];
+  let managedLinksInserted = false;
+  if (managedLinkLines.length > 0) {
+    // Insert after logs so lifecycleIndex+1 places links before them.
+    const managedLinkResult = insertProjectManagedLinkLines(
+      nextContent,
+      managedLinkLines,
+    );
+    if (managedLinkResult.inserted) {
+      nextContent = managedLinkResult.content;
+      managedLinksInserted = true;
     }
   }
 
@@ -21869,6 +21887,7 @@ function buildProjectContentFromTask(content, parsedTask, options = {}) {
     content: nextContent,
     seeded: true,
     managedLogsInserted,
+    managedLinksInserted,
     tasksInserted,
     tasksSectionMissing,
     sectionsInserted,
@@ -53515,6 +53534,98 @@ function planProjectReverseSameNoteBlocks(args = {}) {
     nextContent = mirror.nextContent;
   }
   return Object.freeze({ ok: true, content: nextContent });
+}
+// ---- src/212a-project-promotion-relations.js ----
+// Forward twin of splitProjectLifecycleChildren: classify the source task's
+// managed-link direct children before promotion seeds the new note. Generated
+// mirrors and a legacy Sub-projects row are dropped; authored LINKS and frozen
+// MOVED records are carried with their subtrees.
+
+function splitProjectPromotionManagedLinks(parentLine, childLines) {
+  const children = Array.isArray(childLines) ? childLines.map(String) : [];
+  const synthetic = [String(parentLine || ""), ...children];
+  const direct = [];
+  for (let index = 1; index < synthetic.length; index += 1) {
+    if (findNearestParentListItem(synthetic, index) === 0) {
+      direct.push(index);
+    }
+  }
+
+  const skipped = new Set();
+  const carried = [];
+  for (let at = 0; at < direct.length; at += 1) {
+    const start = direct[at];
+    const end = at + 1 < direct.length ? direct[at + 1] : synthetic.length;
+    const kind = taskBlockClassifyChild(synthetic[start], null);
+    if (!kind || kind.type !== "managed-link") {
+      continue;
+    }
+    for (let index = start; index < end; index += 1) skipped.add(index);
+    if (kind.link === "links" || kind.link === "moved") {
+      carried.push(
+        Object.freeze({
+          kind: kind.link,
+          lines: Object.freeze(synthetic.slice(start, end).map(String)),
+        }),
+      );
+    }
+  }
+
+  const seedChildLines = [];
+  for (let index = 1; index < synthetic.length; index += 1) {
+    if (!skipped.has(index)) seedChildLines.push(synthetic[index]);
+  }
+  return Object.freeze({
+    seedChildLines: Object.freeze(seedChildLines),
+    carried: Object.freeze(carried),
+  });
+}
+
+function rebaseProjectPromotionManagedLinkLines(carried, options = {}) {
+  const groups = Array.isArray(carried) ? carried : [];
+  const rebased = [];
+  for (const group of groups) {
+    const lines = group && Array.isArray(group.lines) ? group.lines.map(String) : [];
+    if (lines.length === 0) {
+      continue;
+    }
+    const markerIndent = getBulletIndent(lines[0]);
+    for (const line of lines) {
+      const rewritten = rewriteProjectDependencyLineForDestination(line, options);
+      rebased.push(normalizeProjectManagedLogLine(rewritten, markerIndent));
+    }
+  }
+  return Object.freeze(rebased);
+}
+
+// Insert carried LINKS / MOVED lines directly under `^prj`. Callers that have
+// already inserted managed logs still land these first: inserting at
+// lifecycleIndex+1 puts them before any existing children. planDependencyEdit
+// later inserts Depends-On as the first child.
+function insertProjectManagedLinkLines(content, managedLinkLines) {
+  const text = String(content || "");
+  const linkLines = Array.isArray(managedLinkLines)
+    ? managedLinkLines.map((line) =>
+        String(line === null || line === undefined ? "" : line),
+      )
+    : [];
+  if (linkLines.length === 0) {
+    return Object.freeze({ content: text, inserted: false });
+  }
+
+  const { lines, lineEnding } = splitMarkdownContent(text);
+  const lifecycleIndex = findProjectLifecycleTaskIndex(lines);
+  if (lifecycleIndex === -1) {
+    return Object.freeze({ content: text, inserted: false });
+  }
+
+  return Object.freeze({
+    content: lines
+      .slice(0, lifecycleIndex + 1)
+      .concat(linkLines, lines.slice(lifecycleIndex + 1))
+      .join(lineEnding),
+    inserted: true,
+  });
 }
 // ---- src/215-project-blocking.js ----
 // Project blocking from the `^prj` line: recognition, block state, ADJ-11
@@ -144654,9 +144765,11 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(sourceDependencyBlock.error);
       return false;
     }
-    const sourceChildLines = sourceBlock.childLines.filter(
-      (_line, index) => !sourceDependencyBlock.lineIndices.includes(index + 1),
+    const promotionLinks = splitProjectPromotionManagedLinks(
+      sourceBlock.lines[0],
+      sourceBlock.childLines,
     );
+    const sourceChildLines = promotionLinks.seedChildLines;
     const createdDate = formatProjectTaskCreatedDate(new Date());
     let convertedChildTaskLines = [];
     let convertedChildSections = [];
@@ -144739,6 +144852,15 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(trashed ? `${message}; nothing was promoted` : `${message}; delete ${createdFile.basename} before retrying`);
       return true;
     };
+    const convertedManagedLinkLines = rebaseProjectPromotionManagedLinkLines(
+      promotionLinks.carried,
+      {
+        sourcePath,
+        destinationPath: createdPath,
+        movedBlockIds: childBlockIds,
+        sourceBlockIds: collectTaskMoveBlockIds(sourceSnapshot),
+      },
+    );
     let seedResult = null;
     try {
       await this.app.vault.process(createdFile, (content) => {
@@ -144748,6 +144870,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
           childTaskLines: convertedChildTaskLines,
           sections: convertedChildSections,
           managedLogLines: convertedManagedLogLines,
+          managedLinkLines: convertedManagedLinkLines,
         });
         return seedResult.content;
       });
@@ -144767,14 +144890,18 @@ class BobNavigationHotkeysProjectPromotionMixin {
       await failBeforeReference("The task logs could not be added");
       return true;
     }
+    if (convertedManagedLinkLines.length > 0 && !seedResult.managedLinksInserted) {
+      await failBeforeReference("The task's relation lines could not be added");
+      return true;
+    }
     const sectionsHandled = (seedResult.sectionsInserted || 0) + (seedResult.sectionsCreated || 0);
     if (convertedChildSections.length > 0 && sectionsHandled < convertedChildSections.length) {
       await failBeforeReference("A section could not be added");
       return true;
     }
     let projectContent = seedResult.content;
-    // Tie audit (§22): promotion preserves Depends-On onto a freshly seeded
-    // project note with no LINKS lines, so no new pair can carry a plain link.
+    // Tie audit (§22): Depends-On is inserted as the first `^prj` child after
+    // any carried LINKS / MOVED lines are already on the seeded note.
     if (dependencyRefs.length > 0) {
       const files = new Map([[createdFile.path, projectContent]]);
       for (const target of dependencyRefs) {
@@ -144987,7 +145114,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
       return true;
     }
     try {
-      const check = removeTaskBlockFromContent(revalidateSource, sourceBlock);
+      const check = removeProjectPromotionSourceTask(revalidateSource, sourceBlock);
       if (!check.removed) {
         await failBeforeReference("Source task changed while choosing");
         return true;
@@ -145167,33 +145294,28 @@ class BobNavigationHotkeysProjectPromotionMixin {
       }
     }
     let updatedLinkCount = pickedRows.length;
-    if (parsedTask.blockId && blockIdBacklinkRewrites.length > 0) {
-      const writtenPaths = new Set(ledgerResults.map((entry) => entry.path));
-      const remaining = blockIdBacklinkRewrites.filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)));
-      if (remaining.length > 0 && !projectIsBlocked) {
-        const rewriteResult = await this.applyBlockIdLinkRewrites(remaining, createdFile.basename);
-        updatedLinkCount += rewriteResult.updatedLinkCount;
-        if (rewriteResult.failed) {
-          new Notice(`Created project, but ${rewriteResult.failedLinkCount} block ${rewriteResult.failedLinkCount === 1 ? "link" : "links"} could not be updated; source task was kept`);
-          return true;
-        }
-      } else if (remaining.length > 0 && projectIsBlocked) {
-        const rewriteResult = await this.applyBlockIdLinkRewrites(remaining.map((rewrite) => ({ ...rewrite })), createdFile.basename, "prj");
-        void rewriteResult;
-      }
-    }
-    let removedSourceTask = false;
-    try {
-      await this.app.vault.process(sourceFile, (content) => {
-        const result = removeTaskBlockFromContent(content, sourceBlock);
-        removedSourceTask = result.removed;
-        return result.content;
-      });
-    } catch (error) {
-      new Notice("Created project, but could not remove the source task");
+    const writtenPaths = new Set(ledgerResults.map((entry) => entry.path));
+    const remaining = parsedTask.blockId && blockIdBacklinkRewrites.length > 0
+      ? blockIdBacklinkRewrites.filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)))
+      : [];
+    const sourceWrite = await writeProjectPromotionSourceNote(this, {
+      sourceFile,
+      sourcePath,
+      sourceBlock,
+      remaining,
+      createdBasename: createdFile.basename,
+      projectIsBlocked,
+    });
+    updatedLinkCount += sourceWrite.updatedLinkCount;
+    if (sourceWrite.keptBecauseRewritesFailed) {
+      new Notice(`Created project, but ${sourceWrite.failedLinkCount} block ${sourceWrite.failedLinkCount === 1 ? "link" : "links"} could not be updated; source task was kept`);
       return true;
     }
-    if (!removedSourceTask) {
+    if (sourceWrite.errorNotice) {
+      new Notice(sourceWrite.errorNotice);
+      return true;
+    }
+    if (!sourceWrite.removed) {
       new Notice("Created project, but the source task changed and was not removed");
       return true;
     }
@@ -145895,6 +146017,330 @@ function showPromotionOfferCloseReceipt(plugin, receipt) {
   } catch (_error) {
     return false;
   }
+}
+// ---- src/667c-project-promotion-source-write.js ----
+// Promotion source-note write: identity-match the source task (generated
+// BLOCKS / LINKED FROM drift is not an authored change), remove it, and apply
+// that note's inbound-link rewrites in the same vault.process.
+
+function projectPromotionIsGeneratedMirrorLine(line) {
+  const kind = taskBlockClassifyChild(line, null);
+  return Boolean(
+    kind &&
+      kind.type === "managed-link" &&
+      (kind.link === "blocks" || kind.link === "linked-from"),
+  );
+}
+
+function dropProjectPromotionGeneratedMirrorLines(blockLines) {
+  const synthetic = Array.isArray(blockLines) ? blockLines.map(String) : [];
+  if (synthetic.length === 0) {
+    return Object.freeze([]);
+  }
+  const direct = [];
+  for (let index = 1; index < synthetic.length; index += 1) {
+    if (findNearestParentListItem(synthetic, index) === 0) {
+      direct.push(index);
+    }
+  }
+  const skipped = new Set();
+  for (let at = 0; at < direct.length; at += 1) {
+    const start = direct[at];
+    const end = at + 1 < direct.length ? direct[at + 1] : synthetic.length;
+    if (!projectPromotionIsGeneratedMirrorLine(synthetic[start])) {
+      continue;
+    }
+    for (let index = start; index < end; index += 1) skipped.add(index);
+  }
+  const kept = [];
+  for (let index = 0; index < synthetic.length; index += 1) {
+    if (!skipped.has(index)) kept.push(synthetic[index]);
+  }
+  return Object.freeze(kept);
+}
+
+function findProjectPromotionSourceSubtree(content, sourceBlock) {
+  const text = String(content || "");
+  const { lines, lineEnding } = splitMarkdownContent(text);
+  const parentLine =
+    sourceBlock && Array.isArray(sourceBlock.lines)
+      ? String(sourceBlock.lines[0] || "")
+      : "";
+  if (!parentLine) {
+    return Object.freeze({
+      found: false,
+      lines,
+      lineEnding,
+      parentIndex: -1,
+      endLineExclusive: -1,
+      blockLines: Object.freeze([]),
+    });
+  }
+
+  const startLine = Math.floor(
+    numericOrDefault(sourceBlock && sourceBlock.startLine, Number.NaN),
+  );
+  let parentIndex = -1;
+  if (
+    Number.isFinite(startLine) &&
+    startLine >= 0 &&
+    startLine < lines.length &&
+    lines[startLine] === parentLine
+  ) {
+    parentIndex = startLine;
+  } else {
+    const matches = [];
+    for (let index = 0; index < lines.length; index += 1) {
+      if (lines[index] === parentLine) matches.push(index);
+    }
+    if (matches.length === 1) {
+      parentIndex = matches[0];
+    }
+  }
+  if (parentIndex === -1) {
+    return Object.freeze({
+      found: false,
+      lines,
+      lineEnding,
+      parentIndex: -1,
+      endLineExclusive: -1,
+      blockLines: Object.freeze([]),
+    });
+  }
+
+  const childBlock = findCurrentBulletChildBlock(lines, parentIndex);
+  const endLineExclusive = childBlock.endLineExclusive;
+  return Object.freeze({
+    found: true,
+    lines,
+    lineEnding,
+    parentIndex,
+    endLineExclusive,
+    blockLines: Object.freeze(lines.slice(parentIndex, endLineExclusive)),
+  });
+}
+
+function projectPromotionSourceBlockMatches(snapshotLines, currentLines) {
+  const snapshot = dropProjectPromotionGeneratedMirrorLines(snapshotLines);
+  const current = dropProjectPromotionGeneratedMirrorLines(currentLines);
+  if (snapshot.length !== current.length) {
+    return false;
+  }
+  for (let index = 0; index < snapshot.length; index += 1) {
+    if (snapshot[index] !== current[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function removeProjectPromotionSourceTask(content, sourceBlock) {
+  const text = String(content || "");
+  const located = findProjectPromotionSourceSubtree(text, sourceBlock);
+  if (!located.found) {
+    return Object.freeze({ content: text, removed: false, removedText: "" });
+  }
+  const snapshotLines =
+    sourceBlock && Array.isArray(sourceBlock.lines)
+      ? sourceBlock.lines.map(String)
+      : [];
+  if (!projectPromotionSourceBlockMatches(snapshotLines, located.blockLines)) {
+    return Object.freeze({ content: text, removed: false, removedText: "" });
+  }
+  const nextLines = located.lines
+    .slice(0, located.parentIndex)
+    .concat(located.lines.slice(located.endLineExclusive));
+  return Object.freeze({
+    content: nextLines.join(located.lineEnding),
+    removed: true,
+    removedText: located.blockLines.join(located.lineEnding),
+  });
+}
+
+function splitProjectPromotionBacklinkRewrites(rewrites, sourcePath) {
+  const normalized = normalizeVaultRelativePath(sourcePath);
+  const sourceEntries = [];
+  const otherRewrites = [];
+  for (const rewrite of Array.isArray(rewrites) ? rewrites : []) {
+    const path = normalizeVaultRelativePath(rewrite && rewrite.path);
+    if (path && path === normalized) {
+      sourceEntries.push(rewrite);
+    } else {
+      otherRewrites.push(rewrite);
+    }
+  }
+  let sourceRewrite = null;
+  if (sourceEntries.length === 1) {
+    sourceRewrite = sourceEntries[0];
+  } else if (sourceEntries.length > 1) {
+    const originals = [];
+    const seen = new Set();
+    for (const entry of sourceEntries) {
+      for (const original of Array.isArray(entry && entry.originals)
+        ? entry.originals
+        : []) {
+        const text = String(original || "");
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        originals.push(text);
+      }
+    }
+    sourceRewrite = Object.freeze({
+      path: normalized,
+      originals: Object.freeze(originals),
+    });
+  }
+  return Object.freeze({
+    sourceRewrite,
+    otherRewrites: Object.freeze(otherRewrites),
+  });
+}
+
+function applyProjectPromotionSourceLinkRewrites(
+  content,
+  rewrite,
+  newBasename,
+  blockId,
+  options = {},
+) {
+  const text = String(content || "");
+  const originals = rewrite && Array.isArray(rewrite.originals) ? rewrite.originals : [];
+  if (originals.length === 0 || !String(newBasename || "").trim()) {
+    return Object.freeze({
+      content: text,
+      updatedLinkCount: 0,
+      failedLinkCount: 0,
+    });
+  }
+
+  const replacements = [];
+  let failedLinkCount = 0;
+  originals.forEach((original) => {
+    const replacement = rewriteBlockIdLinkOriginal(
+      original,
+      newBasename,
+      blockId,
+    );
+    if (!replacement) {
+      failedLinkCount += 1;
+      return;
+    }
+    replacements.push({ original, replacement });
+  });
+
+  const ignoreIn = String(options.ignoreOriginalsIn || "");
+  const result = replaceLinkOriginalsInContent(text, replacements);
+  const missing = result.missing.filter(
+    (original) => !ignoreIn.includes(String(original || "")),
+  );
+  failedLinkCount += missing.length;
+  return Object.freeze({
+    content: result.content,
+    updatedLinkCount: replacements.length - result.missing.length,
+    failedLinkCount,
+  });
+}
+
+function applyProjectPromotionSourceWrite(content, options = {}) {
+  const text = String(content || "");
+  const sourceBlock = options.sourceBlock;
+  const remove = options.remove === true;
+  let next = text;
+  let removed = false;
+  let removedText = "";
+  if (remove) {
+    const result = removeProjectPromotionSourceTask(next, sourceBlock);
+    if (result.removed) {
+      removed = true;
+      removedText = result.removedText || "";
+      next = result.content;
+    }
+  }
+  const linkResult = applyProjectPromotionSourceLinkRewrites(
+    next,
+    options.rewrite,
+    options.newBasename,
+    options.blockId || "prj",
+    { ignoreOriginalsIn: removed ? removedText : "" },
+  );
+  return Object.freeze({
+    content: linkResult.content,
+    removed: remove ? removed : false,
+    updatedLinkCount: linkResult.updatedLinkCount,
+    failedLinkCount: linkResult.failedLinkCount,
+  });
+}
+
+async function writeProjectPromotionSourceNote(plugin, args = {}) {
+  const sourcePath = normalizeVaultRelativePath(args.sourcePath);
+  const split = splitProjectPromotionBacklinkRewrites(args.remaining, sourcePath);
+  const newBasename = args.createdBasename;
+  const blockId = "prj";
+  let updatedLinkCount = 0;
+
+  if (split.otherRewrites.length > 0) {
+    const rewriteResult = await plugin.applyBlockIdLinkRewrites(
+      split.otherRewrites,
+      newBasename,
+      blockId,
+    );
+    updatedLinkCount += rewriteResult.updatedLinkCount;
+    if (rewriteResult.failed && args.projectIsBlocked !== true) {
+      try {
+        await plugin.app.vault.process(args.sourceFile, (content) => {
+          return applyProjectPromotionSourceWrite(content, {
+            sourceBlock: args.sourceBlock,
+            rewrite: split.sourceRewrite,
+            newBasename,
+            blockId,
+            remove: false,
+          }).content;
+        });
+      } catch (_error) {
+        // The existing failed-rewrite notice still fires.
+      }
+      return Object.freeze({
+        removed: false,
+        updatedLinkCount,
+        failedLinkCount: rewriteResult.failedLinkCount,
+        keptBecauseRewritesFailed: true,
+        errorNotice: null,
+      });
+    }
+  }
+
+  let removed = false;
+  let failedLinkCount = 0;
+  try {
+    await plugin.app.vault.process(args.sourceFile, (content) => {
+      const result = applyProjectPromotionSourceWrite(content, {
+        sourceBlock: args.sourceBlock,
+        rewrite: split.sourceRewrite,
+        newBasename,
+        blockId,
+        remove: true,
+      });
+      removed = result.removed;
+      updatedLinkCount += result.updatedLinkCount;
+      failedLinkCount = result.failedLinkCount;
+      return result.content;
+    });
+  } catch (_error) {
+    return Object.freeze({
+      removed: false,
+      updatedLinkCount,
+      failedLinkCount,
+      keptBecauseRewritesFailed: false,
+      errorNotice: "Created project, but could not remove the source task",
+    });
+  }
+  return Object.freeze({
+    removed,
+    updatedLinkCount,
+    failedLinkCount,
+    keptBecauseRewritesFailed: false,
+    errorNotice: null,
+  });
 }
 // ---- src/670-plugin-project-files.js ----
 class BobNavigationHotkeysProjectFileMixin {
@@ -167192,3 +167638,20 @@ Object.assign(module.exports.helpers, {
   confirmCountedLocalTaskMint,
   confirmLocalLinkMint,
 });
+// ---- src/754-project-promotion-relations-exports.js ----
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      splitProjectPromotionManagedLinks,
+      rebaseProjectPromotionManagedLinkLines,
+      insertProjectManagedLinkLines,
+      dropProjectPromotionGeneratedMirrorLines,
+      findProjectPromotionSourceSubtree,
+      projectPromotionSourceBlockMatches,
+      removeProjectPromotionSourceTask,
+      splitProjectPromotionBacklinkRewrites,
+      applyProjectPromotionSourceLinkRewrites,
+      applyProjectPromotionSourceWrite,
+    });
+  }
+} catch (_error) {}

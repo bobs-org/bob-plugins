@@ -181,7 +181,15 @@ function createProjectForwardHarness(options) {
     options.pickSuccessorOffers || (async () => null);
   plugin.focusTaskMoveDestination = async () => true;
   plugin.landOnTask = options.landOnTask || (async () => ({ ok: true, line: 0 }));
-  return { plugin, editor, view, contents, fileByPath, sourceFile, templateFile, createdArgs };
+  const trashCalls = [];
+  plugin.app.fileManager.trashFile =
+    options.trashFile ||
+    (async (file) => {
+      trashCalls.push(file.path);
+      delete contents[file.path];
+      delete fileByPath[file.path];
+    });
+  return { plugin, editor, view, contents, fileByPath, sourceFile, templateFile, createdArgs, trashCalls };
 }
 
 test("promotion successor rows enumerate, classify, and key offers", () => {
@@ -677,4 +685,254 @@ test("promotion without a pin still lands on ^prj", async () => {
   assert.equal(landCalls.length, 0);
   assert.equal(focusCalls.length, 1);
   assert.equal(focusCalls[0][1].blockId, "prj");
+});
+
+function incidentPromotionSource(options = {}) {
+  const ending = options.lineEnding || "\n";
+  const extraChildren = Array.isArray(options.extraChildren) ? options.extraChildren : [];
+  return [
+    "---",
+    'type: "[[area]]"',
+    "---",
+    "",
+    "## Tasks",
+    "",
+    "- [ ] #task Finish full v1 draft of blog post! [id:: sase_blog__v1-draft] ^v1-draft",
+    "\t- 🧱 **BLOCKS:** [[#^intro-v1]] • [[other#^prj]]",
+    "\t- ⛓️ **DEPENDS ON:** [[done/x#^a]]",
+    "\t- 🪢 **LINKED FROM:** [[#^mv]] (💬 mentions)",
+    "\t- 🪢 **LINKS:** inspired by [[#^keep]]",
+    ...extraChildren,
+    ...(options.includeNote === false ? [] : ["\t- a leftover note"]),
+    "- [?] #task Dependent ^dep",
+    "\t- ⛓️ **DEPENDS ON:** [[#^v1-draft]]",
+    "- [ ] #task Mentions the draft [[#^v1-draft]] ^mention",
+    "- [ ] #task Keep this ^keep",
+    "- [ ] #task Move helper ^mv",
+  ].join(ending);
+}
+
+function incidentPromotionExtras() {
+  return [
+    { path: "done/x.md", content: "- [x] #task Wrote the introduction ^a\n" },
+    { path: "other.md", content: "- [ ] #task #prj Other #hide ^prj\n" },
+    { path: "elsewhere.md", content: "See [[sase_blog#^v1-draft]]\n" },
+  ];
+}
+
+function incidentPromotionBacklinks() {
+  return {
+    "sase_blog.md": [
+      { original: "[[#^v1-draft]]", link: "#^v1-draft" },
+    ],
+    "elsewhere.md": [
+      { original: "[[sase_blog#^v1-draft]]", link: "sase_blog#^v1-draft" },
+    ],
+  };
+}
+
+function projectLifecycleChildren(content) {
+  const lines = String(content || "").split(/\r?\n/);
+  const prj = lines.findIndex((line) => /\^prj\s*$/.test(line) || /\^prj\s/.test(line));
+  if (prj < 0) return [];
+  const parentWidth = (lines[prj].match(/^\s*/) || [""])[0].length;
+  const children = [];
+  for (let index = prj + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line.trim() === "") {
+      if (children.length > 0) break;
+      continue;
+    }
+    if (/^##\s/.test(line)) break;
+    const width = (line.match(/^\s*/) || [""])[0].length;
+    if (width <= parentWidth) break;
+    children.push(line);
+  }
+  return children;
+}
+
+test("promotion drops BLOCKS and LINKED FROM, carries LINKS, and removes the source task", async () => {
+  notices.length = 0;
+  const harness = createProjectForwardHarness({
+    sourcePath: "sase_blog.md",
+    sourceContent: incidentPromotionSource(),
+    extraFiles: incidentPromotionExtras(),
+    backlinks: incidentPromotionBacklinks(),
+  });
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  const createdPath = "sase_blog_v1_draft.md";
+  const project = harness.contents[createdPath];
+  assert.doesNotMatch(project, /BLOCKS:/);
+  assert.doesNotMatch(project, /LINKED FROM:/);
+  const notesIndex = project.indexOf("## Notes");
+  assert.ok(notesIndex >= 0);
+  assert.doesNotMatch(project.slice(notesIndex), /🪢|🧱|⛓️/);
+  const children = projectLifecycleChildren(project);
+  assert.match(children[0], /DEPENDS ON:.*\[\[done\/x#\^a\]\]/);
+  assert.match(children[1], /LINKS:.*inspired by \[\[sase_blog#\^keep\]\]/);
+  assert.match(project, /## Notes[\s\S]*- a leftover note/);
+  assert.match(notices.at(-1), /Promoted “Finish full v1 draft of blog post!” · 0 tasks · 1 note/);
+  assert.doesNotMatch(harness.contents["sase_blog.md"], /\^v1-draft/);
+  assert.match(harness.contents["sase_blog.md"], /DEPENDS ON:.*\[\[sase_blog_v1_draft#\^prj\]\]/);
+  assert.match(harness.contents["sase_blog.md"], /Mentions the draft \[\[sase_blog_v1_draft#\^prj\]\]/);
+  assert.match(harness.contents["elsewhere.md"], /\[\[sase_blog_v1_draft#\^prj\]\]/);
+});
+
+test("promotion carries a same-note child LINKS target, MOVED after LINKS, and drops Sub-projects", async () => {
+  notices.length = 0;
+  const harness = createProjectForwardHarness({
+    sourcePath: "sase_blog.md",
+    sourceContent: incidentPromotionSource({
+      extraChildren: [
+        "\t- 🪢 **LINKS:** see [[#^child]]",
+        "\t- 🧱 **MOVED:** [[#^old]] → [[other#^new]]",
+        "\t- 🧩 **Sub-projects:** [[#^child]]",
+        "\t- [ ] child req ^child",
+      ],
+    }),
+    extraFiles: incidentPromotionExtras(),
+    backlinks: incidentPromotionBacklinks(),
+  });
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  const project = harness.contents["sase_blog_v1_draft.md"];
+  assert.doesNotMatch(project, /Sub-projects/);
+  const children = projectLifecycleChildren(project);
+  const links = children.filter((line) => /LINKS:/.test(line));
+  const moved = children.filter((line) => /\*\*MOVED:\*\*/.test(line));
+  assert.equal(links.length, 2);
+  assert.match(links[0], /inspired by \[\[sase_blog#\^keep\]\]/);
+  assert.match(links[1], /see \[\[#\^child\]\]/);
+  assert.equal(moved.length, 1);
+  assert.match(moved[0], /\*\*MOVED:\*\*/);
+  const firstLinks = children.findIndex((line) => /LINKS:/.test(line));
+  const movedAt = children.findIndex((line) => /\*\*MOVED:\*\*/.test(line));
+  assert.ok(movedAt > firstLinks);
+});
+
+test("promotion keeps CRLF when carrying relation lines", async () => {
+  notices.length = 0;
+  const harness = createProjectForwardHarness({
+    sourcePath: "sase_blog.md",
+    sourceContent: incidentPromotionSource({ lineEnding: "\r\n" }),
+    extraFiles: incidentPromotionExtras(),
+    backlinks: incidentPromotionBacklinks(),
+  });
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  assert.match(harness.contents["sase_blog.md"], /\r\n/);
+  assert.doesNotMatch(harness.contents["sase_blog.md"], /\^v1-draft/);
+});
+
+test("promotion removes the source task when a courtesy write drops LINKED FROM", async () => {
+  notices.length = 0;
+  let liveContents = null;
+  let sourceWrites = 0;
+  const harness = createProjectForwardHarness({
+    sourcePath: "sase_blog.md",
+    sourceContent: incidentPromotionSource(),
+    extraFiles: incidentPromotionExtras(),
+    backlinks: incidentPromotionBacklinks(),
+    process: async (file, fn) => {
+      if (file.path === "sase_blog.md") {
+        if (sourceWrites === 0) {
+          liveContents["sase_blog.md"] = liveContents["sase_blog.md"]
+            .split(/\r?\n/)
+            .filter((line) => !/LINKED FROM/.test(line))
+            .join("\n");
+        }
+        sourceWrites += 1;
+      }
+      const next = fn(liveContents[file.path]);
+      liveContents[file.path] = next;
+      return next;
+    },
+  });
+  liveContents = harness.contents;
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  assert.equal(sourceWrites, 1);
+  assert.doesNotMatch(harness.contents["sase_blog.md"], /\^v1-draft/);
+});
+
+test("promotion refuses when an authored source line changes during the gesture", async () => {
+  notices.length = 0;
+  let liveContents = null;
+  const harness = createProjectForwardHarness({
+    sourcePath: "sase_blog.md",
+    sourceContent: incidentPromotionSource(),
+    extraFiles: incidentPromotionExtras(),
+    backlinks: incidentPromotionBacklinks(),
+    process: async (file, fn) => {
+      if (file.path === "sase_blog.md") {
+        liveContents["sase_blog.md"] = liveContents["sase_blog.md"].replace(
+          "a leftover note",
+          "a changed note",
+        );
+      }
+      const next = fn(liveContents[file.path]);
+      liveContents[file.path] = next;
+      return next;
+    },
+  });
+  liveContents = harness.contents;
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  assert.match(notices.at(-1), /source task changed and was not removed/);
+  assert.match(harness.contents["sase_blog.md"], /\^v1-draft/);
+  assert.match(harness.contents["sase_blog.md"], /a changed note/);
+});
+
+test("promotion then reversal restores DEPENDS ON and LINKS", async () => {
+  notices.length = 0;
+  const harness = createProjectForwardHarness({
+    sourcePath: "sase_blog.md",
+    sourceContent: incidentPromotionSource({ includeNote: false }),
+    extraFiles: [
+      { path: "done/x.md", content: "- [x] #task Wrote the introduction ^a\n" },
+    ],
+  });
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  const createdPath = "sase_blog_v1_draft.md";
+  // The harness template has no type; a real Templater project note does.
+  harness.contents[createdPath] = String(harness.contents[createdPath] || "").replace(
+    /^---\n/,
+    '---\ntype: "[[project]]"\n',
+  );
+  const projectContent = harness.contents[createdPath];
+  const prjLine = projectContent.split(/\r?\n/).findIndex((line) => /\^prj/.test(line));
+  const projectEditor = new TransactionEditor(projectContent, { line: prjLine < 0 ? 0 : prjLine, ch: 0 });
+  const originalCache = harness.plugin.app.metadataCache.getFileCache;
+  harness.plugin.app.metadataCache.getFileCache = (file) => {
+    if (file && file.path === createdPath) {
+      const parsed = parseFrontmatterFromContent(harness.contents[createdPath]) || {};
+      return { frontmatter: { type: "[[project]]", ...parsed } };
+    }
+    return originalCache(file);
+  };
+  harness.plugin.getOpenMarkdownEditorForPath = (lookupPath) => {
+    if (lookupPath === createdPath) return projectEditor;
+    return null;
+  };
+  const projectView = {
+    file: harness.fileByPath[createdPath],
+    editor: projectEditor,
+    save: async () => {
+      harness.contents[createdPath] = projectEditor.getValue();
+    },
+  };
+  assert.equal(await harness.plugin.createProjectNoteFromTask(projectEditor, projectView), true);
+  const parent = harness.contents["sase_blog.md"];
+  assert.doesNotMatch(parent, /BLOCKS:/);
+  assert.doesNotMatch(parent, /LINKED FROM:/);
+  const restored = parent.split(/\r?\n/);
+  const taskLine = restored.findIndex((line) => /Finish full v1 draft of blog post!/.test(line));
+  assert.ok(taskLine >= 0);
+  const childLines = [];
+  for (let index = taskLine + 1; index < restored.length; index += 1) {
+    if (restored[index].trim() === "" || /^##\s/.test(restored[index]) || /^\S/.test(restored[index].replace(/^\t/, "x") && restored[index][0] !== "\t" && restored[index][0] !== " ")) {
+      if (!/^\t/.test(restored[index]) && !/^  /.test(restored[index])) break;
+    }
+    if (!/^\t/.test(restored[index]) && !/^  /.test(restored[index])) break;
+    childLines.push(restored[index]);
+  }
+  const direct = childLines.filter((line) => /^\t- /.test(line) || /^  - /.test(line));
+  assert.match(direct[0], /DEPENDS ON:/);
+  assert.match(direct[1], /LINKS:.*\^keep/);
 });

@@ -346,7 +346,9 @@ destinations are areas and open projects only. Open child note hides
 `Ctrl+Shift+Alt+N` is a custom vault binding. On `^prj` it reverses the
 conversion. Both directions preserve dates, dependencies, and children;
 promotion offers successors and consumes live Today links, linking/stamping
-only selected successors. History and prose links retarget to `^prj`. See
+only selected successors. An authored LINKS line travels with `^prj`; generated
+BLOCKS and LINKED FROM mirrors are dropped and regenerated, never copied into
+Notes. History and prose links retarget to `^prj`. See
 [Projects](https://bobs-org.github.io/projects/).
 
 Bold drawers become matching headings and reverse to `- **Title**`; plain

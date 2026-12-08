@@ -341,8 +341,8 @@ const PICKER_PROBE = `(() => {
     selectedIndex: picker ? picker.selectedIndex : null,
     visibleItemCount: Array.isArray(picker && picker.visibleItems) ? picker.visibleItems.length : null,
     mintConfirmKeyEvents: Array.isArray(window.__mintConfirmKeyEvents) ? window.__mintConfirmKeyEvents.slice(-8) : [],
-    subtitle: picker && picker.stage === "blockid" && picker.options && typeof picker.options.getSubtitle === "function"
-      ? String(picker.options.getSubtitle() || "")
+    subtitle: picker && picker.stage === "blockid" && picker.subtitleEl
+      ? String(picker.subtitleEl.textContent || "")
       : "",
     editorValue: editor && editor.getValue ? editor.getValue() : "",
     titles: Array.isArray(picker && picker.items)

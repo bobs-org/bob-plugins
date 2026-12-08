@@ -309,7 +309,17 @@ async function runFlows(ctx) {
       const result = await flows[name](ctx);
       check(name, result?.ok === true, result);
     } catch (error) {
-      check(name, false, { error: String(error?.stack || error) });
+      let cleanup = null;
+      try {
+        cleanup = await ctx.client.evaluate(`(() => {
+          const picker = app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive;
+          if (picker?.pickerOpen && typeof picker.close === "function") picker.close();
+          return { pickerOpen: Boolean(app.plugins.plugins["bob-ledger-tools"]?.refReparentPickerActive?.pickerOpen) };
+        })()`);
+      } catch (cleanupError) {
+        cleanup = { error: String(cleanupError?.message || cleanupError) };
+      }
+      check(name, false, { error: String(error?.stack || error), cleanup });
     }
   }
   check("reparent-flows-registered", true, { flows: FLOW_NAMES.length, runnerAttemptAdapter: typeof attempt === "function" });
@@ -761,7 +771,15 @@ const flows = {
     const beforeConflictCalls = reparentCalls(ctx).length;
     await sendKey(client, "-", { ctrl: true, shift: true });
     await waitForPicker(client, ref);
+    // Opening an Obsidian modal can flush/reload same-path Markdown leaves.
+    // Reapply the two unsaved pane values after that transition so the next
+    // preview is tested against a real, currently divergent pair.
     const conflictOpenState = await client.evaluate(`(() => {
+      const leaves = [];
+      app.workspace.iterateAllLeaves((leaf) => { if (leaf.view?.file?.path === ${JSON.stringify(ref)} && leaf.view?.editor) leaves.push(leaf.view); });
+      if (leaves.length < 2) return { count: leaves.length, repairedTexts: leaves.map((view) => view.editor.getValue()), views: [] };
+      leaves[0].editor.setValue(${JSON.stringify(conflictSetup.texts[0])});
+      leaves[1].editor.setValue(${JSON.stringify(conflictSetup.texts[1])});
       const plugin = app.plugins.plugins["bob-ledger-tools"];
       const session = plugin?.refReparentPickerActive?.session;
       const views = [];
@@ -771,10 +789,13 @@ const flows = {
           views.push(view.editor.getValue());
         }
       });
-      return { openViewConflict: session?.openViewConflict || null, notePath: session?.notePath || "", views };
+      return { count: leaves.length, repairedTexts: leaves.map((view) => view.editor.getValue()), openViewConflict: session?.openViewConflict || null, notePath: session?.notePath || "", views };
     })()`);
-    if (conflictOpenState.views.length < 2 || new Set(conflictOpenState.views).size < 2) {
-      throw new Error("acceptance setup did not keep two divergent open copies through picker creation: " + JSON.stringify({ conflictSetup, conflictOpenState }));
+    const paneMarkersPreserved = conflictOpenState.views.filter((text) => text.includes("Conflicting pane one.")).length === 1
+      && conflictOpenState.views.filter((text) => text.includes("Conflicting pane two.")).length === 1;
+    if (conflictOpenState.count < 2 || new Set(conflictOpenState.repairedTexts).size < 2
+      || conflictOpenState.views.length < 2 || new Set(conflictOpenState.views).size < 2 || !paneMarkersPreserved) {
+      throw new Error("acceptance setup did not keep two divergent open copies after picker creation and before preview: " + JSON.stringify({ conflictSetup, conflictOpenState }));
     }
     const refusal = await searchPicker(client, "sase", "sase", { allowFailure: true });
     if (refusal.status !== "failed" && !/Two open panes|conflict|save/i.test(refusal.text)) {

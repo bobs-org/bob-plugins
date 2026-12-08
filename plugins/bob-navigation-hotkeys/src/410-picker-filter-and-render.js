@@ -617,9 +617,14 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
     const idDisplay = item.id || "id";
     // Confirmation appends the trailing `^id` block target and replaces an
     // existing dependency value with the canonical path-qualified ID.
-    const previewText = existingIdField
-      ? `Appends ^${idDisplay}; replaces [id:: ${existingIdField}] with the canonical ID on: ${taskTitle}`
-      : `Adds [id:: ${idDisplay}] ^${idDisplay} to: ${taskTitle}`;
+    // Mirror-side mint-confirm never writes `[id::]` (that field means the
+    // task is a prerequisite).
+    const previewText =
+      this.blockIdMode === "mint-confirm"
+        ? `Appends ^${idDisplay} to: ${taskTitle}`
+        : existingIdField
+          ? `Appends ^${idDisplay}; replaces [id:: ${existingIdField}] with the canonical ID on: ${taskTitle}`
+          : `Adds [id:: ${idDisplay}] ^${idDisplay} to: ${taskTitle}`;
     textEl.createDiv({
       cls: "bob-cnp-blockid-preview",
       text: previewText,
@@ -764,6 +769,7 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
           linkBlockId: resolved.linkBlockId,
           filePath: this.filePath,
           pendingTargetLine,
+          confirmMintedIds: this.confirmMintedIds,
         },
       );
     if (typeof this.runInboxRoutedCommit === "function") {

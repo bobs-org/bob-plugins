@@ -784,6 +784,9 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     }
     this.pickerOpen = false;
     this.vaultStageRefreshId = -1;
+    if (typeof this.cancelMintConfirm === "function") {
+      this.cancelMintConfirm();
+    }
     this.clearPendingBatch();
     // Review-walk auto-advance (nav-gestures): normal commits show their
     // rich card before this close, so settling here lands the walk toast

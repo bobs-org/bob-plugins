@@ -78,6 +78,10 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
       return false;
     }
 
+    if (this.blockIdMode === "mint-confirm" && this.pendingMintConfirm) {
+      return this.confirmMintConfirmBlockId(item);
+    }
+
     if (this.blockIdMode === "batch" && this.pendingBatch) {
       return this.confirmBatchBlockId(item);
     }
@@ -254,7 +258,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         this.filePath,
         this.taskSession,
         dependencyTask,
-        { confirmedBlockId: item.id },
+        { confirmedBlockId: item.id, confirmMintedIds: this.confirmMintedIds },
       );
       if (applied) {
         this.clearPendingBatch();
@@ -318,7 +322,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     return false;
   }
 
-  confirmSingleBlockId(item) {
+  async confirmSingleBlockId(item) {
     const parentValidation = validateDependencyParentForEditor(
       this.editor,
       this.cursor,
@@ -368,6 +372,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         expected: targetLine,
         text: updatedLine,
       },
+      confirmMintedIds: this.confirmMintedIds,
     };
     let armed = false;
     try {
@@ -377,21 +382,6 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         typeof this.runInboxRoutedCommit === "function";
     } catch (error) {
       armed = false;
-    }
-    if (!armed) {
-      const linked = this.plugin.setLocalTaskDependency(
-        this.editor,
-        this.cursor,
-        this.selectedPropertyItem.property.name,
-        depValue,
-        singleConfirmArgs,
-      );
-      if (!linked) {
-        return false;
-      }
-
-      new Notice(`Added ^${item.id} + linked dependency + navigation link`);
-      return true;
     }
     const singleConfirmAction = { label: "add 1 prerequisite" };
     const singleConfirmWrite = async () => {
@@ -409,7 +399,10 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
       new Notice(`Added ^${item.id} + linked dependency + navigation link`);
       return true;
     };
-    return this.runInboxRoutedCommit(singleConfirmAction, singleConfirmWrite);
+    if (armed) {
+      return this.runInboxRoutedCommit(singleConfirmAction, singleConfirmWrite);
+    }
+    return await singleConfirmWrite();
   }
 
   // Execution phase: re-guard the cursor bullet, apply each target's edits,

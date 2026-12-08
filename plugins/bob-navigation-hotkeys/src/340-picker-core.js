@@ -41,6 +41,8 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
     this.pendingVaultSingle = null;
     this.pendingVaultCounted = null;
     this.pendingTieChange = null;
+    this.pendingMintConfirm = null;
+    this.confirmMintedIds = (requests) => this.promptMintedBlockIds(requests);
     this.blockIdMode = "single";
     this.blockIdContext = null;
     this.pendingScheduleReason = null;

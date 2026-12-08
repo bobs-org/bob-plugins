@@ -165,6 +165,7 @@
   "390-picker-roll-write.js",
   "396-quick-roll-preview.js",
   "400-picker-local-task.js",
+  "402-picker-mint-confirm.js",
   "410-picker-filter-and-render.js",
   "420-picker-counted-dependency.js",
   "425-picker-blocks-stage.js",

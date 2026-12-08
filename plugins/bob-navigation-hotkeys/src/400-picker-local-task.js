@@ -595,6 +595,9 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
   // Reserved block IDs chosen earlier in the current batch prompt sequence, so
   // suggestions and validation avoid colliding with them before any write.
   getBlockIdReservedIds() {
+    if (this.blockIdMode === "mint-confirm" && this.pendingMintConfirm) {
+      return this.pendingMintConfirm.reservedIds || new Set();
+    }
     if (this.blockIdMode === "batch" && this.pendingBatch) {
       return this.pendingBatch.reservedIds;
     }
@@ -630,14 +633,18 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       "blocks-source",
       "relation-target",
       "tie-change",
+      "mint-confirm",
     ].includes(options.mode)
       ? options.mode
       : "single";
+    const isMintConfirm = this.blockIdMode === "mint-confirm";
     this.blockIdContext =
-      this.blockIdMode === "batch"
+      this.blockIdMode === "batch" || isMintConfirm
         ? {
             position: Math.max(1, Math.floor(options.position || 1)),
             total: Math.max(1, Math.floor(options.total || 1)),
+            reason: options.reason || null,
+            note: options.note || null,
           }
         : null;
     this.clearLocalTaskMarks();
@@ -655,7 +662,9 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       ? normalizeBulletPropertyValue(legacyRaw)
       : "";
     let suggestedId = "";
-    if (targetContent !== null) {
+    if (isMintConfirm) {
+      suggestedId = normalizeBulletPropertyValue(options.suggestedId || "");
+    } else if (targetContent !== null) {
       if (legacyNormalized) {
         const legacyCheck = validateBlockIdCandidate(
           legacyNormalized,
@@ -684,7 +693,7 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       }
     }
     const isLast =
-      this.blockIdMode !== "batch" ||
+      (this.blockIdMode !== "batch" && this.blockIdMode !== "mint-confirm") ||
       this.blockIdContext.position >= this.blockIdContext.total;
     const isMergePrompt =
       this.blockIdMode === "relation-target" &&
@@ -711,8 +720,22 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
         counted: this.blockIdMode === "counted-source",
         merge: isMergePrompt,
         move: isMovePrompt,
+        mintConfirm: isMintConfirm,
       }),
       getSubtitle: () => {
+        if (isMintConfirm) {
+          return mintConfirmSubtitle(
+            {
+              reason: this.blockIdContext.reason,
+              line: task.line,
+              path: task.path,
+              note: this.blockIdContext.note,
+            },
+            this.blockIdContext.position,
+            this.blockIdContext.total,
+            this.filePath,
+          );
+        }
         if (isMovePrompt) {
           const pending = this.pendingRelation;
           const total = pending && pending.move && Number.isInteger(pending.move.total)

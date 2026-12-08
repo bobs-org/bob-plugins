@@ -1052,6 +1052,13 @@ test("counted vault add loads each source's existing links", async () => {
   });
   const editor = new TransactionEditor(ownerNote, { line: 0, ch: 0 });
   const modal = stubModal(plugin, editor, "Tasks.md", 0);
+  modal.selectedPropertyItem = {
+    property: { name: "dependsOn", values: "local_task_id" },
+  };
+  modal.resultsEl = {};
+  modal.inputEl = { value: "", select: () => {} };
+  modal.renderAll = () => {};
+  modal.renderResults = () => {};
   modal.taskSession = {
     valid: true,
     targets: [
@@ -1059,7 +1066,17 @@ test("counted vault add loads each source's existing links", async () => {
       { line: 2, rawLine: "- [ ] #task Second ^second" },
     ],
   };
-  const applied = await modal.applyVaultCountedDependencyRef({
+  let release;
+  const shown = new Promise((resolve) => {
+    release = resolve;
+  });
+  const originalPrompt = modal.promptMintedBlockIds.bind(modal);
+  modal.promptMintedBlockIds = (requests) => {
+    const pending = originalPrompt(requests);
+    release();
+    return pending;
+  };
+  const appliedP = modal.applyVaultCountedDependencyRef({
     path: "Tasks.md",
     line: 3,
     rawLine: "- [ ] #task Target ^target",
@@ -1067,6 +1084,24 @@ test("counted vault add loads each source's existing links", async () => {
     existingIdField: null,
     blockId: "target",
   });
+  let timer;
+  try {
+    await Promise.race([
+      shown,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("mint-confirm was never shown")),
+          2000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  assert.equal(modal.blockIdMode, "mint-confirm");
+  assert.ok(modal.inputEl.value);
+  modal.confirmBlockId({ valid: true, id: modal.inputEl.value });
+  const applied = await appliedP;
   assert.equal(applied, true);
   assert.equal(editor.undoGroups, 1);
   const lines = editor.content.split("\n");
@@ -1164,7 +1199,7 @@ test("confirmSingleBlockId folds the target id into one transaction", async () =
       line: targetLine,
       rawLine: "- [ ] #task Target",
     };
-    const linked = modal.confirmSingleBlockId({ id: "b" });
+    const linked = await modal.confirmSingleBlockId({ id: "b" });
     assert.equal(linked, true);
     assert.equal(editor.undoGroups, 1);
     assert.match(editor.content, /- \[ \] #task Target \[id:: Tasks__b\] \^b/);

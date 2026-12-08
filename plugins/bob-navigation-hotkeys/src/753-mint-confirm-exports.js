@@ -14,4 +14,11 @@ Object.assign(module.exports.helpers, {
   collectDependencyMintRequests,
   mintConfirmDependencyPlans,
   mintConfirmBlocksPlans,
+  mintConfirmSubtitle,
+  mintConfirmDisplayText,
+  resolvePickerMintConfirmFn,
+  isMintConfirmCancelled,
+  mintConfirmCountedPlan,
+  confirmCountedLocalTaskMint,
+  confirmLocalLinkMint,
 });

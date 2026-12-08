@@ -129,6 +129,8 @@ function getBulletPropertyBlockIdHints(options = {}) {
   let label = "Create & link";
   if (options.batch) {
     label = options.last ? "Apply all" : "Next";
+  } else if (options.mintConfirm) {
+    label = options.last ? "Accept" : "Next";
   } else if (options.merge) {
     label = options.last ? "Create & merge" : "Next";
   } else if (options.move) {

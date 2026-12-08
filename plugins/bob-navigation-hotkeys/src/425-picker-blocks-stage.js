@@ -454,8 +454,12 @@ class BulletPropertyPickerBlocksStageMixin extends FilteredPickerModal {
         add: add.map(toRef),
         remove: remove.map(toRef),
         expected,
+        confirmMintedIds: this.confirmMintedIds,
       });
       if (!outcome.ok) {
+        if (isMintConfirmCancelled(outcome)) {
+          return false;
+        }
         if (
           outcome.reason === "changed — reopen" ||
           outcome.reason === "changed"

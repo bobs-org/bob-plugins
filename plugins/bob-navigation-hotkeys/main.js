@@ -38471,6 +38471,8 @@ function getBulletPropertyBlockIdHints(options = {}) {
   let label = "Create & link";
   if (options.batch) {
     label = options.last ? "Apply all" : "Next";
+  } else if (options.mintConfirm) {
+    label = options.last ? "Accept" : "Next";
   } else if (options.merge) {
     label = options.last ? "Create & merge" : "Next";
   } else if (options.move) {
@@ -82103,6 +82105,8 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
     this.pendingVaultSingle = null;
     this.pendingVaultCounted = null;
     this.pendingTieChange = null;
+    this.pendingMintConfirm = null;
+    this.confirmMintedIds = (requests) => this.promptMintedBlockIds(requests);
     this.blockIdMode = "single";
     this.blockIdContext = null;
     this.pendingScheduleReason = null;
@@ -82990,6 +82994,9 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     }
     this.pickerOpen = false;
     this.vaultStageRefreshId = -1;
+    if (typeof this.cancelMintConfirm === "function") {
+      this.cancelMintConfirm();
+    }
     this.clearPendingBatch();
     // Review-walk auto-advance (nav-gestures): normal commits show their
     // rich card before this close, so settling here lands the walk toast
@@ -87970,6 +87977,9 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
   // Reserved block IDs chosen earlier in the current batch prompt sequence, so
   // suggestions and validation avoid colliding with them before any write.
   getBlockIdReservedIds() {
+    if (this.blockIdMode === "mint-confirm" && this.pendingMintConfirm) {
+      return this.pendingMintConfirm.reservedIds || new Set();
+    }
     if (this.blockIdMode === "batch" && this.pendingBatch) {
       return this.pendingBatch.reservedIds;
     }
@@ -88005,14 +88015,18 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       "blocks-source",
       "relation-target",
       "tie-change",
+      "mint-confirm",
     ].includes(options.mode)
       ? options.mode
       : "single";
+    const isMintConfirm = this.blockIdMode === "mint-confirm";
     this.blockIdContext =
-      this.blockIdMode === "batch"
+      this.blockIdMode === "batch" || isMintConfirm
         ? {
             position: Math.max(1, Math.floor(options.position || 1)),
             total: Math.max(1, Math.floor(options.total || 1)),
+            reason: options.reason || null,
+            note: options.note || null,
           }
         : null;
     this.clearLocalTaskMarks();
@@ -88030,7 +88044,9 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       ? normalizeBulletPropertyValue(legacyRaw)
       : "";
     let suggestedId = "";
-    if (targetContent !== null) {
+    if (isMintConfirm) {
+      suggestedId = normalizeBulletPropertyValue(options.suggestedId || "");
+    } else if (targetContent !== null) {
       if (legacyNormalized) {
         const legacyCheck = validateBlockIdCandidate(
           legacyNormalized,
@@ -88059,7 +88075,7 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       }
     }
     const isLast =
-      this.blockIdMode !== "batch" ||
+      (this.blockIdMode !== "batch" && this.blockIdMode !== "mint-confirm") ||
       this.blockIdContext.position >= this.blockIdContext.total;
     const isMergePrompt =
       this.blockIdMode === "relation-target" &&
@@ -88086,8 +88102,22 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
         counted: this.blockIdMode === "counted-source",
         merge: isMergePrompt,
         move: isMovePrompt,
+        mintConfirm: isMintConfirm,
       }),
       getSubtitle: () => {
+        if (isMintConfirm) {
+          return mintConfirmSubtitle(
+            {
+              reason: this.blockIdContext.reason,
+              line: task.line,
+              path: task.path,
+              note: this.blockIdContext.note,
+            },
+            this.blockIdContext.position,
+            this.blockIdContext.total,
+            this.filePath,
+          );
+        }
         if (isMovePrompt) {
           const pending = this.pendingRelation;
           const total = pending && pending.move && Number.isInteger(pending.move.total)
@@ -88130,6 +88160,285 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
     }
   }
 
+}
+// ---- src/402-picker-mint-confirm.js ----
+// Mint-confirm picker stage (phase bob-cli-vu.2).
+// Interactive Depends-On / Blocks (and later relation) commits ask before
+// appending a ^block-id to an existing task. The New block ID stage is
+// pre-filled with the SB mint; ↵ accepts; Esc/q/Ctrl+[ / modal close
+// cancel the whole gesture with nothing written.
+function mintConfirmSubtitle(request, position, total, ownerPath) {
+  const glyph =
+    request && request.reason === "relation"
+      ? "\ud83e\udea2 LINKED FROM"
+      : "\ud83e\uddf1 BLOCKS";
+  const line = Number.isInteger(request && request.line)
+    ? request.line + 1
+    : 1;
+  const path = normalizeVaultRelativePath(
+    (request && (request.path || request.note)) || "",
+  );
+  const owner = normalizeVaultRelativePath(ownerPath || "");
+  const sameNote = Boolean(path && owner && path === owner);
+  const noteName =
+    typeof getVaultPathBasenameWithoutExtension === "function"
+      ? getVaultPathBasenameWithoutExtension(path)
+      : path.replace(/\.md$/i, "").split("/").pop();
+  const loc =
+    sameNote || !path
+      ? `line ${line}`
+      : `${noteName || path} \u00b7 line ${line}`;
+  const prefix =
+    Number(total) > 1
+      ? `ID ${Math.max(1, Math.floor(Number(position) || 1))} of ${Math.floor(Number(total))} \u00b7 `
+      : "";
+  return `${prefix}Name this task for its ${glyph} link \u00b7 ${loc}`;
+}
+
+function mintConfirmDisplayText(rawLine) {
+  if (typeof blocksDependentDescription === "function") {
+    return blocksDependentDescription(rawLine) || String(rawLine || "");
+  }
+  return String(rawLine || "");
+}
+
+function resolvePickerMintConfirmFn(plugin, options) {
+  if (options && typeof options.confirmMintedIds === "function") {
+    return options.confirmMintedIds;
+  }
+  const picker = plugin && plugin.activeBulletPropertyPicker;
+  if (picker && typeof picker.confirmMintedIds === "function") {
+    return picker.confirmMintedIds;
+  }
+  return undefined;
+}
+
+function isMintConfirmCancelled(outcome) {
+  return Boolean(
+    outcome && outcome.ok === false && outcome.reason === "block-id-cancelled",
+  );
+}
+
+async function mintConfirmCountedPlan(plan, confirmMintedIds, replan) {
+  const requests =
+    plan && Array.isArray(plan.mintedDependents) ? plan.mintedDependents : [];
+  if (!requests.length) return { ok: true, plan };
+  if (typeof confirmMintedIds !== "function") return { ok: true, plan };
+  const decided = await runMintConfirmCallback(requests, confirmMintedIds);
+  if (decided.status === "cancelled") {
+    return { ok: false, result: mintConfirmCancelledResult() };
+  }
+  if (decided.status !== "confirmed") {
+    return { ok: false, result: mintConfirmStaleResult() };
+  }
+  let next;
+  try {
+    next = replan(decided.overrides);
+  } catch (_error) {
+    return { ok: false, result: mintConfirmStaleResult() };
+  }
+  if (!next || next.valid !== true) {
+    return { ok: false, result: mintConfirmStaleResult() };
+  }
+  if (Array.isArray(next.mintedDependents) && next.mintedDependents.length > 0) {
+    return { ok: false, result: mintConfirmStaleResult() };
+  }
+  return { ok: true, plan: next };
+}
+
+async function confirmCountedLocalTaskMint(plugin, plan, options, replan) {
+  const confirmFn = resolvePickerMintConfirmFn(plugin, options);
+  const result = await mintConfirmCountedPlan(plan, confirmFn, replan);
+  if (result.ok) return result;
+  if (isMintConfirmCancelled(result.result)) {
+    return { ok: false, cancelled: true, plan };
+  }
+  return {
+    ok: false,
+    cancelled: false,
+    notice: (result.result && result.result.notice) || "changed — reopen",
+    plan,
+  };
+}
+
+async function confirmLocalLinkMint(plugin, plan, options, ctx) {
+  const confirmFn = resolvePickerMintConfirmFn(plugin, options);
+  if (!plan || !plan.mintedDependent || typeof confirmFn !== "function") {
+    return { ok: true, plan };
+  }
+  const mc = await mintConfirmDependencyPlans({
+    plan,
+    confirmMintedIds: confirmFn,
+    ctx,
+  });
+  if (mc.ok) return { ok: true, plan: mc.plan };
+  if (isMintConfirmCancelled(mc.result)) {
+    return { ok: false, cancelled: true };
+  }
+  return {
+    ok: false,
+    cancelled: false,
+    notice:
+      (mc.result && mc.result.notice) ||
+      dependencyPlanFailureNotice(
+        (mc.result && mc.result.reason) || "update",
+        "add",
+      ),
+  };
+}
+
+class BulletPropertyPickerMintConfirmMixin extends FilteredPickerModal {
+  promptMintedBlockIds(requests) {
+    const list = (Array.isArray(requests) ? requests : []).filter(
+      (entry) => entry && entry.key && entry.suggestedId,
+    );
+    if (list.length === 0) {
+      return Promise.resolve(new Map());
+    }
+    this.cancelMintConfirm();
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        this.pendingMintConfirm = null;
+        resolve(value);
+      };
+      const reservedIds = this.collectMintConfirmSharedReservations();
+      this.pendingMintConfirm = {
+        requests: list,
+        index: 0,
+        overrides: new Map(),
+        reservedIds,
+        finish,
+      };
+      this.showMintConfirmCurrent();
+    });
+  }
+
+  collectMintConfirmSharedReservations() {
+    const reserved = new Set();
+    const addAll = (value) => {
+      if (!(value instanceof Set)) return;
+      for (const id of value) {
+        const normalized = normalizeBulletPropertyValue(id);
+        if (normalized) reserved.add(normalized);
+      }
+    };
+    addAll(this.pendingBatch && this.pendingBatch.reservedIds);
+    addAll(this.pendingVaultSingle && this.pendingVaultSingle.reservedIds);
+    addAll(this.pendingVaultCounted && this.pendingVaultCounted.reservedIds);
+    addAll(this.pendingBlocks && this.pendingBlocks.reservedIds);
+    addAll(this.pendingRelation && this.pendingRelation.reservedIds);
+    addAll(this.pendingTieChange && this.pendingTieChange.reservedIds);
+    addAll(this.pendingCountedDependency && this.pendingCountedDependency.reservedIds);
+    return reserved;
+  }
+
+  showMintConfirmCurrent() {
+    const pending = this.pendingMintConfirm;
+    if (!pending || !Array.isArray(pending.requests)) {
+      return false;
+    }
+    const request = pending.requests[pending.index];
+    if (!request) {
+      return false;
+    }
+    const used = new Set(pending.reservedIds || []);
+    const content = this.mintConfirmNoteContent(request);
+    if (typeof content === "string") {
+      for (const match of String(content).matchAll(
+        /\^([A-Za-z0-9-]+)(?=\s|$)/g,
+      )) {
+        used.add(match[1]);
+      }
+    }
+    let suggestedId = normalizeBulletPropertyValue(request.suggestedId || "");
+    const collision =
+      !suggestedId ||
+      used.has(suggestedId) ||
+      (typeof content === "string" &&
+        typeof validateBlockIdCandidate === "function" &&
+        !validateBlockIdCandidate(suggestedId, content, {
+          reservedIds: pending.reservedIds,
+        }).valid);
+    if (collision && typeof mintDependentBlockId === "function") {
+      suggestedId = mintDependentBlockId(request.rawLine, used);
+    }
+    const task = {
+      path: request.path,
+      line: request.line,
+      rawLine: request.rawLine,
+      displayText: mintConfirmDisplayText(request.rawLine),
+      existingIdField: null,
+    };
+    this.showBlockIdStage(task, {
+      mode: "mint-confirm",
+      suggestedId,
+      position: pending.index + 1,
+      total: pending.requests.length,
+      reason: request.reason,
+      note: request.note || request.path,
+    });
+    return false;
+  }
+
+  mintConfirmNoteContent(request) {
+    const path = normalizeVaultRelativePath((request && request.path) || "");
+    const owner = normalizeVaultRelativePath(this.filePath || "");
+    if (path && owner && path === owner && typeof this.getEditorContent === "function") {
+      return this.getEditorContent();
+    }
+    if (
+      path &&
+      this.vaultStage &&
+      this.vaultStage.files instanceof Map &&
+      this.vaultStage.files.has(path)
+    ) {
+      return String(this.vaultStage.files.get(path) || "");
+    }
+    if (typeof this.getOpenTargetNoteContent === "function") {
+      const openContent = this.getOpenTargetNoteContent(path);
+      if (typeof openContent === "string") return openContent;
+    }
+    return typeof this.getEditorContent === "function"
+      ? this.getEditorContent()
+      : "";
+  }
+
+  confirmMintConfirmBlockId(item) {
+    const pending = this.pendingMintConfirm;
+    if (!pending || !item || !item.valid) {
+      return false;
+    }
+    const request = pending.requests[pending.index];
+    if (!request) {
+      return false;
+    }
+    const id = normalizeBulletPropertyValue(item.id);
+    if (!id) {
+      return false;
+    }
+    pending.overrides.set(request.key, id);
+    pending.reservedIds.add(id);
+    pending.index += 1;
+    if (pending.index >= pending.requests.length) {
+      const overrides = pending.overrides;
+      pending.finish(overrides);
+      return false;
+    }
+    this.showMintConfirmCurrent();
+    return false;
+  }
+
+  cancelMintConfirm() {
+    const pending = this.pendingMintConfirm;
+    if (!pending || typeof pending.finish !== "function") {
+      this.pendingMintConfirm = null;
+      return;
+    }
+    pending.finish(null);
+  }
 }
 // ---- src/410-picker-filter-and-render.js ----
 class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
@@ -88751,9 +89060,14 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
     const idDisplay = item.id || "id";
     // Confirmation appends the trailing `^id` block target and replaces an
     // existing dependency value with the canonical path-qualified ID.
-    const previewText = existingIdField
-      ? `Appends ^${idDisplay}; replaces [id:: ${existingIdField}] with the canonical ID on: ${taskTitle}`
-      : `Adds [id:: ${idDisplay}] ^${idDisplay} to: ${taskTitle}`;
+    // Mirror-side mint-confirm never writes `[id::]` (that field means the
+    // task is a prerequisite).
+    const previewText =
+      this.blockIdMode === "mint-confirm"
+        ? `Appends ^${idDisplay} to: ${taskTitle}`
+        : existingIdField
+          ? `Appends ^${idDisplay}; replaces [id:: ${existingIdField}] with the canonical ID on: ${taskTitle}`
+          : `Adds [id:: ${idDisplay}] ^${idDisplay} to: ${taskTitle}`;
     textEl.createDiv({
       cls: "bob-cnp-blockid-preview",
       text: previewText,
@@ -88898,6 +89212,7 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
           linkBlockId: resolved.linkBlockId,
           filePath: this.filePath,
           pendingTargetLine,
+          confirmMintedIds: this.confirmMintedIds,
         },
       );
     if (typeof this.runInboxRoutedCommit === "function") {
@@ -90368,8 +90683,12 @@ class BulletPropertyPickerBlocksStageMixin extends FilteredPickerModal {
         add: add.map(toRef),
         remove: remove.map(toRef),
         expected,
+        confirmMintedIds: this.confirmMintedIds,
       });
       if (!outcome.ok) {
+        if (isMintConfirmCancelled(outcome)) {
+          return false;
+        }
         if (
           outcome.reason === "changed — reopen" ||
           outcome.reason === "changed"
@@ -97265,6 +97584,10 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
       return false;
     }
 
+    if (this.blockIdMode === "mint-confirm" && this.pendingMintConfirm) {
+      return this.confirmMintConfirmBlockId(item);
+    }
+
     if (this.blockIdMode === "batch" && this.pendingBatch) {
       return this.confirmBatchBlockId(item);
     }
@@ -97441,7 +97764,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         this.filePath,
         this.taskSession,
         dependencyTask,
-        { confirmedBlockId: item.id },
+        { confirmedBlockId: item.id, confirmMintedIds: this.confirmMintedIds },
       );
       if (applied) {
         this.clearPendingBatch();
@@ -97505,7 +97828,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     return false;
   }
 
-  confirmSingleBlockId(item) {
+  async confirmSingleBlockId(item) {
     const parentValidation = validateDependencyParentForEditor(
       this.editor,
       this.cursor,
@@ -97555,6 +97878,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         expected: targetLine,
         text: updatedLine,
       },
+      confirmMintedIds: this.confirmMintedIds,
     };
     let armed = false;
     try {
@@ -97564,21 +97888,6 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         typeof this.runInboxRoutedCommit === "function";
     } catch (error) {
       armed = false;
-    }
-    if (!armed) {
-      const linked = this.plugin.setLocalTaskDependency(
-        this.editor,
-        this.cursor,
-        this.selectedPropertyItem.property.name,
-        depValue,
-        singleConfirmArgs,
-      );
-      if (!linked) {
-        return false;
-      }
-
-      new Notice(`Added ^${item.id} + linked dependency + navigation link`);
-      return true;
     }
     const singleConfirmAction = { label: "add 1 prerequisite" };
     const singleConfirmWrite = async () => {
@@ -97596,7 +97905,10 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
       new Notice(`Added ^${item.id} + linked dependency + navigation link`);
       return true;
     };
-    return this.runInboxRoutedCommit(singleConfirmAction, singleConfirmWrite);
+    if (armed) {
+      return this.runInboxRoutedCommit(singleConfirmAction, singleConfirmWrite);
+    }
+    return await singleConfirmWrite();
   }
 
   // Execution phase: re-guard the cursor bullet, apply each target's edits,
@@ -98434,8 +98746,12 @@ class BulletPropertyPickerVaultCommitMixin extends FilteredPickerModal {
         parentLine: this.cursor.line,
         add: addRefs,
         remove: removeRefs,
+        confirmMintedIds: this.confirmMintedIds,
       });
       if (!outcome.ok) {
+        if (isMintConfirmCancelled(outcome)) {
+          return false;
+        }
         // A stale write refuses and reopens the stage fresh, exactly like the
         // same-note `executeDependencyBatch` (§6.4). `applyDependencyEdit`
         // already showed `changed — reopen`, so only reopen here.
@@ -100108,9 +100424,13 @@ async function tieCommitChord(picker, to) {
     outcome = await picker.plugin.applyTieChange(refs.owner, refs.other, to, {
       promptBlockId: null,
       expected: tieChordExpectedSnapshots(picker, item, refs),
+      confirmMintedIds: picker.confirmMintedIds,
     });
   } catch (_error) {
     new Notice("Could not update the tie");
+    return true;
+  }
+  if (isMintConfirmCancelled(outcome)) {
     return true;
   }
   if (!outcome) {
@@ -101187,6 +101507,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerProjectCancelMixin,
   BulletPropertyPickerRollWriteMixin,
   BulletPropertyPickerLocalTaskMixin,
+  BulletPropertyPickerMintConfirmMixin,
   BulletPropertyPickerFilterRenderMixin,
   BulletPropertyPickerCountedDependencyMixin,
   BulletPropertyPickerBlocksStageMixin,
@@ -122399,6 +122720,13 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           plan = relaned;
         }
       }
+      const countedMint = await confirmCountedLocalTaskMint(this, plan, options, (overrides) =>
+        planCountedLocalTaskDependency(writeContext.content, session, dependencyTask, filePath, {
+          ...countedOptions, dependentBlockIds: overrides, recovery: countedRecovery,
+          ...(countedSubtreePrep && countedSubtreePrep.lanes.length > 0 ? { subtreeLaneStatuses: countedSubtreePrep.lanes } : {}),
+        }));
+      if (!countedMint.ok) { if (!countedMint.cancelled) new Notice(countedMint.notice); return false; }
+      plan = countedMint.plan;
       countedPomodoroPrep = await prepareDependencyPomodoroCleanup(
         (opts) => this.readDeferredPomodoroSnapshot(this.app, opts),
         plan.pomodoroTargets || [],
@@ -129609,9 +129937,13 @@ async function confirmTieChangeBlockId(picker, item) {
       expected: pending.expected,
       editor: picker.editor,
       editorPath: picker.filePath,
+      confirmMintedIds: picker.confirmMintedIds,
     });
   } catch (_error) {
     new Notice("Could not update the tie");
+    return false;
+  }
+  if (isMintConfirmCancelled(outcome)) {
     return false;
   }
   if (!outcome || outcome.ok !== true) {
@@ -131001,56 +131333,77 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       new Notice(dependencyPlanFailureNotice(plan.reason, "add"));
       return false;
     }
-    const today = new Date();
-    const pomodoroTargets = dependencyPlanPomodoroTargets(plan);
-    // Freshness stamps the dependent's post-plan line: a same-note
-    // prerequisite above it can gain a BLOCKS line and shift it. Stamping
-    // changes no line count, so it goes before the Pomodoro fold.
-    const stampedContent =
-      plan.changed && Number.isInteger(plan.parentLineNext)
-        ? this.stampDependencyParentLine(
-            plan.nextContent,
-            plan.parentLineNext,
-            undefined,
-            undefined,
-          )
-        : plan.nextContent;
-    const folded = this.foldLocalDependencyPomodoroCleanup(
-      stampedContent,
-      pomodoroTargets,
-      filePath,
-      today,
-    );
-    const nextContent = folded.content;
-    if (nextContent !== originalContent) {
-      const committed = navApplySettledEditorPostimage(
-        this,
-        cm,
+    const commitPlanned = (livePlan) => {
+      const today = new Date();
+      const pomodoroTargets = dependencyPlanPomodoroTargets(livePlan);
+      const stampedContent =
+        livePlan.changed && Number.isInteger(livePlan.parentLineNext)
+          ? this.stampDependencyParentLine(
+              livePlan.nextContent,
+              livePlan.parentLineNext,
+              undefined,
+              undefined,
+            )
+          : livePlan.nextContent;
+      const folded = this.foldLocalDependencyPomodoroCleanup(
+        stampedContent,
+        pomodoroTargets,
         filePath,
-        originalContent,
-        nextContent,
-        { annotation: BLOCKS_MACHINE_WRITE_ANNOTATION, today },
+        today,
       );
-      if (!committed.ok) {
-        new Notice("Could not update bullet property");
-        return false;
+      const nextContent = folded.content;
+      if (nextContent !== originalContent) {
+        const committed = navApplySettledEditorPostimage(
+          this,
+          cm,
+          filePath,
+          originalContent,
+          nextContent,
+          { annotation: BLOCKS_MACHINE_WRITE_ANNOTATION, today },
+        );
+        if (!committed.ok) {
+          new Notice("Could not update bullet property");
+          return false;
+        }
       }
+      if (typeof this.applyBlocksFollowUps === "function") {
+        void this.applyBlocksFollowUps(livePlan.blocksFollowUps || []);
+      }
+      this.continueLocalTaskDependencyFollowUps({
+        plan: livePlan,
+        filePath,
+        beforeContent: content,
+        committedContent:
+          String(cm.getValue ? cm.getValue() : nextContent) || nextContent,
+        targets: pomodoroTargets,
+        folded,
+        showNotice: options.showNotice,
+        today,
+      });
+      return true;
+    };
+    const confirmFn = resolvePickerMintConfirmFn(this, options);
+    if (plan.mintedDependent && typeof confirmFn === "function") {
+      return (async () => {
+        const mc = await confirmLocalLinkMint(this, plan, options, {
+          content,
+          parentPath: filePath,
+          parentLine: cursor.line,
+          add: [{ path: filePath, blockId: linkBlockId }],
+          remove: [],
+          files: { [filePath]: content },
+          vaultFiles: this.readDependencyVaultFileList(),
+          resolveLinkpath: this.dependencyLinkpathResolver(),
+          blocksLinesEnabled: loadBlocksLinesEnabled(),
+        });
+        if (!mc.ok) {
+          if (!mc.cancelled) new Notice(mc.notice);
+          return false;
+        }
+        return commitPlanned(mc.plan);
+      })();
     }
-    if (typeof this.applyBlocksFollowUps === "function") {
-      void this.applyBlocksFollowUps(plan.blocksFollowUps || []);
-    }
-    this.continueLocalTaskDependencyFollowUps({
-      plan,
-      filePath,
-      beforeContent: content,
-      committedContent:
-        String(cm.getValue ? cm.getValue() : nextContent) || nextContent,
-      targets: pomodoroTargets,
-      folded,
-      showNotice: options.showNotice,
-      today,
-    });
-    return true;
+    return commitPlanned(plan);
   }
 
   // Ctrl+D on the Depends on row (`docs/task-dependencies.md` §7): delete the
@@ -166396,4 +166749,11 @@ Object.assign(module.exports.helpers, {
   collectDependencyMintRequests,
   mintConfirmDependencyPlans,
   mintConfirmBlocksPlans,
+  mintConfirmSubtitle,
+  mintConfirmDisplayText,
+  resolvePickerMintConfirmFn,
+  isMintConfirmCancelled,
+  mintConfirmCountedPlan,
+  confirmCountedLocalTaskMint,
+  confirmLocalLinkMint,
 });

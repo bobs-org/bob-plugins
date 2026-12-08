@@ -553,6 +553,13 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           plan = relaned;
         }
       }
+      const countedMint = await confirmCountedLocalTaskMint(this, plan, options, (overrides) =>
+        planCountedLocalTaskDependency(writeContext.content, session, dependencyTask, filePath, {
+          ...countedOptions, dependentBlockIds: overrides, recovery: countedRecovery,
+          ...(countedSubtreePrep && countedSubtreePrep.lanes.length > 0 ? { subtreeLaneStatuses: countedSubtreePrep.lanes } : {}),
+        }));
+      if (!countedMint.ok) { if (!countedMint.cancelled) new Notice(countedMint.notice); return false; }
+      plan = countedMint.plan;
       countedPomodoroPrep = await prepareDependencyPomodoroCleanup(
         (opts) => this.readDeferredPomodoroSnapshot(this.app, opts),
         plan.pomodoroTargets || [],

@@ -142,56 +142,77 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       new Notice(dependencyPlanFailureNotice(plan.reason, "add"));
       return false;
     }
-    const today = new Date();
-    const pomodoroTargets = dependencyPlanPomodoroTargets(plan);
-    // Freshness stamps the dependent's post-plan line: a same-note
-    // prerequisite above it can gain a BLOCKS line and shift it. Stamping
-    // changes no line count, so it goes before the Pomodoro fold.
-    const stampedContent =
-      plan.changed && Number.isInteger(plan.parentLineNext)
-        ? this.stampDependencyParentLine(
-            plan.nextContent,
-            plan.parentLineNext,
-            undefined,
-            undefined,
-          )
-        : plan.nextContent;
-    const folded = this.foldLocalDependencyPomodoroCleanup(
-      stampedContent,
-      pomodoroTargets,
-      filePath,
-      today,
-    );
-    const nextContent = folded.content;
-    if (nextContent !== originalContent) {
-      const committed = navApplySettledEditorPostimage(
-        this,
-        cm,
+    const commitPlanned = (livePlan) => {
+      const today = new Date();
+      const pomodoroTargets = dependencyPlanPomodoroTargets(livePlan);
+      const stampedContent =
+        livePlan.changed && Number.isInteger(livePlan.parentLineNext)
+          ? this.stampDependencyParentLine(
+              livePlan.nextContent,
+              livePlan.parentLineNext,
+              undefined,
+              undefined,
+            )
+          : livePlan.nextContent;
+      const folded = this.foldLocalDependencyPomodoroCleanup(
+        stampedContent,
+        pomodoroTargets,
         filePath,
-        originalContent,
-        nextContent,
-        { annotation: BLOCKS_MACHINE_WRITE_ANNOTATION, today },
+        today,
       );
-      if (!committed.ok) {
-        new Notice("Could not update bullet property");
-        return false;
+      const nextContent = folded.content;
+      if (nextContent !== originalContent) {
+        const committed = navApplySettledEditorPostimage(
+          this,
+          cm,
+          filePath,
+          originalContent,
+          nextContent,
+          { annotation: BLOCKS_MACHINE_WRITE_ANNOTATION, today },
+        );
+        if (!committed.ok) {
+          new Notice("Could not update bullet property");
+          return false;
+        }
       }
+      if (typeof this.applyBlocksFollowUps === "function") {
+        void this.applyBlocksFollowUps(livePlan.blocksFollowUps || []);
+      }
+      this.continueLocalTaskDependencyFollowUps({
+        plan: livePlan,
+        filePath,
+        beforeContent: content,
+        committedContent:
+          String(cm.getValue ? cm.getValue() : nextContent) || nextContent,
+        targets: pomodoroTargets,
+        folded,
+        showNotice: options.showNotice,
+        today,
+      });
+      return true;
+    };
+    const confirmFn = resolvePickerMintConfirmFn(this, options);
+    if (plan.mintedDependent && typeof confirmFn === "function") {
+      return (async () => {
+        const mc = await confirmLocalLinkMint(this, plan, options, {
+          content,
+          parentPath: filePath,
+          parentLine: cursor.line,
+          add: [{ path: filePath, blockId: linkBlockId }],
+          remove: [],
+          files: { [filePath]: content },
+          vaultFiles: this.readDependencyVaultFileList(),
+          resolveLinkpath: this.dependencyLinkpathResolver(),
+          blocksLinesEnabled: loadBlocksLinesEnabled(),
+        });
+        if (!mc.ok) {
+          if (!mc.cancelled) new Notice(mc.notice);
+          return false;
+        }
+        return commitPlanned(mc.plan);
+      })();
     }
-    if (typeof this.applyBlocksFollowUps === "function") {
-      void this.applyBlocksFollowUps(plan.blocksFollowUps || []);
-    }
-    this.continueLocalTaskDependencyFollowUps({
-      plan,
-      filePath,
-      beforeContent: content,
-      committedContent:
-        String(cm.getValue ? cm.getValue() : nextContent) || nextContent,
-      targets: pomodoroTargets,
-      folded,
-      showNotice: options.showNotice,
-      today,
-    });
-    return true;
+    return commitPlanned(plan);
   }
 
   // Ctrl+D on the Depends on row (`docs/task-dependencies.md` §7): delete the

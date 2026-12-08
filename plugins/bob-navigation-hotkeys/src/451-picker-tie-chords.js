@@ -450,9 +450,13 @@ async function tieCommitChord(picker, to) {
     outcome = await picker.plugin.applyTieChange(refs.owner, refs.other, to, {
       promptBlockId: null,
       expected: tieChordExpectedSnapshots(picker, item, refs),
+      confirmMintedIds: picker.confirmMintedIds,
     });
   } catch (_error) {
     new Notice("Could not update the tie");
+    return true;
+  }
+  if (isMintConfirmCancelled(outcome)) {
     return true;
   }
   if (!outcome) {

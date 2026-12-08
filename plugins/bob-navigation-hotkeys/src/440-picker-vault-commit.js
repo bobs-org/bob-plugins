@@ -344,8 +344,12 @@ class BulletPropertyPickerVaultCommitMixin extends FilteredPickerModal {
         parentLine: this.cursor.line,
         add: addRefs,
         remove: removeRefs,
+        confirmMintedIds: this.confirmMintedIds,
       });
       if (!outcome.ok) {
+        if (isMintConfirmCancelled(outcome)) {
+          return false;
+        }
         // A stale write refuses and reopens the stage fresh, exactly like the
         // same-note `executeDependencyBatch` (§6.4). `applyDependencyEdit`
         // already showed `changed — reopen`, so only reopen here.

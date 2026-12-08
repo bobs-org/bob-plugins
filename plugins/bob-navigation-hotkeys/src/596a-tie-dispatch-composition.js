@@ -208,9 +208,13 @@ async function confirmTieChangeBlockId(picker, item) {
       expected: pending.expected,
       editor: picker.editor,
       editorPath: picker.filePath,
+      confirmMintedIds: picker.confirmMintedIds,
     });
   } catch (_error) {
     new Notice("Could not update the tie");
+    return false;
+  }
+  if (isMintConfirmCancelled(outcome)) {
     return false;
   }
   if (!outcome || outcome.ok !== true) {

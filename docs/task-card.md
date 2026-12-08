@@ -18,7 +18,10 @@ or sets P1 on a task with no priority.
 `bob-navigation-hotkeys:task-card-depends-on`) opens the Depends-On
 stage. `Ctrl+Shift+Alt+B` (command
 `bob-navigation-hotkeys:task-card-blocks`) opens the reverse Blocks
-stage. Both support counted targets. On a Depends-On or BLOCKS line, these
+stage. Both support counted targets. When either gesture would append a
+`^block-id` to an existing task, the New block ID stage opens pre-filled
+with that mint; ↵ writes it in the same transaction and Esc cancels
+with nothing written. On a Depends-On or BLOCKS line, these
 chords open the owning task's stage directly; `Ctrl+Shift+P` on a
 BLOCKS line does the same. In the reverse stage, Enter toggles whether the
 selected dependent waits on the source task.

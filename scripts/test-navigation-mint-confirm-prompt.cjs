@@ -330,6 +330,46 @@ test("setLocalTaskDependencyLink stays synchronous when there is no callback", (
   assert.match(editor.content, /\^[A-Za-z0-9-]+/);
 });
 
+function relationModal(content, direction = "to", extra = {}) {
+  const filePath = extra.filePath || "Tasks.md";
+  const cursorLine = extra.cursorLine || 0;
+  const { plugin, editor, modal, applied } = stubbedModal(content, filePath, cursorLine);
+  const lines = String(content).split(/\r?\n/);
+  modal.relationStage = true;
+  modal.relationStageDirection = direction;
+  modal.vaultStage = extra.vaultStage || {
+    sources: extra.sources || [
+      {
+        path: filePath,
+        line: cursorLine,
+        blockId: extra.sourceBlockId || null,
+        rawLine: lines[cursorLine],
+      },
+    ],
+    files: extra.files || new Map([[filePath, content]]),
+  };
+  plugin.app.workspace.getLeavesOfType = (type) => {
+    if (type !== "markdown") return [];
+    return [{ view: { file: { path: filePath }, editor } }];
+  };
+  return { plugin, editor, modal, applied };
+}
+
+function startRelationMintConfirm(modal, groups) {
+  let release;
+  const shown = new Promise((resolve) => {
+    release = resolve;
+  });
+  const original = modal.promptMintedBlockIds.bind(modal);
+  modal.promptMintedBlockIds = (requests) => {
+    const pending = original(requests);
+    release();
+    return pending;
+  };
+  const write = modal.commitRelationEdit(groups);
+  return { write, shown };
+}
+
 test("mintConfirmSubtitle uses the note name for a cross-note dependent", () => {
   const same = helpers.mintConfirmSubtitle(
     { reason: "blocks", line: 57, path: "sase_blog.md" },
@@ -354,4 +394,232 @@ test("mintConfirmSubtitle uses the note name for a cross-note dependent", () => 
   );
   assert.match(relation, /ID 2 of 3/);
   assert.match(relation, /LINKED FROM/);
+});
+
+test("LG33: Links-to prompts with the source SB mint and names LINKED FROM", async () => {
+  resetNotices();
+  const content = "- [ ] #task Source\n- [ ] #task Target ^target";
+  const { modal, editor, applied } = relationModal(content);
+  const suggested = helpers.mintDependentBlockId(
+    "- [ ] #task Source",
+    new Set(["target"]),
+  );
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [{ path: "Tasks.md", line: 1, blockId: "target", displayText: "Target" }],
+    remove: [],
+    relabel: [],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    assert.equal(modal.inputEl.value, suggested);
+    const last = applied[applied.length - 1];
+    assert.match(last.getSubtitle(), /LINKED FROM/u);
+    assert.equal(editor.content, content);
+  } finally {
+    closeModalQuietly(modal);
+    await write.catch(() => {});
+  }
+});
+
+test("LG34: Links-to ↵ writes LINKS, mint, and mirror in one undo group", async () => {
+  resetNotices();
+  const content = "- [ ] #task Source\n- [ ] #task Target ^target";
+  const { modal, editor } = relationModal(content);
+  const suggested = helpers.mintDependentBlockId(
+    "- [ ] #task Source",
+    new Set(["target"]),
+  );
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [{ path: "Tasks.md", line: 1, blockId: "target", displayText: "Target" }],
+    remove: [],
+    relabel: [],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    assert.equal(modal.inputEl.value, suggested);
+    modal.confirmBlockId({ valid: true, id: suggested });
+    const committed = await write;
+    assert.equal(committed, true);
+    assert.equal(editor.undoGroups, 1);
+    assert.match(editor.content, new RegExp(`\\^${suggested}`));
+    assert.match(editor.content, /🪢 \*\*LINKS:\*\* \[\[#\^target\]\]/);
+    assert.match(editor.content, /🪢 \*\*LINKED FROM:\*\*/);
+    const sourceLine = String(editor.content).split(/\r?\n/)[0];
+    assert.equal(sourceLine.includes("[id::"), false);
+  } finally {
+    closeModalQuietly(modal);
+  }
+});
+
+test("LG35: Links-to Esc writes nothing, including the LINKS edit", async () => {
+  resetNotices();
+  const content = "- [ ] #task Source\n- [ ] #task Target ^target";
+  const { modal, editor } = relationModal(content);
+  const before = notices.length;
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [{ path: "Tasks.md", line: 1, blockId: "target", displayText: "Target" }],
+    remove: [],
+    relabel: [],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    closeModalQuietly(modal);
+    const committed = await write;
+    assert.equal(committed, false);
+    assert.equal(editor.content, content);
+    assert.equal(editor.undoGroups, 0);
+    assert.equal(notices.length, before);
+  } finally {
+    closeModalQuietly(modal);
+  }
+});
+
+test("LG7: Linked-from prompts the picked id-less source", async () => {
+  resetNotices();
+  const content = "- [ ] #task Target ^target\n- [ ] #task Source";
+  const { modal, editor } = relationModal(content, "from", {
+    sources: [
+      {
+        path: "Tasks.md",
+        line: 0,
+        blockId: "target",
+        rawLine: "- [ ] #task Target ^target",
+      },
+    ],
+  });
+  const suggested = helpers.mintDependentBlockId(
+    "- [ ] #task Source",
+    new Set(["target"]),
+  );
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [
+      {
+        path: "Tasks.md",
+        line: 1,
+        blockId: null,
+        displayText: "Source",
+        rawLine: "- [ ] #task Source",
+      },
+    ],
+    remove: [],
+    relabel: [],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    assert.equal(modal.inputEl.value, suggested);
+    modal.confirmBlockId({ valid: true, id: suggested });
+    const committed = await write;
+    assert.equal(committed, true);
+    assert.match(editor.content, new RegExp(`\\^${suggested}`));
+    assert.match(editor.content, /🪢 \*\*LINKS:\*\*/);
+    assert.match(editor.content, /🪢 \*\*LINKED FROM:\*\*/);
+  } finally {
+    closeModalQuietly(modal);
+  }
+});
+
+test("LG12/LG33: counted Links-to asks one source at a time", async () => {
+  resetNotices();
+  const content = [
+    "- [ ] #task First source",
+    "- [ ] #task Second source",
+    "- [ ] #task Target ^target",
+  ].join("\n");
+  const { modal, editor } = relationModal(content, "to", {
+    sources: [
+      { path: "Tasks.md", line: 0, blockId: null, rawLine: "- [ ] #task First source" },
+      { path: "Tasks.md", line: 1, blockId: null, rawLine: "- [ ] #task Second source" },
+    ],
+  });
+  const first = helpers.mintDependentBlockId(
+    "- [ ] #task First source",
+    new Set(["target"]),
+  );
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [{ path: "Tasks.md", line: 2, blockId: "target", displayText: "Target" }],
+    remove: [],
+    relabel: [],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    assert.equal(modal.inputEl.value, first);
+    assert.equal(modal.pendingMintConfirm.requests.length, 2);
+    modal.confirmBlockId({ valid: true, id: first });
+    assert.equal(modal.blockIdMode, "mint-confirm");
+    modal.confirmBlockId({ valid: true, id: modal.inputEl.value });
+    const committed = await write;
+    assert.equal(committed, true);
+    assert.equal(
+      (String(editor.content).match(/🪢 \*\*LINKS:\*\* \[\[#\^target\]\]/g) || []).length,
+      2,
+    );
+  } finally {
+    closeModalQuietly(modal);
+  }
+});
+
+test("LG14: kill switch writes LINKS without mint-confirm or source mint", async () => {
+  resetNotices();
+  const content = "- [ ] #task Source\n- [ ] #task Target ^target";
+  const { plugin, modal, editor } = relationModal(content);
+  const original = plugin.applyRelationEdit.bind(plugin);
+  let confirmCalls = 0;
+  plugin.applyRelationEdit = (args) => {
+    const confirmMintedIds = args.confirmMintedIds;
+    return original({
+      ...args,
+      linkedFromLinesEnabled: false,
+      confirmMintedIds: confirmMintedIds
+        ? async (requests) => {
+            confirmCalls += 1;
+            return confirmMintedIds(requests);
+          }
+        : confirmMintedIds,
+    });
+  };
+  const committed = await modal.commitRelationEdit({
+    add: [{ path: "Tasks.md", line: 1, blockId: "target", displayText: "Target" }],
+    remove: [],
+    relabel: [],
+  });
+  assert.equal(committed, true);
+  assert.equal(confirmCalls, 0);
+  assert.equal(modal.blockIdMode !== "mint-confirm" || !modal.pendingMintConfirm, true);
+  assert.match(editor.content, /🪢 \*\*LINKS:\*\*/);
+  assert.doesNotMatch(editor.content, /LINKED FROM/);
+  assert.equal(String(editor.content).split("\n")[0].includes("^"), false);
+});
+
+test("LG3: labelled relabel through Links-to still prompts the id-less source", async () => {
+  resetNotices();
+  const content = [
+    "- [ ] #task Source",
+    "  - 🪢 **LINKS:** [[#^target]]",
+    "- [ ] #task Target ^target",
+  ].join("\n");
+  const { modal, editor } = relationModal(content);
+  const { write, shown } = startRelationMintConfirm(modal, {
+    add: [],
+    remove: [],
+    relabel: [
+      {
+        path: "Tasks.md",
+        line: 2,
+        blockId: "target",
+        label: "follow-up of",
+        displayText: "Target",
+      },
+    ],
+  });
+  try {
+    await waitForMintConfirm(shown, modal);
+    const id = modal.inputEl.value;
+    modal.confirmBlockId({ valid: true, id });
+    const committed = await write;
+    assert.equal(committed, true);
+    assert.match(editor.content, new RegExp(`\\^${id}`));
+    assert.match(editor.content, /follow-up of \[\[#\^target\]\]/);
+  } finally {
+    closeModalQuietly(modal);
+  }
 });

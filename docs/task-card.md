@@ -30,7 +30,11 @@ selected dependent waits on the source task.
 `bob-navigation-hotkeys:task-card-links`) opens Links to for the task
 under the cursor or a dedicated Task Link's linked task, opening its note
 first. `Ctrl+Shift+Alt+L` (command
-`bob-navigation-hotkeys:task-card-linked-from`) opens Linked from. See
+`bob-navigation-hotkeys:task-card-linked-from`) opens Linked from. When
+either relation gesture would append a `^block-id` to an existing
+source so the LINKED FROM mirror can link back, the New block ID
+stage opens pre-filled with that mint; ↵ writes it in the same
+transaction and Esc cancels with nothing written. See
 [Task relations](task-relations.md). On either relation line,
 `Ctrl+Shift+P`, `Ctrl+Shift+L`, and `Ctrl+Shift+Alt+L` open that task's
 matching stage directly. On a Depends-On or BLOCKS line, the L chords open

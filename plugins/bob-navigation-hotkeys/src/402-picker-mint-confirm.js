@@ -1,8 +1,8 @@
-// Mint-confirm picker stage (phase bob-cli-vu.2).
-// Interactive Depends-On / Blocks (and later relation) commits ask before
-// appending a ^block-id to an existing task. The New block ID stage is
-// pre-filled with the SB mint; ↵ accepts; Esc/q/Ctrl+[ / modal close
-// cancel the whole gesture with nothing written.
+// Mint-confirm picker stage (phases bob-cli-vu.2 / vu.3).
+// Interactive Depends-On, Blocks, and relation commits ask before appending
+// a ^block-id to an existing task. The New block ID stage is pre-filled with
+// the SB mint; ↵ accepts; Esc/q/Ctrl+[ / modal close cancel the whole
+// gesture with nothing written. batch_accept = each: one prompt per task.
 function mintConfirmSubtitle(request, position, total, ownerPath) {
   const glyph =
     request && request.reason === "relation"

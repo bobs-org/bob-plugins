@@ -998,6 +998,23 @@ test("model: Bullet link uses canonical note links and dims duplicate and no-ID 
   assert.equal(noId.bullet.title, "Untitled note");
 });
 
+test("model: no-ID Bullet link is actionable only with naming API support", () => {
+  const base = {
+    filePath: "notes/Notebook.md",
+    markdownPaths: ["notes/Notebook.md", "archive/Notebook.md"],
+    bullet: { state: "no-id", title: "A note", nameable: true },
+  };
+  const actionable = buildCopyCardModel({ ...base, canNameBullet: true });
+  const row = actionable.rows.find((entry) => entry.id === "bullet-link");
+  assert.equal(row.action, "name-then-copy");
+  assert.equal(row.state, "ready");
+  assert.equal(row.value, null);
+  assert.equal(row.preview, "[[notes/Notebook#^…]]");
+  assert.equal(row.reason, "names a block ID first");
+  assert.equal(buildCopyCardModel(base).rows.find((entry) => entry.id === "bullet-link").state, "unavailable");
+  assert.equal(buildCopyCardModel({ ...base, canNameBullet: false }).rows.find((entry) => entry.id === "bullet-link").state, "unavailable");
+});
+
 test("model: ready unlabeled chip keeps byte-exact value and carries copyChip", () => {
   const payload = "run `just check` now ";
   const chipInput = { form: "inline", label: "", text: payload, line: 3, from: 5, to: 9 };

@@ -2587,6 +2587,15 @@
   overflow: hidden;
 }
 
+.bob-copy-card-pending .bob-copy-card-reason {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.bob-copy-card-pending-id {
+  color: var(--text-faint);
+}
+
 .bob-copy-card-reason,
 .bob-copy-card-reason-text {
   color: var(--text-faint);

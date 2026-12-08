@@ -89,6 +89,9 @@ function resolveCopyCardCopyAction(model, row) {
   if (!row) {
     return null;
   }
+  if (row.action === "name-then-copy") {
+    return copyCardKeyAction("name", { rowId: row.id });
+  }
   if (isCopyableCopyCardRow(row)) {
     return copyCardKeyAction("copy", { rowId: row.id });
   }

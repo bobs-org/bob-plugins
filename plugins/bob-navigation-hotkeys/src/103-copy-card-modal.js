@@ -27,6 +27,9 @@ function copyCardRowAriaLabel(row) {
   if (!row) {
     return label;
   }
+  if (row.action === "name-then-copy") {
+    return "Bullet link: names a block ID first, then copies";
+  }
   if (row.state === "ready" || row.state === "collision") {
     const taskScope = row.id === "chip" && row.chipScope === "task"
       ? ", in this task"
@@ -45,6 +48,7 @@ class CopyCardModal extends Modal {
     this.onCopy = typeof settings.onCopy === "function" ? settings.onCopy : null;
     this.onSuccess =
       typeof settings.onSuccess === "function" ? settings.onSuccess : null;
+    this.onName = typeof settings.onName === "function" ? settings.onName : null;
     this.highlightId =
       this.copyCardModel && typeof this.copyCardModel.defaultRowId === "string"
         ? this.copyCardModel.defaultRowId
@@ -230,6 +234,9 @@ class CopyCardModal extends Modal {
       if (row.state === "collision") {
         classes.push("is-collision");
       }
+      if (row.action === "name-then-copy") {
+        classes.push("bob-copy-card-pending");
+      }
       const rowEl = this.rowsEl.createDiv({ cls: classes.join(" ") });
       rowEl.setAttribute("role", "option");
       rowEl.setAttribute("id", copyCardRowDomId(row.id));
@@ -264,6 +271,21 @@ class CopyCardModal extends Modal {
         pathEl.createDiv({
           cls: "bob-copy-card-path-tail",
           text: String(row.previewParts.tail || ""),
+        });
+      } else if (row.action === "name-then-copy") {
+        const pending = valueEl.createDiv({ cls: "bob-copy-card-template" });
+        const preview = String(row.preview || "");
+        const marker = preview.indexOf("^…");
+        if (marker >= 0) {
+          pending.createSpan({ text: preview.slice(0, marker) });
+          pending.createSpan({ cls: "bob-copy-card-pending-id", text: "^…" });
+          pending.createSpan({ text: preview.slice(marker + 2) });
+        } else {
+          pending.textContent = preview;
+        }
+        valueEl.createDiv({
+          cls: "bob-copy-card-reason",
+          text: String(row.reason || "names a block ID first"),
         });
       } else if (row.state === "ready" || row.state === "collision") {
         valueEl.createDiv({
@@ -315,7 +337,7 @@ class CopyCardModal extends Modal {
     const active = this.highlightedRow();
     const label = active ? String(active.label || "row").toLowerCase() : "row";
     const chips = [
-      { keys: ["↵"], label: `copy ${label}` },
+      { keys: ["↵"], label: active && active.action === "name-then-copy" ? "name & copy bullet link" : `copy ${label}` },
       { keys: ["↑↓"], label: "select" },
       { keys: ["esc", "q"], label: "close" },
     ];
@@ -474,6 +496,14 @@ class CopyCardModal extends Modal {
       void this.performCopyCardRow(row);
       return false;
     }
+    if (action.type === "name") {
+      const rows = Array.isArray(this.copyCardModel.rows) ? this.copyCardModel.rows : [];
+      const row = rows.find((entry) => entry && entry.id === action.rowId) || null;
+      if (row) {
+        void this.performNameCopyCardRow(row);
+      }
+      return false;
+    }
     return false;
   }
 
@@ -490,7 +520,26 @@ class CopyCardModal extends Modal {
     if (row.state === "error") {
       return;
     }
+    if (row.action === "name-then-copy") {
+      await this.performNameCopyCardRow(row);
+      return;
+    }
     await this.performCopyCardRow(row);
+  }
+
+  async performNameCopyCardRow(row) {
+    if (!row || row.action !== "name-then-copy" || this.busy || this.settled) {
+      return;
+    }
+    this.settled = true;
+    this.close();
+    try {
+      if (typeof this.onName === "function") {
+        await this.onName(row);
+      }
+    } catch (_error) {
+      // The card is already closed; the owner reports naming failures.
+    }
   }
 
   async performCopyCardRow(row) {

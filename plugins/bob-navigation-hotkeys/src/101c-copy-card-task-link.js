@@ -46,7 +46,11 @@ function copyCardTemplateUsesBlockId(template) {
 }
 
 function isCopyableCopyCardRow(row) {
-  return Boolean(row) && (row.state === "ready" || row.state === "collision");
+  return Boolean(row) && (
+    row.state === "ready" ||
+    row.state === "collision" ||
+    row.action === "name-then-copy"
+  );
 }
 
 function buildCopyCardRow(fields) {
@@ -62,6 +66,7 @@ function buildCopyCardRow(fields) {
     reason: fields.reason || null,
     isPath: fields.isPath === true,
     copyChip: fields.copyChip || null,
+    action: fields.action || null,
     chipScope:
       fields.chipScope === "task" || fields.chipScope === "cursor"
         ? fields.chipScope

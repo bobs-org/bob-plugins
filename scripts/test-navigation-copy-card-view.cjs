@@ -299,7 +299,7 @@ test("render: BULLET divider sits after TASK and before CHIP with full title too
   modal.close();
 });
 
-test("render: no-ID Bullet row is dimmed, announces its nudge, and B never copies", () => {
+test("render: no-ID Bullet fallback is dimmed and B announces its nudge", () => {
   let writes = 0;
   const modal = openCard(
     bryanModel({
@@ -335,6 +335,33 @@ test("render: no-ID Bullet row is dimmed, announces its nudge, and B never copie
   assert.equal(modal.footerCopyLabelEl.textContent, "copy bullet link");
   assert.equal(writes, 0);
   modal.close();
+});
+
+test("render: actionable no-ID Bullet names on B and Enter, with pending preview", async () => {
+  const model = bryanModel({
+    canNameBullet: true,
+    bullet: { state: "no-id", line: 2, title: "A note", nameable: true },
+  });
+  let named = 0;
+  const modal = openCard(model, null, null);
+  modal.onName = async (row) => { named += 1; assert.equal(row.action, "name-then-copy"); };
+  modal.handleCopyCardKey(keyEvent("b"));
+  assert.equal(named, 1);
+  assert.equal(modal.settled, true);
+  modal.close();
+
+  const second = openCard(model);
+  const row = second.rowEls.get("bullet-link");
+  assert.equal(row.attributes["aria-label"], "Bullet link: names a block ID first, then copies");
+  assert.equal(second.footerCopyLabelEl.textContent, "copy path");
+  assert.ok(byClass(row, "bob-copy-card-pending-id").some((el) => el.textContent === "^…"));
+  second.setHighlight("bullet-link");
+  assert.equal(second.footerCopyLabelEl.textContent, "name & copy bullet link");
+  let entered = 0;
+  second.onName = async () => { entered += 1; };
+  second.handleCopyCardKey(keyEvent("Enter"));
+  assert.equal(entered, 1);
+  second.close();
 });
 
 test("render: task-scope CHIP title and ARIA label identify the task", () => {
@@ -932,6 +959,49 @@ test("openCopyCard: task scope follows the task, excludes nested tasks, and degr
   v1.openCopyCard();
   assert.equal(openedModals[0].copyCardModel.rows.find((entry) => entry.id === "chip"), undefined);
   openedModals[0].close();
+});
+
+test("openCopyCard: naming API closes first, names captured line, and copies the canonical link", async () => {
+  const content = "- A bare note bullet";
+  const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];
+  const calls = [];
+  const namingApi = {
+    version: 1,
+    async nameLine(args) {
+      calls.push(args);
+      assert.equal(openedModals[0].isOpen, false);
+      return { state: "named", id: "named-note" };
+    },
+  };
+  const { plugin, editor } = makePluginForGuards({
+    activeFile: { path: "A note.md", extension: "md" },
+    editor: singleCursorEditor(content, selections),
+    plugins: { "block-id-prompt": { api: { blockIdNaming: namingApi } } },
+  });
+  plugin.readDependencyVaultFileList = () => ["A note.md"];
+  const writes = [];
+  const oldNavigator = global.navigator;
+  global.navigator = { clipboard: { writeText: async (value) => writes.push(value) } };
+  notices.length = 0;
+  openedModals.length = 0;
+  try {
+    plugin.openCopyCard();
+    const modal = openedModals[0];
+    const row = modal.copyCardModel.rows.find((entry) => entry.id === "bullet-link");
+    assert.equal(row.action, "name-then-copy");
+    modal.handleCopyCardKey(keyEvent("b"));
+    await nextTurn();
+    await nextTurn();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(
+      { editor: calls[0].editor, file: calls[0].file, line: calls[0].line, expectedText: calls[0].expectedText },
+      { editor, file: { path: "A note.md", extension: "md" }, line: 0, expectedText: content },
+    );
+    assert.deepEqual(writes, ["[[A note#^named-note]]"]);
+    assert.deepEqual(notices, ["Named ^named-note · copied [[A note#^named-note]]"]);
+  } finally {
+    global.navigator = oldNavigator;
+  }
 });
 
 test("openCopyCard: reading view, multiple cursors, and no editor yield no TASK group", () => {

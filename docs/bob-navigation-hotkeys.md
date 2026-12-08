@@ -3,7 +3,7 @@ title: "Bob Navigation Hotkeys"
 description: "Navigate and edit Bob notes with keyboard commands."
 ---
 
-`Cmd+Y` opens [Copy card](copy-card.md): path, link, block ID, bullet link, or template.
+`Cmd+Y` opens [Copy card](copy-card.md): path, link, block ID, bullet link, or template; with Block ID naming enabled, `B` can name a bare note bullet and copy its link.
 
 <!-- BEGIN GENERATED: facts -->
 ## Plugin facts
@@ -749,7 +749,7 @@ This plugin adds no settings tab. It honors the shared bob config file
 
 ## Related
 
-- [Copy card](copy-card.md) — Cmd+Y copies paths, links, block IDs, bullet links, and templates.
+- [Copy card](copy-card.md) — Cmd+Y copies paths, links, block IDs, bullet links, and templates; `B` can name a bare note bullet through Block ID prompt.
 - [Task Card](task-card.md) — property editing controls and scheduling input.
 - [BLOCKS dependency mirrors](blocks-mirrors.md) — reverse dependency rows.
 - [Go to task URI](goto-task-uri.md) — open a note at a searched line.

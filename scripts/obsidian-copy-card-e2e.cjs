@@ -127,9 +127,13 @@ function makeFixture(runRoot) {
     path.join(repoRoot, "plugins", "bob-chips"),
     path.join(vaultDir, ".obsidian", "plugins", "bob-chips"),
   );
+  copyPlugin(
+    path.join(repoRoot, "plugins", "block-id-prompt"),
+    path.join(vaultDir, ".obsidian", "plugins", "block-id-prompt"),
+  );
   fs.writeFileSync(
     path.join(vaultDir, ".obsidian", "community-plugins.json"),
-    JSON.stringify(["bob-navigation-hotkeys", "bob-chips"], null, 2),
+    JSON.stringify(["bob-navigation-hotkeys", "bob-chips", "block-id-prompt"], null, 2),
   );
   fs.writeFileSync(
     path.join(vaultDir, ".obsidian", "app.json"),
@@ -548,6 +552,7 @@ async function runE2e(args) {
     pass: false,
     out: outDir,
   };
+  let namedIdForBytes = null;
   const record = (name, ok, detail) => {
     report.cases.push({ name, ok: Boolean(ok), detail: detail || "" });
     console.log((ok ? "PASS " : "FAIL ") + name + (detail ? " (" + String(detail).slice(0, 240) + ")" : ""));
@@ -652,9 +657,8 @@ async function runE2e(args) {
       taskState: "ready",
       bulletDivider: true,
       bulletTitle: fixture.TASKS.id.noIdBulletTitle,
-      unavailableRows: ["bullet-link"],
     });
-    record("no-id-note-bullet-state", check.ok, check.failures.join("; "));
+    record("no-id-note-bullet-state", Boolean(check.ok && card.rows.some((row) => row.id === "bullet-link" && row.reason === "names a block ID first" && row.value.includes("#^…"))), check.failures.join("; "));
     await capturePair(client, outDir, "no-id-bullet", report);
     await closeCard(client);
 
@@ -803,17 +807,45 @@ async function runE2e(args) {
     record("no-id-I-refuses-and-explains", Boolean(card && card.live.includes("Ctrl+6") && card.rows.some((row) => row.id === "block-id" && row.selected) && refusedClip && refusedClip.ok && refusedClip.value === "copy-card-refusal-sentinel"), JSON.stringify({ live: card && card.live, copied: refusedClip && refusedClip.value }));
     await closeCard(client);
 
-    await writeClipboard(client, "copy-card-bullet-refusal-sentinel");
+    await writeClipboard(client, "copy-card-bullet-cancel-sentinel");
     await openCardAt(client, fixture.TASKS.id.noIdBulletTitle, true);
     await dispatchKey(client, { key: "b" });
-    card = await waitFor(client, cardProbeExpression(), (state) => state && state.open && /Ctrl\+6/.test(state.live), "refused no-ID Bullet link");
-    const refusedBulletClip = await readClipboard(client);
-    record("no-id-B-refuses-and-explains", Boolean(
-      card &&
-      card.rows.some((row) => row.id === "bullet-link" && row.selected && row.state === "unavailable") &&
-      refusedBulletClip && refusedBulletClip.ok && refusedBulletClip.value === "copy-card-bullet-refusal-sentinel",
-    ), JSON.stringify({ live: card && card.live, copied: refusedBulletClip && refusedBulletClip.value }));
-    await closeCard(client);
+    await waitFor(client, cardProbeExpression(), (state) => !state || !state.open, "card closes before Block ID prompt");
+    let prompt = await waitFor(client,
+      "(() => { const doc=" + appDocProbe() + "; const modal=Array.from(doc.querySelectorAll('.modal')).find(el=>/^Block ID/.test((el.querySelector('h2')||{}).textContent||'')); const input=modal&&modal.querySelector('input'); return modal&&input?{open:true,value:input.value}:null; })()",
+      (value) => value && value.open && value.value,
+      "pre-filled Block ID prompt",
+    );
+    await dispatchKey(client, { key: "Escape" });
+    await sleep(100);
+    const cancelText = await client.evaluate("(() => window.app.workspace.activeLeaf.view.editor.getValue())()");
+    const cancelClip = await readClipboard(client);
+    record("name-and-copy-Esc-cancels-without-write", Boolean(
+      cancelText.includes(fixture.TASKS.id.noIdBulletTitle) &&
+      !cancelText.includes("^" + prompt.value) &&
+      cancelClip && cancelClip.ok && cancelClip.value === "copy-card-bullet-cancel-sentinel",
+    ), JSON.stringify({ suggestion: prompt.value, copied: cancelClip && cancelClip.value }));
+
+    await writeClipboard(client, "copy-card-bullet-name-sentinel");
+    await openCardAt(client, fixture.TASKS.id.noIdBulletTitle, true);
+    await dispatchKey(client, { key: "b" });
+    prompt = await waitFor(client,
+      "(() => { const doc=" + appDocProbe() + "; const modal=Array.from(doc.querySelectorAll('.modal')).find(el=>/^Block ID/.test((el.querySelector('h2')||{}).textContent||'')); const input=modal&&modal.querySelector('input'); const save=modal&&Array.from(modal.querySelectorAll('button')).find(b=>/^Save$/.test((b.textContent||'').trim())); return modal&&input&&save?{open:true,value:input.value}:null; })()",
+      (value) => value && value.open && value.value,
+      "Block ID prompt for name-and-copy",
+    );
+    const namedId = prompt.value;
+    namedIdForBytes = namedId;
+    await client.evaluate("(() => { const doc=" + appDocProbe() + "; const modal=Array.from(doc.querySelectorAll('.modal')).find(el=>/^Block ID/.test((el.querySelector('h2')||{}).textContent||'')); const input=modal&&modal.querySelector('input'); if(input){input.value=" + JSON.stringify(namedId) + ";input.dispatchEvent(new Event('input',{bubbles:true}));} const save=modal&&Array.from(modal.querySelectorAll('button')).find(b=>/^Save$/.test((b.textContent||'').trim())); if(save)save.click(); return Boolean(input&&save); })()");
+    const expectedBulletLink = "[[Copy card e2e#^" + namedId + "]]";
+    const namedClip = await waitForClipboard(client, expectedBulletLink);
+    const namedLine = await waitFor(client,
+      "(() => window.app.workspace.activeLeaf.view.editor.getValue())()",
+      (value) => value && value.includes(fixture.TASKS.id.noIdBulletTitle + " ^" + namedId),
+      "named note bullet line",
+    );
+    const namedNotice = await client.evaluate("(() => { const doc=" + appDocProbe() + "; return Array.from(doc.querySelectorAll('.notice')).map(el=>String(el.textContent||'').trim()).slice(-1)[0]||''; })()");
+    record("name-and-copy-B-saves-line-and-copies-link", Boolean(namedClip && namedClip.ok && namedClip.value === expectedBulletLink && namedLine && namedNotice.includes("Named ^" + namedId) && namedNotice.includes("copied " + expectedBulletLink)), JSON.stringify({ id: namedId, clip: namedClip && namedClip.value, notice: namedNotice }));
 
     await openCardAt(client, "Copy card e2e#^" + fixture.TASKS.id.blockId, true);
     card = await client.evaluate(cardProbeExpression());
@@ -1093,7 +1125,11 @@ async function runE2e(args) {
     await closeCard(client);
 
     const afterBytes = fs.readFileSync(scratch.noteFile);
-    record("scratch-note-bytes-unchanged", Buffer.compare(scratch.noteBytes, afterBytes) === 0);
+    const expectedNote = scratch.noteBytes.toString().replace(
+      "  - " + fixture.TASKS.id.noIdBulletTitle + "\n",
+      "  - " + fixture.TASKS.id.noIdBulletTitle + " ^" + namedIdForBytes + "\n",
+    );
+    record("scratch-note-only-saved-name-changed-bytes", namedIdForBytes !== null && afterBytes.toString() === expectedNote);
     const screenshots = fixture.assertScreenshotList(report.screenshots);
     record("light-dark-screenshot-coverage", screenshots.ok, screenshots.missing.join(", "));
     report.pass = report.cases.every((item) => item.ok);

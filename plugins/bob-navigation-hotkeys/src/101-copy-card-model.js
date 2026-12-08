@@ -869,6 +869,7 @@ function buildCopyCardModel(input) {
     taskReason,
     bullet,
     markdownPaths,
+    canNameBullet: options.canNameBullet === true,
     copyChip: options.copyChip,
   });
   const fileBuiltins = builtins.fileBuiltins;

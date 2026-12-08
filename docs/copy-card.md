@@ -9,12 +9,15 @@ Copy card: a compact, filter-less card where every row copies with one key.
 the cursor's task — or the task a Task Link bullet at the cursor points to —
 contributes an `I` Block ID row plus a `K` Task link row. A list item with a
 block ID adds a `B` Bullet link row, including bank rows, notebook notes, and
-note bullets under tasks. `copy.templates` in `~/.config/bob/config.yml` adds
+note bullets under tasks. A bare note bullet can be named through the Block ID
+prompt and copied with `B` and `↵` when `block-id-prompt` is enabled.
+`copy.templates` in `~/.config/bob/config.yml` adds
 rows such as
 `the ^{block_id} task in the {path} file`. An optional `C` chip row copies
 the copy chip at the cursor, or the only chip in the cursor's task, when Bob
 Copy Chips is enabled. Preview and
-clipboard never disagree, and copying never writes the vault.
+clipboard never disagree. Copying never writes the vault; only a name you save
+in the Block ID prompt does.
 
 ## Keys
 
@@ -77,7 +80,12 @@ plain list item without a checkbox or dedicated Task Link. Under a task, the
 nav classifier must call the direct child authored; non-checkbox bullets below
 authored notes, drawers, and requirements also qualify. Managed links and
 their children, logs, Gmail wires, drawer headers, req checkboxes, and task
-lines never offer naming. The dimmed row points to `Ctrl+6`; `B` does not write.
+lines never offer naming. Without `block-id-prompt` v1, the dimmed row points
+to `Ctrl+6`. With it, the row shows a pending `[[note#^…]]` preview and says
+`names a block ID first`; `B`, `↵`, or a click closes the card and opens the
+Block ID prompt. Saving names the line and copies its canonical link. Esc
+cancels without changing the line or clipboard. A refusal or copy failure is
+reported after the card closes.
 
 The divider title removes list and checkbox markers, the trailing block ID,
 inline fields, and Tasks emoji dates. Its tooltip keeps the full cleaned title.

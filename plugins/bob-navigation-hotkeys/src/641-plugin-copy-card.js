@@ -47,6 +47,20 @@ function getCopyCardCopyChipsApi(app) {
   }
 }
 
+function getCopyCardBlockIdNamingApi(app) {
+  try {
+    const plugin = app && app.plugins && app.plugins.plugins
+      ? app.plugins.plugins["block-id-prompt"]
+      : null;
+    const api = plugin && plugin.api && plugin.api.blockIdNaming;
+    return api && Number(api.version) >= 1 && typeof api.nameLine === "function"
+      ? api
+      : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 function resolveCopyCardChip(api, lines, selections, taskScopeLines) {
   if (!api) {
     return null;
@@ -216,6 +230,8 @@ class BobNavigationHotkeysCopyCardMixin {
   openCopyCardSnapshot({ file, view, editor, lines, selections, task }) {
     const bullet = resolveCopyCardBullet(lines, selections);
     const copyChipsApi = getCopyCardCopyChipsApi(this.app);
+    const blockIdNamingApi = getCopyCardBlockIdNamingApi(this.app);
+    const openToken = this.copyCardOpenToken;
     const taskScopeLines =
       task && task.linked !== true &&
         (task.state === "ready" || task.state === "no-id")
@@ -265,6 +281,7 @@ class BobNavigationHotkeysCopyCardMixin {
       homePath,
       task,
       bullet,
+      canNameBullet: Boolean(blockIdNamingApi && bullet.state === "no-id" && bullet.nameable),
       templates,
       diagnostic,
       copyChip,
@@ -279,6 +296,44 @@ class BobNavigationHotkeysCopyCardMixin {
       onCopy: (row) => this.copyCardRow(row, { copyChipsApi, editorView }),
       onSuccess: (row) => {
         new Notice(formatCopiedNotice(row.value));
+      },
+      onName: async () => {
+        if (!blockIdNamingApi || !editor || !file || this.copyCardOpenToken !== openToken) {
+          return;
+        }
+        const line = Number.isInteger(bullet.line) ? bullet.line : -1;
+        const expectedText = line >= 0 ? String(lines[line] || "") : "";
+        let outcome;
+        try {
+          outcome = await blockIdNamingApi.nameLine({ editor, file, line, expectedText });
+        } catch (_error) {
+          outcome = { state: "refused", reason: "could not open Block ID prompt" };
+        }
+        if (!outcome || outcome.state === "cancelled") {
+          return;
+        }
+        if (this.copyCardOpenToken !== openToken) {
+          return;
+        }
+        if (outcome.state !== "named" || !outcome.id) {
+          new Notice(outcome && outcome.reason ? String(outcome.reason) : "could not name bullet");
+          return;
+        }
+        const linkResult = copyCardLinkNote(relativePath, String(outcome.id), markdownPaths);
+        const linkText = linkResult && typeof linkResult.text === "string" ? linkResult.text : "";
+        if (!linkText) {
+          new Notice(`Named ^${outcome.id} · couldn't copy: needs a note`);
+          return;
+        }
+        const copied = await this.copyCardRow({ id: "bullet-link", value: linkText });
+        if (this.copyCardOpenToken !== openToken) {
+          return;
+        }
+        if (!copied || copied.ok !== true) {
+          new Notice(`Named ^${outcome.id} · couldn't copy: ${copyCardMiddleTruncate(copied && copied.reason || "copy failed", COPY_CARD_NOTICE_VALUE_LIMIT)}`);
+          return;
+        }
+        new Notice(`Named ^${outcome.id} · copied ${copyCardMiddleTruncate(linkText, COPY_CARD_NOTICE_VALUE_LIMIT)}`);
       },
     });
     modal.open();

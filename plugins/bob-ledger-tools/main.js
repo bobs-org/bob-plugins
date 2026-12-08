@@ -78938,7 +78938,7 @@ class BobLedgerToolsFreshnessStatusMixin {
 // ---- src/240v-plugin-ref-card-vocabulary.js ----
 // Shared ref vocabulary (bob-cli-qp ref-kit): one vocabulary feeds both the
 // Ref Card and the Reading Board. It holds the word, the board emoji, and
-// the card's Lucide icon per `ref_type`. The board's seven words and emoji
+// the card's Lucide icon per `ref_type`. The board's mapped words and emoji
 // stay byte-identical; the other kinds gain their words. Every icon exists
 // in Obsidian's bundled Lucide set; any missing icon falls back to
 // `bookmark`. Pure: no DOM, no spawns, never throws.
@@ -137649,6 +137649,66 @@ function refNoteCardAuthor(value) {
   return values.map(refNoteCardOneLine).filter(Boolean).join(", ");
 }
 
+function refNoteCardAuthorByline(authorValue, narratorValue) {
+  const author = refNoteCardAuthor(authorValue);
+  const narrator = refNoteCardAuthor(narratorValue);
+  if (!narrator) return author;
+  if (!author) return `read by ${narrator}`;
+  if (author === narrator) return `${author} (read by the author)`;
+  return `${author} (read by ${narrator})`;
+}
+
+function refNoteCardDurationMinutes(value) {
+  try {
+    if (typeof value === "number") {
+      return Number.isInteger(value) && value > 0 ? value : 0;
+    }
+    const raw = String(value === null || value === undefined ? "" : value).trim();
+    if (!/^[1-9]\d*$/.test(raw)) return 0;
+    const minutes = Number(raw);
+    return Number.isInteger(minutes) && minutes > 0 ? minutes : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function refNoteCardDurationLabel(minutes) {
+  try {
+    const total = Number(minutes);
+    if (!Number.isInteger(total) || total <= 0) return "";
+    const hours = Math.floor(total / 60);
+    const rest = total % 60;
+    if (hours > 0 && rest > 0) return `${hours} h ${rest} min`;
+    if (hours > 0) return `${hours} h`;
+    return `${total} min`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function refNoteCardIsSpotifyEpisode(source) {
+  try {
+    if (!source || typeof source.href !== "string") return false;
+    const parsed = new URL(source.href);
+    const host = String(parsed.hostname || "").replace(/^www\./i, "").toLowerCase();
+    if (host !== "open.spotify.com") return false;
+    return /^\/episode\/[^/]+/i.test(parsed.pathname || "");
+  } catch (_) {
+    return false;
+  }
+}
+
+function refNoteCardListenHref(source, narrator, audioPath) {
+  try {
+    if (audioPath) return "";
+    const audioPrimary = Boolean(narrator) || refNoteCardIsSpotifyEpisode(source);
+    if (!audioPrimary || !source || typeof source.href !== "string" || !source.href) return "";
+    return source.href;
+  } catch (_) {
+    return "";
+  }
+}
+
 function refNoteCardModel(input = {}) {
   try {
     const options = input && typeof input === "object" ? input : {};
@@ -137670,16 +137730,20 @@ function refNoteCardModel(input = {}) {
     const vocabulary = typeof refCardKindEntry === "function" ? refCardKindEntry(refType) : { word: "Ref", icon: "bookmark" };
     const published = refNoteCardPublished(frontmatter.published, refNoteCardPublishedScalar(options.sourceText));
     const source = refNoteCardSourceUrl(frontmatter.source_url) || refNoteCardSourceUrl(frontmatter.url);
-    const author = refNoteCardAuthor(frontmatter.author);
+    const author = refNoteCardAuthorByline(frontmatter.author, frontmatter.narrator);
+    const duration = refNoteCardDurationLabel(refNoteCardDurationMinutes(frontmatter.duration_minutes));
     const agent = refNoteCardOneLine(frontmatter.agent);
     const byline = [];
     if (author) byline.push(Object.freeze({ kind: "author", text: author }));
+    if (duration) byline.push(Object.freeze({ kind: "duration", text: duration }));
     if (source) byline.push(Object.freeze({ kind: "source", text: source.host, href: source.href }));
     if (published) byline.push(Object.freeze({ kind: "published", text: published.label, precision: published.precision }));
     if (agent) byline.push(Object.freeze({ kind: "agent", text: `agent report · ${agent}` }));
     const dek = refNoteCardOneLine(frontmatter.summary);
     const sourcePdf = refNoteCardVaultPath(frontmatter.source_pdf, ".pdf");
     const audio = refNoteCardVaultPath(frontmatter.audio);
+    const narrator = refNoteCardAuthor(frontmatter.narrator);
+    const listenHref = refNoteCardListenHref(source, narrator, audio);
     const hue = crumbs.find((part) => part && part.pip)?.pip || "";
     const captured = Object.prototype.hasOwnProperty.call(frontmatter, "captured") ? frontmatter.captured : null;
     const created = Object.prototype.hasOwnProperty.call(frontmatter, "created") ? frontmatter.created : null;
@@ -137697,7 +137761,8 @@ function refNoteCardModel(input = {}) {
       byline: Object.freeze(byline),
       sourcePdf,
       audio,
-      hasAccess: Boolean(sourcePdf || audio),
+      listenHref,
+      hasAccess: Boolean(sourcePdf || audio || listenHref),
       crumbs: Object.freeze(Array.isArray(crumbs) ? crumbs.slice() : []),
       hue,
       created,
@@ -137825,6 +137890,18 @@ function refNoteCardAccessButton(doc, label, glyph, marker, target, callback) {
   return button;
 }
 
+function refNoteCardListenAnchor(doc, href) {
+  const link = refNoteCardDomEl(doc, "a", "bob-ref-card-access");
+  link.setAttribute("href", href);
+  link.setAttribute("target", "_blank");
+  link.setAttribute("rel", "noopener noreferrer");
+  link.setAttribute("data-ref-listen", href);
+  link.setAttribute("aria-label", "Listen");
+  link.setAttribute("title", "Listen");
+  refNoteCardDomText(doc, link, "♫ Listen");
+  return link;
+}
+
 function refNoteCardAccessRow(doc, model, options) {
   if (model.hasAccess !== true) return null;
   const row = refNoteCardDomEl(doc, "div", "bob-ref-card-access-row");
@@ -137835,6 +137912,8 @@ function refNoteCardAccessRow(doc, model, options) {
   }
   if (model.audio) {
     row.appendChild(refNoteCardAccessButton(doc, "Listen to companion audio", "♫", "data-ref-audio", model.audio, options.onListen));
+  } else if (model.listenHref) {
+    row.appendChild(refNoteCardListenAnchor(doc, model.listenHref));
   }
   const readouts = refNoteCardDomEl(doc, "div", "bob-ref-card-readouts");
   readouts.setAttribute(REF_NOTE_CARD_READOUT_ATTR, "true");
@@ -138671,6 +138750,8 @@ class BobLedgerToolsRefNoteCardFootMixin {
       title: "title",
       summary: "dek",
       author: "byline",
+      narrator: "byline",
+      duration_minutes: "byline",
       published: "byline",
       source_url: "byline",
       url: "byline",
@@ -178512,7 +178593,7 @@ class BobLedgerToolsNotebookHeaderLiveMixin {
 // helpers arrange and label those facts; they never inspect or write vault
 // files and never reimplement bob's blocking rules.
 
-// The seven board kinds derive from the shared ref vocabulary (bob-cli-qp
+// The mapped board kinds derive from the shared ref vocabulary (bob-cli-qp
 // ref-kit) so the card and the board can never disagree. Output stays
 // byte-identical for these kinds; other kinds fall through to the shared
 // fallback in `readingBoardKind`.
@@ -178527,6 +178608,7 @@ const READING_BOARD_KIND_MAP = (() => {
         chat: refCardBoardKindEntry("chat"),
         podcasts: refCardBoardKindEntry("podcasts"),
         meetings: refCardBoardKindEntry("meetings"),
+        books: refCardBoardKindEntry("books"),
       });
     }
   } catch (_) {}
@@ -178538,6 +178620,7 @@ const READING_BOARD_KIND_MAP = (() => {
     chat: Object.freeze({ icon: "💬", label: "Chat" }),
     podcasts: Object.freeze({ icon: "🎙️", label: "Podcast" }),
     meetings: Object.freeze({ icon: "🤝", label: "Meeting" }),
+    books: Object.freeze({ icon: "📕", label: "Book" }),
   });
 })();
 
@@ -178774,7 +178857,7 @@ function readingBoardKind(type) {
   if (!key) {
     return { type: null, icon: "🔖", label: "Ref", text: "🔖 Ref" };
   }
-  // Other kinds gain their vocabulary words (bob-cli-qp ref-kit); the seven
+  // Other kinds gain their vocabulary words (bob-cli-qp ref-kit); the mapped
   // board kinds above stay byte-identical. Unknown dirs still humanize.
   try {
     if (typeof refCardBoardKindEntry === "function") {
@@ -262977,6 +263060,11 @@ try {
       refNoteCardPublished,
       refNoteCardSourceUrl,
       refNoteCardVaultPath,
+      refNoteCardAuthorByline,
+      refNoteCardDurationMinutes,
+      refNoteCardDurationLabel,
+      refNoteCardIsSpotifyEpisode,
+      refNoteCardListenHref,
       refNoteCardModel,
       REF_NOTE_CARD_SURFACE_CLASS,
       refNoteCardBuildEl,

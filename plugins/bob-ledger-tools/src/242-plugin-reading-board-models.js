@@ -3,7 +3,7 @@
 // helpers arrange and label those facts; they never inspect or write vault
 // files and never reimplement bob's blocking rules.
 
-// The seven board kinds derive from the shared ref vocabulary (bob-cli-qp
+// The mapped board kinds derive from the shared ref vocabulary (bob-cli-qp
 // ref-kit) so the card and the board can never disagree. Output stays
 // byte-identical for these kinds; other kinds fall through to the shared
 // fallback in `readingBoardKind`.
@@ -18,6 +18,7 @@ const READING_BOARD_KIND_MAP = (() => {
         chat: refCardBoardKindEntry("chat"),
         podcasts: refCardBoardKindEntry("podcasts"),
         meetings: refCardBoardKindEntry("meetings"),
+        books: refCardBoardKindEntry("books"),
       });
     }
   } catch (_) {}
@@ -29,6 +30,7 @@ const READING_BOARD_KIND_MAP = (() => {
     chat: Object.freeze({ icon: "💬", label: "Chat" }),
     podcasts: Object.freeze({ icon: "🎙️", label: "Podcast" }),
     meetings: Object.freeze({ icon: "🤝", label: "Meeting" }),
+    books: Object.freeze({ icon: "📕", label: "Book" }),
   });
 })();
 
@@ -265,7 +267,7 @@ function readingBoardKind(type) {
   if (!key) {
     return { type: null, icon: "🔖", label: "Ref", text: "🔖 Ref" };
   }
-  // Other kinds gain their vocabulary words (bob-cli-qp ref-kit); the seven
+  // Other kinds gain their vocabulary words (bob-cli-qp ref-kit); the mapped
   // board kinds above stay byte-identical. Unknown dirs still humanize.
   try {
     if (typeof refCardBoardKindEntry === "function") {

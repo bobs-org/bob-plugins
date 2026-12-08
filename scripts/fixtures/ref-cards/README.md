@@ -7,6 +7,8 @@ from the live vault.
 
 - `ref-finished-blog.md` — annotated finished blog (author, published,
   `source_url`, audio, created, matching H1, managed embed).
+- `ref-audiobook.md` — books ref with narrator, duration, and an Audible
+  `source_url` (Listen opens the source URL; no companion `audio:` file).
 - `ref-next-chat.md` — open Next chat report with `agent:` and a priority.
 - `ref-blocked-chat.md` — blocked chat report (local dependency).
 - `ref-blocked-paper.md` — scheduled-blocked paper.

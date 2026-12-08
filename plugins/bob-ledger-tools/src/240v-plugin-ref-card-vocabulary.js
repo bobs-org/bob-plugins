@@ -1,6 +1,6 @@
 // Shared ref vocabulary (bob-cli-qp ref-kit): one vocabulary feeds both the
 // Ref Card and the Reading Board. It holds the word, the board emoji, and
-// the card's Lucide icon per `ref_type`. The board's seven words and emoji
+// the card's Lucide icon per `ref_type`. The board's mapped words and emoji
 // stay byte-identical; the other kinds gain their words. Every icon exists
 // in Obsidian's bundled Lucide set; any missing icon falls back to
 // `bookmark`. Pure: no DOM, no spawns, never throws.

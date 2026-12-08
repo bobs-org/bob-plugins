@@ -19,10 +19,13 @@ first body H1, then a humanized filename stem. The card hides an H1 only when it
 matches the card title; a different H1 remains in the note body. An optional one-line
 `summary:` appears as a short dek.
 
-The byline shows each available fact independently: `author:`, the host from
-`source_url:` (or legacy `url:`), the `published:` date at its written precision, and
-an `agent report` label when `agent:` is present. Unsafe or non-HTTP source URLs are
-omitted. Missing facts do not leave placeholder labels or zeros.
+The byline shows each available fact independently: `author:`, a positive integer
+`duration_minutes:` as `6 h 13 min`, the host from `source_url:` (or legacy `url:`),
+the `published:` date at its written precision, and an `agent report` label when
+`agent:` is present. When `narrator:` is present, the author slot reads
+`Oliver Burkeman (read by the author)` if the narrator equals the author, and otherwise
+`Oliver Burkeman (read by Jane Doe)`. Unsafe or non-HTTP source URLs are omitted.
+Missing facts do not leave placeholder labels or zeros.
 
 The foot shows `created:` or, when that is absent, `captured:`. The Properties
 cabinet keeps every YAML key in source order. Reference identity and sync-owned values, such as
@@ -34,8 +37,11 @@ fields remain ordinary note-local properties.
 
 When `source_pdf:` names a safe vault-relative PDF, **PDF** opens it through the
 Highlights API on macOS when available, and through Obsidian elsewhere. The **Listen**
-button opens a declared companion `audio:` file through Obsidian. Neither action builds
-a shell command from frontmatter.
+chip opens a declared companion `audio:` file through Obsidian. When that file is
+absent, an audio-primary note opens its `source_url:` as a passive link: a note is
+audio-primary when it has a `narrator:` field, or when `source_url:` is a Spotify
+episode (`open.spotify.com/episode/…`). Otherwise the chip is hidden. Neither action
+builds a shell command from frontmatter.
 
 Reading state comes from one shared `bob ref list` snapshot. It patches the lane,
 Today marker, annotation counts, reread version, identifiers, and diagnostics into the

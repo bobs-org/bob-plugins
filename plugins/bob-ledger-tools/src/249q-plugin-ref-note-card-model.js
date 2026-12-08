@@ -186,6 +186,66 @@ function refNoteCardAuthor(value) {
   return values.map(refNoteCardOneLine).filter(Boolean).join(", ");
 }
 
+function refNoteCardAuthorByline(authorValue, narratorValue) {
+  const author = refNoteCardAuthor(authorValue);
+  const narrator = refNoteCardAuthor(narratorValue);
+  if (!narrator) return author;
+  if (!author) return `read by ${narrator}`;
+  if (author === narrator) return `${author} (read by the author)`;
+  return `${author} (read by ${narrator})`;
+}
+
+function refNoteCardDurationMinutes(value) {
+  try {
+    if (typeof value === "number") {
+      return Number.isInteger(value) && value > 0 ? value : 0;
+    }
+    const raw = String(value === null || value === undefined ? "" : value).trim();
+    if (!/^[1-9]\d*$/.test(raw)) return 0;
+    const minutes = Number(raw);
+    return Number.isInteger(minutes) && minutes > 0 ? minutes : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function refNoteCardDurationLabel(minutes) {
+  try {
+    const total = Number(minutes);
+    if (!Number.isInteger(total) || total <= 0) return "";
+    const hours = Math.floor(total / 60);
+    const rest = total % 60;
+    if (hours > 0 && rest > 0) return `${hours} h ${rest} min`;
+    if (hours > 0) return `${hours} h`;
+    return `${total} min`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function refNoteCardIsSpotifyEpisode(source) {
+  try {
+    if (!source || typeof source.href !== "string") return false;
+    const parsed = new URL(source.href);
+    const host = String(parsed.hostname || "").replace(/^www\./i, "").toLowerCase();
+    if (host !== "open.spotify.com") return false;
+    return /^\/episode\/[^/]+/i.test(parsed.pathname || "");
+  } catch (_) {
+    return false;
+  }
+}
+
+function refNoteCardListenHref(source, narrator, audioPath) {
+  try {
+    if (audioPath) return "";
+    const audioPrimary = Boolean(narrator) || refNoteCardIsSpotifyEpisode(source);
+    if (!audioPrimary || !source || typeof source.href !== "string" || !source.href) return "";
+    return source.href;
+  } catch (_) {
+    return "";
+  }
+}
+
 function refNoteCardModel(input = {}) {
   try {
     const options = input && typeof input === "object" ? input : {};
@@ -207,16 +267,20 @@ function refNoteCardModel(input = {}) {
     const vocabulary = typeof refCardKindEntry === "function" ? refCardKindEntry(refType) : { word: "Ref", icon: "bookmark" };
     const published = refNoteCardPublished(frontmatter.published, refNoteCardPublishedScalar(options.sourceText));
     const source = refNoteCardSourceUrl(frontmatter.source_url) || refNoteCardSourceUrl(frontmatter.url);
-    const author = refNoteCardAuthor(frontmatter.author);
+    const author = refNoteCardAuthorByline(frontmatter.author, frontmatter.narrator);
+    const duration = refNoteCardDurationLabel(refNoteCardDurationMinutes(frontmatter.duration_minutes));
     const agent = refNoteCardOneLine(frontmatter.agent);
     const byline = [];
     if (author) byline.push(Object.freeze({ kind: "author", text: author }));
+    if (duration) byline.push(Object.freeze({ kind: "duration", text: duration }));
     if (source) byline.push(Object.freeze({ kind: "source", text: source.host, href: source.href }));
     if (published) byline.push(Object.freeze({ kind: "published", text: published.label, precision: published.precision }));
     if (agent) byline.push(Object.freeze({ kind: "agent", text: `agent report · ${agent}` }));
     const dek = refNoteCardOneLine(frontmatter.summary);
     const sourcePdf = refNoteCardVaultPath(frontmatter.source_pdf, ".pdf");
     const audio = refNoteCardVaultPath(frontmatter.audio);
+    const narrator = refNoteCardAuthor(frontmatter.narrator);
+    const listenHref = refNoteCardListenHref(source, narrator, audio);
     const hue = crumbs.find((part) => part && part.pip)?.pip || "";
     const captured = Object.prototype.hasOwnProperty.call(frontmatter, "captured") ? frontmatter.captured : null;
     const created = Object.prototype.hasOwnProperty.call(frontmatter, "created") ? frontmatter.created : null;
@@ -234,7 +298,8 @@ function refNoteCardModel(input = {}) {
       byline: Object.freeze(byline),
       sourcePdf,
       audio,
-      hasAccess: Boolean(sourcePdf || audio),
+      listenHref,
+      hasAccess: Boolean(sourcePdf || audio || listenHref),
       crumbs: Object.freeze(Array.isArray(crumbs) ? crumbs.slice() : []),
       hue,
       created,

@@ -118,6 +118,8 @@ class BobLedgerToolsRefNoteCardFootMixin {
       title: "title",
       summary: "dek",
       author: "byline",
+      narrator: "byline",
+      duration_minutes: "byline",
       published: "byline",
       source_url: "byline",
       url: "byline",

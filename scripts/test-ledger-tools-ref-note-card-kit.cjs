@@ -240,6 +240,44 @@ test("titles adopt only a matching opening H1 and citation values keep written p
   assert.equal(H.refNoteCardPublished("2024-02-30"), null);
 });
 
+test("an audiobook byline names the narrator and a positive runtime", () => {
+  const book = H.refNoteCardModel(fixtureNote("ref-audiobook.md"));
+  assert.equal(book.refType, "books");
+  assert.equal(book.kindWord, "Book");
+  assert.deepEqual(book.byline.map(({ kind, text }) => [kind, text]), [
+    ["author", "Oliver Burkeman (read by the author)"],
+    ["duration", "6 h 13 min"],
+    ["source", "audible.com"],
+    ["published", "Aug 10, 2021"],
+  ]);
+  assert.equal(book.audio, "");
+  assert.equal(book.listenHref, "https://www.audible.com/pd/1250834384");
+  assert.equal(book.hasAccess, true);
+  assert.equal(H.refNoteCardAuthorByline("Oliver Burkeman", "Jane Doe"), "Oliver Burkeman (read by Jane Doe)");
+  assert.equal(H.refNoteCardAuthorByline("", "Jane Doe"), "read by Jane Doe");
+  assert.equal(H.refNoteCardDurationLabel(H.refNoteCardDurationMinutes(373)), "6 h 13 min");
+  assert.equal(H.refNoteCardDurationLabel(H.refNoteCardDurationMinutes(60)), "1 h");
+  assert.equal(H.refNoteCardDurationLabel(H.refNoteCardDurationMinutes(13)), "13 min");
+  assert.equal(H.refNoteCardDurationMinutes(0), 0);
+  assert.equal(H.refNoteCardDurationMinutes(-3), 0);
+  assert.equal(H.refNoteCardDurationMinutes(12.5), 0);
+  assert.equal(H.refNoteCardDurationMinutes("0373"), 0);
+  const otherNarrator = H.refNoteCardModel({
+    path: "ref/ref-audiobook.md",
+    frontmatter: {
+      type: "[[ref]]",
+      title: "Four Thousand Weeks",
+      ref_type: "books",
+      author: "Oliver Burkeman",
+      narrator: "Jane Doe",
+      duration_minutes: 0,
+      source_url: "https://www.audible.com/pd/1250834384",
+    },
+  });
+  assert.equal(otherNarrator.byline.find((part) => part.kind === "author").text, "Oliver Burkeman (read by Jane Doe)");
+  assert.equal(otherNarrator.byline.some((part) => part.kind === "duration"), false);
+});
+
 test("local access paths and citation links reject unsafe values", () => {
   assert.deepEqual(H.refNoteCardSourceUrl("https://www.example.com/story?q=1"), {
     href: "https://www.example.com/story?q=1", host: "example.com",
@@ -296,6 +334,39 @@ test("the shell has accessible access, readout, fold, and narrow-state slots", (
 
   const noAccess = H.refNoteCardBuildEl(doc, H.refNoteCardModel(fixtureNote("ref-blocked-paper.md")));
   assert.equal(noAccess.querySelectorAll("[data-ref-access-row]").length, 0);
+
+  const audiobook = H.refNoteCardBuildEl(doc, H.refNoteCardModel(fixtureNote("ref-audiobook.md")));
+  const listen = audiobook.querySelectorAll("[data-ref-listen]")[0];
+  assert.ok(listen);
+  assert.equal(listen.tagName, "A");
+  assert.equal(listen.getAttribute("href"), "https://www.audible.com/pd/1250834384");
+  assert.equal(listen.getAttribute("target"), "_blank");
+  assert.equal(listen.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(audiobook.querySelectorAll("[data-ref-audio]").length, 0);
+
+  const episode = H.refNoteCardBuildEl(doc, H.refNoteCardModel({
+    path: "ref/ref-spotify-episode.md",
+    frontmatter: {
+      type: "[[ref]]",
+      title: "A podcast episode",
+      ref_type: "podcasts",
+      source_url: "https://open.spotify.com/episode/abc123?si=1",
+    },
+  }));
+  const episodeListen = episode.querySelectorAll("[data-ref-listen]")[0];
+  assert.equal(episodeListen.getAttribute("href"), "https://open.spotify.com/episode/abc123?si=1");
+  assert.equal(H.refNoteCardIsSpotifyEpisode(H.refNoteCardSourceUrl("https://open.spotify.com/show/abc")), false);
+  const blog = H.refNoteCardBuildEl(doc, H.refNoteCardModel({
+    path: "ref/ref-finished-blog.md",
+    frontmatter: {
+      type: "[[ref]]",
+      title: "A blog",
+      ref_type: "blogs",
+      source_url: "https://example.com/post",
+    },
+  }));
+  assert.equal(blog.querySelectorAll("[data-ref-listen]").length, 0);
+  assert.equal(blog.querySelectorAll("[data-ref-access-row]").length, 0);
 });
 
 test("the Ref host eligibility follows the active host and title key routes to title", () => {

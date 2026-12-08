@@ -106,6 +106,18 @@ function refNoteCardAccessButton(doc, label, glyph, marker, target, callback) {
   return button;
 }
 
+function refNoteCardListenAnchor(doc, href) {
+  const link = refNoteCardDomEl(doc, "a", "bob-ref-card-access");
+  link.setAttribute("href", href);
+  link.setAttribute("target", "_blank");
+  link.setAttribute("rel", "noopener noreferrer");
+  link.setAttribute("data-ref-listen", href);
+  link.setAttribute("aria-label", "Listen");
+  link.setAttribute("title", "Listen");
+  refNoteCardDomText(doc, link, "♫ Listen");
+  return link;
+}
+
 function refNoteCardAccessRow(doc, model, options) {
   if (model.hasAccess !== true) return null;
   const row = refNoteCardDomEl(doc, "div", "bob-ref-card-access-row");
@@ -116,6 +128,8 @@ function refNoteCardAccessRow(doc, model, options) {
   }
   if (model.audio) {
     row.appendChild(refNoteCardAccessButton(doc, "Listen to companion audio", "♫", "data-ref-audio", model.audio, options.onListen));
+  } else if (model.listenHref) {
+    row.appendChild(refNoteCardListenAnchor(doc, model.listenHref));
   }
   const readouts = refNoteCardDomEl(doc, "div", "bob-ref-card-readouts");
   readouts.setAttribute(REF_NOTE_CARD_READOUT_ATTR, "true");

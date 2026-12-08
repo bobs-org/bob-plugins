@@ -208,7 +208,20 @@ test("kind names, title code spans, and render signatures are deterministic", ()
     label: "Meeting",
     text: "🤝 Meeting",
   });
+  assert.deepEqual(readingBoardKind("books"), {
+    type: "books",
+    icon: "📕",
+    label: "Book",
+    text: "📕 Book",
+  });
   assert.equal(readingBoardKind(null).text, "🔖 Ref");
+  const bookBase = row("ref/papers/two_trackers.md");
+  const booksModel = board({
+    ...decoded.report,
+    refs: [{ ...bookBase, path: "ref/books/four_thousand_weeks.md", ref_type: "books", type: "books", status: "ready", blocked: false }],
+  });
+  assert.equal(booksModel.lanes.ready.cards[0].kind.text, "📕 Book");
+  assert.equal(booksModel.lanes.ready.cards[0].type, "books");
   assert.deepEqual(readingBoardTitleParts("Read `foo` then ``bar`baz``"), [
     { type: "text", text: "Read " },
     { type: "code", text: "foo" },

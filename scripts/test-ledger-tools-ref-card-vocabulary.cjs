@@ -1,5 +1,5 @@
 // Ref kit: one shared vocabulary feeds the card and the Reading Board. The
-// board's seven kinds stay byte-identical; other kinds gain their words.
+// board's mapped kinds stay byte-identical; other kinds gain their words.
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
@@ -42,7 +42,7 @@ test("every vocabulary icon has a fallback", () => {
   assert.equal(H.REF_CARD_KIND_FALLBACK.icon, "bookmark");
 });
 
-test("the board map derives from the vocabulary and stays identical for seven", () => {
+test("the board map derives from the vocabulary and stays identical for the mapped kinds", () => {
   assert.deepEqual(H.READING_BOARD_KIND_MAP.ai, { icon: "🤖", label: "AI" });
   assert.deepEqual(H.READING_BOARD_KIND_MAP.papers, { icon: "📄", label: "Paper" });
   assert.deepEqual(H.READING_BOARD_KIND_MAP.blogs, { icon: "📰", label: "Blog" });
@@ -50,6 +50,7 @@ test("the board map derives from the vocabulary and stays identical for seven", 
   assert.deepEqual(H.READING_BOARD_KIND_MAP.chat, { icon: "💬", label: "Chat" });
   assert.deepEqual(H.READING_BOARD_KIND_MAP.podcasts, { icon: "🎙️", label: "Podcast" });
   assert.deepEqual(H.READING_BOARD_KIND_MAP.meetings, { icon: "🤝", label: "Meeting" });
+  assert.deepEqual(H.READING_BOARD_KIND_MAP.books, { icon: "📕", label: "Book" });
   assert.deepEqual(H.readingBoardKind("books"), { type: "books", icon: "📕", label: "Book", text: "📕 Book" });
   assert.deepEqual(H.readingBoardKind("ai"), { type: "ai", icon: "🤖", label: "AI", text: "🤖 AI" });
 });

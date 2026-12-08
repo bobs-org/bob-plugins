@@ -15021,6 +15021,7 @@ button.bob-property-card-foot-lint-chip {
   font: inherit;
   font-size: 0.82em;
   cursor: pointer;
+  text-decoration: none;
 }
 .bob-ref-card-access:hover,
 .bob-ref-card-access:focus-visible { color: var(--text-normal); border-color: var(--text-muted); }

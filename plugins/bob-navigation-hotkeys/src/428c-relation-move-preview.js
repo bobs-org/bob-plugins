@@ -196,6 +196,8 @@ function relationMoveTargetCaveatForState(state) {
 
 function relationMoveCloseConsequenceText(preview, state, effect) {
   if (!state || !state.configured || !preview) return "";
+  if (state.inFlight === "preview") return "⛓ checking with bob…";
+  if (state.inFlight === "apply") return "⛓ moving dependents…";
   const complete = effect === "complete";
   const closed = complete
     ? (Array.isArray(preview.completes) ? preview.completes : [])
@@ -498,6 +500,7 @@ function relationMoveConfirmBanner(cancelCount, completeCount, moveCount = null)
 }
 
 function relationMoveFooterEnterLabel(details = {}) {
+  if (details.working) return "working…";
   if (details.disabled) return "unavailable";
   if (details.confirming) return "again to confirm";
   const cancels = Math.max(0, Math.floor(numericOrDefault(details.cancelCount, 0)));

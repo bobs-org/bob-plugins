@@ -154,6 +154,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
           ? "link & merge"
           : relationMoveFooterEnterLabel({
             disabled: Boolean(item && item.disabled),
+            working: Boolean(this.relationMoveInFlight),
             confirming,
             cancelCount: counts.cancelCount,
             completeCount: counts.completeCount,

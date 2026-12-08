@@ -652,6 +652,96 @@ test("duplicate Return while a preview is in flight does not apply twice", async
   assert.equal(calls.apply.length <= 1, true);
 });
 
+test("moving close progress updates the strip and footer and clears on success, refusal, and stale exit", async () => {
+  const observationsFor = (picker) => {
+    const observations = [];
+    const footers = [];
+    picker.refreshRelationConsequenceStrip = function refresh() {
+      const state = {
+        configured: true,
+        estimate: { available: true, count: 1 },
+        target: { displayText: "Target" },
+        inFlight: this.relationMoveInFlight,
+      };
+      const text = helpers.relationMoveCloseConsequenceText(
+        { cancels: [OPEN_SOURCE], completes: [] },
+        state,
+        "cancel",
+      );
+      const footer = helpers.relationMoveFooterEnterLabel({
+        cancelCount: 1,
+        movesDependents: true,
+        working: Boolean(this.relationMoveInFlight),
+      });
+      observations.push({ phase: this.relationMoveInFlight, text, footer });
+    };
+    picker.getRelationLabelFooterHints = () => [{
+      keys: ["↵"],
+      label: helpers.relationMoveFooterEnterLabel({
+        cancelCount: 1,
+        movesDependents: true,
+        working: Boolean(picker.relationMoveInFlight),
+      }),
+    }];
+    picker.renderFooter = () => footers.push(picker.footerHints[0].label);
+    return { observations, footers };
+  };
+
+  let releaseApply;
+  let applyStarted;
+  const started = new Promise((resolve) => { applyStarted = resolve; });
+  const applying = new Promise((resolve) => { releaseApply = resolve; });
+  const success = makePicker();
+  const successProgress = observationsFor(success.picker);
+  const applyRelationMove = success.picker.applyRelationMove.bind(success.picker);
+  success.picker.applyRelationMove = async (...args) => {
+    applyStarted();
+    await applying;
+    return applyRelationMove(...args);
+  };
+  const running = success.picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
+  await started;
+  assert.ok(successProgress.observations.some((row) => row.phase === "preview" && row.text === "⛓ checking with bob…"));
+  assert.ok(successProgress.observations.some((row) => row.phase === "apply" && row.text === "⛓ moving dependents…"));
+  assert.ok(successProgress.footers.includes("working…"));
+  releaseApply();
+  assert.equal(await running, true);
+  assert.equal(success.picker.relationMoveInFlight, null);
+  assert.notEqual(successProgress.footers.at(-1), "working…");
+
+  const refusal = makePicker({ applyResult: { ok: false, error: "apply refused" } });
+  const refusalProgress = observationsFor(refusal.picker);
+  assert.equal(
+    await refusal.picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]),
+    false,
+  );
+  assert.ok(refusalProgress.observations.some((row) => row.phase === "apply" && row.text === "⛓ moving dependents…"));
+  assert.equal(refusal.picker.relationMoveInFlight, null);
+  assert.notEqual(refusalProgress.footers.at(-1), "working…");
+
+  let releasePreview;
+  const previewGate = new Promise((resolve) => { releasePreview = resolve; });
+  const stale = makePicker({
+    api: {
+      version: 1,
+      capability: async () => ({ ok: true }),
+      preview: async () => {
+        await previewGate;
+        return { ok: true, report: cancelReport().report };
+      },
+      apply: async () => ({ ok: true, report: cancelReport().report }),
+    },
+  });
+  const staleProgress = observationsFor(stale.picker);
+  const staleRun = stale.picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]);
+  assert.equal(stale.picker.relationMoveInFlight, "preview");
+  stale.picker.clearRelationMoveConfirmation();
+  releasePreview();
+  assert.equal(await staleRun, false);
+  assert.equal(stale.picker.relationMoveInFlight, null);
+  assert.notEqual(staleProgress.footers.at(-1), "working…");
+});
+
 test("an id-less source starts the block-ID prompt with no notice", async () => {
   notices.length = 0;
   const source = { ...OPEN_SOURCE, blockId: "", rawLine: "- [ ] #task Open source" };

@@ -124,7 +124,10 @@ function addElementClasses(el, ...classes) {
     return;
   }
 
-  classes.filter(Boolean).forEach((className) => el.classList.add(className));
+  classes
+    .flatMap((className) => String(className || "").split(/\s+/))
+    .filter(Boolean)
+    .forEach((className) => el.classList.add(className));
 }
 
 function fuzzyMatchesText(source, query) {

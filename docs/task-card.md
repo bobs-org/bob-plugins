@@ -213,7 +213,9 @@ A cancel or complete mapping may set `dependents: move`. Those rows add
 `⛓ moves dependents`, estimate incoming dependents, and — when someone would
 move — commit through `bob task relate` on desktop with re-confirmation,
 explicit successor picks, and guarded Undo relate. Verified-zero candidates
-keep the ordinary JS close. Inverse labels explain that they never cancel or complete and point to `⇧L` or
+keep the ordinary JS close. While a moving close runs, the consequence strip says
+`⛓ checking with bob…` during preview and `⛓ moving dependents…` during apply; the
+Return hint reads `working…`. Inverse labels explain that they never cancel or complete and point to `⇧L` or
 `l` with the closing label. A hand edit of a closing label into LINKS does not
 close its source. Unlinking or relabelling a cancel edge away does not reopen
 the source (`⊘ Stays Cancelled · reopen with Alt+]`); the same for a complete

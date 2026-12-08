@@ -11,21 +11,40 @@ class ElementStub {
     this._listeners = {};
     this.listeners = {};
     this.classes = String(options.cls || "").split(/\s+/).filter(Boolean);
+    const validateToken = (name) => {
+      const token = String(name);
+      if (!token) {
+        const error = new Error("The token provided must not be empty");
+        error.name = "SyntaxError";
+        throw error;
+      }
+      if (/\s/.test(token)) {
+        const error = new Error(`The token provided ('${token}') contains HTML space characters`);
+        error.name = "InvalidCharacterError";
+        throw error;
+      }
+      return token;
+    };
     this.classList = {
       add: (...names) => {
-        this.classes.push(...names);
+        const tokens = names.map(validateToken);
+        for (const token of tokens) {
+          if (!this.classes.includes(token)) this.classes.push(token);
+        }
       },
       remove: (...names) => {
-        this.classes = this.classes.filter((name) => !names.includes(name));
+        const tokens = names.map(validateToken);
+        this.classes = this.classes.filter((name) => !tokens.includes(name));
       },
-      contains: (name) => this.classes.includes(name),
+      contains: (name) => this.classes.includes(validateToken(name)),
       toggle: (name, force) => {
-        const has = this.classes.includes(name);
+        const token = validateToken(name);
+        const has = this.classes.includes(token);
         const shouldHave = force === undefined ? !has : Boolean(force);
         if (shouldHave && !has) {
-          this.classes.push(name);
+          this.classes.push(token);
         } else if (!shouldHave && has) {
-          this.classes = this.classes.filter((item) => item !== name);
+          this.classes = this.classes.filter((item) => item !== token);
         }
         return shouldHave;
       },

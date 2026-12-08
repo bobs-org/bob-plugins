@@ -1,3 +1,35 @@
+function runPickerLatchedGesture(picker, run, options = {}) {
+  picker.opening = true;
+  return Promise.resolve()
+    .then(run)
+    .then((applied) => {
+      if (
+        applied === true &&
+        picker.pickerOpen !== false &&
+        typeof picker.close === "function"
+      ) {
+        picker.close();
+      }
+      return applied;
+    })
+    .catch((error) => {
+      console.error("[bob-navigation-hotkeys] picker gesture failed", error);
+      try {
+        if (typeof options.onError === "function") {
+          options.onError(error);
+        } else {
+          new Notice("Could not complete the action — see the console");
+        }
+      } catch (noticeError) {
+        console.error("[bob-navigation-hotkeys] picker gesture notice failed", noticeError);
+      }
+      return false;
+    })
+    .finally(() => {
+      picker.opening = false;
+    });
+}
+
 class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
   handleKeydown(event) {
     if (
@@ -144,17 +176,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       if (!item) {
         return;
       }
-      this.opening = true;
-      Promise.resolve(this.chooseRelationTask(item, { withLabel: true }))
-        .then((applied) => {
-          if (applied === true) {
-            this.close();
-          }
-        })
-        .catch(() => false)
-        .finally(() => {
-          this.opening = false;
-        });
+      void runPickerLatchedGesture(
+        this,
+        () => this.chooseRelationTask(item, { withLabel: true }),
+        { onError: () => new Notice("Could not open the relation field — see the console") },
+      );
       return;
     }
     // ⇧↵ in those stages does nothing: consume it so it cannot fall
@@ -225,17 +251,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         if (this.opening) {
           return;
         }
-        this.opening = true;
-        Promise.resolve(this.confirmScheduleReview())
-          .then((applied) => {
-            if (applied === true) {
-              this.close();
-            }
-          })
-          .catch(() => false)
-          .finally(() => {
-            this.opening = false;
-          });
+        void runPickerLatchedGesture(
+          this,
+          () => this.confirmScheduleReview(),
+          { onError: () => new Notice("Could not confirm the schedule review — see the console") },
+        );
         return;
       }
       if (
@@ -347,31 +367,14 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         return;
       }
 
-      this.opening = true;
-      const markedOutcome = this.commitMarkedDependencies();
       // Batches commit asynchronously (stale re-read per target, target
       // preparation, and recovery); the modal closes when the outcome
-      // resolves truthy.
-      if (markedOutcome && typeof markedOutcome.then === "function") {
-        markedOutcome
-          .then((applied) => {
-            if (applied) {
-              this.close();
-            }
-          })
-          .catch(() => false)
-          .finally(() => {
-            this.opening = false;
-          });
-      } else {
-        try {
-          if (markedOutcome) {
-            this.close();
-          }
-        } finally {
-          this.opening = false;
-        }
-      }
+      // resolves true.
+      void runPickerLatchedGesture(
+        this,
+        () => this.commitMarkedDependencies(),
+        { onError: () => new Notice("Could not save the marked dependencies — see the console") },
+      );
       return;
     }
 
@@ -448,17 +451,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       if (!item) {
         return;
       }
-      this.opening = true;
-      Promise.resolve(this.commitScheduledDateItem(item, { skipReason: true }))
-        .then((applied) => {
-          if (applied === true) {
-            this.close();
-          }
-        })
-        .catch(() => false)
-        .finally(() => {
-          this.opening = false;
-        });
+      void runPickerLatchedGesture(
+        this,
+        () => this.commitScheduledDateItem(item, { skipReason: true }),
+        { onError: () => new Notice("Could not save the scheduled date — see the console") },
+      );
       return;
     }
 

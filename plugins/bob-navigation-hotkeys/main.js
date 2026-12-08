@@ -52039,7 +52039,10 @@ function addElementClasses(el, ...classes) {
     return;
   }
 
-  classes.filter(Boolean).forEach((className) => el.classList.add(className));
+  classes
+    .flatMap((className) => String(className || "").split(/\s+/))
+    .filter(Boolean)
+    .forEach((className) => el.classList.add(className));
 }
 
 function fuzzyMatchesText(source, query) {
@@ -92012,7 +92015,14 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
           : fuzzyMatchesText(item.label, query),
       renderItem: (item, rowEl, query) =>
         this.renderRelationLabelItem(item, rowEl, query),
-      openItem: (item) => this.commitRelationLabel(item),
+      openItem: async (item) => {
+        try {
+          return await this.commitRelationLabel(item);
+        } catch (error) {
+          console.error("[bob-navigation-hotkeys] relation-label commit failed", error);
+          new Notice("Could not link — see the console"); return false;
+        }
+      },
     });
     this.subscribeRelationLabelChanges();
     if (this.headerIconEl) {
@@ -92055,10 +92065,11 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       item.hidden ? "is-relation-label-hidden" : "",
       item.ghost ? "is-relation-label-ghost" : "",
       item.warning ? "is-relation-label-warning" : "",
+      item.disabled ? "is-disabled" : "",
       item.disabled
         ? item.configuredComplete
-          ? "is-disabled is-relation-complete-disabled"
-          : "is-disabled is-relation-cancel-disabled"
+          ? "is-relation-complete-disabled"
+          : "is-relation-cancel-disabled"
         : "",
     );
     if (item.disabled) rowEl.setAttribute("aria-disabled", "true");
@@ -92501,6 +92512,9 @@ class BulletPropertyPickerRelationStageViewMixin {
       const moveState = item && item.configuredMovesDependents === true
         ? item.movePreview || this.relationMoveStateForLabel(item.label, preview)
         : null;
+      const stripMoveState = moveState && this.relationMoveInFlight
+        ? { ...moveState, inFlight: this.relationMoveInFlight }
+        : moveState;
       const moveCount = moveState && moveState.estimate && moveState.estimate.available === true
         ? moveState.estimate.count
         : null;
@@ -92511,10 +92525,13 @@ class BulletPropertyPickerRelationStageViewMixin {
             moveState && moveState.configured ? moveCount : null,
           )
         : "";
-      const text = relationLabelCancelConsequenceStrip(item, {
+      const workingText = this.relationMoveInFlight && stripMoveState && stripMoveState.configured
+        ? relationMoveCloseConsequenceText(preview || {}, stripMoveState, counts.completeCount > 0 ? "complete" : "cancel")
+        : "";
+      const text = workingText || relationLabelCancelConsequenceStrip(item, {
         preview,
         confirmBanner,
-        moveState,
+        moveState: stripMoveState,
       });
       const completeCue = counts.completeCount > 0 && counts.cancelCount === 0;
       const cancelCue = counts.cancelCount > 0 && counts.completeCount === 0;
@@ -93632,6 +93649,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
           ? "link & merge"
           : relationMoveFooterEnterLabel({
             disabled: Boolean(item && item.disabled),
+            working: Boolean(this.relationMoveInFlight),
             confirming,
             cancelCount: counts.cancelCount,
             completeCount: counts.completeCount,
@@ -94911,6 +94929,8 @@ function relationMoveTargetCaveatForState(state) {
 
 function relationMoveCloseConsequenceText(preview, state, effect) {
   if (!state || !state.configured || !preview) return "";
+  if (state.inFlight === "preview") return "⛓ checking with bob…";
+  if (state.inFlight === "apply") return "⛓ moving dependents…";
   const complete = effect === "complete";
   const closed = complete
     ? (Array.isArray(preview.completes) ? preview.completes : [])
@@ -95213,6 +95233,7 @@ function relationMoveConfirmBanner(cancelCount, completeCount, moveCount = null)
 }
 
 function relationMoveFooterEnterLabel(details = {}) {
+  if (details.working) return "working…";
   if (details.disabled) return "unavailable";
   if (details.confirming) return "again to confirm";
   const cancels = Math.max(0, Math.floor(numericOrDefault(details.cancelCount, 0)));
@@ -97341,6 +97362,25 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       ? this.beginRelationMoveTransaction()
       : { id: 1, generation: this.relationMoveGeneration || 0 };
     this.relationMoveBusy = true;
+    this.relationMoveInFlight = "preview";
+    const refreshProgress = () => {
+      try {
+        if (typeof this.refreshRelationConsequenceStrip === "function") {
+          this.refreshRelationConsequenceStrip();
+        }
+      } catch (_stripError) {
+        // Progress feedback must not interfere with the transaction.
+      }
+      try {
+        if (typeof this.getRelationLabelFooterHints === "function") {
+          this.footerHints = this.getRelationLabelFooterHints();
+        }
+        if (typeof this.renderFooter === "function") this.renderFooter();
+      } catch (_footerError) {
+        // Progress feedback must not interfere with the transaction.
+      }
+    };
+    refreshProgress();
     const stale = () => typeof this.relationMoveTxnStillCurrent === "function"
       ? !this.relationMoveTxnStillCurrent(txn)
       : false;
@@ -97520,6 +97560,8 @@ class BulletPropertyPickerRelationMoveCommitMixin {
         return false;
       }
       if (stale()) return false;
+      this.relationMoveInFlight = "apply";
+      refreshProgress();
       const applied = await this.applyRelationMove(sources, target, label, picks);
       if (!applied.ok) {
         new Notice(applied.error);
@@ -97568,7 +97610,11 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       this.resetRelationMoveCommit();
       return true;
     } finally {
-      if (this.relationMoveTxnId === txn.id) this.relationMoveBusy = false;
+      if (this.relationMoveTxnId === txn.id) {
+        this.relationMoveBusy = false;
+        this.relationMoveInFlight = null;
+        refreshProgress();
+      }
     }
   }
 
@@ -99667,6 +99713,38 @@ class BulletPropertyPickerVaultCommitMixin extends FilteredPickerModal {
   }
 }
 // ---- src/450-picker-keydown.js ----
+function runPickerLatchedGesture(picker, run, options = {}) {
+  picker.opening = true;
+  return Promise.resolve()
+    .then(run)
+    .then((applied) => {
+      if (
+        applied === true &&
+        picker.pickerOpen !== false &&
+        typeof picker.close === "function"
+      ) {
+        picker.close();
+      }
+      return applied;
+    })
+    .catch((error) => {
+      console.error("[bob-navigation-hotkeys] picker gesture failed", error);
+      try {
+        if (typeof options.onError === "function") {
+          options.onError(error);
+        } else {
+          new Notice("Could not complete the action — see the console");
+        }
+      } catch (noticeError) {
+        console.error("[bob-navigation-hotkeys] picker gesture notice failed", noticeError);
+      }
+      return false;
+    })
+    .finally(() => {
+      picker.opening = false;
+    });
+}
+
 class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
   handleKeydown(event) {
     if (
@@ -99813,17 +99891,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       if (!item) {
         return;
       }
-      this.opening = true;
-      Promise.resolve(this.chooseRelationTask(item, { withLabel: true }))
-        .then((applied) => {
-          if (applied === true) {
-            this.close();
-          }
-        })
-        .catch(() => false)
-        .finally(() => {
-          this.opening = false;
-        });
+      void runPickerLatchedGesture(
+        this,
+        () => this.chooseRelationTask(item, { withLabel: true }),
+        { onError: () => new Notice("Could not open the relation field — see the console") },
+      );
       return;
     }
     // ⇧↵ in those stages does nothing: consume it so it cannot fall
@@ -99894,17 +99966,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         if (this.opening) {
           return;
         }
-        this.opening = true;
-        Promise.resolve(this.confirmScheduleReview())
-          .then((applied) => {
-            if (applied === true) {
-              this.close();
-            }
-          })
-          .catch(() => false)
-          .finally(() => {
-            this.opening = false;
-          });
+        void runPickerLatchedGesture(
+          this,
+          () => this.confirmScheduleReview(),
+          { onError: () => new Notice("Could not confirm the schedule review — see the console") },
+        );
         return;
       }
       if (
@@ -100016,31 +100082,14 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         return;
       }
 
-      this.opening = true;
-      const markedOutcome = this.commitMarkedDependencies();
       // Batches commit asynchronously (stale re-read per target, target
       // preparation, and recovery); the modal closes when the outcome
-      // resolves truthy.
-      if (markedOutcome && typeof markedOutcome.then === "function") {
-        markedOutcome
-          .then((applied) => {
-            if (applied) {
-              this.close();
-            }
-          })
-          .catch(() => false)
-          .finally(() => {
-            this.opening = false;
-          });
-      } else {
-        try {
-          if (markedOutcome) {
-            this.close();
-          }
-        } finally {
-          this.opening = false;
-        }
-      }
+      // resolves true.
+      void runPickerLatchedGesture(
+        this,
+        () => this.commitMarkedDependencies(),
+        { onError: () => new Notice("Could not save the marked dependencies — see the console") },
+      );
       return;
     }
 
@@ -100117,17 +100166,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       if (!item) {
         return;
       }
-      this.opening = true;
-      Promise.resolve(this.commitScheduledDateItem(item, { skipReason: true }))
-        .then((applied) => {
-          if (applied === true) {
-            this.close();
-          }
-        })
-        .catch(() => false)
-        .finally(() => {
-          this.opening = false;
-        });
+      void runPickerLatchedGesture(
+        this,
+        () => this.commitScheduledDateItem(item, { skipReason: true }),
+        { onError: () => new Notice("Could not save the scheduled date — see the console") },
+      );
       return;
     }
 

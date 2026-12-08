@@ -733,7 +733,14 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
           : fuzzyMatchesText(item.label, query),
       renderItem: (item, rowEl, query) =>
         this.renderRelationLabelItem(item, rowEl, query),
-      openItem: (item) => this.commitRelationLabel(item),
+      openItem: async (item) => {
+        try {
+          return await this.commitRelationLabel(item);
+        } catch (error) {
+          console.error("[bob-navigation-hotkeys] relation-label commit failed", error);
+          new Notice("Could not link — see the console"); return false;
+        }
+      },
     });
     this.subscribeRelationLabelChanges();
     if (this.headerIconEl) {
@@ -776,10 +783,11 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       item.hidden ? "is-relation-label-hidden" : "",
       item.ghost ? "is-relation-label-ghost" : "",
       item.warning ? "is-relation-label-warning" : "",
+      item.disabled ? "is-disabled" : "",
       item.disabled
         ? item.configuredComplete
-          ? "is-disabled is-relation-complete-disabled"
-          : "is-disabled is-relation-cancel-disabled"
+          ? "is-relation-complete-disabled"
+          : "is-relation-cancel-disabled"
         : "",
     );
     if (item.disabled) rowEl.setAttribute("aria-disabled", "true");

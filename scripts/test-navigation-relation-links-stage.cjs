@@ -2753,7 +2753,7 @@ test("LG16: footer offers ~ flip direction in single sessions only", () => {
   );
 });
 
-test("⌃↵ on a RESULTS row opens the relation-label stage", () => {
+test("⌃↵ on a RESULTS row opens the relation-label stage", async () => {
   for (const modifiers of [{ ctrlKey: true }, { metaKey: true }]) {
     const { picker, item } = makeRelationKeydownPicker();
     let opened = null;
@@ -2764,6 +2764,7 @@ test("⌃↵ on a RESULTS row opens the relation-label stage", () => {
     };
     const box = enterKeyEvent(modifiers);
     picker.handleKeydown(box.event);
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(box.prevented, true);
     assert.equal(box.stopped, true);
     assert.equal(opened.row, item);
@@ -2773,7 +2774,7 @@ test("⌃↵ on a RESULTS row opens the relation-label stage", () => {
   }
 });
 
-test("⌃↵ on a CURRENT row opens the relabel stage and does not unlink", () => {
+test("⌃↵ on a CURRENT row opens the relabel stage and does not unlink", async () => {
   const { picker, item } = makeRelationKeydownPicker({
     stageSection: "current",
     alreadyLinked: true,
@@ -2791,6 +2792,7 @@ test("⌃↵ on a CURRENT row opens the relabel stage and does not unlink", () =
   };
   const box = enterKeyEvent({ ctrlKey: true });
   picker.handleKeydown(box.event);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(box.prevented, true);
   assert.deepEqual(opened.options, { withLabel: true });
   assert.equal(opened.row, item);

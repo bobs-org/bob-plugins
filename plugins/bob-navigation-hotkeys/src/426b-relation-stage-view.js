@@ -158,6 +158,9 @@ class BulletPropertyPickerRelationStageViewMixin {
       const moveState = item && item.configuredMovesDependents === true
         ? item.movePreview || this.relationMoveStateForLabel(item.label, preview)
         : null;
+      const stripMoveState = moveState && this.relationMoveInFlight
+        ? { ...moveState, inFlight: this.relationMoveInFlight }
+        : moveState;
       const moveCount = moveState && moveState.estimate && moveState.estimate.available === true
         ? moveState.estimate.count
         : null;
@@ -168,10 +171,13 @@ class BulletPropertyPickerRelationStageViewMixin {
             moveState && moveState.configured ? moveCount : null,
           )
         : "";
-      const text = relationLabelCancelConsequenceStrip(item, {
+      const workingText = this.relationMoveInFlight && stripMoveState && stripMoveState.configured
+        ? relationMoveCloseConsequenceText(preview || {}, stripMoveState, counts.completeCount > 0 ? "complete" : "cancel")
+        : "";
+      const text = workingText || relationLabelCancelConsequenceStrip(item, {
         preview,
         confirmBanner,
-        moveState,
+        moveState: stripMoveState,
       });
       const completeCue = counts.completeCount > 0 && counts.cancelCount === 0;
       const cancelCue = counts.cancelCount > 0 && counts.completeCount === 0;

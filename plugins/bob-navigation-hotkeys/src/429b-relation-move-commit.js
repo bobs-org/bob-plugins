@@ -472,6 +472,25 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       ? this.beginRelationMoveTransaction()
       : { id: 1, generation: this.relationMoveGeneration || 0 };
     this.relationMoveBusy = true;
+    this.relationMoveInFlight = "preview";
+    const refreshProgress = () => {
+      try {
+        if (typeof this.refreshRelationConsequenceStrip === "function") {
+          this.refreshRelationConsequenceStrip();
+        }
+      } catch (_stripError) {
+        // Progress feedback must not interfere with the transaction.
+      }
+      try {
+        if (typeof this.getRelationLabelFooterHints === "function") {
+          this.footerHints = this.getRelationLabelFooterHints();
+        }
+        if (typeof this.renderFooter === "function") this.renderFooter();
+      } catch (_footerError) {
+        // Progress feedback must not interfere with the transaction.
+      }
+    };
+    refreshProgress();
     const stale = () => typeof this.relationMoveTxnStillCurrent === "function"
       ? !this.relationMoveTxnStillCurrent(txn)
       : false;
@@ -651,6 +670,8 @@ class BulletPropertyPickerRelationMoveCommitMixin {
         return false;
       }
       if (stale()) return false;
+      this.relationMoveInFlight = "apply";
+      refreshProgress();
       const applied = await this.applyRelationMove(sources, target, label, picks);
       if (!applied.ok) {
         new Notice(applied.error);
@@ -699,7 +720,11 @@ class BulletPropertyPickerRelationMoveCommitMixin {
       this.resetRelationMoveCommit();
       return true;
     } finally {
-      if (this.relationMoveTxnId === txn.id) this.relationMoveBusy = false;
+      if (this.relationMoveTxnId === txn.id) {
+        this.relationMoveBusy = false;
+        this.relationMoveInFlight = null;
+        refreshProgress();
+      }
     }
   }
 

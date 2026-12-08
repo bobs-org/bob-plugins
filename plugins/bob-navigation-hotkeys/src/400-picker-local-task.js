@@ -623,6 +623,10 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
   // (mode "single") and each step of a batch (mode "batch"), which only differ
   // in the subtitle/footer wording and the reserved-ID set.
   showBlockIdStage(task, options = {}) {
+    // The picker row that led to this prompt can still be awaiting its
+    // confirmation callback. Release its open lock while the user is deciding
+    // so Enter can accept this prompt (and each subsequent prompt in a batch).
+    this.opening = false;
     this.stage = "blockid";
     this.pendingTask = task;
     this.blockIdMode = [

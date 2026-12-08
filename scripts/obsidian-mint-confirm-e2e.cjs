@@ -337,6 +337,10 @@ const PICKER_PROBE = `(() => {
     blockIdMode: picker ? picker.blockIdMode : null,
     inputValue: picker && picker.inputEl ? String(picker.inputEl.value || "") : "",
     inputFocused: Boolean(picker && picker.inputEl && document.activeElement === picker.inputEl),
+    opening: Boolean(picker && picker.opening),
+    selectedIndex: picker ? picker.selectedIndex : null,
+    visibleItemCount: Array.isArray(picker && picker.visibleItems) ? picker.visibleItems.length : null,
+    mintConfirmKeyEvents: Array.isArray(window.__mintConfirmKeyEvents) ? window.__mintConfirmKeyEvents.slice(-8) : [],
     subtitle: picker && picker.stage === "blockid" && picker.options && typeof picker.options.getSubtitle === "function"
       ? String(picker.options.getSubtitle() || "")
       : "",
@@ -574,6 +578,11 @@ async function runE2e(parsed) {
     const shot = await captureScreenshot(client, parsed.out, "mint-confirm-prompt.png");
     if (shot) record("screenshot", true, shot);
 
+    await client.evaluate(`(() => {
+      window.__mintConfirmKeyEvents = [];
+      const input = window.app.plugins.plugins["bob-navigation-hotkeys"].activeBulletPropertyPicker.inputEl;
+      input.addEventListener("keydown", (event) => window.__mintConfirmKeyEvents.push({ key: event.key, code: event.code, defaultPrevented: event.defaultPrevented }), true);
+    })()`);
     await dispatchKey(client, "Enter", { keyCode: 13 });
     const written = await waitFor(
       client,

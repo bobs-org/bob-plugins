@@ -764,8 +764,18 @@ const flows = {
     const conflictOpenState = await client.evaluate(`(() => {
       const plugin = app.plugins.plugins["bob-ledger-tools"];
       const session = plugin?.refReparentPickerActive?.session;
-      return { openViewConflict: session?.openViewConflict || null, notePath: session?.notePath || "" };
+      const views = [];
+      app.workspace.iterateAllLeaves((leaf) => {
+        const view = leaf?.view;
+        if (view?.file?.path === ${JSON.stringify(ref)} && view.editor?.getValue) {
+          views.push(view.editor.getValue());
+        }
+      });
+      return { openViewConflict: session?.openViewConflict || null, notePath: session?.notePath || "", views };
     })()`);
+    if (conflictOpenState.views.length < 2 || new Set(conflictOpenState.views).size < 2) {
+      throw new Error("acceptance setup did not keep two divergent open copies through picker creation: " + JSON.stringify({ conflictSetup, conflictOpenState }));
+    }
     const refusal = await searchPicker(client, "sase", "sase", { allowFailure: true });
     if (refusal.status !== "failed" && !/Two open panes|conflict|save/i.test(refusal.text)) {
       await sendKey(client, "Enter");

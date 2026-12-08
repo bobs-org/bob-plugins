@@ -24,6 +24,7 @@ installBlockIdPromptMixins(BlockIdPromptPlugin, [
   BlockIdPromptPomodoroLinkPickerMixin,
   BlockIdPromptSnoozedLinkNowMixin,
   BlockIdPromptPomodoroLinkPickerApiMixin,
+  BlockIdPromptBlockIdNamingApiMixin,
   BlockIdPromptTaskWikilinksMixin,
   BlockIdPromptTaskWikilinkPomodoroMixin,
   BlockIdPromptPomodoroInboxRouteMixin,

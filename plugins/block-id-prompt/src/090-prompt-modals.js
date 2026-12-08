@@ -13,6 +13,7 @@ class BlockIdPromptModal extends Modal {
     this.userEdited = false;
     this.userMovedFocus = false;
     this.closed = false;
+    this.namingSettled = false;
     this.validationRequest = 0;
     this.validationMessageEl = null;
     this.insertLineEl = null;
@@ -362,10 +363,33 @@ class BlockIdPromptModal extends Modal {
       const accepted = await this.plugin.submitBlockId(this.source, id);
       if (accepted) {
         this.completed = true;
+        this.settleBlockIdNaming({ state: "named", id });
         this.close();
       }
     } finally {
       this.submitting = false;
+    }
+  }
+
+  // Optional `api.blockIdNaming` settlement: existing `Ctrl+6`, marker,
+  // `((`, and Pomodoro flows pass no `onSettled`, so this is a no-op for
+  // them. Guarded so a double submit / close race settles exactly once.
+  settleBlockIdNaming(result) {
+    if (this.namingSettled) {
+      return;
+    }
+    this.namingSettled = true;
+    const settle =
+      this.source && typeof this.source.onSettled === "function"
+        ? this.source.onSettled
+        : null;
+    if (!settle) {
+      return;
+    }
+    try {
+      settle(result);
+    } catch (error) {
+      // API settlement never throws out of the modal.
     }
   }
 
@@ -376,6 +400,7 @@ class BlockIdPromptModal extends Modal {
 
     if (!this.completed && !this.submitting) {
       this.plugin.cancelBlockIdPrompt(this.source);
+      this.settleBlockIdNaming({ state: "cancelled" });
     }
 
     this.plugin.lastPromptKey = null;

@@ -34,9 +34,22 @@ its explicit retype path. A stale shown suggestion skips the type and name
 change. Picks without task context keep the legacy shape, and a malformed
 optional intent is dropped. The namespace version stays 1.
 
+`block-id-prompt.api.blockIdNaming` is namespace version 1.
+`nameLine({ editor, file, line, expectedText })` opens the same Block ID
+prompt `Ctrl+6` opens for the given line (zero-based) and returns a promise
+that never rejects: `{ state: "named", id }` after the write landed,
+`{ state: "cancelled" }` when the prompt closes without a write, or
+`{ state: "refused", reason }` without opening a prompt when one is already
+open, the file or editor is missing, the line is out of range, the line's
+current text no longer matches `expectedText`, the line sits in a fence or
+frontmatter, the line is not a list item, or it already ends in `^id`. The
+ID lands on the given line even when it has nested children. Feature-detect
+with `Number(api?.blockIdNaming?.version) >= 1`.
+
 | Namespace | Version | Contract |
 | --- | ---: | --- |
 | `taskLinks` | 1 | `fieldAt()` returns UTF-16 prose-field ranges; `open()` returns an indexed session with `rank`, `linkFor`, `suggestions`, `validate`, `name`, `onChange`, and `close`. Subject tasks are guarded. `name()` rechecks identity and IDs, writes open editors after a preimage check or closed notes through `vault.process`, and returns `{ ok, link, notePath, id }` on success. |
+| `blockIdNaming` | 1 | `nameLine({ editor, file, line, expectedText })` names a line's block ID through the Block ID prompt; it never rejects and resolves `{ state: "named", id }`, `{ state: "cancelled" }`, or `{ state: "refused", reason }`. |
 
 ## Bob Prose
 

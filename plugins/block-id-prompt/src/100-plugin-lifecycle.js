@@ -13,6 +13,7 @@ class BlockIdPromptPlugin extends Plugin {
       pomodoroLinkPicker: createPomodoroLinkPickerApi(this),
       taskLinks: createTaskLinksApi(this),
       snoozePlanning: createSnoozePlanningApi(this),
+      blockIdNaming: createBlockIdNamingApi(this),
     });
 
     this.addCommand({
@@ -513,6 +514,7 @@ class BlockIdPromptPlugin extends Plugin {
         pomodoroLinkPicker: createPomodoroLinkPickerApi(null),
         taskLinks: createTaskLinksApi(null),
         snoozePlanning: createSnoozePlanningApi(null),
+        blockIdNaming: createBlockIdNamingApi(null),
       });
     } catch (_error) {
       // Best effort: Obsidian is tearing down.

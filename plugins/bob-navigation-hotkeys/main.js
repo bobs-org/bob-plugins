@@ -19761,10 +19761,11 @@ function copyCardBulletDisplayText(line) {
   if (!match) {
     return "(empty bullet)";
   }
-  const withoutBlockId = text.replace(BULLET_PROPERTY_TRAILING_BLOCK_ID_RE, "");
-  const body = withoutBlockId
+  const body = text
     .slice(match[0].length)
-    .replace(/^\[[^\]\n]\][ \t]+/, "")
+    .replace(/^\[[^\]\n]\](?:[ \t]+|$)/, "")
+    .replace(BULLET_PROPERTY_TRAILING_BLOCK_ID_RE, "")
+    .replace(BULLET_PROPERTY_BLOCK_ID_ONLY_RE, "")
     .replace(BULLET_PROPERTY_TASKS_INLINE_FIELD_RE, "")
     .replace(BULLET_PROPERTY_TASKS_EMOJI_DATE_RE, "")
     .replace(/[ \t]{2,}/g, " ")

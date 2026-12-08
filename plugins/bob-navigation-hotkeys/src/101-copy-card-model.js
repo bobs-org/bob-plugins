@@ -66,6 +66,12 @@ const COPY_CARD_BUILTIN_ROWS = Object.freeze([
     needs: Object.freeze([]),
   }),
   Object.freeze({
+    id: "bullet-link",
+    key: "b",
+    label: "Bullet link",
+    needs: Object.freeze([]),
+  }),
+  Object.freeze({
     id: "chip",
     key: "c",
     label: "Chip",
@@ -82,6 +88,14 @@ const COPY_CARD_NONE_TASK = Object.freeze({
   blockId: null,
   title: null,
 });
+const COPY_CARD_NONE_BULLET = Object.freeze({
+  state: "none",
+  line: null,
+  blockId: null,
+  title: null,
+  occurrences: 0,
+  nameable: false,
+});
 
 function freezeCopyCardValue(value) {
   if (!value || typeof value !== "object" || Object.isFrozen(value)) {
@@ -97,58 +111,6 @@ function freezeCopyCardValue(value) {
     freezeCopyCardValue(value[key]);
   }
   return Object.freeze(value);
-}
-
-function copyCardLevenshtein(left, right) {
-  const source = String(left);
-  const target = String(right);
-  const sourceLength = source.length;
-  const targetLength = target.length;
-  if (sourceLength === 0) {
-    return targetLength;
-  }
-  if (targetLength === 0) {
-    return sourceLength;
-  }
-  const row = new Array(targetLength + 1);
-  for (let index = 0; index <= targetLength; index += 1) {
-    row[index] = index;
-  }
-  for (let i = 1; i <= sourceLength; i += 1) {
-    let previous = row[0];
-    row[0] = i;
-    for (let j = 1; j <= targetLength; j += 1) {
-      const next = row[j];
-      const cost =
-        source.charCodeAt(i - 1) === target.charCodeAt(j - 1) ? 0 : 1;
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + cost);
-      previous = next;
-    }
-  }
-  return row[targetLength];
-}
-
-function formatCopyCardUnknownVariable(name) {
-  const token = String(name || "");
-  if (Object.prototype.hasOwnProperty.call(COPY_CARD_VARIABLE_ALIASES, token)) {
-    const alias = COPY_CARD_VARIABLE_ALIASES[token];
-    const hint = alias.includes("{") ? alias : `{${alias}}`;
-    return `unknown {${token}} · did you mean ${hint}?`;
-  }
-  let best = null;
-  let bestDistance = 3;
-  for (const known of COPY_CARD_VARIABLE_NAMES) {
-    const distance = copyCardLevenshtein(token, known);
-    if (distance < bestDistance || (distance === bestDistance && best && known < best)) {
-      bestDistance = distance;
-      best = known;
-    }
-  }
-  if (best && bestDistance <= 2) {
-    return `unknown {${token}} · did you mean {${best}}?`;
-  }
-  const list = COPY_CARD_VARIABLE_NAMES.map((known) => `{${known}}`).join(", ");
-  return `unknown {${token}} · valid names: ${list}`;
 }
 
 function parseCopyTemplate(text) {
@@ -856,6 +818,9 @@ function buildCopyCardModel(input) {
   const task = options.task && typeof options.task === "object"
     ? options.task
     : COPY_CARD_NONE_TASK;
+  const bullet = options.bullet && typeof options.bullet === "object"
+    ? options.bullet
+    : COPY_CARD_NONE_BULLET;
   const taskState = copyCardTaskState(task);
   const taskPath = task.path
     ? normalizeVaultRelativePath(task.path)
@@ -902,11 +867,13 @@ function buildCopyCardModel(input) {
     task,
     taskState,
     taskReason,
+    bullet,
     markdownPaths,
     copyChip: options.copyChip,
   });
   const fileBuiltins = builtins.fileBuiltins;
   const taskBuiltins = builtins.taskBuiltins;
+  const bulletBuiltins = builtins.bulletBuiltins;
   const chipRow = builtins.chipRow;
   const fileTemplates = [];
   const taskTemplates = [];
@@ -948,6 +915,7 @@ function buildCopyCardModel(input) {
     ...diagnosticRow,
     ...taskBuiltins,
     ...taskTemplates,
+    ...bulletBuiltins,
     ...(chipRow ? [chipRow] : []),
   ];
   const copyable = rows.filter(isCopyableCopyCardRow);
@@ -976,6 +944,10 @@ function buildCopyCardModel(input) {
           : task.linked === true
             ? null
             : relative,
+    }),
+    bullet: Object.freeze({
+      state: bullet.state || "none",
+      title: bullet.state === "none" ? null : bullet.title || null,
     }),
   });
 }

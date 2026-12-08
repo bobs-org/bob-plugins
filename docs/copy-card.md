@@ -1,14 +1,16 @@
 ---
 title: "Copy Card"
-description: "Reference for the Cmd+Y Copy card: keys, task rows, template grammar, and copy.templates."
+description: "Reference for the Cmd+Y Copy card: keys, task and bullet rows, template grammar, and copy.templates."
 ---
 
 `Cmd+Y` (command `bob-navigation-hotkeys:copy-active-file-path`) opens the
 Copy card: a compact, filter-less card where every row copies with one key.
 `P` stays the `↵` default. The file group offers an `L` Note link row, and
 the cursor's task — or the task a Task Link bullet at the cursor points to —
-contributes an `I` Block ID row plus a `K` Task link row, and `copy.templates`
-in `~/.config/bob/config.yml` adds rows such as
+contributes an `I` Block ID row plus a `K` Task link row. A list item with a
+block ID adds a `B` Bullet link row, including bank rows, notebook notes, and
+note bullets under tasks. `copy.templates` in `~/.config/bob/config.yml` adds
+rows such as
 `the ^{block_id} task in the {path} file`. An optional `C` chip row copies
 the copy chip at the cursor, or the only chip in the cursor's task, when Bob
 Copy Chips is enabled. Preview and
@@ -24,6 +26,7 @@ clipboard never disagree, and copying never writes the vault.
 | `L` | Note link | `[[bob]]` |
 | `I` | Block ID (task group) | `bank-records` |
 | `K` | Task link (task group) | `[[bob#^bank-records]]` |
+| `B` | Bullet link (BULLET group) | `[[2026-12#^bank-8b06d52a]]` |
 | `C` | Chip (CHIP group; needs Bob Chips) | the payload of the copy chip at the cursor, or the only chip in the cursor's task |
 | `key:` or `1`–`9` | Each `copy.templates` entry | `the ^bank-records task in the ~/bob/bob.md file` |
 
@@ -32,13 +35,13 @@ template using the linked task's note path.
 
 A template like `^{block_id}` copies the caret form for anyone who wants it.
 
-`P F N L I K C` are reserved even when their row is hidden, and `q` is reserved
+`P F N L I K B C` are reserved even when their row is hidden, and `q` is reserved
 for closing, so a key never changes meaning. `Esc`, `q`, and `Ctrl+[` close
 the card without copying; `Shift+Q` closes like `q`. Other `Shift+letter`
 keys are ignored.
 Row order is fixed: file builtins (Path, File name, Note name, Note link),
 file-only templates, the diagnostic row, the `TASK` or `LINKED TASK` group
-(Block ID, Task link, task templates), then the `CHIP` group. Templates keep the order
+(Block ID, Task link, task templates), the `BULLET` group, then the `CHIP` group. Templates keep the order
 they have in `copy.templates`. The highlight starts on Path, or on the
 first copyable row when Path is unavailable. `↵` copies the highlighted
 row. `↑` / `↓` and `Ctrl+P` / `Ctrl+N` move the highlight among copyable
@@ -50,6 +53,34 @@ Pressing the key of a dimmed row moves the highlight there, nudges the
 row, and announces the reason instead of copying. Keyboard selection and
 refused keys scroll the row nearest into view, and a failed clipboard
 write keeps its status visible above an overflowing list.
+
+## Which bullet
+
+The `BULLET` group follows the selected line; one selection must keep its head
+and anchor there. A `#task` line stays in TASK. Frontmatter, fences, non-list
+lines, and cross-line selections have no BULLET group.
+
+| State | When | `B` row |
+| --- | --- | --- |
+| `none` | Not a qualifying list item, or no ID and not a note bullet | No group |
+| `ready` | A trailing `^id` appears once on an unfenced line | Copies the canonical link, e.g. `[[2026-12#^bank-8b06d52a]]` |
+| `duplicate` | The same trailing `^id` appears on multiple unfenced lines | Dimmed with `^id is on N lines in this note` |
+| `no-id` | A note bullet has no trailing ID | Dimmed with `none yet · Ctrl+6 names one` |
+
+IDs are copyable on any list item, including checkboxes and Task Link bullets.
+A Task Link bullet keeps `LINKED TASK`; `B` appears only with its own ID.
+Duplicate IDs are dimmed because the link could resolve elsewhere; fenced IDs
+do not count.
+
+Without an ID, `B` appears only on a note bullet. Outside a task, it must be a
+plain list item without a checkbox or dedicated Task Link. Under a task, the
+nav classifier must call the direct child authored; non-checkbox bullets below
+authored notes, drawers, and requirements also qualify. Managed links and
+their children, logs, Gmail wires, drawer headers, req checkboxes, and task
+lines never offer naming. The dimmed row points to `Ctrl+6`; `B` does not write.
+
+The divider title removes list and checkbox markers, the trailing block ID,
+inline fields, and Tasks emoji dates. Its tooltip keeps the full cleaned title.
 
 The palette `yank-*` commands (`yank-absolute-path-tilde`,
 `yank-absolute-path`, `yank-basename`, `yank-basename-without-extension`,
@@ -169,7 +200,7 @@ the card, never on the clipboard: unknown variables (with a
 empty or non-string templates (`quote the template`), blank labels
 (`add a label`), non-mapping entries (`expected label and template`),
 missing values (`needs a block ID`, `needs an absolute vault path`), and
-collisions (`key p is Path's`, `key l is Note link's`, `key k is Task link's`, `key c is Chip's`, `key q closes the card`)
+collisions (`key p is Path's`, `key l is Note link's`, `key k is Task link's`, `key b is Bullet link's`, `key c is Chip's`, `key q closes the card`)
 which stay copyable by `↑↓ ↵` or click.
 An explicit `key:` must be one letter or digit after lowercasing, with no
 trimming: blank, whitespace, padded, and null keys are invalid. Only an

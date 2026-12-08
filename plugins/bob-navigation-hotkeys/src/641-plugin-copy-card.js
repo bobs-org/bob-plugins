@@ -214,6 +214,7 @@ class BobNavigationHotkeysCopyCardMixin {
   }
 
   openCopyCardSnapshot({ file, view, editor, lines, selections, task }) {
+    const bullet = resolveCopyCardBullet(lines, selections);
     const copyChipsApi = getCopyCardCopyChipsApi(this.app);
     const taskScopeLines =
       task && task.linked !== true &&
@@ -263,6 +264,7 @@ class BobNavigationHotkeysCopyCardMixin {
       basePath,
       homePath,
       task,
+      bullet,
       templates,
       diagnostic,
       copyChip,

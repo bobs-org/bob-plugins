@@ -97,6 +97,65 @@ function buildCopyCardTaskLinkRow(spec, taskPath, blockId, markdownPaths) {
   });
 }
 
+function buildCopyCardBulletLinkRow(spec, relativePath, bullet, markdownPaths) {
+  const target = bullet && typeof bullet === "object" ? bullet : {};
+  if (!target.state || target.state === "none") {
+    return null;
+  }
+  const normalized = normalizeVaultRelativePath(relativePath);
+  const reasonForState = () => {
+    if (target.state === "duplicate") {
+      const count = Math.max(2, Math.floor(numericOrDefault(target.occurrences, 2)));
+      return `^${String(target.blockId || "")} is on ${count} lines in this note`;
+    }
+    if (target.state === "no-id") {
+      return "none yet · Ctrl+6 names one";
+    }
+    return "needs a note";
+  };
+  if (target.state !== "ready" || !normalized || !target.blockId) {
+    const reason = target.state === "ready" ? "needs a note" : reasonForState();
+    return buildCopyCardRow({
+      id: spec.id,
+      group: "bullet",
+      key: spec.key,
+      label: spec.label,
+      value: null,
+      preview: reason,
+      state: "unavailable",
+      reason,
+      isPath: false,
+    });
+  }
+  const link = copyCardLinkNote(normalized, target.blockId, markdownPaths || []);
+  const value = link && typeof link.text === "string" ? link.text : "";
+  if (!value) {
+    const reason = "needs a note";
+    return buildCopyCardRow({
+      id: spec.id,
+      group: "bullet",
+      key: spec.key,
+      label: spec.label,
+      value: null,
+      preview: reason,
+      state: "unavailable",
+      reason,
+      isPath: false,
+    });
+  }
+  return buildCopyCardRow({
+    id: spec.id,
+    group: "bullet",
+    key: spec.key,
+    label: spec.label,
+    value,
+    preview: copyCardPreviewText(value),
+    state: "ready",
+    reason: null,
+    isPath: false,
+  });
+}
+
 function buildCopyCardBuiltinRowLists(args) {
   const input = args && typeof args === "object" ? args : {};
   const values = input.values && typeof input.values === "object" ? input.values : {};
@@ -105,13 +164,22 @@ function buildCopyCardBuiltinRowLists(args) {
   const task = input.task && typeof input.task === "object" ? input.task : {};
   const taskState = String(input.taskState || "none");
   const taskReason = input.taskReason || null;
+  const bullet = input.bullet && typeof input.bullet === "object" ? input.bullet : {};
   const markdownPaths = Array.isArray(input.markdownPaths) ? input.markdownPaths : null;
   const fileBuiltins = [];
   const taskBuiltins = [];
+  const bulletBuiltins = [];
   let chipRow = null;
   for (const spec of COPY_CARD_BUILTIN_ROWS) {
     if (spec.id === "chip") {
       chipRow = buildCopyCardChipRow(spec, input.copyChip);
+      continue;
+    }
+    if (spec.id === "bullet-link") {
+      const row = buildCopyCardBulletLinkRow(spec, relative, bullet, markdownPaths);
+      if (row) {
+        bulletBuiltins.push(row);
+      }
       continue;
     }
     if (spec.id === "note-link") {
@@ -143,5 +211,5 @@ function buildCopyCardBuiltinRowLists(args) {
       fileBuiltins.push(row);
     }
   }
-  return { fileBuiltins, taskBuiltins, chipRow };
+  return { fileBuiltins, taskBuiltins, bulletBuiltins, chipRow };
 }

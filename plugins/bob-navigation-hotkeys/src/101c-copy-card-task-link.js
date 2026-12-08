@@ -88,7 +88,12 @@ function resolveCopyCardTaskLink(lines, selections) {
   ) {
     return null;
   }
-  const link = parseLinkPickerTaskLink(sourceLines[head.line]);
+  const sourceLine = String(sourceLines[head.line] || "");
+  const trailingId = getTrailingBlockIdSpan(sourceLine);
+  const taskLinkLine = trailingId
+    ? sourceLine.slice(0, trailingId.start)
+    : sourceLine;
+  const link = parseLinkPickerTaskLink(taskLinkLine);
   return link ? Object.freeze({ ...link, line: head.line }) : null;
 }
 

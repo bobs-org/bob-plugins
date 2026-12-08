@@ -9,6 +9,9 @@ const {
   COPY_CARD_RESERVED_KEYS,
   COPY_CARD_CLOSE_KEY,
   resolveCopyCardTask,
+  resolveCopyCardBullet,
+  copyCardBulletIsNoteBullet,
+  copyCardBulletDisplayText,
   resolveCopyCardTaskLink,
   buildCopyCardLinkedTask,
   copyCardTaskScopeLines,
@@ -19,6 +22,7 @@ const {
   copyCardLinkNote,
   buildCopyCardNoteLinkRow,
   buildCopyCardTaskLinkRow,
+  buildCopyCardBulletLinkRow,
   buildCopyCardModel,
   resolveCopyCardKey,
   formatCopiedNotice,
@@ -151,9 +155,9 @@ function loadTemplates(parsed, extras = {}) {
 test("builtin row table and reserved keys", () => {
   assert.deepEqual(
     COPY_CARD_BUILTIN_ROWS.map((entry) => entry.id),
-    ["path", "file", "note", "note-link", "block-id", "task-link", "chip"],
+    ["path", "file", "note", "note-link", "block-id", "task-link", "bullet-link", "chip"],
   );
-  assert.deepEqual(COPY_CARD_RESERVED_KEYS, ["p", "f", "n", "l", "i", "k", "c"]);
+  assert.deepEqual(COPY_CARD_RESERVED_KEYS, ["p", "f", "n", "l", "i", "k", "b", "c"]);
   assert.equal(COPY_CARD_BUILTIN_ROWS[0].label, "Path");
   assert.equal(COPY_CARD_BUILTIN_ROWS[4].variable, "block_id");
   assert.equal(
@@ -164,8 +168,108 @@ test("builtin row table and reserved keys", () => {
     COPY_CARD_BUILTIN_ROWS.find((entry) => entry.id === "task-link").key,
     "k",
   );
+  assert.equal(
+    COPY_CARD_BUILTIN_ROWS.find((entry) => entry.id === "bullet-link").label,
+    "Bullet link",
+  );
   assert.ok(Object.isFrozen(COPY_CARD_BUILTIN_ROWS));
   assert.ok(Object.isFrozen(COPY_CARD_BUILTIN_ROWS[0]));
+});
+
+test("Bullet resolver: bank rows, notebook notes, task notes, and duplicate IDs", () => {
+  const lines = [
+    "- [ ] $20.00 Google Cloud 4l2t4 ^bank-8b06d52a",
+    "- Notebook body ^notebook-note",
+    "- [ ] #task Parent task ^parent",
+    "  - authored task note ^task-note",
+    "  - duplicate copy ^same",
+    "  - another duplicate ^same",
+    "- [ ] #task Nested task ^nested",
+  ];
+  const bank = resolveCopyCardBullet(lines, cursor(0));
+  assert.equal(bank.state, "ready");
+  assert.equal(bank.blockId, "bank-8b06d52a");
+  assert.equal(bank.title, "$20.00 Google Cloud 4l2t4");
+  assert.equal(bank.occurrences, 1);
+  assert.equal(bank.nameable, false);
+  const notebook = resolveCopyCardBullet(lines, cursor(1));
+  assert.equal(notebook.state, "ready");
+  assert.equal(notebook.blockId, "notebook-note");
+  const underTask = resolveCopyCardBullet(lines, cursor(3));
+  assert.equal(underTask.state, "ready");
+  const duplicate = resolveCopyCardBullet(lines, cursor(4));
+  assert.equal(duplicate.state, "duplicate");
+  assert.equal(duplicate.occurrences, 2);
+  assert.ok(Object.isFrozen(duplicate));
+  assert.equal(resolveCopyCardBullet(lines, cursor(2)).state, "none");
+});
+
+test("Bullet resolver: conservative no-ID note bullet predicate", () => {
+  const lines = [
+    "---",
+    "- frontmatter note",
+    "---",
+    "- plain notebook note",
+    "- [ ] #task Parent task ^parent",
+    "  - [ ] requirement checkbox",
+    "    - note below requirement",
+    "  - **Notes**",
+    "    - note in drawer",
+    "  - ⛓️ **DEPENDS ON:** [[#^needed]]",
+    "    - line below managed link",
+    "  - 🧱 **BLOCKS:** [[#^blocked]]",
+    "  - 🪢 **LINKS:** [[#^linked]]",
+    "  - 🪢 **LINKED FROM:** [[#^source]]",
+    "  - 🛠️ **WORK LOG**",
+    "    - *2026-12-08 07:00* — logged work",
+    "  - [[mail/thread-123]]",
+    "  - [[Other note#^linked-task]]",
+    "  ```",
+    "  - fenced note",
+    "  ```",
+  ];
+  for (const line of [3, 6, 8]) {
+    const result = resolveCopyCardBullet(lines, cursor(line));
+    assert.equal(result.state, "no-id", `line ${line}`);
+    assert.equal(result.nameable, true);
+  }
+  for (const line of [0, 1, 2, 4, 5, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19]) {
+    assert.equal(resolveCopyCardBullet(lines, cursor(line)).state, "none", `line ${line}`);
+  }
+  assert.equal(copyCardBulletIsNoteBullet(lines, 8, null), true);
+  assert.equal(copyCardBulletIsNoteBullet(lines, 10, null), false);
+});
+
+test("Bullet resolver: selection, fence, frontmatter, and invalid input are quiet", () => {
+  const lines = [
+    "---",
+    "- frontmatter ^frontmatter",
+    "---",
+    "- one line ^one",
+    "  ````js",
+    "  - fenced ^fenced",
+    "  ````",
+    "    ```",
+    "    - four-space fenced ^four-space",
+    "    ```",
+  ];
+  assert.equal(resolveCopyCardBullet(lines, cursor(3)).state, "ready");
+  assert.equal(resolveCopyCardBullet(lines, cursor(1)).state, "none");
+  assert.equal(resolveCopyCardBullet(lines, cursor(5)).state, "none");
+  assert.equal(resolveCopyCardBullet(lines, cursor(8)).state, "none");
+  assert.equal(resolveCopyCardBullet(lines, selection(3, 0, 3, 5)).state, "ready");
+  assert.equal(resolveCopyCardBullet(lines, selection(3, 0, 5, 2)).state, "none");
+  assert.equal(resolveCopyCardBullet(lines, []).state, "none");
+  assert.equal(resolveCopyCardBullet(null, cursor(0)).state, "none");
+});
+
+test("Bullet display text strips markers, block IDs, fields, and Tasks dates", () => {
+  assert.equal(
+    copyCardBulletDisplayText("  - [ ] Buy groceries [created::2026-12-08] 📅 2026-12-09 ^groceries"),
+    "Buy groceries",
+  );
+  assert.equal(copyCardBulletDisplayText("- [ ] ^empty"), "(empty bullet)");
+  assert.equal(copyCardBulletDisplayText("not a bullet"), "(empty bullet)");
 });
 
 test("task rule: task line, child note, and Depends-On / LINKS child", () => {
@@ -382,6 +486,27 @@ test("Task Link resolver: accepts dedicated link bullets and same-note links", (
     assert.equal(link.line, 0);
   }
   assert.equal(resolveCopyCardTask([cases[0]], cursor(0)).state, "none");
+
+  const ownIdLine = "- [[other#^linked]] ^task-link-row";
+  const ownIdTaskLink = resolveCopyCardTaskLink([ownIdLine], cursor(0));
+  const ownIdBullet = resolveCopyCardBullet([ownIdLine], cursor(0));
+  assert.equal(ownIdTaskLink.blockId, "linked");
+  assert.equal(ownIdBullet.state, "ready");
+  assert.equal(ownIdBullet.blockId, "task-link-row");
+  const linkedTask = buildCopyCardLinkedTask({
+    link: ownIdTaskLink,
+    path: "other.md",
+    content: "- [ ] #task Linked target ^linked",
+  });
+  const model = buildCopyCardModel({
+    filePath: "source.md",
+    task: linkedTask,
+    bullet: ownIdBullet,
+  });
+  assert.ok(row(model, "task-link"));
+  assert.ok(row(model, "bullet-link"));
+  assert.ok(model.rows.findIndex((entry) => entry.id === "task-link") <
+    model.rows.findIndex((entry) => entry.id === "bullet-link"));
 });
 
 test("Task Link resolver: rejects non-link lines, fences, frontmatter, and cross-line selections", () => {
@@ -777,12 +902,20 @@ test("model: file-only templates stay visible without a task", () => {
   assert.equal(row(model, "template-2"), null);
 });
 
-test("model: row order is file builtins, file templates, then TASK group", () => {
+test("model: row order places BULLET after TASK and before CHIP", () => {
   const model = buildCopyCardModel({
     filePath: "notes/bob.md",
     basePath: BRYAN_VAULT,
     homePath: BRYAN_HOME,
     task: readyTask(),
+    bullet: {
+      state: "ready",
+      line: 2,
+      blockId: "note-line",
+      title: "A note line",
+      occurrences: 1,
+      nameable: false,
+    },
     templates: [
       { label: "Task ref", key: "t", template: TASK_REF_TEMPLATE },
       { label: "Wiki link", template: "[[{note_name}]]" },
@@ -790,18 +923,26 @@ test("model: row order is file builtins, file templates, then TASK group", () =>
   });
   assert.deepEqual(
     model.rows.map((entry) => entry.id),
-    ["path", "file", "note", "note-link", "template-2", "block-id", "task-link", "template-1"],
+    ["path", "file", "note", "note-link", "template-2", "block-id", "task-link", "template-1", "bullet-link"],
   );
   assert.equal(model.subtitle, "notes/bob.md");
 });
 
-test("model: ready chip row comes last, after TASK group", () => {
+test("model: ready chip row comes last, after TASK and BULLET groups", () => {
   const payload = "run `just check` now ";
   const model = buildCopyCardModel({
     filePath: "notes/bob.md",
     basePath: BRYAN_VAULT,
     homePath: BRYAN_HOME,
     task: readyTask(),
+    bullet: {
+      state: "ready",
+      line: 2,
+      blockId: "note-line",
+      title: "A note line",
+      occurrences: 1,
+      nameable: false,
+    },
     templates: [
       { label: "Task ref", key: "t", template: TASK_REF_TEMPLATE },
       { label: "Wiki link", template: "[[{note_name}]]" },
@@ -814,12 +955,47 @@ test("model: ready chip row comes last, after TASK group", () => {
   });
   assert.deepEqual(
     model.rows.map((entry) => entry.id),
-    ["path", "file", "note", "note-link", "template-2", "block-id", "task-link", "template-1", "chip"],
+    ["path", "file", "note", "note-link", "template-2", "block-id", "task-link", "template-1", "bullet-link", "chip"],
   );
   const chip = row(model, "chip");
   assert.equal(chip.group, "chip");
   assert.equal(chip.value, payload);
   assert.equal(model.defaultRowId, "path");
+});
+
+test("model: Bullet link uses canonical note links and dims duplicate and no-ID states", () => {
+  const ambiguous = buildCopyCardModel({
+    filePath: "notes/2026-12.md",
+    basePath: BRYAN_VAULT,
+    homePath: BRYAN_HOME,
+    markdownPaths: ["notes/2026-12.md", "archive/2026-12.md"],
+    bullet: { state: "ready", blockId: "bank-8b06d52a", title: "Bank row" },
+  });
+  assert.equal(row(ambiguous, "bullet-link").group, "bullet");
+  assert.equal(row(ambiguous, "bullet-link").value, "[[notes/2026-12#^bank-8b06d52a]]");
+
+  const done = buildCopyCardModel({
+    filePath: "done/2026-12.md",
+    basePath: BRYAN_VAULT,
+    homePath: BRYAN_HOME,
+    bullet: { state: "ready", blockId: "bank-row", title: "Bank row" },
+  });
+  assert.equal(row(done, "bullet-link").value, "[[done/2026-12#^bank-row]]");
+
+  const duplicate = buildCopyCardModel({
+    filePath: "2026-12.md",
+    bullet: { state: "duplicate", blockId: "bank-row", occurrences: 3, title: "Bank row" },
+  });
+  assert.equal(row(duplicate, "bullet-link").state, "unavailable");
+  assert.equal(row(duplicate, "bullet-link").reason, "^bank-row is on 3 lines in this note");
+
+  const noId = buildCopyCardModel({
+    filePath: "Notebook.md",
+    bullet: { state: "no-id", title: "Untitled note", nameable: true },
+  });
+  assert.equal(row(noId, "bullet-link").state, "unavailable");
+  assert.equal(row(noId, "bullet-link").reason, "none yet · Ctrl+6 names one");
+  assert.equal(noId.bullet.title, "Untitled note");
 });
 
 test("model: ready unlabeled chip keeps byte-exact value and carries copyChip", () => {
@@ -1171,10 +1347,19 @@ test("keys: dimmed row key is refused", () => {
 test("keys: reserved key whose row is hidden is consumed", () => {
   const model = bryanModel({ task: { state: "none" } });
   assert.equal(row(model, "block-id"), null);
+  assert.equal(row(model, "bullet-link"), null);
   assert.deepEqual(
     resolveCopyCardKey(
       model,
       keyEvent("i"),
+      { highlightId: "path", busy: false },
+    ),
+    { type: "consume" },
+  );
+  assert.deepEqual(
+    resolveCopyCardKey(
+      model,
+      keyEvent("b"),
       { highlightId: "path", busy: false },
     ),
     { type: "consume" },
@@ -1843,13 +2028,16 @@ test("keys: templates keyed to the new keys report the new collision reasons", (
       templates: [
         { label: "Note dup", key: "l", template: "{note_name}" },
         { label: "Task dup", key: "k", template: "{note_name}" },
+        { label: "Bullet dup", key: "b", template: "{note_name}" },
       ],
     },
   });
   assert.equal(loaded.templates[0].reason, "key l is Note link's");
   assert.equal(loaded.templates[1].reason, "key k is Task link's");
+  assert.equal(loaded.templates[2].reason, "key b is Bullet link's");
   assert.equal(loaded.templates[0].state, "collision");
   assert.equal(loaded.templates[1].state, "collision");
+  assert.equal(loaded.templates[2].state, "collision");
 });
 
 test("helpers: copyCardLinkNote wraps the canonical rule without same-note short form", () => {

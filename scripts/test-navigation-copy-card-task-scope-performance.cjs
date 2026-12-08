@@ -43,10 +43,19 @@ test("2,000-line task, scope, and chip resolution fit the 50 ms CPU budget", () 
     anchor: { line: 0, ch: 0 },
     head: { line: 0, ch: 0 },
   }];
+  const bulletLine = lines.findIndex((line) => line.includes("child note line 399"));
+  const bulletRequest = [{
+    anchor: { line: bulletLine, ch: 0 },
+    head: { line: bulletLine, ch: 0 },
+  }];
   let last = null;
   const makeRun = () => () => {
     const task = navHelpers.resolveCopyCardTask(lines, taskRequest);
     if (task.state !== "ready" || task.line !== 0) throw new Error("task did not resolve");
+    const bullet = navHelpers.resolveCopyCardBullet(lines, bulletRequest);
+    if (bullet.state !== "no-id" || bullet.line !== bulletLine) {
+      throw new Error("bullet did not resolve as a note");
+    }
     const scope = navHelpers.copyCardTaskScopeLines(lines, task.line);
     if (scope.length < 400) throw new Error("scope lost child lines");
     const result = chipHelpers.copyChipAt({
@@ -64,6 +73,6 @@ test("2,000-line task, scope, and chip resolution fit the 50 ms CPU budget", () 
   assert.equal(last.result.count, 40);
   assert.ok(
     isWithinCpuBudget(cpuSamples, BUDGET_MS),
-    cpuBudgetDiagnostic("Copy card task-scope resolve (2,000 lines)", cpuSamples, wallSamples, BUDGET_MS),
+    cpuBudgetDiagnostic("Copy card task and bullet-scope resolve (2,000 lines)", cpuSamples, wallSamples, BUDGET_MS),
   );
 });

@@ -292,7 +292,7 @@ function appDocProbe() {
 }
 
 function cardProbeExpression() {
-  return "(() => { try { const app=window.app; const doc=app&&app.workspace&&app.workspace.containerEl&&app.workspace.containerEl.ownerDocument||document; const notice=Array.from(doc.querySelectorAll('.notice')).map(el=>String(el.textContent||'').trim()).slice(-1)[0]||''; const root=doc.querySelector('.bob-copy-card'); const modal=doc.querySelector('.modal.bob-copy-card-modal'); if(!root||!modal)return {open:false,notice}; const rows=Array.from(root.querySelectorAll('.bob-copy-card-row')).map(row=>{ const key=row.querySelector('.bob-copy-card-key'); const value=row.querySelector('.bob-copy-card-value'); const reason=row.querySelector('.bob-copy-card-reason,.bob-copy-card-reason-text'); const id=String(row.id||'').replace(/^bob-copy-card-row-/,''); const state=['unavailable','error','collision'].find(name=>row.classList.contains('is-'+name))||'ready'; return {id,key:String(key&&key.textContent||'').trim().toLowerCase(),label:String((row.querySelector('.bob-copy-card-label')||{}).textContent||'').trim(),value:String(value&&value.textContent||'').trim(),reason:String(reason&&reason.textContent||'').trim(),state,disabled:row.getAttribute('aria-disabled')==='true',selected:row.getAttribute('aria-selected')==='true'}; }); const divider=root.querySelector('.bob-copy-card-divider:not(.is-chip)'); const chipDivider=root.querySelector('.bob-copy-card-divider.is-chip'); const block=rows.find(row=>row.id==='block-id'); const taskState=!divider?'none':block&&block.state==='unavailable'?'no-id':'ready'; return {open:true,title:String((root.querySelector('.bob-copy-card-title')||{}).textContent||'').trim(),subtitle:String((root.querySelector('.bob-copy-card-subtitle')||{}).textContent||'').trim(),rows,taskDivider:Boolean(divider),chipDivider:Boolean(chipDivider),chipDividerTitle:String((chipDivider&&chipDivider.querySelector('.bob-copy-card-divider-title')||{}).textContent||'').trim(),taskState,taskTitle:String((divider&&divider.querySelector('.bob-copy-card-divider-title')||{}).textContent||'').trim(),footer:String((root.querySelector('.bob-copy-card-footer')||{}).textContent||'').trim(),live:String((root.querySelector('.bob-copy-card-live')||{}).textContent||'').trim(),notice}; } catch(e) { return {open:false,error:String(e&&e.message||e)}; } })()";
+  return "(() => { try { const app=window.app; const doc=app&&app.workspace&&app.workspace.containerEl&&app.workspace.containerEl.ownerDocument||document; const notice=Array.from(doc.querySelectorAll('.notice')).map(el=>String(el.textContent||'').trim()).slice(-1)[0]||''; const root=doc.querySelector('.bob-copy-card'); const modal=doc.querySelector('.modal.bob-copy-card-modal'); if(!root||!modal)return {open:false,notice}; const rows=Array.from(root.querySelectorAll('.bob-copy-card-row')).map(row=>{ const key=row.querySelector('.bob-copy-card-key'); const value=row.querySelector('.bob-copy-card-value'); const reason=row.querySelector('.bob-copy-card-reason,.bob-copy-card-reason-text'); const id=String(row.id||'').replace(/^bob-copy-card-row-/,''); const state=['unavailable','error','collision'].find(name=>row.classList.contains('is-'+name))||'ready'; return {id,key:String(key&&key.textContent||'').trim().toLowerCase(),label:String((row.querySelector('.bob-copy-card-label')||{}).textContent||'').trim(),value:String(value&&value.textContent||'').trim(),reason:String(reason&&reason.textContent||'').trim(),state,disabled:row.getAttribute('aria-disabled')==='true',selected:row.getAttribute('aria-selected')==='true'}; }); const divider=root.querySelector('.bob-copy-card-divider:not(.is-chip):not(.is-bullet)'); const bulletDivider=root.querySelector('.bob-copy-card-divider.is-bullet'); const chipDivider=root.querySelector('.bob-copy-card-divider.is-chip'); const block=rows.find(row=>row.id==='block-id'); const taskState=!divider?'none':block&&block.state==='unavailable'?'no-id':'ready'; return {open:true,title:String((root.querySelector('.bob-copy-card-title')||{}).textContent||'').trim(),subtitle:String((root.querySelector('.bob-copy-card-subtitle')||{}).textContent||'').trim(),rows,taskDivider:Boolean(divider),bulletDivider:Boolean(bulletDivider),bulletTitle:String((bulletDivider&&bulletDivider.querySelector('.bob-copy-card-divider-title')||{}).textContent||'').trim(),chipDivider:Boolean(chipDivider),chipDividerTitle:String((chipDivider&&chipDivider.querySelector('.bob-copy-card-divider-title')||{}).textContent||'').trim(),taskState,taskTitle:String((divider&&divider.querySelector('.bob-copy-card-divider-title')||{}).textContent||'').trim(),footer:String((root.querySelector('.bob-copy-card-footer')||{}).textContent||'').trim(),live:String((root.querySelector('.bob-copy-card-live')||{}).textContent||'').trim(),notice}; } catch(e) { return {open:false,error:String(e&&e.message||e)}; } })()";
 }
 
 async function waitFor(client, expression, predicate, label, timeoutMs) {
@@ -620,6 +620,44 @@ async function runE2e(args) {
     await capturePair(client, outDir, "identified-task", report);
     await closeCard(client);
 
+    card = await openCardAt(client, fixture.TASKS.id.noteBulletTitle, true);
+    check = fixture.assertProbe(card, {
+      rows: ["task-link", "bullet-link"],
+      taskDivider: true,
+      taskState: "ready",
+      taskTitle: fixture.TASKS.id.title,
+      bulletDivider: true,
+      bulletTitle: fixture.TASKS.id.noteBulletTitle,
+    });
+    record("task-note-bullet-ready-state", check.ok, check.failures.join("; "));
+    await capturePair(client, outDir, "bullet-link", report);
+    await closeCard(client);
+
+    card = await openCardAt(client, fixture.TASKS.bullet.title, true);
+    check = fixture.assertProbe(card, {
+      rows: ["bullet-link"],
+      noRows: ["block-id", "task-link"],
+      taskDivider: false,
+      taskState: "none",
+      bulletDivider: true,
+      bulletTitle: fixture.TASKS.bullet.title,
+    });
+    record("bank-bullet-ready-state", check.ok, check.failures.join("; "));
+    await closeCard(client);
+
+    card = await openCardAt(client, fixture.TASKS.id.noIdBulletTitle, true);
+    check = fixture.assertProbe(card, {
+      rows: ["bullet-link"],
+      taskDivider: true,
+      taskState: "ready",
+      bulletDivider: true,
+      bulletTitle: fixture.TASKS.id.noIdBulletTitle,
+      unavailableRows: ["bullet-link"],
+    });
+    record("no-id-note-bullet-state", check.ok, check.failures.join("; "));
+    await capturePair(client, outDir, "no-id-bullet", report);
+    await closeCard(client);
+
     // Expand the scratch-only config. The next Cmd+Y must read it immediately.
     fs.writeFileSync(scratch.configPath, fixture.fullConfigYaml());
     await sleep(30);
@@ -695,6 +733,8 @@ async function runE2e(args) {
     await copyByKey("copy-note-link-L", fixture.TASKS.id.title, "l", expected.noteLink);
     await copyByKey("copy-block-id-I", fixture.TASKS.id.title, "i", expected.blockId);
     await copyByKey("copy-task-link-K", fixture.TASKS.id.title, "k", expected.taskLink);
+    await copyByKey("copy-bank-bullet-B", fixture.TASKS.bullet.title, "b", expected.bulletLink);
+    await copyByKey("copy-task-note-bullet-B", fixture.TASKS.id.noteBulletTitle, "b", expected.taskNoteBulletLink);
     await copyByKey("copy-task-ref-T", fixture.TASKS.id.title, "t", expected.taskRef);
     await copyByKey("copy-positional-template-2", fixture.TASKS.id.title, "2", expected.noteLink);
     await copyByKey("collision-row-does-not-steal-P", fixture.TASKS.id.title, "p", expected.path);
@@ -761,6 +801,18 @@ async function runE2e(args) {
     card = await waitFor(client, cardProbeExpression(), (state) => state && state.open && /Ctrl\+6/.test(state.live), "refused Block ID");
     const refusedClip = await readClipboard(client);
     record("no-id-I-refuses-and-explains", Boolean(card && card.live.includes("Ctrl+6") && card.rows.some((row) => row.id === "block-id" && row.selected) && refusedClip && refusedClip.ok && refusedClip.value === "copy-card-refusal-sentinel"), JSON.stringify({ live: card && card.live, copied: refusedClip && refusedClip.value }));
+    await closeCard(client);
+
+    await writeClipboard(client, "copy-card-bullet-refusal-sentinel");
+    await openCardAt(client, fixture.TASKS.id.noIdBulletTitle, true);
+    await dispatchKey(client, { key: "b" });
+    card = await waitFor(client, cardProbeExpression(), (state) => state && state.open && /Ctrl\+6/.test(state.live), "refused no-ID Bullet link");
+    const refusedBulletClip = await readClipboard(client);
+    record("no-id-B-refuses-and-explains", Boolean(
+      card &&
+      card.rows.some((row) => row.id === "bullet-link" && row.selected && row.state === "unavailable") &&
+      refusedBulletClip && refusedBulletClip.ok && refusedBulletClip.value === "copy-card-bullet-refusal-sentinel",
+    ), JSON.stringify({ live: card && card.live, copied: refusedBulletClip && refusedBulletClip.value }));
     await closeCard(client);
 
     await openCardAt(client, "Copy card e2e#^" + fixture.TASKS.id.blockId, true);

@@ -17868,6 +17868,12 @@ const COPY_CARD_BUILTIN_ROWS = Object.freeze([
     needs: Object.freeze([]),
   }),
   Object.freeze({
+    id: "bullet-link",
+    key: "b",
+    label: "Bullet link",
+    needs: Object.freeze([]),
+  }),
+  Object.freeze({
     id: "chip",
     key: "c",
     label: "Chip",
@@ -17884,6 +17890,14 @@ const COPY_CARD_NONE_TASK = Object.freeze({
   blockId: null,
   title: null,
 });
+const COPY_CARD_NONE_BULLET = Object.freeze({
+  state: "none",
+  line: null,
+  blockId: null,
+  title: null,
+  occurrences: 0,
+  nameable: false,
+});
 
 function freezeCopyCardValue(value) {
   if (!value || typeof value !== "object" || Object.isFrozen(value)) {
@@ -17899,58 +17913,6 @@ function freezeCopyCardValue(value) {
     freezeCopyCardValue(value[key]);
   }
   return Object.freeze(value);
-}
-
-function copyCardLevenshtein(left, right) {
-  const source = String(left);
-  const target = String(right);
-  const sourceLength = source.length;
-  const targetLength = target.length;
-  if (sourceLength === 0) {
-    return targetLength;
-  }
-  if (targetLength === 0) {
-    return sourceLength;
-  }
-  const row = new Array(targetLength + 1);
-  for (let index = 0; index <= targetLength; index += 1) {
-    row[index] = index;
-  }
-  for (let i = 1; i <= sourceLength; i += 1) {
-    let previous = row[0];
-    row[0] = i;
-    for (let j = 1; j <= targetLength; j += 1) {
-      const next = row[j];
-      const cost =
-        source.charCodeAt(i - 1) === target.charCodeAt(j - 1) ? 0 : 1;
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + cost);
-      previous = next;
-    }
-  }
-  return row[targetLength];
-}
-
-function formatCopyCardUnknownVariable(name) {
-  const token = String(name || "");
-  if (Object.prototype.hasOwnProperty.call(COPY_CARD_VARIABLE_ALIASES, token)) {
-    const alias = COPY_CARD_VARIABLE_ALIASES[token];
-    const hint = alias.includes("{") ? alias : `{${alias}}`;
-    return `unknown {${token}} · did you mean ${hint}?`;
-  }
-  let best = null;
-  let bestDistance = 3;
-  for (const known of COPY_CARD_VARIABLE_NAMES) {
-    const distance = copyCardLevenshtein(token, known);
-    if (distance < bestDistance || (distance === bestDistance && best && known < best)) {
-      bestDistance = distance;
-      best = known;
-    }
-  }
-  if (best && bestDistance <= 2) {
-    return `unknown {${token}} · did you mean {${best}}?`;
-  }
-  const list = COPY_CARD_VARIABLE_NAMES.map((known) => `{${known}}`).join(", ");
-  return `unknown {${token}} · valid names: ${list}`;
 }
 
 function parseCopyTemplate(text) {
@@ -18658,6 +18620,9 @@ function buildCopyCardModel(input) {
   const task = options.task && typeof options.task === "object"
     ? options.task
     : COPY_CARD_NONE_TASK;
+  const bullet = options.bullet && typeof options.bullet === "object"
+    ? options.bullet
+    : COPY_CARD_NONE_BULLET;
   const taskState = copyCardTaskState(task);
   const taskPath = task.path
     ? normalizeVaultRelativePath(task.path)
@@ -18704,11 +18669,13 @@ function buildCopyCardModel(input) {
     task,
     taskState,
     taskReason,
+    bullet,
     markdownPaths,
     copyChip: options.copyChip,
   });
   const fileBuiltins = builtins.fileBuiltins;
   const taskBuiltins = builtins.taskBuiltins;
+  const bulletBuiltins = builtins.bulletBuiltins;
   const chipRow = builtins.chipRow;
   const fileTemplates = [];
   const taskTemplates = [];
@@ -18750,6 +18717,7 @@ function buildCopyCardModel(input) {
     ...diagnosticRow,
     ...taskBuiltins,
     ...taskTemplates,
+    ...bulletBuiltins,
     ...(chipRow ? [chipRow] : []),
   ];
   const copyable = rows.filter(isCopyableCopyCardRow);
@@ -18778,6 +18746,10 @@ function buildCopyCardModel(input) {
           : task.linked === true
             ? null
             : relative,
+    }),
+    bullet: Object.freeze({
+      state: bullet.state || "none",
+      title: bullet.state === "none" ? null : bullet.title || null,
     }),
   });
 }
@@ -19313,6 +19285,65 @@ function buildCopyCardTaskLinkRow(spec, taskPath, blockId, markdownPaths) {
   });
 }
 
+function buildCopyCardBulletLinkRow(spec, relativePath, bullet, markdownPaths) {
+  const target = bullet && typeof bullet === "object" ? bullet : {};
+  if (!target.state || target.state === "none") {
+    return null;
+  }
+  const normalized = normalizeVaultRelativePath(relativePath);
+  const reasonForState = () => {
+    if (target.state === "duplicate") {
+      const count = Math.max(2, Math.floor(numericOrDefault(target.occurrences, 2)));
+      return `^${String(target.blockId || "")} is on ${count} lines in this note`;
+    }
+    if (target.state === "no-id") {
+      return "none yet · Ctrl+6 names one";
+    }
+    return "needs a note";
+  };
+  if (target.state !== "ready" || !normalized || !target.blockId) {
+    const reason = target.state === "ready" ? "needs a note" : reasonForState();
+    return buildCopyCardRow({
+      id: spec.id,
+      group: "bullet",
+      key: spec.key,
+      label: spec.label,
+      value: null,
+      preview: reason,
+      state: "unavailable",
+      reason,
+      isPath: false,
+    });
+  }
+  const link = copyCardLinkNote(normalized, target.blockId, markdownPaths || []);
+  const value = link && typeof link.text === "string" ? link.text : "";
+  if (!value) {
+    const reason = "needs a note";
+    return buildCopyCardRow({
+      id: spec.id,
+      group: "bullet",
+      key: spec.key,
+      label: spec.label,
+      value: null,
+      preview: reason,
+      state: "unavailable",
+      reason,
+      isPath: false,
+    });
+  }
+  return buildCopyCardRow({
+    id: spec.id,
+    group: "bullet",
+    key: spec.key,
+    label: spec.label,
+    value,
+    preview: copyCardPreviewText(value),
+    state: "ready",
+    reason: null,
+    isPath: false,
+  });
+}
+
 function buildCopyCardBuiltinRowLists(args) {
   const input = args && typeof args === "object" ? args : {};
   const values = input.values && typeof input.values === "object" ? input.values : {};
@@ -19321,13 +19352,22 @@ function buildCopyCardBuiltinRowLists(args) {
   const task = input.task && typeof input.task === "object" ? input.task : {};
   const taskState = String(input.taskState || "none");
   const taskReason = input.taskReason || null;
+  const bullet = input.bullet && typeof input.bullet === "object" ? input.bullet : {};
   const markdownPaths = Array.isArray(input.markdownPaths) ? input.markdownPaths : null;
   const fileBuiltins = [];
   const taskBuiltins = [];
+  const bulletBuiltins = [];
   let chipRow = null;
   for (const spec of COPY_CARD_BUILTIN_ROWS) {
     if (spec.id === "chip") {
       chipRow = buildCopyCardChipRow(spec, input.copyChip);
+      continue;
+    }
+    if (spec.id === "bullet-link") {
+      const row = buildCopyCardBulletLinkRow(spec, relative, bullet, markdownPaths);
+      if (row) {
+        bulletBuiltins.push(row);
+      }
       continue;
     }
     if (spec.id === "note-link") {
@@ -19359,7 +19399,267 @@ function buildCopyCardBuiltinRowLists(args) {
       fileBuiltins.push(row);
     }
   }
-  return { fileBuiltins, taskBuiltins, chipRow };
+  return { fileBuiltins, taskBuiltins, bulletBuiltins, chipRow };
+}
+// ---- src/101e-copy-card-bullet.js ----
+// Copy card Bullet row: a read-only link for the list item under the cursor.
+// Function declarations only; fragments share one scope and this is also the
+// model's overflow fragment for template diagnostics.
+
+function copyCardLevenshtein(left, right) {
+  const source = String(left);
+  const target = String(right);
+  const sourceLength = source.length;
+  const targetLength = target.length;
+  if (sourceLength === 0) {
+    return targetLength;
+  }
+  if (targetLength === 0) {
+    return sourceLength;
+  }
+  const row = new Array(targetLength + 1);
+  for (let index = 0; index <= targetLength; index += 1) {
+    row[index] = index;
+  }
+  for (let i = 1; i <= sourceLength; i += 1) {
+    let previous = row[0];
+    row[0] = i;
+    for (let j = 1; j <= targetLength; j += 1) {
+      const next = row[j];
+      const cost =
+        source.charCodeAt(i - 1) === target.charCodeAt(j - 1) ? 0 : 1;
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + cost);
+      previous = next;
+    }
+  }
+  return row[targetLength];
+}
+
+function formatCopyCardUnknownVariable(name) {
+  const token = String(name || "");
+  if (Object.prototype.hasOwnProperty.call(COPY_CARD_VARIABLE_ALIASES, token)) {
+    const alias = COPY_CARD_VARIABLE_ALIASES[token];
+    const hint = alias.includes("{") ? alias : `{${alias}}`;
+    return `unknown {${token}} · did you mean ${hint}?`;
+  }
+  let best = null;
+  let bestDistance = 3;
+  for (const known of COPY_CARD_VARIABLE_NAMES) {
+    const distance = copyCardLevenshtein(token, known);
+    if (distance < bestDistance || (distance === bestDistance && best && known < best)) {
+      bestDistance = distance;
+      best = known;
+    }
+  }
+  if (best && bestDistance <= 2) {
+    return `unknown {${token}} · did you mean {${best}}?`;
+  }
+  const list = COPY_CARD_VARIABLE_NAMES.map((known) => `{${known}}`).join(", ");
+  return `unknown {${token}} · valid names: ${list}`;
+}
+
+function copyCardBulletDisplayText(line) {
+  const text = String(line || "");
+  const match = PROJECT_LIST_ITEM_RE.exec(text);
+  if (!match) {
+    return "(empty bullet)";
+  }
+  const body = text
+    .slice(match[0].length)
+    .replace(/^\[[^\]\n]\][ \t]+/, "")
+    .replace(BULLET_PROPERTY_TRAILING_BLOCK_ID_RE, "")
+    .replace(BULLET_PROPERTY_TASKS_INLINE_FIELD_RE, "")
+    .replace(BULLET_PROPERTY_TASKS_EMOJI_DATE_RE, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return body || "(empty bullet)";
+}
+
+function copyCardBulletFenceMap(lines, contexts) {
+  const fenced = new Array(lines.length).fill(false);
+  let nestedFence = null;
+  for (let index = 0; index < lines.length; index += 1) {
+    const context = contexts[index];
+    const line = String(lines[index] || "");
+    if (context && context.inFrontmatter) {
+      fenced[index] = true;
+      continue;
+    }
+    if (nestedFence) {
+      fenced[index] = true;
+      if (copyCardNestedFenceCloses(line, nestedFence)) {
+        nestedFence = null;
+      }
+      continue;
+    }
+    if (context && context.inFence) {
+      fenced[index] = true;
+      continue;
+    }
+    const opening = copyCardNestedFenceOpening(line);
+    if (opening) {
+      nestedFence = opening;
+      fenced[index] = true;
+    }
+  }
+  return fenced;
+}
+
+function copyCardBulletTaskOwner(lines, line, contexts) {
+  const content = lines.join("\n");
+  let current = line;
+  while (current >= 0 && current < lines.length) {
+    if (isObsidianTaskAtLine(content, current, contexts, lines)) {
+      return current;
+    }
+    const parent = findNearestParentListItem(lines, current);
+    if (parent === null || parent >= current) {
+      return null;
+    }
+    current = parent;
+  }
+  return null;
+}
+
+function copyCardBulletIsNoteBullet(lines, line, contexts) {
+  try {
+    const sourceLines = Array.isArray(lines) ? lines : [];
+    if (!Number.isInteger(line) || line < 0 || line >= sourceLines.length) {
+      return false;
+    }
+    const sourceContexts = Array.isArray(contexts)
+      ? contexts
+      : getMarkdownLineContextsForLines(sourceLines);
+    const context = sourceContexts[line];
+    if (
+      !PROJECT_LIST_ITEM_RE.test(String(sourceLines[line] || "")) ||
+      !context ||
+      !context.valid ||
+      context.inFrontmatter ||
+      context.inFence ||
+      copyCardLineIsInFence(sourceLines, line) ||
+      parseLinkPickerTaskLink(sourceLines[line]) ||
+      /^\s*(?:>\s*)?(?:[-*+]|\d+[.)])\s+\[[^\]\n]\](?:\s|$)/.test(
+        String(sourceLines[line] || ""),
+      )
+    ) {
+      return false;
+    }
+    const owner = copyCardBulletTaskOwner(sourceLines, line, sourceContexts);
+    if (owner === line) {
+      return false;
+    }
+    if (owner === null) {
+      return true;
+    }
+    let directChild = line;
+    while (directChild > owner) {
+      const parent = findNearestParentListItem(sourceLines, directChild);
+      if (parent === owner) {
+        break;
+      }
+      if (parent === null || parent < owner || parent >= directChild) {
+        return false;
+      }
+      directChild = parent;
+    }
+    if (directChild <= owner) {
+      return false;
+    }
+    const kind = taskBlockClassifyChild(
+      sourceLines[directChild],
+      null,
+      TASK_REQ_GLOBAL_FILTER,
+      TASK_REQ_DEFAULT_GMAIL_FOLDER,
+    );
+    if (["managed-link", "managed-log", "wire"].includes(kind.type)) {
+      return false;
+    }
+    if (directChild === line) {
+      return kind.type === "authored";
+    }
+    return true;
+  } catch (_error) {
+    return false;
+  }
+}
+
+function resolveCopyCardBullet(lines, selections) {
+  try {
+    const sourceLines = Array.isArray(lines)
+      ? lines
+      : typeof lines === "string"
+        ? lines.split(/\r?\n/)
+        : null;
+    if (!sourceLines) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    const selected = Array.isArray(selections) ? selections : [];
+    if (selected.length !== 1) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    const selection = selected[0] && typeof selected[0] === "object"
+      ? selected[0]
+      : {};
+    const head = copyCardSelectionPoint(selection.head || selection);
+    const anchor = copyCardSelectionPoint(selection.anchor || selection.head || selection);
+    if (!head || !anchor || head.line !== anchor.line) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    const line = head.line;
+    if (line < 0 || line >= sourceLines.length) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    const contexts = getMarkdownLineContextsForLines(sourceLines);
+    const context = contexts[line];
+    if (
+      !context ||
+      !context.valid ||
+      context.inFrontmatter ||
+      !PROJECT_LIST_ITEM_RE.test(String(sourceLines[line] || ""))
+    ) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    const fenced = copyCardBulletFenceMap(sourceLines, contexts);
+    if (fenced[line]) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    const content = sourceLines.join("\n");
+    if (isObsidianTaskAtLine(content, line, contexts, sourceLines)) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    const blockId = getTrailingBlockId(sourceLines[line]);
+    if (blockId) {
+      let occurrences = 0;
+      for (let index = 0; index < sourceLines.length; index += 1) {
+        if (fenced[index] || getTrailingBlockId(sourceLines[index]) !== blockId) {
+          continue;
+        }
+        occurrences += 1;
+      }
+      return freezeCopyCardValue({
+        state: occurrences > 1 ? "duplicate" : "ready",
+        line,
+        blockId,
+        title: copyCardBulletDisplayText(sourceLines[line]),
+        occurrences,
+        nameable: false,
+      });
+    }
+    if (!copyCardBulletIsNoteBullet(sourceLines, line, contexts)) {
+      return COPY_CARD_NONE_BULLET;
+    }
+    return freezeCopyCardValue({
+      state: "no-id",
+      line,
+      blockId: null,
+      title: copyCardBulletDisplayText(sourceLines[line]),
+      occurrences: 0,
+      nameable: true,
+    });
+  } catch (_error) {
+    return COPY_CARD_NONE_BULLET;
+  }
 }
 // ---- src/102-copy-card-config.js ----
 // Copy card `copy.templates` loader. Reads ~/.config/bob/config.yml through
@@ -19710,6 +20010,7 @@ class CopyCardModal extends Modal {
     const model = this.copyCardModel;
     const rows = (model && Array.isArray(model.rows) ? model.rows : []).filter(Boolean);
     let dividerRendered = false;
+    let bulletDividerRendered = false;
     let chipDividerRendered = false;
     for (const row of rows) {
       if (
@@ -19738,6 +20039,29 @@ class CopyCardModal extends Modal {
         }
         divider.createDiv({ cls: "bob-copy-card-divider-rule" });
         dividerRendered = true;
+      }
+      if (
+        !bulletDividerRendered &&
+        row.group === "bullet" &&
+        model &&
+        model.bullet &&
+        model.bullet.state !== "none"
+      ) {
+        const divider = this.rowsEl.createDiv({
+          cls: "bob-copy-card-divider is-bullet",
+        });
+        divider.createDiv({ cls: "bob-copy-card-divider-rule" });
+        divider.createDiv({ cls: "bob-copy-card-divider-label", text: "BULLET" });
+        const titleText = String(model.bullet.title || "");
+        const title = divider.createDiv({
+          cls: "bob-copy-card-divider-title",
+          text: titleText,
+        });
+        if (titleText && typeof title.setAttribute === "function") {
+          title.setAttribute("title", titleText);
+        }
+        divider.createDiv({ cls: "bob-copy-card-divider-rule" });
+        bulletDividerRendered = true;
       }
       if (!chipDividerRendered && row.group === "chip") {
         const divider = this.rowsEl.createDiv({
@@ -137055,6 +137379,7 @@ class BobNavigationHotkeysCopyCardMixin {
   }
 
   openCopyCardSnapshot({ file, view, editor, lines, selections, task }) {
+    const bullet = resolveCopyCardBullet(lines, selections);
     const copyChipsApi = getCopyCardCopyChipsApi(this.app);
     const taskScopeLines =
       task && task.linked !== true &&
@@ -137104,6 +137429,7 @@ class BobNavigationHotkeysCopyCardMixin {
       basePath,
       homePath,
       task,
+      bullet,
       templates,
       diagnostic,
       copyChip,
@@ -162277,6 +162603,9 @@ Object.assign(module.exports.helpers, {
   COPY_CARD_CLOSE_KEY,
   copyCardTaskScopeLines,
   resolveCopyCardTask,
+  resolveCopyCardBullet,
+  copyCardBulletIsNoteBullet,
+  copyCardBulletDisplayText,
   resolveCopyCardTaskLink,
   buildCopyCardLinkedTask,
   parseCopyTemplate,
@@ -162284,6 +162613,7 @@ Object.assign(module.exports.helpers, {
   copyCardLinkNote,
   buildCopyCardNoteLinkRow,
   buildCopyCardTaskLinkRow,
+  buildCopyCardBulletLinkRow,
   buildCopyCardBuiltinRowLists,
   buildCopyCardModel,
   resolveCopyCardKey,

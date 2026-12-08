@@ -8,6 +8,13 @@ const TASKS = Object.freeze({
   id: Object.freeze({
     title: "Use records to start tracking bank transactions",
     blockId: "bank-records",
+    noteBulletTitle: "A note under the records task",
+    noteBulletBlockId: "copy-card-task-note",
+    noIdBulletTitle: "A note bullet without an ID",
+  }),
+  bullet: Object.freeze({
+    title: "$20.00 Google Cloud 4l2t4",
+    blockId: "bank-8b06d52a",
   }),
   noId: Object.freeze({
     title: "Add event note to the recruiter Google event",
@@ -51,6 +58,8 @@ function seedNote() {
     "",
     "- [ ] #task " + TASKS.id.title + " ^" + TASKS.id.blockId,
     "  - a child note for the records task",
+    "  - " + TASKS.id.noteBulletTitle + " ^" + TASKS.id.noteBulletBlockId,
+    "  - " + TASKS.id.noIdBulletTitle,
     "- [ ] #task " + TASKS.taskChip.title + " ^" + TASKS.taskChip.blockId,
     "  - Task chip single: ``copy[deploy]: run `just check` once ``",
     "- [ ] #task " + TASKS.taskChipPair.title + " ^" + TASKS.taskChipPair.blockId,
@@ -77,6 +86,7 @@ function seedNote() {
     "Chip pair: `copy: one` plus `copy: two`",
     "",
     "- [ ] 2026-11-01 grocery store",
+    "- [ ] " + TASKS.bullet.title + " ^" + TASKS.bullet.blockId,
     "",
     "- [ ] #task Fence parent ^fence-parent",
     "  ```",
@@ -142,6 +152,8 @@ function expectedValues(vaultDir, homeDir) {
     taskRef: "the ^" + TASKS.id.blockId + " task in the " + compact + " file",
     noteLink: "[[" + noteName + "]]",
     taskLink: "[[" + noteName + "#^" + TASKS.id.blockId + "]]",
+    bulletLink: "[[" + noteName + "#^" + TASKS.bullet.blockId + "]]",
+    taskNoteBulletLink: "[[" + noteName + "#^" + TASKS.id.noteBulletBlockId + "]]",
     closedBlockId: TASKS.closed.blockId,
     linkedPath: path.join(vaultDir, "Linked target.md"),
     linkedTaskRef: "the ^" + TASKS.linked.blockId + " task in the " +
@@ -178,6 +190,11 @@ function assertProbe(probe, expected) {
   }
   if (options.taskTitle && probe.taskTitle !== options.taskTitle) {
     failures.push("task title did not match: " + String(probe.taskTitle || ""));
+  }
+  if (options.bulletDivider === true && !probe.bulletDivider) failures.push("missing BULLET divider");
+  if (options.bulletDivider === false && probe.bulletDivider) failures.push("unexpected BULLET divider");
+  if (options.bulletTitle && probe.bulletTitle !== options.bulletTitle) {
+    failures.push("bullet title did not match: " + String(probe.bulletTitle || ""));
   }
   if (
     options.chipDividerTitle !== undefined &&
@@ -225,6 +242,8 @@ function expectedScreenshotNames() {
   const states = [
     "prose",
     "identified-task",
+    "bullet-link",
+    "no-id-bullet",
     "task-scope",
     "no-id",
     "linked-task",

@@ -263,6 +263,80 @@ test("render: ready chip row with CHIP divider after TASK rows", () => {
   modal.close();
 });
 
+test("render: BULLET divider sits after TASK and before CHIP with full title tooltip", () => {
+  const model = bryanModel({
+    bullet: {
+      state: "ready",
+      line: 2,
+      blockId: "bank-8b06d52a",
+      title: "$20.00 Google Cloud 4l2t4",
+      occurrences: 1,
+      nameable: false,
+    },
+    copyChip: {
+      state: "ready",
+      chip: { form: "inline", label: "deploy", text: "just check", line: 2, from: 4, to: 14 },
+      count: 1,
+    },
+  });
+  const modal = openCard(model);
+  const dividers = byClass(modal.contentEl, "bob-copy-card-divider");
+  assert.deepEqual(
+    dividers.map((divider) =>
+      byClass(divider, "bob-copy-card-divider-label")[0].textContent,
+    ),
+    ["TASK", "BULLET", "CHIP"],
+  );
+  const bulletDivider = dividers[1];
+  assert.ok(bulletDivider.classes.includes("is-bullet"));
+  const title = byClass(bulletDivider, "bob-copy-card-divider-title")[0];
+  assert.equal(title.textContent, "$20.00 Google Cloud 4l2t4");
+  assert.equal(title.attributes.title, "$20.00 Google Cloud 4l2t4");
+  const keys = byClass(modal.contentEl, "bob-copy-card-key").map((el) => el.textContent);
+  assert.deepEqual(keys, ["P", "F", "N", "L", "I", "K", "T", "B", "C"]);
+  modal.setHighlight("bullet-link");
+  assert.equal(modal.footerCopyLabelEl.textContent, "copy bullet link");
+  modal.close();
+});
+
+test("render: no-ID Bullet row is dimmed, announces its nudge, and B never copies", () => {
+  let writes = 0;
+  const modal = openCard(
+    bryanModel({
+      bullet: {
+        state: "no-id",
+        line: 2,
+        blockId: null,
+        title: "A note without an ID",
+        occurrences: 0,
+        nameable: true,
+      },
+    }),
+    async () => {
+      writes += 1;
+      return { ok: true };
+    },
+  );
+  const initialBulletRow = byClass(modal.contentEl, "bob-copy-card-row").find((row) =>
+    row.attributes.id === "bob-copy-card-row-bullet-link",
+  );
+  assert.ok(initialBulletRow);
+  assert.ok(initialBulletRow.classes.includes("is-unavailable"));
+  assert.equal(initialBulletRow.attributes["aria-disabled"], "true");
+  assert.equal(
+    initialBulletRow.attributes["aria-label"],
+    "Bullet link unavailable: none yet · Ctrl+6 names one",
+  );
+  modal.handleCopyCardKey(keyEvent("b"));
+  const bulletRow = modal.rowEls.get("bullet-link");
+  assert.equal(modal.highlightId, "bullet-link");
+  assert.ok(bulletRow.classes.includes("is-nudge"));
+  assert.equal(modal.liveEl.textContent, "none yet · Ctrl+6 names one");
+  assert.equal(modal.footerCopyLabelEl.textContent, "copy bullet link");
+  assert.equal(writes, 0);
+  modal.close();
+});
+
 test("render: task-scope CHIP title and ARIA label identify the task", () => {
   const model = bryanModel({
     copyChip: {

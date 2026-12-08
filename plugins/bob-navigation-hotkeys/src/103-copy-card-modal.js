@@ -148,6 +148,7 @@ class CopyCardModal extends Modal {
     const model = this.copyCardModel;
     const rows = (model && Array.isArray(model.rows) ? model.rows : []).filter(Boolean);
     let dividerRendered = false;
+    let bulletDividerRendered = false;
     let chipDividerRendered = false;
     for (const row of rows) {
       if (
@@ -176,6 +177,29 @@ class CopyCardModal extends Modal {
         }
         divider.createDiv({ cls: "bob-copy-card-divider-rule" });
         dividerRendered = true;
+      }
+      if (
+        !bulletDividerRendered &&
+        row.group === "bullet" &&
+        model &&
+        model.bullet &&
+        model.bullet.state !== "none"
+      ) {
+        const divider = this.rowsEl.createDiv({
+          cls: "bob-copy-card-divider is-bullet",
+        });
+        divider.createDiv({ cls: "bob-copy-card-divider-rule" });
+        divider.createDiv({ cls: "bob-copy-card-divider-label", text: "BULLET" });
+        const titleText = String(model.bullet.title || "");
+        const title = divider.createDiv({
+          cls: "bob-copy-card-divider-title",
+          text: titleText,
+        });
+        if (titleText && typeof title.setAttribute === "function") {
+          title.setAttribute("title", titleText);
+        }
+        divider.createDiv({ cls: "bob-copy-card-divider-rule" });
+        bulletDividerRendered = true;
       }
       if (!chipDividerRendered && row.group === "chip") {
         const divider = this.rowsEl.createDiv({

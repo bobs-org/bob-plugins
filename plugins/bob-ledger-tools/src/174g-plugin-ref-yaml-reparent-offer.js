@@ -70,11 +70,8 @@ class RefYamlReparentOfferModal extends RefYamlReparentOfferModalBase {
       });
       this.scope.register([], "q", (event) => {
         try {
-          const target = event && event.target;
-          const tag = target && target.tagName ? String(target.tagName).toUpperCase() : "";
-          if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return false;
-          if (target && target.isContentEditable === true) return false;
-          if (target && typeof target.closest === "function" && target.closest("input,select,textarea,[contenteditable]")) return false;
+          const panel = this.modalEl || this.contentEl;
+          if (typeof bobCardTypesText === "function" && bobCardTypesText(event, panel)) return false;
         } catch (_) {}
         this.queuePutBack();
         return false;

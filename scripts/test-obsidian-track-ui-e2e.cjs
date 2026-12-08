@@ -152,14 +152,14 @@ test("numbered chapter look fixture preserves the generated section/record class
   ].join("\n");
   const numbered = lib.numberedChapterTrackFixture(source);
   assert.deepEqual({ count: numbered.count, sections: numbered.sectionCount, records: numbered.recordCount }, {
-    count: 4, sections: 2, records: 2,
+    count: 5, sections: 2, records: 3,
   });
   assert.match(numbered.source, /section_numbers: true/);
-  assert.match(numbered.source, /## 1\. Branch/);
-  assert.match(numbered.source, /### 1\.1 Child record/);
-  assert.match(numbered.source, /### 1\.2 Grandchild/);
-  assert.match(numbered.source, /#### 1\.2\.1 Deep record/);
-  assert.match(numbered.source, /## Root record\n/);
+  assert.match(numbered.source, /## 1\. Root record/);
+  assert.match(numbered.source, /## 2\. Branch/);
+  assert.match(numbered.source, /### 2\.1 Child record/);
+  assert.match(numbered.source, /### 2\.2 Grandchild/);
+  assert.match(numbered.source, /#### 2\.2\.1 Deep record/);
 });
 
 test("the edited-header variant breaks the stored header grammar and keeps the trailer", () => {

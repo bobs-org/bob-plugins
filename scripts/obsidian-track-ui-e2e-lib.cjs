@@ -378,12 +378,10 @@ function numberedChapterTrackFixture(markdown) {
     const kind = /\/tracks\//i.test(target) ? "section" : /^↗(?:\s|$)/u.test(alias) ? "record" : "body";
     headings.push({ index, level: match[1].length, title: match[2], kind });
   }
-  const hasSections = headings.some((heading) => heading.kind === "section");
   const counters = [];
   let count = 0;
   for (const heading of headings) {
     if (heading.kind !== "section" && heading.kind !== "record") continue;
-    if (hasSections && heading.kind === "record" && heading.level === 2) continue;
     const depth = heading.level - 1;
     counters[depth] = (counters[depth] || 0) + 1;
     for (let deeper = depth + 1; deeper < counters.length; deeper += 1) counters[deeper] = 0;
@@ -395,7 +393,7 @@ function numberedChapterTrackFixture(markdown) {
     count += 1;
   }
   const sectionCount = headings.filter((heading) => heading.kind === "section").length;
-  const recordCount = headings.filter((heading) => heading.kind === "record" && !(hasSections && heading.level === 2)).length;
+  const recordCount = headings.filter((heading) => heading.kind === "record").length;
   if (!count || !sectionCount || !recordCount) throw new Error("numbered chapter fixture needs section and record headings");
   return { source: lines.join("\n"), count, sectionCount, recordCount };
 }

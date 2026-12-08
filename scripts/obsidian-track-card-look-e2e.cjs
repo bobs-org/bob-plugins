@@ -14,13 +14,27 @@ const LOOK_PROBE = `(() => {
   const view = window.app?.workspace?.activeLeaf?.view || null;
   const root = view?.containerEl || document;
   const tokens = Array.from(root.querySelectorAll(".bob-track-secno"));
-  const wanted = tokens.find((node) => (node.textContent || "").trim() === "88.")
-    || tokens.find((node) => (node.textContent || "").trim() === "1.")
-    || tokens[0] || null;
+  const paneOf = (node) => node?.closest?.(".markdown-preview-view, .markdown-source-view, .cm-scroller, .cm-editor") || null;
+  const measurable = (node) => {
+    const rect = node?.getBoundingClientRect?.();
+    return Boolean(rect && rect.width > 0 && rect.height > 0);
+  };
+  const visible = tokens.filter((node) => measurable(node) && measurable(paneOf(node)));
+  const pool = visible.length ? visible : tokens.filter((node) => measurable(node));
+  const wanted = (pool.length ? pool : tokens).find((node) => (node.textContent || "").trim() === "88.")
+    || (pool.length ? pool : tokens).find((node) => (node.textContent || "").trim() === "1.")
+    || (pool.length ? pool : tokens)[0] || null;
   const heading = wanted?.closest?.("h1, h2, h3, h4, h5, h6, .cm-line") || null;
   const style = wanted ? getComputedStyle(wanted) : null;
   const headingStyle = heading ? getComputedStyle(heading) : null;
-  const pane = root.querySelector?.(".markdown-preview-view") || root.querySelector?.(".markdown-source-view") || null;
+  const paneCandidates = [
+    paneOf(wanted),
+    root.querySelector?.(".markdown-source-view.is-live-preview"),
+    root.querySelector?.(".markdown-preview-view"),
+    root.querySelector?.(".markdown-source-view"),
+    root.querySelector?.(".cm-scroller"),
+  ].filter(Boolean);
+  const pane = paneCandidates.find((node) => measurable(node)) || paneCandidates[0] || null;
   const paneRect = pane?.getBoundingClientRect?.() || null;
   const tokenRect = wanted?.getBoundingClientRect?.() || null;
   const headingRect = heading?.getBoundingClientRect?.() || null;
@@ -119,15 +133,21 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
   };
   const settle = async (file, mode, name, minCount = 1, stable = 8) => {
     const expectedMode = mode === "preview" ? "preview" : "source";
-    // Below-fold sections only render once visible: sweep the preview top
-    // to bottom and back so the settle below observes the whole note, then
-    // leave the scroll at the top for the probes and screenshots.
+    // Below-fold sections only render once visible: sweep the preview to
+    // the bottom, wait for the full token set there, then return to the
+    // top for probes and screenshots. Numbered parent pages now carry more
+    // tokens (own records plus sections), and a narrow pane unloads
+    // off-screen spans after the sweep, so the top settle only requires a
+    // stable visible set.
     if (mode === "preview") {
       await scrollPreview(true);
       await h.sleep(800);
+      await h.waitFor(client, SETTLE_PROBE, (value) => (
+        value?.path === file && value.mode === expectedMode && (value.count || 0) >= minCount
+      ), `${name}-bottom`, 20_000);
       await scrollPreview(false);
     }
-    // Wait for a settled full token set, not the first wrapped heading:
+    // Wait for a settled token set, not the first wrapped heading:
     // an emulated viewport change re-renders the current page, and opening
     // the next page mid-render overlaps stale plus fresh spans. The count
     // must hold steady across polls, not merely reach the bar once. The
@@ -136,13 +156,14 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
     // Live Editor decorations churn with the viewport, so live settles on
     // a shorter window than Reading.
     const history = [];
+    const topMin = mode === "preview" ? 1 : minCount;
     try {
       await h.waitFor(client, SETTLE_PROBE, (value) => {
         if (value?.path !== file || value.mode !== expectedMode
           || (mode === "live" && value.sourceMode !== false)) { history.length = 0; return false; }
         history.push(value.count);
         if (history.length > stable) history.shift();
-        return history.length === stable && history.every((count) => count === history[0]) && history[0] >= minCount;
+        return history.length === stable && history.every((count) => count === history[0]) && history[0] >= topMin;
       }, name, 20_000);
     } catch (error) {
       const snapshot = await client.evaluate(`(async () => {
@@ -199,7 +220,10 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
       const attemptName = attempt === 1 ? name : `${name}-retry${attempt}`;
       try {
         const probe = await settle(file, mode, attemptName, minCount, stable);
-        assertCheck(`${name}-tokens`, probe.count >= minCount, brief(probe));
+        // Reading already proved the full token set at the bottom of the
+        // sweep; the probe here is the visible top of the pane.
+        const visibleMin = mode === "preview" ? 1 : minCount;
+        assertCheck(`${name}-tokens`, probe.count >= visibleMin, brief(probe));
         return probe;
       } catch (error) {
         lastError = error;
@@ -263,8 +287,9 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
       && cabinet.href && cabinet.numberVariant.includes("tabular-nums"), brief(cabinet));
 
   await client.call("Emulation.setDeviceMetricsOverride", { width: 360, height: 820, deviceScaleFactor: 1, mobile: false });
-  await settle(CHAPTER, "preview", `look-chapter-settled-narrow-${theme}`, chapterTokens);
-  const narrow = await open(CHAPTER, "preview", `look-chapter-reading-narrow-${theme}`, chapterTokens, chapterHeadings);
+  // Stay on the already-rendered chapter: a fresh open at this width never
+  // accumulates every numbered heading, now that own records take tokens too.
+  const narrow = await settle(CHAPTER, "preview", `look-chapter-settled-narrow-${theme}`, chapterTokens);
   assertCheck(`look-narrow-pane-measurable-${theme}`,
     narrow?.paneRect && (narrow.paneRect.right - narrow.paneRect.left) >= 300,
     brief(narrow?.paneRect));
@@ -274,28 +299,31 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
   // Zoom and print stay on the chapter page: opening a second file right
   // after an emulated viewport change overlaps the teardown render with the
   // fresh build and leaves duplicate rendered sections behind on athena.
-  // The chapter's dotted 1.2.1 token is the widest clip candidate.
+  // Probe the widest three-part section token so this works with both the
+  // installed and updated numbering rules.
   await client.call("Emulation.setDeviceMetricsOverride", { width: 640, height: 900, deviceScaleFactor: 2, mobile: false });
-  await settle(CHAPTER, "preview", `look-chapter-settled-zoom-${theme}`, chapterTokens);
-  const zoom = await open(CHAPTER, "preview", `look-chapter-reading-zoom200-${theme}`, chapterTokens, chapterHeadings);
+  const zoom = await settle(CHAPTER, "preview", `look-chapter-settled-zoom-${theme}`, chapterTokens);
   const wideNumber = await client.evaluate(`(() => {
     const root = window.app?.workspace?.activeLeaf?.view?.containerEl || document;
-    const token = Array.from(root.querySelectorAll(".bob-track-secno")).find((node) => (node.textContent || "").trim() === "1.2.1");
+    const token = Array.from(root.querySelectorAll(".bob-track-secno"))
+      .map((node) => ({ node, text: (node.textContent || "").trim() }))
+      .filter(({ text }) => /^\\d+\\.\\d+\\.\\d+$/.test(text))
+      .sort((left, right) => right.text.length - left.text.length)[0];
     if (!token) return null;
-    const rect = token.getBoundingClientRect();
+    const rect = token.node.getBoundingClientRect();
     const pane = root.querySelector(".markdown-preview-view")?.getBoundingClientRect();
-    return { text: token.textContent.trim(), left: rect.left, right: rect.right, paneLeft: pane?.left, paneRight: pane?.right, position: getComputedStyle(token).position };
+    return { text: token.text, left: rect.left, right: rect.right, paneLeft: pane?.left, paneRight: pane?.right, position: getComputedStyle(token.node).position };
   })()`).catch(() => null);
   report.probes[`look-zoom200-number-${theme}`] = wideNumber;
-  assertCheck(`look-zoom200-multidigit-fits-${theme}`, zoom.count >= chapterTokens && wideNumber?.text === "1.2.1"
+  assertCheck(`look-zoom200-multidigit-fits-${theme}`, zoom.count >= 1
+    && /^\d+\.\d+\.\d+$/.test(wideNumber?.text || "")
     && wideNumber.left >= wideNumber.paneLeft - 1 && wideNumber.right <= wideNumber.paneRight + 1,
     brief({ zoom, wideNumber }));
   await shot("chapter-reading-zoom200");
 
   await client.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await client.call("Emulation.setEmulatedMedia", { media: "print" });
-  await settle(CHAPTER, "preview", `look-chapter-settled-print-${theme}`, chapterTokens);
-  const print = await open(CHAPTER, "preview", `look-chapter-reading-print-${theme}`, chapterTokens, chapterHeadings);
+  const print = await settle(CHAPTER, "preview", `look-chapter-settled-print-${theme}`, chapterTokens);
   checkHanging(`look-print-inline-${theme}`, print, false);
   await shot("chapter-reading-print");
   await client.call("Emulation.setEmulatedMedia", { media: "" });

@@ -170530,6 +170530,7 @@ function recordLinkIndexProject(state) {
   const members = state.members;
   const edgesBySource = state.edgesBySource;
   const order = state.order;
+  const orderedMembers = new Map(order.map((member) => [member.path, member]));
   const outgoing = new Map();
   const incoming = new Map();
   const broken = new Map();
@@ -170541,7 +170542,7 @@ function recordLinkIndexProject(state) {
     }
     let row = rows.get(otherPath);
     if (row) return row;
-    const member = members.get(rowPath);
+    const member = orderedMembers.get(rowPath) || members.get(rowPath);
     row = {
       path: rowPath,
       title: member?.title || recordLinkIndexStem(rowPath),
@@ -171036,7 +171037,11 @@ function recordLinkIndexStripMarkdown(value) {
     .replace(/!?(\[\[)([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_all, _open, target, label) => label || String(target).split("/").pop())
     .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/<https?:\/\/[^>]+>/gi, "")
-    .replace(/\*\*|__|~~|\*|_|\`/g, "")
+    .replace(/\*\*|__|~~|\*|\`/g, "")
+    .replace(/_{1,2}/g, (marker, offset, source) => {
+      const word = (character) => character && /[\p{L}\p{N}]/u.test(character);
+      return word(source[offset - 1]) && word(source[offset + marker.length]) ? marker : "";
+    })
     .replace(/^\s{0,3}(?:[-+*]|\d+[.)])\s+(?:\[[ xX-]\]\s+)?/, "")
     .replace(/\s+/g, " ")
     .trim();

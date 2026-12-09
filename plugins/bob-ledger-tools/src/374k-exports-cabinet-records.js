@@ -1,29 +1,15 @@
-// Test-facing exports for the album Records cabinet (bob-cli-qq records).
+// Test-facing exports for the Track Card Records cabinet.
 try {
   if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       CABINET_RECORDS_KIND,
-      cabinetRecordsHeadTitle,
-      cabinetRecordsCountFor,
-      cabinetRecordsReportAlbum,
-      cabinetRecordsGroupingSuffix,
-      cabinetRecordsRegionForSource,
-      cabinetRecordsSummaryFor,
       cabinetRecordsAppliesFor,
       cabinetRecordsPaintKeyFor,
-      cabinetRecordsFoldsHost,
-      cabinetRecordsPaintOptions,
-      cabinetRecordsPaintCallout,
-      cabinetRecordsClaimBody,
+      cabinetRecordsBuildBody,
       cabinetRecordsReleaseBody,
       cabinetRecordsReleasePlugin,
-      cabinetRecordsReveal,
-      cabinetRecordsRevealGroup,
-      cabinetRecordsScrollHead,
-      cabinetRecordsScrollToGroup,
       cabinetRecordsRegisterProvider,
       cabinetRecordsTeardownPlugin,
-      albumRecordsCabinetStandDown,
     });
   }
 } catch (_) {}

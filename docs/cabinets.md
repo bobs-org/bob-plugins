@@ -30,8 +30,8 @@ uses `--` as its rest keycap.
 | Notebooks | Notebooks | content | Area and Project cards |
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
-| Records | Records | content | Album cards, Track Card |
-| Tracks | Tracks | content | Album cards and Track Card |
+| Records | Records | content | Track Card |
+| Tracks | Tracks | content | Track Card |
 | Outline | Outline | content | Prose cards |
 | Branches | Branches | content | Root Card |
 | Schema | Schema | config | Album cards |
@@ -65,7 +65,7 @@ and Sync action, so nothing hides silently. Problems never open a cabinet: they
 show only in the closed header's chip, summary, and Sync action. A Projects
 header leads with the open count (`4 open · 4 closed`), adding ` · K nested`
 only for nested open rows. Areas, Notebooks, and Albums keep `N <noun>s · K
-nested`. Records leads with the integer on the stored `[!records]` head. Open
+nested`. Track Card Records leads with its report member count. Open
 or closed is session-only view state: never frontmatter, never a vault write,
 and never a bob spawn. An explicit session choice always wins over config.
 
@@ -87,8 +87,8 @@ paint.
 | Areas | Direct and nested rows in the stored `[!areas]` callout, or report rows when there is no stored callout |
 | Projects | Open rows outside the Closed fold, including nested open rows |
 | Notebooks and Albums | Member rows, direct and nested, excluding 🧩 owner-group bullets |
-| Records | Leading integer on the stored `[!records]` head, or its `[[…]]` record rows |
-| Tracks | On an Album Card, every listed track across tracked fields; on a Track Card, the current field's tracks, nested subtracks included |
+| Records | Report member count on a Track Card, falling back to its member-section rows |
+| Tracks | On a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
 | Branches | Direct root children left after LIFE and TIME |
 | Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
@@ -126,7 +126,8 @@ numbers, floats, negative numbers, and extra keys are invalid. Precedence,
 first match wins: (type, cabinet), then (type, `all`), then (`all`, cabinet),
 then (`all`, `all`), then the built-in closed. A matched rule is final: if its
 threshold does not open the cabinet, a broader `open` rule does not apply. A
-valid pair a card never shows (for example `area.records`) is harmless.
+valid pair a card never shows (for example `area.records`, `album.records`,
+or `album.tracks`) is harmless; those album rules are inert.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
 for Areas, Projects, Notebooks, Albums, Records, Tracks, Prose, and Branches. Outline,
@@ -141,9 +142,8 @@ explicit `cabinets.track.records` or `cabinets.track.tracks` rule, for example
 `cabinets.track.tracks: { open_up_to: N }`. Bryan's config opens the Tracks
 cabinet up to 29. Records is
 only present when the track contains at least one member section. The Tracks
-cabinet on an Album Card lists tracked fields and choices; on a Track Card it
-shows the current field as a nested choice tree, with the current ancestor
-branch open.
+cabinet shows the current field as a nested choice tree, with the current
+ancestor branch open.
 Track Card Records carries no stale or missing sync badge and no Sync action;
 the provenance slot owns refresh and retry, while a report-confirmed hand edit
 keeps its `✎ edited` attention.
@@ -288,19 +288,15 @@ In the walker footer, the overlay leads with the promise:
 ## Absorption and fail-open
 
 A content cabinet stands in for the bob-owned catalog callout in the note
-(`[!areas]`, `[!projects]`, `[!notebooks]`, `[!albums]`, `[!records]`,
-`[!track]`). The
+(`[!areas]`, `[!projects]`, `[!notebooks]`, `[!albums]`, `[!track]`). The
 callout stays in the Markdown, byte-for-byte bob's; only its rendered section
 — plus an H2 that labels nothing else — hides while a working cabinet is
-mounted. On an album note the Records cabinet paints the stored `[!records]`
-tree: nested outline groups fold at every indent and each outline heading
-jumps to its (sub)track, with a hover title `Label — description · N zettels`
-when the choice is described. On a track page the Records cabinet follows the
+mounted. The stored `[!records]` index on an album note paints inline below
+the Album Card. On a track page the Records cabinet follows the
 chapter structure, nests child sections and records, and scrolls to headings
 at their own level; section rows show a muted one-line description when the
 child choice has one. The Tracks cabinet shows that field's choice tree with
-the same description tooltips, and each field row label carries the field's
-own sentence (`<Field> — <sentence>`) when described. See
+the same description tooltips. See
 [Album cards](albums.md) and [Track Card](track-card.md). Recognition mirrors `region.rs`: a malformed, duplicated, or
 ambiguous region is never absorbed, and a row that no longer looks
 machine-owned keeps the source visible. Every claim is fingerprinted and
@@ -321,8 +317,9 @@ cabinet.
 
 Fail-open is total: Source mode, embeds, hover previews, canvas, print,
 mobile, a failed mount, uncertain evidence, and any denied context show the
-stored section in the same frame. Heading links (`[[note#Projects]]`,
-`#Records`) and the Outline pane open the matching cabinet, and a Find hit
+stored section in the same frame. Heading links to a mounted host catalog and
+the Outline pane open the matching cabinet. A `#Records` link on an album note
+scrolls to the inline index, and a Find hit
 inside a hidden range reveals the stored source. Painting, toggling, arming,
 picking, cancelling, and the footer overlay never write the vault or spawn
 bob; only an explicit **Sync** click invokes Bob's existing writer.

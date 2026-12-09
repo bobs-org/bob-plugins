@@ -205,15 +205,12 @@ keeps its `✎ edited` attention.
 
 ## Tracks cabinet
 
-On an Album Card, the **Tracks** cabinet lists every tracked field and all of
-its choice tracks, with member counts. Hover titles read
-`Label — description · N zettels` (dropping the middle when the choice has
-no description) and use the album's noun. On a Track Card, it shows the current
-field as an expandable choice tree. The current choice is marked, its ancestor
-branches open, and each choice links to its track; empty choices show a zero
-count. Prev/next rail stops use the same tooltip. On a Track Card the header
-reads `N tracks · <Field>`, counting the current field's tracks with nested
-subtracks included; the Album Card header `N tracks · M fields` is unchanged.
+On a Track Card, the **Tracks** cabinet shows the current field as an
+expandable choice tree. The current choice is marked, its ancestor branches
+open, and each choice links to its track; empty choices show a zero count.
+Prev/next rail stops use the same tooltip. The header reads
+`N tracks · <Field>`, counting the current field's tracks with nested
+subtracks included.
 Without an explicit `cabinets.track.tracks` rule it starts closed, and Track
 Cards ignore broad `cabinets.all.records`, `cabinets.all.tracks`, and
 `open_up_to` rules so the cabinet catalog stays closed beside the page's
@@ -221,7 +218,7 @@ record sections. A `{ open_up_to: N }` rule compares the current field's track
 count: Bryan's config sets `cabinets.track.tracks: { open_up_to: 29 }`, so the
 cabinet opens on first paint unless the field lists 30 or more tracks. Set
 `cabinets.track.records: open` or `cabinets.track.tracks: open` to opt in
-explicitly. The Tracks cabinet also shows on Album Cards.
+explicitly.
 
 ## The rail
 

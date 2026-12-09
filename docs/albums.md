@@ -97,17 +97,13 @@ Typed Area and Project notes use a related local title card. See
 [Area and Project Cards](area-and-project-cards.md) for their hierarchy, lifecycle,
 authored properties, and mount rules.
 
-When bob's report arrives, `＋ <noun>` and the **Schema** and **Records**
-[cabinets](cabinets.md) join the card. Records starts closed beside a closed
-Schema; a stored `[!records]` index stays in the note and shows in Source
-mode and every fail-open context. In Live Preview Vim normal mode, `-`
-arms the cabinet pick; `--` or `-1` opens Schema, and `-2` opens Records.
-**Pick card cabinet** also works in Reading and outside Vim.
-When the
-album sets a valid `walk_by`, the Records summary ends with `· walks by
-Section` (the field's label), whose
-tooltip reads `Record walk: grouped by Section, then title`; it is
-display-only, and records show the matching group row on their walk rail.
+When bob's report arrives, `＋ <noun>` and the **Schema** cabinet join the
+card. The stored `[!records]` index renders inline below the card. In Live
+Preview Vim normal mode, `-` arms the cabinet pick; `--` or `-1` opens Schema.
+**Pick card cabinet** also works in Reading and outside Vim. With a valid
+`walk_by`, the Schema header ends with `· walks by Section` (the field's
+label), whose tooltip reads `Record walk: grouped by Section, then title`;
+records show the matching group row on their walk rail.
 The album card editor sets and unsets `walk_by` with `w` on a single-value
 choices field; the preview lists the re-planned walk lines before Enter.
 Pairing an outline album's index with its walk still needs a YAML edit of
@@ -130,11 +126,11 @@ loose keys (legacy chips keep their **legacy** label), then **On this card**
 with those marks, then a folded **Managed** group — with duplicate keys as two
 linted rows.
 
-The Properties cabinet sits below the schema cabinet and any rail or mobile
+The Properties cabinet sits below the Schema cabinet and any rail or mobile
 hint, including identity-only cards that paint before the report arrives. The disclosure,
 `-0` in Live Preview Vim normal mode, and **Toggle card properties** (palette
 or Command Mode) toggle the same cabinet; `-` arms the pick and `--` steps
-Schema then Records. Bare `_` is Vim's first-non-blank motion. Open state is a
+Schema. Bare `_` is Vim's first-non-blank motion. Open state is a
 per-note session toggle shared by every pane on the note. `y` on a focused
 cabinet row jumps to that key's exact YAML line. Painting, toggling, and
 collapsing never spawn bob and never write the note. See
@@ -456,20 +452,13 @@ and group chips when current), one provenance slot, Records, Tracks, and
 read-only Properties cabinets, and the walk rail; `=` and `Ctrl+Shift+P` open
 the album Schema Card at this track's own choice (its field in view).
 
-Tracks are reachable where Bryan already looks. The Album Card gains a
-Tracks cabinet between Records and Outline: one row per tracked field with
-value chips and member counts in declared order, a `N tracks · M fields`
-header, and an attention chip with the Sync action while pages need a sync.
-A disabled album (`tracks: false`) shows a teaching line naming the key.
-The Tracks cabinet field row label carries the field's sentence as its
-tooltip (`<Field> — <sentence>`) when described. The Schema cabinet is the
-album's data dictionary: each described field gains a muted one-line second
+The Schema cabinet is the album's data dictionary: each described field gains a muted one-line second
 line with the full sentence in its tooltip, and each described choice chip
 grows its tooltip to `Open <Label> track — <sentence>`; undescribed fields
 paint no second line. Schema cabinet choice chips link to their tracks; the
-editable Schema Card modal stays unlinked. Records cabinet group headings
-for a tracked field gain a quiet hover `↗` to the track at every outline
-level, resolved by label path within the group field, and a hover title
+editable Schema Card modal stays unlinked. Inline `[!records]` index group
+headings for a tracked field gain a quiet hover `↗` to the track at every
+outline level, resolved by label path within the group field, and a hover title
 `Label — description · N zettels` (the middle drops when the choice has no
 description). Record Card choice chips link to their
 track, landing on this record's sanitized H2 (inert-escaped, humanized-stem

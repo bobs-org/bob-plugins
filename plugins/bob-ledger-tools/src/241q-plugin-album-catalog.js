@@ -245,22 +245,8 @@ class BobLedgerToolsAlbumCatalogMixin {
       await workspace.openLinkText(path, sourcePath || "", newLeaf, { eState: { line: target.line } });
       const view = workspace.activeLeaf?.view;
       if (view?.file?.path === path) {
-        // The Records cabinet takes the jump: it opens, expands the group, and
-        // scrolls to it. When the cabinet declines (no group identity), the
-        // records-cards hook expands only this pane's target group before the
-        // native line jump scrolls into view.
-        let cabinetHandled = false;
-        try {
-          if (typeof cabinetRecordsRevealGroup === "function") {
-            cabinetHandled = await cabinetRecordsRevealGroup(this, view, path, target) === true;
-          }
-        } catch (_) {
-          cabinetHandled = false;
-        }
-        if (!cabinetHandled) {
-          await this.albumRevealRecordGroup?.(view, { path, ...target });
-          view.setEphemeralState?.({ line: target.line });
-        }
+        await this.albumRevealRecordGroup?.(view, { path, ...target });
+        view.setEphemeralState?.({ line: target.line });
         if (jump) await navigation?.enqueueVimJumpContextTransition?.(jump,
           { path, line: target.line, ch: 0 }, { expectedPath: path });
       }

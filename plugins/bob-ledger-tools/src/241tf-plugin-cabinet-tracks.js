@@ -1,13 +1,8 @@
-// Album and Track Card Tracks cabinet (bob-cli-tz track_entry_points):
-// the content provider that lists every stored track grouped by tracked
-// field on Album Cards, and the current field's choice tree on Track Cards.
-// Rows are fields; chips are track values with member counts in declared
-// order. Empty values render muted; clicking a chip opens the track. The
-// Album Card header summary is `N tracks · M fields`; a Track Card's header
-// and threshold count cover only the current field (`N tracks · <Field>`).
-// The attention chip counts missing, stale, and edited tracks and wires the
-// existing Sync action. A disabled album (`tracks: false`) shows a teaching
-// line naming the key. Reads the cached album report only; never writes,
+// Track Card Tracks cabinet (bob-cli-tz track_entry_points): the content
+// provider shows the current field's choice tree. Track summaries and
+// threshold counts cover only that field (`N tracks · <Field>`). The
+// attention chip counts missing, stale, and edited tracks and wires the
+// existing Sync action. Reads the cached album report only; never writes,
 // never spawns.
 const CABINET_TRACKS_KIND = "tracks";
 
@@ -208,14 +203,14 @@ function cabinetTracksPendingTitle(counts) {
   return bits.length ? `Tracks need a sync: ${bits.join(", ")}` : "";
 }
 
-// The provider applies result for one album or track card, or null when no
-// cabinet applies. Synchronous over the cached album report only.
+// The provider applies result for one track card, or null when no cabinet
+// applies. Synchronous over the cached album report only.
 function cabinetTracksAppliesFor(plugin, context = {}) {
   try {
     const path = typeof context.path === "string" ? context.path : "";
     if (!path) return null;
     const species = String(context.species || "");
-    if (species !== "album" && species !== "track") return null;
+    if (species !== "track") return null;
     const resolved = cabinetTracksReportContext(plugin, path);
     if (species === "track" && !resolved.current) return null;
     const entry = resolved.entry;
@@ -596,86 +591,13 @@ function cabinetTracksBuildBody(plugin, options = {}) {
       return;
     }
     const fields = Array.isArray(tracks.fields) ? tracks.fields : [];
-    const items = Array.isArray(tracks.items) ? tracks.items : [];
     if (fields.length === 0) {
       cabinetTracksTeachingBody(container, doc, "No Choices fields to track — add one to the schema to list tracks here.");
       return;
     }
-    if (current) {
-      cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, path, entry);
-      return;
-    }
-    const list = cabinetTracksEl(doc, "ul", "bob-cabinet-tracks-list");
-    if (!list) return;
-    for (const field of fields) {
-      try {
-        const fieldKey = field && typeof field.key === "string" ? field.key : "";
-        if (!fieldKey) continue;
-        const fieldLabel = field && typeof field.label === "string" && field.label.trim()
-          ? field.label.trim()
-          : fieldKey;
-        const row = cabinetTracksEl(doc, "li", "bob-cabinet-tracks-row");
-        if (!row) continue;
-        const name = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-field");
-        if (name) {
-          cabinetTracksSetText(name, fieldLabel);
-          const fieldTip = cabinetTracksFieldHoverTitle(entry, fieldKey);
-          if (fieldTip) {
-            try { name.setAttribute("title", fieldTip); } catch (_) {}
-          }
-          try { row.appendChild(name); } catch (_) {}
-        }
-        for (const item of items) {
-          try {
-            if (!item || String(item.field || "") !== fieldKey) continue;
-            const itemPath = typeof item.path === "string" ? item.path : "";
-            if (!itemPath) continue;
-            const label = typeof item.label === "string" && item.label ? item.label : String(item.value || "");
-            const count = Number.isInteger(item.count) && item.count >= 0 ? item.count : 0;
-            const isCurrent = Boolean(current
-              && String(item.field || "") === current.field
-              && String(item.value || "") === current.value);
-            const hover = cabinetTracksChoiceHoverTitle(entry, item);
-            const noun = count === 1
-              ? (typeof trackCardEntrySingular === "function" ? trackCardEntrySingular(entry) : "record")
-              : (typeof trackCardEntryPlural === "function" ? trackCardEntryPlural(entry) : "records");
-            const classes = ["internal-link", "bob-cabinet-tracks-chip"];
-            if (count === 0) classes.push("is-empty");
-            if (isCurrent) classes.push("is-current");
-            const chip = cabinetTracksEl(
-              doc, "a",
-              classes.join(" "),
-            );
-            if (!chip) continue;
-            try {
-              chip.setAttribute("data-href", itemPath);
-              chip.setAttribute("href", itemPath);
-              if (hover) chip.setAttribute("title", hover);
-              else chip.setAttribute("title", `${label} · ${count} ${noun}`);
-              chip.setAttribute("aria-label", `Open ${label} track, ${count} ${noun}`);
-              if (isCurrent) {
-                chip.setAttribute("aria-current", "true");
-                chip.setAttribute("data-current", "true");
-              }
-            } catch (_) {}
-            cabinetTracksSetText(chip, label);
-            try { row.appendChild(chip); } catch (_) {}
-            const tally = cabinetTracksEl(doc, "span", "bob-cabinet-tracks-count");
-            if (tally) {
-              cabinetTracksSetText(tally, ` ${count}`);
-              try { row.appendChild(tally); } catch (_) {}
-            }
-          } catch (_) {}
-        }
-        try { list.appendChild(row); } catch (_) {}
-      } catch (_) {}
-    }
-    try { container.appendChild(list); } catch (_) {}
-    try {
-      if (typeof propertyCardCabinetBindBodyLinks === "function") {
-        propertyCardCabinetBindBodyLinks(container, path, plugin);
-      }
-    } catch (_) {}
+    if (!current) return;
+    const items = Array.isArray(tracks.items) ? tracks.items : [];
+    cabinetTracksBuildChoiceTree(plugin, doc, container, items, current, path, entry);
   } catch (_) {}
 }
 

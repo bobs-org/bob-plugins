@@ -260,14 +260,14 @@ test("fail-open contexts never defer: embeds, canvas, editors, and bare sections
   }
 });
 
-test("unload cancels the pending fallback paint", async () => {
+test("unload cancels a pending host-catalog fallback paint", async () => {
   H.propertyCardCabinetInlineFallbackSetDelayForTests(5);
   const localChildren = [];
   try {
-    const { section } = readingSection("records");
+    const { section } = readingSection("projects");
     let paints = 0;
     const deferred = H.propertyCardCabinetDeferInlinePaint(
-      section, readingCtx("Albums/evening.md", localChildren), "records", () => { paints += 1; });
+      section, readingCtx("Areas/evening.md", localChildren), "projects", () => { paints += 1; });
     assert.equal(deferred, true);
     assert.equal(localChildren.length, 1);
     section.isConnected = false;
@@ -335,26 +335,21 @@ test("same-path projects re-render keeps the deferred paint deferred", async () 
   }
 });
 
-test("same-path records re-render keeps the deferred paint deferred", async () => {
-  H.propertyCardCabinetInlineFallbackSetDelayForTests(10000);
-  try {
-    const { section } = readingSection("records");
-    let paints = 0;
-    const self = {
-      albumRecordsActive: true,
-      albumRecordsReading: new Set(),
-      albumRecordsFoldMap: () => ({}),
-      paintAlbumRecordsReading: () => { paints += 1; },
-    };
-    const render = LedgerToolsPlugin.prototype.renderAlbumRecordsInReading;
-    render.call(self, section, readingCtx("Albums/evening.md"));
-    assert.equal(paints, 0);
-    render.call(self, section, readingCtx("Albums/evening.md"));
-    assert.equal(paints, 0);
-    render.call(self, section, { ...readingCtx("Albums/evening.md"),
-      getSectionInfo: () => ({ text: "Embedded paragraph. ^para" }) });
-    assert.equal(paints, 1);
-  } finally {
-    H.propertyCardCabinetInlineFallbackResetForTests();
-  }
+test("same-path album Records repaint stays synchronous and follows section changes", () => {
+  const { section } = readingSection("records");
+  let paints = 0;
+  const self = {
+    albumRecordsActive: true,
+    albumRecordsReading: new Set(),
+    albumRecordsFoldMap: () => ({}),
+    paintAlbumRecordsReading: () => { paints += 1; },
+  };
+  const render = LedgerToolsPlugin.prototype.renderAlbumRecordsInReading;
+  render.call(self, section, readingCtx("Albums/evening.md"));
+  assert.equal(paints, 1);
+  render.call(self, section, readingCtx("Albums/evening.md"));
+  assert.equal(paints, 1);
+  render.call(self, section, { ...readingCtx("Albums/evening.md"),
+    getSectionInfo: () => ({ text: "Embedded paragraph. ^para" }) });
+  assert.equal(paints, 2);
 });

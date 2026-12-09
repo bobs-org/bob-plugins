@@ -18103,44 +18103,8 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
 }
 .callout[data-callout="track"] > .callout-title { color: rgb(var(--callout-color)); }
 /* Track callout (bob-cli-tz track-card): end. */
-/* Track entry points (bob-cli-tz track_entry_points): start. The Album
-   Card Tracks cabinet, track-linked choice chips, and the quiet Records
-   heading jump. */
-.bob-cabinet-tracks-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.bob-cabinet-tracks-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.15em 0.45em;
-  padding-block: 0.15em;
-}
-.bob-cabinet-tracks-field {
-  color: var(--text-muted);
-  font-size: 0.85em;
-}
-.bob-cabinet-tracks-chip { overflow-wrap: anywhere; }
-.bob-cabinet-tracks-chip.is-empty {
-  border: 1px dashed var(--text-faint);
-  border-radius: 999px;
-  padding-inline: 0.35em;
-  opacity: 0.72;
-}
-.bob-cabinet-tracks-chip.is-current {
-  border-radius: 999px;
-  padding-inline: 0.35em;
-  background: color-mix(in srgb, var(--bob-property-card-accent, var(--interactive-accent)) 18%, transparent);
-  color: var(--text-normal);
-  font-weight: 650;
-}
-.bob-cabinet-tracks-chip.is-current.is-empty { border-style: dashed; }
-@media (forced-colors: active) {
-  .bob-cabinet-tracks-chip.is-current { border: 2px solid Highlight; }
-  .bob-cabinet-tracks-chip.is-current.is-empty { border-style: dashed; }
-}
+/* Track entry points (bob-cli-tz track_entry_points): start. Track Card
+   choice links and cabinet counts. */
 .bob-cabinet-tracks-count {
   color: var(--text-faint);
   font-size: 0.8em;

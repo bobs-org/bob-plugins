@@ -908,7 +908,6 @@ async function run(args) {
     "cabinets:",
     "  all:",
     "    albums: { open_up_to: 5 }",
-    "    records: { open_up_to: 5 }",
     "  album:",
     "    schema: open",
     "",
@@ -1377,8 +1376,7 @@ async function run(args) {
     })()`);
     const dashDispatch = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, text: "-", unmodifiedText: "-" };
     const digit1 = { key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49, text: "1", unmodifiedText: "1" };
-    // Schema is cabinet 1 (Properties is 0). `--` on a mixed stack follows
-    // heading-none-up and opens Tracks instead of closing Schema.
+    // Schema is cabinet 1 (Properties is 0), so -1 toggles Schema directly.
     const toggleSchema = async () => {
       await dispatchTrustedKey(client, dashDispatch);
       await dispatchTrustedKey(client, digit1);

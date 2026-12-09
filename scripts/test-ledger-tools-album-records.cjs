@@ -771,6 +771,31 @@ test("fenced examples are ignored; Live Preview paints, Source mode removes chro
   assert.equal(live.liked.getAttribute("data-bob-records-folded"), null);
 });
 
+test("album Records paints synchronously in Reading without a cabinet fallback timer", () => {
+  const f = fixture();
+  const originalSetTimeout = global.setTimeout;
+  const delay = 37;
+  let fallbackTimers = 0;
+  helpers.propertyCardCabinetInlineFallbackSetDelayForTests(delay);
+  global.setTimeout = (callback, ms, ...args) => {
+    if (ms === delay) fallbackTimers += 1;
+    return originalSetTimeout(callback, ms, ...args);
+  };
+  try {
+    f.plugin.renderAlbumRecordsInReading(f.root, {
+      sourcePath: "eat.md",
+      frontmatter: { type: "[[album]]" },
+      addChild: () => {},
+    });
+    assert.ok(f.root.querySelectorAll(".bob-records-fold").length > 0,
+      "the inline index is painted before Reading returns");
+    assert.equal(fallbackTimers, 0);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+    helpers.propertyCardCabinetInlineFallbackResetForTests();
+  }
+});
+
 test("reading children clean on unload and teardown restores hidden rows", () => {
   const f = fixture();
   const children = [];

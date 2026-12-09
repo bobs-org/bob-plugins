@@ -157,9 +157,9 @@ function hostPanel(kind, path, { includeAbsorbed = true } = {}) {
   return { root, panel, toggle, head, absorbed };
 }
 
-test("navigation headings include host catalogs and Records", () => {
+test("navigation headings include only host catalogs", () => {
   assert.deepEqual(H.PROPERTY_CARD_NAVIGATION_HEADINGS, {
-    areas: "Areas", projects: "Projects", notebooks: "Notebooks", albums: "Albums", records: "Records",
+    areas: "Areas", projects: "Projects", notebooks: "Notebooks", albums: "Albums",
   });
   assert.equal("records" in H.PROPERTY_CARD_HOST_CATALOG_HEADINGS, false);
 });
@@ -231,82 +231,33 @@ test("Outline navigation chooses the visible cabinet over a stale connected rend
   }
 });
 
-test("a same-note #Records link opens a mounted lazy cabinet before it claims its stored section", () => {
-  const { root, toggle, head } = hostPanel("records", "eat.md", { includeAbsorbed: false });
-  const plugin = pluginFor({ path: "eat.md", dest: { eat: { path: "eat.md" } }, root });
-  const link = el("a", { class: "internal-link", href: "eat#Records", "data-href": "eat#Records" }, "Jump to Records");
-  root.append(link);
-
-  const event = clickEvent(link);
-  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, event), true);
-  assert.equal(event.defaultPrevented, true);
-  assert.equal(toggle.clicked, 1);
-  assert.equal(head.scrolled, true);
-});
-
-test("#Records, eat#Records, and an Outline Records item call the Records reveal", () => {
+test("Records heading links and Outline rows stay on native navigation", () => {
   const root = el("div");
-  const view = {};
-  const plugin = pluginFor({
-    path: "eat.md",
-    dest: { eat: { path: "eat.md" } },
-    root,
-    renderer: view,
-  });
-  plugin.active.getMode = () => "preview";
-  plugin.active.previewMode.renderer = view;
-  const revealed = [];
-  const release = H.propertyCardCatalogClaim({
-    view, path: "eat.md", kind: "records", fingerprint: "fnv1a:records",
-    reveal: () => { revealed.push("records"); return true; },
-  });
-
+  const plugin = pluginFor({ path: "eat.md", dest: { eat: { path: "eat.md" } }, root });
   const hashLink = el("a", { class: "internal-link", href: "#Records" }, "Jump to Records");
   const hashEvent = clickEvent(hashLink);
-  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, hashEvent), true);
-  assert.equal(hashEvent.defaultPrevented, true);
-  assert.deepEqual(revealed, ["records"]);
+  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, hashEvent), false);
+  assert.equal(hashEvent.defaultPrevented, false);
 
-  revealed.length = 0;
   const named = el("a", { class: "internal-link", href: "eat#Records", "data-href": "eat#Records" }, "Jump to Records");
   const namedEvent = clickEvent(named);
-  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, namedEvent), true);
-  assert.equal(namedEvent.defaultPrevented, true);
-  assert.deepEqual(revealed, ["records"]);
+  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, namedEvent), false);
+  assert.equal(namedEvent.defaultPrevented, false);
 
-  revealed.length = 0;
   const outline = el("div", { class: "outline" }).append(
     el("div", { class: "tree-item-self" }, "Records"),
   );
   const outlineEvent = clickEvent(outline.children[0]);
-  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, outlineEvent), true);
-  assert.equal(outlineEvent.defaultPrevented, true);
-  assert.deepEqual(revealed, ["records"]);
-
-  revealed.length = 0;
-  const paneInner = el("div", { class: "tree-item-inner" }, "Records");
-  const paneSelf = el("div", { class: "tree-item-self" }).append(paneInner);
-  el("div", { class: "workspace-leaf-content", "data-type": "outline" }).append(paneSelf);
-  const paneEvent = clickEvent(paneInner);
-  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, paneEvent), true);
-  assert.equal(paneEvent.defaultPrevented, true);
-  assert.deepEqual(revealed, ["records"]);
-  release();
+  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, outlineEvent), false);
+  assert.equal(outlineEvent.defaultPrevented, false);
 });
 
 test("cross-note Records, Notes, prose, and an unclaimed view fall through", () => {
   const root = el("div");
-  const view = {};
   const plugin = pluginFor({
     path: "eat.md",
     dest: { other: { path: "other.md" }, eat: { path: "eat.md" } },
     root,
-    renderer: view,
-  });
-  plugin.active.previewMode.renderer = view;
-  H.propertyCardCatalogClaim({
-    view, path: "eat.md", kind: "records", fingerprint: "fnv1a:records",
-    reveal: () => true,
   });
 
   const other = clickEvent(el("a", { class: "internal-link", href: "other#Records", "data-href": "other#Records" }, "other"));

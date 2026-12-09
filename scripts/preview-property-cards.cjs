@@ -405,12 +405,11 @@ function buildCabinetPreview(kind, H, doc, armed) {
   }
 
   const plugin = {};
-  const contentKinds = kind === "area" ? ["areas", "notebooks", "projects", "albums"]
-    : kind === "album" ? ["records"] : [];
+  const contentKinds = kind === "area" ? ["areas", "notebooks", "projects", "albums"] : [];
   for (const contentKind of contentKinds) {
     H.propertyCardRegisterCabinetProvider(plugin, contentKind, {
       applies: () => ({
-        summary: ({ areas: "4 direct · 2 nested", projects: "4 open · 1 blocked · 12 closed", notebooks: "3", albums: "8 · 24 records", records: "24 restaurants · by Status" })[contentKind],
+        summary: ({ areas: "4 direct · 2 nested", projects: "4 open · 1 blocked · 12 closed", notebooks: "3", albums: "8 · 24 records" })[contentKind],
         attention: contentKind === "projects" ? { icon: "●", word: "Attention", count: 2 } : null,
       }),
       paintKey: () => `preview-${contentKind}`,
@@ -422,7 +421,6 @@ function buildCabinetPreview(kind, H, doc, armed) {
           projects: ["Review proposal · Next", "Ship release · Ready", "Renew passport · Blocked"],
           notebooks: ["Spanish", "Recipes", "Ideas"],
           albums: ["Restaurants · 24 records", "Books · 9 records"],
-          records: ["💚 Liked · Cranford Ramen", "🔖 To try · Ani Ramen", "💚 Liked · Pho House"],
         })[contentKind] || []) {
           const row = ownerDoc.createElement("div");
           row.textContent = text;
@@ -451,8 +449,7 @@ function buildCabinetPreview(kind, H, doc, armed) {
   });
   if (armed && stack) {
     const extras = kind === "area" ? contentKinds
-      : kind === "album" ? ["records", "tracks", "schema"]
-        : configFold ? [({ bank: "setup", prose: "outline" })[kind]] : [];
+      : configFold ? [({ bank: "setup", prose: "outline" })[kind]] : [];
     H.propertyCardCabinetPaintPick(stack, H.propertyCardCabinetNumbering(extras));
   }
   return card;

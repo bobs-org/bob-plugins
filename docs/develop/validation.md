@@ -706,18 +706,19 @@ writes the accepted `open_up_to: 5` defaults and album Schema choice into the
 profile's isolated Bob config; it never opens or writes the live vault. Named
 fixtures cover `love.md`, `dev.md`, `sase.md`, `bob.md`, `sase_blog.md`,
 `sase_blog_contents.md`, `movies.md`, and `eat.md`, including the first-paint
-thresholds, the Projects open/closed header counts, the `--` ladder (fill
+thresholds, Album Schema without Records/Tracks cabinets, the Projects
+open/closed header counts, the `--` ladder (fill
 from the bottom, drain from the top, Properties first when open, rungless
 temporal cards step Properties), a live
 arm/preview/`--` check per card family (area, project, album, record,
 notebook, prose with and without children, ref, bank, day, week, quarter,
-year), the Prose/Outline key pick, the Records threshold, the six-notebook
+year), the Prose/Outline key pick, the six-notebook
 session latch and reload, and config change re-resolution. The runner puts a
 refusing `bob` shim first on `PATH`. The report records every Live Preview
 and Reading species, keyboard and fail-open checks (Source mode, embeds,
 hover, print, a forced mount error, and plugin disable), Find strict-inside
-reveal of a hidden catalog, Outline-pane reveal of Projects and Records,
-same-note `#Records` heading-link reveal, content parity of each cabinet body
+reveal of a hidden catalog, Outline-pane reveal of Projects, native same-note
+`#Records` heading-link navigation, content parity of each cabinet body
 against the stored callout rows in the note's bytes, cabinet paint timings,
 markdown hashes, unexpected Bob spawns, armed-state family screenshots, and
 each captured screenshot's hash and dimensions. The

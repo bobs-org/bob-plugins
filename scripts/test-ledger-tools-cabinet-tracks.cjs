@@ -1,6 +1,6 @@
-// Track entry points (bob-cli-tz track_entry_points): the Album Card
-// Tracks cabinet, Record Card choice-chip track links, Schema cabinet
-// choice-chip track links, and the quiet Records heading jump. Pure tests
+// Track entry points (bob-cli-tz track_entry_points): the Track Card Tracks
+// cabinet, Record Card choice-chip track links, Schema cabinet choice-chip
+// track links, and inline Records heading jumps. Pure tests
 // only: no Obsidian, no vault, no bob spawn.
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -172,30 +172,21 @@ test("tracks provider registers, applies, and releases per plugin", () => {
   assert.equal(H.cabinetTracksRegisterProvider(plugin), plugin.cabinetTracksUnregister);
   const provider = H.propertyCardCabinetProviderFor("tracks");
   assert.ok(provider && typeof provider.applies === "function");
-  const applied = provider.applies({ path: "eat.md", species: "album", source: "x" });
-  assert.equal(applied.summary, "3 tracks · 2 fields");
+  assert.equal(provider.applies({ path: "eat.md", species: "album", source: "x" }), null);
   assert.equal(release(), true);
   assert.equal(H.propertyCardCabinetProviderFor("tracks"), null);
   H.cabinetTracksTeardownPlugin(plugin);
   H.propertyCardCabinetProvidersResetForTests();
 });
 
-test("tracks cabinet applies to album cards with a track summary", () => {
-  const plugin = trackPlugin(trackEntry());
-  const applied = H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "album", source: "x" });
-  assert.equal(applied.summary, "3 tracks · 2 fields");
-  assert.equal(applied.count, 3);
-  assert.equal(applied.attention, undefined);
-  assert.equal(applied.actions, undefined);
-});
-
-test("tracks cabinet ignores non-album cards and trackless albums", () => {
+test("tracks cabinet applies only to Track Cards", () => {
   const plugin = trackPlugin(trackEntry());
   assert.equal(H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "record", source: "x" }), null);
+  assert.equal(H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "album", source: "x" }), null);
   assert.equal(H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "track", source: "x" }), null);
   const bare = trackEntry({ entry: { tracks: undefined } });
   delete bare.tracks;
-  assert.equal(H.cabinetTracksAppliesFor(trackPlugin(bare), { path: "eat.md", species: "album", source: "x" }), null);
+  assert.equal(H.cabinetTracksAppliesFor(trackPlugin(bare), { path: "eat/tracks/status/loved.md", species: "track", source: "x" }), null);
 });
 
 test("tracks cabinet applies to a track and marks its exact choice current", () => {
@@ -244,9 +235,7 @@ test("a Track Card Tracks header counts its own field with nested subtracks", ()
   });
   assert.equal(applied.summary, "5 tracks · Status");
   assert.equal(applied.count, 5);
-  const albumApplied = H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "album", source: "x" });
-  assert.equal(albumApplied.summary, "7 tracks · 2 fields");
-  assert.equal(albumApplied.count, 7);
+  assert.equal(H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "album", source: "x" }), null);
 });
 
 test("a Track Card Tracks header uses the singular and falls back to the field key", () => {
@@ -280,7 +269,7 @@ test("tracks cabinet flags stale tracks with a sync action", () => {
   stale.tracks.items[1] = { ...stale.tracks.items[1], state: "stale" };
   stale.tracks.counts = { ...stale.tracks.counts, current: 2, stale: 1 };
   const plugin = trackPlugin(stale);
-  const applied = H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "album", source: "x" });
+  const applied = H.cabinetTracksAppliesFor(plugin, { path: "eat/tracks/status/loved.md", species: "track", source: "x" });
   assert.equal(applied.attention.word, "1 to sync");
   assert.equal(applied.actions.length, 1);
   applied.actions[0].onClick();
@@ -290,11 +279,11 @@ test("tracks cabinet flags stale tracks with a sync action", () => {
 test("tracks cabinet teaches when tracks are off and holds on invalid", () => {
   const off = trackEntry({ tracks: { state: "off", selection: "off", fields: [], total: 0, counts: {}, items: [], orphans: [] } });
   assert.deepEqual(
-    H.cabinetTracksAppliesFor(trackPlugin(off), { path: "eat.md", species: "album", source: "x" }),
+    H.cabinetTracksAppliesFor(trackPlugin(off), { path: "eat/tracks/status/loved.md", species: "track", source: "x" }),
     { summary: "Tracks off", count: 0, tracksDisabled: true },
   );
   const held = trackEntry({ tracks: { state: "held", selection: "invalid", fields: [], total: 0, counts: {}, items: [], orphans: [] } });
-  const applied = H.cabinetTracksAppliesFor(trackPlugin(held), { path: "eat.md", species: "album", source: "x" });
+  const applied = H.cabinetTracksAppliesFor(trackPlugin(held), { path: "eat/tracks/status/loved.md", species: "track", source: "x" });
   assert.equal(applied.attention.word, "held");
   assert.equal(applied.actions, undefined);
 });
@@ -302,40 +291,11 @@ test("tracks cabinet teaches when tracks are off and holds on invalid", () => {
 test("tracks cabinet paint key moves with item states", () => {
   const entry = trackEntry();
   const plugin = trackPlugin(entry);
-  const before = H.cabinetTracksPaintKeyFor(plugin, "eat.md");
+  const path = "eat/tracks/status/loved.md";
+  const before = H.cabinetTracksPaintKeyFor(plugin, path);
   entry.tracks.items[0] = { ...entry.tracks.items[0], state: "missing" };
-  const after = H.cabinetTracksPaintKeyFor(trackPlugin(entry), "eat.md");
+  const after = H.cabinetTracksPaintKeyFor(trackPlugin(entry), path);
   assert.notEqual(before, after);
-});
-
-test("tracks cabinet body lists field rows with track chip links", () => {
-  const doc = new Document();
-  const container = doc.createElement("div");
-  H.cabinetTracksBuildBody(trackPlugin(trackEntry()), { doc, path: "eat.md", container });
-  const rows = container.querySelectorAll(".bob-cabinet-tracks-row");
-  assert.equal(rows.length, 2);
-  const chips = container.querySelectorAll("a.bob-cabinet-tracks-chip");
-  assert.deepEqual(chips.map((chip) => chip.getAttribute("data-href")), [
-    "eat/tracks/status/to_try.md",
-    "eat/tracks/status/loved.md",
-    "eat/tracks/cuisine/pizza.md",
-  ]);
-});
-
-test("tracks cabinet chip titles carry the choice description when present", () => {
-  const entry = trackEntry();
-  entry.fields[0].choices = [
-    { value: "to_try", label: "To try", description: "Places I have not been yet." },
-    { value: "loved", label: "💚 Loved" },
-  ];
-  const doc = new Document();
-  const container = doc.createElement("div");
-  H.cabinetTracksBuildBody(trackPlugin(entry), { doc, path: "eat.md", container });
-  const chips = container.querySelectorAll("a.bob-cabinet-tracks-chip");
-  const toTry = chips.find((chip) => chip.getAttribute("data-href") === "eat/tracks/status/to_try.md");
-  const loved = chips.find((chip) => chip.getAttribute("data-href") === "eat/tracks/status/loved.md");
-  assert.equal(toTry.getAttribute("title"), "To try — Places I have not been yet. · 1 restaurant");
-  assert.equal(loved.getAttribute("title"), "💚 Loved · 2 restaurants");
 });
 
 test("a Track Card Tracks cabinet renders a nested choice tree with its current branch open", () => {
@@ -448,21 +408,6 @@ test("a Track Card Tracks cabinet offers a desktop subtrack ghost only for a cap
     container: heldContainer,
   });
   assert.equal(heldContainer.querySelector("button.bob-cabinet-tracks-subtrack"), null);
-});
-
-test("tracks cabinet body mutes empty values and teaches when off", () => {
-  const doc = new Document();
-  const entry = trackEntry();
-  entry.tracks.items.push({ field: "cuisine", value: "burgers", label: "Burgers", count: 0, path: "eat/tracks/cuisine/burgers.md", state: "current" });
-  const container = doc.createElement("div");
-  H.cabinetTracksBuildBody(trackPlugin(entry), { doc, path: "eat.md", container });
-  const burgers = container.querySelectorAll("a.bob-cabinet-tracks-chip").find((chip) => chip.getAttribute("data-href") === "eat/tracks/cuisine/burgers.md");
-  assert.ok(burgers.classList.contains("is-empty"));
-
-  const off = trackEntry({ tracks: { state: "off", selection: "off", fields: [], total: 0, counts: {}, items: [], orphans: [] } });
-  const offBox = doc.createElement("div");
-  H.cabinetTracksBuildBody(trackPlugin(off), { doc, path: "eat.md", container: offBox });
-  assert.match(offBox.textContent, /tracks:/);
 });
 
 test("record choice chips link to their track at this record", () => {

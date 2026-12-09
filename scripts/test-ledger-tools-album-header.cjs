@@ -294,6 +294,19 @@ test("schema fold choices follow blocking issue signatures; warnings only add at
   assert.equal(helpers.albumHeaderFoldAttention(warning).word, "1 warning");
 });
 
+test("an invalid tracks warning stays visible in Album Schema header attention", () => {
+  const { doc, plugin } = fixture(album({
+    issues: [{ severity: "warning", code: "album_tracks_invalid", message: "tracks: value is invalid" }],
+  }));
+  const root = node(doc, "div", "markdown-preview-view");
+  plugin.paintAlbumHeaderReading(root, "eat.md");
+  const head = schemaHead(root);
+  const attention = head?.querySelector(".bob-cabinet-attention");
+  assert.ok(attention);
+  assert.match(attention.textContent, /1 warning/);
+  assert.match(attention.getAttribute("title"), /tracks: value is invalid/);
+});
+
 test("rendering is idempotent, keeps schema labels as text, scopes Properties, and clears on type change", () => {
   const { caches, doc, plugin } = fixture(album({
     fields: [{ key: "status", label: "<Status>", kind: "text", required: true, list: true,

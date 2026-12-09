@@ -125,7 +125,6 @@ class BobLedgerToolsAlbumRecordsMixin {
     const options = this.albumRecordsOptions(sourcePath, folds, this.albumRecordsHandlers(sourcePath, folds, { el }));
     for (const callout of albumFindRecordCallouts(el)) {
       if (callout.closest?.(".cm-editor")) continue;
-      if (typeof albumRecordsCabinetStandDown === "function" && albumRecordsCabinetStandDown(callout, null, sourcePath)) continue;
       albumPaintRecordsCallout(callout, options);
     }
   }
@@ -153,18 +152,7 @@ class BobLedgerToolsAlbumRecordsMixin {
     }
     const widget = { el, path: ctx.sourcePath, folds, sectionText };
     this.albumRecordsReading.add(widget);
-    // Cabinet perf: skip the synchronous inline paint when the Records
-    // cabinet will own this catalog. The fallback repaints the native callout
-    // only when no cabinet absorption covers it, so fail-open keeps its paint.
-    if (typeof propertyCardCabinetDeferInlinePaint === "function"
-      && propertyCardCabinetDeferInlinePaint(el, ctx, "records", () => {
-        const current = Array.from(this.albumRecordsReading || []).find((item) => item.el === el);
-        if (current && current.path === ctx.sourcePath) paintNow();
-      })) {
-      // Deferred: the widget stays tracked for refresh, unload, and fallback.
-    } else {
-      paintNow();
-    }
+    paintNow();
     if (ctx.addChild && typeof MarkdownRenderChild === "function") {
       const child = new MarkdownRenderChild(el);
       child.onunload = () => {
@@ -186,7 +174,6 @@ class BobLedgerToolsAlbumRecordsMixin {
     const options = this.albumRecordsOptions(path, folds, this.albumRecordsHandlers(path, folds, { view }));
     for (const callout of albumFindRecordCallouts(view.dom)) {
       if (callout.closest?.(".markdown-embed")) continue;
-      if (typeof albumRecordsCabinetStandDown === "function" && albumRecordsCabinetStandDown(callout, view, path)) continue;
       albumPaintRecordsCallout(callout, options);
     }
   }

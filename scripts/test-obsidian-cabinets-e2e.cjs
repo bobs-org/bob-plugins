@@ -37,7 +37,7 @@ test("fixtures cover every property-card species and high-content catalogs", () 
   const notes = lib.fixtureNotes();
   assert.equal(lib.SPECS.length, 16);
   assert.equal(lib.THRESHOLD_CASES.length, 10);
-  assert.match(lib.CABINET_DEFAULTS_YAML, /records: \{ open_up_to: 5 \}/);
+  assert.doesNotMatch(lib.CABINET_DEFAULTS_YAML, /records: \{ open_up_to: 5 \}/);
   assert.match(lib.CABINET_DEFAULTS_YAML, /schema: open/);
   for (const spec of lib.SPECS) assert.ok(notes[spec.path], spec.key);
   for (const spec of lib.THRESHOLD_CASES) assert.ok(notes[spec.path], spec.key);
@@ -74,7 +74,7 @@ test("screenshot inventory covers the full theme, width, mode, and state matrix"
     "area-live-light-wide-reduced-motion", "area-live-light-wide-forced-colors",
     "ref-live-light-wide", "ref-reading-dark-narrow", "area-source-light-wide",
     "find-strict-inside-reveals-stored-source", "outline-pane-reveals-cabinet",
-    "records-link-reveals-cabinet",
+    "records-heading-link-stays-native",
     "threshold-love", "threshold-dev", "threshold-sase", "threshold-bob",
     "threshold-sase-blog", "threshold-sase-blog-contents", "threshold-movies", "threshold-eat",
     "stack-dev-live-light-narrow", "stack-dev-reading-dark-wide",
@@ -99,16 +99,16 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
     "closed-group-catalog-absorbed-with-kept-heading", "live-preview-hides-managed-headings-and-callouts",
     "live-preview-absorption-survives-cabinet-repaint", "cabinet-heads-left-aligned-single-line",
     "cabinet-stack-separation", "cabinet-front-click-toggles",
-    "cabinet-paint-106-record-album-completes", "cabinet-paint-61-row-projects-host-completes",
+    "cabinet-paint-61-row-projects-host-completes",
     "area-reading-ready-after-plugin-reload", "area-reading-absorbed-after-plugin-reload", "source-shows-stored-section",
     "forced-mount-error-reveals-native-section", "plugin-disable-restores-stored-section",
     "vim-motions-and-arrows-no-invisible-cursor", "cursor-motions-no-console-errors",
     "no-console-errors", "areas-cabinet-single-title-row", "passive-actions-zero-bob-spawns",
     "passive-actions-zero-markdown-writes", "screenshot-matrix-captured",
-    "reading-reload-loop-zero-misses", "records-threshold-keeps-stored-section-visible-reading",
-    "records-threshold-keeps-stored-section-visible-live",
+    "reading-reload-loop-zero-misses", "album-records-inline-at-threshold-reading",
+    "album-records-inline-at-threshold-live",
     "find-strict-inside-reveals-stored-source", "outline-pane-reveals-cabinet",
-    "records-link-reveals-cabinet",
+    "records-heading-link-stays-native",
     "pick-overlay-whole-in-window", "armed footer overlay is not whole inside the window",
     "threshold-sase-open-closed-header-count", "threshold-bob-closed-fold-collapsed-",
     "threshold-bob-closed-fold-expanded-", "threshold-bob-closed-fold-recollapsed-",

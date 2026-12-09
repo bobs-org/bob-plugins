@@ -8,11 +8,9 @@ const PROPERTY_CARD_HOST_CATALOG_HEADINGS = Object.freeze({
   notebooks: "Notebooks",
   albums: "Albums",
 });
-// Heading-navigation kinds: host catalogs plus Records. Records is not a
-// host provider; its claim.reveal still reaches cabinetRecordsReveal.
+// Heading-navigation kinds for host catalogs.
 const PROPERTY_CARD_NAVIGATION_HEADINGS = Object.freeze({
   ...PROPERTY_CARD_HOST_CATALOG_HEADINGS,
-  records: "Records",
 });
 
 function propertyCardCabinetHostReportState(plugin, kind) {
@@ -798,19 +796,8 @@ function propertyCardCabinetHostRevealNavigation(plugin, event) {
     // Prefer each view's live panel over its claim: a reading-mode claim can
     // outlive a panel replacement, so its reveal closure may point at an
     // obsolete element even while it still reports a successful claim.
-    // Records also owns a claim path that updates session state and scrolls,
-    // so try it first for the active view before falling back to panels.
     const activeMode = active?.getMode?.() === "preview" ? "reading"
       : active?.getState?.().source ? "source" : "live";
-    if (kind === "records" && typeof propertyCardCatalogRevealClaim === "function") {
-      const claimViews = activeMode === "reading" ? [active?.previewMode?.renderer, active] : [active?.editor?.cm];
-      for (const view of claimViews) {
-        if (!view || !propertyCardCatalogRevealClaim(view, activePath, kind)) continue;
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        return true;
-      }
-    }
     const workspace = plugin?.app?.workspace;
     const views = [];
     try {

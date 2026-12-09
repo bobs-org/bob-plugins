@@ -1536,9 +1536,6 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   const saseProjects = probes.get("sase")?.panels?.find((row) => row.kind === "projects");
   check("threshold-sase-open-closed-header-count", /23 open · 38 closed/.test(`${saseProjects?.buttonText || ""} ${saseProjects?.summary || ""}`),
     saseProjects || probes.get("sase"));
-  const developmentRecords = probes.get("development-album")?.panels?.find((row) => row.kind === "records");
-  check("threshold-development-album-records-open-at-one", developmentRecords?.expanded === true
-    && developmentRecords?.appliedCount === 1, developmentRecords || probes.get("development-album"));
   const bobSpec = lib.THRESHOLD_CASES.find((row) => row.key === "bob");
   const bobClosedFoldSource = `(() => {
     const view = app.workspace.activeLeaf?.view;
@@ -1986,10 +1983,10 @@ async function run(args) {
 
     // Defaults and provider summaries on the representative high-content cards.
     let probe = await openAndProbe(client, lib.PATHS.album, "live");
-    const recordsPanel = probe.panels.find((row) => row.kind === "records");
     const schemaPanel = probe.panels.find((row) => row.kind === "schema");
-    check("album-records-closed-schema-open", recordsPanel?.expanded === false && schemaPanel?.expanded === true,
-      { records: recordsPanel, schema: schemaPanel });
+    check("album-schema-open-without-records-or-tracks", schemaPanel?.expanded === true
+      && !probe.panels.some((row) => row.kind === "records" || row.kind === "tracks"),
+    { panels: probe.panels.map((row) => ({ kind: row.kind, expanded: row.expanded })) });
     probe = await openAndProbe(client, lib.PATHS.bank, "live");
     check("bank-setup-default-closed", probe.panels.find((row) => row.kind === "setup")?.expanded === false, probe.panels);
     probe = await openAndProbe(client, lib.PATHS.prose, "live");
@@ -2014,8 +2011,7 @@ async function run(args) {
     report.cabinetStackSeparation = await runCabinetStackSeparation(client, check);
     report.cabinetFrontClick = await runCabinetFrontClickToggles(client, check);
 
-    // Perf: the 106-record album (Records closed by default) and the 61-row
-    // Projects host with its Projects cabinet open. The cabinet-vs-inline 2x
+    // Perf: the 61-row Projects host with its Projects cabinet open. The cabinet-vs-inline 2x
     // budget needed the closed gate, so it retired at switch-on; acceptance's
     // retained GO evidence (bob-cli-qq.8) holds it. Each cabinet body must
     // still paint every row, and the medians stay in the report.
@@ -2023,12 +2019,10 @@ async function run(args) {
     probe = await refreshProbe(client);
     if (probe.panels.find((row) => row.kind === "projects")?.expanded === false) await clickCabinetToggle(client, "projects");
     const perfCabinet = {
-      album: await measureCatalogRounds(client, lib.PATHS.album, "records", 106),
       project: await measureCatalogRounds(client, lib.PATHS.project, "projects", 61),
     };
     report.perf = { cabinet: perfCabinet,
       budget: "inline comparison retired at switch-on (needed the closed gate); see bob-cli-qq.8 GO evidence" };
-    check("cabinet-paint-106-record-album-completes", perfCabinet.album.complete, perfCabinet.album);
     check("cabinet-paint-61-row-projects-host-completes", perfCabinet.project.complete, perfCabinet.project);
 
     // A plugin reload brings the area Reading card back (the reading-miss fix).
@@ -2380,21 +2374,21 @@ async function run(args) {
       && projectHeadings.length >= 1 && projectHeadings.every((row) => row.visible && !row.absorbed)
       && Boolean(projectCabinet) && !projectCabinet.error,
     { projectStored, projectHeadings, projectCabinet: projectCabinet && { ...projectCabinet, text: undefined } });
-    // The open Records cabinet stands in for the album's stored Records
-    // section in Reading, and in the leaf's Live Preview editor reached from
-    // Reading (that editor claimed while hidden behind the Reading view).
-    const albumRecordsVisibleAtThreshold = (row, mode, mountedBeforeScroll) => {
+    // Album Records remain as native stored content below the inline card.
+    const albumRecordsInlineAtThreshold = (row, mode, mountedBeforeScroll) => {
       const stored = row.callouts.filter((callout) => callout.kind === "records");
-      const cabinet = row.panels.find((panel) => panel.kind === "records") || mountedBeforeScroll;
+      const schema = row.panels.find((panel) => panel.kind === "schema");
+      const properties = row.panels.find((panel) => panel.kind === "properties");
       return {
-        // Reading virtualizes the card away while scrolling down to the stored
-        // section. Verify the mounted default before scrolling, then require
-        // the native section to remain visible when its cabinet is offscreen.
-        ok: Boolean(mountedBeforeScroll) && !mountedBeforeScroll.expanded && !mountedBeforeScroll.error
-          && (!cabinet || (!cabinet.expanded && !cabinet.error))
+        // Reading virtualizes the card while scrolling down to the stored
+        // section, so verify the inline stack before scrolling and the native
+        // callout after the section enters the rendered range.
+        ok: Boolean(mountedBeforeScroll) && mountedBeforeScroll.schema && mountedBeforeScroll.properties
+          && !mountedBeforeScroll.records && !mountedBeforeScroll.tracks
+          && schema && properties && !schema.error && !properties.error
           && stored.length === 1 && stored.every((callout) => callout.visible && !callout.absorbed && callout.rows === 106),
-        detail: { mode, stored, mountedBeforeScroll: mountedBeforeScroll && { ...mountedBeforeScroll, text: undefined, callouts: undefined },
-          cabinet: cabinet && { ...cabinet, text: undefined, callouts: undefined } },
+        detail: { mode, stored, mountedBeforeScroll, schema: schema && { ...schema, text: undefined },
+          properties: properties && { ...properties, text: undefined } },
       };
     };
     // Both surfaces virtualize below the tall open cabinet, so scroll the
@@ -2413,23 +2407,30 @@ async function run(args) {
       await openAndSettleExpectedCard(client, albumSpec, mode, `eat ${mode} card before threshold fail-open check`);
       const mounted = await settleProbe(client, (value) => value?.path === lib.PATHS.album && value?.mode === mode
         && value?.cardPresent && value?.cardKind === "album"
-        && value?.panels?.some((panel) => panel.kind === "records"),
-      `eat ${mode} Records cabinet before threshold fail-open check`, 10_000);
-      const mountedBeforeScroll = mounted?.panels?.find((panel) => panel.kind === "records") || null;
+        && value?.panels?.some((panel) => panel.kind === "schema")
+        && value?.panels?.some((panel) => panel.kind === "properties")
+        && !value?.panels?.some((panel) => panel.kind === "records" || panel.kind === "tracks"),
+      `eat ${mode} card without Records or Tracks cabinets`, 10_000);
+      const mountedBeforeScroll = mounted ? {
+        schema: mounted.panels.some((panel) => panel.kind === "schema"),
+        properties: mounted.panels.some((panel) => panel.kind === "properties"),
+        records: mounted.panels.some((panel) => panel.kind === "records"),
+        tracks: mounted.panels.some((panel) => panel.kind === "tracks"),
+      } : null;
       let row = null;
       for (let round = 0; round < 8; round += 1) {
         await scrollAlbum("end");
         await sleep(400);
         row = await refreshProbe(client);
-        if (albumRecordsVisibleAtThreshold(row, mode, mountedBeforeScroll).ok) break;
+        if (albumRecordsInlineAtThreshold(row, mode, mountedBeforeScroll).ok) break;
       }
       await scrollAlbum("top");
-      return albumRecordsVisibleAtThreshold(row, mode, mountedBeforeScroll);
+      return albumRecordsInlineAtThreshold(row, mode, mountedBeforeScroll);
     };
     const albumReading = await judgeAlbum("reading");
-    failOpenCheck("records-threshold-keeps-stored-section-visible-reading", albumReading.ok, albumReading.detail);
+    failOpenCheck("album-records-inline-at-threshold-reading", albumReading.ok, albumReading.detail);
     const albumLive = await judgeAlbum("live");
-    failOpenCheck("records-threshold-keeps-stored-section-visible-live", albumLive.ok, albumLive.detail);
+    failOpenCheck("album-records-inline-at-threshold-live", albumLive.ok, albumLive.detail);
     await openAndProbe(client, lib.PATHS.area, "source");
     probe = await refreshProbe(client);
     failOpenCheck("source-shows-stored-section", !probe.stackPresent && probe.headings.some((row) => row.text.includes("## Projects") && row.visible), probe);
@@ -2613,19 +2614,17 @@ async function run(args) {
     };
     const outlineProjectsReading = await outlineReveal(lib.PATHS.area, "Projects", "projects", "reading");
     const outlineProjectsLive = await outlineReveal(lib.PATHS.area, "Projects", "projects", "live");
-    const outlineRecordsReading = await outlineReveal(lib.PATHS.album, "Records", "records", "reading");
     await captureCheckShot(client, outDir, report, "outline-pane-reveals-cabinet", "reading");
-    const outlineRecordsLive = await outlineReveal(lib.PATHS.album, "Records", "records", "live");
     await closeOutlinePane(client);
-    const outlineOk = [outlineProjectsReading, outlineProjectsLive, outlineRecordsReading, outlineRecordsLive]
+    const outlineOk = [outlineProjectsReading, outlineProjectsLive]
       .every((row) => row.observedMode === row.mode && row.expanded && row.head?.found && row.head?.inViewport);
     check("outline-pane-reveals-cabinet", outlineOk,
-      { outlineProjectsReading, outlineProjectsLive, outlineRecordsReading, outlineRecordsLive });
+      { outlineProjectsReading, outlineProjectsLive });
 
     await openAndProbe(client, lib.PATHS.album, "reading");
     await settleProbe(client, (value) => value?.path === lib.PATHS.album && value?.mode === "reading"
-      && value?.cardPresent && value?.panels?.some((row) => row.kind === "records"),
-      "eat reading card before Records link", 10_000);
+      && value?.cardPresent && !value?.panels?.some((row) => row.kind === "records" || row.kind === "tracks"),
+      "eat reading card before native Records heading link", 10_000);
     await resetPanels(client);
     const recordsScroll = await setActiveViewScroll(client, "top");
     const recordsTarget = await settleEvaluate(client, `(() => {
@@ -2668,21 +2667,24 @@ async function run(args) {
       await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", x: recordsTarget.x, y: recordsTarget.y, button: "left", clickCount: 1 });
     }
     const recordsClick = await client.evaluate("window.__bobCabinetRecordsClick || null");
-    probe = await settleProbe(client, (value) => value?.path === lib.PATHS.album
-      && value?.panels?.find((row) => row.kind === "records")?.expanded === true,
-    "same-note heading link revealed the Records cabinet", 5_000);
-    const recordsHead = await client.evaluate(cabinetHeadViewportSource("records"));
-    const recordsAfterPanels = await client.evaluate(`(() => Array.from(document.querySelectorAll('[data-cabinet-kind="records"]'))
-      .map((panel) => ({ source: panel.getAttribute("data-cabinet-source"),
-        expanded: panel.querySelector(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
-        connected: panel.isConnected, root: panel.closest(".markdown-preview-view, .markdown-source-view")?.className || "" }))
-      .filter((row) => row.source === ${JSON.stringify(lib.PATHS.album)}))()`);
-    await captureCheckShot(client, outDir, report, "records-link-reveals-cabinet", "reading");
-    check("records-link-reveals-cabinet", recordsTarget?.found === true && probe.path === lib.PATHS.album
-      && recordsClick?.href?.includes("#Records") && recordsClick.defaultPrevented === true
-      && probe.panels.find((row) => row.kind === "records")?.expanded === true
+    const recordsHead = await settleEvaluate(client, `(() => {
+      const view = app.workspace.activeLeaf?.view;
+      const root = view?.previewMode?.containerEl || view?.containerEl;
+      const heading = Array.from(root?.querySelectorAll?.("h2") || [])
+        .find((node) => String(node.textContent || "").trim() === "Records") || null;
+      if (!heading) return { found: false, inViewport: false };
+      const rect = heading.getBoundingClientRect();
+      return { found: true, inViewport: rect.width > 0 && rect.height > 0
+          && rect.top >= 0 && rect.bottom <= window.innerHeight + 1,
+        rect: { top: rect.top, bottom: rect.bottom, height: rect.height } };
+    })()`, (value) => value?.found === true && value?.inViewport === true, 5_000);
+    probe = await refreshProbe(client);
+    await captureCheckShot(client, outDir, report, "records-heading-link-stays-native", "reading");
+    check("records-heading-link-stays-native", recordsTarget?.found === true && probe.path === lib.PATHS.album
+      && recordsClick?.href?.includes("#Records") && recordsClick.defaultPrevented === false
+      && !probe.panels.some((row) => row.kind === "records" || row.kind === "tracks")
       && recordsHead?.found === true && recordsHead?.inViewport === true,
-    { recordsScroll, recordsTarget, recordsClick, recordsHead, recordsAfterPanels, probe });
+    { recordsScroll, recordsTarget, recordsClick, recordsHead, panels: probe.panels.map((row) => row.kind) });
 
     await openAndProbe(client, lib.PATHS.area, "reading");
     await client.call("Emulation.setEmulatedMedia", { media: "print" });

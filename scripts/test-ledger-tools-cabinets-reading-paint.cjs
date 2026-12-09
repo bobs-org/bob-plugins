@@ -5,8 +5,8 @@
 // shows, detached Reading sections defer their inline paint through the
 // render container, a Reading body clones the note's unpainted stored
 // callout instead of rendering it again, the host paintKey digest is
-// memoized by report identity, and the Records body tags its Reading
-// absorption before its card is inserted.
+// memoized by report identity, and Reading host catalogs clone their stored
+// callout before it is inserted into a cabinet body.
 
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -213,7 +213,7 @@ test("a detached Reading section defers through its render container", () => {
   }
 });
 
-test("only a note whose card can own the catalog defers its inline paint", () => {
+test("only area and project host catalogs defer their inline paint", () => {
   H.propertyCardCabinetInlineFallbackSetDelayForTests(10000);
   try {
     const { preview } = readingView(el("div"));
@@ -221,13 +221,14 @@ test("only a note whose card can own the catalog defers its inline paint", () =>
     const ctx = (frontmatter) => ({ sourcePath: "x.md", frontmatter, containerEl: preview, addChild: () => {} });
     assert.equal(H.propertyCardCabinetInlineHostTyped(ctx({ type: "[[area]]" }), "projects"), true);
     assert.equal(H.propertyCardCabinetInlineHostTyped(ctx({ type: "[[Types/project|Project]]" }), "projects"), true);
-    assert.equal(H.propertyCardCabinetInlineHostTyped(ctx({ type: ["[[album]]"] }), "records"), true);
+    assert.equal(H.propertyCardCabinetInlineHostTyped(ctx({ type: ["[[album]]"] }), "records"), false);
     assert.equal(H.propertyCardCabinetInlineHostTyped(ctx({ type: "[[album]]" }), "projects"), false);
     assert.equal(H.propertyCardCabinetInlineHostTyped(ctx({ type: "[[note]]" }), "records"), false);
     assert.equal(H.propertyCardCabinetInlineHostTyped(ctx(null), "projects"), false);
     let paints = 0;
     assert.equal(H.propertyCardCabinetDeferInlinePaint(section(), ctx({ type: "[[note]]" }), "projects", () => { paints += 1; }), false);
     assert.equal(H.propertyCardCabinetDeferInlinePaint(section(), ctx(undefined), "projects", () => { paints += 1; }), false);
+    assert.equal(H.propertyCardCabinetDeferInlinePaint(section(), ctx({ type: "[[album]]" }), "records", () => { paints += 1; }), false);
     assert.equal(paints, 0);
   } finally {
     H.propertyCardCabinetInlineFallbackResetForTests();
@@ -255,10 +256,10 @@ test("a deferred section inserted late still paints when no cabinet claims it", 
 });
 
 test("a clone of the native callout drops Reading chrome and the absorption tag", () => {
-  const native = nativeCallout("records");
+  const native = nativeCallout("projects");
   native.classList.add("bob-cabinet-absorbed");
   readingView(native);
-  const copy = H.propertyCardCabinetCloneNativeCallout(native, "records");
+  const copy = H.propertyCardCabinetCloneNativeCallout(native, "projects");
   assert.ok(copy);
   assert.notEqual(copy, native);
   assert.equal(copy.classList.contains("callout"), true);
@@ -274,28 +275,28 @@ test("a clone of the native callout drops Reading chrome and the absorption tag"
   assert.equal(native.querySelectorAll(".list-bullet").length, 3);
 });
 
-test("a painted, mismatched, embedded, or detached callout is never cloned", () => {
-  const painted = nativeCallout("records", { "data-bob-records-card": "true" });
+test("a painted, mismatched, embedded, or detached host callout is never cloned", () => {
+  const painted = nativeCallout("projects", { "data-bob-projects-card": "true" });
   readingView(painted);
-  assert.equal(H.propertyCardCabinetCloneNativeCallout(painted, "records"), null);
+  assert.equal(H.propertyCardCabinetCloneNativeCallout(painted, "projects"), null);
   const hued = nativeCallout("projects", { "data-root-hue": "blue" });
   readingView(hued);
   assert.equal(H.propertyCardCabinetCloneNativeCallout(hued, "projects"), null);
   const other = nativeCallout("albums");
   readingView(other);
-  assert.equal(H.propertyCardCabinetCloneNativeCallout(other, "records"), null);
-  const withImage = nativeCallout("records");
+  assert.equal(H.propertyCardCabinetCloneNativeCallout(other, "projects"), null);
+  const withImage = nativeCallout("projects");
   withImage.children[1].appendChild(el("img"));
   readingView(withImage);
-  assert.equal(H.propertyCardCabinetCloneNativeCallout(withImage, "records"), null);
-  assert.equal(H.propertyCardCabinetCloneNativeCallout(nativeCallout("records"), "records"), null);
-  assert.equal(H.propertyCardCabinetCloneNativeCallout(null, "records"), null);
+  assert.equal(H.propertyCardCabinetCloneNativeCallout(withImage, "projects"), null);
+  assert.equal(H.propertyCardCabinetCloneNativeCallout(nativeCallout("projects"), "projects"), null);
+  assert.equal(H.propertyCardCabinetCloneNativeCallout(null, "projects"), null);
 });
 
 test("the Reading body clones the native callout and never re-renders it", async () => {
-  const native = nativeCallout("records");
+  const native = nativeCallout("projects");
   const { preview } = readingView(native);
-  const found = H.propertyCardCabinetReadingNativeCallout(preview, { kind: "records", startLine: 4, headingLine: null });
+  const found = H.propertyCardCabinetReadingNativeCallout(preview, { kind: "projects", startLine: 4, headingLine: null });
   assert.equal(found, native);
   let renders = 0;
   let painted = null;
@@ -304,10 +305,10 @@ test("the Reading body clones the native callout and never re-renders it", async
     plugin: { app: { MarkdownRenderer: { render: async () => { renders += 1; } } } },
     doc: miniDoc(),
     container,
-    path: "Albums/eat.md",
-    regionSource: "> [!records]\n> - [[place-1]]",
+    path: "Areas/work.md",
+    regionSource: "> [!projects]\n> - [[project-1]]",
     nativeCallout: found,
-    calloutKind: "records",
+    calloutKind: "projects",
     paint: (callout) => { painted = callout; },
     paintKey: `clone-${Date.now()}`,
   });
@@ -315,20 +316,20 @@ test("the Reading body clones the native callout and never re-renders it", async
   assert.equal(renders, 0);
   assert.ok(painted);
   assert.notEqual(painted, native);
-  assert.equal(painted.getAttribute("data-callout"), "records");
+  assert.equal(painted.getAttribute("data-callout"), "projects");
   assert.equal(container.querySelectorAll("li").length, 3);
   assert.equal(native.parentNode.parentNode.parentNode, preview);
   // A painted native callout falls back to MarkdownRenderer.
-  const paintedNative = nativeCallout("records", { "data-bob-records-card": "true" });
+  const paintedNative = nativeCallout("projects", { "data-bob-projects-card": "true" });
   readingView(paintedNative);
   await H.propertyCardCabinetRenderCatalog({
     plugin: { app: { MarkdownRenderer: { render: async () => { renders += 1; } } } },
     doc: miniDoc(),
     container: el("div"),
-    path: "Albums/eat.md",
-    regionSource: "> [!records]\n> - [[place-1]]",
+    path: "Areas/work.md",
+    regionSource: "> [!projects]\n> - [[project-1]]",
     nativeCallout: paintedNative,
-    calloutKind: "records",
+    calloutKind: "projects",
     paint: () => {},
     paintKey: `render-${Date.now()}`,
   });
@@ -388,7 +389,7 @@ test("a hidden Live Preview editor waits to build an opted-in body until it show
     hidden.source.appendChild(eager.panel);
     let eagerBuilds = 0;
     H.propertyCardCabinetProviderBody(eager.panel, { buildBody: () => { eagerBuilds += 1; } }, { view: hidden },
-      "records", "Albums/eat.md", "k2", true);
+      "projects", "Areas/work.md", "k2", true);
     assert.equal(eagerBuilds, 1);
   } finally {
     global.IntersectionObserver = previous;
@@ -436,65 +437,7 @@ test("the host digest is memoized by source and report identity", () => {
   assert.notEqual(edited, replaced);
 });
 
-test("a Records body built before its card is inserted tags the host Reading view", () => {
-  const native = nativeCallout("records");
-  const { preview } = readingView(native);
-  const container = el("div");
-  const release = H.cabinetRecordsClaimBody({}, {
-    view: null,
-    container,
-    readingScope: preview,
-    path: "Albums/eat.md",
-    fingerprint: "fp-1",
-    plan: { kind: "records", startLine: 4, headingLine: null },
-  });
-  assert.equal(native.classList.contains("bob-cabinet-absorbed"), true);
-  release();
-  assert.equal(native.classList.contains("bob-cabinet-absorbed"), false);
-  // An embed around the scope never lends its host view.
-  const embed = el("div", { class: "markdown-embed" });
-  const embedded = nativeCallout("records");
-  const inner = readingView(embedded).preview;
-  embed.appendChild(inner);
-  embed.connectedRoot = true;
-  const releaseEmbedded = H.cabinetRecordsClaimBody({}, {
-    view: null, container: el("div"), readingScope: inner, path: "Albums/other.md", fingerprint: "fp-2",
-    plan: { kind: "records", startLine: 4, headingLine: null },
-  });
-  assert.equal(embedded.classList.contains("bob-cabinet-absorbed"), false);
-  releaseEmbedded();
-});
-
-test("a Live Preview Records claim survives a later Reading claim's sweep while its editor stands", () => {
-  const path = "Albums/sweep.md";
-  const plan = { kind: "records", startLine: 4, headingLine: null };
-  // The leaf's Live Preview editor claims first (hidden behind Reading).
-  const editor = hiddenEditor();
-  const releaseEditor = H.cabinetRecordsClaimBody({}, {
-    view: editor, container: el("div"), path, fingerprint: "fp-sweep", plan,
-  });
-  assert.equal(H.propertyCardCatalogClaimed(editor, path, "records", "fp-sweep"), true);
-  // The Reading body claims next; its disconnected-entry sweep must keep the
-  // editor's claim, which has no Reading scope by design.
-  const native = nativeCallout("records");
-  const releaseReading = H.cabinetRecordsClaimBody({}, {
-    view: null, container: el("div"), readingScope: readingView(native).preview, path, fingerprint: "fp-sweep", plan,
-  });
-  assert.equal(H.propertyCardCatalogClaimed(editor, path, "records", "fp-sweep"), true);
-  assert.equal(native.classList.contains("bob-cabinet-absorbed"), true);
-  // Once the editor's DOM is gone, the next sweep releases its claim.
-  editor.source.connectedRoot = false;
-  const releaseAgain = H.cabinetRecordsClaimBody({}, {
-    view: null, container: el("div"), readingScope: readingView(nativeCallout("records")).preview,
-    path: "Albums/other-sweep.md", fingerprint: "fp-other", plan,
-  });
-  assert.equal(H.propertyCardCatalogClaimed(editor, path, "records", "fp-sweep"), false);
-  releaseEditor();
-  releaseReading();
-  releaseAgain();
-});
-
-test("a hidden editor's Records body claims at once but renders only once shown", () => {
+test("a hidden cabinet body waits to render until it is shown", () => {
   const observers = [];
   const previous = global.IntersectionObserver;
   global.IntersectionObserver = class {

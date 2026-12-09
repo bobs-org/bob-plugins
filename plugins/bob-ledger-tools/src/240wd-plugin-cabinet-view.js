@@ -239,11 +239,9 @@ function propertyCardCabinetInlineEligible(el, ctx) {
 }
 
 // Only a note whose card can own the catalog defers: host catalogs live on
-// area and project cards, Records on album cards. Unknown frontmatter paints
-// at once as before.
+// area and project cards. Unknown frontmatter paints at once as before.
 const PROPERTY_CARD_CABINET_INLINE_HOST_TYPES = Object.freeze({
   projects: Object.freeze(["area", "project"]),
-  records: Object.freeze(["album"]),
 });
 
 function propertyCardCabinetInlineHostTyped(ctx, kind) {

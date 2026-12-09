@@ -64,13 +64,13 @@ const THRESHOLD_PATHS = Object.freeze({
 const THRESHOLD_CASES = Object.freeze([
   { key: "love", path: THRESHOLD_PATHS.love, kind: "area", cabinets: ["areas", "notebooks", "properties"], open: { areas: true, notebooks: true } },
   { key: "dev", path: THRESHOLD_PATHS.dev, kind: "area", cabinets: ["projects", "notebooks", "albums", "prose", "properties"], open: { projects: true, notebooks: false, albums: true, prose: true } },
-  { key: "development-album", path: THRESHOLD_PATHS.developmentAlbum, kind: "album", cabinets: ["records", "tracks", "schema", "properties"], open: { records: true, schema: true } },
+  { key: "development-album", path: THRESHOLD_PATHS.developmentAlbum, kind: "album", cabinets: ["schema", "properties"], open: { schema: true } },
   { key: "sase", path: PATHS.project, kind: "project", cabinets: ["projects", "notebooks", "properties"], open: { projects: false, notebooks: true } },
   { key: "bob", path: THRESHOLD_PATHS.bob, kind: "project", cabinets: ["projects", "properties"], open: { projects: true } },
   { key: "sase-blog", path: THRESHOLD_PATHS.saseBlog, kind: "prose", cabinets: ["prose", "outline", "properties"], open: { prose: true, outline: false } },
   { key: "sase-blog-contents", path: THRESHOLD_PATHS.saseBlogContents, kind: "prose", cabinets: ["prose", "outline", "properties"], open: { prose: true, outline: false } },
-  { key: "movies", path: THRESHOLD_PATHS.movies, kind: "album", cabinets: ["records", "tracks", "schema", "properties"], open: { records: false, schema: true } },
-  { key: "eat", path: PATHS.album, kind: "album", cabinets: ["records", "tracks", "schema", "properties"], open: { records: false, schema: true } },
+  { key: "movies", path: THRESHOLD_PATHS.movies, kind: "album", cabinets: ["schema", "properties"], open: { schema: true } },
+  { key: "eat", path: PATHS.album, kind: "album", cabinets: ["schema", "properties"], open: { schema: true } },
   { key: "threshold-edit", path: THRESHOLD_PATHS.thresholdEdit, kind: "area", cabinets: ["notebooks", "properties"], open: { notebooks: false } },
 ]);
 
@@ -82,7 +82,6 @@ const CABINET_DEFAULTS_YAML = [
   "    notebooks: { open_up_to: 5 }",
   "    albums: { open_up_to: 5 }",
   "    prose: { open_up_to: 5 }",
-  "    records: { open_up_to: 5 }",
   "  album:",
   "    schema: open",
   "",
@@ -93,9 +92,9 @@ const SPECS = Object.freeze([
   { key: "project", path: PATHS.project, kind: "project", cabinets: ["projects", "notebooks", "properties"] },
   { key: "leaf", path: PATHS.leaf, kind: "project", cabinets: ["properties"] },
   { key: "single-area", path: PATHS.singleArea, kind: "area", cabinets: ["projects", "properties"] },
-  { key: "album", path: PATHS.album, kind: "album", cabinets: ["records", "tracks", "schema", "properties"] },
-  { key: "empty-album", path: PATHS.emptyAlbum, kind: "album", cabinets: ["tracks", "schema", "properties"] },
-  { key: "subscriptions", path: PATHS.subscriptions, kind: "album", cabinets: ["records", "tracks", "schema", "properties"] },
+  { key: "album", path: PATHS.album, kind: "album", cabinets: ["schema", "properties"] },
+  { key: "empty-album", path: PATHS.emptyAlbum, kind: "album", cabinets: ["schema", "properties"] },
+  { key: "subscriptions", path: PATHS.subscriptions, kind: "album", cabinets: ["schema", "properties"] },
   { key: "bank", path: PATHS.bank, kind: "bank", cabinets: ["setup", "properties"] },
   { key: "prose", path: PATHS.prose, kind: "prose", cabinets: ["outline", "properties"] },
   { key: "notebook", path: PATHS.notebook, kind: "notebook", cabinets: ["properties"] },
@@ -312,7 +311,7 @@ function screenshotNeeds() {
   result.push("area-source-light-wide");
   result.push("find-strict-inside-reveals-stored-source");
   result.push("outline-pane-reveals-cabinet");
-  result.push("records-link-reveals-cabinet");
+  result.push("records-heading-link-stays-native");
   for (const key of ["love", "dev", "sase", "bob", "sase-blog", "sase-blog-contents", "movies", "eat"]) {
     result.push(`threshold-${key}`);
   }
@@ -407,7 +406,7 @@ function selfTest() {
   assert.deepEqual(parseArgs(["-L", "25"]).reloadLoop, 25);
   assert.deepEqual(SPECS.find((x) => x.key === "area").cabinets, ["areas", "projects", "notebooks", "albums", "prose", "properties"]);
   assert.deepEqual(SPECS.find((x) => x.key === "project").cabinets, ["projects", "notebooks", "properties"]);
-  assert.deepEqual(SPECS.find((x) => x.key === "album").cabinets, ["records", "tracks", "schema", "properties"]);
+  assert.deepEqual(SPECS.find((x) => x.key === "album").cabinets, ["schema", "properties"]);
   return true;
 }
 

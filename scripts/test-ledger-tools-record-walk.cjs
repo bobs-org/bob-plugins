@@ -38,6 +38,9 @@ const {
   recordWalkOrder,
   recordWalkRenderLines,
   recordWalkRequestSync,
+  recordLinkIndexCreate,
+  recordLinkIndexRead,
+  recordLinkIndexSnippet,
 } = helpers;
 const vectors = JSON.parse(fs.readFileSync(
   path.join(__dirname, "../plugins/bob-ledger-tools/scripts/fixtures/record_walk/vectors.json"),
@@ -158,6 +161,236 @@ test("metadata-cache ring counts immediate members, cross-checks links, and foll
   assert.equal(refreshed.total, 4);
   assert.equal(recordSheetSignature({ path: "eat/a.md", state: "ready", walk: valid }) ===
     recordSheetSignature({ path: "eat/a.md", state: "ready", walk: refreshed }), false);
+});
+
+function recordLinkWorld({ includeQuiet = false } = {}) {
+  const files = new Map();
+  const caches = new Map();
+  const reads = new Map();
+  let bodyReads = 0;
+  let fileScans = 0;
+  const frontmatter = (title, extra = {}) => ({
+    type: "[[record]]", parent: "[[eat]]", title, status: "open", created: "2026-12-01", ...extra,
+  });
+  const link = (target, line, ch = 0, displayText = "", original = "") => {
+    const raw = original || "[[" + target + (displayText ? "|" + displayText : "") + "]]";
+    const end = { line, col: ch + raw.length };
+    return { link: target, displayText, original: raw, position: { start: { line, col: ch }, end } };
+  };
+  const add = (path, fm, cache = {}) => {
+    files.set(path, { path, extension: "md" });
+    caches.set(path, { frontmatter: fm, links: [], embeds: [], frontmatterLinks: [], tags: [], listItems: [], ...cache });
+  };
+  add("eat.md", {
+    type: "[[album]]",
+    title: "Eat",
+    walk_by: "status",
+    fields: [{ key: "status", choices: [
+      { value: "open", label: "Open", emoji: "🟢" },
+      { value: "done", label: "Done", emoji: "🔴" },
+    ] }],
+  });
+  const walkA = [
+    link("eat/c", 0, 0, "‹ Charlie"),
+    link("eat", 0, 0, "↑ Eat"),
+    link("eat/b", 0, 0, "Bravo ›"),
+  ];
+  walkA[1].position.start.col = walkA[0].position.end.col + 3;
+  walkA[1].position.end.col = walkA[1].position.start.col + walkA[1].original.length;
+  walkA[2].position.start.col = walkA[1].position.end.col + 3;
+  walkA[2].position.end.col = walkA[2].position.start.col + walkA[2].original.length;
+  const aCache = {
+    links: [
+      ...walkA,
+      link("eat/b#Notes", 4, 2),
+      link("eat/c^block", 18, 3),
+      link("eat/missing", 12, 2),
+      link("missing", 13, 2),
+      link("eat/tracks/t", 14, 2),
+      link("eat/nested/n", 15, 2),
+      link("eat/a", 16, 2),
+      link("eat", 17, 2),
+      link("eat/c", 8, 6),
+      link("eat/d", 9, 6),
+    ],
+    embeds: [link("eat/b#Notes", 4, 2)],
+    frontmatterLinks: [
+      { ...link("eat/c", 2, 10), key: "related" },
+      { ...link("eat", 0, 6), key: "parent" },
+      { ...link("record", 1, 6), key: "type" },
+    ],
+    tags: [{ tag: "#hide", position: { start: { line: 7, col: 4 }, end: { line: 7, col: 9 } } }],
+    listItems: [
+      { task: "", parent: -1, position: { start: { line: 7, col: 0 }, end: { line: 9, col: 16 } } },
+      { task: "", parent: 0, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 18 } } },
+      { task: "", parent: 0, position: { start: { line: 9, col: 2 }, end: { line: 9, col: 18 } } },
+    ],
+    sections: [{ type: "paragraph", position: { start: { line: 0, col: 0 }, end: { line: 0, col: walkA[2].position.end.col } } }],
+  };
+  add("eat/a.md", frontmatter("Alpha"), aCache);
+  add("eat/b.md", frontmatter("Bravo", { status: "done", created: "2026-11-20" }), {
+    links: [link("eat/a", 4, 2)],
+  });
+  add("eat/c.md", frontmatter("Charlie"), {});
+  add("eat/d.md", frontmatter("Delta"), {});
+  add("eat/tracks/t.md", frontmatter("Track", { type: "[[track]]" }), {});
+  add("eat/nested/n.md", frontmatter("Nested"), {});
+  if (includeQuiet) {
+    add("quiet.md", { type: "[[album]]", title: "Quiet" });
+    add("quiet/only.md", {
+      type: "[[record]]", parent: "[[quiet]]", title: "Only",
+    });
+  }
+  const metadataHandlers = new Map();
+  const vaultHandlers = new Map();
+  const on = (table) => (event, callback) => {
+    const rows = table.get(event) || [];
+    rows.push(callback);
+    table.set(event, rows);
+    return { event, callback };
+  };
+  const fire = (table, event, ...args) => {
+    for (const callback of table.get(event) || []) callback(...args);
+  };
+  const resolve = (raw, sourcePath) => {
+    const target = String(raw || "").split("|", 1)[0].split("#", 1)[0].split("^", 1)[0].replace(/\\.md$/i, "");
+    const dir = String(sourcePath || "").split("/").slice(0, -1).join("/");
+    const candidates = target.includes("/") ? [target, target + ".md"] : [dir + "/" + target + ".md", target + ".md"];
+    for (const candidate of candidates) if (files.has(candidate)) return files.get(candidate);
+    return null;
+  };
+  const metadataCache = {
+    resolvedLinks: {},
+    unresolvedLinks: {},
+    getFileCache(file) {
+      const path = file?.path || "";
+      reads.set(path, (reads.get(path) || 0) + 1);
+      return caches.get(path) || null;
+    },
+    getFirstLinkpathDest: resolve,
+    on: on(metadataHandlers),
+  };
+  const vault = {
+    getAbstractFileByPath: (path) => files.get(path) || null,
+    getMarkdownFiles: () => { fileScans += 1; return [...files.values()]; },
+    read: async () => { bodyReads += 1; throw new Error("index must not read note bodies"); },
+    cachedRead: async () => { bodyReads += 1; throw new Error("index must not read note bodies"); },
+    on: on(vaultHandlers),
+  };
+  const app = { vault, metadataCache };
+  return {
+    app, files, caches, reads,
+    get bodyReads() { return bodyReads; },
+    get fileScans() { return fileScans; },
+    fireMetadata(event, file) { fire(metadataHandlers, event, file); },
+    fireVault(event, file, oldPath) { fire(vaultHandlers, event, file, oldPath); },
+    link,
+  };
+}
+
+test("Record Link index counts same-album authored links and keeps hidden and broken rows", () => {
+  const world = recordLinkWorld();
+  const index = recordLinkIndexCreate({ app: world.app });
+  const a = recordLinkIndexRead(index, "eat/a.md");
+  assert.equal(a.state, "warm");
+  const out = new Map(a.out.map((row) => [row.path, row]));
+  assert.deepEqual([...out.keys()], ["eat/c.md", "eat/d.md", "eat/b.md"], "walk groups follow declared group order");
+  assert.equal(out.get("eat/b.md").visibleCount, 1, "the walk line is excluded, the authored body link counts, and an embed duplicate counts once");
+  assert.equal(out.get("eat/b.md").mutual, true);
+  assert.equal(out.get("eat/b.md").statusEmoji, "🔴");
+  assert.deepEqual(out.get("eat/b.md").group, { key: "done", label: "Done" });
+  assert.equal(out.get("eat/c.md").visibleCount, 2, "body and frontmatter links count");
+  assert.equal(out.get("eat/c.md").hiddenCount, 1);
+  assert.equal(out.get("eat/c.md").newestDate, "2026-12-01");
+  assert.equal(out.get("eat/d.md").visibleCount, 0, "hidden-only neighbours remain in output");
+  assert.equal(out.get("eat/d.md").hiddenCount, 1);
+  assert.deepEqual(a.broken.map((row) => row.path), ["eat/missing.md"]);
+  assert.equal(a.out.some((row) => ["eat.md", "eat/tracks/t.md", "eat/nested/n.md", "eat/a.md"].includes(row.path)), false);
+  assert.equal(a.hiddenCount, 2);
+  const incoming = recordLinkIndexRead(index, "eat/b.md").in[0];
+  assert.equal(incoming.path, "eat/a.md");
+  assert.equal(incoming.mutual, true);
+  assert.deepEqual(incoming.positions, [{ line: 4, ch: 2 }]);
+  const hiddenOnly = recordLinkIndexRead(index, "eat/d.md");
+  assert.equal(hiddenOnly.in[0].visibleCount, 0);
+  assert.equal(hiddenOnly.in[0].hiddenCount, 1);
+  assert.equal(world.bodyReads, 0);
+  delete world.caches.get("eat.md").frontmatter.walk_by;
+  const ungrouped = recordLinkIndexRead(recordLinkIndexCreate({ app: world.app }), "eat/a.md");
+  assert.deepEqual(ungrouped.out.map((row) => row.path), ["eat/b.md", "eat/c.md", "eat/d.md"]);
+  assert.deepEqual(ungrouped.out[0].group, { key: "", label: "" });
+});
+
+test("Record Link index content changes update both lanes without rebuilding membership", () => {
+  const world = recordLinkWorld();
+  const index = recordLinkIndexCreate({ app: world.app });
+  recordLinkIndexRead(index, "eat/a.md");
+  assert.equal(world.fileScans, 1);
+  const unchangedReads = ["eat/b.md", "eat/c.md", "eat/d.md"].map((path) => world.reads.get(path));
+  const aCache = world.caches.get("eat/a.md");
+  aCache.links.push(world.link("eat/c", 22, 3));
+  let notices = 0;
+  const release = index.subscribe("eat/c.md", (snapshot) => {
+    notices += 1;
+    assert.equal(snapshot.state, "warm");
+  });
+  world.fireMetadata("changed", world.files.get("eat/a.md"));
+  assert.equal(recordLinkIndexRead(index, "eat/a.md").out.find((row) => row.path === "eat/c.md").visibleCount, 3);
+  assert.equal(recordLinkIndexRead(index, "eat/c.md").in.find((row) => row.path === "eat/a.md").visibleCount, 3);
+  assert.deepEqual(["eat/b.md", "eat/c.md", "eat/d.md"].map((path) => world.reads.get(path)), unchangedReads);
+  assert.equal(world.fileScans, 1, "a body edit replaces one source edge set without a membership scan");
+  assert.ok(notices > 0);
+  assert.equal(release(), true);
+  assert.equal(world.bodyReads, 0);
+});
+
+test("Record Link index distinguishes cold from warm-empty and serves bounded last-warm values", () => {
+  const world = recordLinkWorld({ includeQuiet: true });
+  const index = recordLinkIndexCreate({ app: world.app });
+  const empty = recordLinkIndexRead(index, "quiet/only.md");
+  assert.deepEqual(empty, { state: "warm", out: [], in: [], broken: [], hiddenCount: 0 });
+  recordLinkIndexRead(index, "eat/a.md");
+  world.caches.set("eat/a.md", null);
+  world.fireMetadata("changed", world.files.get("eat/a.md"));
+  const cold = recordLinkIndexRead(index, "eat/a.md");
+  assert.equal(cold.state, "cold");
+  assert.equal(cold.out.some((row) => row.path === "eat/b.md"), true);
+  assert.equal(world.bodyReads, 0);
+});
+
+test("Record Link snippet is pure, strips a record stamp and Markdown, and clamps", () => {
+  const text = "## Notes\n- **2026-12-01 08:30** See **[[eat/b|Bravo]]** and keep snake_case.";
+  assert.equal(recordLinkIndexSnippet(text, { line: 1, ch: 37 }), "See Bravo and keep snake_case.");
+  assert.equal(recordLinkIndexSnippet(text, { line: 1 }, { limit: 12 }), "See Bravo a…");
+  assert.equal(recordLinkIndexSnippet(text, { line: 9 }), "");
+});
+
+test("Record Link album indexing scales by one metadata pass per member and never reads bodies", () => {
+  function measure(size) {
+    const world = recordLinkWorld();
+    world.files.set("scale.md", { path: "scale.md", extension: "md" });
+    world.caches.set("scale.md", { frontmatter: { type: "[[album]]", title: "Scale" } });
+    for (let index = 0; index < size; index += 1) {
+      const path = "scale/r" + index + ".md";
+      world.files.set(path, { path, extension: "md" });
+      world.caches.set(path, {
+        frontmatter: { type: "[[record]]", parent: "[[scale]]", title: "Record " + index },
+        links: [], embeds: [], frontmatterLinks: [], tags: [], listItems: [], sections: [],
+      });
+    }
+    world.reads.clear();
+    const index = recordLinkIndexCreate({ app: world.app });
+    assert.equal(recordLinkIndexRead(index, "scale/r0.md").state, "warm");
+    const reads = [...world.reads.entries()]
+      .filter(([path]) => path === "scale.md" || path.startsWith("scale/"))
+      .reduce((sum, [, count]) => sum + count, 0);
+    assert.equal(world.fileScans, 1);
+    assert.equal(world.bodyReads, 0);
+    return reads;
+  }
+  const n = measure(32);
+  const fourN = measure(128);
+  assert.ok(fourN <= n * 4 + 24, "metadata-cache work should stay roughly linear from N to 4N");
 });
 
 test("Obsidian-rewritten arms keep the rail and request one sync despite matching stems", () => {

@@ -4,6 +4,7 @@ const {
   TaskStatusCyclerPlugin,
   helpers,
   MarkdownView,
+  notices,
   createInMemoryObsidianApp,
   createTextEditor,
   attachActiveMarkdownView,
@@ -41,6 +42,28 @@ test("direct open/done transitions include incomplete statuses without broadenin
     );
   }
   assert.equal(helpers.isTranscludedReopenableStatus(null), false);
+});
+
+test("Ctrl+Enter root-close helpers include Blocked without widening shared open/done predicates", () => {
+  const blocked = helpers.getTaskStatusForLine("- [?] #task Example");
+  const ready = helpers.getTaskStatusForLine("- [ ] #task Example");
+  const done = helpers.getTaskStatusForLine("- [x] #task Example");
+  const cancelled = helpers.getTaskStatusForLine("- [-] #task Example");
+  assert.equal(helpers.isCtrlEnterRootCloseStatus(blocked), true);
+  assert.equal(helpers.isCtrlEnterRootClosingStatus(blocked), true);
+  assert.equal(helpers.getNextCtrlEnterRootCloseSymbol(blocked), "x");
+  assert.equal(helpers.isCtrlEnterRootCloseStatus(ready), true);
+  assert.equal(helpers.isCtrlEnterRootClosingStatus(ready), true);
+  assert.equal(helpers.getNextCtrlEnterRootCloseSymbol(ready), "x");
+  assert.equal(helpers.isCtrlEnterRootCloseStatus(done), true);
+  assert.equal(helpers.isCtrlEnterRootClosingStatus(done), false);
+  assert.equal(helpers.getNextCtrlEnterRootCloseSymbol(done), " ");
+  assert.equal(helpers.isCtrlEnterRootCloseStatus(cancelled), false);
+  assert.equal(helpers.isCtrlEnterRootClosingStatus(cancelled), false);
+  assert.equal(helpers.getNextCtrlEnterRootCloseSymbol(cancelled), null);
+  assert.equal(helpers.isOpenDoneTaskStatus(blocked), false);
+  assert.equal(helpers.getNextOpenDoneSymbol(blocked), null);
+  assert.equal(helpers.isTranscludedCompletionClosableStatus(blocked), false);
 });
 
 test("Ctrl+Enter block-link selection recognizes live and retired forms", () => {
@@ -1466,4 +1489,196 @@ test("Ctrl+Enter on a task definition removes its active Snoozed row", async () 
   assert.doesNotMatch(harness.getSource(dailyPath), /- \*\*1530\*\* \[\[Tasks#\^ship\]\]/);
   assert.doesNotMatch(harness.getSource(dailyPath), /keep this note/);
   assert.match(harness.getSource(dailyPath), /~~\*\*1400\*\* \[\[Tasks#\^ship\]\]~~ · woke 14:02/);
+});
+
+test("Ctrl+Enter on a Blocked root closes it and writes a completion date", async () => {
+  const source = "- [?] #task Brush teeth ^chore";
+  const harness = createInMemoryObsidianApp({ "Tasks.md": source });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
+  const editor = createTextEditor(source, { line: 0, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.getCompletionDateString = () => "2026-08-07";
+  attachActiveMarkdownView(plugin, harness, editor, "Tasks.md");
+  const action = registerTaskToggleVimAction(plugin);
+
+  action({});
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
+
+  assert.equal(
+    editor.getLine(0),
+    "- [x] #task Brush teeth  [completion:: 2026-08-07] ^chore",
+  );
+});
+
+test("toggleActiveCheckboxOpenDone still refuses Blocked without blockedRoot", () => {
+  const source = "- [?] #task Brush teeth ^chore";
+  const editor = createTextEditor(source, { line: 0, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.app = { commands: { commands: {}, executeCommandById: () => false } };
+  assert.equal(plugin.toggleActiveCheckboxOpenDone(editor, plugin.getActiveTaskStatus(editor)), false);
+  assert.equal(editor.getLine(0), source);
+});
+
+test("Ctrl+Enter on a Blocked root recovers its dependents", async () => {
+  const source = [
+    "- [?] #task Root [id:: root] ^root",
+    "- [?] #task Dependent [dependsOn:: root] ^dependent",
+  ].join("\n");
+  const harness = createInMemoryObsidianApp({ "Tasks.md": source });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
+  const editor = createTextEditor(source, { line: 0, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.getCompletionDateString = () => "2026-08-07";
+  attachActiveMarkdownView(plugin, harness, editor, "Tasks.md");
+  const action = registerTaskToggleVimAction(plugin);
+
+  action({});
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
+
+  assert.match(editor.getValue(), /^- \[x\] #task Root \[id:: root\]/m);
+  assert.match(editor.getValue(), /^- \[ \] #task Dependent/m);
+});
+
+test("Ctrl+Enter on a Blocked root continues the walk with complete", async () => {
+  const source = "- [?] #task Ship the walk ^ship";
+  const harness = createInMemoryObsidianApp({ "Daily.md": source });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
+  const editor = createTextEditor(source, { line: 0, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.getCompletionDateString = () => "2026-08-07";
+  attachActiveMarkdownView(plugin, harness, editor, "Daily.md");
+  const origin = { seq: 7 };
+  const order = [];
+  const walk = installReviewWalkV3(plugin, {
+    origin,
+    onContinue(captured, outcome) {
+      assert.equal(captured, origin);
+      assert.deepEqual(outcome, { kind: "complete" });
+      assert.deepEqual(order, ["finalize"]);
+      order.push("continue");
+      return Promise.resolve({ ok: true, advanced: true });
+    },
+  });
+  const realFinalize = plugin.finalizeClosedTasks.bind(plugin);
+  plugin.finalizeClosedTasks = async (...args) => {
+    order.push("finalize");
+    return realFinalize(...args);
+  };
+  const action = registerTaskToggleVimAction(plugin);
+
+  action({});
+  await settleWalkChains(plugin);
+
+  assert.match(editor.getValue(), /^- \[x\] #task Ship the walk/);
+  assert.equal(walk.captureEditor(), editor);
+  assert.deepEqual(order, ["finalize", "continue"]);
+  assert.equal(walk.calls.continued.length, 1);
+});
+
+test("Ctrl+Enter on a Blocked root does not retire its Schedule Log", async () => {
+  const source = [
+    "- [?] #task Ship it [scheduled:: 2026-08-20] ^ship",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t\t- *2026-08-06 → 2026-08-20* — waiting on the API review",
+  ].join("\n");
+  const harness = createInMemoryObsidianApp({ "Tasks.md": source });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
+  const editor = createTextEditor(source, { line: 0, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.getCompletionDateString = () => "2026-08-17";
+  plugin.getScheduleLogDateString = () => "2026-08-17";
+  plugin.getTaskLogStamp = () => "2026-08-17 14:32";
+  attachActiveMarkdownView(plugin, harness, editor, "Tasks.md");
+  const action = registerTaskToggleVimAction(plugin);
+
+  action({});
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
+
+  const text = editor.getValue();
+  assert.match(text, /^- \[x\] #task Ship it \[scheduled:: 2026-08-20\]/m);
+  assert.doesNotMatch(text, /unblocked by hand/);
+  assert.match(text, /\*2026-08-06 → 2026-08-20\* — waiting on the API review/);
+});
+
+test("Ctrl+Enter on a #prj_is_blocked resident closes it without a Project blocked notice", async () => {
+  const source = [
+    "---",
+    'type: "[[project]]"',
+    "status: wip",
+    "---",
+    "- [?] #task #prj Release the project [scheduled:: 2026-08-20] [dependsOn:: jobs__approval] ^prj",
+    "- [?] #task Prepare the release #prj_is_blocked ^notes",
+  ].join("\n");
+  const harness = createInMemoryObsidianApp({ "projects/release.md": source });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
+  const editor = createTextEditor(source, { line: 5, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.getCompletionDateString = () => "2026-08-07";
+  plugin.getScheduleLogDateString = () => "2026-08-17";
+  attachActiveMarkdownView(plugin, harness, editor, "projects/release.md");
+  notices.length = 0;
+  const action = registerTaskToggleVimAction(plugin);
+
+  action({});
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
+
+  assert.match(editor.getValue(), /^- \[x\] #task Prepare the release/m);
+  assert.match(editor.getValue(), /^- \[\?\] #task #prj Release the project/m);
+  assert.equal(notices.some((notice) => notice.includes("Project blocked")), false);
+});
+
+test("Ctrl+Enter on a Blocked ^prj recovers project-only residents", async () => {
+  const source = [
+    "---",
+    'type: "[[project]]"',
+    "status: wip",
+    "---",
+    "- [?] #task #prj Launch [scheduled:: 2026-08-20] ^prj",
+    "- [?] #task Resident [fresh:: 2026-08-01] #prj_is_blocked ^resident",
+    "- [?] #task Own later [scheduled:: 2026-08-21] #prj_is_blocked ^later",
+  ].join("\n");
+  const harness = createInMemoryObsidianApp({ "projects/launch.md": source });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
+  const editor = createTextEditor(source, { line: 4, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.getCompletionDateString = () => "2026-08-17";
+  plugin.getScheduleLogDateString = () => "2026-08-17";
+  attachActiveMarkdownView(plugin, harness, editor, "projects/launch.md");
+  const action = registerTaskToggleVimAction(plugin);
+
+  action({});
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
+
+  const text = editor.getValue();
+  assert.match(text, /^- \[x\] #task #prj Launch \[scheduled:: 2026-08-20\]/m);
+  assert.match(text, /^- \[ \] #task Resident \[fresh:: 2026-08-01\].*\^resident$/m);
+  assert.doesNotMatch(text.split("\n").find((line) => line.includes("^resident")), /#prj_is_blocked/);
+  assert.match(text, /^- \[\?\] #task Own later \[scheduled:: 2026-08-21\].*\^later$/m);
+  assert.doesNotMatch(text.split("\n").find((line) => line.includes("^later")), /#prj_is_blocked/);
+  assert.doesNotMatch(text, /unblocked by hand/);
+});
+
+test("Ctrl+Enter on a Task Link still refuses a Blocked target", async () => {
+  const daily = "- [[Tasks#^blocked|Blocked]]";
+  const harness = createInMemoryObsidianApp({
+    "Daily.md": daily,
+    "Tasks.md": "- [?] #task Blocked ^blocked",
+  });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
+  const editor = createTextEditor(daily, { line: 0, ch: 5 });
+  const plugin = new TaskStatusCyclerPlugin();
+  attachActiveMarkdownView(plugin, harness, editor, "Daily.md");
+  const action = registerTaskToggleVimAction(plugin);
+
+  action({});
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
+
+  assert.equal(editor.getValue(), daily);
+  assert.equal(harness.getSource("Tasks.md"), "- [?] #task Blocked ^blocked");
 });

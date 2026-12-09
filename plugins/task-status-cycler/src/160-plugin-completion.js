@@ -179,7 +179,7 @@ class TaskStatusCyclerCompletionMixin {
   handleToggleOpenDoneAfterBank(checking, editor, view) {
     if (this.cyclerReqGuardRefuse(editor, "ctrl-enter", checking)) return true;
     const taskStatus = this.getActiveTaskStatus(editor);
-    if (!this.isOpenDoneTaskStatus(taskStatus)) {
+    if (!isCtrlEnterRootCloseStatus(taskStatus)) {
       return false;
     }
 
@@ -192,7 +192,7 @@ class TaskStatusCyclerCompletionMixin {
       editor,
       activeFile,
       taskStatus,
-      { openingKeys: ["Control", "Enter"] },
+      { openingKeys: ["Control", "Enter"], blockedRoot: true },
     ).catch(() => false);
     return true;
   }
@@ -301,15 +301,15 @@ class TaskStatusCyclerCompletionMixin {
       return Object.freeze({ ok: false, reason: "not_completable", lineText: line });
     }
   }
-  toggleActiveCheckboxOpenDone(editor, taskStatus = this.getActiveTaskStatus(editor)) {
-    if (!this.isOpenDoneTaskStatus(taskStatus)) {
+  toggleActiveCheckboxOpenDone(editor, taskStatus = this.getActiveTaskStatus(editor), options = {}) {
+    const blockedRoot = !!(options && options.blockedRoot);
+    if (!(blockedRoot ? isCtrlEnterRootCloseStatus(taskStatus) : this.isOpenDoneTaskStatus(taskStatus))) {
       return false;
     }
-
     return this.setActiveCheckboxStatus(
       editor,
       taskStatus,
-      getNextOpenDoneSymbol(taskStatus),
+      blockedRoot ? getNextCtrlEnterRootCloseSymbol(taskStatus) : getNextOpenDoneSymbol(taskStatus),
     );
   }
 
@@ -533,7 +533,10 @@ class TaskStatusCyclerCompletionMixin {
       ? null
       : this.getActiveLineTranscludedTaskTarget(editor, activePath);
 
-    const closing = isTranscludedCompletionClosableStatus(taskStatus);
+    const blockedRoot = !!(options && options.blockedRoot);
+    const closing = blockedRoot
+      ? isCtrlEnterRootClosingStatus(taskStatus)
+      : isTranscludedCompletionClosableStatus(taskStatus);
     const localIdentity = closedTaskIdentity(activePath, taskStatus.lineText);
     const reqCloseOwners = closing
       ? this.captureReqCloseOwnersAtEditorLine(editor, activePath, taskStatus.line, taskStatus.lineText)
@@ -541,7 +544,8 @@ class TaskStatusCyclerCompletionMixin {
 
     if (closing) {
       const localTarget = this.cyclerMailCloseTargetFromEditor(
-        editor, activePath, taskStatus, getNextOpenDoneSymbol(taskStatus),
+        editor, activePath, taskStatus,
+        blockedRoot ? getNextCtrlEnterRootCloseSymbol(taskStatus) : getNextOpenDoneSymbol(taskStatus),
       );
       const decision = cyclerMailCloseSyncDecision(this, localTarget ? [localTarget] : []);
       if (decision.kind === "block") {
@@ -559,7 +563,7 @@ class TaskStatusCyclerCompletionMixin {
     const propagateSettleIdentity = closing
       ? this.closeSettleSnapshotForTaskStatus(taskStatus)
       : null;
-    const wrote = this.toggleActiveCheckboxOpenDone(editor, taskStatus);
+    const wrote = this.toggleActiveCheckboxOpenDone(editor, taskStatus, options);
     if (!wrote) {
       return false;
     }
@@ -626,6 +630,9 @@ class TaskStatusCyclerCompletionMixin {
           }
         }
       }
+    }
+    if (closing && blockedRoot && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
+      await this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
     }
     return true;
   }
@@ -980,18 +987,4 @@ class TaskStatusCyclerCompletionMixin {
     }
   }
 
-}
-
-function isRecurringTaskLine(lineText) {
-  const line = String(lineText || "");
-  return /\[repeat\s*::/i.test(line) || /\(repeat\s*::/i.test(line) || line.includes("🔁");
-}
-
-function rewriteTaskLineAsDone(lineText, date) {
-  const line = String(lineText || "");
-  try {
-    return rewriteTaskLineForLocalFallback(line, "x", date);
-  } catch (_error) {
-    return line;
-  }
 }

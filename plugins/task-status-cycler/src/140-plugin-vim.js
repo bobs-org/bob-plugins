@@ -284,7 +284,7 @@ class TaskStatusCyclerVimMixin {
       }
     }
 
-    if (this.isOpenDoneTaskStatus(taskStatus)) {
+    if (isCtrlEnterRootCloseStatus(taskStatus)) {
       if (reviewOrigin) {
         // `closing` is read before the write; the chained toggle already
         // awaits transclusion propagation and finalizeClosedTasks, so the
@@ -292,7 +292,7 @@ class TaskStatusCyclerVimMixin {
         // with null so the gesture lock is always released. The successor
         // text composes into `outcome.notice` after the Done line and no
         // card is shown, keeping the gesture's single walk toast.
-        const closing = isTranscludedCompletionClosableStatus(taskStatus);
+        const closing = isCtrlEnterRootClosingStatus(taskStatus);
         const successorNoticeBox = {};
         const successorJumpBox = {};
         void this.toggleActiveCheckboxOpenDoneAndPropagate(
@@ -305,6 +305,7 @@ class TaskStatusCyclerVimMixin {
             successorJumpTarget: "return",
             successorJumpBox,
             openingKeys: ["Control", "Enter"],
+            blockedRoot: true,
           },
         ).then(
           (wrote) =>
@@ -332,7 +333,7 @@ class TaskStatusCyclerVimMixin {
         view.editor,
         activeFile,
         taskStatus,
-        { openingKeys: ["Control", "Enter"] },
+        { openingKeys: ["Control", "Enter"], blockedRoot: true },
       ).catch(() => false);
       return;
     }

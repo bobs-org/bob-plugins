@@ -451,22 +451,29 @@ test("completeTaskAtCursor refuses a missing Tasks command with no write", async
   assert.equal(editor.getLine(0), "- [ ] #task Brush teeth ^chore");
 });
 
-test("Ctrl+Enter still refuses [?] while completeTaskAtCursor closes it", async () => {
+test("Ctrl+Enter closes [?] with a completion date while completeTaskAtCursor still closes it", async () => {
   const lineText = "- [?] #task Brush teeth ^chore";
+  const harness = createInMemoryObsidianApp({ "gtd_daily.md": lineText });
+  harness.app.commands = { commands: {}, executeCommandById: () => false };
   const editor = createTextEditor(lineText, { line: 0, ch: 4 });
-  const plugin = createCompleteAtCursorPlugin(editor);
-  const view = Object.assign(new MarkdownView(), {
-    editor,
-    file: { path: "gtd_daily.md" },
-  });
-  assert.equal(plugin.handleToggleOpenDoneCommand(true, editor, view), false);
-  assert.equal(plugin.handleToggleOpenDoneCommand(false, editor, view), false);
-  assert.equal(editor.getValue(), lineText);
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.getCompletionDateString = () => "2026-08-07";
+  const { view } = attachActiveMarkdownView(plugin, harness, editor, "gtd_daily.md");
+  assert.equal(plugin.handleToggleOpenDoneCommand(true, editor, view), true);
+  assert.equal(plugin.handleToggleOpenDoneCommand(false, editor, view), true);
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
+  assert.equal(
+    editor.getLine(0),
+    "- [x] #task Brush teeth  [completion:: 2026-08-07] ^chore",
+  );
 
-  installTasksCloseCommand(plugin, editor);
-  const result = await plugin.completeTaskAtCursor(editor);
+  const checklist = createTextEditor(lineText, { line: 0, ch: 4 });
+  const completePlugin = createCompleteAtCursorPlugin(checklist);
+  installTasksCloseCommand(completePlugin, checklist);
+  const result = await completePlugin.completeTaskAtCursor(checklist);
   assert.deepEqual(result, { ok: true, lineDelta: 0, successorNotice: null });
-  assert.equal(editor.getLine(0), "- [x] #task Brush teeth ^chore");
+  assert.equal(checklist.getLine(0), "- [x] #task Brush teeth ^chore");
 });
 
 test("completeTaskAtCursor reports not-closed when Tasks does not write [x]", async () => {

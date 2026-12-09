@@ -56,6 +56,37 @@ function getNextOpenDoneSymbol(taskStatus) {
   return taskStatus.symbol === "x" ? " " : "x";
 }
 
+function isCtrlEnterRootCloseStatus(taskStatus) {
+  return isOpenDoneTaskStatus(taskStatus) ||
+    (!!taskStatus && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL);
+}
+
+function getNextCtrlEnterRootCloseSymbol(taskStatus) {
+  if (taskStatus && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL) {
+    return "x";
+  }
+  return getNextOpenDoneSymbol(taskStatus);
+}
+
+function isCtrlEnterRootClosingStatus(taskStatus) {
+  return isTranscludedCompletionClosableStatus(taskStatus) ||
+    (!!taskStatus && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL);
+}
+
+function isRecurringTaskLine(lineText) {
+  const line = String(lineText || "");
+  return /\[repeat\s*::/i.test(line) || /\(repeat\s*::/i.test(line) || line.includes("🔁");
+}
+
+function rewriteTaskLineAsDone(lineText, date) {
+  const line = String(lineText || "");
+  try {
+    return rewriteTaskLineForLocalFallback(line, "x", date);
+  } catch (_error) {
+    return line;
+  }
+}
+
 function normalizeTaskMetadataSpacing(lineText) {
   const line = String(lineText || "");
   const blockIdMatch = line.match(TRAILING_BLOCK_ID_RE);

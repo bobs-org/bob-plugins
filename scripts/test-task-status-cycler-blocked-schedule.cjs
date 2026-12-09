@@ -35,7 +35,7 @@ test("option-bracket ring reads Blocked as a source-only slot ahead of Ready", (
   }
 });
 
-test("isCyclableTaskStatus accepts Blocked while Ctrl+Enter predicates still reject it", () => {
+test("isCyclableTaskStatus accepts Blocked while shared open/done predicates still reject it", () => {
   const blocked = helpers.getTaskStatusForLine("- [?] #task Custom ^custom");
   assert.equal(helpers.isCyclableTaskStatus(blocked), true);
   assert.equal(
@@ -46,6 +46,9 @@ test("isCyclableTaskStatus accepts Blocked while Ctrl+Enter predicates still rej
   assert.equal(helpers.isTranscludedCompletionClosableStatus(blocked), false);
   assert.equal(helpers.isTranscludedReopenableStatus(blocked), false);
   assert.equal(helpers.isOpenDoneTaskStatus(blocked), false);
+  assert.equal(helpers.isCtrlEnterRootCloseStatus(blocked), true);
+  assert.equal(helpers.isCtrlEnterRootClosingStatus(blocked), true);
+  assert.equal(helpers.getNextCtrlEnterRootCloseSymbol(blocked), "x");
 });
 
 test("option-bracket refuses to change a member while its project is Blocked", () => {

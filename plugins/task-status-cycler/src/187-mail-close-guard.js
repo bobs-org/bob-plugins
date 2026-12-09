@@ -602,8 +602,11 @@ class TaskStatusCyclerMailCloseMixin {
 
   async confirmCyclerMailCloseForCheckbox(editor, activePath, taskStatus, transclusionCandidate, options = {}) {
     const targets = [];
+    const nextSymbol = options && options.blockedRoot
+      ? getNextCtrlEnterRootCloseSymbol(taskStatus)
+      : getNextOpenDoneSymbol(taskStatus);
     const localTarget = this.cyclerMailCloseTargetFromEditor(
-      editor, activePath, taskStatus, getNextOpenDoneSymbol(taskStatus),
+      editor, activePath, taskStatus, nextSymbol,
     );
     if (localTarget) targets.push(localTarget);
     if (transclusionCandidate) {

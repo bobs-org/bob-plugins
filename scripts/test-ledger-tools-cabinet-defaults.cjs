@@ -184,6 +184,22 @@ test("Track Card Records and Tracks ignore broad rules and open only by a direct
   }), false, "explicit Track Card Tracks threshold stays closed over its maximum" );
 });
 
+test("Track Card Tracks opens at a 29-track field count and stays closed at 30", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const fieldRule = optsFor({
+    parsed: { cabinets: { track: { tracks: { open_up_to: 29 } } } },
+    configPath: "/tmp/track-field-29/config.yml",
+  });
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...fieldRule, count: 29 }), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...fieldRule, count: 30 }), false);
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/field-29.md", "tracks", {
+    ...fieldRule, species: "track", count: 29,
+  }), true, "a 29-track field opens on first paint");
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/field-30.md", "tracks", {
+    ...fieldRule, species: "track", count: 30,
+  }), false, "a 30-track field stays closed on first paint");
+});
+
 test("thresholds on fold-owned and foot kinds stay closed without a count", () => {
   H.resetPropertyCardCabinetDefaultsCache();
   const injected = optsFor({

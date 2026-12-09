@@ -153828,14 +153828,17 @@ function trackRecordsReleasePlugin(plugin) {
   return count;
 }
 // ---- src/241tf-plugin-cabinet-tracks.js ----
-// Album Tracks cabinet (bob-cli-tz track_entry_points): the open-by-default
-// content provider for album cards that lists every stored track grouped by
-// tracked field. Rows are fields; chips are track values with member counts
-// in declared order. Empty values render muted; clicking a chip opens the
-// track. The header summary is `N tracks · M fields`; the attention chip
-// counts missing, stale, and edited tracks and wires the existing Sync
-// action. A disabled album (`tracks: false`) shows a teaching line naming
-// the key. Reads the cached album report only; never writes, never spawns.
+// Album and Track Card Tracks cabinet (bob-cli-tz track_entry_points):
+// the content provider that lists every stored track grouped by tracked
+// field on Album Cards, and the current field's choice tree on Track Cards.
+// Rows are fields; chips are track values with member counts in declared
+// order. Empty values render muted; clicking a chip opens the track. The
+// Album Card header summary is `N tracks · M fields`; a Track Card's header
+// and threshold count cover only the current field (`N tracks · <Field>`).
+// The attention chip counts missing, stale, and edited tracks and wires the
+// existing Sync action. A disabled album (`tracks: false`) shows a teaching
+// line naming the key. Reads the cached album report only; never writes,
+// never spawns.
 const CABINET_TRACKS_KIND = "tracks";
 
 // The heading field the records index groups by: `index_group_by` swaps
@@ -154035,8 +154038,8 @@ function cabinetTracksPendingTitle(counts) {
   return bits.length ? `Tracks need a sync: ${bits.join(", ")}` : "";
 }
 
-// The provider applies result for one album card, or null when no cabinet
-// applies. Synchronous over the cached album report only.
+// The provider applies result for one album or track card, or null when no
+// cabinet applies. Synchronous over the cached album report only.
 function cabinetTracksAppliesFor(plugin, context = {}) {
   try {
     const path = typeof context.path === "string" ? context.path : "";
@@ -154059,6 +154062,33 @@ function cabinetTracksAppliesFor(plugin, context = {}) {
     }
     const fields = Array.isArray(tracks.fields) ? tracks.fields : [];
     const items = Array.isArray(tracks.items) ? tracks.items : [];
+    if (species === "track" && resolved.current && String(tracks.state || "") !== "held") {
+      const fieldKey = String(resolved.current.field || "").trim();
+      const fieldEntry = fields.find((field) => field && field.key === resolved.current.field) || null;
+      const fieldLabel = fieldEntry && typeof fieldEntry.label === "string" && fieldEntry.label.trim()
+        ? fieldEntry.label.trim()
+        : fieldKey;
+      const fieldCount = albumTrackItemsForField(entry, resolved.current.field)
+        .filter((item) => item && typeof item.value === "string" && item.value).length;
+      const result = {
+        summary: `${fieldCount} ${fieldCount === 1 ? "track" : "tracks"} · ${fieldLabel}`,
+        count: fieldCount,
+      };
+      const counts = cabinetTracksCounts(tracks);
+      const word = cabinetTracksPendingWords(counts);
+      if (word) {
+        result.attention = { icon: "⚠", word, title: cabinetTracksPendingTitle(counts) };
+        result.actions = [{
+          label: "↻ Sync",
+          title: "Sync albums now",
+          ariaLabel: "Sync albums now",
+          onClick: () => {
+            try { plugin?.apiAlbumSync?.({ automatic: false }); } catch (_) {}
+          },
+        }];
+      }
+      return result;
+    }
     const total = Number.isInteger(tracks.total) && tracks.total >= 0 ? tracks.total : items.length;
     const fieldWord = fields.length === 1 ? "field" : "fields";
     const summary = `${total} ${total === 1 ? "track" : "tracks"} · ${fields.length} ${fieldWord}`;

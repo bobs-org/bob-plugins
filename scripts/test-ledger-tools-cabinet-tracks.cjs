@@ -205,7 +205,8 @@ test("tracks cabinet applies to a track and marks its exact choice current", () 
   const applied = H.cabinetTracksAppliesFor(plugin, {
     path: "eat/tracks/status/loved.md", species: "track", source: "x",
   });
-  assert.equal(applied.summary, "3 tracks · 2 fields");
+  assert.equal(applied.summary, "2 tracks · Status");
+  assert.equal(applied.count, 2);
   const doc = new Document();
   const container = doc.createElement("div");
   H.cabinetTracksBuildBody(plugin, { doc, path: "eat/tracks/status/loved.md", container });
@@ -219,6 +220,59 @@ test("tracks cabinet applies to a track and marks its exact choice current", () 
   const empty = container.querySelectorAll("a.bob-cabinet-tracks-tree-link")
     .find((chip) => chip.getAttribute("data-href") === "eat/tracks/cuisine/burgers.md");
   assert.equal(empty, undefined, "a Track Card shows only the current field's tree");
+});
+
+test("a Track Card Tracks header counts its own field with nested subtracks", () => {
+  const entry = trackEntry();
+  entry.tracks.fields = [
+    { key: "status", label: "Status", list: false, tracks: 5 },
+    { key: "cuisine", label: "Cuisine", list: true, tracks: 2 },
+  ];
+  entry.tracks.items = [
+    { field: "status", value: "root", label: "Root", count: 4, path: "eat/tracks/status/root.md", state: "current" },
+    { field: "status", value: "branch", label: "Branch", parent: "root", count: 2, path: "eat/tracks/status/root/branch.md", state: "current" },
+    { field: "status", value: "peer", label: "Peer", parent: "root", count: 1, path: "eat/tracks/status/root/peer.md", state: "current" },
+    { field: "status", value: "deep", label: "Deep", parent: "branch", count: 1, path: "eat/tracks/status/root/branch/deep.md", state: "current" },
+    { field: "status", value: "empty", label: "Empty", parent: "peer", count: 0, path: "eat/tracks/status/root/peer/empty.md", state: "current" },
+    { field: "cuisine", value: "pizza", label: "Pizza", count: 1, path: "eat/tracks/cuisine/pizza.md", state: "current" },
+    { field: "cuisine", value: "burgers", label: "Burgers", count: 0, path: "eat/tracks/cuisine/burgers.md", state: "current" },
+  ];
+  entry.tracks.total = 7;
+  const plugin = trackPlugin(entry);
+  const applied = H.cabinetTracksAppliesFor(plugin, {
+    path: "eat/tracks/status/root/branch/deep.md", species: "track", source: "x",
+  });
+  assert.equal(applied.summary, "5 tracks · Status");
+  assert.equal(applied.count, 5);
+  const albumApplied = H.cabinetTracksAppliesFor(plugin, { path: "eat.md", species: "album", source: "x" });
+  assert.equal(albumApplied.summary, "7 tracks · 2 fields");
+  assert.equal(albumApplied.count, 7);
+});
+
+test("a Track Card Tracks header uses the singular and falls back to the field key", () => {
+  const solo = trackEntry();
+  solo.tracks.fields = [{ key: "status", label: "Status", list: false, tracks: 1 }];
+  solo.tracks.items = [
+    { field: "status", value: "loved", label: "💚 Loved", count: 2, path: "eat/tracks/status/loved.md", state: "current" },
+  ];
+  solo.tracks.total = 1;
+  const singular = H.cabinetTracksAppliesFor(trackPlugin(solo), {
+    path: "eat/tracks/status/loved.md", species: "track", source: "x",
+  });
+  assert.equal(singular.summary, "1 track · Status");
+  assert.equal(singular.count, 1);
+
+  const unlabeled = trackEntry();
+  unlabeled.tracks.fields = [{ key: "mood", list: false, tracks: 1 }];
+  unlabeled.tracks.items = [
+    { field: "mood", value: "chill", label: "Chill", count: 1, path: "eat/tracks/mood/chill.md", state: "current" },
+  ];
+  unlabeled.tracks.total = 2;
+  const fallback = H.cabinetTracksAppliesFor(trackPlugin(unlabeled), {
+    path: "eat/tracks/mood/chill.md", species: "track", source: "x",
+  });
+  assert.equal(fallback.summary, "1 track · mood");
+  assert.equal(fallback.count, 1);
 });
 
 test("tracks cabinet flags stale tracks with a sync action", () => {

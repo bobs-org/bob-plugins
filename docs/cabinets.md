@@ -88,6 +88,7 @@ paint.
 | Projects | Open rows outside the Closed fold, including nested open rows |
 | Notebooks and Albums | Member rows, direct and nested, excluding 🧩 owner-group bullets |
 | Records | Leading integer on the stored `[!records]` head, or its `[[…]]` record rows |
+| Tracks | On an Album Card, every listed track across tracked fields; on a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
 | Branches | Direct root children left after LIFE and TIME |
 | Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
@@ -128,7 +129,7 @@ threshold does not open the cabinet, a broader `open` rule does not apply. A
 valid pair a card never shows (for example `area.records`) is harmless.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
-for Areas, Projects, Notebooks, Albums, Records, Prose, and Branches. Outline,
+for Areas, Projects, Notebooks, Albums, Records, Tracks, Prose, and Branches. Outline,
 Schema, Setup, and Properties have no count and therefore stay closed under a
 threshold rule. Branches has no `all:` default in Bryan's config, so it starts
 closed. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
@@ -136,7 +137,9 @@ applies to every cabinet and can open every counted collection at once.
 
 On Track Cards, Records and Tracks ignore the `all` and other broad defaults;
 they remain closed even under a broad `open_up_to` rule. Opt in with an
-explicit `cabinets.track.records` or `cabinets.track.tracks` rule. Records is
+explicit `cabinets.track.records` or `cabinets.track.tracks` rule, for example
+`cabinets.track.tracks: { open_up_to: N }`. Bryan's config opens the Tracks
+cabinet up to 29. Records is
 only present when the track contains at least one member section. The Tracks
 cabinet on an Album Card lists tracked fields and choices; on a Track Card it
 shows the current field as a nested choice tree, with the current ancestor

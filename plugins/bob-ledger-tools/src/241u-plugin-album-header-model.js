@@ -168,6 +168,7 @@ function albumHeaderChoiceModel(choice) {
 
 function albumHeaderFieldModel(field) {
   const hasDefault = Boolean(field && Object.prototype.hasOwnProperty.call(field, "default"));
+  const hasNumbered = Boolean(field && Object.prototype.hasOwnProperty.call(field, "numbered"));
   const description = typeof albumDescriptionText === "function"
     ? albumDescriptionText(field?.description)
     : (typeof field?.description === "string" ? field.description.trim() : null);
@@ -179,6 +180,7 @@ function albumHeaderFieldModel(field) {
     required: field?.required === true,
     suggest: field?.suggest === true,
     numbered: field?.numbered === true,
+    numberedAuthored: hasNumbered ? field.numbered === true : null,
     // Preserve presence independently from the typed value. In particular,
     // false, zero, an empty string, and an empty list are all real defaults.
     defaultPresent: hasDefault,
@@ -264,6 +266,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const descriptionsCapable = capabilities.includes("album_choice_descriptions_v1");
   const fieldDescriptionsCapable = capabilities.includes("album_field_descriptions_v1");
   const subtracksCapable = capabilities.includes("album_subtracks_v1");
+  const trackNumbersCapable = capabilities.includes("album_track_numbers_v1");
   return {
     path: albumHeaderPath(entry.path),
     stem: String(entry.stem || ""),
@@ -289,6 +292,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     descriptionsCapable,
     fieldDescriptionsCapable,
     subtracksCapable,
+    trackNumbersCapable,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,
@@ -415,6 +419,7 @@ function albumHeaderSignature(model, extra = {}) {
     walkEditable: model.walkEditable === true,
     descriptionsCapable: model.descriptionsCapable === true,
     fieldDescriptionsCapable: model.fieldDescriptionsCapable === true,
+    trackNumbersCapable: model.trackNumbersCapable === true,
     legacy: model.legacy,
     records: model.records,
     schemaInvalid: model.schemaInvalid,

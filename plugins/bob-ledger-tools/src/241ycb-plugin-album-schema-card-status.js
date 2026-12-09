@@ -204,6 +204,19 @@ function albumSchemaCardWalkEligible(field) {
   return Boolean(field) && field.kind === "choices" && field.list !== true;
 }
 
+function albumSchemaCardNumberedEligibleFallback(field) {
+  return Boolean(field) && field.kind === "choices";
+}
+
+function albumSchemaCardNumberedHintEligible(field) {
+  try {
+    if (typeof albumSchemaCardNumberedEligible === "function") {
+      return albumSchemaCardNumberedEligible(field);
+    }
+  } catch (_) {}
+  return albumSchemaCardNumberedEligibleFallback(field);
+}
+
 function albumSchemaCardHintItems(model, options) {
   const editable = options?.editable === true;
   const state = options?.state || {};
@@ -289,6 +302,17 @@ function albumSchemaCardHintItems(model, options) {
       });
     }
   }
+  {
+    const numberedOwner = target?.kind === "field" || target?.kind === "choice" ? target.field : null;
+    if (model?.trackNumbersCapable === true && albumSchemaCardNumberedHintEligible(numberedOwner)) {
+      items.push({
+        keys: "n",
+        label: numberedOwner.numbered === true ? "unnumber" : "number",
+        action: "toggle-numbered",
+        enabled: !gated,
+      });
+    }
+  }
   if (["field", "choice"].includes(target?.kind)) {
     items.push({ keys: "⌥J/K", label: "move", action: "move-down", enabled: !gated });
     items.push({ keys: "⌃D", label: "remove", action: "remove", enabled: !gated });
@@ -342,6 +366,25 @@ function albumSchemaCardAllActions(model, options) {
         : "Walk records by this field",
       enabled: !gated && !arrangeGated,
     });
+  }
+  {
+    const numberedOwner = target?.kind === "field" || target?.kind === "choice" ? target?.field : null;
+    if (model?.trackNumbersCapable === true && albumSchemaCardNumberedHintEligible(numberedOwner)) {
+      const row = {
+        action: "toggle-numbered",
+        text: numberedOwner.numbered === true
+          ? "Stop numbering track sections"
+          : "Number track sections",
+        enabled: !gated && !arrangeGated,
+      };
+      const walkAt = actions.findIndex((item) => item.action === "toggle-walk");
+      if (walkAt >= 0) actions.splice(walkAt + 1, 0, row);
+      else {
+        const at = actions.findIndex((item) => item.action === "toggle-suggest");
+        if (at >= 0) actions.splice(at + 1, 0, row);
+        else actions.push(row);
+      }
+    }
   }
   if (state.syncWarning) {
     actions.push({ action: "retry-sync", text: "Retry sync", enabled: !busy });

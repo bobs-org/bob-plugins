@@ -1764,3 +1764,36 @@ test("walk field carries groups-walk marks in the cabinet, pills, and aria", () 
   const plainCard = helpers.albumSchemaCardBuildEl(plainModel, { editable: true, selectedKey: "stats", handlers: {} }, makeDoc());
   assert.equal(plainCard.querySelectorAll(".bob-album-schema-pill").filter((item) => item.textContent === "groups walk").length, 0);
 });
+
+test("header keeps authored numbered presence apart and gates on album_track_numbers_v1", () => {
+  const { app } = fixture();
+  const fields = [
+    { key: "status", label: "Status", kind: "choices", required: true, list: false, numbered: true,
+      choices: [{ value: "liked", label: "💚 Liked" }] },
+    { key: "section", label: "Section", kind: "choices", required: false, list: false,
+      choices: [{ value: "intro", label: "🪝 Intro" }] },
+    { key: "flag", label: "Flag", kind: "choices", required: false, list: false, numbered: false,
+      choices: [{ value: "hot", label: "🔥 Hot" }] },
+    { key: "claim", label: "Claim", kind: "text", required: true, list: false, choices: [] },
+  ];
+  const capable = helpers.albumIndexReport({
+    schema_version: 1, ok: true, albums: [album({ fields })], catalogs: [], counts: {},
+    capabilities: ["album_track_numbers_v1"],
+  });
+  const model = helpers.albumHeaderModel(capable, "eat.md", {
+    sourcePath: "eat.md", metadataCache: app.metadataCache, vault: app.vault,
+  });
+  assert.equal(model.trackNumbersCapable, true);
+  const byKey = new Map(model.fields.map((field) => [field.key, field]));
+  assert.equal(byKey.get("status").numbered, true);
+  assert.equal(byKey.get("status").numberedAuthored, true);
+  assert.equal(byKey.get("section").numbered, false);
+  assert.equal(byKey.get("section").numberedAuthored, null);
+  assert.equal(byKey.get("flag").numbered, false);
+  assert.equal(byKey.get("flag").numberedAuthored, false);
+  const legacy = helpers.albumHeaderModel(report(album({ fields })), "eat.md", {
+    sourcePath: "eat.md", metadataCache: app.metadataCache, vault: app.vault,
+  });
+  assert.equal(legacy.trackNumbersCapable, false);
+  assert.notEqual(helpers.albumHeaderSignature(model), helpers.albumHeaderSignature(legacy));
+});

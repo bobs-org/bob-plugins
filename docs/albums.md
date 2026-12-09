@@ -172,7 +172,8 @@ field). The strip shows only keys valid for the current selection, wrapping
 to at most two lines, with `⋯` opening an **All actions** list so every
 gesture keeps a visible button equivalent, including **Walk records by this
 field** / **Stop walking records by this field** on an eligible choices
-row. On eligible single-value choices, the strip and **All actions** also show
+row and **Number track sections** / **Stop numbering track sections** on an
+eligible Choices field or a choice that resolves to one. On eligible single-value choices, the strip and **All actions** also show
 **Add subtrack C** beside **Add choice c**; each choice chip has a `＋` button
 for the same action. Previews run automatically
 as you type; there is no **Preview this edit** button. Stage buttons are
@@ -213,7 +214,11 @@ never silently rebasing it. Saved-local post-sync failures offer **Retry
 sync**, which runs only `bob vault-sync` and never replays the mutation.
 Defaults edit through typed inputs with explicit Unset. Number fields show
 Minimum and Maximum inputs, where a blank input means unset, and choice
-edits change label and emoji while stored values stay fixed.
+edits change label and emoji while stored values stay fixed. Choices fields
+show a **Number track sections** checkbox once the album report advertises
+`album_track_numbers_v1`: checking it stages `numbered: true`, unchecking a
+numbered field stages its removal, and the stage teaches that section
+numbers follow title order unless the field also groups the walk.
 A single-value Choices field stays a wrapping chip cloud until it actually
 nests. Nested fields paint as a quiet outline: 1 px hairline rails in
 `--background-modifier-border` hang from each parent's emoji centre, indent
@@ -386,7 +391,9 @@ pending arrangement (latching while that revision's preview is pending),
 `p` opens the Parent picker on a selected
 choice, `!` and `s` stage required/suggest
 toggles, `w` stages walking records by the selected single-value choices
-field, or unsets it on the current walk field, `Ctrl+J`/`Ctrl+K` jump to
+field, or unsets it on the current walk field, `n` numbers or unnumbers
+track sections on the selected Choices field (a selected choice resolves to
+its owning field), `Ctrl+J`/`Ctrl+K` jump to
 the next/previous field (from a chip,
 `Ctrl+K` first returns to its own field, and jumps stop at the ends),
 `1`–`9` jump straight to field N as painted, pending moves included,

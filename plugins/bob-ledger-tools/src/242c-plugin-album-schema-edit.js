@@ -432,6 +432,12 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
       albumSchemaControl(doc, panel, "Minimum", "number", "fieldMin", read("fieldMin", field.min == null ? "" : field.min), { step: "any", disabled: locked });
       albumSchemaControl(doc, panel, "Maximum", "number", "fieldMax", read("fieldMax", field.max == null ? "" : field.max), { step: "any", disabled: locked });
     }
+    if (field.kind === "choices" && model?.trackNumbersCapable === true) {
+      albumSchemaControl(doc, panel, "Number track sections", "checkbox", "fieldNumbered", read("fieldNumbered", field.numbered === true), { disabled: locked });
+      const numberedNote = notebookCreateEl(doc, "p", "bob-album-schema-numbered-note");
+      notebookSetText(numberedNote, "Section numbers follow title order unless this field also groups the walk.");
+      panel.appendChild(numberedNote);
+    }
     const fieldRuleCapable = (typeof albumSchemaDescriptionsCapable === "function"
         && albumSchemaDescriptionsCapable(model))
       || (typeof albumSchemaFieldDescriptionsCapable === "function"

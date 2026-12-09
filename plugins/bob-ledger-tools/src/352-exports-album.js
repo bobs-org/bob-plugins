@@ -54,6 +54,7 @@ try {
       schemaCardRevealGroup,
       albumSchemaTargetByKey,
       albumSchemaChoiceParts,
+      albumSchemaCardNumberedEligible,
       ALBUM_EMOJI_SLOT_RESULT_LIMIT,
       ALBUM_EMOJI_SLOT_CATEGORY_LIMIT,
       ALBUM_EMOJI_SLOT_COLUMNS,

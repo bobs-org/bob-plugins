@@ -162,6 +162,13 @@ function openCard(entryOverrides = {}) {
   const modal = plugin.openAlbumSchemaCard(model, "eat.md").modal;
   return { app, plugin, state, model, modal, entry };
 }
+function setNewFieldKind(modal, kind) {
+  const input = modal.schemaInput("newFieldKind");
+  assert.ok(input, "kind select exists");
+  input.value = kind;
+  input.dispatchEvent({ type: "change" });
+  return input;
+}
 
 test("Schema Card shell paints stable regions, pills, and a hidden empty status rule", () => {
   const { model } = openCard();
@@ -789,6 +796,7 @@ test("every field-add initial choice gets an Emoji Slot and missing or v0 apis u
   const fixture = emojiApiFixture();
   live.app.plugins = { plugins: { "bob-emoji": { api: fixture.api } } };
   live.modal.schemaStage("field-add", "add-field");
+  setNewFieldKind(live.modal, "choices");
   assert.equal(live.modal.contentEl.querySelectorAll("[data-emoji-well]").length, 1);
   live.modal.schemaStageAddInitialChoice();
   assert.equal(live.modal.contentEl.querySelectorAll("[data-emoji-well]").length, 2,
@@ -1044,6 +1052,7 @@ test("every field-add initial choice shows the hint until its glyph is set", () 
   const live = openCard();
   live.app.plugins = { plugins: { "bob-emoji": { api: emojiApiFixture().api } } };
   live.modal.schemaStage("field-add", "add-field");
+  setNewFieldKind(live.modal, "choices");
   const hints = () => live.modal.contentEl.querySelectorAll(".bob-emoji-slot-hint")
     .filter((node) => node.getAttribute("hidden") === null);
   assert.equal(hints().length, 1, "the first initial choice shows its hint");

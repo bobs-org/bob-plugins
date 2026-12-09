@@ -1569,6 +1569,7 @@ test("Schema Card maps album, field, choice, ordering, toggle, and removal gestu
   modal.schemaStage("field-add", "add-field");
   modal.schemaInput("newFieldLabel").value = "Quality";
   modal.schemaInput("newFieldKind").value = "choices";
+  modal.schemaInput("newFieldKind").dispatchEvent({ type: "change" });
   modal.schemaInput("newFieldSuggest").checked = true;
   modal.schemaInput("choiceLabel0").value = "Excellent";
   modal.schemaInput("choiceEmoji0").value = "✨";
@@ -1577,6 +1578,8 @@ test("Schema Card maps album, field, choice, ordering, toggle, and removal gestu
     position: 2, choices: [{ label: "Excellent", emoji: "✨" }],
   });
 
+  modal.schemaCancelStage();
+  modal.session.setDraft([]);
   modal.schemaStage("choice-add", "add-choice:status");
   modal.schemaInput("choiceLabel").value = "Regular";
   modal.schemaInput("choiceEmoji").value = "🔁";

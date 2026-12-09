@@ -406,7 +406,7 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
 
   if (stage.kind === "album") {
     const identity = notebookCreateEl(doc, "p", "bob-album-schema-identity-note");
-    notebookSetText(identity, `Record type ${model.noun || ""} is a fixed identity; edit it in YAML (y) or wait for the migration flow.`);
+    notebookSetText(identity, `Record type ${model.noun || ""} needs a migration (not yet supported). y opens YAML; renaming keys or values there orphans existing record values.`);
     panel.appendChild(identity);
     albumSchemaControl(doc, panel, "Use explicit album label", "checkbox", "useLabel", read("useLabel", model.storedLabel != null), { disabled: locked });
     albumSchemaControl(doc, panel, "Album label", "text", "albumLabel", read("albumLabel", model.storedLabel || ""), { disabled: locked });
@@ -416,24 +416,22 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
   } else if (stage.kind === "field") {
     const field = target?.field || {};
     const identity = notebookCreateEl(doc, "p", "bob-album-schema-identity-note");
-    notebookSetText(identity, `Stored key ${field.key} and kind ${field.kind || "text"} stay fixed. Edit keys or kinds in YAML (y) or wait for the migration flow.`);
+    notebookSetText(identity, `Stored key ${field.key} and kind ${field.kind || "text"} need a migration (not yet supported). y opens YAML; renaming keys or values there orphans existing record values.`);
     panel.appendChild(identity);
     albumSchemaControl(doc, panel, "Field label", "text", "fieldLabel", read("fieldLabel", field.label || ""), { disabled: locked });
-    albumSchemaControl(doc, panel, "Use a default", "checkbox", "defaultPresent", read("defaultPresent", field.defaultPresent === true), { disabled: locked });
-    const defaultValue = Array.isArray(field.default) ? JSON.stringify(field.default) : field.default;
-    albumSchemaControl(doc, panel, "Default value (JSON list for list fields)",
-      field.list ? "textarea" : typeof field.default === "boolean" ? "checkbox" : field.kind === "number" ? "number" : "text",
-      "fieldDefault", read("fieldDefault", field.defaultPresent ? defaultValue : ""), { step: field.kind === "number" ? "any" : "", disabled: locked });
-    const unsetDefault = albumSchemaStageAction(doc, panel, "Unset default", "unset-default", "is-quiet");
-    if (locked) unsetDefault.disabled = true;
-    albumSchemaControl(doc, panel, "Use minimum", "checkbox", "minPresent", read("minPresent", field.min != null), { disabled: locked });
-    albumSchemaControl(doc, panel, "Minimum", "number", "fieldMin", read("fieldMin", field.min), { step: "any", disabled: locked });
-    const unsetMinimum = albumSchemaStageAction(doc, panel, "Unset minimum", "unset-minimum", "is-quiet");
-    if (locked) unsetMinimum.disabled = true;
-    albumSchemaControl(doc, panel, "Use maximum", "checkbox", "maxPresent", read("maxPresent", field.max != null), { disabled: locked });
-    albumSchemaControl(doc, panel, "Maximum", "number", "fieldMax", read("fieldMax", field.max), { step: "any", disabled: locked });
-    const unsetMaximum = albumSchemaStageAction(doc, panel, "Unset maximum", "unset-maximum", "is-quiet");
-    if (locked) unsetMaximum.disabled = true;
+    if (field.key !== "status") {
+      albumSchemaControl(doc, panel, "Use a default", "checkbox", "defaultPresent", read("defaultPresent", field.defaultPresent === true), { disabled: locked });
+      const defaultValue = Array.isArray(field.default) ? JSON.stringify(field.default) : field.default;
+      albumSchemaControl(doc, panel, "Default value (JSON list for list fields)",
+        field.list ? "textarea" : typeof field.default === "boolean" ? "checkbox" : field.kind === "number" ? "number" : "text",
+        "fieldDefault", read("fieldDefault", field.defaultPresent ? defaultValue : ""), { step: field.kind === "number" ? "any" : "", disabled: locked });
+      const unsetDefault = albumSchemaStageAction(doc, panel, "Unset default", "unset-default", "is-quiet");
+      if (locked) unsetDefault.disabled = true;
+    }
+    if (field.kind === "number") {
+      albumSchemaControl(doc, panel, "Minimum", "number", "fieldMin", read("fieldMin", field.min == null ? "" : field.min), { step: "any", disabled: locked });
+      albumSchemaControl(doc, panel, "Maximum", "number", "fieldMax", read("fieldMax", field.max == null ? "" : field.max), { step: "any", disabled: locked });
+    }
     const fieldRuleCapable = (typeof albumSchemaDescriptionsCapable === "function"
         && albumSchemaDescriptionsCapable(model))
       || (typeof albumSchemaFieldDescriptionsCapable === "function"
@@ -496,30 +494,32 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
     }
     albumSchemaControl(doc, panel, "List field", "checkbox", "newFieldList", read("newFieldList", false), { disabled: locked });
     albumSchemaControl(doc, panel, "Suggest existing values", "checkbox", "newFieldSuggest", read("newFieldSuggest", false), { disabled: locked });
-    const choices = notebookCreateEl(doc, "div", "bob-album-schema-initial-choices");
-    choices.setAttribute("data-schema-initial-choices", "");
-    const initialChoices = Array.isArray(options?.stageDraft?.initialChoices) ? options.stageDraft.initialChoices : [{ label: "", emoji: "" }];
-    const descriptionsCapable = typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model);
-    initialChoices.forEach((choice, index) => albumSchemaAddInitialChoiceRow(doc, choices, index, choice, {
-      disabled: locked,
-      emojiSlot: options?.emojiSlot,
-      descriptions: descriptionsCapable ? {
-        capable: true,
-        noun: String(model?.noun || ""),
-        touched: options?.stageDraft?.descriptionTouched || {},
-        placeholder: typeof albumSchemaDescriptionPlaceholder === "function"
-          ? albumSchemaDescriptionPlaceholder(model?.noun, read(`choiceLabel${index}`, choice.label || ""))
-          : "",
-      } : null,
-    }));
-    panel.appendChild(choices);
-    const addChoice = albumSchemaStageAction(doc, panel, "Add initial choice", "add-initial-choice", "is-quiet");
-    if (locked) addChoice.disabled = true;
+    if (String(read("newFieldKind", "text") || "text") === "choices") {
+      const choices = notebookCreateEl(doc, "div", "bob-album-schema-initial-choices");
+      choices.setAttribute("data-schema-initial-choices", "");
+      const initialChoices = Array.isArray(options?.stageDraft?.initialChoices) ? options.stageDraft.initialChoices : [{ label: "", emoji: "" }];
+      const descriptionsCapable = typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model);
+      initialChoices.forEach((choice, index) => albumSchemaAddInitialChoiceRow(doc, choices, index, choice, {
+        disabled: locked,
+        emojiSlot: options?.emojiSlot,
+        descriptions: descriptionsCapable ? {
+          capable: true,
+          noun: String(model?.noun || ""),
+          touched: options?.stageDraft?.descriptionTouched || {},
+          placeholder: typeof albumSchemaDescriptionPlaceholder === "function"
+            ? albumSchemaDescriptionPlaceholder(model?.noun, read(`choiceLabel${index}`, choice.label || ""))
+            : "",
+        } : null,
+      }));
+      panel.appendChild(choices);
+      const addChoice = albumSchemaStageAction(doc, panel, "Add initial choice", "add-initial-choice", "is-quiet");
+      if (locked) addChoice.disabled = true;
+    }
   } else if (stage.kind === "choice" || stage.kind === "choice-add") {
     const value = target?.choice || {};
     if (stage.kind === "choice") {
       const identity = notebookCreateEl(doc, "p", "bob-album-schema-identity-note");
-      notebookSetText(identity, `Stored choice value ${value.value} stays fixed. Edit keys or merge values in YAML (y) or wait for the migration flow.`);
+      notebookSetText(identity, `Stored choice value ${value.value} needs a migration (not yet supported). y opens YAML; renaming keys or values there orphans existing record values.`);
       panel.appendChild(identity);
     }
     const parts = albumSchemaChoiceParts(value.label);

@@ -119,11 +119,11 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
         fieldLabel: field.label || "",
         defaultPresent: field.defaultPresent === true,
         fieldDefault: field.defaultPresent ? (defaultValue == null ? "" : String(defaultValue)) : "",
-        minPresent: field.min != null,
-        fieldMin: field.min == null ? "" : String(field.min),
-        maxPresent: field.max != null,
-        fieldMax: field.max == null ? "" : String(field.max),
       });
+      if (field.kind === "number") {
+        values.fieldMin = field.min == null ? "" : String(field.min);
+        values.fieldMax = field.max == null ? "" : String(field.max);
+      }
       first = "fieldLabel";
     } else if (stage?.kind === "field-add") {
       Object.assign(values, { newFieldLabel: "", newFieldKind: "text", newFieldList: false, newFieldSuggest: false });
@@ -378,21 +378,30 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
       const unset = [];
       const label = this.schemaString("fieldLabel");
       if (label !== field.label) set.label = label;
-      const useDefault = this.schemaChecked("defaultPresent");
-      if (useDefault) {
-        const value = albumSchemaTypedDefault(this.schemaString("fieldDefault"), field, this.schemaChecked("fieldDefault"));
-        if (!field.defaultPresent || !albumSchemaSameValue(value, field.default)) set.default = value;
-      } else if (field.defaultPresent) unset.push("default");
-      for (const [flag, input, key, current] of [
-        ["minPresent", "fieldMin", "min", field.min],
-        ["maxPresent", "fieldMax", "max", field.max],
-      ]) {
-        const enabled = this.schemaChecked(flag);
-        if (enabled) {
+      if (field.key !== "status") {
+        const useDefault = this.schemaChecked("defaultPresent");
+        if (useDefault) {
+          const value = albumSchemaTypedDefault(this.schemaString("fieldDefault"), field, this.schemaChecked("fieldDefault"));
+          if (!field.defaultPresent || !albumSchemaSameValue(value, field.default)) set.default = value;
+        } else if (field.defaultPresent) unset.push("default");
+      }
+      if (field.kind === "number") {
+        for (const [input, key, current] of [
+          ["fieldMin", "min", field.min],
+          ["fieldMax", "max", field.max],
+        ]) {
           const raw = this.schemaString(input);
-          const value = raw === "" ? Number.NaN : Number(raw);
+          if (raw === "") {
+            if (current != null) unset.push(key);
+            continue;
+          }
+          const value = Number(raw);
+          if (!Number.isFinite(value)) {
+            set[key] = raw;
+            continue;
+          }
           if (current == null || value !== current) set[key] = value;
-        } else if (current != null) unset.push(key);
+        }
       }
       return Object.keys(set).length || unset.length
         ? { op: "field.set", field: field.key, set, unset }
@@ -723,11 +732,10 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     if (action === "close") { this.close(); return; }
     if (action === "yaml") { void this.schemaJump(); return; }
     if (action === "cancel-stage") { this.schemaCancelStage(); return; }
-    if (["unset-default", "unset-minimum", "unset-maximum"].includes(action)) {
-      const name = action === "unset-default" ? "defaultPresent" : action === "unset-minimum" ? "minPresent" : "maxPresent";
-      const input = this.schemaInput(name);
+    if (action === "unset-default") {
+      const input = this.schemaInput("defaultPresent");
       if (input) input.checked = false;
-      if (this.stageDraft) this.stageDraft.values[name] = false;
+      if (this.stageDraft) this.stageDraft.values.defaultPresent = false;
       this.schemaQueueStagePreview(false);
       return;
     }

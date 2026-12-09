@@ -595,6 +595,13 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         if (!this.stage || !this.stageDraft) return;
         const name = event?.target?.getAttribute?.("data-schema-input");
         if (!name) return;
+        if (name === "newFieldKind") {
+          try {
+            const host = this.contentEl?.querySelector?.('[data-schema-region="stage"]') || null;
+            if (host) host.removeAttribute?.("data-stage-key");
+          } catch (_) {}
+          this.paintSchemaCard("stage");
+        }
         const descriptionName = name === "choiceDescription" || name === "fieldDescription"
           || /^choiceDescription\d+$/.test(name);
         const fieldMeta = name === "newFieldKind" || name === "newFieldLabel" || name === "fieldLabel";

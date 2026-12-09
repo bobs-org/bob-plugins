@@ -211,8 +211,9 @@ gesture and applies its inverse ops on a second Enter; a stale fingerprint
 repaints instead of retrying, keeping the retained draft unconfirmed and
 never silently rebasing it. Saved-local post-sync failures offer **Retry
 sync**, which runs only `bob vault-sync` and never replays the mutation.
-Defaults and numeric bounds edit through typed inputs with explicit Unset,
-and choice edits change label and emoji while stored values stay fixed.
+Defaults edit through typed inputs with explicit Unset. Number fields show
+Minimum and Maximum inputs, where a blank input means unset, and choice
+edits change label and emoji while stored values stay fixed.
 A single-value Choices field stays a wrapping chip cloud until it actually
 nests. Nested fields paint as a quiet outline: 1 px hairline rails in
 `--background-modifier-border` hang from each parent's emoji centre, indent

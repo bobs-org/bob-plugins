@@ -182,6 +182,13 @@ function openCard(entryOverrides = {}, capabilities = []) {
   const modal = plugin.openAlbumSchemaCard(model, "eat.md").modal;
   return { app, plugin, state, model, modal };
 }
+function setNewFieldKind(modal, kind) {
+  const input = modal.schemaInput("newFieldKind");
+  assert.ok(input, "kind select exists");
+  input.value = kind;
+  input.dispatchEvent({ type: "change" });
+  return input;
+}
 function press(modal, targetKey, event) {
   const node = modal.contentEl.querySelector(`[data-target-key="${targetKey}"]`);
   assert.ok(node, `target ${targetKey} exists`);
@@ -323,6 +330,7 @@ test("Esc and a successful apply reveal the selected field row", async () => {
 test("Add initial choice reveals the new row and its label input", async () => {
   const { modal } = openCard();
   modal.schemaStage("field-add", "add-field");
+  setNewFieldKind(modal, "choices");
   await withScrollLog((seen) => {
     modal.schemaStageAddInitialChoice();
     const row = modal.contentEl.querySelector('[data-choice-index="1"]');

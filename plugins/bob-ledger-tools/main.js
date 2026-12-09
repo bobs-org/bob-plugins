@@ -95097,7 +95097,7 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
 
   if (stage.kind === "album") {
     const identity = notebookCreateEl(doc, "p", "bob-album-schema-identity-note");
-    notebookSetText(identity, `Record type ${model.noun || ""} is a fixed identity; edit it in YAML (y) or wait for the migration flow.`);
+    notebookSetText(identity, `Record type ${model.noun || ""} needs a migration (not yet supported). y opens YAML; renaming keys or values there orphans existing record values.`);
     panel.appendChild(identity);
     albumSchemaControl(doc, panel, "Use explicit album label", "checkbox", "useLabel", read("useLabel", model.storedLabel != null), { disabled: locked });
     albumSchemaControl(doc, panel, "Album label", "text", "albumLabel", read("albumLabel", model.storedLabel || ""), { disabled: locked });
@@ -95107,24 +95107,22 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
   } else if (stage.kind === "field") {
     const field = target?.field || {};
     const identity = notebookCreateEl(doc, "p", "bob-album-schema-identity-note");
-    notebookSetText(identity, `Stored key ${field.key} and kind ${field.kind || "text"} stay fixed. Edit keys or kinds in YAML (y) or wait for the migration flow.`);
+    notebookSetText(identity, `Stored key ${field.key} and kind ${field.kind || "text"} need a migration (not yet supported). y opens YAML; renaming keys or values there orphans existing record values.`);
     panel.appendChild(identity);
     albumSchemaControl(doc, panel, "Field label", "text", "fieldLabel", read("fieldLabel", field.label || ""), { disabled: locked });
-    albumSchemaControl(doc, panel, "Use a default", "checkbox", "defaultPresent", read("defaultPresent", field.defaultPresent === true), { disabled: locked });
-    const defaultValue = Array.isArray(field.default) ? JSON.stringify(field.default) : field.default;
-    albumSchemaControl(doc, panel, "Default value (JSON list for list fields)",
-      field.list ? "textarea" : typeof field.default === "boolean" ? "checkbox" : field.kind === "number" ? "number" : "text",
-      "fieldDefault", read("fieldDefault", field.defaultPresent ? defaultValue : ""), { step: field.kind === "number" ? "any" : "", disabled: locked });
-    const unsetDefault = albumSchemaStageAction(doc, panel, "Unset default", "unset-default", "is-quiet");
-    if (locked) unsetDefault.disabled = true;
-    albumSchemaControl(doc, panel, "Use minimum", "checkbox", "minPresent", read("minPresent", field.min != null), { disabled: locked });
-    albumSchemaControl(doc, panel, "Minimum", "number", "fieldMin", read("fieldMin", field.min), { step: "any", disabled: locked });
-    const unsetMinimum = albumSchemaStageAction(doc, panel, "Unset minimum", "unset-minimum", "is-quiet");
-    if (locked) unsetMinimum.disabled = true;
-    albumSchemaControl(doc, panel, "Use maximum", "checkbox", "maxPresent", read("maxPresent", field.max != null), { disabled: locked });
-    albumSchemaControl(doc, panel, "Maximum", "number", "fieldMax", read("fieldMax", field.max), { step: "any", disabled: locked });
-    const unsetMaximum = albumSchemaStageAction(doc, panel, "Unset maximum", "unset-maximum", "is-quiet");
-    if (locked) unsetMaximum.disabled = true;
+    if (field.key !== "status") {
+      albumSchemaControl(doc, panel, "Use a default", "checkbox", "defaultPresent", read("defaultPresent", field.defaultPresent === true), { disabled: locked });
+      const defaultValue = Array.isArray(field.default) ? JSON.stringify(field.default) : field.default;
+      albumSchemaControl(doc, panel, "Default value (JSON list for list fields)",
+        field.list ? "textarea" : typeof field.default === "boolean" ? "checkbox" : field.kind === "number" ? "number" : "text",
+        "fieldDefault", read("fieldDefault", field.defaultPresent ? defaultValue : ""), { step: field.kind === "number" ? "any" : "", disabled: locked });
+      const unsetDefault = albumSchemaStageAction(doc, panel, "Unset default", "unset-default", "is-quiet");
+      if (locked) unsetDefault.disabled = true;
+    }
+    if (field.kind === "number") {
+      albumSchemaControl(doc, panel, "Minimum", "number", "fieldMin", read("fieldMin", field.min == null ? "" : field.min), { step: "any", disabled: locked });
+      albumSchemaControl(doc, panel, "Maximum", "number", "fieldMax", read("fieldMax", field.max == null ? "" : field.max), { step: "any", disabled: locked });
+    }
     const fieldRuleCapable = (typeof albumSchemaDescriptionsCapable === "function"
         && albumSchemaDescriptionsCapable(model))
       || (typeof albumSchemaFieldDescriptionsCapable === "function"
@@ -95187,30 +95185,32 @@ function albumSchemaStageBuildEl(stage, model, options, doc) {
     }
     albumSchemaControl(doc, panel, "List field", "checkbox", "newFieldList", read("newFieldList", false), { disabled: locked });
     albumSchemaControl(doc, panel, "Suggest existing values", "checkbox", "newFieldSuggest", read("newFieldSuggest", false), { disabled: locked });
-    const choices = notebookCreateEl(doc, "div", "bob-album-schema-initial-choices");
-    choices.setAttribute("data-schema-initial-choices", "");
-    const initialChoices = Array.isArray(options?.stageDraft?.initialChoices) ? options.stageDraft.initialChoices : [{ label: "", emoji: "" }];
-    const descriptionsCapable = typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model);
-    initialChoices.forEach((choice, index) => albumSchemaAddInitialChoiceRow(doc, choices, index, choice, {
-      disabled: locked,
-      emojiSlot: options?.emojiSlot,
-      descriptions: descriptionsCapable ? {
-        capable: true,
-        noun: String(model?.noun || ""),
-        touched: options?.stageDraft?.descriptionTouched || {},
-        placeholder: typeof albumSchemaDescriptionPlaceholder === "function"
-          ? albumSchemaDescriptionPlaceholder(model?.noun, read(`choiceLabel${index}`, choice.label || ""))
-          : "",
-      } : null,
-    }));
-    panel.appendChild(choices);
-    const addChoice = albumSchemaStageAction(doc, panel, "Add initial choice", "add-initial-choice", "is-quiet");
-    if (locked) addChoice.disabled = true;
+    if (String(read("newFieldKind", "text") || "text") === "choices") {
+      const choices = notebookCreateEl(doc, "div", "bob-album-schema-initial-choices");
+      choices.setAttribute("data-schema-initial-choices", "");
+      const initialChoices = Array.isArray(options?.stageDraft?.initialChoices) ? options.stageDraft.initialChoices : [{ label: "", emoji: "" }];
+      const descriptionsCapable = typeof albumSchemaDescriptionsCapable === "function" && albumSchemaDescriptionsCapable(model);
+      initialChoices.forEach((choice, index) => albumSchemaAddInitialChoiceRow(doc, choices, index, choice, {
+        disabled: locked,
+        emojiSlot: options?.emojiSlot,
+        descriptions: descriptionsCapable ? {
+          capable: true,
+          noun: String(model?.noun || ""),
+          touched: options?.stageDraft?.descriptionTouched || {},
+          placeholder: typeof albumSchemaDescriptionPlaceholder === "function"
+            ? albumSchemaDescriptionPlaceholder(model?.noun, read(`choiceLabel${index}`, choice.label || ""))
+            : "",
+        } : null,
+      }));
+      panel.appendChild(choices);
+      const addChoice = albumSchemaStageAction(doc, panel, "Add initial choice", "add-initial-choice", "is-quiet");
+      if (locked) addChoice.disabled = true;
+    }
   } else if (stage.kind === "choice" || stage.kind === "choice-add") {
     const value = target?.choice || {};
     if (stage.kind === "choice") {
       const identity = notebookCreateEl(doc, "p", "bob-album-schema-identity-note");
-      notebookSetText(identity, `Stored choice value ${value.value} stays fixed. Edit keys or merge values in YAML (y) or wait for the migration flow.`);
+      notebookSetText(identity, `Stored choice value ${value.value} needs a migration (not yet supported). y opens YAML; renaming keys or values there orphans existing record values.`);
       panel.appendChild(identity);
     }
     const parts = albumSchemaChoiceParts(value.label);
@@ -158826,11 +158826,11 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
         fieldLabel: field.label || "",
         defaultPresent: field.defaultPresent === true,
         fieldDefault: field.defaultPresent ? (defaultValue == null ? "" : String(defaultValue)) : "",
-        minPresent: field.min != null,
-        fieldMin: field.min == null ? "" : String(field.min),
-        maxPresent: field.max != null,
-        fieldMax: field.max == null ? "" : String(field.max),
       });
+      if (field.kind === "number") {
+        values.fieldMin = field.min == null ? "" : String(field.min);
+        values.fieldMax = field.max == null ? "" : String(field.max);
+      }
       first = "fieldLabel";
     } else if (stage?.kind === "field-add") {
       Object.assign(values, { newFieldLabel: "", newFieldKind: "text", newFieldList: false, newFieldSuggest: false });
@@ -159085,21 +159085,30 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
       const unset = [];
       const label = this.schemaString("fieldLabel");
       if (label !== field.label) set.label = label;
-      const useDefault = this.schemaChecked("defaultPresent");
-      if (useDefault) {
-        const value = albumSchemaTypedDefault(this.schemaString("fieldDefault"), field, this.schemaChecked("fieldDefault"));
-        if (!field.defaultPresent || !albumSchemaSameValue(value, field.default)) set.default = value;
-      } else if (field.defaultPresent) unset.push("default");
-      for (const [flag, input, key, current] of [
-        ["minPresent", "fieldMin", "min", field.min],
-        ["maxPresent", "fieldMax", "max", field.max],
-      ]) {
-        const enabled = this.schemaChecked(flag);
-        if (enabled) {
+      if (field.key !== "status") {
+        const useDefault = this.schemaChecked("defaultPresent");
+        if (useDefault) {
+          const value = albumSchemaTypedDefault(this.schemaString("fieldDefault"), field, this.schemaChecked("fieldDefault"));
+          if (!field.defaultPresent || !albumSchemaSameValue(value, field.default)) set.default = value;
+        } else if (field.defaultPresent) unset.push("default");
+      }
+      if (field.kind === "number") {
+        for (const [input, key, current] of [
+          ["fieldMin", "min", field.min],
+          ["fieldMax", "max", field.max],
+        ]) {
           const raw = this.schemaString(input);
-          const value = raw === "" ? Number.NaN : Number(raw);
+          if (raw === "") {
+            if (current != null) unset.push(key);
+            continue;
+          }
+          const value = Number(raw);
+          if (!Number.isFinite(value)) {
+            set[key] = raw;
+            continue;
+          }
           if (current == null || value !== current) set[key] = value;
-        } else if (current != null) unset.push(key);
+        }
       }
       return Object.keys(set).length || unset.length
         ? { op: "field.set", field: field.key, set, unset }
@@ -159430,11 +159439,10 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     if (action === "close") { this.close(); return; }
     if (action === "yaml") { void this.schemaJump(); return; }
     if (action === "cancel-stage") { this.schemaCancelStage(); return; }
-    if (["unset-default", "unset-minimum", "unset-maximum"].includes(action)) {
-      const name = action === "unset-default" ? "defaultPresent" : action === "unset-minimum" ? "minPresent" : "maxPresent";
-      const input = this.schemaInput(name);
+    if (action === "unset-default") {
+      const input = this.schemaInput("defaultPresent");
       if (input) input.checked = false;
-      if (this.stageDraft) this.stageDraft.values[name] = false;
+      if (this.stageDraft) this.stageDraft.values.defaultPresent = false;
       this.schemaQueueStagePreview(false);
       return;
     }
@@ -163678,6 +163686,13 @@ Object.assign(AlbumSchemaCardModal.prototype, {
         if (!this.stage || !this.stageDraft) return;
         const name = event?.target?.getAttribute?.("data-schema-input");
         if (!name) return;
+        if (name === "newFieldKind") {
+          try {
+            const host = this.contentEl?.querySelector?.('[data-schema-region="stage"]') || null;
+            if (host) host.removeAttribute?.("data-stage-key");
+          } catch (_) {}
+          this.paintSchemaCard("stage");
+        }
         const descriptionName = name === "choiceDescription" || name === "fieldDescription"
           || /^choiceDescription\d+$/.test(name);
         const fieldMeta = name === "newFieldKind" || name === "newFieldLabel" || name === "fieldLabel";

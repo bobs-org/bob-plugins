@@ -445,39 +445,38 @@ test("field-add requires a Description, updates placeholders by kind, and carrie
   assert.equal(error.getAttribute("hidden"), "", "preview builds never flash the error");
   assert.equal(error.textContent, "");
 
-  const kind = modal.schemaInput("newFieldKind");
-  kind.value = "date";
-  kind.dispatchEvent({ type: "change" });
+  const setKind = (kind) => {
+    const input = modal.schemaInput("newFieldKind");
+    assert.ok(input, "kind select exists");
+    input.value = kind;
+    input.dispatchEvent({ type: "change" });
+  };
+  setKind("date");
   assert.equal(
     modal.schemaInput("fieldDescription").getAttribute("placeholder"),
     "Which day does Visited record? One sentence.",
   );
-  kind.value = "choices";
-  kind.dispatchEvent({ type: "change" });
+  setKind("choices");
   assert.equal(
     modal.schemaInput("fieldDescription").getAttribute("placeholder"),
     "How do you pick a restaurant's Visited? One sentence.",
   );
-  kind.value = "number";
-  kind.dispatchEvent({ type: "change" });
+  setKind("number");
   assert.equal(
     modal.schemaInput("fieldDescription").getAttribute("placeholder"),
     "What does Visited count, and in what unit? One sentence.",
   );
-  kind.value = "url";
-  kind.dispatchEvent({ type: "change" });
+  setKind("url");
   assert.equal(
     modal.schemaInput("fieldDescription").getAttribute("placeholder"),
     "Which page should Visited open? One sentence.",
   );
-  kind.value = "link";
-  kind.dispatchEvent({ type: "change" });
+  setKind("link");
   assert.equal(
     modal.schemaInput("fieldDescription").getAttribute("placeholder"),
     "Which note should Visited link to? One sentence.",
   );
-  kind.value = "date";
-  kind.dispatchEvent({ type: "change" });
+  setKind("date");
 
   typeInto(modal, "fieldDescription", "The most recent day we ate here; move it forward after each visit.");
   const op = modal.schemaBuildStageOp();

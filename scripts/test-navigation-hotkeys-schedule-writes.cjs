@@ -374,21 +374,6 @@ test("dependency navigation identity comes from the managed line only", () => {
   );
 });
 
-test("retired dependency bullets are excluded from single and counted toggles", () => {
-  const retired = "  - ~~[[Other#^done]]~~";
-  assert.deepEqual(helpers.findTransclusionToggleTargets(retired), []);
-  assert.equal(helpers.toggleLineTransclusions(retired).changed, false);
-  const counted = helpers.toggleLineRangeTransclusions(
-    [retired, "  - [[Other#^open]]"],
-    0,
-    1,
-  );
-  assert.deepEqual(
-    counted.changesByLine.map(({ line, nextLineText }) => [line, nextLineText]),
-    [[1, "  - ![[Other#^open]]"]],
-  );
-});
-
 test("dependsOn replacement accepts spaces around field name and separator", () => {
   const replacements = new Map([["old", "new"]]);
   assert.equal(

@@ -37,9 +37,7 @@ test("nav LK14–LK19 context and cross-parse rules", () => {
   assert.equal(helpers.normalizeRelationLabel(null), null);
 });
 
-test("nav MC5 refuses relation embeds and MC16 keeps LINKS while dropping LINKED FROM", () => {
-  assert.deepEqual(helpers.findTransclusionToggleTargets("  - 🪢 **LINKS:** ![[#^a]]"), []); // MC5
-  assert.deepEqual(helpers.findTransclusionToggleTargets("  - 🪢 **LINKED FROM:** ![[#^a]]"), []); // MC5
+test("nav MC16 keeps LINKS while dropping LINKED FROM", () => {
   const split = helpers.splitProjectLifecycleChildren("- [?] #task T ^prj", [
     "  - 🪢 **LINKS:** follow-up of [[#^a]]",
     "    - nested user note",

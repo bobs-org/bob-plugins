@@ -79,9 +79,7 @@ test("nav BK21 code-point sort and writer format", () => {
   );
 });
 
-test("nav MC5 ! refuses BLOCKS lines; MC7 Sub-projects never claims BLOCKS", () => {
-  assert.deepEqual(helpers.findTransclusionToggleTargets("  - 🧱 **BLOCKS:** [[#^a]]"), []); // MC5
-  assert.deepEqual(helpers.findTransclusionToggleTargets("  - 🧱 **BLOCKS:** ![[#^a]]"), []); // MC3 tree-close analogue
+test("nav MC7 Sub-projects never claims BLOCKS", () => {
   assert.equal(helpers.isProjectSubprojectsLine("  - 🧱 **BLOCKS:** [[#^a]]"), false); // MC7
   assert.equal(helpers.isProjectSubprojectsLine("  - 🧩 **Sub-projects:** [[#^a]]"), true);
   assert.equal(helpers.isManagedDependencyLine("  - 🧱 **BLOCKS:** [[#^a]]"), true);

@@ -471,7 +471,6 @@ function makeParentChangeHarness(options = {}) {
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};
@@ -498,7 +497,6 @@ function stubOnload(plugin, commands) {
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};

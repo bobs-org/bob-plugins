@@ -17,7 +17,6 @@ const NAV_TASK_SETTLE_FLUSH_ROUTES = Object.freeze({
     "handleOpenTaskJumpPhysicalKeydown",
     "handleCountedBulletPropertyPhysicalKeydown",
     "handleCountedLaneTogglePhysicalKeydown",
-    "handleCountedTransclusionTogglePhysicalKeydown",
     "handleCountedTaskMovePhysicalKeydown",
     "handleReviewRefreshPhysicalKeydown",
     "handleTaskSplitPhysicalKeydown",

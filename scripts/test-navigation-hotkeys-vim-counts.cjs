@@ -144,7 +144,6 @@ test("open-task command ids omit repeat so the shared route resolves the pending
   plugin.registerEvent = () => {};
   plugin.registerVimMappingsWhenReady = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerClearSearchHighlightInputListeners = () => {};

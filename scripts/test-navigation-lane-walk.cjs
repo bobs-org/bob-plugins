@@ -749,7 +749,6 @@ test("runtime: jump-to-next-lane / jump-to-prev-lane are registered; first/last 
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};

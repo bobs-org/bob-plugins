@@ -415,53 +415,6 @@ function scheduleDashTasksScrollAssert(plugin, targetLine, options = {}) {
   return true;
 }
 
-function findTransclusionToggleTargets(line) {
-  const text = String(line || "");
-  // A Depends-On line is never a transclusion target: `!` is refused there
-  // and dependencies are edited through Ctrl+Shift+P instead
-  // (`docs/task-dependencies.md` §7). A BLOCKS line is a generated mirror
-  // (Rule 8, MC5): `!` is refused there too. (BK20: each parser returns
-  // not-a-line for the other's line, so both checks are needed.)
-  if (parseDependencyLine(text, {}).verdict !== "not-a-line") {
-    return [];
-  }
-  if (parseBlocksLine(text, {}).verdict !== "not-a-line") {
-    return [];
-  }
-  if (isManagedMovedLine(text)) {
-    return [];
-  }
-  if (isTaskRelationLine(text)) {
-    return [];
-  }
-  const targets = [];
-  let index = 0;
-
-  while (index < text.length) {
-    const target = parseTransclusionToggleTargetAt(text, index);
-    if (target) {
-      const struck =
-        text.slice(target.markerIndex - 2, target.markerIndex) === "~~" &&
-        text.slice(target.endIndex, target.endIndex + 2) === "~~";
-      if (!struck) {
-        targets.push(target);
-      }
-      index = target.endIndex;
-      continue;
-    }
-
-    const bracketEndIndex = findNonWikiBracketGroupEnd(text, index);
-    if (bracketEndIndex !== -1) {
-      index = bracketEndIndex + 1;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  return targets;
-}
-
 function parseTransclusionToggleTargetAt(line, index) {
   if (line.startsWith("![[", index)) {
     const wikiLink = parseTransclusionWikiLinkAt(line, index + 1);
@@ -662,104 +615,6 @@ function hasMarkdownDestination(destination) {
   return true;
 }
 
-function toggleLineTransclusions(line) {
-  const text = String(line || "");
-  const targets = findTransclusionToggleTargets(text);
-  if (targets.length === 0) {
-    return {
-      line: text,
-      targets,
-      changes: [],
-      found: false,
-      changed: false,
-    };
-  }
-
-  const removeMarkers = targets.every((target) => target.transcluded);
-  const changes = targets
-    .filter((target) => removeMarkers || !target.transcluded)
-    .map((target) => ({
-      index: target.markerIndex,
-      deleteCount: removeMarkers ? 1 : 0,
-      insertText: removeMarkers ? "" : "!",
-      delta: removeMarkers ? -1 : 1,
-    }));
-
-  return {
-    line: applyTransclusionChanges(text, changes),
-    targets,
-    changes,
-    found: true,
-    changed: changes.length > 0,
-  };
-}
-
-function getTransclusionToggleChanges(targets, removeMarkers) {
-  return (Array.isArray(targets) ? targets : [])
-    .filter((target) => removeMarkers || !target.transcluded)
-    .map((target) => ({
-      index: target.markerIndex,
-      deleteCount: removeMarkers ? 1 : 0,
-      insertText: removeMarkers ? "" : "!",
-      delta: removeMarkers ? -1 : 1,
-    }));
-}
-
-function toggleLineRangeTransclusions(lines, startLine, endLine) {
-  const sourceLines = Array.isArray(lines) ? lines : [];
-  const firstLine = Math.max(
-    0,
-    Math.floor(numericOrDefault(startLine, 0)),
-  );
-  const lastLine = Math.min(
-    Math.max(firstLine, Math.floor(numericOrDefault(endLine, firstLine))),
-    Math.max(sourceLines.length - 1, 0),
-  );
-  const lineTargets = [];
-
-  for (let line = firstLine; line <= lastLine; line += 1) {
-    const lineText = String(sourceLines[line] || "");
-    const targets = findTransclusionToggleTargets(lineText);
-    if (targets.length > 0) {
-      lineTargets.push({ line, lineText, targets });
-    }
-  }
-
-  if (lineTargets.length === 0) {
-    return {
-      found: false,
-      changed: false,
-      removeMarkers: false,
-      lineTargets,
-      changesByLine: [],
-    };
-  }
-
-  const changesByLine = lineTargets
-    .map((entry) => {
-      const removeMarkers = entry.targets.every((target) => target.transcluded);
-      const changes = getTransclusionToggleChanges(entry.targets, removeMarkers);
-      return {
-        ...entry,
-        changes,
-        nextLineText:
-          changes.length > 0
-            ? applyTransclusionChanges(entry.lineText, changes)
-            : entry.lineText,
-      };
-    })
-    .filter((entry) => entry.changes.length > 0);
-
-  return {
-    found: true,
-    changed: changesByLine.length > 0,
-    removeMarkers: null,
-    lineTargets,
-    changesByLine,
-  };
-}
-
-
 function findTaskLineByBlockId(lines, blockId) {
   const sourceLines = Array.isArray(lines) ? lines : [];
   const content = sourceLines.join("\n");
@@ -777,42 +632,6 @@ function findTaskLineByBlockId(lines, blockId) {
     }
   }
   return null;
-}
-
-
-
-
-function applyTransclusionChanges(line, changes) {
-  return changes
-    .slice()
-    .sort((first, second) => second.index - first.index)
-    .reduce(
-      (nextLine, change) =>
-        nextLine.slice(0, change.index) +
-        change.insertText +
-        nextLine.slice(change.index + change.deleteCount),
-      line,
-    );
-}
-
-function adjustCursorChForTransclusionChanges(cursorCh, changes, newLineLength) {
-  const originalCh = Math.max(
-    Math.floor(numericOrDefault(cursorCh, 0)),
-    0,
-  );
-  const adjustedCh = changes.reduce((ch, change) => {
-    if (change.delta > 0 && change.index <= originalCh) {
-      return ch + change.delta;
-    }
-
-    if (change.delta < 0 && change.index < originalCh) {
-      return ch + change.delta;
-    }
-
-    return ch;
-  }, originalCh);
-
-  return Math.min(Math.max(adjustedCh, 0), Math.max(newLineLength, 0));
 }
 
 // Footer keyboard hints. Each entry pairs styled keycaps with a short label.

@@ -265,7 +265,6 @@ test("move task command keeps Ctrl+Shift+M binding and calls the combined dispat
   plugin.registerEvent = () => {};
   plugin.registerVimMappingsWhenReady = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerClearSearchHighlightInputListeners = () => {};

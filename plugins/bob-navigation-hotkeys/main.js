@@ -30223,54 +30223,6 @@ function replaceEditorLine(cm, line, oldLineText, newLineText) {
   );
   return true;
 }
-
-function positionsEqual(left, right) {
-  const normalizedLeft = normalizePosition(left);
-  const normalizedRight = normalizePosition(right);
-  return Boolean(
-    normalizedLeft &&
-      normalizedRight &&
-      normalizedLeft.line === normalizedRight.line &&
-      normalizedLeft.ch === normalizedRight.ch,
-  );
-}
-
-function normalizeTransclusionCommitCursorOptions(options) {
-  const directCursor = normalizePosition(options);
-  if (directCursor) {
-    return {
-      invocationCursor: null,
-      finalCursor: directCursor,
-    };
-  }
-
-  if (!options || typeof options !== "object") {
-    return {
-      invocationCursor: null,
-      finalCursor: null,
-    };
-  }
-
-  return {
-    invocationCursor: normalizePosition(options.invocationCursor),
-    finalCursor: normalizePosition(options.finalCursor),
-  };
-}
-
-function getTransclusionCommitFinalCursor(cm, options) {
-  if (!options || !options.finalCursor) {
-    return null;
-  }
-
-  if (!options.invocationCursor) {
-    return options.finalCursor;
-  }
-
-  return positionsEqual(getEditorCursor(cm), options.invocationCursor)
-    ? options.finalCursor
-    : null;
-}
-
 // ---- src/180-editor-transactions.js ----
 function applyEditorLineChanges(cm, originalLines, nextLines, finalCursor = null, annotation = null) {
   if (
@@ -30689,53 +30641,6 @@ function scheduleDashTasksScrollAssert(plugin, targetLine, options = {}) {
   return true;
 }
 
-function findTransclusionToggleTargets(line) {
-  const text = String(line || "");
-  // A Depends-On line is never a transclusion target: `!` is refused there
-  // and dependencies are edited through Ctrl+Shift+P instead
-  // (`docs/task-dependencies.md` §7). A BLOCKS line is a generated mirror
-  // (Rule 8, MC5): `!` is refused there too. (BK20: each parser returns
-  // not-a-line for the other's line, so both checks are needed.)
-  if (parseDependencyLine(text, {}).verdict !== "not-a-line") {
-    return [];
-  }
-  if (parseBlocksLine(text, {}).verdict !== "not-a-line") {
-    return [];
-  }
-  if (isManagedMovedLine(text)) {
-    return [];
-  }
-  if (isTaskRelationLine(text)) {
-    return [];
-  }
-  const targets = [];
-  let index = 0;
-
-  while (index < text.length) {
-    const target = parseTransclusionToggleTargetAt(text, index);
-    if (target) {
-      const struck =
-        text.slice(target.markerIndex - 2, target.markerIndex) === "~~" &&
-        text.slice(target.endIndex, target.endIndex + 2) === "~~";
-      if (!struck) {
-        targets.push(target);
-      }
-      index = target.endIndex;
-      continue;
-    }
-
-    const bracketEndIndex = findNonWikiBracketGroupEnd(text, index);
-    if (bracketEndIndex !== -1) {
-      index = bracketEndIndex + 1;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  return targets;
-}
-
 function parseTransclusionToggleTargetAt(line, index) {
   if (line.startsWith("![[", index)) {
     const wikiLink = parseTransclusionWikiLinkAt(line, index + 1);
@@ -30936,104 +30841,6 @@ function hasMarkdownDestination(destination) {
   return true;
 }
 
-function toggleLineTransclusions(line) {
-  const text = String(line || "");
-  const targets = findTransclusionToggleTargets(text);
-  if (targets.length === 0) {
-    return {
-      line: text,
-      targets,
-      changes: [],
-      found: false,
-      changed: false,
-    };
-  }
-
-  const removeMarkers = targets.every((target) => target.transcluded);
-  const changes = targets
-    .filter((target) => removeMarkers || !target.transcluded)
-    .map((target) => ({
-      index: target.markerIndex,
-      deleteCount: removeMarkers ? 1 : 0,
-      insertText: removeMarkers ? "" : "!",
-      delta: removeMarkers ? -1 : 1,
-    }));
-
-  return {
-    line: applyTransclusionChanges(text, changes),
-    targets,
-    changes,
-    found: true,
-    changed: changes.length > 0,
-  };
-}
-
-function getTransclusionToggleChanges(targets, removeMarkers) {
-  return (Array.isArray(targets) ? targets : [])
-    .filter((target) => removeMarkers || !target.transcluded)
-    .map((target) => ({
-      index: target.markerIndex,
-      deleteCount: removeMarkers ? 1 : 0,
-      insertText: removeMarkers ? "" : "!",
-      delta: removeMarkers ? -1 : 1,
-    }));
-}
-
-function toggleLineRangeTransclusions(lines, startLine, endLine) {
-  const sourceLines = Array.isArray(lines) ? lines : [];
-  const firstLine = Math.max(
-    0,
-    Math.floor(numericOrDefault(startLine, 0)),
-  );
-  const lastLine = Math.min(
-    Math.max(firstLine, Math.floor(numericOrDefault(endLine, firstLine))),
-    Math.max(sourceLines.length - 1, 0),
-  );
-  const lineTargets = [];
-
-  for (let line = firstLine; line <= lastLine; line += 1) {
-    const lineText = String(sourceLines[line] || "");
-    const targets = findTransclusionToggleTargets(lineText);
-    if (targets.length > 0) {
-      lineTargets.push({ line, lineText, targets });
-    }
-  }
-
-  if (lineTargets.length === 0) {
-    return {
-      found: false,
-      changed: false,
-      removeMarkers: false,
-      lineTargets,
-      changesByLine: [],
-    };
-  }
-
-  const changesByLine = lineTargets
-    .map((entry) => {
-      const removeMarkers = entry.targets.every((target) => target.transcluded);
-      const changes = getTransclusionToggleChanges(entry.targets, removeMarkers);
-      return {
-        ...entry,
-        changes,
-        nextLineText:
-          changes.length > 0
-            ? applyTransclusionChanges(entry.lineText, changes)
-            : entry.lineText,
-      };
-    })
-    .filter((entry) => entry.changes.length > 0);
-
-  return {
-    found: true,
-    changed: changesByLine.length > 0,
-    removeMarkers: null,
-    lineTargets,
-    changesByLine,
-  };
-}
-
-
 function findTaskLineByBlockId(lines, blockId) {
   const sourceLines = Array.isArray(lines) ? lines : [];
   const content = sourceLines.join("\n");
@@ -31051,42 +30858,6 @@ function findTaskLineByBlockId(lines, blockId) {
     }
   }
   return null;
-}
-
-
-
-
-function applyTransclusionChanges(line, changes) {
-  return changes
-    .slice()
-    .sort((first, second) => second.index - first.index)
-    .reduce(
-      (nextLine, change) =>
-        nextLine.slice(0, change.index) +
-        change.insertText +
-        nextLine.slice(change.index + change.deleteCount),
-      line,
-    );
-}
-
-function adjustCursorChForTransclusionChanges(cursorCh, changes, newLineLength) {
-  const originalCh = Math.max(
-    Math.floor(numericOrDefault(cursorCh, 0)),
-    0,
-  );
-  const adjustedCh = changes.reduce((ch, change) => {
-    if (change.delta > 0 && change.index <= originalCh) {
-      return ch + change.delta;
-    }
-
-    if (change.delta < 0 && change.index < originalCh) {
-      return ch + change.delta;
-    }
-
-    return ch;
-  }, originalCh);
-
-  return Math.min(Math.max(adjustedCh, 0), Math.max(newLineLength, 0));
 }
 
 // Footer keyboard hints. Each entry pairs styled keycaps with a short label.
@@ -31522,7 +31293,6 @@ const NAV_TASK_SETTLE_FLUSH_ROUTES = Object.freeze({
     "handleOpenTaskJumpPhysicalKeydown",
     "handleCountedBulletPropertyPhysicalKeydown",
     "handleCountedLaneTogglePhysicalKeydown",
-    "handleCountedTransclusionTogglePhysicalKeydown",
     "handleCountedTaskMovePhysicalKeydown",
     "handleReviewRefreshPhysicalKeydown",
     "handleTaskSplitPhysicalKeydown",
@@ -106973,12 +106743,6 @@ class BobNavigationHotkeysPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "toggle-line-transclusions",
-      name: "Toggle line transclusions",
-      editorCallback: (editor) => this.toggleCurrentLineTransclusions(editor),
-    });
-
-    this.addCommand({
       id: "set-bullet-property",
       name: "Task card (set properties)",
       editorCallback: (editor) => this.openBulletPropertyPicker(editor),
@@ -107474,7 +107238,6 @@ class BobNavigationHotkeysPlugin extends Plugin {
     }
     this.registerOpenTaskJumpInputListeners();
     this.registerReviewRefreshInputListeners();
-    this.registerCountedTransclusionToggleInputListeners();
     this.registerCountedBulletPropertyInputListeners();
     this.registerCountedTaskMoveInputListeners();
     this.registerTaskSplitCommand();
@@ -107647,48 +107410,6 @@ class BobNavigationHotkeysPlugin extends Plugin {
 // ---- src/500-plugin-transclusion-and-link-picker.js ----
 class BobNavigationHotkeysTransclusionLinkMixin {
 
-  // Pure transclusion toggle (`docs/task-dependencies.md` §7): `!` only adds
-  // or removes embed markers. It never writes `[dependsOn::]`, ids, or
-  // statuses — dependencies are edited through Ctrl+Shift+P.
-  async applyDependencyAwareTransclusionChanges(
-    cm,
-    changesByLine,
-    cursorOptions = null,
-  ) {
-    if (!cm || typeof cm.getValue !== "function") {
-      return false;
-    }
-    const commitCursorOptions =
-      normalizeTransclusionCommitCursorOptions(cursorOptions);
-    const originalContent = String(cm.getValue() || "");
-    const originalLines = originalContent.split(/\r?\n/);
-    const nextLines = originalLines.slice();
-    for (const change of changesByLine) {
-      const line = change && change.line;
-      const nextLineText = change && change.nextLineText;
-      if (
-        !Number.isInteger(line) ||
-        line < 0 ||
-        line >= nextLines.length ||
-        typeof nextLineText !== "string" ||
-        nextLineText.includes("\n")
-      ) {
-        return false;
-      }
-      nextLines[line] = nextLineText;
-    }
-    if (String(cm.getValue() || "") !== originalContent) {
-      return false;
-    }
-    return applyEditorLineChanges(
-      cm,
-      originalLines,
-      nextLines,
-      getTransclusionCommitFinalCursor(cm, commitCursorOptions),
-    );
-  }
-
-
   getOpenMarkdownEditorForPath(filePath) {
     if (!this.app.workspace) return null;
     const active = this.getActiveMarkdownView();
@@ -107838,162 +107559,6 @@ class BobNavigationHotkeysTransclusionLinkMixin {
       return false;
     }
   }
-
-  async toggleCurrentLineTransclusions(cm) {
-    const cursor = getEditorCursor(cm);
-    if (!cursor) {
-      new Notice("No active markdown editor");
-      return false;
-    }
-
-    const lineText = getEditorLine(cm, cursor.line);
-    if (lineText === null) {
-      new Notice("No active markdown editor");
-      return false;
-    }
-
-    if (parseDependencyLine(lineText, {}).verdict !== "not-a-line") {
-      new Notice("⛓ Dependencies use plain links — edit them with Ctrl+Shift+P");
-      return false;
-    }
-
-    if (parseBlocksLine(lineText, {}).verdict !== "not-a-line") {
-      new Notice(BLOCKS_GENERATED_LINE_NOTICE);
-      return false;
-    }
-
-    if (isManagedMovedLine(lineText)) {
-      new Notice(MOVED_LINE_NOTICE);
-      return false;
-    }
-
-    const result = toggleLineTransclusions(lineText);
-    if (!result.found) {
-      new Notice("No links found on current line");
-      return false;
-    }
-
-    if (!result.changed) {
-      return false;
-    }
-    const nextCh = adjustCursorChForTransclusionChanges(
-      cursor.ch,
-      result.changes,
-      result.line.length,
-    );
-    const applied = await this.applyDependencyAwareTransclusionChanges(
-      cm,
-      [{ line: cursor.line, nextLineText: result.line }],
-      {
-        invocationCursor: cursor,
-        finalCursor: { line: cursor.line, ch: nextCh },
-      },
-    );
-    if (!applied) {
-      return false;
-    }
-
-    return true;
-  }
-
-  async toggleCountedLineTransclusions(editor, cursor, repeat) {
-    const normalizedCursor = normalizePosition(cursor);
-    if (!normalizedCursor || !editor) {
-      return false;
-    }
-
-    const firstLine = getEditorFirstLine(editor);
-    const lastLine = getEditorLastLine(editor);
-    if (lastLine === null) {
-      return false;
-    }
-
-    const startLine = Math.max(
-      firstLine === null ? 0 : firstLine,
-      Math.min(normalizedCursor.line, lastLine),
-    );
-    const endLine = Math.min(startLine + Math.max(0, repeat), lastLine);
-    const lines = [];
-
-    for (let line = startLine; line <= endLine; line += 1) {
-      const lineText = getEditorLine(editor, line);
-      lines[line] = lineText === null ? "" : lineText;
-    }
-
-    // Counted `N!` never toggles a Depends-On line: like bare `!` it is
-    // refused with a notice pointing to Ctrl+Shift+P
-    // (`docs/task-dependencies.md` §8). Other lines in the range still
-    // toggle; the notice reports the skipped Depends-On lines.
-    let skippedDependencyLine = false;
-    let skippedBlocksLine = false;
-    let skippedMovedLine = false;
-    for (let line = startLine; line <= endLine; line += 1) {
-      const lineText = String(lines[line] || "");
-      if (parseDependencyLine(lineText, {}).verdict !== "not-a-line") {
-        skippedDependencyLine = true;
-      }
-      if (parseBlocksLine(lineText, {}).verdict !== "not-a-line") {
-        skippedBlocksLine = true;
-      }
-      if (isManagedMovedLine(lineText)) {
-        skippedMovedLine = true;
-      }
-    }
-    const result = toggleLineRangeTransclusions(lines, startLine, endLine);
-    if (!result.found || !result.changed) {
-      if (skippedDependencyLine) {
-        new Notice(
-          "⛓ Dependencies use plain links — edit them with Ctrl+Shift+P",
-        );
-      }
-      if (skippedBlocksLine) {
-        new Notice(BLOCKS_GENERATED_LINE_NOTICE);
-      }
-      if (skippedMovedLine) {
-        new Notice(MOVED_LINE_NOTICE);
-      }
-      return false;
-    }
-
-    const activeChange = result.changesByLine.find(
-      (change) => change.line === startLine,
-    );
-    const nextActiveLine =
-      activeChange && typeof activeChange.nextLineText === "string"
-        ? activeChange.nextLineText
-        : getEditorLine(editor, startLine) || "";
-    const nextCh = activeChange
-      ? adjustCursorChForTransclusionChanges(
-          normalizedCursor.ch,
-          activeChange.changes,
-          nextActiveLine.length,
-        )
-      : Math.min(Math.max(normalizedCursor.ch, 0), nextActiveLine.length);
-
-    if (
-      !(await this.applyDependencyAwareTransclusionChanges(
-        editor,
-        result.changesByLine,
-        {
-          invocationCursor: normalizedCursor,
-          finalCursor: { line: startLine, ch: nextCh },
-        },
-      ))
-    ) {
-      return false;
-    }
-
-    if (skippedDependencyLine) {
-      new Notice(
-        "⛓ Dependencies use plain links — edit them with Ctrl+Shift+P",
-      );
-    }
-    if (skippedBlocksLine) {
-      new Notice(BLOCKS_GENERATED_LINE_NOTICE);
-    }
-    return true;
-  }
-
 
   // Read one note's current content for link-picker resolution and planning:
   // the live open editor first, then any open buffer, then the vault. Null
@@ -133387,31 +132952,6 @@ class BobNavigationHotkeysJumpKeyMixin {
     }
   }
 
-  registerCountedTransclusionToggleInputListeners() {
-    this.handledCountedTransclusionToggleEvents = new WeakSet();
-
-    const keydownHandler = (event) =>
-      this.handleCountedTransclusionTogglePhysicalKeydown(event);
-
-    const targets = [];
-    if (typeof window !== "undefined") {
-      targets.push(window);
-    }
-    if (typeof document !== "undefined" && document !== window) {
-      targets.push(document);
-    }
-
-    for (const target of targets) {
-      if (!target || typeof target.addEventListener !== "function") {
-        continue;
-      }
-      target.addEventListener("keydown", keydownHandler, true);
-      this.register(() => {
-        target.removeEventListener("keydown", keydownHandler, true);
-      });
-    }
-  }
-
   registerCountedBulletPropertyInputListeners() {
     this.handledCountedBulletPropertyEvents = new WeakSet();
 
@@ -133598,78 +133138,6 @@ class BobNavigationHotkeysJumpKeyMixin {
       event.altKey &&
       !event.metaKey &&
       (event.code === "KeyN" || event.key === "n" || event.key === "N"),
-    );
-  }
-
-  handleCountedTransclusionTogglePhysicalKeydown(event) {
-    if (event && event.repeat) {
-      return false;
-    }
-    if (!this.isCountedTransclusionToggleKeydown(event)) {
-      return false;
-    }
-
-    if (
-      this.handledCountedTransclusionToggleEvents &&
-      this.handledCountedTransclusionToggleEvents.has(event)
-    ) {
-      return false;
-    }
-
-    const view = this.getFocusedMarkdownEditorView(event);
-    if (!view || !this.isVimNormalModeEditor(view.editor, view)) {
-      return false;
-    }
-
-    this.flushPendingNavSettles();
-    const cm = this.resolveVimCodeMirror(view.editor, view);
-    const pendingRepeat = getPendingVimRepeat(cm);
-
-    const cursor = getEditorCursor(view.editor);
-    if (!cursor) {
-      return false;
-    }
-
-    const activeLineText = getEditorLine(view.editor, cursor.line);
-    if (
-      activeLineText === null ||
-      findTransclusionToggleTargets(activeLineText).length === 0
-    ) {
-      return false;
-    }
-
-    if (this.handledCountedTransclusionToggleEvents) {
-      this.handledCountedTransclusionToggleEvents.add(event);
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    if (typeof event.stopImmediatePropagation === "function") {
-      event.stopImmediatePropagation();
-    }
-
-    resetPendingVimInputState(
-      cm,
-      pendingRepeat.explicit
-        ? "counted-transclusion-toggle"
-        : "transclusion-toggle",
-    );
-    return pendingRepeat.explicit
-      ? this.toggleCountedLineTransclusions(
-          view.editor,
-          cursor,
-          pendingRepeat.repeat,
-        )
-      : this.toggleCurrentLineTransclusions(view.editor);
-  }
-
-  isCountedTransclusionToggleKeydown(event) {
-    return (
-      !!event &&
-      event.key === "!" &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.metaKey
     );
   }
 
@@ -162978,12 +162446,8 @@ module.exports.helpers = {
   replaceEditorLine,
   replaceEditorContent,
   setEditorCursorSafely,
-  findTransclusionToggleTargets,
-  toggleLineTransclusions,
-  toggleLineRangeTransclusions,
   findTaskLineByBlockId,
   findAnyLineByBlockId,
-  adjustCursorChForTransclusionChanges,
   deferToNextFrame,
   cancelDeferred,
   getBulletPropertyConfigPath,

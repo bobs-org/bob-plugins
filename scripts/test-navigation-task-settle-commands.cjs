@@ -149,7 +149,7 @@ test("vim defineAction wrappers flush before the action runs", () => {
 
 test("physical-key inventory names the acting handlers and skips every keydown", () => {
   const routes = helpers.NAV_TASK_SETTLE_FLUSH_ROUTES;
-  assert.equal(routes.physical.length, 8);
+  assert.equal(routes.physical.length, 7);
   assert.ok(routes.skipped.includes("arbitrary typing / every keydown"));
   assert.ok(routes.skipped.includes("checkCallback when checking === true"));
 });

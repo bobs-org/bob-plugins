@@ -1756,7 +1756,6 @@ test("onload registers first/last commands routed to the shared jump", () => {
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};
@@ -1848,7 +1847,6 @@ test("registered next-due-task callback reads the pending Vim prefix", async () 
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};

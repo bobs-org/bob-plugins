@@ -222,12 +222,6 @@ class BobNavigationHotkeysPlugin extends Plugin {
     });
 
     this.addCommand({
-      id: "toggle-line-transclusions",
-      name: "Toggle line transclusions",
-      editorCallback: (editor) => this.toggleCurrentLineTransclusions(editor),
-    });
-
-    this.addCommand({
       id: "set-bullet-property",
       name: "Task card (set properties)",
       editorCallback: (editor) => this.openBulletPropertyPicker(editor),
@@ -723,7 +717,6 @@ class BobNavigationHotkeysPlugin extends Plugin {
     }
     this.registerOpenTaskJumpInputListeners();
     this.registerReviewRefreshInputListeners();
-    this.registerCountedTransclusionToggleInputListeners();
     this.registerCountedBulletPropertyInputListeners();
     this.registerCountedTaskMoveInputListeners();
     this.registerTaskSplitCommand();

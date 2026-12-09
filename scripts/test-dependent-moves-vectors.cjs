@@ -56,7 +56,6 @@ test("MOVED rows are excluded from Task Link, relation mention, and dependency i
   }
   assert.equal(nav.isManagedDependencyLine(accepted), true);
   assert.equal(nav.isManagedDependencyLine(malformed), true);
-  assert.deepEqual(nav.findTransclusionToggleTargets(accepted), []);
   assert.equal(cycler.isTaskLinkExclusionLine(accepted), true);
   assert.equal(cycler.isTaskLinkExclusionLine(malformed), true);
   assert.equal(cycler.parseSuccessorLiveLink(accepted), null);

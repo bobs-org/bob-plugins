@@ -227,7 +227,6 @@ function createMountedPlugin({ storage = new Map(), withStatusBar = true } = {})
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};
@@ -584,7 +583,6 @@ test("mousedown on a letter keeps editor focus and registerDomEvent is preferred
   pluginWithRegister.registerVimJumpHistoryVaultEvents = () => {};
   pluginWithRegister.registerOpenTaskJumpInputListeners = () => {};
   pluginWithRegister.registerReviewRefreshInputListeners = () => {};
-  pluginWithRegister.registerCountedTransclusionToggleInputListeners = () => {};
   pluginWithRegister.registerCountedBulletPropertyInputListeners = () => {};
   pluginWithRegister.registerCountedTaskMoveInputListeners = () => {};
   pluginWithRegister.registerCountedLaneToggleInputListeners = () => {};

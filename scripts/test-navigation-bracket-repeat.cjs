@@ -70,7 +70,6 @@ function createLoadedPlugin({ storage = new Map() } = {}) {
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};
@@ -614,7 +613,6 @@ function createDoorbellPlugin({ storage = new Map(), trigger = null } = {}) {
   plugin.registerVimJumpHistoryVaultEvents = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
   plugin.registerReviewRefreshInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerCountedLaneToggleInputListeners = () => {};

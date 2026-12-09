@@ -432,31 +432,6 @@ class BobNavigationHotkeysJumpKeyMixin {
     }
   }
 
-  registerCountedTransclusionToggleInputListeners() {
-    this.handledCountedTransclusionToggleEvents = new WeakSet();
-
-    const keydownHandler = (event) =>
-      this.handleCountedTransclusionTogglePhysicalKeydown(event);
-
-    const targets = [];
-    if (typeof window !== "undefined") {
-      targets.push(window);
-    }
-    if (typeof document !== "undefined" && document !== window) {
-      targets.push(document);
-    }
-
-    for (const target of targets) {
-      if (!target || typeof target.addEventListener !== "function") {
-        continue;
-      }
-      target.addEventListener("keydown", keydownHandler, true);
-      this.register(() => {
-        target.removeEventListener("keydown", keydownHandler, true);
-      });
-    }
-  }
-
   registerCountedBulletPropertyInputListeners() {
     this.handledCountedBulletPropertyEvents = new WeakSet();
 
@@ -643,78 +618,6 @@ class BobNavigationHotkeysJumpKeyMixin {
       event.altKey &&
       !event.metaKey &&
       (event.code === "KeyN" || event.key === "n" || event.key === "N"),
-    );
-  }
-
-  handleCountedTransclusionTogglePhysicalKeydown(event) {
-    if (event && event.repeat) {
-      return false;
-    }
-    if (!this.isCountedTransclusionToggleKeydown(event)) {
-      return false;
-    }
-
-    if (
-      this.handledCountedTransclusionToggleEvents &&
-      this.handledCountedTransclusionToggleEvents.has(event)
-    ) {
-      return false;
-    }
-
-    const view = this.getFocusedMarkdownEditorView(event);
-    if (!view || !this.isVimNormalModeEditor(view.editor, view)) {
-      return false;
-    }
-
-    this.flushPendingNavSettles();
-    const cm = this.resolveVimCodeMirror(view.editor, view);
-    const pendingRepeat = getPendingVimRepeat(cm);
-
-    const cursor = getEditorCursor(view.editor);
-    if (!cursor) {
-      return false;
-    }
-
-    const activeLineText = getEditorLine(view.editor, cursor.line);
-    if (
-      activeLineText === null ||
-      findTransclusionToggleTargets(activeLineText).length === 0
-    ) {
-      return false;
-    }
-
-    if (this.handledCountedTransclusionToggleEvents) {
-      this.handledCountedTransclusionToggleEvents.add(event);
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    if (typeof event.stopImmediatePropagation === "function") {
-      event.stopImmediatePropagation();
-    }
-
-    resetPendingVimInputState(
-      cm,
-      pendingRepeat.explicit
-        ? "counted-transclusion-toggle"
-        : "transclusion-toggle",
-    );
-    return pendingRepeat.explicit
-      ? this.toggleCountedLineTransclusions(
-          view.editor,
-          cursor,
-          pendingRepeat.repeat,
-        )
-      : this.toggleCurrentLineTransclusions(view.editor);
-  }
-
-  isCountedTransclusionToggleKeydown(event) {
-    return (
-      !!event &&
-      event.key === "!" &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.metaKey
     );
   }
 

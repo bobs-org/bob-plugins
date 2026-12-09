@@ -376,57 +376,6 @@ test("counted Ctrl+D clears every targeted task in one transaction with one noti
   assert.match(notices.at(-1), /Cleared dependencies from 2 tasks/);
 });
 
-test("counted N! refuses Depends-On lines with the Ctrl+Shift+P notice", async () => {
-  const editor = new TransactionEditor(
-    [
-      "- [ ] #task P ^p",
-      "  - ⛓️ **DEPENDS ON:** [[#^a]]",
-      "- [[One]]",
-    ].join("\n"),
-    { line: 1, ch: 0 },
-  );
-  const plugin = new NavigationHotkeysPlugin();
-  plugin.app = {
-    workspace: { getActiveFile: () => ({ path: "Here.md" }) },
-  };
-  notices.length = 0;
-  const result = await plugin.toggleCountedLineTransclusions(
-    editor,
-    { line: 1, ch: 0 },
-    1,
-  );
-  assert.equal(result, true);
-  // The Depends-On line is untouched while the neighbouring link toggles.
-  assert.equal(
-    editor.getLine(1),
-    "  - ⛓️ **DEPENDS ON:** [[#^a]]",
-  );
-  assert.equal(editor.getLine(2), "- ![[One]]");
-  assert.match(notices.at(-1), /Dependencies use plain links/);
-});
-
-test("counted N! on only a Depends-On line refuses without writing", async () => {
-  const content = [
-    "- [ ] #task P ^p",
-    "  - ⛓️ **DEPENDS ON:** [[#^a]]",
-  ].join("\n");
-  const editor = new TransactionEditor(content, { line: 1, ch: 0 });
-  const plugin = new NavigationHotkeysPlugin();
-  plugin.app = {
-    workspace: { getActiveFile: () => ({ path: "Here.md" }) },
-  };
-  notices.length = 0;
-  const result = await plugin.toggleCountedLineTransclusions(
-    editor,
-    { line: 1, ch: 0 },
-    0,
-  );
-  assert.equal(result, false);
-  assert.equal(editor.getValue(), content);
-  assert.equal(editor.transactions.length, 0);
-  assert.match(notices.at(-1), /Dependencies use plain links/);
-});
-
 test("mirror fire drops the pass when the walk switches notes inside the debounce window", async () => {
   const aOld = [
     "- [ ] #task P ^p",

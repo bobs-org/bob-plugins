@@ -738,7 +738,6 @@ test("the registered command owns Alt+P and a Vim count is consumed once", () =>
   plugin.registerEvent = () => {};
   plugin.registerVimMappingsWhenReady = () => {};
   plugin.registerOpenTaskJumpInputListeners = () => {};
-  plugin.registerCountedTransclusionToggleInputListeners = () => {};
   plugin.registerCountedBulletPropertyInputListeners = () => {};
   plugin.registerCountedTaskMoveInputListeners = () => {};
   plugin.registerClearSearchHighlightInputListeners = () => {};

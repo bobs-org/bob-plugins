@@ -4836,9 +4836,11 @@ function buildPomodoroCompletionPlan(lines, section, pomodoroLine, options = {})
       edits.push({ type: "replaceLine", line, sourceLineText, lineText });
     }
   }
-  // Create a placeholder for carried links or the last entry. MEET continuations
-  // with an open entry below go after the last such entry; other closes keep the
-  // immediate slot. Worked-on links precede deferred links in source order.
+  // Create a placeholder only when links carry. Last-entry closes with
+  // nothing carried leave no empty stub; the cursor stays on the closed
+  // row. MEET continuations with an open entry below go after the last
+  // such entry; other closes keep the immediate slot. Worked-on links
+  // precede deferred links in source order.
   const copyableBulletLines = [
     ...sourceBullets.copyableTaskLinkBullets
       .slice()
@@ -4849,8 +4851,7 @@ function buildPomodoroCompletionPlan(lines, section, pomodoroLine, options = {})
       .sort((left, right) => left.line - right.line)
       .map((bullet) => bullet.destinationLineText),
   ];
-  const isLastPomodoro = nextPomodoroLine === null;
-  const shouldCreatePomodoro = copyableBulletLines.length > 0 || isLastPomodoro;
+  const shouldCreatePomodoro = copyableBulletLines.length > 0;
   const removedLineCountBefore = (line) =>
     [...movedSourceLines].filter((removedLine) => removedLine < line).length;
   const continuationName = options &&
@@ -4873,7 +4874,7 @@ function buildPomodoroCompletionPlan(lines, section, pomodoroLine, options = {})
   let copiedBulletLines = [];
   let cursorTargetLine = Number.isInteger(nextPomodoroLine)
     ? nextPomodoroLine - removedLineCountBefore(nextPomodoroLine)
-    : nextPomodoroLine;
+    : pomodoroLine;
 
   if (shouldCreatePomodoro) {
     createdPomodoro = true;
@@ -4884,9 +4885,7 @@ function buildPomodoroCompletionPlan(lines, section, pomodoroLine, options = {})
       line: insertLine,
       lines: [
         formatPomodoroPlaceholderLine(plannedCreatedPomodoroName),
-        ...(copiedBulletLines.length > 0
-          ? copiedBulletLines
-          : [EMPTY_POMODORO_SUB_BULLET_LINE]),
+        ...copiedBulletLines,
       ],
     });
     cursorTargetLine = continuationPlacement.placedLast

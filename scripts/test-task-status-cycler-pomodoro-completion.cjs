@@ -582,6 +582,40 @@ test("Pomodoro completion leaves mention history behind and does not continue", 
   );
 });
 
+test("Pomodoro completion leaves no empty stub on the last entry when nothing carries", () => {
+  const lines = [
+    "## Pomodoros",
+    "- [ ] (**1750-1755** [t:: 5m]) — PLAN",
+    "\t- Planned [[20261122#^rahway-station-ucpac]]!",
+  ];
+  const section = helpers.findPomodorosSectionInLines(lines);
+  const plan = helpers.buildPomodoroCompletionPlan(lines, section, 1);
+  assert.deepEqual(plan.copiedBulletLines, []);
+  assert.equal(plan.createdPomodoro, false);
+  assert.equal(plan.cursorTargetLine, 1);
+  assert.equal(
+    plan.edits.some((edit) => edit.type === "insertLines"),
+    false,
+  );
+
+  const editor = createTextEditor(lines.join("\n"), { line: 1, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.scheduleCenterEditorLineInView = () => {};
+  assert.equal(
+    plugin.applyPomodoroCompletionPlan(editor, plan, editor.getCursor()),
+    true,
+  );
+  assert.equal(
+    editor.getValue(),
+    [
+      "## Pomodoros",
+      "- [x] (**1750-1755** [t:: 5m]) — PLAN",
+      "\t- Planned [[20261122#^rahway-station-ucpac]]!",
+    ].join("\n"),
+  );
+  assert.deepEqual(editor.getCursor(), { line: 1, ch: 0 });
+});
+
 test("Pomodoro completion carries dedicated links and leaves mentions unmarked", () => {
   const lines = [
     "## Pomodoros",

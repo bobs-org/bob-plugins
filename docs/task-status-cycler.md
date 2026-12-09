@@ -45,8 +45,10 @@ copied or marked. Worked-on dedicated links carry above deferred
 `#`-marked links, each in source order; a closed named Pomodoro's name is
 narrowed to the types of worked Task Links, while the created Pomodoro sheds
 types with no carried links; labels and component order stay in place, and
-MEET keeps its calendar-owned name. The continuation carries the original
-name when the close has no typed links. Each Task Link
+MEET keeps its calendar-owned name. The continuation is created only when
+dedicated Task Links carry; a last-entry close with nothing to copy leaves
+no empty stub and keeps the cursor on the closed row. The continuation
+carries the original name when the close has no typed links. Each Task Link
 sub-bullet's sub-sub-bullets are copied as entries stamped with the local
 minute of the close, such as `*2026-08-26 14:32* — Read research notes`, into
 that link's task, under a tab-indented managed `🛠️ **WORK LOG**` child bullet

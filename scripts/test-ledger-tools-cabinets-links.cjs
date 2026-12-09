@@ -1,0 +1,556 @@
+// Focused tests for the derived record Links cabinet (bob-cli-wc.3):
+// provider gating, display projection, thresholds, hosting digests,
+// subscriptions, body/snippets/navigation, and the Walk footer.
+"use strict";
+
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const test = require("node:test");
+
+const originalLoad = Module._load;
+Module._load = function loadWithObsidianStubs(request, parent, isMain) {
+  if (request === "obsidian") {
+    return {
+      MarkdownView: class {},
+      Notice: class {},
+      Platform: { isDesktopApp: true },
+      Plugin: class {},
+      normalizePath: (value) => value,
+    };
+  }
+  if (request === "@codemirror/state") return { Prec: { highest: (value) => value } };
+  if (request === "@codemirror/view") return { EditorView: {}, keymap: { of: (value) => value } };
+  return originalLoad.call(this, request, parent, isMain);
+};
+const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
+const { helpers: H } = LedgerToolsPlugin;
+Module._load = originalLoad;
+
+const {
+  CABINET_LINKS_KIND,
+  PROPERTY_CARD_CABINET_KINDS,
+  cabinetLinksAppliesFor,
+  cabinetLinksPaintKeyFor,
+  cabinetLinksProjectionFor,
+  cabinetLinksSetReveal,
+  cabinetLinksRevealFor,
+  cabinetLinksBuildBody,
+  cabinetLinksEnsureSubscription,
+  cabinetLinksReleaseSubscription,
+  cabinetLinksReleaseAllForPlugin,
+  cabinetLinksSyncRecordSubscriptions,
+  cabinetLinksHandleBuilt,
+  cabinetLinksResetForTests,
+  cabinetLinksRegisterProvider,
+  linksWalkerFooterRecordWalk,
+  linksWalkerFooterView,
+  propertyCardCabinetNumbering,
+  propertyCardCabinetIsOpen,
+  propertyCardCabinetSetOpen,
+  propertyCardCabinetRegisterMount,
+  propertyCardCabinetRequestRepaint,
+  propertyCardCabinetProvidersResetForTests,
+  propertyCardCabinetStateResetForTests,
+  propertyCardFootRegisterMount,
+  propertyCardFootReleasePath,
+  propertyCardFootResetAll,
+  recordLinkIndexResetForTests,
+  resetPropertyCardCabinetDefaultsCache,
+} = H;
+
+assert.ok(typeof cabinetLinksAppliesFor === "function", "links helpers are exported");
+
+function resetAll() {
+  propertyCardCabinetProvidersResetForTests();
+  propertyCardCabinetStateResetForTests();
+  propertyCardFootResetAll();
+  recordLinkIndexResetForTests();
+  resetPropertyCardCabinetDefaultsCache();
+  cabinetLinksResetForTests();
+}
+
+function link(target, line, ch = 0, displayText = "", original = "") {
+  const raw = original || "[[" + target + (displayText ? "|" + displayText : "") + "]]";
+  const end = { line, col: ch + raw.length };
+  return { link: target, displayText, original: raw, position: { start: { line, col: ch }, end } };
+}
+
+function linksWorld() {
+  const files = new Map();
+  const caches = new Map();
+  const reads = new Map();
+  let bodyReads = 0;
+  const sources = new Map();
+  const frontmatter = (title, extra = {}) => ({
+    type: "[[record]]", parent: "[[eat]]", title, status: "open", created: "2026-12-01", ...extra,
+  });
+  const add = (path, fm, cache = {}) => {
+    files.set(path, { path, extension: "md" });
+    caches.set(path, { frontmatter: fm, links: [], embeds: [], frontmatterLinks: [], tags: [], listItems: [], sections: [], ...cache });
+  };
+  add("eat.md", { type: "[[album]]", title: "Eat" });
+  const walkA = [link("eat/c", 0, 0, "‹ Charlie"), link("eat", 0, 0, "↑ Eat"), link("eat/b", 0, 0, "Bravo ›")];
+  walkA[1].position.start.col = walkA[0].position.end.col + 3;
+  walkA[1].position.end.col = walkA[1].position.start.col + walkA[1].original.length;
+  walkA[2].position.start.col = walkA[1].position.end.col + 3;
+  walkA[2].position.end.col = walkA[2].position.start.col + walkA[2].original.length;
+  add("eat/a.md", frontmatter("Alpha"), {
+    links: [
+      ...walkA,
+      link("eat/b", 4, 2),
+      link("eat/b", 5, 2),
+      link("eat/c", 6, 0),
+      link("eat/d", 9, 6),
+      link("eat/missing", 12, 2),
+    ],
+    tags: [{ tag: "#hide", position: { start: { line: 7, col: 4 }, end: { line: 7, col: 9 } } }],
+    listItems: [
+      { task: "", parent: -1, position: { start: { line: 7, col: 0 }, end: { line: 9, col: 16 } } },
+      { task: "", parent: 0, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 18 } } },
+      { task: "", parent: 0, position: { start: { line: 9, col: 2 }, end: { line: 9, col: 18 } } },
+    ],
+    sections: [{ type: "paragraph", position: { start: { line: 0, col: 0 }, end: { line: 0, col: walkA[2].position.end.col } } }],
+  });
+  add("eat/b.md", frontmatter("Bravo", { status: "done" }), { links: [link("eat/a", 4, 2)] });
+  add("eat/c.md", frontmatter("Charlie"), {});
+  add("eat/d.md", frontmatter("Delta"), {});
+  add("eat/e.md", frontmatter("Echo"), { links: [link("eat/ghost", 3, 0)] });
+  add("quiet.md", { type: "[[album]]", title: "Quiet" });
+  add("quiet/only.md", { type: "[[record]]", parent: "[[quiet]]", title: "Only" });
+  sources.set("eat/a.md", [
+    "## Notes",
+    "- **2026-12-01 08:30** See [[eat/b|Bravo]] and keep snake_case.",
+    "- plain line",
+    "- plain line",
+    "- cross ref [[eat/b]] here",
+    "- second [[eat/b]] mention",
+    "- plain line",
+    "- hidden root #hide",
+    "  - hidden [[eat/c]] mention",
+    "  - hidden [[eat/d]] mention",
+    "- plain line",
+    "- plain line",
+    "- points at [[eat/missing]]",
+  ].join("\n"));
+  sources.set("eat/b.md", ["## Notes", "- plain", "- plain", "- plain", "- back to [[eat/a]]"].join("\n"));
+  const metaHandlers = new Map();
+  const vaultHandlers = new Map();
+  const on = (table) => (event, callback) => {
+    const rows = table.get(event) || [];
+    rows.push(callback);
+    table.set(event, rows);
+    return { event, callback };
+  };
+  const fire = (table, event, ...args) => { for (const callback of table.get(event) || []) callback(...args); };
+  const resolve = (raw, sourcePath) => {
+    const target = String(raw || "").split("|", 1)[0].split("#", 1)[0].split("^", 1)[0].replace(/\.md$/i, "");
+    const dir = String(sourcePath || "").split("/").slice(0, -1).join("/");
+    const candidates = target.includes("/") ? [target, target + ".md"] : [`${dir}/${target}.md`, `${target}.md`];
+    for (const candidate of candidates) if (files.has(candidate)) return files.get(candidate);
+    return null;
+  };
+  const metadataCache = {
+    resolvedLinks: {},
+    unresolvedLinks: {},
+    getFileCache(file) {
+      const path = file?.path || "";
+      reads.set(path, (reads.get(path) || 0) + 1);
+      return caches.get(path) || null;
+    },
+    getFirstLinkpathDest: resolve,
+    on: on(metaHandlers),
+  };
+  const vault = {
+    getAbstractFileByPath: (path) => files.get(path) || null,
+    getMarkdownFiles: () => [...files.values()],
+    cachedRead: async (file) => { bodyReads += 1; return sources.get(file?.path || "") || ""; },
+    on: on(vaultHandlers),
+  };
+  return {
+    app: { vault, metadataCache },
+    files, caches, reads, sources,
+    get bodyReads() { return bodyReads; },
+    fireMetadata: (event, file) => fire(metaHandlers, event, file),
+    setCache: (path, spec) => caches.set(path, spec),
+  };
+}
+
+function pluginFor(world) {
+  return { app: world.app, registerEvent: (ref) => ref };
+}
+
+class FakeNode {
+  constructor(tag, doc, text = "") {
+    this.tagName = tag ? tag.toUpperCase() : "#TEXT";
+    this.nodeType = tag ? 1 : 3;
+    this.ownerDocument = doc;
+    this.parentNode = null;
+    this.children = [];
+    this.attrs = new Map();
+    this.listeners = new Map();
+    this._text = text;
+    const self = this;
+    this.classList = {
+      add(name) { self.setAttribute("class", [...new Set([...(self.getAttribute("class") || "").split(/\s+/).filter(Boolean), name])].join(" ")); },
+      remove(name) { self.setAttribute("class", (self.getAttribute("class") || "").split(/\s+/).filter((item) => item && item !== name).join(" ")); },
+      contains(name) { return (self.getAttribute("class") || "").split(/\s+/).includes(name); },
+    };
+  }
+  get textContent() { return this.nodeType === 3 ? this._text : this.children.map((child) => child.textContent).join(""); }
+  set textContent(value) { this._text = String(value); if (this.nodeType === 1) this.children = [new FakeNode("", this.ownerDocument, this._text)]; }
+  get firstChild() { return this.children[0] || null; }
+  get isConnected() { let item = this; while (item) { if (item.root === true) return true; item = item.parentNode; } return false; }
+  setAttribute(name, value) { this.attrs.set(String(name), String(value)); }
+  getAttribute(name) { return this.attrs.has(String(name)) ? this.attrs.get(String(name)) : null; }
+  removeAttribute(name) { this.attrs.delete(String(name)); }
+  appendChild(node) { if (node.parentNode) node.parentNode.removeChild(node); node.parentNode = this; this.children.push(node); return node; }
+  removeChild(node) { const index = this.children.indexOf(node); if (index >= 0) this.children.splice(index, 1); node.parentNode = null; return node; }
+  remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+  contains(node) { return node === this || this.children.some((child) => child.contains(node)); }
+  closest(selector) {
+    const cls = /^\.([\w-]+)$/.exec(selector);
+    let item = this;
+    while (item) {
+      if (cls && item.classList && item.classList.contains(cls[1])) return item;
+      item = item.parentNode;
+    }
+    return null;
+  }
+  matches(selector) {
+    const cls = /^\.([\w-]+)$/.exec(selector);
+    const attr = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector);
+    const tag = /^[A-Za-z][\w-]*$/.exec(selector);
+    const tagCls = /^([A-Za-z][\w-]*)\.([\w-]+)$/.exec(selector);
+    return Boolean((cls && this.classList.contains(cls[1]))
+      || (attr && this.attrs.has(attr[1]) && (attr[2] === undefined || this.getAttribute(attr[1]) === attr[2]))
+      || (tag && this.tagName === tag[0].toUpperCase())
+      || (tagCls && this.tagName === tagCls[1].toUpperCase() && this.classList.contains(tagCls[2])));
+  }
+  querySelectorAll(selector) {
+    const found = [];
+    const parts = selector.split(",").map((part) => part.trim()).filter(Boolean);
+    const walk = (node) => {
+      for (const child of node.children || []) {
+        if (child.nodeType === 1 && parts.some((part) => child.matches(part))) found.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return found;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  addEventListener(type, callback) { const items = this.listeners.get(type) || []; items.push(callback); this.listeners.set(type, items); }
+}
+
+function fakeDoc() {
+  return {
+    createElement(tag) { return new FakeNode(tag, this); },
+    createTextNode(text) { return new FakeNode("", this, String(text)); },
+  };
+}
+
+function fakeRoot(doc) {
+  const root = doc.createElement("div");
+  root.root = true;
+  return root;
+}
+
+const flush = () => new Promise((resolve) => { setTimeout(resolve, 10); });
+
+test("links kind sits at rank 68 and is the record's only numbered extra", () => {
+  assert.equal(CABINET_LINKS_KIND, "links");
+  assert.equal(PROPERTY_CARD_CABINET_KINDS.links.rank, 68);
+  assert.equal(PROPERTY_CARD_CABINET_KINDS.links.noun, "Links");
+  assert.equal(PROPERTY_CARD_CABINET_KINDS.links.role, "content");
+  assert.deepEqual(propertyCardCabinetNumbering(["links"]), [{ kind: "links", number: 1 }]);
+});
+
+test("provider gates to canonical record hosts", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "album" }), null);
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "track" }), null);
+  const applies = cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "record" });
+  assert.ok(applies && typeof applies.summary === "string");
+  assert.match(applies.summary, /^→ \d+ · ← \d+/);
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "" }) !== null, true,
+    "empty species falls back to the canonical record check");
+});
+
+test("summary counts displayed deduped rows and mutual neighbours stay one row per lane", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  const projection = cabinetLinksProjectionFor(plugin, "eat/a.md");
+  assert.equal(projection.state, "warm");
+  assert.deepEqual(projection.out.map((row) => row.path), ["eat/b.md", "eat/c.md"],
+    "displayed rows exclude hidden-only neighbours");
+  assert.equal(projection.out.find((row) => row.path === "eat/c.md").visibleCount, 1);
+  assert.equal(projection.hiddenOnly, 1, "one hidden-only neighbour");
+  assert.equal(projection.out.find((row) => row.path === "eat/b.md").visibleCount, 2,
+    "the walk line is excluded while authored body mentions deduplicate");
+  assert.equal(projection.out.find((row) => row.path === "eat/b.md").mutual, true);
+  const incoming = projection.in.find((row) => row.path === "eat/b.md");
+  assert.ok(incoming, "mutual neighbours remain one row in each lane");
+  assert.equal(incoming.mutual, true);
+  assert.equal(projection.count, projection.out.length + projection.in.length);
+  const applies = cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "record" });
+  assert.equal(applies.count, projection.count, "threshold count agrees with the body projection");
+  assert.equal(applies.summary, `→ ${projection.out.length} · ← ${projection.in.length} · 1 hidden`);
+  assert.deepEqual(projection.broken.map((row) => row.path), ["eat/missing.md"]);
+  assert.ok(applies.attention && applies.attention.count === 1, "broken targets get an attention chip");
+  assert.equal(applies.problems, "links-broken:1");
+});
+
+test("hidden-only and broken-only results mount while warm-empty mounts nothing", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  const hiddenOnly = cabinetLinksProjectionFor(plugin, "eat/d.md");
+  assert.ok(hiddenOnly, "hidden-only neighbours still mount a cabinet");
+  assert.equal(hiddenOnly.out.length, 0);
+  assert.equal(hiddenOnly.in.length, 0, "hidden-only rows are excluded from the displayed count");
+  assert.equal(hiddenOnly.hiddenOnly, 1);
+  const revealed = (() => {
+    cabinetLinksSetReveal("eat/d.md", true);
+    return cabinetLinksProjectionFor(plugin, "eat/d.md");
+  })();
+  assert.equal(revealed.in.length, 1);
+  assert.equal(revealed.count, 1, "Show hidden presents hidden-only rows without writing frontmatter");
+  assert.equal(cabinetLinksRevealFor("eat/d.md"), true, "reveal persists across repaint");
+  cabinetLinksSetReveal("eat/d.md", false);
+  const brokenOnly = cabinetLinksProjectionFor(plugin, "eat/e.md");
+  assert.ok(brokenOnly, "broken-only results mount");
+  assert.deepEqual(brokenOnly.broken.map((row) => row.path), ["eat/ghost.md"]);
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "quiet/only.md", species: "record" }), null,
+    "warm-empty mounts nothing");
+});
+
+test("never-warm cold mounts nothing while last-warm rows persist through a cold window", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  world.setCache("quiet/only.md", null);
+  world.fireMetadata("changed", world.files.get("quiet/only.md"));
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "quiet/only.md", species: "record" }), null,
+    "a never-warm cold host mounts nothing and is never recorded as warm-empty");
+  const warm = cabinetLinksProjectionFor(plugin, "eat/a.md");
+  assert.equal(warm.state, "warm");
+  world.setCache("eat/a.md", null);
+  world.fireMetadata("changed", world.files.get("eat/a.md"));
+  const cold = cabinetLinksProjectionFor(plugin, "eat/a.md");
+  assert.equal(cold.state, "cold");
+  assert.ok(cold.out.length > 0, "a previously warm mount retains its rows during a cold window");
+  assert.match(cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "record" }).summary, /updating/,
+    "cold mounts carry a quiet updating stamp");
+});
+
+test("paint key agrees with the projection and reveal invalidates the digest", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  const before = cabinetLinksPaintKeyFor(plugin, "eat/d.md");
+  assert.notEqual(before, "links-empty");
+  cabinetLinksSetReveal("eat/d.md", true);
+  const after = cabinetLinksPaintKeyFor(plugin, "eat/d.md");
+  assert.notEqual(after, before, "reveal state is part of the paint key");
+  cabinetLinksSetReveal("eat/d.md", false);
+  assert.equal(cabinetLinksPaintKeyFor(plugin, "eat/d.md"), before);
+});
+
+test("threshold opens 1..10, stays closed at 0, 11, and unknown counts", () => {
+  resetAll();
+  const stubFs = (text) => ({
+    readFileSync: () => text,
+    statSync: () => ({ mtimeMs: 1, size: text.length }),
+  });
+  const opts = (count) => ({
+    species: "record",
+    count,
+    fsModule: stubFs("cabinets:\n  record:\n    links: { open_up_to: 10 }\n"),
+    parseYaml: () => ({ cabinets: { record: { links: { open_up_to: 10 } } } }),
+    configPath: "/tmp/links-threshold/config.yml",
+  });
+  resetPropertyCardCabinetDefaultsCache();
+  assert.equal(propertyCardCabinetIsOpen("eat/a.md", "links", opts(10)), true, "10 opens");
+  resetPropertyCardCabinetDefaultsCache();
+  assert.equal(propertyCardCabinetIsOpen("eat/b.md", "links", opts(11)), false, "11 stays closed");
+  resetPropertyCardCabinetDefaultsCache();
+  assert.equal(propertyCardCabinetIsOpen("eat/c.md", "links", opts(0)), false, "zero never opens");
+  resetPropertyCardCabinetDefaultsCache();
+  assert.equal(propertyCardCabinetIsOpen("eat/c.md", "links", {
+    species: "record",
+    fsModule: stubFs("x"),
+    parseYaml: () => ({ cabinets: { record: { links: { open_up_to: 10 } } } }),
+    configPath: "/tmp/links-threshold-unknown/config.yml",
+  }), false, "unknown counts stay closed");
+  resetPropertyCardCabinetDefaultsCache();
+  assert.equal(propertyCardCabinetIsOpen("eat/a.md", "links", opts(5)), true);
+  assert.equal(propertyCardCabinetIsOpen("eat/a.md", "links", opts(11)), true,
+    "a latched open choice holds while the cabinet is read");
+  resetPropertyCardCabinetDefaultsCache();
+  propertyCardCabinetSetOpen("eat/a.md", "links", true);
+  assert.equal(propertyCardCabinetIsOpen("eat/a.md", "links", opts(99)), true,
+    "an explicit session choice always wins over config");
+  propertyCardCabinetSetOpen("eat/a.md", "links", false);
+});
+
+test("every mounted record path holds one shared subscription, released with its mounts", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  const foot = doc.createElement("div");
+  root.appendChild(foot);
+  propertyCardFootRegisterMount(foot, "quiet/only.md", "foot-1", "record");
+  cabinetLinksSyncRecordSubscriptions(plugin);
+  assert.equal(cabinetLinksReleaseAllForPlugin(plugin), 1, "one shared subscription per mounted path");
+  cabinetLinksSyncRecordSubscriptions(plugin);
+  assert.equal(cabinetLinksReleaseAllForPlugin(plugin), 1, "repeated paints share it, never one per repaint");
+  propertyCardFootReleasePath("quiet/only.md");
+  cabinetLinksSyncRecordSubscriptions(plugin);
+  assert.equal(cabinetLinksReleaseAllForPlugin(plugin), 0, "stale paths release with their mounts");
+});
+
+test("a mounted warm-empty host gains its inbound link when the source changes", async () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  const foot = doc.createElement("div");
+  root.appendChild(foot);
+  propertyCardFootRegisterMount(foot, "eat/b.md", "foot-2", "record");
+  cabinetLinksSyncRecordSubscriptions(plugin);
+  const repaints = [];
+  const view = {};
+  const stack = doc.createElement("div");
+  root.appendChild(stack);
+  propertyCardCabinetRegisterMount(plugin, view, "eat/b.md", stack, () => { repaints.push("eat/b.md"); return true; });
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/b.md", species: "record" }).count, 2);
+  const cache = world.caches.get("eat/a.md");
+  cache.links.push(link("eat/b", 20, 0));
+  world.fireMetadata("changed", world.files.get("eat/a.md"));
+  await flush();
+  assert.ok(repaints.length > 0, "the index notification repaints the mounted host");
+  assert.equal(cabinetLinksProjectionFor(plugin, "eat/b.md").in[0].visibleCount, 3,
+    "multiplicity follows the source edit");
+});
+
+test("closed cabinets read no bodies; open ones read each source once and fill snippets", async () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = { app: world.app, recordSheetOpenSource: () => {} };
+  const readsBefore = world.bodyReads;
+  cabinetLinksProjectionFor(plugin, "eat/b.md");
+  cabinetLinksPaintKeyFor(plugin, "eat/b.md");
+  assert.equal(world.bodyReads, readsBefore, "applies and paintKey never read bodies");
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  const container = doc.createElement("div");
+  root.appendChild(container);
+  const projection = cabinetLinksProjectionFor(plugin, "eat/b.md");
+  cabinetLinksBuildBody(plugin, { doc, container, path: "eat/b.md", view: null, component: null, container, readingScope: null });
+  await flush();
+  const snippets = container.querySelectorAll("[data-links-snippet]");
+  assert.ok(snippets.length > 0, "incoming rows carry snippet buttons");
+  assert.equal(world.bodyReads, readsBefore + 1, "one cached read per source per open generation");
+  for (const button of snippets) {
+    assert.notEqual(button.textContent, "…", "late reads fill the reserved snippet line");
+    assert.equal(button.classList.contains("is-loading"), false);
+  }
+  assert.match(container.textContent, /second b mention/, "snippet text strips stamps and Markdown");
+  void projection;
+});
+
+test("late reads after detach paint nothing and failures keep the link", async () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = { app: world.app, recordSheetOpenSource: () => {} };
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  const container = doc.createElement("div");
+  root.appendChild(container);
+  cabinetLinksBuildBody(plugin, { doc, container, path: "eat/b.md", view: null, component: null, container, readingScope: null });
+  container.remove();
+  await flush();
+  const snippets = container.querySelectorAll("[data-links-snippet]");
+  for (const button of snippets) {
+    assert.equal(button.textContent, "…", "detached late reads paint nothing");
+  }
+  world.app.vault.cachedRead = async () => { throw new Error("gone"); };
+  const failing = { app: world.app, recordSheetOpenSource: () => {} };
+  const doc2 = fakeDoc();
+  const root2 = fakeRoot(doc2);
+  const container2 = doc2.createElement("div");
+  root2.appendChild(container2);
+  cabinetLinksBuildBody(failing, { doc: doc2, container: container2, path: "eat/b.md", view: null, component: null, container: container2, readingScope: null });
+  await flush();
+  const links = container2.querySelectorAll("a.internal-link");
+  assert.ok(links.length > 0, "a quiet read failure drops no valid neighbour link");
+});
+
+test("body lanes, jumps, broken rows, and Show hidden behave", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = { app: world.app, recordSheetOpenSource: () => {} };
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  const container = doc.createElement("div");
+  root.appendChild(container);
+  cabinetLinksBuildBody(plugin, { doc, container, path: "eat/a.md", view: null, component: null, container, readingScope: null });
+  assert.match(container.textContent, /LINKS TO · 2/);
+  assert.match(container.textContent, /LINKED FROM · 1/);
+  assert.match(container.textContent, /BROKEN · 1/);
+  assert.match(container.textContent, /not in eat/, "broken targets name the album without creating a note");
+  assert.match(container.textContent, /Show hidden \(1\)/);
+  const shown = container.querySelectorAll("[data-links-hidden]");
+  assert.equal(shown.length, 0, "hidden-only rows stay hidden until revealed");
+  const labelled = container.querySelectorAll("[aria-label]");
+  assert.ok(labelled.length > 0, "rows and controls name direction and action in words");
+  for (const node of container.querySelectorAll("button")) {
+    assert.ok(node.getAttribute("aria-label"), "every control has an accessible name");
+  }
+});
+
+test("record footer says Walk while other note types keep Links", () => {
+  const ok = linksWalkerFooterRecordWalk({
+    state: "ok", title: "Ramen Nagi", position: 3, total: 104, album: { title: "Eat", emoji: "🍽️" },
+  });
+  assert.equal(ok.dueText, "Walk 3/104");
+  assert.match(ok.tooltip, /3 of 104 in 🍽️ Eat/);
+  assert.equal(ok.ariaLabel, "Walk 3 of 104");
+  const syncing = linksWalkerFooterRecordWalk({ state: "syncing", title: "Ramen Nagi", album: { title: "Eat" } });
+  assert.equal(syncing.dueText, "Walk ⟳");
+  assert.equal(linksWalkerFooterRecordWalk(null).dueText, "Links");
+  const recordView = linksWalkerFooterView({
+    ok: true, prev: null, next: null,
+    recordWalk: { state: "ok", title: "Only", position: 1, total: 1, album: { title: "Eat", emoji: "🍽️" } },
+  });
+  assert.equal(recordView.dueText, "Walk 1/1");
+  assert.match(recordView.tooltip, /⇄ Walk · Only is 1 of 1/);
+  assert.match(recordView.ariaLabel, /Walk · Walk 1 of 1/);
+  const plain = linksWalkerFooterView({
+    ok: true,
+    prev: { text: "‹ Part 2", target: "part_2", path: "part_2.md", exists: true },
+    next: { text: "Part 4 ›", target: "part_4", path: "part_4.md", exists: true },
+  });
+  assert.match(plain.tooltip, /⇄ Links ·/, "non-records keep Links");
+});
+
+test("record hosting numbers Links 1 above Properties 0 and keeps details-only without Links", () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  cabinetLinksRegisterProvider(plugin);
+  assert.equal(typeof H.propertyCardCabinetProviderFor(CABINET_LINKS_KIND), "object");
+  const withLinks = propertyCardCabinetNumbering(["links"]);
+  assert.deepEqual(withLinks, [{ kind: "links", number: 1 }], "Links is rung 1 above Properties 0");
+  assert.deepEqual(propertyCardCabinetNumbering([]), [], "without Links the details-only ladder remains");
+  const applies = H.propertyCardCabinetProviderApplies(CABINET_LINKS_KIND, { path: "eat/a.md", species: "record" });
+  assert.ok(applies && typeof applies.summary === "string", "the registered provider applies through the shared kit");
+  H.propertyCardCabinetProvidersReleasePlugin(plugin);
+  assert.equal(H.propertyCardCabinetProviderFor(CABINET_LINKS_KIND), null, "teardown releases the provider");
+});

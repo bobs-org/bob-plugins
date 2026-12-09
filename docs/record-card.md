@@ -50,13 +50,14 @@ writes the note.
 ## Record walk position
 
 On a record with a recognized walk line and verified neighbor targets, the
-`n` links footer shows the compact position, such as `Links 3/104`. Its tooltip
+`n` links footer shows the compact position, such as `Walk 3/104`. Its tooltip
 names the album and spells out the position. The count is derived from the
 immediate Markdown children of the album folder; it is never written into the
 record. If the stored neighbor targets disagree with the title order, the
-footer shows `Links ⟳`; when the cached album report enables walk repair, the
+footer shows `Walk ⟳`; when the cached album report enables walk repair, the
 plugin requests one album sync for that mismatch episode. Missing or damaged
-walk lines do not show a numeric count.
+walk lines do not show a numeric count. Other note types keep the `Links`
+footer.
 
 ## Record walk rail
 
@@ -125,6 +126,37 @@ xvfb-run -a node scripts/obsidian-record-walk-e2e.cjs \
   -e /snap/obsidian/current/app/obsidian -r /tmp/record-walk.json
 ```
 
+## Record Links cabinet
+
+A canonical record card gains a derived **Links** cabinet above Properties,
+listing same-album outgoing links (`LINKS TO · N`) and incoming links
+(`LINKED FROM · M`) from the shared Record Link index. See the bob-cli
+[Record links contract](https://bobs-org.github.io/records/#record-links).
+Neighbour rows show the status emoji, the titled internal link, a group chip
+only for a different walk group, `⇄` for mutual links, `×N` for visible
+mentions, and the date for dated albums. Outgoing rows offer a labelled `↧`
+jump to the first visible mention in the current record; incoming rows offer
+a clickable muted snippet from the source's newest visible mention that jumps
+to that source position. Broken targets render dotted with
+`· not in <Album>` and never create a note; a safe source-mention jump may
+still be offered.
+
+Hidden-only neighbours mount the cabinet but stay hidden until the
+session-only **Show hidden** control reveals them muted with an eye-slash;
+mixed rows keep visible-only multiplicity. Show hidden changes presentation
+only — never frontmatter and never the index's data — and hidden source text
+is never a snippet. Snippets load lazily only after the cabinet opens, one
+cached read per source, and read failures keep the neighbour link with a
+quiet fallback. Closed cabinets read no bodies.
+
+Links is the record's only numbered extra: rung `1`, keycap `-1`, above
+Properties (`-0`). With Links mounted the details fold is not a ladder rung;
+without Links the details-only ladder and foot remain. The threshold counts
+displayed, deduplicated rows across both lanes: `cabinets.record.links`
+`{ open_up_to: N }` opens the cabinet on first paint when that count is 1
+through `N`. An explicit session choice always wins, and count changes never
+re-fold an open cabinet. A `⚠ N broken` chip never auto-opens the cabinet.
+
 ## What the record card shows
 
 The card is a labelled group, *Record: Title*, with paper material and a
@@ -176,7 +208,8 @@ so the stamp stays visible on identity-only, broken-schema, and collapsed
 cards. The
 disclosure, `-0` in Live Preview Vim normal mode, and **Toggle card
 properties** (palette or Command Mode) toggle the same cabinet; `-` arms the
-pick and `--` steps the details fold. Bare `_` is Vim's first-non-blank
+pick and `--` steps the ladder (`-1` Links when mounted, else the details
+fold). Bare `_` is Vim's first-non-blank
 motion. Open state is a per-note session toggle shared by every pane on the
 note. `y` on a focused cabinet row jumps to that key's exact YAML line.
 Painting, toggling, and collapsing never spawn bob and never write the note.

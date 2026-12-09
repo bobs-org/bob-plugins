@@ -584,14 +584,14 @@ test("links footer paints bare position, spinner, and singleton counts with tool
     state: "ok", title: "Ramen Nagi", position: 3, total: 104,
     album: { title: "Eat", emoji: "🍽️" },
   });
-  assert.equal(ok.dueText, "Links 3/104");
+  assert.equal(ok.dueText, "Walk 3/104");
   assert.match(ok.tooltip, /3 of 104 in 🍽️ Eat/);
 
   const view = linksWalkerFooterView({
     ok: true, prev: null, next: null,
     recordWalk: { state: "ok", title: "Only", position: 1, total: 1, album: { title: "Eat", emoji: "🍽️" } },
   });
-  assert.equal(view.dueText, "Links 1/1");
+  assert.equal(view.dueText, "Walk 1/1");
   assert.equal(view.linkState, "empty");
   assert.match(view.tooltip, /Only is 1 of 1 in 🍽️ Eat/);
 
@@ -599,7 +599,7 @@ test("links footer paints bare position, spinner, and singleton counts with tool
     ok: true, prev: null, next: null,
     recordWalk: { state: "syncing", title: "Ramen Nagi", album: { title: "Eat" } },
   });
-  assert.equal(syncing.dueText, "Links ⟳");
+  assert.equal(syncing.dueText, "Walk ⟳");
   assert.match(syncing.tooltip, /Record walk is syncing/);
 });
 

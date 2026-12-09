@@ -123,19 +123,19 @@ function linksWalkerFooterRecordWalk(walk) {
       ? `by ${field}, then title · wraps around`
       : "alphabetical, wraps around";
     return {
-      dueText: `Links ${walk.position}/${walk.total}`,
+      dueText: `Walk ${walk.position}/${walk.total}`,
       tooltip: `${recordName} is ${walk.position} of ${walk.total} in ${albumName} · ${order}`,
-      ariaLabel: `Links ${walk.position} of ${walk.total}`,
+      ariaLabel: `Walk ${walk.position} of ${walk.total}`,
     };
   }
   if (walk.state === "syncing") {
     return {
-      dueText: "Links ⟳",
+      dueText: "Walk ⟳",
       tooltip: `Record walk is syncing for ${recordName} in ${albumName}`,
-      ariaLabel: "Links, record walk is syncing",
+      ariaLabel: "Walk, record walk is syncing",
     };
   }
-  return { dueText: "Links", tooltip: "", ariaLabel: "" };
+  return { dueText: "Walk", tooltip: "", ariaLabel: "" };
 }
 
 function linksWalkerFooterSubscribeAlbum(plugin) {
@@ -428,9 +428,10 @@ function linksWalkerFooterView(preview, options = {}) {
       .map((arm) => `${arm.text}\n${arm.tooltip}`)
       .concat(extraTips)
       .join("\n");
+    const recordNoun = String(walkDue.dueText || "").startsWith("Walk") ? "Walk" : "Links";
     const tooltip = walkDue.tooltip
-      ? `⇄ Links · ${walkDue.tooltip}${armsTooltip ? `\n${armsTooltip}` : ""}`
-      : `⇄ Links · ${[summary, hintText, statusText, noneMessage].filter(Boolean).join(" · ")}${armsTooltip ? `\n${armsTooltip}` : ""}`;
+      ? `⇄ ${recordNoun} · ${walkDue.tooltip}${armsTooltip ? `\n${armsTooltip}` : ""}`
+      : `⇄ ${recordNoun} · ${[summary, hintText, statusText, noneMessage].filter(Boolean).join(" · ")}${armsTooltip ? `\n${armsTooltip}` : ""}`;
     const summaryText = [walkDue.ariaLabel, contextText, summary, hintText, statusText, noneMessage]
       .filter(Boolean)
       .join(" · ");
@@ -454,7 +455,7 @@ function linksWalkerFooterView(preview, options = {}) {
       groupsText: "",
       meterText: "",
       tooltip,
-      ariaLabel: summaryText ? `Links · ${summaryText}` : "Links · no previous or next links",
+      ariaLabel: summaryText ? `${recordNoun} · ${summaryText}` : `${recordNoun} · no previous or next links`,
     };
   } catch (error) {
     return linksWalkerFooterView(null, { state: "unavailable" });

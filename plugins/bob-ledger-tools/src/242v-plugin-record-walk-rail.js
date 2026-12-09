@@ -254,6 +254,11 @@ class BobLedgerToolsRecordWalkRailMixin {
       const at = docks ? line.from : this.recordSheetAnchor(view, text);
       const doc = recordSheetDomDoc(view.dom);
       const options = this.recordWalkOptions(path, card?.body);
+      try {
+        options.view = view || null;
+        options.readingScope = null;
+        options.component = this;
+      } catch (_) {}
       const albumPath = card?.identity?.albumPath || walk?.albumPath || "";
       const plugin = this;
       const widgetFor = (element, kind, signature) => new class extends WidgetType {

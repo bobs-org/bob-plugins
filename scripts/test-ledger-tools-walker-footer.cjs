@@ -1001,7 +1001,7 @@ test("links panel group arms, context, and hints match the footer table", () => 
       album: { title: "SASE Blog Zettel", emoji: "🗂" },
     },
   });
-  assert.equal(record.dueText, "Links 8/12");
+  assert.equal(record.dueText, "Walk 8/12");
   assert.equal(record.contextText, "🔮 Future Work 2/3");
   assert.equal(record.linkGroupPrev.text, "🛑 Why SASE is still NOT ready?");
   assert.equal(record.linkGroupNext.text, "🏁 Conclusion ↺");
@@ -1048,7 +1048,7 @@ test("links panel context drops 1/1 and the boundary hint shows only when no arm
       album: { title: "SASE Blog Zettel", emoji: "📇" } },
   };
   const view = linksWalkerFooterView(screenshot);
-  assert.equal(view.dueText, "Links 3/14");
+  assert.equal(view.dueText, "Walk 3/14");
   assert.equal(view.contextText, "📜 Prompt language (macros)", "a one-member group shows only its label");
   assert.equal(view.hintText, "]} next section", "the arm already names 🤖 Agent CLIs");
   assert.equal(view.boundaryHintText, "]n enters 🤖 Agent CLIs");

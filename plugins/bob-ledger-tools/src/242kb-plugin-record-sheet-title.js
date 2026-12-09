@@ -112,6 +112,9 @@ class BobLedgerToolsRecordSheetTitleMixin {
         propertyCardFootReleaseScope(root, sourcePath);
       }
     } catch (_) {}
+    try {
+      if (typeof cabinetLinksSyncRecordSubscriptions === "function") cabinetLinksSyncRecordSubscriptions(this);
+    } catch (_) {}
     this.recordWalkRemoveReading(root, sourcePath);
     for (const node of Array.from(root.querySelectorAll?.(`.${RECORD_SHEET_CLASS}`) || [])) {
       if (!this.recordSheetNodeBelongs(node, root)) continue;
@@ -157,6 +160,11 @@ class BobLedgerToolsRecordSheetTitleMixin {
     let sheet = slotNode || bodyNodes[0] || null;
     const focusKey = this.recordSheetFocusKey(sheet, doc);
     const options = this.recordSheetOptions(sourcePath, card.body);
+    try {
+      options.view = reading?.view || null;
+      options.readingScope = scope || null;
+      options.component = this;
+    } catch (_) {}
     const walk = card.body?.walk || this.recordWalkFor(sourcePath);
     const footExtra = this.recordSheetFootExtra(sourcePath, card);
     const signature = recordSheetCardSignature(card, { ...options, walk, ...footExtra });

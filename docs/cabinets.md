@@ -34,6 +34,7 @@ uses `--` as its rest keycap.
 | Tracks | Tracks | content | Track Card |
 | Outline | Outline | content | Prose cards |
 | Branches | Branches | content | Root Card |
+| Links | Links | content | Record cards |
 | Schema | Schema | config | Album cards |
 | Setup | Setup | config | The Bank card |
 | Properties | Properties | properties | Every card, always last |
@@ -41,9 +42,11 @@ uses `--` as its rest keycap.
 The Properties cabinet is the card's foot: `created` plus every top-level
 key, with managed and sync-owned rows grouped under **Managed**. Day, week,
 quarter, and year cards have Properties and no extras. A card with no extras
-but a compact details fold (record, notebook, ref, and a leaf area or
-project) treats that fold as its one ladder rung. See [The `-` pick and the
-`--` ladder](#the-pick-and-the-ladder).
+but a compact details fold (notebook, ref, a leaf area or project, and a
+record without Links) treats that fold as its one ladder rung. Links is the
+record's only numbered extra (rung `1`, keycap `-1`, above Properties `-0`);
+with Links mounted the details fold is not a ladder rung. See [The `-` pick
+and the `--` ladder](#the-pick-and-the-ladder).
 
 ## Look
 
@@ -91,6 +94,7 @@ paint.
 | Tracks | On a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
 | Branches | Direct root children left after LIFE and TIME |
+| Links | Displayed rows (deduped, both lanes) |
 | Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
 
 ## Configuring defaults
@@ -118,9 +122,10 @@ Card-type keys are the property-card kinds (`album`, `record`, `track`, `day`,
 `week`, `quarter`, `year`, `bank`, `root`, `area`, `project`, `notebook`,
 `prose`, `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet
 keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `records`, `tracks`,
-`outline`, `branches`, `schema`, `setup`, `properties`, plus `all`.
+`outline`, `branches`, `links`, `schema`, `setup`, `properties`, plus `all`.
 `cabinets.prose.prose` means
-the Prose cabinet on prose cards. Values are `open`, `closed`, or a mapping
+the Prose cabinet on prose cards, and `cabinets.record.links` means the Links
+cabinet on record cards. Values are `open`, `closed`, or a mapping
 with exactly one `open_up_to` key. Other mappings, bare numbers, quoted
 numbers, floats, negative numbers, and extra keys are invalid. Precedence,
 first match wins: (type, cabinet), then (type, `all`), then (`all`, cabinet),
@@ -130,7 +135,8 @@ valid pair a card never shows (for example `area.records`, `album.records`,
 or `album.tracks`) is harmless; those album rules are inert.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
-for Areas, Projects, Notebooks, Albums, Records, Tracks, Prose, and Branches. Outline,
+for Areas, Projects, Notebooks, Albums, Records, Tracks, Prose, Branches, and
+Links. Outline,
 Schema, Setup, and Properties have no count and therefore stay closed under a
 threshold rule. Branches has no `all:` default in Bryan's config, so it starts
 closed. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
@@ -313,7 +319,18 @@ derived digest and the rendered link/dek, so mounted area, project, and prose
 hosts update without touching the parent. A Prose row without a summary ends
 in an inline `＋ Add summary` ghost; when any child lacks one the header
 carries `⚠ no summary +N` (`summary-missing:N`), which never opens the
-cabinet.
+cabinet. Links is a derived cabinet with no stored callout: it lists
+same-album record links from the shared index and stands in for no callout,
+so it has no Sync action and no section to hide. Warm hosts with no visible,
+hidden, or broken rows mount nothing; hidden-only and broken-only results
+still mount. A never-warm cold or unavailable host mounts nothing and is
+never recorded as warm-empty, while a previously warm mount keeps its rows
+during a cold window with a quiet updating stamp. A source-sentence edit that
+keeps the same edges still invalidates the digest, so inbound snippet text
+refreshes. Every mounted record path holds one shared index subscription —
+even without a Links panel — so a cold host or a warm-empty neighbour gains
+its first inbound link when the source changes. The broken header chip
+(`links-broken:N`) never auto-opens the cabinet.
 
 Fail-open is total: Source mode, embeds, hover previews, canvas, print,
 mobile, a failed mount, uncertain evidence, and any denied context show the

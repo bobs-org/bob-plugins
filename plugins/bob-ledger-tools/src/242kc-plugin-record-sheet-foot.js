@@ -95,10 +95,19 @@ class BobLedgerToolsRecordSheetFootMixin {
     try {
       const rows = Array.isArray(spec?.inventory?.rows) ? spec.inventory.rows : [];
       const hook = typeof propertyCardFootEditorHook === "function" && propertyCardFootEditorHook ? 1 : 0;
+      let linksDigest = "";
+      try {
+        if (typeof cabinetLinksPaintKeyFor === "function" && spec?.path) {
+          linksDigest = String(cabinetLinksPaintKeyFor(this, spec.path) || "");
+        }
+      } catch (_) {
+        linksDigest = "";
+      }
       return JSON.stringify({
         state: spec?.inventory?.state || "",
         stamp: spec?.stamp?.text || "",
         hook,
+        linksDigest,
         rows: rows.map((row) => [
           row.key,
           row.occurrence,
@@ -153,7 +162,9 @@ class BobLedgerToolsRecordSheetFootMixin {
 
   // Track the mounted foot node for propertyCardToggleProperties: release
   // the path's previous (possibly detached) mounts under the container,
-  // then register the live node. Null sheet only releases.
+  // then register the live node. Null sheet only releases. Every track
+  // reconciles the shared record-link subscriptions so each mounted record
+  // path holds one even without a Links panel, and stale paths release.
   recordSheetTrackFoot(container, path, sheet) {
     const key = recordSheetPath(path);
     try {
@@ -161,7 +172,12 @@ class BobLedgerToolsRecordSheetFootMixin {
         propertyCardFootReleaseScope(container || null, key);
       }
     } catch (_) {}
-    if (!sheet || !key) return null;
+    if (!sheet || !key) {
+      try {
+        if (typeof cabinetLinksSyncRecordSubscriptions === "function") cabinetLinksSyncRecordSubscriptions(this);
+      } catch (_) {}
+      return null;
+    }
     let foot = null;
     try {
       foot = typeof sheet.querySelector === "function"
@@ -170,7 +186,12 @@ class BobLedgerToolsRecordSheetFootMixin {
     } catch (_) {
       foot = null;
     }
-    if (!foot) return null;
+    if (!foot) {
+      try {
+        if (typeof cabinetLinksSyncRecordSubscriptions === "function") cabinetLinksSyncRecordSubscriptions(this);
+      } catch (_) {}
+      return null;
+    }
     try {
       if (typeof propertyCardFootRegisterMount === "function") {
         const drawer = typeof foot.querySelector === "function"
@@ -178,8 +199,15 @@ class BobLedgerToolsRecordSheetFootMixin {
           : null;
         const drawerId = drawer?.getAttribute?.("id") || "";
         const disclosureId = drawerId.endsWith("-drawer") ? drawerId.slice(0, -"-drawer".length) : "";
-        return propertyCardFootRegisterMount(foot, key, disclosureId || undefined, "record");
+        const mounted = propertyCardFootRegisterMount(foot, key, disclosureId || undefined, "record");
+        try {
+          if (typeof cabinetLinksSyncRecordSubscriptions === "function") cabinetLinksSyncRecordSubscriptions(this);
+        } catch (_) {}
+        return mounted;
       }
+    } catch (_) {}
+    try {
+      if (typeof cabinetLinksSyncRecordSubscriptions === "function") cabinetLinksSyncRecordSubscriptions(this);
     } catch (_) {}
     return null;
   }
@@ -220,12 +248,17 @@ class BobLedgerToolsRecordSheetFootMixin {
       if (typeof propertyCardCabinetsAssemble === "function") {
         const stack = propertyCardCabinetsAssemble(sheet, path, built.element, {
           plugin: this,
-          component: this,
+          component: options?.component || this,
+          view: options?.view || null,
+          readingScope: options?.readingScope || null,
           keyLive: options?.keyLive === true,
           frontmatter: this.recordSheetFrontmatter?.(path) || {},
           repaint: () => this.scheduleRecordSheetRefresh?.(),
         });
         if (stack) built.stack = stack;
+        try {
+          if (typeof cabinetLinksSyncRecordSubscriptions === "function") cabinetLinksSyncRecordSubscriptions(this);
+        } catch (_) {}
       }
       if (open && this.recordSheetFootPendingScroll instanceof Set && this.recordSheetFootPendingScroll.has(path)) {
         this.recordSheetFootPendingScroll.delete(path);

@@ -202,6 +202,16 @@ test("assembled album cards mount only Schema 1 and Properties 0, and -- opens S
   body.setAttribute("hidden", "");
   body.textContent = "Schema fields";
   card.appendChild(body);
+  const schemaControl = fold.element.querySelector(".bob-property-card-fold");
+  const unregisterAlbumFold = H.propertyCardRegisterFoldKind(plugin, "album", {
+    toggle: () => {
+      const open = schemaControl.getAttribute("aria-expanded") !== "true";
+      schemaControl.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) body.removeAttribute("hidden");
+      else body.setAttribute("hidden", "");
+      return true;
+    },
+  });
   const foot = H.propertyCardFootBuildEl(doc, {
     path,
     disclosureId: "records-foot",
@@ -211,25 +221,29 @@ test("assembled album cards mount only Schema 1 and Properties 0, and -- opens S
     handlers: { onToggle: (_nextPath, next) => next },
   });
   card.appendChild(foot.element);
-  const view = { file: { path }, dom: card };
-  const stack = H.propertyCardCabinetsAssemble(card, path, foot.element, {
-    plugin, view, component: plugin, keyLive: true, source: ALBUM_SOURCE, frontmatter: {},
-    repaint: () => true,
-  });
-  assert.ok(stack);
-  await Promise.resolve();
-  const panels = stack.querySelectorAll("[data-cabinet-kind]");
-  assert.deepEqual(
-    panels.map((panel) => panel.getAttribute("data-cabinet-kind")),
-    ["schema", "properties"],
-  );
-  const rows = H.propertyCardCabinetsInView(view);
-  assert.deepEqual(rows.extras.map(({ kind, number }) => [kind, number]), [["schema", 1]]);
-  assert.equal(rows.properties.open, false);
-  assert.equal(panels[0].querySelector(".bob-cabinet-keycap").getAttribute("data-cabinet-rest-key"), "-1");
-  assert.equal(foot.element.querySelector(".bob-cabinet-keycap").getAttribute("data-cabinet-rest-key"), "-0");
-  assert.equal(H.propertyCardCabinetStep(view), true);
-  assert.equal(H.propertyCardCabinetsInView(view).extras[0].open, true);
-  assert.equal(H.propertyCardCabinetsInView(view).properties.open, false);
-  resetCabinets();
+  try {
+    const view = { file: { path }, dom: card };
+    const stack = H.propertyCardCabinetsAssemble(card, path, foot.element, {
+      plugin, view, component: plugin, keyLive: true, source: ALBUM_SOURCE, frontmatter: {},
+      repaint: () => true,
+    });
+    assert.ok(stack);
+    await Promise.resolve();
+    const panels = stack.querySelectorAll("[data-cabinet-kind]");
+    assert.deepEqual(
+      panels.map((panel) => panel.getAttribute("data-cabinet-kind")),
+      ["schema", "properties"],
+    );
+    const rows = H.propertyCardCabinetsInView(view);
+    assert.deepEqual(rows.extras.map(({ kind, number }) => [kind, number]), [["schema", 1]]);
+    assert.equal(rows.properties.open, false);
+    assert.equal(panels[0].querySelector(".bob-cabinet-keycap").getAttribute("data-cabinet-rest-key"), "-1");
+    assert.equal(foot.element.querySelector(".bob-cabinet-keycap").getAttribute("data-cabinet-rest-key"), "-0");
+    assert.equal(H.propertyCardCabinetStep(view), true);
+    assert.equal(H.propertyCardCabinetsInView(view).extras[0].open, true);
+    assert.equal(H.propertyCardCabinetsInView(view).properties.open, false);
+  } finally {
+    unregisterAlbumFold();
+    resetCabinets();
+  }
 });

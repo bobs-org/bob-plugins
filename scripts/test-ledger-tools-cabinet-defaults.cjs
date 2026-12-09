@@ -45,7 +45,7 @@ test("missing file, mobile, non-mapping block, and parse error all give closed e
   const missing = optsFor({ parsed: {}, fsOptions: { readError: { code: "ENOENT", message: "missing" } }, configPath: "/tmp/bob-test/missing.yml" });
   assert.equal(H.loadPropertyCardCabinetDefaults(missing).rules && true, true);
   assert.equal(H.propertyCardCabinetConfiguredOpen("album", "schema", missing), false);
-  assert.equal(H.propertyCardCabinetDefaultOpen("records", { species: "album", ...missing }), false);
+  assert.equal(H.propertyCardCabinetDefaultOpen("notebooks", { species: "album", ...missing }), false);
 
   H.resetPropertyCardCabinetDefaultsCache();
   const mobile = optsFor({ parsed: { cabinets: { all: { all: "open" } } }, platform: { isDesktopApp: false }, configPath: "/tmp/bob-test/mobile.yml" });
@@ -61,7 +61,7 @@ test("missing file, mobile, non-mapping block, and parse error all give closed e
 
   H.resetPropertyCardCabinetDefaultsCache();
   const absent = optsFor({ parsed: {}, configPath: "/tmp/bob-test/absent.yml" });
-  for (const kind of ["areas", "projects", "notebooks", "albums", "prose", "records", "tracks", "outline", "branches", "schema", "setup", "properties"]) {
+  for (const kind of ["areas", "projects", "notebooks", "albums", "prose", "tracks", "outline", "branches", "schema", "setup", "properties"]) {
     assert.equal(H.propertyCardCabinetDefaultOpen(kind, { ...absent }), false, `${kind} closed with no config`);
   }
 });
@@ -95,13 +95,13 @@ test("each precedence rung wins in order", () => {
   };
   const injected = optsFor({ parsed, configPath: "/tmp/prec/config.yml" });
   assert.equal(H.propertyCardCabinetConfiguredOpen("album", "schema", injected), true, "(type, cabinet) beats (type, all)");
-  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "records", injected), false, "(type, all) beats (all, all)");
+  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "notebooks", injected), false, "(type, all) beats (all, all)");
 
   H.resetPropertyCardCabinetDefaultsCache();
   const parsed2 = { cabinets: { all: { all: "closed", schema: "open" } } };
   const injected2 = optsFor({ parsed: parsed2, configPath: "/tmp/prec2/config.yml" });
   assert.equal(H.propertyCardCabinetConfiguredOpen("bank", "schema", injected2), true, "(all, cabinet) beats (all, all)");
-  assert.equal(H.propertyCardCabinetConfiguredOpen("bank", "records", injected2), false);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("bank", "notebooks", injected2), false);
 
   H.resetPropertyCardCabinetDefaultsCache();
   const parsed3 = { cabinets: { album: { schema: "open" } } };
@@ -136,24 +136,24 @@ test("open_up_to rules use inclusive positive counts and expose frozen winning d
 test("a matched threshold is final and wins by the existing precedence", () => {
   H.resetPropertyCardCabinetDefaultsCache();
   const injected = optsFor({
-    parsed: { cabinets: { all: { records: "open" }, album: { all: { open_up_to: 2 } } } },
+    parsed: { cabinets: { all: { notebooks: "open" }, album: { all: { open_up_to: 2 } } } },
     configPath: "/tmp/up-to-precedence/config.yml",
   });
-  assert.deepEqual(H.propertyCardCabinetConfiguredRule("album", "records", injected), { type: "upTo", max: 2 });
-  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "records", { ...injected, count: 2 }), true);
-  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "records", { ...injected, count: 3 }), false,
-    "a failed type-wide threshold does not fall through to all.records: open");
-  assert.equal(H.propertyCardCabinetConfiguredOpen("bank", "records", { ...injected, count: 1 }), true,
+  assert.deepEqual(H.propertyCardCabinetConfiguredRule("album", "notebooks", injected), { type: "upTo", max: 2 });
+  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "notebooks", { ...injected, count: 2 }), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("album", "notebooks", { ...injected, count: 3 }), false,
+    "a failed type-wide threshold does not fall through to all.notebooks: open");
+  assert.equal(H.propertyCardCabinetConfiguredOpen("bank", "notebooks", { ...injected, count: 1 }), true,
     "the broader rule still applies when no more-specific rule matches");
 });
 
-test("Track Card Records and Tracks ignore broad rules and open only by a direct track rule", () => {
+test("Track Card Outline and Tracks ignore broad rules and open only by a direct track rule", () => {
   H.resetPropertyCardCabinetDefaultsCache();
   const broad = optsFor({
-    parsed: { cabinets: { all: { records: { open_up_to: 5 }, tracks: "open", all: "open" } } },
+    parsed: { cabinets: { all: { outline: { open_up_to: 5 }, tracks: "open", all: "open" } } },
     configPath: "/tmp/track-broad/config.yml",
   });
-  for (const kind of ["records", "tracks"]) {
+  for (const kind of ["outline", "tracks"]) {
     assert.equal(H.propertyCardCabinetConfiguredRule("track", kind, { ...broad, count: 3 }), null,
       `${kind} has no Track Card rule when only broad rules exist`);
     assert.equal(H.propertyCardCabinetConfiguredOpen("track", kind, { ...broad, count: 3 }), false,
@@ -170,12 +170,14 @@ test("Track Card Records and Tracks ignore broad rules and open only by a direct
     parsed: { cabinets: { track: { records: "open", tracks: { open_up_to: 5 } } } },
     configPath: "/tmp/track-direct/config.yml",
   });
-  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "records", direct), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "records", direct), true,
+    "the legacy records spelling opens the track Outline");
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "outline", direct), true);
   assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...direct, count: 5 }), true);
   assert.equal(H.propertyCardCabinetConfiguredOpen("track", "tracks", { ...direct, count: 6 }), false);
-  assert.equal(H.propertyCardCabinetIsOpen("Track Card/direct-records.md", "records", {
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/direct-records.md", "outline", {
     ...direct, species: "track", count: 3,
-  }), true, "explicit Track Card Records rule opens in state" );
+  }), true, "explicit Track Card Outline rule opens in state" );
   assert.equal(H.propertyCardCabinetIsOpen("Track Card/direct-tracks.md", "tracks", {
     ...direct, species: "track", count: 5,
   }), true, "explicit Track Card Tracks threshold opens in state" );
@@ -274,9 +276,12 @@ test("invalid threshold shapes and values drop only their own entries", () => {
       configPath: "/tmp/up-to-invalid/config.yml",
     });
     assert.equal(H.propertyCardCabinetConfiguredOpen("album", "schema", { ...injected, count: 1 }), false);
-    for (const kind of ["areas", "projects", "notebooks", "albums", "records"]) {
+    for (const kind of ["areas", "projects", "notebooks", "albums"]) {
       assert.equal(H.propertyCardCabinetConfiguredRule("album", kind, injected), null, `${kind} was dropped`);
     }
+    assert.deepEqual(H.propertyCardCabinetConfiguredRule("album", "outline", injected), { type: "upTo", max: 0 });
+    assert.deepEqual(H.propertyCardCabinetConfiguredRule("album", "records", injected), { type: "upTo", max: 0 },
+      "the invalid legacy spelling is dropped but the canonical outline key still applies");
     assert.equal(H.propertyCardCabinetConfiguredOpen("album", "setup", injected), true, "valid sibling still applies");
     assert.equal(H.propertyCardCabinetConfiguredOpen("album", "outline", { ...injected, count: 1 }), false, "zero is valid and never opens");
     assert.equal(warnings.length, 1);

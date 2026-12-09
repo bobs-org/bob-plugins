@@ -715,22 +715,23 @@ test("the two-field arm has no wrap glyph and step links keep full accessible na
   assert.equal(findNodes(rail.element, (node) => node.getAttribute?.("data-rail") === "next")[0].getAttribute("aria-label"), "Next track: 🌱 Seed");
 });
 
-test("the Records cabinet applies to track species with the tally", () => {
+test("the Outline cabinet applies to track species with the count", () => {
   const plugin = navPlugin(trackReport());
-  const applied = H.trackRecordsAppliesFor(plugin, {
+  const applied = H.trackOutlineAppliesFor(plugin, {
     path: "eat/tracks/status/liked.md",
     species: "track",
     frontmatter: TRACK_FRONTMATTER,
   });
   assert.equal(applied.summary, "2 restaurants");
   assert.equal(applied.count, 2);
-  assert.ok(H.trackRecordsPaintKeyFor(plugin, "eat/tracks/status/liked.md").includes("2 restaurants"));
+  assert.equal(applied.attention, undefined);
+  assert.ok(H.trackOutlinePaintKeyFor(plugin, "eat/tracks/status/liked.md").includes("2 restaurants"));
 });
 
-test("the Track Records cabinet leaves sync messaging to the provenance slot and omits empty rows", () => {
+test("the track Outline cabinet leaves sync messaging to the provenance slot and omits empty rows", () => {
   const staleReport = trackReport("stale");
   staleReport.albumsByStem.get("eat").tracks.items.find((item) => item.value === "liked").state = "stale";
-  const stale = H.trackRecordsAppliesFor(navPlugin(staleReport), {
+  const stale = H.trackOutlineAppliesFor(navPlugin(staleReport), {
     path: "eat/tracks/status/liked.md", species: "track", frontmatter: TRACK_FRONTMATTER,
   });
   assert.equal(stale.attention, undefined);
@@ -742,32 +743,51 @@ test("the Track Records cabinet leaves sync messaging to the provenance slot and
     ...navPlugin(coldReport),
     trackCardSourceCache: new Map([["eat/tracks/status/liked.md", TRACK_SOURCE]]),
   };
-  assert.equal(H.trackRecordsAppliesFor(coldPlugin, {
+  assert.equal(H.trackOutlineAppliesFor(coldPlugin, {
     path: "eat/tracks/status/liked.md", species: "track", frontmatter: TRACK_FRONTMATTER,
   }), null);
 });
 
-test("the Records cabinet loads cached track frontmatter when the cabinet stack supplies an empty placeholder", () => {
+test("the Outline cabinet loads cached track frontmatter when the cabinet stack supplies an empty placeholder", () => {
   const plugin = {
     ...navPlugin(trackReport()),
     trackCardFrontmatterFor: () => TRACK_FRONTMATTER,
     trackCardSourceCache: new Map([["eat/tracks/status/liked.md", TRACK_SOURCE]]),
   };
-  const applied = H.trackRecordsAppliesFor(plugin, {
+  const applied = H.trackOutlineAppliesFor(plugin, {
     path: "eat/tracks/status/liked.md",
     species: "track",
     frontmatter: {},
   });
-  assert.equal(applied.summary, "2 restaurants · 🌱 2 seed");
+  assert.equal(applied.summary, "2 restaurants");
   assert.equal(applied.count, 2);
 });
 
-test("the Records cabinet ignores other species", () => {
+test("the Outline cabinet ignores other species", () => {
   const plugin = navPlugin(trackReport());
-  assert.equal(H.trackRecordsAppliesFor(plugin, {
+  assert.equal(H.trackOutlineAppliesFor(plugin, {
     path: "eat.md",
     species: "album",
     frontmatter: { type: "[[album]]" },
+  }), null);
+  assert.equal(H.trackOutlineAppliesFor(plugin, {
+    path: "sase_blog_zettel/prose.md",
+    species: "prose",
+    frontmatter: { type: "[[prose]]" },
+  }), null);
+});
+
+test("the track Outline provider registers under the shared outline kind", () => {
+  assert.equal(H.TRACK_OUTLINE_CABINET_KIND, "outline");
+  assert.equal(H.CABINET_OUTLINE_KIND, "outline");
+  const plugin = { albumReportState: () => ({ report: trackReport(), stale: false, reportGeneration: 7 }) };
+  assert.equal(typeof H.cabinetOutlineRegisterProvider, "function");
+  assert.equal(typeof H.cabinetOutlineAppliesFor, "function");
+  assert.equal(H.cabinetOutlineAppliesFor(plugin, {
+    path: "eat/tracks/status/liked.md", species: "track", frontmatter: TRACK_FRONTMATTER,
+  }).summary, "2 restaurants");
+  assert.equal(H.cabinetOutlineAppliesFor(plugin, {
+    path: "sase_blog_zettel/prose.md", species: "prose", frontmatter: {},
   }), null);
 });
 
@@ -889,73 +909,163 @@ test("track heading look ranges include only strict numbered section and record 
   assert.deepEqual(H.trackCardSecnoRangesFromSource(source, {}), []);
 });
 
-test("Records cabinet rows nest chapter sections around their source records", () => {
+function strictChapterFixture() {
+  const headings = [
+    { heading: "Own record", level: 2, position: { start: { line: 0 } } },
+    { heading: "Notes", level: 3, position: { start: { line: 3 } } },
+    { heading: "1. Brunch", level: 2, position: { start: { line: 6 } } },
+    { heading: "Child record", level: 3, position: { start: { line: 9 } } },
+    { heading: "Notes", level: 4, position: { start: { line: 12 } } },
+    { heading: "1.1 Deep", level: 3, position: { start: { line: 15 } } },
+    { heading: "Grandchild record", level: 4, position: { start: { line: 18 } } },
+    { heading: "Draft", level: 5, position: { start: { line: 21 } } },
+    { heading: "Second", level: 2, position: { start: { line: 24 } } },
+  ];
+  const links = [
+    { link: "eat/own", displayText: "↗ Restaurant", position: { start: { line: 2, col: 0 } } },
+    { link: "eat/tracks/status/liked/brunch", displayText: "↓ Section", position: { start: { line: 8, col: 0 } } },
+    { link: "eat/child", displayText: "↗ Restaurant", position: { start: { line: 11, col: 0 } } },
+    { link: "eat/other", displayText: "Other", position: { start: { line: 13, col: 5 } } },
+    { link: "eat/tracks/status/liked/brunch/deep", displayText: "↓ Section", position: { start: { line: 17, col: 0 } } },
+    { link: "eat/grandchild", displayText: "↗ Restaurant", position: { start: { line: 20, col: 0 } } },
+    { link: "eat/tracks/status/liked/second", displayText: "↓ Section", position: { start: { line: 26, col: 0 } } },
+  ];
+  const listItems = [
+    { position: { start: { line: 4 } }, parent: -1 },
+    { position: { start: { line: 5 } }, parent: 4 },
+    { position: { start: { line: 13 } }, parent: -1 },
+    { position: { start: { line: 14 } }, parent: -1 },
+  ];
+  return { headings, links, listItems };
+}
+
+test("Outline rows list only sections and records with note counts and member counts", () => {
+  const { headings, links, listItems } = strictChapterFixture();
+  const rows = H.trackOutlineRows(headings, links, { section_numbers: true }, listItems);
+  assert.deepEqual(rows.map((row) => [row.title, row.kind, row.depth]), [
+    ["Own record", "record", 1],
+    ["Brunch", "section", 1],
+    ["Child record", "record", 2],
+    ["Deep", "section", 2],
+    ["Grandchild record", "record", 3],
+    ["Second", "section", 1],
+  ]);
+  assert.ok(!rows.some((row) => row.title === "Notes" || row.title === "Draft"));
+  assert.equal(rows[0].noteCount, 1, "nested bullets under a note are not counted");
+  assert.equal(rows[2].noteCount, 2);
+  assert.equal(rows[4].noteCount, 0, "a record with no notes gets no measure");
+  assert.equal(rows[1].memberCount, 2, "sections count nested records");
+  assert.equal(rows[3].memberCount, 1);
+  assert.equal(rows[5].memberCount, 0);
+  assert.deepEqual(rows.map((row) => row.number), [null, "1.", null, "1.1", null, null]);
+  assert.ok(!rows.some((row) => row.linkText.includes("eat/other")), "a Notes wikilink makes no row and no stray open link");
+  const unnumbered = H.trackOutlineRows(headings, links, {}, listItems);
+  assert.ok(unnumbered.every((row) => row.number === null), "numbers stay off without section_numbers");
+  assert.deepEqual(unnumbered.map((row) => row.title), ["Own record", "1. Brunch", "Child record", "1.1 Deep", "Grandchild record", "Second"]);
+  assert.deepEqual(unnumbered.map((row) => [row.kind, row.depth, row.noteCount]), rows.map((row) => [row.kind, row.depth, row.noteCount]));
+});
+
+test("Outline rows fail open on pages without strict markers, minus Notes rows", () => {
+  const headings = [
+    { heading: "Old record", level: 2, position: { start: { line: 0 } } },
+    { heading: "Notes", level: 3, position: { start: { line: 4 } } },
+    { heading: "Another record", level: 2, position: { start: { line: 8 } } },
+  ];
+  const rows = H.trackOutlineRows(headings, [], {}, []);
+  assert.deepEqual(rows.map((row) => row.title), ["Old record", "Another record"]);
+});
+
+test("Outline cabinets paint a flat prose-style list with measures and no buttons", () => {
   const report = trackReport();
   const trackPath = "eat/tracks/status/liked.md";
   const file = { path: trackPath };
-  const headings = [
-    { heading: "Own record", level: 2, position: { start: { line: 0 } } },
-    { heading: "↓ Status", level: 2, position: { start: { line: 4 } } },
-    { heading: "Child record", level: 3, position: { start: { line: 8 } } },
-    { heading: "↓ Status", level: 3, position: { start: { line: 12 } } },
-    { heading: "Grandchild record", level: 4, position: { start: { line: 16 } } },
-    { heading: "↓ Status", level: 2, position: { start: { line: 20 } } },
-  ];
-  const links = [
-    { link: "eat/a-one", position: { start: { line: 1 } } },
-    { link: "eat/tracks/status/liked/seed", position: { start: { line: 5 } } },
-    { link: "eat/a-two", position: { start: { line: 9 } } },
-    { link: "eat/tracks/status/liked/seed/deep", position: { start: { line: 13 } } },
-    { link: "eat/a-three", position: { start: { line: 17 } } },
-    { link: "eat/tracks/status/liked/other", position: { start: { line: 21 } } },
-  ];
+  const { headings, links, listItems } = strictChapterFixture();
+  const frontmatter = { ...TRACK_FRONTMATTER, section_numbers: true };
   const plugin = {
     ...navPlugin(report),
-    trackCardFrontmatterFor: () => TRACK_FRONTMATTER,
+    trackCardFrontmatterFor: () => frontmatter,
     trackCardSourceCache: new Map([[trackPath, TRACK_SOURCE]]),
     app: {
       vault: { getAbstractFileByPath: (path) => path === trackPath ? file : null },
-      metadataCache: { getFileCache: (candidate) => candidate === file ? { headings, links } : null },
+      metadataCache: { getFileCache: (candidate) => candidate === file ? { headings, links, listItems, frontmatter } : null },
     },
   };
-  H.trackRecordsAppliesFor(plugin, { path: trackPath, species: "track", frontmatter: TRACK_FRONTMATTER });
+  const applied = H.trackOutlineAppliesFor(plugin, { path: trackPath, species: "track", frontmatter });
+  assert.equal(applied.summary, "2 restaurants · 3 subtracks");
+  assert.equal(applied.count, 2);
   const doc = stubDoc();
   const container = doc.createElement("div");
-  H.trackRecordsBuildBody(plugin, { doc, container, path: trackPath });
+  H.trackOutlineBuildBody(plugin, { doc, container, path: trackPath });
   const hasClass = (node, name) => String(node?.getAttribute?.("class") || "").split(/\s+/).includes(name);
-  const sections = findNodes(container, (node) => hasClass(node, "bob-track-records-section"));
-  assert.equal(sections.length, 3);
-  const outer = sections.find((section) => section.getAttribute("data-heading-level") === "2");
-  const children = findNodes(outer, (node) => hasClass(node, "bob-track-records-children"))[0];
-  const childRecords = findNodes(children, (node) => hasClass(node, "bob-track-records-row")
-    && node.getAttribute("data-kind") === "record");
-  assert.ok(childRecords.some((row) => nodeText(row).includes("Child record")));
-  const nestedSection = sections.find((section) => section.getAttribute("data-heading-level") === "3");
-  assert.equal(findNodes(children, (node) => node === nestedSection).length, 1);
-  const nested = findNodes(nestedSection, (node) => hasClass(node, "bob-track-records-children"))[0];
-  const grandchild = findNodes(nested, (node) => hasClass(node, "bob-track-records-row"))[0];
-  assert.equal(grandchild.getAttribute("data-heading-level"), "4");
+  const list = findNodes(container, (node) => hasClass(node, "bob-track-outline-list"))[0];
+  assert.ok(list, "the body is one flat list");
+  assert.equal(list.getAttribute("role"), "list");
+  assert.equal(findNodes(list, (node) => hasClass(node, "bob-track-outline-children")).length, 0,
+    "the Outline has no nested group containers");
+  const rows = findNodes(list, (node) => hasClass(node, "bob-track-outline-row"));
+  assert.equal(rows.length, 6);
+  for (const row of rows) {
+    assert.equal(row.tagName, "a");
+    assert.equal(row.getAttribute("role"), "link");
+    assert.equal(row.getAttribute("tabindex"), "0");
+    assert.equal(row.getAttribute("href"), undefined, "jump rows carry no vault href");
+  }
+  assert.equal(findNodes(list, (node) => node.tagName === "button").length, 0,
+    "no button chrome remains in the rows");
+  assert.deepEqual(rows.map((row) => row.getAttribute("data-depth")), ["1", "1", "2", "2", "3", "1"]);
+  const measures = findNodes(list, (node) => hasClass(node, "bob-track-outline-measure")).map(nodeText);
+  assert.ok(measures.includes("1 note"), `record notes read as measures: ${measures.join(" | ")}`);
+  assert.ok(measures.includes("2 notes"));
+  assert.ok(measures.includes("2 restaurants"), `sections carry member counts: ${measures.join(" | ")}`);
+  const child = rows.find((row) => nodeText(row).includes("Child record"));
+  assert.match(child.getAttribute("aria-label"), /Jump to Child record, 2 notes/);
+  const opens = findNodes(list, (node) => hasClass(node, "bob-track-outline-open"));
+  assert.ok(opens.length > 0);
+  for (const open of opens) {
+    assert.equal(open.tagName, "a");
+    assert.ok(String(open.getAttribute("class")).includes("internal-link"));
+    assert.ok(open.getAttribute("data-href"));
+    assert.ok(open.getAttribute("href"));
+  }
+  assert.ok(!opens.some((open) => String(open.getAttribute("data-href") || "").includes("eat/other")));
 });
 
-test("numbered Records cabinet rows show the token and keep actions de-numbered", () => {
+test("numbered Outline rows show the token and keep actions de-numbered", () => {
   const doc = stubDoc();
-  const built = H.trackRecordsRowEl(doc, {
+  const built = H.trackOutlineRowEl(doc, {
     title: "Introduction",
     number: "1.2",
     kind: "record",
     depth: 1,
     level: 3,
     line: 8,
+    occurrence: 1,
+    headingIndex: 0,
     linkText: "records/intro#Introduction",
-  }, null, true);
+    noteCount: 2,
+    memberCount: 0,
+  }, null, true, "records", "record");
   assert.ok(built);
   const number = built.item.children[0];
-  assert.equal(number.getAttribute("class"), "bob-track-records-number");
+  assert.equal(number.getAttribute("class"), "bob-track-outline-number");
   assert.equal(number.getAttribute("data-number"), "1.2");
   assert.equal(nodeText(number), "1.2");
-  assert.equal(built.button.getAttribute("title"), "Introduction");
+  assert.equal(built.item.getAttribute("aria-label"), "Jump to 1.2 Introduction, 2 notes");
   assert.equal(built.open.getAttribute("aria-label"), "Open Introduction in its source note");
   assert.equal(built.open.getAttribute("href"), "records/intro#Introduction");
+});
+
+test("the Outline paint key moves when a record gains notes", () => {
+  const { headings, links, listItems } = strictChapterFixture();
+  const first = H.trackOutlineRows(headings, links, { section_numbers: true }, listItems);
+  const more = H.trackOutlineRows(headings, links, { section_numbers: true }, [
+    ...listItems,
+    { position: { start: { line: 5 } }, parent: -1 },
+  ]);
+  assert.notEqual(
+    first.map((row) => `${row.kind}:${row.line}:${row.noteCount || row.memberCount || 0}`).join("|"),
+    more.map((row) => `${row.kind}:${row.line}:${row.noteCount || row.memberCount || 0}`).join("|"),
+  );
 });
 
 test("Reading row jumps use the supplied preview scope for duplicate member headings", () => {
@@ -969,7 +1079,7 @@ test("Reading row jumps use the supplied preview scope for duplicate member head
     querySelectorAll: (selector) => selector === "h2" ? headings : [],
   };
   const container = { closest: () => null };
-  assert.equal(H.trackRecordsScrollReading(container, {
+  assert.equal(H.trackOutlineScrollReading(container, {
     title: "A One",
     occurrence: 2,
     headingIndex: 1,
@@ -979,9 +1089,9 @@ test("Reading row jumps use the supplied preview scope for duplicate member head
 
 test("Reading section rows scroll to their own H3 heading level", () => {
   const calls = [];
-  const heading = { tagName: "H3", textContent: "↓ Status", scrollIntoView: () => calls.push("h3") };
+  const heading = { tagName: "H3", textContent: "Deep", scrollIntoView: () => calls.push("h3") };
   const readingScope = { isConnected: true, querySelectorAll: (selector) => selector === "h3" ? [heading] : [] };
-  assert.equal(H.trackRecordsScrollReading({ closest: () => null }, { title: "↓ Status", level: 3, occurrence: 1 }, readingScope), true);
+  assert.equal(H.trackOutlineScrollReading({ closest: () => null }, { title: "Deep", level: 3, occurrence: 1 }, readingScope), true);
   assert.deepEqual(calls, ["h3"]);
 });
 
@@ -1002,7 +1112,7 @@ test("Reading row jumps prefer the cabinet's mounted preview over a stale suppli
     querySelectorAll: (selector) => selector === "h2" ? staleHeadings : [],
   };
   const container = { closest: () => mountedScope };
-  assert.equal(H.trackRecordsScrollReading(container, {
+  assert.equal(H.trackOutlineScrollReading(container, {
     title: "A One",
     occurrence: 2,
     headingIndex: 1,
@@ -1024,7 +1134,7 @@ test("Reading row jumps fall through when the mounted preview lacks the target h
     isConnected: true,
     querySelectorAll: (selector) => selector === "h3" ? [explicitHeading] : [],
   };
-  assert.equal(H.trackRecordsScrollReading({ closest: () => mountedScope }, {
+  assert.equal(H.trackOutlineScrollReading({ closest: () => mountedScope }, {
     title: "Deep section",
     level: 3,
     occurrence: 1,
@@ -1139,8 +1249,10 @@ test("the tile forms and card regions ship in styles.css", () => {
   for (const token of [
     '.bob-property-card[data-card-kind="track"]',
     ".bob-track-card",
-    ".bob-track-records-link",
-    ".bob-track-records-open",
+    ".bob-track-outline-row",
+    ".bob-track-outline-number",
+    ".bob-track-outline-measure",
+    ".bob-track-outline-open",
     ".bob-track-card-surface h2",
     ".bob-track-card-surface .el-h2 > h2",
     ".bob-track-card-first-record",
@@ -1150,8 +1262,7 @@ test("the tile forms and card regions ship in styles.css", () => {
     ".bob-track-card-surface .cm-line.HyperMD-header-2",
     ".bob-track-card-surface .bob-track-secno",
     "container-name: bob-track-card",
-    ".bob-track-records-list.is-numbered",
-    ".bob-track-records-number",
+    ".bob-track-outline-list:not(.is-numbered)",
     "--bob-area-aqua-rgb",
     '.callout[data-callout="track"]',
     "lucide-disc-3",
@@ -1165,7 +1276,7 @@ test("the tile forms and card regions ship in styles.css", () => {
     ".bob-track-card-schema",
     ".bob-track-card-add-description",
     ".bob-track-section-lede",
-    ".bob-track-records-lede",
+    ".bob-track-outline-summary",
     ".bob-track-card-dek",
     ".bob-track-card-dek-chip-link",
     ".bob-track-card-empty",
@@ -1179,6 +1290,15 @@ test("the tile forms and card regions ship in styles.css", () => {
   assert.ok(!css.includes('.bob-track-card-surface .callout[data-callout="quote"] > .callout-title { display: none; }'));
   assert.ok(!css.includes("bob-track-card-shimmer"));
   assert.ok(!css.includes(".bob-track-card-open-record"));
+  assert.ok(!css.includes("bob-track-records-"), "no Records selectors remain");
+  assert.ok(!css.includes("trackRecords"), "no Records identifiers remain");
+  const rowRule = /\.bob-track-outline-row[^{]*\{[^}]*\}/gs;
+  const rowText = Array.from(css.matchAll(rowRule)).map((match) => match[0]).join("\n");
+  assert.match(rowText, /background:\s*transparent/);
+  assert.match(rowText, /border:\s*0/);
+  assert.ok(!/height:\s*\d/.test(rowText.replace(/padding-inline-start:[^;]*;/g, "").replace(/min-inline-size:[^;]*;/g, "")), "no fixed height on the row rule");
+  assert.ok(css.includes('.bob-track-outline-row[data-depth="2"]'), "depth padding steps exist");
+  assert.match(css, /\.bob-track-outline-measure[^{]*\{[^}]*--text-faint/s);
 });
 
 test("the dek reuses the stored [!track] head with its breakdown", () => {
@@ -1265,7 +1385,7 @@ test("an empty track is a valid page with a teaching strip and no cabinet", () =
   assert.equal(cold.isEmpty, true);
   assert.equal(cold.emptyStrip, "No restaurants in this status yet. Set Status to Archived on a restaurant, or press ＋ Restaurant.");
   const plugin = { albumReportState: () => ({ report: null, stale: false }) };
-  assert.equal(H.trackRecordsAppliesFor(plugin, {
+  assert.equal(H.trackOutlineAppliesFor(plugin, {
     path: "eat/tracks/status/archived.md",
     species: "track",
     frontmatter: { type: "[[track]]", album: "[[eat]]", track_field: "status", track_value: "archived", title: "Archived" },

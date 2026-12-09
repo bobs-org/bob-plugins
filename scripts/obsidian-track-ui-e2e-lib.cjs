@@ -247,6 +247,7 @@ function acceptanceNotes(options = {}) {
       title: `Line ${String(index).padStart(2, "0")}`,
       fields: { status: index % 2 === 0 ? "cleared" : "pending" },
       created: `2026-10-${String((index % 28) + 1).padStart(2, "0")}`,
+      ...(look && index === 2 ? { body: "## Notes\n- Cleared with care\n- Double-checked" } : {}),
     });
   }
   return notes;
@@ -293,6 +294,24 @@ function fixtureNotes(options = {}) {
     "eat/a-two.md": recordNote({ album: "eat", title: floor ? "A One" : "A [bracket] title", status: "liked", category: "ramen" }),
     // Untitled record: stem fallback must survive.
     "eat/a-three.md": recordNote({ album: "eat", title: undefined, status: "liked", category: "pizza" }),
+    // A record with several notes, one carrying a wikilink to another
+    // record; a record whose only notes are #hide; a record with a Draft
+    // body heading. The track Outline shows the first as an N-notes
+    // measure and none of their internals as rows.
+    ...(floor ? {
+      "eat/a-notes.md": recordNote({
+        album: "eat", title: "Notes Record", status: "liked", category: "ramen",
+        body: "## Notes\n- First note\n- Second note with a [[eat/a-one|A One]] link\n  - a nested detail",
+      }),
+      "eat/a-hidden.md": recordNote({
+        album: "eat", title: "Hidden Notes", status: "liked", category: "ramen",
+        body: "## Notes\n- a hidden note #hide",
+      }),
+      "eat/a-draft.md": recordNote({
+        album: "eat", title: "Draft Record", status: "liked", category: "ramen",
+        body: "## Draft\nA draft in progress.",
+      }),
+    } : {}),
     "eat/b-one.md": recordNote({ album: "eat", title: "B One", status: "to_try", category: "pizza" }),
     // Multi-field zettel album carrying the `turn` choice plus the
     // single-value `mode` field (hub-only walk line).
@@ -737,9 +756,9 @@ function matchText(actual, wanted) {
 // Header assertions for one mounted card: the divider tile with a quantized
 // tab stop, the dek text or teaching strip, the one provenance message, the
 // two header actions without the old Record action, the field crumb tooltip,
-// and the Records cabinet presence. `expected` fields: { tileForm, tabStop,
+// and the Outline cabinet presence. `expected` fields: { tileForm, tabStop,
 // kickerFieldTip, dek, provenanceKind, provenanceText, provenanceButton,
-// actions, pillText, empty, noRecordAction, noRecordsCabinet }. Unset fields
+// actions, pillText, empty, noRecordAction, noOutlineCabinet }. Unset fields
 // are not checked.
 function assertTrackHeadProbe(result, expected = {}) {
   if (!result || result.card !== true) return { ok: false, reason: "Track Card did not mount" };
@@ -785,10 +804,10 @@ function assertTrackHeadProbe(result, expected = {}) {
   if (expected.noRecordAction === true && result.hasRecordAction === true) {
     return { ok: false, reason: "the header Record action was not removed" };
   }
-  if (expected.noRecordsCabinet === true) {
+  if (expected.noOutlineCabinet === true) {
     const cabinets = Array.isArray(result.cabinets) ? result.cabinets : [];
-    const records = cabinets.filter((classes) => classes.includes("bob-cabinet-panel-track-records"));
-    if (records.length) return { ok: false, reason: "an empty track keeps a Records cabinet" };
+    const outline = cabinets.filter((classes) => classes.includes("bob-cabinet-panel-outline"));
+    if (outline.length) return { ok: false, reason: "an empty track keeps an Outline cabinet" };
   }
   return { ok: true };
 }

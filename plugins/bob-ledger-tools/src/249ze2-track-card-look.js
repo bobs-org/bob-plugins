@@ -1,5 +1,5 @@
 // Presentation helpers for stored numbered Track Card headings. Keep the
-// token classifier shared with the Records cabinet and the editor surface.
+// token classifier shared with the track Outline cabinet and the editor surface.
 function trackCardSecnoSourceRows(sourceText, frontmatter) {
   try {
     const lines = String(sourceText || "").split(/\r?\n/);

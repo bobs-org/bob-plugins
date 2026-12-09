@@ -239,37 +239,43 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
   );
   assertCheck(`acceptance-subtrack-dek-${theme}`, /here · in subtracks/.test(nested?.dek || ""), `dek=${nested?.dek || ""}`);
 
-  // The parent page's Records cabinet mirrors the source chapter tree. Its
-  // links jump to section headings at H2 and H3 while own records stay at root.
+  // The parent page's Outline cabinet mirrors the source chapter tree: one
+  // flat list where rows jump to section headings at H2 and H3 while own
+  // records stay at root depth.
   await owned(NESTED_ROOT, "preview", `acceptance-chapter-open-${theme}`);
-  const recordsOpen = await client.evaluate(`(() => {
-    const panel = document.querySelector('.bob-track-card [data-cabinet-kind="records"]');
+  const outlineOpen = await client.evaluate(`(() => {
+    const panel = document.querySelector('.bob-track-card [data-cabinet-kind="outline"]');
     const button = panel?.querySelector('button[aria-expanded]') || null;
     if (button?.getAttribute("aria-expanded") !== "true") button?.click?.();
     return Boolean(panel);
   })()`).catch(() => false);
-  assertCheck(`acceptance-chapter-records-cabinet-${theme}`, recordsOpen === true, "Records cabinet exists and opened");
-  const records = await h.waitFor(client, `(() => {
+  assertCheck(`acceptance-chapter-outline-cabinet-${theme}`, outlineOpen === true, "Outline cabinet exists and opened");
+  const outline = await h.waitFor(client, `(() => {
     const card = document.querySelector(".bob-track-card");
-    const list = card?.querySelector(".bob-track-records-list") || null;
-    const rows = Array.from(list?.querySelectorAll(".bob-track-records-row") || []).map((row) => ({
-      text: row.querySelector(".bob-track-records-link")?.textContent?.trim() || "",
-      lede: row.querySelector(".bob-track-records-lede")?.textContent?.trim() || "",
+    const list = card?.querySelector(".bob-track-outline-list") || null;
+    const rows = Array.from(list?.querySelectorAll(".bob-track-outline-row") || []).map((row) => ({
+      tag: row.tagName || "",
+      role: row.getAttribute("role") || "",
+      text: row.querySelector(".bob-track-outline-title")?.textContent?.trim() || "",
+      lede: row.querySelector(".bob-track-outline-summary")?.textContent?.trim() || "",
+      measure: row.querySelector(".bob-track-outline-measure")?.textContent?.trim() || "",
       kind: row.getAttribute("data-kind") || "",
       level: row.getAttribute("data-heading-level") || "",
-      parentSectionLevel: row.closest(".bob-track-records-section")?.parentElement?.closest(".bob-track-records-section")?.getAttribute("data-heading-level") || "",
+      depth: row.getAttribute("data-depth") || "",
     }));
-    return { rows, sectionGroups: Array.from(list?.querySelectorAll(".bob-track-records-section") || []).length };
+    return { rows, groups: Array.from(list?.querySelectorAll(".bob-track-outline-children") || []).length };
   })()`, (value) => value?.rows?.some((row) => row.kind === "section" && row.level === "2")
     && value?.rows?.some((row) => row.kind === "section" && row.level === "3")
     && value?.rows?.some((row) => row.text === "Root record" && row.level === "2"), `acceptance-chapter-record-tree-${theme}`, 30_000);
-  report.probes[`acceptance-chapter-record-tree-${theme}`] = records;
-  assertCheck(`acceptance-chapter-sections-nested-${theme}`,
-    records?.sectionGroups >= 3 && records?.rows?.some((row) => row.kind === "section" && row.level === "3" && row.parentSectionLevel === "2"),
-    `records=${brief(records)}`);
+  report.probes[`acceptance-chapter-record-tree-${theme}`] = outline;
+  assertCheck(`acceptance-chapter-outline-flat-${theme}`,
+    outline?.groups === 0 && outline?.rows?.length > 0
+      && outline?.rows?.every((row) => row.tag === "A" && row.role === "link")
+      && outline?.rows?.some((row) => row.kind === "section" && row.depth === "2"),
+    `outline=${brief(outline)}`);
   assertCheck(`acceptance-chapter-section-lede-${theme}`,
-    records?.rows?.some((row) => row.kind === "section" && /nested leaf|mid-level chapter|spine of the book/i.test(row.lede || "")),
-    `records=${brief(records)}`);
+    outline?.rows?.some((row) => row.kind === "section" && /nested leaf|mid-level chapter|spine of the book/i.test(row.lede || "")),
+    `outline=${brief(outline)}`);
 
   const LIKED = "eat/tracks/status/liked.md";
   await owned(LIKED, "preview", `acceptance-liked-described-${theme}`);
@@ -356,16 +362,28 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
   );
   assertCheck(`acceptance-liked-no-ghost-${theme}`, likedHead?.ghost === false, `head=${brief(likedHead)}`);
 
+  // The chapter scroll check needs the chapter page: the numbered-edit guard
+  // above leaves the flat liked track open, which has no sections.
+  await owned(NESTED_ROOT, "preview", `acceptance-chapter-scroll-open-${theme}`);
+  await client.evaluate(`(() => {
+    const panel = document.querySelector('.bob-track-card [data-cabinet-kind="outline"]');
+    const button = panel?.querySelector('button[aria-expanded]');
+    if (button?.getAttribute("aria-expanded") !== "true") button?.click?.();
+    return Boolean(panel);
+  })()`).catch(() => false);
+  await h.waitFor(client,
+    `(() => document.querySelectorAll(".bob-track-outline-row[data-kind=section]").length)()`,
+    (count) => count >= 2, `acceptance-chapter-scroll-rows-${theme}`, 30_000);
   const scrollTargets = await client.evaluate(`(() => {
     window.__bobTrackOutlineTargets = [];
     for (const heading of document.querySelectorAll("h2, h3, h4, h5, h6")) {
       heading.scrollIntoView = () => window.__bobTrackOutlineTargets.push(String(heading.tagName) + ":" + String(heading.textContent || "").trim());
     }
-    const sections = Array.from(document.querySelectorAll(".bob-track-records-row[data-kind=section]"));
+    const sections = Array.from(document.querySelectorAll(".bob-track-outline-row[data-kind=section]"));
     const h2 = sections.find((row) => row.getAttribute("data-heading-level") === "2");
     const h3 = sections.find((row) => row.getAttribute("data-heading-level") === "3");
-    h2?.querySelector(".bob-track-records-link")?.click?.();
-    h3?.querySelector(".bob-track-records-link")?.click?.();
+    h2?.click?.();
+    h3?.click?.();
     return window.__bobTrackOutlineTargets;
   })()`).catch(() => []);
   report.probes[`acceptance-chapter-scroll-${theme}`] = scrollTargets;
@@ -380,12 +398,12 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
     return {
       depth: card?.getAttribute("data-track-depth") || "",
       dek: card?.querySelector(".bob-track-card-dek")?.textContent?.trim() || "",
-      records: Boolean(card?.querySelector('[data-cabinet-kind="records"]')),
+      outline: Boolean(card?.querySelector('[data-cabinet-kind="outline"]')),
     };
   })()`).catch(() => ({}));
   report.probes[`acceptance-empty-subtrack-${theme}`] = emptySubtrack;
   assertCheck(`acceptance-empty-subtrack-stub-${theme}`,
-    emptySubtrack.depth === "2" && /No chapters in this section yet/.test(emptySubtrack.dek) && !emptySubtrack.records,
+    emptySubtrack.depth === "2" && /No chapters in this section yet/.test(emptySubtrack.dek) && !emptySubtrack.outline,
     `empty=${brief(emptySubtrack)}`);
 
   // Narrow pane: the long-title page must not scroll horizontally. Collapse

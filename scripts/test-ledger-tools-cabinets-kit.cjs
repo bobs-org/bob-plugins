@@ -141,13 +141,13 @@ test("frozen kinds use canonical order and bottom-up contiguous numbering", () =
     { kind: "areas", number: 4 }, { kind: "projects", number: 3 },
     { kind: "notebooks", number: 2 }, { kind: "albums", number: 1 },
   ]);
-  assert.deepEqual(H.propertyCardCabinetNumbering(["schema", "records"]), [
-    { kind: "records", number: 2 }, { kind: "schema", number: 1 },
+  assert.deepEqual(H.propertyCardCabinetNumbering(["schema", "notebooks"]), [
+    { kind: "notebooks", number: 2 }, { kind: "schema", number: 1 },
   ]);
   assert.deepEqual(H.propertyCardCabinetNumbering(["areas", "branches"]), [
     { kind: "areas", number: 2 }, { kind: "branches", number: 1 },
   ]);
-  assert.equal(H.propertyCardCabinetDefaultOpen("records"), false);
+  assert.equal(H.propertyCardCabinetDefaultOpen("notebooks"), false);
   assert.equal(H.propertyCardCabinetDefaultOpen("areas"), false);
   assert.equal(H.propertyCardCabinetDefaultOpen("schema"), false);
   assert.equal(H.propertyCardCabinetDefaultOpen("branches", { species: "root" }), false);
@@ -162,14 +162,14 @@ test("content state carries by path and kind across rename and prunes on delete"
   H.propertyCardCabinetSetOpen("Areas/work.md", "areas", false, { problems: "damaged" });
   assert.equal(H.propertyCardCabinetIsOpen("Areas/work.md", "areas", { problems: "damaged" }), false);
   assert.equal(H.propertyCardCabinetIsOpen("Areas/work.md", "areas"), false);
-  H.propertyCardCabinetSetOpen("Areas/work.md", "records", true);
+  H.propertyCardCabinetSetOpen("Areas/work.md", "notebooks", true);
   assert.equal(H.propertyCardCabinetRenamePath("Areas/work.md", "Areas/renamed.md"), true);
   assert.equal(H.propertyCardCabinetIsOpen("Areas/renamed.md", "areas"), false);
-  assert.equal(H.propertyCardCabinetIsOpen("Areas/renamed.md", "records"), true);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/renamed.md", "notebooks"), true);
   assert.equal(H.propertyCardCabinetOpenStates.has("Areas/work.md\u0000areas"), false);
   assert.equal(H.propertyCardCabinetReleasePath("Areas/renamed.md"), true);
-  assert.equal(H.propertyCardCabinetIsOpen("Areas/renamed.md", "records"), false);
-  assert.equal(H.propertyCardCabinetOpenStates.has("Areas/renamed.md\u0000records"), false);
+  assert.equal(H.propertyCardCabinetIsOpen("Areas/renamed.md", "notebooks"), false);
+  assert.equal(H.propertyCardCabinetOpenStates.has("Areas/renamed.md\u0000notebooks"), false);
 });
 
 test("threshold defaults latch once per config fingerprint and follow cabinet session state", () => {

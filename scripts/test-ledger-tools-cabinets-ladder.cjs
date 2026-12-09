@@ -19,7 +19,7 @@ const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
 const { helpers: H } = LedgerToolsPlugin;
 Module._load = originalLoad;
 
-const KINDS_NINE = ["areas", "projects", "notebooks", "albums", "prose", "records", "outline", "schema", "setup"];
+const KINDS_NINE = ["areas", "projects", "notebooks", "albums", "prose", "tracks", "outline", "schema", "setup"];
 
 function nounFor(kind) {
   try {

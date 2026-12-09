@@ -41,7 +41,7 @@ const FLOOR_PROBE = `(() => {
   const frontmatter = plugin?.trackCardFrontmatterFor?.(path) || {};
   const trackSource = plugin?.trackCardSourceCache?.get?.(path) || "";
   const trackModel = plugin?.trackCardModelFor?.(path, trackSource) || null;
-  const records = card?.querySelector('[data-cabinet-kind="records"]') || null;
+  const outline = card?.querySelector('[data-cabinet-kind="outline"]') || null;
   const tracks = card?.querySelector('[data-cabinet-kind="tracks"]') || null;
   const key = (panel) => panel?.querySelector("[data-cabinet-keycap]")?.getAttribute("data-cabinet-rest-key") || "";
   const open = (panel) => panel?.querySelector(".bob-cabinet-drawer")?.getAttribute("data-open") === "true";
@@ -93,16 +93,17 @@ const FLOOR_PROBE = `(() => {
         isEmpty: trackModel.isEmpty,
         dek: trackModel.dek,
       } : null,
-      recordsProviderRegistered: typeof plugin?.cabinetRecordsUnregister === "function",
+      outlineProviderRegistered: typeof plugin?.trackOutlineUnregister === "function",
       tracksProviderRegistered: typeof plugin?.cabinetTracksUnregister === "function",
     },
-    open: { records: open(records), tracks: open(tracks) },
-    keys: { records: key(records), tracks: key(tracks), properties: key(card?.querySelector('[data-cabinet-kind="properties"]')) },
-    records: Array.from(records?.querySelectorAll(".bob-track-records-row") || []).map((row) => ({
+    open: { outline: open(outline), tracks: open(tracks) },
+    keys: { outline: key(outline), tracks: key(tracks), properties: key(card?.querySelector('[data-cabinet-kind="properties"]')) },
+    outline: Array.from(outline?.querySelectorAll(".bob-track-outline-row") || []).map((row) => ({
       occurrence: row.getAttribute("data-occurrence"),
       line: row.getAttribute("data-source-line"),
-      text: row.querySelector(".bob-track-records-link")?.textContent?.trim() || "",
-      href: row.querySelector(".bob-track-records-open")?.getAttribute("data-href") || "",
+      text: row.querySelector(".bob-track-outline-title")?.textContent?.trim() || "",
+      measure: row.querySelector(".bob-track-outline-measure")?.textContent?.trim() || "",
+      href: row.querySelector(".bob-track-outline-open")?.getAttribute("data-href") || "",
     })),
     currentTrack: current ? { text: current.textContent.trim(), background: css(current)?.backgroundColor || "", ariaCurrent: current.getAttribute("aria-current") } : null,
     emptyTrack: empty ? { text: empty.textContent.trim(), borderStyle: css(empty)?.borderTopStyle || "" } : null,
@@ -162,8 +163,8 @@ async function runFloorScenario({ client, record, report, vaultDir, configPath, 
   // Broad thresholds do not open duplicate catalogs beside the record body.
   let probe = await open(LIKED, "preview", "floor-broad-defaults");
   assertCheck("floor-broad-defaults-stay-closed",
-    probe.open.records === false && probe.open.tracks === false,
-    "all.records/all.tracks open_up_to must leave both closed: " + brief(probe.open));
+    probe.open.outline === false && probe.open.tracks === false,
+    "broad outline/tracks open_up_to must leave both closed: " + brief(probe.open));
   report.probes.broadDefaults = probe;
 
   // Switch only the temporary XDG config to direct Track Card rules, then
@@ -175,19 +176,25 @@ async function runFloorScenario({ client, record, report, vaultDir, configPath, 
   await open(TO_TRY, "preview", "floor-explicit-refresh");
   probe = await open(LIKED, "preview", "floor-explicit-track-rules");
   assertCheck("floor-cabinet-order-and-keycaps",
-    JSON.stringify(probe.order) === JSON.stringify(["records", "tracks", "properties"])
-      && probe.keys.records === "-2" && probe.keys.tracks === "-1" && probe.keys.properties === "-0",
+    JSON.stringify(probe.order) === JSON.stringify(["tracks", "outline", "properties"])
+      && probe.keys.tracks === "-2" && probe.keys.outline === "-1" && probe.keys.properties === "-0",
     "order=" + probe.order.join(",") + " keys=" + JSON.stringify(probe.keys));
   assertCheck("floor-explicit-track-rules-open",
-    probe.open.records === true && probe.open.tracks === true,
+    probe.open.outline === true && probe.open.tracks === true,
     "explicit cabinets.track rules open both: " + brief(probe.open));
   await shot("cabinets-open");
 
-  const duplicateRows = probe.records.filter((row) => row.text === "A One");
+  const duplicateRows = probe.outline.filter((row) => row.text === "A One");
   assertCheck("floor-duplicate-titles-have-exact-occurrences",
     duplicateRows.length === 2 && duplicateRows[0].occurrence === "1" && duplicateRows[1].occurrence === "2"
       && duplicateRows[1].href.includes("eat/a-two"),
     brief(duplicateRows));
+  assertCheck("floor-outline-hides-internals-and-counts-notes",
+    probe.outline.length > 0
+      && !probe.outline.some((row) => row.text === "Notes" || row.text === "Draft")
+      && probe.outline.some((row) => /2 notes/.test(row.measure || ""))
+      && !probe.outline.some((row) => /eat\/a-one/.test(row.href || "") && row.text !== "A One"),
+    brief(probe.outline));
   const jump = await client.evaluate(`(() => {
     const view = window.app?.workspace?.activeLeaf?.view || null;
     const container = view?.containerEl || document;
@@ -197,10 +204,10 @@ async function runFloorScenario({ client, record, report, vaultDir, configPath, 
     const heads = Array.from(root?.querySelectorAll(".markdown-preview-sizer h2") || []).filter((node) => !node.closest(".bob-track-card"));
     window.__trackFloorScrollTarget = null;
     heads.forEach((node, index) => { node.scrollIntoView = () => { window.__trackFloorScrollTarget = index; }; });
-    const rows = Array.from(root?.querySelectorAll(".bob-track-records-row") || []);
-    const row = rows.find((node) => node.querySelector(".bob-track-records-link")?.textContent?.trim() === "A One"
+    const rows = Array.from(root?.querySelectorAll(".bob-track-outline-row") || []);
+    const row = rows.find((node) => node.querySelector(".bob-track-outline-title")?.textContent?.trim() === "A One"
       && node.getAttribute("data-occurrence") === "2");
-    const button = row?.querySelector(".bob-track-records-link") || null;
+    const button = row || null;
     button?.click();
     return {
       count: heads.length,

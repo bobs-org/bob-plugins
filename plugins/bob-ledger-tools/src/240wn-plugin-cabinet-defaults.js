@@ -40,6 +40,7 @@ function propertyCardCabinetDefaultsNormalizeKind(raw) {
   const normalized = raw.trim().toLowerCase();
   if (!normalized) return null;
   if (normalized === "all") return "all";
+  if (normalized === "records") return "outline";
   if (Object.prototype.hasOwnProperty.call(PROPERTY_CARD_CABINET_KINDS, normalized)) return normalized;
   return null;
 }
@@ -273,7 +274,11 @@ function propertyCardCabinetDefaultsWarnOnce(fingerprint, configPath, warnings) 
 }
 
 function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
-  const normalizedKind = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  const rawKind = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  // Legacy spelling: `records` normalizes to `outline`, as `article` does to
+  // `prose` for card types, so an old `cabinets.track.records` rule keeps
+  // opening the track Outline.
+  const normalizedKind = rawKind === "records" ? "outline" : rawKind;
   if (!normalizedKind || !Object.prototype.hasOwnProperty.call(PROPERTY_CARD_CABINET_KINDS, normalizedKind)) {
     return null;
   }
@@ -303,7 +308,7 @@ function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
   // Track Card content cabinets duplicate catalogs shown in the page body, so
   // only an explicit track rule may open them. Keep this in rule resolution
   // so latched defaults and other callers share the same policy.
-  if (effective === "track" && ["records", "tracks"].includes(normalizedKind)) {
+  if (effective === "track" && ["outline", "tracks"].includes(normalizedKind)) {
     const direct = at("track", normalizedKind);
     return direct === undefined ? null : direct;
   }

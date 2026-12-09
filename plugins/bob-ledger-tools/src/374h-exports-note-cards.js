@@ -124,12 +124,14 @@ try {
       BobLedgerToolsTrackCardLifecycleMixin,
       BobLedgerToolsTrackCardLookMixin,
       BobLedgerToolsTrackCardUxMixin,
-      TRACK_RECORDS_CABINET_KIND,
-      trackRecordsAppliesFor,
-      trackRecordsPaintKeyFor,
-      trackRecordsBuildBody,
-      trackRecordsRowEl,
-      trackRecordsScrollReading,
+      TRACK_OUTLINE_CABINET_KIND,
+      trackOutlineAppliesFor,
+      trackOutlinePaintKeyFor,
+      trackOutlineBuildBody,
+      trackOutlineRows,
+      trackOutlineRowEl,
+      trackOutlineScrollReading,
+      trackOutlineMemberTree,
     });
   }
 } catch (_) {}

@@ -158,35 +158,35 @@ function resetCabinets() {
   H.propertyCardCabinetStateResetForTests();
 }
 
-function registerRecords(plugin) {
-  const release = H.cabinetRecordsRegisterProvider(plugin);
+function registerOutline(plugin) {
+  const release = H.cabinetOutlineRegisterProvider(plugin);
   assert.equal(typeof release, "function");
   return release;
 }
 
-test("Records provider rejects albums and registers and tears down idempotently", () => {
+test("Outline track provider rejects albums and registers and tears down idempotently", () => {
   resetCabinets();
   const plugin = fakePlugin();
   const context = { path: "eat.md", species: "album", source: ALBUM_SOURCE, frontmatter: {} };
-  assert.equal(H.cabinetRecordsAppliesFor(plugin, context), null,
+  assert.equal(H.cabinetOutlineAppliesFor(plugin, context), null,
     "a valid stored records region and cached album report do not enable the cabinet");
-  const release = registerRecords(plugin);
-  assert.equal(registerRecords(plugin), release);
-  assert.ok(H.propertyCardCabinetProviderFor("records"));
-  assert.equal(H.propertyCardCabinetProviderApplies("records", context), null);
+  const release = registerOutline(plugin);
+  assert.equal(registerOutline(plugin), release);
+  assert.ok(H.propertyCardCabinetProviderFor("outline"));
+  assert.equal(H.propertyCardCabinetProviderApplies("outline", context), null);
   assert.equal(release(), true);
   assert.equal(release(), false);
-  assert.equal(plugin.cabinetRecordsUnregister, null);
-  assert.equal(H.propertyCardCabinetProviderFor("records"), null);
-  H.cabinetRecordsTeardownPlugin(plugin);
-  H.cabinetRecordsTeardownPlugin(plugin);
+  assert.equal(plugin.trackOutlineUnregister, null);
+  assert.equal(H.propertyCardCabinetProviderFor("outline"), null);
+  H.cabinetOutlineTeardownPlugin(plugin);
+  H.cabinetOutlineTeardownPlugin(plugin);
   resetCabinets();
 });
 
 test("assembled album cards mount only Schema 1 and Properties 0, and -- opens Schema", async () => {
   resetCabinets();
   const plugin = fakePlugin();
-  registerRecords(plugin);
+  registerOutline(plugin);
   H.cabinetTracksRegisterProvider(plugin);
   const path = "eat.md";
   const doc = new Document();

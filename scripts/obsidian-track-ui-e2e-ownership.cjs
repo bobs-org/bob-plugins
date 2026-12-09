@@ -605,7 +605,7 @@ async function runOwnershipScenario({ client, record, report, vaultDir, beforeHa
   // Empty tracks teach instead of erroring, in both views, with no cabinet.
   const emptyExpected = {
     tileForm: "divider", provenanceKind: "generated", empty: /No restaurants in this status yet/,
-    noRecordsCabinet: true, actions: ["＋ Restaurant", "⊞ Schema"], noRecordAction: true,
+    noOutlineCabinet: true, actions: ["＋ Restaurant", "⊞ Schema"], noRecordAction: true,
   };
   await open(ARCHIVED, "preview", "head-empty-reading-open");
   await headWait("head-empty-strip-reading", ARCHIVED, "preview", emptyExpected);

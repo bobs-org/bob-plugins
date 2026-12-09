@@ -15547,9 +15547,9 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   font-size: var(--font-ui-small, 12px);
 }
 .bob-prose-note-card-outline-rows { display: grid; gap: 0.12em; }
-.bob-prose-note-card-outline-row {
+.bob-prose-note-card-outline-row,
+.bob-track-outline-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 0.45em;
   min-width: 0;
@@ -15561,33 +15561,50 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   text-align: start;
   cursor: pointer;
 }
+.bob-prose-note-card-outline-row { grid-template-columns: auto minmax(0, 1fr) auto; }
 .bob-prose-note-card-outline-row:hover,
-.bob-prose-note-card-outline-row:focus-visible { color: var(--text-normal); }
-.bob-prose-note-card a.bob-prose-note-card-outline-row {
+.bob-prose-note-card-outline-row:focus-visible,
+.bob-track-outline-row:hover,
+.bob-track-outline-row:focus-visible { color: var(--text-normal); }
+.bob-prose-note-card a.bob-prose-note-card-outline-row,
+a.bob-track-outline-row {
   text-decoration: none;
   color: var(--text-muted);
 }
 .bob-prose-note-card a.bob-prose-note-card-outline-row:hover,
-.bob-prose-note-card a.bob-prose-note-card-outline-row:focus-visible {
+.bob-prose-note-card a.bob-prose-note-card-outline-row:focus-visible,
+a.bob-track-outline-row:hover,
+a.bob-track-outline-row:focus-visible {
   color: var(--text-normal);
   text-decoration: none;
 }
-.bob-prose-note-card a.bob-prose-note-card-outline-row:focus-visible {
+.bob-prose-note-card a.bob-prose-note-card-outline-row:focus-visible,
+a.bob-track-outline-row:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: -2px;
 }
-.bob-prose-note-card-outline-row[data-depth="2"] { padding-inline-start: 1em; }
-.bob-prose-note-card-outline-row[data-depth="3"] { padding-inline-start: 2em; }
-.bob-prose-note-card-outline-row[data-depth="4"] { padding-inline-start: 3em; }
-.bob-prose-note-card-outline-row[data-depth="5"] { padding-inline-start: 4em; }
-.bob-prose-note-card-outline-row[data-depth="6"] { padding-inline-start: 5em; }
+.bob-prose-note-card-outline-row[data-depth="2"],
+.bob-track-outline-row[data-depth="2"] { padding-inline-start: 1em; }
+.bob-prose-note-card-outline-row[data-depth="3"],
+.bob-track-outline-row[data-depth="3"] { padding-inline-start: 2em; }
+.bob-prose-note-card-outline-row[data-depth="4"],
+.bob-track-outline-row[data-depth="4"] { padding-inline-start: 3em; }
+.bob-prose-note-card-outline-row[data-depth="5"],
+.bob-track-outline-row[data-depth="5"] { padding-inline-start: 4em; }
+.bob-prose-note-card-outline-row[data-depth="6"],
+.bob-track-outline-row[data-depth="6"] { padding-inline-start: 5em; }
 .bob-prose-note-card-outline-number,
-.bob-prose-note-card-outline-measure { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.bob-prose-note-card-outline-title { min-width: 0; overflow-wrap: anywhere; }
-.bob-prose-note-card-outline-measure { color: var(--text-faint); font-size: 0.9em; }
+.bob-prose-note-card-outline-measure,
+.bob-track-outline-number,
+.bob-track-outline-measure { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bob-prose-note-card-outline-title,
+.bob-track-outline-title { min-width: 0; overflow-wrap: anywhere; }
+.bob-prose-note-card-outline-measure,
+.bob-track-outline-measure { color: var(--text-faint); font-size: 0.9em; }
 /* Section dek: one-line muted italic under the title, full text in the tooltip.
    Feature-detected in JS: rows without section.summary keep today's shape. */
-.bob-prose-note-card-outline-summary {
+.bob-prose-note-card-outline-summary,
+.bob-track-outline-summary {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -17751,7 +17768,7 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   white-space: nowrap;
 }
 /* Empty tracks are valid pages, not errors: one quiet teaching strip
-   replaces the dek, and the Records cabinet is omitted. */
+   replaces the dek, and the Outline cabinet is omitted. */
 .bob-track-card-empty {
   color: var(--text-muted);
   font-size: 0.88em;
@@ -17820,55 +17837,23 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
 }
-.bob-track-records-list { display: block; min-inline-size: 0; }
-.bob-track-records-row { display: flex; align-items: baseline; gap: 0.4em; padding-block: 0.1em; }
-.bob-track-records-list.is-numbered .bob-track-records-row {
-  display: grid;
-  grid-template-columns: minmax(3ch, max-content) minmax(0, 1fr) auto;
-  align-items: baseline;
-  column-gap: 0.4em;
-}
-.bob-track-records-number {
+.bob-track-outline-list { display: grid; gap: 0.12em; min-inline-size: 0; }
+.bob-track-outline-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.bob-track-outline-list:not(.is-numbered) .bob-track-outline-row { grid-template-columns: 0 minmax(0, 1fr) auto auto; }
+.bob-track-outline-number {
+  grid-column: 1;
+  grid-row: 1;
   color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--font-normal);
   text-align: end;
   white-space: nowrap;
 }
-.bob-track-records-number.is-empty { visibility: hidden; }
-.bob-track-records-copy { display: flex; flex-direction: column; min-inline-size: 0; flex: 1; }
-.bob-track-records-list.is-numbered .bob-track-records-copy { grid-column: 2; }
-.bob-track-records-lede {
-  color: var(--text-muted);
-  font-size: 0.82em;
-  line-height: 1.3;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.bob-track-records-section { min-inline-size: 0; }
-.bob-track-records-section-row { color: var(--text-muted); font-size: 0.94em; font-weight: 500; }
-.bob-track-records-children {
-  min-inline-size: 0;
-  margin-inline-start: 0.75em;
-  padding-inline-start: 0.7em;
-  border-inline-start: 1px solid var(--background-modifier-border);
-}
-.bob-track-records-link {
-  display: inline;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-normal);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.bob-track-records-link:hover,
-.bob-track-records-link:focus-visible { color: var(--text-accent, var(--text-normal)); text-decoration: underline; }
-.bob-track-records-link:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.bob-track-records-open {
+.bob-track-outline-number.is-empty { visibility: hidden; }
+.bob-track-outline-title { grid-column: 2; grid-row: 1; }
+.bob-track-outline-summary { grid-column: 2 / 4; grid-row: 2; }
+.bob-track-outline-measure { grid-column: 3; grid-row: 1; }
+.bob-track-outline-open {
+  grid-column: 4;
+  grid-row: 1;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -17879,10 +17864,10 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   color: var(--text-faint);
   text-decoration: none;
 }
-.bob-track-records-list.is-numbered .bob-track-records-open { grid-column: 3; }
-.bob-track-records-open:hover { color: var(--text-accent, var(--text-normal)); }
-.bob-track-records-open:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
-.bob-track-records-empty { color: var(--text-muted); font-size: 0.88em; }
+.bob-track-outline-row:hover .bob-track-outline-open { color: var(--text-muted); }
+.bob-track-outline-open:hover { color: var(--text-accent, var(--text-normal)); }
+.bob-track-outline-open:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.bob-track-outline-empty { color: var(--text-muted); font-size: 0.88em; }
 .bob-cabinet-tracks-choice-tree,
 .bob-cabinet-tracks-tree {
   min-inline-size: 0;

@@ -19,7 +19,7 @@ class BobLedgerToolsAlbumRecordsMixin {
     if (extension) this.registerEditorExtension?.(extension);
     this.albumRecordsUnsubscribe = this.apiAlbumSubscribe(() => this.scheduleAlbumRecordsRefresh());
     try {
-      if (typeof cabinetRecordsRegisterProvider === "function") cabinetRecordsRegisterProvider(this);
+      if (typeof cabinetOutlineRegisterProvider === "function") cabinetOutlineRegisterProvider(this);
     } catch (_) {}
     try {
       if (typeof cabinetTracksRegisterProvider === "function") cabinetTracksRegisterProvider(this);
@@ -34,7 +34,7 @@ class BobLedgerToolsAlbumRecordsMixin {
     this.albumRecordsRefreshTimer = null;
     this.albumRecordsPendingExpand = null;
     try {
-      if (typeof cabinetRecordsTeardownPlugin === "function") cabinetRecordsTeardownPlugin(this);
+      if (typeof cabinetOutlineTeardownPlugin === "function") cabinetOutlineTeardownPlugin(this);
     } catch (_) {}
     try {
       if (typeof cabinetTracksTeardownPlugin === "function") cabinetTracksTeardownPlugin(this);

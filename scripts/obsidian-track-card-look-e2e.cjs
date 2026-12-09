@@ -78,22 +78,35 @@ const SETTLE_PROBE = `(() => {
 const CABINET_PROBE = `(() => {
   const view = window.app?.workspace?.activeLeaf?.view || null;
   const root = view?.containerEl || document;
-  const panel = root.querySelector('[data-cabinet-kind="records"]');
-  const rows = Array.from(panel?.querySelectorAll(".bob-track-records-number[data-number]") || []);
-  const item = rows[0]?.closest(".bob-track-records-row") || null;
-  const button = item?.querySelector(".bob-track-records-link") || null;
-  const open = item?.querySelector(".bob-track-records-open") || null;
-  const number = rows[0] || null;
+  const panel = root.querySelector('[data-cabinet-kind="outline"]');
+  const list = panel?.querySelector(".bob-track-outline-list") || null;
+  const rows = Array.from(list?.querySelectorAll(".bob-track-outline-row") || []);
+  const numbers = Array.from(list?.querySelectorAll(".bob-track-outline-number[data-number]") || []);
+  const item = numbers[0]?.closest(".bob-track-outline-row") || rows[0] || null;
+  const title = item?.querySelector(".bob-track-outline-title") || null;
+  const open = item?.querySelector(".bob-track-outline-open") || null;
+  const measure = item?.querySelector(".bob-track-outline-measure") || null;
+  const number = numbers[0] || null;
+  const rowStyle = item ? getComputedStyle(item) : null;
   return {
-    numbered: root.querySelector(".bob-track-records-list.is-numbered") !== null,
-    count: rows.length,
+    numbered: list?.classList?.contains("is-numbered") === true,
+    count: numbers.length,
+    rows: rows.length,
     number: number?.textContent?.trim() || "",
-    title: button?.textContent?.trim() || "",
-    buttonTitle: button?.getAttribute("title") || "",
+    title: title?.textContent?.trim() || "",
+    titleHref: title?.closest?.("a")?.getAttribute?.("href") || "",
+    measure: measure?.textContent?.trim() || "",
+    notesMeasures: Array.from(list?.querySelectorAll(".bob-track-outline-measure") || [])
+      .map((node) => (node.textContent || "").trim()).filter(Boolean),
+    notesRows: rows.filter((row) => (row.querySelector(".bob-track-outline-title")?.textContent || "").trim() === "Notes").length,
+    buttonCount: list?.querySelectorAll("button")?.length || 0,
+    rowRole: item?.getAttribute?.("role") || "",
+    rowBackground: rowStyle?.backgroundColor || "",
     aria: open?.getAttribute("aria-label") || "",
     href: open?.getAttribute("href") || "",
     numberColor: number ? getComputedStyle(number).color : "",
     numberVariant: number ? getComputedStyle(number).fontVariantNumeric : "",
+    overflow: list ? (list.scrollWidth - list.clientWidth) : 0,
   };
 })()`;
 
@@ -272,19 +285,44 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
   await shot("chapter-reading-wide");
 
   const cabinetOpen = await client.evaluate(`(() => {
-    const panel = document.querySelector('[data-cabinet-kind="records"]');
+    const panel = document.querySelector('[data-cabinet-kind="outline"]');
     const button = panel?.querySelector("button[aria-expanded]");
     if (button?.getAttribute("aria-expanded") !== "true") button?.click?.();
     return Boolean(panel);
   })()`);
-  assertCheck(`look-records-cabinet-present-${theme}`, cabinetOpen === true, String(cabinetOpen));
+  assertCheck(`look-outline-cabinet-present-${theme}`, cabinetOpen === true, String(cabinetOpen));
   const cabinet = await h.waitFor(client, CABINET_PROBE, (value) => value?.numbered && value.count > 0,
-    `look-records-cabinet-${theme}`, 10_000);
-  report.probes[`look-records-cabinet-${theme}`] = cabinet;
-  assertCheck(`look-records-cabinet-de-numbers-labels-${theme}`,
+    `look-outline-cabinet-${theme}`, 10_000);
+  report.probes[`look-outline-cabinet-${theme}`] = cabinet;
+  assertCheck(`look-outline-cabinet-de-numbers-labels-${theme}`,
     cabinet.number && cabinet.title && !cabinet.title.startsWith(cabinet.number)
-      && cabinet.buttonTitle === cabinet.title && cabinet.aria.includes(cabinet.title)
+      && cabinet.rowRole === "link" && !cabinet.titleHref
+      && cabinet.aria.includes(cabinet.title)
       && cabinet.href && cabinet.numberVariant.includes("tabular-nums"), brief(cabinet));
+  assertCheck(`look-outline-cabinet-prose-family-${theme}`,
+    cabinet.notesRows === 0 && cabinet.buttonCount === 0
+      && cabinet.rowBackground === "rgba(0, 0, 0, 0)" && cabinet.overflow <= 1, brief(cabinet));
+  await shot("chapter-outline-open");
+
+  const leafReading = await open(LEAF, "preview", `look-leaf-reading-wide-${theme}`, 1, 1);
+  assertCheck(`look-leaf-has-records-${theme}`, leafReading.count >= 1, brief(leafReading));
+  const leafCabinetOpen = await client.evaluate(`(() => {
+    const panel = document.querySelector('[data-cabinet-kind="outline"]');
+    const button = panel?.querySelector("button[aria-expanded]");
+    if (button?.getAttribute("aria-expanded") !== "true") button?.click?.();
+    return Boolean(panel);
+  })()`);
+  assertCheck(`look-leaf-outline-present-${theme}`, leafCabinetOpen === true, String(leafCabinetOpen));
+  const leafCabinet = await h.waitFor(client, CABINET_PROBE, (value) => (value?.rows || 0) > 0,
+    `look-leaf-outline-${theme}`, 10_000);
+  report.probes[`look-leaf-outline-${theme}`] = leafCabinet;
+  assertCheck(`look-leaf-outline-notes-measure-${theme}`,
+    leafCabinet.notesRows === 0 && leafCabinet.buttonCount === 0
+      && leafCabinet.rowBackground === "rgba(0, 0, 0, 0)"
+      && leafCabinet.notesMeasures.some((text) => /2 notes/.test(text))
+      && leafCabinet.overflow <= 1, brief(leafCabinet));
+  await shot("leaf-outline-open");
+  await open(CHAPTER, "preview", `look-chapter-restore-wide-${theme}`, chapterTokens, chapterHeadings);
 
   await client.call("Emulation.setDeviceMetricsOverride", { width: 360, height: 820, deviceScaleFactor: 1, mobile: false });
   // Stay on the already-rendered chapter: a fresh open at this width never
@@ -295,6 +333,10 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
     brief(narrow?.paneRect));
   checkHanging(`look-reading-inline-narrow-${theme}`, narrow, false);
   await shot("chapter-reading-narrow");
+  const narrowCabinet = await client.evaluate(CABINET_PROBE).catch(() => ({}));
+  report.probes[`look-outline-narrow-${theme}`] = narrowCabinet;
+  assertCheck(`look-outline-narrow-no-overflow-${theme}`,
+    (narrowCabinet?.overflow || 0) <= 1, brief(narrowCabinet));
 
   // Zoom and print stay on the chapter page: opening a second file right
   // after an emulated viewport change overlaps the teardown render with the
@@ -303,6 +345,10 @@ async function runTrackCardLookScenario({ client, record, report, outDir, h, exp
   // installed and updated numbering rules.
   await client.call("Emulation.setDeviceMetricsOverride", { width: 640, height: 900, deviceScaleFactor: 2, mobile: false });
   const zoom = await settle(CHAPTER, "preview", `look-chapter-settled-zoom-${theme}`, chapterTokens);
+  const zoomCabinet = await client.evaluate(CABINET_PROBE).catch(() => ({}));
+  report.probes[`look-outline-zoom200-${theme}`] = zoomCabinet;
+  assertCheck(`look-outline-zoom200-no-overflow-${theme}`,
+    (zoomCabinet?.overflow || 0) <= 1, brief(zoomCabinet));
   const wideNumber = await client.evaluate(`(() => {
     const root = window.app?.workspace?.activeLeaf?.view?.containerEl || document;
     const token = Array.from(root.querySelectorAll(".bob-track-secno"))

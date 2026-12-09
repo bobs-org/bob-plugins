@@ -866,7 +866,7 @@ function trackCardModel(input = {}) {
   }
 }
 
-// Rows for the Records cabinet: the page's record and section headings from
+// Rows for the track Outline cabinet: the page's record and section headings from
 // the metadata cache, in document order, at any level. Flat pages keep only
 // H2 record rows; chapter pages add section rows (H2) with their nested
 // record rows (H3+) beneath. Classification is by the meta line's first link

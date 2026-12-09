@@ -304,19 +304,19 @@ test("a click on the front trail toggles once; toggle, action, keycap, and disab
   const plugin = {};
   let toggles = 0;
   let actions = 0;
-  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "records", {
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "notebooks", {
     applies: () => ({
-      summary: "3 records",
+      summary: "3 notebooks",
       actions: [{ label: "Sync", onClick: () => { actions += 1; } }],
     }),
-    paintKey: () => "records-v1",
-    buildBody({ container }) { container.textContent = "Record rows"; },
+    paintKey: () => "notebooks-v1",
+    buildBody({ container }) { container.textContent = "Notebook rows"; },
   });
   try {
     const doc = new Document();
     const { card, foot } = makeCard(doc, "eat.md", false);
     const stack = H.propertyCardCabinetsAssemble(card, "eat.md", foot.element, { plugin, view: { dom: card } });
-    const panel = stack.querySelector('[data-cabinet-kind="records"]');
+    const panel = stack.querySelector('[data-cabinet-kind="notebooks"]');
     const control = panel.querySelector(".bob-cabinet-toggle");
     const head = panel.querySelector(".bob-cabinet-head");
     const meta = head.querySelector(".bob-cabinet-meta") || (() => {
@@ -439,34 +439,34 @@ test("a stale provider control catches up when another surface already changed t
   let builds = 0;
   let opens = 0;
   let closes = 0;
-  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "records", {
-    applies: () => ({ summary: "106 records", count: 106 }),
-    paintKey: () => "records-v1",
-    buildBody({ container }) { builds += 1; container.textContent = "Record rows"; },
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "notebooks", {
+    applies: () => ({ summary: "106 notebooks", count: 106 }),
+    paintKey: () => "notebooks-v1",
+    buildBody({ container }) { builds += 1; container.textContent = "Notebook rows"; },
     onOpen: () => { opens += 1; },
     onClose: () => { closes += 1; },
   });
   try {
-    H.propertyCardCabinetSetOpen(notePath, "records", false);
+    H.propertyCardCabinetSetOpen(notePath, "notebooks", false);
     const doc = new Document();
     const { card, foot } = makeCard(doc, notePath, false);
     const stack = H.propertyCardCabinetsAssemble(card, notePath, foot.element, { plugin, view: { dom: card } });
-    const panel = stack.querySelector('[data-cabinet-kind="records"]');
+    const panel = stack.querySelector('[data-cabinet-kind="notebooks"]');
     const control = panel.querySelector(".bob-cabinet-toggle");
     const click = () => control.listeners.get("click").forEach((callback) => callback({ preventDefault() {} }));
     assert.equal(control.getAttribute("aria-expanded"), "false");
 
     // Reading view opened Records while this Live Preview surface was hidden.
-    H.propertyCardCabinetSetOpen(notePath, "records", true);
+    H.propertyCardCabinetSetOpen(notePath, "notebooks", true);
     click();
     await Promise.resolve();
     assert.equal(control.getAttribute("aria-expanded"), "true");
     assert.equal(panel.querySelector(".bob-cabinet-drawer").getAttribute("data-open"), "true");
-    assert.equal(panel.querySelector(".bob-cabinet-provider-content").textContent, "Record rows");
+    assert.equal(panel.querySelector(".bob-cabinet-provider-content").textContent, "Notebook rows");
     assert.equal(builds, 1);
     assert.equal(opens, 1);
 
-    H.propertyCardCabinetSetOpen(notePath, "records", false);
+    H.propertyCardCabinetSetOpen(notePath, "notebooks", false);
     click();
     assert.equal(control.getAttribute("aria-expanded"), "false");
     assert.equal(panel.querySelector(".bob-cabinet-drawer").getAttribute("data-open"), "false");
@@ -535,23 +535,23 @@ test("fold paint next and rest-key numbered option leave no stray attributes", (
   assert.equal(control.querySelector(".bob-cabinet-next"), null);
 
   const plugin = {};
-  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "records", {
-    applies: () => ({ summary: "1 record" }),
-    paintKey: () => "records-v1",
-    buildBody({ container }) { container.textContent = "Records"; },
+  const unregister = H.propertyCardRegisterCabinetProvider(plugin, "notebooks", {
+    applies: () => ({ summary: "1 notebook" }),
+    paintKey: () => "notebooks-v1",
+    buildBody({ container }) { container.textContent = "Notebooks"; },
   });
   try {
     const { card, foot } = makeCard(doc, "eat.md", false);
     const stack = H.propertyCardCabinetsAssemble(card, "eat.md", foot.element, { plugin, view: { dom: card } });
-    const numbering = H.propertyCardCabinetNumbering(["records"]);
-    const recordsKey = stack.querySelector('[data-cabinet-kind="records"]').querySelector("[data-cabinet-keycap]");
+    const numbering = H.propertyCardCabinetNumbering(["notebooks"]);
+    const notebooksKey = stack.querySelector('[data-cabinet-kind="notebooks"]').querySelector("[data-cabinet-keycap]");
     const propertiesKey = stack.querySelector('[data-cabinet-kind="properties"]').querySelector("[data-cabinet-keycap]");
-    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-1");
+    assert.equal(notebooksKey.getAttribute("data-cabinet-rest-key"), "-1");
     H.propertyCardCabinetPaintRestKeys(stack, numbering, true, { numbered: true });
-    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-1");
+    assert.equal(notebooksKey.getAttribute("data-cabinet-rest-key"), "-1");
     assert.equal(propertiesKey.getAttribute("data-cabinet-rest-key"), "-0");
     H.propertyCardCabinetPaintRestKeys(stack, numbering, true);
-    assert.equal(recordsKey.getAttribute("data-cabinet-rest-key"), "-1");
+    assert.equal(notebooksKey.getAttribute("data-cabinet-rest-key"), "-1");
     assert.equal(propertiesKey.getAttribute("data-cabinet-rest-key"), "-0");
   } finally {
     unregister();

@@ -1,6 +1,6 @@
 ---
 title: "Track Card"
-description: "Reference for the track title card: identity, tally, provenance slot, header actions, header ownership, Records cabinet, rail, and record styling."
+description: "Reference for the track title card: identity, tally, provenance slot, header actions, header ownership, Outline cabinet, rail, and record styling."
 ---
 
 Bob Ledger Tools paints a **Track Card** at the top of a stored album track
@@ -102,7 +102,7 @@ no longer duplicates it.
 
 Empty tracks, including empty subtracks, are valid pages, not errors: the dek
 shows one quiet teaching strip ("No zettels in this section yet. Set Section
-to 🔁 Turn… on a zettel, or press ＋ Zettel."), the Records cabinet is omitted,
+to 🔁 Turn… on a zettel, or press ＋ Zettel."), the Outline cabinet is omitted,
 and nothing implies a refresh would populate the page.
 
 Every stored frontmatter key (`parent`, `type`, `album`, `track_field`,
@@ -190,18 +190,28 @@ The stored header stays visible (fail open) when:
 
 The callout type keeps its disc icon and colour even with the card off.
 
-## Records cabinet
+## Outline cabinet
 
-A **Records** content cabinet (`-2`) follows the page's chapter outline. It
-lists own records and nested section headings in source order, grouping each
-section's records and child sections beneath it. A section row with a choice
-description shows that text as a muted one-line second line. It appears only when the track
-has at least one record and is closed by default. Clicking a row scrolls to
+An **Outline** content cabinet (`-1`, above Properties, below Tracks) reads
+like the Prose Card's Outline. It is one flat list of quiet numbered rows:
+own records first, then each subtrack section with its records, recursively.
+Each row jumps to its heading; the faint `↗` opens the source record (or the
+subtrack, for a section). A section row with a choice description shows that
+text as a muted italic one-line second line.
+
+Only sections and records become rows. Notes and every other
+record-internal heading stay out: each record's `Notes` sub-section reads as
+a faint `1 note` / `N notes` measure instead (`N notes on this record` on
+hover), and each section reads `N <plural>` counting the records beneath it,
+nested subsections included. Measures are plain text, never chips or emoji.
+
+The closed header leads with the count (`11 zettels`, or
+`37 zettels · 8 subtracks` on a chapter). The cabinet appears only when the
+track has at least one record and starts closed. Clicking a row scrolls to
 that exact heading level and occurrence; in Live Preview the cursor moves to
-its source line. The `↗` beside a row opens the matching source record or
-subtrack. The cabinet has no stale or missing sync badge and no Sync action;
-refresh and retry belong to the provenance slot. A report-confirmed hand edit
-keeps its `✎ edited` attention.
+its source line. The cabinet has no stale or missing sync badge and no Sync
+action; refresh and retry belong to the provenance slot. A report-confirmed
+hand edit keeps its `✎ edited` attention.
 
 ## Tracks cabinet
 
@@ -212,13 +222,13 @@ Prev/next rail stops use the same tooltip. The header reads
 `N tracks · <Field>`, counting the current field's tracks with nested
 subtracks included.
 Without an explicit `cabinets.track.tracks` rule it starts closed, and Track
-Cards ignore broad `cabinets.all.records`, `cabinets.all.tracks`, and
+Cards ignore broad `cabinets.all.outline`, `cabinets.all.tracks`, and
 `open_up_to` rules so the cabinet catalog stays closed beside the page's
 record sections. A `{ open_up_to: N }` rule compares the current field's track
 count: Bryan's config sets `cabinets.track.tracks: { open_up_to: 29 }`, so the
 cabinet opens on first paint unless the field lists 30 or more tracks. Set
-`cabinets.track.records: open` or `cabinets.track.tracks: open` to opt in
-explicitly.
+`cabinets.track.tracks: open` to opt in explicitly. The old
+`cabinets.track.records: open` spelling still opens the track Outline.
 
 ## The rail
 
@@ -266,7 +276,7 @@ stays clean.
 The card recognizes numbered headings only when the generated track page has
 `section_numbers: true` in its frontmatter. It removes at most one leading
 section token from record and subtrack titles used by open-record links, the
-Edit Guard, and the Records cabinet. The token follows Prose's heading grammar:
+Edit Guard, and the Outline cabinet. The token follows Prose's heading grammar:
 `1.`, `1.2`, or `1.2.3`. De-numbering undoes bob's one-backslash escape for any
 token-shaped title: after the page number is removed, `1\. Introduction`
 recovers `1. Introduction`, `1\.5 million users` recovers `1.5 million users`,
@@ -286,7 +296,7 @@ field in the album schema.
 On numbered pages, Reading and Live Preview wrap only the generated heading
 token. It uses Prose's muted, normal-weight, tabular-number style; in wide
 Reading panes the number hangs in the left gutter, while narrow panes, Live
-Preview, and print keep it inline. The Records cabinet shows the same token in
+Preview, and print keep it inline. The Outline cabinet shows the same token in
 a muted number column and keeps the title and source link de-numbered.
 
 The card is absent in Source mode, where the stored page already reads as a
@@ -317,14 +327,16 @@ writes one combined report:
   single-choice ring. The suite also checks Source mode, a denied embed, print
   media, title-slot fallback, unload and re-enable, and unchanged bytes.
 - `floor`: closed cabinet defaults despite broad thresholds, cabinet order and
-  `-2/-1/-0` keycaps, duplicate-title source jumps, current and empty track
+  Tracks `-2` / Outline `-1` / Properties `-0` keycaps, duplicate-title source
+  jumps, Outline note-count measures with Notes and Draft kept out of the rows,
+  current and empty track
   chips, one/two/three-field rail forms, the truthful footer stamp, one border
   per H2, featured versus authored quotes, the narrow rail, and a hidden Live
   Preview trailer with unchanged stored bytes.
 - `acceptance`: the representative track set (a long walk-line title, an
   emoji-less album, a 16-choice field, an 88-record track, and a nested chapter
   outline with ancestor crumbs, a singleton ring, an empty subtrack, nested
-  Records/Tracks cabinets, described liked/nested choices, and muted
+  Outline/Tracks cabinets, described liked/nested choices, and muted
   section-lede rows) with exactly one
   card and an absorbed header in Live Preview and Reading view; a narrow pane
   and 200% zoom without horizontal overflow; a keyboard-only cabinet toggle;
@@ -335,7 +347,10 @@ writes one combined report:
   `bob albums sync` wrote them. It needs a bob reporting
   `album_track_numbers_v1`, otherwise the suite reports unrun. It checks Reading
   and Live Preview token styles, the wide hanging gutter, narrow and print
-  inline fallbacks, the Records cabinet number column, 200% zoom clipping,
+  inline fallbacks, the Outline cabinet on the numbered nested chapter and on
+  the 88-record leaf in light and dark themes (no Notes row, a visible N-notes
+  measure, transparent row backgrounds, no overflow at narrow width or 200%
+  zoom), 200% zoom clipping,
   plugin-unload cleanup, and unchanged vault bytes. Run both themes with
   `npm run test:e2e:track-card-look`.
 

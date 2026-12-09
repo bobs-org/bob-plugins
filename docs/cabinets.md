@@ -30,9 +30,8 @@ uses `--` as its rest keycap.
 | Notebooks | Notebooks | content | Area and Project cards |
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
-| Records | Records | content | Track Card |
 | Tracks | Tracks | content | Track Card |
-| Outline | Outline | content | Prose cards |
+| Outline | Outline | content | Prose cards and the Track Card |
 | Branches | Branches | content | Root Card |
 | Links | Links | content | Record cards |
 | Schema | Schema | config | Album cards |
@@ -68,7 +67,7 @@ and Sync action, so nothing hides silently. Problems never open a cabinet: they
 show only in the closed header's chip, summary, and Sync action. A Projects
 header leads with the open count (`4 open · 4 closed`), adding ` · K nested`
 only for nested open rows. Areas, Notebooks, and Albums keep `N <noun>s · K
-nested`. Track Card Records leads with its report member count. Open
+nested`. The Track Card Outline leads with its report member count. Open
 or closed is session-only view state: never frontmatter, never a vault write,
 and never a bob spawn. An explicit session choice always wins over config.
 
@@ -90,7 +89,7 @@ paint.
 | Areas | Direct and nested rows in the stored `[!areas]` callout, or report rows when there is no stored callout |
 | Projects | Open rows outside the Closed fold, including nested open rows |
 | Notebooks and Albums | Member rows, direct and nested, excluding 🧩 owner-group bullets |
-| Records | Report member count on a Track Card, falling back to its member-section rows |
+| Outline | On a Track Card, the report member count, falling back to its outline record rows |
 | Tracks | On a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
 | Branches | Direct root children left after LIFE and TIME |
@@ -121,8 +120,9 @@ cabinets:
 Card-type keys are the property-card kinds (`album`, `record`, `track`, `day`,
 `week`, `quarter`, `year`, `bank`, `root`, `area`, `project`, `notebook`,
 `prose`, `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet
-keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `records`, `tracks`,
-`outline`, `branches`, `links`, `schema`, `setup`, `properties`, plus `all`.
+keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `tracks`,
+`outline`, `branches`, `links`, `schema`, `setup`, `properties`, plus `all`
+(`records` is the legacy spelling of `outline`).
 `cabinets.prose.prose` means
 the Prose cabinet on prose cards, and `cabinets.record.links` means the Links
 cabinet on record cards. Values are `open`, `closed`, or a mapping
@@ -131,28 +131,29 @@ numbers, floats, negative numbers, and extra keys are invalid. Precedence,
 first match wins: (type, cabinet), then (type, `all`), then (`all`, cabinet),
 then (`all`, `all`), then the built-in closed. A matched rule is final: if its
 threshold does not open the cabinet, a broader `open` rule does not apply. A
-valid pair a card never shows (for example `area.records`, `album.records`,
+valid pair a card never shows (for example `area.outline`, `album.outline`,
 or `album.tracks`) is harmless; those album rules are inert.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
-for Areas, Projects, Notebooks, Albums, Records, Tracks, Prose, Branches, and
-Links. Outline,
+for Areas, Projects, Notebooks, Albums, Tracks, Prose, Branches, Links, and
+Outline on Track Cards. Outline on prose cards,
 Schema, Setup, and Properties have no count and therefore stay closed under a
 threshold rule. Branches has no `all:` default in Bryan's config, so it starts
 closed. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
 applies to every cabinet and can open every counted collection at once.
 
-On Track Cards, Records and Tracks ignore the `all` and other broad defaults;
+On Track Cards, Outline and Tracks ignore the `all` and other broad defaults;
 they remain closed even under a broad `open_up_to` rule. Opt in with an
-explicit `cabinets.track.records` or `cabinets.track.tracks` rule, for example
+explicit `cabinets.track.outline` or `cabinets.track.tracks` rule, for example
 `cabinets.track.tracks: { open_up_to: N }`. Bryan's config opens the Tracks
-cabinet up to 29. Records is
-only present when the track contains at least one member section. The Tracks
+cabinet up to 29. Outline is
+only present when the track contains at least one record. The Tracks
 cabinet shows the current field as a nested choice tree, with the current
 ancestor branch open.
-Track Card Records carries no stale or missing sync badge and no Sync action;
+The Track Card Outline carries no stale or missing sync badge and no Sync action;
 the provenance slot owns refresh and retry, while a report-confirmed hand edit
-keeps its `✎ edited` attention.
+keeps its `✎ edited` attention. The legacy `cabinets.track.records` key still
+opens the track Outline.
 
 If `cabinets` is not a mapping, the whole block is ignored; a bad key or value
 ignores only that entry and keeps the rest, logging one warning per config.
@@ -298,8 +299,9 @@ A content cabinet stands in for the bob-owned catalog callout in the note
 callout stays in the Markdown, byte-for-byte bob's; only its rendered section
 — plus an H2 that labels nothing else — hides while a working cabinet is
 mounted. The stored `[!records]` index on an album note paints inline below
-the Album Card. On a track page the Records cabinet follows the
-chapter structure, nests child sections and records, and scrolls to headings
+the Album Card. On a track page the Outline cabinet follows the
+chapter structure as one flat prose-style list with per-record note counts,
+and scrolls to headings
 at their own level; section rows show a muted one-line description when the
 child choice has one. The Tracks cabinet shows that field's choice tree with
 the same description tooltips. See

@@ -176,7 +176,7 @@ test("prose kind sits at rank 45 and keeps fold mapping", () => {
   assert.equal(H.PROPERTY_CARD_CABINET_KINDS.prose.rank, 45);
   assert.equal(H.PROPERTY_CARD_CABINET_KINDS.prose.noun, "Prose");
   assert.equal(H.PROPERTY_CARD_CABINET_KINDS.prose.role, "content");
-  assert.deepEqual(H.propertyCardCabinetOrder(["outline", "prose", "records", "albums"]), ["albums", "prose", "records", "outline"]);
+  assert.deepEqual(H.propertyCardCabinetOrder(["outline", "prose", "tracks", "albums"]), ["albums", "prose", "tracks", "outline"]);
   assert.equal(H.propertyCardCabinetKindForFold("prose"), "outline");
 });
 

@@ -179,6 +179,10 @@ class BobNavigationHotkeysRefPdfOpenMixin {
       this.reportHighlightsOutcome(target);
       return;
     }
+    if (target.kind === "audio") {
+      await this.openChapterAudioTarget(target);
+      return;
+    }
     this._highlightsLaunchActive = true;
     try {
       await this.openReferencePdfPath(target.pdfPath, {
@@ -189,6 +193,83 @@ class BobNavigationHotkeysRefPdfOpenMixin {
       this._highlightsLaunchActive = false;
       this._highlightsLastLaunchEnd = Date.now();
     }
+  }
+
+  async openChapterAudioTarget(target) {
+    const title =
+      target && typeof target.title === "string" && target.title.trim()
+        ? target.title.trim()
+        : "Untitled";
+    const fail = (message) => {
+      this.reportHighlightsOutcome({
+        ...(target || {}),
+        kind: "error",
+        message,
+      });
+    };
+    const detail =
+      target && target.detail && typeof target.detail === "object" ? target.detail : {};
+    const audioPath =
+      typeof detail.audioPath === "string" && detail.audioPath.trim()
+        ? detail.audioPath.trim()
+        : null;
+    const listenUrl =
+      typeof detail.listenUrl === "string" && detail.listenUrl.trim()
+        ? detail.listenUrl.trim()
+        : null;
+    if (audioPath) {
+      try {
+        if (this.app && this.app.workspace && typeof this.app.workspace.openLinkText === "function") {
+          await this.app.workspace.openLinkText(audioPath, "", false);
+          return true;
+        }
+        if (
+          this.app &&
+          this.app.workspace &&
+          typeof this.app.workspace.getLeaf === "function"
+        ) {
+          const leaf = this.app.workspace.getLeaf(false);
+          if (leaf && typeof leaf.openFile === "function") {
+            const file =
+              this.app.vault && typeof this.app.vault.getAbstractFileByPath === "function"
+                ? this.app.vault.getAbstractFileByPath(audioPath)
+                : null;
+            if (file) {
+              await leaf.openFile(file);
+              return true;
+            }
+          }
+        }
+      } catch (_error) {
+        // Fall through to the listen URL or a refusal below.
+      }
+      if (listenUrl) {
+        try {
+          if (typeof window !== "undefined" && typeof window.open === "function") {
+            window.open(listenUrl, "_blank", "noopener");
+            return true;
+          }
+        } catch (_error) {
+          // Fall through to the refusal.
+        }
+      }
+      fail(`Could not open audio for ${title}`);
+      return false;
+    }
+    if (listenUrl) {
+      try {
+        if (typeof window !== "undefined" && typeof window.open === "function") {
+          window.open(listenUrl, "_blank", "noopener");
+          return true;
+        }
+      } catch (_error) {
+        // Fall through to the refusal.
+      }
+      fail(`Could not open listen target for ${title}`);
+      return false;
+    }
+    fail(`Reference has no listen target for ${title}`);
+    return false;
   }
 
   getRefPdfEditorContext() {

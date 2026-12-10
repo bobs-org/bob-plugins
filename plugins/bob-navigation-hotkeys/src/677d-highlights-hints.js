@@ -211,6 +211,9 @@ function highlightsHintAction(target) {
       message: null,
     });
   }
+  if (target.kind === "audio") {
+    return Object.freeze({ type: "open", page: null, message: null });
+  }
   return Object.freeze({ type: "delegate", page: null, message: null });
 }
 
@@ -221,11 +224,16 @@ function highlightsHintTargetKey(target) {
   const rail = target.railLines
     ? `${target.railLines.from}:${target.railLines.to}`
     : "";
+  const detail =
+    target.detail && typeof target.detail === "object" ? target.detail : {};
   return [
     target.kind || "none",
     target.pdfPath || "",
     target.page == null ? "" : String(target.page),
     target.title || "",
+    detail.audioPath || "",
+    detail.listenUrl || "",
+    detail.chapterBlockId || target.blockId || "",
     rail,
   ].join("\0");
 }
@@ -292,7 +300,11 @@ function highlightsHintChipModel(target, options = {}) {
   const page = normalizeHighlightsPageOption(target.page);
   const pageText = page !== null ? ` \u00b7 p. ${page}` : "";
   let tooltip;
-  if (target.kind === "reading") {
+  let label = "Highlights";
+  if (target.kind === "audio") {
+    tooltip = `Listen to \u201c${title}\u201d`;
+    label = "Listen";
+  } else if (target.kind === "reading") {
     tooltip = `Open \u201c${title}\u201d in Highlights \u2014 resumes where you left off`;
   } else if (page !== null) {
     tooltip = `Open \u201c${title}\u201d at page ${page} in Highlights`;
@@ -305,7 +317,7 @@ function highlightsHintChipModel(target, options = {}) {
   return freezeHighlightsChipModel({
     visible: true,
     muted: false,
-    label: "Highlights",
+    label,
     pageText,
     keycap,
     tooltip,

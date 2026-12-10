@@ -713,3 +713,426 @@ test("nav api passes a positive integer page without a version bump", async () =
     ok: true,
   });
 });
+
+const {
+  CHAPTER_AFTER_TASK_RE,
+  chapterTrailingBlockId,
+  chapterLedgerPlugin,
+  isChapterTaskLineText,
+} = helpers;
+
+function chapterDetailRow(block_id, title, locator, length) {
+  return {
+    block_id,
+    title,
+    link: `[[Book#^${block_id}]]`,
+    locator,
+    length,
+    status_symbol: " ",
+    status_name: "Ready",
+  };
+}
+
+function standardChapterRows() {
+  return [
+    chapterDetailRow("ch1", "One", { kind: "pdf_page", value: 7 }, { kind: "pages", value: 10 }),
+    chapterDetailRow("ch2", "Two", { kind: "audio_ms", value: 60000 }, { kind: "minutes", value: 12 }),
+    chapterDetailRow("ch3", "Three", { kind: "authored", value: "x" }, null),
+    chapterDetailRow("ch4", "Four", null, null),
+  ];
+}
+
+function makeChapterLedger(options = {}) {
+  const refPath = options.refPath || "ref/book.md";
+  const project = options.project || "books/example.md";
+  const rows = options.rows === undefined ? standardChapterRows() : options.rows;
+  const refPatch = options.refPatch || {};
+  const calls = { cached: 0, requested: 0 };
+  const refRow = {
+    path: refPath,
+    title: "Example",
+    source_pdf: "lib/books/example.pdf",
+    audio: null,
+    book_status: "valid",
+    book: {
+      project,
+      chapters: { total: (rows || []).length, read: 1, skipped: 0, current: null, rows: null },
+    },
+    ...refPatch,
+  };
+  const detailRow =
+    options.detail === "invalid"
+      ? { path: refPath, title: "Example", book_status: "invalid", book: null }
+      : {
+          path: refPath,
+          title: "Example",
+          source_pdf: refRow.source_pdf,
+          audio: refRow.audio,
+          book_status: "valid",
+          book: {
+            project,
+            chapters: { total: (rows || []).length, read: 1, skipped: 0, current: null, rows: rows || null },
+          },
+        };
+  const state =
+    options.state === undefined
+      ? { status: rows ? "ready" : "missing", row: detailRow, book: detailRow.book }
+      : options.state;
+  const ledger = {
+    calls,
+    apiRefLibraryReferenceForProject(projectPath) {
+      if (options.noRef === true) {
+        return null;
+      }
+      if (String(projectPath || "") !== project) {
+        return null;
+      }
+      return { path: refPath, row: refRow };
+    },
+    apiRefLibraryDetailCached() {
+      calls.cached += 1;
+      return state;
+    },
+    async apiRefLibraryDetailRequest() {
+      calls.requested += 1;
+      return state;
+    },
+  };
+  return ledger;
+}
+
+function withChapterLedger(harness, ledger) {
+  harness.plugin.app.plugins = { plugins: { "bob-ledger-tools": ledger } };
+  return harness;
+}
+
+function chapterLine(blockId, extra = "") {
+  return `- [ ] Read ch #task #chapter${extra} ^${blockId}`;
+}
+
+test("chapter gesture: exact tag pairing rejects plurals, paths, and case", () => {
+  assert.equal(isChapterTaskLineText("- [ ] #task #chapter x"), true);
+  assert.equal(isChapterTaskLineText("#task   #chapter"), true);
+  assert.equal(isChapterTaskLineText("- [ ] #task #chapters x"), false);
+  assert.equal(isChapterTaskLineText("- [ ] #task #chapter/sub x"), false);
+  assert.equal(isChapterTaskLineText("- [ ] #task #Chapter x"), false);
+  assert.equal(isChapterTaskLineText("- [ ] #task x"), false);
+  assert.equal(CHAPTER_AFTER_TASK_RE.test("- [ ] #task #chapter"), true);
+  assert.equal(chapterTrailingBlockId(chapterLine("ch-1a")), "ch-1a");
+  assert.equal(chapterTrailingBlockId("- [ ] #task #chapter no id"), null);
+  assert.equal(chapterLedgerPlugin({}), null);
+  assert.equal(chapterLedgerPlugin(null), null);
+});
+
+test("chapter pdf: direct task opens the physical page without writes", async () => {
+  resetNotices();
+  const ledger = makeChapterLedger({});
+  const harness = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), {
+      currentPath: "books/example.md",
+      pdfs: ["lib/books/example.pdf"],
+    }),
+    ledger,
+  );
+  await harness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(harness.launches.length, 2);
+  assert.deepEqual(harness.launches[0].args, [
+    "-b",
+    "net.highlightsapp.universal",
+    `${BASE}/lib/books/example.pdf`,
+  ]);
+  assert.match(harness.launches[1].args[1], /page=7/);
+  assert.match(notices[0], /at p\. 7/);
+  assert.equal(harness.delegates.length, 0);
+  assert.equal(ledger.calls.requested, 1);
+});
+
+test("chapter pdf: paths with spaces and unicode plus closed tasks", async () => {
+  resetNotices();
+  const ledger = makeChapterLedger({
+    refPatch: { source_pdf: "lib/books/my book – édition.pdf" },
+  });
+  const harness = withChapterLedger(
+    makePageHarness("- [x] Read ch #task #chapter ^ch1", {
+      currentPath: "books/example.md",
+      pdfs: ["lib/books/my book – édition.pdf"],
+    }),
+    ledger,
+  );
+  await harness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(harness.launches.length, 2);
+  assert.match(harness.launches[1].args[1], /page=7/);
+});
+
+test("chapter pdf: invalid page and missing source refuse without fallback", async () => {
+  resetNotices();
+  const badPage = makeChapterLedger({
+    rows: [chapterDetailRow("ch9", "Nine", { kind: "pdf_page", value: 0 }, { kind: "pages", value: 3 })],
+  });
+  const bad = withChapterLedger(
+    makePageHarness(chapterLine("ch9"), {
+      currentPath: "books/example.md",
+      pdfs: ["lib/books/example.pdf"],
+    }),
+    badPage,
+  );
+  await bad.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(bad.launches.length, 0);
+  assert.equal(bad.delegates.length, 0);
+  assert.match(notices[0], /invalid page/);
+
+  resetNotices();
+  const noPdf = makeChapterLedger({ refPatch: { source_pdf: null } });
+  const missing = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md", pdfs: [] }),
+    noPdf,
+  );
+  await missing.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(missing.launches.length, 0);
+  assert.equal(missing.delegates.length, 0);
+  assert.match(notices[0], /no source PDF/);
+});
+
+test("chapter audio: saved audio opens, listen URL opens, neither refuses", async () => {
+  resetNotices();
+  const opened = [];
+  const saved = makeChapterLedger({ refPatch: { audio: "lib/audio/example.mp3" } });
+  const harness = withChapterLedger(
+    makePageHarness(chapterLine("ch2"), { currentPath: "books/example.md" }),
+    saved,
+  );
+  harness.plugin.app.workspace.openLinkText = async (filePath) => {
+    opened.push(filePath);
+  };
+  await harness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.deepEqual(opened, ["lib/audio/example.mp3"]);
+  assert.equal(harness.launches.length, 0);
+
+  resetNotices();
+  const heard = [];
+  const previousWindow = globalThis.window;
+  globalThis.window = { open: (url) => heard.push(url) };
+  try {
+    const remote = makeChapterLedger({});
+    const viaUrl = withChapterLedger(
+      makePageHarness(chapterLine("ch2"), {
+        currentPath: "books/example.md",
+        currentFrontmatter: { narrator: "Full Cast", source_url: "https://example.com/book.mp3" },
+        files: [
+          {
+            path: "ref/book.md",
+            content: "# Book",
+            frontmatter: { narrator: "Full Cast", source_url: "https://example.com/book.mp3" },
+          },
+        ],
+      }),
+      remote,
+    );
+    await viaUrl.plugin.openReferencePdfInHighlightsOrLink();
+    assert.deepEqual(heard, ["https://example.com/book.mp3"]);
+  } finally {
+    if (previousWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = previousWindow;
+    }
+  }
+
+  resetNotices();
+  const neither = makeChapterLedger({});
+  const refused = withChapterLedger(
+    makePageHarness(chapterLine("ch2"), { currentPath: "books/example.md" }),
+    neither,
+  );
+  await refused.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /no listen target/);
+});
+
+test("chapter default: authored and locator-less rows open the known source", async () => {
+  for (const blockId of ["ch3", "ch4"]) {
+    resetNotices();
+    const ledger = makeChapterLedger({});
+    const harness = withChapterLedger(
+      makePageHarness(chapterLine(blockId), {
+        currentPath: "books/example.md",
+        pdfs: ["lib/books/example.pdf"],
+      }),
+      ledger,
+    );
+    await harness.plugin.openReferencePdfInHighlightsOrLink();
+    assert.equal(harness.launches.length, 1);
+    assert.match(notices[0], /resumes where you left off/);
+  }
+});
+
+test("chapter dry hints: cached detail only, never a spawn", async () => {
+  const ledger = makeChapterLedger({});
+  const harness = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), {
+      currentPath: "books/example.md",
+      pdfs: ["lib/books/example.pdf"],
+    }),
+    ledger,
+  );
+  const target = await harness.plugin.resolveHighlightsTargetAtCursor(
+    harness.view.editor,
+    harness.view.file,
+    { dry: true },
+  );
+  assert.equal(target.kind, "page");
+  assert.equal(target.page, 7);
+  assert.equal(ledger.calls.cached, 1);
+  assert.equal(ledger.calls.requested, 0);
+
+  const uncached = makeChapterLedger({ state: { status: "missing", row: null, book: null } });
+  const cold = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md" }),
+    uncached,
+  );
+  const miss = await cold.plugin.resolveHighlightsTargetAtCursor(
+    cold.view.editor,
+    cold.view.file,
+    { dry: true },
+  );
+  assert.equal(miss.kind, "error");
+  assert.match(miss.message, /not cached yet/);
+  assert.equal(uncached.calls.cached, 1);
+  assert.equal(uncached.calls.requested, 0);
+});
+
+test("chapter failures: unknown id, missing block, foreign project, no ledger", async () => {
+  resetNotices();
+  const ledger = makeChapterLedger({});
+  const unknown = withChapterLedger(
+    makePageHarness(chapterLine("ch9"), { currentPath: "books/example.md" }),
+    ledger,
+  );
+  await unknown.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(unknown.launches.length, 0);
+  assert.equal(unknown.delegates.length, 0);
+  assert.match(notices[0], /Can't find chapter ch9/);
+
+  resetNotices();
+  const noBlock = withChapterLedger(
+    makePageHarness("- [ ] Read ch #task #chapter", { currentPath: "books/example.md" }),
+    ledger,
+  );
+  await noBlock.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /no block id/);
+  assert.equal(noBlock.delegates.length, 0);
+
+  resetNotices();
+  const foreign = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/other.md" }),
+    ledger,
+  );
+  await foreign.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /No book reference owns/);
+  assert.equal(foreign.delegates.length, 0);
+
+  resetNotices();
+  const bare = makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md" });
+  await bare.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /need bob-ledger-tools/);
+  assert.equal(bare.delegates.length, 0);
+
+  resetNotices();
+  const malformed = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md" }),
+    makeChapterLedger({ detail: "invalid" }),
+  );
+  await malformed.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /malformed/);
+});
+
+test("chapter links: task-link and embeds resolve, others fall through", async () => {
+  resetNotices();
+  const ledger = makeChapterLedger({});
+  const projectBody = `- [ ] Read ch #task #chapter ^ch1\n`;
+  const harness = withChapterLedger(
+    makePageHarness("- [ ] [[books/example#^ch1]]", {
+      files: [{ path: "books/example.md", content: projectBody, frontmatter: {} }],
+      pdfs: ["lib/books/example.pdf"],
+    }),
+    ledger,
+  );
+  await harness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(harness.launches.length, 2);
+  assert.match(harness.launches[1].args[1], /page=7/);
+
+  resetNotices();
+  const plain = withChapterLedger(
+    makePageHarness("- [ ] [[books/example#^ch1]]", {
+      files: [
+        {
+          path: "books/example.md",
+          content: "- [ ] Plain task ^ch1\n",
+          frontmatter: {},
+        },
+      ],
+    }),
+    ledger,
+  );
+  await plain.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(plain.launches.length, 0);
+  assert.deepEqual(plain.delegates, ["editor:open-link-in-new-leaf"]);
+});
+
+test("chapter non-matches: ordinary gestures and tags stay unchanged", async () => {
+  resetNotices();
+  const ledger = makeChapterLedger({});
+  for (const line of [
+    "- [ ] Read #task #chapters ^ch1",
+    "- [ ] Read #task #chapter/sub ^ch1",
+    "- [ ] Read #task #Chapter ^ch1",
+    "- [ ] #task plain task",
+  ]) {
+    const harness = withChapterLedger(
+      makePageHarness(line, { currentPath: "books/example.md" }),
+      ledger,
+    );
+    await harness.plugin.openReferencePdfInHighlightsOrLink();
+    assert.deepEqual(harness.delegates, ["editor:open-link-in-new-leaf"], line);
+    assert.equal(harness.launches.length, 0, line);
+  }
+  assert.equal(ledger.calls.cached, 0);
+  assert.equal(ledger.calls.requested, 0);
+
+  resetNotices();
+  const ref = makePageHarness("- [ ] #task #ref [[lib/chat/x.pdf]]", {
+    files: [{ path: "ref/chat/x.md", content: "# R", frontmatter: { source_pdf: "lib/chat/x.pdf" } }],
+    pdfs: ["lib/chat/x.pdf"],
+  });
+  await ref.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(ref.launches.length, 1);
+});
+
+test("chapter guards: command chip wins, reentry holds, no vault writes", async () => {
+  resetNotices();
+  const ledger = makeChapterLedger({});
+  const chip = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), {
+      currentPath: "books/example.md",
+      pdfs: ["lib/books/example.pdf"],
+    }),
+    ledger,
+  );
+  chip.plugin.commandChipsApi = () => ({});
+  chip.plugin.runCommandChipAtCursor = async () => true;
+  await chip.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(chip.launches.length, 0);
+  assert.equal(chip.delegates.length, 0);
+
+  resetNotices();
+  const busy = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), {
+      currentPath: "books/example.md",
+      pdfs: ["lib/books/example.pdf"],
+    }),
+    ledger,
+  );
+  busy.plugin._highlightsLaunchActive = true;
+  await busy.plugin.openReferencePdfInHighlightsOrLink();
+  assert.equal(busy.launches.length, 0);
+  assert.equal(busy.delegates.length, 0);
+});

@@ -677,3 +677,66 @@ test("toggle hides the chip and rail for the session", async () => {
     else global.Platform = previous;
   }
 });
+
+test("chapter hints: audio chip listens, chapter errors explain, keys separate", () => {
+  const audio = {
+    kind: "audio",
+    pdfPath: null,
+    page: null,
+    title: "Two",
+    detail: { audioPath: "lib/audio/example.mp3", listenUrl: null, refPath: "ref/book.md", chapterBlockId: "ch2" },
+    blockId: "ch2",
+    via: "cursor",
+    railLines: { from: 0, to: 0 },
+    message: null,
+  };
+  const chip = highlightsHintChipModel(audio, {
+    enabled: true,
+    isMacOS: true,
+    mode: "source",
+    hasEditor: true,
+    keycap: "",
+  });
+  assert.equal(chip.visible, true);
+  assert.equal(chip.label, "Listen");
+  assert.match(chip.tooltip, /Listen to/);
+  assert.equal(chip.action.type, "open");
+
+  const failed = {
+    kind: "error",
+    pdfPath: null,
+    page: null,
+    title: "Example",
+    detail: { audioPath: null, listenUrl: null, refPath: "ref/book.md", chapterBlockId: "ch9" },
+    blockId: "ch9",
+    via: "cursor",
+    railLines: { from: 0, to: 0 },
+    message: "Can't find chapter ch9 in this book",
+  };
+  const muted = highlightsHintChipModel(failed, {
+    enabled: true,
+    isMacOS: true,
+    mode: "source",
+    hasEditor: true,
+    keycap: "",
+  });
+  assert.equal(muted.visible, true);
+  assert.equal(muted.muted, true);
+
+  const page = {
+    kind: "page",
+    pdfPath: "lib/books/example.pdf",
+    page: 7,
+    title: "One",
+    detail: { audioPath: null, listenUrl: null, refPath: "ref/book.md", chapterBlockId: "ch1" },
+    blockId: "ch1",
+    via: "cursor",
+    railLines: { from: 0, to: 0 },
+    message: null,
+  };
+  assert.notEqual(highlightsHintTargetKey(audio), highlightsHintTargetKey(page));
+  assert.notEqual(
+    highlightsHintTargetKey({ ...page, detail: { ...page.detail, chapterBlockId: "ch9" } }),
+    highlightsHintTargetKey(page),
+  );
+});

@@ -149,6 +149,7 @@ module.exports.helpers = {
   parseRefPageLabel, locateRefAnnotation, findRefAnnotationBlockLine, parseRefBookmarkLink, parseRefArchivePdfLink,
   buildHighlightsOpenAttempts, normalizeHighlightsPageOption, buildHighlightsPageUrl,
   getHighlightsRefTitle, freezeHighlightsTarget, parseHighlightsStubLink,
+  CHAPTER_AFTER_TASK_RE, chapterTrailingBlockId, chapterLedgerPlugin, isChapterTaskLineText,
   getNextDefaultProjectBasename,
   collectBlockIdBacklinkRewrites, collectProjectNoteBacklinkClassification,
   rewriteBlockIdLinkOriginal, replaceLinkOriginalsInContent,

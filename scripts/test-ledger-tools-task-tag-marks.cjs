@@ -1477,7 +1477,7 @@ test("styles.css contract: teal identity ink, glyph, both hosts, hover, hide in 
   assert.ok(css.indexOf("prefers-reduced-motion") !== -1);
   assert.ok(css.indexOf("color: transparent") !== -1);
   assert.ok(css.indexOf('content: "#" attr(data-bob-type);') !== -1);
-  assert.ok(css.indexOf(".bob-task-tag-mark[data-bob-type]:not(.bob-ref-task-mark):not(.bob-pre-task-mark):not(.bob-post-task-mark):not(.bob-prj-task-mark):not(.bob-hide-tag-mark)::before") !== -1);
+  assert.ok(css.indexOf(".bob-task-tag-mark[data-bob-type]:not(.bob-ref-task-mark):not(.bob-pre-task-mark):not(.bob-post-task-mark):not(.bob-prj-task-mark):not(.bob-chapter-task-mark):not(.bob-hide-tag-mark)::before") !== -1);
   assert.ok(css.indexOf("min-width: 0;\n  padding: 0.06em 0.28em;") !== -1);
   assert.ok(css.indexOf(".bob-task-tag-mark[data-bob-type].bob-ref-task-mark::after") !== -1);
   assert.ok(css.indexOf("content: attr(data-bob-type)") !== -1, "book and checklist marks keep glyph plus name");
@@ -2799,5 +2799,199 @@ test("styles.css contract for project and hidden marks: glyphs, variants, ink, T
   assert.ok(css.indexOf(".bob-task-tag-mark[data-bob-type].bob-prj-task-mark::after") !== -1);
   assert.ok(
     css.indexOf(".bob-task-tag-mark[data-bob-type].bob-hide-tag-mark::after") === -1,
+  );
+});
+
+const {
+  CHAPTER_TASK_TAG_TEXT,
+  CHAPTER_TASK_MARK_TOOLTIP,
+  CHAPTER_TASK_MARK_LABEL,
+  CHAPTER_TASK_MARK_CLASS,
+  CHAPTER_TASK_HIDDEN_CLASS,
+  chapterTaskPairEnd,
+  isChapterTaskTagAnchor,
+  chapterTaskPairAnchor,
+  annotateChapterTaskMark,
+  stripChapterTaskHidden,
+  buildChapterTaskTagElement,
+  ChapterTaskMarkWidget,
+} = helpers;
+
+const CHAPTER_TOOLTIP = "#task #chapter \u00b7 Chapter task \u00b7 \u2318\u21b5 opens chapter source";
+const CHAPTER_LABEL = "Chapter task";
+
+test("chapter mark identity: bookmark constants stay tooltip-safe", () => {
+  assert.equal(CHAPTER_TASK_TAG_TEXT, "#chapter");
+  assert.equal(CHAPTER_TASK_MARK_TOOLTIP, CHAPTER_TOOLTIP);
+  assert.equal(CHAPTER_TASK_MARK_LABEL, CHAPTER_LABEL);
+  assert.equal(CHAPTER_TASK_MARK_CLASS, "bob-chapter-task-mark");
+  assert.equal(CHAPTER_TASK_HIDDEN_CLASS, "bob-chapter-task-hidden");
+  assert.ok(CHAPTER_TOOLTIP.indexOf("::") === -1);
+});
+
+test("chapter pair end: exact token only, ref/prj exclusions preserved", () => {
+  assert.equal(chapterTaskPairEnd("- [ ] #task #chapter x", 11), 20);
+  assert.equal(chapterTaskPairEnd("- [ ] #task   #chapter x", 11), 22);
+  assert.equal(chapterTaskPairEnd("- [ ] #task #chapters x", 11), -1);
+  assert.equal(chapterTaskPairEnd("- [ ] #task #chapter/sub x", 11), -1);
+  assert.equal(chapterTaskPairEnd("- [ ] #task #Chapter x", 11), -1);
+  assert.equal(chapterTaskPairEnd("- [ ] #task#chapter x", 11), -1);
+  assert.equal(chapterTaskPairEnd("- [ ] #task #chapter!", 11), 20);
+  assert.equal(chapterTaskPairEnd("- [ ] #task", 11), -1);
+  assert.equal(chapterTaskPairEnd(null, 11), -1);
+  assert.equal(chapterTaskPairEnd("- [ ] #task #chapter x", null), -1);
+});
+
+test("chapter ranges: exact pair on task lines, precedence after ref/prj", () => {
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #task #chapter Read ch 5 ^ch5")), [[6, 20]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #task #chapters Read")), [[6, 11]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #task #chapter/sub Read")), [[6, 11]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #task #Chapter Read")), [[6, 11]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #chapter alone")), []);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] packing #task")), [[14, 19]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("#task #chapter not a task")), []);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #task #ref #chapter Read")), [[6, 16]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #task #prj #chapter Build")), [[6, 16]]);
+  const checklistOnly = taskTagMarkRanges("- [ ] #task #gtd #pre Run");
+  assert.deepEqual(rangeList(checklistOnly), [[6, 21]]);
+  assert.equal(checklistOnly[0].kind, "pre");
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [ ] #task #chapter #gtd #pre Run")), [[6, 20]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("- [x] #task #chapter Done ^ch1")), [[6, 20]]);
+  assert.deepEqual(rangeList(taskTagMarkRanges("> - [ ] #task #chapter Quoted")), [[8, 22]]);
+  const typed = taskTagMarkRanges("- [ ] #task #chapter [type:: HISTORY] Read");
+  assert.equal(typed.length, 1);
+  assert.equal(typed[0].kind, "chapter");
+  assert.equal(typed[0].type, "HISTORY");
+});
+
+test("chapter anchors: exact anchor, whitespace-gap partner, annotation", () => {
+  const fx = fakeRenderTree();
+  const li = fx.makeEl("li");
+  li.className = "task-list-item";
+  fx.root.appendChild(li);
+  const task = makeAnchor(fx);
+  li.appendChild(task);
+  li.appendChild(fx.doc.createTextNode(" "));
+  const chapter = makeAnchor(fx, { text: "#chapter", href: "#chapter" });
+  li.appendChild(chapter);
+  assert.equal(isChapterTaskTagAnchor(chapter), true);
+  assert.equal(isChapterTaskTagAnchor(task), false);
+  assert.equal(isChapterTaskTagAnchor(makeAnchor(fx, { text: "#Chapter", href: "#Chapter" })), false);
+  assert.equal(isChapterTaskTagAnchor(makeAnchor(fx, { text: "#chapters", href: "#chapters" })), false);
+  assert.equal(isChapterTaskTagAnchor(null), false);
+  assert.equal(chapterTaskPairAnchor(task), chapter);
+  assert.equal(chapterTaskPairAnchor(null), null);
+  assert.equal(annotateChapterTaskMark(task, chapter, null, false), true);
+  assert.ok(task.className.split(/\s+/).includes("bob-task-tag-mark"));
+  assert.ok(task.className.split(/\s+/).includes(CHAPTER_TASK_MARK_CLASS));
+  assert.equal(task.getAttribute("aria-label"), CHAPTER_LABEL);
+  assert.equal(task.getAttribute("title"), CHAPTER_TOOLTIP);
+  assert.ok(chapter.className.split(/\s+/).includes(CHAPTER_TASK_HIDDEN_CLASS));
+  assert.equal(annotateChapterTaskMark(null, chapter, null, false), false);
+
+  const fxGap = fakeRenderTree();
+  const liGap = fxGap.makeEl("li");
+  liGap.className = "task-list-item";
+  fxGap.root.appendChild(liGap);
+  const taskGap = makeAnchor(fxGap);
+  liGap.appendChild(taskGap);
+  liGap.appendChild(fxGap.doc.createTextNode(" and "));
+  const chapterGap = makeAnchor(fxGap, { text: "#chapter", href: "#chapter" });
+  liGap.appendChild(chapterGap);
+  assert.equal(chapterTaskPairAnchor(taskGap), null);
+
+  assert.equal(stripChapterTaskHidden(chapter), true);
+  assert.ok(!chapter.className.split(/\s+/).includes(CHAPTER_TASK_HIDDEN_CLASS));
+  assert.equal(stripChapterTaskHidden(null), false);
+  assert.equal(stripTaskTagMark(task), true);
+  assert.ok(!task.className.split(/\s+/).includes(CHAPTER_TASK_MARK_CLASS));
+  assert.ok(!task.className.split(/\s+/).includes("bob-task-tag-mark"));
+});
+
+test("chapter builder and widget: bookmark element plus stable keys", () => {
+  const fx = fakeRenderTree();
+  const el = buildChapterTaskTagElement(fx.doc, null, false);
+  assert.ok(el);
+  assert.equal(el.getAttribute("class"), "bob-task-tag-mark " + CHAPTER_TASK_MARK_CLASS);
+  assert.equal(el.getAttribute("role"), "img");
+  assert.equal(el.getAttribute("aria-label"), CHAPTER_LABEL);
+  assert.equal(el.getAttribute("title"), CHAPTER_TOOLTIP);
+  assert.equal(el.getAttribute("data-tooltip-position"), "top");
+  assert.equal(buildChapterTaskTagElement(null, null, false), null);
+  const wrapped = buildTaskTagMarkElement(fx.doc, "chapter", null, false);
+  assert.ok(wrapped);
+  assert.equal(wrapped.getAttribute("aria-label"), CHAPTER_LABEL);
+  const plain = buildTaskTagMarkElement(fx.doc, "task", null, false);
+  assert.ok(plain);
+  assert.ok(!String(plain.getAttribute("class") || "").split(/\s+/).includes(CHAPTER_TASK_MARK_CLASS));
+  assert.ok(ChapterTaskMarkWidget);
+  const first = new ChapterTaskMarkWidget(null, false);
+  const second = new ChapterTaskMarkWidget(null, false);
+  assert.ok(first.eq(second));
+  assert.ok(!first.eq({ key: first.key }));
+});
+
+test("chapter rendered views: bookmark annotates, ref keeps precedence", () => {
+  const plugin = pluginWithTaskTag();
+  const ctx = { sourcePath: "books/example.md" };
+  const fx = fakeRenderTree();
+  const li = fx.makeEl("li");
+  li.className = "task-list-item";
+  fx.root.appendChild(li);
+  const task = makeAnchor(fx);
+  li.appendChild(task);
+  li.appendChild(fx.doc.createTextNode(" "));
+  const chapter = makeAnchor(fx, { text: "#chapter", href: "#chapter" });
+  li.appendChild(chapter);
+  plugin.renderTaskTagMarksIn(fx.root, ctx);
+  assert.equal(annotatedAnchors(fx).length, 1);
+  assert.equal(task.getAttribute("aria-label"), CHAPTER_LABEL);
+  assert.equal(task.getAttribute("title"), CHAPTER_TOOLTIP);
+  assert.ok(chapter.className.split(/\s+/).includes(CHAPTER_TASK_HIDDEN_CLASS));
+  plugin.renderTaskTagMarksIn(fx.root, ctx);
+  assert.equal(annotatedAnchors(fx).length, 1);
+
+  const fxRef = fakeRenderTree();
+  const liRef = fxRef.makeEl("li");
+  liRef.className = "task-list-item";
+  fxRef.root.appendChild(liRef);
+  const taskRef = makeAnchor(fxRef);
+  liRef.appendChild(taskRef);
+  liRef.appendChild(fxRef.doc.createTextNode(" "));
+  const refAnchor = makeAnchor(fxRef, { text: "#ref", href: "#ref" });
+  liRef.appendChild(refAnchor);
+  liRef.appendChild(fxRef.doc.createTextNode(" "));
+  liRef.appendChild(makeAnchor(fxRef, { text: "#chapter", href: "#chapter" }));
+  plugin.renderTaskTagMarksIn(fxRef.root, ctx);
+  assert.ok(taskRef.className.split(/\s+/).includes("bob-ref-task-mark"));
+  assert.ok(!taskRef.className.split(/\s+/).includes(CHAPTER_TASK_MARK_CLASS));
+});
+
+test("styles.css contract for chapter marks: bookmark glyph, hiding, resting", () => {
+  const css = fs.readFileSync(
+    path.join(__dirname, "..", "plugins", "bob-ledger-tools", "styles.css"),
+    "utf8",
+  );
+  const count = (needle) => css.split(needle).length - 1;
+  assert.equal(count("--bob-chapter-task-glyph:"), 1);
+  const glyphAt = css.indexOf("--bob-chapter-task-glyph:");
+  const glyphLine = css.slice(glyphAt, css.indexOf(";", glyphAt) + 1);
+  assert.ok(glyphLine.indexOf("viewBox='0 0 16 16'") !== -1);
+  assert.ok(glyphLine.indexOf("stroke-width='1.8'") !== -1);
+  assert.ok(
+    css.indexOf("body.bob-task-tag-marks .bob-task-tag-mark.bob-chapter-task-mark::before") !== -1,
+  );
+  assert.ok(css.indexOf("mask-image: var(--bob-chapter-task-glyph)") !== -1);
+  assert.ok(css.indexOf("body.bob-task-tag-marks a.tag.bob-chapter-task-hidden") !== -1);
+  const hiddenAt = css.indexOf("body.bob-task-tag-marks a.tag.bob-chapter-task-hidden");
+  assert.ok(css.slice(hiddenAt, hiddenAt + 300).indexOf("display: none") !== -1);
+  assert.ok(
+    css.indexOf('li.task-list-item[data-task="x"] .bob-task-tag-mark.bob-chapter-task-mark') !== -1,
+  );
+  assert.ok(
+    css.indexOf(".bob-task-tag-mark[data-bob-type].bob-chapter-task-mark::before") !== -1,
+  );
+  assert.ok(
+    css.indexOf(".bob-task-tag-mark[data-bob-type].bob-chapter-task-mark::after") !== -1,
   );
 });

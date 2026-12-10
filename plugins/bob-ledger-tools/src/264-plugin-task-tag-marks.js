@@ -91,6 +91,7 @@ class BobLedgerToolsTaskTagMarksMixin {
           RefTaskMarkWidget &&
           ChecklistTaskMarkWidget &&
           PrjTaskMarkWidget &&
+          ChapterTaskMarkWidget &&
           HideTagMarkWidget,
       );
     } catch (error) {
@@ -252,6 +253,7 @@ class BobLedgerToolsTaskTagMarksMixin {
         !TaskTagMarkWidget ||
         !RefTaskMarkWidget ||
         !PrjTaskMarkWidget ||
+        !ChapterTaskMarkWidget ||
         !HideTagMarkWidget
       ) {
         return Decoration.none;
@@ -394,9 +396,11 @@ class BobLedgerToolsTaskTagMarksMixin {
                           ? new RefTaskMarkWidget(identity, inheritedEnabled)
                           : source && source.kind === "prj"
                             ? new PrjTaskMarkWidget(identity, inheritedEnabled)
-                            : source && source.kind === "hide"
-                              ? new HideTagMarkWidget()
-                              : new TaskTagMarkWidget(identity, inheritedEnabled);
+                            : source && source.kind === "chapter"
+                              ? new ChapterTaskMarkWidget(identity, inheritedEnabled)
+                              : source && source.kind === "hide"
+                                ? new HideTagMarkWidget()
+                                : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
                     });
@@ -484,8 +488,8 @@ class BobLedgerToolsTaskTagMarksMixin {
   }
 
   // Annotate one eligible `#task` anchor: ref pairs take precedence,
-  // then canonical checklist runs, then the ordinary hash. Returns
-  // true on success, false otherwise. Never throws.
+  // then prj, then chapter, then canonical checklist runs, then the
+  // ordinary hash. Returns true on success, false otherwise. Never throws.
   annotateTaskTagAnchor(anchor, identity, inheritedEnabled, ctx, container) {
     try {
       if (!anchor || typeof anchor !== "object") {
@@ -509,6 +513,18 @@ class BobLedgerToolsTaskTagMarksMixin {
       }
       if (prjPartner) {
         return annotatePrjTaskMark(anchor, prjPartner, identity, shownInherited);
+      }
+      let chapterPartner = null;
+      try {
+        chapterPartner =
+          typeof chapterTaskPairAnchor === "function"
+            ? chapterTaskPairAnchor(anchor)
+            : null;
+      } catch (error) {
+        chapterPartner = null;
+      }
+      if (chapterPartner) {
+        return annotateChapterTaskMark(anchor, chapterPartner, identity, shownInherited);
       }
       const checklistRun = checklistTaskRunAnchors(anchor);
       if (checklistRun) {
@@ -649,6 +665,15 @@ class BobLedgerToolsTaskTagMarksMixin {
             // Project hidden partners are best-effort.
           }
           try {
+            hidden = hidden.concat(
+              Array.prototype.slice.call(
+                root.querySelectorAll("a.tag." + CHAPTER_TASK_HIDDEN_CLASS),
+              ),
+            );
+          } catch (inner) {
+            // Chapter hidden partners are best-effort.
+          }
+          try {
             stageLabels = Array.prototype.slice.call(
               root.querySelectorAll("span." + CHECKLIST_STAGE_LABEL_CLASS),
             );
@@ -678,6 +703,15 @@ class BobLedgerToolsTaskTagMarksMixin {
             );
           } catch (inner) {
             // Project hidden partners are best-effort.
+          }
+          try {
+            hidden = hidden.concat(
+              Array.prototype.slice.call(
+                document.querySelectorAll("a.tag." + CHAPTER_TASK_HIDDEN_CLASS),
+              ),
+            );
+          } catch (inner) {
+            // Chapter hidden partners are best-effort.
           }
           try {
             stageLabels = Array.prototype.slice.call(
@@ -720,7 +754,9 @@ class BobLedgerToolsTaskTagMarksMixin {
                     } else if (
                       parts.indexOf(REF_TASK_HIDDEN_CLASS) !== -1 ||
                       parts.indexOf(CHECKLIST_TASK_HIDDEN_CLASS) !== -1 ||
-                      parts.indexOf(PRJ_TASK_HIDDEN_CLASS) !== -1
+                      parts.indexOf(PRJ_TASK_HIDDEN_CLASS) !== -1 ||
+                      (typeof CHAPTER_TASK_HIDDEN_CLASS === "string" &&
+                        parts.indexOf(CHAPTER_TASK_HIDDEN_CLASS) !== -1)
                     ) {
                       hidden.push(child);
                     } else if (
@@ -753,8 +789,8 @@ class BobLedgerToolsTaskTagMarksMixin {
           continue;
         }
       }
-      // Ref and checklist partner anchors stay in the DOM and need
-      // their hidden class removed separately.
+      // Ref, chapter, and checklist partner anchors stay in the DOM
+      // and need their hidden class removed separately.
       for (const partner of hidden) {
         try {
           const strippedRef = stripRefTaskHidden(partner);
@@ -768,7 +804,16 @@ class BobLedgerToolsTaskTagMarksMixin {
           } catch (error) {
             strippedPrj = false;
           }
-          if (strippedRef || strippedChecklist || strippedPrj) {
+          let strippedChapter = false;
+          try {
+            strippedChapter =
+              typeof stripChapterTaskHidden === "function"
+                ? stripChapterTaskHidden(partner)
+                : false;
+          } catch (error) {
+            strippedChapter = false;
+          }
+          if (strippedRef || strippedChecklist || strippedPrj || strippedChapter) {
             count += 1;
           }
         } catch (error) {

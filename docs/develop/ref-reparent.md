@@ -46,8 +46,8 @@ cached `bob capture-targets -f json` per bob path. The cache is reused while
 fresh, and a failed reload keeps the last good rows. `candidatesSnapshot()`
 returns `{ status, targets, all, error, stale, loading }` without spawning,
 and `invalidateCandidates()` marks the cache stale. Candidates are the inbox,
-root areas, and non-terminal root projects. Notebooks, records, the vault
-root note, and nested routes are excluded. Bob's dry run stays the authority
+vault-root areas, and non-terminal vault-root projects. Notebooks, records,
+the vault root (`root.md`), and nested routes are excluded. Bob's dry run stays the authority
 for every other refusal. `rows(snapshot, { currentParent, query, limit })`
 ranks cached rows without spawning. It pins the current parent first as a
 disabled `current` row, even when it is no longer eligible, then lists that

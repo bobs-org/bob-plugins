@@ -387,6 +387,44 @@ test("Record Link snippet is pure, strips a record stamp and Markdown, and clamp
   assert.equal(recordLinkIndexMentionStamp(italic, { line: 1 }), "2026-12-08");
 });
 
+test("Record Link stamp ownership skips sibling subtrees and stops at section boundaries", () => {
+  const source = [
+    "- *2026-12-09 10:00* — root",
+    "  - first child",
+    "  - second sibling [[eat/b|Bravo]]",
+    "  - sibling subtree",
+    "    - nested child",
+    "      - grandchild [[eat/b|Bravo]]",
+    "  - later sibling",
+    "    - child",
+    "      - later grandchild [[eat/b|Bravo]]",
+    "## Separate section",
+    "- unstamped root",
+    "  - mention [[eat/b|Bravo]]",
+    "top-level prose closes the list",
+    "  - orphan mention [[eat/b|Bravo]]",
+    "- *2026-12-08 10:00* — fenced section root",
+    "  - before fence",
+    "```md",
+    "  - fenced content",
+    "```",
+    "  - after fence [[eat/b|Bravo]]",
+  ].join("\n");
+
+  assert.equal(recordLinkIndexMentionStamp(source, { line: 2 }), "2026-12-09",
+    "a second first-level child inherits the root stamp");
+  assert.equal(recordLinkIndexMentionStamp(source, { line: 5 }), "2026-12-09",
+    "a grandchild after its sibling subtree inherits the first-level stamp");
+  assert.equal(recordLinkIndexMentionStamp(source, { line: 8 }), "2026-12-09",
+    "later descendants still resolve through preceding siblings");
+  assert.equal(recordLinkIndexMentionStamp(source, { line: 11 }), null,
+    "a later section does not inherit an earlier stamp");
+  assert.equal(recordLinkIndexMentionStamp(source, { line: 13 }), null,
+    "unrelated top-level prose stops the ancestry walk");
+  assert.equal(recordLinkIndexMentionStamp(source, { line: 19 }), null,
+    "fences stop the ancestry walk");
+});
+
 test("Record Link #hide subtrees use Obsidian parent line numbers and terminate cycles", () => {
   const listItem = (line, parent, end = line) => ({
     task: "", parent, position: { start: { line, col: 0 }, end: { line: end, col: 16 } },

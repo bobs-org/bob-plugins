@@ -173462,15 +173462,31 @@ function recordLinkIndexFirstLevelBulletLine(lines, line) {
     let indent = (bullet.exec(lines[start]) || ["", ""])[1].length;
     while (start > 0 && indent > 0) {
       let prev = start - 1;
-      while (prev >= 0 && !bullet.test(lines[prev])) {
-        if (!String(lines[prev]).trim() || /^\s{0,3}(?:#{1,6}\s|```|~~~)/.test(lines[prev])) break;
+      let parent = -1;
+      while (prev >= 0) {
+        const raw = String(lines[prev]);
+        if (!raw.trim()) {
+          prev -= 1;
+          continue;
+        }
+        if (/^\s{0,3}(?:#{1,6}\s|```|~~~)/.test(raw)) return -1;
+        const previousBullet = bullet.exec(raw);
+        if (previousBullet) {
+          const previousIndent = previousBullet[1].length;
+          if (previousIndent < indent) {
+            parent = prev;
+            break;
+          }
+        } else if ((raw.match(/^\s*/) || [""])[0].length < indent) {
+          // A top-level paragraph, heading, or other content closes the list.
+          return -1;
+        }
+        // Same-level siblings and their deeper subtrees are not ancestors.
         prev -= 1;
       }
-      if (prev < 0 || !bullet.test(lines[prev])) break;
-      const prevIndent = (bullet.exec(lines[prev]) || ["", ""])[1].length;
-      if (prevIndent >= indent) break;
-      start = prev;
-      indent = prevIndent;
+      if (parent < 0) return -1;
+      start = parent;
+      indent = (bullet.exec(lines[start]) || ["", ""])[1].length;
     }
     return start;
   } catch (_) {

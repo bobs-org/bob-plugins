@@ -52,6 +52,7 @@ const {
   linksWalkerFooterRecordWalk,
   linksWalkerFooterView,
   cabinetLinksFormatDate,
+  recordLinkIndexMentionStamp,
   cabinetLinksAlbumTitle,
   cabinetLinksGroupChipVisible,
   cabinetLinksRevealMention,
@@ -483,6 +484,68 @@ test("closed cabinets read no bodies; open ones read each body source once for d
     "a frontmatter-only incoming row has no snippet button");
   assert.doesNotMatch(container.textContent, /Open source mention/, "frontmatter-only mentions never show the placeholder");
   void projection;
+});
+
+test("live Record Link dates and cabinet snippets follow ListItemCache sibling ancestry", async () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  const sourceText = [
+    "## Notes",
+    "- *2026-12-08 10:00* — older root",
+    "  - first child",
+    "  - second sibling older mention [[eat/b|Bravo]]",
+    "- *2026-12-09 10:00* — newer root",
+    "  - sibling subtree",
+    "    - nested child",
+    "  - later sibling",
+    "    - child",
+    "      - grandchild newest mention [[eat/b|Bravo]]",
+  ].join("\n");
+  assert.equal(recordLinkIndexMentionStamp(sourceText, { line: 3 }), "2026-12-08");
+  assert.equal(recordLinkIndexMentionStamp(sourceText, { line: 9 }), "2026-12-09");
+  const listItem = (line, parent, end = line) => ({
+    task: "", parent,
+    position: { start: { line, col: 0 }, end: { line: end, col: 80 } },
+  });
+  const sourceFile = world.files.get("eat/a.md");
+  const sourceCache = world.caches.get("eat/a.md");
+  sourceCache.links = [link("eat/b", 3), link("eat/b", 9)];
+  sourceCache.tags = [];
+  sourceCache.listItems = [
+    listItem(1, -1, 3), listItem(2, 1), listItem(3, 1),
+    listItem(4, -1, 9), listItem(5, 4), listItem(6, 5),
+    listItem(7, 4), listItem(8, 7), listItem(9, 8),
+  ];
+  assert.equal(sourceCache.listItems.some((item) => Object.prototype.hasOwnProperty.call(item, "original")), false,
+    "Obsidian ListItemCache entries do not provide original text");
+
+  // Prime the real index, then feed the same event Obsidian sends after a file edit.
+  cabinetLinksProjectionFor(plugin, "eat/b.md");
+  world.sources.set("eat/a.md", sourceText);
+  world.fireMetadata("changed", sourceFile, sourceText);
+
+  const projection = cabinetLinksProjectionFor(plugin, "eat/b.md");
+  const inbound = projection.in.find((row) => row.path === "eat/a.md");
+  assert.equal(inbound.newestDate, "2026-12-09",
+    `the row date comes from the newest first-level owner stamp: ${JSON.stringify(inbound.positions)}`);
+  assert.deepEqual(cabinetLinksNewestVisiblePosition(inbound), {
+    line: 9, ch: 0, date: "2026-12-09",
+  }, "the latest dated sibling subtree owns the selected mention");
+
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  const container = doc.createElement("div");
+  root.appendChild(container);
+  cabinetLinksBuildBody(plugin, {
+    doc, container, path: "eat/b.md", view: null, component: null, container, readingScope: null,
+  });
+  await flush();
+  assert.match(container.textContent, /Dec 9/);
+  assert.match(container.textContent, /grandchild newest mention Bravo/,
+    "the cabinet snippet comes from the newest-dated mention");
+  assert.doesNotMatch(container.textContent, /second sibling older mention/,
+    "an older dated mention does not replace the newest snippet");
 });
 
 test("a hidden-only record notice keeps the painted rows and lets an in-flight snippet finish", async () => {

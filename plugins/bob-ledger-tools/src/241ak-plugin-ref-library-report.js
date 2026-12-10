@@ -56,7 +56,10 @@ function refLibraryReportNormalizeChapter(value) {
   const title = refLibraryReportString(value.title);
   const link = refLibraryReportString(value.link);
   const statusName = refLibraryReportString(value.status_name);
-  const statusSymbol = refLibraryReportString(value.status_symbol);
+  const statusSymbol = typeof value.status_symbol === "string" &&
+      (value.status_symbol.trim().length > 0 || value.status_symbol === " ")
+    ? value.status_symbol
+    : null;
   if (!blockId || !title || !link || !statusName || !statusSymbol) return null;
   const locator = refLibraryReportNormalizeLocator(value.locator);
   const length = refLibraryReportNormalizeLength(value.length);
@@ -576,19 +579,19 @@ class BobLedgerToolsRefLibraryReportMixin {
       if (
         this.refLibraryDetailActive === false || this.refLibraryDetailEpoch !== epoch ||
         current !== entry || entry.flight !== flight || entry.generation !== generation
-      ) return this.refLibraryDetailState(key);
+      ) return;
       const currentIndex = this.refLibraryReportRow(key);
       if (expectedProject && (!currentIndex || !currentIndex.book || refLibraryReportPath(currentIndex.book.project) !== expectedProject)) {
         entry.stale = Boolean(entry.row);
         entry.error = { code: "identity-changed", message: "The reference or book project changed during chapter loading." };
-        return this.refLibraryDetailState(key);
+        return;
       }
       if (result && result.ok && result.row) {
         const resultProject = refLibraryReportPath(result.row.book && result.row.book.project);
         if (expectedProject && resultProject !== expectedProject) {
           entry.stale = Boolean(entry.row);
           entry.error = { code: "identity-changed", message: "The reference now belongs to a different book project." };
-          return this.refLibraryDetailState(key);
+          return;
         }
         entry.row = result.row;
         entry.receivedAt = this.refLibraryReportNow();
@@ -598,7 +601,6 @@ class BobLedgerToolsRefLibraryReportMixin {
         entry.stale = Boolean(entry.row);
         entry.error = result || { code: "failed", message: "bob ref show failed." };
       }
-      return this.refLibraryDetailState(key);
     }).finally(() => {
       if (entry.flight !== flight) return;
       entry.flight = null;
@@ -607,7 +609,7 @@ class BobLedgerToolsRefLibraryReportMixin {
         entry.trailingReady = false;
         void this.apiRefLibraryDetailRequest(key, { force: true }).catch(() => {});
       }
-    });
+    }).then(() => this.refLibraryDetailState(key));
     return flight.promise;
   }
 
@@ -904,6 +906,7 @@ class BobLedgerToolsRefLibraryReportMixin {
   }
 
   refLibraryReportStartFetch() {
+    if (!Number.isInteger(this.refLibraryReportEpoch)) this.refLibraryReportEpoch = 0;
     if (
       this.refLibraryReportActive === false || this.refLibraryReportFlight ||
       !this.refLibraryReportHasConsumers()

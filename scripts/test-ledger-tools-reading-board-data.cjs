@@ -97,13 +97,13 @@ test("book rollups pass through Reading Board as additive, validated optional da
   const row = decoded.report.refs.find((entry) => entry.path === original.path);
   assert.equal(row.book_status, "valid");
   assert.equal(row.book.chapters.read, 4);
-  const card = readingBoardModel(decoded.report, { today: "2026-10-20" }).lanes.ready.cards[0];
+  const card = readingBoardModel(decoded.report, { today: "2026-10-20" }).lanes.reading.cards[0];
   assert.equal(card.bookKicker, "4/17 · next 5. A Very Fine Book · 2 skipped");
 
   original.book.chapters = { total: 0, read: 0, skipped: 0, current: null };
   const zero = readingBoardDecodeReport(JSON.stringify(source), "");
   assert.equal(zero.ok, true);
-  const zeroCard = readingBoardModel(zero.report, { today: "2026-10-20" }).lanes.ready.cards[0];
+  const zeroCard = readingBoardModel(zero.report, { today: "2026-10-20" }).lanes.reading.cards[0];
   assert.equal(zeroCard.bookKicker, "No chapters", "valid zero stays distinct without a misleading fraction");
 
   original.book.chapters.total = -1;
@@ -111,7 +111,7 @@ test("book rollups pass through Reading Board as additive, validated optional da
   assert.equal(invalid.ok, true, "invalid optional book facts do not discard a reference");
   const invalidRow = invalid.report.refs.find((entry) => entry.path === original.path);
   assert.equal(invalidRow.book_status, "invalid");
-  assert.equal(readingBoardModel(invalid.report, { today: "2026-10-20" }).lanes.ready.cards[0].bookKicker, null);
+  assert.equal(readingBoardModel(invalid.report, { today: "2026-10-20" }).lanes.reading.cards[0].bookKicker, null);
 });
 
 test("Reading Board audio presence survives raw JSON decoding and model construction", () => {
@@ -342,7 +342,7 @@ test("a chapter completion event refreshes the visible book kicker from Bob's ro
   const view = { sourcePath: "dash_references.md", fence: {}, report: initial, unloaded: false };
   plugin.readingBoardViewsStore().add(view);
   const modelForView = () => readingBoardModel(view.report, { today: "2026-10-20" });
-  assert.equal(modelForView().lanes.ready.cards[0].bookKicker, "4/17 · next 5. Next Chapter");
+  assert.equal(modelForView().lanes.reading.cards[0].bookKicker, "4/17 · next 5. Next Chapter");
 
   metadataHandlers[0]({ path: "books/a-fine-book.md" });
   assert.ok(plugin.readingBoardRevalidateTimer, "project-file changes refresh mounted board data");
@@ -350,7 +350,7 @@ test("a chapter completion event refreshes the visible book kicker from Bob's ro
   timers.delete(plugin.readingBoardRevalidateTimer);
   timer.callback();
   await flushMicrotasks();
-  assert.equal(modelForView().lanes.ready.cards[0].bookKicker, "5/17 · next 6. Next Chapter");
+  assert.equal(modelForView().lanes.reading.cards[0].bookKicker, "5/17 · next 6. Next Chapter");
 
   plugin.teardownReadingBoardData();
   if (oldWindow === undefined) delete global.window;

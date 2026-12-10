@@ -195,6 +195,9 @@ test("book rollups preserve missing, invalid, summary, zero, and detailed states
   assert.equal(book.chapters.current.status_symbol, "?", "unknown marks remain displayable");
   assert.equal(book.chapters.rows[1].locator.kind, "audio_ms");
   assert.equal(Object.isFrozen(book.chapters.rows[0]), true);
+  const readyMark = sampleBook();
+  readyMark.chapters.rows[0] = chapter("ch-01", "1. Begin", " ", "Ready");
+  assert.equal(refLibraryReportNormalizeBook(readyMark).book.chapters.rows[0].status_symbol, " ");
 
   const summary = sampleBook();
   delete summary.chapters.rows;
@@ -345,14 +348,14 @@ test("book detail subscriptions coalesce visible work, refresh project changes, 
 
   const late = deferred();
   plugin.refLibraryDetailSpawn = () => late.promise;
-  const beforeUnload = firstStates.length;
   const pending = plugin.apiRefLibraryDetailRequest(pathKey, { force: true });
   await flushMicrotasks();
+  const beforeLateResponse = firstStates.length;
   plugin.teardownRefLibraryReport();
   late.resolve({ ok: true, row: detailRow });
   await pending;
   await flushMicrotasks();
-  assert.equal(firstStates.length, beforeUnload, "unmounted detail cannot notify after teardown");
+  assert.equal(firstStates.length, beforeLateResponse, "unmounted detail cannot notify after teardown");
   assert.equal(plugin.apiRefLibraryDetailCached(pathKey).status, "missing");
   unsubscribeSecond();
   unsubscribe();

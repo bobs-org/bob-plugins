@@ -71,10 +71,10 @@ test("book kicker uses Bob's current chapter and keeps missing, zero, and skippe
 
   const base = row("ref/papers/two_trackers.md");
   const valid = { ...base, type: "books", book_status: "valid", book };
-  const card = board({ ...decoded.report, refs: [valid] }).lanes.ready.cards[0];
+  const card = board({ ...decoded.report, refs: [valid] }).lanes.reading.cards[0];
   assert.equal(card.bookState, "valid");
   assert.equal(card.bookKicker, "4/17 · next 5. The Next Chapter · 2 skipped");
-  const missing = board({ ...decoded.report, refs: [{ ...base, type: "books" }] }).lanes.ready.cards[0];
+  const missing = board({ ...decoded.report, refs: [{ ...base, type: "books" }] }).lanes.reading.cards[0];
   assert.equal(missing.bookKicker, null);
 });
 

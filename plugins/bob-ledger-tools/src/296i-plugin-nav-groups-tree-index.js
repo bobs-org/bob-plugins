@@ -499,7 +499,9 @@ class BobLedgerToolsNavGroupsTreeMixin {
         && this.navGroupsTreeNodeSignature(settled) === previousSignature) return;
       if (previousSignature === null && !navGroupsTreeIsKind(settled.kind)) return;
       tables.rings = navGroupsTreeBuildRings(tables.nodes);
+      tables.children = navGroupsTreeBuildDirectChildren(tables.nodes);
       tables.tours = navGroupsTreeBuildTours(tables.nodes, tables.rings);
+      try { if (tables.directChildRows instanceof Map) tables.directChildRows.clear(); } catch (_) {}
       this.navGroupsTreeBumpGeneration();
       tables.builtGeneration = this.navGroupsTreeGeneration;
       try {

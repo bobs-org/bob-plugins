@@ -145,7 +145,20 @@ class BobLedgerToolsRefNoteCardFootMixin {
   refNoteCardFootExtra(path, model) {
     const spec = this.refNoteCardFootSpec(path, model)
       || { path: refNoteCardPath(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null };
-    return propertyCardFootAdapterExtra(path, spec, "ref");
+    const extra = propertyCardFootAdapterExtra(path, spec, "ref");
+    try {
+      const key = refNoteCardPath(path);
+      const host = typeof propertyCardCabinetHostDigest === "function"
+        ? propertyCardCabinetHostDigest(this, key, this.refNoteCardSourceCache?.get?.(key))
+        : "";
+      const chapters = typeof cabinetChaptersPaintKeyFor === "function"
+        ? cabinetChaptersPaintKeyFor(this, key)
+        : "";
+      extra.cabinetDigest = [host, chapters].filter(Boolean).join("\n");
+    } catch (_) {
+      extra.cabinetDigest = extra.cabinetDigest || "";
+    }
+    return extra;
   }
 
   refNoteCardFootHandlers(path) {
@@ -176,7 +189,16 @@ class BobLedgerToolsRefNoteCardFootMixin {
       options.keyLive === true ? { ...spec, keyLive: true } : spec,
       this.refNoteCardFootHandlers(key),
       this.refNoteCardFootPendingScroll,
-      { species: "ref" },
+      {
+        plugin: this,
+        species: "ref",
+        view: options.view || null,
+        readingScope: options.readingScope || null,
+        component: options.component || this,
+        source: options.sourceText || this.refNoteCardSourceCache?.get?.(key),
+        frontmatter: options.frontmatter || this.refNoteCardFrontmatter?.(key),
+        repaint: () => this.scheduleRefNoteCardRefresh?.(),
+      },
     );
     if (!built?.element) return built;
     const lint = doc.createElement("span");

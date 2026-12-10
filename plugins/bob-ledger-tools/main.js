@@ -45700,6 +45700,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupCabinetProse?.();
     this.setupCabinetLinks?.();
     this.setupCabinetBranches?.();
+    this.setupCabinetChapters?.();
     this.setupNotebookCard?.();
     this.setupRootCard?.();
     this.setupRefNoteCard?.();
@@ -45922,7 +45923,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
     try { propertyCardSettledCacheReset(); } catch (_) {}
     try {
-      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
+      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownCabinetChapters?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
     } catch (error) {
       // Notebook catalog/data and album data teardown is best-effort.
     }
@@ -79059,6 +79060,10 @@ const PROPERTY_CARD_CABINET_REGION_SPECS = Object.freeze([
   { kind: "projects", callout: "projects", heading: "Projects", strictBare: true, legacy: null },
   { kind: "notebooks", callout: "notebooks", heading: "Notebooks", strictBare: false, legacy: { begin: "<!-- bob:notebooks:begin v1 -->", end: "<!-- bob:notebooks:end -->", opener: "<!-- bob:notebooks:", noun: "notebook catalog" } },
   { kind: "albums", callout: "albums", heading: "Albums", strictBare: true, legacy: null },
+  // Chapters heads carry a title (`> [!chapters]+ Chapters`), so recognition
+  // accepts any title after the callout name. Managed rows are the writer's
+  // linked chapter lines, ###### part headings, tally, and empty sentence.
+  { kind: "chapters", callout: "chapters", heading: "Chapters", strictBare: false, legacy: null },
   // Records heads carry a tally title (`> [!records] 24 restaurants ...`),
   // so recognition accepts any title after the callout name.
   { kind: "records", callout: "records", heading: "Records", strictBare: false, legacy: null },
@@ -79082,10 +79087,29 @@ const PROPERTY_CARD_CABINET_MANAGED_LABEL_ROWS = Object.freeze({
 // or a writer-emitted label row); any other nonblank row makes ownership
 // uncertain, so keep the source visible. The callout head and legacy
 // notebook markers are region framing, not rows.
+const PROPERTY_CARD_CABINET_CHAPTERS_EMPTY = "No confident chapter source yet.";
+const PROPERTY_CARD_CABINET_CHAPTERS_TALLY = /^\d+ chapter(?:s)?(?: · .+)?$/;
+
+function propertyCardCatalogChaptersRowManaged(content) {
+  try {
+    const text = String(content || "").trim();
+    if (!text) return true;
+    if (text === PROPERTY_CARD_CABINET_CHAPTERS_EMPTY) return true;
+    if (PROPERTY_CARD_CABINET_CHAPTERS_TALLY.test(text)) return true;
+    const heading = propertyCardCabinetAtxHeading(text);
+    if (heading && heading.level === 6 && heading.title) return true;
+    if (/^[-*+]\s+\[\[.+\]\]/.test(text) && text.includes("[[") && text.includes("]]")) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
 function propertyCardCatalogRegionRowsManaged(region, spec) {
   try {
     const lines = Array.isArray(region?.lines) ? region.lines : [];
     const labels = PROPERTY_CARD_CABINET_MANAGED_LABEL_ROWS[spec?.kind] || [];
+    const chapters = spec?.kind === "chapters";
     let headSeen = false;
     for (const line of lines) {
       const raw = String(line);
@@ -79097,6 +79121,10 @@ function propertyCardCatalogRegionRowsManaged(region, spec) {
       }
       const content = raw.replace(/^\s{0,3}>\s?/, "").trim();
       if (!content) continue;
+      if (chapters) {
+        if (!propertyCardCatalogChaptersRowManaged(content)) return false;
+        continue;
+      }
       if (labels.includes(content)) continue;
       if (!content.includes("[[") || !content.includes("]]")) return false;
     }
@@ -81278,7 +81306,8 @@ function propertyCardCabinetContextSource(context, path) {
     const file = context?.plugin?.app?.vault?.getAbstractFileByPath?.(path);
     const cached = context?.plugin?.homeCardSourceCache?.get?.(path)
       ?? context?.plugin?.albumHeaderSourceCache?.get?.(path)
-      ?? context?.plugin?.rootCardSourceCache?.get?.(path);
+      ?? context?.plugin?.rootCardSourceCache?.get?.(path)
+      ?? context?.plugin?.refNoteCardSourceCache?.get?.(path);
     if (typeof cached === "string") return cached;
     if (file && typeof context?.plugin?.app?.metadataCache?.getFileCache === "function") {
       const cache = context.plugin.app.metadataCache.getFileCache(file);
@@ -90257,6 +90286,7 @@ const PROPERTY_CARD_HOST_CATALOG_HEADINGS = Object.freeze({
 // Heading-navigation kinds for host catalogs.
 const PROPERTY_CARD_NAVIGATION_HEADINGS = Object.freeze({
   ...PROPERTY_CARD_HOST_CATALOG_HEADINGS,
+  chapters: "Chapters",
 });
 
 function propertyCardCabinetHostReportState(plugin, kind) {
@@ -115093,6 +115123,7 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   notebooks: Object.freeze({ noun: "Notebooks", role: "content", rank: 30, defaultOpen: false }),
   albums: Object.freeze({ noun: "Albums", role: "content", rank: 40, defaultOpen: false }),
   prose: Object.freeze({ noun: "Prose", role: "content", rank: 45, defaultOpen: false }),
+  chapters: Object.freeze({ noun: "Chapters", role: "content", rank: 50, defaultOpen: false }),
   tracks: Object.freeze({ noun: "Tracks", role: "content", rank: 55, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
   branches: Object.freeze({ noun: "Branches", role: "content", rank: 65, defaultOpen: false }),
@@ -138763,6 +138794,7 @@ class BobLedgerToolsRefNoteCardMixin {
         model,
         extra?.footDigest || "",
         extra?.footOpen === true,
+        extra?.cabinetDigest || "",
         options?.collapsed === true,
         options?.keyLive === true,
         options?.pdfMode || "",
@@ -138851,6 +138883,10 @@ class BobLedgerToolsRefNoteCardMixin {
     }
     const extra = this.refNoteCardFootExtra(path, model);
     const options = this.refNoteCardReadOptions(path, model, false);
+    options.view = reading?.view || null;
+    options.readingScope = scope;
+    options.sourceText = sourceText;
+    options.component = this;
     const readout = this.refNoteCardReadoutFor?.(path, model) || null;
     const viewModel = this.refNoteCardModelWithTone(model, readout);
     const signature = this.refNoteCardSignature(viewModel, extra, options);
@@ -138986,6 +139022,9 @@ class BobLedgerToolsRefNoteCardMixin {
     const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
     const extra = this.refNoteCardFootExtra(path, model);
     const options = this.refNoteCardReadOptions(path, model, propertyCardFoldKeyLive?.(this, "live-preview") === true);
+    options.view = view;
+    options.sourceText = sourceText;
+    options.component = this;
     const readout = this.refNoteCardReadoutFor?.(path, model) || null;
     const viewModel = this.refNoteCardModelWithTone(model, readout);
     const signature = this.refNoteCardSignature(viewModel, extra, options);
@@ -139236,7 +139275,20 @@ class BobLedgerToolsRefNoteCardFootMixin {
   refNoteCardFootExtra(path, model) {
     const spec = this.refNoteCardFootSpec(path, model)
       || { path: refNoteCardPath(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null };
-    return propertyCardFootAdapterExtra(path, spec, "ref");
+    const extra = propertyCardFootAdapterExtra(path, spec, "ref");
+    try {
+      const key = refNoteCardPath(path);
+      const host = typeof propertyCardCabinetHostDigest === "function"
+        ? propertyCardCabinetHostDigest(this, key, this.refNoteCardSourceCache?.get?.(key))
+        : "";
+      const chapters = typeof cabinetChaptersPaintKeyFor === "function"
+        ? cabinetChaptersPaintKeyFor(this, key)
+        : "";
+      extra.cabinetDigest = [host, chapters].filter(Boolean).join("\n");
+    } catch (_) {
+      extra.cabinetDigest = extra.cabinetDigest || "";
+    }
+    return extra;
   }
 
   refNoteCardFootHandlers(path) {
@@ -139267,7 +139319,16 @@ class BobLedgerToolsRefNoteCardFootMixin {
       options.keyLive === true ? { ...spec, keyLive: true } : spec,
       this.refNoteCardFootHandlers(key),
       this.refNoteCardFootPendingScroll,
-      { species: "ref" },
+      {
+        plugin: this,
+        species: "ref",
+        view: options.view || null,
+        readingScope: options.readingScope || null,
+        component: options.component || this,
+        source: options.sourceText || this.refNoteCardSourceCache?.get?.(key),
+        frontmatter: options.frontmatter || this.refNoteCardFrontmatter?.(key),
+        repaint: () => this.scheduleRefNoteCardRefresh?.(),
+      },
     );
     if (!built?.element) return built;
     const lint = doc.createElement("span");
@@ -155650,6 +155711,849 @@ function cabinetLinksReadSource(plugin, sourcePath) {
       .catch(() => "");
   } catch (_) {
     return Promise.resolve("");
+  }
+}
+// ---- src/241ti-plugin-cabinet-chapters-model.js ----
+// Stored `[!chapters]` catalog model for the Ref Card Chapters cabinet.
+// Parse the writer's rows, join cached bob detail by project path + block
+// id, and derive header copy and spine geometry. Never writes, never
+// spawns, never invents a second chapter list from JSON.
+const CABINET_CHAPTERS_KIND = "chapters";
+const CABINET_CHAPTERS_EMPTY = "No confident chapter source yet.";
+const CABINET_CHAPTERS_WIKI = /^[-*+]\s+\[\[([^\]|#]+)(?:#\^([^\]|#]+))?(?:\|([^\]]*))?\]\]\s*$/;
+const CABINET_CHAPTERS_KNOWN_STATES = Object.freeze([
+  "ready", "next", "in-progress", "blocked", "done", "cancelled",
+]);
+
+function cabinetChaptersPath(value) {
+  try {
+    if (typeof propertyCardCabinetPath === "function") return propertyCardCabinetPath(value);
+  } catch (_) {}
+  return typeof value === "string" ? value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "") : "";
+}
+
+function cabinetChaptersQuoteContent(line) {
+  return String(line == null ? "" : line).replace(/^\s{0,3}>\s?/, "").trim();
+}
+
+function cabinetChaptersRingState(symbol) {
+  try {
+    const s = String(symbol || "")[0] || "";
+    if (s === " ") return "ready";
+    if (s === "*") return "next";
+    if (s === "/") return "in-progress";
+    if (s === "?") return "blocked";
+    if (s === "x" || s === "X") return "done";
+    if (s === "-") return "cancelled";
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersStateLabel(ringState, statusName) {
+  try {
+    if (ringState === "cancelled") return "Skipped";
+    if (ringState === "done") return "Done";
+    if (ringState && CABINET_CHAPTERS_KNOWN_STATES.includes(ringState)) {
+      if (typeof taskLinkMarkStateLabel === "function") return taskLinkMarkStateLabel(ringState);
+      if (ringState === "ready") return "Ready";
+      if (ringState === "next") return "Next";
+      if (ringState === "in-progress") return "In Progress";
+      if (ringState === "blocked") return "Blocked";
+    }
+    const named = typeof statusName === "string" ? statusName.trim() : "";
+    return named || "Unknown";
+  } catch (_) {
+    return "Unknown";
+  }
+}
+
+function cabinetChaptersParseWiki(content) {
+  try {
+    const match = CABINET_CHAPTERS_WIKI.exec(String(content || "").trim());
+    if (!match) return null;
+    const target = String(match[1] || "").trim();
+    const blockId = String(match[2] || "").trim();
+    const label = match[3] != null ? String(match[3]) : target;
+    if (!target) return null;
+    const href = blockId ? `${target}#^${blockId}` : target;
+    return { target, blockId, label, href };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersParseRegion(region) {
+  try {
+    const lines = Array.isArray(region?.lines) ? region.lines : [];
+    const items = [];
+    let empty = false;
+    let tally = "";
+    let part = "";
+    let headSeen = false;
+    const ids = [];
+    for (const raw of lines) {
+      const line = String(raw);
+      if (!headSeen && typeof propertyCardCabinetIsCalloutHead === "function"
+        && propertyCardCabinetIsCalloutHead(line, "chapters")) {
+        headSeen = true;
+        continue;
+      }
+      const content = cabinetChaptersQuoteContent(line);
+      if (!content) continue;
+      if (content === CABINET_CHAPTERS_EMPTY) {
+        empty = true;
+        items.push({ kind: "empty", text: content });
+        continue;
+      }
+      if (PROPERTY_CARD_CABINET_CHAPTERS_TALLY && PROPERTY_CARD_CABINET_CHAPTERS_TALLY.test(content)) {
+        tally = content;
+        continue;
+      }
+      const heading = typeof propertyCardCabinetAtxHeading === "function"
+        ? propertyCardCabinetAtxHeading(content) : null;
+      if (heading && heading.level === 6 && heading.title) {
+        part = heading.title;
+        items.push({ kind: "part", title: heading.title });
+        continue;
+      }
+      const wiki = cabinetChaptersParseWiki(content);
+      if (!wiki) return null;
+      ids.push(wiki.blockId);
+      items.push({
+        kind: "chapter",
+        part,
+        target: wiki.target,
+        blockId: wiki.blockId,
+        label: wiki.label,
+        href: wiki.href,
+        source: content,
+      });
+    }
+    if (!headSeen) return null;
+    return { items, empty, tally, ids };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersBookFromRow(row) {
+  try {
+    if (!row || row.book_status !== "valid" || !row.book || !row.book.chapters) return null;
+    return row.book;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersCachedDetail(plugin, path) {
+  try {
+    if (plugin && typeof plugin.apiRefLibraryDetailCached === "function") {
+      return plugin.apiRefLibraryDetailCached(path) || null;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function cabinetChaptersBookFor(plugin, path) {
+  try {
+    const key = cabinetChaptersPath(path);
+    if (!key || !plugin) return null;
+    let row = null;
+    try {
+      if (typeof plugin.refLibraryReportRow === "function") row = plugin.refLibraryReportRow(key);
+    } catch (_) { row = null; }
+    const fromRow = cabinetChaptersBookFromRow(row);
+    if (fromRow) return fromRow;
+    const cached = cabinetChaptersCachedDetail(plugin, key);
+    if (cached && cached.summary && cached.summary.chapters) return cached.summary;
+    if (cached && cached.book && cached.book.chapters) return cached.book;
+  } catch (_) {}
+  return null;
+}
+
+function cabinetChaptersDetailRows(detail) {
+  try {
+    const book = detail && detail.book && detail.book.chapters ? detail.book : null;
+    const rows = book && Array.isArray(book.chapters.rows) ? book.chapters.rows : null;
+    return rows;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersJoin(parsed, detail, book) {
+  const items = Array.isArray(parsed?.items) ? parsed.items : [];
+  const storedIds = [];
+  const seenStored = new Set();
+  let duplicateStored = false;
+  for (const item of items) {
+    if (!item || item.kind !== "chapter") continue;
+    const id = String(item.blockId || "");
+    if (!id) {
+      duplicateStored = true;
+      continue;
+    }
+    if (seenStored.has(id)) duplicateStored = true;
+    seenStored.add(id);
+    storedIds.push(id);
+  }
+  const status = detail && typeof detail.status === "string" ? detail.status : "";
+  const rows = cabinetChaptersDetailRows(detail);
+  const ready = status === "ready" && Array.isArray(rows);
+  const byId = new Map();
+  let duplicateDetail = false;
+  if (Array.isArray(rows)) {
+    for (const row of rows) {
+      const id = row && typeof row.block_id === "string" ? row.block_id : "";
+      if (!id) continue;
+      if (byId.has(id)) duplicateDetail = true;
+      else byId.set(id, row);
+    }
+  }
+  let unmatched = false;
+  if (ready) {
+    for (const id of storedIds) {
+      if (!byId.has(id)) unmatched = true;
+    }
+  }
+  const match = (ready && (duplicateStored || duplicateDetail || unmatched)) ? "invalid" : "valid";
+  const currentId = book && book.chapters && book.chapters.current && typeof book.chapters.current.block_id === "string"
+    ? book.chapters.current.block_id : "";
+  const joined = [];
+  for (const item of items) {
+    if (!item) continue;
+    if (item.kind !== "chapter") {
+      joined.push({ ...item });
+      continue;
+    }
+    const row = item.blockId && byId.has(item.blockId) ? byId.get(item.blockId) : null;
+    const symbol = row && typeof row.status_symbol === "string" ? row.status_symbol : "";
+    const statusName = row && typeof row.status_name === "string" ? row.status_name : "";
+    const ringState = cabinetChaptersRingState(symbol);
+    joined.push({
+      kind: "chapter",
+      part: item.part || "",
+      target: item.target,
+      blockId: item.blockId,
+      label: item.label,
+      href: item.href,
+      source: item.source,
+      length: row && row.length && typeof row.length === "object" ? row.length : null,
+      locator: row && row.locator && typeof row.locator === "object" ? row.locator : null,
+      statusSymbol: symbol,
+      statusName,
+      ringState,
+      stateLabel: cabinetChaptersStateLabel(ringState, statusName),
+      current: Boolean(currentId && item.blockId === currentId),
+      enriched: Boolean(row),
+    });
+  }
+  return {
+    match,
+    ready,
+    empty: parsed?.empty === true,
+    tally: parsed?.tally || "",
+    currentId,
+    items: joined,
+    stale: Boolean(detail && detail.stale),
+    status,
+  };
+}
+
+function cabinetChaptersFormatLength(length) {
+  try {
+    if (!length || typeof length !== "object") return "";
+    const value = Number(length.value);
+    if (!Number.isFinite(value) || value < 0) return "";
+    if (length.kind === "pages") return value === 1 ? "1 page" : `${value} pages`;
+    if (length.kind !== "minutes") return "";
+    const total = Math.floor(value);
+    const hours = Math.floor(total / 60);
+    const rest = total % 60;
+    if (hours === 0) return `${rest} min`;
+    if (rest === 0) return `${hours} h`;
+    return `${hours} h ${rest} min`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetChaptersTitleHasLength(title, formatted) {
+  try {
+    const text = String(title || "");
+    const suffix = String(formatted || "");
+    if (!text || !suffix) return false;
+    return text.endsWith(` · ${suffix}`) || text.endsWith(suffix);
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetChaptersRemainingLength(joined) {
+  try {
+    const chapters = (Array.isArray(joined?.items) ? joined.items : [])
+      .filter((item) => item && item.kind === "chapter");
+    const open = chapters.filter((item) => {
+      if (item.current) return true;
+      return item.ringState !== "done" && item.ringState !== "cancelled";
+    });
+    if (open.length === 0) return null;
+    const lengths = open.map((item) => item.length);
+    if (lengths.some((length) => !length || !Number.isFinite(Number(length.value)) || Number(length.value) < 0)) {
+      return null;
+    }
+    const kinds = new Set(lengths.map((length) => length.kind));
+    if (kinds.size !== 1) return null;
+    const kind = lengths[0].kind;
+    if (kind !== "minutes" && kind !== "pages") return null;
+    const value = lengths.reduce((sum, length) => sum + Number(length.value), 0);
+    return { kind, value };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersHeader(join, book) {
+  try {
+    const chapters = book && book.chapters ? book.chapters : null;
+    const total = chapters && Number.isSafeInteger(chapters.total) ? chapters.total : null;
+    const read = chapters && Number.isSafeInteger(chapters.read) ? chapters.read : null;
+    const skipped = chapters && Number.isSafeInteger(chapters.skipped) ? chapters.skipped : 0;
+    const count = Number.isInteger(total) ? total : 0;
+    if (total === 0) {
+      return { summary: "No chapters", count: 0, meta: "" };
+    }
+    const parts = [];
+    if (Number.isInteger(read) && Number.isInteger(total)) parts.push(`${read} of ${total} read`);
+    else if (join && join.empty) parts.push(CABINET_CHAPTERS_EMPTY);
+    if (skipped > 0) parts.push(`${skipped} skipped`);
+    const current = chapters && chapters.current && typeof chapters.current === "object" ? chapters.current : null;
+    const title = current && typeof current.title === "string" ? current.title.trim() : "";
+    if (title) {
+      let next = `up next ${title}`;
+      const currentRow = (Array.isArray(join?.items) ? join.items : [])
+        .find((item) => item && item.kind === "chapter" && item.current);
+      const formatted = cabinetChaptersFormatLength(currentRow && currentRow.length);
+      if (formatted && !cabinetChaptersTitleHasLength(title, formatted)) next += ` · ${formatted}`;
+      parts.push(next);
+    }
+    const remaining = cabinetChaptersRemainingLength(join);
+    const remainingText = cabinetChaptersFormatLength(remaining);
+    if (remainingText) parts.push(`${remainingText} left`);
+    return { summary: parts.join(" · "), count, meta: "" };
+  } catch (_) {
+    return { summary: "", count: 0, meta: "" };
+  }
+}
+
+function cabinetChaptersSpineGeometry(join) {
+  try {
+    const chapters = (Array.isArray(join?.items) ? join.items : [])
+      .filter((item) => item && item.kind === "chapter");
+    if (chapters.length === 0) {
+      return { proportional: false, unavailable: true, segments: [] };
+    }
+    const lengths = chapters.map((item) => item.length);
+    const firstKind = lengths[0] && lengths[0].kind;
+    const comparable = lengths.every((length) => (
+      length
+      && (length.kind === "minutes" || length.kind === "pages")
+      && length.kind === firstKind
+      && Number.isFinite(Number(length.value))
+      && Number(length.value) > 0
+    ));
+    const weights = comparable ? lengths.map((length) => Number(length.value)) : chapters.map(() => 1);
+    const total = weights.reduce((sum, value) => sum + value, 0) || 1;
+    return {
+      proportional: comparable,
+      unavailable: !comparable,
+      segments: chapters.map((item, index) => ({
+        blockId: item.blockId,
+        href: item.href,
+        label: item.label,
+        ringState: item.ringState,
+        stateLabel: item.stateLabel,
+        current: item.current === true,
+        weight: weights[index] / total,
+      })),
+    };
+  } catch (_) {
+    return { proportional: false, unavailable: true, segments: [] };
+  }
+}
+
+function cabinetChaptersPaintDigest(join, book, plan) {
+  try {
+    const chapters = book && book.chapters ? book.chapters : {};
+    const rows = (Array.isArray(join?.items) ? join.items : []).map((item) => {
+      if (!item || item.kind !== "chapter") return [item && item.kind, item && item.title];
+      return [
+        item.blockId,
+        item.ringState,
+        item.current === true,
+        item.length && item.length.kind,
+        item.length && item.length.value,
+        item.label,
+      ];
+    });
+    return JSON.stringify([
+      plan && plan.fingerprint || "",
+      join && join.status || "",
+      join && join.match || "",
+      join && join.stale === true,
+      chapters.total ?? null,
+      chapters.read ?? null,
+      chapters.skipped ?? null,
+      chapters.current && chapters.current.block_id || "",
+      rows,
+    ]);
+  } catch (_) {
+    return "";
+  }
+}
+// ---- src/241tj-plugin-cabinet-chapters-dom.js ----
+// DOM for the Ref Card Chapters cabinet: slim proportional spine plus
+// ringed stored-catalog rows. Reuses the task-link ring host; never forks
+// state interpretation or writes markers into Markdown.
+function cabinetChaptersCreateEl(doc, tag, className) {
+  try {
+    if (typeof propertyCardCabinetCreateEl === "function") {
+      return propertyCardCabinetCreateEl(doc, tag, className);
+    }
+  } catch (_) {}
+  try {
+    const node = doc.createElement(tag);
+    if (className) node.setAttribute("class", className);
+    return node;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersSetText(node, text) {
+  try {
+    if (typeof propertyCardCabinetSetText === "function") {
+      propertyCardCabinetSetText(node, text);
+      return;
+    }
+  } catch (_) {}
+  try { node.textContent = text; } catch (_) {}
+}
+
+function cabinetChaptersRingEl(doc, ringState, label) {
+  try {
+    if (!ringState || typeof buildTaskLinkMarkElement !== "function") return null;
+    return buildTaskLinkMarkElement(doc, { state: ringState, tooltip: label || "" });
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersUnknownGlyph(doc, label) {
+  const glyph = cabinetChaptersCreateEl(doc, "span", "bob-task-link-mark bob-chapter-state-unknown");
+  if (!glyph) return null;
+  try {
+    glyph.setAttribute("data-state", "unknown");
+    glyph.setAttribute("role", "img");
+    glyph.setAttribute("aria-label", label || "Unknown");
+    glyph.setAttribute("data-tooltip-position", "top");
+  } catch (_) {}
+  cabinetChaptersSetText(glyph, "•");
+  return glyph;
+}
+
+function cabinetChaptersOpenHref(plugin, path, href, event) {
+  try {
+    if (!href) return;
+    if (plugin && typeof plugin.homeCardOpenPath === "function") {
+      void plugin.homeCardOpenPath(href, path, event);
+      return;
+    }
+    const workspace = plugin?.app?.workspace;
+    if (workspace && typeof workspace.openLinkText === "function") {
+      void workspace.openLinkText(href, path || "", false);
+    }
+  } catch (_) {}
+}
+
+function cabinetChaptersBindLink(link, plugin, path, href) {
+  try {
+    if (!link || !href) return;
+    link.addEventListener?.("click", (event) => {
+      try {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+      } catch (_) {}
+      cabinetChaptersOpenHref(plugin, path, href, event);
+    });
+  } catch (_) {}
+}
+
+function cabinetChaptersBuildSpine(doc, spine) {
+  const host = cabinetChaptersCreateEl(doc, "div", "bob-chapters-spine");
+  if (!host) return null;
+  try {
+    host.setAttribute("role", "img");
+    const labels = (Array.isArray(spine?.segments) ? spine.segments : [])
+      .map((segment) => `${segment.label}: ${segment.current ? "current, " : ""}${segment.stateLabel}`)
+      .join("; ");
+    const geometry = spine?.proportional === true
+      ? "Chapter lengths are proportional."
+      : "Chapter lengths are unavailable; segments are equal.";
+    host.setAttribute("aria-label", labels ? `Chapter spine. ${geometry} ${labels}` : `Chapter spine. ${geometry}`);
+  } catch (_) {}
+  if (spine?.unavailable === true) {
+    try { host.setAttribute("data-lengths", "unavailable"); } catch (_) {}
+  } else {
+    try { host.setAttribute("data-lengths", "proportional"); } catch (_) {}
+  }
+  const segments = Array.isArray(spine?.segments) ? spine.segments : [];
+  if (segments.length === 0) return host;
+  for (const segment of segments) {
+    const el = cabinetChaptersCreateEl(doc, "span", "bob-chapters-spine-segment");
+    if (!el) continue;
+    try {
+      const state = segment.current ? "current" : (segment.ringState || "unknown");
+      el.setAttribute("data-state", state);
+      if (segment.current) el.setAttribute("data-current", "true");
+      el.setAttribute("title", `${segment.label} · ${segment.stateLabel}`);
+      const percent = Math.max(0, Number(segment.weight) || 0) * 100;
+      el.setAttribute("style", `flex: ${Math.max(percent, 2)} 1 0`);
+    } catch (_) {}
+    try { host.appendChild(el); } catch (_) {}
+  }
+  return host;
+}
+
+function cabinetChaptersBuildRow(doc, item, plugin, path) {
+  if (!item || item.kind !== "chapter") return null;
+  const row = cabinetChaptersCreateEl(doc, "li", "bob-chapters-row");
+  if (!row) return null;
+  try {
+    row.setAttribute("data-block-id", item.blockId || "");
+    if (item.current) row.setAttribute("data-current", "true");
+    if (item.ringState) row.setAttribute("data-state", item.ringState);
+  } catch (_) {}
+  const ring = cabinetChaptersRingEl(doc, item.ringState, item.stateLabel)
+    || cabinetChaptersUnknownGlyph(doc, item.stateLabel);
+  if (ring) {
+    try { row.appendChild(ring); } catch (_) {}
+  }
+  const link = cabinetChaptersCreateEl(doc, "a", "internal-link bob-chapters-link");
+  if (link) {
+    try {
+      link.setAttribute("data-href", item.href || "");
+      link.setAttribute("href", item.href || "");
+    } catch (_) {}
+    cabinetChaptersSetText(link, item.label || item.blockId || "Chapter");
+    cabinetChaptersBindLink(link, plugin, path, item.href);
+    try { row.appendChild(link); } catch (_) {}
+  }
+  const label = cabinetChaptersCreateEl(doc, "span", "bob-chapters-state");
+  if (label) {
+    cabinetChaptersSetText(label, item.stateLabel || "Unknown");
+    try { row.appendChild(label); } catch (_) {}
+  }
+  return row;
+}
+
+function cabinetChaptersBuildBody(plugin, context = {}) {
+  try {
+    const doc = context.doc;
+    const container = context.container;
+    const path = cabinetChaptersPath(context.path);
+    const join = context.join;
+    if (!doc || !container) return false;
+    while (container.firstChild) {
+      try { container.removeChild(container.firstChild); } catch (_) { break; }
+    }
+    const root = cabinetChaptersCreateEl(doc, "div", "bob-cabinet-content bob-chapters-body");
+    if (!root) return false;
+    try { container.appendChild(root); } catch (_) { return false; }
+    const items = Array.isArray(join?.items) ? join.items : [];
+    const chapters = items.filter((item) => item && item.kind === "chapter");
+    if (join?.empty === true || chapters.length === 0) {
+      const empty = cabinetChaptersCreateEl(doc, "p", "bob-chapters-empty");
+      cabinetChaptersSetText(empty, CABINET_CHAPTERS_EMPTY);
+      if (empty) root.appendChild(empty);
+      return true;
+    }
+    const spine = cabinetChaptersBuildSpine(doc, cabinetChaptersSpineGeometry(join));
+    if (spine) root.appendChild(spine);
+    const list = cabinetChaptersCreateEl(doc, "ul", "bob-chapters-list");
+    if (!list) return true;
+    try {
+      list.setAttribute("role", "list");
+    } catch (_) {}
+    let lastPart = "";
+    for (const item of items) {
+      if (!item) continue;
+      if (item.kind === "part") {
+        lastPart = item.title || "";
+        const heading = cabinetChaptersCreateEl(doc, "li", "bob-chapters-part");
+        if (heading) {
+          try { heading.setAttribute("aria-label", `Part ${lastPart}`); } catch (_) {}
+          cabinetChaptersSetText(heading, lastPart);
+          list.appendChild(heading);
+        }
+        continue;
+      }
+      if (item.kind !== "chapter") continue;
+      const row = cabinetChaptersBuildRow(doc, item, plugin, path);
+      if (row) list.appendChild(row);
+    }
+    root.appendChild(list);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+// ---- src/241tk-plugin-cabinet-chapters.js ----
+// Ref Card Chapters cabinet provider (bob-cli-wa.7.1.2). Absorbs the stored
+// `[!chapters]` catalog when the hide plan and matching are valid. Paint
+// reads the cached detail only; subscriptions live on mount, never paint.
+const cabinetChaptersSubscriptions = new WeakMap();
+const cabinetChaptersLastApplies = new Map();
+
+function cabinetChaptersSourceFor(plugin, context = {}) {
+  try {
+    if (typeof context.source === "string" && context.source) return context.source;
+  } catch (_) {}
+  try {
+    if (typeof propertyCardCabinetContextSource === "function") {
+      return propertyCardCabinetContextSource(context, context.path) || "";
+    }
+  } catch (_) {}
+  try {
+    const path = cabinetChaptersPath(context.path);
+    const cached = plugin?.refNoteCardSourceCache?.get?.(path);
+    if (typeof cached === "string") return cached;
+  } catch (_) {}
+  return "";
+}
+
+function cabinetChaptersSnapshotFor(plugin, context = {}) {
+  try {
+    const path = cabinetChaptersPath(context.path);
+    const species = String(context.species || "");
+    if (!path || species !== "ref") return null;
+    const source = cabinetChaptersSourceFor(plugin, { ...context, path });
+    if (!source || !source.trim()) return null;
+    const scans = typeof propertyCardCatalogRegions === "function" ? propertyCardCatalogRegions(source) : null;
+    const scan = scans && scans.chapters ? scans.chapters : { regions: [], damage: null };
+    if (scan.damage || !Array.isArray(scan.regions) || scan.regions.length === 0) return null;
+    const region = scan.regions[0];
+    const spec = typeof propertyCardCabinetRegionSpec === "function"
+      ? propertyCardCabinetRegionSpec(CABINET_CHAPTERS_KIND) : null;
+    if (typeof propertyCardCatalogRegionRowsManaged === "function"
+      && !propertyCardCatalogRegionRowsManaged(region, spec || { kind: CABINET_CHAPTERS_KIND, callout: "chapters" })) {
+      return null;
+    }
+    const parsed = cabinetChaptersParseRegion(region);
+    if (!parsed) return null;
+    const book = cabinetChaptersBookFor(plugin, path);
+    if (!book) return null;
+    const detail = cabinetChaptersCachedDetail(plugin, path);
+    const join = cabinetChaptersJoin(parsed, detail, book);
+    if (!join || join.match === "invalid") return null;
+    const hidePlan = typeof propertyCardCatalogRegionForHide === "function"
+      ? propertyCardCatalogRegionForHide(source, CABINET_CHAPTERS_KIND) : null;
+    if (!hidePlan || hidePlan.damage) return null;
+    const header = cabinetChaptersHeader(join, book);
+    return {
+      path, source, region, parsed, book, detail, join, hidePlan, header,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersAppliesFor(plugin, context = {}) {
+  try {
+    const snapshot = cabinetChaptersSnapshotFor(plugin, context);
+    if (!snapshot) return null;
+    const key = snapshot.path;
+    try { cabinetChaptersLastApplies.set(key, snapshot); } catch (_) {}
+    return {
+      summary: snapshot.header.summary,
+      count: snapshot.header.count,
+      meta: snapshot.header.meta,
+      metaTitle: snapshot.header.meta,
+      plan: snapshot.hidePlan,
+      region: snapshot.region,
+      join: snapshot.join,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersPaintKeyFor(plugin, path) {
+  try {
+    const key = cabinetChaptersPath(path);
+    if (!key) return "";
+    let snapshot = cabinetChaptersLastApplies.get(key);
+    const live = cabinetChaptersSnapshotFor(plugin, { path: key, species: "ref", source: snapshot && snapshot.source });
+    if (live) snapshot = live;
+    if (!snapshot) {
+      const book = cabinetChaptersBookFor(plugin, key);
+      const detail = cabinetChaptersCachedDetail(plugin, key);
+      return JSON.stringify([key, book && book.project || "", detail && detail.status || ""]);
+    }
+    return cabinetChaptersPaintDigest(snapshot.join, snapshot.book, snapshot.hidePlan);
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetChaptersSubscriptionsFor(plugin) {
+  let store = cabinetChaptersSubscriptions.get(plugin);
+  if (!(store instanceof Map)) {
+    store = new Map();
+    try { cabinetChaptersSubscriptions.set(plugin, store); } catch (_) {}
+  }
+  return store;
+}
+
+function cabinetChaptersReleaseSubscription(plugin, path) {
+  try {
+    const key = cabinetChaptersPath(path);
+    const store = cabinetChaptersSubscriptions.get(plugin);
+    const entry = store instanceof Map && key ? store.get(key) : null;
+    if (entry && typeof entry.release === "function") {
+      try { entry.release(); } catch (_) {}
+    }
+    if (store instanceof Map && key) store.delete(key);
+  } catch (_) {}
+}
+
+function cabinetChaptersReleaseAllForPlugin(plugin) {
+  try {
+    const store = cabinetChaptersSubscriptions.get(plugin);
+    if (!(store instanceof Map)) return;
+    for (const entry of store.values()) {
+      try { if (typeof entry.release === "function") entry.release(); } catch (_) {}
+    }
+    store.clear();
+  } catch (_) {}
+  try { cabinetChaptersLastApplies.clear(); } catch (_) {}
+}
+
+function cabinetChaptersEnsureSubscription(plugin, path) {
+  try {
+    const key = cabinetChaptersPath(path);
+    if (!key || !plugin || typeof plugin.apiRefLibraryDetailSubscribe !== "function") return false;
+    const store = cabinetChaptersSubscriptionsFor(plugin);
+    if (store.has(key)) return true;
+    const release = plugin.apiRefLibraryDetailSubscribe(() => {
+      try { plugin.scheduleRefNoteCardRefresh?.(); } catch (_) {}
+    }, { path: key });
+    if (typeof release !== "function") return false;
+    store.set(key, { release });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetChaptersMountClaim(plugin, context = {}) {
+  try {
+    cabinetChaptersEnsureSubscription(plugin, context.path);
+    if (typeof propertyCardCabinetHostMountClaim === "function") {
+      return propertyCardCabinetHostMountClaim(CABINET_CHAPTERS_KIND, plugin, context);
+    }
+  } catch (_) {}
+  return null;
+}
+
+function cabinetChaptersBuildBodyFor(plugin, context = {}) {
+  const path = cabinetChaptersPath(context.path);
+  const snapshot = cabinetChaptersSnapshotFor(plugin, {
+    path,
+    species: context.species || "ref",
+    source: context.source,
+    frontmatter: context.frontmatter,
+    plugin,
+  }) || cabinetChaptersLastApplies.get(path);
+  if (!snapshot || !snapshot.join) {
+    throw new Error("The chapters cabinet body has no stored catalog.");
+  }
+  const ok = cabinetChaptersBuildBody(plugin, {
+    doc: context.doc,
+    container: context.container,
+    path,
+    join: snapshot.join,
+  });
+  if (!ok) throw new Error("The chapters cabinet body failed to render.");
+}
+
+function cabinetChaptersResetForTests() {
+  try { cabinetChaptersLastApplies.clear(); } catch (_) {}
+  return true;
+}
+
+function cabinetChaptersRegisterProvider(plugin) {
+  try {
+    if (!plugin || typeof plugin !== "object") return () => false;
+    if (typeof propertyCardRegisterCabinetProvider !== "function") return () => false;
+    if (typeof plugin.cabinetChaptersUnregister === "function") return plugin.cabinetChaptersUnregister;
+    const provider = {
+      applies: (context) => cabinetChaptersAppliesFor(plugin, context || {}),
+      paintKey: (path) => cabinetChaptersPaintKeyFor(plugin, path),
+      buildBody: (context) => cabinetChaptersBuildBodyFor(plugin, context || {}),
+      deferWhileHidden: true,
+      onMounted: (context) => cabinetChaptersMountClaim(plugin, context || {}),
+      onStackMounted: (context) => cabinetChaptersEnsureSubscription(plugin, context && context.path),
+      onBuildError: () => {},
+      repaintNative: () => {},
+    };
+    const unregister = propertyCardRegisterCabinetProvider(plugin, CABINET_CHAPTERS_KIND, provider);
+    if (typeof unregister !== "function") return () => false;
+    const release = () => {
+      let ok = false;
+      try { ok = unregister() === true; } catch (_) {}
+      try { cabinetChaptersReleaseAllForPlugin(plugin); } catch (_) {}
+      try {
+        if (plugin.cabinetChaptersUnregister === release) plugin.cabinetChaptersUnregister = null;
+      } catch (_) {}
+      return ok;
+    };
+    try { plugin.cabinetChaptersUnregister = release; } catch (_) {}
+    return release;
+  } catch (_) {
+    return () => false;
+  }
+}
+
+function cabinetChaptersTeardownPlugin(plugin) {
+  try {
+    if (plugin && typeof plugin.cabinetChaptersUnregister === "function") {
+      const release = plugin.cabinetChaptersUnregister;
+      plugin.cabinetChaptersUnregister = null;
+      try { release(); } catch (_) {}
+    }
+  } catch (_) {}
+  try { cabinetChaptersReleaseAllForPlugin(plugin); } catch (_) {}
+}
+
+class BobLedgerToolsCabinetChaptersMixin {
+  setupCabinetChapters() {
+    if (this.cabinetChaptersSetupDone === true) return false;
+    this.cabinetChaptersSetupDone = true;
+    try {
+      if (typeof cabinetChaptersRegisterProvider === "function") cabinetChaptersRegisterProvider(this);
+    } catch (_) {}
+    return true;
+  }
+
+  teardownCabinetChapters() {
+    this.cabinetChaptersSetupDone = false;
+    try {
+      if (typeof cabinetChaptersTeardownPlugin === "function") cabinetChaptersTeardownPlugin(this);
+    } catch (_) {}
+    return true;
   }
 }
 // ---- src/241u-plugin-album-header-model.js ----
@@ -260289,6 +261193,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsCabinetProseMixin,
   BobLedgerToolsCabinetLinksMixin,
   BobLedgerToolsCabinetBranchesMixin,
+  BobLedgerToolsCabinetChaptersMixin,
   BobLedgerToolsWorkspaceScrollGuardMixin,
   BobLedgerToolsAlbumRecordsMixin,
   BobLedgerToolsAlbumHeaderMixin,
@@ -266137,6 +267042,43 @@ try {
       cabinetBranchesRegisterProvider,
       cabinetBranchesTeardownPlugin,
       BobLedgerToolsCabinetBranchesMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-cabinet-chapters.js ----
+// Test-facing exports for the Ref Card Chapters cabinet.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      CABINET_CHAPTERS_KIND,
+      CABINET_CHAPTERS_EMPTY,
+      PROPERTY_CARD_CABINET_CHAPTERS_EMPTY,
+      PROPERTY_CARD_CABINET_CHAPTERS_TALLY,
+      propertyCardCatalogChaptersRowManaged,
+      cabinetChaptersPath,
+      cabinetChaptersRingState,
+      cabinetChaptersStateLabel,
+      cabinetChaptersParseWiki,
+      cabinetChaptersParseRegion,
+      cabinetChaptersBookFor,
+      cabinetChaptersJoin,
+      cabinetChaptersFormatLength,
+      cabinetChaptersRemainingLength,
+      cabinetChaptersHeader,
+      cabinetChaptersSpineGeometry,
+      cabinetChaptersPaintDigest,
+      cabinetChaptersAppliesFor,
+      cabinetChaptersPaintKeyFor,
+      cabinetChaptersEnsureSubscription,
+      cabinetChaptersReleaseSubscription,
+      cabinetChaptersReleaseAllForPlugin,
+      cabinetChaptersBuildBody,
+      cabinetChaptersBuildSpine,
+      cabinetChaptersBuildRow,
+      cabinetChaptersResetForTests,
+      cabinetChaptersRegisterProvider,
+      cabinetChaptersTeardownPlugin,
+      BobLedgerToolsCabinetChaptersMixin,
     });
   }
 } catch (_) {}

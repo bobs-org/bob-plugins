@@ -157,11 +157,33 @@ function hostPanel(kind, path, { includeAbsorbed = true } = {}) {
   return { root, panel, toggle, head, absorbed };
 }
 
-test("navigation headings include only host catalogs", () => {
+test("navigation headings include host catalogs plus Chapters", () => {
   assert.deepEqual(H.PROPERTY_CARD_NAVIGATION_HEADINGS, {
     areas: "Areas", projects: "Projects", notebooks: "Notebooks", albums: "Albums",
+    chapters: "Chapters",
   });
   assert.equal("records" in H.PROPERTY_CARD_HOST_CATALOG_HEADINGS, false);
+  assert.equal("chapters" in H.PROPERTY_CARD_HOST_CATALOG_HEADINGS, false);
+});
+
+test("a same-note #Chapters link reveals the Chapters cabinet", () => {
+  const { root, toggle, head } = hostPanel("chapters", "ref/book_fine.md");
+  const plugin = pluginFor({
+    path: "ref/book_fine.md",
+    dest: { "ref/book_fine": { path: "ref/book_fine.md" } },
+    root,
+  });
+  const link = el("a", {
+    class: "internal-link",
+    href: "#Chapters",
+    "data-href": "ref/book_fine#Chapters",
+  }, "Jump to Chapters");
+  root.append(link);
+  const event = clickEvent(link);
+  assert.equal(H.propertyCardCabinetHostRevealNavigation(plugin, event), true);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(toggle.clicked, 1);
+  assert.equal(head.scrolled, true);
 });
 
 test("a same-note #Projects link and an Outline Projects item reveal the host cabinet", () => {

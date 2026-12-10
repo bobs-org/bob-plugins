@@ -280,9 +280,11 @@ const AREAS_NOTE = [
   "",
 ].join("\n");
 
-test("recognizer: table covers all six catalog kinds", () => {
-  assert.deepEqual(PROPERTY_CARD_CABINET_REGION_SPECS.map((spec) => spec.kind), ["areas", "projects", "notebooks", "albums", "records", "track"]);
+test("recognizer: table covers all catalog kinds including chapters", () => {
+  assert.deepEqual(PROPERTY_CARD_CABINET_REGION_SPECS.map((spec) => spec.kind), ["areas", "projects", "notebooks", "albums", "chapters", "records", "track"]);
   assert.ok(propertyCardCabinetRegionSpec("records"));
+  assert.equal(propertyCardCabinetRegionSpec("chapters").callout, "chapters");
+  assert.equal(propertyCardCabinetRegionSpec("chapters").strictBare, false);
   assert.equal(propertyCardCabinetRegionSpec("track").callout, "track");
   assert.equal(propertyCardCabinetRegionSpec("nope"), null);
 });
@@ -403,7 +405,7 @@ test("recognizer: records heads carry the tally title", () => {
 
 test("recognizer: regions() scans every kind at once", () => {
   const all = propertyCardCatalogRegions(AREAS_NOTE);
-  assert.deepEqual(Object.keys(all).sort(), ["albums", "areas", "notebooks", "projects", "records", "track"]);
+  assert.deepEqual(Object.keys(all).sort(), ["albums", "areas", "chapters", "notebooks", "projects", "records", "track"]);
   assert.equal(all.areas.regions.length, 1);
   assert.equal(all.projects.regions.length, 0);
   assert.equal(all.projects.damage, null);
@@ -945,3 +947,59 @@ test("find watcher observes claimed editor roots, pokes on panel transitions, th
     else globalThis.MutationObserver = priorObserver;
   }
 });
+
+const CHAPTERS_NOTE = [
+  "---",
+  'type: "[[ref]]"',
+  "---",
+  "",
+  "# Fine Book",
+  "",
+  "## Chapters",
+  "",
+  "> [!chapters]+ Chapters",
+  "> 4 chapters · 1 h 10 min",
+  "> ###### Part I",
+  "> - [[book_fine#^ch-01|1. Opening · 17 min]]",
+  "> - [[book_fine#^ch-02|2. The Long One · 40 min]]",
+  "> ###### Part II",
+  "> - [[book_fine#^ch-03|3. Blocked · 8 min]]",
+  "> - [[book_fine#^ch-04|4. Skipped · 5 min]]",
+  "",
+  "## Highlights",
+  "",
+  "Authored notes stay outside.",
+  "",
+].join("\n");
+
+test("recognizer: chapters catalog with part headings is hideable", () => {
+  const plan = propertyCardCatalogRegionForHide(CHAPTERS_NOTE, "chapters");
+  assert.equal(plan.damage, null);
+  assert.ok(plan.startLine > 0);
+  assert.equal(plan.headingLine, 7);
+  assert.match(plan.fingerprint, /^fnv1a:[0-9a-f]{8}$/);
+});
+
+test("recognizer: chapters empty catalog is managed", () => {
+  const note = CHAPTERS_NOTE
+    .replace("> 4 chapters · 1 h 10 min\n> ###### Part I\n> - [[book_fine#^ch-01|1. Opening · 17 min]]\n> - [[book_fine#^ch-02|2. The Long One · 40 min]]\n> ###### Part II\n> - [[book_fine#^ch-03|3. Blocked · 8 min]]\n> - [[book_fine#^ch-04|4. Skipped · 5 min]]\n", "> No confident chapter source yet.\n");
+  const plan = propertyCardCatalogRegionForHide(note, "chapters");
+  assert.equal(plan.damage, null);
+});
+
+test("recognizer: chapters indented unlinked part labels fail open", () => {
+  const note = CHAPTERS_NOTE.replace("> ###### Part I", "> - Part I");
+  const plan = propertyCardCatalogRegionForHide(note, "chapters");
+  assert.ok(plan && plan.damage, "unlinked part labels keep the stored section visible");
+});
+
+test("recognizer: authored prose in the Chapters section is not hidden with the callout", () => {
+  const note = CHAPTERS_NOTE.replace(
+    "\n## Highlights\n",
+    "\nA hand note inside the heading.\n\n## Highlights\n",
+  );
+  const plan = propertyCardCatalogRegionForHide(note, "chapters");
+  assert.equal(plan.damage, null);
+  assert.equal(plan.headingLine, null, "authored siblings keep the H2 visible");
+});
+

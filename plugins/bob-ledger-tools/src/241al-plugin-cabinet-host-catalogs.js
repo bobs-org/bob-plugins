@@ -11,6 +11,7 @@ const PROPERTY_CARD_HOST_CATALOG_HEADINGS = Object.freeze({
 // Heading-navigation kinds for host catalogs.
 const PROPERTY_CARD_NAVIGATION_HEADINGS = Object.freeze({
   ...PROPERTY_CARD_HOST_CATALOG_HEADINGS,
+  chapters: "Chapters",
 });
 
 function propertyCardCabinetHostReportState(plugin, kind) {

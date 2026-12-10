@@ -321,6 +321,7 @@ class BobLedgerToolsRefNoteCardMixin {
         model,
         extra?.footDigest || "",
         extra?.footOpen === true,
+        extra?.cabinetDigest || "",
         options?.collapsed === true,
         options?.keyLive === true,
         options?.pdfMode || "",
@@ -409,6 +410,10 @@ class BobLedgerToolsRefNoteCardMixin {
     }
     const extra = this.refNoteCardFootExtra(path, model);
     const options = this.refNoteCardReadOptions(path, model, false);
+    options.view = reading?.view || null;
+    options.readingScope = scope;
+    options.sourceText = sourceText;
+    options.component = this;
     const readout = this.refNoteCardReadoutFor?.(path, model) || null;
     const viewModel = this.refNoteCardModelWithTone(model, readout);
     const signature = this.refNoteCardSignature(viewModel, extra, options);
@@ -544,6 +549,9 @@ class BobLedgerToolsRefNoteCardMixin {
     const doc = view.dom?.ownerDocument || (typeof document !== "undefined" ? document : null);
     const extra = this.refNoteCardFootExtra(path, model);
     const options = this.refNoteCardReadOptions(path, model, propertyCardFoldKeyLive?.(this, "live-preview") === true);
+    options.view = view;
+    options.sourceText = sourceText;
+    options.component = this;
     const readout = this.refNoteCardReadoutFor?.(path, model) || null;
     const viewModel = this.refNoteCardModelWithTone(model, readout);
     const signature = this.refNoteCardSignature(viewModel, extra, options);

@@ -11,6 +11,10 @@ const PROPERTY_CARD_CABINET_REGION_SPECS = Object.freeze([
   { kind: "projects", callout: "projects", heading: "Projects", strictBare: true, legacy: null },
   { kind: "notebooks", callout: "notebooks", heading: "Notebooks", strictBare: false, legacy: { begin: "<!-- bob:notebooks:begin v1 -->", end: "<!-- bob:notebooks:end -->", opener: "<!-- bob:notebooks:", noun: "notebook catalog" } },
   { kind: "albums", callout: "albums", heading: "Albums", strictBare: true, legacy: null },
+  // Chapters heads carry a title (`> [!chapters]+ Chapters`), so recognition
+  // accepts any title after the callout name. Managed rows are the writer's
+  // linked chapter lines, ###### part headings, tally, and empty sentence.
+  { kind: "chapters", callout: "chapters", heading: "Chapters", strictBare: false, legacy: null },
   // Records heads carry a tally title (`> [!records] 24 restaurants ...`),
   // so recognition accepts any title after the callout name.
   { kind: "records", callout: "records", heading: "Records", strictBare: false, legacy: null },
@@ -34,10 +38,29 @@ const PROPERTY_CARD_CABINET_MANAGED_LABEL_ROWS = Object.freeze({
 // or a writer-emitted label row); any other nonblank row makes ownership
 // uncertain, so keep the source visible. The callout head and legacy
 // notebook markers are region framing, not rows.
+const PROPERTY_CARD_CABINET_CHAPTERS_EMPTY = "No confident chapter source yet.";
+const PROPERTY_CARD_CABINET_CHAPTERS_TALLY = /^\d+ chapter(?:s)?(?: · .+)?$/;
+
+function propertyCardCatalogChaptersRowManaged(content) {
+  try {
+    const text = String(content || "").trim();
+    if (!text) return true;
+    if (text === PROPERTY_CARD_CABINET_CHAPTERS_EMPTY) return true;
+    if (PROPERTY_CARD_CABINET_CHAPTERS_TALLY.test(text)) return true;
+    const heading = propertyCardCabinetAtxHeading(text);
+    if (heading && heading.level === 6 && heading.title) return true;
+    if (/^[-*+]\s+\[\[.+\]\]/.test(text) && text.includes("[[") && text.includes("]]")) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
 function propertyCardCatalogRegionRowsManaged(region, spec) {
   try {
     const lines = Array.isArray(region?.lines) ? region.lines : [];
     const labels = PROPERTY_CARD_CABINET_MANAGED_LABEL_ROWS[spec?.kind] || [];
+    const chapters = spec?.kind === "chapters";
     let headSeen = false;
     for (const line of lines) {
       const raw = String(line);
@@ -49,6 +72,10 @@ function propertyCardCatalogRegionRowsManaged(region, spec) {
       }
       const content = raw.replace(/^\s{0,3}>\s?/, "").trim();
       if (!content) continue;
+      if (chapters) {
+        if (!propertyCardCatalogChaptersRowManaged(content)) return false;
+        continue;
+      }
       if (labels.includes(content)) continue;
       if (!content.includes("[[") || !content.includes("]]")) return false;
     }

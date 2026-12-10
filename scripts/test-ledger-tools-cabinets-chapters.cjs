@@ -495,9 +495,22 @@ test("count for defaults is book.chapters.total, not the stored tally caption", 
   resetAll();
   const book = bookSummary();
   book.chapters.total = 17;
-  const detail = { status: "ready", book: detailBook(), summary: book, stale: false };
-  detail.book.chapters.total = 17;
-  const plugin = makePlugin({ book, detail });
+  const ids = Array.from({ length: 17 }, (_, index) => `ch-${String(index + 1).padStart(2, "0")}`);
+  const detail = detailBook();
+  detail.chapters.total = ids.length;
+  detail.chapters.rows = ids.map((id, index) => chapterRow(
+    id,
+    `Chapter ${index + 1}`,
+    index === 0 ? "x" : index === 1 ? "*" : " ",
+    index === 0 ? "Done" : index === 1 ? "Next" : "Ready",
+    1,
+  ));
+  const source = SOURCE.replace(CATALOG, [
+    "> [!chapters]+ Chapters",
+    "> 4 chapters · 1 h 10 min",
+    ...ids.map((id, index) => `> - [[book_fine#^${id}|${index + 1}. Chapter ${index + 1}]]`),
+  ].join("\n"));
+  const plugin = makePlugin({ book, detail: { status: "ready", book: detail, summary: book, stale: false }, source });
   const applied = cabinetChaptersAppliesFor(plugin, { path: "ref/book_fine.md", species: "ref", source: SOURCE });
   assert.equal(applied.count, 17);
   assert.match(applied.summary, /1 of 17 read/);

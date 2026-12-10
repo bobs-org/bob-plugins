@@ -157020,7 +157020,8 @@ function cabinetChaptersSourceFor(plugin, context = {}) {
   } catch (_) {}
   try {
     if (typeof propertyCardCabinetContextSource === "function") {
-      return propertyCardCabinetContextSource(context, context.path) || "";
+      const source = propertyCardCabinetContextSource(context, context.path);
+      if (typeof source === "string" && source) return source;
     }
   } catch (_) {}
   try {

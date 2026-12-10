@@ -20,6 +20,29 @@ const PLUGIN_ID = "bob-ledger-tools";
 const PLUGIN_IDS = [PLUGIN_ID, "bob-navigation-hotkeys"];
 const OPEN_TIMEOUT = 30_000;
 const { sleep, waitFor } = shared;
+// Chromium's AF_UNIX SingletonSocket must fit in sun_path (~108 bytes).
+// SASE agent TMPDIR paths are longer than that, so Obsidian dies with SIGTRAP
+// before a CDP target appears. Scratch vaults stay on os.tmpdir().
+const CHROME_UNIX_SOCKET_LIMIT = 107;
+
+function electronSocketTmpDir(inherited = process.env) {
+  const env = inherited && typeof inherited === "object" ? inherited : {};
+  const suffix = path.join("scoped_dirXXXXXX", "SingletonSocket");
+  const candidates = [];
+  for (const dir of [env.BOB_OBSIDIAN_TMPDIR, env.TMPDIR, "/tmp", "/var/tmp"]) {
+    if (!dir || candidates.includes(dir)) continue;
+    candidates.push(dir);
+  }
+  for (const dir of candidates) {
+    try {
+      fs.accessSync(dir, fs.constants.W_OK);
+      if (path.join(dir, suffix).length <= CHROME_UNIX_SOCKET_LIMIT) return dir;
+    } catch {
+      // Keep looking.
+    }
+  }
+  return "/tmp";
+}
 
 function areaEntry({ stem, title, parent = null, depth = 0, summary = null }) {
   return {
@@ -218,7 +241,9 @@ function obsidianChildEnvironment(profile, shimDir, inherited = process.env) {
     // Keep the scratch app off the desktop bus; portal/keyring lookups can
     // stall Electron before the owned vault becomes available over CDP.
     DBUS_SESSION_BUS_ADDRESS: "disabled:",
-    TMPDIR: env.TMPDIR || os.tmpdir(),
+    // Do not inherit a disk-backed SASE TMPDIR here: Chromium creates
+    // scoped_dirXXXXXX/SingletonSocket under TMPDIR.
+    TMPDIR: electronSocketTmpDir(env),
   };
 }
 
@@ -3248,6 +3273,7 @@ async function main(argv) {
 if (require.main === module) void main(process.argv.slice(2));
 module.exports = {
   FIXTURE_BOB_REPORTS, PROBE_SOURCE, installVault, writeBobFixture, obsidianChildEnvironment,
+  electronSocketTmpDir, CHROME_UNIX_SOCKET_LIMIT,
   cabinetProbeSource, cabinetHeadViewportSource, closeEditorSearch,
   parseArgs: lib.parseArgs, run,
 };

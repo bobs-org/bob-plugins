@@ -165,6 +165,8 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
   assert.match(source, /"outline"/);
   assert.match(source, /editor:open-search/);
   assert.doesNotMatch(source, /TMPDIR:\s*["']\/tmp["']/);
+  assert.match(source, /electronSocketTmpDir/);
+  assert.match(source, /CHROME_UNIX_SOCKET_LIMIT/);
 });
 
 test("Bob shim permits only the three synthetic book detail requests", () => {
@@ -236,11 +238,25 @@ test("report fixtures provide valid read-only catalog data for the visual matrix
   assert.equal(runner.FIXTURE_BOB_REPORTS.periods.schema_version, 1);
 });
 
-test("Obsidian child inherits disk-backed temporary storage", () => {
+test("Obsidian child TMPDIR stays short enough for Chromium's singleton socket", () => {
+  const socketPath = (dir) => path.join(dir, "scoped_dirXXXXXX", "SingletonSocket");
   const env = runner.obsidianChildEnvironment("/profile", "/shim", { TMPDIR: "/var/tmp", PATH: "/usr/bin" });
   assert.equal(env.TMPDIR, "/var/tmp");
   assert.ok(env.PATH.startsWith("/shim" + path.delimiter));
-  assert.equal(runner.obsidianChildEnvironment("/profile", "/shim", {}).TMPDIR, os.tmpdir());
+  const fallback = runner.obsidianChildEnvironment("/profile", "/shim", {});
+  assert.ok(socketPath(fallback.TMPDIR).length <= runner.CHROME_UNIX_SOCKET_LIMIT);
+  if (socketPath(os.tmpdir()).length > runner.CHROME_UNIX_SOCKET_LIMIT) {
+    assert.notEqual(fallback.TMPDIR, os.tmpdir());
+  }
+  const longTmp = "/home/bryan/.cache/sase/tmp/agent-tmp/gh_bobs-org__bob-cli-ws22-261210_030932";
+  assert.ok(socketPath(longTmp).length > runner.CHROME_UNIX_SOCKET_LIMIT);
+  const shortened = runner.obsidianChildEnvironment("/profile", "/shim", { TMPDIR: longTmp });
+  assert.notEqual(shortened.TMPDIR, longTmp);
+  assert.ok(socketPath(shortened.TMPDIR).length <= runner.CHROME_UNIX_SOCKET_LIMIT);
+  const override = runner.obsidianChildEnvironment("/profile", "/shim", {
+    TMPDIR: longTmp, BOB_OBSIDIAN_TMPDIR: "/tmp",
+  });
+  assert.equal(override.TMPDIR, "/tmp");
 });
 
 test("scratch Obsidian cannot inherit or auto-discover the desktop session bus", () => {

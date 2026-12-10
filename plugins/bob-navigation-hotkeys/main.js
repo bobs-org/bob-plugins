@@ -137909,12 +137909,13 @@ class BobNavigationHotkeysRefReparentDispatchMixin {
 
   // True when the embed block resolves to a reading task: the target file
   // carries the block in its metadata cache and the block id names a
-  // reading task (`^ref-…`). Missing, version-skewed, or stale evidence
-  // fails closed so an arbitrary embed never takes the reference path.
+  // reading task (`^ref-…` or a book project's `^prj`). Missing,
+  // version-skewed, or stale evidence fails closed so an arbitrary embed
+  // never takes the reference path.
   refReparentBlockIsReadingTask(targetFile, blockId) {
     try {
       if (!targetFile || typeof blockId !== "string" || !blockId) return false;
-      if (!/^ref-/i.test(blockId)) return false;
+      if (!/^ref-/i.test(blockId) && blockId !== "prj") return false;
       const cache = this.app && this.app.metadataCache;
       if (!cache || typeof cache.getFileCache !== "function") return false;
       let entry = null;

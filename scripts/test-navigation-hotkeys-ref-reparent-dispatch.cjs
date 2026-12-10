@@ -295,6 +295,30 @@ test("managed embeds without capability fall through to the existing flow", () =
   assert.deepEqual(holder.calls.open, [], "nothing spawns without capability");
 });
 
+test("Ctrl+Shift+M on a book ^prj embed opens the reference reparent picker", () => {
+  const holder = availableLedgerApi();
+  const bookRef = { path: "ref/books/ideas.md", basename: "ideas" };
+  const app = makeApp({
+    files: [bookRef, { path: "book_ideas.md", basename: "book_ideas" }],
+    frontmatterByPath: { "ref/books/ideas.md": { type: "[[ref]]" } },
+    blocksByPath: { "book_ideas.md": { prj: { line: 8 } } },
+    ledgerApi: holder.api,
+  });
+  const body = "# Ideas\n\n![[book_ideas#^prj]]\n";
+  const editor = editorWith(body, 2);
+  const view = { file: bookRef, editor };
+  const plugin = makeNavPlugin(app, { activeView: view });
+  assert.deepEqual(plugin.refReparentManagedEmbedAtCursor(editor, view), {
+    notePath: "ref/books/ideas.md",
+    target: "book_ideas",
+    blockId: "prj",
+  });
+  assert.equal(plugin.openRefReparentFromManagedEmbed(editor, view), true);
+  assert.equal(holder.calls.open.length, 1);
+  assert.equal(holder.calls.open[0].notePath, "ref/books/ideas.md");
+  assert.equal(holder.calls.open[0].options.source, "managed-embed");
+});
+
 // --- Dispatcher integration ---
 
 test("the parent-change command delegates ref notes before its own picker", () => {

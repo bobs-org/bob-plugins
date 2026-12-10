@@ -142,12 +142,17 @@ function recordLinkIndexProject(state) {
     const ownOut = sortRows(outgoing.get(member.path) || new Map());
     const ownIn = sortRows(incoming.get(member.path) || new Map());
     const ownBroken = sortRows(broken.get(member.path) || new Map());
+    const hostMember = orderedMembers.get(member.path);
+    const hostGroup = hostMember && hostMember.group
+      ? { key: String(hostMember.group.key == null ? "" : hostMember.group.key), label: String(hostMember.group.label || "") }
+      : { key: "", label: "" };
     projected.set(member.path, {
       state: "warm",
       out: ownOut,
       in: ownIn,
       broken: ownBroken,
       hiddenCount: [...ownOut, ...ownIn, ...ownBroken].reduce((sum, row) => sum + row.hiddenCount, 0),
+      hostGroup,
     });
   }
   state.projected = projected;

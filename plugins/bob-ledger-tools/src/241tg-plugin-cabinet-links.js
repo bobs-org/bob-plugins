@@ -10,9 +10,12 @@ const CABINET_LINKS_ELIGIBLE_SPECIES = Object.freeze(["record"]);
 
 // Session-only Show hidden choices per host path. Never frontmatter.
 const cabinetLinksRevealStates = new Map();
-// Content revisions bumped on every index notification per host path, so a
-// source-sentence edit that keeps the same edges still invalidates the
-// paint key and refreshes stale snippet text.
+// Content generations bumped on every index notification per host path.
+// They guard late snippet reads against stale text; the paint key stays
+// content-only (displayed rows, hidden/broken totals, state, reveal, and
+// host group), so a notification that leaves rows unchanged neither
+// rebuilds the card nor re-reads snippets, and an open cabinet keeps
+// keyboard focus.
 const cabinetLinksRevisions = new Map();
 // Last painted digest per host path. `paintKey` and the OnBuilt repaint
 // walk read it; a changed projection rebuilds the body.
@@ -108,8 +111,8 @@ function cabinetLinksRowDigest(row) {
       Number(row.visibleCount) || 0,
       Number(row.hiddenCount) || 0,
       row.newestDate || null,
-      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch]),
-      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch]),
+      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || ""]),
+      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || ""]),
     ]);
   } catch (_) {
     return String((row && row.path) || "");
@@ -151,17 +154,20 @@ function cabinetLinksProjectionFor(plugin, path) {
     if (displayedOut.length === 0 && displayedIn.length === 0 && broken.length === 0 && hiddenOnly === 0) return null;
     const count = displayedOut.length + displayedIn.length;
     const revision = cabinetLinksRevisionFor(key);
+    const hostGroup = raw.hostGroup && typeof raw.hostGroup === "object"
+      ? { key: String(raw.hostGroup.key || ""), label: String(raw.hostGroup.label || "") }
+      : { key: "", label: "" };
     const digest = JSON.stringify({
       state,
       reveal,
-      revision,
+      hostGroup: [hostGroup.key, hostGroup.label],
       out: displayedOut.map(cabinetLinksRowDigest),
       in: displayedIn.map(cabinetLinksRowDigest),
       broken: broken.map(cabinetLinksRowDigest),
       hiddenCount: Number(raw.hiddenCount) || 0,
     });
     return {
-      state, reveal, revision, digest,
+      state, reveal, revision, digest, hostGroup,
       out: displayedOut, in: displayedIn, broken,
       hiddenOnly, hiddenCount: Number(raw.hiddenCount) || 0,
       count, cold: state === "cold",
@@ -254,17 +260,42 @@ function cabinetLinksPaintKeyFor(plugin, path) {
   }
 }
 
-// Choose the newest visible mention for an inbound snippet: prefer the
-// newest dated bullet the helper can resolve, else the deterministic
-// source-order fallback the index already stores first. Hidden subtree
-// text is never a snippet; hidden-only rows get no snippet read.
+// Choose the newest visible mention for an inbound snippet: the newest
+// dated mention from the index's per-mention stamp dates, else the last
+// mention in document order. Hidden subtree text is never a snippet;
+// hidden-only rows get no snippet read.
 function cabinetLinksNewestVisiblePosition(row) {
   try {
     const positions = Array.isArray(row.positions) ? row.positions : [];
     if (!positions.length) return null;
+    let newest = null;
+    for (const position of positions) {
+      const date = position && position.date;
+      if (!date) continue;
+      if (!newest || date > newest.date) newest = position;
+    }
+    if (newest) return newest;
     return positions[positions.length - 1] || positions[0] || null;
   } catch (_) {
     return null;
+  }
+}
+
+// Format an index newestDate (YYYY-MM-DD) as a short month-day ("Dec 8")
+// for row display. Returns "" when no date is present.
+function cabinetLinksFormatDate(value) {
+  try {
+    const raw = String(value || "").trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+    if (!match) return "";
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (!Number.isInteger(month) || month < 1 || month > 12) return "";
+    if (!Number.isInteger(day) || day < 1 || day > 31) return "";
+    const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${names[month - 1]} ${day}`;
+  } catch (_) {
+    return "";
   }
 }
 
@@ -274,373 +305,6 @@ function cabinetLinksFirstVisiblePosition(row) {
     return positions[0] || null;
   } catch (_) {
     return null;
-  }
-}
-
-// The lazy provider body: two labelled lanes of deduplicated rows plus a
-// session-only Show hidden control. Snippet reads run only after the
-// cabinet opens, one cached read per source revision, guarded so late
-// reads cannot paint a different record or restore stale text.
-function cabinetLinksBuildBody(plugin, options = {}) {
-  try {
-    const doc = options.doc || null;
-    const container = options.container || null;
-    const path = cabinetLinksPath(options.path);
-    if (!plugin || !doc || !container || !path) return;
-    while (container.firstChild) {
-      try { container.removeChild(container.firstChild); } catch (_) { break; }
-    }
-    const projection = cabinetLinksProjectionFor(plugin, path);
-    if (!projection) {
-      try {
-        if (typeof propertyCardCabinetRenderFailureLine === "function") {
-          const line = propertyCardCabinetRenderFailureLine(doc, "No record links");
-          if (line) container.appendChild(line);
-        }
-      } catch (_) {}
-      return;
-    }
-    try { cabinetLinksLastDigests.set(path, projection.digest); } catch (_) {}
-    const list = (rows, lane) => {
-      const section = typeof propertyCardCabinetCreateEl === "function"
-        ? propertyCardCabinetCreateEl(doc, "section", `bob-cabinet-links-lane bob-cabinet-links-lane-${lane}`)
-        : null;
-      if (!section) return null;
-      const heading = doc.createElement("h3");
-      try { heading.setAttribute("class", "bob-cabinet-links-lane-head"); } catch (_) {}
-      const label = lane === "out" ? `LINKS TO · ${rows.length}` : `LINKED FROM · ${rows.length}`;
-      try {
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(heading, label);
-        else heading.textContent = label;
-      } catch (_) {}
-      try { section.appendChild(heading); } catch (_) {}
-      const ul = typeof propertyCardCabinetCreateEl === "function"
-        ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-links-list")
-        : null;
-      if (!ul) {
-        try { container.appendChild(section); } catch (_) {}
-        return section;
-      }
-      for (const row of rows) {
-        try {
-          const item = cabinetLinksBuildRow(plugin, doc, path, row, lane, projection);
-          if (item) {
-            try { ul.appendChild(item); } catch (_) {}
-          }
-        } catch (_) {}
-      }
-      try { section.appendChild(ul); } catch (_) {}
-      return section;
-    };
-    const outSection = list(projection.out, "out");
-    const inSection = list(projection.in, "in");
-    if (outSection) {
-      try { container.appendChild(outSection); } catch (_) {}
-    }
-    if (inSection) {
-      try { container.appendChild(inSection); } catch (_) {}
-    }
-    if (Array.isArray(projection.broken) && projection.broken.length) {
-      try {
-        const brokenSection = cabinetLinksBuildBroken(plugin, doc, path, projection.broken);
-        if (brokenSection) container.appendChild(brokenSection);
-      } catch (_) {}
-    }
-    if (projection.reveal !== true && projection.hiddenOnly > 0) {
-      try {
-        const show = doc.createElement("button");
-        try { show.setAttribute("class", "bob-cabinet-links-show-hidden"); } catch (_) {}
-        try { show.setAttribute("type", "button"); } catch (_) {}
-        try { show.setAttribute("aria-label", `Show ${projection.hiddenOnly} hidden record links`); } catch (_) {}
-        try {
-          if (typeof propertyCardCabinetSetText === "function") {
-            propertyCardCabinetSetText(show, `Show hidden (${projection.hiddenOnly})`);
-          } else show.textContent = `Show hidden (${projection.hiddenOnly})`;
-        } catch (_) {}
-        try {
-          show.addEventListener("click", (event) => {
-            try { event?.preventDefault?.(); } catch (_) {}
-            cabinetLinksSetReveal(path, true);
-            cabinetLinksBumpRevision(path);
-            if (typeof propertyCardCabinetRequestRepaint === "function") {
-              const view = options.view || null;
-              if (view) propertyCardCabinetRequestRepaint(view, path, CABINET_LINKS_KIND);
-            }
-          });
-        } catch (_) {}
-        container.appendChild(show);
-      } catch (_) {}
-    }
-    try {
-      if (typeof propertyCardCabinetBindBodyLinks === "function") {
-        propertyCardCabinetBindBodyLinks(container, path, plugin);
-      }
-    } catch (_) {}
-    cabinetLinksFillSnippets(plugin, { doc, container, path, projection, view: options.view || null });
-  } catch (_) {}
-}
-
-function cabinetLinksRowLabel(row) {
-  try {
-    return String(row.title || "").trim() || String(row.path || "").split("/").pop().replace(/\.md$/i, "") || "Record";
-  } catch (_) {
-    return "Record";
-  }
-}
-
-function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
-  const li = doc.createElement("li");
-  try { li.setAttribute("class", `bob-cabinet-links-row bob-cabinet-links-row-${lane}${row.mutual === true ? " is-mutual" : ""}`); } catch (_) {}
-  const hiddenOnly = (Number(row.visibleCount) || 0) <= 0;
-  if (hiddenOnly) {
-    try { li.setAttribute("data-links-hidden", "true"); } catch (_) {}
-  }
-  const emoji = String(row.statusEmoji || "");
-  if (emoji) {
-    try {
-      const badge = doc.createElement("span");
-      try { badge.setAttribute("class", "bob-cabinet-links-emoji"); } catch (_) {}
-      try { badge.setAttribute("aria-hidden", "true"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(badge, emoji);
-      else badge.textContent = emoji;
-      li.appendChild(badge);
-    } catch (_) {}
-  }
-  const link = doc.createElement("a");
-  try {
-    link.setAttribute("class", "internal-link");
-    link.setAttribute("data-href", row.path);
-    link.setAttribute("href", row.path);
-  } catch (_) {}
-  try {
-    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(link, cabinetLinksRowLabel(row));
-    else link.textContent = cabinetLinksRowLabel(row);
-  } catch (_) {}
-  try { li.appendChild(link); } catch (_) {}
-  const groupLabel = String((row.group && row.group.label) || "").trim();
-  if (groupLabel) {
-    try {
-      const chip = doc.createElement("span");
-      try { chip.setAttribute("class", "bob-cabinet-links-group"); } catch (_) {}
-      try {
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(chip, groupLabel);
-        else chip.textContent = groupLabel;
-      } catch (_) {}
-      li.appendChild(chip);
-    } catch (_) {}
-  }
-  if (row.mutual === true) {
-    try {
-      const mutual = doc.createElement("span");
-      try { mutual.setAttribute("class", "bob-cabinet-links-mutual"); } catch (_) {}
-      try { mutual.setAttribute("aria-hidden", "true"); } catch (_) {}
-      try { mutual.setAttribute("title", "Linked in both directions"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mutual, "⇄");
-      else mutual.textContent = "⇄";
-      li.appendChild(mutual);
-    } catch (_) {}
-  }
-  const visibleCount = Number(row.visibleCount) || 0;
-  if (visibleCount > 1) {
-    try {
-      const mult = doc.createElement("span");
-      try { mult.setAttribute("class", "bob-cabinet-links-mult"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mult, `×${visibleCount}`);
-      else mult.textContent = `×${visibleCount}`;
-      li.appendChild(mult);
-    } catch (_) {}
-  }
-  if (row.newestDate) {
-    try {
-      const date = doc.createElement("span");
-      try { date.setAttribute("class", "bob-cabinet-links-date"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, String(row.newestDate));
-      else date.textContent = String(row.newestDate);
-      li.appendChild(date);
-    } catch (_) {}
-  }
-  if (lane === "out") {
-    const position = cabinetLinksFirstVisiblePosition(row) || cabinetLinksNewestVisiblePosition(row);
-    if (position && Number.isInteger(position.line)) {
-      try {
-        const jump = doc.createElement("button");
-        try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
-        try { jump.setAttribute("type", "button"); } catch (_) {}
-        try { jump.setAttribute("aria-label", `Jump to link to ${cabinetLinksRowLabel(row)} in this record`); } catch (_) {}
-        try { jump.setAttribute("title", "Jump to this link in the current record"); } catch (_) {}
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
-        else jump.textContent = "↧";
-        try {
-          jump.addEventListener("click", (event) => {
-            try { event?.preventDefault?.(); } catch (_) {}
-            try { event?.stopPropagation?.(); } catch (_) {}
-            const line = Number(position.line) + 1;
-            if (typeof plugin.recordSheetOpenSource === "function") void plugin.recordSheetOpenSource(hostPath, line);
-          });
-        } catch (_) {}
-        li.appendChild(jump);
-      } catch (_) {}
-    }
-  } else {
-    const position = cabinetLinksNewestVisiblePosition(row);
-    if (position && Number.isInteger(position.line)) {
-      try {
-        const snippet = doc.createElement("button");
-        try { snippet.setAttribute("class", "bob-cabinet-links-snippet is-loading"); } catch (_) {}
-        try { snippet.setAttribute("type", "button"); } catch (_) {}
-        try { snippet.setAttribute("data-links-snippet", `${row.path}\u0000${position.line}:${position.ch}`); } catch (_) {}
-        try { snippet.setAttribute("aria-label", `Open link from ${cabinetLinksRowLabel(row)} at its newest mention`); } catch (_) {}
-        try {
-          if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(snippet, "…");
-          else snippet.textContent = "…";
-        } catch (_) {}
-        try {
-          snippet.addEventListener("click", (event) => {
-            try { event?.preventDefault?.(); } catch (_) {}
-            try { event?.stopPropagation?.(); } catch (_) {}
-            const line = Number(position.line) + 1;
-            if (typeof plugin.recordSheetOpenSource === "function") void plugin.recordSheetOpenSource(row.path, line);
-          });
-        } catch (_) {}
-        li.appendChild(snippet);
-      } catch (_) {}
-    }
-  }
-  return li;
-}
-
-function cabinetLinksBuildBroken(plugin, doc, hostPath, rows) {
-  const section = typeof propertyCardCabinetCreateEl === "function"
-    ? propertyCardCabinetCreateEl(doc, "section", "bob-cabinet-links-lane bob-cabinet-links-lane-broken")
-    : null;
-  if (!section) return null;
-  const heading = doc.createElement("h3");
-  try { heading.setAttribute("class", "bob-cabinet-links-lane-head is-broken"); } catch (_) {}
-  try {
-    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(heading, `BROKEN · ${rows.length}`);
-    else heading.textContent = `BROKEN · ${rows.length}`;
-  } catch (_) {}
-  try { section.appendChild(heading); } catch (_) {}
-  const ul = typeof propertyCardCabinetCreateEl === "function"
-    ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-links-list is-broken")
-    : null;
-  if (!ul) return section;
-  for (const row of rows) {
-    try {
-      const li = doc.createElement("li");
-      try { li.setAttribute("class", "bob-cabinet-links-row bob-cabinet-links-row-broken"); } catch (_) {}
-      const name = String(row.path || "").split("/").pop().replace(/\.md$/i, "") || "Record";
-      const label = doc.createElement("span");
-      try { label.setAttribute("class", "bob-cabinet-links-broken-name"); } catch (_) {}
-      try {
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(label, name);
-        else label.textContent = name;
-      } catch (_) {}
-      try { li.appendChild(label); } catch (_) {}
-      const note = doc.createElement("span");
-      try { note.setAttribute("class", "bob-cabinet-links-broken-note"); } catch (_) {}
-      try {
-        const album = String(hostPath || "").split("/").slice(0, -1).join("/") || "";
-        const albumStem = album.split("/").pop() || "Album";
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(note, `· not in ${albumStem}`);
-        else note.textContent = `· not in ${albumStem}`;
-      } catch (_) {}
-      try { li.appendChild(note); } catch (_) {}
-      const position = cabinetLinksFirstVisiblePosition(row);
-      if (position && Number.isInteger(position.line)) {
-        try {
-          const jump = doc.createElement("button");
-          try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
-          try { jump.setAttribute("type", "button"); } catch (_) {}
-          try { jump.setAttribute("aria-label", `Jump to the broken link in this record`); } catch (_) {}
-          if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
-          else jump.textContent = "↧";
-          try {
-            jump.addEventListener("click", (event) => {
-              try { event?.preventDefault?.(); } catch (_) {}
-              try { event?.stopPropagation?.(); } catch (_) {}
-              const line = Number(position.line) + 1;
-              if (typeof plugin.recordSheetOpenSource === "function") void plugin.recordSheetOpenSource(hostPath, line);
-            });
-          } catch (_) {}
-          li.appendChild(jump);
-        } catch (_) {}
-      }
-      try { ul.appendChild(li); } catch (_) {}
-    } catch (_) {}
-  }
-  try { section.appendChild(ul); } catch (_) {}
-  return section;
-}
-
-// Fill inbound snippets after the cabinet opens. Reads run through
-// vault.cachedRead only here — never in the index, never in applies or
-// paintKey. One read per source per open generation; late reads that lose
-// a closure, navigation, detach, replacement, or unload race paint
-// nothing. Read failures keep the neighbour link with a quiet fallback.
-function cabinetLinksFillSnippets(plugin, options = {}) {
-  try {
-    const { doc, container, path, projection, view } = options;
-    if (!plugin || !doc || !container || !path || !projection) return;
-    const generation = cabinetLinksRevisionFor(path);
-    const readsBySource = new Map();
-    const buttons = Array.from(container.querySelectorAll?.("[data-links-snippet]") || []);
-    const pending = [];
-    for (const button of buttons) {
-      try {
-        const key = button.getAttribute?.("data-links-snippet") || "";
-        const parts = String(key).split("\u0000");
-        const sourcePath = parts[0] || "";
-        const halves = String(parts[1] || "").split(":");
-        const position = { line: Number(halves[0]), ch: Number(halves[1]) };
-        if (!sourcePath || !Number.isInteger(position.line)) continue;
-        if (!readsBySource.has(sourcePath)) {
-          readsBySource.set(sourcePath, cabinetLinksReadSource(plugin, sourcePath));
-        }
-        pending.push({ button, sourcePath, position });
-      } catch (_) {}
-    }
-    for (const item of pending) {
-      try {
-        Promise.resolve(readsBySource.get(item.sourcePath)).then((sourceText) => {
-        let text = "";
-        try {
-          if (typeof recordLinkIndexSnippet === "function") {
-            text = recordLinkIndexSnippet(sourceText, item.position) || "";
-          }
-        } catch (_) {
-          text = "";
-        }
-          try {
-            if (cabinetLinksRevisionFor(path) !== generation) return;
-            if (!item.button.isConnected) return;
-            if (typeof propertyCardCabinetSetText === "function") {
-              propertyCardCabinetSetText(item.button, text || "Open source mention");
-            } else item.button.textContent = text || "Open source mention";
-            item.button.classList?.remove?.("is-loading");
-            if (!text) item.button.classList?.add?.("is-quiet");
-          } catch (_) {}
-        });
-      } catch (_) {}
-    }
-    void view;
-  } catch (_) {}
-}
-
-function cabinetLinksReadSource(plugin, sourcePath) {
-  try {
-    const vault = plugin?.app?.vault;
-    const read = vault && typeof vault.cachedRead === "function" ? vault.cachedRead.bind(vault) : null;
-    if (!read) return Promise.resolve("");
-    const file = typeof vault.getAbstractFileByPath === "function"
-      ? vault.getAbstractFileByPath(sourcePath)
-      : null;
-    if (!file) return Promise.resolve("");
-    return Promise.resolve()
-      .then(() => read(file))
-      .catch(() => "");
-  } catch (_) {
-    return Promise.resolve("");
   }
 }
 

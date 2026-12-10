@@ -56,7 +56,9 @@ immediate Markdown children of the album folder; it is never written into the
 record. If the stored neighbor targets disagree with the title order, the
 footer shows `Walk ⟳`; when the cached album report enables walk repair, the
 plugin requests one album sync for that mismatch episode. Missing or damaged
-walk lines do not show a numeric count. Other note types keep the `Links`
+walk lines do not show a numeric count: records fall back to the `Walk`
+label, so with no `‹` / `›` links the footer reads
+`⇄ Walk · no ‹ / › links in this note`. Other note types keep the `Links`
 footer.
 
 ## Record walk rail
@@ -132,23 +134,29 @@ A canonical record card gains a derived **Links** cabinet above Properties,
 listing same-album outgoing links (`LINKS TO · N`) and incoming links
 (`LINKED FROM · M`) from the shared Record Link index. See the bob-cli
 [Record links contract](https://bobs-org.github.io/records/#record-links).
-Neighbour rows show the status emoji, the titled internal link, a group chip
-only for a different walk group, `⇄` for mutual links, `×N` for visible
-mentions, and the newest mention stamp date in albums whose notes carry
-stamps. Outgoing rows offer a labelled `↧`
+Neighbour rows show the status emoji, the titled internal link (named
+“Links to …” or “Linked from …” for screen readers), a group chip only for a
+different walk group, `⇄` for mutual links, `×N` for visible mentions, and
+the newest stamp date as a short month-day (`Dec 8`), only in albums whose
+notes carry stamps. Lanes are labelled lists and every row is focusable.
+Outgoing rows offer a labelled `↧`
 jump to the first visible mention in the current record; incoming rows offer
 a clickable muted snippet from the source's newest visible mention that jumps
-to that source position. Broken targets render dotted with
-`· not in <Album>` and never create a note; a safe source-mention jump may
-still be offered.
+to that source position. Jumps land in the leaf's current view mode, scrolled
+to the mention line, and never force Source mode; mod-click and middle-click
+open a new tab instead. Broken targets render dotted with
+`· not in <Album title>` — the album's display title — and never create a
+note; a safe source-mention jump may still be offered.
 
 Hidden-only neighbours mount the cabinet but stay hidden until the
-session-only **Show hidden** control reveals them muted with an eye-slash;
-mixed rows keep visible-only multiplicity. Show hidden changes presentation
+session-only **Show hidden** toggle reveals them muted with an eye-slash;
+the same toggle hides them again (`Hide hidden`). Mixed rows keep
+visible-only multiplicity. Show hidden changes presentation
 only — never frontmatter and never the index's data — and hidden source text
 is never a snippet. Snippets load lazily only after the cabinet opens, one
 cached read per source, and read failures keep the neighbour link with a
-quiet fallback. Closed cabinets read no bodies.
+quiet fallback. Closed cabinets read no bodies. Below 28rem of cabinet width
+the snippet and group chip shed first.
 
 Links is the record's only numbered extra: rung `1`, keycap `-1`, above
 Properties (`-0`). With Links mounted the details fold is not a ladder rung;

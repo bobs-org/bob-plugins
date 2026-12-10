@@ -354,7 +354,7 @@ test("Record Link index distinguishes cold from warm-empty and serves bounded la
   const world = recordLinkWorld({ includeQuiet: true });
   const index = recordLinkIndexCreate({ app: world.app });
   const empty = recordLinkIndexRead(index, "quiet/only.md");
-  assert.deepEqual(empty, { state: "warm", out: [], in: [], broken: [], hiddenCount: 0 });
+  assert.deepEqual(empty, { state: "warm", out: [], in: [], broken: [], hiddenCount: 0, hostGroup: { key: "", label: "" } });
   recordLinkIndexRead(index, "eat/a.md");
   world.caches.set("eat/a.md", null);
   world.fireMetadata("changed", world.files.get("eat/a.md"));

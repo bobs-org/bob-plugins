@@ -327,9 +327,11 @@ so it has no Sync action and no section to hide. Warm hosts with no visible,
 hidden, or broken rows mount nothing; hidden-only and broken-only results
 still mount. A never-warm cold or unavailable host mounts nothing and is
 never recorded as warm-empty, while a previously warm mount keeps its rows
-during a cold window with a quiet updating stamp. A source-sentence edit that
-keeps the same edges still invalidates the digest, so inbound snippet text
-refreshes. Every mounted record path holds one shared index subscription —
+during a cold window with a quiet updating stamp. The paint digest is
+content-only — displayed rows plus hidden/broken totals, warm state, reveal,
+and host group — so an edit that leaves rows unchanged neither rebuilds the
+card nor re-reads snippets, and an open cabinet keeps keyboard focus. Every
+mounted record path holds one shared index subscription —
 even without a Links panel — so a cold host or a warm-empty neighbour gains
 its first inbound link when the source changes. The broken header chip
 (`links-broken:N`) never auto-opens the cabinet.

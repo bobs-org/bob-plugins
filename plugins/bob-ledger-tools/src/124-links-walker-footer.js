@@ -342,23 +342,25 @@ function linksWalkerFooterView(preview, options = {}) {
     const groupNone = preview.groupNone && typeof preview.groupNone === "object"
       ? preview.groupNone
       : null;
-    if (!prev && !next && !groupPrev && !groupNext && walkDue.dueText === "Links") {
+    const recordNoun = String(walkDue.dueText || "").startsWith("Walk") ? "Walk" : "Links";
+    if (!prev && !next && !groupPrev && !groupNext && (walkDue.dueText === "Links" || walkDue.dueText === "Walk")) {
       const emptyContext = linksWalkerFooterContextText(group, preview.route, preview.kind, preview.lane);
       const emptyNotices = [preview.stepNone?.message, groupNone?.message].filter(Boolean);
       const emptyMessage = [...new Set(emptyNotices)].join(" · ");
       const emptySummary = [emptyContext, emptyMessage].filter(Boolean).join(" · ");
       const emptyTooltip = emptySummary
-        ? `⇄ Links · ${emptySummary}`
-        : "⇄ Links · no ‹ / › links in this note";
+        ? `⇄ ${recordNoun} · ${emptySummary}`
+        : `⇄ ${recordNoun} · no ‹ / › links in this note`;
       return {
         ...linksWalkerFooterStatusView(
           "empty",
           "no ‹ / › links in this note",
           emptyTooltip,
           emptySummary
-            ? `Links · ${emptySummary}`
-            : "Links · no previous or next links in this note",
+            ? `${recordNoun} · ${emptySummary}`
+            : `${recordNoun} · no previous or next links in this note`,
         ),
+        dueText: recordNoun,
         contextText: emptyContext,
       };
     }
@@ -428,7 +430,6 @@ function linksWalkerFooterView(preview, options = {}) {
       .map((arm) => `${arm.text}\n${arm.tooltip}`)
       .concat(extraTips)
       .join("\n");
-    const recordNoun = String(walkDue.dueText || "").startsWith("Walk") ? "Walk" : "Links";
     const tooltip = walkDue.tooltip
       ? `⇄ ${recordNoun} · ${walkDue.tooltip}${armsTooltip ? `\n${armsTooltip}` : ""}`
       : `⇄ ${recordNoun} · ${[summary, hintText, statusText, noneMessage].filter(Boolean).join(" · ")}${armsTooltip ? `\n${armsTooltip}` : ""}`;

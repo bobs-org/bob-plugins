@@ -15955,23 +15955,25 @@ function linksWalkerFooterView(preview, options = {}) {
     const groupNone = preview.groupNone && typeof preview.groupNone === "object"
       ? preview.groupNone
       : null;
-    if (!prev && !next && !groupPrev && !groupNext && walkDue.dueText === "Links") {
+    const recordNoun = String(walkDue.dueText || "").startsWith("Walk") ? "Walk" : "Links";
+    if (!prev && !next && !groupPrev && !groupNext && (walkDue.dueText === "Links" || walkDue.dueText === "Walk")) {
       const emptyContext = linksWalkerFooterContextText(group, preview.route, preview.kind, preview.lane);
       const emptyNotices = [preview.stepNone?.message, groupNone?.message].filter(Boolean);
       const emptyMessage = [...new Set(emptyNotices)].join(" · ");
       const emptySummary = [emptyContext, emptyMessage].filter(Boolean).join(" · ");
       const emptyTooltip = emptySummary
-        ? `⇄ Links · ${emptySummary}`
-        : "⇄ Links · no ‹ / › links in this note";
+        ? `⇄ ${recordNoun} · ${emptySummary}`
+        : `⇄ ${recordNoun} · no ‹ / › links in this note`;
       return {
         ...linksWalkerFooterStatusView(
           "empty",
           "no ‹ / › links in this note",
           emptyTooltip,
           emptySummary
-            ? `Links · ${emptySummary}`
-            : "Links · no previous or next links in this note",
+            ? `${recordNoun} · ${emptySummary}`
+            : `${recordNoun} · no previous or next links in this note`,
         ),
+        dueText: recordNoun,
         contextText: emptyContext,
       };
     }
@@ -16041,7 +16043,6 @@ function linksWalkerFooterView(preview, options = {}) {
       .map((arm) => `${arm.text}\n${arm.tooltip}`)
       .concat(extraTips)
       .join("\n");
-    const recordNoun = String(walkDue.dueText || "").startsWith("Walk") ? "Walk" : "Links";
     const tooltip = walkDue.tooltip
       ? `⇄ ${recordNoun} · ${walkDue.tooltip}${armsTooltip ? `\n${armsTooltip}` : ""}`
       : `⇄ ${recordNoun} · ${[summary, hintText, statusText, noneMessage].filter(Boolean).join(" · ")}${armsTooltip ? `\n${armsTooltip}` : ""}`;
@@ -153970,9 +153971,12 @@ const CABINET_LINKS_ELIGIBLE_SPECIES = Object.freeze(["record"]);
 
 // Session-only Show hidden choices per host path. Never frontmatter.
 const cabinetLinksRevealStates = new Map();
-// Content revisions bumped on every index notification per host path, so a
-// source-sentence edit that keeps the same edges still invalidates the
-// paint key and refreshes stale snippet text.
+// Content generations bumped on every index notification per host path.
+// They guard late snippet reads against stale text; the paint key stays
+// content-only (displayed rows, hidden/broken totals, state, reveal, and
+// host group), so a notification that leaves rows unchanged neither
+// rebuilds the card nor re-reads snippets, and an open cabinet keeps
+// keyboard focus.
 const cabinetLinksRevisions = new Map();
 // Last painted digest per host path. `paintKey` and the OnBuilt repaint
 // walk read it; a changed projection rebuilds the body.
@@ -154068,8 +154072,8 @@ function cabinetLinksRowDigest(row) {
       Number(row.visibleCount) || 0,
       Number(row.hiddenCount) || 0,
       row.newestDate || null,
-      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch]),
-      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch]),
+      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || ""]),
+      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || ""]),
     ]);
   } catch (_) {
     return String((row && row.path) || "");
@@ -154111,17 +154115,20 @@ function cabinetLinksProjectionFor(plugin, path) {
     if (displayedOut.length === 0 && displayedIn.length === 0 && broken.length === 0 && hiddenOnly === 0) return null;
     const count = displayedOut.length + displayedIn.length;
     const revision = cabinetLinksRevisionFor(key);
+    const hostGroup = raw.hostGroup && typeof raw.hostGroup === "object"
+      ? { key: String(raw.hostGroup.key || ""), label: String(raw.hostGroup.label || "") }
+      : { key: "", label: "" };
     const digest = JSON.stringify({
       state,
       reveal,
-      revision,
+      hostGroup: [hostGroup.key, hostGroup.label],
       out: displayedOut.map(cabinetLinksRowDigest),
       in: displayedIn.map(cabinetLinksRowDigest),
       broken: broken.map(cabinetLinksRowDigest),
       hiddenCount: Number(raw.hiddenCount) || 0,
     });
     return {
-      state, reveal, revision, digest,
+      state, reveal, revision, digest, hostGroup,
       out: displayedOut, in: displayedIn, broken,
       hiddenOnly, hiddenCount: Number(raw.hiddenCount) || 0,
       count, cold: state === "cold",
@@ -154214,17 +154221,42 @@ function cabinetLinksPaintKeyFor(plugin, path) {
   }
 }
 
-// Choose the newest visible mention for an inbound snippet: prefer the
-// newest dated bullet the helper can resolve, else the deterministic
-// source-order fallback the index already stores first. Hidden subtree
-// text is never a snippet; hidden-only rows get no snippet read.
+// Choose the newest visible mention for an inbound snippet: the newest
+// dated mention from the index's per-mention stamp dates, else the last
+// mention in document order. Hidden subtree text is never a snippet;
+// hidden-only rows get no snippet read.
 function cabinetLinksNewestVisiblePosition(row) {
   try {
     const positions = Array.isArray(row.positions) ? row.positions : [];
     if (!positions.length) return null;
+    let newest = null;
+    for (const position of positions) {
+      const date = position && position.date;
+      if (!date) continue;
+      if (!newest || date > newest.date) newest = position;
+    }
+    if (newest) return newest;
     return positions[positions.length - 1] || positions[0] || null;
   } catch (_) {
     return null;
+  }
+}
+
+// Format an index newestDate (YYYY-MM-DD) as a short month-day ("Dec 8")
+// for row display. Returns "" when no date is present.
+function cabinetLinksFormatDate(value) {
+  try {
+    const raw = String(value || "").trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+    if (!match) return "";
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (!Number.isInteger(month) || month < 1 || month > 12) return "";
+    if (!Number.isInteger(day) || day < 1 || day > 31) return "";
+    const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${names[month - 1]} ${day}`;
+  } catch (_) {
+    return "";
   }
 }
 
@@ -154234,373 +154266,6 @@ function cabinetLinksFirstVisiblePosition(row) {
     return positions[0] || null;
   } catch (_) {
     return null;
-  }
-}
-
-// The lazy provider body: two labelled lanes of deduplicated rows plus a
-// session-only Show hidden control. Snippet reads run only after the
-// cabinet opens, one cached read per source revision, guarded so late
-// reads cannot paint a different record or restore stale text.
-function cabinetLinksBuildBody(plugin, options = {}) {
-  try {
-    const doc = options.doc || null;
-    const container = options.container || null;
-    const path = cabinetLinksPath(options.path);
-    if (!plugin || !doc || !container || !path) return;
-    while (container.firstChild) {
-      try { container.removeChild(container.firstChild); } catch (_) { break; }
-    }
-    const projection = cabinetLinksProjectionFor(plugin, path);
-    if (!projection) {
-      try {
-        if (typeof propertyCardCabinetRenderFailureLine === "function") {
-          const line = propertyCardCabinetRenderFailureLine(doc, "No record links");
-          if (line) container.appendChild(line);
-        }
-      } catch (_) {}
-      return;
-    }
-    try { cabinetLinksLastDigests.set(path, projection.digest); } catch (_) {}
-    const list = (rows, lane) => {
-      const section = typeof propertyCardCabinetCreateEl === "function"
-        ? propertyCardCabinetCreateEl(doc, "section", `bob-cabinet-links-lane bob-cabinet-links-lane-${lane}`)
-        : null;
-      if (!section) return null;
-      const heading = doc.createElement("h3");
-      try { heading.setAttribute("class", "bob-cabinet-links-lane-head"); } catch (_) {}
-      const label = lane === "out" ? `LINKS TO · ${rows.length}` : `LINKED FROM · ${rows.length}`;
-      try {
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(heading, label);
-        else heading.textContent = label;
-      } catch (_) {}
-      try { section.appendChild(heading); } catch (_) {}
-      const ul = typeof propertyCardCabinetCreateEl === "function"
-        ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-links-list")
-        : null;
-      if (!ul) {
-        try { container.appendChild(section); } catch (_) {}
-        return section;
-      }
-      for (const row of rows) {
-        try {
-          const item = cabinetLinksBuildRow(plugin, doc, path, row, lane, projection);
-          if (item) {
-            try { ul.appendChild(item); } catch (_) {}
-          }
-        } catch (_) {}
-      }
-      try { section.appendChild(ul); } catch (_) {}
-      return section;
-    };
-    const outSection = list(projection.out, "out");
-    const inSection = list(projection.in, "in");
-    if (outSection) {
-      try { container.appendChild(outSection); } catch (_) {}
-    }
-    if (inSection) {
-      try { container.appendChild(inSection); } catch (_) {}
-    }
-    if (Array.isArray(projection.broken) && projection.broken.length) {
-      try {
-        const brokenSection = cabinetLinksBuildBroken(plugin, doc, path, projection.broken);
-        if (brokenSection) container.appendChild(brokenSection);
-      } catch (_) {}
-    }
-    if (projection.reveal !== true && projection.hiddenOnly > 0) {
-      try {
-        const show = doc.createElement("button");
-        try { show.setAttribute("class", "bob-cabinet-links-show-hidden"); } catch (_) {}
-        try { show.setAttribute("type", "button"); } catch (_) {}
-        try { show.setAttribute("aria-label", `Show ${projection.hiddenOnly} hidden record links`); } catch (_) {}
-        try {
-          if (typeof propertyCardCabinetSetText === "function") {
-            propertyCardCabinetSetText(show, `Show hidden (${projection.hiddenOnly})`);
-          } else show.textContent = `Show hidden (${projection.hiddenOnly})`;
-        } catch (_) {}
-        try {
-          show.addEventListener("click", (event) => {
-            try { event?.preventDefault?.(); } catch (_) {}
-            cabinetLinksSetReveal(path, true);
-            cabinetLinksBumpRevision(path);
-            if (typeof propertyCardCabinetRequestRepaint === "function") {
-              const view = options.view || null;
-              if (view) propertyCardCabinetRequestRepaint(view, path, CABINET_LINKS_KIND);
-            }
-          });
-        } catch (_) {}
-        container.appendChild(show);
-      } catch (_) {}
-    }
-    try {
-      if (typeof propertyCardCabinetBindBodyLinks === "function") {
-        propertyCardCabinetBindBodyLinks(container, path, plugin);
-      }
-    } catch (_) {}
-    cabinetLinksFillSnippets(plugin, { doc, container, path, projection, view: options.view || null });
-  } catch (_) {}
-}
-
-function cabinetLinksRowLabel(row) {
-  try {
-    return String(row.title || "").trim() || String(row.path || "").split("/").pop().replace(/\.md$/i, "") || "Record";
-  } catch (_) {
-    return "Record";
-  }
-}
-
-function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
-  const li = doc.createElement("li");
-  try { li.setAttribute("class", `bob-cabinet-links-row bob-cabinet-links-row-${lane}${row.mutual === true ? " is-mutual" : ""}`); } catch (_) {}
-  const hiddenOnly = (Number(row.visibleCount) || 0) <= 0;
-  if (hiddenOnly) {
-    try { li.setAttribute("data-links-hidden", "true"); } catch (_) {}
-  }
-  const emoji = String(row.statusEmoji || "");
-  if (emoji) {
-    try {
-      const badge = doc.createElement("span");
-      try { badge.setAttribute("class", "bob-cabinet-links-emoji"); } catch (_) {}
-      try { badge.setAttribute("aria-hidden", "true"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(badge, emoji);
-      else badge.textContent = emoji;
-      li.appendChild(badge);
-    } catch (_) {}
-  }
-  const link = doc.createElement("a");
-  try {
-    link.setAttribute("class", "internal-link");
-    link.setAttribute("data-href", row.path);
-    link.setAttribute("href", row.path);
-  } catch (_) {}
-  try {
-    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(link, cabinetLinksRowLabel(row));
-    else link.textContent = cabinetLinksRowLabel(row);
-  } catch (_) {}
-  try { li.appendChild(link); } catch (_) {}
-  const groupLabel = String((row.group && row.group.label) || "").trim();
-  if (groupLabel) {
-    try {
-      const chip = doc.createElement("span");
-      try { chip.setAttribute("class", "bob-cabinet-links-group"); } catch (_) {}
-      try {
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(chip, groupLabel);
-        else chip.textContent = groupLabel;
-      } catch (_) {}
-      li.appendChild(chip);
-    } catch (_) {}
-  }
-  if (row.mutual === true) {
-    try {
-      const mutual = doc.createElement("span");
-      try { mutual.setAttribute("class", "bob-cabinet-links-mutual"); } catch (_) {}
-      try { mutual.setAttribute("aria-hidden", "true"); } catch (_) {}
-      try { mutual.setAttribute("title", "Linked in both directions"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mutual, "⇄");
-      else mutual.textContent = "⇄";
-      li.appendChild(mutual);
-    } catch (_) {}
-  }
-  const visibleCount = Number(row.visibleCount) || 0;
-  if (visibleCount > 1) {
-    try {
-      const mult = doc.createElement("span");
-      try { mult.setAttribute("class", "bob-cabinet-links-mult"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mult, `×${visibleCount}`);
-      else mult.textContent = `×${visibleCount}`;
-      li.appendChild(mult);
-    } catch (_) {}
-  }
-  if (row.newestDate) {
-    try {
-      const date = doc.createElement("span");
-      try { date.setAttribute("class", "bob-cabinet-links-date"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, String(row.newestDate));
-      else date.textContent = String(row.newestDate);
-      li.appendChild(date);
-    } catch (_) {}
-  }
-  if (lane === "out") {
-    const position = cabinetLinksFirstVisiblePosition(row) || cabinetLinksNewestVisiblePosition(row);
-    if (position && Number.isInteger(position.line)) {
-      try {
-        const jump = doc.createElement("button");
-        try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
-        try { jump.setAttribute("type", "button"); } catch (_) {}
-        try { jump.setAttribute("aria-label", `Jump to link to ${cabinetLinksRowLabel(row)} in this record`); } catch (_) {}
-        try { jump.setAttribute("title", "Jump to this link in the current record"); } catch (_) {}
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
-        else jump.textContent = "↧";
-        try {
-          jump.addEventListener("click", (event) => {
-            try { event?.preventDefault?.(); } catch (_) {}
-            try { event?.stopPropagation?.(); } catch (_) {}
-            const line = Number(position.line) + 1;
-            if (typeof plugin.recordSheetOpenSource === "function") void plugin.recordSheetOpenSource(hostPath, line);
-          });
-        } catch (_) {}
-        li.appendChild(jump);
-      } catch (_) {}
-    }
-  } else {
-    const position = cabinetLinksNewestVisiblePosition(row);
-    if (position && Number.isInteger(position.line)) {
-      try {
-        const snippet = doc.createElement("button");
-        try { snippet.setAttribute("class", "bob-cabinet-links-snippet is-loading"); } catch (_) {}
-        try { snippet.setAttribute("type", "button"); } catch (_) {}
-        try { snippet.setAttribute("data-links-snippet", `${row.path}\u0000${position.line}:${position.ch}`); } catch (_) {}
-        try { snippet.setAttribute("aria-label", `Open link from ${cabinetLinksRowLabel(row)} at its newest mention`); } catch (_) {}
-        try {
-          if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(snippet, "…");
-          else snippet.textContent = "…";
-        } catch (_) {}
-        try {
-          snippet.addEventListener("click", (event) => {
-            try { event?.preventDefault?.(); } catch (_) {}
-            try { event?.stopPropagation?.(); } catch (_) {}
-            const line = Number(position.line) + 1;
-            if (typeof plugin.recordSheetOpenSource === "function") void plugin.recordSheetOpenSource(row.path, line);
-          });
-        } catch (_) {}
-        li.appendChild(snippet);
-      } catch (_) {}
-    }
-  }
-  return li;
-}
-
-function cabinetLinksBuildBroken(plugin, doc, hostPath, rows) {
-  const section = typeof propertyCardCabinetCreateEl === "function"
-    ? propertyCardCabinetCreateEl(doc, "section", "bob-cabinet-links-lane bob-cabinet-links-lane-broken")
-    : null;
-  if (!section) return null;
-  const heading = doc.createElement("h3");
-  try { heading.setAttribute("class", "bob-cabinet-links-lane-head is-broken"); } catch (_) {}
-  try {
-    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(heading, `BROKEN · ${rows.length}`);
-    else heading.textContent = `BROKEN · ${rows.length}`;
-  } catch (_) {}
-  try { section.appendChild(heading); } catch (_) {}
-  const ul = typeof propertyCardCabinetCreateEl === "function"
-    ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-links-list is-broken")
-    : null;
-  if (!ul) return section;
-  for (const row of rows) {
-    try {
-      const li = doc.createElement("li");
-      try { li.setAttribute("class", "bob-cabinet-links-row bob-cabinet-links-row-broken"); } catch (_) {}
-      const name = String(row.path || "").split("/").pop().replace(/\.md$/i, "") || "Record";
-      const label = doc.createElement("span");
-      try { label.setAttribute("class", "bob-cabinet-links-broken-name"); } catch (_) {}
-      try {
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(label, name);
-        else label.textContent = name;
-      } catch (_) {}
-      try { li.appendChild(label); } catch (_) {}
-      const note = doc.createElement("span");
-      try { note.setAttribute("class", "bob-cabinet-links-broken-note"); } catch (_) {}
-      try {
-        const album = String(hostPath || "").split("/").slice(0, -1).join("/") || "";
-        const albumStem = album.split("/").pop() || "Album";
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(note, `· not in ${albumStem}`);
-        else note.textContent = `· not in ${albumStem}`;
-      } catch (_) {}
-      try { li.appendChild(note); } catch (_) {}
-      const position = cabinetLinksFirstVisiblePosition(row);
-      if (position && Number.isInteger(position.line)) {
-        try {
-          const jump = doc.createElement("button");
-          try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
-          try { jump.setAttribute("type", "button"); } catch (_) {}
-          try { jump.setAttribute("aria-label", `Jump to the broken link in this record`); } catch (_) {}
-          if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
-          else jump.textContent = "↧";
-          try {
-            jump.addEventListener("click", (event) => {
-              try { event?.preventDefault?.(); } catch (_) {}
-              try { event?.stopPropagation?.(); } catch (_) {}
-              const line = Number(position.line) + 1;
-              if (typeof plugin.recordSheetOpenSource === "function") void plugin.recordSheetOpenSource(hostPath, line);
-            });
-          } catch (_) {}
-          li.appendChild(jump);
-        } catch (_) {}
-      }
-      try { ul.appendChild(li); } catch (_) {}
-    } catch (_) {}
-  }
-  try { section.appendChild(ul); } catch (_) {}
-  return section;
-}
-
-// Fill inbound snippets after the cabinet opens. Reads run through
-// vault.cachedRead only here — never in the index, never in applies or
-// paintKey. One read per source per open generation; late reads that lose
-// a closure, navigation, detach, replacement, or unload race paint
-// nothing. Read failures keep the neighbour link with a quiet fallback.
-function cabinetLinksFillSnippets(plugin, options = {}) {
-  try {
-    const { doc, container, path, projection, view } = options;
-    if (!plugin || !doc || !container || !path || !projection) return;
-    const generation = cabinetLinksRevisionFor(path);
-    const readsBySource = new Map();
-    const buttons = Array.from(container.querySelectorAll?.("[data-links-snippet]") || []);
-    const pending = [];
-    for (const button of buttons) {
-      try {
-        const key = button.getAttribute?.("data-links-snippet") || "";
-        const parts = String(key).split("\u0000");
-        const sourcePath = parts[0] || "";
-        const halves = String(parts[1] || "").split(":");
-        const position = { line: Number(halves[0]), ch: Number(halves[1]) };
-        if (!sourcePath || !Number.isInteger(position.line)) continue;
-        if (!readsBySource.has(sourcePath)) {
-          readsBySource.set(sourcePath, cabinetLinksReadSource(plugin, sourcePath));
-        }
-        pending.push({ button, sourcePath, position });
-      } catch (_) {}
-    }
-    for (const item of pending) {
-      try {
-        Promise.resolve(readsBySource.get(item.sourcePath)).then((sourceText) => {
-        let text = "";
-        try {
-          if (typeof recordLinkIndexSnippet === "function") {
-            text = recordLinkIndexSnippet(sourceText, item.position) || "";
-          }
-        } catch (_) {
-          text = "";
-        }
-          try {
-            if (cabinetLinksRevisionFor(path) !== generation) return;
-            if (!item.button.isConnected) return;
-            if (typeof propertyCardCabinetSetText === "function") {
-              propertyCardCabinetSetText(item.button, text || "Open source mention");
-            } else item.button.textContent = text || "Open source mention";
-            item.button.classList?.remove?.("is-loading");
-            if (!text) item.button.classList?.add?.("is-quiet");
-          } catch (_) {}
-        });
-      } catch (_) {}
-    }
-    void view;
-  } catch (_) {}
-}
-
-function cabinetLinksReadSource(plugin, sourcePath) {
-  try {
-    const vault = plugin?.app?.vault;
-    const read = vault && typeof vault.cachedRead === "function" ? vault.cachedRead.bind(vault) : null;
-    if (!read) return Promise.resolve("");
-    const file = typeof vault.getAbstractFileByPath === "function"
-      ? vault.getAbstractFileByPath(sourcePath)
-      : null;
-    if (!file) return Promise.resolve("");
-    return Promise.resolve()
-      .then(() => read(file))
-      .catch(() => "");
-  } catch (_) {
-    return Promise.resolve("");
   }
 }
 
@@ -154954,6 +154619,577 @@ class BobLedgerToolsCabinetLinksMixin {
       if (typeof cabinetLinksTeardownPlugin === "function") cabinetLinksTeardownPlugin(this);
     } catch (_) {}
     return true;
+  }
+}
+// ---- src/241th-plugin-cabinet-links-body.js ----
+// Derived Links cabinet body (bob-cli-wc.8.2): lanes, rows, broken
+// targets, snippet fill, and mention jumps for the Links cabinet. Split
+// from 241tg so each hand-edited fragment stays at or below 1000 lines.
+// Shares one script scope with 241tg: session state, projection, and
+// subscription helpers live there; everything here is pure DOM work plus
+// vault.cachedRead snippet fills.
+// Sanitize a host path for use inside a DOM id.
+function cabinetLinksSanitizeId(value) {
+  try {
+    return String(value || "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "host";
+  } catch (_) {
+    return "host";
+  }
+}
+
+// The album's display title for broken-row copy ("· not in <Album title>"):
+// the album note's frontmatter title (or notebook header title when the
+// helper is present), else the folder stem. Never the raw folder name.
+function cabinetLinksAlbumTitle(plugin, hostPath) {
+  try {
+    const host = String(hostPath || "");
+    const slash = host.lastIndexOf("/");
+    const folder = slash < 0 ? "" : host.slice(0, slash);
+    const albumPath = folder && !folder.includes("/") ? `${folder}.md` : "";
+    const fallback = folder.split("/").pop() || "Album";
+    if (!albumPath) return fallback;
+    let frontmatter = null;
+    try {
+      const file = plugin?.app?.vault && typeof plugin.app.vault.getAbstractFileByPath === "function"
+        ? plugin.app.vault.getAbstractFileByPath(albumPath)
+        : null;
+      const cache = file && plugin?.app?.metadataCache && typeof plugin.app.metadataCache.getFileCache === "function"
+        ? plugin.app.metadataCache.getFileCache(file)
+        : null;
+      frontmatter = cache && cache.frontmatter && typeof cache.frontmatter === "object" ? cache.frontmatter : null;
+    } catch (_) {
+      frontmatter = null;
+    }
+    let title = "";
+    try {
+      if (typeof notebookHeaderNoteTitle === "function") {
+        title = String(notebookHeaderNoteTitle(albumPath, plugin?.app?.metadataCache, plugin?.app?.vault) || "").trim();
+      }
+    } catch (_) {
+      title = "";
+    }
+    if (!title) {
+      try {
+        title = String((frontmatter && frontmatter.title) || "").trim();
+      } catch (_) {
+        title = "";
+      }
+    }
+    if (!title) title = fallback;
+    return title.charAt(0).toUpperCase() + title.slice(1);
+  } catch (_) {
+    return "Album";
+  }
+}
+
+// Whether the neighbour's walk-group chip shows: only when it differs from
+// the host record's own walk group. Ungrouped neighbours on an ungrouped
+// host show no chip.
+function cabinetLinksGroupChipVisible(row, hostGroup) {
+  try {
+    const neighbourKey = String((row && row.group && row.group.key) || "");
+    const neighbourLabel = String((row && row.group && row.group.label) || "").trim();
+    if (!neighbourLabel) return false;
+    const hostKey = String((hostGroup && hostGroup.key) || "");
+    return neighbourKey !== hostKey;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Open a mention line in the leaf's current view mode, scrolled to the
+// line, without forcing Source mode. Mod-click and middle-click open a new
+// tab instead. Never throws; returns a promise of the outcome.
+function cabinetLinksRevealMention(plugin, targetPath, line, event) {
+  try {
+    const path = cabinetLinksPath(targetPath);
+    const targetLine = Number(line);
+    if (!plugin || !path || !Number.isInteger(targetLine) || targetLine <= 0) return Promise.resolve({ ok: false });
+    const mod = Boolean(event && (event.ctrlKey || event.metaKey || event.shiftKey
+      || (event.type === "auxclick" && event.button === 1)));
+    const workspace = plugin.app && plugin.app.workspace ? plugin.app.workspace : null;
+    if (mod) {
+      try {
+        if (workspace && typeof workspace.openLinkText === "function") {
+          return Promise.resolve(workspace.openLinkText(path.replace(/\.md$/i, ""), path, true))
+            .then(() => ({ ok: true, tab: true }), () => ({ ok: false }));
+        }
+      } catch (_) {}
+      return Promise.resolve({ ok: false });
+    }
+    let leaf = null;
+    try {
+      if (typeof plugin.recordSheetMarkdownLeaf === "function") leaf = plugin.recordSheetMarkdownLeaf(path);
+    } catch (_) {
+      leaf = null;
+    }
+    if (!leaf && workspace) {
+      try {
+        const leaves = typeof workspace.getLeavesOfType === "function" ? workspace.getLeavesOfType("markdown") : [];
+        leaf = (Array.isArray(leaves) ? leaves : []).find((candidate) => cabinetLinksPath(candidate?.view?.file?.path) === path)
+          || (typeof workspace.getMostRecentLeaf === "function" ? workspace.getMostRecentLeaf() : null)
+          || workspace.activeLeaf || null;
+      } catch (_) {
+        leaf = null;
+      }
+    }
+    if (!leaf) return Promise.resolve({ ok: false, reason: "no leaf" });
+    const cursorLine = targetLine - 1;
+    const focusAt = () => {
+      try {
+        const editor = leaf.view && leaf.view.editor ? leaf.view.editor : null;
+        if (editor && typeof editor.setCursor === "function") {
+          editor.setCursor({ line: cursorLine, ch: 0 });
+          if (typeof editor.scrollIntoView === "function") {
+            editor.scrollIntoView({ from: { line: cursorLine, ch: 0 }, to: { line: cursorLine, ch: 0 } }, true);
+          }
+          if (typeof editor.focus === "function") editor.focus();
+        }
+      } catch (_) {}
+      try {
+        if (workspace && typeof workspace.setActiveLeaf === "function") workspace.setActiveLeaf(leaf, { focus: true });
+      } catch (_) {}
+      return { ok: true };
+    };
+    try {
+      const shown = leaf.view && leaf.view.file ? cabinetLinksPath(leaf.view.file.path) : "";
+      if (shown === path) {
+        focusAt();
+        return Promise.resolve({ ok: true });
+      }
+    } catch (_) {}
+    try {
+      const file = plugin.app && plugin.app.vault && typeof plugin.app.vault.getAbstractFileByPath === "function"
+        ? plugin.app.vault.getAbstractFileByPath(path)
+        : { path };
+      if (leaf && typeof leaf.openFile === "function") {
+        return Promise.resolve(leaf.openFile(file)).then(focusAt, () => ({ ok: false }));
+      }
+    } catch (_) {}
+    return Promise.resolve({ ok: false });
+  } catch (_) {
+    return Promise.resolve({ ok: false });
+  }
+}
+
+// The lazy provider body: two labelled lanes of deduplicated rows plus a
+// session-only Show hidden toggle. Snippet reads run only after the
+// cabinet opens, one cached read per source revision, guarded so late
+// reads cannot paint a different record or restore stale text.
+function cabinetLinksBuildBody(plugin, options = {}) {
+  try {
+    const doc = options.doc || null;
+    const container = options.container || null;
+    const path = cabinetLinksPath(options.path);
+    if (!plugin || !doc || !container || !path) return;
+    while (container.firstChild) {
+      try { container.removeChild(container.firstChild); } catch (_) { break; }
+    }
+    const projection = cabinetLinksProjectionFor(plugin, path);
+    if (!projection) {
+      try {
+        if (typeof propertyCardCabinetRenderFailureLine === "function") {
+          const line = propertyCardCabinetRenderFailureLine(doc, "No record links");
+          if (line) container.appendChild(line);
+        }
+      } catch (_) {}
+      return;
+    }
+    try { cabinetLinksLastDigests.set(path, projection.digest); } catch (_) {}
+    try {
+      const classes = String(container.getAttribute?.("class") || "");
+      if (!/(?:^|\s)bob-cabinet-links(?:\s|$)/.test(classes)) {
+        try { container.setAttribute("class", `${classes}${classes ? " " : ""}bob-cabinet-links`); } catch (_) {}
+      }
+    } catch (_) {}
+    const list = (rows, lane) => {
+      const section = typeof propertyCardCabinetCreateEl === "function"
+        ? propertyCardCabinetCreateEl(doc, "section", `bob-cabinet-links-lane bob-cabinet-links-lane-${lane}`)
+        : null;
+      if (!section) return null;
+      const headId = `bob-cabinet-links-${lane}-head-${cabinetLinksSanitizeId(path)}`;
+      const heading = doc.createElement("h3");
+      try { heading.setAttribute("class", "bob-cabinet-links-lane-head"); } catch (_) {}
+      try { heading.setAttribute("id", headId); } catch (_) {}
+      const label = lane === "out" ? `LINKS TO · ${rows.length}` : `LINKED FROM · ${rows.length}`;
+      try {
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(heading, label);
+        else heading.textContent = label;
+      } catch (_) {}
+      try { section.appendChild(heading); } catch (_) {}
+      const ul = typeof propertyCardCabinetCreateEl === "function"
+        ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-links-list")
+        : null;
+      if (!ul) {
+        try { container.appendChild(section); } catch (_) {}
+        return section;
+      }
+      try { ul.setAttribute("aria-labelledby", headId); } catch (_) {}
+      try { ul.setAttribute("role", "list"); } catch (_) {}
+      for (const row of rows) {
+        try {
+          const item = cabinetLinksBuildRow(plugin, doc, path, row, lane, projection);
+          if (item) {
+            try { ul.appendChild(item); } catch (_) {}
+          }
+        } catch (_) {}
+      }
+      try { section.appendChild(ul); } catch (_) {}
+      return section;
+    };
+    const outSection = list(projection.out, "out");
+    const inSection = list(projection.in, "in");
+    if (outSection) {
+      try { container.appendChild(outSection); } catch (_) {}
+    }
+    if (inSection) {
+      try { container.appendChild(inSection); } catch (_) {}
+    }
+    if (Array.isArray(projection.broken) && projection.broken.length) {
+      try {
+        const brokenSection = cabinetLinksBuildBroken(plugin, doc, path, projection.broken);
+        if (brokenSection) container.appendChild(brokenSection);
+      } catch (_) {}
+    }
+    if (projection.hiddenOnly > 0) {
+      try {
+        const revealed = projection.reveal === true;
+        const show = doc.createElement("button");
+        try { show.setAttribute("class", "bob-cabinet-links-show-hidden"); } catch (_) {}
+        try { show.setAttribute("type", "button"); } catch (_) {}
+        try { show.setAttribute("aria-pressed", revealed ? "true" : "false"); } catch (_) {}
+        const showLabel = revealed
+          ? `Hide hidden (${projection.hiddenOnly})`
+          : `Show hidden (${projection.hiddenOnly})`;
+        try { show.setAttribute("aria-label", revealed ? `Hide ${projection.hiddenOnly} hidden record links` : `Show ${projection.hiddenOnly} hidden record links`); } catch (_) {}
+        try {
+          if (typeof propertyCardCabinetSetText === "function") {
+            propertyCardCabinetSetText(show, showLabel);
+          } else show.textContent = showLabel;
+        } catch (_) {}
+        try {
+          show.addEventListener("click", (event) => {
+            try { event?.preventDefault?.(); } catch (_) {}
+            cabinetLinksSetReveal(path, !revealed);
+            cabinetLinksBumpRevision(path);
+            if (typeof propertyCardCabinetRequestRepaint === "function") {
+              const view = options.view || null;
+              if (view) propertyCardCabinetRequestRepaint(view, path, CABINET_LINKS_KIND);
+            }
+          });
+        } catch (_) {}
+        container.appendChild(show);
+      } catch (_) {}
+    }
+    try {
+      if (typeof propertyCardCabinetBindBodyLinks === "function") {
+        propertyCardCabinetBindBodyLinks(container, path, plugin);
+      }
+    } catch (_) {}
+    cabinetLinksFillSnippets(plugin, { doc, container, path, projection, view: options.view || null });
+  } catch (_) {}
+}
+
+function cabinetLinksRowLabel(row) {
+  try {
+    return String(row.title || "").trim() || String(row.path || "").split("/").pop().replace(/\.md$/i, "") || "Record";
+  } catch (_) {
+    return "Record";
+  }
+}
+
+function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
+  const li = doc.createElement("li");
+  const hiddenOnly = (Number(row.visibleCount) || 0) <= 0;
+  try { li.setAttribute("class", `bob-cabinet-links-row bob-cabinet-links-row-${lane}${row.mutual === true ? " is-mutual" : ""}${hiddenOnly ? " is-hidden" : ""}`); } catch (_) {}
+  try { li.setAttribute("tabindex", "0"); } catch (_) {}
+  try { li.setAttribute("role", "listitem"); } catch (_) {}
+  if (hiddenOnly) {
+    try { li.setAttribute("data-links-hidden", "true"); } catch (_) {}
+    try {
+      const eye = doc.createElement("span");
+      try { eye.setAttribute("class", "bob-cabinet-links-hidden-mark"); } catch (_) {}
+      try { eye.setAttribute("aria-hidden", "true"); } catch (_) {}
+      try { eye.setAttribute("title", "Hidden"); } catch (_) {}
+      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(eye, "⊘");
+      else eye.textContent = "⊘";
+      li.appendChild(eye);
+    } catch (_) {}
+  }
+  const emoji = String(row.statusEmoji || "");
+  if (emoji) {
+    try {
+      const badge = doc.createElement("span");
+      try { badge.setAttribute("class", "bob-cabinet-links-emoji"); } catch (_) {}
+      try { badge.setAttribute("aria-hidden", "true"); } catch (_) {}
+      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(badge, emoji);
+      else badge.textContent = emoji;
+      li.appendChild(badge);
+    } catch (_) {}
+  }
+  const link = doc.createElement("a");
+  try {
+    link.setAttribute("class", "internal-link");
+    link.setAttribute("data-href", row.path);
+    link.setAttribute("href", row.path);
+  } catch (_) {}
+  try {
+    const directionName = lane === "out" ? `Links to ${cabinetLinksRowLabel(row)}` : `Linked from ${cabinetLinksRowLabel(row)}`;
+    link.setAttribute("aria-label", directionName);
+  } catch (_) {}
+  try {
+    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(link, cabinetLinksRowLabel(row));
+    else link.textContent = cabinetLinksRowLabel(row);
+  } catch (_) {}
+  try { li.appendChild(link); } catch (_) {}
+  const groupLabel = String((row.group && row.group.label) || "").trim();
+  if (groupLabel && cabinetLinksGroupChipVisible(row, projection && projection.hostGroup)) {
+    try {
+      const chip = doc.createElement("span");
+      try { chip.setAttribute("class", "bob-cabinet-links-group"); } catch (_) {}
+      try {
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(chip, groupLabel);
+        else chip.textContent = groupLabel;
+      } catch (_) {}
+      li.appendChild(chip);
+    } catch (_) {}
+  }
+  if (row.mutual === true) {
+    try {
+      const mutual = doc.createElement("span");
+      try { mutual.setAttribute("class", "bob-cabinet-links-mutual"); } catch (_) {}
+      try { mutual.setAttribute("aria-hidden", "true"); } catch (_) {}
+      try { mutual.setAttribute("title", "Linked in both directions"); } catch (_) {}
+      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mutual, "⇄");
+      else mutual.textContent = "⇄";
+      li.appendChild(mutual);
+    } catch (_) {}
+  }
+  const visibleCount = Number(row.visibleCount) || 0;
+  if (visibleCount > 1) {
+    try {
+      const mult = doc.createElement("span");
+      try { mult.setAttribute("class", "bob-cabinet-links-mult"); } catch (_) {}
+      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mult, `×${visibleCount}`);
+      else mult.textContent = `×${visibleCount}`;
+      li.appendChild(mult);
+    } catch (_) {}
+  }
+  const newestLabel = cabinetLinksFormatDate(row.newestDate);
+  if (newestLabel) {
+    try {
+      const date = doc.createElement("span");
+      try { date.setAttribute("class", "bob-cabinet-links-date"); } catch (_) {}
+      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, newestLabel);
+      else date.textContent = newestLabel;
+      li.appendChild(date);
+    } catch (_) {}
+  }
+  if (lane === "out") {
+    const position = cabinetLinksFirstVisiblePosition(row) || cabinetLinksNewestVisiblePosition(row);
+    if (position && Number.isInteger(position.line)) {
+      try {
+        const jump = doc.createElement("button");
+        try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
+        try { jump.setAttribute("type", "button"); } catch (_) {}
+        try { jump.setAttribute("aria-label", `Jump to link to ${cabinetLinksRowLabel(row)} in this record`); } catch (_) {}
+        try { jump.setAttribute("title", "Jump to this link in the current record"); } catch (_) {}
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
+        else jump.textContent = "↧";
+        try {
+          jump.addEventListener("click", (event) => {
+            try { event?.preventDefault?.(); } catch (_) {}
+            try { event?.stopPropagation?.(); } catch (_) {}
+            const line = Number(position.line) + 1;
+            void cabinetLinksRevealMention(plugin, hostPath, line, event);
+          });
+          jump.addEventListener("auxclick", (event) => {
+            try {
+              if (event && Number(event.button) === 1) {
+                try { event?.preventDefault?.(); } catch (_) {}
+                const line = Number(position.line) + 1;
+                void cabinetLinksRevealMention(plugin, hostPath, line, event);
+              }
+            } catch (_) {}
+          });
+        } catch (_) {}
+        li.appendChild(jump);
+      } catch (_) {}
+    }
+  } else {
+    const position = cabinetLinksNewestVisiblePosition(row);
+    if (position && Number.isInteger(position.line)) {
+      try {
+        const snippet = doc.createElement("button");
+        try { snippet.setAttribute("class", "bob-cabinet-links-snippet is-loading"); } catch (_) {}
+        try { snippet.setAttribute("type", "button"); } catch (_) {}
+        try { snippet.setAttribute("data-links-snippet", `${row.path}\u0000${position.line}:${position.ch}`); } catch (_) {}
+        try { snippet.setAttribute("aria-label", `Open link from ${cabinetLinksRowLabel(row)} at its newest mention`); } catch (_) {}
+        try {
+          if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(snippet, "…");
+          else snippet.textContent = "…";
+        } catch (_) {}
+        try {
+          snippet.addEventListener("click", (event) => {
+            try { event?.preventDefault?.(); } catch (_) {}
+            try { event?.stopPropagation?.(); } catch (_) {}
+            const line = Number(position.line) + 1;
+            void cabinetLinksRevealMention(plugin, row.path, line, event);
+          });
+          snippet.addEventListener("auxclick", (event) => {
+            try {
+              if (event && Number(event.button) === 1) {
+                try { event?.preventDefault?.(); } catch (_) {}
+                const line = Number(position.line) + 1;
+                void cabinetLinksRevealMention(plugin, row.path, line, event);
+              }
+            } catch (_) {}
+          });
+        } catch (_) {}
+        li.appendChild(snippet);
+      } catch (_) {}
+    }
+  }
+  return li;
+}
+
+function cabinetLinksBuildBroken(plugin, doc, hostPath, rows) {
+  const section = typeof propertyCardCabinetCreateEl === "function"
+    ? propertyCardCabinetCreateEl(doc, "section", "bob-cabinet-links-lane bob-cabinet-links-lane-broken")
+    : null;
+  if (!section) return null;
+  const brokenHeadId = `bob-cabinet-links-broken-head-${cabinetLinksSanitizeId(hostPath)}`;
+  const heading = doc.createElement("h3");
+  try { heading.setAttribute("class", "bob-cabinet-links-lane-head is-broken"); } catch (_) {}
+  try { heading.setAttribute("id", brokenHeadId); } catch (_) {}
+  try {
+    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(heading, `BROKEN · ${rows.length}`);
+    else heading.textContent = `BROKEN · ${rows.length}`;
+  } catch (_) {}
+  try { section.appendChild(heading); } catch (_) {}
+  const ul = typeof propertyCardCabinetCreateEl === "function"
+    ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-links-list is-broken")
+    : null;
+  if (!ul) return section;
+  try { ul.setAttribute("aria-labelledby", brokenHeadId); } catch (_) {}
+  try { ul.setAttribute("role", "list"); } catch (_) {}
+  for (const row of rows) {
+    try {
+      const li = doc.createElement("li");
+      try { li.setAttribute("class", "bob-cabinet-links-row bob-cabinet-links-row-broken"); } catch (_) {}
+      try { li.setAttribute("tabindex", "0"); } catch (_) {}
+      try { li.setAttribute("role", "listitem"); } catch (_) {}
+      const name = String(row.path || "").split("/").pop().replace(/\.md$/i, "") || "Record";
+      const label = doc.createElement("span");
+      try { label.setAttribute("class", "bob-cabinet-links-broken-name"); } catch (_) {}
+      try {
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(label, name);
+        else label.textContent = name;
+      } catch (_) {}
+      try { li.appendChild(label); } catch (_) {}
+      const note = doc.createElement("span");
+      try { note.setAttribute("class", "bob-cabinet-links-broken-note"); } catch (_) {}
+      try {
+        const albumTitle = cabinetLinksAlbumTitle(plugin, hostPath);
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(note, `· not in ${albumTitle}`);
+        else note.textContent = `· not in ${albumTitle}`;
+      } catch (_) {}
+      try { li.appendChild(note); } catch (_) {}
+      const position = cabinetLinksFirstVisiblePosition(row);
+      if (position && Number.isInteger(position.line)) {
+        try {
+          const jump = doc.createElement("button");
+          try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
+          try { jump.setAttribute("type", "button"); } catch (_) {}
+          try { jump.setAttribute("aria-label", `Jump to the broken link in this record`); } catch (_) {}
+          if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
+          else jump.textContent = "↧";
+          try {
+            jump.addEventListener("click", (event) => {
+              try { event?.preventDefault?.(); } catch (_) {}
+              try { event?.stopPropagation?.(); } catch (_) {}
+              const line = Number(position.line) + 1;
+              void cabinetLinksRevealMention(plugin, hostPath, line, event);
+            });
+          } catch (_) {}
+          li.appendChild(jump);
+        } catch (_) {}
+      }
+      try { ul.appendChild(li); } catch (_) {}
+    } catch (_) {}
+  }
+  try { section.appendChild(ul); } catch (_) {}
+  return section;
+}
+
+// Fill inbound snippets after the cabinet opens. Reads run through
+// vault.cachedRead only here — never in the index, never in applies or
+// paintKey. One read per source per open generation; late reads that lose
+// a closure, navigation, detach, replacement, or unload race paint
+// nothing. Read failures keep the neighbour link with a quiet fallback.
+function cabinetLinksFillSnippets(plugin, options = {}) {
+  try {
+    const { doc, container, path, projection, view } = options;
+    if (!plugin || !doc || !container || !path || !projection) return;
+    const generation = cabinetLinksRevisionFor(path);
+    const readsBySource = new Map();
+    const buttons = Array.from(container.querySelectorAll?.("[data-links-snippet]") || []);
+    const pending = [];
+    for (const button of buttons) {
+      try {
+        const key = button.getAttribute?.("data-links-snippet") || "";
+        const parts = String(key).split("\u0000");
+        const sourcePath = parts[0] || "";
+        const halves = String(parts[1] || "").split(":");
+        const position = { line: Number(halves[0]), ch: Number(halves[1]) };
+        if (!sourcePath || !Number.isInteger(position.line)) continue;
+        if (!readsBySource.has(sourcePath)) {
+          readsBySource.set(sourcePath, cabinetLinksReadSource(plugin, sourcePath));
+        }
+        pending.push({ button, sourcePath, position });
+      } catch (_) {}
+    }
+    for (const item of pending) {
+      try {
+        Promise.resolve(readsBySource.get(item.sourcePath)).then((sourceText) => {
+        let text = "";
+        try {
+          if (typeof recordLinkIndexSnippet === "function") {
+            text = recordLinkIndexSnippet(sourceText, item.position) || "";
+          }
+        } catch (_) {
+          text = "";
+        }
+          try {
+            if (cabinetLinksRevisionFor(path) !== generation) return;
+            if (!item.button.isConnected) return;
+            if (typeof propertyCardCabinetSetText === "function") {
+              propertyCardCabinetSetText(item.button, text || "Open source mention");
+            } else item.button.textContent = text || "Open source mention";
+            item.button.classList?.remove?.("is-loading");
+            if (!text) item.button.classList?.add?.("is-quiet");
+          } catch (_) {}
+        });
+      } catch (_) {}
+    }
+    void view;
+  } catch (_) {}
+}
+
+function cabinetLinksReadSource(plugin, sourcePath) {
+  try {
+    const vault = plugin?.app?.vault;
+    const read = vault && typeof vault.cachedRead === "function" ? vault.cachedRead.bind(vault) : null;
+    if (!read) return Promise.resolve("");
+    const file = typeof vault.getAbstractFileByPath === "function"
+      ? vault.getAbstractFileByPath(sourcePath)
+      : null;
+    if (!file) return Promise.resolve("");
+    return Promise.resolve()
+      .then(() => read(file))
+      .catch(() => "");
+  } catch (_) {
+    return Promise.resolve("");
   }
 }
 // ---- src/241u-plugin-album-header-model.js ----
@@ -170934,6 +171170,12 @@ function recordLinkIndexPositionClone(position) {
   if (position && position.key) cloned.key = position.key;
   return cloned;
 }
+function recordLinkIndexHostGroupClone(value) {
+  try {
+    if (value && typeof value === "object") return { key: String(value.key || ""), label: String(value.label || "") };
+  } catch (_) {}
+  return { key: "", label: "" };
+}
 function recordLinkIndexRowClone(row) {
   return {
     path: row.path,
@@ -170955,10 +171197,11 @@ function recordLinkIndexResultClone(result, stateOverride = null) {
     in: (Array.isArray(result?.in) ? result.in : []).map(recordLinkIndexRowClone),
     broken: (Array.isArray(result?.broken) ? result.broken : []).map(recordLinkIndexRowClone),
     hiddenCount: Number(result?.hiddenCount) || 0,
+    hostGroup: recordLinkIndexHostGroupClone(result?.hostGroup),
   };
 }
 function recordLinkIndexEmpty(state) {
-  return { state, out: [], in: [], broken: [], hiddenCount: 0 };
+  return { state, out: [], in: [], broken: [], hiddenCount: 0, hostGroup: { key: "", label: "" } };
 }
 function recordLinkIndexNormalizeAlbumPath(value) {
   let path = recordLinkIndexPath(value);
@@ -170990,9 +171233,13 @@ function recordLinkIndexRowSignature(row) {
 }
 function recordLinkIndexResultSignature(result) {
   try {
+    const hostGroup = result?.hostGroup && typeof result.hostGroup === "object"
+      ? [result.hostGroup.key || "", result.hostGroup.label || ""]
+      : ["", ""];
     return JSON.stringify({
       state: result?.state || "",
       hiddenCount: Number(result?.hiddenCount) || 0,
+      hostGroup,
       out: (Array.isArray(result?.out) ? result.out : []).map(recordLinkIndexRowSignature),
       in: (Array.isArray(result?.in) ? result.in : []).map(recordLinkIndexRowSignature),
       broken: (Array.isArray(result?.broken) ? result.broken : []).map(recordLinkIndexRowSignature),
@@ -171272,12 +171519,17 @@ function recordLinkIndexProject(state) {
     const ownOut = sortRows(outgoing.get(member.path) || new Map());
     const ownIn = sortRows(incoming.get(member.path) || new Map());
     const ownBroken = sortRows(broken.get(member.path) || new Map());
+    const hostMember = orderedMembers.get(member.path);
+    const hostGroup = hostMember && hostMember.group
+      ? { key: String(hostMember.group.key == null ? "" : hostMember.group.key), label: String(hostMember.group.label || "") }
+      : { key: "", label: "" };
     projected.set(member.path, {
       state: "warm",
       out: ownOut,
       in: ownIn,
       broken: ownBroken,
       hiddenCount: [...ownOut, ...ownIn, ...ownBroken].reduce((sum, row) => sum + row.hiddenCount, 0),
+      hostGroup,
     });
   }
   state.projected = projected;
@@ -265338,6 +265590,11 @@ try {
       cabinetLinksPaintKeyFor,
       cabinetLinksNewestVisiblePosition,
       cabinetLinksFirstVisiblePosition,
+      cabinetLinksFormatDate,
+      cabinetLinksSanitizeId,
+      cabinetLinksAlbumTitle,
+      cabinetLinksGroupChipVisible,
+      cabinetLinksRevealMention,
       cabinetLinksBuildBody,
       cabinetLinksBuildRow,
       cabinetLinksBuildBroken,

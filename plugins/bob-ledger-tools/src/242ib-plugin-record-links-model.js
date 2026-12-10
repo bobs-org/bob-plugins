@@ -426,6 +426,12 @@ function recordLinkIndexPositionClone(position) {
   if (position && position.key) cloned.key = position.key;
   return cloned;
 }
+function recordLinkIndexHostGroupClone(value) {
+  try {
+    if (value && typeof value === "object") return { key: String(value.key || ""), label: String(value.label || "") };
+  } catch (_) {}
+  return { key: "", label: "" };
+}
 function recordLinkIndexRowClone(row) {
   return {
     path: row.path,
@@ -447,10 +453,11 @@ function recordLinkIndexResultClone(result, stateOverride = null) {
     in: (Array.isArray(result?.in) ? result.in : []).map(recordLinkIndexRowClone),
     broken: (Array.isArray(result?.broken) ? result.broken : []).map(recordLinkIndexRowClone),
     hiddenCount: Number(result?.hiddenCount) || 0,
+    hostGroup: recordLinkIndexHostGroupClone(result?.hostGroup),
   };
 }
 function recordLinkIndexEmpty(state) {
-  return { state, out: [], in: [], broken: [], hiddenCount: 0 };
+  return { state, out: [], in: [], broken: [], hiddenCount: 0, hostGroup: { key: "", label: "" } };
 }
 function recordLinkIndexNormalizeAlbumPath(value) {
   let path = recordLinkIndexPath(value);
@@ -482,9 +489,13 @@ function recordLinkIndexRowSignature(row) {
 }
 function recordLinkIndexResultSignature(result) {
   try {
+    const hostGroup = result?.hostGroup && typeof result.hostGroup === "object"
+      ? [result.hostGroup.key || "", result.hostGroup.label || ""]
+      : ["", ""];
     return JSON.stringify({
       state: result?.state || "",
       hiddenCount: Number(result?.hiddenCount) || 0,
+      hostGroup,
       out: (Array.isArray(result?.out) ? result.out : []).map(recordLinkIndexRowSignature),
       in: (Array.isArray(result?.in) ? result.in : []).map(recordLinkIndexRowSignature),
       broken: (Array.isArray(result?.broken) ? result.broken : []).map(recordLinkIndexRowSignature),

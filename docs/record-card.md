@@ -138,25 +138,30 @@ Neighbour rows show the status emoji, the titled internal link (named
 “Links to …” or “Linked from …” for screen readers), a group chip only for a
 different walk group, `⇄` for mutual links, `×N` for visible mentions, and
 the newest stamp date as a short month-day (`Dec 8`), only in albums whose
-notes carry stamps. Lanes are labelled lists and every row is focusable.
-Outgoing rows offer a labelled `↧`
-jump to the first visible mention in the current record; incoming rows offer
-a clickable muted snippet from the source's newest visible mention that jumps
-to that source position. Jumps land in the leaf's current view mode, scrolled
-to the mention line, and never force Source mode; mod-click and middle-click
-open a new tab instead. Broken targets render dotted with
+notes carry stamps. The date comes from the newest visible body mention whose
+first-level note bullet starts with an italic `*YYYY-MM-DD HH:MM* — ` stamp;
+frontmatter and hidden mentions do not supply dates. Lanes are labelled lists
+and every row is focusable. Outgoing rows offer a labelled `↧` jump to the
+first visible mention in the current record. Incoming rows offer a clickable
+muted snippet from the source's newest dated visible body mention, or its last
+body mention in document order when none is stamped. Frontmatter links never
+supply snippets, and frontmatter-only rows show no snippet line. Clicking a
+snippet jumps to that source position. Jumps scroll to the mention line in
+Reading, Live Preview, or Source mode without changing the leaf's mode;
+mod-click and middle-click open a new tab instead. Broken targets render dotted with
 `· not in <Album title>` — the album's display title — and never create a
 note; a safe source-mention jump may still be offered.
 
 Hidden-only neighbours mount the cabinet but stay hidden until the
-session-only **Show hidden** toggle reveals them muted with an eye-slash;
+session-only **Show hidden** toggle reveals them muted with Obsidian's
+`eye-off` icon;
 the same toggle hides them again (`Hide hidden`). Mixed rows keep
 visible-only multiplicity. Show hidden changes presentation
 only — never frontmatter and never the index's data — and hidden source text
-is never a snippet. Snippets load lazily only after the cabinet opens, one
-cached read per source, and read failures keep the neighbour link with a
-quiet fallback. Closed cabinets read no bodies. Below 28rem of cabinet width
-the snippet and group chip shed first.
+is never a date or snippet. Dates and snippets load lazily only after the
+cabinet opens, with one cached read per body-bearing source. Read failures
+keep the neighbour link with a quiet snippet fallback. Closed cabinets read
+no bodies. Below 28rem of cabinet width the snippet and group chip shed first.
 
 Links is the record's only numbered extra: rung `1`, keycap `-1`, above
 Properties (`-0`). With Links mounted the details fold is not a ladder rung;

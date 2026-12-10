@@ -39,6 +39,8 @@ const {
   recordWalkRenderLines,
   recordWalkRequestSync,
   recordLinkIndexCreate,
+  recordLinkIndexPinnedSnapshotForTests,
+  recordLinkIndexResetForTests,
   recordLinkIndexRead,
   recordLinkIndexSnippet,
   recordLinkIndexCollectMentions,
@@ -288,7 +290,7 @@ function recordLinkWorld({ includeQuiet = false } = {}) {
     app, files, caches, reads,
     get bodyReads() { return bodyReads; },
     get fileScans() { return fileScans; },
-    fireMetadata(event, file) { fire(metadataHandlers, event, file); },
+    fireMetadata(event, ...args) { fire(metadataHandlers, event, ...args); },
     fireVault(event, file, oldPath) { fire(vaultHandlers, event, file, oldPath); },
     link,
   };
@@ -418,7 +420,8 @@ test("Record Link #hide subtrees use Obsidian parent line numbers and terminate 
       listItem(2, 1),
     ],
   };
-  assert.doesNotThrow(() => recordLinkIndexHiddenRanges(cyclic));
+  const cyclicRanges = recordLinkIndexHiddenRanges(cyclic);
+  assert.deepEqual(cyclicRanges, [{ start: 0, end: 2 }], "a cyclic parent chain hides the tagged root and its reachable children");
   const outOfRange = {
     tags: [{ tag: "#hide", position: { start: { line: 0, col: 0 }, end: { line: 0, col: 5 } } }],
     listItems: [listItem(0, 99), listItem(1, 0)],
@@ -445,16 +448,21 @@ test("Record Link row dates come from mention stamps, not created or date", () =
   cache.listItems.push(
     {
       task: "", parent: -1,
-      original: "*2026-12-08 09:15* — See [[eat/b#Notes]]",
       position: { start: { line: 4, col: 0 }, end: { line: 4, col: 40 } },
     },
     {
       task: "", parent: -1,
-      original: "*2026-12-07 07:00* — Also [[eat/c^block]]",
       position: { start: { line: 18, col: 0 }, end: { line: 18, col: 40 } },
     },
   );
   const index = recordLinkIndexCreate({ app: world.app });
+  const beforeText = recordLinkIndexRead(index, "eat/a.md");
+  assert.equal(beforeText.out.find((row) => row.path === "eat/b.md").newestDate, null,
+    "ListItemCache has no original text to supply a date");
+  const sourceText = Array.from({ length: 19 }, (_, line) => line === 4
+    ? "- *2026-12-08 09:15* — See [[eat/b#Notes]]"
+    : line === 18 ? "- *2026-12-07 07:00* — Also [[eat/c^block]]" : "plain text").join("\n");
+  world.fireMetadata("changed", world.files.get("eat/a.md"), sourceText);
   const a = recordLinkIndexRead(index, "eat/a.md");
   const out = new Map(a.out.map((row) => [row.path, row]));
   assert.equal(out.get("eat/b.md").newestDate, "2026-12-08");
@@ -485,13 +493,14 @@ test("Record Link resolved with no queued album paths does no work", () => {
 });
 
 test("Record Link pin keeps a subscribed snapshot through LRU eviction", () => {
+  recordLinkIndexResetForTests();
   const world = recordLinkWorld();
   const index = recordLinkIndexCreate({ app: world.app });
   recordLinkIndexRead(index, "eat/a.md");
   const release = index.subscribe("eat/a.md", () => {});
   world.files.set("scale.md", { path: "scale.md", extension: "md" });
   world.caches.set("scale.md", { frontmatter: { type: "[[album]]", title: "Scale" } });
-  for (let n = 0; n < 520; n += 1) {
+  for (let n = 0; n < 600; n += 1) {
     const path = "scale/r" + n + ".md";
     world.files.set(path, { path, extension: "md" });
     world.caches.set(path, {
@@ -506,7 +515,11 @@ test("Record Link pin keeps a subscribed snapshot through LRU eviction", () => {
   assert.equal(cold.state, "cold");
   assert.equal(cold.out.some((row) => row.path === "eat/b.md"), true,
     "a subscribed path keeps its last warm snapshot after the global LRU fills");
+  assert.equal(recordLinkIndexPinnedSnapshotForTests("eat/a.md"), true,
+    "the live subscription owns a pinned snapshot");
   assert.equal(release(), true);
+  assert.equal(recordLinkIndexPinnedSnapshotForTests("eat/a.md"), false,
+    "unsubscribing drops the pinned snapshot");
 });
 
 test("Record Link album indexing scales by one metadata pass per member and never reads bodies", () => {

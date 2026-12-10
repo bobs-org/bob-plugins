@@ -272,6 +272,57 @@ test("the foot assembles one ordered stack with accessible lazy, reusable provid
   H.propertyCardCabinetStateResetForTests();
 });
 
+test("the record Links ladder snapshot and -1 keycap come from the assembled card", () => {
+  const path = "Eat/a.md";
+  for (const withLinks of [true, false]) {
+    H.propertyCardCabinetStateResetForTests();
+    H.propertyCardCabinetProvidersResetForTests();
+    const doc = new Document();
+    const { card, foot } = makeCard(doc, path, false);
+    card.setAttribute("data-card-kind", "record");
+    const view = { file: { path }, dom: card };
+    const plugin = {};
+    let release = () => {};
+    if (withLinks) {
+      release = H.propertyCardRegisterCabinetProvider(plugin, "links", {
+        applies: ({ species }) => species === "record" ? { summary: "2 linked notes" } : null,
+        paintKey: () => "links-v1",
+        buildBody({ container }) { container.textContent = "Link rows"; },
+      });
+      H.propertyCardCabinetSetOpen(path, "links", true);
+    }
+    const stack = H.propertyCardCabinetsAssemble(card, path, foot.element, {
+      plugin, view, component: plugin, keyLive: true,
+      source: "type: record\n", frontmatter: { type: "record" },
+      repaint: () => true,
+    });
+    assert.ok(stack, "the record card assembled its cabinet stack");
+    const snapshot = H.propertyCardCabinetLadderSnapshot(view);
+    const linksPanel = stack.querySelectorAll("[data-cabinet-kind]")
+      .find((panel) => panel.getAttribute("data-cabinet-kind") === "links");
+    if (withLinks) {
+      assert.deepEqual(snapshot.rungs.map(({ kind, number }) => [kind, number]), [["links", 1]]);
+      assert.equal(linksPanel.querySelector(".bob-cabinet-keycap").textContent, "-1",
+        "the rendered Links rung carries its -1 keycap");
+      const plan = H.propertyCardCabinetLadderPlan(snapshot, null);
+      assert.equal(plan.action, "close");
+      assert.equal(plan.kind, "links");
+      assert.match(H.propertyCardCabinetPickFooterText(snapshot, plan), /\[-\] close Links/);
+      assert.match(H.propertyCardCabinetPickFooterText(snapshot, plan), /1 Links/);
+      assert.match(H.propertyCardCabinetPickAnnounceText(snapshot, plan), /Minus closes Links\./);
+      assert.match(H.propertyCardCabinetPickAnnounceText(snapshot, plan), /1 Links, open\./);
+    } else {
+      assert.deepEqual(snapshot.rungs, [], "a record without Links has no cabinet rung");
+      assert.equal(linksPanel, undefined);
+      assert.ok(!stack.querySelectorAll(".bob-cabinet-keycap").some((keycap) => keycap.textContent === "-1"),
+        "the -1 keycap is absent without the Links cabinet");
+    }
+    release();
+  }
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+});
+
 test("an assembled stack stamps data-cabinet-role on content, config, and Properties", async () => {
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetProvidersResetForTests();

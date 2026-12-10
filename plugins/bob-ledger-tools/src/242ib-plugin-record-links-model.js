@@ -8,6 +8,9 @@ const recordLinkIndexPluginControllers = new WeakMap();
 const recordLinkIndexWarmSnapshots = new Map();
 const recordLinkIndexPinnedSnapshots = new Map();
 const recordLinkIndexPinCounts = new Map();
+function recordLinkIndexPinnedSnapshotForTests(path) {
+  return recordLinkIndexPinnedSnapshots.has(recordLinkIndexPath(path));
+}
 function recordLinkIndexPath(value) {
   const raw = typeof value === "string" ? value : value && typeof value.path === "string" ? value.path : "";
   return String(raw || "").trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
@@ -357,12 +360,9 @@ function recordLinkIndexFirstLevelItem(items, line) {
     return null;
   }
 }
-function recordLinkIndexMentionDateFromCache(cache, line) {
+function recordLinkIndexMentionDateFromText(sourceText, line) {
   try {
-    const items = Array.isArray(cache?.listItems) ? cache.listItems : [];
-    const item = recordLinkIndexFirstLevelItem(items, line);
-    const text = typeof item?.original === "string" ? item.original : "";
-    return recordLinkIndexStampDate(text);
+    return recordLinkIndexMentionStamp(sourceText, { line, ch: 0 });
   } catch (_) {
     return null;
   }
@@ -377,7 +377,7 @@ function recordLinkIndexFrontmatterMentionPosition(item, cache) {
   } catch (_) {}
   return { line: 0, ch: 0, key: String(item?.key || "") };
 }
-function recordLinkIndexCollectMentions(path, cache, albumPath) {
+function recordLinkIndexCollectMentions(path, cache, albumPath, sourceText = "") {
   const mentions = [];
   try {
     const albumStem = recordLinkIndexStem(albumPath);
@@ -412,7 +412,7 @@ function recordLinkIndexCollectMentions(path, cache, albumPath) {
           target,
           position,
           hidden: recordLinkIndexLineHidden(position.line, hiddenRanges),
-          date: recordLinkIndexMentionDateFromCache(cache, position.line),
+          date: recordLinkIndexMentionDateFromText(sourceText, position.line),
           frontmatter: false,
         });
       }
@@ -424,6 +424,7 @@ function recordLinkIndexPositionClone(position) {
   const cloned = { line: Number(position?.line), ch: Number(position?.ch) };
   if (position && position.date) cloned.date = position.date;
   if (position && position.key) cloned.key = position.key;
+  if (position?.frontmatter === true) cloned.frontmatter = true;
   return cloned;
 }
 function recordLinkIndexHostGroupClone(value) {
@@ -480,8 +481,8 @@ function recordLinkIndexRowSignature(row) {
       Number(row.visibleCount) || 0,
       Number(row.hiddenCount) || 0,
       row.newestDate || null,
-      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || ""]),
-      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || ""]),
+      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || "", position.frontmatter === true]),
+      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || "", position.frontmatter === true]),
     ];
   } catch (_) {
     return [row && row.path];

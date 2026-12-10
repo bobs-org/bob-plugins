@@ -48,21 +48,22 @@ function recordLinkIndexMentionPosition(mention) {
   const position = mention?.position || {};
   const cloned = { line: Number(position.line), ch: Number(position.ch) };
   if (mention?.date) cloned.date = mention.date;
+  if (mention?.frontmatter === true) cloned.frontmatter = true;
   return cloned;
 }
-function recordLinkIndexNewestMentionDate(positions, hiddenPositions) {
+function recordLinkIndexNewestMentionDate(positions) {
   let newest = null;
   try {
-    for (const position of [...(Array.isArray(positions) ? positions : []), ...(Array.isArray(hiddenPositions) ? hiddenPositions : [])]) {
+    for (const position of Array.isArray(positions) ? positions : []) {
       const date = position && position.date;
       if (date && (!newest || date > newest)) newest = date;
     }
   } catch (_) {}
   return newest;
 }
-function recordLinkIndexSourceEdges(source, cache, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members) {
+function recordLinkIndexSourceEdges(source, cache, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members, sourceText = "") {
   const edges = new Map();
-  const mentions = recordLinkIndexCollectMentions(source, cache, albumPath);
+  const mentions = recordLinkIndexCollectMentions(source, cache, albumPath, sourceText);
   for (const mention of mentions) {
     const resolved = recordLinkIndexResolveMention(
       mention, source, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members,
@@ -222,6 +223,7 @@ function recordLinkIndexCreate(options = {}) {
   const states = new Map();
   const listeners = new Map();
   const pendingSources = new Set();
+  const sourceTexts = new Map();
   const ownedEvents = [];
   let disposed = false;
   const rememberEvent = (emitter, event, callback) => {
@@ -355,6 +357,7 @@ function recordLinkIndexCreate(options = {}) {
         }
         nextEdges.set(path, recordLinkIndexSourceEdges(
           path, cache, normalized, metadataCache, vault, resolvedLinks, metadataCache.unresolvedLinks || {}, members,
+          sourceTexts.get(path) || "",
         ));
       }
       prior.edgesBySource = nextEdges;
@@ -365,9 +368,10 @@ function recordLinkIndexCreate(options = {}) {
     notify(normalized, previous);
     return prior;
   };
-  const updateSource = (pathOrFile) => {
+  const updateSource = (pathOrFile, sourceText = null) => {
     const path = recordLinkIndexPath(pathOrFile);
     if (!path) return;
+    if (typeof sourceText === "string") sourceTexts.set(path, sourceText);
     pendingSources.delete(path);
     const identity = recordLinkIndexIdentity(pathOrFile, metadataCache, vault);
     const currentAlbum = identity?.albumPath || "";
@@ -414,6 +418,7 @@ function recordLinkIndexCreate(options = {}) {
       state.order = recordLinkIndexOrderMembers(state.members, state.albumFrontmatter);
       state.edgesBySource.set(path, recordLinkIndexSourceEdges(
         path, cache, albumPath, metadataCache, vault, metadataCache.resolvedLinks || {}, metadataCache.unresolvedLinks || {}, state.members,
+        sourceTexts.get(path) || "",
       ));
       recordLinkIndexProject(state);
       notify(albumPath, previous);
@@ -541,6 +546,11 @@ function recordLinkIndexCreate(options = {}) {
   const controller = {
     read,
     subscribe,
+    cacheSourceText: (path, sourceText) => {
+      if (typeof sourceText !== "string") return false;
+      updateSource(path, sourceText);
+      return true;
+    },
     dispose,
     refresh: (...args) => {
       try { return refreshResolved(...args); } catch (_) { return null; }
@@ -549,9 +559,9 @@ function recordLinkIndexCreate(options = {}) {
   };
   if (!vault || !metadataCache || typeof metadataCache.getFileCache !== "function"
     || typeof vault.getMarkdownFiles !== "function") return controller;
-  rememberEvent(metadataCache, "changed", (file) => {
+  rememberEvent(metadataCache, "changed", (file, data) => {
     queueSource(file);
-    updateSource(file);
+    updateSource(file, data);
   });
   rememberEvent(metadataCache, "resolved", (file) => refreshResolved(file));
   rememberEvent(metadataCache, "deleted", (file) => {

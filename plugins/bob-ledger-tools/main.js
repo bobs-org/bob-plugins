@@ -15955,8 +15955,11 @@ function linksWalkerFooterView(preview, options = {}) {
     const groupNone = preview.groupNone && typeof preview.groupNone === "object"
       ? preview.groupNone
       : null;
-    const recordNoun = String(walkDue.dueText || "").startsWith("Walk") ? "Walk" : "Links";
-    if (!prev && !next && !groupPrev && !groupNext && (walkDue.dueText === "Links" || walkDue.dueText === "Walk")) {
+    const recordNoun = preview.recordWalk?.album ? "Walk" : "Links";
+    const ringEmpty = !prev && !next && !groupPrev && !groupNext
+      && preview.recordWalk?.state !== "syncing"
+      && !(Number.isInteger(preview.recordWalk?.total) && preview.recordWalk.total > 0);
+    if (ringEmpty) {
       const emptyContext = linksWalkerFooterContextText(group, preview.route, preview.kind, preview.lane);
       const emptyNotices = [preview.stepNone?.message, groupNone?.message].filter(Boolean);
       const emptyMessage = [...new Set(emptyNotices)].join(" · ");
@@ -154593,8 +154596,7 @@ function cabinetLinksRowDigest(row) {
       Number(row.visibleCount) || 0,
       Number(row.hiddenCount) || 0,
       row.newestDate || null,
-      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || ""]),
-      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || ""]),
+      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || "", position.frontmatter === true]),
     ]);
   } catch (_) {
     return String((row && row.path) || "");
@@ -154746,18 +154748,27 @@ function cabinetLinksPaintKeyFor(plugin, path) {
 // dated mention from the index's per-mention stamp dates, else the last
 // mention in document order. Hidden subtree text is never a snippet;
 // hidden-only rows get no snippet read.
-function cabinetLinksNewestVisiblePosition(row) {
+function cabinetLinksNewestVisiblePosition(row, sourceText = "") {
   try {
-    const positions = Array.isArray(row.positions) ? row.positions : [];
+    const positions = (Array.isArray(row.positions) ? row.positions : [])
+      .filter((position) => position?.frontmatter !== true)
+      .slice()
+      .sort((left, right) => Number(left?.line) - Number(right?.line) || Number(left?.ch) - Number(right?.ch));
     if (!positions.length) return null;
     let newest = null;
+    let newestDate = "";
     for (const position of positions) {
-      const date = position && position.date;
+      const date = (sourceText && typeof recordLinkIndexMentionStamp === "function"
+        ? recordLinkIndexMentionStamp(sourceText, position)
+        : null) || (position && position.date);
       if (!date) continue;
-      if (!newest || date > newest.date) newest = position;
+      if (!newest || date > newestDate) {
+        newest = position;
+        newestDate = date;
+      }
     }
-    if (newest) return newest;
-    return positions[positions.length - 1] || positions[0] || null;
+    if (newest) return { ...newest, date: newestDate };
+    return positions[positions.length - 1] || null;
   } catch (_) {
     return null;
   }
@@ -154815,7 +154826,9 @@ function cabinetLinksEnsureSubscription(plugin, path) {
       entry.release = typeof recordLinkIndexSubscribe === "function"
         ? recordLinkIndexSubscribe(index, key, () => {
           try {
-            cabinetLinksBumpRevision(key);
+            const painted = cabinetLinksLastDigests.get(key);
+            const next = cabinetLinksProjectionFor(plugin, key)?.digest || "";
+            if (painted && painted !== next) cabinetLinksBumpRevision(key);
             cabinetLinksScheduleMountedReconcile(plugin);
           } catch (_) {}
         })
@@ -155149,6 +155162,22 @@ class BobLedgerToolsCabinetLinksMixin {
 // Shares one script scope with 241tg: session state, projection, and
 // subscription helpers live there; everything here is pure DOM work plus
 // vault.cachedRead snippet fills.
+let CabinetLinksObsidianSetIcon = null;
+try {
+  const obsidian = require("obsidian");
+  CabinetLinksObsidianSetIcon = typeof obsidian?.setIcon === "function" ? obsidian.setIcon : null;
+} catch (_) {}
+
+function cabinetLinksApplyIcon(element, name) {
+  try {
+    if (typeof CabinetLinksObsidianSetIcon !== "function") return false;
+    CabinetLinksObsidianSetIcon(element, name);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Sanitize a host path for use inside a DOM id.
 function cabinetLinksSanitizeId(value) {
   try {
@@ -155258,6 +155287,12 @@ function cabinetLinksRevealMention(plugin, targetPath, line, event) {
     const cursorLine = targetLine - 1;
     const focusAt = () => {
       try {
+        const view = leaf.view || null;
+        if (view && typeof view.setEphemeralState === "function") {
+          view.setEphemeralState({ line: cursorLine });
+        }
+      } catch (_) {}
+      try {
         const editor = leaf.view && leaf.view.editor ? leaf.view.editor : null;
         if (editor && typeof editor.setCursor === "function") {
           editor.setCursor({ line: cursorLine, ch: 0 });
@@ -155284,7 +155319,7 @@ function cabinetLinksRevealMention(plugin, targetPath, line, event) {
         ? plugin.app.vault.getAbstractFileByPath(path)
         : { path };
       if (leaf && typeof leaf.openFile === "function") {
-        return Promise.resolve(leaf.openFile(file)).then(focusAt, () => ({ ok: false }));
+        return Promise.resolve(leaf.openFile(file, { eState: { line: cursorLine } })).then(focusAt, () => ({ ok: false }));
       }
     } catch (_) {}
     return Promise.resolve({ ok: false });
@@ -155419,6 +155454,19 @@ function cabinetLinksRowLabel(row) {
   }
 }
 
+function cabinetLinksSnippetPosition(button, fallback) {
+  try {
+    const value = String(button?.getAttribute?.("data-links-snippet") || "");
+    const halves = value.split("\u0000");
+    const coords = String(halves[1] || "").split(":");
+    const line = Number(coords[0]);
+    const ch = Number(coords[1]);
+    return Number.isInteger(line) ? { line, ch: Number.isInteger(ch) ? ch : 0 } : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
 function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
   const li = doc.createElement("li");
   const hiddenOnly = (Number(row.visibleCount) || 0) <= 0;
@@ -155432,8 +155480,10 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
       try { eye.setAttribute("class", "bob-cabinet-links-hidden-mark"); } catch (_) {}
       try { eye.setAttribute("aria-hidden", "true"); } catch (_) {}
       try { eye.setAttribute("title", "Hidden"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(eye, "⊘");
-      else eye.textContent = "⊘";
+      if (!cabinetLinksApplyIcon(eye, "eye-off")) {
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(eye, "⊘");
+        else eye.textContent = "⊘";
+      }
       li.appendChild(eye);
     } catch (_) {}
   }
@@ -155497,10 +155547,14 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
     } catch (_) {}
   }
   const newestLabel = cabinetLinksFormatDate(row.newestDate);
-  if (newestLabel) {
+  const mentionSourcePath = lane === "out" ? hostPath : row.path;
+  if (newestLabel || (Array.isArray(row.positions) && row.positions.some((position) => position?.frontmatter !== true))) {
     try {
       const date = doc.createElement("span");
       try { date.setAttribute("class", "bob-cabinet-links-date"); } catch (_) {}
+      try { date.setAttribute("data-links-date-source", mentionSourcePath); } catch (_) {}
+      try { date.setAttribute("data-links-date-row", row.path); } catch (_) {}
+      try { date.setAttribute("data-links-date-lane", lane); } catch (_) {}
       if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, newestLabel);
       else date.textContent = newestLabel;
       li.appendChild(date);
@@ -155538,7 +155592,7 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
       } catch (_) {}
     }
   } else {
-    const position = cabinetLinksNewestVisiblePosition(row);
+      const position = cabinetLinksNewestVisiblePosition(row);
     if (position && Number.isInteger(position.line)) {
       try {
         const snippet = doc.createElement("button");
@@ -155554,14 +155608,16 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
           snippet.addEventListener("click", (event) => {
             try { event?.preventDefault?.(); } catch (_) {}
             try { event?.stopPropagation?.(); } catch (_) {}
-            const line = Number(position.line) + 1;
+            const current = cabinetLinksSnippetPosition(snippet, position);
+            const line = Number(current?.line) + 1;
             void cabinetLinksRevealMention(plugin, row.path, line, event);
           });
           snippet.addEventListener("auxclick", (event) => {
             try {
               if (event && Number(event.button) === 1) {
                 try { event?.preventDefault?.(); } catch (_) {}
-                const line = Number(position.line) + 1;
+                const current = cabinetLinksSnippetPosition(snippet, position);
+                const line = Number(current?.line) + 1;
                 void cabinetLinksRevealMention(plugin, row.path, line, event);
               }
             } catch (_) {}
@@ -155655,41 +155711,75 @@ function cabinetLinksFillSnippets(plugin, options = {}) {
     const generation = cabinetLinksRevisionFor(path);
     const readsBySource = new Map();
     const buttons = Array.from(container.querySelectorAll?.("[data-links-snippet]") || []);
-    const pending = [];
-    for (const button of buttons) {
-      try {
-        const key = button.getAttribute?.("data-links-snippet") || "";
-        const parts = String(key).split("\u0000");
-        const sourcePath = parts[0] || "";
-        const halves = String(parts[1] || "").split(":");
-        const position = { line: Number(halves[0]), ch: Number(halves[1]) };
-        if (!sourcePath || !Number.isInteger(position.line)) continue;
-        if (!readsBySource.has(sourcePath)) {
-          readsBySource.set(sourcePath, cabinetLinksReadSource(plugin, sourcePath));
-        }
-        pending.push({ button, sourcePath, position });
-      } catch (_) {}
+    const dates = Array.from(container.querySelectorAll?.("[data-links-date-source]") || []);
+    const rowsBySource = new Map();
+    const addRows = (rows, lane) => {
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!(Array.isArray(row.positions) ? row.positions : []).some((position) => position?.frontmatter !== true)) continue;
+        const key = lane === "out" ? path : row.path;
+        const entries = rowsBySource.get(key) || [];
+        entries.push({ lane, row });
+        rowsBySource.set(key, entries);
+      }
+    };
+    addRows(projection.out, "out");
+    addRows(projection.in, "in");
+    const sourcePaths = new Set();
+    for (const element of dates) {
+      const sourcePath = String(element.getAttribute?.("data-links-date-source") || "");
+      if (sourcePath) sourcePaths.add(sourcePath);
     }
-    for (const item of pending) {
+    for (const button of buttons) {
+      const key = String(button.getAttribute?.("data-links-snippet") || "");
+      const sourcePath = key.split("\u0000")[0] || "";
+      if (sourcePath) sourcePaths.add(sourcePath);
+    }
+    for (const sourcePath of sourcePaths) {
+      if (!readsBySource.has(sourcePath)) readsBySource.set(sourcePath, cabinetLinksReadSource(plugin, sourcePath));
       try {
-        Promise.resolve(readsBySource.get(item.sourcePath)).then((sourceText) => {
-        let text = "";
-        try {
-          if (typeof recordLinkIndexSnippet === "function") {
-            text = recordLinkIndexSnippet(sourceText, item.position) || "";
+        Promise.resolve(readsBySource.get(sourcePath)).then((sourceText) => {
+          if (cabinetLinksRevisionFor(path) !== generation) return;
+          for (const entry of rowsBySource.get(sourcePath) || []) {
+            const dated = (Array.isArray(entry.row.positions) ? entry.row.positions : [])
+              .filter((position) => position?.frontmatter !== true)
+              .map((position) => typeof recordLinkIndexMentionStamp === "function"
+                ? recordLinkIndexMentionStamp(sourceText, position)
+                : null)
+              .filter(Boolean)
+              .sort();
+            const dateValue = dated[dated.length - 1] || "";
+            const dateLabel = cabinetLinksFormatDate(dateValue);
+            for (const date of dates) {
+              if (date.getAttribute?.("data-links-date-source") !== sourcePath
+                || date.getAttribute?.("data-links-date-row") !== entry.row.path
+                || date.getAttribute?.("data-links-date-lane") !== entry.lane
+                || !date.isConnected) continue;
+              if (dateLabel) {
+                if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, dateLabel);
+                else date.textContent = dateLabel;
+              } else if (typeof date.remove === "function") date.remove();
+              else date.textContent = "";
+            }
           }
-        } catch (_) {
-          text = "";
-        }
-          try {
-            if (cabinetLinksRevisionFor(path) !== generation) return;
-            if (!item.button.isConnected) return;
-            if (typeof propertyCardCabinetSetText === "function") {
-              propertyCardCabinetSetText(item.button, text || "Open source mention");
-            } else item.button.textContent = text || "Open source mention";
-            item.button.classList?.remove?.("is-loading");
-            if (!text) item.button.classList?.add?.("is-quiet");
-          } catch (_) {}
+          for (const button of buttons) {
+            const key = String(button.getAttribute?.("data-links-snippet") || "");
+            if (key.split("\u0000")[0] !== sourcePath || !button.isConnected) continue;
+            const row = (Array.isArray(projection.in) ? projection.in : []).find((item) => item.path === sourcePath);
+            const position = row && cabinetLinksNewestVisiblePosition(row, sourceText);
+            if (!position) {
+              button.remove?.();
+              continue;
+            }
+            try { button.setAttribute("data-links-snippet", `${sourcePath}\u0000${position.line}:${position.ch}`); } catch (_) {}
+            let text = "";
+            try {
+              if (typeof recordLinkIndexSnippet === "function") text = recordLinkIndexSnippet(sourceText, position) || "";
+            } catch (_) {}
+            if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(button, text || "Open source mention");
+            else button.textContent = text || "Open source mention";
+            button.classList?.remove?.("is-loading");
+            if (!text) button.classList?.add?.("is-quiet");
+          }
         });
       } catch (_) {}
     }
@@ -172116,6 +172206,9 @@ const recordLinkIndexPluginControllers = new WeakMap();
 const recordLinkIndexWarmSnapshots = new Map();
 const recordLinkIndexPinnedSnapshots = new Map();
 const recordLinkIndexPinCounts = new Map();
+function recordLinkIndexPinnedSnapshotForTests(path) {
+  return recordLinkIndexPinnedSnapshots.has(recordLinkIndexPath(path));
+}
 function recordLinkIndexPath(value) {
   const raw = typeof value === "string" ? value : value && typeof value.path === "string" ? value.path : "";
   return String(raw || "").trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
@@ -172465,12 +172558,9 @@ function recordLinkIndexFirstLevelItem(items, line) {
     return null;
   }
 }
-function recordLinkIndexMentionDateFromCache(cache, line) {
+function recordLinkIndexMentionDateFromText(sourceText, line) {
   try {
-    const items = Array.isArray(cache?.listItems) ? cache.listItems : [];
-    const item = recordLinkIndexFirstLevelItem(items, line);
-    const text = typeof item?.original === "string" ? item.original : "";
-    return recordLinkIndexStampDate(text);
+    return recordLinkIndexMentionStamp(sourceText, { line, ch: 0 });
   } catch (_) {
     return null;
   }
@@ -172485,7 +172575,7 @@ function recordLinkIndexFrontmatterMentionPosition(item, cache) {
   } catch (_) {}
   return { line: 0, ch: 0, key: String(item?.key || "") };
 }
-function recordLinkIndexCollectMentions(path, cache, albumPath) {
+function recordLinkIndexCollectMentions(path, cache, albumPath, sourceText = "") {
   const mentions = [];
   try {
     const albumStem = recordLinkIndexStem(albumPath);
@@ -172520,7 +172610,7 @@ function recordLinkIndexCollectMentions(path, cache, albumPath) {
           target,
           position,
           hidden: recordLinkIndexLineHidden(position.line, hiddenRanges),
-          date: recordLinkIndexMentionDateFromCache(cache, position.line),
+          date: recordLinkIndexMentionDateFromText(sourceText, position.line),
           frontmatter: false,
         });
       }
@@ -172532,6 +172622,7 @@ function recordLinkIndexPositionClone(position) {
   const cloned = { line: Number(position?.line), ch: Number(position?.ch) };
   if (position && position.date) cloned.date = position.date;
   if (position && position.key) cloned.key = position.key;
+  if (position?.frontmatter === true) cloned.frontmatter = true;
   return cloned;
 }
 function recordLinkIndexHostGroupClone(value) {
@@ -172588,8 +172679,8 @@ function recordLinkIndexRowSignature(row) {
       Number(row.visibleCount) || 0,
       Number(row.hiddenCount) || 0,
       row.newestDate || null,
-      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || ""]),
-      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || ""]),
+      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || "", position.frontmatter === true]),
+      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || "", position.frontmatter === true]),
     ];
   } catch (_) {
     return [row && row.path];
@@ -172789,21 +172880,22 @@ function recordLinkIndexMentionPosition(mention) {
   const position = mention?.position || {};
   const cloned = { line: Number(position.line), ch: Number(position.ch) };
   if (mention?.date) cloned.date = mention.date;
+  if (mention?.frontmatter === true) cloned.frontmatter = true;
   return cloned;
 }
-function recordLinkIndexNewestMentionDate(positions, hiddenPositions) {
+function recordLinkIndexNewestMentionDate(positions) {
   let newest = null;
   try {
-    for (const position of [...(Array.isArray(positions) ? positions : []), ...(Array.isArray(hiddenPositions) ? hiddenPositions : [])]) {
+    for (const position of Array.isArray(positions) ? positions : []) {
       const date = position && position.date;
       if (date && (!newest || date > newest)) newest = date;
     }
   } catch (_) {}
   return newest;
 }
-function recordLinkIndexSourceEdges(source, cache, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members) {
+function recordLinkIndexSourceEdges(source, cache, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members, sourceText = "") {
   const edges = new Map();
-  const mentions = recordLinkIndexCollectMentions(source, cache, albumPath);
+  const mentions = recordLinkIndexCollectMentions(source, cache, albumPath, sourceText);
   for (const mention of mentions) {
     const resolved = recordLinkIndexResolveMention(
       mention, source, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members,
@@ -172963,6 +173055,7 @@ function recordLinkIndexCreate(options = {}) {
   const states = new Map();
   const listeners = new Map();
   const pendingSources = new Set();
+  const sourceTexts = new Map();
   const ownedEvents = [];
   let disposed = false;
   const rememberEvent = (emitter, event, callback) => {
@@ -173096,6 +173189,7 @@ function recordLinkIndexCreate(options = {}) {
         }
         nextEdges.set(path, recordLinkIndexSourceEdges(
           path, cache, normalized, metadataCache, vault, resolvedLinks, metadataCache.unresolvedLinks || {}, members,
+          sourceTexts.get(path) || "",
         ));
       }
       prior.edgesBySource = nextEdges;
@@ -173106,9 +173200,10 @@ function recordLinkIndexCreate(options = {}) {
     notify(normalized, previous);
     return prior;
   };
-  const updateSource = (pathOrFile) => {
+  const updateSource = (pathOrFile, sourceText = null) => {
     const path = recordLinkIndexPath(pathOrFile);
     if (!path) return;
+    if (typeof sourceText === "string") sourceTexts.set(path, sourceText);
     pendingSources.delete(path);
     const identity = recordLinkIndexIdentity(pathOrFile, metadataCache, vault);
     const currentAlbum = identity?.albumPath || "";
@@ -173155,6 +173250,7 @@ function recordLinkIndexCreate(options = {}) {
       state.order = recordLinkIndexOrderMembers(state.members, state.albumFrontmatter);
       state.edgesBySource.set(path, recordLinkIndexSourceEdges(
         path, cache, albumPath, metadataCache, vault, metadataCache.resolvedLinks || {}, metadataCache.unresolvedLinks || {}, state.members,
+        sourceTexts.get(path) || "",
       ));
       recordLinkIndexProject(state);
       notify(albumPath, previous);
@@ -173282,6 +173378,11 @@ function recordLinkIndexCreate(options = {}) {
   const controller = {
     read,
     subscribe,
+    cacheSourceText: (path, sourceText) => {
+      if (typeof sourceText !== "string") return false;
+      updateSource(path, sourceText);
+      return true;
+    },
     dispose,
     refresh: (...args) => {
       try { return refreshResolved(...args); } catch (_) { return null; }
@@ -173290,9 +173391,9 @@ function recordLinkIndexCreate(options = {}) {
   };
   if (!vault || !metadataCache || typeof metadataCache.getFileCache !== "function"
     || typeof vault.getMarkdownFiles !== "function") return controller;
-  rememberEvent(metadataCache, "changed", (file) => {
+  rememberEvent(metadataCache, "changed", (file, data) => {
     queueSource(file);
-    updateSource(file);
+    updateSource(file, data);
   });
   rememberEvent(metadataCache, "resolved", (file) => refreshResolved(file));
   rememberEvent(metadataCache, "deleted", (file) => {
@@ -267093,6 +267194,7 @@ try {
       recordLinkIndexSubscribe,
       recordLinkIndexReleasePlugin,
       recordLinkIndexResetForTests,
+      recordLinkIndexPinnedSnapshotForTests,
       recordLinkIndexSnippet,
       recordLinkIndexCollectMentions,
       recordLinkIndexHiddenRanges,

@@ -6,6 +6,7 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
+const appliedIcons = [];
 
 const originalLoad = Module._load;
 Module._load = function loadWithObsidianStubs(request, parent, isMain) {
@@ -16,6 +17,10 @@ Module._load = function loadWithObsidianStubs(request, parent, isMain) {
       Platform: { isDesktopApp: true },
       Plugin: class {},
       normalizePath: (value) => value,
+      setIcon(element, name) {
+        appliedIcons.push(name);
+        element?.setAttribute?.("data-icon", name);
+      },
     };
   }
   if (request === "@codemirror/state") return { Prec: { highest: (value) => value } };
@@ -50,9 +55,6 @@ const {
   cabinetLinksAlbumTitle,
   cabinetLinksGroupChipVisible,
   cabinetLinksRevealMention,
-  propertyCardCabinetPickFooterText,
-  propertyCardCabinetPickAnnounceText,
-  propertyCardCabinetLadderPlan,
   propertyCardCabinetNumbering,
   propertyCardCabinetIsOpen,
   propertyCardCabinetSetOpen,
@@ -109,14 +111,16 @@ function linksWorld() {
       link("eat/b", 4, 2),
       link("eat/b", 5, 2),
       link("eat/c", 6, 0),
-      link("eat/d", 9, 6),
+      link("eat/d", 10, 6),
+      link("eat/b", 9, 9),
       link("eat/missing", 12, 2),
     ],
     tags: [{ tag: "#hide", position: { start: { line: 7, col: 4 }, end: { line: 7, col: 9 } } }],
     listItems: [
-      { task: "", parent: -1, position: { start: { line: 7, col: 0 }, end: { line: 9, col: 16 } } },
+      { task: "", parent: -1, position: { start: { line: 7, col: 0 }, end: { line: 10, col: 16 } } },
       { task: "", parent: 7, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 18 } } },
       { task: "", parent: 7, position: { start: { line: 9, col: 2 }, end: { line: 9, col: 18 } } },
+      { task: "", parent: 7, position: { start: { line: 10, col: 2 }, end: { line: 10, col: 18 } } },
     ],
     sections: [{ type: "paragraph", position: { start: { line: 0, col: 0 }, end: { line: 0, col: walkA[2].position.end.col } } }],
   });
@@ -131,11 +135,12 @@ function linksWorld() {
     "- **2026-12-01 08:30** See [[eat/b|Bravo]] and keep snake_case.",
     "- plain line",
     "- plain line",
-    "- cross ref [[eat/b]] here",
-    "- second [[eat/b]] mention",
+    "- *2026-12-08 09:15* — cross ref [[eat/b]] here",
+    "- *2026-12-09 07:00* — second b mention [[eat/b]]",
     "- plain line",
     "- hidden root #hide",
     "  - hidden [[eat/c]] mention",
+    "  - hidden [[eat/b]] mention",
     "  - hidden [[eat/d]] mention",
     "- plain line",
     "- plain line",
@@ -179,7 +184,7 @@ function linksWorld() {
     app: { vault, metadataCache },
     files, caches, reads, sources,
     get bodyReads() { return bodyReads; },
-    fireMetadata: (event, file) => fire(metaHandlers, event, file),
+    fireMetadata: (event, ...args) => fire(metaHandlers, event, ...args),
     setCache: (path, spec) => caches.set(path, spec),
   };
 }
@@ -448,9 +453,11 @@ test("a mounted warm-empty host gains its inbound link when the source changes",
     "multiplicity follows the source edit");
 });
 
-test("closed cabinets read no bodies; open ones read each source once and fill snippets", async () => {
+test("closed cabinets read no bodies; open ones read each body source once for dates and snippets", async () => {
   resetAll();
   const world = linksWorld();
+  world.caches.get("eat/a.md").frontmatterLinks.push({ link: "eat/b", key: "related" });
+  world.caches.get("eat/c.md").frontmatterLinks.push({ link: "eat/b", key: "related" });
   const plugin = { app: world.app, recordSheetOpenSource: () => {} };
   const readsBefore = world.bodyReads;
   cabinetLinksProjectionFor(plugin, "eat/b.md");
@@ -465,13 +472,69 @@ test("closed cabinets read no bodies; open ones read each source once and fill s
   await flush();
   const snippets = container.querySelectorAll("[data-links-snippet]");
   assert.ok(snippets.length > 0, "incoming rows carry snippet buttons");
-  assert.equal(world.bodyReads, readsBefore + 1, "one cached read per source per open generation");
+  assert.equal(world.bodyReads, readsBefore + 2, "the outgoing host and body-bearing incoming source are each read once");
   for (const button of snippets) {
     assert.notEqual(button.textContent, "…", "late reads fill the reserved snippet line");
     assert.equal(button.classList.contains("is-loading"), false);
   }
   assert.match(container.textContent, /second b mention/, "snippet text strips stamps and Markdown");
+  assert.match(container.textContent, /Dec 9/, "the newest visible mention stamp supplies the row date");
+  assert.equal(snippets.some((button) => String(button.getAttribute("data-links-snippet")).startsWith("eat/c.md\u0000")), false,
+    "a frontmatter-only incoming row has no snippet button");
+  assert.doesNotMatch(container.textContent, /Open source mention/, "frontmatter-only mentions never show the placeholder");
   void projection;
+});
+
+test("a hidden-only record notice keeps the painted rows and lets an in-flight snippet finish", async () => {
+  resetAll();
+  const world = linksWorld();
+  const plugin = pluginFor(world);
+  const doc = fakeDoc();
+  const root = fakeRoot(doc);
+  const stack = doc.createElement("div");
+  const container = doc.createElement("div");
+  root.appendChild(stack);
+  stack.appendChild(container);
+  const view = { file: { path: "eat/b.md" }, dom: root };
+  let repaints = 0;
+  propertyCardCabinetRegisterMount(plugin, view, "eat/b.md", stack, () => { repaints += 1; return true; });
+  cabinetLinksEnsureSubscription(plugin, "eat/b.md");
+  assert.equal(cabinetLinksHandleBuilt(plugin), 1, "the first subscribed paint records its actual row digest");
+  repaints = 0;
+  world.fireMetadata("changed", world.files.get("eat/a.md"), world.sources.get("eat/a.md"));
+  await flush();
+  cabinetLinksHandleBuilt(plugin);
+  repaints = 0;
+  const focus = doc.createElement("button");
+  doc.activeElement = focus;
+  let finishSource;
+  let delayedReads = 0;
+  const originalCachedRead = world.app.vault.cachedRead;
+  world.app.vault.cachedRead = async (file) => {
+    if (file?.path === "eat/a.md") {
+      delayedReads += 1;
+      return new Promise((resolve) => { finishSource = resolve; });
+    }
+    return originalCachedRead(file);
+  };
+  cabinetLinksBuildBody(plugin, { doc, container, path: "eat/b.md", view, component: null, readingScope: null });
+  await flush();
+  const readsWithPendingBody = world.bodyReads + delayedReads;
+  assert.equal(typeof finishSource, "function", "the visible inbound snippet is waiting on its source read");
+
+  const hiddenEdit = world.sources.get("eat/a.md").split("\n");
+  hiddenEdit[7] = "- *2026-12-10 10:00* — hidden root #hide";
+  world.fireMetadata("changed", world.files.get("eat/a.md"), hiddenEdit.join("\n"));
+  await flush();
+  assert.equal(repaints, 0, "a hidden-only stamp change does not rebuild the painted rows");
+  assert.equal(world.bodyReads + delayedReads, readsWithPendingBody, "the notification starts no new cachedRead");
+  assert.equal(doc.activeElement, focus, "the open card keeps focus");
+
+  finishSource(world.sources.get("eat/a.md"));
+  await flush();
+  const snippets = container.querySelectorAll("[data-links-snippet]");
+  assert.ok(snippets.some((button) => /second b mention/.test(button.textContent)),
+    "the pending visible snippet completes after the hidden-only notification");
 });
 
 test("late reads after detach paint nothing and failures keep the link", async () => {
@@ -591,12 +654,14 @@ test("paint key is content-only: unrelated edits and empty resolved events neith
   assert.deepEqual(repaints, [], "no repaint request for unchanged rows");
 });
 
-test("newest visible mention prefers the newest stamp date, else the last mention", () => {
+test("newest visible mention prefers the newest body stamp, else document order", () => {
   assert.deepEqual(cabinetLinksNewestVisiblePosition({ positions: [] }), null);
   assert.deepEqual(
-    cabinetLinksNewestVisiblePosition({ positions: [{ line: 4, ch: 2 }, { line: 5, ch: 2 }] }),
+    cabinetLinksNewestVisiblePosition({ positions: [
+      { line: 5, ch: 2 }, { line: 4, ch: 2 }, { line: 0, ch: 0, frontmatter: true },
+    ] }),
     { line: 5, ch: 2 },
-    "undated mentions fall back to the last in document order",
+    "undated body mentions fall back to the last in document order and skip frontmatter",
   );
   assert.deepEqual(
     cabinetLinksNewestVisiblePosition({
@@ -604,10 +669,18 @@ test("newest visible mention prefers the newest stamp date, else the last mentio
         { line: 4, ch: 2, date: "2026-12-08" },
         { line: 5, ch: 2, date: "2026-12-01" },
         { line: 6, ch: 0 },
+        { line: 0, ch: 0, date: "2026-12-31", frontmatter: true },
       ],
     }),
     { line: 4, ch: 2, date: "2026-12-08" },
     "the newest dated mention wins over document order",
+  );
+  assert.deepEqual(
+    cabinetLinksNewestVisiblePosition({ positions: [
+      { line: 4, ch: 2 }, { line: 5, ch: 2 },
+    ] }, ["## Notes", "- plain", "- plain", "- plain", "- *2026-12-01 08:00* — older", "- *2026-12-08 08:00* — newest"].join("\n")),
+    { line: 5, ch: 2, date: "2026-12-08" },
+    "source note text supplies real mention dates without cache.original",
   );
 });
 
@@ -685,7 +758,7 @@ test("lanes are labelled lists, rows are focusable, and titles name their direct
   assert.ok(inLinks.some((name) => /^Linked from /.test(name)), "incoming titles name their direction");
 });
 
-test("Show hidden is a two-way toggle and revealed rows carry an eye-slash", () => {
+test("Show hidden is a two-way toggle and revealed rows use Obsidian eye-off", () => {
   resetAll();
   const world = linksWorld();
   const plugin = pluginFor(world);
@@ -710,7 +783,10 @@ test("Show hidden is a two-way toggle and revealed rows carry an eye-slash", () 
   const hidden = container2.querySelectorAll('[data-links-hidden="true"]');
   assert.equal(hidden.length, 1, "the hidden-only row reveals");
   assert.ok(hidden[0].classList.contains("is-hidden"), "revealed rows stay muted");
-  assert.equal(container2.querySelectorAll(".bob-cabinet-links-hidden-mark").length, 1, "an eye-slash marks hidden rows");
+  const marks = container2.querySelectorAll(".bob-cabinet-links-hidden-mark");
+  assert.equal(marks.length, 1, "the hidden row carries its marker");
+  assert.equal(marks[0].getAttribute("data-icon"), "eye-off", "setIcon receives Obsidian's eye-off icon name");
+  assert.ok(appliedIcons.includes("eye-off"));
   cabinetLinksSetReveal("eat/a.md", false);
   assert.equal(cabinetLinksProjectionFor(plugin, "eat/a.md").in.length, 1, "hiding again restores the lanes");
 });
@@ -718,17 +794,23 @@ test("Show hidden is a two-way toggle and revealed rows carry an eye-slash", () 
 test("broken rows name the album title and jumps keep the leaf view mode", async () => {
   resetAll();
   const world = linksWorld();
-  const cursors = [];
+  world.caches.get("eat.md").frontmatter.title = "Restaurants";
+  const ephemeralStates = [];
+  const openStates = [];
   const openedTabs = [];
   const openedFiles = [];
-  const editor = {
-    setCursor: (pos) => cursors.push(pos),
-    scrollIntoView: () => {},
-    focus: () => {},
-  };
   const leaf = {
-    view: { file: { path: "eat/a.md" }, editor },
-    openFile: async (file) => { openedFiles.push(file && file.path); leaf.view.file = file; return {}; },
+    view: {
+      file: { path: "eat/a.md" },
+      getMode: () => "preview",
+      setEphemeralState: (state) => ephemeralStates.push(state),
+    },
+    openFile: async (file, state) => {
+      openedFiles.push(file && file.path);
+      openStates.push(state);
+      leaf.view.file = file;
+      return {};
+    },
   };
   const workspace = {
     getLeavesOfType: () => [leaf],
@@ -738,16 +820,18 @@ test("broken rows name the album title and jumps keep the leaf view mode", async
     openLinkText: async (linktext, sourcePath, pane) => { openedTabs.push([linktext, sourcePath, pane]); return {}; },
   };
   const plugin = { app: { vault: world.app.vault, metadataCache: world.app.metadataCache, workspace } };
-  assert.equal(cabinetLinksAlbumTitle(plugin, "eat/a.md"), "Eat",
+  assert.equal(cabinetLinksAlbumTitle(plugin, "eat/a.md"), "Restaurants",
     "broken rows name the album display title, not the folder name");
   const same = await cabinetLinksRevealMention(plugin, "eat/a.md", 5, {});
   assert.equal(same.ok, true, "same-file jumps land");
   assert.deepEqual(openedFiles, [], "same-file jumps never reopen the file");
-  assert.deepEqual(cursors, [{ line: 4, ch: 0 }], "the cursor lands on the mention line");
+  assert.deepEqual(ephemeralStates, [{ line: 4 }], "same-file Reading jumps use the view-neutral line state");
   const other = await cabinetLinksRevealMention(plugin, "eat/b.md", 5, {});
   assert.equal(other.ok, true);
   assert.deepEqual(openedFiles, ["eat/b.md"], "other-file jumps open without forcing Source mode");
-  assert.deepEqual(cursors, [{ line: 4, ch: 0 }, { line: 4, ch: 0 }]);
+  assert.deepEqual(openStates, [{ eState: { line: 4 } }], "openFile receives the Reading-mode scroll line");
+  assert.deepEqual(ephemeralStates, [{ line: 4 }, { line: 4 }]);
+  assert.equal(leaf.view.getMode(), "preview", "jumping preserves Reading mode");
   const modded = await cabinetLinksRevealMention(plugin, "eat/b.md", 5, { ctrlKey: true });
   assert.equal(modded.tab, true, "mod-click still opens a new tab");
   assert.deepEqual(openedTabs, [["eat/b", "eat/b.md", true]]);
@@ -765,33 +849,4 @@ test("record fallback empty state reads Walk while other notes keep Links", () =
   assert.match(recordEmpty.ariaLabel, /Walk · no previous or next links in this note/);
   const plainEmpty = linksWalkerFooterView({ ok: true, prev: null, next: null });
   assert.match(plainEmpty.tooltip, /⇄ Links · no ‹ \/ › links in this note/, "non-records keep Links");
-});
-
-test("record ladder names -1 Links with Links and details-only without", () => {
-  const withLinks = {
-    path: "eat/a.md",
-    properties: { open: false },
-    rungs: [{ kind: "links", number: 1, noun: "Links", open: true }],
-    rungSource: "cabinets",
-  };
-  const plan = propertyCardCabinetLadderPlan(withLinks, null);
-  assert.equal(plan.action, "close");
-  assert.equal(plan.kind, "links");
-  assert.equal(plan.number, 1, "Links is rung 1, keyed -1");
-  const text = propertyCardCabinetPickFooterText(withLinks, plan);
-  assert.match(text, /\[-\] close Links/, "the - pick preview names the Links close");
-  assert.match(text, /1 Links/, "the -1 keycap rides the Links chip");
-  const announce = propertyCardCabinetPickAnnounceText(withLinks, plan);
-  assert.match(announce, /Minus closes Links\./, "the screen-reader announcement names the action");
-  assert.match(announce, /1 Links, open\./);
-  const without = {
-    path: "quiet/only.md",
-    properties: { open: false },
-    rungs: [{ kind: "details", number: null, noun: "details", open: false }],
-    rungSource: "details",
-  };
-  const detailsPlan = propertyCardCabinetLadderPlan(without, null);
-  assert.equal(detailsPlan.action, "open");
-  assert.equal(detailsPlan.kind, "details", "the details fold is the lone -- rung with no cabinet");
-  assert.match(propertyCardCabinetPickFooterText(without, detailsPlan), /\[-] open details/);
 });

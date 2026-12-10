@@ -8,6 +8,7 @@ try {
       recordLinkIndexSubscribe,
       recordLinkIndexReleasePlugin,
       recordLinkIndexResetForTests,
+      recordLinkIndexPinnedSnapshotForTests,
       recordLinkIndexSnippet,
       recordLinkIndexCollectMentions,
       recordLinkIndexHiddenRanges,

@@ -342,8 +342,11 @@ function linksWalkerFooterView(preview, options = {}) {
     const groupNone = preview.groupNone && typeof preview.groupNone === "object"
       ? preview.groupNone
       : null;
-    const recordNoun = String(walkDue.dueText || "").startsWith("Walk") ? "Walk" : "Links";
-    if (!prev && !next && !groupPrev && !groupNext && (walkDue.dueText === "Links" || walkDue.dueText === "Walk")) {
+    const recordNoun = preview.recordWalk?.album ? "Walk" : "Links";
+    const ringEmpty = !prev && !next && !groupPrev && !groupNext
+      && preview.recordWalk?.state !== "syncing"
+      && !(Number.isInteger(preview.recordWalk?.total) && preview.recordWalk.total > 0);
+    if (ringEmpty) {
       const emptyContext = linksWalkerFooterContextText(group, preview.route, preview.kind, preview.lane);
       const emptyNotices = [preview.stepNone?.message, groupNone?.message].filter(Boolean);
       const emptyMessage = [...new Set(emptyNotices)].join(" · ");

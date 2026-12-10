@@ -111,8 +111,7 @@ function cabinetLinksRowDigest(row) {
       Number(row.visibleCount) || 0,
       Number(row.hiddenCount) || 0,
       row.newestDate || null,
-      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || ""]),
-      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || ""]),
+      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || "", position.frontmatter === true]),
     ]);
   } catch (_) {
     return String((row && row.path) || "");
@@ -264,18 +263,27 @@ function cabinetLinksPaintKeyFor(plugin, path) {
 // dated mention from the index's per-mention stamp dates, else the last
 // mention in document order. Hidden subtree text is never a snippet;
 // hidden-only rows get no snippet read.
-function cabinetLinksNewestVisiblePosition(row) {
+function cabinetLinksNewestVisiblePosition(row, sourceText = "") {
   try {
-    const positions = Array.isArray(row.positions) ? row.positions : [];
+    const positions = (Array.isArray(row.positions) ? row.positions : [])
+      .filter((position) => position?.frontmatter !== true)
+      .slice()
+      .sort((left, right) => Number(left?.line) - Number(right?.line) || Number(left?.ch) - Number(right?.ch));
     if (!positions.length) return null;
     let newest = null;
+    let newestDate = "";
     for (const position of positions) {
-      const date = position && position.date;
+      const date = (sourceText && typeof recordLinkIndexMentionStamp === "function"
+        ? recordLinkIndexMentionStamp(sourceText, position)
+        : null) || (position && position.date);
       if (!date) continue;
-      if (!newest || date > newest.date) newest = position;
+      if (!newest || date > newestDate) {
+        newest = position;
+        newestDate = date;
+      }
     }
-    if (newest) return newest;
-    return positions[positions.length - 1] || positions[0] || null;
+    if (newest) return { ...newest, date: newestDate };
+    return positions[positions.length - 1] || null;
   } catch (_) {
     return null;
   }
@@ -333,7 +341,9 @@ function cabinetLinksEnsureSubscription(plugin, path) {
       entry.release = typeof recordLinkIndexSubscribe === "function"
         ? recordLinkIndexSubscribe(index, key, () => {
           try {
-            cabinetLinksBumpRevision(key);
+            const painted = cabinetLinksLastDigests.get(key);
+            const next = cabinetLinksProjectionFor(plugin, key)?.digest || "";
+            if (painted && painted !== next) cabinetLinksBumpRevision(key);
             cabinetLinksScheduleMountedReconcile(plugin);
           } catch (_) {}
         })

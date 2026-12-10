@@ -4,6 +4,22 @@
 // Shares one script scope with 241tg: session state, projection, and
 // subscription helpers live there; everything here is pure DOM work plus
 // vault.cachedRead snippet fills.
+let CabinetLinksObsidianSetIcon = null;
+try {
+  const obsidian = require("obsidian");
+  CabinetLinksObsidianSetIcon = typeof obsidian?.setIcon === "function" ? obsidian.setIcon : null;
+} catch (_) {}
+
+function cabinetLinksApplyIcon(element, name) {
+  try {
+    if (typeof CabinetLinksObsidianSetIcon !== "function") return false;
+    CabinetLinksObsidianSetIcon(element, name);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Sanitize a host path for use inside a DOM id.
 function cabinetLinksSanitizeId(value) {
   try {
@@ -113,6 +129,12 @@ function cabinetLinksRevealMention(plugin, targetPath, line, event) {
     const cursorLine = targetLine - 1;
     const focusAt = () => {
       try {
+        const view = leaf.view || null;
+        if (view && typeof view.setEphemeralState === "function") {
+          view.setEphemeralState({ line: cursorLine });
+        }
+      } catch (_) {}
+      try {
         const editor = leaf.view && leaf.view.editor ? leaf.view.editor : null;
         if (editor && typeof editor.setCursor === "function") {
           editor.setCursor({ line: cursorLine, ch: 0 });
@@ -139,7 +161,7 @@ function cabinetLinksRevealMention(plugin, targetPath, line, event) {
         ? plugin.app.vault.getAbstractFileByPath(path)
         : { path };
       if (leaf && typeof leaf.openFile === "function") {
-        return Promise.resolve(leaf.openFile(file)).then(focusAt, () => ({ ok: false }));
+        return Promise.resolve(leaf.openFile(file, { eState: { line: cursorLine } })).then(focusAt, () => ({ ok: false }));
       }
     } catch (_) {}
     return Promise.resolve({ ok: false });
@@ -274,6 +296,19 @@ function cabinetLinksRowLabel(row) {
   }
 }
 
+function cabinetLinksSnippetPosition(button, fallback) {
+  try {
+    const value = String(button?.getAttribute?.("data-links-snippet") || "");
+    const halves = value.split("\u0000");
+    const coords = String(halves[1] || "").split(":");
+    const line = Number(coords[0]);
+    const ch = Number(coords[1]);
+    return Number.isInteger(line) ? { line, ch: Number.isInteger(ch) ? ch : 0 } : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
 function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
   const li = doc.createElement("li");
   const hiddenOnly = (Number(row.visibleCount) || 0) <= 0;
@@ -287,8 +322,10 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
       try { eye.setAttribute("class", "bob-cabinet-links-hidden-mark"); } catch (_) {}
       try { eye.setAttribute("aria-hidden", "true"); } catch (_) {}
       try { eye.setAttribute("title", "Hidden"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(eye, "⊘");
-      else eye.textContent = "⊘";
+      if (!cabinetLinksApplyIcon(eye, "eye-off")) {
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(eye, "⊘");
+        else eye.textContent = "⊘";
+      }
       li.appendChild(eye);
     } catch (_) {}
   }
@@ -352,10 +389,14 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
     } catch (_) {}
   }
   const newestLabel = cabinetLinksFormatDate(row.newestDate);
-  if (newestLabel) {
+  const mentionSourcePath = lane === "out" ? hostPath : row.path;
+  if (newestLabel || (Array.isArray(row.positions) && row.positions.some((position) => position?.frontmatter !== true))) {
     try {
       const date = doc.createElement("span");
       try { date.setAttribute("class", "bob-cabinet-links-date"); } catch (_) {}
+      try { date.setAttribute("data-links-date-source", mentionSourcePath); } catch (_) {}
+      try { date.setAttribute("data-links-date-row", row.path); } catch (_) {}
+      try { date.setAttribute("data-links-date-lane", lane); } catch (_) {}
       if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, newestLabel);
       else date.textContent = newestLabel;
       li.appendChild(date);
@@ -393,7 +434,7 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
       } catch (_) {}
     }
   } else {
-    const position = cabinetLinksNewestVisiblePosition(row);
+      const position = cabinetLinksNewestVisiblePosition(row);
     if (position && Number.isInteger(position.line)) {
       try {
         const snippet = doc.createElement("button");
@@ -409,14 +450,16 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
           snippet.addEventListener("click", (event) => {
             try { event?.preventDefault?.(); } catch (_) {}
             try { event?.stopPropagation?.(); } catch (_) {}
-            const line = Number(position.line) + 1;
+            const current = cabinetLinksSnippetPosition(snippet, position);
+            const line = Number(current?.line) + 1;
             void cabinetLinksRevealMention(plugin, row.path, line, event);
           });
           snippet.addEventListener("auxclick", (event) => {
             try {
               if (event && Number(event.button) === 1) {
                 try { event?.preventDefault?.(); } catch (_) {}
-                const line = Number(position.line) + 1;
+                const current = cabinetLinksSnippetPosition(snippet, position);
+                const line = Number(current?.line) + 1;
                 void cabinetLinksRevealMention(plugin, row.path, line, event);
               }
             } catch (_) {}
@@ -510,41 +553,75 @@ function cabinetLinksFillSnippets(plugin, options = {}) {
     const generation = cabinetLinksRevisionFor(path);
     const readsBySource = new Map();
     const buttons = Array.from(container.querySelectorAll?.("[data-links-snippet]") || []);
-    const pending = [];
-    for (const button of buttons) {
-      try {
-        const key = button.getAttribute?.("data-links-snippet") || "";
-        const parts = String(key).split("\u0000");
-        const sourcePath = parts[0] || "";
-        const halves = String(parts[1] || "").split(":");
-        const position = { line: Number(halves[0]), ch: Number(halves[1]) };
-        if (!sourcePath || !Number.isInteger(position.line)) continue;
-        if (!readsBySource.has(sourcePath)) {
-          readsBySource.set(sourcePath, cabinetLinksReadSource(plugin, sourcePath));
-        }
-        pending.push({ button, sourcePath, position });
-      } catch (_) {}
+    const dates = Array.from(container.querySelectorAll?.("[data-links-date-source]") || []);
+    const rowsBySource = new Map();
+    const addRows = (rows, lane) => {
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!(Array.isArray(row.positions) ? row.positions : []).some((position) => position?.frontmatter !== true)) continue;
+        const key = lane === "out" ? path : row.path;
+        const entries = rowsBySource.get(key) || [];
+        entries.push({ lane, row });
+        rowsBySource.set(key, entries);
+      }
+    };
+    addRows(projection.out, "out");
+    addRows(projection.in, "in");
+    const sourcePaths = new Set();
+    for (const element of dates) {
+      const sourcePath = String(element.getAttribute?.("data-links-date-source") || "");
+      if (sourcePath) sourcePaths.add(sourcePath);
     }
-    for (const item of pending) {
+    for (const button of buttons) {
+      const key = String(button.getAttribute?.("data-links-snippet") || "");
+      const sourcePath = key.split("\u0000")[0] || "";
+      if (sourcePath) sourcePaths.add(sourcePath);
+    }
+    for (const sourcePath of sourcePaths) {
+      if (!readsBySource.has(sourcePath)) readsBySource.set(sourcePath, cabinetLinksReadSource(plugin, sourcePath));
       try {
-        Promise.resolve(readsBySource.get(item.sourcePath)).then((sourceText) => {
-        let text = "";
-        try {
-          if (typeof recordLinkIndexSnippet === "function") {
-            text = recordLinkIndexSnippet(sourceText, item.position) || "";
+        Promise.resolve(readsBySource.get(sourcePath)).then((sourceText) => {
+          if (cabinetLinksRevisionFor(path) !== generation) return;
+          for (const entry of rowsBySource.get(sourcePath) || []) {
+            const dated = (Array.isArray(entry.row.positions) ? entry.row.positions : [])
+              .filter((position) => position?.frontmatter !== true)
+              .map((position) => typeof recordLinkIndexMentionStamp === "function"
+                ? recordLinkIndexMentionStamp(sourceText, position)
+                : null)
+              .filter(Boolean)
+              .sort();
+            const dateValue = dated[dated.length - 1] || "";
+            const dateLabel = cabinetLinksFormatDate(dateValue);
+            for (const date of dates) {
+              if (date.getAttribute?.("data-links-date-source") !== sourcePath
+                || date.getAttribute?.("data-links-date-row") !== entry.row.path
+                || date.getAttribute?.("data-links-date-lane") !== entry.lane
+                || !date.isConnected) continue;
+              if (dateLabel) {
+                if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, dateLabel);
+                else date.textContent = dateLabel;
+              } else if (typeof date.remove === "function") date.remove();
+              else date.textContent = "";
+            }
           }
-        } catch (_) {
-          text = "";
-        }
-          try {
-            if (cabinetLinksRevisionFor(path) !== generation) return;
-            if (!item.button.isConnected) return;
-            if (typeof propertyCardCabinetSetText === "function") {
-              propertyCardCabinetSetText(item.button, text || "Open source mention");
-            } else item.button.textContent = text || "Open source mention";
-            item.button.classList?.remove?.("is-loading");
-            if (!text) item.button.classList?.add?.("is-quiet");
-          } catch (_) {}
+          for (const button of buttons) {
+            const key = String(button.getAttribute?.("data-links-snippet") || "");
+            if (key.split("\u0000")[0] !== sourcePath || !button.isConnected) continue;
+            const row = (Array.isArray(projection.in) ? projection.in : []).find((item) => item.path === sourcePath);
+            const position = row && cabinetLinksNewestVisiblePosition(row, sourceText);
+            if (!position) {
+              button.remove?.();
+              continue;
+            }
+            try { button.setAttribute("data-links-snippet", `${sourcePath}\u0000${position.line}:${position.ch}`); } catch (_) {}
+            let text = "";
+            try {
+              if (typeof recordLinkIndexSnippet === "function") text = recordLinkIndexSnippet(sourceText, position) || "";
+            } catch (_) {}
+            if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(button, text || "Open source mention");
+            else button.textContent = text || "Open source mention";
+            button.classList?.remove?.("is-loading");
+            if (!text) button.classList?.add?.("is-quiet");
+          }
         });
       } catch (_) {}
     }

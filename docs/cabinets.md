@@ -336,6 +336,16 @@ even without a Links panel — so a cold host or a warm-empty neighbour gains
 its first inbound link when the source changes. The broken header chip
 (`links-broken:N`) never auto-opens the cabinet.
 
+Record Link dates come from the newest visible body mention whose first-level
+note bullet starts with an italic `*YYYY-MM-DD HH:MM* — ` stamp; hidden and
+frontmatter mentions do not supply dates. Incoming snippets use the newest
+dated visible body mention, or the last body mention in document line and
+column order when none is stamped. Frontmatter links never supply snippets,
+and frontmatter-only rows have no snippet line. Clicking a snippet or `↧`
+scrolls to its mention in Reading, Live Preview, or Source mode without
+changing the leaf's mode. Revealed hidden-only rows use Obsidian's `eye-off`
+icon, stay muted, and never expose their source text as a snippet.
+
 Fail-open is total: Source mode, embeds, hover previews, canvas, print,
 mobile, a failed mount, uncertain evidence, and any denied context show the
 stored section in the same frame. Heading links to a mounted host catalog and

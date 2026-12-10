@@ -358,6 +358,20 @@ function readingBoardProjectStem(value) {
   return name.replace(/\.md$/i, "");
 }
 
+// Bob chooses the current chapter. Keep this helper pure so cards and compact
+// rows share the same truthful rollup wording.
+function readingBoardBookKicker(book, state = "valid") {
+  if (state !== "valid" || !book || !book.chapters) return null;
+  const { total, read, skipped, current } = book.chapters;
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(read) || !Number.isSafeInteger(skipped)) return null;
+  if (total === 0) return "No chapters";
+  const parts = [`${read}/${total}`];
+  const title = current && typeof current.title === "string" ? current.title.trim() : "";
+  if (title) parts.push(`next ${title}`);
+  if (skipped > 0) parts.push(`${skipped} skipped`);
+  return parts.join(" · ");
+}
+
 function readingBoardReasonModel(reasons, today, legacy = false) {
   const rows = Array.isArray(reasons) ? reasons : [];
   const dependencies = [];
@@ -494,6 +508,8 @@ function readingBoardCardModel(row, order, context) {
     : status === "wip"
       ? "📖 Reading"
       : "📥 Ready";
+  const bookState = typeof row.book_status === "string" ? row.book_status : "missing";
+  const bookKicker = readingBoardBookKicker(row.book, bookState);
   return {
     path: typeof row.path === "string" ? row.path : "",
     title: typeof row.title === "string" ? row.title : "Untitled reference",
@@ -519,6 +535,9 @@ function readingBoardCardModel(row, order, context) {
     source: typeof row.source === "string" ? row.source : null,
     sourcePdf: typeof row.source_pdf === "string" ? row.source_pdf : null,
     statusSync: typeof row.status_sync === "string" ? row.status_sync : "ok",
+    book: row.book || null,
+    bookState,
+    bookKicker,
     snoozedGroup,
     wakeLabel: waking ? "⏰ now" : null,
     wakeTooltip: waking

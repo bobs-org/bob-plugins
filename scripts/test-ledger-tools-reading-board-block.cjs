@@ -407,6 +407,40 @@ test("awake cards show kind, topic, added mark, counts, priority, and the pendin
   });
 });
 
+test("book kicker is accessible on both awake cards and compact Snoozed rows", async () => {
+  const book = {
+    project: "books/a-fine-book.md",
+    chapters: {
+      total: 17,
+      read: 4,
+      skipped: 2,
+      current: { block_id: "ch-05", title: "5. A Very Fine Book" },
+      rows: null,
+    },
+  };
+  const kicker = "4/17 · next 5. A Very Fine Book · 2 skipped";
+  const report = {
+    ...REPORT,
+    refs: REPORT.refs.map((row) => {
+      if (row.path === "ref/papers/two_trackers.md") return { ...row, book_status: "valid", book };
+      if (row.path === "ref/papers/blocked_mark.md") return { ...row, book_status: "valid", book };
+      return row;
+    }),
+  };
+  await withBoard({ report }, ({ mount }) => {
+    const { el } = mount();
+    const cardKicker = cardFor(el, "ref/papers/two_trackers.md").querySelector(".bob-reading-board-book-kicker");
+    assert.equal(cardKicker.textContent, kicker);
+    assert.equal(cardKicker.getAttribute("aria-label"), `Book progress: ${kicker}`);
+    const compactRow = el.querySelectorAll(".bob-reading-board-row")
+      .find((node) => node.getAttribute("data-path") === "ref/papers/blocked_mark.md");
+    assert.ok(compactRow);
+    const rowKicker = compactRow.querySelector(".bob-reading-board-book-kicker");
+    assert.equal(rowKicker.textContent, kicker);
+    assert.equal(rowKicker.getAttribute("aria-label"), `Book progress: ${kicker}`);
+  });
+});
+
 test("a path-valued Bob audio field produces exactly one visible music marker", async () => {
   const row = REPORT.refs.find((entry) => entry.path === "ref/papers/synced_paper.md");
   assert.equal(row.audio, true, "the shared raw JSON fixture passed through the decoder");

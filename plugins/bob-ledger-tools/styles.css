@@ -7446,6 +7446,14 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   color: var(--text-muted);
 }
 
+.bob-reading-board-book-kicker {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 .bob-reading-board-kind,
 .bob-reading-board-topic,
 .bob-reading-board-audio,
@@ -7551,6 +7559,10 @@ body:not(.bob-root-marks) .bob-root-mark-native {
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
+}
+
+.bob-reading-board-row > .bob-reading-board-book-kicker {
+  margin-inline-start: 1.9rem;
 }
 
 .bob-reading-board-when {

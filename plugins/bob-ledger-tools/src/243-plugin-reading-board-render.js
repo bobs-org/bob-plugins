@@ -113,6 +113,14 @@ function readingBoardTooltipAttrs(text) {
   return text ? { "aria-label": text, "data-tooltip-position": "top" } : {};
 }
 
+function readingBoardBookKickerNode(doc, card) {
+  if (!card || typeof card.bookKicker !== "string" || !card.bookKicker) return null;
+  return readingBoardEl(doc, "span", {
+    class: "bob-reading-board-book-kicker",
+    "aria-label": `Book progress: ${card.bookKicker}`,
+  }, card.bookKicker);
+}
+
 function readingBoardActionButton(doc, kind, label, tooltip, onClick) {
   const button = readingBoardEl(doc, "button", {
     class: `bob-reading-board-action bob-reading-board-action-${kind}`,
@@ -238,6 +246,8 @@ function readingBoardBuildCard(doc, card, laneId, ctx) {
     );
   }
   node.appendChild(title);
+  const bookKicker = readingBoardBookKickerNode(doc, card);
+  if (bookKicker) node.appendChild(bookKicker);
   const meta = readingBoardEl(doc, "div", { class: "bob-reading-board-meta" });
   const segments = [readingBoardEl(doc, "span", { class: "bob-reading-board-kind" }, card.kind.text)];
   if (card.parent) {
@@ -353,6 +363,8 @@ function readingBoardBuildRow(doc, card, groupId, ctx) {
     );
   }
   node.appendChild(main);
+  const bookKicker = readingBoardBookKickerNode(doc, card);
+  if (bookKicker) node.appendChild(bookKicker);
   if (groupId === "waiting_on") {
     const reason = readingBoardEl(doc, "div", {
       class: "bob-reading-board-reason",

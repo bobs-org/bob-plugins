@@ -38,6 +38,10 @@ function makePlugin({ load = true } = {}) {
   return plugin;
 }
 
+async function flushMicrotasks() {
+  for (let index = 0; index < 16; index += 1) await Promise.resolve();
+}
+
 test("Reading Board argv carries bob's fixed queue and optional fence filters", () => {
   assert.deepEqual(readingBoardBuildArgs({}), [
     "ref", "list", "-s", "ready,next,wip", "-A", "-f", "json",
@@ -66,6 +70,48 @@ test("Reading Board decoder accepts the shared bob fixture and normalizes option
   const audioRow = fixtureDecoded.report.refs.find((entry) => entry.path === "ref/papers/synced_paper.md");
   assert.equal(audioRow.audio, true, "the JSON audio path becomes an audio-presence flag");
   assert.ok(fixtureDecoded.report.generated_at);
+});
+
+test("book rollups pass through Reading Board as additive, validated optional data", () => {
+  const source = JSON.parse(JSON.stringify(fixtureDocument));
+  const original = source.refs.find((entry) => entry.path === "ref/papers/two_trackers.md");
+  original.ref_type = "books";
+  original.type = "books";
+  original.book = {
+    project: "books/a-fine-book.md",
+    chapters: {
+      total: 17,
+      read: 4,
+      skipped: 2,
+      current: {
+        block_id: "ch-05",
+        title: "5. A Very Fine Book",
+        link: "[[books/a-fine-book#^ch-05]]",
+        status_symbol: "?",
+        status_name: "Unknown",
+      },
+    },
+  };
+  const decoded = readingBoardDecodeReport(JSON.stringify(source), "");
+  assert.equal(decoded.ok, true);
+  const row = decoded.report.refs.find((entry) => entry.path === original.path);
+  assert.equal(row.book_status, "valid");
+  assert.equal(row.book.chapters.read, 4);
+  const card = readingBoardModel(decoded.report, { today: "2026-10-20" }).lanes.ready.cards[0];
+  assert.equal(card.bookKicker, "4/17 · next 5. A Very Fine Book · 2 skipped");
+
+  original.book.chapters = { total: 0, read: 0, skipped: 0, current: null };
+  const zero = readingBoardDecodeReport(JSON.stringify(source), "");
+  assert.equal(zero.ok, true);
+  const zeroCard = readingBoardModel(zero.report, { today: "2026-10-20" }).lanes.ready.cards[0];
+  assert.equal(zeroCard.bookKicker, "No chapters", "valid zero stays distinct without a misleading fraction");
+
+  original.book.chapters.total = -1;
+  const invalid = readingBoardDecodeReport(JSON.stringify(source), "");
+  assert.equal(invalid.ok, true, "invalid optional book facts do not discard a reference");
+  const invalidRow = invalid.report.refs.find((entry) => entry.path === original.path);
+  assert.equal(invalidRow.book_status, "invalid");
+  assert.equal(readingBoardModel(invalid.report, { today: "2026-10-20" }).lanes.ready.cards[0].bookKicker, null);
 });
 
 test("Reading Board audio presence survives raw JSON decoding and model construction", () => {
@@ -246,6 +292,69 @@ test("Reading Board shares identical flights and coalesces one different follow-
   } finally {
     plugin.onunload();
   }
+});
+
+test("a chapter completion event refreshes the visible book kicker from Bob's rollup", async () => {
+  const plugin = makePlugin({ load: false });
+  const oldWindow = global.window;
+  let nextId = 0;
+  const timers = new Map();
+  global.window = {
+    setTimeout(callback, delay) {
+      nextId += 1;
+      timers.set(nextId, { callback, delay });
+      return nextId;
+    },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  const metadataHandlers = [];
+  plugin.registerEvent = () => {};
+  plugin.app.metadataCache = {
+    on(event, callback) {
+      if (event === "changed") metadataHandlers.push(callback);
+      return { off() {} };
+    },
+  };
+  const bookRow = (read) => ({
+    ...fixtureDocument.refs.find((entry) => entry.path === "ref/papers/two_trackers.md"),
+    ref_type: "books",
+    type: "books",
+    book: {
+      project: "books/a-fine-book.md",
+      chapters: {
+        total: 17,
+        read,
+        skipped: 0,
+        current: { block_id: `ch-${read + 1}`, title: `${read + 1}. Next Chapter`, link: "[[books/a-fine-book#^next]]", status_symbol: " ", status_name: "Ready" },
+      },
+    },
+  });
+  const reportFor = (read) => readingBoardDecodeReport(JSON.stringify({
+    ...fixtureDocument,
+    refs: [bookRow(read)],
+  }), "").report;
+  const initial = reportFor(4);
+  const completed = reportFor(5);
+  plugin.readingBoardSpawnFetch = async () => ({ ok: true, report: completed });
+  plugin.readingBoardRenderResult = (view, result) => { view.report = result.report; };
+  plugin.readingBoardCacheSet(readingBoardCacheKey(readingBoardBuildArgs({})), initial);
+  plugin.setupReadingBoardData();
+  const view = { sourcePath: "dash_references.md", fence: {}, report: initial, unloaded: false };
+  plugin.readingBoardViewsStore().add(view);
+  const modelForView = () => readingBoardModel(view.report, { today: "2026-10-20" });
+  assert.equal(modelForView().lanes.ready.cards[0].bookKicker, "4/17 · next 5. Next Chapter");
+
+  metadataHandlers[0]({ path: "books/a-fine-book.md" });
+  assert.ok(plugin.readingBoardRevalidateTimer, "project-file changes refresh mounted board data");
+  const timer = timers.get(plugin.readingBoardRevalidateTimer);
+  timers.delete(plugin.readingBoardRevalidateTimer);
+  timer.callback();
+  await flushMicrotasks();
+  assert.equal(modelForView().lanes.ready.cards[0].bookKicker, "5/17 · next 6. Next Chapter");
+
+  plugin.teardownReadingBoardData();
+  if (oldWindow === undefined) delete global.window;
+  else global.window = oldWindow;
 });
 
 test("Reading Board refresh is mounted-only, debounced, and reacts to rollover and stale active leaves", () => {

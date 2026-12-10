@@ -7,6 +7,8 @@ const REF_LIBRARY_REPORT_FRESH_MS = 60 * 1000;
 const REF_LIBRARY_REPORT_OPEN_REFRESH_MS = 5 * 60 * 1000;
 const REF_LIBRARY_REPORT_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const REF_LIBRARY_REPORT_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
+const REF_LIBRARY_DETAIL_REVALIDATE_DEBOUNCE_MS = 1500;
+const REF_LIBRARY_DETAIL_FRESH_MS = 60 * 1000;
 
 function refLibraryReportArgs() {
   return REF_LIBRARY_REPORT_ARGV.slice();
@@ -24,10 +26,103 @@ function refLibraryReportCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function refLibraryReportNormalizeLocator(value) {
+  if (value === null || value === undefined) return null;
+  if (!refLibraryReportObject(value)) return undefined;
+  if (value.kind === "pdf_page" && Number.isSafeInteger(value.value) && value.value > 0) {
+    return { kind: value.kind, value: value.value };
+  }
+  if (value.kind === "audio_ms" && Number.isSafeInteger(value.value) && value.value >= 0) {
+    return { kind: value.kind, value: value.value };
+  }
+  if (value.kind === "authored" && typeof value.value === "string") {
+    return { kind: value.kind, value: value.value };
+  }
+  return undefined;
+}
+
+function refLibraryReportNormalizeLength(value) {
+  if (value === null || value === undefined) return null;
+  if (!refLibraryReportObject(value) || !Number.isSafeInteger(value.value) || value.value < 0) {
+    return undefined;
+  }
+  if (value.kind !== "minutes" && value.kind !== "pages") return undefined;
+  return { kind: value.kind, value: value.value };
+}
+
+function refLibraryReportNormalizeChapter(value) {
+  if (!refLibraryReportObject(value)) return null;
+  const blockId = refLibraryReportBlockId(value.block_id);
+  const title = refLibraryReportString(value.title);
+  const link = refLibraryReportString(value.link);
+  const statusName = refLibraryReportString(value.status_name);
+  const statusSymbol = refLibraryReportString(value.status_symbol);
+  if (!blockId || !title || !link || !statusName || !statusSymbol) return null;
+  const locator = refLibraryReportNormalizeLocator(value.locator);
+  const length = refLibraryReportNormalizeLength(value.length);
+  if (locator === undefined || length === undefined) return null;
+  return { block_id: blockId, title, link, locator, length, status_symbol: statusSymbol, status_name: statusName };
+}
+
+// Book JSON is optional and owned by bob. Invalid optional data is kept out of
+// the row while its state remains visible to clients that can explain it.
+function refLibraryReportNormalizeBook(value) {
+  if (value === undefined || value === null) return { state: "missing", book: null };
+  if (!refLibraryReportObject(value)) return { state: "invalid", book: null };
+  const project = refLibraryReportProjectPath(value.project);
+  const chapters = value.chapters;
+  if (!project || !refLibraryReportObject(chapters)) return { state: "invalid", book: null };
+  const total = refLibraryReportCount(chapters.total);
+  const read = refLibraryReportCount(chapters.read);
+  const skipped = refLibraryReportCount(chapters.skipped);
+  if (total === null || read === null || skipped === null || read + skipped > total) {
+    return { state: "invalid", book: null };
+  }
+  let current = null;
+  if (chapters.current !== null) {
+    current = refLibraryReportNormalizeChapter(chapters.current);
+    if (!current) return { state: "invalid", book: null };
+    delete current.locator;
+    delete current.length;
+  }
+  if (total === 0 && current) return { state: "invalid", book: null };
+  let rows = null;
+  if (chapters.rows !== undefined) {
+    if (!Array.isArray(chapters.rows)) return { state: "invalid", book: null };
+    rows = [];
+    const ids = new Set();
+    for (const valueRow of chapters.rows) {
+      const row = refLibraryReportNormalizeChapter(valueRow);
+      if (!row || ids.has(row.block_id)) return { state: "invalid", book: null };
+      ids.add(row.block_id);
+      rows.push(row);
+    }
+    if (rows.length !== total) return { state: "invalid", book: null };
+    if (current && !ids.has(current.block_id)) return { state: "invalid", book: null };
+  }
+  return {
+    state: "valid",
+    book: { project, chapters: { total, read, skipped, current, rows } },
+  };
+}
+
 function refLibraryReportPath(value) {
   return typeof value === "string"
     ? value.replace(/\\/g, "/").replace(/^\.\//, "").trim()
     : "";
+}
+
+function refLibraryReportProjectPath(value) {
+  const path = refLibraryReportPath(value);
+  if (!path || path.startsWith("/") || path.split("/").some((part) => part === "..") || !/\.md$/i.test(path)) {
+    return null;
+  }
+  return path;
+}
+
+function refLibraryReportBlockId(value) {
+  const blockId = refLibraryReportString(value);
+  return blockId && !/[\s#^]/.test(blockId) ? blockId : null;
 }
 
 function refLibraryReportNormalizeTask(value) {
@@ -112,6 +207,7 @@ function refLibraryReportNormalizeRow(value) {
       ? { code: refLibraryReportString(item.code), detail: refLibraryReportString(item.detail) }
       : null).filter(Boolean)
     : null;
+  const book = refLibraryReportNormalizeBook(value.book);
   return {
     path,
     link: refLibraryReportString(value.link),
@@ -145,7 +241,26 @@ function refLibraryReportNormalizeRow(value) {
     comment_count: refLibraryReportCount(value.comment_count),
     snapshot,
     diagnostics,
+    book: book.book,
+    book_status: book.state,
   };
+}
+
+function refLibraryDetailArgs(path) {
+  const key = refLibraryReportPath(path);
+  return key ? ["ref", "show", key, "-f", "json"] : [];
+}
+
+function refLibraryDetailDecode(stdout, stderr = "", expectedPath = "") {
+  const result = refLibraryReportDecode(stdout, stderr);
+  if (!result.ok) return result;
+  const key = refLibraryReportPath(expectedPath);
+  if (!key) return { ok: false, code: "bad-path", message: "bob ref show needs an exact reference path." };
+  const row = result.report.rowsByPath.get(key);
+  if (!row) {
+    return { ok: false, code: "missing-ref", message: "bob ref show returned no row for the requested reference." };
+  }
+  return { ok: true, row };
 }
 
 function refLibraryReportDeepFreeze(value) {
@@ -284,6 +399,322 @@ class BobLedgerToolsRefLibraryReportMixin {
     return rows instanceof Map ? rows.get(refLibraryReportPath(path)) || null : null;
   }
 
+  refLibraryDetailStore() {
+    if (!(this.refLibraryDetails instanceof Map)) this.refLibraryDetails = new Map();
+    return this.refLibraryDetails;
+  }
+
+  refLibraryDetailSubscribersStore() {
+    if (!(this.refLibraryDetailSubscribers instanceof Map)) this.refLibraryDetailSubscribers = new Map();
+    return this.refLibraryDetailSubscribers;
+  }
+
+  refLibraryReportHasConsumers() {
+    return Boolean(
+      (this.refLibraryReportSubscribers instanceof Map && this.refLibraryReportSubscribers.size > 0) ||
+      (this.refLibraryDetailSubscribers instanceof Map && this.refLibraryDetailSubscribers.size > 0),
+    );
+  }
+
+  refLibraryReportReferenceForProject(projectPath) {
+    const project = refLibraryReportPath(projectPath);
+    const rows = this.refLibraryReportSnapshot && this.refLibraryReportSnapshot.rowsByPath;
+    if (!project || !(rows instanceof Map)) return null;
+    for (const row of rows.values()) {
+      if (row && row.book_status === "valid" && row.book && refLibraryReportPath(row.book.project) === project) {
+        return row;
+      }
+    }
+    return null;
+  }
+
+  // Internal API: cached reads never spawn; a visible subscription can load
+  // its book, while source-opening callers request detail explicitly.
+  apiRefLibraryReferenceForProject(projectPath) {
+    const row = this.refLibraryReportReferenceForProject(projectPath);
+    return row ? { path: row.path, row } : null;
+  }
+
+  refLibraryDetailState(path) {
+    const key = refLibraryReportPath(path);
+    const indexed = key ? this.refLibraryReportRow(key) : null;
+    const cached = key ? this.refLibraryDetailStore().get(key) : null;
+    const detailRow = cached && cached.row ? cached.row : null;
+    const summaryBook = indexed && indexed.book_status === "valid" ? indexed.book : null;
+    let status = "missing";
+    if ((indexed && indexed.book_status === "invalid") || (detailRow && detailRow.book_status === "invalid")) {
+      status = "invalid";
+    } else if (cached && cached.flight) {
+      status = "loading";
+    } else if (detailRow && detailRow.book_status === "valid") {
+      const chapters = detailRow.book.chapters;
+      status = chapters.total === 0 || Array.isArray(chapters.rows) ? "ready" : "missing";
+    }
+    return {
+      refPath: key || null,
+      projectPath: (indexed && indexed.book && indexed.book.project) || (detailRow && detailRow.book && detailRow.book.project) || null,
+      status,
+      summary: summaryBook,
+      row: detailRow,
+      book: detailRow && detailRow.book_status === "valid" ? detailRow.book : summaryBook,
+      stale: Boolean(cached && cached.stale),
+      refreshing: Boolean(cached && cached.flight),
+      error: (cached && cached.error) || null,
+    };
+  }
+
+  apiRefLibraryDetailCached(path) {
+    return this.refLibraryDetailState(path);
+  }
+
+  refLibraryDetailNotify(path) {
+    if (this.refLibraryDetailActive === false) return;
+    const key = refLibraryReportPath(path);
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) {
+      if (!key || entry.path !== key) continue;
+      try { entry.callback(this.refLibraryDetailState(entry.path)); } catch (_) {}
+    }
+  }
+
+  refLibraryDetailNotifyAll() {
+    const paths = new Set();
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) paths.add(entry.path);
+    for (const path of paths) this.refLibraryDetailNotify(path);
+  }
+
+  refLibraryDetailShouldLoad(path) {
+    const row = this.refLibraryReportRow(path);
+    return Boolean(row && row.book_status === "valid" && row.book);
+  }
+
+  apiRefLibraryDetailSubscribe(callback, options = {}) {
+    if (typeof callback !== "function" || this.refLibraryDetailActive === false) return () => {};
+    if (!Number.isInteger(this.refLibraryDetailEpoch)) this.refLibraryDetailEpoch = 0;
+    const opts = typeof options === "string" ? { path: options } : options || {};
+    const key = refLibraryReportPath(opts.path || opts.refPath);
+    if (!key) return () => {};
+    const subscribers = this.refLibraryDetailSubscribersStore();
+    const wasEmpty = subscribers.size === 0;
+    const indexed = this.refLibraryReportRow(key);
+    const entry = {
+      callback,
+      path: key,
+      projectPath: refLibraryReportPath(opts.projectPath || (indexed && indexed.book && indexed.book.project)),
+      requestOnSubscribe: opts.request !== false,
+    };
+    const token = {};
+    subscribers.set(token, entry);
+    if (wasEmpty) this.refLibraryReportAttachEvents();
+    try { callback(this.refLibraryDetailState(key)); } catch (_) {}
+    if (entry.requestOnSubscribe && this.refLibraryDetailShouldLoad(key)) {
+      void this.apiRefLibraryDetailRequest(key).catch(() => {});
+    }
+    if (!this.refLibraryReportSnapshot || (this.refLibraryReportAge() || 0) > REF_LIBRARY_REPORT_FRESH_MS) {
+      this.refLibraryReportScheduleRevalidate("visible-detail-subscription");
+    }
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      subscribers.delete(token);
+      if (!this.refLibraryDetailHasSubscribers(key)) this.refLibraryDetailClearRefresh(key);
+      if (!this.refLibraryReportHasConsumers()) {
+        this.refLibraryReportClearTimeout(this.refLibraryReportRevalidateTimer);
+        this.refLibraryReportRevalidateTimer = null;
+        this.refLibraryReportTrailingReady = false;
+        this.refLibraryReportReleaseEvents();
+      }
+    };
+  }
+
+  refLibraryDetailHasSubscribers(path) {
+    const key = refLibraryReportPath(path);
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) {
+      if (entry.path === key) return true;
+    }
+    return false;
+  }
+
+  apiRefLibraryDetailRequest(path, options = {}) {
+    if (!Number.isInteger(this.refLibraryDetailEpoch)) this.refLibraryDetailEpoch = 0;
+    if (this.refLibraryDetailActive === undefined) this.refLibraryDetailActive = true;
+    const key = refLibraryReportPath(path);
+    if (!key || this.refLibraryDetailActive === false) {
+      return Promise.resolve(this.refLibraryDetailState(key));
+    }
+    const opts = options && typeof options === "object" ? options : {};
+    const store = this.refLibraryDetailStore();
+    let entry = store.get(key);
+    if (!entry) {
+      entry = { row: null, receivedAt: null, stale: false, error: null, flight: null, generation: 0, refreshTimer: null };
+      store.set(key, entry);
+    }
+    if (entry.flight) return entry.flight.promise;
+    const age = Number.isFinite(entry.receivedAt) ? this.refLibraryReportNow() - entry.receivedAt : Infinity;
+    if (opts.force !== true && entry.row && !entry.stale && age <= REF_LIBRARY_DETAIL_FRESH_MS) {
+      return Promise.resolve(this.refLibraryDetailState(key));
+    }
+    const epoch = Number.isInteger(this.refLibraryDetailEpoch) ? this.refLibraryDetailEpoch : 0;
+    const generation = entry.generation || 0;
+    const indexed = this.refLibraryReportRow(key);
+    const expectedProject = indexed && indexed.book && indexed.book.project
+      ? refLibraryReportPath(indexed.book.project)
+      : "";
+    const flight = { epoch, generation, expectedProject, promise: null };
+    entry.flight = flight;
+    entry.error = null;
+    this.refLibraryDetailNotify(key);
+    const run = async () => {
+      try {
+        return await this.refLibraryDetailSpawn(key, opts);
+      } catch (error) {
+        return { ok: false, code: "failed", message: error && error.message ? String(error.message) : "bob ref show failed." };
+      }
+    };
+    flight.promise = Promise.resolve().then(run).then((result) => {
+      const current = store.get(key);
+      if (
+        this.refLibraryDetailActive === false || this.refLibraryDetailEpoch !== epoch ||
+        current !== entry || entry.flight !== flight || entry.generation !== generation
+      ) return this.refLibraryDetailState(key);
+      const currentIndex = this.refLibraryReportRow(key);
+      if (expectedProject && (!currentIndex || !currentIndex.book || refLibraryReportPath(currentIndex.book.project) !== expectedProject)) {
+        entry.stale = Boolean(entry.row);
+        entry.error = { code: "identity-changed", message: "The reference or book project changed during chapter loading." };
+        return this.refLibraryDetailState(key);
+      }
+      if (result && result.ok && result.row) {
+        const resultProject = refLibraryReportPath(result.row.book && result.row.book.project);
+        if (expectedProject && resultProject !== expectedProject) {
+          entry.stale = Boolean(entry.row);
+          entry.error = { code: "identity-changed", message: "The reference now belongs to a different book project." };
+          return this.refLibraryDetailState(key);
+        }
+        entry.row = result.row;
+        entry.receivedAt = this.refLibraryReportNow();
+        entry.stale = false;
+        entry.error = null;
+      } else {
+        entry.stale = Boolean(entry.row);
+        entry.error = result || { code: "failed", message: "bob ref show failed." };
+      }
+      return this.refLibraryDetailState(key);
+    }).finally(() => {
+      if (entry.flight !== flight) return;
+      entry.flight = null;
+      this.refLibraryDetailNotify(key);
+      if (entry.trailingReady && this.refLibraryDetailHasSubscribers(key)) {
+        entry.trailingReady = false;
+        void this.apiRefLibraryDetailRequest(key, { force: true }).catch(() => {});
+      }
+    });
+    return flight.promise;
+  }
+
+  refLibraryDetailSpawn(path, options = {}) {
+    const args = refLibraryDetailArgs(path);
+    return bobSpawnJson(args, (stdout, stderr) => refLibraryDetailDecode(stdout, stderr, path), {
+      ...options,
+      commandLabel: "bob ref show",
+      resolveBobPath: () => typeof this.apiStatsBobPath === "function" ? this.apiStatsBobPath() : { path: "bob", source: "path" },
+      getVaultPath: () => typeof this.statsVaultBasePath === "function" ? this.statsVaultBasePath() : null,
+      timeout: REF_LIBRARY_REPORT_TIMEOUT_MS,
+      maxBuffer: REF_LIBRARY_REPORT_MAX_BUFFER,
+      firstLine: statsFirstLine,
+    });
+  }
+
+  refLibraryDetailClearRefresh(path) {
+    const entry = this.refLibraryDetailStore().get(refLibraryReportPath(path));
+    if (!entry || entry.refreshTimer === null || entry.refreshTimer === undefined) return;
+    this.refLibraryReportClearTimeout(entry.refreshTimer);
+    entry.refreshTimer = null;
+  }
+
+  refLibraryDetailScheduleRefresh(path, _reason = "event") {
+    const key = refLibraryReportPath(path);
+    if (this.refLibraryDetailActive === false || !key || !this.refLibraryDetailHasSubscribers(key)) return;
+    const store = this.refLibraryDetailStore();
+    let entry = store.get(key);
+    if (!entry) {
+      entry = { row: null, receivedAt: null, stale: false, error: null, flight: null, generation: 0, refreshTimer: null };
+      store.set(key, entry);
+    }
+    entry.stale = Boolean(entry.row);
+    this.refLibraryDetailClearRefresh(key);
+    this.refLibraryDetailNotify(key);
+    entry.refreshTimer = this.refLibraryReportSetTimeout(() => {
+      entry.refreshTimer = null;
+      if (this.refLibraryDetailActive === false || !this.refLibraryDetailHasSubscribers(key)) return;
+      if (entry.flight) entry.trailingReady = true;
+      else void this.apiRefLibraryDetailRequest(key, { force: true }).catch(() => {});
+    }, REF_LIBRARY_DETAIL_REVALIDATE_DEBOUNCE_MS);
+  }
+
+  refLibraryDetailRefreshForPath(path, reason = "event") {
+    const key = refLibraryReportPath(path);
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) {
+      const row = this.refLibraryReportRow(entry.path);
+      const project = refLibraryReportPath(entry.projectPath || (row && row.book && row.book.project));
+      const taskPath = refLibraryReportPath(row && row.task && row.task.path);
+      if (entry.path === key || project === key || taskPath === key) {
+        const detail = this.refLibraryDetailStore().get(entry.path);
+        if (detail && detail.flight) detail.generation = (detail.generation || 0) + 1;
+        this.refLibraryDetailScheduleRefresh(entry.path, reason);
+      }
+    }
+  }
+
+  refLibraryDetailInvalidateForPath(path) {
+    const key = refLibraryReportPath(path);
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) {
+      const row = this.refLibraryReportRow(entry.path);
+      const project = refLibraryReportPath(entry.projectPath || (row && row.book && row.book.project));
+      const taskPath = refLibraryReportPath(row && row.task && row.task.path);
+      if (entry.path === key || project === key || taskPath === key) this.refLibraryDetailInvalidate(entry.path);
+    }
+  }
+
+  refLibraryDetailInvalidate(path) {
+    const key = refLibraryReportPath(path);
+    if (!key) return;
+    const entry = this.refLibraryDetailStore().get(key);
+    if (entry) {
+      entry.generation = (entry.generation || 0) + 1;
+      entry.stale = Boolean(entry.row);
+      entry.error = { code: "identity-changed", message: "The reference or book project changed." };
+    }
+    this.refLibraryDetailNotify(key);
+  }
+
+  refLibraryDetailIndexUpdated() {
+    const touched = new Set();
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) {
+      const row = this.refLibraryReportRow(entry.path);
+      const project = refLibraryReportPath(row && row.book && row.book.project);
+      const changedProject = Boolean(entry.projectPath && entry.projectPath !== project);
+      if (changedProject) this.refLibraryDetailInvalidate(entry.path);
+      entry.projectPath = project;
+      touched.add(entry.path);
+      if (entry.requestOnSubscribe && row && row.book_status === "valid") {
+        void this.apiRefLibraryDetailRequest(entry.path, { force: changedProject }).catch(() => {});
+      }
+    }
+    for (const path of touched) this.refLibraryDetailNotify(path);
+  }
+
+  teardownRefLibraryDetails() {
+    this.refLibraryDetailActive = false;
+    this.refLibraryDetailEpoch = (this.refLibraryDetailEpoch || 0) + 1;
+    for (const [path, entry] of this.refLibraryDetailStore()) {
+      this.refLibraryDetailClearRefresh(path);
+      entry.generation = (entry.generation || 0) + 1;
+      entry.flight = null;
+    }
+    this.refLibraryDetailStore().clear();
+    this.refLibraryDetailSubscribersStore().clear();
+  }
+
   refLibraryReportNotify() {
     if (this.refLibraryReportActive === false || !(this.refLibraryReportSubscribers instanceof Map)) return;
     const state = this.refLibraryReportState();
@@ -303,6 +734,9 @@ class BobLedgerToolsRefLibraryReportMixin {
         if (entry.path) paths.add(entry.path);
       }
     }
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) {
+      if (entry.path) paths.add(entry.path);
+    }
     return paths;
   }
 
@@ -315,6 +749,14 @@ class BobLedgerToolsRefLibraryReportMixin {
         const residence = row && row.task ? refLibraryReportPath(row.task.path) : "";
         if (residence) paths.add(residence);
       }
+    }
+    for (const entry of this.refLibraryDetailSubscribersStore().values()) {
+      if (entry.projectPath) paths.add(entry.projectPath);
+      const row = this.refLibraryReportRow(entry.path);
+      const project = row && row.book ? refLibraryReportPath(row.book.project) : "";
+      const residence = row && row.task ? refLibraryReportPath(row.task.path) : "";
+      if (project) paths.add(project);
+      if (residence) paths.add(residence);
     }
     return paths;
   }
@@ -339,6 +781,7 @@ class BobLedgerToolsRefLibraryReportMixin {
       if (!path) return;
       if (this.refLibraryReportMountedPaths().has(path) || this.refLibraryReportResidencePaths().has(path)) {
         this.refLibraryReportScheduleRevalidate("mounted-metadata");
+        this.refLibraryDetailRefreshForPath(path, "mounted-metadata");
       }
     });
     const vault = this.app && this.app.vault;
@@ -347,7 +790,10 @@ class BobLedgerToolsRefLibraryReportMixin {
         const paths = this.refLibraryReportMountedPaths();
         const currentPath = refLibraryReportPath(file && file.path);
         const previousPath = refLibraryReportPath(oldPath);
-        if (paths.has(currentPath) || paths.has(previousPath)) {
+        const residencePaths = this.refLibraryReportResidencePaths();
+        if (paths.has(currentPath) || paths.has(previousPath) || residencePaths.has(currentPath) || residencePaths.has(previousPath)) {
+          this.refLibraryDetailInvalidateForPath(previousPath || currentPath);
+          this.refLibraryDetailRefreshForPath(previousPath || currentPath, `mounted-${event}`);
           this.refLibraryReportScheduleRevalidate(`mounted-${event}`);
         }
       });
@@ -360,6 +806,11 @@ class BobLedgerToolsRefLibraryReportMixin {
         (this.refLibraryReportAge() || 0) > REF_LIBRARY_REPORT_OPEN_REFRESH_MS
       ) {
         this.refLibraryReportScheduleRevalidate("stale-ref-open");
+      }
+      if (path && this.refLibraryDetailHasSubscribers(path)) {
+        const detail = this.refLibraryDetailStore().get(path);
+        const age = detail && Number.isFinite(detail.receivedAt) ? this.refLibraryReportNow() - detail.receivedAt : Infinity;
+        if (age > REF_LIBRARY_DETAIL_FRESH_MS) this.refLibraryDetailScheduleRefresh(path, "active-ref-open");
       }
     });
   }
@@ -406,7 +857,7 @@ class BobLedgerToolsRefLibraryReportMixin {
       if (!subscribed) return;
       subscribed = false;
       this.refLibraryReportSubscribers.delete(token);
-      if (this.refLibraryReportSubscribers.size === 0) {
+      if (!this.refLibraryReportHasConsumers()) {
         this.refLibraryReportClearTimeout(this.refLibraryReportRevalidateTimer);
         this.refLibraryReportRevalidateTimer = null;
         this.refLibraryReportTrailingReady = false;
@@ -418,8 +869,7 @@ class BobLedgerToolsRefLibraryReportMixin {
   refLibraryReportScheduleRevalidate(_reason = "event") {
     if (
       this.refLibraryReportActive === false ||
-      !(this.refLibraryReportSubscribers instanceof Map) ||
-      this.refLibraryReportSubscribers.size === 0
+      !this.refLibraryReportHasConsumers()
     ) return;
     this.refLibraryReportClearTimeout(this.refLibraryReportRevalidateTimer);
     this.refLibraryReportTrailingReady = false;
@@ -427,8 +877,7 @@ class BobLedgerToolsRefLibraryReportMixin {
       this.refLibraryReportRevalidateTimer = null;
       if (
         this.refLibraryReportActive === false ||
-        !(this.refLibraryReportSubscribers instanceof Map) ||
-        this.refLibraryReportSubscribers.size === 0
+        !this.refLibraryReportHasConsumers()
       ) return;
       if (this.refLibraryReportFlight) {
         this.refLibraryReportTrailingReady = true;
@@ -457,7 +906,7 @@ class BobLedgerToolsRefLibraryReportMixin {
   refLibraryReportStartFetch() {
     if (
       this.refLibraryReportActive === false || this.refLibraryReportFlight ||
-      !(this.refLibraryReportSubscribers instanceof Map) || this.refLibraryReportSubscribers.size === 0
+      !this.refLibraryReportHasConsumers()
     ) return Promise.resolve(this.refLibraryReportState());
     const epoch = this.refLibraryReportEpoch || 0;
     const flight = { epoch, promise: null };
@@ -471,6 +920,7 @@ class BobLedgerToolsRefLibraryReportMixin {
           this.refLibraryReportReceivedAt = this.refLibraryReportNow();
           this.refLibraryReportStale = false;
           this.refLibraryReportError = null;
+          this.refLibraryDetailIndexUpdated();
         } else {
           this.refLibraryReportStale = Boolean(this.refLibraryReportSnapshot);
           this.refLibraryReportError = result || { code: "failed", message: "bob ref list failed." };
@@ -489,8 +939,9 @@ class BobLedgerToolsRefLibraryReportMixin {
       if (this.refLibraryReportFlight !== flight) return;
       this.refLibraryReportFlight = null;
       if (this.refLibraryReportActive === false || this.refLibraryReportEpoch !== epoch) return;
-      if (this.refLibraryReportSubscribers instanceof Map && this.refLibraryReportSubscribers.size > 0) {
+      if (this.refLibraryReportHasConsumers()) {
         this.refLibraryReportNotify();
+        this.refLibraryDetailNotifyAll();
         if (this.refLibraryReportTrailingReady && this.refLibraryReportRevalidateTimer === null) {
           this.refLibraryReportTrailingReady = false;
           this.refLibraryReportStartFetch();
@@ -507,6 +958,7 @@ class BobLedgerToolsRefLibraryReportMixin {
     this.refLibraryReportRevalidateTimer = null;
     this.refLibraryReportTrailingReady = false;
     this.refLibraryReportReleaseEvents();
+    this.teardownRefLibraryDetails();
     if (this.refLibraryReportSubscribers instanceof Map) this.refLibraryReportSubscribers.clear();
     this.refLibraryReportFlight = null;
     this.refLibraryReportSnapshot = null;

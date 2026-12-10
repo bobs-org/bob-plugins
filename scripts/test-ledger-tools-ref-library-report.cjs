@@ -11,8 +11,13 @@ const {
   REF_LIBRARY_REPORT_OPEN_REFRESH_MS,
   REF_LIBRARY_REPORT_TIMEOUT_MS,
   REF_LIBRARY_REPORT_MAX_BUFFER,
+  REF_LIBRARY_DETAIL_REVALIDATE_DEBOUNCE_MS,
+  REF_LIBRARY_DETAIL_FRESH_MS,
   refLibraryReportArgs,
   refLibraryReportDecode,
+  refLibraryReportNormalizeBook,
+  refLibraryDetailArgs,
+  refLibraryDetailDecode,
 } = LedgerToolsPlugin.helpers;
 
 const FIXTURE_PATH = path.join(__dirname, "../plugins/bob-ledger-tools/scripts/fixtures/ref-library-report/list.json");
@@ -86,6 +91,35 @@ function decoded(text = FIXTURE_TEXT) {
   return refLibraryReportDecode(text, "");
 }
 
+function chapter(blockId, title, mark, statusName, locator = null, length = null) {
+  return {
+    block_id: blockId,
+    title,
+    link: `[[books/sleep#^${blockId}]]`,
+    locator,
+    length,
+    status_symbol: mark,
+    status_name: statusName,
+  };
+}
+
+function sampleBook(overrides = {}) {
+  return {
+    project: "books/sleep.md",
+    chapters: {
+      total: 2,
+      read: 1,
+      skipped: 0,
+      current: chapter("ch-02", "2. The Unfamiliar", "?", "Unknown"),
+      rows: [
+        chapter("ch-01", "1. Begin", "x", "Done", { kind: "pdf_page", value: 3 }, { kind: "pages", value: 11 }),
+        chapter("ch-02", "2. The Unfamiliar", "?", "Unknown", { kind: "audio_ms", value: 8500 }, { kind: "minutes", value: 7 }),
+      ],
+      ...overrides,
+    },
+  };
+}
+
 function makePlugin() {
   const app = makeFreshnessApp({ tasks: [] });
   const vault = eventSource();
@@ -145,6 +179,68 @@ test("fixed full-library argv and versioned decoder cover every fixture row", ()
   assert.equal(refLibraryReportDecode(JSON.stringify({ ...FIXTURE, refs: [{ title: "no path" }] }), "").code, "bad-shape");
 });
 
+test("book rollups preserve missing, invalid, summary, zero, and detailed states", () => {
+  const pathKey = FIXTURE.refs[0].path;
+  const missing = decoded().report.rowsByPath.get(pathKey);
+  assert.equal(missing.book_status, "missing");
+  assert.equal(missing.book, null);
+
+  const payload = JSON.parse(FIXTURE_TEXT);
+  payload.refs = [{ ...payload.refs[0], book: sampleBook() }];
+  const parsed = decoded(JSON.stringify(payload));
+  assert.equal(parsed.ok, true);
+  const book = parsed.report.rowsByPath.get(pathKey).book;
+  assert.equal(parsed.report.rowsByPath.get(pathKey).book_status, "valid");
+  assert.equal(book.chapters.read, 1);
+  assert.equal(book.chapters.current.status_symbol, "?", "unknown marks remain displayable");
+  assert.equal(book.chapters.rows[1].locator.kind, "audio_ms");
+  assert.equal(Object.isFrozen(book.chapters.rows[0]), true);
+
+  const summary = sampleBook();
+  delete summary.chapters.rows;
+  assert.deepEqual(refLibraryReportNormalizeBook(summary).book.chapters.rows, null);
+  const zero = refLibraryReportNormalizeBook({
+    project: "books/empty.md",
+    chapters: { total: 0, read: 0, skipped: 0, current: null },
+  });
+  assert.equal(zero.state, "valid");
+  assert.equal(zero.book.chapters.total, 0);
+  assert.equal(zero.book.chapters.rows, null);
+
+  const badBooks = [
+    { ...sampleBook(), chapters: { ...sampleBook().chapters, total: 1.5 } },
+    { ...sampleBook(), chapters: { ...sampleBook().chapters, read: 2, skipped: 1 } },
+    { ...sampleBook(), chapters: { ...sampleBook().chapters, rows: [chapter("same", "One", " ", "Ready"), chapter("same", "Two", "?", "Unknown")] } },
+    { ...sampleBook(), chapters: { ...sampleBook().chapters, rows: [chapter("ch-01", "One", "x", "Done", { kind: "future", value: 1 }, null), sampleBook().chapters.rows[1]] } },
+    { ...sampleBook(), chapters: { ...sampleBook().chapters, rows: [chapter("ch-01", "One", "x", "Done", null, { kind: "hours", value: 2 }), sampleBook().chapters.rows[1]] } },
+    { project: "../outside.md", chapters: sampleBook().chapters },
+  ];
+  for (const badBook of badBooks) {
+    const raw = { ...FIXTURE.refs[0], book: badBook };
+    const result = refLibraryReportDecode(JSON.stringify({ ...FIXTURE, refs: [raw] }), "");
+    assert.equal(result.ok, true, "invalid optional book data cannot discard its reference row");
+    const row = result.report.rowsByPath.get(pathKey);
+    assert.ok(row);
+    assert.equal(row.book_status, "invalid");
+    assert.equal(row.book, null);
+  }
+});
+
+test("detail argv and decoder require the exact reference row while retaining valid zero books", () => {
+  const pathKey = FIXTURE.refs[0].path;
+  assert.deepEqual(refLibraryDetailArgs(pathKey), ["ref", "show", pathKey, "-f", "json"]);
+  assert.deepEqual(refLibraryDetailArgs(""), []);
+  const raw = { ...FIXTURE.refs[0], book: {
+    project: "books/empty.md",
+    chapters: { total: 0, read: 0, skipped: 0, current: null },
+  } };
+  const result = refLibraryDetailDecode(JSON.stringify({ ...FIXTURE, refs: [raw] }), "", pathKey);
+  assert.equal(result.ok, true);
+  assert.equal(result.row.book_status, "valid");
+  assert.equal(result.row.book.chapters.total, 0);
+  assert.equal(refLibraryDetailDecode(JSON.stringify(FIXTURE), "", "ref/missing.md").code, "missing-ref");
+});
+
 test("the shared spawn helper invokes fake-bob with the fixed argv and standard limits", async () => {
   const { plugin } = makePlugin();
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "ref-library-report-"));
@@ -157,8 +253,12 @@ test("the shared spawn helper invokes fake-bob with the fixed argv and standard 
     const result = await plugin.refLibraryReportSpawn();
     assert.equal(result.ok, true);
     assert.equal(result.report.rowsByPath.size, FIXTURE.refs.length);
-    const call = JSON.parse(fs.readFileSync(logPath, "utf8").trim());
+    const detail = await plugin.refLibraryDetailSpawn(FIXTURE.refs[0].path);
+    assert.equal(detail.ok, true);
+    const calls = fs.readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const call = calls[0];
     assert.deepEqual(call.argv, refLibraryReportArgs());
+    assert.deepEqual(calls[1].argv, refLibraryDetailArgs(FIXTURE.refs[0].path));
   } finally {
     if (priorStdout === undefined) delete process.env.FAKE_BOB_STDOUT;
     else process.env.FAKE_BOB_STDOUT = priorStdout;
@@ -166,6 +266,130 @@ test("the shared spawn helper invokes fake-bob with the fixed argv and standard 
     else process.env.FAKE_BOB_LOG_FILE = priorLog;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test("book detail subscriptions coalesce visible work, refresh project changes, and ignore late unload results", async () => {
+  const { plugin, timers, metadata } = makePlugin();
+  const pathKey = FIXTURE.refs[0].path;
+  const summaryBook = sampleBook();
+  delete summaryBook.chapters.rows;
+  const indexPayload = { ...FIXTURE, refs: [{ ...FIXTURE.refs[0], book: summaryBook }] };
+  const indexReport = decoded(JSON.stringify(indexPayload)).report;
+  plugin.refLibraryReportSnapshot = indexReport;
+  plugin.refLibraryReportReceivedAt = timers.now;
+
+  const detailPayload = { ...FIXTURE, refs: [{ ...FIXTURE.refs[0], book: sampleBook() }] };
+  const detailRow = refLibraryDetailDecode(JSON.stringify(detailPayload), "", pathKey).row;
+  const first = deferred();
+  let detailSpawns = 0;
+  plugin.refLibraryDetailSpawn = (path) => {
+    assert.equal(path, pathKey);
+    detailSpawns += 1;
+    return detailSpawns === 1 ? first.promise : refreshed.promise;
+  };
+  const updatedBook = sampleBook({
+    read: 2,
+    current: null,
+    rows: [
+      chapter("ch-01", "1. Begin", "x", "Done", { kind: "pdf_page", value: 3 }, { kind: "pages", value: 11 }),
+      chapter("ch-02", "2. The Unfamiliar", "x", "Done", { kind: "audio_ms", value: 8500 }, { kind: "minutes", value: 7 }),
+    ],
+  });
+  const updatedSummary = { ...updatedBook, chapters: { ...updatedBook.chapters } };
+  delete updatedSummary.chapters.rows;
+  const updatedIndex = decoded(JSON.stringify({ ...FIXTURE, refs: [{ ...FIXTURE.refs[0], book: updatedSummary }] })).report;
+  const updatedDetailRow = refLibraryDetailDecode(
+    JSON.stringify({ ...FIXTURE, refs: [{ ...FIXTURE.refs[0], book: updatedBook }] }),
+    "",
+    pathKey,
+  ).row;
+  const refreshed = deferred();
+  let indexSpawns = 0;
+  plugin.refLibraryReportSpawn = async () => {
+    indexSpawns += 1;
+    return { ok: true, report: updatedIndex };
+  };
+
+  const firstStates = [];
+  const secondStates = [];
+  const unsubscribe = plugin.apiRefLibraryDetailSubscribe((state) => firstStates.push(state), { path: pathKey });
+  const joined = plugin.apiRefLibraryDetailRequest(pathKey);
+  const unsubscribeSecond = plugin.apiRefLibraryDetailSubscribe((state) => secondStates.push(state), { path: pathKey });
+  await flushMicrotasks();
+  assert.equal(detailSpawns, 1, "same visible reference shares one ref show process");
+  assert.equal(plugin.apiRefLibraryDetailCached(pathKey).status, "loading");
+  assert.equal(REF_LIBRARY_DETAIL_FRESH_MS, 60_000);
+  assert.equal(REF_LIBRARY_DETAIL_REVALIDATE_DEBOUNCE_MS, 1500);
+  assert.equal(plugin.apiRefLibraryReferenceForProject("books/sleep.md").path, pathKey);
+
+  first.resolve({ ok: true, row: detailRow });
+  const ready = await joined;
+  await flushMicrotasks();
+  assert.equal(ready.status, "ready");
+  assert.equal(plugin.apiRefLibraryDetailCached(pathKey).book.chapters.rows.length, 2);
+  await plugin.apiRefLibraryDetailRequest(pathKey);
+  assert.equal(detailSpawns, 1, "fresh cached reads do not spawn");
+
+  metadata.emit("changed", { path: "books/sleep.md" });
+  assert.ok(plugin.refLibraryReportRevalidateTimer, "project changes refresh the shared list index");
+  timers.tick(REF_LIBRARY_DETAIL_REVALIDATE_DEBOUNCE_MS);
+  await flushMicrotasks();
+  assert.equal(indexSpawns, 1);
+  assert.equal(detailSpawns, 2, "visible book detail refreshes with its project");
+  assert.equal(plugin.apiRefLibraryReferenceForProject("books/sleep.md").row.book.chapters.read, 2);
+  assert.equal(plugin.apiRefLibraryDetailCached(pathKey).book.chapters.read, 1, "the cached detail remains last-good until refresh settles");
+  assert.equal(plugin.apiRefLibraryDetailCached(pathKey).stale, true);
+  refreshed.resolve({ ok: true, row: updatedDetailRow });
+  await flushMicrotasks();
+  assert.equal(plugin.apiRefLibraryDetailCached(pathKey).book.chapters.read, 2, "the visible chapter detail refreshes against its updated index row");
+
+  const late = deferred();
+  plugin.refLibraryDetailSpawn = () => late.promise;
+  const beforeUnload = firstStates.length;
+  const pending = plugin.apiRefLibraryDetailRequest(pathKey, { force: true });
+  await flushMicrotasks();
+  plugin.teardownRefLibraryReport();
+  late.resolve({ ok: true, row: detailRow });
+  await pending;
+  await flushMicrotasks();
+  assert.equal(firstStates.length, beforeUnload, "unmounted detail cannot notify after teardown");
+  assert.equal(plugin.apiRefLibraryDetailCached(pathKey).status, "missing");
+  unsubscribeSecond();
+  unsubscribe();
+});
+
+test("a late detail reply cannot attach to a book after its project is renamed", async () => {
+  const { plugin, timers, vault } = makePlugin();
+  const pathKey = FIXTURE.refs[0].path;
+  const summaryBook = sampleBook();
+  delete summaryBook.chapters.rows;
+  const initial = decoded(JSON.stringify({ ...FIXTURE, refs: [{ ...FIXTURE.refs[0], book: summaryBook }] })).report;
+  plugin.refLibraryReportSnapshot = initial;
+  plugin.refLibraryReportReceivedAt = timers.now;
+  const oldDetail = refLibraryDetailDecode(
+    JSON.stringify({ ...FIXTURE, refs: [{ ...FIXTURE.refs[0], book: sampleBook() }] }),
+    "",
+    pathKey,
+  ).row;
+  const newSummary = { ...summaryBook, project: "books/sleep-renamed.md" };
+  const renamedIndex = decoded(JSON.stringify({ ...FIXTURE, refs: [{ ...FIXTURE.refs[0], book: newSummary }] })).report;
+  const late = deferred();
+  plugin.refLibraryDetailSpawn = () => late.promise;
+  plugin.refLibraryReportSpawn = async () => ({ ok: true, report: renamedIndex });
+  const states = [];
+  const unsubscribe = plugin.apiRefLibraryDetailSubscribe((state) => states.push(state), { path: pathKey });
+  await flushMicrotasks();
+
+  vault.emit("rename", { path: "books/sleep-renamed.md" }, "books/sleep.md");
+  timers.tick(REF_LIBRARY_DETAIL_REVALIDATE_DEBOUNCE_MS);
+  await flushMicrotasks();
+  late.resolve({ ok: true, row: oldDetail });
+  await flushMicrotasks();
+  assert.equal(plugin.refLibraryReportRow(pathKey).book.project, "books/sleep-renamed.md");
+  assert.equal(plugin.apiRefLibraryDetailCached(pathKey).row, null, "the old in-flight response is discarded by the generation and project checks");
+  assert.ok(states.every((state) => !state.row || state.row.book.project !== "books/sleep.md"));
+  unsubscribe();
+  plugin.teardownRefLibraryReport();
 });
 
 test("subscriptions share one debounced snapshot and only mounted ref or residence changes refresh it", async () => {

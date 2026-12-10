@@ -94,6 +94,9 @@ function readingBoardNormalizeRow(value) {
   const hasBlockedBy = Array.isArray(value.blocked_by);
   const rawBlockedBy = hasBlockedBy ? value.blocked_by : [];
   const task = readingBoardNormalizeTask(value.task);
+  const book = typeof refLibraryReportNormalizeBook === "function"
+    ? refLibraryReportNormalizeBook(value.book)
+    : { state: value.book === undefined ? "missing" : "invalid", book: null };
   return {
     path: readingBoardString(value.path),
     title: readingBoardString(value.title) || readingBoardString(value.path) || "Untitled reference",
@@ -116,6 +119,8 @@ function readingBoardNormalizeRow(value) {
     source: readingBoardString(value.source) || readingBoardString(value.origin),
     source_pdf: readingBoardString(value.source_pdf),
     status_sync: readingBoardString(value.status_sync),
+    book: book.book,
+    book_status: book.state,
     _legacy_blocked_by: value.blocked === true && !hasBlockedBy,
   };
 }

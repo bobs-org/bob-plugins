@@ -11,6 +11,7 @@ const {
   readingBoardBuildArgs,
   readingBoardKind,
   readingBoardModel,
+  readingBoardBookKicker,
   readingBoardParseFence,
   readingBoardScheduleGroup,
   readingBoardSignature,
@@ -49,6 +50,32 @@ test("the shared bob output builds the expected four lanes and preserves bob ord
   assert.deepEqual(model.summary, { awake: 14, snoozed: 12 });
   assert.equal(model.emptyText, null);
   assert.equal(board({ ...decoded.report, refs: [] }).emptyText, "Nothing queued ✓");
+});
+
+test("book kicker uses Bob's current chapter and keeps missing, zero, and skipped distinct", () => {
+  const book = {
+    project: "books/a-book.md",
+    chapters: {
+      total: 17,
+      read: 4,
+      skipped: 2,
+      current: { block_id: "ch-05", title: "5. The Next Chapter" },
+      rows: null,
+    },
+  };
+  assert.equal(readingBoardBookKicker(book), "4/17 · next 5. The Next Chapter · 2 skipped");
+  assert.equal(readingBoardBookKicker({ ...book, chapters: { ...book.chapters, current: null } }), "4/17 · 2 skipped");
+  assert.equal(readingBoardBookKicker({ ...book, chapters: { total: 0, read: 0, skipped: 0, current: null } }), "No chapters");
+  assert.equal(readingBoardBookKicker(book, "missing"), null);
+  assert.equal(readingBoardBookKicker(book, "invalid"), null);
+
+  const base = row("ref/papers/two_trackers.md");
+  const valid = { ...base, type: "books", book_status: "valid", book };
+  const card = board({ ...decoded.report, refs: [valid] }).lanes.ready.cards[0];
+  assert.equal(card.bookState, "valid");
+  assert.equal(card.bookKicker, "4/17 · next 5. The Next Chapter · 2 skipped");
+  const missing = board({ ...decoded.report, refs: [{ ...base, type: "books" }] }).lanes.ready.cards[0];
+  assert.equal(missing.bookKicker, null);
 });
 
 test("each status uses its awake lane and every blocked status uses Snoozed", () => {

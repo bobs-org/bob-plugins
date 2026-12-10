@@ -89329,7 +89329,10 @@ function refLibraryReportNormalizeChapter(value) {
   const title = refLibraryReportString(value.title);
   const link = refLibraryReportString(value.link);
   const statusName = refLibraryReportString(value.status_name);
-  const statusSymbol = refLibraryReportString(value.status_symbol);
+  const statusSymbol = typeof value.status_symbol === "string" &&
+      (value.status_symbol.trim().length > 0 || value.status_symbol === " ")
+    ? value.status_symbol
+    : null;
   if (!blockId || !title || !link || !statusName || !statusSymbol) return null;
   const locator = refLibraryReportNormalizeLocator(value.locator);
   const length = refLibraryReportNormalizeLength(value.length);

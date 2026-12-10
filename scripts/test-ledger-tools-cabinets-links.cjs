@@ -106,8 +106,8 @@ function linksWorld() {
     tags: [{ tag: "#hide", position: { start: { line: 7, col: 4 }, end: { line: 7, col: 9 } } }],
     listItems: [
       { task: "", parent: -1, position: { start: { line: 7, col: 0 }, end: { line: 9, col: 16 } } },
-      { task: "", parent: 0, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 18 } } },
-      { task: "", parent: 0, position: { start: { line: 9, col: 2 }, end: { line: 9, col: 18 } } },
+      { task: "", parent: 7, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 18 } } },
+      { task: "", parent: 7, position: { start: { line: 9, col: 2 }, end: { line: 9, col: 18 } } },
     ],
     sections: [{ type: "paragraph", position: { start: { line: 0, col: 0 }, end: { line: 0, col: walkA[2].position.end.col } } }],
   });

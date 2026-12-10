@@ -371,6 +371,7 @@
   "242i-plugin-record-sheet-model.js",
   "242ia-plugin-record-sheet-identity.js",
   "242ib-plugin-record-links-model.js",
+  "242ic-plugin-record-links-index.js",
   "242j-plugin-record-sheet-dom.js",
   "242k-plugin-record-sheet.js",
   "242kb-plugin-record-sheet-title.js",

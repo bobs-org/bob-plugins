@@ -41,6 +41,11 @@ const {
   recordLinkIndexCreate,
   recordLinkIndexRead,
   recordLinkIndexSnippet,
+  recordLinkIndexCollectMentions,
+  recordLinkIndexHiddenRanges,
+  recordLinkIndexParentIndex,
+  recordLinkIndexStampDate,
+  recordLinkIndexMentionStamp,
 } = helpers;
 const vectors = JSON.parse(fs.readFileSync(
   path.join(__dirname, "../plugins/bob-ledger-tools/scripts/fixtures/record_walk/vectors.json"),
@@ -215,15 +220,16 @@ function recordLinkWorld({ includeQuiet = false } = {}) {
     ],
     embeds: [link("eat/b#Notes", 4, 2)],
     frontmatterLinks: [
-      { ...link("eat/c", 2, 10), key: "related" },
+      { link: "eat/c", original: "[[eat/c]]", key: "related" },
       { ...link("eat", 0, 6), key: "parent" },
       { ...link("record", 1, 6), key: "type" },
     ],
+    frontmatterPosition: { start: { line: 0, col: 0 }, end: { line: 3, col: 0 } },
     tags: [{ tag: "#hide", position: { start: { line: 7, col: 4 }, end: { line: 7, col: 9 } } }],
     listItems: [
       { task: "", parent: -1, position: { start: { line: 7, col: 0 }, end: { line: 9, col: 16 } } },
-      { task: "", parent: 0, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 18 } } },
-      { task: "", parent: 0, position: { start: { line: 9, col: 2 }, end: { line: 9, col: 18 } } },
+      { task: "", parent: 7, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 18 } } },
+      { task: "", parent: 7, position: { start: { line: 9, col: 2 }, end: { line: 9, col: 18 } } },
     ],
     sections: [{ type: "paragraph", position: { start: { line: 0, col: 0 }, end: { line: 0, col: walkA[2].position.end.col } } }],
   };
@@ -301,7 +307,7 @@ test("Record Link index counts same-album authored links and keeps hidden and br
   assert.deepEqual(out.get("eat/b.md").group, { key: "done", label: "Done" });
   assert.equal(out.get("eat/c.md").visibleCount, 2, "body and frontmatter links count");
   assert.equal(out.get("eat/c.md").hiddenCount, 1);
-  assert.equal(out.get("eat/c.md").newestDate, "2026-12-01");
+  assert.equal(out.get("eat/c.md").newestDate, null, "albums without mention stamps carry no row date");
   assert.equal(out.get("eat/d.md").visibleCount, 0, "hidden-only neighbours remain in output");
   assert.equal(out.get("eat/d.md").hiddenCount, 1);
   assert.deepEqual(a.broken.map((row) => row.path), ["eat/missing.md"]);
@@ -363,6 +369,144 @@ test("Record Link snippet is pure, strips a record stamp and Markdown, and clamp
   assert.equal(recordLinkIndexSnippet(text, { line: 1, ch: 37 }), "See Bravo and keep snake_case.");
   assert.equal(recordLinkIndexSnippet(text, { line: 1 }, { limit: 12 }), "See Bravo a…");
   assert.equal(recordLinkIndexSnippet(text, { line: 9 }), "");
+  const italic = "## Notes\n- *2026-12-08 09:15* — Complements **[[eat/b|Bravo]]**.";
+  assert.equal(recordLinkIndexSnippet(italic, { line: 1, ch: 28 }), "Complements Bravo.");
+  const hidden = [
+    "## Notes",
+    "- *2026-12-08 09:15* — Visible [[eat/b|Bravo]]",
+    "  - nested visible line",
+    "- hidden root #hide",
+    "  - hidden [[eat/c|Charlie]] mention",
+    "  - hidden child continues",
+  ].join("\n");
+  assert.equal(recordLinkIndexSnippet(hidden, { line: 1 }), "Visible Bravo nested visible line");
+  assert.equal(recordLinkIndexSnippet(hidden, { line: 4 }), "", "hidden subtree text is never a snippet");
+  assert.equal(recordLinkIndexStampDate("*2026-12-08 09:15* — body"), "2026-12-08");
+  assert.equal(recordLinkIndexMentionStamp(italic, { line: 1 }), "2026-12-08");
+});
+
+test("Record Link #hide subtrees use Obsidian parent line numbers and terminate cycles", () => {
+  const listItem = (line, parent, end = line) => ({
+    task: "", parent, position: { start: { line, col: 0 }, end: { line: end, col: 16 } },
+  });
+  const hideOnLine8 = {
+    tags: [{ tag: "#hide", position: { start: { line: 8, col: 4 }, end: { line: 8, col: 9 } } }],
+    listItems: [
+      listItem(1, -1), listItem(2, 1), listItem(3, 1), listItem(4, -1),
+      listItem(5, 4), listItem(6, 4), listItem(7, -1),
+      listItem(8, -1, 12), listItem(9, 8), listItem(10, 9), listItem(11, 9), listItem(12, 8),
+    ],
+  };
+  const ranges = recordLinkIndexHiddenRanges(hideOnLine8);
+  assert.deepEqual(ranges, [{ start: 8, end: 12 }]);
+  const items = hideOnLine8.listItems;
+  assert.equal(recordLinkIndexParentIndex(items[8], items), 7,
+    "parent 8 is the start line of the #hide item, not array index 8");
+  const nested = {
+    tags: [{ tag: "#hide", position: { start: { line: 6, col: 2 }, end: { line: 6, col: 7 } } }],
+    listItems: [
+      listItem(0, -1), listItem(1, 0), listItem(2, 1), listItem(3, 2),
+      listItem(4, 2), listItem(5, 1), listItem(6, 5), listItem(7, 6), listItem(8, 6),
+    ],
+  };
+  assert.deepEqual(recordLinkIndexHiddenRanges(nested), [{ start: 6, end: 8 }]);
+  const cyclic = {
+    tags: [{ tag: "#hide", position: { start: { line: 0, col: 0 }, end: { line: 0, col: 5 } } }],
+    listItems: [
+      listItem(0, 2),
+      listItem(1, 0),
+      listItem(2, 1),
+    ],
+  };
+  assert.doesNotThrow(() => recordLinkIndexHiddenRanges(cyclic));
+  const outOfRange = {
+    tags: [{ tag: "#hide", position: { start: { line: 0, col: 0 }, end: { line: 0, col: 5 } } }],
+    listItems: [listItem(0, 99), listItem(1, 0)],
+  };
+  assert.doesNotThrow(() => recordLinkIndexHiddenRanges(outOfRange));
+});
+
+test("Record Link frontmatter links without a position still count", () => {
+  const world = recordLinkWorld();
+  const cache = world.caches.get("eat/a.md");
+  const mentions = recordLinkIndexCollectMentions("eat/a.md", cache, "eat.md");
+  const related = mentions.filter((mention) => mention.frontmatter);
+  assert.equal(related.length, 1);
+  assert.equal(related[0].target, "eat/c");
+  assert.equal(related[0].hidden, false);
+  assert.deepEqual(related[0].position.line, 0);
+  assert.equal(related[0].position.key, "related");
+  assert.ok(!Object.prototype.hasOwnProperty.call(cache.frontmatterLinks[0], "position"));
+});
+
+test("Record Link row dates come from mention stamps, not created or date", () => {
+  const world = recordLinkWorld();
+  const cache = world.caches.get("eat/a.md");
+  cache.listItems.push(
+    {
+      task: "", parent: -1,
+      original: "*2026-12-08 09:15* — See [[eat/b#Notes]]",
+      position: { start: { line: 4, col: 0 }, end: { line: 4, col: 40 } },
+    },
+    {
+      task: "", parent: -1,
+      original: "*2026-12-07 07:00* — Also [[eat/c^block]]",
+      position: { start: { line: 18, col: 0 }, end: { line: 18, col: 40 } },
+    },
+  );
+  const index = recordLinkIndexCreate({ app: world.app });
+  const a = recordLinkIndexRead(index, "eat/a.md");
+  const out = new Map(a.out.map((row) => [row.path, row]));
+  assert.equal(out.get("eat/b.md").newestDate, "2026-12-08");
+  assert.equal(out.get("eat/c.md").newestDate, "2026-12-07");
+  assert.equal(out.get("eat/b.md").positions.some((position) => position.date === "2026-12-08"), true);
+  assert.equal(out.get("eat/d.md").newestDate, null, "hidden mentions without stamps carry no date");
+  assert.notEqual(out.get("eat/b.md").newestDate, world.caches.get("eat/a.md").frontmatter.created);
+});
+
+test("Record Link resolved with no queued album paths does no work", () => {
+  const world = recordLinkWorld();
+  const index = recordLinkIndexCreate({ app: world.app });
+  recordLinkIndexRead(index, "eat/a.md");
+  let notices = 0;
+  const release = index.subscribe("eat/a.md", () => { notices += 1; });
+  notices = 0;
+  const readsAfterWarm = new Map(world.reads);
+  world.fireMetadata("resolved");
+  assert.equal(notices, 0, "an empty resolved flush notifies nobody");
+  assert.deepEqual([...world.reads.entries()].sort(), [...readsAfterWarm.entries()].sort(),
+    "an empty resolved flush reads no caches");
+  world.files.set("2026-12-09.md", { path: "2026-12-09.md", extension: "md" });
+  world.caches.set("2026-12-09.md", { frontmatter: { title: "Tuesday" } });
+  world.fireMetadata("changed", world.files.get("2026-12-09.md"));
+  world.fireMetadata("resolved");
+  assert.equal(notices, 0, "a daily-note edit does not notify a record subscriber");
+  assert.equal(release(), true);
+});
+
+test("Record Link pin keeps a subscribed snapshot through LRU eviction", () => {
+  const world = recordLinkWorld();
+  const index = recordLinkIndexCreate({ app: world.app });
+  recordLinkIndexRead(index, "eat/a.md");
+  const release = index.subscribe("eat/a.md", () => {});
+  world.files.set("scale.md", { path: "scale.md", extension: "md" });
+  world.caches.set("scale.md", { frontmatter: { type: "[[album]]", title: "Scale" } });
+  for (let n = 0; n < 520; n += 1) {
+    const path = "scale/r" + n + ".md";
+    world.files.set(path, { path, extension: "md" });
+    world.caches.set(path, {
+      frontmatter: { type: "[[record]]", parent: "[[scale]]", title: "Record " + n },
+      links: [], embeds: [], frontmatterLinks: [], tags: [], listItems: [], sections: [],
+    });
+  }
+  assert.equal(recordLinkIndexRead(index, "scale/r0.md").state, "warm");
+  world.caches.set("eat/a.md", null);
+  world.fireMetadata("changed", world.files.get("eat/a.md"));
+  const cold = recordLinkIndexRead(index, "eat/a.md");
+  assert.equal(cold.state, "cold");
+  assert.equal(cold.out.some((row) => row.path === "eat/b.md"), true,
+    "a subscribed path keeps its last warm snapshot after the global LRU fills");
+  assert.equal(release(), true);
 });
 
 test("Record Link album indexing scales by one metadata pass per member and never reads bodies", () => {

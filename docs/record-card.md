@@ -134,7 +134,8 @@ listing same-album outgoing links (`LINKS TO · N`) and incoming links
 [Record links contract](https://bobs-org.github.io/records/#record-links).
 Neighbour rows show the status emoji, the titled internal link, a group chip
 only for a different walk group, `⇄` for mutual links, `×N` for visible
-mentions, and the date for dated albums. Outgoing rows offer a labelled `↧`
+mentions, and the newest mention stamp date in albums whose notes carry
+stamps. Outgoing rows offer a labelled `↧`
 jump to the first visible mention in the current record; incoming rows offer
 a clickable muted snippet from the source's newest visible mention that jumps
 to that source position. Broken targets render dotted with

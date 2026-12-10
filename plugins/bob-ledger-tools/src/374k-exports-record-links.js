@@ -12,6 +12,10 @@ try {
       recordLinkIndexCollectMentions,
       recordLinkIndexHiddenRanges,
       recordLinkIndexWalkLines,
+      recordLinkIndexParentIndex,
+      recordLinkIndexStampDate,
+      recordLinkIndexMentionStamp,
+      recordLinkIndexHiddenLineSet,
     });
   }
 } catch (_) {}

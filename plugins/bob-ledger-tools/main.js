@@ -170508,11 +170508,14 @@ function recordSheetCardSignature(card, extra = {}) {
 // ---- src/242ib-plugin-record-links-model.js ----
 // Synchronous, read-only same-album Record Link index. It indexes only
 // metadata-cache edges; source note bodies are read only by the pure snippet
-// helper when a cabinet asks for one.
+// helper when a cabinet asks for one. Runtime (project, subscriptions, events)
+// lives in 242ic so each hand-edited fragment stays at or below 1000 lines.
 const RECORD_LINK_INDEX_WARM_LIMIT = 512;
 const RECORD_LINK_INDEX_SNIPPET_LIMIT = 180;
 const recordLinkIndexPluginControllers = new WeakMap();
 const recordLinkIndexWarmSnapshots = new Map();
+const recordLinkIndexPinnedSnapshots = new Map();
+const recordLinkIndexPinCounts = new Map();
 function recordLinkIndexPath(value) {
   const raw = typeof value === "string" ? value : value && typeof value.path === "string" ? value.path : "";
   return String(raw || "").trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
@@ -170577,41 +170580,6 @@ function recordLinkIndexIdentity(pathOrFile, metadataCache, vault) {
     });
   } catch (_) {
     return null;
-  }
-}
-function recordLinkIndexDateValue(frontmatter) {
-  try {
-    for (const key of ["date", "created", "modified", "updated"]) {
-      const value = frontmatter && frontmatter[key];
-      const match = typeof value === "string" ? /\b\d{4}-\d{2}-\d{2}\b/.exec(value) : null;
-      if (match) {
-        const timestamp = Date.parse(`${match[0]}T00:00:00Z`);
-        if (Number.isFinite(timestamp)) return match[0];
-      }
-    }
-  } catch (_) {}
-  return null;
-}
-function recordLinkIndexChoiceEmoji(albumFrontmatter, fieldKey, value) {
-  try {
-    const fields = Array.isArray(albumFrontmatter?.fields)
-      ? albumFrontmatter.fields
-      : Array.isArray(albumFrontmatter?.schema?.fields) ? albumFrontmatter.schema.fields : [];
-    const field = fields.find((candidate) => candidate && candidate.key === fieldKey);
-    const choices = Array.isArray(field?.choices) ? field.choices : [];
-    const choice = choices.find((candidate) => candidate && String(candidate.value) === String(value));
-    return typeof choice?.emoji === "string" ? choice.emoji.trim() : "";
-  } catch (_) {
-    return "";
-  }
-}
-function recordLinkIndexStatusEmoji(record, albumFrontmatter) {
-  try {
-    const value = record?.frontmatter?.status;
-    if (value === undefined || value === null || typeof value === "object") return "";
-    return recordLinkIndexChoiceEmoji(albumFrontmatter, "status", String(value).trim());
-  } catch (_) {
-    return "";
   }
 }
 function recordLinkIndexPosition(item) {
@@ -170754,16 +170722,35 @@ function recordLinkIndexWalkLines(cache, albumStem) {
   } catch (_) {}
   return found;
 }
+// Obsidian ListItemCache.parent is the parent item's start line, not an
+// array index. Root items carry a negative value.
 function recordLinkIndexParentIndex(item, items) {
   try {
     const parent = item?.parent;
     if (!Number.isInteger(parent) || parent < 0) return -1;
-    if (parent < items.length) return parent;
-    const byLine = items.findIndex((candidate) => candidate?.position?.start?.line === parent);
+    const list = Array.isArray(items) ? items : [];
+    const byLine = list.findIndex((candidate) => candidate?.position?.start?.line === parent);
     return byLine;
   } catch (_) {
     return -1;
   }
+}
+function recordLinkIndexWalkAncestors(start, parentOf, visit) {
+  try {
+    const cap = Array.isArray(parentOf) ? parentOf.length : 0;
+    const visited = new Set();
+    let current = start;
+    let steps = 0;
+    while (Number.isInteger(current) && current >= 0 && steps++ <= cap) {
+      if (visited.has(current)) break;
+      visited.add(current);
+      if (visit && visit(current) === true) return visited;
+      const next = parentOf[current];
+      if (next === current) break;
+      current = next;
+    }
+  } catch (_) {}
+  return null;
 }
 function recordLinkIndexHiddenRanges(cache) {
   const ranges = [];
@@ -170791,15 +170778,13 @@ function recordLinkIndexHiddenRanges(cache) {
       if (root < 0 || String(items[root]?.task || "") !== "") continue;
       const subtree = new Set([root]);
       for (let index = 0; index < items.length; index += 1) {
-        let parent = parentOf[index];
-        let guard = 0;
-        while (parent >= 0 && guard++ < items.length) {
-          if (parent === root) {
+        recordLinkIndexWalkAncestors(index, parentOf, (current) => {
+          if (current === root) {
             subtree.add(index);
-            break;
+            return true;
           }
-          parent = parentOf[parent];
-        }
+          return false;
+        });
       }
       let first = startLine(items[root]);
       let last = endLine(items[root]);
@@ -170809,10 +170794,10 @@ function recordLinkIndexHiddenRanges(cache) {
       }
       if (!Number.isInteger(first) || !Number.isInteger(last)) continue;
       let taskMarker = false;
-      for (let current = root; current >= 0; current = parentOf[current]) {
+      recordLinkIndexWalkAncestors(root, parentOf, (current) => {
         if (tagsByLine.get(startLine(items[current]))?.has("#task")) taskMarker = true;
-        if (current === parentOf[current]) break;
-      }
+        return false;
+      });
       for (const index of subtree) {
         const from = startLine(items[index]);
         const to = endLine(items[index]);
@@ -170830,6 +170815,76 @@ function recordLinkIndexHiddenRanges(cache) {
 function recordLinkIndexLineHidden(line, ranges) {
   return Array.isArray(ranges) && ranges.some((range) => range.start <= line && line <= range.end);
 }
+const RECORD_LINK_INDEX_ITALIC_STAMP =
+  /^\s*\*(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2})?)?\*\s*—\s*/;
+const RECORD_LINK_INDEX_BOLD_STAMP =
+  /^\s*\*\*\s*(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:?\d{2}(?::?\d{2})?)?\s*\*\*/;
+function recordLinkIndexStampDate(text) {
+  try {
+    const raw = String(text || "");
+    const italic = RECORD_LINK_INDEX_ITALIC_STAMP.exec(raw);
+    if (italic) return italic[1];
+    const bold = RECORD_LINK_INDEX_BOLD_STAMP.exec(raw);
+    if (bold) return bold[1];
+  } catch (_) {}
+  return null;
+}
+function recordLinkIndexStripStampLead(text) {
+  try {
+    let raw = String(text || "");
+    raw = raw.replace(RECORD_LINK_INDEX_ITALIC_STAMP, "");
+    raw = raw.replace(/\*\*\s*\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:?\d{2}(?::?\d{2})?)?\s*\*\*/g, "");
+    return raw;
+  } catch (_) {
+    return String(text || "");
+  }
+}
+function recordLinkIndexBulletPattern() {
+  return /^(\s*)(?:[-+*]|\d+[.)])\s+(?:\[[ xX-]\]\s+)?/;
+}
+function recordLinkIndexFirstLevelItem(items, line) {
+  try {
+    const list = Array.isArray(items) ? items : [];
+    let index = list.findIndex((item) => item?.position?.start?.line === line);
+    if (index < 0) {
+      index = list.findIndex((item) => {
+        const from = item?.position?.start?.line;
+        const to = item?.position?.end?.line;
+        return Number.isInteger(from) && Number.isInteger(to) && from <= line && line <= to;
+      });
+    }
+    if (index < 0) return null;
+    const parentOf = list.map((item) => recordLinkIndexParentIndex(item, list));
+    let root = index;
+    recordLinkIndexWalkAncestors(index, parentOf, (current) => {
+      root = current;
+      return false;
+    });
+    return list[root] || null;
+  } catch (_) {
+    return null;
+  }
+}
+function recordLinkIndexMentionDateFromCache(cache, line) {
+  try {
+    const items = Array.isArray(cache?.listItems) ? cache.listItems : [];
+    const item = recordLinkIndexFirstLevelItem(items, line);
+    const text = typeof item?.original === "string" ? item.original : "";
+    return recordLinkIndexStampDate(text);
+  } catch (_) {
+    return null;
+  }
+}
+function recordLinkIndexFrontmatterMentionPosition(item, cache) {
+  try {
+    const start = cache?.frontmatterPosition?.start;
+    const key = String(item?.key || "");
+    if (start && Number.isInteger(start.line) && Number.isInteger(start.col)) {
+      return { line: start.line, ch: start.col, key };
+    }
+  } catch (_) {}
+  return { line: 0, ch: 0, key: String(item?.key || "") };
+}
 function recordLinkIndexCollectMentions(path, cache, albumPath) {
   const mentions = [];
   try {
@@ -170844,11 +170899,20 @@ function recordLinkIndexCollectMentions(path, cache, albumPath) {
     ];
     for (const source of sources) {
       for (const item of Array.isArray(source.items) ? source.items : []) {
-        const position = recordLinkIndexPosition(item);
         const target = String(item?.link || "").trim();
-        if (!position || !target) continue;
-        if (source.frontmatter && ["parent", "type"].includes(String(item?.key || "").toLowerCase())) continue;
-        if (!source.frontmatter && walkLines.has(position.line)) continue;
+        if (!target) continue;
+        if (source.frontmatter) {
+          if (["parent", "type"].includes(String(item?.key || "").toLowerCase())) continue;
+          const position = recordLinkIndexFrontmatterMentionPosition(item, cache);
+          const key = `fm:${position.line}:${position.ch}:${position.key}:${recordLinkIndexLinkTarget(item)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          mentions.push({ target, position, hidden: false, date: null, frontmatter: true });
+          continue;
+        }
+        const position = recordLinkIndexPosition(item);
+        if (!position) continue;
+        if (walkLines.has(position.line)) continue;
         const key = `${position.line}:${position.ch}:${recordLinkIndexLinkTarget(item)}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -170856,25 +170920,19 @@ function recordLinkIndexCollectMentions(path, cache, albumPath) {
           target,
           position,
           hidden: recordLinkIndexLineHidden(position.line, hiddenRanges),
+          date: recordLinkIndexMentionDateFromCache(cache, position.line),
+          frontmatter: false,
         });
       }
     }
   } catch (_) {}
   return mentions;
 }
-function recordLinkIndexMemberDescriptor(file, cache, identity, albumFrontmatter) {
-  const frontmatter = recordLinkIndexFrontmatter(cache);
-  const path = recordLinkIndexPath(file?.path || identity?.path);
-  return {
-    path,
-    stem: recordLinkIndexStem(path),
-    title: String(identity?.title || recordLinkIndexStem(path)),
-    albumPath: String(identity?.albumPath || ""),
-    frontmatter,
-    group: { key: "", label: "" },
-    statusEmoji: recordLinkIndexStatusEmoji({ frontmatter }, albumFrontmatter),
-    date: recordLinkIndexDateValue(frontmatter),
-  };
+function recordLinkIndexPositionClone(position) {
+  const cloned = { line: Number(position?.line), ch: Number(position?.ch) };
+  if (position && position.date) cloned.date = position.date;
+  if (position && position.key) cloned.key = position.key;
+  return cloned;
 }
 function recordLinkIndexRowClone(row) {
   return {
@@ -170886,8 +170944,8 @@ function recordLinkIndexRowClone(row) {
     visibleCount: Number(row.visibleCount) || 0,
     hiddenCount: Number(row.hiddenCount) || 0,
     newestDate: row.newestDate || null,
-    positions: (Array.isArray(row.positions) ? row.positions : []).map((position) => ({ line: position.line, ch: position.ch })),
-    hiddenPositions: (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => ({ line: position.line, ch: position.ch })),
+    positions: (Array.isArray(row.positions) ? row.positions : []).map(recordLinkIndexPositionClone),
+    hiddenPositions: (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map(recordLinkIndexPositionClone),
   };
 }
 function recordLinkIndexResultClone(result, stateOverride = null) {
@@ -170911,6 +170969,203 @@ function recordLinkIndexNormalizeAlbumPath(value) {
 function recordLinkIndexIsMarkdown(path) {
   return /\.md$/i.test(recordLinkIndexPath(path));
 }
+function recordLinkIndexRowSignature(row) {
+  try {
+    return [
+      row.path,
+      row.title,
+      row.statusEmoji || "",
+      (row.group && row.group.key) || "",
+      (row.group && row.group.label) || "",
+      row.mutual === true,
+      Number(row.visibleCount) || 0,
+      Number(row.hiddenCount) || 0,
+      row.newestDate || null,
+      (Array.isArray(row.positions) ? row.positions : []).map((position) => [position.line, position.ch, position.date || ""]),
+      (Array.isArray(row.hiddenPositions) ? row.hiddenPositions : []).map((position) => [position.line, position.ch, position.date || ""]),
+    ];
+  } catch (_) {
+    return [row && row.path];
+  }
+}
+function recordLinkIndexResultSignature(result) {
+  try {
+    return JSON.stringify({
+      state: result?.state || "",
+      hiddenCount: Number(result?.hiddenCount) || 0,
+      out: (Array.isArray(result?.out) ? result.out : []).map(recordLinkIndexRowSignature),
+      in: (Array.isArray(result?.in) ? result.in : []).map(recordLinkIndexRowSignature),
+      broken: (Array.isArray(result?.broken) ? result.broken : []).map(recordLinkIndexRowSignature),
+    });
+  } catch (_) {
+    return "";
+  }
+}
+function recordLinkIndexHiddenLineSet(sourceText) {
+  const hidden = new Set();
+  try {
+    const lines = String(sourceText == null ? "" : sourceText).split(/\r?\n/);
+    const bullet = /^(\s*)(?:[-+*]|\d+[.)])\s+(?:\[[ xX-]\]\s+)?(.*)$/;
+    const isHide = (text) => /(?:^|\s)#hide(?:\s|$)/.test(String(text || ""));
+    const isTask = (text, raw) => /(?:^|\s)#task(?:\s|$)/.test(String(text || ""))
+      || /^\s*(?:[-+*]|\d+[.)])\s+\[[ xX-]\]/.test(String(raw || ""));
+    for (let index = 0; index < lines.length; index += 1) {
+      const match = bullet.exec(lines[index]);
+      if (!match) continue;
+      const content = match[2] || "";
+      if (!isHide(content) || isTask(content, lines[index])) continue;
+      const indent = match[1].length;
+      hidden.add(index);
+      for (let next = index + 1; next < lines.length; next += 1) {
+        const raw = lines[next];
+        if (!String(raw).trim()) continue;
+        if (/^\s{0,3}(?:#{1,6}\s|```|~~~)/.test(raw)) break;
+        const child = bullet.exec(raw);
+        if (child) {
+          if (child[1].length <= indent) break;
+          hidden.add(next);
+          continue;
+        }
+        hidden.add(next);
+      }
+    }
+  } catch (_) {}
+  return hidden;
+}
+function recordLinkIndexFirstLevelBulletLine(lines, line) {
+  try {
+    const bullet = recordLinkIndexBulletPattern();
+    if (!Number.isInteger(line) || line < 0 || line >= lines.length) return -1;
+    let start = line;
+    while (start >= 0 && !bullet.test(lines[start])) {
+      if (!String(lines[start]).trim() || /^\s{0,3}(?:#{1,6}\s|```|~~~)/.test(lines[start])) return -1;
+      start -= 1;
+    }
+    if (start < 0) return -1;
+    let indent = (bullet.exec(lines[start]) || ["", ""])[1].length;
+    while (start > 0 && indent > 0) {
+      let prev = start - 1;
+      while (prev >= 0 && !bullet.test(lines[prev])) {
+        if (!String(lines[prev]).trim() || /^\s{0,3}(?:#{1,6}\s|```|~~~)/.test(lines[prev])) break;
+        prev -= 1;
+      }
+      if (prev < 0 || !bullet.test(lines[prev])) break;
+      const prevIndent = (bullet.exec(lines[prev]) || ["", ""])[1].length;
+      if (prevIndent >= indent) break;
+      start = prev;
+      indent = prevIndent;
+    }
+    return start;
+  } catch (_) {
+    return -1;
+  }
+}
+function recordLinkIndexMentionStamp(sourceText, position) {
+  try {
+    const lines = String(sourceText == null ? "" : sourceText).split(/\r?\n/);
+    const start = recordLinkIndexFirstLevelBulletLine(lines, Number(position?.line));
+    if (start < 0) return null;
+    const text = String(lines[start]).replace(recordLinkIndexBulletPattern(), "");
+    return recordLinkIndexStampDate(text);
+  } catch (_) {
+    return null;
+  }
+}
+function recordLinkIndexStripMarkdown(value) {
+  return String(value || "")
+    .replace(/!?(\[\[)([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_all, _open, target, label) => label || String(target).split("/").pop())
+    .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/<https?:\/\/[^>]+>/gi, "")
+    .replace(/\*\*|__|~~|\*|\`/g, "")
+    .replace(/_{1,2}/g, (marker, offset, source) => {
+      const word = (character) => character && /[\p{L}\p{N}]/u.test(character);
+      return word(source[offset - 1]) && word(source[offset + marker.length]) ? marker : "";
+    })
+    .replace(/^\s{0,3}(?:[-+*]|\d+[.)])\s+(?:\[[ xX-]\]\s+)?/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Pure and on demand: sourceText is supplied by the cabinet, never loaded by
+// the index. Return the bullet containing the indexed mention, without stamps
+// or Markdown syntax, on one clamped line. Hidden #hide subtrees never appear.
+function recordLinkIndexSnippet(sourceText, position, options = {}) {
+  try {
+    const lines = String(sourceText == null ? "" : sourceText).split(/\r?\n/);
+    const line = Number(position?.line);
+    if (!Number.isInteger(line) || line < 0 || line >= lines.length) return "";
+    const hidden = recordLinkIndexHiddenLineSet(sourceText);
+    if (hidden.has(line)) return "";
+    const bulletPattern = recordLinkIndexBulletPattern();
+    let start = line;
+    while (start >= 0 && !bulletPattern.test(lines[start])) {
+      if (!String(lines[start]).trim() || /^\s{0,3}(?:#{1,6}\s|\x60{3}|~{3})/.test(lines[start])) return "";
+      start -= 1;
+    }
+    if (start < 0) return "";
+    if (hidden.has(start)) return "";
+    const startMatch = bulletPattern.exec(lines[start]);
+    const indent = startMatch ? startMatch[1].length : 0;
+    const pieces = [];
+    for (let index = start; index < lines.length; index += 1) {
+      const current = lines[index];
+      if (index > start && (!String(current).trim() || /^\s{0,3}(?:#{1,6}\s|\x60{3}|~{3})/.test(current))) break;
+      const match = bulletPattern.exec(current);
+      if (index > start && match && match[1].length <= indent) break;
+      if (hidden.has(index)) continue;
+      pieces.push((match ? current.replace(bulletPattern, "") : current).trim());
+    }
+    let text = recordLinkIndexStripStampLead(pieces.join(" "));
+    text = text.replace(/\[(?:date|created|stamp)::?\s*[^\]]+\]/gi, "");
+    text = recordLinkIndexStripMarkdown(text);
+    const limit = Number.isInteger(options.limit) && options.limit > 0
+      ? Math.min(options.limit, 500)
+      : RECORD_LINK_INDEX_SNIPPET_LIMIT;
+    if (text.length > limit) text = `${text.slice(0, Math.max(1, limit - 1)).trimEnd()}…`;
+    return text;
+  } catch (_) {
+    return "";
+  }
+}
+// ---- src/242ic-plugin-record-links-index.js ----
+// Record Link index runtime: album membership, edge projection, content-aware
+// invalidation, and per-plugin subscriptions. Split from 242ib so each
+// hand-edited fragment stays at or below 1000 lines.
+function recordLinkIndexChoiceEmoji(albumFrontmatter, fieldKey, value) {
+  try {
+    const fields = Array.isArray(albumFrontmatter?.fields)
+      ? albumFrontmatter.fields
+      : Array.isArray(albumFrontmatter?.schema?.fields) ? albumFrontmatter.schema.fields : [];
+    const field = fields.find((candidate) => candidate && candidate.key === fieldKey);
+    const choices = Array.isArray(field?.choices) ? field.choices : [];
+    const choice = choices.find((candidate) => candidate && String(candidate.value) === String(value));
+    return typeof choice?.emoji === "string" ? choice.emoji.trim() : "";
+  } catch (_) {
+    return "";
+  }
+}
+function recordLinkIndexStatusEmoji(record, albumFrontmatter) {
+  try {
+    const value = record?.frontmatter?.status;
+    if (value === undefined || value === null || typeof value === "object") return "";
+    return recordLinkIndexChoiceEmoji(albumFrontmatter, "status", String(value).trim());
+  } catch (_) {
+    return "";
+  }
+}
+function recordLinkIndexMemberDescriptor(file, cache, identity, albumFrontmatter) {
+  const frontmatter = recordLinkIndexFrontmatter(cache);
+  const path = recordLinkIndexPath(file?.path || identity?.path);
+  return {
+    path,
+    stem: recordLinkIndexStem(path),
+    title: String(identity?.title || recordLinkIndexStem(path)),
+    albumPath: String(identity?.albumPath || ""),
+    frontmatter,
+    group: { key: "", label: "" },
+    statusEmoji: recordLinkIndexStatusEmoji({ frontmatter }, albumFrontmatter),
+  };
+}
 function recordLinkIndexResolveMention(mention, source, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members) {
   const destination = recordLinkIndexResolvedPath(mention.target, source, metadataCache, vault, resolvedLinks, unresolvedLinks);
   if (destination && members.has(destination) && destination !== source) return { path: destination, broken: false };
@@ -170918,6 +171173,22 @@ function recordLinkIndexResolveMention(mention, source, albumPath, metadataCache
   const brokenPath = recordLinkIndexExplicitBrokenPath(mention.target, albumPath);
   if (!brokenPath || members.has(brokenPath) || brokenPath === source) return null;
   return { path: brokenPath, broken: true };
+}
+function recordLinkIndexMentionPosition(mention) {
+  const position = mention?.position || {};
+  const cloned = { line: Number(position.line), ch: Number(position.ch) };
+  if (mention?.date) cloned.date = mention.date;
+  return cloned;
+}
+function recordLinkIndexNewestMentionDate(positions, hiddenPositions) {
+  let newest = null;
+  try {
+    for (const position of [...(Array.isArray(positions) ? positions : []), ...(Array.isArray(hiddenPositions) ? hiddenPositions : [])]) {
+      const date = position && position.date;
+      if (date && (!newest || date > newest)) newest = date;
+    }
+  } catch (_) {}
+  return newest;
 }
 function recordLinkIndexSourceEdges(source, cache, albumPath, metadataCache, vault, resolvedLinks, unresolvedLinks, members) {
   const edges = new Map();
@@ -170929,7 +171200,7 @@ function recordLinkIndexSourceEdges(source, cache, albumPath, metadataCache, vau
     if (!resolved) continue;
     const key = resolved.path;
     const edge = edges.get(key) || { path: key, broken: resolved.broken, visible: [], hidden: [] };
-    (mention.hidden ? edge.hidden : edge.visible).push(mention.position);
+    (mention.hidden ? edge.hidden : edge.visible).push(recordLinkIndexMentionPosition(mention));
     edges.set(key, edge);
   }
   return edges;
@@ -170966,35 +171237,27 @@ function recordLinkIndexProject(state) {
     rows.set(otherPath, row);
     return row;
   };
-  const projected = new Map();
+  const addEdge = (row, edge) => {
+    row.visibleCount += edge.visible.length;
+    row.hiddenCount += edge.hidden.length;
+    row.positions.push(...edge.visible);
+    row.hiddenPositions.push(...edge.hidden);
+    row.newestDate = recordLinkIndexNewestMentionDate(row.positions, row.hiddenPositions);
+  };
   for (const [source, targets] of edgesBySource) {
     for (const edge of targets.values()) {
       if (edge.broken) {
         const row = makeRow(broken, source, edge.path, edge.path);
         row.statusEmoji = "⚠️";
-        row.visibleCount += edge.visible.length;
-        row.hiddenCount += edge.hidden.length;
-        row.positions.push(...edge.visible);
-        row.hiddenPositions.push(...edge.hidden);
-        const sourceDate = members.get(source)?.date || null;
-        if (sourceDate && (!row.newestDate || sourceDate > row.newestDate)) row.newestDate = sourceDate;
+        addEdge(row, edge);
         continue;
       }
       if (!members.has(edge.path)) continue;
       const outRow = makeRow(outgoing, source, edge.path, edge.path);
-      outRow.visibleCount += edge.visible.length;
-      outRow.hiddenCount += edge.hidden.length;
-      outRow.positions.push(...edge.visible);
-      outRow.hiddenPositions.push(...edge.hidden);
-      const sourceDate = members.get(source)?.date || null;
-      if (sourceDate && (!outRow.newestDate || sourceDate > outRow.newestDate)) outRow.newestDate = sourceDate;
+      addEdge(outRow, edge);
       outRow.mutual = outRow.mutual || Boolean(edgesBySource.get(edge.path)?.has(source));
       const inRow = makeRow(incoming, edge.path, source, source);
-      inRow.visibleCount += edge.visible.length;
-      inRow.hiddenCount += edge.hidden.length;
-      inRow.positions.push(...edge.visible);
-      inRow.hiddenPositions.push(...edge.hidden);
-      if (sourceDate && (!inRow.newestDate || sourceDate > inRow.newestDate)) inRow.newestDate = sourceDate;
+      addEdge(inRow, edge);
       inRow.mutual = inRow.mutual || Boolean(edgesBySource.get(edge.path)?.has(source));
     }
   }
@@ -171004,6 +171267,7 @@ function recordLinkIndexProject(state) {
     const rightRank = rank.has(right.path) ? rank.get(right.path) : Number.MAX_SAFE_INTEGER;
     return leftRank - rightRank || left.title.localeCompare(right.title) || left.path.localeCompare(right.path);
   }).map(recordLinkIndexRowClone);
+  const projected = new Map();
   for (const member of members.values()) {
     const ownOut = sortRows(outgoing.get(member.path) || new Map());
     const ownIn = sortRows(incoming.get(member.path) || new Map());
@@ -171020,12 +171284,23 @@ function recordLinkIndexProject(state) {
   state.generation += 1;
   for (const [path, result] of projected) recordLinkIndexRemember(path, result);
 }
+function recordLinkIndexPin(path, result) {
+  try {
+    const key = recordLinkIndexPath(path);
+    if (!key || !result) return;
+    recordLinkIndexPinnedSnapshots.set(key, recordLinkIndexResultClone(result, "warm"));
+  } catch (_) {}
+}
 function recordLinkIndexRemember(path, result) {
   try {
     const key = recordLinkIndexPath(path);
     if (!key) return;
+    const cloned = recordLinkIndexResultClone(result, "warm");
+    if (recordLinkIndexPinnedSnapshots.has(key) || (recordLinkIndexPinCounts.get(key) || 0) > 0) {
+      recordLinkIndexPinnedSnapshots.set(key, cloned);
+    }
     recordLinkIndexWarmSnapshots.delete(key);
-    recordLinkIndexWarmSnapshots.set(key, recordLinkIndexResultClone(result, "warm"));
+    recordLinkIndexWarmSnapshots.set(key, cloned);
     while (recordLinkIndexWarmSnapshots.size > RECORD_LINK_INDEX_WARM_LIMIT) {
       recordLinkIndexWarmSnapshots.delete(recordLinkIndexWarmSnapshots.keys().next().value);
     }
@@ -171034,6 +171309,8 @@ function recordLinkIndexRemember(path, result) {
 function recordLinkIndexReadWarm(path) {
   try {
     const key = recordLinkIndexPath(path);
+    const pinned = recordLinkIndexPinnedSnapshots.get(key);
+    if (pinned) return recordLinkIndexResultClone(pinned, "cold");
     const result = recordLinkIndexWarmSnapshots.get(key);
     if (!result) return null;
     recordLinkIndexWarmSnapshots.delete(key);
@@ -171069,6 +171346,7 @@ function recordLinkIndexCreate(options = {}) {
   const plugin = options.plugin || null;
   const states = new Map();
   const listeners = new Map();
+  const pendingSources = new Set();
   const ownedEvents = [];
   let disposed = false;
   const rememberEvent = (emitter, event, callback) => {
@@ -171086,6 +171364,10 @@ function recordLinkIndexCreate(options = {}) {
     } catch (_) {}
   };
   const getCache = (pathOrFile) => recordLinkIndexCache(metadataCache, vault, pathOrFile);
+  const queueSource = (pathOrFile) => {
+    const path = recordLinkIndexPath(pathOrFile);
+    if (path) pendingSources.add(path);
+  };
   const scanMembers = (albumPath) => {
     const members = new Map();
     const folder = recordLinkIndexAlbumFolder(albumPath);
@@ -171122,12 +171404,28 @@ function recordLinkIndexCreate(options = {}) {
     }
     return { file, cache, frontmatter };
   };
-  const notify = (albumPath) => {
+  const snapshotListeners = (albumPath) => {
+    const previous = new Map();
+    try {
+      for (const recordPath of listeners.keys()) {
+        if (recordLinkIndexAlbumForRecord(recordPath) !== albumPath) continue;
+        previous.set(recordPath, recordLinkIndexResultSignature(read(recordPath)));
+      }
+    } catch (_) {}
+    return previous;
+  };
+  const notify = (albumPath, previous = null) => {
     for (const [recordPath, subscribers] of listeners) {
       const state = states.get(albumPath);
       if (!state || recordLinkIndexAlbumForRecord(recordPath) !== albumPath) continue;
+      let snapshot;
+      try { snapshot = read(recordPath); } catch (_) { continue; }
+      if (previous) {
+        const before = previous.get(recordPath);
+        if (before && before === recordLinkIndexResultSignature(snapshot)) continue;
+      }
       for (const callback of [...subscribers]) {
-        try { callback(read(recordPath)); } catch (_) {}
+        try { callback(snapshot); } catch (_) {}
       }
     }
   };
@@ -171135,6 +171433,7 @@ function recordLinkIndexCreate(options = {}) {
     if (disposed) return null;
     const normalized = recordLinkIndexNormalizeAlbumPath(albumPath);
     if (!normalized || !vault || !metadataCache) return null;
+    const previous = snapshotListeners(normalized);
     const prior = states.get(normalized) || {
       albumPath: normalized, status: "cold", members: new Map(), edgesBySource: new Map(),
       order: [], projected: new Map(), generation: 0, albumFrontmatter: null,
@@ -171143,20 +171442,20 @@ function recordLinkIndexCreate(options = {}) {
     if (!album.file) {
       prior.status = "unavailable";
       states.set(normalized, prior);
-      notify(normalized);
+      notify(normalized, previous);
       return prior;
     }
     if (!album.cache || !album.frontmatter) {
       prior.status = "cold";
       states.set(normalized, prior);
-      notify(normalized);
+      notify(normalized, previous);
       return prior;
     }
     const scanned = scanMembers(normalized);
     if (!scanned.ready) {
       prior.status = "cold";
       states.set(normalized, prior);
-      notify(normalized);
+      notify(normalized, previous);
       return prior;
     }
     const membershipChanged = !recordLinkIndexIsSameMembership(prior.members, scanned.members);
@@ -171176,7 +171475,7 @@ function recordLinkIndexCreate(options = {}) {
         if (!cache) {
           prior.status = "cold";
           states.set(normalized, prior);
-          notify(normalized);
+          notify(normalized, previous);
           return prior;
         }
         nextEdges.set(path, recordLinkIndexSourceEdges(
@@ -171188,12 +171487,13 @@ function recordLinkIndexCreate(options = {}) {
     prior.status = "warm";
     states.set(normalized, prior);
     recordLinkIndexProject(prior);
-    notify(normalized);
+    notify(normalized, previous);
     return prior;
   };
   const updateSource = (pathOrFile) => {
     const path = recordLinkIndexPath(pathOrFile);
     if (!path) return;
+    pendingSources.delete(path);
     const identity = recordLinkIndexIdentity(pathOrFile, metadataCache, vault);
     const currentAlbum = identity?.albumPath || "";
     const affected = new Set();
@@ -171204,6 +171504,7 @@ function recordLinkIndexCreate(options = {}) {
     }
     if (currentAlbum) affected.add(currentAlbum);
     for (const albumPath of affected) {
+      const previous = snapshotListeners(albumPath);
       let state = states.get(albumPath);
       if (!state) state = refreshAlbum(albumPath);
       if (!state) continue;
@@ -171229,7 +171530,7 @@ function recordLinkIndexCreate(options = {}) {
       const cache = file && getCache(file);
       if (!file || !cache) {
         state.status = "cold";
-        notify(albumPath);
+        notify(albumPath, previous);
         continue;
       }
       const member = recordLinkIndexMemberDescriptor(file, cache, identity, state.albumFrontmatter);
@@ -171240,7 +171541,7 @@ function recordLinkIndexCreate(options = {}) {
         path, cache, albumPath, metadataCache, vault, metadataCache.resolvedLinks || {}, metadataCache.unresolvedLinks || {}, state.members,
       ));
       recordLinkIndexProject(state);
-      notify(albumPath);
+      notify(albumPath, previous);
     }
   };
   const refreshResolved = (file) => {
@@ -171249,40 +171550,18 @@ function recordLinkIndexCreate(options = {}) {
       updateSource(file);
       return;
     }
-    for (const [albumPath, state] of states) {
-      if (state.status !== "warm") {
-        refreshAlbum(albumPath, { refreshAllEdges: true });
-        continue;
-      }
-      const identityScan = scanMembers(albumPath);
-      if (!identityScan.ready) {
-        state.status = "cold";
-        notify(albumPath);
-        continue;
-      }
-      if (!recordLinkIndexIsSameMembership(state.members, identityScan.members)) {
-        refreshAlbum(albumPath, { refreshAllEdges: true });
-        continue;
-      }
-      for (const source of state.members.keys()) {
-        const cache = getCache(source);
-        if (!cache) {
-          state.status = "cold";
-          break;
-        }
-        state.edgesBySource.set(source, recordLinkIndexSourceEdges(
-          source, cache, albumPath, metadataCache, vault, metadataCache.resolvedLinks || {}, metadataCache.unresolvedLinks || {}, state.members,
-        ));
-      }
-      if (state.status === "warm") {
-        recordLinkIndexProject(state);
-        notify(albumPath);
-      } else notify(albumPath);
+    const queued = [...pendingSources];
+    pendingSources.clear();
+    if (!queued.length) return;
+    for (const item of queued) {
+      updateSource(item);
+      membershipChanged(item);
     }
   };
   const membershipChanged = (path) => {
     const normalized = recordLinkIndexPath(path);
     if (!normalized) return;
+    pendingSources.delete(normalized);
     const folders = new Set();
     for (const [albumPath, state] of states) {
       if (normalized === albumPath || recordLinkIndexDir(normalized) === recordLinkIndexAlbumFolder(albumPath)
@@ -171296,10 +171575,11 @@ function recordLinkIndexCreate(options = {}) {
         refreshAlbum(albumPath, { refreshAllEdges: true });
         continue;
       }
+      const previous = snapshotListeners(albumPath);
       const scan = scanMembers(albumPath);
       if (!scan.ready) {
         state.status = "cold";
-        notify(albumPath);
+        notify(albumPath, previous);
       } else if (!recordLinkIndexIsSameMembership(state.members, scan.members)) {
         refreshAlbum(albumPath, { refreshAllEdges: true });
       } else if (normalized === albumPath) {
@@ -171349,12 +171629,22 @@ function recordLinkIndexCreate(options = {}) {
         listeners.set(path, subscribers);
       }
       subscribers.add(callback);
+      recordLinkIndexPinCounts.set(path, (recordLinkIndexPinCounts.get(path) || 0) + 1);
+      try {
+        const snapshot = read(path);
+        if (snapshot && snapshot.state === "warm") recordLinkIndexPin(path, snapshot);
+      } catch (_) {}
       let active = true;
       return () => {
         if (!active) return false;
         active = false;
         subscribers.delete(callback);
         if (!subscribers.size) listeners.delete(path);
+        const next = (recordLinkIndexPinCounts.get(path) || 1) - 1;
+        if (next <= 0) {
+          recordLinkIndexPinCounts.delete(path);
+          recordLinkIndexPinnedSnapshots.delete(path);
+        } else recordLinkIndexPinCounts.set(path, next);
         return true;
       };
     } catch (_) {
@@ -171370,6 +171660,7 @@ function recordLinkIndexCreate(options = {}) {
     ownedEvents.length = 0;
     states.clear();
     listeners.clear();
+    pendingSources.clear();
     return true;
   };
   const controller = {
@@ -171383,12 +171674,20 @@ function recordLinkIndexCreate(options = {}) {
   };
   if (!vault || !metadataCache || typeof metadataCache.getFileCache !== "function"
     || typeof vault.getMarkdownFiles !== "function") return controller;
-  rememberEvent(metadataCache, "changed", (file) => updateSource(file));
+  rememberEvent(metadataCache, "changed", (file) => {
+    queueSource(file);
+    updateSource(file);
+  });
   rememberEvent(metadataCache, "resolved", (file) => refreshResolved(file));
-  rememberEvent(metadataCache, "deleted", (file) => membershipChanged(file?.path || file));
+  rememberEvent(metadataCache, "deleted", (file) => {
+    queueSource(file?.path || file);
+    membershipChanged(file?.path || file);
+  });
   rememberEvent(vault, "create", (file) => membershipChanged(file?.path || file));
   rememberEvent(vault, "delete", (file) => membershipChanged(file?.path || file));
   rememberEvent(vault, "rename", (file, oldPath) => {
+    queueSource(oldPath);
+    queueSource(file?.path);
     membershipChanged(oldPath || "");
     membershipChanged(file?.path || "");
   });
@@ -171437,60 +171736,9 @@ function recordLinkIndexReleasePlugin(plugin) {
 
 function recordLinkIndexResetForTests() {
   recordLinkIndexWarmSnapshots.clear();
+  recordLinkIndexPinnedSnapshots.clear();
+  recordLinkIndexPinCounts.clear();
   recordLinkIndexPluginControllers.clear?.();
-}
-
-function recordLinkIndexStripMarkdown(value) {
-  return String(value || "")
-    .replace(/!?(\[\[)([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_all, _open, target, label) => label || String(target).split("/").pop())
-    .replace(/!?\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/<https?:\/\/[^>]+>/gi, "")
-    .replace(/\*\*|__|~~|\*|\`/g, "")
-    .replace(/_{1,2}/g, (marker, offset, source) => {
-      const word = (character) => character && /[\p{L}\p{N}]/u.test(character);
-      return word(source[offset - 1]) && word(source[offset + marker.length]) ? marker : "";
-    })
-    .replace(/^\s{0,3}(?:[-+*]|\d+[.)])\s+(?:\[[ xX-]\]\s+)?/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-// Pure and on demand: sourceText is supplied by the cabinet, never loaded by
-// the index. Return the bullet containing the indexed mention, without stamps
-// or Markdown syntax, on one clamped line.
-function recordLinkIndexSnippet(sourceText, position, options = {}) {
-  try {
-    const lines = String(sourceText == null ? "" : sourceText).split(/\r?\n/);
-    const line = Number(position?.line);
-    if (!Number.isInteger(line) || line < 0 || line >= lines.length) return "";
-    const bulletPattern = /^(\s*)(?:[-+*]|\d+[.)])\s+(?:\[[ xX-]\]\s+)?/;
-    let start = line;
-    while (start >= 0 && !bulletPattern.test(lines[start])) {
-      if (!String(lines[start]).trim() || /^\s{0,3}(?:#{1,6}\s|\x60{3}|~{3})/.test(lines[start])) return "";
-      start -= 1;
-    }
-    if (start < 0) return "";
-    const startMatch = bulletPattern.exec(lines[start]);
-    const indent = startMatch ? startMatch[1].length : 0;
-    const pieces = [];
-    for (let index = start; index < lines.length; index += 1) {
-      const current = lines[index];
-      if (index > start && (!String(current).trim() || /^\s{0,3}(?:#{1,6}\s|\x60{3}|~{3})/.test(current))) break;
-      const match = bulletPattern.exec(current);
-      if (index > start && match && match[1].length <= indent) break;
-      pieces.push(index === start ? current.replace(bulletPattern, "") : current.trim());
-    }
-    let text = pieces.join(" ").replace(/\*\*\s*\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:?\d{2}(?::?\d{2})?)?\s*\*\*/g, "");
-    text = text.replace(/\[(?:date|created|stamp)::?\s*[^\]]+\]/gi, "");
-    text = recordLinkIndexStripMarkdown(text);
-    const limit = Number.isInteger(options.limit) && options.limit > 0
-      ? Math.min(options.limit, 500)
-      : RECORD_LINK_INDEX_SNIPPET_LIMIT;
-    if (text.length > limit) text = `${text.slice(0, Math.max(1, limit - 1)).trimEnd()}…`;
-    return text;
-  } catch (_) {
-    return "";
-  }
 }
 // ---- src/242j-plugin-record-sheet-dom.js ----
 // Read-only record sheet DOM. Report and frontmatter strings always enter
@@ -265155,6 +265403,10 @@ try {
       recordLinkIndexCollectMentions,
       recordLinkIndexHiddenRanges,
       recordLinkIndexWalkLines,
+      recordLinkIndexParentIndex,
+      recordLinkIndexStampDate,
+      recordLinkIndexMentionStamp,
+      recordLinkIndexHiddenLineSet,
     });
   }
 } catch (_) {}

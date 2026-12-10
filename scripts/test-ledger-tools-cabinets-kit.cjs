@@ -313,6 +313,64 @@ test("toggle router uses the provider state and the matching view mount", () => 
   H.propertyCardCabinetStateResetForTests();
 });
 
+test("toggle router picks the fold or provider from the mounted control", () => {
+  H.propertyCardCabinetStateResetForTests();
+  H.propertyCardCabinetProvidersResetForTests();
+  const plugin = {};
+  let proseCalls = 0;
+  let prosePath = null;
+  const unregisterProse = H.propertyCardRegisterFoldKind(plugin, "prose", {
+    toggle(pathValue) { proseCalls += 1; prosePath = pathValue; return true; },
+  });
+  H.propertyCardRegisterCabinetProvider(plugin, "outline", {
+    applies: () => ({ summary: "1" }), buildBody() {}, paintKey: () => "outline",
+  });
+  try {
+    // Track-shaped Outline: the mounted control names no fold, so the router
+    // must use the outline provider and never touch the prose fold.
+    const trackRow = cabinetRow("outline", "outline");
+    const track = cabinetView([trackRow]);
+    const unmountTrack = H.propertyCardCabinetRegisterMount(plugin, track.view, "Areas/work.md", track.stack, () => {});
+    let clicks = 0;
+    trackRow.button.click = () => {
+      clicks += 1;
+      const next = trackRow.button.getAttribute("aria-expanded") !== "true";
+      H.propertyCardCabinetSetOpen("Areas/work.md", "outline", next);
+      trackRow.button.setAttribute("aria-expanded", String(next));
+    };
+    try {
+      assert.equal(H.propertyCardCabinetToggle(track.view, "outline"), true);
+      assert.equal(clicks, 1);
+      assert.equal(trackRow.button.getAttribute("aria-expanded"), "true");
+      assert.equal(proseCalls, 0, "track Outline never reaches the prose fold");
+      // A control that does not flip its disclosure reports failure, so the
+      // pick can never claim "Outline opened" without repainting.
+      trackRow.button.click = () => { clicks += 1; };
+      trackRow.button.setAttribute("aria-expanded", "false");
+      assert.equal(H.propertyCardCabinetToggle(track.view, "outline"), false);
+      assert.equal(clicks, 2);
+    } finally { unmountTrack(); }
+    H.propertyCardCabinetStateResetForTests();
+    // Prose-shaped Outline: the mounted control names the prose fold, so the
+    // router must call the prose fold once and never click the control.
+    const proseRow = cabinetRow("outline", "prose");
+    const prose = cabinetView([proseRow]);
+    const unmountProse = H.propertyCardCabinetRegisterMount(plugin, prose.view, "Areas/work.md", prose.stack, () => {});
+    let proseClicks = 0;
+    proseRow.button.click = () => { proseClicks += 1; };
+    try {
+      assert.equal(H.propertyCardCabinetToggle(prose.view, "outline"), true);
+      assert.equal(proseCalls, 1);
+      assert.equal(prosePath, "Areas/work.md");
+      assert.equal(proseClicks, 0, "prose Outline never reaches the provider control");
+    } finally { unmountProse(); }
+  } finally {
+    unregisterProse();
+    H.propertyCardCabinetProvidersReleasePlugin(plugin);
+    H.propertyCardCabinetStateResetForTests();
+  }
+});
+
 test("role-aware fold target skips cabinet rows", () => {
   let toggled = 0;
   const unregisterDetails = H.propertyCardRegisterFoldKind({}, "area", { toggle: () => { toggled += 1; } });

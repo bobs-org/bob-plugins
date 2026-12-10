@@ -179,9 +179,10 @@ Live Preview Vim normal mode.
 | bare `0`, `=`, `+` | Unchanged: Vim `0`, species editor, Property Editor. `=` and `+` still disarm an armed pick and pass through. |
 
 **Rungs** are the numbered extras above Properties, including delegated Schema,
-Setup, and Outline. A card with no extras but a compact details fold has that
-fold as its single rung; the fold has no digit. Day through year cards have no
-rungs.
+Setup, and the prose card's delegated Outline fold, while the Track Card's Outline
+is a content cabinet toggled through its own header. A card with no extras but a
+compact details fold has that fold as its single rung; the fold has no digit. Day
+through year cards have no rungs.
 
 The resolver is pure. Given a snapshot and the path's heading memory, it
 returns one plan by these rules:

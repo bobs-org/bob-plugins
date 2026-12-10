@@ -16,11 +16,15 @@ function propertyCardCabinetToggle(view, kind) {
     const extra = collected.extras.find((row) => row.kind === kind);
     const spec = PROPERTY_CARD_CABINET_KINDS[kind];
     if (!extra || !spec) return false;
-    // Any delegated fold routes through its fold registration whatever its
-    // cabinet role, so Outline (content-role, fold-owned) toggles the prose
-    // fold instead of falling through to the provider check below.
-    const foldKind = Object.keys(PROPERTY_CARD_CABINET_FOLD_KINDS)
-      .find((candidate) => PROPERTY_CARD_CABINET_FOLD_KINDS[candidate] === kind);
+    // A delegated fold is chosen by the mounted disclosure control: only a
+    // control whose data-card-fold names a fold mapped to this cabinet kind
+    // takes the fold branch. A provider-owned cabinet (like the Track Card's
+    // Outline, whose control carries data-card-fold="outline") falls through
+    // to the provider check below even though its kind is fold-mapped.
+    const mountedFold = extra.element?.getAttribute?.("data-card-fold") || "";
+    const foldKind = mountedFold && propertyCardCabinetKindForFold(mountedFold) === kind
+      ? mountedFold
+      : null;
     if (foldKind) {
       const registration = propertyCardFoldKinds.get(foldKind);
       if (typeof registration?.toggle !== "function") return false;

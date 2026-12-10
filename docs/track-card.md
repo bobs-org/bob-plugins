@@ -339,7 +339,8 @@ writes one combined report:
   Outline/Tracks cabinets, described liked/nested choices, and muted
   section-lede rows) with exactly one
   card and an absorbed header in Live Preview and Reading view; a narrow pane
-  and 200% zoom without horizontal overflow; a keyboard-only cabinet toggle;
+  and 200% zoom without horizontal overflow; a Live Preview `--` / `-1` dash
+  pick that opens and closes the Outline cabinet; a keyboard-only cabinet toggle;
   and unchanged vault bytes.
 - `look`: a numbered leaf with 88 records and a numbered nested chapter in
   light and dark themes, both built by real `numbered: true` sync (the ledger

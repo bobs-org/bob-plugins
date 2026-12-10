@@ -92,6 +92,31 @@ async function tapKey(client, parts) {
   });
 }
 
+// Live Preview key shape from the cabinets e2e sendKey: focus the editor's
+// contentDOM first (where trusted CDP key events land), then dispatch the
+// real key with its code, virtual key, and text.
+async function tapLiveKey(client, parts, sleep) {
+  await client.evaluate(`(() => {
+    const view = window.app?.workspace?.activeLeaf?.view || null;
+    view?.editor?.cm?.contentDOM?.focus?.();
+    return true;
+  })()`).catch(() => false);
+  await client.call("Input.dispatchKeyEvent", { type: "keyDown", ...parts });
+  await client.call("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: parts.key,
+    code: parts.code,
+    windowsVirtualKeyCode: parts.windowsVirtualKeyCode,
+    nativeVirtualKeyCode: parts.nativeVirtualKeyCode,
+    modifiers: 0,
+  });
+  await sleep(150);
+}
+
+const DASH_KEY = { key: "-", code: "Minus", windowsVirtualKeyCode: 189, nativeVirtualKeyCode: 189, text: "-", unmodifiedText: "-" };
+const DIGIT_ONE_KEY = { key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49, text: "1", unmodifiedText: "1" };
+const ESCAPE_KEY = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
+
 function brief(value) {
   try {
     return String(JSON.stringify(value) ?? "").slice(0, 900);
@@ -276,6 +301,58 @@ async function runAcceptanceScenario({ client, record, report, vaultDir, beforeH
   assertCheck(`acceptance-chapter-section-lede-${theme}`,
     outline?.rows?.some((row) => row.kind === "section" && /nested leaf|mid-level chapter|spine of the book/i.test(row.lede || "")),
     `outline=${brief(outline)}`);
+
+  // Track Outline dash pick in Live Preview (the recording's mode): `--`
+  // opens the Outline cabinet and `-1` closes it again, through the same
+  // provider control a header click uses. `-` arms only in Vim Normal mode,
+  // so turn Vim on for this probe the way the ownership suite does.
+  await owned(NESTED_ROOT, "live", `acceptance-dash-pick-open-${theme}`);
+  const dashVimPrior = await client.evaluate(`(() => {
+    try { return window.app?.vault?.getConfig("vimMode") === true; } catch (_) { return false; }
+  })()`).catch(() => false);
+  try {
+    await client.evaluate(`window.app?.vault?.setConfig("vimMode", true)`);
+    await client.evaluate(`(async () => {
+      for (let i = 0; i < 40 && !window.CodeMirrorAdapter?.Vim; i += 1) await new Promise((r) => setTimeout(r, 100));
+      return Boolean(window.CodeMirrorAdapter?.Vim);
+    })()`);
+    // Start from a closed Outline, as a header click would leave it.
+    await client.evaluate(`(() => {
+      const panel = document.querySelector('.bob-track-card [data-cabinet-kind="outline"]');
+      const button = panel?.querySelector('button[aria-expanded]');
+      if (button?.getAttribute("aria-expanded") === "true") button.click();
+      return Boolean(panel);
+    })()`).catch(() => false);
+    await tapLiveKey(client, ESCAPE_KEY, h.sleep);
+    await tapLiveKey(client, DASH_KEY, h.sleep);
+    await tapLiveKey(client, DASH_KEY, h.sleep);
+    const dashOpen = await h.waitFor(client, CABINET_STATE_PROBE,
+      (value) => (value || []).some((row) => row.kind === "outline" && row.expanded === "true" && row.open === "true"),
+      `acceptance-dash-pick-opens-outline-${theme}`, 30_000)
+      .catch(async () => client.evaluate(CABINET_STATE_PROBE).catch(() => []));
+    report.probes[`acceptance-dash-pick-opens-outline-${theme}`] = dashOpen;
+    const dashOutline = (Array.isArray(dashOpen) ? dashOpen : []).find((row) => row.kind === "outline") || {};
+    const dashTracks = (Array.isArray(dashOpen) ? dashOpen : []).find((row) => row.kind === "tracks") || {};
+    assertCheck(`acceptance-dash-pick-opens-outline-${theme}`,
+      dashOutline.expanded === "true" && dashOutline.open === "true" && dashTracks.expanded !== "true",
+      `outline=${brief(dashOutline)} tracks=${brief(dashTracks)}`);
+    // Let the ladder's 1000 ms settle overlay clear so it cannot steer `-1`.
+    await h.sleep(1_100);
+    await tapLiveKey(client, ESCAPE_KEY, h.sleep);
+    await tapLiveKey(client, DASH_KEY, h.sleep);
+    await tapLiveKey(client, DIGIT_ONE_KEY, h.sleep);
+    const dashClosed = await h.waitFor(client, CABINET_STATE_PROBE,
+      (value) => (value || []).some((row) => row.kind === "outline" && row.expanded === "false" && row.open === "false"),
+      `acceptance-dash-one-toggles-outline-${theme}`, 30_000)
+      .catch(async () => client.evaluate(CABINET_STATE_PROBE).catch(() => []));
+    report.probes[`acceptance-dash-one-toggles-outline-${theme}`] = dashClosed;
+    const dashOutlineAfter = (Array.isArray(dashClosed) ? dashClosed : []).find((row) => row.kind === "outline") || {};
+    assertCheck(`acceptance-dash-one-toggles-outline-${theme}`,
+      dashOutlineAfter.expanded === "false" && dashOutlineAfter.open === "false",
+      `outline=${brief(dashOutlineAfter)}`);
+  } finally {
+    await client.evaluate(`window.app?.vault?.setConfig("vimMode", ${JSON.stringify(dashVimPrior === true)})`).catch(() => false);
+  }
 
   const LIKED = "eat/tracks/status/liked.md";
   await owned(LIKED, "preview", `acceptance-liked-described-${theme}`);

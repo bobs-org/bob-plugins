@@ -49,13 +49,42 @@ card's existing slots. A missing or stale report leaves the local identity card 
 The card reserves the readout area only when the note declares PDF or audio;
 it never invents reading progress or annotation counts.
 
+## Chapters
+
+A book reference (one whose `bob ref` row carries a `book` object; see
+[Book births](https://bobs-org.github.io/highlights-create/#book-births)) gets a
+**Chapters** cabinet above Properties. It absorbs the stored `## Chapters`
+`[!chapters]` catalog per [Cabinets](cabinets.md#absorption-and-fail-open):
+the Markdown stays byte-for-byte bob's, and its rendered section hides only
+while a working cabinet with a valid ownership claim is mounted.
+
+- **Header.** bob's counts, current chapter, and remaining length, for example
+  `Chapters · 4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`,
+  plus `N skipped` when chapters were skipped. Missing facts are omitted, and
+  there is never a percentage. A stale snapshot shows a `stale` stamp.
+- **Spine.** One slim segment per chapter in reading order. Widths follow
+  chapter length when every length is known in one unit; otherwise segments
+  are equal and the spine says lengths are unavailable. Filled means read,
+  a teal outline marks bob's current chapter, a dim hatch means blocked, and
+  `⊘` means skipped. Every state also has a glyph and text.
+- **Rows.** The stored catalog's links and part groupings, with part labels
+  in small caps and task-link rings on each row.
+
+Values come from the shared `bob ref list` snapshot plus a cached
+`bob ref show` detail read for the visible book; painting, folding, and
+scrolling never spawn bob. Cold or invalid detail, Source mode, mobile,
+embeds, hover previews, print, and plugin unload keep the stored callout
+visible. Non-book references keep the compact details fold.
+
 ## Keys and takeover
 
 In Live Preview Vim normal mode, `=` opens the Reference editor: the shared Property
 Editor on Bob's `REFERENCE` settings contract when Bob reports the
 `props_ref_contract_v1` capability, else focus-or-add on `title:`. `+` opens the
 ordinary Property Editor, `-0` toggles the Properties cabinet, and `--`
-compacts the card to its kicker and title. `-` arms that pick; bare `_` is
+compacts the card to its kicker and title. On a book reference, `-1` toggles
+Chapters, and `--` steps the cabinet ladder, whose one rung is Chapters,
+instead of compacting the card. `-` arms that pick; bare `_` is
 Vim's first-non-blank motion. See [Cabinets](cabinets.md).
 
 The Reference editor holds six editable rows — Title, Summary, Authors, Published,

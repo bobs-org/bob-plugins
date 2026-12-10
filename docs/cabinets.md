@@ -30,6 +30,7 @@ uses `--` as its rest keycap.
 | Notebooks | Notebooks | content | Area and Project cards |
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
+| Chapters | Chapters | content | Ref Card on a book reference |
 | Tracks | Tracks | content | Track Card |
 | Outline | Outline | content | Prose cards and the Track Card |
 | Branches | Branches | content | Root Card |
@@ -44,7 +45,10 @@ quarter, and year cards have Properties and no extras. A card with no extras
 but a compact details fold (notebook, ref, a leaf area or project, and a
 record without Links) treats that fold as its one ladder rung. Links is the
 record's only numbered extra (rung `1`, keycap `-1`, above Properties `-0`);
-with Links mounted the details fold is not a ladder rung. See [The `-` pick
+with Links mounted the details fold is not a ladder rung. Chapters is likewise
+a book reference's only numbered extra on the Ref Card: rung `1` above
+Properties `0`, and the ref's details fold stops being a rung while it is
+mounted. See [The `-` pick
 and the `--` ladder](#the-pick-and-the-ladder).
 
 ## Look
@@ -94,6 +98,7 @@ paint.
 | Prose | Direct child prose notes |
 | Branches | Direct root children left after LIFE and TIME |
 | Links | Displayed neighbours (one row each) |
+| Chapters | Total chapter tasks in bob's book report |
 | Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
 
 ## Configuring defaults
@@ -117,10 +122,16 @@ cabinets:
     areas: open
 ```
 
+A Chapters header leads with bob's counts, for example
+`4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`, adding
+`N skipped` when chapters were skipped and `No chapters` for an empty
+book. It never shows a percentage, and it omits the remaining length
+unless every open chapter's length is known in one unit.
+
 Card-type keys are the property-card kinds (`album`, `record`, `track`, `day`,
 `week`, `quarter`, `year`, `bank`, `root`, `area`, `project`, `notebook`,
 `prose`, `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet
-keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `tracks`,
+keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `chapters`, `tracks`,
 `outline`, `branches`, `links`, `schema`, `setup`, `properties`, plus `all`
 (`records` is the legacy spelling of `outline`).
 `cabinets.prose.prose` means
@@ -135,8 +146,8 @@ valid pair a card never shows (for example `area.outline`, `album.outline`,
 or `album.tracks`) is harmless; those album rules are inert.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
-for Areas, Projects, Notebooks, Albums, Tracks, Prose, Branches, Links, and
-Outline on Track Cards. Outline on prose cards,
+for Areas, Projects, Notebooks, Albums, Tracks, Prose, Chapters, Branches,
+Links, and Outline on Track Cards. Outline on prose cards,
 Schema, Setup, and Properties have no count and therefore stay closed under a
 threshold rule. Branches has no `all:` default in Bryan's config, so it starts
 closed. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
@@ -296,7 +307,8 @@ In the walker footer, the overlay leads with the promise:
 ## Absorption and fail-open
 
 A content cabinet stands in for the bob-owned catalog callout in the note
-(`[!areas]`, `[!projects]`, `[!notebooks]`, `[!albums]`, `[!track]`). The
+(`[!areas]`, `[!projects]`, `[!notebooks]`, `[!albums]`, `[!track]`,
+`[!chapters]`). The
 callout stays in the Markdown, byte-for-byte bob's; only its rendered section
 — plus an H2 that labels nothing else — hides while a working cabinet is
 mounted. The stored `[!records]` index on an album note paints inline below

@@ -104,7 +104,7 @@ function cabinetChaptersBuildSpine(doc, spine) {
       if (segment.current) el.setAttribute("data-current", "true");
       el.setAttribute("title", `${segment.label} · ${segment.stateLabel}`);
       const percent = Math.max(0, Number(segment.weight) || 0) * 100;
-      el.setAttribute("style", `flex: ${Math.max(percent, 2)} 1 0`);
+      el.setAttribute("style", `flex: ${percent} 1 0`);
     } catch (_) {}
     try { host.appendChild(el); } catch (_) {}
   }

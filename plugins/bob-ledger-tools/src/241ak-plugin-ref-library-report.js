@@ -419,25 +419,6 @@ class BobLedgerToolsRefLibraryReportMixin {
     );
   }
 
-  refLibraryReportReferenceForProject(projectPath) {
-    const project = refLibraryReportPath(projectPath);
-    const rows = this.refLibraryReportSnapshot && this.refLibraryReportSnapshot.rowsByPath;
-    if (!project || !(rows instanceof Map)) return null;
-    for (const row of rows.values()) {
-      if (row && row.book_status === "valid" && row.book && refLibraryReportPath(row.book.project) === project) {
-        return row;
-      }
-    }
-    return null;
-  }
-
-  // Internal API: cached reads never spawn; a visible subscription can load
-  // its book, while source-opening callers request detail explicitly.
-  apiRefLibraryReferenceForProject(projectPath) {
-    const row = this.refLibraryReportReferenceForProject(projectPath);
-    return row ? { path: row.path, row } : null;
-  }
-
   refLibraryDetailState(path) {
     const key = refLibraryReportPath(path);
     const indexed = key ? this.refLibraryReportRow(key) : null;
@@ -445,7 +426,8 @@ class BobLedgerToolsRefLibraryReportMixin {
     const detailRow = cached && cached.row ? cached.row : null;
     const summaryBook = indexed && indexed.book_status === "valid" ? indexed.book : null;
     let status = "missing";
-    if ((indexed && indexed.book_status === "invalid") || (detailRow && detailRow.book_status === "invalid")) {
+    if ((indexed && indexed.book_status === "invalid") || (detailRow && detailRow.book_status === "invalid")
+      || (cached && cached.error && cached.error.code === "identity-changed")) {
       status = "invalid";
     } else if (cached && cached.flight) {
       status = "loading";

@@ -42,11 +42,13 @@ function makePageHarness(content, options = {}) {
     : options.focusBody
       ? bodyElement
       : { closest: () => editorElement };
+  let editorContent = content;
+  let cursorLine = Number.isInteger(options.line) ? options.line : 0;
   const view = {
     file: currentFile,
     editor: {
-      getValue: () => content,
-      getCursor: () => ({ line: options.line || 0, ch: 0 }),
+      getValue: () => editorContent,
+      getCursor: () => ({ line: cursorLine, ch: 0 }),
       replaceRange() {
         throw new Error("The PDF key must never write the editor");
       },
@@ -154,7 +156,11 @@ function makePageHarness(content, options = {}) {
       exists: async (vaultPath) => pdfs.has(vaultPath),
       ...openOptions,
     });
-  return { plugin, view, files, currentFile, delegates, launches };
+  return {
+    plugin, view, files, currentFile, delegates, launches,
+    setContent(value) { editorContent = String(value); },
+    setCursorLine(value) { cursorLine = value; },
+  };
 }
 
 function resetNotices() {
@@ -747,7 +753,7 @@ function makeChapterLedger(options = {}) {
   const project = options.project || "books/example.md";
   const rows = options.rows === undefined ? standardChapterRows() : options.rows;
   const refPatch = options.refPatch || {};
-  const calls = { cached: 0, requested: 0 };
+  const calls = { cached: 0, requested: 0, indexRequested: 0 };
   const refRow = {
     path: refPath,
     title: "Example",
@@ -781,13 +787,20 @@ function makeChapterLedger(options = {}) {
   const ledger = {
     calls,
     apiRefLibraryReferenceForProject(projectPath) {
-      if (options.noRef === true) {
+      if (options.noRef === true || options.ambiguous === true) {
         return null;
       }
       if (String(projectPath || "") !== project) {
         return null;
       }
       return { path: refPath, row: refRow };
+    },
+    async apiRefLibraryReportRequest() {
+      calls.indexRequested += 1;
+      return options.indexState || { snapshot: {}, stale: false, error: null };
+    },
+    refLibraryReportState() {
+      return options.reportState || { stale: false, error: null };
     },
     apiRefLibraryDetailCached() {
       calls.cached += 1;
@@ -798,6 +811,7 @@ function makeChapterLedger(options = {}) {
       return state;
     },
   };
+  ledger.options = options;
   return ledger;
 }
 
@@ -845,6 +859,7 @@ test("chapter pdf: direct task opens the physical page without writes", async ()
   assert.match(notices[0], /at p\. 7/);
   assert.equal(harness.delegates.length, 0);
   assert.equal(ledger.calls.requested, 1);
+  assert.equal(ledger.calls.indexRequested, 1, "cold source navigation explicitly loads its owner index");
 });
 
 test("chapter pdf: paths with spaces and unicode plus closed tasks", async () => {
@@ -898,7 +913,10 @@ test("chapter audio: saved audio opens, listen URL opens, neither refuses", asyn
   const opened = [];
   const saved = makeChapterLedger({ refPatch: { audio: "lib/audio/example.mp3" } });
   const harness = withChapterLedger(
-    makePageHarness(chapterLine("ch2"), { currentPath: "books/example.md" }),
+    makePageHarness(chapterLine("ch2"), {
+      currentPath: "books/example.md",
+      files: [{ path: "lib/audio/example.mp3" }],
+    }),
     saved,
   );
   harness.plugin.app.workspace.openLinkText = async (filePath) => {
@@ -1043,6 +1061,92 @@ test("chapter failures: unknown id, missing block, foreign project, no ledger", 
   );
   await malformed.plugin.openReferencePdfInHighlightsOrLink();
   assert.match(notices[0], /malformed/);
+});
+
+test("chapter navigation rejects ambiguous owners, stale detail, changed selection, and changed ownership", async () => {
+  resetNotices();
+  const ambiguous = makeChapterLedger({ ambiguous: true });
+  const ambiguousHarness = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md" }), ambiguous,
+  );
+  await ambiguousHarness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /No book reference owns/);
+  assert.equal(ambiguous.calls.requested, 0);
+
+  resetNotices();
+  const staleDetail = makeChapterLedger({
+    state: { status: "ready", row: null, book: null, stale: true },
+  });
+  const staleHarness = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md" }), staleDetail,
+  );
+  await staleHarness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /malformed/);
+  assert.equal(staleHarness.launches.length, 0);
+
+  resetNotices();
+  const changedSelection = makeChapterLedger({});
+  const selectionHarness = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md" }), changedSelection,
+  );
+  changedSelection.apiRefLibraryReportRequest = async () => {
+    changedSelection.calls.indexRequested += 1;
+    selectionHarness.setContent("- [ ] A different task");
+    return { snapshot: {}, stale: false, error: null };
+  };
+  await selectionHarness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /selection changed/i);
+  assert.equal(changedSelection.calls.requested, 0);
+
+  resetNotices();
+  const renamedOwner = makeChapterLedger({});
+  renamedOwner.apiRefLibraryDetailRequest = async () => {
+    renamedOwner.calls.requested += 1;
+    renamedOwner.options.noRef = true;
+    return renamedOwner.apiRefLibraryDetailCached();
+  };
+  const renamedHarness = withChapterLedger(
+    makePageHarness(chapterLine("ch1"), { currentPath: "books/example.md" }), renamedOwner,
+  );
+  await renamedHarness.plugin.openReferencePdfInHighlightsOrLink();
+  assert.match(notices[0], /ownership changed/);
+  assert.equal(renamedHarness.launches.length, 0);
+});
+
+test("chapter audio rejects unsafe targets and allows only one overlapping open", async () => {
+  resetNotices();
+  const heard = [];
+  const priorWindow = globalThis.window;
+  globalThis.window = { open: (url) => heard.push(url) };
+  try {
+    const unsafeHarness = makePageHarness("# prose");
+    await unsafeHarness.plugin.openHighlightsTarget({
+      kind: "audio", title: "Unsafe", detail: { audioPath: "../outside.mp3", refPath: "ref/book.md" },
+    });
+    assert.equal(heard.length, 0);
+    assert.match(notices[0], /Unsafe audio path/);
+  } finally {
+    if (priorWindow === undefined) delete globalThis.window;
+    else globalThis.window = priorWindow;
+  }
+
+  let resolveOpen;
+  const pendingOpen = new Promise((resolve) => { resolveOpen = resolve; });
+  const opened = [];
+  const audioHarness = makePageHarness("# prose", {
+    files: [{ path: "lib/audio/example.mp3" }],
+  });
+  audioHarness.plugin.app.workspace.openLinkText = async (filePath) => {
+    opened.push(filePath);
+    await pendingOpen;
+  };
+  const target = { kind: "audio", title: "Example", detail: { audioPath: "lib/audio/example.mp3", refPath: "ref/book.md" } };
+  const first = audioHarness.plugin.openHighlightsTarget(target);
+  await audioHarness.plugin.openHighlightsTarget(target);
+  assert.deepEqual(opened, ["lib/audio/example.mp3"]);
+  resolveOpen();
+  await first;
+  assert.equal(audioHarness.plugin._highlightsLaunchActive, false);
 });
 
 test("chapter links: task-link and embeds resolve, others fall through", async () => {

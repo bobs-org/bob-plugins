@@ -55,6 +55,10 @@ const {
   cabinetChaptersPaintKeyFor,
   cabinetChaptersBuildBody,
   cabinetChaptersEnsureSubscription,
+  cabinetChaptersAcquireSubscription,
+  cabinetChaptersMountCandidate,
+  cabinetChaptersMountStack,
+  cabinetChaptersMountClaim,
   cabinetChaptersReleaseAllForPlugin,
   cabinetChaptersResetForTests,
   cabinetChaptersRegisterProvider,
@@ -112,10 +116,13 @@ class FakeNode {
 }
 
 function fakeDoc() {
-  return {
-    createElement(tag) { return new FakeNode(tag, this); },
-    createTextNode(text) { return new FakeNode("", this, String(text)); },
+  let createdCount = 0;
+  const doc = {
+    createElement(tag) { createdCount += 1; return new FakeNode(tag, this); },
+    createTextNode(text) { createdCount += 1; return new FakeNode("", this, String(text)); },
   };
+  Object.defineProperty(doc, "createdCount", { get: () => createdCount });
+  return doc;
 }
 
 const CATALOG = [
@@ -182,12 +189,22 @@ function detailBook() {
 function makePlugin(options = {}) {
   const requests = [];
   const subscribers = [];
+  let unsubscribeCount = 0;
   const book = options.book === undefined ? bookSummary() : options.book;
   const detail = options.detail === undefined
     ? { status: "ready", book: detailBook(), summary: bookSummary(), stale: false }
     : options.detail;
   const plugin = {
-    app: {},
+    app: {
+      isMobile: false,
+      metadataCache: {
+        getFirstLinkpathDest(target) {
+          const raw = String(target || "");
+          const path = /\.md$/i.test(raw) ? raw : `${raw}.md`;
+          return { path };
+        },
+      },
+    },
     refNoteCardSourceCache: new Map([["ref/book_fine.md", options.source || SOURCE]]),
     refLibraryReportRow: (path) => {
       if (options.row === null) return null;
@@ -201,14 +218,13 @@ function makePlugin(options = {}) {
     },
     apiRefLibraryDetailSubscribe: (callback, opts) => {
       subscribers.push({ callback, opts });
-      if (opts && opts.request !== false) {
-        // lifecycle subscribe may request; paint paths must not call this.
-      }
-      return () => {};
+      callback(detail);
+      return () => { unsubscribeCount += 1; };
     },
     scheduleRefNoteCardRefresh() { plugin.refreshes = (plugin.refreshes || 0) + 1; },
     requests,
     subscribers,
+    get unsubscribeCount() { return unsubscribeCount; },
   };
   return plugin;
 }
@@ -246,7 +262,7 @@ test("parse keeps writer part headings, links, and empty catalogs", () => {
 
 test("join enriches stored rows without inventing JSON-only chapters", () => {
   const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
-  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary());
+  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary(), makePlugin());
   assert.equal(join.match, "valid");
   const chapters = join.items.filter((item) => item.kind === "chapter");
   assert.equal(chapters.length, 4);
@@ -262,24 +278,39 @@ test("detail-ready unmatched or duplicate block ids fail matching", () => {
   const missing = detailBook();
   missing.chapters.rows = missing.chapters.rows.slice(0, 3);
   missing.chapters.total = 3;
-  const unmatched = cabinetChaptersJoin(parsed, { status: "ready", book: missing }, bookSummary());
+  const plugin = makePlugin();
+  const unmatched = cabinetChaptersJoin(parsed, { status: "ready", book: missing }, bookSummary(), plugin);
   assert.equal(unmatched.match, "invalid");
+  const extra = detailBook();
+  extra.chapters.rows.push(chapterRow("ch-05", "Extra", " ", "Ready", 3));
+  extra.chapters.total = 5;
+  assert.equal(cabinetChaptersJoin(parsed, { status: "ready", book: extra }, bookSummary(), plugin).match, "invalid");
   const dupSource = CATALOG.replace("ch-02", "ch-01");
   const dupParsed = cabinetChaptersParseRegion({ lines: dupSource.split("\n") });
-  const dup = cabinetChaptersJoin(dupParsed, { status: "ready", book: detailBook() }, bookSummary());
+  const dup = cabinetChaptersJoin(dupParsed, { status: "ready", book: detailBook() }, bookSummary(), plugin);
   assert.equal(dup.match, "invalid");
 });
 
-test("cold or incomplete detail still joins stored rows", () => {
+test("same block id in a foreign project cannot prove stored catalog ownership", () => {
   const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
-  const cold = cabinetChaptersJoin(parsed, { status: "loading", book: bookSummary() }, bookSummary());
-  assert.equal(cold.match, "valid");
+  const book = detailBook();
+  book.project = "book_other.md";
+  for (const row of book.chapters.rows) row.link = `[[book_other.md#^${row.block_id}]]`;
+  book.chapters.current.link = "[[book_other.md#^ch-02]]";
+  const join = cabinetChaptersJoin(parsed, { status: "ready", book }, bookSummary(), makePlugin());
+  assert.equal(join.match, "invalid");
+});
+
+test("cold or incomplete detail cannot establish ownership", () => {
+  const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
+  const cold = cabinetChaptersJoin(parsed, { status: "loading", book: bookSummary() }, bookSummary(), makePlugin());
+  assert.equal(cold.match, "incomplete");
   assert.equal(cold.items.filter((item) => item.kind === "chapter")[0].enriched, false);
 });
 
 test("header uses bob totals, skipped, remaining length, and never a percentage", () => {
   const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
-  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary());
+  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary(), makePlugin());
   const header = cabinetChaptersHeader(join, bookSummary());
   assert.equal(header.count, 4);
   assert.match(header.summary, /1 of 4 read/);
@@ -293,13 +324,13 @@ test("header uses bob totals, skipped, remaining length, and never a percentage"
 
 test("remaining length sums only same-unit known open lengths including current", () => {
   const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
-  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary());
+  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary(), makePlugin());
   const remaining = cabinetChaptersRemainingLength(join);
   assert.equal(remaining.kind, "minutes");
   assert.equal(remaining.value, 40 + 8);
   const mixedBook = detailBook();
   mixedBook.chapters.rows[1].length = { kind: "pages", value: 12 };
-  const mixed = cabinetChaptersJoin(parsed, { status: "ready", book: mixedBook }, bookSummary());
+  const mixed = cabinetChaptersJoin(parsed, { status: "ready", book: mixedBook }, bookSummary(), makePlugin());
   assert.equal(cabinetChaptersRemainingLength(mixed), null);
 });
 
@@ -315,15 +346,35 @@ test("zero-chapter books do not acquire a progress fraction", () => {
 
 test("spine is proportional for positive comparable lengths and equal otherwise", () => {
   const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
-  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary());
+  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary(), makePlugin());
   const spine = cabinetChaptersSpineGeometry(join);
   assert.equal(spine.proportional, true);
   assert.ok(spine.segments[1].weight > spine.segments[0].weight);
-  const unknown = cabinetChaptersJoin(parsed, { status: "missing", book: bookSummary() }, bookSummary());
+  const unknown = cabinetChaptersJoin(parsed, { status: "missing", book: bookSummary() }, bookSummary(), makePlugin());
   const equal = cabinetChaptersSpineGeometry(unknown);
   assert.equal(equal.proportional, false);
   assert.equal(equal.unavailable, true);
   assert.equal(new Set(equal.segments.map((segment) => segment.weight)).size, 1);
+});
+
+test("known 1:999 lengths retain exact proportional flex weights", () => {
+  const source = [
+    "> [!chapters] Chapters", "> - [[book_fine#^small|Small]]", "> - [[book_fine#^large|Large]]",
+  ].join("\n");
+  const parsed = cabinetChaptersParseRegion({ lines: source.split("\n") });
+  const book = { project: "book_fine.md", chapters: { total: 2, read: 0, skipped: 0, current: null } };
+  const detail = { status: "ready", book: { ...book, chapters: { ...book.chapters, rows: [
+    chapterRow("small", "Small", " ", "Ready", 1), chapterRow("large", "Large", " ", "Ready", 999),
+  ] } } };
+  const join = cabinetChaptersJoin(parsed, detail, book, makePlugin());
+  const geometry = cabinetChaptersSpineGeometry(join);
+  assert.equal(geometry.proportional, true);
+  assert.equal(geometry.segments[0].weight, 0.001);
+  assert.equal(geometry.segments[1].weight, 0.999);
+  const doc = fakeDoc();
+  const spine = H.cabinetChaptersBuildSpine(doc, geometry);
+  assert.equal(spine.querySelectorAll(".bob-chapters-spine-segment")[0].getAttribute("style"), "flex: 0.1 1 0");
+  assert.equal(spine.querySelectorAll(".bob-chapters-spine-segment")[1].getAttribute("style"), "flex: 99.9 1 0");
 });
 
 test("provider applies only to book refs with a valid stored catalog", () => {
@@ -354,19 +405,72 @@ test("applies, paintKey, and buildBody never request detail", () => {
   const doc = fakeDoc();
   const container = doc.createElement("div");
   const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
-  const join = cabinetChaptersJoin(parsed, plugin.apiRefLibraryDetailCached(), bookSummary());
+  const join = cabinetChaptersJoin(parsed, plugin.apiRefLibraryDetailCached(), bookSummary(), plugin);
   cabinetChaptersBuildBody(plugin, { doc, container, path: "ref/book_fine.md", join });
   assert.deepEqual(plugin.requests, []);
 });
 
-test("lifecycle subscribe may request; paint still does not", () => {
+test("mounted subscriptions explicitly request detail; paint still does not", () => {
   resetAll();
   const plugin = makePlugin();
   cabinetChaptersEnsureSubscription(plugin, "ref/book_fine.md");
   assert.equal(plugin.subscribers.length, 1);
   assert.equal(plugin.subscribers[0].opts.path, "ref/book_fine.md");
-  assert.deepEqual(plugin.requests, []);
+  assert.deepEqual(plugin.requests, ["ref/book_fine.md"]);
   cabinetChaptersReleaseAllForPlugin(plugin);
+});
+
+function bookStack(species = "ref", inEmbed = false) {
+  const card = { getAttribute: (name) => name === "data-card-kind" ? species : null };
+  return {
+    isConnected: true,
+    closest(selector) {
+      if (selector === "[data-card-kind]") return card;
+      if (inEmbed && selector.includes("markdown-embed")) return {};
+      return null;
+    },
+  };
+}
+
+test("provider mount shares one per-reference subscription and releases on last view", () => {
+  resetAll();
+  const plugin = makePlugin();
+  const first = cabinetChaptersMountStack(plugin, { path: "ref/book_fine.md", stack: bookStack() });
+  const second = cabinetChaptersMountStack(plugin, { path: "ref/book_fine.md", stack: bookStack() });
+  assert.equal(typeof first, "function");
+  assert.equal(typeof second, "function");
+  assert.equal(plugin.subscribers.length, 1);
+  assert.deepEqual(plugin.requests, ["ref/book_fine.md"]);
+  first();
+  assert.equal(plugin.unsubscribeCount, 0);
+  plugin.subscribers[0].callback({ status: "ready", stale: true, error: { code: "failed" }, book: bookSummary() });
+  assert.equal(plugin.refreshes, 1);
+  second();
+  second();
+  assert.equal(plugin.unsubscribeCount, 1);
+});
+
+test("provider does not load detail for non-book, embedded, or non-Ref stacks", () => {
+  resetAll();
+  const plugin = makePlugin();
+  assert.equal(cabinetChaptersMountCandidate(plugin, { path: "ref/book_fine.md", stack: bookStack("area") }), false);
+  assert.equal(cabinetChaptersMountCandidate(plugin, { path: "ref/book_fine.md", stack: bookStack("ref", true) }), false);
+  assert.equal(cabinetChaptersMountStack(plugin, { path: "ref/book_fine.md", stack: bookStack("area") }), null);
+  assert.equal(plugin.subscribers.length, 0);
+  assert.deepEqual(plugin.requests, []);
+});
+
+test("closed mount validates a built replacement before asking for an absorption claim", () => {
+  resetAll();
+  const plugin = makePlugin();
+  const applied = cabinetChaptersAppliesFor(plugin, { path: "ref/book_fine.md", species: "ref", source: SOURCE });
+  const doc = fakeDoc();
+  const release = cabinetChaptersMountClaim(plugin, {
+    path: "ref/book_fine.md", species: "ref", source: SOURCE, applied,
+    panel: { ownerDocument: doc }, view: null,
+  });
+  assert.equal(release, null);
+  assert.ok(doc.createdCount > 0, "detached replacement body was validated even while closed");
 });
 
 test("count-based defaults use total chapters and zero never opens", () => {
@@ -409,6 +513,19 @@ test("stale ready detail still mounts stored rows", () => {
   assert.ok(applied);
   assert.equal(applied.join.stale, true);
   assert.equal(applied.join.match, "valid");
+  assert.equal(applied.meta, "stale");
+});
+
+test("identity-invalid stale detail cannot own or open the stored catalog", () => {
+  resetAll();
+  const plugin = makePlugin({ detail: {
+    status: "ready", book: detailBook(), summary: bookSummary(), stale: true,
+    error: { code: "identity-changed" },
+  } });
+  assert.equal(cabinetChaptersAppliesFor(plugin, { path: "ref/book_fine.md", species: "ref", source: SOURCE }), null);
+  assert.throws(() => H.cabinetChaptersBuildBodyFor(plugin, {
+    path: "ref/book_fine.md", species: "ref", source: SOURCE, doc: fakeDoc(), container: fakeDoc().createElement("div"),
+  }), /no stored catalog/);
 });
 
 test("empty catalog still mounts with count 0 and never auto-opens", () => {
@@ -418,7 +535,7 @@ test("empty catalog still mounts with count 0 and never auto-opens", () => {
   const plugin = makePlugin({
     book,
     source: emptySource,
-    detail: { status: "ready", book: { ...book, chapters: { ...book.chapters, rows: [] } }, summary: book },
+    detail: { status: "ready", book, summary: book },
   });
   const applied = cabinetChaptersAppliesFor(plugin, { path: "ref/book_fine.md", species: "ref", source: emptySource });
   assert.ok(applied);
@@ -451,7 +568,7 @@ test("body paints spine, part labels, rings, and skipped glyph host", () => {
   const doc = fakeDoc();
   const container = doc.createElement("div");
   const parsed = cabinetChaptersParseRegion({ lines: CATALOG.split("\n") });
-  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary());
+  const join = cabinetChaptersJoin(parsed, { status: "ready", book: detailBook() }, bookSummary(), makePlugin());
   assert.equal(cabinetChaptersBuildBody(makePlugin(), { doc, container, path: "ref/book_fine.md", join }), true);
   const html = container.textContent;
   assert.match(html, /Part I/);

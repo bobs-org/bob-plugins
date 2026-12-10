@@ -135,7 +135,10 @@ function propertyCardCabinetRenamePath(oldPath, newPath) {
     propertyCardCabinetOpenLatches.delete(key);
   }
   for (const mount of propertyCardCabinetMounts) {
-    if (mount.path === from) mount.path = to;
+    if (mount.path !== from) continue;
+    try { mount.stack?.__bobCabinetReleaseProviders?.(); } catch (_) {}
+    mount.path = to;
+    try { mount.repaint?.({ path: to, kind: "chapters" }); } catch (_) {}
   }
   return true;
 }

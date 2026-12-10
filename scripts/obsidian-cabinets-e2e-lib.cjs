@@ -34,6 +34,9 @@ const PATHS = Object.freeze({
   notebook: "tools.md",
   record: "eat/place-001.md",
   ref: "ref/attention.md",
+  bookRef: "ref/chapters-book.md",
+  unknownBookRef: "ref/chapters-unknown.md",
+  zeroBookRef: "ref/chapters-zero.md",
   day: "2026/20261120.md",
   week: "2026/2026-W47.md",
   quarter: "2026/2026-Q4.md",
@@ -100,6 +103,9 @@ const SPECS = Object.freeze([
   { key: "notebook", path: PATHS.notebook, kind: "notebook", cabinets: ["properties"] },
   { key: "record", path: PATHS.record, kind: "record", cabinets: ["properties"] },
   { key: "ref", path: PATHS.ref, kind: "ref", cabinets: ["properties"] },
+  { key: "book", path: PATHS.bookRef, kind: "ref", cabinets: ["chapters", "properties"] },
+  { key: "book-unknown", path: PATHS.unknownBookRef, kind: "ref", cabinets: ["chapters", "properties"] },
+  { key: "book-zero", path: PATHS.zeroBookRef, kind: "ref", cabinets: ["chapters", "properties"] },
   { key: "day", path: PATHS.day, kind: "day", cabinets: ["properties"] },
   { key: "week", path: PATHS.week, kind: "week", cabinets: ["properties"] },
   { key: "quarter", path: PATHS.quarter, kind: "quarter", cabinets: ["properties"] },
@@ -114,9 +120,80 @@ const SCREENSHOT_HOSTS = Object.freeze([
   { key: "prose", path: PATHS.prose, mode: "live", state: "rest" },
   { key: "record", path: PATHS.record, mode: "live", state: "rest" },
   { key: "ref", path: PATHS.ref, mode: "live", state: "rest" },
+  { key: "book", path: PATHS.bookRef, mode: "live", state: "rest" },
   { key: "footer", path: PATHS.area, mode: "live", state: "armed" },
   { key: "stack-dev", path: THRESHOLD_PATHS.dev, mode: "live", state: "rest" },
 ]);
+
+const BOOK_ACCEPTANCE_DEFINITIONS = Object.freeze([
+  Object.freeze({ path: PATHS.bookRef, title: "Synthetic Book", project: "books/synthetic-book.md", currentId: "ch-02", read: 1, skipped: 1,
+    rows: Object.freeze([
+      Object.freeze({ blockId: "ch-01", title: "Opening", symbol: "x", status: "Done", minutes: 1, part: "Part I" }),
+      Object.freeze({ blockId: "ch-02", title: "The Long One", symbol: "*", status: "Next", minutes: 999, part: "Part I" }),
+      Object.freeze({ blockId: "ch-03", title: "Blocked", symbol: "?", status: "Blocked", minutes: 17, part: "Part II" }),
+      Object.freeze({ blockId: "ch-04", title: "Skipped", symbol: "-", status: "Skipped", minutes: 5, part: "Part II" }),
+    ]) }),
+  Object.freeze({ path: PATHS.unknownBookRef, title: "Unknown Lengths", project: "books/unknown-lengths.md", currentId: null, read: 0, skipped: 0,
+    rows: Object.freeze([
+      Object.freeze({ blockId: "unknown-01", title: "First", symbol: " ", status: "Ready", minutes: null, part: "" }),
+      Object.freeze({ blockId: "unknown-02", title: "Second", symbol: "!", status: "Mystery", minutes: null, part: "" }),
+    ]) }),
+  Object.freeze({ path: PATHS.zeroBookRef, title: "Zero Chapters", project: "books/zero-chapters.md", currentId: null, read: 0, skipped: 0, rows: Object.freeze([]) }),
+]);
+
+function bookAcceptanceRows(definition) {
+  return definition.rows.map((item) => ({
+    block_id: item.blockId,
+    title: item.title,
+    link: `[[${definition.project}#^${item.blockId}]]`,
+    locator: null,
+    length: item.minutes == null ? null : { kind: "minutes", value: item.minutes },
+    status_symbol: item.symbol,
+    status_name: item.status,
+  }));
+}
+
+function bookAcceptanceReportRows(templateRefRow) {
+  return BOOK_ACCEPTANCE_DEFINITIONS.map((definition) => {
+    const rows = bookAcceptanceRows(definition);
+    const current = definition.currentId ? rows.find((item) => item.block_id === definition.currentId) : null;
+    const chapters = {
+      total: rows.length, read: definition.read, skipped: definition.skipped,
+      current: current ? { ...current } : null,
+    };
+    return {
+      ...templateRefRow,
+      path: definition.path,
+      link: `[[${definition.path.replace(/\.md$/i, "")}|${definition.title}]]`,
+      title: definition.title,
+      origin: "local",
+      ref_type: "books",
+      status: "unread",
+      status_sync: "ok",
+      reading_state: "unread",
+      task: null,
+      source_pdf: null,
+      audio: null,
+      book: { project: definition.project, chapters },
+    };
+  });
+}
+
+function bookAcceptanceDetailReports(refReport) {
+  const template = refReport.refs[0];
+  return Object.fromEntries(bookAcceptanceReportRows(template).map((summaryRow, index) => {
+    const definition = BOOK_ACCEPTANCE_DEFINITIONS[index];
+    const detailBook = {
+      project: definition.project,
+      chapters: {
+        ...summaryRow.book.chapters,
+        ...(definition.rows.length ? { rows: bookAcceptanceRows(definition) } : {}),
+      },
+    };
+    const row = { ...summaryRow, book: detailBook };
+    return [definition.path, { ...refReport, refs: [row] }];
+  }));
+}
 
 // One live arm / preview / `--` acceptance host per card family.
 const FAMILY_LADDER_SPECS = Object.freeze([
@@ -197,6 +274,15 @@ function fixtureNotes() {
     location: "{required: true, suggest: true}",
     category: "{required: true, suggest: true}",
   };
+  const bookRefNote = (definition) => [
+    "---", 'type: "[[ref]]"', 'parent: "[[cash]]"', `title: "${definition.title}"`, "---", "",
+    `# ${definition.title}`, "", "## Chapters", "", "> [!chapters]+ Chapters",
+    ...definition.rows.flatMap((row, index) => [
+      ...(row.part && (index === 0 || definition.rows[index - 1]?.part !== row.part) ? [`> ###### ${row.part}`] : []),
+      `> - [[${definition.project.replace(/\.md$/i, "")}#^${row.blockId}|${row.title}]]`,
+    ]),
+    "", "## Highlights", "",
+  ].join("\n");
   const notes = {
     [PATHS.area]: areaNote({ title: "Cash", catalogs: areaCatalogs,
       body: "## Notes\n\nCash area body sentinel.\n\n[[cash#Projects|Jump to Projects]]", parent: null }),
@@ -216,6 +302,12 @@ function fixtureNotes() {
     [PATHS.prose]: '---\ntype: "[[prose]]"\nparent: "[[cash]]"\nsummary: A synthetic prose note.\n---\n\n# Essay\n\n## Outline\n\n- First section\n- Second section\n\n## First section\n\nProse body sentinel.\n',
     [PATHS.notebook]: '---\ntype: "[[notebook]]"\nparent: "[[cash]]"\nsummary: Tools and workflow.\n---\n\n# Tools\n\nNotebook body sentinel.\n',
     [PATHS.ref]: '---\ntype: "[[ref]]"\nparent: "[[cash]]"\ntitle: "A Reference"\nsummary: "A reference card fixture."\nsource_url: "https://example.test/reference"\n---\n\n# A Reference\n\nReference body sentinel.\n',
+    [PATHS.bookRef]: bookRefNote(BOOK_ACCEPTANCE_DEFINITIONS[0]),
+    [PATHS.unknownBookRef]: bookRefNote(BOOK_ACCEPTANCE_DEFINITIONS[1]),
+    [PATHS.zeroBookRef]: bookRefNote(BOOK_ACCEPTANCE_DEFINITIONS[2]),
+    "books/synthetic-book.md": "# Synthetic Book\n\n## Chapters\n\nOpening ^ch-01\n\nThe Long One ^ch-02\n\nBlocked ^ch-03\n\nSkipped ^ch-04\n",
+    "books/unknown-lengths.md": "# Unknown Lengths\n\n## Chapters\n\nFirst ^unknown-01\n\nSecond ^unknown-02\n",
+    "books/zero-chapters.md": "# Zero Chapters\n",
     [PATHS.untyped]: '---\naliases: ["Plain area"]\n---\n\n# Plain area\n\nThis root note remains untyped.\n',
     [PATHS.root]: [
       "---",
@@ -308,6 +400,9 @@ function screenshotNeeds() {
   }
   result.push("area-live-light-wide-reduced-motion");
   result.push("area-live-light-wide-forced-colors");
+  result.push("book-live-light-wide-reduced-motion");
+  result.push("book-live-light-wide-forced-colors");
+  result.push("book-live-light-wide-plugin-off");
   result.push("area-source-light-wide");
   result.push("find-strict-inside-reveals-stored-source");
   result.push("outline-pane-reveals-cabinet");
@@ -391,8 +486,8 @@ function selfTest() {
   assert.doesNotMatch(notes[PATHS.stray], /^summary:/m);
   assert.match(notes[PATHS.duplicate], /## Projects[\s\S]*## Projects/);
   assert.ok(notes["cabinet-context.canvas"]);
-  assert.equal(SPECS.length, 16);
-  assert.equal(screenshotNeeds().length, 86 + FAMILY_LADDER_SPECS.length);
+  assert.equal(SPECS.length, 19);
+  assert.equal(screenshotNeeds().length, 97 + FAMILY_LADDER_SPECS.length);
   assert.match(notes[PATHS.album], /## Notes\s*\n+\[\[eat#Records\|Jump to Records\]\]/);
   assert.doesNotMatch(notes[PATHS.album].split("## Notes")[0], /\[\[eat#Records/);
   assert.match(notes[PATHS.area], /Project catalog sentinel/);
@@ -412,6 +507,7 @@ function selfTest() {
 
 module.exports = {
   HELP_TEXT, PATHS, SPECS, THRESHOLD_PATHS, THRESHOLD_CASES, CABINET_DEFAULTS_YAML,
-  SCREENSHOT_HOSTS, FAMILY_LADDER_SPECS, fixtureNotes, screenshotNeeds, parseArgs,
+  SCREENSHOT_HOSTS, FAMILY_LADDER_SPECS, BOOK_ACCEPTANCE_DEFINITIONS,
+  bookAcceptanceReportRows, bookAcceptanceDetailReports, fixtureNotes, screenshotNeeds, parseArgs,
   countCatalogRows, storedCatalogRows, selfTest,
 };

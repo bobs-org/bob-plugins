@@ -43,8 +43,8 @@ function cabinetChaptersSnapshotFor(plugin, context = {}) {
     const book = cabinetChaptersBookFor(plugin, path);
     if (!book) return null;
     const detail = cabinetChaptersCachedDetail(plugin, path);
-    const join = cabinetChaptersJoin(parsed, detail, book);
-    if (!join || join.match === "invalid") return null;
+    const join = cabinetChaptersJoin(parsed, detail, book, plugin);
+    if (!join || join.match !== "valid") return null;
     const hidePlan = typeof propertyCardCatalogRegionForHide === "function"
       ? propertyCardCatalogRegionForHide(source, CABINET_CHAPTERS_KIND) : null;
     if (!hidePlan || hidePlan.damage) return null;
@@ -67,7 +67,7 @@ function cabinetChaptersAppliesFor(plugin, context = {}) {
       summary: snapshot.header.summary,
       count: snapshot.header.count,
       meta: snapshot.header.meta,
-      metaTitle: snapshot.header.meta,
+      metaTitle: snapshot.header.metaTitle || snapshot.header.meta,
       plan: snapshot.hidePlan,
       region: snapshot.region,
       join: snapshot.join,
@@ -81,9 +81,7 @@ function cabinetChaptersPaintKeyFor(plugin, path) {
   try {
     const key = cabinetChaptersPath(path);
     if (!key) return "";
-    let snapshot = cabinetChaptersLastApplies.get(key);
-    const live = cabinetChaptersSnapshotFor(plugin, { path: key, species: "ref", source: snapshot && snapshot.source });
-    if (live) snapshot = live;
+    const snapshot = cabinetChaptersSnapshotFor(plugin, { path: key, species: "ref" });
     if (!snapshot) {
       const book = cabinetChaptersBookFor(plugin, key);
       const detail = cabinetChaptersCachedDetail(plugin, key);
@@ -129,27 +127,136 @@ function cabinetChaptersReleaseAllForPlugin(plugin) {
 }
 
 function cabinetChaptersEnsureSubscription(plugin, path) {
+  const key = cabinetChaptersPath(path);
+  if (!key || !plugin || typeof plugin.apiRefLibraryDetailSubscribe !== "function") return false;
+  const store = cabinetChaptersSubscriptionsFor(plugin);
+  if (store.has(key)) return true;
+  let release = null;
+  try {
+    const entry = {
+      refs: 1,
+      release: null,
+      refreshSignature: null,
+    };
+    store.set(key, entry);
+    release = plugin.apiRefLibraryDetailSubscribe((state) => {
+      const signature = JSON.stringify([
+        state?.status || "",
+        state?.stale === true,
+        state?.error?.code || "",
+        state?.book?.project || "",
+      ]);
+      const old = entry.refreshSignature;
+      entry.refreshSignature = signature;
+      if (old === null || old === signature || state?.status === "loading") return;
+      try { plugin.scheduleRefNoteCardRefresh?.(); } catch (_) {}
+    }, { path: key, request: false });
+    if (typeof release !== "function") {
+      store.delete(key);
+      return false;
+    }
+    entry.release = release;
+    try {
+      if (typeof plugin.apiRefLibraryDetailRequest === "function") {
+        void plugin.apiRefLibraryDetailRequest(key).catch(() => {});
+      }
+    } catch (_) {}
+    return true;
+  } catch (_) {
+    try { if (typeof release === "function") release(); } catch (_) {}
+    store.delete(key);
+    return false;
+  }
+}
+
+function cabinetChaptersAcquireSubscription(plugin, path) {
   try {
     const key = cabinetChaptersPath(path);
-    if (!key || !plugin || typeof plugin.apiRefLibraryDetailSubscribe !== "function") return false;
+    if (!key || !plugin || typeof plugin.apiRefLibraryDetailSubscribe !== "function") return () => false;
     const store = cabinetChaptersSubscriptionsFor(plugin);
-    if (store.has(key)) return true;
-    const release = plugin.apiRefLibraryDetailSubscribe(() => {
-      try { plugin.scheduleRefNoteCardRefresh?.(); } catch (_) {}
-    }, { path: key });
-    if (typeof release !== "function") return false;
-    store.set(key, { release });
-    return true;
+    const existing = store.get(key);
+    if (existing) {
+      existing.refs = Math.max(0, Number(existing.refs) || 0) + 1;
+      let held = true;
+      return () => {
+        if (!held) return false;
+        held = false;
+        existing.refs = Math.max(0, existing.refs - 1);
+        if (existing.refs === 0 && store.get(key) === existing) {
+          try { existing.release?.(); } catch (_) {}
+          store.delete(key);
+        }
+        return true;
+      };
+    }
+    if (!cabinetChaptersEnsureSubscription(plugin, key)) return () => false;
+    const entry = store.get(key);
+    if (!entry) return () => false;
+    // The first stack lease was created by EnsureSubscription above.
+    let held = true;
+    return () => {
+      if (!held) return false;
+      held = false;
+      entry.refs = Math.max(0, Number(entry.refs) - 1);
+      if (entry.refs === 0 && store.get(key) === entry) {
+        try { entry.release?.(); } catch (_) {}
+        store.delete(key);
+      }
+      return true;
+    };
+  } catch (_) {
+    return () => false;
+  }
+}
+
+function cabinetChaptersMountCandidate(plugin, context = {}) {
+  try {
+    const path = cabinetChaptersPath(context.path);
+    const stack = context.stack;
+    if (!path || !stack || stack.isConnected === false || plugin?.app?.isMobile === true) return false;
+    const card = stack.closest?.("[data-card-kind]");
+    if (card?.getAttribute?.("data-card-kind") !== "ref") return false;
+    if (stack.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node, .print")) return false;
+    if (typeof window !== "undefined" && window?.matchMedia?.("print")?.matches) return false;
+    const source = cabinetChaptersSourceFor(plugin, { path, species: "ref" });
+    const row = typeof plugin.refLibraryReportRow === "function" ? plugin.refLibraryReportRow(path) : null;
+    if (!row || row.book_status !== "valid" || !row.book?.project) return false;
+    const scans = typeof propertyCardCatalogRegions === "function" ? propertyCardCatalogRegions(source) : null;
+    const scan = scans?.chapters;
+    if (!scan || scan.damage || !Array.isArray(scan.regions) || scan.regions.length !== 1) return false;
+    const spec = typeof propertyCardCabinetRegionSpec === "function"
+      ? propertyCardCabinetRegionSpec(CABINET_CHAPTERS_KIND) : null;
+    if (typeof propertyCardCatalogRegionRowsManaged === "function"
+      && !propertyCardCatalogRegionRowsManaged(scan.regions[0], spec || { kind: CABINET_CHAPTERS_KIND, callout: "chapters" })) return false;
+    return Boolean(cabinetChaptersParseRegion(scan.regions[0]));
   } catch (_) {
     return false;
   }
 }
 
+function cabinetChaptersMountStack(plugin, context = {}) {
+  if (!cabinetChaptersMountCandidate(plugin, context)) return null;
+  return cabinetChaptersAcquireSubscription(plugin, context.path);
+}
+
 function cabinetChaptersMountClaim(plugin, context = {}) {
   try {
-    cabinetChaptersEnsureSubscription(plugin, context.path);
+    const snapshot = cabinetChaptersSnapshotFor(plugin, {
+      path: context.path,
+      species: context.species || "ref",
+      source: context.source,
+      frontmatter: context.frontmatter,
+    });
+    if (!snapshot || snapshot.join?.match !== "valid") return null;
+    const doc = context.panel?.ownerDocument;
+    if (!doc || typeof doc.createElement !== "function") return null;
+    const probe = doc.createElement("div");
+    if (!cabinetChaptersBuildBody(plugin, { doc, container: probe, path: snapshot.path, join: snapshot.join })) return null;
     if (typeof propertyCardCabinetHostMountClaim === "function") {
-      return propertyCardCabinetHostMountClaim(CABINET_CHAPTERS_KIND, plugin, context);
+      return propertyCardCabinetHostMountClaim(CABINET_CHAPTERS_KIND, plugin, {
+        ...context,
+        applied: context.applied,
+      });
     }
   } catch (_) {}
   return null;
@@ -163,7 +270,7 @@ function cabinetChaptersBuildBodyFor(plugin, context = {}) {
     source: context.source,
     frontmatter: context.frontmatter,
     plugin,
-  }) || cabinetChaptersLastApplies.get(path);
+  });
   if (!snapshot || !snapshot.join) {
     throw new Error("The chapters cabinet body has no stored catalog.");
   }
@@ -192,7 +299,7 @@ function cabinetChaptersRegisterProvider(plugin) {
       buildBody: (context) => cabinetChaptersBuildBodyFor(plugin, context || {}),
       deferWhileHidden: true,
       onMounted: (context) => cabinetChaptersMountClaim(plugin, context || {}),
-      onStackMounted: (context) => cabinetChaptersEnsureSubscription(plugin, context && context.path),
+      onStackMounted: (context) => cabinetChaptersMountStack(plugin, context || {}),
       onBuildError: () => {},
       repaintNative: () => {},
     };

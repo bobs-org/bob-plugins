@@ -48,7 +48,13 @@ function propertyCardCabinetProvidersNotifyStackMounted(plugin, context = {}) {
     for (const entry of propertyCardCabinetProviders.values()) {
       if (entry?.plugin !== plugin || typeof entry.provider?.onStackMounted !== "function") continue;
       try {
-        entry.provider.onStackMounted({ ...context, kind: entry.kind, plugin });
+        const release = entry.provider.onStackMounted({ ...context, kind: entry.kind, plugin });
+        if (typeof release === "function" && context.stack) {
+          if (!Array.isArray(context.stack.__bobCabinetStackProviderReleases)) {
+            context.stack.__bobCabinetStackProviderReleases = [];
+          }
+          context.stack.__bobCabinetStackProviderReleases.push(release);
+        }
         notified += 1;
       } catch (_) {}
     }

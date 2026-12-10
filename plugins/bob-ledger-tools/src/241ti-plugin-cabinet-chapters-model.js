@@ -103,7 +103,7 @@ function cabinetChaptersParseRegion(region) {
         continue;
       }
       const wiki = cabinetChaptersParseWiki(content);
-      if (!wiki) return null;
+      if (!wiki || !wiki.blockId) return null;
       ids.push(wiki.blockId);
       items.push({
         kind: "chapter",
@@ -160,18 +160,50 @@ function cabinetChaptersBookFor(plugin, path) {
 function cabinetChaptersDetailRows(detail) {
   try {
     const book = detail && detail.book && detail.book.chapters ? detail.book : null;
-    const rows = book && Array.isArray(book.chapters.rows) ? book.chapters.rows : null;
-    return rows;
+    if (!book) return null;
+    if (Array.isArray(book.chapters.rows)) return book.chapters.rows;
+    return book.chapters.total === 0 ? [] : null;
   } catch (_) {
     return null;
   }
 }
 
-function cabinetChaptersJoin(parsed, detail, book) {
+function cabinetChaptersLinkIdentity(value) {
+  try {
+    let raw = String(value || "").trim();
+    if (raw.startsWith("[[") && raw.endsWith("]]")) raw = raw.slice(2, -2);
+    const match = /^([^|#]+)#\^([^|#]+)(?:\|.*)?$/.exec(raw);
+    if (!match) return null;
+    const target = String(match[1] || "").trim();
+    const blockId = String(match[2] || "").trim();
+    return target && blockId ? { target, blockId } : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Resolve the catalog/detail link through Obsidian so extensionless links use
+// the vault's real path rules. A guessed target is never ownership evidence.
+function cabinetChaptersResolvedLink(plugin, value, sourcePath) {
+  try {
+    const identity = cabinetChaptersLinkIdentity(value);
+    const cache = plugin?.app?.metadataCache;
+    if (!identity || typeof cache?.getFirstLinkpathDest !== "function") return null;
+    const destination = cache.getFirstLinkpathDest(identity.target, sourcePath);
+    const path = cabinetChaptersPath(destination && destination.path);
+    return path ? { path, blockId: identity.blockId } : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetChaptersJoin(parsed, detail, book, plugin = null) {
   const items = Array.isArray(parsed?.items) ? parsed.items : [];
   const storedIds = [];
   const seenStored = new Set();
   let duplicateStored = false;
+  let badStoredIdentity = false;
+  const project = cabinetChaptersPath(book && book.project);
   for (const item of items) {
     if (!item || item.kind !== "chapter") continue;
     const id = String(item.blockId || "");
@@ -182,29 +214,56 @@ function cabinetChaptersJoin(parsed, detail, book) {
     if (seenStored.has(id)) duplicateStored = true;
     seenStored.add(id);
     storedIds.push(id);
+    const resolved = cabinetChaptersResolvedLink(plugin, item.href, project);
+    if (!project || !resolved || resolved.path !== project || resolved.blockId !== id) badStoredIdentity = true;
   }
   const status = detail && typeof detail.status === "string" ? detail.status : "";
   const rows = cabinetChaptersDetailRows(detail);
-  const ready = status === "ready" && Array.isArray(rows);
+  const identityInvalid = detail?.error?.code === "identity-changed";
+  const ready = status === "ready" && Array.isArray(rows) && !identityInvalid;
   const byId = new Map();
   let duplicateDetail = false;
+  let badDetailIdentity = false;
+  const detailBook = detail && detail.book && detail.book.chapters ? detail.book : null;
+  const detailProject = cabinetChaptersPath(detailBook && detailBook.project);
+  const detailTotal = detailBook && detailBook.chapters && detailBook.chapters.total;
   if (Array.isArray(rows)) {
     for (const row of rows) {
       const id = row && typeof row.block_id === "string" ? row.block_id : "";
-      if (!id) continue;
+      if (!id) {
+        badDetailIdentity = true;
+        continue;
+      }
       if (byId.has(id)) duplicateDetail = true;
       else byId.set(id, row);
+      const resolved = cabinetChaptersResolvedLink(plugin, row && row.link, project);
+      if (!resolved || resolved.path !== project || resolved.blockId !== id) badDetailIdentity = true;
     }
   }
-  let unmatched = false;
-  if (ready) {
-    for (const id of storedIds) {
-      if (!byId.has(id)) unmatched = true;
-    }
-  }
-  const match = (ready && (duplicateStored || duplicateDetail || unmatched)) ? "invalid" : "valid";
+  const storedProject = cabinetChaptersPath(book && book.project);
+  const storedCurrent = book?.chapters?.current;
   const currentId = book && book.chapters && book.chapters.current && typeof book.chapters.current.block_id === "string"
     ? book.chapters.current.block_id : "";
+  const detailCurrent = detailBook?.chapters?.current;
+  const detailCurrentId = detailCurrent && typeof detailCurrent.block_id === "string" ? detailCurrent.block_id : "";
+  const resolvedCurrent = storedCurrent
+    ? cabinetChaptersResolvedLink(plugin, storedCurrent.link, storedProject)
+    : null;
+  if (storedCurrent && (!resolvedCurrent || resolvedCurrent.path !== storedProject
+    || resolvedCurrent.blockId !== currentId)) badStoredIdentity = true;
+  const projectMismatch = Boolean(!project || !detailProject || project !== detailProject);
+  const cardinalityMismatch = Boolean(ready && (
+    !Number.isSafeInteger(detailTotal) || detailTotal !== book?.chapters?.total
+    || rows.length !== detailTotal || storedIds.length !== rows.length
+    || storedIds.some((id) => !byId.has(id))
+    || Array.from(byId.keys()).some((id) => !seenStored.has(id))
+    || detailCurrentId !== currentId
+  ));
+  const invalid = identityInvalid || (ready && (
+    duplicateStored || duplicateDetail || badStoredIdentity || badDetailIdentity
+    || projectMismatch || cardinalityMismatch
+  ));
+  const match = invalid ? "invalid" : ready ? "valid" : "incomplete";
   const joined = [];
   for (const item of items) {
     if (!item) continue;
@@ -241,7 +300,8 @@ function cabinetChaptersJoin(parsed, detail, book) {
     tally: parsed?.tally || "",
     currentId,
     items: joined,
-    stale: Boolean(detail && detail.stale),
+    stale: Boolean(detail && detail.stale && !identityInvalid),
+    unavailable: Boolean(detail && detail.stale && !identityInvalid),
     status,
   };
 }
@@ -306,8 +366,10 @@ function cabinetChaptersHeader(join, book) {
     const read = chapters && Number.isSafeInteger(chapters.read) ? chapters.read : null;
     const skipped = chapters && Number.isSafeInteger(chapters.skipped) ? chapters.skipped : 0;
     const count = Number.isInteger(total) ? total : 0;
+    const meta = join?.stale === true ? "stale" : "";
     if (total === 0) {
-      return { summary: "No chapters", count: 0, meta: "" };
+      return { summary: "No chapters", count: 0, meta,
+        metaTitle: meta ? "Showing last verified chapter details; refresh unavailable" : "" };
     }
     const parts = [];
     if (Number.isInteger(read) && Number.isInteger(total)) parts.push(`${read} of ${total} read`);
@@ -326,9 +388,10 @@ function cabinetChaptersHeader(join, book) {
     const remaining = cabinetChaptersRemainingLength(join);
     const remainingText = cabinetChaptersFormatLength(remaining);
     if (remainingText) parts.push(`${remainingText} left`);
-    return { summary: parts.join(" · "), count, meta: "" };
+    return { summary: parts.join(" · "), count, meta,
+      metaTitle: meta ? "Showing last verified chapter details; refresh unavailable" : "" };
   } catch (_) {
-    return { summary: "", count: 0, meta: "" };
+    return { summary: "", count: 0, meta: "" , metaTitle: ""};
   }
 }
 

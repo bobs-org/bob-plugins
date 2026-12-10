@@ -244,6 +244,45 @@ test("detail argv and decoder require the exact reference row while retaining va
   assert.equal(refLibraryDetailDecode(JSON.stringify(FIXTURE), "", "ref/missing.md").code, "missing-ref");
 });
 
+test("chapter navigation resolves only one indexed owner and explicitly acquires a cold or stale index", async () => {
+  const { plugin, timers } = makePlugin();
+  const pathKey = FIXTURE.refs[0].path;
+  const bookRow = { ...FIXTURE.refs[0], book: sampleBook() };
+  const oneOwner = decoded(JSON.stringify({ ...FIXTURE, refs: [bookRow] })).report;
+  plugin.refLibraryReportSnapshot = oneOwner;
+  plugin.refLibraryReportReceivedAt = timers.now;
+  assert.equal(plugin.apiRefLibraryReferenceForProject("books/sleep.md").path, pathKey);
+  assert.equal(plugin.apiRefLibraryReferenceForProject("books/other.md"), null);
+
+  const ambiguous = decoded(JSON.stringify({ ...FIXTURE, refs: [
+    bookRow,
+    { ...FIXTURE.refs[1], book: { ...sampleBook(), project: "books/sleep.md" } },
+  ] })).report;
+  plugin.refLibraryReportSnapshot = ambiguous;
+  assert.equal(plugin.apiRefLibraryReferenceForProject("books/sleep.md"), null,
+    "two valid reference rows cannot claim the same book project");
+
+  plugin.refLibraryReportSnapshot = null;
+  plugin.refLibraryReportReceivedAt = null;
+  let spawns = 0;
+  plugin.refLibraryReportSpawn = async () => {
+    spawns += 1;
+    return { ok: true, report: oneOwner };
+  };
+  const acquired = await plugin.apiRefLibraryReportRequest();
+  assert.equal(spawns, 1, "explicit navigation acquires a cold index");
+  assert.equal(acquired.stale, false);
+  assert.equal(plugin.apiRefLibraryReferenceForProject("books/sleep.md").path, pathKey);
+
+  await plugin.apiRefLibraryReportRequest();
+  assert.equal(spawns, 1, "a fresh index does not spawn again");
+  timers.tick(REF_LIBRARY_REPORT_FRESH_MS + 1);
+  await plugin.apiRefLibraryReportRequest();
+  assert.equal(spawns, 2, "explicit navigation refreshes a stale index");
+  assert.equal(plugin.refLibraryReportState().stale, false);
+  plugin.teardownRefLibraryReport();
+});
+
 test("the shared spawn helper invokes fake-bob with the fixed argv and standard limits", async () => {
   const { plugin } = makePlugin();
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "ref-library-report-"));

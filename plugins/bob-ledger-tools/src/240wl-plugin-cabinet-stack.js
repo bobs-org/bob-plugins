@@ -404,6 +404,10 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
       for (const release of providerReleases.splice(0)) {
         try { release(); } catch (_) {}
       }
+      for (const release of (Array.isArray(stack.__bobCabinetStackProviderReleases)
+        ? stack.__bobCabinetStackProviderReleases.splice(0) : [])) {
+        try { release(); } catch (_) {}
+      }
     };
 
     const view = context?.view || null;

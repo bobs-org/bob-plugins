@@ -35,7 +35,7 @@ test("Cabinets runner self-test is offline", () => {
 test("fixtures cover every property-card species and high-content catalogs", () => {
   lib.selfTest();
   const notes = lib.fixtureNotes();
-  assert.equal(lib.SPECS.length, 16);
+  assert.equal(lib.SPECS.length, 19);
   assert.equal(lib.THRESHOLD_CASES.length, 10);
   assert.doesNotMatch(lib.CABINET_DEFAULTS_YAML, /records: \{ open_up_to: 5 \}/);
   assert.match(lib.CABINET_DEFAULTS_YAML, /schema: open/);
@@ -53,6 +53,17 @@ test("fixtures cover every property-card species and high-content catalogs", () 
   assert.match(notes[lib.PATHS.area], /\[!projects\]/);
   assert.match(notes[lib.PATHS.area], /\[!notebooks\]/);
   assert.match(notes[lib.PATHS.area], /\[!albums\]/);
+  assert.match(notes[lib.PATHS.bookRef], /\[!chapters\][\s\S]*Part I[\s\S]*ch-04/);
+  assert.match(notes[lib.PATHS.unknownBookRef], /unknown-01[\s\S]*unknown-02/);
+  assert.match(notes[lib.PATHS.zeroBookRef], /\[!chapters\]/);
+  const acceptanceRows = lib.bookAcceptanceReportRows({ path: "ref/template.md", title: "Template" });
+  assert.equal(acceptanceRows.length, 3);
+  assert.equal(acceptanceRows[0].book.chapters.current.block_id, "ch-02");
+  assert.equal(acceptanceRows[2].book.chapters.total, 0);
+  const detailReports = lib.bookAcceptanceDetailReports({ schema_version: 1, ok: true, refs: acceptanceRows });
+  assert.deepEqual(Object.keys(detailReports).sort(), [lib.PATHS.bookRef, lib.PATHS.unknownBookRef, lib.PATHS.zeroBookRef].sort());
+  assert.equal(detailReports[lib.PATHS.zeroBookRef].refs[0].book.chapters.rows, undefined,
+    "zero chapter detail exercises the CLI's omitted rows form");
   assert.doesNotMatch(notes[lib.PATHS.untyped], /^type:/m);
   assert.match(notes[lib.PATHS.root], /Every note's parent chain ends here/);
   assert.match(notes[lib.PATHS.legacyOrg], /parent: "\[\[root\]\]"/);
@@ -61,7 +72,7 @@ test("fixtures cover every property-card species and high-content catalogs", () 
 
 test("screenshot inventory covers the full theme, width, mode, and state matrix", () => {
   const needs = lib.screenshotNeeds();
-  assert.equal(needs.length, 86 + lib.FAMILY_LADDER_SPECS.length);
+  assert.equal(needs.length, 97 + lib.FAMILY_LADDER_SPECS.length);
   assert.equal(new Set(needs).size, needs.length);
   assert.equal(lib.FAMILY_LADDER_SPECS.length, 13);
   for (const spec of lib.FAMILY_LADDER_SPECS) {
@@ -72,6 +83,8 @@ test("screenshot inventory covers the full theme, width, mode, and state matrix"
     "area-reading-light-wide-armed", "album-live-dark-wide", "bank-reading-light-narrow",
     "prose-live-dark-narrow", "record-reading-dark-wide", "footer-live-light-wide-armed",
     "area-live-light-wide-reduced-motion", "area-live-light-wide-forced-colors",
+    "book-live-light-wide-reduced-motion", "book-live-light-wide-forced-colors",
+    "book-live-light-wide-plugin-off", "book-live-dark-narrow", "book-reading-dark-wide",
     "ref-live-light-wide", "ref-reading-dark-narrow", "area-source-light-wide",
     "find-strict-inside-reveals-stored-source", "outline-pane-reveals-cabinet",
     "records-heading-link-stays-native",
@@ -102,6 +115,8 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
     "cabinet-paint-61-row-projects-host-completes",
     "area-reading-ready-after-plugin-reload", "area-reading-absorbed-after-plugin-reload", "source-shows-stored-section",
     "forced-mount-error-reveals-native-section", "plugin-disable-restores-stored-section",
+    "book-chapter-assembly-and-lifecycle", "book-plugin-off-restores-stored-chapters",
+    "book-detail-zero-paint-spawns", "book-repeat-paint-does-not-spawn",
     "vim-motions-and-arrows-no-invisible-cursor", "cursor-motions-no-console-errors",
     "no-console-errors", "areas-cabinet-single-title-row", "passive-actions-zero-bob-spawns",
     "passive-actions-zero-markdown-writes", "screenshot-matrix-captured",
@@ -150,6 +165,29 @@ test("browser probe is valid and runner covers acceptance-critical interactions"
   assert.match(source, /"outline"/);
   assert.match(source, /editor:open-search/);
   assert.doesNotMatch(source, /TMPDIR:\s*["']\/tmp["']/);
+});
+
+test("Bob shim permits only the three synthetic book detail requests", () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "cabinet-bob-shim-"));
+  try {
+    const { shimDir } = runner.writeBobFixture(temp);
+    const shim = path.join(shimDir, "bob");
+    for (const notePath of [lib.PATHS.bookRef, lib.PATHS.unknownBookRef, lib.PATHS.zeroBookRef]) {
+      const result = spawnSync(shim, ["ref", "show", notePath, "-f", "json"], { encoding: "utf8" });
+      assert.equal(result.status, 0, notePath);
+      assert.equal(JSON.parse(result.stdout).refs[0].path, notePath);
+    }
+    for (const args of [
+      ["ref", "show", "ref/attention.md", "-f", "json"],
+      ["ref", "delete", lib.PATHS.bookRef],
+      ["daily", "show"],
+    ]) {
+      const result = spawnSync(shim, args, { encoding: "utf8" });
+      assert.equal(result.status, 87, args.join(" "));
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test("420px cabinet overlay sheds esc and keeps fixed labels and keycaps", () => {

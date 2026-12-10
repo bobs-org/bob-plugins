@@ -188,8 +188,11 @@ const FIXTURE_BOB_REPORTS = Object.freeze({
   ] },
   // Ref-card and period-card paint fetch these after open. Serve them so a
   // failed shim (exit 87) cannot revalidate into the family gesture window.
-  ref: JSON.parse(fs.readFileSync(path.join(repoRoot,
-    "plugins/bob-ledger-tools/scripts/fixtures/ref-library-report/list.json"), "utf8")),
+  ref: (() => {
+    const report = JSON.parse(fs.readFileSync(path.join(repoRoot,
+      "plugins/bob-ledger-tools/scripts/fixtures/ref-library-report/list.json"), "utf8"));
+    return { ...report, refs: [...report.refs, ...lib.bookAcceptanceReportRows(report.refs[0])] };
+  })(),
   periods: JSON.parse(fs.readFileSync(path.join(repoRoot,
     "plugins/bob-ledger-tools/scripts/fixtures/stats/period-strip-current-week.json"), "utf8")),
 });
@@ -419,7 +422,7 @@ function writeBobFixture(profileDir) {
   const logPath = path.join(profileDir, "bob-spawns.jsonl");
   fs.mkdirSync(shimDir, { recursive: true });
   const file = path.join(shimDir, "bob");
-  fs.writeFileSync(file, `#!/usr/bin/env node\nconst fs = require("node:fs");\nconst log = ${JSON.stringify(logPath)};\nconst reports = ${JSON.stringify(FIXTURE_BOB_REPORTS)};\nconst args = process.argv.slice(2);\nconst key = args[0] === "albums" && args[1] === "list" ? "albums"\n  : args[0] === "bank" && args[1] === "config" ? "bank"\n  : ["areas", "projects", "notebooks"].includes(args[0]) && args[1] === "list" ? args[0]\n  : args[0] === "ref" && args[1] === "list" ? "ref"\n  : args[0] === "periods" && args[1] === "show" ? "periods"\n  : args[0] === "__catalog" && args[1] === "--protocol" && args[2] === "1" ? "capabilityCatalog" : null;\ntry { fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), args, fixture: key }) + "\\n"); } catch (_) {}\nif (key && (key === "capabilityCatalog" || (args.includes("-f") && args.includes("json")))) { process.stdout.write(JSON.stringify(reports[key]) + "\\n"); process.exit(0); }\nprocess.stderr.write("Unexpected bob spawn in cabinet acceptance\\n");\nprocess.exit(87);\n`);
+  fs.writeFileSync(file, `#!/usr/bin/env node\nconst fs = require("node:fs");\nconst log = ${JSON.stringify(logPath)};\nconst reports = ${JSON.stringify(FIXTURE_BOB_REPORTS)};\nconst details = ${JSON.stringify(lib.bookAcceptanceDetailReports(FIXTURE_BOB_REPORTS.ref))};\nconst args = process.argv.slice(2);\nconst detailPath = args.length === 5 && args[0] === "ref" && args[1] === "show" && args[3] === "-f" && args[4] === "json" && Object.hasOwn(details, args[2]) ? args[2] : null;\nconst key = args[0] === "albums" && args[1] === "list" ? "albums"\n  : args[0] === "bank" && args[1] === "config" ? "bank"\n  : ["areas", "projects", "notebooks"].includes(args[0]) && args[1] === "list" ? args[0]\n  : args[0] === "ref" && args[1] === "list" ? "ref"\n  : args[0] === "periods" && args[1] === "show" ? "periods"\n  : args[0] === "__catalog" && args[1] === "--protocol" && args[2] === "1" ? "capabilityCatalog" : null;\nconst fixture = detailPath ? "ref-show:" + detailPath : key;\ntry { fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), args, fixture }) + "\\n"); } catch (_) {}\nif (detailPath) { process.stdout.write(JSON.stringify(details[detailPath]) + "\\n"); process.exit(0); }\nif (key && (key === "capabilityCatalog" || (args.includes("-f") && args.includes("json")))) { process.stdout.write(JSON.stringify(reports[key]) + "\\n"); process.exit(0); }\nprocess.stderr.write("Unexpected bob spawn in cabinet acceptance\\n");\nprocess.exit(87);\n`);
   fs.chmodSync(file, 0o755);
   return { shimDir, logPath };
 }
@@ -1950,6 +1953,113 @@ async function run(args) {
       }
     }
     report.renderMatrix = renderRows;
+    const bookSpec = lib.SPECS.find((row) => row.key === "book");
+    const syntheticDetailCount = (notePath) => readLog(logPath).filter((entry) =>
+      JSON.stringify(entry.args) === JSON.stringify(["ref", "show", notePath, "-f", "json"])).length;
+    const primaryDetailCountBefore = syntheticDetailCount(lib.PATHS.bookRef);
+    let primaryBookState = null;
+    for (const mode of ["reading", "live"]) {
+      const card = await openAndSettleExpectedCard(client, bookSpec, mode, `synthetic book ${mode} mounted`);
+      const chapterPanel = card.panels.find((row) => row.kind === "chapters");
+      if (chapterPanel?.expanded !== true) await clickCabinetToggle(client, "chapters");
+      primaryBookState = await settleEvaluate(client, `(() => {
+        const path = ${JSON.stringify(lib.PATHS.bookRef)};
+        const plugin = app.plugins?.plugins?.[${JSON.stringify(PLUGIN_ID)}];
+        const view = app.workspace.activeLeaf?.view;
+        const root = view?.contentEl || view?.containerEl;
+        const panel = root?.querySelector?.('.bob-property-card-cabinets [data-cabinet-kind="chapters"]');
+        const body = panel?.querySelector?.(".bob-chapters-body");
+        const rows = Array.from(body?.querySelectorAll?.(".bob-chapters-row") || []).map((row) => ({
+          id: row.getAttribute("data-block-id"), state: row.getAttribute("data-state"),
+          current: row.getAttribute("data-current") === "true",
+          label: String(row.querySelector(".bob-chapters-link")?.textContent || "").trim(),
+          status: String(row.querySelector(".bob-chapters-state")?.textContent || "").trim(),
+          glyph: row.querySelector("[role=img]")?.getAttribute("aria-label") || null,
+        }));
+        const spine = body?.querySelector?.(".bob-chapters-spine");
+        const segments = Array.from(spine?.querySelectorAll?.(".bob-chapters-spine-segment") || []).map((node) => ({
+          state: node.getAttribute("data-state"), current: node.getAttribute("data-current") === "true",
+          flex: node.getAttribute("style"), width: node.getBoundingClientRect().width,
+        }));
+        return { status: plugin?.apiRefLibraryDetailCached?.(path)?.status || null,
+          stale: plugin?.apiRefLibraryDetailCached?.(path)?.stale === true,
+          panel: Boolean(panel), expanded: panel?.querySelector?.(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
+          rows, segments, spineLabel: spine?.getAttribute("aria-label") || "",
+          panelSummary: String(panel?.querySelector?.(".bob-cabinet-summary")?.textContent || "").trim(),
+        };
+      })()`, (value) => value?.status === "ready" && value?.rows?.length === 4 && value?.segments?.length === 4, 20_000);
+      check(`book-${mode}-real-card-assembly`, card.cardPresent && card.cardKind === "ref"
+        && JSON.stringify(card.cabinetKinds) === JSON.stringify(["chapters", "properties"])
+        && primaryBookState?.panel && primaryBookState?.expanded && !primaryBookState.stale,
+      { card: { path: card.path, kind: card.cardKind, cabinets: card.cabinetKinds }, book: primaryBookState });
+    }
+    const primaryAfter = syntheticDetailCount(lib.PATHS.bookRef);
+    const primaryRows = primaryBookState?.rows || [];
+    const primaryFlex = primaryBookState?.segments?.map((segment) => segment.flex) || [];
+    check("book-chapter-assembly-and-lifecycle", primaryDetailCountBefore === 0 && primaryAfter === 1
+      && primaryRows.map((row) => row.id).join(",") === "ch-01,ch-02,ch-03,ch-04"
+      && primaryRows.map((row) => row.state).join(",") === "done,next,blocked,cancelled"
+      && primaryRows.map((row) => row.status).join(",") === "Done,Next,Blocked,Skipped"
+      && primaryRows[1]?.current === true && primaryRows[3]?.current === false
+      && primaryFlex.some((value) => /flex:\s*0\.1\s+1\s+0/.test(value || ""))
+      && primaryFlex.some((value) => /flex:\s*99\.9\s+1\s+0/.test(value || ""))
+      && primaryBookState?.spineLabel?.includes("proportional"),
+    { detailCallsBefore: primaryDetailCountBefore, detailCallsAfter: primaryAfter, rows: primaryRows,
+      segments: primaryBookState?.segments, spineLabel: primaryBookState?.spineLabel });
+    const beforeRepeatedPaint = syntheticDetailCount(lib.PATHS.bookRef);
+    await clickCabinetToggle(client, "chapters");
+    await clickCabinetToggle(client, "chapters");
+    await openAndProbe(client, lib.PATHS.ref, "live");
+    await openAndSettleExpectedCard(client, bookSpec, "live", "synthetic book remounted after another ref");
+    check("book-repeat-paint-does-not-spawn", syntheticDetailCount(lib.PATHS.bookRef) === beforeRepeatedPaint,
+      { before: beforeRepeatedPaint, after: syntheticDetailCount(lib.PATHS.bookRef) });
+
+    const unknownSpec = lib.SPECS.find((row) => row.key === "book-unknown");
+    let unknownState = await openAndSettleExpectedCard(client, unknownSpec, "reading", "unknown-length book mounted");
+    if (unknownState.panels.find((row) => row.kind === "chapters")?.expanded !== true) await clickCabinetToggle(client, "chapters");
+    const unknownGeometry = await settleEvaluate(client, `(() => {
+      const view = app.workspace.activeLeaf?.view; const root = view?.contentEl || view?.containerEl;
+      const body = root?.querySelector?.('.bob-property-card-cabinets [data-cabinet-kind="chapters"] .bob-chapters-body');
+      const spine = body?.querySelector?.(".bob-chapters-spine");
+      return { lengths: spine?.getAttribute("data-lengths") || null,
+        flex: Array.from(spine?.querySelectorAll?.(".bob-chapters-spine-segment") || []).map((node) => node.getAttribute("style")),
+        unknownGlyph: Boolean(body?.querySelector?.(".bob-chapter-state-unknown")),
+        labels: Array.from(body?.querySelectorAll?.(".bob-chapters-state") || []).map((node) => String(node.textContent || "").trim()),
+      };
+    })()`, (value) => value?.flex?.length === 2, 15_000);
+    check("book-unknown-lengths-use-equal-spine", unknownState.cardKind === "ref"
+      && unknownGeometry?.lengths === "unavailable"
+      && unknownGeometry?.flex?.every((value) => /flex:\s*50\s+1\s+0/.test(value || ""))
+      && unknownGeometry?.unknownGlyph === true && unknownGeometry?.labels?.join(",") === "Ready,Mystery",
+    { card: unknownState.cardKind, geometry: unknownGeometry });
+
+    const zeroSpec = lib.SPECS.find((row) => row.key === "book-zero");
+    let zeroState = await openAndSettleExpectedCard(client, zeroSpec, "live", "zero chapter book mounted");
+    if (zeroState.panels.find((row) => row.kind === "chapters")?.expanded !== true) await clickCabinetToggle(client, "chapters");
+    const zeroDetail = await settleEvaluate(client, `(() => {
+      const path = ${JSON.stringify(lib.PATHS.zeroBookRef)};
+      const plugin = app.plugins?.plugins?.[${JSON.stringify(PLUGIN_ID)}];
+      const view = app.workspace.activeLeaf?.view; const root = view?.contentEl || view?.containerEl;
+      const panel = root?.querySelector?.('.bob-property-card-cabinets [data-cabinet-kind="chapters"]');
+      return { status: plugin?.apiRefLibraryDetailCached?.(path)?.status || null,
+        summary: String(panel?.querySelector?.(".bob-cabinet-summary")?.textContent || "").trim(),
+        body: String(panel?.querySelector?.(".bob-chapters-body")?.textContent || "").replace(/\\s+/g, " ").trim(),
+        spine: Boolean(panel?.querySelector?.(".bob-chapters-spine")),
+      };
+    })()`, (value) => value?.status === "ready", 15_000);
+    check("book-zero-chapters-omitted-detail-rows", zeroState.cardKind === "ref"
+      && zeroDetail?.summary === "No chapters" && zeroDetail?.spine === false
+      && /No confident chapter source yet/.test(zeroDetail?.body || ""),
+    { card: zeroState.cardKind, detail: zeroDetail,
+      detailCalls: syntheticDetailCount(lib.PATHS.zeroBookRef) });
+    check("book-detail-zero-paint-spawns", syntheticDetailCount(lib.PATHS.zeroBookRef) === 1,
+      { detailCalls: syntheticDetailCount(lib.PATHS.zeroBookRef) });
+    report.bookAcceptance = {
+      primary: primaryBookState,
+      unknown: unknownGeometry,
+      zero: zeroDetail,
+      detailSpawns: readLog(logPath).filter((entry) => entry.fixture?.startsWith("ref-show:")).map((entry) => entry.args),
+    };
     const areaTitleProbe = await openAndProbe(client, lib.PATHS.area, "live");
     for (const kind of ["areas", "projects"]) {
       if (areaTitleProbe.panels.find((row) => row.kind === kind)?.expanded === false) await clickCabinetToggle(client, kind);
@@ -2983,6 +3093,52 @@ async function run(args) {
       report.screenshots.push(shot);
       await client.call("Emulation.setEmulatedMedia", { media: "screen", features: [] });
     }
+    await shared.setViewport(client, 1400);
+    await shared.setTheme(client, "light");
+    const bookScreenshotState = await openAndSettleExpectedCard(client, bookSpec, "live", "book accessibility screenshots");
+    if (bookScreenshotState.panels.find((row) => row.kind === "chapters")?.expanded !== true) {
+      await clickCabinetToggle(client, "chapters");
+    }
+    for (const [name, feature, value] of [
+      ["reduced-motion", "prefers-reduced-motion", "reduce"],
+      ["forced-colors", "forced-colors", "active"],
+    ]) {
+      await client.call("Emulation.setEmulatedMedia", { media: "screen", features: [{ name: feature, value }] });
+      await sleep(180);
+      probe = await refreshProbe(client);
+      const shot = await shared.capture(client, outDir, `book-live-light-wide-${name}`, 1400, "light", name);
+      shot.reducedMotion = probe.reducedMotion;
+      shot.forcedColors = probe.forcedColors;
+      shot.captureFailures = [];
+      if (!bookScreenshotState.cardPresent || bookScreenshotState.cardKind !== "ref") {
+        shot.captureFailures.push("synthetic book card did not settle before capture");
+      }
+      if (!probe.panels.some((row) => row.kind === "chapters" && row.expanded && row.text.includes("The Long One"))) {
+        shot.captureFailures.push("open Chapters cabinet is missing synthetic book content");
+      }
+      if (feature === "prefers-reduced-motion" && !probe.reducedMotion) shot.captureFailures.push("reduced motion emulation did not apply");
+      if (feature === "forced-colors" && !probe.forcedColors) shot.captureFailures.push("forced colors emulation did not apply");
+      shot.visualVerdict = "pending visual review";
+      report.screenshots.push(shot);
+      await client.call("Emulation.setEmulatedMedia", { media: "screen", features: [] });
+    }
+    await client.evaluate(`app.plugins.disablePlugin(${JSON.stringify(PLUGIN_ID)})`);
+    await openAndProbe(client, lib.PATHS.bookRef, "live");
+    probe = await settleProbe(client, (value) => value?.path === lib.PATHS.bookRef
+      && value.callouts?.some((row) => row.kind === "chapters" && row.visible),
+    "native chapters callout restored after plugin disable", 7_000);
+    const bookOffShot = await shared.capture(client, outDir, "book-live-light-wide-plugin-off", 1400, "light", "plugin off");
+    bookOffShot.captureFailures = [];
+    if (probe.stackPresent) bookOffShot.captureFailures.push("disabled plugin left a cabinet stack mounted");
+    if (!probe.callouts?.some((row) => row.kind === "chapters" && row.visible)) {
+      bookOffShot.captureFailures.push("stored Chapters callout is not visible with the plugin disabled");
+    }
+    bookOffShot.visualVerdict = "pending visual review";
+    report.screenshots.push(bookOffShot);
+    check("book-plugin-off-restores-stored-chapters", bookOffShot.captureFailures.length === 0, {
+      stackPresent: probe.stackPresent,
+      chaptersCallout: probe.callouts?.find((row) => row.kind === "chapters") || null,
+    });
     // Source mode fails open: the stored catalogs show as the note's bytes,
     // with no card or cabinet stack.
     await shared.setViewport(client, 1400);
@@ -3091,7 +3247,7 @@ async function main(argv) {
 
 if (require.main === module) void main(process.argv.slice(2));
 module.exports = {
-  FIXTURE_BOB_REPORTS, PROBE_SOURCE, installVault, obsidianChildEnvironment,
+  FIXTURE_BOB_REPORTS, PROBE_SOURCE, installVault, writeBobFixture, obsidianChildEnvironment,
   cabinetProbeSource, cabinetHeadViewportSource, closeEditorSearch,
   parseArgs: lib.parseArgs, run,
 };

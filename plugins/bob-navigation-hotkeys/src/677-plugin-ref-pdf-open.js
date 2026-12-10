@@ -39,6 +39,24 @@ function normalizeRefSourcePdfPath(value) {
   return path;
 }
 
+function normalizeRefSourceAudioPath(value) {
+  if (typeof value !== "string" || /[\r\n\0]/.test(value)) return null;
+  const raw = value.trim().replace(/\\/g, "/");
+  if (!raw || raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) return null;
+  if (raw.split("/").some((segment) => !segment || segment === "." || segment === "..")) return null;
+  const path = normalizeVaultRelativePath(raw);
+  return path && !path.split("/").some((segment) => segment === "..") ? path : null;
+}
+
+function normalizeRefSourceListenUrl(value) {
+  try {
+    const parsed = new URL(String(value || "").trim());
+    return /^https?:$/.test(parsed.protocol) && parsed.hostname ? parsed.href : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 function buildHighlightsOpenAttempts(absolutePath) {
   const path = String(absolutePath || "");
   return Object.freeze([
@@ -179,16 +197,16 @@ class BobNavigationHotkeysRefPdfOpenMixin {
       this.reportHighlightsOutcome(target);
       return;
     }
-    if (target.kind === "audio") {
-      await this.openChapterAudioTarget(target);
-      return;
-    }
     this._highlightsLaunchActive = true;
     try {
-      await this.openReferencePdfPath(target.pdfPath, {
-        page: target.page,
-        target,
-      });
+      if (target.kind === "audio") {
+        await this.openChapterAudioTarget(target);
+      } else {
+        await this.openReferencePdfPath(target.pdfPath, {
+          page: target.page,
+          target,
+        });
+      }
     } finally {
       this._highlightsLaunchActive = false;
       this._highlightsLastLaunchEnd = Date.now();
@@ -209,18 +227,33 @@ class BobNavigationHotkeysRefPdfOpenMixin {
     };
     const detail =
       target && target.detail && typeof target.detail === "object" ? target.detail : {};
-    const audioPath =
+    const rawAudioPath =
       typeof detail.audioPath === "string" && detail.audioPath.trim()
         ? detail.audioPath.trim()
         : null;
-    const listenUrl =
+    const audioPath = rawAudioPath ? normalizeRefSourceAudioPath(rawAudioPath) : null;
+    const rawListenUrl =
       typeof detail.listenUrl === "string" && detail.listenUrl.trim()
         ? detail.listenUrl.trim()
         : null;
+    const listenUrl = rawListenUrl ? normalizeRefSourceListenUrl(rawListenUrl) : null;
+    if (rawAudioPath && !audioPath) {
+      fail(`Unsafe audio path for ${title}`);
+      return false;
+    }
+    if (rawListenUrl && !listenUrl) {
+      fail(`Unsafe listen URL for ${title}`);
+      return false;
+    }
     if (audioPath) {
       try {
+        const file = this.app?.vault?.getAbstractFileByPath?.(audioPath) || null;
+        if (!file) {
+          fail(`Reference audio not found: ${audioPath}`);
+          return false;
+        }
         if (this.app && this.app.workspace && typeof this.app.workspace.openLinkText === "function") {
-          await this.app.workspace.openLinkText(audioPath, "", false);
+          await this.app.workspace.openLinkText(audioPath, detail.refPath || "", false);
           return true;
         }
         if (
@@ -243,7 +276,7 @@ class BobNavigationHotkeysRefPdfOpenMixin {
       } catch (_error) {
         // Fall through to the listen URL or a refusal below.
       }
-      if (listenUrl) {
+        if (listenUrl) {
         try {
           if (typeof window !== "undefined" && typeof window.open === "function") {
             window.open(listenUrl, "_blank", "noopener");

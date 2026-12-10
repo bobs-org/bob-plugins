@@ -101,19 +101,42 @@ function chapterErrorTarget(host, options) {
   });
 }
 
-// The reference's Listen target for an audio chapter: the saved
-// vault audio path first, else the frontmatter audio path, else a
-// permitted source URL (narrated, Spotify episode, Audible, or mp3).
-// Never invents timestamp seeks. Never throws.
+function chapterSafeVaultAudioPath(value) {
+  try {
+    if (typeof value !== "string" || /[\r\n\0]/.test(value)) return null;
+    const raw = value.trim().replace(/\\/g, "/");
+    if (!raw || raw.startsWith("/") || /^[A-Za-z]:/.test(raw)) return null;
+    if (raw.split("/").some((part) => !part || part === "." || part === "..")) return null;
+    const normalized = normalizeVaultRelativePath(raw);
+    return normalized && !normalized.split("/").some((part) => part === "..") ? normalized : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function chapterVaultAudioExists(host, path) {
+  try {
+    return Boolean(host?.app?.vault?.getAbstractFileByPath?.(path));
+  } catch (_error) {
+    return false;
+  }
+}
+
+function chapterSafeListenUrl(value) {
+  try {
+    const parsed = new URL(String(value || "").trim());
+    if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname) return null;
+    return parsed;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Mirrors the Ref Card's validated Listen target: prefer a safe existing
+// vault audio file, then allow its validated HTTP(S) source only for a
+// narrator, Spotify episode, Audible title, or MP3. Never invents seeks.
 function chapterListenTarget(host, refRow, refPath) {
   try {
-    const audio =
-      refRow && typeof refRow.audio === "string" && refRow.audio.trim()
-        ? refRow.audio.trim()
-        : null;
-    if (audio) {
-      return { audioPath: audio, listenUrl: null };
-    }
     let frontmatter = null;
     try {
       frontmatter =
@@ -123,12 +146,11 @@ function chapterListenTarget(host, refRow, refPath) {
     } catch (_error) {
       frontmatter = null;
     }
-    const fmAudio =
-      frontmatter && typeof frontmatter.audio === "string" && frontmatter.audio.trim()
-        ? frontmatter.audio.trim()
-        : null;
-    if (fmAudio) {
-      return { audioPath: fmAudio, listenUrl: null };
+    for (const candidate of [refRow?.audio, frontmatter?.audio]) {
+      const audioPath = chapterSafeVaultAudioPath(candidate);
+      if (audioPath && chapterVaultAudioExists(host, audioPath)) {
+        return { audioPath, listenUrl: null };
+      }
     }
     const source =
       frontmatter && typeof frontmatter.source_url === "string"
@@ -140,26 +162,20 @@ function chapterListenTarget(host, refRow, refPath) {
       frontmatter && typeof frontmatter.narrator === "string"
         ? frontmatter.narrator.trim()
         : "";
-    if (!source) {
+    const parsed = chapterSafeListenUrl(source);
+    if (!parsed) {
       return { audioPath: null, listenUrl: null };
     }
-    let hostName = "";
-    try {
-      hostName = String(new URL(source).hostname || "")
-        .replace(/^www\./i, "")
-        .toLowerCase();
-    } catch (_error) {
-      hostName = "";
-    }
-    const isSpotify = hostName === "open.spotify.com" && /\/episode\//i.test(source);
-    const isAudible =
-      hostName.endsWith("audible.com") || hostName.endsWith("audible.co.uk");
+    const hostName = String(parsed.hostname || "").replace(/^www\./i, "").toLowerCase();
+    const isSpotify = hostName === "open.spotify.com" && /^\/episode\/[^/]+/i.test(parsed.pathname || "");
+    const isAudible = hostName.endsWith("audible.com") || hostName.endsWith("audible.co.uk");
+    const isMp3 = /\.mp3$/i.test(parsed.pathname || "");
     const permitted =
-      Boolean(narrator) || isSpotify || isAudible || /\.mp3(\?|$)/i.test(source);
+      Boolean(narrator) || isSpotify || isAudible || isMp3;
     if (!permitted) {
       return { audioPath: null, listenUrl: null };
     }
-    return { audioPath: null, listenUrl: source };
+    return { audioPath: null, listenUrl: parsed.href };
   } catch (_error) {
     return { audioPath: null, listenUrl: null };
   }
@@ -170,11 +186,45 @@ function chapterListenTarget(host, refRow, refPath) {
 // (cached only when `dry` is true), and map its locator onto a
 // Highlights `page`, `audio`, or default-position `reading` target.
 // Never throws; every failure is an informative `error` target.
-async function resolveChapterTargetForProject(host, lineText, projectPath, via, rail, dry) {
+function chapterStillSelected(validateSelection) {
+  try { return typeof validateSelection !== "function" || validateSelection() === true; }
+  catch (_error) { return false; }
+}
+
+function chapterSelectionValidator(editor, file, lineIndex, lineText) {
+  const expectedPath = normalizeVaultRelativePath(file?.path);
+  return () => {
+    try {
+      if (!expectedPath || normalizeVaultRelativePath(file?.path) !== expectedPath) return false;
+      const cursor = editor?.getCursor?.();
+      if (!cursor || cursor.line !== lineIndex) return false;
+      const current = String(editor?.getValue?.() || "").split(/\r?\n/)[lineIndex];
+      return current === lineText;
+    } catch (_error) {
+      return false;
+    }
+  };
+}
+
+function chapterCurrentOwner(ledger, project) {
+  try {
+    const entry = ledger?.apiRefLibraryReferenceForProject?.(project) || null;
+    const path = normalizeVaultRelativePath(entry?.path);
+    const row = entry?.row || null;
+    const rowProject = normalizeVaultRelativePath(row?.book?.project);
+    if (!entry || !path || !row || row.book_status !== "valid" || rowProject !== project) return null;
+    return { path, row };
+  } catch (_error) {
+    return null;
+  }
+}
+
+async function resolveChapterTargetForProject(host, lineText, projectPath, via, rail, dry, validateSelection) {
   const text = String(lineText || "");
   const project = normalizeVaultRelativePath(projectPath);
   const chapterBlockId = chapterTrailingBlockId(text);
-  if (!project) {
+  if (!project || project.startsWith("/") || /^[A-Za-z]:/.test(project) || project.includes("\0")
+    || project.split("/").some((part) => part === "..") || !/\.md$/i.test(project)) {
     return chapterErrorTarget(host, {
       title: null,
       refPath: null,
@@ -206,14 +256,27 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
     });
   }
   let refEntry = null;
-  try {
-    refEntry = ledger.apiRefLibraryReferenceForProject(project);
-  } catch (_error) {
-    refEntry = null;
+  if (dry === true) {
+    refEntry = chapterCurrentOwner(ledger, project);
+  } else if (typeof ledger.apiRefLibraryReportRequest === "function") {
+    let indexState = null;
+    try { indexState = await ledger.apiRefLibraryReportRequest(); } catch (_error) { indexState = null; }
+    if (!chapterStillSelected(validateSelection)) {
+      return chapterErrorTarget(host, { chapterBlockId, via, rail, message: "Chapter selection changed while the book index loaded" });
+    }
+    if (!indexState?.snapshot || indexState.stale === true || indexState.error) {
+      return chapterErrorTarget(host, { chapterBlockId, via, rail, message: "Book reference index is unavailable" });
+    }
+    refEntry = chapterCurrentOwner(ledger, project);
+  } else {
+    // Compatibility for an older ledger API can use only a currently cached owner.
+    refEntry = chapterCurrentOwner(ledger, project);
   }
-  const refPath =
-    refEntry && refEntry.path ? normalizeVaultRelativePath(refEntry.path) : null;
-  if (!refPath || !refEntry || !refEntry.row) {
+  const refPath = refEntry?.path || null;
+  if (!chapterStillSelected(validateSelection)) {
+    return chapterErrorTarget(host, { refPath, chapterBlockId, via, rail, message: "Chapter selection changed" });
+  }
+  if (!refPath || !refEntry?.row) {
     return chapterErrorTarget(host, {
       title: null,
       refPath: null,
@@ -223,7 +286,7 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
       message: "No book reference owns this project",
     });
   }
-  const refRow = refEntry.row;
+  let refRow = refEntry.row;
   let detailState = null;
   try {
     if (dry === true) {
@@ -239,6 +302,17 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
   } catch (_error) {
     detailState = null;
   }
+  if (!chapterStillSelected(validateSelection)) {
+    return chapterErrorTarget(host, { title: refRow.title || null, refPath, chapterBlockId, via, rail,
+      message: "Chapter selection changed while chapter details loaded" });
+  }
+  const currentOwner = chapterCurrentOwner(ledger, project);
+  const liveReport = typeof ledger.refLibraryReportState === "function" ? ledger.refLibraryReportState() : null;
+  if (!currentOwner || currentOwner.path !== refPath || (liveReport && (liveReport.stale === true || liveReport.error))) {
+    return chapterErrorTarget(host, { title: refRow.title || null, refPath, chapterBlockId, via, rail,
+      message: "Book reference ownership changed or is unavailable" });
+  }
+  refRow = currentOwner.row;
   if (!detailState) {
     return chapterErrorTarget(host, {
       title: refRow.title || null,
@@ -250,7 +324,8 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
     });
   }
   const detailRow = detailState.row || null;
-  if (detailState.status === "invalid" || (detailRow && detailRow.book_status === "invalid")) {
+  if (detailState.status === "invalid" || detailState.stale === true || detailState.error
+    || (detailRow && detailRow.book_status === "invalid")) {
     return chapterErrorTarget(host, {
       title: (detailRow && detailRow.title) || refRow.title || null,
       refPath,
@@ -260,6 +335,7 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
       message: "Chapter detail is malformed",
     });
   }
+  const detailProject = normalizeVaultRelativePath(detailRow?.book?.project);
   const rows =
     detailRow &&
     detailRow.book_status === "valid" &&
@@ -267,7 +343,9 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
     Array.isArray(detailRow.book.chapters && detailRow.book.chapters.rows)
       ? detailRow.book.chapters.rows
       : null;
-  if (!rows) {
+  if (!rows || detailState.status !== "ready" || normalizeVaultRelativePath(detailRow?.path) !== refPath || detailProject !== project
+    || detailRow.book.chapters.total !== rows.length
+    || normalizeVaultRelativePath(currentOwner.row.book.project) !== project) {
     if (dry !== true && detailState.status === "missing") {
       return chapterErrorTarget(host, {
         title: refRow.title || null,
@@ -275,7 +353,7 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
         chapterBlockId,
         via,
         rail,
-        message: "Chapter detail is still loading",
+        message: "Chapter detail is still loading or its project identity changed",
       });
     }
     return chapterErrorTarget(host, {
@@ -290,9 +368,16 @@ async function resolveChapterTargetForProject(host, lineText, projectPath, via, 
           : "Chapter detail has no chapter rows",
     });
   }
+  const detailCurrentId = detailRow.book.chapters.current?.block_id || "";
+  const indexedCurrentId = currentOwner.row.book.chapters.current?.block_id || "";
+  if (detailCurrentId !== indexedCurrentId) {
+    return chapterErrorTarget(host, { title: refRow.title || null, refPath, chapterBlockId, via, rail,
+      message: "Book chapter identity changed while details loaded" });
+  }
   let chapter = null;
   try {
-    chapter = rows.find((row) => row && row.block_id === chapterBlockId) || null;
+    const matches = rows.filter((row) => row && row.block_id === chapterBlockId);
+    chapter = matches.length === 1 ? matches[0] : null;
   } catch (_error) {
     chapter = null;
   }
@@ -485,6 +570,7 @@ async function maybeResolveChapterDirect(host, editor, file, options) {
     ) {
       return null;
     }
+    const validateSelection = chapterSelectionValidator(editor, file, lineIndex, lineText);
     return await resolveChapterTargetForProject(
       host,
       lineText,
@@ -492,6 +578,7 @@ async function maybeResolveChapterDirect(host, editor, file, options) {
       "cursor",
       { from: lineIndex, to: lineIndex },
       dry,
+      validateSelection,
     );
   } catch (_error) {
     return null;
@@ -518,6 +605,7 @@ async function maybeResolveChapterLinkFallback(host, editor, file, options) {
       return null;
     }
     const lineText = String(lines[lineIndex] || "");
+    const validateSelection = chapterSelectionValidator(editor, file, lineIndex, lineText);
     const taskLink = parseLinkPickerTaskLink(lineText);
     const blockLink = taskLink || parseRefPdfBlockLinkLine(lineText);
     if (!blockLink) {
@@ -556,6 +644,14 @@ async function maybeResolveChapterLinkFallback(host, editor, file, options) {
     if (targetContent === null) {
       return null;
     }
+    if (!chapterStillSelected(validateSelection)) {
+      return chapterErrorTarget(host, {
+        chapterBlockId: blockLink.blockId,
+        via,
+        rail: { from: lineIndex, to: lineIndex },
+        message: "Chapter selection changed while the linked task loaded",
+      });
+    }
     const found = findUniqueLinkPickerTargetLine(targetContent, blockLink.blockId, {
       allowClosed: true,
     });
@@ -582,6 +678,7 @@ async function maybeResolveChapterLinkFallback(host, editor, file, options) {
       via,
       { from: lineIndex, to: lineIndex },
       dry,
+      validateSelection,
     );
   } catch (_error) {
     return null;

@@ -469,6 +469,49 @@ test("census: current dailies dock a rail from their nav line, both three-link a
   assert.equal(twoLink.rail.prev.target, "2026/20261119");
 });
 
+test("census: Obsidian bare day links resolve across daily nav and week children", () => {
+  const realShape = census("2026/20261209.md", [
+    "---", "{}", "---", "", "", "# 2026-12-09 Wed", "",
+    "[[2026/20261208|prev]] · [[2026/2026-W50|W50]] · [[20261210|next]]",
+    "- [x] #task [[gtd_daily]] … ^gtd", "",
+  ].join("\n"), { aliases: ["2026-12-09 Wed"] });
+  assert.deepEqual([realShape.range.fromLine, realShape.range.toLine], [5, 7]);
+  assert.deepEqual([realShape.rail.prev.label, realShape.rail.parent.label, realShape.rail.next.label], ["Tue 8", "W50", "Thu 10"]);
+  assert.equal(realShape.rail.next.target, "20261210", "the rail keeps the authored bare target");
+
+  const navFor = (line) => census(DAY, `---\n{}\n---\n# Day: 2026-11-20 Fri\n${line}\nBody\n`);
+  const variants = [
+    "[[2026/20261119|prev]] · [[2026/2026-W47|W47]] · [[20261121|next]]",
+    "[[20261119|prev]] · [[2026/2026-W47|W47]] · [[2026/20261121|next]]",
+    "[[20261119|prev]] · [[2026-W47|W47]] · [[20261121|next]]",
+    "[[2026/20261119|prev]] · [[2026/2026-W47|W47]] · [[20261121.md|next]]",
+    "[[20261119|prev]] · [[20261121|next]]",
+  ];
+  for (const line of variants) {
+    const shape = navFor(line);
+    assert.ok(shape.rail, `${line} is recognized`);
+    assert.equal(shape.range.toLine, 4, `${line} is hidden with the title`);
+  }
+
+  const yearBoundary = census("2026/20261231.md", "# 2026-12-31 Thu\n[[20261230|prev]] · [[2026-W53|W53]] · [[20270101|next]]\nBody\n");
+  assert.equal(yearBoundary.rail.next.label, "Fri 1");
+  assert.equal(yearBoundary.rail.next.target, "20270101");
+
+  for (const target of ["20261122", "20261399"]) {
+    const shape = navFor(`[[20261119|prev]] · [[${target}|next]]`);
+    assert.equal(shape.rail, null, `${target} does not form a rail`);
+    assert.deepEqual([shape.range.fromLine, shape.range.toLine], [3, 3], `${target} stays visible`);
+  }
+
+  const weekKids = Array.from({ length: 7 }, (_, index) => {
+    const day = 16 + index;
+    const target = `202611${String(day).padStart(2, "0")}`;
+    return `[[${index % 2 ? "2026/" : ""}${target}|${["Mon 16", "Tue 17", "Wed 18", "Thu 19", "Fri 20", "Sat 21", "Sun 22"][index]}]]`;
+  }).join(" · ");
+  const week = census(WEEK, `# 2026-W47 · Nov 16 – 22\n${WEEK_NAV}\n${weekKids}\n`);
+  assert.equal(week.rail.children.length, 7);
+});
+
 test("census: week, quarter, and year rails with children strips and today's chip current", () => {
   const week = census(WEEK, note({}, BODIES[WEEK]));
   assert.deepEqual([week.range.fromLine, week.range.toLine], [4, 9]);

@@ -159,6 +159,19 @@ test("placement skips only canonical navigation and direct-child link lines", ()
   assert.equal(H.intentionCardPlacement("---\n{}\n", day, today), null);
 });
 
+test("placement skips a bare-link daily nav line", () => {
+  const today = "2026-12-10";
+  const subject = H.intentionCardSubjectForPath("2026/20261209.md", today);
+  const source = [
+    "---", "{}", "---", "", "# 2026-12-09 Wed", "",
+    "[[2026/20261208|prev]] · [[2026/2026-W50|W50]] · [[20261210|next]]",
+    "", "- [x] #task [[gtd_daily]] … ^gtd", "",
+  ].join("\n");
+  assert.deepEqual(H.intentionCardPlacement(source, subject, today), {
+    headingLine: 4, insertBeforeLine: 8, skippedLines: 3,
+  });
+});
+
 test("Reading anchor follows canonical nav and child DOM rows, then stops at unrelated links", () => {
   const today = "2026-11-19";
   const subject = H.intentionCardSubjectForPath("2026/2026-W45.md", today);

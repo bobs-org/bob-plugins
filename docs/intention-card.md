@@ -58,6 +58,9 @@ on periods. Narrow panes compact it to `‹ Thu · ↑ W47 · Sat ›`. Week,
 quarter, and year cards add a strip of children chips from the child-links
 line, and the chip that contains today is marked current. Targets come from
 the nav line's own links.
+Nav-line links are recognized in any link form Obsidian writes for the same note:
+folder-qualified (`2026/20261121`), bare (`20261121`, as after a rename), and with an
+optional `.md` suffix.
 
 A note with no recognized nav line, such as a legacy daily, gets a derived
 step row from the same calendar answer behind `[n` and `]n`, unless the body

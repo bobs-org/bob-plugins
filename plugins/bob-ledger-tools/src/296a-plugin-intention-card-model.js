@@ -424,10 +424,12 @@ function intentionCardLinkPath(target) {
   const inner = text.startsWith("[[") && text.endsWith("]]") ? text.slice(2, -2) : text;
   const path = inner.split("|")[0].split("#")[0].trim().replace(/\\/g, "/");
   if (!path) return "";
-  const period = /^(\d{4})-W(\d{2})$/i.exec(path);
+  const period = /^(\d{4})-W(\d{2})(?:\.md)?$/i.exec(path);
   if (period) return period[1] + "/" + period[1] + "-W" + period[2] + ".md";
-  const quarter = /^(\d{4})-Q([1-4])$/i.exec(path);
+  const quarter = /^(\d{4})-Q([1-4])(?:\.md)?$/i.exec(path);
   if (quarter) return quarter[1] + "/" + quarter[1] + "-Q" + quarter[2] + ".md";
+  const day = /^(\d{8})(?:\.md)?$/i.exec(path);
+  if (day) return day[1].slice(0, 4) + "/" + day[1] + ".md";
   if (/^\d{4}$/.test(path)) return path + ".md";
   return /\.md$/i.test(path) ? path : path + ".md";
 }

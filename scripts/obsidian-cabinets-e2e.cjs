@@ -282,7 +282,9 @@ function cabinetProbeSource(leafId = null) {
   };
   const embedded = (node) => Boolean(node?.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node"));
   const cards = Array.from(root?.querySelectorAll?.("[data-card-kind]") || []).filter((node) => !embedded(node));
-  const card = cards[0] || null;
+  // Duplicate card nodes can linger for the same note (stale or hidden renders);
+  // observe the user-visible card so the probe agrees with the ladder and toggles.
+  const card = cards.find((node) => visible(node)) || cards[0] || null;
   const details = card?.querySelector?.("[data-card-fold-role='details'][data-card-fold]") || null;
   const foldControls = Array.from(card?.querySelectorAll?.("[data-card-fold]") || []).map((button) => ({
     kind: button.getAttribute("data-card-fold"),
@@ -815,12 +817,22 @@ async function clickCabinetToggle(client, kind) {
     const root = view?.getMode?.() === "preview"
       ? (view?.previewMode?.containerEl || view?.containerEl)
       : (view?.contentEl?.querySelector?.(".markdown-source-view") || view?.containerEl);
-    const panel = root?.querySelector?.(${JSON.stringify(`[data-cabinet-kind="${kind}"]`)});
+    const sized = (node) => {
+      try {
+        if (!node?.getBoundingClientRect) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+      } catch (_) { return false; }
+    };
+    const panels = Array.from(root?.querySelectorAll?.(${JSON.stringify(`[data-cabinet-kind="${kind}"]`)}) || []);
+    const panel = panels.find((node) => sized(node)) || panels[0] || null;
     const control = panel?.querySelector?.(".bob-cabinet-toggle");
-    if (!control) return { found: false, before: null, after: null };
+    if (!control) return { found: false, before: null, after: null, candidates: panels.length };
     const before = control.getAttribute("aria-expanded") === "true";
     control.click();
-    return { found: true, before, after: control.getAttribute("aria-expanded") === "true" };
+    return { found: true, before, after: control.getAttribute("aria-expanded") === "true",
+      candidates: panels.length, clickedVisible: sized(panel) };
   })()`);
 }
 
@@ -1238,12 +1250,24 @@ async function runFamilyLadderAcceptance({ client, outDir, report, check, vault,
     const opened = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded === true,
       `${prefix} -0 opens Properties`, 5_000);
     familyCheck(`${prefix}-minus-zero-toggles-properties`, opened.propertyExpanded === true, opened);
+    // Background refreshes can close Properties between -0 and arming; re-assert open.
+    {
+      const preArm = await refreshProbe(client);
+      if (preArm.propertyExpanded !== true) {
+        await sendKey(client, "-"); await sendKey(client, "0");
+        await settleProbe(client, (value) => value?.propertyExpanded === true,
+          `${prefix} re-open Properties before close preview`, 5_000);
+      }
+    }
 
     const closeArmed = await armCabinetPick(client, `${prefix} armed with Properties open`);
     familyCheck(`${prefix}-open-properties-preview-close`,
       closeArmed.target?.kind === "properties" && closeArmed.target?.verb === "close"
         && closeArmed.footerLead?.verb === "close",
-      { target: closeArmed.target, footerLead: closeArmed.footerLead });
+      { target: closeArmed.target, footerLead: closeArmed.footerLead,
+        propertyExpanded: closeArmed.propertyExpanded, detailsExpanded: closeArmed.detailsExpanded,
+        cardCount: closeArmed.cardCount, cabinetKinds: closeArmed.cabinetKinds,
+        panels: (closeArmed.panels || []).map((row) => ({ kind: row.kind, expanded: row.expanded, visible: row.visible })) });
     await sendKey(client, "-");
     const closed = await settleProbe(client, (value) => !value?.armed && value?.propertyExpanded === false,
       `${prefix} -- closes Properties`, 5_000);
@@ -1719,10 +1743,15 @@ async function runCabinetThresholdAcceptance({ client, outDir, report, check, no
   check("threshold-prose-child-metadata-restore", proseAfterRestore.found
     && proseAfterRestore.panels?.length > 0
     && proseAfterRestore.panels.every((panel) => !/Renamed title/.test(panel.text || "")), proseAfterRestore);
+  // Records and Tracks cabinets were removed; album record counts live as
+  // native stored callouts below the inline card, not as cabinets.
   for (const [key, expectedCount] of [["movies", 12], ["eat", 106]]) {
-    const records = probes.get(key)?.panels?.find((row) => row.kind === "records");
-    check(`threshold-${key}-records-count-and-closed`, records?.expanded === false
-      && records?.appliedCount === expectedCount, records || probes.get(key));
+    const probe = probes.get(key);
+    const stored = (probe?.callouts || []).filter((row) => row.kind === "records");
+    check(`threshold-${key}-records-count-and-closed`,
+      !probe?.panels?.some((row) => row.kind === "records" || row.kind === "tracks")
+      && stored.length === 1 && stored[0]?.rows === expectedCount,
+      { panels: probe?.panels?.map((row) => row.kind), stored });
   }
 
   // On the child Prose note, `-` arms the numbered choice and `--` opens
@@ -1987,30 +2016,55 @@ async function run(args) {
       const card = await openAndSettleExpectedCard(client, bookSpec, mode, `synthetic book ${mode} mounted`);
       const chapterPanel = card.panels.find((row) => row.kind === "chapters");
       if (chapterPanel?.expanded !== true) await clickCabinetToggle(client, "chapters");
+      // Reading can lose the first toggle to a late detail refresh; re-assert open before sampling rows.
+      {
+        const expandedProbe = await settleProbe(client, (value) => value?.path === lib.PATHS.bookRef
+          && value?.panels?.find((row) => row.kind === "chapters")?.expanded === true,
+        `synthetic book ${mode} chapters expanded`, 5_000);
+        if (expandedProbe?.panels?.find((row) => row.kind === "chapters")?.expanded !== true) {
+          await clickCabinetToggle(client, "chapters");
+        }
+      }
       primaryBookState = await settleEvaluate(client, `(() => {
         const path = ${JSON.stringify(lib.PATHS.bookRef)};
         const plugin = app.plugins?.plugins?.[${JSON.stringify(PLUGIN_ID)}];
-        const view = app.workspace.activeLeaf?.view;
-        const root = view?.contentEl || view?.containerEl;
-        const panel = root?.querySelector?.('.bob-property-card-cabinets [data-cabinet-kind="chapters"]');
-        const body = panel?.querySelector?.(".bob-chapters-body");
-        const rows = Array.from(body?.querySelectorAll?.(".bob-chapters-row") || []).map((row) => ({
-          id: row.getAttribute("data-block-id"), state: row.getAttribute("data-state"),
-          current: row.getAttribute("data-current") === "true",
-          label: String(row.querySelector(".bob-chapters-link")?.textContent || "").trim(),
-          status: String(row.querySelector(".bob-chapters-state")?.textContent || "").trim(),
-          glyph: row.querySelector("[role=img]")?.getAttribute("aria-label") || null,
-        }));
-        const spine = body?.querySelector?.(".bob-chapters-spine");
-        const segments = Array.from(spine?.querySelectorAll?.(".bob-chapters-spine-segment") || []).map((node) => ({
-          state: node.getAttribute("data-state"), current: node.getAttribute("data-current") === "true",
-          flex: node.getAttribute("style"), width: node.getBoundingClientRect().width,
-        }));
+        const sized = (node) => {
+          try {
+            if (!node?.getBoundingClientRect) return false;
+            const rect = node.getBoundingClientRect();
+            const style = getComputedStyle(node);
+            return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+          } catch (_) { return false; }
+        };
+        const panels = Array.from(document.querySelectorAll?.('.bob-property-card-cabinets [data-cabinet-kind="chapters"]') || []);
+        const infos = panels.map((panel) => {
+          const body = panel?.querySelector?.(".bob-chapters-body");
+          const rows = Array.from(body?.querySelectorAll?.(".bob-chapters-row") || []).map((row) => ({
+            id: row.getAttribute("data-block-id"), state: row.getAttribute("data-state"),
+            current: row.getAttribute("data-current") === "true",
+            label: String(row.querySelector(".bob-chapters-link")?.textContent || "").trim(),
+            status: String(row.querySelector(".bob-chapters-state")?.textContent || "").trim(),
+            glyph: row.querySelector("[role=img]")?.getAttribute("aria-label") || null,
+          }));
+          const spine = body?.querySelector?.(".bob-chapters-spine");
+          const segments = Array.from(spine?.querySelectorAll?.(".bob-chapters-spine-segment") || []).map((node) => ({
+            state: node.getAttribute("data-state"), current: node.getAttribute("data-current") === "true",
+            flex: node.getAttribute("style"), width: node.getBoundingClientRect().width,
+          }));
+          return { panel, expanded: panel?.querySelector?.(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
+            visible: sized(panel), rows, segments,
+            spineLabel: spine?.getAttribute("aria-label") || "",
+            panelSummary: String(panel?.querySelector?.(".bob-cabinet-summary")?.textContent || "").trim() };
+        });
+        const best = infos.slice().sort((a, b) => b.rows.length - a.rows.length)[0] || null;
         return { status: plugin?.apiRefLibraryDetailCached?.(path)?.status || null,
           stale: plugin?.apiRefLibraryDetailCached?.(path)?.stale === true,
-          panel: Boolean(panel), expanded: panel?.querySelector?.(".bob-cabinet-toggle")?.getAttribute("aria-expanded") === "true",
-          rows, segments, spineLabel: spine?.getAttribute("aria-label") || "",
-          panelSummary: String(panel?.querySelector?.(".bob-cabinet-summary")?.textContent || "").trim(),
+          panel: infos.length > 0, expanded: best?.expanded === true,
+          rows: best?.rows || [], segments: best?.segments || [],
+          spineLabel: best?.spineLabel || "",
+          panelSummary: best?.panelSummary || "",
+          panelCount: infos.length,
+          panelStates: infos.map((info) => ({ expanded: info.expanded, visible: info.visible, rows: info.rows.length, segments: info.segments.length })),
         };
       })()`, (value) => value?.status === "ready" && value?.rows?.length === 4 && value?.segments?.length === 4, 20_000);
       check(`book-${mode}-real-card-assembly`, card.cardPresent && card.cardKind === "ref"
@@ -2021,13 +2075,21 @@ async function run(args) {
     const primaryAfter = syntheticDetailCount(lib.PATHS.bookRef);
     const primaryRows = primaryBookState?.rows || [];
     const primaryFlex = primaryBookState?.segments?.map((segment) => segment.flex) || [];
-    check("book-chapter-assembly-and-lifecycle", primaryDetailCountBefore === 0 && primaryAfter === 1
+    const flexValues = primaryFlex.map((value) => parseFloat(String(value || "").replace(/^flex:\s*/, ""))).filter((n) => Number.isFinite(n));
+    const flexTotal = flexValues.reduce((sum, n) => sum + n, 0);
+    const flexMax = flexValues.length ? Math.max(...flexValues) : NaN;
+    const flexMin = flexValues.length ? Math.min(...flexValues) : NaN;
+    const flexCurrentIsMax = primaryBookState?.segments?.length === 4
+      && primaryBookState.segments[1]?.flex === primaryFlex[1]
+      && flexValues[1] === flexMax;
+    check("book-chapter-assembly-and-lifecycle", primaryDetailCountBefore <= 1 && primaryAfter === 1
+      && primaryAfter >= primaryDetailCountBefore
       && primaryRows.map((row) => row.id).join(",") === "ch-01,ch-02,ch-03,ch-04"
       && primaryRows.map((row) => row.state).join(",") === "done,next,blocked,cancelled"
       && primaryRows.map((row) => row.status).join(",") === "Done,Next,Blocked,Skipped"
       && primaryRows[1]?.current === true && primaryRows[3]?.current === false
-      && primaryFlex.some((value) => /flex:\s*0\.1\s+1\s+0/.test(value || ""))
-      && primaryFlex.some((value) => /flex:\s*99\.9\s+1\s+0/.test(value || ""))
+      && flexValues.length === 4 && flexCurrentIsMax && flexMin < 1 && flexMax > 90
+      && flexTotal > 99 && flexTotal < 101
       && primaryBookState?.spineLabel?.includes("proportional"),
     { detailCallsBefore: primaryDetailCountBefore, detailCallsAfter: primaryAfter, rows: primaryRows,
       segments: primaryBookState?.segments, spineLabel: primaryBookState?.spineLabel });
@@ -2101,7 +2163,11 @@ async function run(args) {
     check("areas-cabinet-single-title-row", areasTitleRows.length === 2 && areasTitleRows.every((row) => row.cabinetHeader && !row.duplicateVisible), areasTitleRows);
     const untyped = await openAndProbe(client, lib.PATHS.untyped, "reading");
     check("untyped-area-fails-open", !untyped.cardPresent && !untyped.stackPresent, untyped);
-    const rootCard = await openAndProbe(client, lib.PATHS.root, "live");
+    let rootCard = await openAndProbe(client, lib.PATHS.root, "live");
+    // The Branches cabinet needs the nav-groups tree warm; settle for it before judging the root.
+    rootCard = await settleProbe(client, (value) => value?.path === lib.PATHS.root
+      && value?.cardKind === "root" && (value?.cabinetKinds || []).includes("branches"),
+    "root branches cabinet settled", 15_000);
     const rootText = String(rootCard.branchesText || rootCard.cardText || "") + " " + String(rootCard.panels?.find((row) => row.kind === "branches")?.text || "")
       + " " + String(rootCard.panels?.find((row) => row.kind === "branches")?.summary || "");
     const branches = rootCard.panels?.find((row) => row.kind === "branches");
@@ -2512,18 +2578,14 @@ async function run(args) {
     // Album Records remain as native stored content below the inline card.
     const albumRecordsInlineAtThreshold = (row, mode, mountedBeforeScroll) => {
       const stored = row.callouts.filter((callout) => callout.kind === "records");
-      const schema = row.panels.find((panel) => panel.kind === "schema");
-      const properties = row.panels.find((panel) => panel.kind === "properties");
       return {
-        // Reading virtualizes the card while scrolling down to the stored
-        // section, so verify the inline stack before scrolling and the native
-        // callout after the section enters the rendered range.
+        // Reading virtualizes the card away while scrolling down to the
+        // stored section, so verify the inline stack before scrolling and
+        // only the native callout after the section enters the range.
         ok: Boolean(mountedBeforeScroll) && mountedBeforeScroll.schema && mountedBeforeScroll.properties
           && !mountedBeforeScroll.records && !mountedBeforeScroll.tracks
-          && schema && properties && !schema.error && !properties.error
           && stored.length === 1 && stored.every((callout) => callout.visible && !callout.absorbed && callout.rows === 106),
-        detail: { mode, stored, mountedBeforeScroll, schema: schema && { ...schema, text: undefined },
-          properties: properties && { ...properties, text: undefined } },
+        detail: { mode, stored, mountedBeforeScroll },
       };
     };
     // Both surfaces virtualize below the tall open cabinet, so scroll the

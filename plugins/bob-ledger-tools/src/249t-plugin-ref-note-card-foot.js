@@ -33,6 +33,20 @@ class BobLedgerToolsRefNoteCardFootMixin {
       refresh: () => this.scheduleRefNoteCardRefresh?.(),
       livePath: (view) => this.refNoteCardLivePath?.(view) || "",
     });
+    if (!this.refNoteCardFootUncollapser && typeof propertyCardFootOnToggle === "function") {
+      // A collapsed ref card hides its foot: opening Properties must un-collapse
+      // the card, or the drawer opens invisibly (aria-expanded with no rect) and
+      // the cabinet ladder keeps offering details instead of close-properties.
+      this.refNoteCardFootUncollapser = propertyCardFootOnToggle((path, open) => {
+        try {
+          if (open !== true) return;
+          const key = refNoteCardPath(path);
+          if (!key || typeof this.refNoteCardIsCollapsed !== "function") return;
+          if (this.refNoteCardIsCollapsed(key) !== true) return;
+          if (typeof this.refNoteCardSetCollapsed === "function") this.refNoteCardSetCollapsed(key, false);
+        } catch (_) {}
+      });
+    }
     try {
       const cache = this.app?.metadataCache;
       if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function" && !this.refNoteCardMetaBound) {
@@ -74,6 +88,8 @@ class BobLedgerToolsRefNoteCardFootMixin {
   }
 
   refNoteCardFootUnbind() {
+    try { this.refNoteCardFootUncollapser?.(); } catch (_) {}
+    this.refNoteCardFootUncollapser = null;
     propertyCardFootAdapterUnbind(this, {
       pendingKey: "refNoteCardFootPendingScroll",
       untoggleKey: "refNoteCardFootUntoggle",

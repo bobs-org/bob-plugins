@@ -45,6 +45,8 @@ function cabinetChaptersSnapshotFor(plugin, context = {}) {
     if (!book) return null;
     const detail = cabinetChaptersCachedDetail(plugin, path);
     const join = cabinetChaptersJoin(parsed, detail, book, plugin);
+    // Cabinets absorb only when working: require a valid join so the
+    // stored callout fails open while detail is incomplete or mismatched.
     if (!join || join.match !== "valid") return null;
     const hidePlan = typeof propertyCardCatalogRegionForHide === "function"
       ? propertyCardCatalogRegionForHide(source, CABINET_CHAPTERS_KIND) : null;
@@ -214,14 +216,19 @@ function cabinetChaptersMountCandidate(plugin, context = {}) {
   try {
     const path = cabinetChaptersPath(context.path);
     const stack = context.stack;
-    if (!path || !stack || stack.isConnected === false || plugin?.app?.isMobile === true) return false;
+    // Live decorations assemble detached and attach right after onStackMounted,
+    // so isConnected cannot gate the subscription: the per-path detail lease is
+    // shared and safe to acquire early. Embeds and print still never mount.
+    if (!path || !stack || plugin?.app?.isMobile === true) return false;
     const card = stack.closest?.("[data-card-kind]");
     if (card?.getAttribute?.("data-card-kind") !== "ref") return false;
     if (stack.closest?.(".markdown-embed, .internal-embed, .hover-popover, .canvas-node, .print")) return false;
     if (typeof window !== "undefined" && window?.matchMedia?.("print")?.matches) return false;
-    const source = cabinetChaptersSourceFor(plugin, { path, species: "ref" });
-    const row = typeof plugin.refLibraryReportRow === "function" ? plugin.refLibraryReportRow(path) : null;
-    if (!row || row.book_status !== "valid" || !row.book?.project) return false;
+    const source = cabinetChaptersSourceFor(plugin, { ...context, path, species: "ref" });
+    // Subscribe before the ref report arrives so the report load fans out
+    // to a detail request via refLibraryDetailIndexUpdated. Full context
+    // carries the live view source so the first mount sees the catalog
+    // even when the source cache is still cold.
     const scans = typeof propertyCardCatalogRegions === "function" ? propertyCardCatalogRegions(source) : null;
     const scan = scans?.chapters;
     if (!scan || scan.damage || !Array.isArray(scan.regions) || scan.regions.length !== 1) return false;
@@ -237,6 +244,8 @@ function cabinetChaptersMountCandidate(plugin, context = {}) {
 
 function cabinetChaptersMountStack(plugin, context = {}) {
   if (!cabinetChaptersMountCandidate(plugin, context)) return null;
+  // Eager detail: fetch on mount even while closed so the drawer shows
+  // ready rows as soon as the reader opens it in either surface.
   return cabinetChaptersAcquireSubscription(plugin, context.path);
 }
 

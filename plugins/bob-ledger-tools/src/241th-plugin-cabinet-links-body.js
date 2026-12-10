@@ -1,9 +1,9 @@
-// Derived Links cabinet body (bob-cli-wc.8.2): lanes, rows, broken
-// targets, snippet fill, and mention jumps for the Links cabinet. Split
-// from 241tg so each hand-edited fragment stays at or below 1000 lines.
-// Shares one script scope with 241tg: session state, projection, and
-// subscription helpers live there; everything here is pure DOM work plus
-// vault.cachedRead snippet fills.
+// Derived Links cabinet body (bob-cli-wc.8.2): merged neighbour rows,
+// direction pills, broken targets, snippet fill, and mention jumps.
+// Split from 241tg so each hand-edited fragment stays at or below 1000
+// lines. Shares one script scope with 241tg: session state, projection,
+// and subscription helpers live there; everything here is pure DOM work
+// plus vault.cachedRead snippet fills.
 let CabinetLinksObsidianSetIcon = null;
 try {
   const obsidian = require("obsidian");
@@ -170,7 +170,110 @@ function cabinetLinksRevealMention(plugin, targetPath, line, event) {
   }
 }
 
-// The lazy provider body: two labelled lanes of deduplicated rows plus a
+function cabinetLinksTimes(count, hidden) {
+  const n = Number(count) || 0;
+  const unit = n === 1 ? "time" : "times";
+  return hidden ? `${n} hidden ${unit}` : `${n} ${unit}`;
+}
+
+function cabinetLinksHalfCount(half) {
+  if (!half) return 0;
+  const visible = Number(half.visibleCount) || 0;
+  if (visible > 0) return visible;
+  return Number(half.hiddenCount) || 0;
+}
+
+function cabinetLinksHalfHidden(half) {
+  return Boolean(half) && (Number(half.visibleCount) || 0) <= 0;
+}
+
+function cabinetLinksDirLabel(merged) {
+  try {
+    const outHalf = merged && merged.out;
+    const inHalf = merged && merged.in;
+    const outHidden = cabinetLinksHalfHidden(outHalf);
+    const inHidden = cabinetLinksHalfHidden(inHalf);
+    const outCount = cabinetLinksHalfCount(outHalf);
+    const inCount = cabinetLinksHalfCount(inHalf);
+    if (merged.direction === "both") {
+      return `Links both ways: this record links to it ${cabinetLinksTimes(outCount, outHidden)}; it links here ${cabinetLinksTimes(inCount, inHidden)}`;
+    }
+    if (merged.direction === "out") {
+      return `This record links to it ${cabinetLinksTimes(outCount, outHidden)}`;
+    }
+    if (merged.direction === "in") {
+      return `It links to this record ${cabinetLinksTimes(inCount, inHidden)}`;
+    }
+  } catch (_) {}
+  return "Record link";
+}
+
+function cabinetLinksBuildCountSlot(doc, kind, half) {
+  const slot = doc.createElement("span");
+  const hidden = cabinetLinksHalfHidden(half);
+  const empty = !half;
+  const classes = ["bob-cabinet-links-count", `is-${kind}`];
+  if (empty) classes.push("is-empty");
+  if (!empty && hidden) classes.push("is-hidden");
+  try { slot.setAttribute("class", classes.join(" ")); } catch (_) {}
+  if (empty) {
+    try { slot.setAttribute("aria-hidden", "true"); } catch (_) {}
+  } else if (hidden) {
+    try { slot.setAttribute("title", "hidden mentions"); } catch (_) {}
+  }
+  const glyph = kind === "out" ? "→" : "←";
+  const text = empty ? "" : `${glyph} ${cabinetLinksHalfCount(half)}`;
+  try {
+    if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(slot, text);
+    else slot.textContent = text;
+  } catch (_) {}
+  return slot;
+}
+
+function cabinetLinksBuildDir(doc, merged) {
+  const pill = doc.createElement("span");
+  try { pill.setAttribute("class", "bob-cabinet-links-dir"); } catch (_) {}
+  try { pill.setAttribute("data-direction", merged.direction || "out"); } catch (_) {}
+  try { pill.setAttribute("role", "img"); } catch (_) {}
+  const label = cabinetLinksDirLabel(merged);
+  try { pill.setAttribute("aria-label", label); } catch (_) {}
+  try { pill.setAttribute("title", label); } catch (_) {}
+  try { pill.appendChild(cabinetLinksBuildCountSlot(doc, "out", merged.out)); } catch (_) {}
+  try { pill.appendChild(cabinetLinksBuildCountSlot(doc, "in", merged.in)); } catch (_) {}
+  return pill;
+}
+
+function cabinetLinksLinkAria(merged, label) {
+  try {
+    if (merged.direction === "both") return `Links both ways to ${label}`;
+    if (merged.direction === "in") return `Linked from ${label}`;
+    return `Links to ${label}`;
+  } catch (_) {
+    return label;
+  }
+}
+
+function cabinetLinksDateHalf(merged, hostPath) {
+  try {
+    const outDate = merged.out && merged.out.newestDate ? String(merged.out.newestDate) : "";
+    const inDate = merged.in && merged.in.newestDate ? String(merged.in.newestDate) : "";
+    const outPositions = Array.isArray(merged.out && merged.out.positions) ? merged.out.positions : [];
+    const inPositions = Array.isArray(merged.in && merged.in.positions) ? merged.in.positions : [];
+    const outHasBody = Boolean(merged.out) && outPositions.some((position) => position?.frontmatter !== true);
+    const inHasBody = Boolean(merged.in) && inPositions.some((position) => position?.frontmatter !== true);
+    if (inDate && (!outDate || inDate >= outDate)) {
+      return { source: merged.path, lane: "in", date: inDate };
+    }
+    if (outDate) {
+      return { source: hostPath, lane: "out", date: outDate };
+    }
+    if (inHasBody) return { source: merged.path, lane: "in", date: "" };
+    if (outHasBody) return { source: hostPath, lane: "out", date: "" };
+  } catch (_) {}
+  return null;
+}
+
+// The lazy provider body: one list of merged neighbour rows plus a
 // session-only Show hidden toggle. Snippet reads run only after the
 // cabinet opens, one cached read per source revision, guarded so late
 // reads cannot paint a different record or restore stale text.
@@ -200,48 +303,24 @@ function cabinetLinksBuildBody(plugin, options = {}) {
         try { container.setAttribute("class", `${classes}${classes ? " " : ""}bob-cabinet-links`); } catch (_) {}
       }
     } catch (_) {}
-    const list = (rows, lane) => {
-      const section = typeof propertyCardCabinetCreateEl === "function"
-        ? propertyCardCabinetCreateEl(doc, "section", `bob-cabinet-links-lane bob-cabinet-links-lane-${lane}`)
-        : null;
-      if (!section) return null;
-      const headId = `bob-cabinet-links-${lane}-head-${cabinetLinksSanitizeId(path)}`;
-      const heading = doc.createElement("h3");
-      try { heading.setAttribute("class", "bob-cabinet-links-lane-head"); } catch (_) {}
-      try { heading.setAttribute("id", headId); } catch (_) {}
-      const label = lane === "out" ? `LINKS TO · ${rows.length}` : `LINKED FROM · ${rows.length}`;
-      try {
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(heading, label);
-        else heading.textContent = label;
-      } catch (_) {}
-      try { section.appendChild(heading); } catch (_) {}
+    const rows = Array.isArray(projection.rows) ? projection.rows : [];
+    if (rows.length) {
       const ul = typeof propertyCardCabinetCreateEl === "function"
         ? propertyCardCabinetCreateEl(doc, "ul", "bob-cabinet-links-list")
         : null;
-      if (!ul) {
-        try { container.appendChild(section); } catch (_) {}
-        return section;
+      if (ul) {
+        try { ul.setAttribute("aria-label", "Record links"); } catch (_) {}
+        try { ul.setAttribute("role", "list"); } catch (_) {}
+        for (const row of rows) {
+          try {
+            const item = cabinetLinksBuildRow(plugin, doc, path, row, projection);
+            if (item) {
+              try { ul.appendChild(item); } catch (_) {}
+            }
+          } catch (_) {}
+        }
+        try { container.appendChild(ul); } catch (_) {}
       }
-      try { ul.setAttribute("aria-labelledby", headId); } catch (_) {}
-      try { ul.setAttribute("role", "list"); } catch (_) {}
-      for (const row of rows) {
-        try {
-          const item = cabinetLinksBuildRow(plugin, doc, path, row, lane, projection);
-          if (item) {
-            try { ul.appendChild(item); } catch (_) {}
-          }
-        } catch (_) {}
-      }
-      try { section.appendChild(ul); } catch (_) {}
-      return section;
-    };
-    const outSection = list(projection.out, "out");
-    const inSection = list(projection.in, "in");
-    if (outSection) {
-      try { container.appendChild(outSection); } catch (_) {}
-    }
-    if (inSection) {
-      try { container.appendChild(inSection); } catch (_) {}
     }
     if (Array.isArray(projection.broken) && projection.broken.length) {
       try {
@@ -309,12 +388,14 @@ function cabinetLinksSnippetPosition(button, fallback) {
   }
 }
 
-function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
+function cabinetLinksBuildRow(plugin, doc, hostPath, row, projection) {
   const li = doc.createElement("li");
-  const hiddenOnly = (Number(row.visibleCount) || 0) <= 0;
-  try { li.setAttribute("class", `bob-cabinet-links-row bob-cabinet-links-row-${lane}${row.mutual === true ? " is-mutual" : ""}${hiddenOnly ? " is-hidden" : ""}`); } catch (_) {}
+  const direction = row.direction === "both" || row.direction === "in" ? row.direction : "out";
+  const hiddenOnly = row.hiddenOnly === true;
+  try { li.setAttribute("class", `bob-cabinet-links-row bob-cabinet-links-row-${direction}${hiddenOnly ? " is-hidden" : ""}`); } catch (_) {}
   try { li.setAttribute("tabindex", "0"); } catch (_) {}
   try { li.setAttribute("role", "listitem"); } catch (_) {}
+  try { li.appendChild(cabinetLinksBuildDir(doc, row)); } catch (_) {}
   if (hiddenOnly) {
     try { li.setAttribute("data-links-hidden", "true"); } catch (_) {}
     try {
@@ -347,8 +428,7 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
     link.setAttribute("href", row.path);
   } catch (_) {}
   try {
-    const directionName = lane === "out" ? `Links to ${cabinetLinksRowLabel(row)}` : `Linked from ${cabinetLinksRowLabel(row)}`;
-    link.setAttribute("aria-label", directionName);
+    link.setAttribute("aria-label", cabinetLinksLinkAria(row, cabinetLinksRowLabel(row)));
   } catch (_) {}
   try {
     if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(link, cabinetLinksRowLabel(row));
@@ -367,74 +447,22 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
       li.appendChild(chip);
     } catch (_) {}
   }
-  if (row.mutual === true) {
-    try {
-      const mutual = doc.createElement("span");
-      try { mutual.setAttribute("class", "bob-cabinet-links-mutual"); } catch (_) {}
-      try { mutual.setAttribute("aria-hidden", "true"); } catch (_) {}
-      try { mutual.setAttribute("title", "Linked in both directions"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mutual, "⇄");
-      else mutual.textContent = "⇄";
-      li.appendChild(mutual);
-    } catch (_) {}
-  }
-  const visibleCount = Number(row.visibleCount) || 0;
-  if (visibleCount > 1) {
-    try {
-      const mult = doc.createElement("span");
-      try { mult.setAttribute("class", "bob-cabinet-links-mult"); } catch (_) {}
-      if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(mult, `×${visibleCount}`);
-      else mult.textContent = `×${visibleCount}`;
-      li.appendChild(mult);
-    } catch (_) {}
-  }
+  const dateHalf = cabinetLinksDateHalf(row, hostPath);
   const newestLabel = cabinetLinksFormatDate(row.newestDate);
-  const mentionSourcePath = lane === "out" ? hostPath : row.path;
-  if (newestLabel || (Array.isArray(row.positions) && row.positions.some((position) => position?.frontmatter !== true))) {
+  if (dateHalf) {
     try {
       const date = doc.createElement("span");
       try { date.setAttribute("class", "bob-cabinet-links-date"); } catch (_) {}
-      try { date.setAttribute("data-links-date-source", mentionSourcePath); } catch (_) {}
+      try { date.setAttribute("data-links-date-source", dateHalf.source); } catch (_) {}
       try { date.setAttribute("data-links-date-row", row.path); } catch (_) {}
-      try { date.setAttribute("data-links-date-lane", lane); } catch (_) {}
+      try { date.setAttribute("data-links-date-lane", dateHalf.lane); } catch (_) {}
       if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, newestLabel);
       else date.textContent = newestLabel;
       li.appendChild(date);
     } catch (_) {}
   }
-  if (lane === "out") {
-    const position = cabinetLinksFirstVisiblePosition(row) || cabinetLinksNewestVisiblePosition(row);
-    if (position && Number.isInteger(position.line)) {
-      try {
-        const jump = doc.createElement("button");
-        try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
-        try { jump.setAttribute("type", "button"); } catch (_) {}
-        try { jump.setAttribute("aria-label", `Jump to link to ${cabinetLinksRowLabel(row)} in this record`); } catch (_) {}
-        try { jump.setAttribute("title", "Jump to this link in the current record"); } catch (_) {}
-        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
-        else jump.textContent = "↧";
-        try {
-          jump.addEventListener("click", (event) => {
-            try { event?.preventDefault?.(); } catch (_) {}
-            try { event?.stopPropagation?.(); } catch (_) {}
-            const line = Number(position.line) + 1;
-            void cabinetLinksRevealMention(plugin, hostPath, line, event);
-          });
-          jump.addEventListener("auxclick", (event) => {
-            try {
-              if (event && Number(event.button) === 1) {
-                try { event?.preventDefault?.(); } catch (_) {}
-                const line = Number(position.line) + 1;
-                void cabinetLinksRevealMention(plugin, hostPath, line, event);
-              }
-            } catch (_) {}
-          });
-        } catch (_) {}
-        li.appendChild(jump);
-      } catch (_) {}
-    }
-  } else {
-      const position = cabinetLinksNewestVisiblePosition(row);
+  if (row.in) {
+    const position = cabinetLinksNewestVisiblePosition(row.in);
     if (position && Number.isInteger(position.line)) {
       try {
         const snippet = doc.createElement("button");
@@ -466,6 +494,38 @@ function cabinetLinksBuildRow(plugin, doc, hostPath, row, lane, projection) {
           });
         } catch (_) {}
         li.appendChild(snippet);
+      } catch (_) {}
+    }
+  }
+  if (row.out) {
+    const position = cabinetLinksFirstVisiblePosition(row.out) || cabinetLinksNewestVisiblePosition(row.out);
+    if (position && Number.isInteger(position.line)) {
+      try {
+        const jump = doc.createElement("button");
+        try { jump.setAttribute("class", "bob-cabinet-links-jump"); } catch (_) {}
+        try { jump.setAttribute("type", "button"); } catch (_) {}
+        try { jump.setAttribute("aria-label", `Jump to link to ${cabinetLinksRowLabel(row)} in this record`); } catch (_) {}
+        try { jump.setAttribute("title", "Jump to this link in the current record"); } catch (_) {}
+        if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(jump, "↧");
+        else jump.textContent = "↧";
+        try {
+          jump.addEventListener("click", (event) => {
+            try { event?.preventDefault?.(); } catch (_) {}
+            try { event?.stopPropagation?.(); } catch (_) {}
+            const line = Number(position.line) + 1;
+            void cabinetLinksRevealMention(plugin, hostPath, line, event);
+          });
+          jump.addEventListener("auxclick", (event) => {
+            try {
+              if (event && Number(event.button) === 1) {
+                try { event?.preventDefault?.(); } catch (_) {}
+                const line = Number(position.line) + 1;
+                void cabinetLinksRevealMention(plugin, hostPath, line, event);
+              }
+            } catch (_) {}
+          });
+        } catch (_) {}
+        li.appendChild(jump);
       } catch (_) {}
     }
   }
@@ -599,8 +659,10 @@ function cabinetLinksFillSnippets(plugin, options = {}) {
               if (dateLabel) {
                 if (typeof propertyCardCabinetSetText === "function") propertyCardCabinetSetText(date, dateLabel);
                 else date.textContent = dateLabel;
-              } else if (typeof date.remove === "function") date.remove();
-              else date.textContent = "";
+              } else if (!(date.textContent || "").trim()) {
+                if (typeof date.remove === "function") date.remove();
+                else date.textContent = "";
+              }
             }
           }
           for (const button of buttons) {

@@ -93,7 +93,7 @@ paint.
 | Tracks | On a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
 | Branches | Direct root children left after LIFE and TIME |
-| Links | Displayed rows (deduped, both lanes) |
+| Links | Displayed neighbours (one row each) |
 | Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
 
 ## Configuring defaults

@@ -118,11 +118,82 @@ function cabinetLinksRowDigest(row) {
   }
 }
 
+function cabinetLinksHalfDisplayed(row, reveal) {
+  if (!row) return false;
+  if (reveal === true) return true;
+  return (Number(row.visibleCount) || 0) > 0;
+}
+
+function cabinetLinksHiddenOnlyNeighbourCount(out, incoming) {
+  const paths = new Set();
+  const consider = (row) => {
+    if (!row || !row.path) return;
+    if ((Number(row.visibleCount) || 0) <= 0) paths.add(row.path);
+  };
+  for (const row of out) consider(row);
+  for (const row of incoming) consider(row);
+  return paths.size;
+}
+
+function cabinetLinksMergedNeighbour(outRow, inRow, direction) {
+  const member = outRow || inRow;
+  const outHidden = Boolean(outRow) && (Number(outRow.visibleCount) || 0) <= 0;
+  const inHidden = Boolean(inRow) && (Number(inRow.visibleCount) || 0) <= 0;
+  const hiddenOnly = (!outRow || outHidden) && (!inRow || inHidden);
+  const outDate = outRow && outRow.newestDate ? String(outRow.newestDate) : "";
+  const inDate = inRow && inRow.newestDate ? String(inRow.newestDate) : "";
+  let newestDate = null;
+  if (outDate && inDate) newestDate = outDate >= inDate ? outDate : inDate;
+  else newestDate = outDate || inDate || null;
+  return {
+    path: member.path,
+    title: member.title,
+    statusEmoji: member.statusEmoji,
+    group: member.group,
+    direction,
+    out: outRow || null,
+    in: inRow || null,
+    hiddenOnly,
+    newestDate,
+  };
+}
+
+// Merge displayed halves into one row per neighbour: ⇄ both, then remaining
+// → out, then ← in. Each block keeps the index's walk order. Direction comes
+// from displayed halves, never the index's mutual flag (that also counts
+// hidden edges).
+function cabinetLinksMergeDisplayedRows(displayedOut, displayedIn) {
+  const inByPath = new Map();
+  for (const row of displayedIn) {
+    if (row && row.path && !inByPath.has(row.path)) inByPath.set(row.path, row);
+  }
+  const rows = [];
+  const seen = new Set();
+  for (const row of displayedOut) {
+    if (!row || !row.path || seen.has(row.path)) continue;
+    if (inByPath.has(row.path)) {
+      rows.push(cabinetLinksMergedNeighbour(row, inByPath.get(row.path), "both"));
+      seen.add(row.path);
+    }
+  }
+  for (const row of displayedOut) {
+    if (!row || !row.path || seen.has(row.path)) continue;
+    rows.push(cabinetLinksMergedNeighbour(row, null, "out"));
+    seen.add(row.path);
+  }
+  for (const row of displayedIn) {
+    if (!row || !row.path || seen.has(row.path)) continue;
+    rows.push(cabinetLinksMergedNeighbour(null, row, "in"));
+    seen.add(row.path);
+  }
+  return rows;
+}
+
 // One display projection for header counts, body rows, threshold count, and
 // digest. Deduplication per neighbour per direction is the index's own; the
-// walk order and groups are preserved. Visible lane counts exclude
-// hidden-only neighbours; ×N counts visible mentions. Mutual neighbours
-// remain one row in each lane. Returns null when no cabinet mounts.
+// cabinet merges those halves into one row per neighbour. Visible lane lists
+// exclude hidden-only neighbours until Show hidden. Returns null when no
+// cabinet mounts.
 function cabinetLinksProjectionFor(plugin, path) {
   try {
     const key = cabinetLinksPath(path);
@@ -147,11 +218,12 @@ function cabinetLinksProjectionFor(plugin, path) {
     if (state === "warm") {
       try { cabinetLinksWarmEmpty.delete(key); } catch (_) {}
     }
-    const hiddenOnly = [...out, ...incoming].filter((row) => (Number(row.visibleCount) || 0) <= 0).length;
-    const displayedOut = reveal ? out.slice() : out.filter((row) => (Number(row.visibleCount) || 0) > 0);
-    const displayedIn = reveal ? incoming.slice() : incoming.filter((row) => (Number(row.visibleCount) || 0) > 0);
-    if (displayedOut.length === 0 && displayedIn.length === 0 && broken.length === 0 && hiddenOnly === 0) return null;
-    const count = displayedOut.length + displayedIn.length;
+    const hiddenOnly = cabinetLinksHiddenOnlyNeighbourCount(out, incoming);
+    const displayedOut = out.filter((row) => cabinetLinksHalfDisplayed(row, reveal));
+    const displayedIn = incoming.filter((row) => cabinetLinksHalfDisplayed(row, reveal));
+    const rows = cabinetLinksMergeDisplayedRows(displayedOut, displayedIn);
+    if (rows.length === 0 && broken.length === 0 && hiddenOnly === 0) return null;
+    const count = rows.length;
     const revision = cabinetLinksRevisionFor(key);
     const hostGroup = raw.hostGroup && typeof raw.hostGroup === "object"
       ? { key: String(raw.hostGroup.key || ""), label: String(raw.hostGroup.label || "") }
@@ -167,7 +239,7 @@ function cabinetLinksProjectionFor(plugin, path) {
     });
     return {
       state, reveal, revision, digest, hostGroup,
-      out: displayedOut, in: displayedIn, broken,
+      out: displayedOut, in: displayedIn, broken, rows,
       hiddenOnly, hiddenCount: Number(raw.hiddenCount) || 0,
       count, cold: state === "cold",
     };
@@ -178,9 +250,20 @@ function cabinetLinksProjectionFor(plugin, path) {
 
 function cabinetLinksSummaryFor(projection) {
   try {
-    const out = projection.out.length;
-    const incoming = projection.in.length;
-    let text = `→ ${out} · ← ${incoming}`;
+    const rows = Array.isArray(projection.rows) ? projection.rows : [];
+    let both = 0;
+    let out = 0;
+    let incoming = 0;
+    for (const row of rows) {
+      if (row.direction === "both") both += 1;
+      else if (row.direction === "out") out += 1;
+      else if (row.direction === "in") incoming += 1;
+    }
+    const parts = [];
+    if (both > 0) parts.push(`⇄ ${both}`);
+    if (out > 0) parts.push(`→ ${out}`);
+    if (incoming > 0) parts.push(`← ${incoming}`);
+    let text = parts.length ? parts.join(" · ") : "none";
     if (projection.reveal !== true && projection.hiddenOnly > 0) text += ` · ${projection.hiddenOnly} hidden`;
     if (projection.cold === true) text += " · updating";
     return text;

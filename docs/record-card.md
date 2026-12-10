@@ -131,24 +131,30 @@ xvfb-run -a node scripts/obsidian-record-walk-e2e.cjs \
 ## Record Links cabinet
 
 A canonical record card gains a derived **Links** cabinet above Properties,
-listing same-album outgoing links (`LINKS TO · N`) and incoming links
-(`LINKED FROM · M`) from the shared Record Link index. See the bob-cli
+listing each same-album neighbour on one row from the shared Record Link
+index. See the bob-cli
 [Record links contract](https://bobs-org.github.io/records/#record-links).
-Neighbour rows show the status emoji, the titled internal link (named
-“Links to …” or “Linked from …” for screen readers), a group chip only for a
-different walk group, `⇄` for mutual links, `×N` for visible mentions, and
-the newest stamp date as a short month-day (`Dec 8`), only in albums whose
-notes carry stamps. The date comes from the newest visible body mention whose
+The closed header counts those rows by direction as `⇄ N · → N · ← N`,
+dropping empty segments so the numbers sum to the rows shown. Hidden-only
+and broken-only mounts read `none` (then `· K hidden` when hidden neighbours
+remain). Each row leads with a direction pill: `→ N` for links this record
+makes, `← M` for links from the neighbour, and a joined two-way capsule when
+both exist. Counts are visible mentions, shown even when 1; a revealed
+hidden-only half uses its hidden count, muted and dashed. Empty slots keep
+the pill's width so titles line up. Rows then show the status emoji, the
+titled internal link, a group chip only for a different walk group, and the
+newest stamp date as a short month-day (`Dec 8`), only in albums whose notes
+carry stamps. The date comes from the newest visible body mention whose
 first-level note bullet starts with an italic `*YYYY-MM-DD HH:MM* — ` stamp;
-frontmatter and hidden mentions do not supply dates. Lanes are labelled lists
-and every row is focusable. Outgoing rows offer a labelled `↧` jump to the
-first visible mention in the current record. Incoming rows offer a clickable
-muted snippet from the source's newest dated visible body mention, or its last
-body mention in document order when none is stamped. Frontmatter links never
-supply snippets, and frontmatter-only rows show no snippet line. Clicking a
-snippet jumps to that source position. Jumps scroll to the mention line in
-Reading, Live Preview, or Source mode without changing the leaf's mode;
-mod-click and middle-click open a new tab instead. Broken targets render dotted with
+frontmatter and hidden mentions do not supply dates. Neighbours this record
+links to offer a labelled `↧` jump to the first visible mention in the
+current record. Neighbours that link here offer a clickable muted snippet
+from the source's newest dated visible body mention, or its last body mention
+in document order when none is stamped. Frontmatter links never supply
+snippets, and frontmatter-only rows show no snippet line. Clicking a snippet
+jumps to that source position. Jumps scroll to the mention line in Reading,
+Live Preview, or Source mode without changing the leaf's mode; mod-click and
+middle-click open a new tab instead. Broken targets render dotted with
 `· not in <Album title>` — the album's display title — and never create a
 note; a safe source-mention jump may still be offered.
 
@@ -166,7 +172,7 @@ no bodies. Below 28rem of cabinet width the snippet and group chip shed first.
 Links is the record's only numbered extra: rung `1`, keycap `-1`, above
 Properties (`-0`). With Links mounted the details fold is not a ladder rung;
 without Links the details-only ladder and foot remain. The threshold counts
-displayed, deduplicated rows across both lanes: `cabinets.record.links`
+displayed neighbours (one row each): `cabinets.record.links`
 `{ open_up_to: N }` opens the cabinet on first paint when that count is 1
 through `N`. An explicit session choice always wins, and count changes never
 re-fold an open cabinet. A `⚠ N broken` chip never auto-opens the cabinet.

@@ -126,9 +126,17 @@ function linksWorld() {
     sections: [{ type: "paragraph", position: { start: { line: 0, col: 0 }, end: { line: 0, col: walkA[2].position.end.col } } }],
   });
   add("eat/b.md", frontmatter("Bravo", { status: "done" }), { links: [link("eat/a", 4, 2)] });
-  add("eat/c.md", frontmatter("Charlie"), {});
+  add("eat/c.md", frontmatter("Charlie"), {
+    links: [link("eat/a", 8, 2)],
+    tags: [{ tag: "#hide", position: { start: { line: 7, col: 4 }, end: { line: 7, col: 9 } } }],
+    listItems: [
+      { task: "", parent: -1, position: { start: { line: 7, col: 0 }, end: { line: 8, col: 24 } } },
+      { task: "", parent: 7, position: { start: { line: 8, col: 2 }, end: { line: 8, col: 24 } } },
+    ],
+  });
   add("eat/d.md", frontmatter("Delta"), {});
   add("eat/e.md", frontmatter("Echo"), { links: [link("eat/ghost", 3, 0)] });
+  add("eat/f.md", frontmatter("Foxtrot"), { links: [link("eat/a", 4, 2)] });
   add("quiet.md", { type: "[[album]]", title: "Quiet" });
   add("quiet/only.md", { type: "[[record]]", parent: "[[quiet]]", title: "Only" });
   sources.set("eat/a.md", [
@@ -148,6 +156,18 @@ function linksWorld() {
     "- points at [[eat/missing]]",
   ].join("\n"));
   sources.set("eat/b.md", ["## Notes", "- plain", "- plain", "- plain", "- back to [[eat/a]]"].join("\n"));
+  sources.set("eat/c.md", [
+    "## Notes",
+    "- plain",
+    "- plain",
+    "- plain",
+    "- plain",
+    "- plain",
+    "- plain",
+    "- hidden root #hide",
+    "  - hidden [[eat/a]] mention",
+  ].join("\n"));
+  sources.set("eat/f.md", ["## Notes", "- plain", "- plain", "- plain", "- from f [[eat/a]]"].join("\n"));
   const metaHandlers = new Map();
   const vaultHandlers = new Map();
   const on = (table) => (event, callback) => {
@@ -288,31 +308,38 @@ test("provider gates to canonical record hosts", () => {
   assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "track" }), null);
   const applies = cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "record" });
   assert.ok(applies && typeof applies.summary === "string");
-  assert.match(applies.summary, /^→ \d+ · ← \d+/);
+  assert.match(applies.summary, /(?:⇄|→|←) \d+/);
   assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "" }) !== null, true,
     "empty species falls back to the canonical record check");
 });
 
-test("summary counts displayed deduped rows and mutual neighbours stay one row per lane", () => {
+test("summary counts unique neighbours and merges a two-way neighbour onto one row", () => {
   resetAll();
   const world = linksWorld();
   const plugin = pluginFor(world);
   const projection = cabinetLinksProjectionFor(plugin, "eat/a.md");
   assert.equal(projection.state, "warm");
-  assert.deepEqual(projection.out.map((row) => row.path), ["eat/b.md", "eat/c.md"],
-    "displayed rows exclude hidden-only neighbours");
-  assert.equal(projection.out.find((row) => row.path === "eat/c.md").visibleCount, 1);
-  assert.equal(projection.hiddenOnly, 1, "one hidden-only neighbour");
-  assert.equal(projection.out.find((row) => row.path === "eat/b.md").visibleCount, 2,
-    "the walk line is excluded while authored body mentions deduplicate");
-  assert.equal(projection.out.find((row) => row.path === "eat/b.md").mutual, true);
-  const incoming = projection.in.find((row) => row.path === "eat/b.md");
-  assert.ok(incoming, "mutual neighbours remain one row in each lane");
-  assert.equal(incoming.mutual, true);
-  assert.equal(projection.count, projection.out.length + projection.in.length);
+  const paths = projection.rows.map((row) => row.path);
+  assert.deepEqual([...new Set(paths)], paths, "neighbour paths are unique");
+  assert.deepEqual(paths, ["eat/b.md", "eat/c.md", "eat/f.md"],
+    "⇄ rows, then remaining → rows, then ← rows, each in index walk order");
+  const bravo = projection.rows.find((row) => row.path === "eat/b.md");
+  assert.equal(bravo.direction, "both");
+  assert.equal(bravo.out.visibleCount, 2, "the walk line is excluded while authored body mentions deduplicate");
+  assert.equal(bravo.in.visibleCount, 1);
+  const charlie = projection.rows.find((row) => row.path === "eat/c.md");
+  assert.equal(charlie.direction, "out");
+  assert.equal(charlie.out.visibleCount, 1);
+  assert.equal(charlie.in, null, "a hidden-only inbound half stays off the displayed row");
+  const foxtrot = projection.rows.find((row) => row.path === "eat/f.md");
+  assert.equal(foxtrot.direction, "in");
+  assert.equal(foxtrot.in.visibleCount, 1);
+  assert.equal(foxtrot.out, null);
+  assert.equal(projection.hiddenOnly, 2, "unique neighbours with a hidden-only half: Charlie and Delta");
+  assert.equal(projection.count, projection.rows.length);
   const applies = cabinetLinksAppliesFor(plugin, { path: "eat/a.md", species: "record" });
   assert.equal(applies.count, projection.count, "threshold count agrees with the body projection");
-  assert.equal(applies.summary, `→ ${projection.out.length} · ← ${projection.in.length} · 1 hidden`);
+  assert.equal(applies.summary, "⇄ 1 · → 1 · ← 1 · 2 hidden");
   assert.deepEqual(projection.broken.map((row) => row.path), ["eat/missing.md"]);
   assert.ok(applies.attention && applies.attention.count === 1, "broken targets get an attention chip");
   assert.equal(applies.problems, "links-broken:1");
@@ -326,7 +353,9 @@ test("hidden-only and broken-only results mount while warm-empty mounts nothing"
   assert.ok(hiddenOnly, "hidden-only neighbours still mount a cabinet");
   assert.equal(hiddenOnly.out.length, 0);
   assert.equal(hiddenOnly.in.length, 0, "hidden-only rows are excluded from the displayed count");
+  assert.equal(hiddenOnly.rows.length, 0);
   assert.equal(hiddenOnly.hiddenOnly, 1);
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/d.md", species: "record" }).summary, "none · 1 hidden");
   const revealed = (() => {
     cabinetLinksSetReveal("eat/d.md", true);
     return cabinetLinksProjectionFor(plugin, "eat/d.md");
@@ -338,6 +367,7 @@ test("hidden-only and broken-only results mount while warm-empty mounts nothing"
   const brokenOnly = cabinetLinksProjectionFor(plugin, "eat/e.md");
   assert.ok(brokenOnly, "broken-only results mount");
   assert.deepEqual(brokenOnly.broken.map((row) => row.path), ["eat/ghost.md"]);
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/e.md", species: "record" }).summary, "none");
   assert.equal(cabinetLinksAppliesFor(plugin, { path: "quiet/only.md", species: "record" }), null,
     "warm-empty mounts nothing");
 });
@@ -444,7 +474,7 @@ test("a mounted warm-empty host gains its inbound link when the source changes",
   const stack = doc.createElement("div");
   root.appendChild(stack);
   propertyCardCabinetRegisterMount(plugin, view, "eat/b.md", stack, () => { repaints.push("eat/b.md"); return true; });
-  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/b.md", species: "record" }).count, 2);
+  assert.equal(cabinetLinksAppliesFor(plugin, { path: "eat/b.md", species: "record" }).count, 1);
   const cache = world.caches.get("eat/a.md");
   cache.links.push(link("eat/b", 20, 0));
   world.fireMetadata("changed", world.files.get("eat/a.md"));
@@ -473,7 +503,7 @@ test("closed cabinets read no bodies; open ones read each body source once for d
   await flush();
   const snippets = container.querySelectorAll("[data-links-snippet]");
   assert.ok(snippets.length > 0, "incoming rows carry snippet buttons");
-  assert.equal(world.bodyReads, readsBefore + 2, "the outgoing host and body-bearing incoming source are each read once");
+  assert.equal(world.bodyReads, readsBefore + 1, "the body-bearing incoming source is read once for the merged row's date and snippet");
   for (const button of snippets) {
     assert.notEqual(button.textContent, "…", "late reads fill the reserved snippet line");
     assert.equal(button.classList.contains("is-loading"), false);
@@ -627,7 +657,7 @@ test("late reads after detach paint nothing and failures keep the link", async (
   assert.ok(links.length > 0, "a quiet read failure drops no valid neighbour link");
 });
 
-test("body lanes, jumps, broken rows, and Show hidden behave", () => {
+test("body lists one merged row per neighbour with a direction pill", () => {
   resetAll();
   const world = linksWorld();
   const plugin = { app: world.app, recordSheetOpenSource: () => {} };
@@ -636,17 +666,39 @@ test("body lanes, jumps, broken rows, and Show hidden behave", () => {
   const container = doc.createElement("div");
   root.appendChild(container);
   cabinetLinksBuildBody(plugin, { doc, container, path: "eat/a.md", view: null, component: null, container, readingScope: null });
-  assert.match(container.textContent, /LINKS TO · 2/);
-  assert.match(container.textContent, /LINKED FROM · 1/);
+  assert.doesNotMatch(container.textContent, /LINKS TO/);
+  assert.doesNotMatch(container.textContent, /LINKED FROM/);
   assert.match(container.textContent, /BROKEN · 1/);
   assert.match(container.textContent, /not in Eat/, "broken targets name the album display title without creating a note");
-  assert.match(container.textContent, /Show hidden \(1\)/);
+  assert.match(container.textContent, /Show hidden \(2\)/);
   const shown = container.querySelectorAll("[data-links-hidden]");
   assert.equal(shown.length, 0, "hidden-only rows stay hidden until revealed");
-  const labelled = container.querySelectorAll("[aria-label]");
-  assert.ok(labelled.length > 0, "rows and controls name direction and action in words");
+  const rows = container.querySelectorAll("li.bob-cabinet-links-row").filter((node) => !node.classList.contains("bob-cabinet-links-row-broken"));
+  const hrefs = rows.map((row) => row.querySelector("a.internal-link")?.getAttribute("data-href")).filter(Boolean);
+  assert.deepEqual(hrefs, ["eat/b.md", "eat/c.md", "eat/f.md"]);
+  assert.equal(new Set(hrefs).size, hrefs.length, "one row per neighbour");
+  const bravo = rows.find((row) => row.querySelector("a.internal-link")?.getAttribute("data-href") === "eat/b.md");
+  const pill = bravo.querySelector(".bob-cabinet-links-dir");
+  assert.equal(pill.getAttribute("data-direction"), "both");
+  assert.match(pill.textContent, /→ 2/);
+  assert.match(pill.textContent, /← 1/);
+  assert.match(pill.getAttribute("aria-label"), /both ways/i);
+  const jumps = container.querySelectorAll("button.bob-cabinet-links-jump").filter((node) => {
+    const row = node.closest(".bob-cabinet-links-row");
+    return row && !row.classList.contains("bob-cabinet-links-row-broken");
+  });
+  const jumpHrefs = jumps.map((node) => node.closest(".bob-cabinet-links-row")?.querySelector("a.internal-link")?.getAttribute("data-href"));
+  assert.deepEqual(jumpHrefs.sort(), ["eat/b.md", "eat/c.md"].sort(), "↧ only on rows with an out half");
+  const snippets = container.querySelectorAll("[data-links-snippet]");
+  const snippetHrefs = snippets.map((node) => node.closest(".bob-cabinet-links-row")?.querySelector("a.internal-link")?.getAttribute("data-href"));
+  assert.deepEqual(snippetHrefs.sort(), ["eat/b.md", "eat/f.md"].sort(), "snippets only on rows with an in half");
+  assert.doesNotMatch(container.textContent, /⇄/);
+  assert.doesNotMatch(container.textContent, /×/);
   for (const node of container.querySelectorAll("button")) {
     assert.ok(node.getAttribute("aria-label"), "every control has an accessible name");
+  }
+  for (const node of container.querySelectorAll(".bob-cabinet-links-dir")) {
+    assert.match(node.getAttribute("aria-label") || "", /link/i, "every pill names the direction in words");
   }
 });
 
@@ -793,7 +845,7 @@ test("group chip shows only across walk groups", () => {
   assert.ok(!chips.includes("Open"), "same-group neighbours show no chip");
 });
 
-test("lanes are labelled lists, rows are focusable, and titles name their direction", () => {
+test("merged rows are a labelled list, focusable, and titles name their direction", () => {
   resetAll();
   const world = linksWorld();
   const plugin = pluginFor(world);
@@ -803,22 +855,17 @@ test("lanes are labelled lists, rows are focusable, and titles name their direct
   root.appendChild(container);
   cabinetLinksBuildBody(plugin, { doc, container, path: "eat/a.md", view: null, component: null, container, readingScope: null });
   const lists = container.querySelectorAll("ul.bob-cabinet-links-list");
-  assert.ok(lists.length >= 2, "outgoing and incoming lanes render");
-  for (const list of lists) {
-    const labelledby = list.getAttribute("aria-labelledby");
-    assert.ok(labelledby, "each lane list names its header");
-    assert.ok(container.querySelector(`#${labelledby}`) || list.parentNode.children.some((child) => child.getAttribute && child.getAttribute("id") === labelledby),
-      "the header id exists");
-  }
+  assert.ok(lists.length >= 1, "neighbours render as one list");
+  assert.equal(lists[0].getAttribute("aria-label"), "Record links");
   const rows = container.querySelectorAll("li.bob-cabinet-links-row");
   assert.ok(rows.length > 0);
   for (const row of rows) {
     assert.equal(row.getAttribute("tabindex"), "0", "rows are focusable");
   }
-  const outLabel = container.querySelector("a.internal-link")?.getAttribute("aria-label") || "";
-  assert.match(outLabel, /^Links to /, "outgoing titles name their direction");
-  const inLinks = container.querySelectorAll("a.internal-link").map((node) => node.getAttribute("aria-label") || "");
-  assert.ok(inLinks.some((name) => /^Linked from /.test(name)), "incoming titles name their direction");
+  const names = container.querySelectorAll("a.internal-link").map((node) => node.getAttribute("aria-label") || "");
+  assert.ok(names.some((name) => /^Links both ways to /.test(name)), "two-way titles name both directions");
+  assert.ok(names.some((name) => /^Links to /.test(name)), "outgoing titles name their direction");
+  assert.ok(names.some((name) => /^Linked from /.test(name)), "incoming titles name their direction");
 });
 
 test("Show hidden is a two-way toggle and revealed rows use Obsidian eye-off", () => {
@@ -833,7 +880,8 @@ test("Show hidden is a two-way toggle and revealed rows use Obsidian eye-off", (
   const show = container.querySelector(".bob-cabinet-links-show-hidden");
   assert.ok(show, "the toggle renders while hidden rows exist");
   assert.equal(show.getAttribute("aria-pressed"), "false");
-  assert.match(show.textContent, /Show hidden \(1\)/);
+  assert.match(show.textContent, /Show hidden \(2\)/);
+  const paintBefore = cabinetLinksPaintKeyFor(plugin, "eat/a.md");
   cabinetLinksSetReveal("eat/a.md", true);
   const doc2 = fakeDoc();
   const root2 = fakeRoot(doc2);
@@ -841,8 +889,23 @@ test("Show hidden is a two-way toggle and revealed rows use Obsidian eye-off", (
   root2.appendChild(container2);
   cabinetLinksBuildBody(plugin, { doc: doc2, container: container2, path: "eat/a.md", view: null, component: null, container: container2, readingScope: null });
   const hide = container2.querySelector(".bob-cabinet-links-show-hidden");
-  assert.match(hide.textContent, /Hide hidden \(1\)/, "the toggle hides again");
+  assert.match(hide.textContent, /Hide hidden \(2\)/, "the toggle hides again");
   assert.equal(hide.getAttribute("aria-pressed"), "true");
+  const revealed = cabinetLinksProjectionFor(plugin, "eat/a.md");
+  assert.notEqual(cabinetLinksPaintKeyFor(plugin, "eat/a.md"), paintBefore, "reveal changes the paint key");
+  assert.equal(revealed.count, 4, "Show hidden adds the hidden-only neighbour");
+  assert.deepEqual(revealed.rows.map((row) => [row.path, row.direction]), [
+    ["eat/b.md", "both"],
+    ["eat/c.md", "both"],
+    ["eat/d.md", "out"],
+    ["eat/f.md", "in"],
+  ]);
+  const charlie = container2.querySelectorAll("li.bob-cabinet-links-row").find((row) => (
+    row.querySelector("a.internal-link")?.getAttribute("data-href") === "eat/c.md"
+  ));
+  const charlieIn = charlie.querySelectorAll(".bob-cabinet-links-count").find((node) => node.classList.contains("is-in"));
+  assert.ok(charlieIn.classList.contains("is-hidden"), "the hidden inbound half is a muted in-slot");
+  assert.match(charlieIn.textContent, /← 1/);
   const hidden = container2.querySelectorAll('[data-links-hidden="true"]');
   assert.equal(hidden.length, 1, "the hidden-only row reveals");
   assert.ok(hidden[0].classList.contains("is-hidden"), "revealed rows stay muted");
@@ -851,7 +914,7 @@ test("Show hidden is a two-way toggle and revealed rows use Obsidian eye-off", (
   assert.equal(marks[0].getAttribute("data-icon"), "eye-off", "setIcon receives Obsidian's eye-off icon name");
   assert.ok(appliedIcons.includes("eye-off"));
   cabinetLinksSetReveal("eat/a.md", false);
-  assert.equal(cabinetLinksProjectionFor(plugin, "eat/a.md").in.length, 1, "hiding again restores the lanes");
+  assert.equal(cabinetLinksProjectionFor(plugin, "eat/a.md").rows.length, 3, "hiding again restores the displayed neighbours");
 });
 
 test("broken rows name the album title and jumps keep the leaf view mode", async () => {
@@ -912,4 +975,23 @@ test("record fallback empty state reads Walk while other notes keep Links", () =
   assert.match(recordEmpty.ariaLabel, /Walk · no previous or next links in this note/);
   const plainEmpty = linksWalkerFooterView({ ok: true, prev: null, next: null });
   assert.match(plainEmpty.tooltip, /⇄ Links · no ‹ \/ › links in this note/, "non-records keep Links");
+});
+
+test("Links CSS keeps rows on one line and beats Obsidian's button rule", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const css = fs.readFileSync(
+    path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"),
+    "utf8",
+  );
+  const start = css.indexOf("/* Links cabinet");
+  const end = css.indexOf("/* Links cabinet: end.");
+  assert.ok(start >= 0 && end > start, "the Links cabinet stylesheet block is present");
+  const block = css.slice(start, end);
+  assert.match(block, /\.bob-cabinet-links-row\s*\{[^}]*flex-wrap:\s*nowrap/,
+    "rows do not wrap a long snippet onto its own line");
+  assert.match(block, /\.bob-cabinet-links-row button\.bob-cabinet-links-snippet/,
+    "snippet selector is (0,2,1) so Obsidian's button:not(.clickable-icon) cannot win");
+  assert.match(block, /\.bob-cabinet-links-row button\.bob-cabinet-links-jump/,
+    "jump selector is (0,2,1) so Obsidian's button:not(.clickable-icon) cannot win");
 });

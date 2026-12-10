@@ -202,6 +202,34 @@ test("Track Card Tracks opens at a 29-track field count and stays closed at 30",
   }), false, "a 30-track field stays closed on first paint");
 });
 
+test("Track Card Outline opens at ten records and stays closed at eleven", () => {
+  H.resetPropertyCardCabinetDefaultsCache();
+  const outlineRule = optsFor({
+    parsed: { cabinets: { track: { outline: { open_up_to: 10 }, tracks: { open_up_to: 29 } } } },
+    configPath: "/tmp/track-outline-10/config.yml",
+  });
+  assert.deepEqual(
+    H.propertyCardCabinetConfiguredRule("track", "outline", outlineRule),
+    { type: "upTo", max: 10 },
+  );
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "outline", { ...outlineRule, count: 1 }), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "outline", { ...outlineRule, count: 10 }), true);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "outline", { ...outlineRule, count: 11 }), false);
+  assert.equal(H.propertyCardCabinetConfiguredOpen("track", "outline", { ...outlineRule, count: 0 }), false);
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/outline-10.md", "outline", {
+    ...outlineRule, species: "track", count: 10,
+  }), true, "a 10-record Outline opens on first paint");
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/outline-11.md", "outline", {
+    ...outlineRule, species: "track", count: 11,
+  }), false, "an 11-record Outline stays closed on first paint");
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/tracks-29.md", "tracks", {
+    ...outlineRule, species: "track", count: 29,
+  }), true, "the Tracks rule beside it still opens at 29");
+  assert.equal(H.propertyCardCabinetIsOpen("Track Card/tracks-30.md", "tracks", {
+    ...outlineRule, species: "track", count: 30,
+  }), false, "the Tracks rule beside it still stays closed at 30");
+});
+
 test("thresholds on fold-owned and foot kinds stay closed without a count", () => {
   H.resetPropertyCardCabinetDefaultsCache();
   const injected = optsFor({

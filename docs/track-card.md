@@ -207,7 +207,11 @@ nested subsections included. Measures are plain text, never chips or emoji.
 
 The closed header leads with the count (`11 zettels`, or
 `37 zettels · 8 subtracks` on a chapter). The cabinet appears only when the
-track has at least one record and starts closed. Clicking a row scrolls to
+track has at least one record. Without an explicit `cabinets.track.outline`
+rule it starts closed. Bryan's config sets
+`cabinets.track.outline: { open_up_to: 10 }`, so the cabinet opens on first
+paint unless the track holds 11 or more records, counted as in the header.
+Clicking a row scrolls to
 that exact heading level and occurrence; in Live Preview the cursor moves to
 its source line. The cabinet has no stale or missing sync badge and no Sync
 action; refresh and retry belong to the provenance slot. A report-confirmed

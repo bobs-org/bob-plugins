@@ -146,7 +146,7 @@ On Track Cards, Outline and Tracks ignore the `all` and other broad defaults;
 they remain closed even under a broad `open_up_to` rule. Opt in with an
 explicit `cabinets.track.outline` or `cabinets.track.tracks` rule, for example
 `cabinets.track.tracks: { open_up_to: N }`. Bryan's config opens the Tracks
-cabinet up to 29. Outline is
+cabinet up to 29 tracks and the Outline up to 10 records. Outline is
 only present when the track contains at least one record. The Tracks
 cabinet shows the current field as a nested choice tree, with the current
 ancestor branch open.

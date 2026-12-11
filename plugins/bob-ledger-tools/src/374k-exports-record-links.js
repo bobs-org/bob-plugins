@@ -15,6 +15,7 @@ try {
       recordLinkIndexWalkLines,
       recordLinkIndexParentIndex,
       recordLinkIndexStampDate,
+      recordLinkIndexStripStampLead,
       recordLinkIndexMentionStamp,
       recordLinkIndexHiddenLineSet,
     });

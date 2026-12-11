@@ -47,6 +47,7 @@ const {
   recordLinkIndexHiddenRanges,
   recordLinkIndexParentIndex,
   recordLinkIndexStampDate,
+  recordLinkIndexStripStampLead,
   recordLinkIndexMentionStamp,
 } = helpers;
 const vectors = JSON.parse(fs.readFileSync(
@@ -385,6 +386,35 @@ test("Record Link snippet is pure, strips a record stamp and Markdown, and clamp
   assert.equal(recordLinkIndexSnippet(hidden, { line: 4 }), "", "hidden subtree text is never a snippet");
   assert.equal(recordLinkIndexStampDate("*2026-12-08 09:15* — body"), "2026-12-08");
   assert.equal(recordLinkIndexMentionStamp(italic, { line: 1 }), "2026-12-08");
+});
+
+test("Record Link italic stamp reader accepts signed leads and rejects malformed interiors", () => {
+  const unsigned = "*2026-12-08 09:15* — Complements Bravo.";
+  const signed = "*2026-12-08 09:15 · 🤖 research.91.grk* — Complements Bravo.";
+  const signedTSeconds = "*2026-12-08T09:15:30 · 🤖 research.91.grk* — Complements Bravo.";
+  const missingGlyph = "*2026-12-08 09:15 · research.91.grk* — Complements Bravo.";
+  const starInName = "*2026-12-08 09:15 · 🤖 foo*bar* — Complements Bravo.";
+  const emptyName = "*2026-12-08 09:15 · 🤖 * — Complements Bravo.";
+
+  assert.equal(recordLinkIndexStampDate(unsigned), "2026-12-08");
+  assert.equal(recordLinkIndexStampDate(signed), "2026-12-08");
+  assert.equal(recordLinkIndexStampDate(signedTSeconds), "2026-12-08");
+  assert.equal(recordLinkIndexStampDate(missingGlyph), null, "missing glyph is not a lead");
+  assert.equal(recordLinkIndexStampDate(starInName), null, "star in the name is not a lead");
+  assert.equal(recordLinkIndexStampDate(emptyName), null, "empty name is not a lead");
+
+  assert.equal(recordLinkIndexStripStampLead(unsigned), "Complements Bravo.");
+  assert.equal(recordLinkIndexStripStampLead(signed), "Complements Bravo.");
+  assert.equal(recordLinkIndexStripStampLead(signedTSeconds), "Complements Bravo.");
+  assert.equal(recordLinkIndexStripStampLead(missingGlyph), missingGlyph);
+  assert.equal(recordLinkIndexStripStampLead(starInName), starInName);
+  assert.equal(recordLinkIndexStripStampLead(emptyName), emptyName);
+
+  const signedNote = "## Notes\n- *2026-12-08 09:15 · 🤖 research.91.grk* — Complements **[[eat/b|Bravo]]**.";
+  assert.equal(recordLinkIndexSnippet(signedNote, { line: 1, ch: 40 }), "Complements Bravo.");
+  assert.equal(recordLinkIndexMentionStamp(signedNote, { line: 1 }), "2026-12-08");
+  const malformedNote = "## Notes\n- *2026-12-08 09:15 · research.91.grk* — Complements **[[eat/b|Bravo]]**.";
+  assert.equal(recordLinkIndexMentionStamp(malformedNote, { line: 1 }), null);
 });
 
 test("Record Link stamp ownership skips sibling subtrees and stops at section boundaries", () => {

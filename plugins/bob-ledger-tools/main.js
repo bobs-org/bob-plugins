@@ -173398,8 +173398,10 @@ function recordLinkIndexHiddenRanges(cache) {
 function recordLinkIndexLineHidden(line, ranges) {
   return Array.isArray(ranges) && ranges.some((range) => range.start <= line && line <= range.end);
 }
+// Optional ` · 🤖 NAME` interior after the stamp (agent-signed record notes).
+// NAME is the reader alphabet only: [A-Za-z0-9][A-Za-z0-9._@+-]{0,63}.
 const RECORD_LINK_INDEX_ITALIC_STAMP =
-  /^\s*\*(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2})?)?\*\s*—\s*/;
+  /^\s*\*(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}(?::\d{2})?)?(?: · 🤖 [A-Za-z0-9][A-Za-z0-9._@+-]{0,63})?\*\s*—\s*/;
 const RECORD_LINK_INDEX_BOLD_STAMP =
   /^\s*\*\*\s*(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:?\d{2}(?::?\d{2})?)?\s*\*\*/;
 function recordLinkIndexStampDate(text) {
@@ -268181,6 +268183,7 @@ try {
       recordLinkIndexWalkLines,
       recordLinkIndexParentIndex,
       recordLinkIndexStampDate,
+      recordLinkIndexStripStampLead,
       recordLinkIndexMentionStamp,
       recordLinkIndexHiddenLineSet,
     });

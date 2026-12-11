@@ -145,7 +145,7 @@ the pill's width so titles line up. Rows then show the status emoji, the
 titled internal link, a group chip only for a different walk group, and the
 newest stamp date as a short month-day (`Dec 8`), only in albums whose notes
 carry stamps. The date comes from the newest visible body mention whose
-first-level note bullet starts with an italic `*YYYY-MM-DD HH:MM* — ` stamp;
+first-level note bullet starts with an italic `*YYYY-MM-DD HH:MM* — ` stamp, or `*YYYY-MM-DD HH:MM · 🤖 NAME* — ` when an agent signed the note;
 frontmatter and hidden mentions do not supply dates. Neighbours this record
 links to offer a labelled `↧` jump to the first visible mention in the
 current record. Neighbours that link here offer a clickable muted snippet

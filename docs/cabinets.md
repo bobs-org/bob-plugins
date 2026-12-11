@@ -350,7 +350,7 @@ its first inbound link when the source changes. The broken header chip
 (`links-broken:N`) never auto-opens the cabinet.
 
 Record Link dates come from the newest visible body mention whose first-level
-note bullet starts with an italic `*YYYY-MM-DD HH:MM* — ` stamp; hidden and
+note bullet starts with an italic `*YYYY-MM-DD HH:MM* — ` stamp, or `*YYYY-MM-DD HH:MM · 🤖 NAME* — ` when an agent signed the note; hidden and
 frontmatter mentions do not supply dates. Incoming snippets use the newest
 dated visible body mention, or the last body mention in document line and
 column order when none is stamped. Frontmatter links never supply snippets,

@@ -5,21 +5,13 @@ BobArticlesPlugin.prototype.articleSetupLook = function articleSetupLook() {
   this.articleLookState = this.articleLookState || articleCreateLookState();
   this.articleStaleTimers = this.articleStaleTimers || new Map();
   this.articleOutlineRetryTimers = this.articleOutlineRetryTimers || new Map();
-  this.articleReadingParagraphMemo = this.articleReadingParagraphMemo || new Map();
-  this.articleReadingParagraphSignatures = this.articleReadingParagraphSignatures || new Map();
-  this.articleReadingParagraphTimers = this.articleReadingParagraphTimers || new Map();
 
   const extension = this.articleCreateSecnoExtension();
   if (extension && typeof this.registerEditorExtension === "function") {
     this.registerEditorExtension(extension);
   }
-  const paragraphExtension = this.articleCreateParagraphExtension();
-  if (paragraphExtension && typeof this.registerEditorExtension === "function") {
-    this.registerEditorExtension(paragraphExtension);
-  }
   if (typeof this.registerMarkdownPostProcessor === "function") {
     this.registerMarkdownPostProcessor((el, ctx) => this.articleRenderReadingSecnos(el, ctx), 50);
-    this.registerMarkdownPostProcessor((el, ctx) => this.articleRenderReadingParagraphs(el, ctx), 50);
   }
   if (typeof this.registerDomEvent === "function") {
     this.registerDomEvent(window, "compositionstart", () => this.articleSetComposing(true));
@@ -35,10 +27,6 @@ BobArticlesPlugin.prototype.articleSetupLook = function articleSetupLook() {
 BobArticlesPlugin.prototype.articleTeardownLook = function articleTeardownLook() {
   for (const timer of (this.articleStaleTimers || new Map()).values()) clearTimeout(timer);
   if (this.articleStaleTimers) this.articleStaleTimers.clear();
-  for (const timer of (this.articleReadingParagraphTimers || new Map()).values()) clearTimeout(timer);
-  if (this.articleReadingParagraphTimers) this.articleReadingParagraphTimers.clear();
-  if (this.articleReadingParagraphMemo) this.articleReadingParagraphMemo.clear();
-  if (this.articleReadingParagraphSignatures) this.articleReadingParagraphSignatures.clear();
   this.articleClearAllOutlineRetryTimers();
   if (this.articleReadingRenderGeneration) this.articleReadingRenderGeneration.clear();
   this.articlePaintStatusBar(null);

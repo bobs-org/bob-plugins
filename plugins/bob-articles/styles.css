@@ -4,23 +4,6 @@
   --file-line-width: 40rem;
   --line-height-normal: 1.65;
   --bob-article-heading-font: var(--h1-font, var(--font-headings, var(--font-interface)));
-  --bob-prose-indent: 1.5em;
-}
-
-.bob-article .markdown-source-view.mod-cm6.is-live-preview .cm-line.bob-prose-indent {
-  text-indent: var(--bob-prose-indent);
-}
-
-.bob-article .is-live-preview .cm-line.bob-prose-joined {
-  background-image: radial-gradient(circle, var(--text-faint) 0.55px, transparent 0.8px);
-  background-position: 0 50%;
-  background-repeat: repeat-y;
-  background-size: 2px 4px;
-}
-
-.bob-article .markdown-rendered p.bob-prose-indent,
-.bob-article .markdown-preview-view p.bob-prose-indent {
-  text-indent: var(--bob-prose-indent);
 }
 
 .bob-article.bob-article-serif {

@@ -1474,12 +1474,6 @@ test("article styles scope the reading look under .bob-article", () => {
   assert.match(css, /\.bob-article\s*\{/);
   assert.match(css, /--file-line-width:\s*40rem/);
   assert.match(css, /--line-height-normal:\s*1\.65/);
-  assert.match(css, /--bob-prose-indent:\s*1\.5em/);
-  assert.match(css, /text-indent:\s*var\(--bob-prose-indent\)/);
-  assert.match(css, /markdown-source-view\.mod-cm6\.is-live-preview \.cm-line\.bob-prose-indent/);
-  assert.match(css, /\.is-live-preview \.cm-line\.bob-prose-joined/);
-  assert.doesNotMatch(css, /text-indent:\s*(?:each-line|hanging)/);
-  assert.doesNotMatch(css, /\.bob-prose-indent\s*\{[^}]*padding(?:-left|-inline-start)?\s*:/s);
   assert.match(css, /bob-article-serif/);
   assert.match(css, /ui-serif/);
   assert.match(css, /\.bob-secno/);

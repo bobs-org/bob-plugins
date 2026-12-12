@@ -19,7 +19,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.6.1 |
+| Version | 0.7.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -79,6 +79,40 @@ on save, when leaving the note, or on command:
   prose summaries** once per session.
 - The save and leave triggers run the same formatter automatically when their
   settings are on.
+
+## Paragraph look
+
+Prose notes (including legacy `[[article]]` notes) get a first-line indent on
+eligible body paragraphs in Live Preview and Reading view. A paragraph is a
+blank-line-separated Markdown paragraph: soft breaks, hard breaks, and visual
+wrapping continue the same paragraph. The book rule leaves the first paragraph
+flush and indents a paragraph only when the previous non-transparent flow block
+was also an eligible body paragraph.
+
+Headings, callouts and quotes, lists and their lazy continuation lines, code,
+math, tables, thematic breaks, figures, exact `TODO` stubs, and frontmatter stay
+flush. Trail-only blocks, footnote definitions, and comments are skipped when
+deciding whether one paragraph follows another. A faint joined mark on a
+continuation line in Live Preview signals that it still belongs to the paragraph
+above; deliberate hard wraps can show the mark too. Paragraph spacing stays as
+the theme defines it. Source mode stays raw, and other note types are unchanged.
+
+The default first-line indent is `1.5em`. To adjust or disable it with a CSS
+snippet, set the variable:
+
+```css
+.bob-article {
+  --bob-prose-indent: 0;
+}
+```
+
+Trail recognition mirrors sase.sh `tools/blog_import`'s strict `ZETTEL_RE`
+expression (`^\s*→\s*\[\[[^\]\n]+\]\]\s*$`). Changing the
+classifier or `blog_import` is a known cross-repository update.
+
+The real-Obsidian paragraph runner verifies Live Preview, Reading view, Source
+mode, the joined marker, and a narrow pane. Its tested boundary is Obsidian
+1.15.1; the manifest minimum remains 1.8.7.
 
 ## Settings
 

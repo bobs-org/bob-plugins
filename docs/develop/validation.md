@@ -75,6 +75,27 @@ tmpfs. Keep Snap Obsidian's temporary socket path short when running the real
 acceptance flows; this change does not move their live vaults off the existing
 temporary root.
 
+### Prose paragraph indentation
+
+The Bob Prose paragraph runner uses its own scratch vault and profile. It checks
+Live Preview line decorations and first-line indent, Source mode, Reading view
+paragraph classes, stale-role refresh after an inserted paragraph, an unchanged
+line-number gutter, light and dark theme classes, and a narrow pane. It records
+screenshots and the exact Obsidian version in the report. This implementation's
+real run passed on Obsidian 1.15.1; the plugin manifest still supports 1.8.7.
+Run the offline runner checks with
+`node scripts/obsidian-prose-paragraphs-e2e.cjs --self-test`; run the real
+acceptance with:
+
+```bash
+npm run test:e2e:prose-paragraphs
+```
+
+The real run requires the Obsidian Electron app and `xvfb-run` on Linux. The
+scratch directory is removed after a pass unless `--keep` or
+`BOB_E2E_KEEP_SCRATCH=1` is set; screenshots and reports remain in the selected
+output paths.
+
 `npm test` first checks bundle freshness and generated documentation,
 then runs the explicit Node test list in `package.json` (`test:unit`),
 then runs CPU-budget files serially (`test:perf`). Both stages always

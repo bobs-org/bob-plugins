@@ -27,7 +27,7 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 | [Bob Mail](bob-mail.md) | 0.3.0 | 1.8.7 | Yes |
 | [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.114.0 | 1.8.7 | No |
 | [Bob Project Tasks](bob-project-tasks.md) | 1.2.0 | 1.8.7 | No |
-| [Bob Prose](bob-articles.md) | 0.6.1 | 1.8.7 | No |
+| [Bob Prose](bob-articles.md) | 0.7.0 | 1.8.7 | No |
 | [Bob Vim Surround](bob-vim-surround.md) | 1.5.2 | 1.8.7 | No |
 | [Bob Vim Yank Flash](bob-vim-yank-flash.md) | 0.1.1 | 1.8.7 | No |
 | [Task Status Cycler](task-status-cycler.md) | 1.66.0 | 1.8.7 | No |

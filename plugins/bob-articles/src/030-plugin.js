@@ -191,6 +191,9 @@ class BobArticlesPlugin extends Plugin {
       element.classList.toggle("bob-article", Boolean(isArticle));
       const serif = Boolean(isArticle) && (!this.settings || this.settings.articleTypeface !== "theme");
       element.classList.toggle("bob-article-serif", serif);
+      if (typeof this.articleRefreshParagraphViewStatus === "function") {
+        this.articleRefreshParagraphViewStatus(view, Boolean(isArticle));
+      }
       if (!isArticle && view.file && (this.articleOutlines?.has(view.file.path)
         || this.articleProseSnapshots?.has(view.file.path))) {
         this.articleForgetPlan(view.file.path);

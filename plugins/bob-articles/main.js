@@ -633,6 +633,292 @@ function articleIsDesktopApp() {
     return true;
   }
 }
+// ---- src/026-paragraph-roles.js ----
+// Keep this expression in sync with sase.sh tools/blog_import: published posts
+// remove exactly these outline-trail lines before joining paragraph lines.
+const ARTICLE_ZETTEL_RE = /^\s*→\s*\[\[[^\]\n]+\]\]\s*$/;
+const ARTICLE_PARAGRAPH_RULE = "book";
+
+function articleParagraphFence(line) {
+  const match = String(line || "").match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  if (!match || (match[1][0] === "`" && match[2].includes("`"))) return null;
+  return { marker: match[1][0], length: match[1].length };
+}
+
+function articleParagraphFenceClose(line, fence) {
+  if (!fence) return false;
+  const marker = fence.marker === "`" ? "`" : "~";
+  const match = String(line || "").match(/^ {0,3}(`+|~+)[ \t]*$/);
+  return Boolean(match && match[1][0] === marker && match[1].length >= fence.length);
+}
+
+function articleParagraphIsBlank(line) {
+  return /^[ \t]*$/.test(String(line || ""));
+}
+
+function articleParagraphIsAtxHeading(line) {
+  return /^ {0,3}#{1,6}(?:[ \t]+|$)/.test(String(line || ""));
+}
+
+function articleParagraphIsSetext(line) {
+  return /^ {0,3}(?:=+[ \t]*|-{3,}[ \t]*)$/.test(String(line || ""));
+}
+
+function articleParagraphIsThematicBreak(line) {
+  return /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(String(line || ""));
+}
+
+function articleParagraphIsListStart(line) {
+  return /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]+|$)/.test(String(line || ""));
+}
+
+function articleParagraphIsQuoteStart(line) {
+  return /^ {0,3}>/.test(String(line || ""));
+}
+
+function articleParagraphIsIndented(line) {
+  return /^(?: {4,}|\t)/.test(String(line || ""));
+}
+
+function articleParagraphIsFootnote(line) {
+  return /^ {0,3}\[\^[^\]]+\]:/.test(String(line || ""));
+}
+
+function articleParagraphIsTable(lines, index) {
+  if (index + 1 >= lines.length || !String(lines[index] || "").includes("|")) return false;
+  return /^ {0,3}\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$/.test(lines[index + 1]);
+}
+
+function articleParagraphIsFigure(line) {
+  return /^ {0,3}(?:(?:!\[\[[^\]]+\]\])|(?:!\[[^\]]*\]\([^)]*\))|(?:<img\b[^>]*\/?\s*>))[ \t]*$/i.test(String(line || ""));
+}
+
+function articleParagraphHtmlBlock(line) {
+  return /^ {0,3}<(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:[ \t/>]|$)/i.test(String(line || ""));
+}
+
+function articleParagraphHtmlBlockEnd(lines, start) {
+  const match = String(lines[start] || "").match(/^ {0,3}<(pre|script|style|textarea)(?:[ \t/>]|$)/i);
+  const close = match ? new RegExp(`</${match[1]}[ \t]*>`, "i") : null;
+  let end = start + 1;
+  while (end < lines.length) {
+    const line = lines[end];
+    end += 1;
+    if (close ? close.test(line) : articleParagraphIsBlank(line)) break;
+  }
+  return end;
+}
+
+function articleParagraphCommentEnd(lines, start, marker, close) {
+  let inside = true;
+  let index = start;
+  while (index < lines.length && inside) {
+    const line = lines[index];
+    if (marker === close) {
+      const count = line.split(marker).length - 1;
+      if ((index === start && count >= 2) || (index > start && count > 0)) inside = false;
+    } else {
+      const openAt = line.indexOf(marker);
+      const closeAt = line.indexOf(close, openAt < 0 ? 0 : openAt + marker.length);
+      if ((openAt >= 0 && closeAt >= 0) || closeAt >= 0) inside = false;
+    }
+    index += 1;
+  }
+  return index;
+}
+
+function articleParagraphRoles(text, options = {}) {
+  const split = articleSplitText(text);
+  const lines = split.lines.slice();
+  const roles = new Map();
+  if (!lines.length) return roles;
+  if (lines[0].charCodeAt(0) === 0xfeff) lines[0] = lines[0].slice(1);
+
+  const blocks = [];
+  const pushBlock = (type, start, end, bodyLines = []) => {
+    blocks.push({ type, start, end, bodyLines });
+  };
+
+  let index = 0;
+  if (/^---[ \t]*$/.test(lines[0])) {
+    let end = 1;
+    while (end < lines.length && !/^(?:---|\.\.\.)[ \t]*$/.test(lines[end])) end += 1;
+    if (end < lines.length) index = end + 1;
+  }
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (articleParagraphIsBlank(line)) {
+      index += 1;
+      continue;
+    }
+
+    if (ARTICLE_ZETTEL_RE.test(line)) {
+      roles.set(index, "trail");
+      pushBlock("transparent", index, index + 1);
+      index += 1;
+      continue;
+    }
+
+    if (line.includes("<!--")) {
+      const end = articleParagraphCommentEnd(lines, index, "<!--", "-->");
+      pushBlock("transparent", index, end);
+      index = end;
+      continue;
+    }
+
+    if (line.includes("%%")) {
+      const end = articleParagraphCommentEnd(lines, index, "%%", "%%");
+      pushBlock("transparent", index, end);
+      index = end;
+      continue;
+    }
+
+    const fence = articleParagraphFence(line);
+    if (fence) {
+      let end = index + 1;
+      while (end < lines.length) {
+        const closes = articleParagraphFenceClose(lines[end], fence);
+        end += 1;
+        if (closes) break;
+      }
+      pushBlock("break", index, end);
+      index = end;
+      continue;
+    }
+
+    if (/^ {0,3}\$\$/.test(line)) {
+      let end = index + 1;
+      if (!/\$\$.*\$\$/.test(line.slice(line.indexOf("$$") + 2))) {
+        while (end < lines.length) {
+          const closes = /^ {0,3}.*\$\$[ \t]*$/.test(lines[end]);
+          end += 1;
+          if (closes) break;
+        }
+      }
+      pushBlock("break", index, end);
+      index = end;
+      continue;
+    }
+
+    if (articleParagraphIsFootnote(line)) {
+      let end = index + 1;
+      while (end < lines.length && (articleParagraphIsIndented(lines[end]) || articleParagraphIsBlank(lines[end]))) {
+        if (articleParagraphIsBlank(lines[end]) && !articleParagraphIsIndented(lines[end + 1] || "")) break;
+        end += 1;
+      }
+      pushBlock("transparent", index, end);
+      index = end;
+      continue;
+    }
+
+    if (articleParagraphIsFigure(line)) {
+      roles.set(index, "figure");
+      pushBlock("figure", index, index + 1);
+      index += 1;
+      continue;
+    }
+
+    if (articleParagraphIsAtxHeading(line) || articleParagraphIsSetext(line) || articleParagraphIsThematicBreak(line)) {
+      pushBlock("break", index, index + 1);
+      index += 1;
+      continue;
+    }
+
+    if (articleParagraphIsListStart(line) || articleParagraphIsQuoteStart(line)) {
+      const kind = articleParagraphIsListStart(line) ? "list" : "quote";
+      let end = index + 1;
+      while (end < lines.length && !articleParagraphIsBlank(lines[end])) {
+        if (articleParagraphIsAtxHeading(lines[end]) || articleParagraphIsThematicBreak(lines[end])) break;
+        end += 1;
+      }
+      pushBlock(kind, index, end);
+      index = end;
+      continue;
+    }
+
+    if (articleParagraphIsTable(lines, index)) {
+      let end = index + 2;
+      while (end < lines.length && !articleParagraphIsBlank(lines[end]) && String(lines[end]).includes("|")) end += 1;
+      pushBlock("break", index, end);
+      index = end;
+      continue;
+    }
+
+    if (articleParagraphHtmlBlock(line)) {
+      const end = articleParagraphHtmlBlockEnd(lines, index);
+      pushBlock("break", index, end);
+      index = end;
+      continue;
+    }
+
+    if (articleParagraphIsIndented(line)) {
+      let end = index + 1;
+      while (end < lines.length && (articleParagraphIsIndented(lines[end]) || articleParagraphIsBlank(lines[end]))) {
+        if (articleParagraphIsBlank(lines[end]) && !articleParagraphIsIndented(lines[end + 1] || "")) break;
+        end += 1;
+      }
+      pushBlock("break", index, end);
+      index = end;
+      continue;
+    }
+
+    if (line.trim() === "TODO") {
+      pushBlock("todo", index, index + 1);
+      index += 1;
+      continue;
+    }
+
+    const bodyLines = [];
+    let end = index;
+    while (end < lines.length && !articleParagraphIsBlank(lines[end])) {
+      const current = lines[end];
+      if (end > index && articleParagraphIsSetext(current)) {
+        pushBlock("break", index, end + 1);
+        end += 1;
+        break;
+      }
+      if (ARTICLE_ZETTEL_RE.test(current)) {
+        roles.set(end, "trail");
+        end += 1;
+        continue;
+      }
+      if (end > index && !articleParagraphIsIndented(current) && (
+        articleParagraphIsAtxHeading(current) || articleParagraphIsThematicBreak(current) ||
+        articleParagraphFence(current) || /^ {0,3}\$\$/.test(current) || current.includes("<!--") ||
+        current.includes("%%") || articleParagraphIsFootnote(current) || articleParagraphIsFigure(current) ||
+        articleParagraphIsListStart(current) || articleParagraphIsQuoteStart(current) ||
+        articleParagraphIsTable(lines, end) || articleParagraphHtmlBlock(current) || current.trim() === "TODO"
+      )) break;
+      bodyLines.push(end);
+      end += 1;
+    }
+    if (end === index) end += 1;
+    if (!blocks.length || blocks[blocks.length - 1].start !== index) {
+      if (bodyLines.length) pushBlock("paragraph", index, end, bodyLines);
+      else pushBlock("transparent", index, end);
+    }
+    index = end;
+  }
+
+  let previousWasParagraph = false;
+  for (const block of blocks) {
+    if (block.type === "transparent") continue;
+    if (block.type === "paragraph") {
+      const indent = ARTICLE_PARAGRAPH_RULE === "indent_all" || previousWasParagraph;
+      const first = block.bodyLines[0];
+      if (Number.isInteger(first)) roles.set(first, indent ? "indent" : "flush");
+      for (const lineIndex of block.bodyLines) {
+        if (lineIndex !== first && !roles.has(lineIndex)) roles.set(lineIndex, "joined");
+      }
+      previousWasParagraph = true;
+      continue;
+    }
+    previousWasParagraph = false;
+  }
+  return roles;
+}
+
 // ---- src/027-prose-conversion.js ----
 const ARTICLE_PROSE_CONVERSION_SCHEMA_VERSION = 1;
 const ARTICLE_PROSE_CONVERSION_PREVIEW_TIMEOUT_MS = 10000;
@@ -899,6 +1185,9 @@ class BobArticlesPlugin extends Plugin {
       element.classList.toggle("bob-article", Boolean(isArticle));
       const serif = Boolean(isArticle) && (!this.settings || this.settings.articleTypeface !== "theme");
       element.classList.toggle("bob-article-serif", serif);
+      if (typeof this.articleRefreshParagraphViewStatus === "function") {
+        this.articleRefreshParagraphViewStatus(view, Boolean(isArticle));
+      }
       if (!isArticle && view.file && (this.articleOutlines?.has(view.file.path)
         || this.articleProseSnapshots?.has(view.file.path))) {
         this.articleForgetPlan(view.file.path);
@@ -1537,13 +1826,21 @@ BobArticlesPlugin.prototype.articleSetupLook = function articleSetupLook() {
   this.articleLookState = this.articleLookState || articleCreateLookState();
   this.articleStaleTimers = this.articleStaleTimers || new Map();
   this.articleOutlineRetryTimers = this.articleOutlineRetryTimers || new Map();
+  this.articleReadingParagraphMemo = this.articleReadingParagraphMemo || new Map();
+  this.articleReadingParagraphSignatures = this.articleReadingParagraphSignatures || new Map();
+  this.articleReadingParagraphTimers = this.articleReadingParagraphTimers || new Map();
 
   const extension = this.articleCreateSecnoExtension();
   if (extension && typeof this.registerEditorExtension === "function") {
     this.registerEditorExtension(extension);
   }
+  const paragraphExtension = this.articleCreateParagraphExtension();
+  if (paragraphExtension && typeof this.registerEditorExtension === "function") {
+    this.registerEditorExtension(paragraphExtension);
+  }
   if (typeof this.registerMarkdownPostProcessor === "function") {
     this.registerMarkdownPostProcessor((el, ctx) => this.articleRenderReadingSecnos(el, ctx), 50);
+    this.registerMarkdownPostProcessor((el, ctx) => this.articleRenderReadingParagraphs(el, ctx), 50);
   }
   if (typeof this.registerDomEvent === "function") {
     this.registerDomEvent(window, "compositionstart", () => this.articleSetComposing(true));
@@ -1559,6 +1856,10 @@ BobArticlesPlugin.prototype.articleSetupLook = function articleSetupLook() {
 BobArticlesPlugin.prototype.articleTeardownLook = function articleTeardownLook() {
   for (const timer of (this.articleStaleTimers || new Map()).values()) clearTimeout(timer);
   if (this.articleStaleTimers) this.articleStaleTimers.clear();
+  for (const timer of (this.articleReadingParagraphTimers || new Map()).values()) clearTimeout(timer);
+  if (this.articleReadingParagraphTimers) this.articleReadingParagraphTimers.clear();
+  if (this.articleReadingParagraphMemo) this.articleReadingParagraphMemo.clear();
+  if (this.articleReadingParagraphSignatures) this.articleReadingParagraphSignatures.clear();
   this.articleClearAllOutlineRetryTimers();
   if (this.articleReadingRenderGeneration) this.articleReadingRenderGeneration.clear();
   this.articlePaintStatusBar(null);
@@ -2171,6 +2472,228 @@ BobArticlesPlugin.prototype.articlePaintStatusBar = function articlePaintStatusB
   }
   el.title = title;
 };
+// ---- src/036-plugin-paragraphs.js ----
+const ARTICLE_PARAGRAPH_JOINED_MARKER = true;
+const ARTICLE_PARAGRAPH_READING_MEMO_MAX = 24;
+const ARTICLE_PARAGRAPH_READING_RERENDER_MS = 40;
+
+function articleParagraphLineDecorations(text) {
+  const roles = articleParagraphRoles(text);
+  const { lines, starts } = articleLineStartOffsets(text);
+  const decorations = [];
+  for (const [index, role] of roles) {
+    if (role !== "indent" && !(ARTICLE_PARAGRAPH_JOINED_MARKER && role === "joined")) continue;
+    if (index < 0 || index >= lines.length) continue;
+    decorations.push({
+      line: index + 1,
+      from: starts[index],
+      className: role === "indent" ? "bob-prose-indent" : "bob-prose-joined",
+    });
+  }
+  decorations.sort((left, right) => left.from - right.from);
+  return decorations;
+}
+
+BobArticlesPlugin.prototype.articleParagraphFileForCmView = function articleParagraphFileForCmView(view) {
+  try {
+    if (ArticleEditorInfoField && view && view.state) {
+      const info = view.state.field(ArticleEditorInfoField);
+      if (info && info.file) return info.file;
+    }
+  } catch (_error) {
+    // Fall through to the workspace view lookup.
+  }
+  const workspace = this.app && this.app.workspace;
+  try {
+    if (workspace && typeof workspace.getLeavesOfType === "function") {
+      for (const leaf of workspace.getLeavesOfType("markdown")) {
+        const markdownView = leaf && leaf.view;
+        if (markdownView && markdownView.editor && markdownView.editor.cm === view) return markdownView.file || null;
+      }
+    }
+  } catch (_error) {
+    // Fall through to the active view.
+  }
+  const active = this.articleActiveMarkdownView();
+  return active && active.editor && active.editor.cm === view ? active.file || null : null;
+};
+
+BobArticlesPlugin.prototype.articleParagraphIsProseView = function articleParagraphIsProseView(view) {
+  try {
+    const file = this.articleParagraphFileForCmView(view);
+    return Boolean(file && articleHasArticleType(this.articleFrontmatter(file)));
+  } catch (_error) {
+    return false;
+  }
+};
+
+BobArticlesPlugin.prototype.articleRememberParagraphViewStatus = function articleRememberParagraphViewStatus(view, isProse) {
+  const cm = view && view.editor && view.editor.cm;
+  if (!cm || (typeof cm !== "object" && typeof cm !== "function")) return;
+  if (!(this.articleParagraphViewStatuses instanceof WeakMap)) this.articleParagraphViewStatuses = new WeakMap();
+  this.articleParagraphViewStatuses.set(cm, Boolean(isProse));
+};
+
+BobArticlesPlugin.prototype.articleRefreshParagraphViewStatus = function articleRefreshParagraphViewStatus(markdownView, isProse) {
+  const cm = markdownView && markdownView.editor && markdownView.editor.cm;
+  if (!cm || typeof cm.dispatch !== "function") return;
+  if (!(this.articleParagraphViewStatuses instanceof WeakMap)) this.articleParagraphViewStatuses = new WeakMap();
+  const next = Boolean(isProse);
+  const previous = this.articleParagraphViewStatuses.get(cm);
+  if (previous === next) return;
+  this.articleParagraphViewStatuses.set(cm, next);
+  try { cm.dispatch({}); } catch (_error) { /* The next editor update will recheck the type. */ }
+};
+
+BobArticlesPlugin.prototype.articleBuildParagraphDecorations = function articleBuildParagraphDecorations(view, isProse) {
+  try {
+    if (!ArticleDecoration) return null;
+    if (!isProse) return ArticleDecoration.none;
+    if (!ArticleRangeSetBuilder) return ArticleDecoration.none;
+    const text = view && view.state && view.state.doc && typeof view.state.doc.toString === "function"
+      ? view.state.doc.toString()
+      : "";
+    const ranges = articleParagraphLineDecorations(text);
+    if (!ranges.length) return ArticleDecoration.none;
+    const builder = new ArticleRangeSetBuilder();
+    for (const range of ranges) {
+      const lineFrom = view.state.doc.line(range.line).from;
+      builder.add(lineFrom, lineFrom, ArticleDecoration.line({ class: range.className }));
+    }
+    return builder.finish();
+  } catch (_error) {
+    return ArticleDecoration && ArticleDecoration.none;
+  }
+};
+
+BobArticlesPlugin.prototype.articleCreateParagraphExtension = function articleCreateParagraphExtension() {
+  if (!ArticleViewPlugin || typeof ArticleViewPlugin.fromClass !== "function" || !ArticleDecoration) return null;
+  const plugin = this;
+  const ParagraphPlugin = class {
+    constructor(view) {
+      this.isProse = plugin.articleParagraphIsProseView(view);
+      plugin.articleRememberParagraphViewStatus(view, this.isProse);
+      this.decorations = plugin.articleBuildParagraphDecorations(view, this.isProse);
+    }
+
+    update(update) {
+      const isProse = plugin.articleParagraphIsProseView(update.view);
+      if (isProse !== this.isProse || update.docChanged) {
+        this.isProse = isProse;
+        plugin.articleRememberParagraphViewStatus(update.view, isProse);
+        this.decorations = plugin.articleBuildParagraphDecorations(update.view, isProse);
+      }
+    }
+  };
+  const extension = ArticleViewPlugin.fromClass(ParagraphPlugin, {
+    decorations: (value) => value.decorations || ArticleDecoration.none,
+  });
+  if (ArticlePrec && typeof ArticlePrec.high === "function") return ArticlePrec.high(extension);
+  return extension;
+};
+
+BobArticlesPlugin.prototype.articleParagraphRolesForReading = function articleParagraphRolesForReading(text) {
+  if (!(this.articleReadingParagraphMemo instanceof Map)) this.articleReadingParagraphMemo = new Map();
+  const source = String(text || "");
+  if (this.articleReadingParagraphMemo.has(source)) {
+    const roles = this.articleReadingParagraphMemo.get(source);
+    this.articleReadingParagraphMemo.delete(source);
+    this.articleReadingParagraphMemo.set(source, roles);
+    return roles;
+  }
+  const roles = articleParagraphRoles(source);
+  this.articleReadingParagraphMemo.set(source, roles);
+  while (this.articleReadingParagraphMemo.size > ARTICLE_PARAGRAPH_READING_MEMO_MAX) {
+    this.articleReadingParagraphMemo.delete(this.articleReadingParagraphMemo.keys().next().value);
+  }
+  return roles;
+};
+
+BobArticlesPlugin.prototype.articleParagraphFileForReadingPath = function articleParagraphFileForReadingPath(path, ctx) {
+  if (ctx && ctx.file && ctx.file.path === path) return ctx.file;
+  try {
+    const vault = this.app && this.app.vault;
+    if (vault && typeof vault.getAbstractFileByPath === "function") return vault.getAbstractFileByPath(path);
+  } catch (_error) {
+    return null;
+  }
+  return null;
+};
+
+BobArticlesPlugin.prototype.articleScheduleReadingParagraphRerender = function articleScheduleReadingParagraphRerender(path, signature) {
+  if (!path) return;
+  if (!(this.articleReadingParagraphSignatures instanceof Map)) this.articleReadingParagraphSignatures = new Map();
+  let seen = this.articleReadingParagraphSignatures.get(path);
+  if (!seen) {
+    seen = new Set();
+    this.articleReadingParagraphSignatures.set(path, seen);
+  }
+  if (seen.has(signature)) return;
+  seen.add(signature);
+  while (seen.size > 128) seen.delete(seen.values().next().value);
+
+  if (!(this.articleReadingParagraphTimers instanceof Map)) this.articleReadingParagraphTimers = new Map();
+  const previous = this.articleReadingParagraphTimers.get(path);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    this.articleReadingParagraphTimers.delete(path);
+    this.articleRefreshReadingParagraphViews(path);
+  }, ARTICLE_PARAGRAPH_READING_RERENDER_MS);
+  this.articleReadingParagraphTimers.set(path, timer);
+};
+
+BobArticlesPlugin.prototype.articleRefreshReadingParagraphViews = function articleRefreshReadingParagraphViews(path) {
+  const workspace = this.app && this.app.workspace;
+  if (!workspace || typeof workspace.getLeavesOfType !== "function") return;
+  for (const leaf of workspace.getLeavesOfType("markdown")) {
+    const view = leaf && leaf.view;
+    if (!view || !view.file || view.file.path !== path) continue;
+    let mode = "";
+    try { mode = typeof view.getMode === "function" ? view.getMode() : ""; }
+    catch (_error) { mode = ""; }
+    const preview = view.previewMode;
+    if (mode !== "preview" || !preview || typeof preview.rerender !== "function") continue;
+    try { preview.rerender(true); } catch (_error) { /* Obsidian will render on the next view update. */ }
+  }
+};
+
+BobArticlesPlugin.prototype.articleRenderReadingParagraphs = function articleRenderReadingParagraphs(el, ctx) {
+  if (!el || !ctx || typeof ctx.sourcePath !== "string" || !ctx.sourcePath) return;
+  const path = ctx.sourcePath;
+  const file = this.articleParagraphFileForReadingPath(path, ctx);
+  if (!file || !articleHasArticleType(this.articleFrontmatter(file))) return;
+
+  let info = null;
+  try { info = typeof ctx.getSectionInfo === "function" ? ctx.getSectionInfo(el) : null; }
+  catch (_error) { info = null; }
+  if (!info || typeof info.text !== "string" || !Number.isInteger(info.lineStart)) return;
+
+  const roles = this.articleParagraphRolesForReading(info.text);
+  const indentLines = [];
+  for (const [line, role] of roles) if (role === "indent") indentLines.push(line);
+  const signature = indentLines.join(",");
+  this.articleScheduleReadingParagraphRerender(path, signature);
+
+  let paragraph = null;
+  const tagName = String(el.tagName || "").toLowerCase();
+  if (tagName === "p") paragraph = el;
+  if (!paragraph && el.children) {
+    for (const child of el.children) {
+      if (String(child && child.tagName || "").toLowerCase() === "p") {
+        paragraph = child;
+        break;
+      }
+    }
+  }
+  if (!paragraph && typeof el.querySelector === "function") {
+    try { paragraph = el.querySelector("p"); } catch (_error) { paragraph = null; }
+  }
+  if (!paragraph || !paragraph.classList) return;
+  const role = roles.get(info.lineStart);
+  if (role === "indent") paragraph.classList.add("bob-prose-indent");
+  else if (typeof paragraph.classList.remove === "function") paragraph.classList.remove("bob-prose-indent");
+};
+
 // ---- src/040-modal-settings.js ----
 function articleDefaultSettings() {
   return {
@@ -2675,6 +3198,9 @@ module.exports.helpers = {
   articleProseConversionRefusalText,
   articleProseConversionSummary,
   articleSplitText,
+  articleParagraphRoles,
+  articleParagraphLineDecorations,
+  ARTICLE_ZETTEL_RE,
   articleNormalizeEdits,
   articleApplyEditsToText,
   articleBuildChanges,

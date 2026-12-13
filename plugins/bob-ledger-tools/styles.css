@@ -2304,6 +2304,70 @@ body.bob-date-marks .tasks-layout-short-mode li.plugin-tasks-list-item[data-task
   }
 }
 
+/* Note stamp shorthands (date-marks Stamps): a dated note or task log
+   row leads with an italic `*YYYY-MM-DD HH:MM* — body` stamp (or
+   `*STAMP · 🤖 NAME* — body` when an agent signs). Obsidian shows the
+   stamp as a shorthand (`16:39` today, `Dec 8` later); the stored
+   bytes never change. The visible label is CSS generated content
+   from `data-label`, while the hidden source child keeps the exact
+   datetime in the DOM so `textContent` never changes, copying stays
+   exact, and the freshness tooltip keeps parsing the rendered row.
+   Display-only: no writer, no parser, no Rust changes. Theme hook
+   `--bob-date-color-stamp` (unset by default) re-tints the ink. */
+
+body.bob-date-marks .bob-stamp-lead {
+  font-style: normal;
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+body.bob-date-marks .bob-stamp-dash {
+  color: var(--text-faint);
+}
+
+body.bob-date-marks .bob-date-mark[data-field="stamp"] {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  font-size: inherit;
+  font-weight: inherit;
+  font-family: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+  vertical-align: baseline;
+  opacity: 1;
+  color: var(--bob-date-color-stamp, var(--text-muted));
+  cursor: default;
+}
+
+body.bob-date-marks .bob-date-mark[data-field="stamp"]:hover {
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+body.bob-date-marks
+  .bob-date-mark[data-field="stamp"]
+  > .bob-date-mark-label::after {
+  content: attr(data-label);
+}
+
+body.bob-date-marks
+  .bob-date-mark[data-field="stamp"]
+  .bob-date-mark-source {
+  font-size: 0;
+}
+
+@media (forced-colors: active) {
+  body.bob-date-marks .bob-stamp-lead,
+  body.bob-date-marks .bob-date-mark[data-field="stamp"] {
+    color: CanvasText;
+  }
+  body.bob-date-marks .bob-stamp-dash {
+    color: GrayText;
+  }
+}
+
 /* Task tag marks (task-tag-marks): one small teal identity hash
    for each exact `#task` tag on a task line. Display-only; nothing
    ever writes it. Contract: bob-cli `docs/task-tag-marks.md`.

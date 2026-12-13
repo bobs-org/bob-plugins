@@ -20864,6 +20864,1012 @@ function dateFamilyMarkModel(source, todayText) {
     return null;
   }
 }
+// ---- src/136-note-stamp-twin.js ----
+// Shared note-stamp grammar (bob-note-stamp-twin-v1). Byte-identical copies
+// live in bob-navigation-hotkeys and block-id-prompt. Port of bob-cli
+// `src/native/note_stamp.rs`: dated notes carry the task-log minute as an
+// italic lead `*YYYY-MM-DD HH:MM* — body` (human) or
+// `*YYYY-MM-DD HH:MM · 🤖 NAME* — body` (agent). Readers drop only a
+// canonical lead; date-colon and malformed stamps stay.
+
+const NOTE_STAMP_EM_DASH_LEAD = " — ";
+const NOTE_STAMP_SIGNER_SEP = " · 🤖 ";
+
+function parseNoteStampCalendar(value) {
+  const text = String(value == null ? "" : value);
+  const length = text.length;
+  if (length !== 10 && length !== 16) return null;
+  if (text.charAt(4) !== "-" || text.charAt(7) !== "-") return null;
+  for (let index = 0; index < length; index += 1) {
+    if (index === 4 || index === 7) continue;
+    if (length === 16 && index === 10) {
+      if (text.charAt(index) !== " ") return null;
+      continue;
+    }
+    if (length === 16 && index === 13) {
+      if (text.charAt(index) !== ":") return null;
+      continue;
+    }
+    const code = text.charCodeAt(index);
+    if (code < 48 || code > 57) return null;
+  }
+  const year = Number(text.slice(0, 4));
+  const month = Number(text.slice(5, 7));
+  const day = Number(text.slice(8, 10));
+  if (month < 1 || month > 12) return null;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (day < 1 || day > monthDays[month - 1]) return null;
+  if (length === 16) {
+    const hour = Number(text.slice(11, 13));
+    const minute = Number(text.slice(14, 16));
+    if (hour > 23 || minute > 59) return null;
+    return { date: text.slice(0, 10), time: text.slice(11, 16) };
+  }
+  return { date: text.slice(0, 10), time: null };
+}
+
+function isNoteStampAgentName(value) {
+  const name = String(value == null ? "" : value).trim();
+  if (!name || name.length > 64) return false;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/.test(name)) return false;
+  return /[A-Za-z]/.test(name);
+}
+
+function classifyCanonicalNoteLead(text) {
+  const value = String(text == null ? "" : text);
+  if (value.charAt(0) !== "*") return null;
+  const rest = value.slice(1);
+  if (rest.length < 16) return null;
+  const stamp = rest.slice(0, 16);
+  const parsed = parseNoteStampCalendar(stamp);
+  if (!parsed || !parsed.time) return null;
+  const after = rest.slice(16);
+  if (after.startsWith(NOTE_STAMP_SIGNER_SEP)) {
+    const signed = after.slice(NOTE_STAMP_SIGNER_SEP.length);
+    const star = signed.indexOf("*");
+    if (star !== -1) {
+      const name = signed.slice(0, star);
+      const afterStar = signed.slice(star);
+      if (
+        isNoteStampAgentName(name) &&
+        afterStar.charAt(0) === "*" &&
+        afterStar.slice(1).startsWith(NOTE_STAMP_EM_DASH_LEAD)
+      ) {
+        const body = afterStar.slice(1 + NOTE_STAMP_EM_DASH_LEAD.length);
+        if (body.trim() !== "") {
+          return { kind: "canonical", signer: name };
+        }
+      }
+    }
+  }
+  if (after.charAt(0) === "*" && after.slice(1).startsWith(NOTE_STAMP_EM_DASH_LEAD)) {
+    const body = after.slice(1 + NOTE_STAMP_EM_DASH_LEAD.length);
+    if (body.trim() !== "") {
+      return { kind: "canonical", signer: null };
+    }
+  }
+  return null;
+}
+
+function classifyDateColonNoteLead(text) {
+  const value = String(text == null ? "" : text);
+  if (value.length >= 16) {
+    const parsed = parseNoteStampCalendar(value.slice(0, 16));
+    if (parsed && parsed.time && value.slice(16).startsWith(": ")) {
+      const body = value.slice(18);
+      if (body.trim() !== "") {
+        return {
+          kind: "date-colon",
+          date: parsed.date,
+          time: parsed.time,
+          body,
+        };
+      }
+    }
+  }
+  if (value.length >= 10) {
+    const parsed = parseNoteStampCalendar(value.slice(0, 10));
+    if (parsed && !parsed.time && value.slice(10).startsWith(": ")) {
+      const body = value.slice(12);
+      if (body.trim() !== "") {
+        return {
+          kind: "date-colon",
+          date: parsed.date,
+          time: null,
+          body,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function classifyNoteText(text) {
+  const canonical = classifyCanonicalNoteLead(text);
+  if (canonical) return canonical;
+  return classifyDateColonNoteLead(text);
+}
+
+function stampNoteText(text, minute, signer) {
+  const value = String(text == null ? "" : text);
+  const stamp = String(minute == null ? "" : minute);
+  const name = typeof signer === "string" && signer ? signer : null;
+  const lead = classifyNoteText(value);
+  if (lead && lead.kind === "canonical") return value;
+  if (lead && lead.kind === "date-colon") {
+    const time = lead.time || "00:00";
+    return name
+      ? `*${lead.date} ${time}${NOTE_STAMP_SIGNER_SEP}${name}*${NOTE_STAMP_EM_DASH_LEAD}${lead.body}`
+      : `*${lead.date} ${time}*${NOTE_STAMP_EM_DASH_LEAD}${lead.body}`;
+  }
+  return name
+    ? `*${stamp}${NOTE_STAMP_SIGNER_SEP}${name}*${NOTE_STAMP_EM_DASH_LEAD}${value}`
+    : `*${stamp}*${NOTE_STAMP_EM_DASH_LEAD}${value}`;
+}
+
+function stripNoteStamp(text) {
+  const value = String(text == null ? "" : text);
+  const lead = classifyNoteText(value);
+  if (!lead || lead.kind !== "canonical") return value;
+  const index = value.indexOf(NOTE_STAMP_EM_DASH_LEAD);
+  return index === -1 ? value : value.slice(index + NOTE_STAMP_EM_DASH_LEAD.length);
+}
+// ---- src/136-stamp-marks.js ----
+// --- Note stamp shorthands: pure mark-core ---------------------------------
+// Owned by the `docs/date-marks.md` "Stamps" display contract in bob-cli.
+// Pure helpers only: lead detection for dated note and task-log leads,
+// the shorthand label grammar, tooltips, a listener-free DOM builder,
+// and the Live Preview widget. Every helper is synchronous and never
+// throws; bad input yields null. Mirrors the date-mark code paths in
+// `136-date-marks.js` and reuses `parseNoteStampCalendar` and
+// `isNoteStampAgentName` from the shared note-stamp twin
+// (`136-note-stamp-twin.js`, loaded before this fragment), plus
+// `parseFreshDateStrict`, `freshDateDiffDays`, `freshnessShortDate`,
+// `dateMarkLabel`, `dateMarkRelativePhrase`, `dateMarkContentStart`,
+// `freshnessStripBlockquotePrefix`, `freshnessAfterListMarker`, and
+// `freshnessNormalizeDateText` from the sibling fragments. There is
+// deliberately no writer: stored bytes never change.
+
+// A stamp lead is one italic span at the very start of a list item's
+// content, then ` — `, then a nonblank body. Both `*…*` and `_…_`
+// match (Prettier writes underscores; Reading view cannot tell them
+// apart). The inside is exactly one of `STAMP`, `STAMP · 🤖 NAME`,
+// `DATE`, `STAMP · DATE`, `STAMP · DATE → DATE`, or `DATE → DATE`,
+// where STAMP is `YYYY-MM-DD HH:MM` and DATE is `YYYY-MM-DD`. One
+// invalid date rejects the whole lead.
+
+const STAMP_MARK_FIELD = "stamp";
+const STAMP_MARK_MIDDLE_DOT = " · ";
+const STAMP_MARK_ARROW = " → ";
+const STAMP_MARK_DASH = " — ";
+
+// Parse the inside of a stamp italic span. Returns a frozen
+// `{ tokens, signer }` where each token is a frozen
+// `{ date, time, start, end }` (UTF-16 offsets within `inside`), or
+// null when the inside is not exactly one valid shape. Never throws.
+function stampParseInside(inside) {
+  try {
+    const text = String(inside || "");
+    if (text === "") {
+      return null;
+    }
+    const hasCalendar =
+      typeof parseNoteStampCalendar === "function";
+    const hasAgent = typeof isNoteStampAgentName === "function";
+    if (!hasCalendar || !hasAgent) {
+      return null;
+    }
+    const stampAt = (value) => {
+      try {
+        const parsed = parseNoteStampCalendar(value);
+        if (!parsed || !parsed.time) {
+          return null;
+        }
+        return parsed;
+      } catch (error) {
+        return null;
+      }
+    };
+    const dateAt = (value) => {
+      try {
+        const parsed = parseNoteStampCalendar(value);
+        if (!parsed || parsed.time) {
+          return null;
+        }
+        return parsed;
+      } catch (error) {
+        return null;
+      }
+    };
+    const token = (date, time, start, end) =>
+      Object.freeze({ date, time, start, end });
+    // `STAMP`
+    if (text.length === 16) {
+      const parsed = stampAt(text);
+      if (parsed) {
+        return Object.freeze({
+          tokens: Object.freeze([token(parsed.date, parsed.time, 0, 16)]),
+          signer: null,
+        });
+      }
+      return null;
+    }
+    // `DATE`
+    if (text.length === 10) {
+      const parsed = dateAt(text);
+      if (parsed) {
+        return Object.freeze({
+          tokens: Object.freeze([token(parsed.date, null, 0, 10)]),
+          signer: null,
+        });
+      }
+      return null;
+    }
+    // `STAMP · 🤖 NAME`. The separator is six UTF-16 units: the
+    // robot emoji is a surrogate pair.
+    if (text.length > 16) {
+      const head = stampAt(text.slice(0, 16));
+      if (head && text.slice(16, 22) === " · 🤖 ") {
+        const name = text.slice(22);
+        if (name !== "" && isNoteStampAgentName(name)) {
+          return Object.freeze({
+            tokens: Object.freeze([token(head.date, head.time, 0, 16)]),
+            signer: String(name),
+          });
+        }
+        return null;
+      }
+    }
+    // `STAMP · DATE[ → DATE]`
+    if (text.length >= 16 + 3 + 10) {
+      const head = stampAt(text.slice(0, 16));
+      if (head && text.slice(16, 19) === STAMP_MARK_MIDDLE_DOT) {
+        const first = dateAt(text.slice(19, 29));
+        if (first) {
+          if (text.length === 29) {
+            return Object.freeze({
+              tokens: Object.freeze([
+                token(head.date, head.time, 0, 16),
+                token(first.date, null, 19, 29),
+              ]),
+              signer: null,
+            });
+          }
+          if (
+            text.length === 29 + 3 + 10 &&
+            text.slice(29, 32) === STAMP_MARK_ARROW
+          ) {
+            const second = dateAt(text.slice(32, 42));
+            if (second) {
+              return Object.freeze({
+                tokens: Object.freeze([
+                  token(head.date, head.time, 0, 16),
+                  token(first.date, null, 19, 29),
+                  token(second.date, null, 32, 42),
+                ]),
+                signer: null,
+              });
+            }
+          }
+          return null;
+        }
+        return null;
+      }
+    }
+    // `DATE → DATE`
+    if (text.length === 10 + 3 + 10) {
+      const first = dateAt(text.slice(0, 10));
+      if (first && text.slice(10, 13) === STAMP_MARK_ARROW) {
+        const second = dateAt(text.slice(13, 23));
+        if (second) {
+          return Object.freeze({
+            tokens: Object.freeze([
+              token(first.date, null, 0, 10),
+              token(second.date, null, 13, 23),
+            ]),
+            signer: null,
+          });
+        }
+      }
+      return null;
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Parse a stamp lead at the very start of a list item's content.
+// Returns a frozen `{ italicEnd, dashStart, dashEnd, bodyStart,
+// body, tokens, signer }` with token offsets relative to `content`,
+// or null. `italicEnd` is the index just after the closing
+// delimiter; the reveal zone is `[0, italicEnd]`. Never throws.
+function stampLeadParse(content) {
+  try {
+    const text = String(content || "");
+    if (text === "") {
+      return null;
+    }
+    const delimiter = text.charAt(0);
+    if (delimiter !== "*" && delimiter !== "_") {
+      return null;
+    }
+    const closer = text.indexOf(delimiter, 1);
+    if (closer === -1) {
+      return null;
+    }
+    const inside = text.slice(1, closer);
+    if (inside === "") {
+      return null;
+    }
+    let parsed = null;
+    try {
+      parsed = stampParseInside(inside);
+    } catch (error) {
+      parsed = null;
+    }
+    if (!parsed) {
+      return null;
+    }
+    const rest = text.slice(closer + 1);
+    if (!rest.startsWith(STAMP_MARK_DASH)) {
+      return null;
+    }
+    const body = rest.slice(STAMP_MARK_DASH.length);
+    if (body.trim() === "") {
+      return null;
+    }
+    const italicEnd = closer + 1;
+    const shifted = [];
+    for (const entry of parsed.tokens) {
+      shifted.push(
+        Object.freeze({
+          date: entry.date,
+          time: entry.time,
+          start: 1 + entry.start,
+          end: 1 + entry.end,
+        }),
+      );
+    }
+    return Object.freeze({
+      italicEnd,
+      dashStart: italicEnd,
+      dashEnd: italicEnd + STAMP_MARK_DASH.length,
+      bodyStart: italicEnd + STAMP_MARK_DASH.length,
+      body,
+      tokens: Object.freeze(shifted),
+      signer: parsed.signer,
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// The offset where a stamp-eligible list line's content begins, or -1
+// when the line is not a list line. Plain paragraphs never qualify
+// (a stamped-looking lead there stays untouched). Never throws.
+function stampListContentStart(lineText) {
+  try {
+    const text = String(lineText || "");
+    if (text === "") {
+      return -1;
+    }
+    if (
+      typeof freshnessStripBlockquotePrefix === "function" &&
+      typeof freshnessAfterListMarker === "function"
+    ) {
+      try {
+        const stripped = freshnessStripBlockquotePrefix(text);
+        const offset = text.length - stripped.length;
+        let index = 0;
+        while (
+          stripped[index] === " " ||
+          stripped[index] === "\t"
+        ) {
+          index += 1;
+        }
+        if (freshnessAfterListMarker(stripped, index) === null) {
+          return -1;
+        }
+      } catch (error) {
+        return -1;
+      }
+      try {
+        if (typeof dateMarkContentStart === "function") {
+          return dateMarkContentStart(text);
+        }
+      } catch (error) {
+        // Fall through to the marker regex.
+      }
+    }
+    const match = text.match(/^\s*(?:>\s*)*([-*+]|\d{1,9}[.)])\s+/);
+    if (!match) {
+      return -1;
+    }
+    return match[0].length;
+  } catch (error) {
+    return -1;
+  }
+}
+
+// A Live Preview line's stamp leads, in line order: usually zero or
+// one. Each source is a frozen `{ field, leadStart, leadEnd,
+// dashStart, dashEnd, tokens, signer }` with absolute UTF-16 offsets.
+// Never throws.
+function stampLeadSources(lineText) {
+  try {
+    if (typeof lineText !== "string" || lineText === "") {
+      return Object.freeze([]);
+    }
+    const start = stampListContentStart(lineText);
+    if (start < 0) {
+      return Object.freeze([]);
+    }
+    let lead = null;
+    try {
+      lead = stampLeadParse(lineText.slice(start));
+    } catch (error) {
+      lead = null;
+    }
+    if (!lead) {
+      return Object.freeze([]);
+    }
+    const tokens = [];
+    for (const entry of lead.tokens) {
+      tokens.push(
+        Object.freeze({
+          date: entry.date,
+          time: entry.time,
+          start: start + entry.start,
+          end: start + entry.end,
+        }),
+      );
+    }
+    return Object.freeze([
+      Object.freeze({
+        field: STAMP_MARK_FIELD,
+        leadStart: start,
+        leadEnd: start + lead.italicEnd,
+        dashStart: start + lead.dashStart,
+        dashEnd: start + lead.dashEnd,
+        tokens: Object.freeze(tokens),
+        signer: lead.signer,
+      }),
+    ]);
+  } catch (error) {
+    return Object.freeze([]);
+  }
+}
+
+// True when a selection touches a stamp lead's reveal zone: from its
+// first delimiter through its last (`[leadStart, leadEnd]`). A cursor
+// on the stamp shows the full source text; a cursor in the dash, at
+// the body start, or at the line end keeps the shorthand. Never
+// throws.
+function stampLeadRevealed(leadStart, leadEnd, selectionRanges) {
+  try {
+    const start = Number(leadStart);
+    const end = Number(leadEnd);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) {
+      return false;
+    }
+    const ranges = Array.isArray(selectionRanges) ? selectionRanges : [];
+    for (const selection of ranges) {
+      try {
+        if (
+          !selection ||
+          typeof selection.from !== "number" ||
+          typeof selection.to !== "number"
+        ) {
+          continue;
+        }
+        if (selection.from <= end && selection.to >= start) {
+          return true;
+        }
+      } catch (error) {
+        continue;
+      }
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+// The shorthand label for one stamp token against `todayText`:
+// the clock time when the token is stamped today with a real time,
+// else the shared date-mark day label. `00:00` means "no time
+// given", so it always reads as a day. Returns null for bad input.
+// Never throws.
+function stampTokenLabel(token, todayText) {
+  try {
+    if (!token || typeof token !== "object") {
+      return null;
+    }
+    const date = String(token.date || "");
+    const time =
+      token.time === null || token.time === undefined
+        ? null
+        : String(token.time);
+    if (typeof parseFreshDateStrict !== "function") {
+      return null;
+    }
+    if (parseFreshDateStrict(date) === null) {
+      return null;
+    }
+    let today = null;
+    try {
+      today =
+        parseFreshDateStrict(String(todayText || "")) ||
+        (typeof freshnessNormalizeDateText === "function"
+          ? freshnessNormalizeDateText(todayText)
+          : null);
+    } catch (error) {
+      today = null;
+    }
+    if (today === null) {
+      return null;
+    }
+    if (time !== null && time !== "00:00" && date === today) {
+      return time;
+    }
+    if (typeof dateMarkLabel !== "function") {
+      return null;
+    }
+    return dateMarkLabel(date, today);
+  } catch (error) {
+    return null;
+  }
+}
+
+// The tooltip for one stamp token: `{short date}[ at HH:MM] ·
+// {relative}`, with no verb (a backdated stamp is not when the note
+// was written). `00:00` leaves the time out. Never contains `::`.
+// Returns null for bad input. Never throws.
+function stampTokenTooltip(token, todayText) {
+  try {
+    if (!token || typeof token !== "object") {
+      return null;
+    }
+    const date = String(token.date || "");
+    const time =
+      token.time === null || token.time === undefined
+        ? null
+        : String(token.time);
+    if (
+      typeof parseFreshDateStrict !== "function" ||
+      typeof freshDateDiffDays !== "function" ||
+      typeof dateMarkRelativePhrase !== "function"
+    ) {
+      return null;
+    }
+    if (parseFreshDateStrict(date) === null) {
+      return null;
+    }
+    let today = null;
+    try {
+      today =
+        parseFreshDateStrict(String(todayText || "")) ||
+        (typeof freshnessNormalizeDateText === "function"
+          ? freshnessNormalizeDateText(todayText)
+          : null);
+    } catch (error) {
+      today = null;
+    }
+    if (today === null) {
+      return null;
+    }
+    let short = null;
+    try {
+      short =
+        typeof freshnessShortDate === "function"
+          ? freshnessShortDate(date, today)
+          : null;
+    } catch (error) {
+      short = null;
+    }
+    if (typeof short !== "string" || short === "") {
+      short = date;
+    }
+    const delta = freshDateDiffDays(today, date);
+    const relative = dateMarkRelativePhrase(delta);
+    const timed =
+      time !== null && time !== "00:00" ? short + " at " + time : short;
+    const tooltip = timed + " · " + relative;
+    if (tooltip.indexOf("::") !== -1) {
+      return null;
+    }
+    return tooltip;
+  } catch (error) {
+    return null;
+  }
+}
+
+// The render model for one stamp token: a frozen
+// `{ field, date, time, label, tooltip, key }`, or null for a bad
+// token. `time` is null for date-only tokens. `key` covers the label
+// and tooltip, so a new day redraws the widget and an unchanged
+// stamp never flickers. Never throws.
+function stampTokenModel(token, todayText) {
+  try {
+    if (!token || typeof token !== "object") {
+      return null;
+    }
+    const date = String(token.date || "");
+    const time =
+      token.time === null || token.time === undefined
+        ? null
+        : String(token.time);
+    let label = null;
+    let tooltip = null;
+    try {
+      label = stampTokenLabel({ date, time }, todayText);
+    } catch (error) {
+      label = null;
+    }
+    try {
+      tooltip = stampTokenTooltip({ date, time }, todayText);
+    } catch (error) {
+      tooltip = null;
+    }
+    if (typeof label !== "string" || label === "") {
+      return null;
+    }
+    if (typeof tooltip !== "string" || tooltip === "") {
+      return null;
+    }
+    let key = "";
+    try {
+      key = JSON.stringify(["stamp", date, time, label, tooltip]);
+    } catch (error) {
+      key = "stamp|" + date + "|" + String(time);
+    }
+    return Object.freeze({
+      field: STAMP_MARK_FIELD,
+      date,
+      time,
+      label,
+      tooltip,
+      key,
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// Listener-free stamp mark element, so it survives Dataview's
+// innerHTML round-trip. Produces
+// `span.bob-date-mark[data-field="stamp"]` with `data-date`,
+// `data-time` when the token has one, `role="img"`, `aria-label`,
+// and `data-tooltip-position="top"`. The visible label is CSS
+// generated content from `data-label` on the
+// `span.bob-date-mark-label` child, so the DOM text never changes.
+// A rendered-view mark (`options.rendered` with `options.source`)
+// also gets `data-rendered="true"` and a `.bob-date-mark-source`
+// child holding the original token text, so `textContent` stays
+// identical before and after. There is deliberately no glyph child
+// and no `data-when`: the row already has a marker, position says
+// what the label is, and the closed-task rules never match. `doc`
+// provides `createElement` and `createTextNode` so tests can pass a
+// fake document. Never throws: bad input yields null.
+function buildStampMarkElement(doc, model, options) {
+  try {
+    if (!doc || !model || typeof model !== "object") {
+      return null;
+    }
+    if (model.field !== STAMP_MARK_FIELD) {
+      return null;
+    }
+    if (
+      typeof parseFreshDateStrict === "function" &&
+      parseFreshDateStrict(String(model.date || "")) === null
+    ) {
+      return null;
+    }
+    if (typeof model.label !== "string" || model.label === "") {
+      return null;
+    }
+    if (typeof model.tooltip !== "string" || model.tooltip === "") {
+      return null;
+    }
+    if (typeof doc.createElement !== "function") {
+      return null;
+    }
+    if (typeof doc.createTextNode !== "function") {
+      return null;
+    }
+    const settings =
+      options && typeof options === "object" ? options : {};
+    const rendered = Boolean(settings.rendered);
+    const source =
+      typeof settings.source === "string" ? settings.source : null;
+    const span = doc.createElement("span");
+    span.setAttribute("class", "bob-date-mark");
+    span.setAttribute("data-field", STAMP_MARK_FIELD);
+    span.setAttribute("data-date", String(model.date));
+    if (model.time !== null && model.time !== undefined) {
+      span.setAttribute("data-time", String(model.time));
+    }
+    if (rendered) {
+      span.setAttribute("data-rendered", "true");
+    }
+    span.setAttribute("role", "img");
+    span.setAttribute("aria-label", String(model.tooltip || ""));
+    span.setAttribute("data-tooltip-position", "top");
+    const label = doc.createElement("span");
+    label.setAttribute("class", "bob-date-mark-label");
+    label.setAttribute("data-label", String(model.label));
+    label.setAttribute("aria-hidden", "true");
+    if (rendered && source !== null) {
+      const hidden = doc.createElement("span");
+      hidden.setAttribute("class", "bob-date-mark-source");
+      hidden.appendChild(doc.createTextNode(source));
+      label.appendChild(hidden);
+    }
+    span.appendChild(label);
+    return span;
+  } catch (error) {
+    return null;
+  }
+}
+
+// A rendered-view stamp lead: the `em` holds exactly one text node
+// (the inside) and the next sibling text starts with ` — ` plus a
+// nonblank body. Returns a frozen `{ tokens, dashStart, dashEnd }`
+// with token offsets relative to the `em` text and dash offsets
+// relative to the next text, or null. Never throws.
+function stampReadingLead(emText, nextText) {
+  try {
+    const inside = String(emText || "");
+    const after = String(nextText || "");
+    if (inside === "" || after === "") {
+      return null;
+    }
+    let parsed = null;
+    try {
+      parsed = stampParseInside(inside);
+    } catch (error) {
+      parsed = null;
+    }
+    if (!parsed) {
+      return null;
+    }
+    if (!after.startsWith(STAMP_MARK_DASH)) {
+      return null;
+    }
+    const body = after.slice(STAMP_MARK_DASH.length);
+    if (body.trim() === "") {
+      return null;
+    }
+    return Object.freeze({
+      tokens: parsed.tokens,
+      signer: parsed.signer,
+      dashStart: 1,
+      dashEnd: 2,
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// True when every previous sibling of `node` is skippable for the
+// "first real content" rule: blank text, checkbox/bullet/fold
+// controls, or already-drawn stamp chrome. Never throws.
+function stampPreviousSiblingsSkippable(node) {
+  try {
+    let current = node ? node.previousSibling : null;
+    let guard = 0;
+    while (current && guard < 100) {
+      guard += 1;
+      try {
+        const nodeType = current.nodeType;
+        if (nodeType === 3) {
+          const value =
+            typeof current.nodeValue === "string"
+              ? current.nodeValue
+              : typeof current.textContent === "string"
+                ? current.textContent
+                : "";
+          if (value.trim() !== "") {
+            return false;
+          }
+        } else if (nodeType === 1) {
+          const tag = String(
+            current.tagName || current.nodeName || "",
+          ).toUpperCase();
+          if (tag === "INPUT") {
+            // Checkbox and fold controls stay.
+          } else {
+            let classText = "";
+            try {
+              if (typeof current.className === "string") {
+                classText = current.className;
+              } else if (typeof current.getAttribute === "function") {
+                classText = current.getAttribute("class") || "";
+              }
+            } catch (error) {
+              classText = "";
+            }
+            const classes = String(classText || "")
+              .split(/\s+/)
+              .filter((part) => part !== "");
+            const skippable = classes.some((name) =>
+              /bullet|fold|collapse|checkbox|indicator|fold-gutter|list-item/.test(
+                name,
+              ),
+            );
+            const stampChrome =
+              classes.indexOf("bob-date-mark") !== -1 ||
+              classes.indexOf("bob-stamp-lead") !== -1 ||
+              classes.indexOf("bob-stamp-dash") !== -1;
+            if (!skippable && !stampChrome) {
+              return false;
+            }
+          }
+        } else {
+          return false;
+        }
+      } catch (error) {
+        return false;
+      }
+      current = current.previousSibling;
+    }
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+// True when `em` is the first real content of a list item or its
+// paragraph: every previous sibling is skippable, and the parent is
+// an `LI`, or a `P` that is itself the first real content of an
+// `LI`. A second pass over an already-wrapped `em` answers false.
+// Never throws.
+function stampReadingEmQualifies(em) {
+  try {
+    if (!em || typeof em !== "object") {
+      return false;
+    }
+    const tag = String(em.tagName || em.nodeName || "").toUpperCase();
+    if (tag !== "EM" && tag !== "I") {
+      return false;
+    }
+    try {
+      const children = em.childNodes || [];
+      if (children.length !== 1) {
+        return false;
+      }
+      if (children[0].nodeType !== 3) {
+        return false;
+      }
+    } catch (error) {
+      return false;
+    }
+    try {
+      const nested =
+        typeof em.querySelector === "function"
+          ? em.querySelector(".bob-date-mark")
+          : null;
+      if (nested) {
+        return false;
+      }
+    } catch (error) {
+      // A host without querySelector simply has no nested marks.
+    }
+    if (!stampPreviousSiblingsSkippable(em)) {
+      return false;
+    }
+    const parent = em.parentNode || null;
+    if (!parent) {
+      return false;
+    }
+    const parentTag = String(
+      parent.tagName || parent.nodeName || "",
+    ).toUpperCase();
+    if (parentTag === "LI") {
+      return true;
+    }
+    if (parentTag === "P" || parentTag === "DIV") {
+      if (!stampPreviousSiblingsSkippable(parent)) {
+        return false;
+      }
+      const grandparent = parent.parentNode || null;
+      if (!grandparent) {
+        return false;
+      }
+      const grandTag = String(
+        grandparent.tagName || grandparent.nodeName || "",
+      ).toUpperCase();
+      return grandTag === "LI";
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+// Live Preview widget for one stamp token. `eq` compares the model
+// key, so a new day redraws it and an unchanged stamp never
+// flickers. `toDOM` builds the listener-free element and adds the
+// reveal-on-mousedown listener only. Defined only when `WidgetType`
+// exists; otherwise null and the surface never registers. Never
+// throws.
+let StampWidget = null;
+if (typeof WidgetType === "function") {
+  StampWidget = class extends WidgetType {
+    constructor(model) {
+      super();
+      this.model = model;
+      let key = "";
+      try {
+        key = String(
+          (model && model.key) || JSON.stringify(model),
+        );
+      } catch (error) {
+        key =
+          String((model && model.field) || "") +
+          "|" +
+          String((model && model.date) || "");
+      }
+      this.key = key;
+    }
+
+    eq(other) {
+      return (
+        Boolean(other) &&
+        other instanceof StampWidget &&
+        other.key === this.key
+      );
+    }
+
+    toDOM(view) {
+      const dom = buildStampMarkElement(
+        typeof document !== "undefined" ? document : null,
+        this.model,
+        {},
+      );
+      if (!dom) {
+        const fallback =
+          typeof document !== "undefined" && document
+            ? document.createElement("span")
+            : null;
+        return fallback;
+      }
+      try {
+        dom.addEventListener("mousedown", (event) => {
+          try {
+            if (event && typeof event.preventDefault === "function") {
+              event.preventDefault();
+            }
+            let anchor = null;
+            try {
+              anchor =
+                view && typeof view.posAtDOM === "function"
+                  ? view.posAtDOM(dom)
+                  : null;
+            } catch (error) {
+              anchor = null;
+            }
+            if (typeof anchor === "number") {
+              view.dispatch({
+                selection: { anchor },
+              });
+            }
+            if (view && typeof view.focus === "function") {
+              view.focus();
+            }
+          } catch (error) {
+            // Reveal is best-effort; the mark itself still renders.
+          }
+        });
+      } catch (error) {
+        // A listener-free mark still renders.
+      }
+      return dom;
+    }
+  };
+}
 // ---- src/137-progress-marks.js ----
 // --- Task Link In Progress marks: pure mark-core ---------------------------
 // Owned by the epic plan `plan:202610/in_progress_task_link_marks.md`
@@ -193300,6 +194306,21 @@ class BobLedgerToolsDateMarksMixin {
       }
       for (const line of lineFacts.lines) {
         try {
+          try {
+            if (typeof this.buildStampLineDecorations === "function") {
+              this.buildStampLineDecorations(
+                view,
+                line,
+                selectionRanges,
+                builder,
+                additions,
+                today,
+                updateToken,
+              );
+            }
+          } catch (error) {
+            // One bad stamp line never breaks the build.
+          }
             try {
               if (line.text.indexOf("::") !== -1) {
                 const sources = dateFamilyMarkSources(line.text);
@@ -193658,6 +194679,13 @@ class BobLedgerToolsDateMarksMixin {
           continue;
         }
       }
+      try {
+        if (typeof this.renderStampMarksIn === "function") {
+          this.renderStampMarksIn(el, today);
+        }
+      } catch (error) {
+        // Stamp marks are best-effort.
+      }
       // Tasks renders every description through `MarkdownRenderer`,
       // so this fires once per result row; the 267 mixin schedules
       // the narrow frame pass from here.
@@ -193873,6 +194901,13 @@ class BobLedgerToolsDateMarksMixin {
           continue;
         }
       }
+      try {
+        if (typeof this.relabelRenderedStampMarks === "function") {
+          count += this.relabelRenderedStampMarks(todayText);
+        }
+      } catch (error) {
+        // Stamp relabel is best-effort.
+      }
       return count;
     } catch (error) {
       return 0;
@@ -193955,6 +194990,456 @@ class BobLedgerToolsDateMarksMixin {
         model: () => null,
         render: () => null,
       });
+    }
+  }
+}
+// ---- src/266a-plugin-stamp-marks.js ----
+// --- Note stamp shorthands: Live Preview, rendered views, rollover ---------
+// `BobLedgerToolsStampMarksMixin` (see `310-install-methods.js`).
+// Stamps join the existing date-mark extension, toggle, refresh effect,
+// and midnight rollover; they add no new extension, command, or setting.
+// Synchronous throughout; never throws.
+class BobLedgerToolsStampMarksMixin {
+  // Live Preview decorations for one line's stamp leads. Replaces only
+  // each datetime token with a `StampWidget`, and adds mark
+  // decorations for the lead and the dash so the whole lead reads
+  // muted. Leaves the asterisks to Obsidian. The reveal zone covers
+  // every replaced range: a cursor or selection touching the lead,
+  // from its first delimiter to its last, adds no stamp decorations
+  // to that line. Records every added range in `additions` for the
+  // incremental updater. Returns the added count. Never throws.
+  buildStampLineDecorations(
+    view,
+    line,
+    selectionRanges,
+    builder,
+    additions,
+    today,
+    updateToken,
+  ) {
+    try {
+      if (!this.dateMarksEnabled) {
+        return 0;
+      }
+      if (
+        !Decoration ||
+        typeof Decoration.replace !== "function" ||
+        !RangeSetBuilder ||
+        !StampWidget
+      ) {
+        return 0;
+      }
+      if (!line || typeof line.text !== "string" || line.text === "") {
+        return 0;
+      }
+      if (typeof line.from !== "number") {
+        return 0;
+      }
+      if (typeof stampLeadSources !== "function") {
+        return 0;
+      }
+      let sources = null;
+      try {
+        sources = stampLeadSources(line.text);
+      } catch (error) {
+        sources = null;
+      }
+      if (!sources || sources.length === 0) {
+        return 0;
+      }
+      let count = 0;
+      for (const source of sources) {
+        try {
+          const absLeadStart = line.from + source.leadStart;
+          const absLeadEnd = line.from + source.leadEnd;
+          let revealed = false;
+          try {
+            revealed =
+              typeof stampLeadRevealed === "function" &&
+              stampLeadRevealed(absLeadStart, absLeadEnd, selectionRanges);
+          } catch (error) {
+            revealed = false;
+          }
+          if (revealed) {
+            continue;
+          }
+          let markedLead = false;
+          if (
+            typeof Decoration.mark === "function" &&
+            typeof editorDecorationRange === "function"
+          ) {
+            try {
+              const leadMark = Decoration.mark({
+                class: "bob-stamp-lead",
+              });
+              builder.add(absLeadStart, absLeadEnd, leadMark);
+              const leadRange = editorDecorationRange(
+                leadMark,
+                absLeadStart,
+                absLeadEnd,
+              );
+              if (leadRange && additions) {
+                additions.push(leadRange);
+              }
+              markedLead = true;
+            } catch (error) {
+              // A missing lead mark never blocks the tokens.
+            }
+          }
+          for (const token of source.tokens || []) {
+            try {
+              const absFrom = line.from + token.start;
+              const absTo = line.from + token.end;
+              let inCode = false;
+              try {
+                inCode = editorPositionExcludedBySyntax(
+                  view,
+                  updateToken,
+                  absFrom,
+                );
+              } catch (error) {
+                inCode = false;
+              }
+              if (inCode) {
+                continue;
+              }
+              let model = null;
+              try {
+                model = stampTokenModel(
+                  { date: token.date, time: token.time },
+                  today,
+                );
+              } catch (error) {
+                model = null;
+              }
+              if (!model) {
+                continue;
+              }
+              const decoration = Decoration.replace({
+                widget: new StampWidget(model),
+              });
+              builder.add(absFrom, absTo, decoration);
+              try {
+                const range = editorDecorationRange(
+                  decoration,
+                  absFrom,
+                  absTo,
+                );
+                if (range && additions) {
+                  additions.push(range);
+                }
+              } catch (error) {
+                // An unrecorded range still renders.
+              }
+              count += 1;
+            } catch (error) {
+              continue;
+            }
+          }
+          // The dash mark sorts after every token, so builder adds
+          // stay in ascending order.
+          if (
+            markedLead &&
+            typeof Decoration.mark === "function" &&
+            typeof editorDecorationRange === "function"
+          ) {
+            try {
+              const absDashStart = line.from + source.dashStart;
+              const absDashEnd = line.from + source.dashEnd;
+              const dashMark = Decoration.mark({
+                class: "bob-stamp-dash",
+              });
+              builder.add(absDashStart, absDashEnd, dashMark);
+              const dashRange = editorDecorationRange(
+                dashMark,
+                absDashStart,
+                absDashEnd,
+              );
+              if (dashRange && additions) {
+                additions.push(dashRange);
+              }
+            } catch (error) {
+              // A missing dash mark never breaks the tokens.
+            }
+          }
+        } catch (error) {
+          continue;
+        }
+      }
+      return count;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  // Reading view stamp pass, called from `renderDateMarksIn` (which
+  // also covers embeds, hover previews, and album tracks). Visits
+  // `em` elements that are the first real content of a list item or
+  // its paragraph. The `em` must hold one text node, and a text node
+  // starting with ` — ` plus a nonblank body must follow it. Wraps
+  // the tokens, the lead, and the dash without changing any text.
+  // A second pass over the same element adds nothing. Returns the
+  // wrapped lead count. Never throws.
+  renderStampMarksIn(el, today) {
+    try {
+      if (!this.dateMarksEnabled) {
+        return 0;
+      }
+      if (!el || !today) {
+        return 0;
+      }
+      if (typeof stampReadingEmQualifies !== "function") {
+        return 0;
+      }
+      let docNode = null;
+      try {
+        docNode =
+          el.ownerDocument ||
+          (typeof document !== "undefined" ? document : null);
+      } catch (error) {
+        docNode = null;
+      }
+      if (!docNode || typeof docNode.createElement !== "function") {
+        return 0;
+      }
+      let candidates = [];
+      try {
+        if (el.querySelectorAll && typeof el.querySelectorAll === "function") {
+          candidates = Array.from(el.querySelectorAll("em, i"));
+        } else {
+          const stack = [el];
+          let guard = 0;
+          while (stack.length > 0 && guard < 10000) {
+            guard += 1;
+            const top = stack.pop();
+            try {
+              const children = (top && top.childNodes) || [];
+              for (let index = children.length - 1; index >= 0; index -= 1) {
+                const child = children[index];
+                if (!child) {
+                  continue;
+                }
+                const tag = String(
+                  child.tagName || child.nodeName || "",
+                ).toUpperCase();
+                if (tag === "EM" || tag === "I") {
+                  candidates.push(child);
+                } else if (child.nodeType === 1) {
+                  const childTag = String(
+                    child.tagName || child.nodeName || "",
+                  ).toUpperCase();
+                  if (
+                    childTag !== "CODE" &&
+                    childTag !== "PRE"
+                  ) {
+                    stack.push(child);
+                  }
+                }
+              }
+            } catch (error) {
+              continue;
+            }
+          }
+        }
+      } catch (error) {
+        return 0;
+      }
+      let count = 0;
+      for (const em of candidates) {
+        try {
+          if (!stampReadingEmQualifies(em)) {
+            continue;
+          }
+          const textNode =
+            em && em.childNodes ? em.childNodes[0] : null;
+          if (!textNode || textNode.nodeType !== 3) {
+            continue;
+          }
+          const emText =
+            typeof textNode.nodeValue === "string"
+              ? textNode.nodeValue
+              : "";
+          const next =
+            em && em.nextSibling ? em.nextSibling : null;
+          if (!next || next.nodeType !== 3) {
+            continue;
+          }
+          const nextText =
+            typeof next.nodeValue === "string" ? next.nodeValue : "";
+          let lead = null;
+          try {
+            lead = stampReadingLead(emText, nextText);
+          } catch (error) {
+            lead = null;
+          }
+          if (!lead || !lead.tokens || lead.tokens.length === 0) {
+            continue;
+          }
+          const marks = [];
+          let usable = true;
+          for (const token of lead.tokens) {
+            try {
+              const model = stampTokenModel(
+                { date: token.date, time: token.time },
+                today,
+              );
+              if (!model) {
+                usable = false;
+                break;
+              }
+              const tokenText = emText.slice(token.start, token.end);
+              const markEl = buildStampMarkElement(docNode, model, {
+                rendered: true,
+                source: tokenText,
+              });
+              if (!markEl) {
+                usable = false;
+                break;
+              }
+              marks.push({ token, element: markEl });
+            } catch (error) {
+              usable = false;
+              break;
+            }
+          }
+          if (!usable || marks.length === 0) {
+            continue;
+          }
+          try {
+            let head = textNode;
+            for (let index = marks.length - 1; index >= 0; index -= 1) {
+              const entry = marks[index];
+              head.splitText(entry.token.end);
+              const mid = head.splitText(entry.token.start);
+              em.insertBefore(entry.element, mid);
+              em.removeChild(mid);
+            }
+          } catch (error) {
+            continue;
+          }
+          try {
+            const parent = next.parentNode;
+            if (parent) {
+              next.splitText(lead.dashEnd);
+              const dash = next.splitText(lead.dashStart);
+              const wrap = docNode.createElement("span");
+              wrap.setAttribute("class", "bob-stamp-dash");
+              parent.insertBefore(wrap, dash);
+              wrap.appendChild(dash);
+            }
+          } catch (error) {
+            // A missing dash wrap never breaks the tokens.
+          }
+          try {
+            if (em.classList && typeof em.classList.add === "function") {
+              em.classList.add("bob-stamp-lead");
+            } else if (typeof em.setAttribute === "function") {
+              const current =
+                typeof em.getAttribute === "function"
+                  ? em.getAttribute("class") || ""
+                  : "";
+              em.setAttribute(
+                "class",
+                String(current ? current + " " : "") + "bob-stamp-lead",
+              );
+            }
+          } catch (error) {
+            // A missing lead class never breaks the tokens.
+          }
+          count += 1;
+        } catch (error) {
+          continue;
+        }
+      }
+      return count;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  // Midnight relabel for rendered stamp marks. Updates `data-label`
+  // and `aria-label` in place; the hidden source text never changes.
+  // Called from `relabelRenderedDateMarks`. Returns the relabeled
+  // count. Never throws.
+  relabelRenderedStampMarks(todayText) {
+    try {
+      let today = null;
+      try {
+        today =
+          (typeof parseFreshDateStrict === "function"
+            ? parseFreshDateStrict(String(todayText || ""))
+            : null) ||
+          (typeof freshnessNormalizeDateText === "function"
+            ? freshnessNormalizeDateText(todayText)
+            : null);
+      } catch (error) {
+        today = null;
+      }
+      if (!today) {
+        return 0;
+      }
+      const root =
+        typeof document !== "undefined" ? document : null;
+      if (!root || typeof root.querySelectorAll !== "function") {
+        return 0;
+      }
+      let nodes = null;
+      try {
+        nodes = root.querySelectorAll(
+          '.bob-date-mark[data-field="stamp"][data-rendered="true"]',
+        );
+      } catch (error) {
+        return 0;
+      }
+      if (!nodes) {
+        return 0;
+      }
+      const list = typeof nodes.length === "number" ? nodes : [];
+      let count = 0;
+      for (const node of list) {
+        try {
+          const get =
+            node && typeof node.getAttribute === "function"
+              ? (name) => node.getAttribute(name)
+              : () => null;
+          const model = stampTokenModel(
+            { date: get("data-date"), time: get("data-time") },
+            today,
+          );
+          if (!model) {
+            continue;
+          }
+          try {
+            const labelEl =
+              node && typeof node.querySelector === "function"
+                ? node.querySelector(".bob-date-mark-label")
+                : null;
+            if (labelEl && typeof labelEl.setAttribute === "function") {
+              labelEl.setAttribute("data-label", model.label);
+            }
+          } catch (error) {
+            // The label write is best-effort.
+          }
+          try {
+            if (node && typeof node.setAttribute === "function") {
+              const hidden =
+                typeof node.hasAttribute === "function" &&
+                node.hasAttribute("aria-hidden");
+              if (!hidden) {
+                node.setAttribute("aria-label", model.tooltip);
+              }
+            }
+          } catch (error) {
+            // The tooltip write is best-effort.
+          }
+          count += 1;
+        } catch (error) {
+          continue;
+        }
+      }
+      return count;
+    } catch (error) {
+      return 0;
     }
   }
 }
@@ -262910,6 +264395,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsMarkGateMixin,
   BobLedgerToolsDateMarksMixin,
   BobLedgerToolsDateMarksTasksMixin,
+  BobLedgerToolsStampMarksMixin,
   BobLedgerToolsProgressMarksMixin,
   BobLedgerToolsLedgerTypeMarksMixin,
   BobLedgerToolsProgressMarksReadingMixin,
@@ -266170,6 +267656,33 @@ try {
       stripChapterTaskHidden,
       buildChapterTaskTagElement,
       ChapterTaskMarkWidget,
+    });
+  }
+} catch (_) {}
+// ---- src/350a-stamp-mark-exports.js ----
+// Test-facing exports for note stamp shorthands.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      stampNoteText,
+      stripNoteStamp,
+      classifyNoteText,
+      parseNoteStampCalendar,
+      isNoteStampAgentName,
+      STAMP_MARK_FIELD,
+      stampParseInside,
+      stampLeadParse,
+      stampListContentStart,
+      stampLeadSources,
+      stampLeadRevealed,
+      stampTokenLabel,
+      stampTokenTooltip,
+      stampTokenModel,
+      buildStampMarkElement,
+      stampReadingLead,
+      stampPreviousSiblingsSkippable,
+      stampReadingEmQualifies,
+      StampWidget,
     });
   }
 } catch (_) {}

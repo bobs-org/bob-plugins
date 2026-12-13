@@ -272,6 +272,21 @@ class BobLedgerToolsDateMarksMixin {
       }
       for (const line of lineFacts.lines) {
         try {
+          try {
+            if (typeof this.buildStampLineDecorations === "function") {
+              this.buildStampLineDecorations(
+                view,
+                line,
+                selectionRanges,
+                builder,
+                additions,
+                today,
+                updateToken,
+              );
+            }
+          } catch (error) {
+            // One bad stamp line never breaks the build.
+          }
             try {
               if (line.text.indexOf("::") !== -1) {
                 const sources = dateFamilyMarkSources(line.text);
@@ -630,6 +645,13 @@ class BobLedgerToolsDateMarksMixin {
           continue;
         }
       }
+      try {
+        if (typeof this.renderStampMarksIn === "function") {
+          this.renderStampMarksIn(el, today);
+        }
+      } catch (error) {
+        // Stamp marks are best-effort.
+      }
       // Tasks renders every description through `MarkdownRenderer`,
       // so this fires once per result row; the 267 mixin schedules
       // the narrow frame pass from here.
@@ -844,6 +866,13 @@ class BobLedgerToolsDateMarksMixin {
         } catch (error) {
           continue;
         }
+      }
+      try {
+        if (typeof this.relabelRenderedStampMarks === "function") {
+          count += this.relabelRenderedStampMarks(todayText);
+        }
+      } catch (error) {
+        // Stamp relabel is best-effort.
       }
       return count;
     } catch (error) {

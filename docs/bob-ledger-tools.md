@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.21 |
+| Version | 1.187.22 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -319,17 +319,16 @@ Marks are display-only; session toggles restore source rendering:
   P1–P4 digit, recurrence loop, hand-date `?`, or dashed stale `?`) in Live
   Preview, Reading view, embeds, hover previews, and Dataview `TASK` rows.
   Nested children keep their own checkbox. Source mapping uses section text and
-  `data-line`; when unavailable, a conservative own-text fallback rebuilds only
-  the list checkbox prefix and stays unmarked rather than guessing from
-  transformed date/priority pills. Retained canonical text is reused only while
-  origin, status, and `data-line` still match and the fallback is unavailable
-  because a later processor transformed the fields; a recycled fallback row with
+  `data-line`; when unavailable, an own-text fallback rebuilds only
+  the list checkbox prefix and stays unmarked rather than guessing.
+  Retained canonical text is reused only while
+  origin, status, and `data-line` still match; a recycled fallback row with
   new raw text is reclassified. Query rows require a proven origin path and
   never treat the query-note stem as project. Tasks query rows and `code`/`pre`
   hosts stay excluded even as processor root. Dataview TASK rows proving an
   origin recover canonical text from the Tasks cache when inline-field pills
   replaced raw fields. Tooltip attributes restore only while matching the last
-  applied values, then the ownership record is released. Live Preview also
+  applied values. Live Preview also
   attaches them through a CodeMirror `requestMeasure` write-pass after rebuild.
   While on, `prj` / `awaiting` checkboxes fold their exact
   `#prj_is_blocked` / `#awaiting_reply` pill; priority bars always show,
@@ -345,9 +344,12 @@ Marks are display-only; session toggles restore source rendering:
   `cancelled` field as one monochrome glyph plus a calendar label (`today`,
   `tomorrow`, `Fri`, `Oct 22`) in Live Preview and rendered views, including
   Tasks query results, and each canonical `[repeat:: …]` rule as a quiet loop
-  recurrence mark (`daily`, `Mondays`, `monthly · 1st`) in Live Preview and
-  rendered views. Malformed fields get a dashed repair flag, and labels
+  recurrence mark (`daily`, `Mondays`, `monthly · 1st`) in both views.
+  Malformed fields get a dashed repair flag, and labels
   roll over at local midnight without a reload.
+- The stamp shorthand shows each dated note or log lead as its time
+  today (`16:39`) or its day (`Dec 8`), with the datetime on
+  hover ([contract](https://bobs-org.github.io/date-marks/#stamps)).
 - The task tag mark renders each exact `#task` tag on a task line as one small
   teal identity hash glyph; Tasks query results hide the tag entirely because
   every row is already a task. Adjacent `#task #ref` pairs render as one teal

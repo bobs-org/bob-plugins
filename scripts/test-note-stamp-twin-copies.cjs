@@ -6,6 +6,7 @@ const test = require("node:test");
 const { helpers: cycler } = require("./task-status-cycler-harness.cjs");
 const { helpers: nav } = require("./navigation-hotkeys-harness.cjs");
 const { helpers: blockId } = require("./block-id-prompt-harness.cjs");
+const { helpers: ledger } = require("./ledger-tools-harness.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const PLUGINS = path.join(ROOT, "plugins");
@@ -32,6 +33,13 @@ const PLUGINS_UNDER_TEST = [
     exports: "170-exports.js",
     helpers: blockId,
   },
+  {
+    id: "bob-ledger-tools",
+    fragment: "136-note-stamp-twin.js",
+    before: "136-stamp-marks.js",
+    exports: "350a-stamp-mark-exports.js",
+    helpers: ledger,
+  },
 ];
 const STAMP_FILES = ["README.md", "vectors.json"];
 const fragmentPath = (plugin, file) => path.join(PLUGINS, plugin, "src", file);
@@ -39,7 +47,7 @@ const manifestOf = (plugin) => JSON.parse(fs.readFileSync(fragmentPath(plugin, "
 const stampFixtureDir = (plugin) => path.join(PLUGINS, plugin, "scripts", "fixtures", "note_stamp");
 const CYCLER_STAMP_DIR = stampFixtureDir("task-status-cycler");
 
-test("three source fragments, manifests, bundles, fixtures, and exports stay in sync", () => {
+test("four source fragments, manifests, bundles, fixtures, and exports stay in sync", () => {
   const canonical = fs.readFileSync(fragmentPath("task-status-cycler", PLUGINS_UNDER_TEST[0].fragment));
   for (const entry of PLUGINS_UNDER_TEST) {
     const manifest = manifestOf(entry.id);

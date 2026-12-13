@@ -1,5 +1,5 @@
 // Task-split vectors: the copied `scripts/fixtures/task_split/vectors.json`
-// (SP1–SP51, bob-cli source of truth) drives `planSplitBullets`
+// (SP1–SP61, bob-cli source of truth) drives `planSplitBullets`
 // byte-for-byte, including the requirement-carry cases (SP32–SP50). Like the
 // Rust conformance test, optional `stubs`, `placement`, `owner_minted_id`,
 // and `clamped` expectations are only compared when the vector records

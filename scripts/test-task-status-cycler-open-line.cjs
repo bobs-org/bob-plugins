@@ -17,6 +17,8 @@ const {
   planOpenLine,
   planOpenNoteKey,
   planOpenTaskNote,
+  planOpenLineNoteStamp,
+  openLineCaptureNoteStampSurroundings,
   applyOpenLinePlanToLines,
   pruneOpenLineScaffold,
   openLineTextHunk,
@@ -25,6 +27,11 @@ const {
   openLineClassify,
   openLineManagedRefuse,
   formatOpenLineTaskLine,
+  stampNoteText,
+  stripNoteStamp,
+  rewriteTaskCheckboxMarker,
+  getPromoteLineToObsidianTaskRewrite,
+  promoteLineToObsidianTask,
   drawerTypingEligible,
   drawerTypingExpansion,
   OPEN_LINE_MANAGED_NOTICE,
@@ -1357,4 +1364,251 @@ test("openLinePrunedCursor maps above, inside, below, and clamps", () => {
     openLinePrunedCursor(before, after, { line: 1, ch: 0 }, { line: 99, ch: 40 }),
     { line: 1, ch: 5 },
   );
+});
+
+const NOTE_STAMP = "2026-12-13 15:02";
+const NOTE_STAMP_LEAD = `*${NOTE_STAMP}* — `;
+
+function fillPendingNote(editor, plugin, body) {
+  const pending = plugin.openLineScaffold;
+  assert.ok(pending && pending.scaffold, "open-line scaffold is armed");
+  const empty = pending.scaffold.emptyText;
+  const line = pending.scaffold.lineIndex;
+  const filled = `${empty}${body}`;
+  editor.replaceRange(filled, { line, ch: 0 }, { line, ch: String(empty).length });
+  editor.setCursor(line, filled.length);
+  return pending;
+}
+
+test("planOpenLineNoteStamp writes an unsigned lead on a finished note", () => {
+  const contents = "- [ ] #task Ship\n\t- Ping Alice";
+  const scaffold = {
+    kind: "note",
+    lineIndex: 1,
+    emptyText: "\t- ",
+    surroundings: openLineCaptureNoteStampSurroundings(contents, 1),
+  };
+  const planned = planOpenLineNoteStamp(contents, scaffold, NOTE_STAMP, {
+    cursor: { line: 1, ch: 4 },
+  });
+  assert.equal(planned.updated, `- [ ] #task Ship\n\t- ${NOTE_STAMP_LEAD}Ping Alice`);
+  assert.equal(planned.cursorLine, 1);
+  assert.equal(planned.cursorCh, 4 + NOTE_STAMP_LEAD.length);
+  assert.equal(
+    planOpenLineNoteStamp(contents, { ...scaffold, creationNote: true }, NOTE_STAMP, {
+      cursor: { line: 1, ch: 4 },
+    }),
+    null,
+  );
+});
+
+test("Ctrl+Shift+O and o stamp a finished note; empty prune is unchanged", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  plugin.getCreatedDateString = () => TODAY;
+  const text = "- [ ] #task Ship\n\t- [ ] req";
+  const editor = wrapEditor(text, { line: 0, ch: 8 });
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "Daily.md" } });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, editor, view), true);
+  fillPendingNote(editor, plugin, "Ping Alice");
+  assert.equal(plugin.flushOpenLineScaffold("insert-leave"), true);
+  assert.equal(
+    editor.getValue(),
+    `- [ ] #task Ship\n\t- [ ] req\n\t- **Notes**\n\t\t- ${NOTE_STAMP_LEAD}Ping Alice`,
+  );
+
+  const sibling = wrapEditor("- [ ] #task Ship\n\t- first", { line: 1, ch: 4 });
+  plugin.applyVimOpenLine(sibling, "below");
+  fillPendingNote(sibling, plugin, "second");
+  sibling.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(
+    sibling.getValue(),
+    `- [ ] #task Ship\n\t- first\n\t- ${NOTE_STAMP_LEAD}second`,
+  );
+
+  const empty = wrapEditor(text, { line: 0, ch: 8 });
+  const emptyView = Object.assign(new MarkdownView(), { editor: empty, file: { path: "Daily.md" } });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, empty, emptyView), true);
+  empty.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(empty.getValue(), text);
+});
+
+test("sibling Enter rows stamp when surroundings match and skip when they change", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  const text = "- [ ] #task Ship\n\t- [ ] req";
+  const editor = wrapEditor(text, { line: 0, ch: 8 });
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "Daily.md" } });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, editor, view), true);
+  const pending = fillPendingNote(editor, plugin, "Ping");
+  const line = pending.scaffold.lineIndex;
+  editor.replaceRange(`\n${pending.scaffold.emptyText}Pong`, {
+    line,
+    ch: editor.getLine(line).length,
+  });
+  assert.equal(plugin.flushOpenLineScaffold("blur"), true);
+  assert.match(editor.getValue(), new RegExp(`\\t\\t- \\*${NOTE_STAMP}\\* — Ping`));
+  assert.match(editor.getValue(), new RegExp(`\\t\\t- \\*${NOTE_STAMP}\\* — Pong`));
+
+  const drifted = wrapEditor(text, { line: 0, ch: 8 });
+  const driftedView = Object.assign(new MarkdownView(), {
+    editor: drifted,
+    file: { path: "Daily.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, drifted, driftedView), true);
+  fillPendingNote(drifted, plugin, "Ping");
+  drifted.replaceRange("x", { line: 0, ch: 2 });
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(drifted.getValue(), /\t\t- Ping$/m);
+  assert.equal(drifted.getValue().includes(NOTE_STAMP_LEAD), false);
+});
+
+test("creation notes, nested notes, Gmail, and canonical leads stay unstamped", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  plugin.getCreatedDateString = () => TODAY;
+  const text = "- [ ] #task Ship";
+  const created = wrapEditor(text, { line: 0, ch: 8 });
+  const createdView = Object.assign(new MarkdownView(), {
+    editor: created,
+    file: { path: "Daily.md" },
+  });
+  plugin.applyVimOpenLine(created, "above");
+  assert.ok(plugin.openLineScaffold && plugin.openLineScaffold.scaffold.kind === "task");
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, created, createdView), true);
+  assert.equal(plugin.openLineScaffold.scaffold.creationNote, true);
+  fillPendingNote(created, plugin, "hello");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(created.getValue(), /\t- hello/);
+  assert.equal(created.getValue().includes(NOTE_STAMP_LEAD), false);
+
+  const nested = wrapEditor("- [ ] #task Ship\n\t- [ ] req", { line: 0, ch: 8 });
+  const nestedView = Object.assign(new MarkdownView(), {
+    editor: nested,
+    file: { path: "Daily.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, nested, nestedView), true);
+  fillPendingNote(nested, plugin, "parent");
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, nested, nestedView), true);
+  fillPendingNote(nested, plugin, "child");
+  nested.emit("vim-mode-change", { mode: "normal" });
+  assert.match(nested.getValue(), new RegExp(`\\t\\t- \\*${NOTE_STAMP}\\* — parent`));
+  assert.match(nested.getValue(), /\t\t\t- child/);
+  assert.equal(nested.getValue().includes(`${NOTE_STAMP_LEAD}child`), false);
+
+  const gmail = wrapEditor("- [ ] #task Ship\n\t- [ ] req", { line: 0, ch: 8 });
+  const gmailView = Object.assign(new MarkdownView(), {
+    editor: gmail,
+    file: { path: "Daily.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, gmail, gmailView), true);
+  fillPendingNote(gmail, plugin, "https://mail.google.com/mail/u/0/#inbox/abc");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(gmail.getValue(), /mail\.google\.com/);
+
+  const wire = wrapEditor(text, { line: 0, ch: 8 });
+  const wireView = Object.assign(new MarkdownView(), {
+    editor: wire,
+    file: { path: "Daily.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, wire, wireView), true);
+  fillPendingNote(wire, plugin, "[[mail/msg]]");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(wire.getValue(), /\[\[mail\/msg\]\]/);
+
+  const canonical = wrapEditor(text, { line: 0, ch: 8 });
+  const canonicalView = Object.assign(new MarkdownView(), {
+    editor: canonical,
+    file: { path: "Daily.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, canonical, canonicalView), true);
+  fillPendingNote(canonical, plugin, "*2026-12-01 18:30* — Dinner");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(canonical.getValue(), /\*2026-12-01 18:30\* — Dinner/);
+});
+
+test("note stamp is its own undo origin, keeps CRLF, and leaves the cursor on the body", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  const text = "- [ ] #task Ship\r\n\t- first";
+  const editor = wrapEditor(text, { line: 1, ch: 4 });
+  const origins = [];
+  const original = editor.replaceRange.bind(editor);
+  editor.replaceRange = (...args) => {
+    origins.push(args[3]);
+    return original(...args);
+  };
+  plugin.applyVimOpenLine(editor, "below");
+  fillPendingNote(editor, plugin, "Ping");
+  const beforeFlush = editor.getCursor();
+  assert.equal(plugin.flushOpenLineScaffold("blur"), true);
+  assert.ok(editor.getValue().includes("\r\n"));
+  assert.match(editor.getValue(), new RegExp(`\\t- \\*${NOTE_STAMP}\\* — Ping`));
+  assert.equal(editor.getCursor().line, beforeFlush.line);
+  assert.equal(editor.getCursor().ch, beforeFlush.ch + NOTE_STAMP_LEAD.length);
+  assert.ok(origins.includes("bob.noteStamp"));
+});
+
+test("empty-bullet req or drawer stays unstamped; a finished ^prj note is stamped", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  const text = "- [ ] #task Ship\n\t- first";
+
+  const req = wrapEditor(text, { line: 1, ch: 4 });
+  plugin.applyVimOpenLine(req, "below");
+  fillPendingNote(req, plugin, "[ ] extra");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(req.getValue(), /\t- \[ \] extra/);
+  assert.equal(req.getValue().includes(NOTE_STAMP_LEAD), false);
+
+  const drawer = wrapEditor(text, { line: 1, ch: 4 });
+  plugin.applyVimOpenLine(drawer, "below");
+  fillPendingNote(drawer, plugin, "**Notes**");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(drawer.getValue(), /\t- \*\*Notes\*\*/);
+  assert.equal(drawer.getValue().includes(NOTE_STAMP_LEAD), false);
+
+  const prj = [
+    "---",
+    "type: \"[[project]]\"",
+    "---",
+    "- [ ] #task #prj Project ^prj",
+    "",
+    "## Tasks",
+    "- [ ] #task Row",
+    "",
+    "## Notes",
+    "",
+    "- existing",
+  ].join("\n");
+  const prjEditor = wrapEditor(prj, { line: 3, ch: 8 });
+  const prjView = Object.assign(new MarkdownView(), {
+    editor: prjEditor,
+    file: { path: "Daily.md" },
+  });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, prjEditor, prjView), true);
+  fillPendingNote(prjEditor, plugin, "Ping Alice");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), true);
+  assert.ok(prjEditor.getValue().includes(`- ${NOTE_STAMP_LEAD}Ping Alice`));
+});
+
+test("Ctrl+] keeps a stamp and Ctrl+Shift+] strips it on promote", () => {
+  const stamped = `\t- ${NOTE_STAMP_LEAD}Ping Alice`;
+  assert.equal(
+    rewriteTaskCheckboxMarker(stamped),
+    `\t- [ ] ${NOTE_STAMP_LEAD}Ping Alice`,
+  );
+  const rewrite = getPromoteLineToObsidianTaskRewrite(stamped, TODAY);
+  assert.equal(rewrite.lineText, `\t- [ ] #task Ping Alice [created::${TODAY}]`);
+  assert.ok(rewrite.edits.some((edit) => String(edit.text || "").includes("Ping Alice")));
+  assert.equal(String(rewrite.edits.map((edit) => edit.text).join("")).includes(NOTE_STAMP_LEAD), false);
+  assert.equal(
+    promoteLineToObsidianTask(`- ${NOTE_STAMP_LEAD}Ping Alice`, TODAY),
+    `- [ ] #task Ping Alice [created::${TODAY}]`,
+  );
+  assert.equal(
+    stampNoteText("Ping Alice", NOTE_STAMP, null),
+    `${NOTE_STAMP_LEAD}Ping Alice`,
+  );
+  assert.equal(stripNoteStamp(`${NOTE_STAMP_LEAD}Ping Alice`), "Ping Alice");
 });

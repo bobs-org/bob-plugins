@@ -428,7 +428,7 @@ function cleanTaskDisplayText(line) {
     .replace(BULLET_PROPERTY_TASKS_EMOJI_DATE_RE, "");
   const isRefTask =
     REF_AFTER_TASK_RE.test(body) || REF_TASK_BLOCK_ID_RE.test(String(line || ""));
-  body = stripTaskTag(body)
+  body = stripNoteStamp(stripTaskTag(body).replace(/^[ \t]+/, ""))
     .replace(/[ \t]+([,.;:!?])/g, "$1")
     .replace(/[ \t]{2,}/g, " ")
     .trim();

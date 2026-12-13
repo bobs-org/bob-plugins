@@ -1516,6 +1516,157 @@ function applyBlockedStatusRetirementToSourceText(sourceText, taskLine, todayDat
 
   return { text: nextText, removedDate: plan.removedDate };
 }
+// ---- src/021-note-stamp-twin.js ----
+// Shared note-stamp grammar (bob-note-stamp-twin-v1). Byte-identical copies
+// live in bob-navigation-hotkeys and block-id-prompt. Port of bob-cli
+// `src/native/note_stamp.rs`: dated notes carry the task-log minute as an
+// italic lead `*YYYY-MM-DD HH:MM* — body` (human) or
+// `*YYYY-MM-DD HH:MM · 🤖 NAME* — body` (agent). Readers drop only a
+// canonical lead; date-colon and malformed stamps stay.
+
+const NOTE_STAMP_EM_DASH_LEAD = " — ";
+const NOTE_STAMP_SIGNER_SEP = " · 🤖 ";
+
+function parseNoteStampCalendar(value) {
+  const text = String(value == null ? "" : value);
+  const length = text.length;
+  if (length !== 10 && length !== 16) return null;
+  if (text.charAt(4) !== "-" || text.charAt(7) !== "-") return null;
+  for (let index = 0; index < length; index += 1) {
+    if (index === 4 || index === 7) continue;
+    if (length === 16 && index === 10) {
+      if (text.charAt(index) !== " ") return null;
+      continue;
+    }
+    if (length === 16 && index === 13) {
+      if (text.charAt(index) !== ":") return null;
+      continue;
+    }
+    const code = text.charCodeAt(index);
+    if (code < 48 || code > 57) return null;
+  }
+  const year = Number(text.slice(0, 4));
+  const month = Number(text.slice(5, 7));
+  const day = Number(text.slice(8, 10));
+  if (month < 1 || month > 12) return null;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (day < 1 || day > monthDays[month - 1]) return null;
+  if (length === 16) {
+    const hour = Number(text.slice(11, 13));
+    const minute = Number(text.slice(14, 16));
+    if (hour > 23 || minute > 59) return null;
+    return { date: text.slice(0, 10), time: text.slice(11, 16) };
+  }
+  return { date: text.slice(0, 10), time: null };
+}
+
+function isNoteStampAgentName(value) {
+  const name = String(value == null ? "" : value).trim();
+  if (!name || name.length > 64) return false;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/.test(name)) return false;
+  return /[A-Za-z]/.test(name);
+}
+
+function classifyCanonicalNoteLead(text) {
+  const value = String(text == null ? "" : text);
+  if (value.charAt(0) !== "*") return null;
+  const rest = value.slice(1);
+  if (rest.length < 16) return null;
+  const stamp = rest.slice(0, 16);
+  const parsed = parseNoteStampCalendar(stamp);
+  if (!parsed || !parsed.time) return null;
+  const after = rest.slice(16);
+  if (after.startsWith(NOTE_STAMP_SIGNER_SEP)) {
+    const signed = after.slice(NOTE_STAMP_SIGNER_SEP.length);
+    const star = signed.indexOf("*");
+    if (star !== -1) {
+      const name = signed.slice(0, star);
+      const afterStar = signed.slice(star);
+      if (
+        isNoteStampAgentName(name) &&
+        afterStar.charAt(0) === "*" &&
+        afterStar.slice(1).startsWith(NOTE_STAMP_EM_DASH_LEAD)
+      ) {
+        const body = afterStar.slice(1 + NOTE_STAMP_EM_DASH_LEAD.length);
+        if (body.trim() !== "") {
+          return { kind: "canonical", signer: name };
+        }
+      }
+    }
+  }
+  if (after.charAt(0) === "*" && after.slice(1).startsWith(NOTE_STAMP_EM_DASH_LEAD)) {
+    const body = after.slice(1 + NOTE_STAMP_EM_DASH_LEAD.length);
+    if (body.trim() !== "") {
+      return { kind: "canonical", signer: null };
+    }
+  }
+  return null;
+}
+
+function classifyDateColonNoteLead(text) {
+  const value = String(text == null ? "" : text);
+  if (value.length >= 16) {
+    const parsed = parseNoteStampCalendar(value.slice(0, 16));
+    if (parsed && parsed.time && value.slice(16).startsWith(": ")) {
+      const body = value.slice(18);
+      if (body.trim() !== "") {
+        return {
+          kind: "date-colon",
+          date: parsed.date,
+          time: parsed.time,
+          body,
+        };
+      }
+    }
+  }
+  if (value.length >= 10) {
+    const parsed = parseNoteStampCalendar(value.slice(0, 10));
+    if (parsed && !parsed.time && value.slice(10).startsWith(": ")) {
+      const body = value.slice(12);
+      if (body.trim() !== "") {
+        return {
+          kind: "date-colon",
+          date: parsed.date,
+          time: null,
+          body,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function classifyNoteText(text) {
+  const canonical = classifyCanonicalNoteLead(text);
+  if (canonical) return canonical;
+  return classifyDateColonNoteLead(text);
+}
+
+function stampNoteText(text, minute, signer) {
+  const value = String(text == null ? "" : text);
+  const stamp = String(minute == null ? "" : minute);
+  const name = typeof signer === "string" && signer ? signer : null;
+  const lead = classifyNoteText(value);
+  if (lead && lead.kind === "canonical") return value;
+  if (lead && lead.kind === "date-colon") {
+    const time = lead.time || "00:00";
+    return name
+      ? `*${lead.date} ${time}${NOTE_STAMP_SIGNER_SEP}${name}*${NOTE_STAMP_EM_DASH_LEAD}${lead.body}`
+      : `*${lead.date} ${time}*${NOTE_STAMP_EM_DASH_LEAD}${lead.body}`;
+  }
+  return name
+    ? `*${stamp}${NOTE_STAMP_SIGNER_SEP}${name}*${NOTE_STAMP_EM_DASH_LEAD}${value}`
+    : `*${stamp}*${NOTE_STAMP_EM_DASH_LEAD}${value}`;
+}
+
+function stripNoteStamp(text) {
+  const value = String(text == null ? "" : text);
+  const lead = classifyNoteText(value);
+  if (!lead || lead.kind !== "canonical") return value;
+  const index = value.indexOf(NOTE_STAMP_EM_DASH_LEAD);
+  return index === -1 ? value : value.slice(index + NOTE_STAMP_EM_DASH_LEAD.length);
+}
 // ---- src/030-task-toggles.js ----
 function isOpenDoneTaskStatus(taskStatus) {
   return !!taskStatus && OPEN_DONE_TASK_SYMBOLS.has(taskStatus.symbol);
@@ -1822,13 +1973,14 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
 
   if (checkboxMatch) {
     const body = checkboxMatch[3] || "";
+    const stripped = stripNoteStamp(body);
     const markerEnd = line.length - body.length;
     const markerSpace = checkboxMatch[2] || "";
     const markerSpaceStart = markerEnd - markerSpace.length;
     const markerText = line.slice(0, markerSpaceStart);
     const markerSpaceText = " ";
     const taskTagText = hasTaskTag ? "" : `${TASKS_GLOBAL_FILTER} `;
-    nextLine = `${markerText}${markerSpaceText}${taskTagText}${body}`;
+    nextLine = `${markerText}${markerSpaceText}${taskTagText}${stripped}`;
     if (markerSpace !== markerSpaceText) {
       edits.push({
         start: markerSpaceStart,
@@ -1840,13 +1992,20 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
     if (!hasTaskTag) {
       edits.push({ start: markerEnd, end: markerEnd, text: taskTagText });
     }
+    if (stripped !== body) {
+      edits.push({ start: markerEnd, end: line.length, text: stripped });
+    }
   } else {
     const prefix = listMatch[1];
     const body = listMatch[2] || "";
+    const stripped = stripNoteStamp(body);
     const insertionText = `${EMPTY_TASK_CHECKBOX_MARKER}${hasTaskTag ? "" : `${TASKS_GLOBAL_FILTER} `}`;
     const insertionIndex = prefix.length;
-    nextLine = `${prefix}${insertionText}${body}`;
+    nextLine = `${prefix}${insertionText}${stripped}`;
     edits.push({ start: insertionIndex, end: insertionIndex, text: insertionText });
+    if (stripped !== body) {
+      edits.push({ start: insertionIndex, end: line.length, text: stripped });
+    }
   }
 
   if (!lineHasCreatedField(nextLine)) {
@@ -28621,12 +28780,16 @@ class TaskStatusCyclerOpenLineMixin {
     return taskReqDocument(contents).texts.length;
   }
 
-  replaceCodeMirrorTextMinimally(cm, nextText) {
+  replaceCodeMirrorTextMinimally(cm, nextText, origin) {
     if (!cm || typeof cm.replaceRange !== "function") return false;
     const current = this.getCodeMirrorContents(cm);
     const replacement = openLineHunkReplacement(current, String(nextText == null ? "" : nextText));
     if (!replacement) return false;
-    cm.replaceRange(replacement.text, replacement.from, replacement.to);
+    if (origin === undefined) {
+      cm.replaceRange(replacement.text, replacement.from, replacement.to);
+    } else {
+      cm.replaceRange(replacement.text, replacement.from, replacement.to, origin);
+    }
     return true;
   }
 
@@ -28642,15 +28805,16 @@ class TaskStatusCyclerOpenLineMixin {
       return true;
     }
     if (plan.kind !== "insert") return false;
-    const inserted = plan.lines.join("\n");
+    const ending = taskBlockDocumentLineEnding(this.getCodeMirrorContents(cm));
+    const inserted = plan.lines.join(ending);
     const lineCount = this.getCodeMirrorLineCount(cm);
     if (plan.insertBeforeLine >= lineCount) {
       const last = Math.max(lineCount - 1, 0);
       const lastText = typeof cm.getLine === "function" ? cm.getLine(last) || "" : "";
-      const finalEnding = plan.trailingNewline ? "\n" : "";
-      cm.replaceRange(`\n${inserted}${finalEnding}`, { line: last, ch: lastText.length });
+      const finalEnding = plan.trailingNewline ? ending : "";
+      cm.replaceRange(`${ending}${inserted}${finalEnding}`, { line: last, ch: lastText.length });
     } else {
-      cm.replaceRange(`${inserted}\n`, { line: plan.insertBeforeLine, ch: 0 });
+      cm.replaceRange(`${inserted}${ending}`, { line: plan.insertBeforeLine, ch: 0 });
     }
     if (typeof cm.setCursor === "function") {
       cm.setCursor(plan.cursorLine, plan.cursorCh);
@@ -28677,11 +28841,19 @@ class TaskStatusCyclerOpenLineMixin {
     this.disarmOpenLineScaffold();
     if (!plan || !plan.scaffold) return;
     if (plan.kind !== "insert" && plan.kind !== "replace") return;
+    const scaffold = Object.assign({}, plan.scaffold);
+    if (scaffold.kind === "note" && cm) {
+      const surroundings = openLineCaptureNoteStampSurroundings(
+        this.getCodeMirrorContents(cm),
+        scaffold.lineIndex,
+      );
+      if (surroundings) scaffold.surroundings = surroundings;
+    }
     this.openLineScaffold = {
       cm,
       editor: editor || cm,
       path: path || null,
-      scaffold: plan.scaffold,
+      scaffold,
       origin: origin && typeof origin.line === "number"
         ? { line: origin.line, ch: origin.ch || 0 }
         : null,
@@ -28763,6 +28935,22 @@ class TaskStatusCyclerOpenLineMixin {
       this.setCodeMirrorCursor(cm, next.line, ch);
       return true;
     }
+    if (pending.scaffold && pending.scaffold.kind === "note") {
+      const stamp = typeof this.getTaskLogStamp === "function"
+        ? this.getTaskLogStamp()
+        : "";
+      const liveCursor = typeof cm.getCursor === "function"
+        ? cm.getCursor()
+        : { line: 0, ch: 0 };
+      const stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
+        cursor: liveCursor,
+      });
+      if (!stamped) return false;
+      this.replaceCodeMirrorTextMinimally(cm, stamped.updated, "bob.noteStamp");
+      const ch = this.getCodeMirrorLineClampedCh(cm, stamped.cursorLine, stamped.cursorCh);
+      this.setCodeMirrorCursor(cm, stamped.cursorLine, ch);
+      return true;
+    }
     const editor = pending.editor && typeof pending.editor.getValue === "function"
       ? pending.editor
       : (typeof cm.getValue === "function" ? cm : null);
@@ -28836,6 +29024,14 @@ class TaskStatusCyclerOpenLineMixin {
     this.enterVimInsertMode(cm);
   }
 
+  finishOpenLineNoteScaffold() {
+    const pending = this.openLineScaffold;
+    if (!pending || !pending.scaffold || pending.scaffold.kind !== "note") {
+      return false;
+    }
+    return this.flushOpenLineScaffold("note-key");
+  }
+
   applyOpenNoteKey(cm, editor, planned) {
     if (
       !cm ||
@@ -28846,6 +29042,12 @@ class TaskStatusCyclerOpenLineMixin {
     ) {
       return false;
     }
+    if (!planned) this.finishOpenLineNoteScaffold();
+    const fromTask = Boolean(
+      this.openLineScaffold &&
+        this.openLineScaffold.scaffold &&
+        this.openLineScaffold.scaffold.kind === "task",
+    );
     const cursor = cm.getCursor();
     if (!cursor || typeof cursor.line !== "number") return false;
     const plan = planned || planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);
@@ -28865,6 +29067,9 @@ class TaskStatusCyclerOpenLineMixin {
       line: cursor.line,
       ch: cursor.ch || 0,
     });
+    if (fromTask && this.openLineScaffold && this.openLineScaffold.scaffold.kind === "note") {
+      this.openLineScaffold.scaffold.creationNote = true;
+    }
     const mode = typeof this.getCurrentVimMode === "function"
       ? this.getCurrentVimMode(cm)
       : "normal";
@@ -28888,6 +29093,7 @@ class TaskStatusCyclerOpenLineMixin {
     ) {
       return false;
     }
+    if (!checking) this.finishOpenLineNoteScaffold();
     const cursor = cm.getCursor();
     if (!cursor || !Number.isInteger(cursor.line)) return false;
     const plan = planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);
@@ -45516,6 +45722,136 @@ function openLinePrunedCursor(before, after, cursor, origin) {
   const last = Math.max(afterLines.length - 1, 0);
   return { line: Math.min(hunk.fromLine, last), ch: 0 };
 }
+
+const OPEN_LINE_NOTE_STAMP_GMAIL_URL_RE = /^https?:\/\/mail\.google\.com\/\S+$/i;
+
+function openLineCaptureNoteStampSurroundings(contents, lineIndex) {
+  const doc = taskReqDocument(contents);
+  if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= doc.texts.length) {
+    return null;
+  }
+  return {
+    prefix: doc.texts.slice(0, lineIndex),
+    suffix: doc.texts.slice(lineIndex + 1),
+    indent: taskReqLeadingWhitespace(doc.texts[lineIndex] || ""),
+  };
+}
+
+function openLineNoteStampCursorCh(oldLine, newLine, ch) {
+  const previous = String(oldLine || "");
+  const next = String(newLine || "");
+  let index = 0;
+  const limit = Math.min(previous.length, next.length);
+  while (index < limit && previous.charAt(index) === next.charAt(index)) {
+    index += 1;
+  }
+  const at = Math.max(0, Math.floor(Number(ch) || 0));
+  if (at >= index) return at + (next.length - previous.length);
+  return at;
+}
+
+function openLineNoteStampInProjectNotes(contents, lineIndex) {
+  const drawer = typeof taskBlockProjectNotesDrawer === "function"
+    ? taskBlockProjectNotesDrawer(contents)
+    : null;
+  if (!drawer || lineIndex <= drawer.lineIndex) return false;
+  const doc = taskReqDocument(contents);
+  const span = doc.spans[lineIndex];
+  if (!span || span.start >= drawer.blockEnd) return false;
+  return taskReqListItemBody(doc.texts[lineIndex] || "") !== null;
+}
+
+function openLineNoteStampLineEligible(contents, lineIndex, indent) {
+  const doc = taskReqDocument(contents);
+  if (lineIndex < 0 || lineIndex >= doc.texts.length) return false;
+  const line = doc.texts[lineIndex] || "";
+  if (taskReqLeadingWhitespace(line) !== indent) return false;
+  if (typeof TASK_CHECKBOX_MARKER_RE !== "undefined" && TASK_CHECKBOX_MARKER_RE.test(line)) {
+    return false;
+  }
+  const classified = openLineClassify(contents, lineIndex);
+  const inProjectNotes = openLineNoteStampInProjectNotes(contents, lineIndex);
+  if (classified.kind !== "note" && !inProjectNotes) return false;
+  const body = taskReqListItemBody(line);
+  if (body === null || taskReqTrim(body) === "") return false;
+  if (taskReqIsGmailWireBullet(line)) return false;
+  if (OPEN_LINE_NOTE_STAMP_GMAIL_URL_RE.test(taskReqTrim(body))) return false;
+  const lead = classifyNoteText(body);
+  if (lead && lead.kind === "canonical") return false;
+  const parentIndex = taskReqDocParent(doc, lineIndex);
+  if (parentIndex !== null) {
+    const parentKind = openLineClassify(contents, parentIndex).kind;
+    if (parentKind === "note") return false;
+    if (
+      parentKind === "item" &&
+      !(typeof TASK_CHECKBOX_MARKER_RE !== "undefined" &&
+        TASK_CHECKBOX_MARKER_RE.test(doc.texts[parentIndex] || ""))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function openLineStampOneNoteLine(line, stamp) {
+  const match = String(line || "").match(LIST_ITEM_MARKER_RE);
+  if (!match) return null;
+  const prefix = match[1];
+  const body = match[2] || "";
+  const stamped = stampNoteText(body, stamp, null);
+  if (stamped === body) return null;
+  return `${prefix}${stamped}`;
+}
+
+function planOpenLineNoteStamp(contents, scaffold, stamp, options) {
+  if (!scaffold || scaffold.kind !== "note" || scaffold.creationNote) return null;
+  const surroundings = scaffold.surroundings;
+  if (!surroundings || !Array.isArray(surroundings.prefix) || !Array.isArray(surroundings.suffix)) {
+    return null;
+  }
+  const stampText = String(stamp == null ? "" : stamp);
+  if (!parseNoteStampCalendar(stampText) || !parseNoteStampCalendar(stampText).time) {
+    return null;
+  }
+  const doc = taskReqDocument(contents);
+  const prefix = surroundings.prefix;
+  const suffix = surroundings.suffix;
+  if (doc.texts.length < prefix.length + suffix.length) return null;
+  for (let index = 0; index < prefix.length; index += 1) {
+    if (doc.texts[index] !== prefix[index]) return null;
+  }
+  const suffixStart = doc.texts.length - suffix.length;
+  for (let index = 0; index < suffix.length; index += 1) {
+    if (doc.texts[suffixStart + index] !== suffix[index]) return null;
+  }
+  const middleStart = prefix.length;
+  const middleEnd = suffixStart;
+  if (middleStart >= middleEnd) return null;
+  const indent = surroundings.indent;
+  const next = doc.texts.slice();
+  let wrote = false;
+  const cursor = options && options.cursor ? options.cursor : { line: 0, ch: 0 };
+  let cursorCh = cursor && typeof cursor.ch === "number" ? cursor.ch : 0;
+  const cursorLine = cursor && typeof cursor.line === "number" ? cursor.line : 0;
+  for (let index = middleStart; index < middleEnd; index += 1) {
+    if (!openLineNoteStampLineEligible(contents, index, indent)) continue;
+    const stamped = openLineStampOneNoteLine(next[index], stampText);
+    if (!stamped) continue;
+    if (cursorLine === index) {
+      cursorCh = openLineNoteStampCursorCh(next[index], stamped, cursorCh);
+    }
+    next[index] = stamped;
+    wrote = true;
+  }
+  if (!wrote) return null;
+  const updated = openLineJoin(contents, next);
+  const clamped = openLineClampCursor(updated, { line: cursorLine, ch: cursorCh });
+  return {
+    updated,
+    cursorLine: clamped.line,
+    cursorCh: clamped.ch,
+  };
+}
 // ---- src/199d-open-note-key-plan.js ----
 // Ctrl+Shift+O note-key planner (bob-cli-q4.12 follow-up). Pure: no Obsidian,
 // no clock, no `this`. Headlines and managed lines use the task note home;
@@ -46692,7 +47028,14 @@ module.exports.helpers = {
   getLineIndentation,
   getOpenLineBelowPrefix,
   getChildBulletOpenLinePrefix,
+  classifyNoteText,
+  stampNoteText,
+  stripNoteStamp,
+  parseNoteStampCalendar,
+  isNoteStampAgentName,
   planOpenLine,
+  planOpenLineNoteStamp,
+  openLineCaptureNoteStampSurroundings,
   applyOpenLinePlanToLines,
   pruneOpenLineScaffold,
   openLineTextHunk,
@@ -46769,6 +47112,7 @@ module.exports.helpers = {
   parseTranscludedBlockTarget,
   normalizeVimRepeat,
   gapNoteCloseLedgerApi,
+  getPromoteLineToObsidianTaskRewrite,
   promoteLineToObsidianTask,
   removeCancelledField,
   addOrReplaceCancelledField,

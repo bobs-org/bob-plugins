@@ -149,6 +149,7 @@ function promptBlockIdCleanHeadline(rawLine) {
     return null;
   }
   let text = body.replace(/[ \t]+\^[A-Za-z0-9-]+[ \t]*$/, "");
+  text = stripNoteStamp(text);
   text = text.replace(/[ \t]*\[[^\[\]\n]+::[^\]\n]*\]/g, " ");
   text = text.replace(
     /[ \t]*(?:[\u2600-\u27BF]|\uD83C[\uD000-\uDFFF]|\uD83D[\uD000-\uDFFF]|\uD83E[\uD000-\uDFFF])\s*\d{4}-\d{2}-\d{2}/g,
@@ -173,7 +174,7 @@ function promptBlockIdCleanHeadline(rawLine) {
     lastIndex = tagStart + 1 + tagMatch[2].length;
   }
   result += text.slice(lastIndex);
-  text = result;
+  text = stripNoteStamp(result.replace(/^[ \t]+/, ""));
 
   text = text
     .replace(/[ \t]+([,.;:!?])/g, "$1")

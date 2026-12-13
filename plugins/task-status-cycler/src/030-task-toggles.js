@@ -303,13 +303,14 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
 
   if (checkboxMatch) {
     const body = checkboxMatch[3] || "";
+    const stripped = stripNoteStamp(body);
     const markerEnd = line.length - body.length;
     const markerSpace = checkboxMatch[2] || "";
     const markerSpaceStart = markerEnd - markerSpace.length;
     const markerText = line.slice(0, markerSpaceStart);
     const markerSpaceText = " ";
     const taskTagText = hasTaskTag ? "" : `${TASKS_GLOBAL_FILTER} `;
-    nextLine = `${markerText}${markerSpaceText}${taskTagText}${body}`;
+    nextLine = `${markerText}${markerSpaceText}${taskTagText}${stripped}`;
     if (markerSpace !== markerSpaceText) {
       edits.push({
         start: markerSpaceStart,
@@ -321,13 +322,20 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
     if (!hasTaskTag) {
       edits.push({ start: markerEnd, end: markerEnd, text: taskTagText });
     }
+    if (stripped !== body) {
+      edits.push({ start: markerEnd, end: line.length, text: stripped });
+    }
   } else {
     const prefix = listMatch[1];
     const body = listMatch[2] || "";
+    const stripped = stripNoteStamp(body);
     const insertionText = `${EMPTY_TASK_CHECKBOX_MARKER}${hasTaskTag ? "" : `${TASKS_GLOBAL_FILTER} `}`;
     const insertionIndex = prefix.length;
-    nextLine = `${prefix}${insertionText}${body}`;
+    nextLine = `${prefix}${insertionText}${stripped}`;
     edits.push({ start: insertionIndex, end: insertionIndex, text: insertionText });
+    if (stripped !== body) {
+      edits.push({ start: insertionIndex, end: line.length, text: stripped });
+    }
   }
 
   if (!lineHasCreatedField(nextLine)) {

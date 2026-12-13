@@ -256,7 +256,7 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
       end,
       indent: taskSplitIndentOf(stripped[node.lineIndex]),
       rawBody: taskSplitReqRawBody(stripped[node.lineIndex]),
-      title: node.text,
+      title: stripNoteStamp(node.text),
       childLines,
       drawerTitle: null,
       parent:
@@ -480,6 +480,7 @@ function taskSplitValidateCandidates(candidates, selected) {
       continue;
     }
     const parsed = taskSplitParseBullet(item.rawBody);
+    const title = stripNoteStamp(taskSplitWithoutTrailingId(parsed.title));
     if (item.rawBody.includes("#task")) {
       return taskSplitError(
         "split_already_task",
@@ -492,13 +493,13 @@ function taskSplitValidateCandidates(candidates, selected) {
         "Checked box — split an unchecked note instead",
       );
     }
-    if (parsed.title.trim() === "") {
+    if (title.trim() === "") {
       return taskSplitError(
         "split_not_splittable",
         "Bullet has no text to split",
       );
     }
-    if (taskSplitIsStub(parsed.title)) {
+    if (taskSplitIsStub(title)) {
       return taskSplitError(
         "split_stub",
         "Stub only links a task — split a note with its own text instead",

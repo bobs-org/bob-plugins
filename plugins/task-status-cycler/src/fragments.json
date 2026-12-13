@@ -3,6 +3,7 @@
   "010-core.js",
   "011-shared-config-snapshot-twin.js",
   "020-schedule-and-logs.js",
+  "021-note-stamp-twin.js",
   "030-task-toggles.js",
   "040-sections.js",
   "050-picker-and-links.js",

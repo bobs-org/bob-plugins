@@ -1,0 +1,119 @@
+// Shared note-stamp twin and contract fixture checks.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { helpers: cycler } = require("./task-status-cycler-harness.cjs");
+const { helpers: nav } = require("./navigation-hotkeys-harness.cjs");
+const { helpers: blockId } = require("./block-id-prompt-harness.cjs");
+
+const ROOT = path.join(__dirname, "..");
+const PLUGINS = path.join(ROOT, "plugins");
+const CANONICAL_DIR = path.join(__dirname, "..", "..", "..", "..", "..", "tests", "fixtures", "note_stamp");
+const PLUGINS_UNDER_TEST = [
+  {
+    id: "task-status-cycler",
+    fragment: "021-note-stamp-twin.js",
+    before: "030-task-toggles.js",
+    exports: "210-exports.js",
+    helpers: cycler,
+  },
+  {
+    id: "bob-navigation-hotkeys",
+    fragment: "014-note-stamp-twin.js",
+    before: "015-prompt-block-id-naming.js",
+    exports: "700-exports.js",
+    helpers: nav,
+  },
+  {
+    id: "block-id-prompt",
+    fragment: "014-note-stamp-twin.js",
+    before: "015-prompt-block-id-naming.js",
+    exports: "170-exports.js",
+    helpers: blockId,
+  },
+];
+const STAMP_FILES = ["README.md", "vectors.json"];
+const fragmentPath = (plugin, file) => path.join(PLUGINS, plugin, "src", file);
+const manifestOf = (plugin) => JSON.parse(fs.readFileSync(fragmentPath(plugin, "fragments.json"), "utf8"));
+const stampFixtureDir = (plugin) => path.join(PLUGINS, plugin, "scripts", "fixtures", "note_stamp");
+const CYCLER_STAMP_DIR = stampFixtureDir("task-status-cycler");
+
+test("three source fragments, manifests, bundles, fixtures, and exports stay in sync", () => {
+  const canonical = fs.readFileSync(fragmentPath("task-status-cycler", PLUGINS_UNDER_TEST[0].fragment));
+  for (const entry of PLUGINS_UNDER_TEST) {
+    const manifest = manifestOf(entry.id);
+    const twinAt = manifest.indexOf(entry.fragment);
+    assert.notEqual(twinAt, -1, `${entry.id} lists its note-stamp twin`);
+    assert.ok(twinAt < manifest.indexOf(entry.before), `${entry.id} loads the twin before its readers`);
+    assert.ok(manifest.indexOf(entry.exports) > twinAt, `${entry.id} exports the twin after it is defined`);
+    assert.ok(
+      fs.readFileSync(fragmentPath(entry.id, entry.fragment)).equals(canonical),
+      `${entry.id} source matches the cycler byte for byte`,
+    );
+    const source = fs.readFileSync(fragmentPath(entry.id, entry.fragment), "utf8");
+    const bundle = fs.readFileSync(path.join(PLUGINS, entry.id, "main.js"), "utf8");
+    assert.match(source, /bob-note-stamp-twin-v1/);
+    assert.ok(
+      bundle.includes(`// ---- src/${entry.fragment} ----\n${source}`),
+      `${entry.id} bundle contains its built twin`,
+    );
+    for (const helper of ["stampNoteText", "stripNoteStamp", "classifyNoteText", "parseNoteStampCalendar", "isNoteStampAgentName"]) {
+      assert.equal(typeof entry.helpers[helper], "function", `${entry.id} exports ${helper}`);
+    }
+    const copiedFixtureDir = stampFixtureDir(entry.id);
+    for (const name of STAMP_FILES) {
+      assert.ok(
+        fs.readFileSync(path.join(copiedFixtureDir, name)).equals(fs.readFileSync(path.join(CYCLER_STAMP_DIR, name))),
+        `${entry.id} ${name} matches the cycler's copy`,
+      );
+    }
+  }
+});
+
+test("cycler note-stamp fixtures match bob-cli when the bob-cli checkout is present", (t) => {
+  if (!fs.existsSync(CANONICAL_DIR)) {
+    t.diagnostic("bob-cli fixtures are not beside this checkout; only the cross-repository comparison is unavailable");
+    return;
+  }
+  for (const name of STAMP_FILES) {
+    assert.ok(
+      fs.readFileSync(path.join(CYCLER_STAMP_DIR, name)).equals(fs.readFileSync(path.join(CANONICAL_DIR, name))),
+      `${name} matches bob-cli's canonical fixture`,
+    );
+  }
+});
+
+const vectors = JSON.parse(fs.readFileSync(path.join(CYCLER_STAMP_DIR, "vectors.json"), "utf8"));
+for (const entry of PLUGINS_UNDER_TEST) {
+  test(`${entry.id} bundle runs NS stamp and strip vectors`, () => {
+    const defaultMinute = vectors.minute;
+    for (const vector of vectors.cases) {
+      if (vector.op === "stamp") {
+        assert.equal(
+          entry.helpers.stampNoteText(vector.input, vector.minute || defaultMinute, vector.signer || null),
+          vector.expect,
+          vector.id,
+        );
+      } else if (vector.op === "strip") {
+        assert.equal(entry.helpers.stripNoteStamp(vector.input), vector.expect, vector.id);
+      } else {
+        assert.fail(`${vector.id}: unknown op ${vector.op}`);
+      }
+    }
+    assert.deepEqual(entry.helpers.parseNoteStampCalendar("2024-02-29"), {
+      date: "2024-02-29",
+      time: null,
+    });
+    assert.deepEqual(entry.helpers.parseNoteStampCalendar("2024-02-29 12:00"), {
+      date: "2024-02-29",
+      time: "12:00",
+    });
+    assert.equal(entry.helpers.parseNoteStampCalendar("2025-02-29"), null);
+    assert.equal(entry.helpers.parseNoteStampCalendar("2025-02-29 12:00"), null);
+    assert.equal(entry.helpers.parseNoteStampCalendar("2025-02-30 18:30"), null);
+    assert.equal(entry.helpers.isNoteStampAgentName("research.91.grk"), true);
+    assert.equal(entry.helpers.isNoteStampAgentName("1"), false);
+    assert.equal(entry.helpers.isNoteStampAgentName("a".repeat(65)), false);
+  });
+}

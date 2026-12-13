@@ -901,3 +901,19 @@ test("always-prompt promotions keep reuse, duplicates, cleanup, CRLF, and cancel
   assert.match(notices.at(-1), /no longer available/i);
 });
 
+test("promoting a stamped note drops the canonical lead from the task body", () => {
+  const stamped = "- *2026-12-13 15:02* — Ping Alice";
+  const rewrite = helpers.getPromoteLineToObsidianTaskRewrite(stamped, "2026-12-13");
+  assert.equal(rewrite.lineText, "- [ ] #task Ping Alice [created::2026-12-13]");
+  assert.ok(rewrite.edits.some((edit) => edit.text === "Ping Alice"));
+  assert.equal(rewrite.edits[0].text, "[ ] #task ");
+  assert.equal(
+    helpers.promoteLineToObsidianTask("- *2026-12-13 15:02 · 🤖 x.y.z* — Ping Alice", "2026-12-13"),
+    "- [ ] #task Ping Alice [created::2026-12-13]",
+  );
+  assert.equal(
+    helpers.promoteLineToObsidianTask("- Ping Alice", "2026-12-13"),
+    "- [ ] #task Ping Alice [created::2026-12-13]",
+  );
+});
+

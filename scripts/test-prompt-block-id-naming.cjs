@@ -91,6 +91,14 @@ test("note bullets suggest the same ID in both copies and never lose task naming
     bid.promptBlockIdCleanHeadline(line),
     "Try mergiraf for merge conflicts",
   );
+  const stamped = "- *2026-12-13 15:02* — Ping Alice";
+  assert.equal(bid.promptBlockIdCleanHeadline(stamped), "Ping Alice");
+  assert.equal(nav.promptBlockIdCleanHeadline(stamped), "Ping Alice");
+  assert.equal(bid.suggestPromptBlockId(stamped, "", {}), "ping-alice");
+  assert.equal(nav.suggestPromptBlockId(stamped, "", {}), "ping-alice");
+  const signed = "- *2026-12-13 15:02 · 🤖 research.91.grk* — Ping Alice";
+  assert.equal(bid.suggestPromptBlockId(signed, "", {}), "ping-alice");
+  assert.equal(nav.suggestPromptBlockId(signed, "", {}), "ping-alice");
   // A task line keeps `task` as its fallback; only plain bullets say `note`.
   assert.equal(bid.suggestPromptBlockId("- [ ] #task the and of", "", {}), "task");
   assert.equal(bid.suggestPromptBlockId("- the and of", "", {}), "note");

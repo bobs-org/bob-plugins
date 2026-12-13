@@ -33,12 +33,16 @@ class TaskStatusCyclerOpenLineMixin {
     return taskReqDocument(contents).texts.length;
   }
 
-  replaceCodeMirrorTextMinimally(cm, nextText) {
+  replaceCodeMirrorTextMinimally(cm, nextText, origin) {
     if (!cm || typeof cm.replaceRange !== "function") return false;
     const current = this.getCodeMirrorContents(cm);
     const replacement = openLineHunkReplacement(current, String(nextText == null ? "" : nextText));
     if (!replacement) return false;
-    cm.replaceRange(replacement.text, replacement.from, replacement.to);
+    if (origin === undefined) {
+      cm.replaceRange(replacement.text, replacement.from, replacement.to);
+    } else {
+      cm.replaceRange(replacement.text, replacement.from, replacement.to, origin);
+    }
     return true;
   }
 
@@ -54,15 +58,16 @@ class TaskStatusCyclerOpenLineMixin {
       return true;
     }
     if (plan.kind !== "insert") return false;
-    const inserted = plan.lines.join("\n");
+    const ending = taskBlockDocumentLineEnding(this.getCodeMirrorContents(cm));
+    const inserted = plan.lines.join(ending);
     const lineCount = this.getCodeMirrorLineCount(cm);
     if (plan.insertBeforeLine >= lineCount) {
       const last = Math.max(lineCount - 1, 0);
       const lastText = typeof cm.getLine === "function" ? cm.getLine(last) || "" : "";
-      const finalEnding = plan.trailingNewline ? "\n" : "";
-      cm.replaceRange(`\n${inserted}${finalEnding}`, { line: last, ch: lastText.length });
+      const finalEnding = plan.trailingNewline ? ending : "";
+      cm.replaceRange(`${ending}${inserted}${finalEnding}`, { line: last, ch: lastText.length });
     } else {
-      cm.replaceRange(`${inserted}\n`, { line: plan.insertBeforeLine, ch: 0 });
+      cm.replaceRange(`${inserted}${ending}`, { line: plan.insertBeforeLine, ch: 0 });
     }
     if (typeof cm.setCursor === "function") {
       cm.setCursor(plan.cursorLine, plan.cursorCh);
@@ -89,11 +94,19 @@ class TaskStatusCyclerOpenLineMixin {
     this.disarmOpenLineScaffold();
     if (!plan || !plan.scaffold) return;
     if (plan.kind !== "insert" && plan.kind !== "replace") return;
+    const scaffold = Object.assign({}, plan.scaffold);
+    if (scaffold.kind === "note" && cm) {
+      const surroundings = openLineCaptureNoteStampSurroundings(
+        this.getCodeMirrorContents(cm),
+        scaffold.lineIndex,
+      );
+      if (surroundings) scaffold.surroundings = surroundings;
+    }
     this.openLineScaffold = {
       cm,
       editor: editor || cm,
       path: path || null,
-      scaffold: plan.scaffold,
+      scaffold,
       origin: origin && typeof origin.line === "number"
         ? { line: origin.line, ch: origin.ch || 0 }
         : null,
@@ -175,6 +188,22 @@ class TaskStatusCyclerOpenLineMixin {
       this.setCodeMirrorCursor(cm, next.line, ch);
       return true;
     }
+    if (pending.scaffold && pending.scaffold.kind === "note") {
+      const stamp = typeof this.getTaskLogStamp === "function"
+        ? this.getTaskLogStamp()
+        : "";
+      const liveCursor = typeof cm.getCursor === "function"
+        ? cm.getCursor()
+        : { line: 0, ch: 0 };
+      const stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
+        cursor: liveCursor,
+      });
+      if (!stamped) return false;
+      this.replaceCodeMirrorTextMinimally(cm, stamped.updated, "bob.noteStamp");
+      const ch = this.getCodeMirrorLineClampedCh(cm, stamped.cursorLine, stamped.cursorCh);
+      this.setCodeMirrorCursor(cm, stamped.cursorLine, ch);
+      return true;
+    }
     const editor = pending.editor && typeof pending.editor.getValue === "function"
       ? pending.editor
       : (typeof cm.getValue === "function" ? cm : null);
@@ -248,6 +277,14 @@ class TaskStatusCyclerOpenLineMixin {
     this.enterVimInsertMode(cm);
   }
 
+  finishOpenLineNoteScaffold() {
+    const pending = this.openLineScaffold;
+    if (!pending || !pending.scaffold || pending.scaffold.kind !== "note") {
+      return false;
+    }
+    return this.flushOpenLineScaffold("note-key");
+  }
+
   applyOpenNoteKey(cm, editor, planned) {
     if (
       !cm ||
@@ -258,6 +295,12 @@ class TaskStatusCyclerOpenLineMixin {
     ) {
       return false;
     }
+    if (!planned) this.finishOpenLineNoteScaffold();
+    const fromTask = Boolean(
+      this.openLineScaffold &&
+        this.openLineScaffold.scaffold &&
+        this.openLineScaffold.scaffold.kind === "task",
+    );
     const cursor = cm.getCursor();
     if (!cursor || typeof cursor.line !== "number") return false;
     const plan = planned || planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);
@@ -277,6 +320,9 @@ class TaskStatusCyclerOpenLineMixin {
       line: cursor.line,
       ch: cursor.ch || 0,
     });
+    if (fromTask && this.openLineScaffold && this.openLineScaffold.scaffold.kind === "note") {
+      this.openLineScaffold.scaffold.creationNote = true;
+    }
     const mode = typeof this.getCurrentVimMode === "function"
       ? this.getCurrentVimMode(cm)
       : "normal";
@@ -300,6 +346,7 @@ class TaskStatusCyclerOpenLineMixin {
     ) {
       return false;
     }
+    if (!checking) this.finishOpenLineNoteScaffold();
     const cursor = cm.getCursor();
     if (!cursor || !Number.isInteger(cursor.line)) return false;
     const plan = planOpenNoteKey(this.getCodeMirrorContents(cm), cursor.line);

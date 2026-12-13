@@ -781,3 +781,133 @@ function openLinePrunedCursor(before, after, cursor, origin) {
   const last = Math.max(afterLines.length - 1, 0);
   return { line: Math.min(hunk.fromLine, last), ch: 0 };
 }
+
+const OPEN_LINE_NOTE_STAMP_GMAIL_URL_RE = /^https?:\/\/mail\.google\.com\/\S+$/i;
+
+function openLineCaptureNoteStampSurroundings(contents, lineIndex) {
+  const doc = taskReqDocument(contents);
+  if (!Number.isInteger(lineIndex) || lineIndex < 0 || lineIndex >= doc.texts.length) {
+    return null;
+  }
+  return {
+    prefix: doc.texts.slice(0, lineIndex),
+    suffix: doc.texts.slice(lineIndex + 1),
+    indent: taskReqLeadingWhitespace(doc.texts[lineIndex] || ""),
+  };
+}
+
+function openLineNoteStampCursorCh(oldLine, newLine, ch) {
+  const previous = String(oldLine || "");
+  const next = String(newLine || "");
+  let index = 0;
+  const limit = Math.min(previous.length, next.length);
+  while (index < limit && previous.charAt(index) === next.charAt(index)) {
+    index += 1;
+  }
+  const at = Math.max(0, Math.floor(Number(ch) || 0));
+  if (at >= index) return at + (next.length - previous.length);
+  return at;
+}
+
+function openLineNoteStampInProjectNotes(contents, lineIndex) {
+  const drawer = typeof taskBlockProjectNotesDrawer === "function"
+    ? taskBlockProjectNotesDrawer(contents)
+    : null;
+  if (!drawer || lineIndex <= drawer.lineIndex) return false;
+  const doc = taskReqDocument(contents);
+  const span = doc.spans[lineIndex];
+  if (!span || span.start >= drawer.blockEnd) return false;
+  return taskReqListItemBody(doc.texts[lineIndex] || "") !== null;
+}
+
+function openLineNoteStampLineEligible(contents, lineIndex, indent) {
+  const doc = taskReqDocument(contents);
+  if (lineIndex < 0 || lineIndex >= doc.texts.length) return false;
+  const line = doc.texts[lineIndex] || "";
+  if (taskReqLeadingWhitespace(line) !== indent) return false;
+  if (typeof TASK_CHECKBOX_MARKER_RE !== "undefined" && TASK_CHECKBOX_MARKER_RE.test(line)) {
+    return false;
+  }
+  const classified = openLineClassify(contents, lineIndex);
+  const inProjectNotes = openLineNoteStampInProjectNotes(contents, lineIndex);
+  if (classified.kind !== "note" && !inProjectNotes) return false;
+  const body = taskReqListItemBody(line);
+  if (body === null || taskReqTrim(body) === "") return false;
+  if (taskReqIsGmailWireBullet(line)) return false;
+  if (OPEN_LINE_NOTE_STAMP_GMAIL_URL_RE.test(taskReqTrim(body))) return false;
+  const lead = classifyNoteText(body);
+  if (lead && lead.kind === "canonical") return false;
+  const parentIndex = taskReqDocParent(doc, lineIndex);
+  if (parentIndex !== null) {
+    const parentKind = openLineClassify(contents, parentIndex).kind;
+    if (parentKind === "note") return false;
+    if (
+      parentKind === "item" &&
+      !(typeof TASK_CHECKBOX_MARKER_RE !== "undefined" &&
+        TASK_CHECKBOX_MARKER_RE.test(doc.texts[parentIndex] || ""))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function openLineStampOneNoteLine(line, stamp) {
+  const match = String(line || "").match(LIST_ITEM_MARKER_RE);
+  if (!match) return null;
+  const prefix = match[1];
+  const body = match[2] || "";
+  const stamped = stampNoteText(body, stamp, null);
+  if (stamped === body) return null;
+  return `${prefix}${stamped}`;
+}
+
+function planOpenLineNoteStamp(contents, scaffold, stamp, options) {
+  if (!scaffold || scaffold.kind !== "note" || scaffold.creationNote) return null;
+  const surroundings = scaffold.surroundings;
+  if (!surroundings || !Array.isArray(surroundings.prefix) || !Array.isArray(surroundings.suffix)) {
+    return null;
+  }
+  const stampText = String(stamp == null ? "" : stamp);
+  if (!parseNoteStampCalendar(stampText) || !parseNoteStampCalendar(stampText).time) {
+    return null;
+  }
+  const doc = taskReqDocument(contents);
+  const prefix = surroundings.prefix;
+  const suffix = surroundings.suffix;
+  if (doc.texts.length < prefix.length + suffix.length) return null;
+  for (let index = 0; index < prefix.length; index += 1) {
+    if (doc.texts[index] !== prefix[index]) return null;
+  }
+  const suffixStart = doc.texts.length - suffix.length;
+  for (let index = 0; index < suffix.length; index += 1) {
+    if (doc.texts[suffixStart + index] !== suffix[index]) return null;
+  }
+  const middleStart = prefix.length;
+  const middleEnd = suffixStart;
+  if (middleStart >= middleEnd) return null;
+  const indent = surroundings.indent;
+  const next = doc.texts.slice();
+  let wrote = false;
+  const cursor = options && options.cursor ? options.cursor : { line: 0, ch: 0 };
+  let cursorCh = cursor && typeof cursor.ch === "number" ? cursor.ch : 0;
+  const cursorLine = cursor && typeof cursor.line === "number" ? cursor.line : 0;
+  for (let index = middleStart; index < middleEnd; index += 1) {
+    if (!openLineNoteStampLineEligible(contents, index, indent)) continue;
+    const stamped = openLineStampOneNoteLine(next[index], stampText);
+    if (!stamped) continue;
+    if (cursorLine === index) {
+      cursorCh = openLineNoteStampCursorCh(next[index], stamped, cursorCh);
+    }
+    next[index] = stamped;
+    wrote = true;
+  }
+  if (!wrote) return null;
+  const updated = openLineJoin(contents, next);
+  const clamped = openLineClampCursor(updated, { line: cursorLine, ch: cursorCh });
+  return {
+    updated,
+    cursorLine: clamped.line,
+    cursorCh: clamped.ch,
+  };
+}

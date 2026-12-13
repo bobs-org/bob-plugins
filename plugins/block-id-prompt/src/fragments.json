@@ -1,6 +1,7 @@
 [
   "005-done-archive-path.js",
   "010-core.js",
+  "014-note-stamp-twin.js",
   "015-prompt-block-id-naming.js",
   "020-markers-and-references.js",
   "022-task-wikilink-token.js",

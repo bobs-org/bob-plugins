@@ -16,12 +16,15 @@ aware, so it can be accepted immediately or replaced by typing.
 
 A plain note bullet gets a suggestion too, such as a note in a notebook. The
 bullet's `[created::DATE]` stamp and any other inline field are ignored, so
-only the note's own words name it.
+only the note's own words name it. A canonical note-stamp lead
+(`*YYYY-MM-DD HH:MM* — `, signed or not) is dropped the same way; see the
+[capture note-stamp grammar](https://bobs-org.github.io/capture/).
 
 | Note bullet | Suggested ID |
 | --- | --- |
 | `- Try mergiraf for merge conflicts [created::2026-11-09]` | `try-mergiraf-merge` |
 | ``- Use `<C-x><C-e>` to edit the command [created::2026-11-09]`` | `c-x-c-e` |
+| `- *2026-12-13 15:02* — Ping Alice` | `ping-alice` |
 | `- the and of` | `note` |
 
 A bullet with no usable words falls back to `note` (a task falls back to

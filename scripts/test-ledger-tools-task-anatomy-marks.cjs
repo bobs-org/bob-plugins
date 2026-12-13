@@ -228,6 +228,31 @@ test("every link and wire glyph is in the 16×16 stroke family", () => {
   }
 });
 
+test("log typography stays one step below drawers in both views", () => {
+  for (const [name, value] of Object.entries({
+    "--bob-anatomy-log-label-size": "0.76em",
+    "--bob-anatomy-log-label-weight": "500",
+    "--bob-anatomy-log-label-tracking": "0.06em",
+    "--bob-anatomy-log-label-rise": "0.08em",
+    "--bob-anatomy-log-glyph-size": "0.8em 0.8em",
+    "--bob-anatomy-ink-log-text": "var(--text-muted)",
+  })) assert.ok(STYLES.includes(name + ": " + value + ";"), name + " value");
+
+  assert.match(STYLES, /\[data-bob-anatomy-role\] \{\n  --bob-anatomy-owner-fade: 1;\n  --bob-anatomy-mask-size: contain;/, "every role resets its marker mask size");
+  assert.match(STYLES, /\[data-bob-anatomy-role="log-header"\] \{\n  --bob-anatomy-ink: var\(--bob-anatomy-ink-log-header\);\n  --bob-anatomy-opacity: var\(--bob-anatomy-opacity-log-header\);\n  --bob-anatomy-mask-size: var\(--bob-anatomy-log-glyph-size\);/, "log headers set the smaller mask size");
+  assert.equal((STYLES.match(/center \/ var\(--bob-anatomy-mask-size, contain\) no-repeat/g) || []).length, 4, "both views size both mask declarations");
+  assert.match(STYLES, /\.cm-line\[data-bob-anatomy-role="log-header"\] \.cm-strong \{[^}]*font-size: var\(--bob-anatomy-log-label-size\);[^}]*font-weight: var\(--bob-anatomy-log-label-weight\);[^}]*letter-spacing: var\(--bob-anatomy-log-label-tracking\);[^}]*vertical-align: var\(--bob-anatomy-log-label-rise\);/s, "Live Preview uses all archive-label values");
+  assert.match(STYLES, /li\[data-bob-anatomy-role="log-header"\] >[^{}]*strong \{[^}]*font-size: var\(--bob-anatomy-log-label-size\);[^}]*font-weight: var\(--bob-anatomy-log-label-weight\);[^}]*letter-spacing: var\(--bob-anatomy-log-label-tracking\);[^}]*vertical-align: var\(--bob-anatomy-log-label-rise\);/s, "Reading view uses all archive-label values");
+  assert.equal((STYLES.match(/font-size: var\(--bob-anatomy-log-label-size\);\n  vertical-align: var\(--bob-anatomy-log-label-rise\);/g) || []).length, 2, "folded counts match the archive-label size and rise in both views");
+  assert.match(STYLES, /\.cm-line\[data-bob-anatomy-role="log-entry"\] \{\n  color: var\(--bob-anatomy-ink-log-text\);/, "Live Preview log rows use muted text ink");
+  assert.match(STYLES, /li\[data-bob-anatomy-role="log-entry"\] \{\n  color: var\(--bob-anatomy-ink-log-text\);/, "Reading view log rows use muted text ink");
+  for (const match of STYLES.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (match[1].includes("bob-task-drawer-marks")) {
+      assert.doesNotMatch(match[2], /--bob-anatomy-log-/, "drawer rules do not use log typography properties");
+    }
+  }
+});
+
 test("the chip-label emoji hides only on anatomy link rows under the gate", () => {
   assert.match(
     STYLES,

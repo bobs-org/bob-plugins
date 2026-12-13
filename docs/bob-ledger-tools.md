@@ -359,7 +359,8 @@ Marks are display-only; session toggles restore source rendering:
 - Drawer trays: **Toggle task drawer marks** (default on) is display-only
   ([contract](https://bobs-org.github.io/task-drawers/)).
 - Task anatomy: **Toggle task anatomy marks** (default on): only notes keep
-  dots; logs, links, wires wear glyphs ([contract](https://bobs-org.github.io/task-anatomy/)).
+  dots; logs, links, wires wear glyphs. Logs are drawn smaller and quieter
+  than drawers ([contract](https://bobs-org.github.io/task-anatomy/)).
 - The task type mark renders each explicit `[type:: NAME]` field (and legacy
   `[theme:: NAME]` field) on a task line as one readable `#TYPE` mark in Live
   Preview, Reading view, and Tasks/Dataview task rows. The pill text is

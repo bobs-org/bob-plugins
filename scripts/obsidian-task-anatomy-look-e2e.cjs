@@ -22,6 +22,7 @@ const SOURCE = [
   "    - Requirement note stays dotted",
   "  - **Notes**",
   "    - Drawer note stays dotted",
+  "    - *2026-11-29 10:11* — Stamped drawer note stays dotted",
   "    - [ ] Checklist stays native",
   "  - ⛓️ **DEPENDS ON:** [[#^dependency]]",
   "  - 🪢 **LINKS:** [[#^relation]]",
@@ -148,7 +149,7 @@ function pageRows() {
     const b = luminance(background);
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   };
-  const parseGeometry = (image, width, height, em) => {
+  const parseGeometry = (image, width, height, em, maskSize) => {
     if (!image || image === "none" || !width || !height || !em) return null;
     const match = String(image).match(/url\(["']?(.*?)["']?\)/);
     if (!match) return null;
@@ -165,8 +166,11 @@ function pageRows() {
     const viewBox = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
     const stroke = parseFloat(svg.getAttribute("stroke-width"));
     if (viewBox.length !== 4 || !(viewBox[2] > 0) || !(viewBox[3] > 0) || !(stroke > 0)) return null;
-    const scale = Math.min(width / viewBox[2], height / viewBox[3]);
-    return { viewBox: viewBox.join(" "), stroke, renderedStrokeEm: stroke * scale / em };
+    const dimensions = String(maskSize || "contain").match(/([\d.]+)px(?:\s+([\d.]+)px)?/);
+    const glyphWidth = dimensions ? Number(dimensions[1]) : width;
+    const glyphHeight = dimensions ? Number(dimensions[2] || dimensions[1]) : height;
+    const scale = Math.min(glyphWidth / viewBox[2], glyphHeight / viewBox[3]);
+    return { viewBox: viewBox.join(" "), stroke, glyphWidth, glyphHeight, renderedStrokeEm: stroke * scale / em };
   };
   const rect = (el) => {
     if (!el) return null;
@@ -185,10 +189,12 @@ function pageRows() {
     const kind = row.getAttribute("data-bob-anatomy-kind") || "";
     const header = row.querySelector(".cm-strong, :scope > strong, :scope > p > strong");
     const headerStyle = header ? getComputedStyle(header) : null;
+    const textStyle = getComputedStyle(row);
     const boxW = parseFloat(pseudo.width) || 0;
     const boxH = parseFloat(pseudo.height) || 0;
     const fontSize = parseFloat(getComputedStyle(marker || row).fontSize) || 16;
     const mask = pseudo.webkitMaskImage || pseudo.maskImage || pseudo.mask;
+    const maskSize = pseudo.webkitMaskSize || pseudo.maskSize;
     const label = row.querySelector(":scope .bob-dep-label");
     const labelEmoji = label ? label.querySelector(".bob-link-label-emoji") : null;
     const sourceEmoji = row.querySelector('span[data-bob-anatomy-source-emoji="true"]');
@@ -227,15 +233,21 @@ function pageRows() {
       boxW,
       boxH,
       fontSize,
-      geometry: parseGeometry(mask, boxW, boxH, fontSize),
+      geometry: parseGeometry(mask, boxW, boxH, fontSize, maskSize),
       ink: pseudo.backgroundColor,
       opacity,
       contrast: mask && mask !== "none" ? contrast(pseudo.backgroundColor, opacity) : 0,
+      textColor: textStyle.color,
+      textContrast: contrast(textStyle.color),
       headerWeight: headerStyle ? headerStyle.fontWeight : "",
+      headerSize: headerStyle ? parseFloat(headerStyle.fontSize) : 0,
+      headerColor: headerStyle ? headerStyle.color : "",
+      headerContrast: headerStyle ? contrast(headerStyle.color) : 0,
       folded: row.classList.contains("is-collapsed")
         || Boolean(row.querySelector(".cm-fold-indicator.is-collapsed")),
       after: getComputedStyle(row, "::after").content,
       marker: rect(marker || bullet),
+      height: row.getBoundingClientRect().height,
       label: rect(label),
       widget: rect(row.querySelector(".bob-dep-row")),
       chipped: Boolean(row.querySelector(".bob-dep-row") || row.classList.contains("bob-dep-row")),
@@ -260,7 +272,11 @@ function pageRows() {
   }
   return {
     rows,
-    lists: lists.map((row) => ({ text: row.text.slice(0, 60), role: row.role, dot: row.dot })),
+    lists: lists.map((row) => ({
+      text: row.text.slice(0, 100), role: row.role, dot: row.dot, height: row.height,
+      textColor: row.textColor, textContrast: row.textContrast,
+      headerSize: row.headerSize, headerWeight: row.headerWeight, headerContrast: row.headerContrast,
+    })),
     live: isLive,
     activeMode,
     noteVisible: Boolean(note && note.dot),
@@ -352,13 +368,17 @@ const KIND_ORIGIN = {
   subprojects: "legacy",
 };
 
-function assertSlotGlyph(row, diamond, label) {
+function assertSlotGlyph(row, diamond, label, glyphScale = 1) {
   assert.equal(row.dot, false, label + " native dot is hidden");
   assert.ok(row.geometry && row.geometry.viewBox === "0 0 16 16", label + " SVG uses the 16×16 family");
   assert.equal(row.geometry.stroke, 1.75, label + " SVG stroke width");
   assert.ok(Math.abs(row.boxW - row.fontSize * 0.95) < 0.6, label + " glyph sits in the 0.95em slot");
-  const strokeDelta = Math.abs(row.geometry.renderedStrokeEm - diamond.renderedStrokeEm) / diamond.renderedStrokeEm;
-  assert.ok(strokeDelta <= 0.05, label + " glyph stroke is within 5% of the diamond");
+  if (glyphScale !== 1) {
+    assert.ok(Math.abs(row.geometry.glyphWidth - row.fontSize * glyphScale) < 0.6, label + " glyph uses the reduced mask size");
+  }
+  const expectedStroke = diamond.renderedStrokeEm * glyphScale / 0.95;
+  const strokeDelta = Math.abs(row.geometry.renderedStrokeEm - expectedStroke) / expectedStroke;
+  assert.ok(strokeDelta <= 0.05, label + " glyph stroke is within 5% of the scaled diamond");
 }
 
 async function run(client, entry, { setDoc, setMode, waitFor, args }) {
@@ -385,10 +405,11 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     bodyGate: state.bodyGate,
     rows: state.rows.map((row) => ({
       role: row.role, kind: row.kind, origin: row.origin, state: row.state, count: row.count,
-      dot: row.dot, visible: row.visible, containsSourceEmoji: row.containsSourceEmoji,
+      dot: row.dot, visible: row.visible, height: row.height, containsSourceEmoji: row.containsSourceEmoji,
       emojiDisplay: row.emojiDisplay, labelEmojiDisplay: row.labelEmojiDisplay,
       boxW: row.boxW, fontSize: row.fontSize, geometry: row.geometry, ink: row.ink,
-      opacity: row.opacity, contrast: row.contrast, headerWeight: row.headerWeight,
+      opacity: row.opacity, contrast: row.contrast, textContrast: row.textContrast,
+      headerWeight: row.headerWeight, headerSize: row.headerSize, headerContrast: row.headerContrast,
       folded: row.folded, after: row.after, chipped: row.chipped,
     })),
     lists: state.lists,
@@ -409,6 +430,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     assert.ok(dotted.some((text) => text.includes("Ordinary note stays dotted")), "loose note keeps its dot");
     assert.ok(dotted.some((text) => text.includes("Requirement note stays dotted")), "req note keeps its dot");
     assert.ok(dotted.some((text) => text.includes("Drawer note stays dotted")), "drawer note keeps its dot");
+    assert.ok(dotted.some((text) => text.includes("Stamped drawer note stays dotted")), "stamped drawer note keeps its dot");
     assert.ok(state.lists.filter((row) => row.role).every((row) => !row.dot), "no managed row wears the default dot");
 
     const byKey = new Map(state.rows.map((row) => [row.role + "/" + row.kind + "/" + row.state, row]));
@@ -424,9 +446,11 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       const row = byKey.get("log-header/" + kind + "/" + ownerState);
       assert.ok(row, "missing " + kind + " log header for " + ownerState);
       assert.equal(row.count, count, kind + " direct folded-entry count");
-      assertSlotGlyph(row, state.diamond, kind + " header");
+      assertSlotGlyph(row, state.diamond, kind + " header", 0.8);
       if (ownerState === "open") {
-        assert.ok(row.headerWeight === "600" || row.headerWeight === "bold", kind + " label is semibold");
+        assert.ok(row.headerSize > 0 && row.headerSize < 16, kind + " label is smaller than body text");
+        assert.equal(row.headerWeight, "500", kind + " label uses medium weight");
+        assert.ok(row.headerContrast >= 4.5, kind + " header label remains readable");
         assert.equal(row.containsSourceEmoji, false, kind + " leading emoji is hidden at rest");
         if (entry.mode === "reading") assert.equal(row.emojiDisplay, "none", kind + " Reading-view emoji wrapper is hidden");
       } else {
@@ -437,6 +461,18 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     assert.equal(entries.length, 7);
     assert.ok(entries.every((row) => !row.dot), "every log entry hides the native dot");
     assert.ok(entries.every((row) => row.geometry && row.geometry.stroke === 1.75), "every log entry uses the shared tick family");
+    const drawerLabel = state.lists.find((row) => row.text.includes("Notes") && row.headerSize > 0);
+    const drawerNote = state.lists.find((row) => row.text.includes("Drawer note stays dotted"));
+    assert.ok(drawerLabel && drawerNote, "drawer title and note are measurable");
+    assert.ok(entries.every((row) => row.textContrast < drawerNote.textContrast && row.textContrast >= 4.5), "log row text is quieter than drawer notes and remains readable");
+    const openHeader = state.rows.find((row) => row.role === "log-header" && row.state === "open");
+    assert.ok(openHeader.headerSize < drawerLabel.headerSize, "log label is smaller than drawer label");
+    assert.ok(Number(openHeader.headerWeight) < Number(drawerLabel.headerWeight), "log label is lighter than drawer label");
+    assert.ok(openHeader.headerContrast < drawerLabel.headerContrast, "log label has lower ink contrast than drawer label");
+    if (entry.mode === "live") {
+      const drawerHeader = state.lists.find((row) => row.text.includes("Notes") && row.headerSize > 0);
+      assert.equal(openHeader.height, drawerHeader.height, "log and drawer headers keep the same row height");
+    }
 
     for (const [kind, origin] of Object.entries(KIND_ORIGIN)) {
       const row = byKey.get("link/" + kind + "/open");
@@ -483,6 +519,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
         const row = caret.rows.find((candidate) => candidate.role === role && candidate.kind === kind && candidate.state === "open");
         assert.ok(row && row.containsSourceEmoji, kind + " caret line restores its leading emoji");
         assert.equal(row.dot, true, kind + " caret line restores the native marker");
+        if (kind === "schedule") assert.ok(row.headerSize < 16, "caret line keeps the archive label small");
       }
       await evaluate(client, (line) => {
         const view = window.app.workspace.activeLeaf.view;
@@ -499,6 +536,20 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       return folded && folded.folded && folded.after.includes("2");
     }, "folded log header shows its direct-entry count", 8000);
     if (entry.mode === "live") {
+      await evaluate(client, (line) => {
+        const view = window.app.workspace.activeLeaf.view;
+        view.editor.setCursor({ line, ch: 0 });
+        view.editor.focus();
+      }, SOURCE.split("\n").length - 1);
+      await pause(250);
+    }
+    await captureShot(client, args, "anatomy-" + entry.theme + "-" + entry.mode + "-folded", false);
+    if (entry.mode === "live") {
+      await evaluate(client, (line) => {
+        const view = window.app.workspace.activeLeaf.view;
+        view.editor.setCursor({ line, ch: 8 });
+        view.editor.focus();
+      }, scheduleLine);
       await client.evaluate('window.app.commands.executeCommandById("editor:toggle-fold")');
     } else {
       await toggleReadingFold(client, "schedule");
@@ -518,6 +569,14 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     const off = await evaluate(client, pageRows);
     assert.equal(off.bodyGate, false, "toggle-off removes the body gate");
     assert.equal(off.rows.length, 0, "toggle-off removes every anatomy row attribute");
+    const nativeHeader = off.lists.find((row) => row.text.includes("SCHEDULE LOG"));
+    const nativeEntry = off.lists.find((row) => row.text.includes("schedule one"));
+    const nativeDrawerLabel = off.lists.find((row) => row.text.includes("Notes") && row.headerSize > 0);
+    const nativeDrawerNote = off.lists.find((row) => row.text.includes("Drawer note stays dotted"));
+    assert.ok(nativeHeader && nativeDrawerLabel && nativeEntry && nativeDrawerNote, "toggle-off exposes native log and drawer styles");
+    assert.equal(nativeHeader.headerSize, nativeDrawerLabel.headerSize, "toggle-off restores native header size");
+    assert.equal(nativeHeader.headerWeight, nativeDrawerLabel.headerWeight, "toggle-off restores native header weight");
+    assert.equal(nativeEntry.textColor, nativeDrawerNote.textColor, "toggle-off restores native log row ink");
     const managed = ["SCHEDULE LOG", "MOVED:", "Sub-projects:", "Mail thread"];
     for (const needle of managed) {
       const row = off.lists.find((candidate) => candidate.text.includes(needle));

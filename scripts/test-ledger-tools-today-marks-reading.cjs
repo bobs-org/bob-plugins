@@ -1,9 +1,10 @@
 // Tests for bob-ledger-tools Today marks in rendered views (reading).
 // Covers exact section mapping vs. TM19 neutrality, data-line and
 // row-index fallback, skipped Tasks/code rows, daily-note sourcePath,
-// duplicate ids, insertion points, stamping, the refresh sweep,
-// daily-view classes, and delegated Mod+click. The
-// `docs/today-marks.md` display contract in bob-cli is authoritative.
+// duplicate ids, insertion points, stamping, the refresh sweep, the
+// bounded Tasks-replacement frame pass, daily-view classes, and
+// delegated Mod+click. The `docs/today-marks.md` display contract in
+// bob-cli is authoritative.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -439,6 +440,9 @@ function makePlugin(options = {}) {
   };
   plugin.todayMarksEnabled = options.enabled !== false;
   plugin.todayMarksTimer = null;
+  plugin.todayMarksRequestFrame = () => {};
+  plugin.todayMarksReadingRefreshQueue = [];
+  plugin.todayMarksReadingRefreshPending = false;
   plugin.todayJumpInFlight = false;
   plugin.todayCache = {
     rank: new Map(options.rank || [["area.md#fix", 0]]),
@@ -973,4 +977,123 @@ test("row-index fallback uses every list item", () => {
   root2.appendChild(list2);
   plugin2.renderTodayMarksIn(root2, ctxFor("area.md", info));
   assert.equal(marksIn(root2).length, 0);
+});
+
+test("frame pass repaints a stamped row after Tasks replaces it", () => {
+  const doc = readingDoc();
+  const plugin = makePlugin();
+  const frames = [];
+  plugin.todayMarksRequestFrame = (cb) => {
+    frames.push(cb);
+  };
+  const row = taskRow(doc, { dataLine: "0" });
+  const root = section(doc, [row]);
+  plugin.renderTodayMarksIn(root, ctxFor("area.md", INFO));
+  assert.equal(row.getAttribute("data-bob-today-key"), "area.md#fix");
+  assert.equal(marksIn(row).length, 1);
+  assert.equal(frames.length, 1);
+  assert.equal(plugin.todayMarksReadingRefreshQueue.length, 1);
+
+  while (row.childNodes.length) {
+    row.removeChild(row.childNodes[0]);
+  }
+  row.appendChild(
+    readingEl(doc, "input", { class: "task-list-item-checkbox", type: "checkbox" }),
+  );
+  const tag = readingEl(doc, "a", { class: "tag" });
+  tag.appendChild(readingText(doc, "#task"));
+  row.appendChild(tag);
+  row.appendChild(readingText(doc, " Fix ^fix"));
+  row.classList.add("plugin-tasks-list-item");
+  assert.equal(row.getAttribute("data-bob-today-key"), "area.md#fix");
+  assert.equal(marksIn(row).length, 0);
+
+  frames.shift()();
+  assert.equal(marksIn(row).length, 1);
+  assert.equal(marksIn(root).length, 1);
+  assert.equal(marksIn(row)[0].getAttribute("data-bob-today-key"), "area.md#fix");
+  assert.match(marksIn(row)[0].getAttribute("aria-label"), /queued in GTD|running in GTD/);
+
+  frames.shift()();
+  assert.equal(marksIn(row).length, 1);
+  assert.equal(marksIn(root).length, 1);
+});
+
+test("frame pass does not mark Tasks query rows, daily notes, or non-Today keys", () => {
+  const doc = readingDoc();
+  const plugin = makePlugin();
+  const frames = [];
+  plugin.todayMarksRequestFrame = (cb) => {
+    frames.push(cb);
+  };
+  const tasks = taskRow(doc, { dataLine: "0", extraClass: "plugin-tasks-list-item" });
+  const tasksRoot = section(doc, [tasks]);
+  plugin.renderTodayMarksIn(tasksRoot, ctxFor("area.md", INFO));
+  assert.equal(tasks.getAttribute("data-bob-today-key"), null);
+  assert.equal(frames.length, 0);
+  assert.equal(marksIn(tasksRoot).length, 0);
+
+  const daily = taskRow(doc, { dataLine: "0" });
+  const dailyRoot = section(doc, [daily]);
+  plugin.renderTodayMarksIn(dailyRoot, ctxFor("2026/20261019.md", INFO));
+  assert.equal(daily.getAttribute("data-bob-today-key"), null);
+  assert.equal(marksIn(dailyRoot).length, 0);
+
+  const unmapped = taskRow(doc, { dataLine: "0", title: "Ghost", id: "ghost" });
+  const unmappedRoot = section(doc, [unmapped]);
+  plugin.renderTodayMarksIn(
+    unmappedRoot,
+    ctxFor("area.md", { text: "- [*] #task Ghost ^ghost", lineStart: 0, lineEnd: 0 }),
+  );
+  assert.equal(unmapped.getAttribute("data-bob-today-key"), "area.md#ghost");
+  assert.equal(marksIn(unmappedRoot).length, 0);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(marksIn(unmappedRoot).length, 0);
+});
+
+test("refresh queue drops when marks are disabled and teardown cancels work", () => {
+  const doc = readingDoc();
+  const plugin = makePlugin();
+  const frames = [];
+  plugin.todayMarksRequestFrame = (cb) => {
+    frames.push(cb);
+  };
+  const row = taskRow(doc, { dataLine: "0" });
+  const root = section(doc, [row]);
+  plugin.renderTodayMarksIn(root, ctxFor("area.md", INFO));
+  assert.equal(plugin.todayMarksReadingRefreshQueue.length, 1);
+  plugin.todayMarksEnabled = false;
+  const pending = frames.slice();
+  pending[0]();
+  assert.deepEqual(plugin.todayMarksReadingRefreshQueue, []);
+
+  plugin.todayMarksEnabled = true;
+  plugin.todayMarksReadingRefreshPending = false;
+  plugin.renderTodayMarksIn(root, ctxFor("area.md", INFO));
+  assert.equal(plugin.todayMarksReadingRefreshQueue.length, 1);
+  plugin.todayMarksCancelScheduledWork();
+  assert.deepEqual(plugin.todayMarksReadingRefreshQueue, []);
+  assert.equal(plugin.todayMarksReadingRefreshPending, false);
+});
+
+test("detached section retries then drops", () => {
+  const doc = readingDoc();
+  const plugin = makePlugin();
+  const frames = [];
+  plugin.todayMarksRequestFrame = (cb) => {
+    frames.push(cb);
+  };
+  const row = taskRow(doc, { dataLine: "0" });
+  const root = section(doc, [row]);
+  root.isConnected = false;
+  plugin.renderTodayMarksIn(root, ctxFor("area.md", INFO));
+  assert.equal(row.getAttribute("data-bob-today-key"), "area.md#fix");
+  assert.equal(plugin.todayMarksReadingRefreshQueue.length, 1);
+  for (let index = 0; index < 3; index += 1) {
+    assert.equal(plugin.todayMarksReadingRefreshQueue.length, 1);
+    frames.shift()();
+  }
+  frames.shift()();
+  assert.equal(plugin.todayMarksReadingRefreshQueue.length, 0);
 });

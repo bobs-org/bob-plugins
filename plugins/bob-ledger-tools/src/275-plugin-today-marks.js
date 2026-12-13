@@ -590,6 +590,15 @@ class BobLedgerToolsTodayMarksMixin {
       this.todayMarksEnabled = !this.todayMarksEnabled;
       const enabled = this.todayMarksEnabled;
       this.applyMarkGateClass("bob-today-marks-off", !enabled);
+      if (!enabled) {
+        try {
+          if (typeof this.todayMarksCancelScheduledWork === "function") {
+            this.todayMarksCancelScheduledWork();
+          }
+        } catch (error) {
+          // Queue drop is best-effort.
+        }
+      }
       this.applyTodayMarksRefresh();
       try {
         new Notice(enabled ? "Today marks on" : "Today marks off");

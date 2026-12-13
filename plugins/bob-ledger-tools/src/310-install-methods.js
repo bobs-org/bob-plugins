@@ -189,6 +189,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsSnoozedTodayMixin,
   BobLedgerToolsTodayMarksMixin,
   BobLedgerToolsTodayMarksReadingMixin,
+  BobLedgerToolsTodayMarksReadingRefreshMixin,
   BobLedgerToolsTodayMarksReadingClicksMixin,
   BobLedgerToolsSnoozeMarksMixin,
   BobLedgerToolsSnoozeMarksReadingMixin,

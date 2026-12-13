@@ -23,6 +23,13 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       clearTimeout(this.todayMarksTimer);
     }
     this.todayMarksTimer = null;
+    try {
+      if (typeof this.todayMarksCancelScheduledWork === "function") {
+        this.todayMarksCancelScheduledWork();
+      }
+    } catch (error) {
+      // Reading refresh queue drop is best-effort.
+    }
     this.todayJumpInFlight = false;
     try {
       if (

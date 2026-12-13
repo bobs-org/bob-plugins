@@ -454,6 +454,7 @@
   "279-plugin-pomodoro-theme-chips-reading.js",
   "275-plugin-today-marks.js",
   "276-plugin-today-marks-reading.js",
+  "276a-plugin-today-marks-reading-refresh.js",
   "277-plugin-today-marks-reading-clicks.js",
   "277a-plugin-snooze-marks.js",
   "277b-plugin-snooze-marks-reading.js",

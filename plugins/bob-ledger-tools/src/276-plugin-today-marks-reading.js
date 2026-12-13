@@ -858,6 +858,9 @@ class BobLedgerToolsTodayMarksReadingMixin {
           continue;
         }
       }
+      if (typeof this.scheduleTodayMarksReadingRefresh === "function") {
+        this.scheduleTodayMarksReadingRefresh(el);
+      }
     } catch (error) {
       // Rendered-view marks never throw.
     }

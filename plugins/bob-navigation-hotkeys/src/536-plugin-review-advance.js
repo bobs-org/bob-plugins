@@ -45,9 +45,10 @@ function reviewWalkRecordAnswer(plugin, origin, input, todayText) {
 // `capture` never throws (null off a landing, REVIEW_WALK_BUSY while
 // locked, otherwise a frozen origin that took the gesture lock); async
 // `continue` never throws and resolves `{ ok, advanced, stopped }` (v2
-// adds `parked`/`landed` when `outcome.follow` is set). With a null
-// plugin (after unload) capture returns null and continue shows
-// `outcome.notice`, if any, resolving `{ ok: false, advanced: false }`.
+// adds `parked`/`landed` when `outcome.follow` is set; v3 adds read-only
+// `answers()`). With a null plugin (after unload) capture returns null
+// and continue shows `outcome.notice`, if any, resolving
+// `{ ok: false, advanced: false }`.
 function createReviewWalkApi(plugin) {
   const showAlone = (outcome) => {
     try {
@@ -63,7 +64,17 @@ function createReviewWalkApi(plugin) {
     }
   };
   return Object.freeze({
-    version: 2,
+    version: 3,
+    answers() {
+      try {
+        if (plugin && typeof plugin.reviewWalkAnswers === "function") {
+          return plugin.reviewWalkAnswers();
+        }
+        return Object.freeze({ day: "", inFlight: false, refs: Object.freeze([]) });
+      } catch (error) {
+        return Object.freeze({ day: "", inFlight: false, refs: Object.freeze([]) });
+      }
+    },
     capture(editor) {
       try {
         flushNavTaskSettlePlugin(plugin);
@@ -123,6 +134,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
       }
       if (this.reviewAdvanceNow() >= until) {
         this.reviewWalkLock = null;
+        this.reviewWalkLockKind = null;
         return false;
       }
       return true;
@@ -131,15 +143,17 @@ class BobNavigationHotkeysReviewAdvanceMixin {
     }
   }
 
-  takeReviewWalkLock(ms) {
+  takeReviewWalkLock(ms, kind) {
     try {
       const duration = Math.max(
         0,
         Math.floor(numericOrDefault(ms, REVIEW_GESTURE_LOCK_MS)),
       );
       this.reviewWalkLock = this.reviewAdvanceNow() + duration;
+      this.reviewWalkLockKind = typeof kind === "string" && kind ? kind : "gesture";
     } catch (error) {
       this.reviewWalkLock = null;
+      this.reviewWalkLockKind = null;
     }
   }
 
@@ -158,12 +172,14 @@ class BobNavigationHotkeysReviewAdvanceMixin {
                   numericOrDefault(settleMs, REVIEW_ADVANCE_SETTLE_MS),
                 ),
               );
-        this.takeReviewWalkLock(duration);
+        this.takeReviewWalkLock(duration, "settle");
       } else {
         this.reviewWalkLock = null;
+        this.reviewWalkLockKind = null;
       }
     } catch (error) {
       this.reviewWalkLock = null;
+      this.reviewWalkLockKind = null;
     }
   }
 
@@ -198,54 +214,44 @@ class BobNavigationHotkeysReviewAdvanceMixin {
     }
   }
 
-  // Accumulate today's answered keys (the accumulator resets on day
-  // change). Accepts `{ key, text }` refs and plain string keys (stored
-  // without text). Never throws.
+  // Accumulate today's answered keys (resets on day change). Stores the
+  // answer time from `reviewAdvanceNow()` with each key and pre-answer text.
   addReviewAnsweredKeys(keys, dayText) {
     try {
       const day = String(dayText || "");
-      if (
-        !this.reviewAnsweredKeys ||
-        typeof this.reviewAnsweredKeys !== "object" ||
-        this.reviewAnsweredKeys.day !== day
-      ) {
-        this.reviewAnsweredKeys = { day, keys: new Set(), texts: new Map(), identityRefs: new Map() };
+      if (!this.reviewAnsweredKeys || typeof this.reviewAnsweredKeys !== "object" || this.reviewAnsweredKeys.day !== day) {
+        this.reviewAnsweredKeys = { day, keys: new Set(), texts: new Map(), at: new Map(), identityRefs: new Map() };
       }
-      const set =
-        this.reviewAnsweredKeys.keys instanceof Set
-          ? this.reviewAnsweredKeys.keys
-          : new Set();
+      const set = this.reviewAnsweredKeys.keys instanceof Set ? this.reviewAnsweredKeys.keys : new Set();
       this.reviewAnsweredKeys.keys = set;
-      const texts =
-        this.reviewAnsweredKeys.texts instanceof Map
-          ? this.reviewAnsweredKeys.texts
-          : new Map();
+      const texts = this.reviewAnsweredKeys.texts instanceof Map ? this.reviewAnsweredKeys.texts : new Map();
       this.reviewAnsweredKeys.texts = texts;
-      const identityRefs = this.reviewAnsweredKeys.identityRefs instanceof Map
-        ? this.reviewAnsweredKeys.identityRefs
-        : new Map();
+      const times = this.reviewAnsweredKeys.at instanceof Map ? this.reviewAnsweredKeys.at : new Map();
+      this.reviewAnsweredKeys.at = times;
+      const identityRefs = this.reviewAnsweredKeys.identityRefs instanceof Map ? this.reviewAnsweredKeys.identityRefs : new Map();
       this.reviewAnsweredKeys.identityRefs = identityRefs;
+      let now = null;
+      try {
+        now = typeof this.reviewAdvanceNow === "function" ? this.reviewAdvanceNow() : Date.now();
+      } catch (error) {
+        now = Date.now();
+      }
+      const stamp = Number.isFinite(Number(now)) ? Number(now) : null;
       for (const item of Array.isArray(keys) ? keys : []) {
         if (typeof item === "string" && item) {
           set.add(item);
+          if (stamp !== null) times.set(item, stamp);
         } else if (item && typeof item === "object") {
           const key = typeof item.key === "string" ? item.key : "";
-          if (!key) {
-            continue;
-          }
+          if (!key) continue;
           set.add(key);
           const text = typeof item.text === "string" ? item.text : "";
-          if (text) {
-            texts.set(key, text);
-          }
-          if (item.identityRef && typeof item.identityRef === "object") {
-            identityRefs.set(key, item.identityRef);
-          }
+          if (text) texts.set(key, text);
+          if (stamp !== null) times.set(key, stamp);
+          if (item.identityRef && typeof item.identityRef === "object") identityRefs.set(key, item.identityRef);
         }
       }
-    } catch (error) {
-      // Best effort: answering never depends on the accumulator.
-    }
+    } catch (error) {}
   }
 
   // Pre-landing cursor for the `<C-o>` jump record, or null. Read before

@@ -137,6 +137,14 @@ function createBurstRefreshCoordinator(options = {}) {
       if (disposed || typeof work !== "function") return false;
       const lane = String(key || "");
       if (!lane) return false;
+      if (runOptions && runOptions.continuation === true) {
+        safeCall(work);
+        return true;
+      }
+      if (runOptions && runOptions.freshFacts === true) {
+        if (flushedLanes) flushedLanes.delete(lane);
+        if (flushingLanes && flushingLanes !== flushedLanes) flushingLanes.delete(lane);
+      }
       if (flushingLanes) {
         if (flushingLanes.has(lane)) return true;
         if (runOptions.bypass === true) {
@@ -281,7 +289,11 @@ class BobLedgerToolsBurstRefreshMixin {
 
   burstRefreshScheduleLane(key, timerProperty, work, options = {}) {
     const coordinator = this.burstRefreshCoordinator;
-    if (!coordinator || (!coordinator.isActive() && options.bypass !== true && !coordinator.hasQueued(key))) return false;
+    const passThrough = {};
+    if (options.bypass === true) passThrough.bypass = true;
+    if (options.continuation === true) passThrough.continuation = true;
+    if (options.freshFacts === true) passThrough.freshFacts = true;
+    if (!coordinator || (!coordinator.isActive() && !passThrough.bypass && !passThrough.continuation && !passThrough.freshFacts && !coordinator.hasQueued(key))) return false;
     const timer = this[timerProperty];
     if (timer !== null && timer !== undefined) {
       try {
@@ -291,11 +303,11 @@ class BobLedgerToolsBurstRefreshMixin {
       this[timerProperty] = null;
     }
     const wrapped = this.burstRefreshWrapLaneWork(key, work);
-    if (options.bypass === true) {
-      coordinator.run(key, wrapped, { bypass: true });
+    if (passThrough.continuation === true || passThrough.bypass === true) {
+      coordinator.run(key, wrapped, passThrough);
       return true;
     }
-    coordinator.run(key, wrapped);
+    coordinator.run(key, wrapped, passThrough);
     return true;
   }
 

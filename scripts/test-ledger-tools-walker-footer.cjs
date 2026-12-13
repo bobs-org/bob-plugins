@@ -2577,3 +2577,21 @@ test("w panel over-limit counts wear the badge-red ink recipe", () => {
   assert.match(css, /color-mix\(/);
   assert.match(css, /oklch\(\s*from var\(--bob-review-hue\)/);
 });
+
+test("projected memo keeps the s mark and s panel in agreement; older nav falls back", () => {
+  const { freshnessProjectAnswered } = helpers;
+  const queue = [
+    { key: "a.md:1", path: "a.md", originalMarkdown: "- [ ] #task One", text: "One", tier: "pending", rank: 1, tierRank: 1, tierTotal: 2, stage: null, stageRank: null, stageTotal: null },
+    { key: "a.md:2", path: "a.md", originalMarkdown: "- [ ] #task Two", text: "Two", tier: "pending", rank: 2, tierRank: 2, tierTotal: 2, stage: null, stageRank: null, stageTotal: null },
+  ];
+  const counts = { walk: 2, commitments: 2, byTier: { pre: 0, new: 0, projects: 0, pending: 2, next: 0, recurring: 0, tickler: 0, rotten: 0, post: 0 }, upkeepToday: 3, refreshedToday: 3, budget: null, budgetMet: false };
+  const memo = { queue, counts, dateText: DAY_TEXT, tasksAvailable: true };
+  const at = Date.now();
+  const projected = freshnessProjectAnswered(memo, [{ key: "a.md:1", text: "- [ ] #task One", at }]);
+  assert.equal(projected.counts.walk, 1, "the s panel walk drops once");
+  assert.equal(projected.counts.upkeepToday, 3, "the meter stays on the real memo");
+  const panel = walkerFooterReviewView(projected, { queue: projected.queue, navAvailable: true });
+  assert.equal(panel.dueText, "Review 1 due");
+  assert.equal(freshnessProjectAnswered(memo, []), memo, "older nav without refs falls back cleanly");
+  assert.equal(freshnessProjectAnswered(memo, [{ key: "a.md:1", text: "", at }]), memo);
+});

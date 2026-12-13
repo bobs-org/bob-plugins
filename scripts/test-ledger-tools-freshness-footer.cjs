@@ -2521,3 +2521,30 @@ test("a throwing doorbell path never breaks setup or painting", () => {
     }
   });
 });
+
+test("projection drops the answered row and the shifted line still matches", () => {
+  const { freshnessProjectAnswered } = helpers;
+  assert.equal(typeof freshnessProjectAnswered, "function");
+  const queue = [
+    queueEntry({ key: "a.md:1", path: "a.md", line: 1, lineNumber: 0, originalMarkdown: "- [ ] #task One", text: "One", tier: "pending", rank: 1, tierRank: 1, tierTotal: 2 }),
+    queueEntry({ key: "a.md:2", path: "a.md", line: 2, lineNumber: 1, originalMarkdown: "- [ ] #task Two", text: "Two", tier: "pending", rank: 2, tierRank: 2, tierTotal: 2 }),
+  ];
+  const counts = { walk: 2, commitments: 2, byTier: { pre: 0, new: 0, projects: 0, pending: 2, next: 0, recurring: 0, tickler: 0, rotten: 0, post: 0 }, upkeepToday: 0, refreshedToday: 0, budget: null, budgetMet: false };
+  const memo = { queue, counts, dateText: D, tasksAvailable: true };
+  const at = Date.now();
+  const projected = freshnessProjectAnswered(memo, [{ key: "a.md:1", text: "- [ ] #task One", at }]);
+  assert.notEqual(projected, memo, "an active ref projects");
+  assert.equal(projected.queue.length, 1);
+  assert.equal(projected.queue[0].key, "a.md:2");
+  assert.equal(projected.queue[0].rank, 1, "ranks renumber");
+  assert.equal(projected.counts.walk, 1);
+  assert.equal(memo.queue.length, 2, "the memo is never mutated");
+  const settledMemo = { queue: [{ ...queue[1] }], counts, dateText: D, tasksAvailable: true };
+  assert.equal(freshnessProjectAnswered(settledMemo, [{ key: "a.md:1", text: "- [ ] #task One", at }]), settledMemo, "a settled ref returns the same memo");
+  assert.equal(freshnessProjectAnswered(memo, [{ key: "a.md:1", text: "- [ ] #task One", at: at - 20000 }]), memo, "an expired ref returns the same memo");
+  assert.equal(freshnessProjectAnswered(memo, [{ key: "a.md:1", text: "", at }]), memo, "a ref without text is omitted");
+  const shifted = freshnessMatchQueueCursor(queue, { path: "a.md", line0: 0, sourceLine: "- [ ] #task Two", sourceLines: ["- [ ] #task Two", "- [ ] #task Two"] });
+  assert.equal(shifted, null, "duplicate text still returns null");
+  const moved = freshnessMatchQueueCursor(queue, { path: "a.md", line0: 0, sourceLine: "- [ ] #task Two", sourceLines: ["- [ ] #task Two"] });
+  assert.equal(moved && moved.key, "a.md:2", "a text mismatch falls through to the unique-text match");
+});

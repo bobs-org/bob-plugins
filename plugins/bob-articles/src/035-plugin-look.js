@@ -462,18 +462,35 @@ BobArticlesPlugin.prototype.articleRefreshOutlineFromBuffer = async function art
 BobArticlesPlugin.prototype.articleObserveLookUpdate = function articleObserveLookUpdate(update) {
   if (!this.articleLookState || !update) return;
   const path = this.articlePathForCmView(update.view);
-  const view = this.articleViewForPath(path) || this.articleActiveMarkdownView();
-  const active = this.articleActiveMarkdownView();
-  if (!path || !view || !view.file || !articleHasArticleType(this.articleFrontmatter(view.file))) {
-    if (active && view && active.file && view.file && active.file.path === view.file.path) {
-      this.articlePaintStatusBar(null);
+  if (path) {
+    if (update.view && update.view.composing) this.articleLookState.composing.add(path);
+    else this.articleLookState.composing.delete(path);
+    if (update.docChanged) {
+      try {
+        const hintView = this.articleViewForPath(path) || this.articleActiveMarkdownView();
+        if (hintView) this.articleScheduleStaleHint(path, hintView);
+      } catch (error) {}
     }
-    return;
   }
-  if (update.view && update.view.composing) this.articleLookState.composing.add(path);
-  else this.articleLookState.composing.delete(path);
-  if (update.docChanged) this.articleScheduleStaleHint(path, view);
-  if (view.file.path === path) this.articleRefreshStatusBar(view);
+  let active = null;
+  try {
+    active = this.articleActiveMarkdownView();
+  } catch (error) {
+    active = null;
+  }
+  if (!active || !active.file || !active.editor) return;
+  try {
+    const activeCm = active.editor.cm || null;
+    if (activeCm && update.view && update.view !== activeCm) return;
+  } catch (error) {}
+  let activePath = null;
+  try {
+    activePath = this.articlePathForCmView(update.view) || active.file.path;
+  } catch (error) {
+    activePath = active.file.path;
+  }
+  if (!activePath || activePath !== active.file.path) return;
+  this.articleRefreshStatusBar(active);
 };
 
 BobArticlesPlugin.prototype.articleViewForPath = function articleViewForPath(path) {
@@ -600,39 +617,61 @@ BobArticlesPlugin.prototype.articleSetupStatusBar = function articleSetupStatusB
 };
 
 BobArticlesPlugin.prototype.articleRefreshStatusBar = function articleRefreshStatusBar(view) {
-  if (!view || !view.file || !articleHasArticleType(this.articleFrontmatter(view.file))) {
-    this.articlePaintStatusBar(null);
-    return;
-  }
-  const outline = this.articleOutlines ? this.articleOutlines.get(view.file.path) : null;
-  let line = 1;
   try {
-    if (view.editor && typeof view.editor.getCursor === "function") {
-      const cursor = view.editor.getCursor();
-      line = (cursor && Number.isInteger(cursor.line) ? cursor.line : 0) + 1;
-    } else if (view.editor && view.editor.cm && view.editor.cm.state) {
-      const head = view.editor.cm.state.selection.main.head;
-      line = view.editor.cm.state.doc.lineAt(head).number;
+    let active = null;
+    try {
+      active = this.articleActiveMarkdownView();
+    } catch (error) {
+      active = null;
     }
-  } catch (error) {
-    line = 1;
-  }
-  this.articlePaintStatusBar(articleStatusBarModel(outline, line));
+    if (!active || !active.file) {
+      this.articlePaintStatusBar(null);
+      return;
+    }
+    const viewPath = view && view.file && view.file.path;
+    if (viewPath && viewPath !== active.file.path) {
+      return;
+    }
+    const target = active;
+    if (!target.file || !articleHasArticleType(this.articleFrontmatter(target.file))) {
+      this.articlePaintStatusBar(null);
+      return;
+    }
+    const outline = this.articleOutlines ? this.articleOutlines.get(target.file.path) : null;
+    let line = 1;
+    try {
+      if (target.editor && typeof target.editor.getCursor === "function") {
+        const cursor = target.editor.getCursor();
+        line = (cursor && Number.isInteger(cursor.line) ? cursor.line : 0) + 1;
+      } else if (target.editor && target.editor.cm && target.editor.cm.state) {
+        const head = target.editor.cm.state.selection.main.head;
+        line = target.editor.cm.state.doc.lineAt(head).number;
+      }
+    } catch (error) {
+      line = 1;
+    }
+    this.articlePaintStatusBar(articleStatusBarModel(outline, line));
+  } catch (error) {}
 };
 
 BobArticlesPlugin.prototype.articlePaintStatusBar = function articlePaintStatusBar(model) {
   const el = this.articleStatusEl;
   if (!el) return;
   const hide = !model;
+  const text = hide ? "" : String(model.text || "");
+  const title = hide ? "" : String(model.title || "");
+  const key = [hide ? "1" : "0", text, title].join("\0");
+  if (this.articleStatusPaintKey === key) {
+    return;
+  }
+  this.articleStatusPaintKey = key;
   if (typeof el.toggleClass === "function") {
     el.toggleClass("bob-article-status-hidden", hide);
   } else if (el.classList && typeof el.classList.toggle === "function") {
     el.classList.toggle("bob-article-status-hidden", hide);
   }
-  const text = hide ? "" : model.text;
   if (typeof el.setText === "function") el.setText(text);
   else el.textContent = text;
-  const title = hide ? "" : (model.title || "");
   if (typeof el.setAttribute === "function") {
     if (title) el.setAttribute("aria-label", title);
     else el.removeAttribute("aria-label");

@@ -553,3 +553,29 @@ test("freshness rollover with a new date repaints plan blocks", () => {
     global.window = previousWindow;
   }
 });
+
+test("continuations run every slice in one flush and freshFacts repaints once", () => {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  coordinator.observe("notes/a.md");
+  timers.advance(10);
+  coordinator.observe("notes/b.md");
+  coordinator.run("first", () => {
+    calls.push("first");
+    coordinator.run("freshness-memo-slice", () => calls.push("slice-1"), { continuation: true });
+    coordinator.run("freshness-memo-slice", () => calls.push("slice-2"), { continuation: true });
+  });
+  coordinator.run("second", () => calls.push("second"));
+  timers.advance(149);
+  timers.runNext();
+  assert.deepEqual(calls, ["first", "slice-1", "slice-2"], "continuations never dedupe");
+  assert.equal(coordinator.hasQueued("freshness-memo-slice"), false, "continuations consume no queued lane");
+  coordinator.run("second", () => calls.push("second-again"), { freshFacts: true });
+  timers.runNext();
+  assert.ok(calls.includes("second-again"), "freshFacts forgets the flushed lane and re-runs it once");
+  const before = calls.length;
+  coordinator.run("second", () => calls.push("second-dup"));
+  timers.advance(200);
+  assert.equal(calls.length, before + 1, "plain lanes still run once per flush");
+});

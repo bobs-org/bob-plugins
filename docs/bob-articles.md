@@ -19,7 +19,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.6.1 |
+| Version | 0.6.2 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -79,6 +79,9 @@ on save, when leaving the note, or on command:
   prose summaries** once per session.
 - The save and leave triggers run the same formatter automatically when their
   settings are on.
+- The status-bar section item describes the active note only: background tabs
+  never paint or clear it, and with the same note open in two panes the active
+  pane's cursor wins.
 
 ## Settings
 

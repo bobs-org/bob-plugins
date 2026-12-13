@@ -1508,3 +1508,33 @@ test("look settings default to serif typeface and stale-number hints", () => {
     staleNumberHints: true,
   });
 });
+
+test("section item follows the active note only and skips unchanged paints", () => {
+  const active = { file: { path: "prose.md" }, editor: { getCursor: () => ({ line: 0, ch: 0 }) } };
+  const background = { file: { path: "sase_blog_contents.md" }, editor: { getCursor: () => ({ line: 5, ch: 0 }) } };
+  const writes = [];
+  const el = {
+    setText: (text) => writes.push(["text", text]),
+    setAttribute: () => {},
+    removeAttribute: () => {},
+    toggleClass: () => {},
+    classList: { toggle: () => {} },
+    title: "",
+  };
+  const plugin = new BobArticlesPlugin({ workspace: { getLeavesOfType: () => [] } }, {});
+  plugin.articleActiveMarkdownView = () => active;
+  plugin.articleFrontmatter = () => ({ type: "prose" });
+  plugin.articleOutlines = new Map([["prose.md", { numbering: true, sections: [{ line: 1, end_line: 10, number: "1.", title: "Intro" }] }]]);
+  plugin.articleStatusEl = el;
+  plugin.articleStatusPaintKey = undefined;
+  plugin.articleRefreshStatusBar(background);
+  assert.equal(writes.length, 0, "a background prose update never touches the item");
+  plugin.articleRefreshStatusBar(active);
+  assert.equal(writes.length, 1, "active prose paints");
+  plugin.articleRefreshStatusBar(active);
+  assert.equal(writes.length, 1, "unchanged paints write nothing");
+  plugin.articleActiveMarkdownView = () => background;
+  plugin.articleFrontmatter = (file) => (file && file.path === "sase_blog_contents.md" ? null : ({ type: "prose" }));
+  plugin.articleRefreshStatusBar(background);
+  assert.equal(writes.length, 2, "switching notes clears the item");
+});

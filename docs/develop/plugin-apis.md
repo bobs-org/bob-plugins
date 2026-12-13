@@ -383,7 +383,7 @@ The root `bob-navigation-hotkeys.api` is version 3:
 
 | Namespace or method | Version | Purpose |
 | --- | ---: | --- |
-| `reviewWalk` | 2 | Capture a review landing with `capture(editor)`, then continue it after a gesture with `continue(origin, outcome)`. v2 parks and lands on `outcome.follow`. |
+| `reviewWalk` | 3 | Capture a review landing with `capture(editor)`, then continue it after a gesture with `continue(origin, outcome)`. v2 parks and lands on `outcome.follow`. v3 adds read-only `answers()` returning frozen `{ day, inFlight, refs: [{ key, text, at }] }`. |
 | `inboxRoute` | 1 | Test an inbox path and prompt or commit a route. |
 | `quickRoll` | 1 | Preview the `Alt+P` roll for a review row. |
 | `taskLinkLane` | 1 | Match a Pomodoro Task Link and toggle its Next/In Progress lane. |

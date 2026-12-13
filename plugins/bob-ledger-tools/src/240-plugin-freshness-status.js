@@ -443,7 +443,48 @@ class BobLedgerToolsFreshnessStatusMixin {
         }
         this.laneWalkerFooterCaps = laneCaps;
       }
-      walkerFooterPushReviewAttention(this, route, attentionMemo);
+      let reviewAnswers = null;
+      try {
+        const navApi = typeof this.dependencyNavApi === "function" ? this.dependencyNavApi() : null;
+        const reviewWalk = navApi && navApi.reviewWalk ? navApi.reviewWalk : null;
+        if (reviewWalk && Number(reviewWalk.version) >= 3 && typeof reviewWalk.answers === "function") {
+          reviewAnswers = reviewWalk.answers();
+        }
+      } catch (error) {
+        reviewAnswers = null;
+      }
+      let projectedMemo = attentionMemo;
+      try {
+        if (
+          reviewAnswers &&
+          Array.isArray(reviewAnswers.refs) &&
+          reviewAnswers.refs.length > 0 &&
+          attentionMemo &&
+          typeof attentionMemo === "object"
+        ) {
+          const projected = freshnessProjectAnswered(attentionMemo, reviewAnswers.refs);
+          if (projected && typeof projected === "object") {
+            projectedMemo = projected;
+          }
+        }
+      } catch (error) {
+        projectedMemo = attentionMemo;
+      }
+      if (
+        reviewAnswers &&
+        reviewAnswers.inFlight === true &&
+        !route.legacy &&
+        route.mode === "s" &&
+        this.freshnessFooterLastView &&
+        this.freshnessFooterLastView.visible === true
+      ) {
+        try {
+          this.scheduleFreshnessFooterContext();
+        } catch (error) {}
+        walkerFooterPushReviewAttention(this, route, projectedMemo);
+        return;
+      }
+      walkerFooterPushReviewAttention(this, route, projectedMemo);
       let bankSnapshot = null;
       try {
         const bankWalk =
@@ -572,12 +613,12 @@ class BobLedgerToolsFreshnessStatusMixin {
       }
       let memo = null;
       if (contextOnly) {
-        memo = this.freshnessMemo;
+        memo = projectedMemo || this.freshnessMemo;
         if (!memo || memo.tasksAvailable === false) {
           return;
         }
       } else {
-        memo = attentionMemo;
+        memo = projectedMemo || attentionMemo;
       }
       if (!memo || memo.tasksAvailable === false) {
         const hidden = freshnessFooterHiddenView();

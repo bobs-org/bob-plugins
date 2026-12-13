@@ -122,31 +122,188 @@ function freshnessQueue(rows, todayText, config, evaluatedRows) {
     );
   });
 
-  const totals = {};
-  const stageTotals = {};
-  for (const entry of entries) {
-    totals[entry.tier] = (totals[entry.tier] || 0) + 1;
-    if (entry.stage !== null) {
-      const key = `${entry.tier}\u0000${entry.stage}`;
-      stageTotals[key] = (stageTotals[key] || 0) + 1;
-    }
-  }
-  const seen = {};
-  const stageSeen = {};
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index];
-    entry.rank = index + 1;
-    seen[entry.tier] = (seen[entry.tier] || 0) + 1;
-    entry.tierRank = seen[entry.tier];
-    entry.tierTotal = totals[entry.tier] || 0;
-    if (entry.stage !== null) {
-      const key = `${entry.tier}\u0000${entry.stage}`;
-      stageSeen[key] = (stageSeen[key] || 0) + 1;
-      entry.stageRank = stageSeen[key];
-      entry.stageTotal = stageTotals[key] || 0;
-    }
-  }
+  freshnessAssignQueueRanks(entries);
   return entries;
+}
+
+// Shared numbering pass for `freshnessQueue` and the review-answer
+// projection: assigns 1-based `rank` plus per-tier `tierRank`/`tierTotal`
+// and per-stage `stageRank`/`stageTotal`. Mutates the given entries and
+// returns the per-tier totals. Never throws.
+function freshnessAssignQueueRanks(entries) {
+  try {
+    const list = Array.isArray(entries) ? entries : [];
+    const totals = {};
+    const stageTotals = {};
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      totals[entry.tier] = (totals[entry.tier] || 0) + 1;
+      if (entry.stage !== null && entry.stage !== undefined) {
+        const key = `${entry.tier}\u0000${entry.stage}`;
+        stageTotals[key] = (stageTotals[key] || 0) + 1;
+      }
+    }
+    const seen = {};
+    const stageSeen = {};
+    for (let index = 0; index < list.length; index += 1) {
+      const entry = list[index];
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      entry.rank = index + 1;
+      seen[entry.tier] = (seen[entry.tier] || 0) + 1;
+      entry.tierRank = seen[entry.tier];
+      entry.tierTotal = totals[entry.tier] || 0;
+      if (entry.stage !== null && entry.stage !== undefined) {
+        const key = `${entry.tier}\u0000${entry.stage}`;
+        stageSeen[key] = (stageSeen[key] || 0) + 1;
+        entry.stageRank = stageSeen[key];
+        entry.stageTotal = stageTotals[key] || 0;
+      } else {
+        entry.stageRank = null;
+        entry.stageTotal = null;
+      }
+    }
+    return totals;
+  } catch (error) {
+    return {};
+  }
+}
+
+const FRESHNESS_PROJECTED_ANSWER_EXPIRY_MS = 10000;
+
+// Pure projection of answered rows onto a memo. Drops queue entries whose
+// `key` and `originalMarkdown` both equal an answered ref, then renumbers
+// rank, tier and stage positions and lowers `walk`, `byTier` and the
+// per-tier due counts. Shares the numbering pass with `freshnessQueue`.
+// Returns the same memo object when nothing matches, and never mutates
+// the memo. A ref settles once the memo no longer contains its key and
+// text; an unsettled ref expires 10 s after `at`. Never throws.
+function freshnessProjectAnswered(memo, refs, options = {}) {
+  try {
+    if (!memo || typeof memo !== "object" || !Array.isArray(memo.queue)) {
+      return memo;
+    }
+    const list = Array.isArray(refs) ? refs : [];
+    if (list.length === 0) {
+      return memo;
+    }
+    let nowMs = null;
+    try {
+      nowMs = options && Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+    } catch (error) {
+      nowMs = Date.now();
+    }
+    const active = [];
+    for (const ref of list) {
+      try {
+        if (!ref || typeof ref !== "object") {
+          continue;
+        }
+        const key = typeof ref.key === "string" ? ref.key : "";
+        const text = typeof ref.text === "string" ? ref.text : "";
+        if (!key || !text) {
+          continue;
+        }
+        const at = Number(ref.at);
+        if (Number.isFinite(at) && Number.isFinite(nowMs) && nowMs - at > FRESHNESS_PROJECTED_ANSWER_EXPIRY_MS) {
+          continue;
+        }
+        let stillPresent = false;
+        for (const entry of memo.queue) {
+          if (!entry || typeof entry !== "object") {
+            continue;
+          }
+          if (entry.key !== key) {
+            continue;
+          }
+          const markdown = typeof entry.originalMarkdown === "string" && entry.originalMarkdown
+            ? entry.originalMarkdown
+            : (typeof entry.text === "string" ? entry.text : "");
+          if (markdown === text) {
+            stillPresent = true;
+            break;
+          }
+        }
+        if (!stillPresent) {
+          continue;
+        }
+        active.push({ key, text });
+      } catch (error) {
+        continue;
+      }
+    }
+    if (active.length === 0) {
+      return memo;
+    }
+    const remaining = [];
+    for (const entry of memo.queue) {
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      const markdown = typeof entry.originalMarkdown === "string" && entry.originalMarkdown
+        ? entry.originalMarkdown
+        : (typeof entry.text === "string" ? entry.text : "");
+      let dropped = false;
+      for (const ref of active) {
+        if (entry.key === ref.key && markdown === ref.text) {
+          dropped = true;
+          break;
+        }
+      }
+      if (!dropped) {
+        remaining.push({ ...entry });
+      }
+    }
+    if (remaining.length === memo.queue.length) {
+      return memo;
+    }
+    freshnessAssignQueueRanks(remaining);
+    const byTier = {
+      pre: 0,
+      new: 0,
+      projects: 0,
+      pending: 0,
+      next: 0,
+      recurring: 0,
+      tickler: 0,
+      rotten: 0,
+      post: 0,
+    };
+    for (const entry of remaining) {
+      if (entry && typeof entry.tier === "string" && Object.prototype.hasOwnProperty.call(byTier, entry.tier)) {
+        byTier[entry.tier] += 1;
+      }
+    }
+    const previousCounts = memo.counts && typeof memo.counts === "object" ? memo.counts : memo;
+    const walk = byTier.pre + byTier.new + byTier.projects + byTier.pending + byTier.next + byTier.recurring + byTier.tickler + byTier.rotten + byTier.post;
+    const projectedNew = byTier.new;
+    const projectedResurfaced = byTier.tickler;
+    const projectedRotten = byTier.rotten;
+    const counts = {
+      ...(previousCounts && typeof previousCounts === "object" ? previousCounts : {}),
+      byTier: { ...byTier },
+      walk,
+      new: projectedNew,
+      resurfaced: projectedResurfaced,
+      rotten: projectedRotten,
+      due: projectedNew + projectedResurfaced + projectedRotten,
+      preDue: byTier.pre,
+      postDue: byTier.post,
+      pendingDue: byTier.pending,
+      nextDue: byTier.next,
+      projectsDue: byTier.projects,
+      recurringDue: byTier.recurring,
+    };
+    if (memo.counts && typeof memo.counts === "object") {
+      return { ...memo, queue: remaining, counts };
+    }
+    return { ...memo, queue: remaining, ...counts, counts };
+  } catch (error) {
+    return memo;
+  }
 }
 
 function freshnessIsExcludedCountPath(path) {

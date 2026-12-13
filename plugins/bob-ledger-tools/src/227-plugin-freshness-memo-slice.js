@@ -1,4 +1,5 @@
 const FRESHNESS_MEMO_SLICE_LANE = "freshness-memo-slice";
+const FRESHNESS_MEMO_MAX_STALE_MS = 1000;
 
 class BobLedgerToolsFreshnessMemoSliceMixin {
   freshnessMemoCaptureInputs(now = new Date()) {
@@ -118,6 +119,89 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
   }
 
+  freshnessClearAnnounceTimer() {
+    this.freshnessMemoAnnounceScheduled = false;
+    const timer = this.freshnessMemoAnnounceTimer;
+    this.freshnessMemoAnnounceTimer = null;
+    if (timer === null || timer === undefined) {
+      return;
+    }
+    try {
+      const cancel =
+        this.freshnessSliceClearTimeout ||
+        (typeof window !== "undefined" &&
+        typeof window.clearTimeout === "function"
+          ? window.clearTimeout
+          : clearTimeout);
+      cancel(timer);
+    } catch (error) {
+      // Timer cleanup is best-effort.
+    }
+  }
+
+  freshnessAnnounceMemo() {
+    if (this.burstRefreshWasTornDown) {
+      return;
+    }
+    if (this.freshnessMemoAnnounceTimer !== null && this.freshnessMemoAnnounceTimer !== undefined) {
+      return;
+    }
+    const schedule =
+      this.freshnessSliceSetTimeout ||
+      (typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout
+        : setTimeout);
+    const self = this;
+    this.freshnessMemoAnnounceScheduled = true;
+    this.freshnessMemoAnnounceTimer = schedule(() => {
+      self.freshnessMemoAnnounceTimer = null;
+      self.freshnessMemoAnnounceScheduled = false;
+      if (self.burstRefreshWasTornDown) {
+        return;
+      }
+      try {
+        if (typeof self.burstRefreshRunLane === "function") {
+          self.burstRefreshRunLane(
+            "freshness-status-bar",
+            () => {
+              try {
+                self.updateFreshnessStatusBar();
+              } catch (error) {
+                // Status-bar paint is best-effort after publication.
+              }
+            },
+            { continuation: true },
+          );
+        } else if (typeof self.updateFreshnessStatusBar === "function") {
+          try {
+            self.updateFreshnessStatusBar();
+          } catch (error) {
+            // Status-bar paint is best-effort after publication.
+          }
+        }
+      } catch (error) {
+        // Status-bar paint is best-effort after publication.
+      }
+      try {
+        if (typeof self.scheduleFreshnessMarksRefresh === "function") {
+          self.scheduleFreshnessMarksRefresh({ freshFacts: true });
+        }
+      } catch (error) {
+        // Marks paint is best-effort after publication.
+      }
+    }, 0);
+  }
+
+  freshnessMemoMarkStale() {
+    try {
+      if (this.freshnessMemoStaleSince === null || this.freshnessMemoStaleSince === undefined) {
+        this.freshnessMemoStaleSince = Date.now();
+      }
+    } catch (error) {
+      // Staleness tracking is best-effort.
+    }
+  }
+
   freshnessCancelMemoSlice() {
     const job = this.freshnessSliceJob;
     if (job && !job.cancelled) {
@@ -126,6 +210,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
     this.freshnessSliceJob = null;
     this.freshnessClearSliceTimer();
+    this.freshnessClearAnnounceTimer();
   }
 
   freshnessMemoFoldJob(job, inputs) {
@@ -150,10 +235,12 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         return job;
       }
       if (this.freshnessJobGlobalMatches(job, inputs)) {
+        this.freshnessMemoMarkStale();
         return this.freshnessMemoFoldJob(job, inputs);
       }
       this.freshnessCancelMemoSlice();
     }
+    this.freshnessMemoMarkStale();
     this.freshnessMemoApplyEpoch(inputs);
     const created = this.freshnessMemoCreateJob(inputs);
     this.freshnessSliceJob = created;
@@ -187,6 +274,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
         return false;
       }
+      this.freshnessMemoMarkStale();
       this.freshnessMemoEnsureJob(inputs);
       this.freshnessScheduleMemoSlice();
       return true;
@@ -203,7 +291,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       this.freshnessMemoRunOneBackgroundSlice();
     };
     if (typeof this.burstRefreshRunLane === "function") {
-      this.burstRefreshRunLane(FRESHNESS_MEMO_SLICE_LANE, run, { bypass: true });
+      this.burstRefreshRunLane(FRESHNESS_MEMO_SLICE_LANE, run, { continuation: true });
       return;
     }
     run();
@@ -220,8 +308,28 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       return;
     }
     if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
+      this.freshnessMemoStaleSince = null;
       this.freshnessCancelMemoSlice();
       return;
+    }
+    this.freshnessMemoMarkStale();
+    const staleSince = this.freshnessMemoStaleSince;
+    try {
+      const nowMs = Date.now();
+      if (
+        Number.isFinite(nowMs) &&
+        Number.isFinite(staleSince) &&
+        nowMs - staleSince >= FRESHNESS_MEMO_MAX_STALE_MS
+      ) {
+        try {
+          this.freshnessMemoDrainToCurrent();
+        } catch (error) {
+          // A failed drain still leaves the slice job to retry.
+        }
+        return;
+      }
+    } catch (error) {
+      // Staleness deadline is best-effort.
     }
     const job = this.freshnessMemoEnsureJob(inputs);
     if (!job || job.cancelled) {
@@ -239,6 +347,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
   }
 
   freshnessMemoPublishJob(job, inputs, options = {}) {
+    void options;
     if (!job || !job.memo || job.cancelled) {
       return;
     }
@@ -274,6 +383,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     this.freshnessMemoPublishCount = (this.freshnessMemoPublishCount || 0) + 1;
     job.publications += 1;
     this.freshnessSliceJob = null;
+    this.freshnessMemoStaleSince = null;
     this.freshnessClearSliceTimer();
     if (
       !tasksOnlyChange &&
@@ -294,18 +404,10 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         // One missed schedule never breaks the memo.
       }
     }
-    if (options.notifyLanes === false) {
-      return;
-    }
     try {
-      this.scheduleFreshnessStatusBar();
+      this.freshnessAnnounceMemo();
     } catch (error) {
       // Status-bar paint is best-effort after publication.
-    }
-    try {
-      this.scheduleFreshnessMarksRefresh();
-    } catch (error) {
-      // Marks paint is best-effort after publication.
     }
   }
 
@@ -332,7 +434,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
     this.freshnessMemoAdvanceJob(job, { unbounded: true });
     if (job.memo) {
-      this.freshnessMemoPublishJob(job, inputs, { notifyLanes: false });
+      this.freshnessMemoPublishJob(job, inputs);
     }
     return this.freshnessMemo || job.memo || null;
   }

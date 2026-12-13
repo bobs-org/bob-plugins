@@ -359,6 +359,8 @@ test("a synchronous ensure while a sliced build is in flight reuses progress", (
       assert.equal(plugin.freshnessSliceJob, null);
       assert.equal(plugin.freshnessMemoPublishCount, 1);
       assert.equal(memo.rows.length, 20);
+      assert.equal(timers.pending(), 1, "a synchronous publish coalesces one announce timer");
+      assert.equal(timers.runNext(), true, "the announce timer paints the footer once");
       assert.equal(timers.pending(), 0);
       const afterEnsure = evaluated.length;
       plugin.freshnessEvaluateNoteTasks = original;
@@ -427,14 +429,15 @@ test("every background slice runs through the traced freshness-memo-slice lane",
       const lanes = [];
       const original = plugin.burstRefreshRunLane.bind(plugin);
       plugin.burstRefreshRunLane = function traced(key, work, options) {
-        lanes.push({ key, bypass: Boolean(options && options.bypass) });
+        lanes.push({ key, continuation: Boolean(options && options.continuation) });
         return original(key, work, options);
       };
       plugin.freshnessRequestBackgroundMemo();
       pumpSlices(plugin, timers);
-      assert.ok(lanes.length >= 3);
-      assert.ok(lanes.every((row) => row.key === FRESHNESS_MEMO_SLICE_LANE));
-      assert.ok(lanes.every((row) => row.bypass === true));
+      const sliceLanes = lanes.filter((row) => row.key === FRESHNESS_MEMO_SLICE_LANE);
+      assert.ok(sliceLanes.length >= 3);
+      assert.ok(sliceLanes.every((row) => row.continuation === true));
+      assert.ok(lanes.some((row) => row.key === "freshness-status-bar" && row.continuation === true), "a publish announces the footer once");
     } finally {
       plugin.onunload();
     }
@@ -489,6 +492,46 @@ test("status-bar and marks lanes paint from a published memo without a long ensu
       assert.equal(plugin.freshnessMarkSnapshot.memo, plugin.freshnessMemo);
     } finally {
       plugin.onunload();
+    }
+  });
+});
+
+test("a write stream publishes by the staleness deadline", () => {
+  withMissingConfig(() => {
+    const tasks = noteTasks(8, 3);
+    const { plugin, timers } = loadSlicedPlugin(tasks);
+    try {
+      plugin.freshnessRequestBackgroundMemo();
+      assert.equal(timers.runNext(), true, "the first slice starts");
+      plugin.freshnessMemoStaleSince = Date.now() - 2000;
+      let n = 0;
+      while ((plugin.freshnessSliceJob || timers.pending() > 0) && n < 100) {
+        if (!timers.runNext()) break;
+        n += 1;
+        plugin.freshnessTasksGen += 1;
+      }
+      assert.equal(plugin.freshnessMemoPublishCount, 1, "the deadline drains to current instead of hanging");
+      assert.equal(plugin.freshnessMemoStaleSince, null, "a publish clears the staleness clock");
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
+test("unload clears the coalesced announce timer", () => {
+  withMissingConfig(() => {
+    const tasks = noteTasks(3, 2);
+    const { plugin, timers } = loadSlicedPlugin(tasks);
+    try {
+      plugin.freshnessAnnounceMemo();
+      assert.equal(timers.pending(), 1, "a publish coalesces one announce timer");
+      plugin.onunload();
+      assert.equal(timers.pending(), 0, "unload clears the announce timer");
+      assert.equal(plugin.freshnessMemoAnnounceTimer, null);
+    } finally {
+      try {
+        plugin.onunload();
+      } catch (error) {}
     }
   });
 });

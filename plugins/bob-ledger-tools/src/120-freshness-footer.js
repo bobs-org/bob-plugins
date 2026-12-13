@@ -626,9 +626,12 @@ function freshnessMatchQueueCursor(queue, cursor) {
       const entry = lineMatches[0];
       const want = String(entry.originalMarkdown || entry.text || "");
       if (sourceLine !== null && want && sourceLine !== want) {
-        return null;
+        // The answered row slides onto its old line: fall through to the
+        // unique-text match instead of returning null. Duplicates still
+        // return null below.
+      } else {
+        return entry;
       }
-      return entry;
     }
     if (!sourceLine) {
       return null;

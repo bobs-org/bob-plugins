@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.20 |
+| Version | 1.187.21 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -272,17 +272,16 @@ The walker footer follows `s/w/n/b` through nav `api.walkMode` v1. Review `s`
 attention means `]s` has rows (including ROTTEN/POST); its hue is the first due
 group (PRE/POST cyan, ROTTEN orange). Its label gives walk/commitment counts
 or `commitments done`; the gated panel lists remaining groups (TICK splits
-ROTTEN), details, `]] next`, and meter, and clears as `Review clear`. TICK rows
-show tinted `Alt+P` (red on cancel). Lane `w` uses `api.laneWalk` v2 counts,
+ROTTEN), details, `]] next`, and meter, and clears as `Review clear`. It
+projects nav `reviewWalk` v3 `answers()` so the first paint after a landing is
+final. TICK rows show tinted `Alt+P` (red on cancel). Lane `w` uses `api.laneWalk` v2 counts,
 position, `Lanes clear` / `REVIEW n` / `No Pending…`, and red `n/cap` over
 tokens while keeping over-limit lanes visible. `Lanes` acts like `]]`; counts
 never filter. Nav `api.walkMode` v5 receives red attention for any over-limit
 lane. Ledger sends [`s`/`w`/`b` attention](https://bobs-org.github.io/walks/),
 also mirrored by Mac Capture. The `n` compass (`walkMode.links()` v7) paints
-outer skip-mark group arms (dashed `+`, dotted ghost), context, and `]}`/`]n`
-hints; it sheds end-first. On tree notes the arms name parents, context
-includes the project lane, and wrap/singleton copy uses the tree reasons.
-The matching rail docks as the card's floor, below every cabinet. The `b` panel shows `api.bankWalk` v1 snapshot scope
+skip-mark arms, context, and `]}`/`]n` hints, shedding end-first; on tree notes
+the arms name parents. The matching rail docks as the card's floor. The `b` panel shows `api.bankWalk` v1 snapshot scope
 (`WAITING` amber while any row waits, otherwise calm `ALL`), planner day arms
 (`[B` / `]B`), money only for the cursor row, and an account meter: `✓ balanced`
 only when cached `bob bank list` says every account is balanced, otherwise the

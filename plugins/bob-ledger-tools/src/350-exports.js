@@ -331,7 +331,7 @@ module.exports.helpers = {
   freshnessEvaluate,
   freshnessState,
   freshnessBucketForState,
-  freshnessQueue,
+  freshnessQueue, freshnessAssignQueueRanks, freshnessProjectAnswered, FRESHNESS_PROJECTED_ANSWER_EXPIRY_MS,
   freshnessCounts,
   freshnessCollectLints,
   freshnessStatusView,

@@ -1212,15 +1212,16 @@ test("jump history: a manual ]s also records its landing", async () => {
   ]);
 });
 
-test("api: reviewWalk v2 is frozen with version 2, degrades null, never throws", async () => {
+test("api: reviewWalk v3 is frozen with version 3, degrades null, never throws", async () => {
   const fixture = makePlugin({ rows: nextQueue(["One"]), activePath: "walk.md" });
   const { plugin, editor } = fixture;
   assert.equal(plugin.api.version, 3);
   assert.ok(Object.isFrozen(plugin.api));
-  assert.equal(plugin.api.reviewWalk.version, 2);
+  assert.equal(plugin.api.reviewWalk.version, 3);
   assert.ok(Object.isFrozen(plugin.api.reviewWalk));
   assert.equal(typeof plugin.api.reviewWalk.capture, "function");
   assert.equal(typeof plugin.api.reviewWalk.continue, "function");
+  assert.equal(typeof plugin.api.reviewWalk.answers, "function");
 
   await land(fixture, "first");
   assert.equal(plugin.api.reviewWalk.capture(editor).key, "walk.md:1");
@@ -1229,7 +1230,7 @@ test("api: reviewWalk v2 is frozen with version 2, degrades null, never throws",
 
   const nullApi = helpers.createDependencyNavApi(null);
   assert.equal(nullApi.version, 3);
-  assert.equal(nullApi.reviewWalk.version, 2);
+  assert.equal(nullApi.reviewWalk.version, 3);
   assert.equal(nullApi.reviewWalk.capture({}), null);
   clearNotices();
   assert.deepEqual(await nullApi.reviewWalk.continue({}, { notice: "Linked · done" }), {
@@ -1832,4 +1833,35 @@ test("Ctrl+Alt+F after a Rotten Log insertion lands on the shifted successor exa
   assert.equal(notices.length, 1);
   assert.match(notices[0], /Rotten Log updated/);
   assert.equal(helpers.readRottenLog(editor.getValue(), 0).entries.length, 1);
+});
+
+test("api: reviewWalk answers() shape, freezing, day rollover, and inFlight", async () => {
+  const fixture = makePlugin({ rows: nextQueue(["One", "Two"]), activePath: "walk.md" });
+  const { plugin, editor } = fixture;
+  assert.equal(plugin.api.reviewWalk.version, 3);
+  let answers = plugin.api.reviewWalk.answers();
+  assert.equal(answers.day, DATE);
+  assert.equal(answers.inFlight, false);
+  assert.deepEqual(answers.refs, []);
+  assert.ok(Object.isFrozen(answers) && Object.isFrozen(answers.refs));
+  await land(fixture, "first");
+  const origin = plugin.api.reviewWalk.capture(editor);
+  assert.ok(origin && origin.key);
+  answers = plugin.api.reviewWalk.answers();
+  assert.equal(answers.inFlight, true, "capture takes the gesture lock");
+  await plugin.api.reviewWalk.continue(origin, { kind: "complete", handledRefs: [{ path: "walk.md", line: 1 }] });
+  answers = plugin.api.reviewWalk.answers();
+  assert.equal(answers.inFlight, false, "settle ends the in-flight window");
+  assert.ok(answers.refs.length >= 1);
+  assert.ok(answers.refs.some((ref) => ref.key === "walk.md:1"));
+  assert.ok(answers.refs[0].text, "the pre-answer text is stored");
+  assert.ok(Number.isFinite(answers.refs[0].at), "the answer time is stored");
+  assert.ok(Object.isFrozen(answers.refs[0]));
+  plugin.laneReleaseDateText = () => "2026-10-09";
+  answers = plugin.api.reviewWalk.answers();
+  assert.equal(answers.day, "2026-10-09");
+  assert.deepEqual(answers.refs, [], "day rollover yields no refs");
+  const nullAnswers = helpers.createDependencyNavApi(null).reviewWalk.answers();
+  assert.deepEqual(nullAnswers.refs, []);
+  assert.equal(nullAnswers.inFlight, false);
 });

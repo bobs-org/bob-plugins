@@ -12344,31 +12344,188 @@ function freshnessQueue(rows, todayText, config, evaluatedRows) {
     );
   });
 
-  const totals = {};
-  const stageTotals = {};
-  for (const entry of entries) {
-    totals[entry.tier] = (totals[entry.tier] || 0) + 1;
-    if (entry.stage !== null) {
-      const key = `${entry.tier}\u0000${entry.stage}`;
-      stageTotals[key] = (stageTotals[key] || 0) + 1;
-    }
-  }
-  const seen = {};
-  const stageSeen = {};
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index];
-    entry.rank = index + 1;
-    seen[entry.tier] = (seen[entry.tier] || 0) + 1;
-    entry.tierRank = seen[entry.tier];
-    entry.tierTotal = totals[entry.tier] || 0;
-    if (entry.stage !== null) {
-      const key = `${entry.tier}\u0000${entry.stage}`;
-      stageSeen[key] = (stageSeen[key] || 0) + 1;
-      entry.stageRank = stageSeen[key];
-      entry.stageTotal = stageTotals[key] || 0;
-    }
-  }
+  freshnessAssignQueueRanks(entries);
   return entries;
+}
+
+// Shared numbering pass for `freshnessQueue` and the review-answer
+// projection: assigns 1-based `rank` plus per-tier `tierRank`/`tierTotal`
+// and per-stage `stageRank`/`stageTotal`. Mutates the given entries and
+// returns the per-tier totals. Never throws.
+function freshnessAssignQueueRanks(entries) {
+  try {
+    const list = Array.isArray(entries) ? entries : [];
+    const totals = {};
+    const stageTotals = {};
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      totals[entry.tier] = (totals[entry.tier] || 0) + 1;
+      if (entry.stage !== null && entry.stage !== undefined) {
+        const key = `${entry.tier}\u0000${entry.stage}`;
+        stageTotals[key] = (stageTotals[key] || 0) + 1;
+      }
+    }
+    const seen = {};
+    const stageSeen = {};
+    for (let index = 0; index < list.length; index += 1) {
+      const entry = list[index];
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      entry.rank = index + 1;
+      seen[entry.tier] = (seen[entry.tier] || 0) + 1;
+      entry.tierRank = seen[entry.tier];
+      entry.tierTotal = totals[entry.tier] || 0;
+      if (entry.stage !== null && entry.stage !== undefined) {
+        const key = `${entry.tier}\u0000${entry.stage}`;
+        stageSeen[key] = (stageSeen[key] || 0) + 1;
+        entry.stageRank = stageSeen[key];
+        entry.stageTotal = stageTotals[key] || 0;
+      } else {
+        entry.stageRank = null;
+        entry.stageTotal = null;
+      }
+    }
+    return totals;
+  } catch (error) {
+    return {};
+  }
+}
+
+const FRESHNESS_PROJECTED_ANSWER_EXPIRY_MS = 10000;
+
+// Pure projection of answered rows onto a memo. Drops queue entries whose
+// `key` and `originalMarkdown` both equal an answered ref, then renumbers
+// rank, tier and stage positions and lowers `walk`, `byTier` and the
+// per-tier due counts. Shares the numbering pass with `freshnessQueue`.
+// Returns the same memo object when nothing matches, and never mutates
+// the memo. A ref settles once the memo no longer contains its key and
+// text; an unsettled ref expires 10 s after `at`. Never throws.
+function freshnessProjectAnswered(memo, refs, options = {}) {
+  try {
+    if (!memo || typeof memo !== "object" || !Array.isArray(memo.queue)) {
+      return memo;
+    }
+    const list = Array.isArray(refs) ? refs : [];
+    if (list.length === 0) {
+      return memo;
+    }
+    let nowMs = null;
+    try {
+      nowMs = options && Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
+    } catch (error) {
+      nowMs = Date.now();
+    }
+    const active = [];
+    for (const ref of list) {
+      try {
+        if (!ref || typeof ref !== "object") {
+          continue;
+        }
+        const key = typeof ref.key === "string" ? ref.key : "";
+        const text = typeof ref.text === "string" ? ref.text : "";
+        if (!key || !text) {
+          continue;
+        }
+        const at = Number(ref.at);
+        if (Number.isFinite(at) && Number.isFinite(nowMs) && nowMs - at > FRESHNESS_PROJECTED_ANSWER_EXPIRY_MS) {
+          continue;
+        }
+        let stillPresent = false;
+        for (const entry of memo.queue) {
+          if (!entry || typeof entry !== "object") {
+            continue;
+          }
+          if (entry.key !== key) {
+            continue;
+          }
+          const markdown = typeof entry.originalMarkdown === "string" && entry.originalMarkdown
+            ? entry.originalMarkdown
+            : (typeof entry.text === "string" ? entry.text : "");
+          if (markdown === text) {
+            stillPresent = true;
+            break;
+          }
+        }
+        if (!stillPresent) {
+          continue;
+        }
+        active.push({ key, text });
+      } catch (error) {
+        continue;
+      }
+    }
+    if (active.length === 0) {
+      return memo;
+    }
+    const remaining = [];
+    for (const entry of memo.queue) {
+      if (!entry || typeof entry !== "object") {
+        continue;
+      }
+      const markdown = typeof entry.originalMarkdown === "string" && entry.originalMarkdown
+        ? entry.originalMarkdown
+        : (typeof entry.text === "string" ? entry.text : "");
+      let dropped = false;
+      for (const ref of active) {
+        if (entry.key === ref.key && markdown === ref.text) {
+          dropped = true;
+          break;
+        }
+      }
+      if (!dropped) {
+        remaining.push({ ...entry });
+      }
+    }
+    if (remaining.length === memo.queue.length) {
+      return memo;
+    }
+    freshnessAssignQueueRanks(remaining);
+    const byTier = {
+      pre: 0,
+      new: 0,
+      projects: 0,
+      pending: 0,
+      next: 0,
+      recurring: 0,
+      tickler: 0,
+      rotten: 0,
+      post: 0,
+    };
+    for (const entry of remaining) {
+      if (entry && typeof entry.tier === "string" && Object.prototype.hasOwnProperty.call(byTier, entry.tier)) {
+        byTier[entry.tier] += 1;
+      }
+    }
+    const previousCounts = memo.counts && typeof memo.counts === "object" ? memo.counts : memo;
+    const walk = byTier.pre + byTier.new + byTier.projects + byTier.pending + byTier.next + byTier.recurring + byTier.tickler + byTier.rotten + byTier.post;
+    const projectedNew = byTier.new;
+    const projectedResurfaced = byTier.tickler;
+    const projectedRotten = byTier.rotten;
+    const counts = {
+      ...(previousCounts && typeof previousCounts === "object" ? previousCounts : {}),
+      byTier: { ...byTier },
+      walk,
+      new: projectedNew,
+      resurfaced: projectedResurfaced,
+      rotten: projectedRotten,
+      due: projectedNew + projectedResurfaced + projectedRotten,
+      preDue: byTier.pre,
+      postDue: byTier.post,
+      pendingDue: byTier.pending,
+      nextDue: byTier.next,
+      projectsDue: byTier.projects,
+      recurringDue: byTier.recurring,
+    };
+    if (memo.counts && typeof memo.counts === "object") {
+      return { ...memo, queue: remaining, counts };
+    }
+    return { ...memo, queue: remaining, ...counts, counts };
+  } catch (error) {
+    return memo;
+  }
 }
 
 function freshnessIsExcludedCountPath(path) {
@@ -13329,9 +13486,12 @@ function freshnessMatchQueueCursor(queue, cursor) {
       const entry = lineMatches[0];
       const want = String(entry.originalMarkdown || entry.text || "");
       if (sourceLine !== null && want && sourceLine !== want) {
-        return null;
+        // The answered row slides onto its old line: fall through to the
+        // unique-text match instead of returning null. Duplicates still
+        // return null below.
+      } else {
+        return entry;
       }
-      return entry;
     }
     if (!sourceLine) {
       return null;
@@ -45290,6 +45450,14 @@ function createBurstRefreshCoordinator(options = {}) {
       if (disposed || typeof work !== "function") return false;
       const lane = String(key || "");
       if (!lane) return false;
+      if (runOptions && runOptions.continuation === true) {
+        safeCall(work);
+        return true;
+      }
+      if (runOptions && runOptions.freshFacts === true) {
+        if (flushedLanes) flushedLanes.delete(lane);
+        if (flushingLanes && flushingLanes !== flushedLanes) flushingLanes.delete(lane);
+      }
       if (flushingLanes) {
         if (flushingLanes.has(lane)) return true;
         if (runOptions.bypass === true) {
@@ -45434,7 +45602,11 @@ class BobLedgerToolsBurstRefreshMixin {
 
   burstRefreshScheduleLane(key, timerProperty, work, options = {}) {
     const coordinator = this.burstRefreshCoordinator;
-    if (!coordinator || (!coordinator.isActive() && options.bypass !== true && !coordinator.hasQueued(key))) return false;
+    const passThrough = {};
+    if (options.bypass === true) passThrough.bypass = true;
+    if (options.continuation === true) passThrough.continuation = true;
+    if (options.freshFacts === true) passThrough.freshFacts = true;
+    if (!coordinator || (!coordinator.isActive() && !passThrough.bypass && !passThrough.continuation && !passThrough.freshFacts && !coordinator.hasQueued(key))) return false;
     const timer = this[timerProperty];
     if (timer !== null && timer !== undefined) {
       try {
@@ -45444,11 +45616,11 @@ class BobLedgerToolsBurstRefreshMixin {
       this[timerProperty] = null;
     }
     const wrapped = this.burstRefreshWrapLaneWork(key, work);
-    if (options.bypass === true) {
-      coordinator.run(key, wrapped, { bypass: true });
+    if (passThrough.continuation === true || passThrough.bypass === true) {
+      coordinator.run(key, wrapped, passThrough);
       return true;
     }
-    coordinator.run(key, wrapped);
+    coordinator.run(key, wrapped, passThrough);
     return true;
   }
 
@@ -57888,6 +58060,7 @@ class BobLedgerToolsFreshnessMemoMixin {
 }
 // ---- src/227-plugin-freshness-memo-slice.js ----
 const FRESHNESS_MEMO_SLICE_LANE = "freshness-memo-slice";
+const FRESHNESS_MEMO_MAX_STALE_MS = 1000;
 
 class BobLedgerToolsFreshnessMemoSliceMixin {
   freshnessMemoCaptureInputs(now = new Date()) {
@@ -58007,6 +58180,89 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
   }
 
+  freshnessClearAnnounceTimer() {
+    this.freshnessMemoAnnounceScheduled = false;
+    const timer = this.freshnessMemoAnnounceTimer;
+    this.freshnessMemoAnnounceTimer = null;
+    if (timer === null || timer === undefined) {
+      return;
+    }
+    try {
+      const cancel =
+        this.freshnessSliceClearTimeout ||
+        (typeof window !== "undefined" &&
+        typeof window.clearTimeout === "function"
+          ? window.clearTimeout
+          : clearTimeout);
+      cancel(timer);
+    } catch (error) {
+      // Timer cleanup is best-effort.
+    }
+  }
+
+  freshnessAnnounceMemo() {
+    if (this.burstRefreshWasTornDown) {
+      return;
+    }
+    if (this.freshnessMemoAnnounceTimer !== null && this.freshnessMemoAnnounceTimer !== undefined) {
+      return;
+    }
+    const schedule =
+      this.freshnessSliceSetTimeout ||
+      (typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout
+        : setTimeout);
+    const self = this;
+    this.freshnessMemoAnnounceScheduled = true;
+    this.freshnessMemoAnnounceTimer = schedule(() => {
+      self.freshnessMemoAnnounceTimer = null;
+      self.freshnessMemoAnnounceScheduled = false;
+      if (self.burstRefreshWasTornDown) {
+        return;
+      }
+      try {
+        if (typeof self.burstRefreshRunLane === "function") {
+          self.burstRefreshRunLane(
+            "freshness-status-bar",
+            () => {
+              try {
+                self.updateFreshnessStatusBar();
+              } catch (error) {
+                // Status-bar paint is best-effort after publication.
+              }
+            },
+            { continuation: true },
+          );
+        } else if (typeof self.updateFreshnessStatusBar === "function") {
+          try {
+            self.updateFreshnessStatusBar();
+          } catch (error) {
+            // Status-bar paint is best-effort after publication.
+          }
+        }
+      } catch (error) {
+        // Status-bar paint is best-effort after publication.
+      }
+      try {
+        if (typeof self.scheduleFreshnessMarksRefresh === "function") {
+          self.scheduleFreshnessMarksRefresh({ freshFacts: true });
+        }
+      } catch (error) {
+        // Marks paint is best-effort after publication.
+      }
+    }, 0);
+  }
+
+  freshnessMemoMarkStale() {
+    try {
+      if (this.freshnessMemoStaleSince === null || this.freshnessMemoStaleSince === undefined) {
+        this.freshnessMemoStaleSince = Date.now();
+      }
+    } catch (error) {
+      // Staleness tracking is best-effort.
+    }
+  }
+
   freshnessCancelMemoSlice() {
     const job = this.freshnessSliceJob;
     if (job && !job.cancelled) {
@@ -58015,6 +58271,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
     this.freshnessSliceJob = null;
     this.freshnessClearSliceTimer();
+    this.freshnessClearAnnounceTimer();
   }
 
   freshnessMemoFoldJob(job, inputs) {
@@ -58039,10 +58296,12 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         return job;
       }
       if (this.freshnessJobGlobalMatches(job, inputs)) {
+        this.freshnessMemoMarkStale();
         return this.freshnessMemoFoldJob(job, inputs);
       }
       this.freshnessCancelMemoSlice();
     }
+    this.freshnessMemoMarkStale();
     this.freshnessMemoApplyEpoch(inputs);
     const created = this.freshnessMemoCreateJob(inputs);
     this.freshnessSliceJob = created;
@@ -58076,6 +58335,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
         return false;
       }
+      this.freshnessMemoMarkStale();
       this.freshnessMemoEnsureJob(inputs);
       this.freshnessScheduleMemoSlice();
       return true;
@@ -58092,7 +58352,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       this.freshnessMemoRunOneBackgroundSlice();
     };
     if (typeof this.burstRefreshRunLane === "function") {
-      this.burstRefreshRunLane(FRESHNESS_MEMO_SLICE_LANE, run, { bypass: true });
+      this.burstRefreshRunLane(FRESHNESS_MEMO_SLICE_LANE, run, { continuation: true });
       return;
     }
     run();
@@ -58109,8 +58369,28 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       return;
     }
     if (this.freshnessMemoCoversInputs(this.freshnessMemo, inputs)) {
+      this.freshnessMemoStaleSince = null;
       this.freshnessCancelMemoSlice();
       return;
+    }
+    this.freshnessMemoMarkStale();
+    const staleSince = this.freshnessMemoStaleSince;
+    try {
+      const nowMs = Date.now();
+      if (
+        Number.isFinite(nowMs) &&
+        Number.isFinite(staleSince) &&
+        nowMs - staleSince >= FRESHNESS_MEMO_MAX_STALE_MS
+      ) {
+        try {
+          this.freshnessMemoDrainToCurrent();
+        } catch (error) {
+          // A failed drain still leaves the slice job to retry.
+        }
+        return;
+      }
+    } catch (error) {
+      // Staleness deadline is best-effort.
     }
     const job = this.freshnessMemoEnsureJob(inputs);
     if (!job || job.cancelled) {
@@ -58128,6 +58408,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
   }
 
   freshnessMemoPublishJob(job, inputs, options = {}) {
+    void options;
     if (!job || !job.memo || job.cancelled) {
       return;
     }
@@ -58163,6 +58444,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     this.freshnessMemoPublishCount = (this.freshnessMemoPublishCount || 0) + 1;
     job.publications += 1;
     this.freshnessSliceJob = null;
+    this.freshnessMemoStaleSince = null;
     this.freshnessClearSliceTimer();
     if (
       !tasksOnlyChange &&
@@ -58183,18 +58465,10 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         // One missed schedule never breaks the memo.
       }
     }
-    if (options.notifyLanes === false) {
-      return;
-    }
     try {
-      this.scheduleFreshnessStatusBar();
+      this.freshnessAnnounceMemo();
     } catch (error) {
       // Status-bar paint is best-effort after publication.
-    }
-    try {
-      this.scheduleFreshnessMarksRefresh();
-    } catch (error) {
-      // Marks paint is best-effort after publication.
     }
   }
 
@@ -58221,7 +58495,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
     this.freshnessMemoAdvanceJob(job, { unbounded: true });
     if (job.memo) {
-      this.freshnessMemoPublishJob(job, inputs, { notifyLanes: false });
+      this.freshnessMemoPublishJob(job, inputs);
     }
     return this.freshnessMemo || job.memo || null;
   }
@@ -79131,7 +79405,48 @@ class BobLedgerToolsFreshnessStatusMixin {
         }
         this.laneWalkerFooterCaps = laneCaps;
       }
-      walkerFooterPushReviewAttention(this, route, attentionMemo);
+      let reviewAnswers = null;
+      try {
+        const navApi = typeof this.dependencyNavApi === "function" ? this.dependencyNavApi() : null;
+        const reviewWalk = navApi && navApi.reviewWalk ? navApi.reviewWalk : null;
+        if (reviewWalk && Number(reviewWalk.version) >= 3 && typeof reviewWalk.answers === "function") {
+          reviewAnswers = reviewWalk.answers();
+        }
+      } catch (error) {
+        reviewAnswers = null;
+      }
+      let projectedMemo = attentionMemo;
+      try {
+        if (
+          reviewAnswers &&
+          Array.isArray(reviewAnswers.refs) &&
+          reviewAnswers.refs.length > 0 &&
+          attentionMemo &&
+          typeof attentionMemo === "object"
+        ) {
+          const projected = freshnessProjectAnswered(attentionMemo, reviewAnswers.refs);
+          if (projected && typeof projected === "object") {
+            projectedMemo = projected;
+          }
+        }
+      } catch (error) {
+        projectedMemo = attentionMemo;
+      }
+      if (
+        reviewAnswers &&
+        reviewAnswers.inFlight === true &&
+        !route.legacy &&
+        route.mode === "s" &&
+        this.freshnessFooterLastView &&
+        this.freshnessFooterLastView.visible === true
+      ) {
+        try {
+          this.scheduleFreshnessFooterContext();
+        } catch (error) {}
+        walkerFooterPushReviewAttention(this, route, projectedMemo);
+        return;
+      }
+      walkerFooterPushReviewAttention(this, route, projectedMemo);
       let bankSnapshot = null;
       try {
         const bankWalk =
@@ -79260,12 +79575,12 @@ class BobLedgerToolsFreshnessStatusMixin {
       }
       let memo = null;
       if (contextOnly) {
-        memo = this.freshnessMemo;
+        memo = projectedMemo || this.freshnessMemo;
         if (!memo || memo.tasksAvailable === false) {
           return;
         }
       } else {
-        memo = attentionMemo;
+        memo = projectedMemo || attentionMemo;
       }
       if (!memo || memo.tasksAvailable === false) {
         const hidden = freshnessFooterHiddenView();
@@ -265172,7 +265487,7 @@ module.exports.helpers = {
   freshnessEvaluate,
   freshnessState,
   freshnessBucketForState,
-  freshnessQueue,
+  freshnessQueue, freshnessAssignQueueRanks, freshnessProjectAnswered, FRESHNESS_PROJECTED_ANSWER_EXPIRY_MS,
   freshnessCounts,
   freshnessCollectLints,
   freshnessStatusView,
@@ -269372,6 +269687,7 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
   Object.assign(module.exports.helpers, {
     createBurstRefreshCoordinator,
     FRESHNESS_MEMO_SLICE_LANE,
+    FRESHNESS_MEMO_MAX_STALE_MS,
   });
 }
 // ---- src/393-gap-notes-exports.js ----

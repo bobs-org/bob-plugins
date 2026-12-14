@@ -139,9 +139,11 @@ class BobLedgerToolsAlbumDataMixin {
             this.albumReportError = null;
             this.albumRememberStems(result.report);
           } else {
-            this.albumReport = result.report;
-            if (nextRaw !== null) this.albumReportRaw = nextRaw;
-            else this.albumReportRaw = null;
+            // A list that started before a write still holds the old beat
+            // plan. Keep the plan that write returned until a newer list.
+            const held = this.albumProseHeldFrom(generation);
+            this.albumReport = held.size ? albumReportWithProse(result.report, held) : result.report;
+            this.albumReportRaw = held.size ? null : nextRaw;
             this.albumReportGeneration = generation;
             this.albumReportStale = generation < (this.albumVaultGeneration || 0);
             this.albumReportError = null;
@@ -184,6 +186,35 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumNotify();
       });
     return flight;
+  }
+
+  // The plans written after a list of this generation started. A list that
+  // started later has them, so its arrival drops them.
+  albumProseHeldFrom(generation) {
+    const held = new Map();
+    if (!(this.albumProseWrites instanceof Map)) this.albumProseWrites = new Map();
+    for (const [stem, write] of this.albumProseWrites) {
+      if (generation >= write.generation) this.albumProseWrites.delete(stem);
+      else held.set(stem, write.prose);
+    }
+    return held;
+  }
+
+  // A successful write returns the same `prose` the next list will report. Put
+  // it in the cached report now, so the sheet, the cabinet, the pill, and the
+  // Record Cards move together. A missing, malformed, or unchanged plan does
+  // nothing, and the usual refresh still runs.
+  apiAlbumAdoptProse(stem, prose, reason = "prose-write") {
+    const album = this.albumDataActive === false ? null : this.albumReport?.albumsByStem?.get?.(stem);
+    const plan = album ? beatsDecodePlan({ ...album, prose }) : null;
+    if (!plan || plan.digest === beatsPlanForAlbum(album)?.digest) return false;
+    this.albumReport = albumReportWithProse(this.albumReport, new Map([[stem, prose]]));
+    // The cached object no longer matches any list text.
+    this.albumReportRaw = null;
+    if (!(this.albumProseWrites instanceof Map)) this.albumProseWrites = new Map();
+    this.albumProseWrites.set(stem, { prose, generation: (this.albumVaultGeneration || 0) + 1 });
+    this.apiAlbumInvalidate(reason);
+    return true;
   }
 
   apiAlbumReport(options = {}) {
@@ -617,6 +648,7 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumVaultGeneration = 0;
     this.albumReport = null;
     this.albumReportRaw = null;
+    this.albumProseWrites = new Map();
     this.albumReportGeneration = -1;
     this.albumReportStale = true;
     this.albumReportError = null;
@@ -726,6 +758,7 @@ class BobLedgerToolsAlbumDataMixin {
     }
     this.albumReport = null;
     this.albumReportRaw = null;
+    this.albumProseWrites = new Map();
     this.albumReportError = null;
     this.albumSyncBusy = false;
     this.albumSyncError = null;

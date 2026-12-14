@@ -16,51 +16,88 @@ post, on that beat when a record is active, and on the first to-write beat from
 the album note. Closing restores the caret and scroll, except **Enter**, which
 jumps to the focused section first.
 
-The sheet is desktop only. **Arrange** in the footer exposes pointer actions for
-the focused beat; the same actions have keyboard shortcuts.
+The sheet is desktop only. When it opens from the post, the caret's section
+reads **you're here**. From a record or the album, **Enter** opens the post, or
+brings up the pane that already shows it.
 
 ## Keys
 
 | Key | Does |
 | --- | --- |
 | `j` / `k`, arrows, Ctrl+N / Ctrl+P | Move between beats |
-| `J` / `K` | Move the focused beat earlier or later among siblings in its section or host |
-| `h` | Re-host a fold, move an anchor's carried folds to another anchor, or triage a seed as a fold |
-| `a` | Make the focused beat an anchor; a seed becomes To write |
-| `m` | Move a beat to another section; an anchor and its folds move together, and a moved fold gets a host in the destination section |
-| `c` | Edit or clear the one-line placement cue |
+| `J` / `K` | Move the beat down / up among its siblings; `JJJ` is three places |
+| `h` | Pick a host: the beat becomes a fold under that anchor |
+| `a` | Make it an anchor |
+| `m` | Move it to another section |
+| `c` | Edit or clear its one-line cue |
 | Tab / Shift+Tab | Next / previous section |
 | `p` | Place it, or take it back to To write |
-| `P` | Place an anchor and its to-write folds, after showing the count |
+| `P` | Place an anchor and its to-write folds |
 | `l` | Later; again brings it back |
 | `x` | Cut; again brings it back |
 | `u` | Undo the last gesture |
 | `o` | Open the record |
-| Enter | Close and jump to this section |
-| `/` | Filter |
+| Enter | Go to its section in the post; a parked beat goes to its own |
+| `/` | Filter; Enter goes back to the rows with the filter on, Esc clears it |
 | `?` | List the keys |
-| Esc, `q`, Ctrl+[ | Close |
+| Esc, `q`, Ctrl+[ | Back out one layer, then close |
 
-The footer's **Arrange** button reveals pointer controls for the focused beat.
-Every arrangement destination and affected fold is shown before the guarded
-write. Parked beats (seed, later, cut) are their own sections.
+In a text box, every letter is text, `q` included.
 
-`J` and `K` only reorder siblings. Host and section changes open a destination
-picker, then show the exact beat and carried folds that will change before Bob
-writes one guarded batch. Re-hosting and section moves stay within the same
-album. Cue editing changes the record's `placement` field; it never changes the
-bound prose note.
+## Arrange
+
+The footer's **Arrange** button has the same moves for the pointer: **J Down**,
+**K Up**, **Anchor**, **Host**, **Move section**, and **Edit cue**. A button that
+does not apply to the focused beat is off.
+
+- **`J` and `K`** work among siblings: the anchors of one section, or the folds
+  of one anchor. Parked beats are skipped.
+- **`h`** works on any beat. A fold goes under the anchor you pick, a seed
+  becomes a fold and To write, and an anchor becomes a fold and brings its folds
+  with it. **No host** is offered only when the section has no other anchor.
+- **`a`** makes a fold or a seed an anchor. A seed becomes To write.
+- **`m`** moves a beat within the album. An anchor brings its folds. A fold then
+  picks its host in the new section, or goes there without one when the section
+  has no anchor yet.
+- **`c`** changes the record's `placement` field.
+
+When `a` or `h` turns a seed into a beat, its cue box opens next. Enter saves
+the cue. Esc, or Enter in an empty box, skips it.
+
+The focused beat stays in view when it changes section.
 
 ## Writes
 
-The row changes in the next frame, then one envelope runs. Gestures queue and
-run one at a time, each taking fingerprints from the previous response. A
-refusal puts the row back and shows bob's sentence. **Undo** reverses the last
-gesture, including a `P` batch that restores every record it placed.
+The row changes at once, then bob writes the records. You don't have to wait:
+gestures queue, and each is worked out again from the plan bob returned for the
+one before it. A gesture that no longer applies when its turn comes is skipped,
+and the line above the footer says so. If bob refuses one, its row goes back and
+bob's message shows under it.
 
-Closing the sheet does not cancel an in-flight write. Parking, demoting, or
-cutting an anchor that still has active folds opens the stranded-folds sheet
-instead of guessing.
+A gesture that changes one record is written right away. One that changes more
+asks first and lists the folds that come along.
+
+**Undo** reverses the last gesture, every record of it. There is one level.
+
+Closing the sheet does not cancel a write in flight.
+
+The sheet writes records only, never the bound post.
+
+## When an anchor carries folds
+
+Parking or cutting an anchor that still has active folds opens one more sheet,
+**“…” carries 3 folds**. Its first button gives every fold the same change:
+**Cut these 3 too**, or **Keep these 3 for later too**.
+
+Or answer for each fold: the same change, another anchor in its section, or
+**Make it an anchor**. Nothing is chosen for you, and **Apply together** stays
+off until every fold has an answer. Bob writes the anchor and all its folds in
+one guarded batch, so one **Undo** brings them all back. Cancel writes nothing.
+
+The [Beats cabinet](prose-card.md#beats-the-album-behind-a-post) and the
+[Record Card editor](record-card.md#prose-beat-fields) open the same sheet. From
+the editor the first button can also read **Move these 3 to Memory too** or
+**Put these 3 under “…” too**.
 
 Needs bob reporting `prose_albums_v1`. Place-all and stranded folds need
 `record_batch_v1`.
@@ -72,7 +109,9 @@ binary:
 xvfb-run -a node scripts/obsidian-beats-e2e.cjs --out /tmp/beats-e2e-shots
 ```
 
-It covers place and undo, sibling reorder, re-hosting, anchor and fold triage,
-cue editing, section moves, cut with carried folds, cut undo, and byte
-preservation of the bound prose note. Review the saved light and dark screenshots
-after a successful run.
+It presses real keys. It covers place, undo, and place again, chained reorders,
+re-hosting, an anchor made a fold, seed triage with its cue, section moves, each
+stranded-folds answer, the Record Card chips, and **Enter** from a record and the
+album. It also checks that undo restores each record's bytes and that the post's
+bytes never change. Review the saved light and dark screenshots after a
+successful run.

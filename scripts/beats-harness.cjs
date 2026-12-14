@@ -25,6 +25,7 @@ try {
   Module._load = originalLoad;
 }
 const { helpers: H } = LedgerToolsPlugin;
+const { FakeBob } = require("./beats-fake-bob.cjs");
 
 const fixtures = path.join(__dirname, "fixtures", "beats");
 const REPORT_TEXT = fs.readFileSync(path.join(fixtures, "album-report.json"), "utf8");
@@ -244,6 +245,43 @@ function makeBeatsPlugin({ edit = null, text = POST, line = 0, update = null, do
   };
 }
 
+// The same plugin with its real album and record services, over a fake bob
+// that keeps the records. `before` and `after` are awaited around each update,
+// `list` after a list has read the vault and before it answers; each gets its
+// 1-based number. Timers wait in `timers` until a test runs them.
+function makeLiveBeats({ prose = true, before = null, after = null, list = null, ...options } = {}) {
+  const harness = makeBeatsPlugin(options);
+  const { plugin, calls } = harness;
+  for (const name of ["apiAlbumReport", "apiAlbumInvalidate", "apiRecordUpdateApply", "recordRunBatchEnvelope"]) delete plugin[name];
+  const bob = new FakeBob(rawReport(options.edit), { prose });
+  const timers = [];
+  Object.assign(plugin, {
+    albumTimers: {
+      setTimeout: (callback) => { timers.push(callback); return callback; },
+      clearTimeout: (timer) => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); },
+    },
+    albumVaultGeneration: 0, albumReportGeneration: 0, albumReportStale: false, albumReportRaw: null,
+    albumRevalidateTimer: null, albumListFlight: null, albumDataEpoch: 1,
+    recordSpawnUpdate: async (type, stem, text) => {
+      const number = (calls.spawns = (calls.spawns || 0) + 1);
+      await before?.(number);
+      const report = bob.update(type, stem, text);
+      await after?.(number);
+      return H.recordDecodeUpdateReport(JSON.stringify(report));
+    },
+    albumSpawnList: async () => {
+      calls.reports += 1;
+      const text = bob.list();
+      await list?.(calls.reports);
+      return H.albumDecodeListReport(text);
+    },
+  });
+  return {
+    ...harness, bob, timers,
+    runTimers() { for (const callback of timers.splice(0)) callback(); },
+  };
+}
+
 // What bob prints for one applied status change.
 function applied(call, { was = "to_write", after = `sha256:after-${call.stem}` } = {}) {
   if (call.expect_records) {
@@ -297,5 +335,5 @@ function reset() {
 }
 
 module.exports = {
-  LedgerToolsPlugin, H, POST, Document, Element, rawReport, indexedReport, rawRows, makeBeatsPlugin, applied, refused, reset,
+  LedgerToolsPlugin, H, POST, Document, Element, rawReport, indexedReport, rawRows, makeBeatsPlugin, makeLiveBeats, FakeBob, applied, refused, reset,
 };

@@ -198,6 +198,7 @@ function recordSheetCardSignature(card, extra = {}) {
     hue: extra.hue || "",
     body: card.body && typeof recordSheetSignature === "function"
       ? recordSheetSignature(card.body, extra) : null,
+    beats: recordSheetBeatSignature(card.body?.beats),
     walk: recordSheetWalkSignature(extra.walk || (card.body && card.body.walk) || null),
     collapsed: extra.collapsed === true,
     keyLive: extra.keyLive === true,

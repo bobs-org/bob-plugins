@@ -482,6 +482,8 @@ class BobLedgerToolsRecordSheetMixin {
       subscription: this.recordSheetSubscription(path),
       gate,
     });
+    const beats = model ? recordSheetBeatContext(state?.report, model.albumPath, recordSheetStemOf(model.path)) : null;
+    if (beats) model.beats = beats;
     if (typeof recordWalkRequestSync === "function") recordWalkRequestSync(this, model?.walk);
     if (model?.walk) this.recordWalkAttachGroupRail?.(path, currentSource, model.walk);
     return model;

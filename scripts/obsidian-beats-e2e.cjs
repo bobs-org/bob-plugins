@@ -103,6 +103,7 @@ function fixtureNotes() {
   const rows = [
     ["webs", "Webs", "to_write", "memory", "anchor", "", 10],
     ["rename", "Rename", "to_write", "memory", "anchor", "", 20],
+    ["recall", "Recall", "to_write", "memory", "anchor", "", 30],
     ["outline", "Outline", "seed", "memory", "", "", ""],
     ["idea", "Idea", "seed", "memory", "", "", ""],
     ["loops", "Loops", "to_write", "runs", "anchor", "", 10],
@@ -226,6 +227,16 @@ async function waitForNode(predicate, label, timeoutMs = 20_000) {
   throw new Error("Timed out waiting for " + label + ": " + String(last));
 }
 
+async function waitForNodeAsync(predicate, label, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try { last = await predicate(); if (last) return last; } catch (error) { last = error.message; }
+    await shared.sleep(120);
+  }
+  throw new Error("Timed out waiting for " + label + ": " + String(last));
+}
+
 async function waitForFields(vaultDir, expected, label) {
   return waitForNode(() => Object.entries(expected).every(([stem, fields]) =>
     Object.entries(fields).every(([field, value]) => readField(vaultDir, stem, field) === value)), label);
@@ -250,7 +261,7 @@ async function waitForQueue(client) {
   await shared.waitFor(client, `(() => {
     const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
     const queue = modal?.beatsQueue?.();
-    return queue ? !queue.busy && !queue.pumping && queue.queue.length === 0 : false;
+    return queue ? !queue.pumping && queue.pending.length === 0 : false;
   })()`, Boolean, "Beats write queue to settle", 30_000);
 }
 
@@ -277,30 +288,42 @@ const keyInfo = {
   Enter: [13, "Enter", "\r"], Escape: [27, "Escape", ""],
   ArrowDown: [40, "ArrowDown", ""], ArrowUp: [38, "ArrowUp", ""],
 };
+// A trusted key press, sent the way a keyboard sends it, to whatever has focus.
 async function key(client, value) {
   const known = keyInfo[value];
+  const shift = value.length === 1 && value !== value.toLowerCase();
   const vk = known?.[0] || value.toUpperCase().charCodeAt(0);
-  const code = known?.[1] || (/^[a-z]$/i.test(value) ? "Key" + value.toUpperCase() : value);
-  const dispatched = await client.evaluate(`(() => {
-    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
-    const root = modal?.contentEl;
-    const doc = root?.ownerDocument;
-    const win = doc?.defaultView;
-    if (!root || !doc || !win?.KeyboardEvent || modal.closed) return { ok: false, modal: Boolean(modal), closed: modal?.closed === true };
-    const active = doc.activeElement;
-    const target = active && (root.contains(active) || modal.modalEl?.contains?.(active)) ? active : root;
-    const options = {
-      key: ${JSON.stringify(value)}, code: ${JSON.stringify(code)}, keyCode: ${vk}, which: ${vk},
-      bubbles: true, cancelable: true, composed: true,
-      shiftKey: ${JSON.stringify(value.length === 1 && value !== value.toLowerCase())},
-    };
-    target.dispatchEvent(new win.KeyboardEvent('keydown', options));
-    target.dispatchEvent(new win.KeyboardEvent('keyup', options));
-    return { ok: true, targetTag: target.tagName || '', ownerDocumentMatches: doc === document,
-      ownerDocumentUrl: doc.URL || null, layer: modal.layer || null, focused: modal.focused || null };
-  })()`);
-  assert.equal(dispatched?.ok, true, "dispatch key " + value + " to Beats modal: " + JSON.stringify(dispatched));
+  const text = known ? known[2] : value;
+  const payload = {
+    key: value, code: known?.[1] || (/^[a-z]$/i.test(value) ? "Key" + value.toUpperCase() : value),
+    windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0,
+    ...(text ? { text, unmodifiedText: text } : {}),
+  };
+  await client.call("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...payload });
+  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...payload });
 }
+
+async function typeText(client, text) {
+  for (const letter of text) {
+    if (letter === " ") await client.call("Input.insertText", { text: " " });
+    else await key(client, letter);
+  }
+}
+
+const sheetState = (client) => client.evaluate(`(() => {
+  const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+  const queue = modal?.beatsQueue?.();
+  const text = (selector) => modal?.contentEl?.querySelector(selector)?.textContent?.replace(/\\s+/g, ' ').trim() || '';
+  return {
+    open: Boolean(modal) && modal.closed !== true, layer: modal?.layer || null, focused: modal?.focused || null, filter: modal?.filter || '',
+    cue: modal?.contentEl?.querySelector('[data-beats-input=cue]')?.value ?? null,
+    typing: modal?.contentEl?.ownerDocument?.activeElement?.getAttribute?.('data-beats-input') || null,
+    notice: text('.bob-beats-notice-text'), refusal: queue?.refusal || null,
+    panel: text('.bob-beats-sheet-arrange-panel'), confirm: text('.bob-beats-sheet-confirm'),
+    here: text('.bob-beats-section-here'),
+    memory: Array.from(modal?.contentEl?.querySelectorAll('[data-beats-section="memory"] [data-beat]') || []).map((row) => row.dataset.beat),
+  };
+})()`);
 
 async function beatsModalDiagnostics(client) {
   return client.evaluate(`(() => {
@@ -340,6 +363,7 @@ async function setBeatsTheme(client, theme) {
 }
 
 async function captureBeats(client, outDir, name, width, theme, mode) {
+  // The sheet can mount in another window; then its DOM is mirrored here.
   const pluginCss = fs.readFileSync(path.join(repoRoot, "plugins", "bob-ledger-tools", "styles.css"), "utf8");
   const clone = await client.evaluate(`(() => {
     const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
@@ -572,6 +596,10 @@ async function run(args) {
     });
     await shared.trustCommunityPlugins(client);
     await shared.waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools']?.albumReport)", Boolean, "Bob album report");
+    // Trusting the plugins can leave Obsidian's settings window active. A sheet
+    // opens in the active window, and keys go to the main one.
+    await client.evaluate("app.setting?.close?.(); if (activeWindow !== window) activeWindow.close(); window.focus(); true");
+    await shared.waitFor(client, "activeWindow === window", Boolean, "the main window is active");
     await shared.setViewport(client, 1440, 1000);
     await shared.setTheme(client, "light");
     const openedNote = await shared.openNote(client, "post.md", "live");
@@ -615,109 +643,162 @@ async function run(args) {
     check("host-picker-cancels-without-writing", readField(vaultDir, "webs", "status") === "to_write"
       && readField(vaultDir, "audits", "host") === "[[z/webs]]", null);
 
-    // Place all to-write folds, then undo and pin the exact fixture bytes.
-    const originalRecords = Object.fromEntries(["webs", "audits", "refs"].map((stem) =>
+    const recordBytes = (stems) => Object.fromEntries(stems.map((stem) =>
       [stem, fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8")]));
+    const bytesAreBack = (name, before) => check(name, Object.entries(before)
+      .every(([stem, text]) => fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8") === text), Object.keys(before));
+    const quiet = async (name) => {
+      const state = await sheetState(client);
+      check(name, state.open && state.refusal === null, state);
+      return state;
+    };
+
+    // Place all to-write folds, then undo and pin the exact fixture bytes.
+    check("sheet-says-where-the-caret-is", (await sheetState(client)).here === "you're here", null);
+    const beforePlace = recordBytes(["webs", "audits", "refs"]);
     await focusStem(client, "webs");
     await key(client, "P");
     await confirm(client, "2 to-write folds");
     await waitForFields(vaultDir, { webs: { status: "placed" }, audits: { status: "placed" }, refs: { status: "placed" } }, "anchor and folds placed");
     await waitForPlan(client, "webs", [["status", "placed"]]);
-    check("place-anchor-with-two-folds", true, ["webs", "audits", "refs"]);
+    check("place-anchor-with-two-folds", true, Object.keys(beforePlace));
     await key(client, "u");
     await waitForQueue(client);
-    await waitForFields(vaultDir, { webs: { status: "to_write" }, audits: { status: "to_write" }, refs: { status: "to_write" } }, "place undo");
-    for (const [stem, original] of Object.entries(originalRecords)) {
-      assert.equal(fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8"), original, "place undo restores " + stem + " bytes");
-    }
-    check("place-undo-restores-record-bytes", true, Object.keys(originalRecords));
-    await waitForPlan(client, "webs", [["status", "to_write"]]);
+    bytesAreBack("place-undo-restores-record-bytes", beforePlace);
 
-    // Reorder only anchors in their section; route one fold to the sibling anchor.
-    await focusStem(client, "rename");
-    await key(client, "J");
+    // Place, undo, and place again without waiting for anything in between.
+    await key(client, "p");
+    await key(client, "u");
+    await key(client, "p");
     await waitForQueue(client);
-    await waitForNode(() => Number(readField(vaultDir, "rename", "order")) < Number(readField(vaultDir, "webs", "order")), "anchor sibling reorder");
-    check("sibling-reorder-keeps-anchors-in-memory", true, { rename: readField(vaultDir, "rename", "order"), webs: readField(vaultDir, "webs", "order") });
-    await waitForPlan(client, "rename", [["order", Number(readField(vaultDir, "rename", "order"))]]);
+    await waitForFields(vaultDir, { webs: { status: "placed" } }, "place, undo, place");
+    await quiet("fast-place-undo-place-has-no-refusal");
+    await key(client, "u");
+    await waitForQueue(client);
+    bytesAreBack("second-undo-restores-record-bytes", beforePlace);
 
+    // J moves down, twice in one breath; K moves up.
+    const beforeMoves = recordBytes(["webs", "rename", "recall"]);
+    await focusStem(client, "webs");
+    await key(client, "J");
+    await key(client, "J");
+    const preview = await sheetState(client);
+    check("both-moves-show-before-bob-answers", preview.memory.join(" ") === "rename recall webs audits refs", preview.memory);
+    await waitForQueue(client);
+    const orders = () => ["webs", "rename", "recall"].map((stem) => Number(readField(vaultDir, stem, "order")));
+    check("chained-reorder-lands-two-places-down", orders()[0] > orders()[2] && orders()[2] > orders()[1], orders());
+    await quiet("chained-reorder-has-no-refusal");
+    await key(client, "K");
+    await key(client, "K");
+    await waitForQueue(client);
+    bytesAreBack("k-twice-restores-the-order", beforeMoves);
+
+    // One changed record is written without a question.
     await focusStem(client, "audits");
     await key(client, "h");
-    const rehostPicker = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
-    check("rehost-picker-names-same-section-destination", rehostPicker.includes("Rename") && rehostPicker.includes("Memory"), rehostPicker);
+    const rehost = await sheetState(client);
+    check("rehost-picker-names-the-section-anchors", rehost.panel === "Choose its new host.⚓ Webs⚓ Rename⚓ Recall", rehost.panel);
     await click(client, '[data-beats-key="arrange:host:rename"]');
-    await confirm(client, "Re-host “Audits”");
+    check("a-single-record-is-not-confirmed", (await sheetState(client)).layer === null, null);
     await waitForFields(vaultDir, { audits: { host: "[[z/rename]]" } }, "fold re-host");
-    await waitForPlan(client, "audits", [["host", "rename"]]);
-    check("rehost-fold-under-sibling-anchor", true, readField(vaultDir, "audits", "host"));
+    await waitForQueue(client);
 
-    // Both seed paths are explicit; one becomes an anchor and one a cued fold.
+    // An anchor that carries a fold becomes a fold, and its fold goes along.
+    const beforeFold = recordBytes(["rename", "audits"]);
+    await focusStem(client, "rename");
+    await key(client, "h");
+    await key(client, "Enter");
+    const foldQuestion = (await sheetState(client)).confirm;
+    check("anchor-to-fold-names-its-folds", foldQuestion.includes("Make ⚓ “Rename” a fold under ⚓ “Webs”?") && foldQuestion.includes("Audits"), foldQuestion);
+    report.screenshots.push(await captureBeats(client, outDir, "beats-confirm-dark", 1440, "dark", "anchor to fold confirm"));
+    await key(client, "Enter");
+    await waitForFields(vaultDir, { rename: { role: "fold", host: "[[z/webs]]" }, audits: { host: "[[z/webs]]" } }, "anchor made a fold");
+    await waitForQueue(client);
+    await quiet("anchor-made-a-fold-brings-its-folds");
+    await key(client, "u");
+    await waitForQueue(client);
+    bytesAreBack("anchor-to-fold-undo-restores-record-bytes", beforeFold);
+
+    // Both seed paths end in the cue box. The letters q, p, and J are text there.
     await focusStem(client, "outline");
     await key(client, "a");
-    await confirm(client, "Triage seed “Outline” as an anchor");
-    await waitForFields(vaultDir, { outline: { role: "anchor", status: "to_write" } }, "seed to anchor triage");
-    await waitForPlan(client, "outline", [["role", "anchor"], ["status", "to_write"]]);
-    check("triage-seed-as-anchor", true, { role: readField(vaultDir, "outline", "role"), status: readField(vaultDir, "outline", "status") });
+    const skipped = await sheetState(client);
+    check("triage-opens-the-cue-box", skipped.layer === "cue" && skipped.typing === "cue" && skipped.cue === "", skipped);
+    await setBeatsTheme(client, "light");
+    report.screenshots.push(await captureBeats(client, outDir, "beats-cue-light", 1440, "light", "cue box after a triage"));
+    await key(client, "Escape");
+    const afterSkip = await sheetState(client);
+    check("esc-skips-the-cue-and-keeps-the-sheet", afterSkip.open && afterSkip.layer === null, afterSkip);
+    await waitForFields(vaultDir, { outline: { role: "anchor", status: "to_write", placement: null } }, "seed to anchor triage");
 
     await focusStem(client, "idea");
     await key(client, "h");
-    const triagePicker = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
-    check("seed-host-picker-names-explicit-anchor", triagePicker.includes("Webs") && triagePicker.includes("Rename"), triagePicker);
+    const triagePicker = (await sheetState(client)).panel;
+    check("seed-host-picker-names-explicit-anchor", /Webs/.test(triagePicker) && /Rename/.test(triagePicker), triagePicker);
     await click(client, '[data-beats-key="arrange:host:webs"]');
-    await confirm(client, "Triage “Idea” as a fold under ⚓ “Webs”");
+    await typeText(client, "a quick Joke about p");
+    const typed = await sheetState(client);
+    check("letters-stay-text-while-the-triage-is-written", typed.open && typed.layer === "cue" && typed.cue === "a quick Joke about p", typed);
     await waitForFields(vaultDir, { idea: { role: "fold", host: "[[z/webs]]", status: "to_write" } }, "seed to fold triage");
-    await waitForPlan(client, "idea", [["role", "fold"], ["host", "webs"], ["status", "to_write"]]);
-    check("triage-seed-as-fold", true, { role: readField(vaultDir, "idea", "role"), host: readField(vaultDir, "idea", "host"), status: readField(vaultDir, "idea", "status") });
-
-    await focusStem(client, "idea");
-    await key(client, "c");
-    const cueInput = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('[data-beats-input=cue]')?.value ?? null");
-    assert.equal(cueInput, "", "seed cue starts empty");
-    await client.evaluate(`(() => {
-      const input = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('[data-beats-input="cue"]');
-      input.value = "After the memory section";
-      input.dispatchEvent(new InputEvent("input", {bubbles:true, inputType:"insertText", data:"After the memory section"}));
-    })()`);
-    await click(client, '[data-beats-key="arrange:cue:save"]');
     await waitForQueue(client);
-    await waitForFields(vaultDir, { idea: { placement: "After the memory section" } }, "placement cue update");
-    await waitForPlan(client, "idea", [["cue", "After the memory section"]]);
-    check("placement-cue-saved", true, readField(vaultDir, "idea", "placement"));
+    check("the-cue-survives-the-repaint", (await sheetState(client)).cue === "a quick Joke about p", null);
+    await key(client, "Enter");
+    await waitForFields(vaultDir, { idea: { placement: "a quick Joke about p" } }, "cue saved with Enter");
+    await waitForQueue(client);
+    await quiet("seed-triaged-with-its-cue");
+
+    // Enter in the filter goes back to the rows; Esc clears it before it closes.
+    await key(client, "/");
+    await typeText(client, "Loops");
+    await key(client, "Enter");
+    const filtered = await sheetState(client);
+    check("enter-keeps-the-filter-on", filtered.open && filtered.layer === null && filtered.filter === "Loops" && filtered.focused === "loops", filtered);
+    await key(client, "Escape");
+    const unfiltered = await sheetState(client);
+    check("one-esc-only-clears-the-filter", unfiltered.open && unfiltered.filter === "", unfiltered);
 
     // Move an anchor and every carried fold as one guarded section gesture.
     await focusStem(client, "webs");
     await click(client, '[data-beats-key="footer:arrange"]');
     await click(client, '[data-beats-key="arrange:move"]');
-    const movePicker = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
+    const movePicker = (await sheetState(client)).panel;
     check("move-picker-names-section-destination", movePicker.includes("Runs"), movePicker);
     await click(client, '[data-beats-key="arrange:section:runs"]');
-    const moveConfirm = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g,' ').trim() || ''");
-    check("section-confirm-names-anchor-and-folds", moveConfirm.includes("Webs") && moveConfirm.includes("References") && moveConfirm.includes("Idea") && moveConfirm.includes("Runs"), moveConfirm);
+    const moveConfirm = (await sheetState(client)).confirm;
+    check("section-confirm-names-anchor-and-folds", ["Webs", "References", "Idea", "Runs"].every((name) => moveConfirm.includes(name)), moveConfirm);
     await key(client, "Enter");
     await waitForQueue(client);
     await waitForFields(vaultDir, { webs: { section: "runs" }, refs: { section: "runs" }, idea: { section: "runs" } }, "anchor and folds moved to Runs");
     await waitForPlan(client, "webs", [["section", "runs"]]);
-    check("section-move-carries-folds", true, { webs: readField(vaultDir, "webs", "section"), refs: readField(vaultDir, "refs", "section"), idea: readField(vaultDir, "idea", "section") });
+    check("section-move-carries-folds", true, null);
+    if ((await sheetState(client)).layer === "arrange") await key(client, "Escape");
 
-    // Cutting the moved anchor requests an explicit same-section fold destination.
+    // Cutting the moved anchor asks about each fold. Each can go its own way.
     await focusStem(client, "webs");
-    const preCut = Object.fromEntries(["webs", "refs", "idea"].map((stem) =>
-      [stem, fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8")]));
-    await key(client, "x");
-    await shared.waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal)", Boolean, "stranded-fold resolution sheet");
-    const stranded = await client.evaluate(`(() => {
-      const modal = app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal;
-      const root = modal?.contentEl;
-      const doc = root?.ownerDocument || null;
-      return { rows: Array.from(root?.querySelectorAll?.('[data-stranded-select]') || []).map((select) => ({
-        stem: select.dataset.strandedSelect, options: Array.from(select.options).map((option) => option.value),
-      })), modal: { exists: Boolean(modal), closed: modal?.closed === true,
-        connected: root?.isConnected === true, ownerDocumentMatches: doc === document,
-        ownerDocumentUrl: doc?.URL || null, ownerWindowMatches: doc?.defaultView === window,
-        tail: root?.outerHTML?.slice(-1600) || '' } };
-    })()`);
-    check("cut-prompts-for-each-carried-fold", stranded.rows.length === 2
-      && stranded.rows.every((row) => row.options.includes("host:loops")), stranded);
+    const beforeCut = recordBytes(["webs", "refs", "idea"]);
+    const openStranded = async () => {
+      await key(client, "x");
+      await shared.waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal?.contentEl?.querySelector('[data-stranded-apply]'))",
+        Boolean, "stranded-fold resolution sheet");
+      return client.evaluate(`(() => {
+        const root = app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal?.contentEl;
+        return { title: root.querySelector('.bob-stranded-folds-title')?.textContent,
+          same: root.querySelector('[data-stranded-same]')?.textContent,
+          apply: root.querySelector('[data-stranded-apply]')?.disabled,
+          focused: root.ownerDocument.activeElement?.hasAttribute?.('data-stranded-same'),
+          rows: Array.from(root.querySelectorAll('[data-stranded-select]')).map((select) => ({
+            stem: select.dataset.strandedSelect, value: select.value, options: Array.from(select.options).map((option) => option.value),
+          })) };
+      })()`);
+    };
+    const stranded = await openStranded();
+    check("cut-asks-about-each-carried-fold", stranded.title === "“Webs” carries 2 folds" && stranded.same === "✂️ Cut these 2 too"
+      && stranded.apply === true && stranded.focused === true && stranded.rows.length === 2
+      && stranded.rows.every((row) => row.value === "" && ["same", "host:loops", "anchor"].every((value) => row.options.includes(value))), stranded);
+    for (const theme of ["light", "dark"]) {
+      await setBeatsTheme(client, theme);
+      report.screenshots.push(await captureBeats(client, outDir, "beats-stranded-" + theme, 1440, theme, "stranded folds sheet"));
+    }
     await client.evaluate(`(() => {
       const root = app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal?.contentEl;
       const EventCtor = root?.ownerDocument?.defaultView?.Event || Event;
@@ -731,17 +812,71 @@ async function run(args) {
     await waitForFields(vaultDir, {
       webs: { status: "cut" }, refs: { host: "[[z/loops]]" }, idea: { host: "[[z/loops]]" },
     }, "cut resolves all carried folds under Loops");
-    await waitForPlan(client, "webs", [["status", "cut"]]);
-    check("cut-with-folds-rehosts-in-one-write", true, { status: readField(vaultDir, "webs", "status"), refs: readField(vaultDir, "refs", "host"), idea: readField(vaultDir, "idea", "host") });
+    check("cut-with-folds-rehosts-in-one-write", true, null);
     await key(client, "u");
     await waitForQueue(client);
-    await waitForFields(vaultDir, {
-      webs: { status: "to_write", section: "runs" }, refs: { host: "[[z/webs]]", section: "runs" }, idea: { host: "[[z/webs]]", section: "runs" },
-    }, "undo cut and fold routing");
-    for (const stem of Object.keys(preCut)) {
-      assert.equal(fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8"), preCut[stem], "cut undo restores " + stem + " bytes");
+    bytesAreBack("cut-undo-restores-record-bytes", beforeCut);
+
+    // Esc on that sheet writes nothing and leaves the Beats sheet open.
+    await openStranded();
+    await key(client, "Escape");
+    await waitForQueue(client);
+    await quiet("esc-on-the-stranded-sheet-only-closes-it");
+    bytesAreBack("a-canceled-cut-writes-nothing", beforeCut);
+
+    // The whole beat goes in one answer, and comes back in one undo.
+    await openStranded();
+    await key(client, "Enter");
+    await waitForFields(vaultDir, { webs: { status: "cut" }, refs: { status: "cut" }, idea: { status: "cut" } }, "the whole beat cut");
+    await waitForQueue(client);
+    const whole = await quiet("whole-beat-cut-in-one-answer");
+    check("the-notice-counts-the-folds", whole.notice.includes("Cut “Webs” · its 2 folds too"), whole.notice);
+    report.screenshots.push(await captureBeats(client, outDir, "beats-cut-dark", 1440, "dark", "a whole beat cut"));
+    await key(client, "u");
+    await waitForQueue(client);
+    bytesAreBack("whole-beat-undo-restores-record-bytes", beforeCut);
+    await setBeatsTheme(client, "light");
+    report.screenshots.push(await captureBeats(client, outDir, "beats-sheet-light", 1440, "light", "the sheet at rest"));
+    await key(client, "Escape");
+    check("esc-closes-the-sheet", (await sheetState(client)).open === false, await sheetState(client));
+
+    // The Record Card in the note shows the same tree as chips.
+    const chips = () => client.evaluate(`(() => {
+      const line = app.workspace.activeLeaf.view.containerEl.querySelector('.bob-record-sheet .bob-record-sheet-beats');
+      return line ? { label: line.querySelector('.bob-record-sheet-label')?.textContent || '',
+        chips: Array.from(line.querySelectorAll('a')).map((link) => link.textContent),
+        hostRows: Array.from(line.closest('.bob-record-sheet').querySelectorAll('dt')).filter((row) => row.textContent === 'Host').length } : null;
+    })()`);
+    for (const [stem, label, names] of [["webs", "Carries", ["References", "Idea"]], ["idea", "", ["in ⚓ Webs"]]]) {
+      const opened = await shared.openNote(client, "z/" + stem + ".md", "live");
+      assert.ok(opened.ok, "open " + stem);
+      await waitForNodeAsync(async () => (await chips()) !== null, "beat chips on " + stem);
+      const line = await chips();
+      check("record-card-chips-" + stem, line.label === label && names.every((name) => line.chips.includes(name))
+        && line.chips.length === names.length && line.hostRows === 0, line);
+      for (const theme of ["light", "dark"]) {
+        await shared.setTheme(client, theme);
+        report.screenshots.push(await shared.capture(client, outDir, "record-card-" + stem + "-" + theme, 1440, theme, "Record Card with beat chips"));
+      }
     }
-    check("cut-undo-restores-record-bytes", true, Object.keys(preCut));
+    await shared.openNote(client, "z/loops.md", "live");
+    check("an-anchor-without-folds-has-no-line", (await chips()) === null, null);
+
+    // From a record and from the album, Enter opens the post at the section.
+    for (const [from, stem, heading] of [["z/idea.md", "idea", "## 3. Runs"], ["z.md", "rename", "## 2. Memory"]]) {
+      await shared.openNote(client, from, "live");
+      await client.evaluate("app.plugins.plugins['bob-ledger-tools'].openBeatsSheet({path:" + JSON.stringify(from) + "}).ok");
+      await waitForModal(client);
+      await focusStem(client, stem);
+      await key(client, "Enter");
+      await waitForNodeAsync(async () => client.evaluate(`(() => {
+        const view = app.workspace.activeLeaf.view;
+        return view.file?.path === 'post.md' && view.editor?.getLine(view.editor.getCursor().line) === ${JSON.stringify(heading)};
+      })()`), "Enter from " + from + " lands on " + heading);
+      const landed = await client.evaluate(`(() => ({ closed: !app.plugins.plugins['bob-ledger-tools'].beatsSheetModal || app.plugins.plugins['bob-ledger-tools'].beatsSheetModal.closed === true,
+        editing: app.workspace.activeLeaf.view.editor.hasFocus() }))()`);
+      check("enter-opens-the-post-from-" + from, landed.closed && landed.editing, landed);
+    }
 
     const finalPlanRun = runBob(bob, ["prose", "cues", "post", "-f", "json"], vaultDir, profileDir);
     report.bobRuns.push(finalPlanRun);
@@ -750,7 +885,7 @@ async function run(args) {
       .flatMap((anchor) => [anchor, ...(anchor.folds || [])])
       .find((beat) => beat.stem === "idea");
     check("bob-prose-cues-decodes-the-saved-plan", finalPlanRun.exitCode === 0
-      && finalPlan?.note === "post.md" && decodedIdea?.cue === "After the memory section", finalPlan);
+      && finalPlan?.note === "post.md" && decodedIdea?.cue === "a quick Joke about p", finalPlan);
     report.finalPlan = finalPlanRun.report;
     report.noteSafety.postSha256After = frontmatterHash(postFile);
     check("prose-note-bytes-unchanged", report.noteSafety.postSha256Before === report.noteSafety.postSha256After, report.noteSafety);

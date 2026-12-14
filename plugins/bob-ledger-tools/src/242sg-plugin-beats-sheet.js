@@ -1,6 +1,6 @@
-// Keyboard-first Beats sheet. Opens on the caret's section, paints from the
-// cached plan, and queues place / later / cut / undo through the shared
-// writer. Esc, q, and Ctrl+[ close; Enter jumps then closes.
+// Keyboard-first Beats sheet. Opens on the caret's section and paints the
+// cached plan with every queued gesture already applied. Esc, q, and Ctrl+[
+// back out one layer; Enter goes to the beat's section in the post.
 const BeatsSheetModalBase = typeof albumSchemaCardModalBase === "function"
   ? albumSchemaCardModalBase()
   : class BeatsSheetFallback {
@@ -20,6 +20,9 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.beatsPlan = options.plan || this.beatsTarget?.plan || null;
     this.beatsNotePath = this.beatsTarget?.notePath || this.beatsPlan?.note || "";
     this.beatsSourcePath = this.beatsTarget?.sourcePath || this.beatsNotePath;
+    // Only a sheet opened from the post knows where its caret is.
+    this.beatsHere = this.beatsTarget?.kind === "note"
+      ? beatsSheetCaretSection(this.beatsPlugin, this.beatsNotePath, this.beatsPlan) : null;
     this.beatsSnapshot = options.snapshot || null;
     this.beatsRestore = options.restore !== false;
     this.filter = "";
@@ -28,6 +31,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.arrangement = null;
     this.closed = false;
     this.composing = false;
+    this.repaintAfterComposing = false;
     this.scrollFocused = false;
     this.unsubscribeAlbum = null;
     this.unsubscribeQueue = null;
@@ -39,6 +43,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       : { focused: "", expanded: new Set() };
     this.focused = opening.focused;
     this.expanded = opening.expanded;
+    this.focusedHome = this.beatsHome();
     if (!this.contentEl) {
       const doc = options.doc || app?.document || (typeof document !== "undefined" ? document : null);
       this.contentEl = doc?.createElement?.("div") || { children: [], appendChild() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
@@ -62,35 +67,47 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     return this.beatsPlan ? beatsSheetQueue(this.beatsPlugin, this.beatsPlan) : null;
   }
 
+  beatsHome() {
+    return (this.beatsPlan && beatsSheetSectionOf(this.beatsPlan, this.focused)?.value) ?? null;
+  }
+
+  // The plan to paint. The focused beat stays in view when it changes section,
+  // and a focused beat that left the album hands focus on.
   beatsFreshPlan() {
-    const target = beatsSheetResolve(this.beatsPlugin, { path: this.beatsSourcePath, stem: this.focused });
-    if (target?.plan) {
-      this.beatsPlan = target.plan;
-      this.beatsNotePath = target.notePath;
-      this.beatsTarget = { ...this.beatsTarget, ...target, stem: this.focused || target.stem };
+    const queue = this.beatsQueue();
+    if (!queue) return null;
+    const shown = beatsSheetShown(queue);
+    this.beatsPlan = shown.plan;
+    this.beatsTouched = shown.touched;
+    this.beatsNotePath = this.beatsPlan.note;
+    if (!this.beatsPlan.byStem.has(this.focused)) this.focused = beatsSheetOpening(this.beatsPlan, {}).focused;
+    const home = this.beatsHome();
+    if (home !== this.focusedHome) {
+      this.focusedHome = home;
+      if (home !== null) this.expanded.add(home);
+      this.scrollFocused = true;
     }
     return this.beatsPlan;
   }
 
   beatsUi() {
-    const plan = this.beatsFreshPlan();
+    const plan = this.beatsPlan;
     const queue = this.beatsQueue();
-    if (plan && queue) beatsSheetSettleOverlay(queue, plan);
-    const overlay = queue ? beatsSheetOverlayMap(queue) : new Map();
+    const beat = this.beatsLayerBeat() || this.beatsCurrent();
     return {
       expanded: this.expanded,
-      overlay,
-      busy: queue?.busy === true || queue?.pumping === true,
+      overlay: new Map(Array.from(this.beatsTouched || [], (stem) => [stem, plan.byStem.get(stem)?.status])),
       refusal: queue?.refusal || null,
       notice: queue?.notice || null,
-      undo: queue?.undo || null,
+      undo: queue ? beatsSheetUndoTarget(queue) !== null : false,
+      here: this.beatsHere,
       focused: this.focused,
       filter: this.filter,
       layer: this.layer,
       arrangement: {
         ...(this.arrangement || {}),
-        title: this.beatsCurrent()?.title || "beat",
-        ...(this.layer === "arrange" ? beatsSheetArrangeMenu(plan, this.beatsCurrent()) : {}),
+        title: beat?.title || "beat",
+        ...(this.layer === "arrange" ? beatsSheetArrangeMenu(plan, beat) : {}),
       },
       confirm: this.confirm,
       onToggle: (value) => {
@@ -99,9 +116,14 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       },
       onJump: (section) => {
         try { cabinetBeatsJump(this.beatsPlugin, this.beatsNotePath, section); } catch (_) {}
+        if (this.beatsHere !== null) this.beatsHere = section.value;
+        this.paintBeatsSheet();
       },
-      onStatus: (beat, status) => { this.beatsStatus(beat, status); },
-      onOpen: (beat, event) => { this.beatsOpen(beat, event); },
+      onStatus: (row, status) => {
+        this.beatsFocusQuietly(row.stem);
+        this.beatsGesture({ kind: "status", stem: row.stem, status });
+      },
+      onOpen: (row, event) => { this.beatsOpen(row, event); },
       onMoreAttention: () => {},
       onNotice: (key) => {
         if (key === "stop") beatsSheetStopWaiting(this.beatsPlugin, this.beatsPlan);
@@ -114,14 +136,22 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     };
   }
 
+  // A report or a finished write can repaint while a text box is in use. The
+  // text and the caret stay, and an IME composition is never interrupted.
   paintBeatsSheet() {
+    if (this.closed) return false;
+    if (this.composing) {
+      this.repaintAfterComposing = true;
+      return false;
+    }
     const host = this.contentEl;
     const doc = host?.ownerDocument || this.app?.document;
     const plan = this.beatsFreshPlan();
     if (!host || !doc || !plan) return false;
+    const typing = beatsSheetTypingState(host);
     beatsSheetPaint(doc, host, plan, this.beatsUi());
-    if (this.layer === "filter") beatsSheetFocusFilter(host);
-    if (this.layer === "cue") beatsSheetFocusCue(host);
+    if (this.layer === "filter") beatsSheetFocusInput(host, "filter", typing);
+    if (this.layer === "cue") beatsSheetFocusInput(host, "cue", typing);
     if (this.layer === "host" || this.layer === "move") {
       beatsSheetFocusArrangement(host, this.arrangement?.selected);
     }
@@ -136,11 +166,15 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     return this.beatsPlan ? beatsSheetBeats(this.beatsPlan, this.filter) : [];
   }
 
+  beatsFocusQuietly(stem) {
+    this.focused = stem;
+    this.focusedHome = this.beatsHome();
+    if (this.focusedHome !== null) this.expanded.add(this.focusedHome);
+  }
+
   beatsFocus(stem, options = {}) {
     if (!stem) return;
-    this.focused = stem;
-    const section = this.beatsPlan ? beatsSheetSectionOf(this.beatsPlan, stem) : null;
-    if (section) this.expanded.add(section.value);
+    this.beatsFocusQuietly(stem);
     this.scrollFocused = options.scroll === true;
     this.paintBeatsSheet();
   }
@@ -159,58 +193,75 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     return this.beatsPlan?.byStem.get(this.focused) || null;
   }
 
-  beatsStatus(beat, status) {
-    if (!beat || !this.beatsPlan) return;
-    this.focused = beat.stem;
-    beatsSheetEnqueueStatus(this.beatsPlugin, this.beatsPlan, beat, status);
+  // The beat an open picker, confirm, or cue box is about. A report can move
+  // the focus on while one is open; the answer still goes to this beat.
+  beatsLayerBeat() {
+    return this.beatsPlan?.byStem.get(this.arrangement?.stem || "") || null;
+  }
+
+  beatsGesture(gesture) {
+    if (gesture.stem === this.focused) this.scrollFocused = true;
+    return this.beatsPlan ? beatsSheetEnqueue(this.beatsPlugin, this.beatsPlan, gesture) : null;
   }
 
   beatsPlace() {
     const beat = this.beatsCurrent();
-    if (!beat) return;
-    const queue = this.beatsQueue();
-    const overlay = queue?.overlay;
-    this.beatsStatus(beat, beatsSheetPlaceStatus(beat, overlay));
+    if (beat) this.beatsGesture({ kind: "status", stem: beat.stem, status: beatsSheetPlaceStatus(beat) });
   }
 
   beatsPark(parked) {
     const beat = this.beatsCurrent();
-    if (!beat) return;
-    const queue = this.beatsQueue();
-    this.beatsStatus(beat, beatsSheetToggleStatus(beat, parked, queue?.overlay));
+    if (beat) this.beatsGesture({ kind: "status", stem: beat.stem, status: beatsSheetToggleStatus(beat, parked) });
   }
 
   beatsPlaceAll() {
     const beat = this.beatsCurrent();
-    if (!beat || !this.beatsPlan) return;
-    const overlay = this.beatsQueue()?.overlay;
-    const gesture = beatsSheetPlaceAll(this.beatsPlan, beat, overlay);
-    if (gesture.kind === "empty") {
-      const queue = this.beatsQueue();
-      if (queue) queue.notice = { text: `Nothing left to place in “${gesture.title}”` };
+    if (beat) this.beatsCommit({ kind: "place-all", stem: beat.stem });
+  }
+
+  // Ask first when a gesture changes more than one record, else queue it.
+  beatsCommit(gesture) {
+    const write = beatsSheetResolveGesture(this.beatsPlan, gesture);
+    const question = write.skip === undefined ? beatsSheetConfirmFor(this.beatsPlan, gesture, write) : null;
+    if (question) {
+      this.arrangement = { returnLayer: null, ...(this.arrangement || {}), stem: gesture.stem };
+      this.confirm = { ...question, gesture };
+      this.layer = "confirm";
       this.paintBeatsSheet();
       return;
     }
-    if (gesture.kind === "single") {
-      beatsSheetEnqueuePlaceAll(this.beatsPlugin, this.beatsPlan, gesture);
-      return;
+    this.beatsRun(gesture);
+  }
+
+  // A seed that just became a beat needs its cue next, so the box opens.
+  beatsRun(gesture) {
+    const beat = this.beatsPlan.byStem.get(gesture.stem);
+    const triage = beat?.status === "seed" && (gesture.kind === "anchor" || gesture.kind === "host");
+    this.confirm = null;
+    this.beatsLeaveLayer();
+    const queued = this.beatsGesture(gesture);
+    if (triage && queued?.skip === undefined) {
+      this.arrangement = { returnLayer: this.layer, stem: beat.stem, cue: beat.cueSource || "", triage: true };
+      this.layer = "cue";
+      this.paintBeatsSheet();
     }
-    this.layer = "confirm";
-    this.confirm = { gesture, prompt: beatsSheetPlacePrompt(gesture) };
-    this.paintBeatsSheet();
   }
 
   beatsConfirm(ok) {
-    const confirm = this.confirm;
-    const gesture = confirm?.gesture;
-    this.layer = confirm?.returnLayer || null;
-    this.confirm = null;
+    const gesture = this.confirm?.gesture;
     if (ok && gesture) {
-      if (confirm?.arrangement === true) beatsSheetEnqueueBatch(this.beatsPlugin, this.beatsPlan, gesture);
-      else beatsSheetEnqueuePlaceAll(this.beatsPlugin, this.beatsPlan, gesture);
+      this.beatsRun(gesture);
+      return;
     }
-    if (!this.layer) this.arrangement = null;
+    this.confirm = null;
+    this.beatsLeaveLayer();
     this.paintBeatsSheet();
+  }
+
+  // Back to the Arrange menu when the layer came from it, else to the rows.
+  beatsLeaveLayer() {
+    this.layer = this.arrangement?.returnLayer || null;
+    this.arrangement = this.layer ? { returnLayer: null } : null;
   }
 
   beatsArrangeOpen() {
@@ -219,200 +270,104 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.paintBeatsSheet();
   }
 
-  beatsArrangeReady() {
-    const queue = this.beatsQueue();
-    if (queue?.busy || queue?.pumping || queue?.queue?.length) {
-      if (queue) queue.notice = { text: "Finish the current beat update before arranging." };
-      this.paintBeatsSheet();
-      return false;
-    }
-    return Boolean(this.beatsCurrent());
-  }
-
   beatsArrangeBegin(kind) {
-    if (!this.beatsArrangeReady()) return;
     const beat = this.beatsCurrent();
+    if (!beat) return;
     const returnLayer = this.layer === "arrange" ? "arrange" : null;
-    this.arrangement = { kind, returnLayer, title: beat.title };
+    const arrangement = { kind, returnLayer, stem: beat.stem, selected: 0 };
+    const folds = beatsSheetCarried(beat);
+    const along = folds.length ? ` Its ${beatsSheetCount(folds.length, "fold")} come${folds.length === 1 ? "s" : ""} along.` : "";
     if (kind === "host") {
-      const choices = beatsSheetHostCandidates(this.beatsPlan, beat);
-      if (!choices.length) {
-        const queue = this.beatsQueue();
-        if (queue) queue.notice = { text: beat.role === "anchor" ? "This anchor has no folds to re-host, or no other anchor in its section." : "Add an active anchor in this section before making this a fold." };
-        this.layer = returnLayer;
-        this.arrangement = returnLayer ? this.arrangement : null;
-        this.paintBeatsSheet();
-        return;
-      }
-      this.arrangement.choices = choices;
-      this.arrangement.selected = choices.findIndex((row) => row.stem === beat.host);
-      if (this.arrangement.selected < 0) this.arrangement.selected = 0;
-      this.arrangement.prompt = beat.role === "anchor"
-        ? `Choose where ${beat.carries.length} carried fold${beat.carries.length === 1 ? "" : "s"} will live.`
-        : beat.role === "fold" ? "Choose a new same-section host." : "Triage this seed as a fold under an active anchor.";
-      this.layer = "host";
+      arrangement.choices = beatsSheetHostChoices(this.beatsPlan, beat);
+      arrangement.selected = Math.max(0, arrangement.choices.findIndex((row) => row.stem === beat.host));
+      arrangement.prompt = arrangement.choices[0].none
+        ? "This section has no other anchor, so it can be a fold without a host."
+        : beat.role === "fold" ? "Choose its new host." : "Choose the anchor it goes under.";
+      arrangement.prompt += along;
     } else if (kind === "move") {
-      const choices = beatsSheetMoveSections(this.beatsPlan, beat);
-      this.arrangement.choices = choices;
-      this.arrangement.selected = 0;
-      this.arrangement.prompt = beat.role === "anchor"
-        ? `Choose a section; ${beat.carries.length} carried fold${beat.carries.length === 1 ? "" : "s"} will move with this anchor.`
-        : "Choose a destination section.";
-      this.layer = "move";
-    } else if (kind === "cue") {
-      this.arrangement.cue = beat.cue || "";
-      this.layer = "cue";
+      arrangement.choices = beatsSheetMoveSections(this.beatsPlan, beat);
+      arrangement.prompt = `Choose its new section.${along}`;
+    } else {
+      arrangement.cue = beat.cueSource || "";
     }
-    this.paintBeatsSheet();
-  }
-
-  beatsArrangeMove(delta) {
-    if (!this.beatsArrangeReady()) return;
-    const beat = this.beatsCurrent();
-    const gesture = beatsSheetOrderGesture(this.beatsPlan, beat, delta);
-    if (!gesture) {
-      const queue = this.beatsQueue();
-      if (queue) queue.notice = { text: "This beat has no sibling in that direction." };
-      this.paintBeatsSheet();
-      return;
-    }
-    beatsSheetEnqueueBatch(this.beatsPlugin, this.beatsPlan, gesture);
-  }
-
-  beatsArrangeConfirm(gesture, prompt, details, rows) {
-    this.confirm = {
-      arrangement: true,
-      returnLayer: this.arrangement?.returnLayer || null,
-      gesture,
-      prompt,
-      details,
-      rows: Array.isArray(rows) ? rows : [],
-      actionLabel: "Apply together",
-    };
-    this.layer = "confirm";
+    this.arrangement = arrangement;
+    this.layer = kind;
     this.paintBeatsSheet();
   }
 
   beatsArrangeSelectHost(hostStem) {
-    const beat = this.beatsCurrent();
-    const host = this.arrangement?.choices?.find((row) => row.stem === hostStem);
-    if (!beat || !host || !this.beatsArrangeReady()) return;
-    let gesture;
-    let prompt;
-    let rows;
-    if (this.arrangement.kind === "move-host") {
-      gesture = beatsSheetMoveGesture(this.beatsPlan, beat, this.arrangement.section, hostStem);
-      prompt = `Move “${beat.title}” to ${host.sectionName} under ⚓ “${host.title}”?`;
-      rows = [beat.title];
-    } else {
-      gesture = beatsSheetHostGesture(this.beatsPlan, beat, hostStem);
-      if (beat.role === "anchor") {
-        rows = beat.carries.map((fold) => `📎 ${fold.title}`);
-        prompt = `Move ${beat.carries.length} fold${beat.carries.length === 1 ? "" : "s"} from ⚓ “${beat.title}” to ⚓ “${host.title}”?`;
-      } else {
-        rows = [beat.title];
-        prompt = beat.status === "seed"
-          ? `Triage “${beat.title}” as a fold under ⚓ “${host.title}”?`
-          : `Re-host “${beat.title}” under ⚓ “${host.title}”?`;
-      }
-    }
-    if (!gesture) return;
-    this.beatsArrangeConfirm(gesture, prompt, "Bob will update the named records in one guarded write.", rows);
+    const { kind, section } = this.arrangement || {};
+    const stem = this.beatsLayerBeat()?.stem;
+    if (!stem) return;
+    this.beatsCommit(kind === "move-host"
+      ? { kind: "move", stem, section, host: hostStem }
+      : { kind: "host", stem, host: hostStem });
   }
 
   beatsArrangeSelectSection(sectionValue) {
-    const beat = this.beatsCurrent();
+    const beat = this.beatsLayerBeat();
     const section = this.arrangement?.choices?.find((row) => row.value === sectionValue);
-    if (!beat || !section || !this.beatsArrangeReady()) return;
-    if (beat.role === "fold") {
-      const choices = beatsSheetMoveHosts(this.beatsPlan, beat, section.value);
-      if (!choices.length) {
-        const queue = this.beatsQueue();
-        if (queue) queue.notice = { text: `No active anchor can host this fold in ${section.name}.` };
-        this.paintBeatsSheet();
-        return;
-      }
-      this.arrangement = {
-        ...this.arrangement,
-        kind: "move-host",
-        section: section.value,
-        choices,
-        selected: 0,
-        prompt: `Choose the new host for “${beat.title}” in ${section.name}.`,
-      };
-      this.layer = "host";
-      this.paintBeatsSheet();
+    if (!beat || !section) return;
+    if (beat.role !== "fold") {
+      this.beatsCommit({ kind: "move", stem: beat.stem, section: section.value });
       return;
     }
-    const gesture = beatsSheetMoveGesture(this.beatsPlan, beat, section.value);
-    if (!gesture) return;
-    const rows = [beat.title, ...(beat.role === "anchor" ? beat.carries.map((fold) => `📎 ${fold.title}`) : [])];
-    this.beatsArrangeConfirm(gesture,
-      `Move “${beat.title}”${beat.role === "anchor" ? " and its carried folds" : ""} to ${section.name}?`,
-      "Bob will change the section on each named record in one guarded write.", rows);
+    const choices = beatsSheetHostChoices(this.beatsPlan, beat, section.value);
+    this.arrangement = {
+      ...this.arrangement, kind: "move-host", section: section.value, choices, selected: 0,
+      prompt: choices[0].none
+        ? `${section.name} has no anchor yet, so the fold goes there without a host.`
+        : `Choose its host in ${section.name}.`,
+    };
+    this.layer = "host";
+    this.paintBeatsSheet();
   }
 
   beatsArrangeChoice(kind, value) {
-    if (kind === "host") return this.beatsArrangeSelectHost(value);
-    if (kind === "section") return this.beatsArrangeSelectSection(value);
+    if (kind === "host") this.beatsArrangeSelectHost(value);
+    if (kind === "section") this.beatsArrangeSelectSection(value);
   }
 
   beatsArrangeAction(key) {
-    if (key === "done") return this.beatsBackOut();
-    if (key === "cancel") return this.beatsBackOut();
-    if (key === "earlier") return this.beatsArrangeMove(-1);
-    if (key === "later") return this.beatsArrangeMove(1);
-    if (key === "host") return this.beatsArrangeBegin("host");
-    if (key === "anchor") {
-      if (!this.beatsArrangeReady()) return;
-      const beat = this.beatsCurrent();
-      const gesture = beatsSheetAnchorGesture(this.beatsPlan, beat);
-      if (gesture) {
-        this.arrangement = { ...(this.arrangement || {}), returnLayer: this.layer === "arrange" ? "arrange" : null };
-        this.beatsArrangeConfirm(gesture,
-          beat.status === "seed" ? `Triage seed “${beat.title}” as an anchor?` : `Make “${beat.title}” an anchor?`,
-          "Bob will set the role, clear any host, and move a seed to To write.", [beat.title]);
-      }
-      return;
+    if (key === "done" || key === "cancel") return this.beatsBackOut();
+    if (key === "save-cue") return this.beatsSaveCue();
+    if (key === "host" || key === "move" || key === "cue") return this.beatsArrangeBegin(key);
+    const beat = this.beatsCurrent();
+    if (!beat) return;
+    if (key === "down" || key === "up") {
+      this.beatsGesture({ kind: "order", stem: beat.stem, delta: key === "down" ? 1 : -1 });
+    } else if (key === "anchor") {
+      this.arrangement = { returnLayer: this.layer === "arrange" ? "arrange" : null, stem: beat.stem };
+      this.beatsCommit({ kind: "anchor", stem: beat.stem });
     }
-    if (key === "move") return this.beatsArrangeBegin("move");
-    if (key === "cue") return this.beatsArrangeBegin("cue");
-    if (key === "save-cue") {
-      const beat = this.beatsCurrent();
-      const input = this.contentEl?.querySelector?.("[data-beats-input='cue']");
-      const gesture = beatsSheetCueGesture(this.beatsPlan, beat, input?.value ?? this.arrangement?.cue ?? "");
-      if (!gesture) {
-        const queue = this.beatsQueue();
-        if (queue) queue.notice = { text: "A placement cue must be one line." };
-        this.paintBeatsSheet();
-        return;
-      }
-      const returnLayer = this.arrangement?.returnLayer || null;
-      this.arrangement = returnLayer ? { returnLayer } : null;
-      this.layer = returnLayer;
-      beatsSheetEnqueueBatch(this.beatsPlugin, this.beatsPlan, gesture);
-      return;
-    }
+  }
+
+  // After a triage an empty box means "no cue yet"; from `c` it clears the cue.
+  beatsSaveCue() {
+    const beat = this.beatsLayerBeat();
+    const cue = String(this.contentEl?.querySelector?.("[data-beats-input='cue']")?.value ?? this.arrangement?.cue ?? "");
+    const skip = this.arrangement?.triage === true && !cue.trim();
+    this.beatsLeaveLayer();
+    if (beat && !skip) this.beatsGesture({ kind: "cue", stem: beat.stem, cue });
+    this.paintBeatsSheet();
   }
 
   beatsArrangeMoveChoice(delta) {
     const choices = this.arrangement?.choices || [];
     if (!choices.length) return;
-    const current = Number.isInteger(this.arrangement.selected) ? this.arrangement.selected : 0;
-    this.arrangement.selected = (current + delta + choices.length) % choices.length;
+    this.arrangement.selected = ((this.arrangement.selected || 0) + delta + choices.length) % choices.length;
     this.paintBeatsSheet();
   }
 
   beatsArrangeCommitChoice() {
     const choice = this.arrangement?.choices?.[this.arrangement.selected || 0];
     if (!choice) return;
-    if (this.layer === "host") return this.beatsArrangeSelectHost(choice.stem);
-    if (this.layer === "move") return this.beatsArrangeSelectSection(choice.value);
+    if (this.layer === "host") this.beatsArrangeSelectHost(choice.stem);
+    else this.beatsArrangeSelectSection(choice.value);
   }
 
   beatsUndo() {
-    if (!this.beatsPlan) return;
-    beatsSheetUndo(this.beatsPlugin, this.beatsPlan);
+    if (this.beatsPlan) beatsSheetUndo(this.beatsPlugin, this.beatsPlan);
   }
 
   beatsOpen(beat, event) {
@@ -421,18 +376,38 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     try { this.beatsPlugin?.homeCardOpenPath?.(row.path, this.beatsNotePath, event); } catch (_) {}
   }
 
+  // Enter goes to the beat's section. From a record, the album, or another
+  // pane the post comes up first, once this sheet is out of the way.
   beatsJumpAndClose() {
+    const plugin = this.beatsPlugin;
+    const path = this.beatsNotePath;
+    const plan = this.beatsPlan;
+    const stem = this.focused;
     this.beatsRestore = false;
-    try {
-      this.beatsJumped = beatsSheetJump(this.beatsPlugin, this.beatsNotePath, this.beatsPlan, this.focused) === true;
-    } catch (_) {}
+    const jump = () => {
+      const section = beatsSheetJumpSection(plan, stem);
+      const jumped = beatsSheetJump(plugin, path, plan, stem);
+      if (!jumped && section) plugin.beatsSheetNotice?.(`The post has no heading for ${section.name} yet.`);
+      return jumped;
+    };
+    if (plugin?.app?.workspace?.activeLeaf?.view?.file?.path === path) {
+      this.beatsJumped = jump();
+      this.close();
+      return null;
+    }
+    this.shouldRestoreSelection = false;
     this.close();
+    return beatsSheetRevealNote(plugin, path, this.beatsSourcePath).then((shown) => {
+      if (!shown) return false;
+      const jumped = jump();
+      beatsSheetFocusNote(plugin, path);
+      return jumped;
+    });
   }
 
   beatsFilterOpen() {
     this.layer = "filter";
     this.paintBeatsSheet();
-    beatsSheetFocusFilter(this.contentEl);
   }
 
   beatsHelpToggle() {
@@ -454,54 +429,24 @@ class BeatsSheetModal extends BeatsSheetModalBase {
   }
 
   beatsBackOut() {
-    if (this.layer === "confirm") {
-      this.layer = this.confirm?.returnLayer || null;
+    if (["confirm", "host", "move", "cue", "arrange"].includes(this.layer)) {
       this.confirm = null;
-      if (!this.layer) this.arrangement = null;
-      this.paintBeatsSheet();
-      return;
-    }
-    if (this.layer === "help") {
+      this.beatsLeaveLayer();
+    } else if (this.layer === "help") {
       this.layer = null;
-      this.paintBeatsSheet();
-      return;
-    }
-    if (this.layer === "filter") {
-      if (this.filter) {
-        this.filter = "";
-        this.paintBeatsSheet();
-        return;
-      }
+    } else if (this.layer === "filter" || this.filter) {
       this.layer = null;
-      this.paintBeatsSheet();
+      this.filter = "";
+    } else {
+      this.close();
       return;
     }
-    if (this.layer === "host" || this.layer === "move" || this.layer === "cue") {
-      this.layer = this.arrangement?.returnLayer || null;
-      this.arrangement = this.layer ? this.arrangement : null;
-      this.paintBeatsSheet();
-      return;
-    }
-    if (this.layer === "arrange") {
-      this.layer = null;
-      this.arrangement = null;
-      this.paintBeatsSheet();
-      return;
-    }
-    this.close();
+    this.paintBeatsSheet();
   }
 
-  beatsInFilter(event) {
+  beatsIn(event, name) {
     try {
-      return Boolean(event?.target?.closest?.("[data-beats-input='filter']"));
-    } catch (_) {
-      return false;
-    }
-  }
-
-  beatsInCue(event) {
-    try {
-      return Boolean(event?.target?.closest?.("[data-beats-input='cue']"));
+      return Boolean(event?.target?.closest?.(`[data-beats-input='${name}']`));
     } catch (_) {
       return false;
     }
@@ -509,8 +454,8 @@ class BeatsSheetModal extends BeatsSheetModalBase {
 
   beatsOnKeyDown(event) {
     if (this.closed || !event || event.isComposing || this.composing) return;
-    const closeKind = typeof bobCardCloseKey === "function" ? bobCardCloseKey(event) : null;
-    if (closeKind === "escape" || closeKind === "ctrl-bracket" || (closeKind === "q" && !this.beatsInFilter(event))) {
+    const closeKind = bobCardCloseKey(event);
+    if (closeKind && !(closeKind === "q" && bobCardTypesText(event, this.modalEl || this.contentEl))) {
       event.preventDefault?.();
       event.stopPropagation?.();
       this.beatsBackOut();
@@ -519,7 +464,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     if (this.layer === "confirm") {
       if (event.key === "Enter" || event.key === "P") {
         event.preventDefault?.();
-        this.beatsConfirm(true);
+        this.beatsConfirm(!event.target?.closest?.("[data-beats-key='confirm:cancel']"));
       }
       return;
     }
@@ -543,22 +488,27 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     if (this.layer === "cue") {
       if (event.key === "Enter") {
         event.preventDefault?.();
-        this.beatsArrangeAction("save-cue");
+        if (event.target?.closest?.("[data-beats-key='arrange:cancel']")) this.beatsBackOut();
+        else this.beatsSaveCue();
       }
       return;
     }
     const ctrl = event.ctrlKey === true && event.altKey !== true && event.metaKey !== true;
-    if (this.beatsInFilter(event)) {
+    if (this.beatsIn(event, "filter")) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp"
           || (ctrl && (event.key === "n" || event.key === "N" || event.key === "p" || event.key === "P"))) {
         event.preventDefault?.();
         this.beatsMove(event.key === "ArrowUp" || event.key === "p" || event.key === "P" ? -1 : 1);
+      } else if (event.key === "Enter") {
+        event.preventDefault?.();
+        this.layer = null;
+        this.paintBeatsSheet();
       }
       return;
     }
     const key = event.key;
-    if (key === "J") { event.preventDefault?.(); this.beatsArrangeMove(-1); return; }
-    if (key === "K") { event.preventDefault?.(); this.beatsArrangeMove(1); return; }
+    if (key === "J") { event.preventDefault?.(); this.beatsArrangeAction("down"); return; }
+    if (key === "K") { event.preventDefault?.(); this.beatsArrangeAction("up"); return; }
     if (key === "j" || key === "ArrowDown" || (ctrl && (key === "n" || key === "N"))) {
       event.preventDefault?.();
       this.beatsMove(1);
@@ -611,6 +561,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       this.focused = listed[0].beat.stem;
       const section = beatsSheetSectionOf(this.beatsPlan, this.focused);
       if (section) this.expanded.add(section.value);
+      this.focusedHome = section?.value ?? null;
     }
     this.paintBeatsSheet();
   }
@@ -643,7 +594,14 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     try { this.contentEl?.addEventListener?.("keydown", this.beatsKeyListener); } catch (_) {}
     try { this.contentEl?.addEventListener?.("input", this.beatsInputListener); } catch (_) {}
     try { this.contentEl?.addEventListener?.("compositionstart", () => { this.composing = true; }); } catch (_) {}
-    try { this.contentEl?.addEventListener?.("compositionend", () => { this.composing = false; }); } catch (_) {}
+    try {
+      this.contentEl?.addEventListener?.("compositionend", () => {
+        this.composing = false;
+        if (!this.repaintAfterComposing) return;
+        this.repaintAfterComposing = false;
+        this.paintBeatsSheet();
+      });
+    } catch (_) {}
     try {
       if (typeof bobCardWireCloseKeys === "function") {
         bobCardWireCloseKeys(this, { backOut: () => this.beatsBackOut() });
@@ -653,6 +611,10 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       const root = this.modalEl?.ownerDocument || this.contentEl?.ownerDocument;
       this.beatsDomKeyListener = (event) => {
         if (this.closed || event?.__schemaEscapeHandled) return;
+        // The stranded-folds sheet opens above this one and has its own keys.
+        // A key another sheet took is not this one's. Esc there has closed that
+        // sheet by now, so its target is gone from the page.
+        if (this.beatsPlugin?.strandedFoldsModal || event?.defaultPrevented || event?.target?.isConnected === false) return;
         const panel = this.modalEl || this.contentEl;
         try {
           if (panel && event?.target && typeof panel.contains === "function" && panel.contains(event.target)) return;

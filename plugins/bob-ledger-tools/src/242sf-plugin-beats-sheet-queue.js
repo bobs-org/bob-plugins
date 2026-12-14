@@ -1,25 +1,21 @@
-// Beats sheet write queue: optimistic overlay, one envelope at a time,
-// fingerprints from the previous response, rollback on refusal, and a
-// per-gesture undo. Closing the modal does not cancel an in-flight write.
+// Beats sheet write queue, one per album. Gestures wait as descriptions and
+// run one at a time. Each is resolved against the plan of its own turn, and a
+// write's answer carries the next plan, so quick repeats build on each other.
+// Closing the sheet does not cancel anything here.
 const beatsSheetQueues = new Map();
-
-function beatsSheetQueueKey(plan) {
-  return plan?.album?.stem || "";
-}
+const BEATS_SHEET_SAVE_RETRIES = 2;
 
 function beatsSheetQueue(plugin, plan) {
-  const key = beatsSheetQueueKey(plan);
+  const key = plan?.album?.stem || "";
   let state = beatsSheetQueues.get(key);
   if (!state) {
     state = {
-      key, plugin, album: plan.album, overlay: new Map(), queue: [],
-      pumping: false, busy: false, refusal: null, notice: null, undo: null,
-      listeners: new Set(),
+      key, plugin, plan, pending: [], running: null, pumping: false, nextId: 1,
+      refusal: null, notice: null, undo: null, session: null, listeners: new Set(),
     };
     beatsSheetQueues.set(key, state);
   }
   state.plugin = plugin;
-  state.album = plan.album;
   return state;
 }
 
@@ -34,106 +30,79 @@ function beatsSheetPaintQueue(state) {
   }
 }
 
-function beatsSheetOverlayMap(state) {
-  return new Map(Array.from(state.overlay, ([stem, entry]) => [stem, entry.status]));
+// The plan in the cached report. The last one stays in use while there is none.
+function beatsSheetPlanNow(state) {
+  const report = state.plugin?.albumReport || state.plugin?.albumReportState?.()?.report;
+  const plan = beatsPlanForAlbum(report?.albumsByStem?.get?.(state.key));
+  if (plan) state.plan = plan;
+  return state.plan;
 }
 
-function beatsSheetSettleOverlay(state, plan) {
-  for (const [stem, entry] of state.overlay) {
-    const fingerprint = plan.byStem.get(stem)?.fingerprint;
-    if (fingerprint === undefined || fingerprint === entry.after || !entry.seen.has(fingerprint)) {
-      state.overlay.delete(stem);
-    }
+// What the sheet paints: the cached plan with every pending gesture applied
+// in turn. `touched` holds the beats whose own change is still on its way.
+function beatsSheetShown(state) {
+  let plan = beatsSheetPlanNow(state);
+  let last = state.undo ? { id: state.undo.id, before: state.undo.before, stems: state.undo.stems } : null;
+  const touched = new Set();
+  for (const gesture of state.pending) {
+    let change = null;
+    if (gesture === state.running) change = gesture.write;
+    else if (gesture.kind === "undo") change = last?.id === gesture.of ? { patch: last.before, stems: last.stems } : null;
+    else change = beatsSheetResolveGesture(plan, gesture);
+    if (!change?.patch) continue;
+    last = gesture.kind === "undo" ? null
+      : { id: gesture.id, before: gesture.before || beatsSheetFactsBefore(plan, change.patch), stems: change.stems };
+    plan = beatsSheetProject(plan, change.patch);
+    for (const stem of change.stems) touched.add(stem);
   }
+  return { plan, touched };
 }
 
-function beatsSheetExpectNow(state, plan, stem) {
-  const entry = state.overlay.get(stem);
-  // The report trails each write, so a pending row trusts the fingerprint its
-  // previous write returned before the one the list still shows.
-  if (entry?.after || entry?.expect) return entry.after || entry.expect;
-  return plan.byStem.get(stem)?.fingerprint || "";
+// The gesture `u` would take back: the last one to run once the queue is
+// empty. There is one level, so nothing after an undo.
+function beatsSheetUndoTarget(state) {
+  let target = state.undo?.id ?? null;
+  for (const gesture of state.pending) target = gesture.kind === "undo" ? null : gesture.id;
+  return target;
 }
 
-function beatsSheetSetOverlay(state, plan, stems, status) {
-  for (const stem of stems) {
-    const beat = plan.byStem.get(stem);
-    const previous = state.overlay.get(stem);
-    const expect = previous?.after || beat?.fingerprint || "";
-    state.overlay.set(stem, {
-      status,
-      expect,
-      after: "",
-      seen: new Set([...(previous?.seen || []), beat?.fingerprint, expect].filter(Boolean)),
-      previous: previous ? { ...previous } : (beat ? { status: beat.status, after: beat.fingerprint, seen: new Set([beat.fingerprint]) } : null),
-    });
-  }
+function beatsSheetWaitNotice(state) {
+  return (snapshot) => {
+    const wait = snapshot?.lockWait;
+    if (!wait || beatsSheetQueues.get(state.key) !== state) return;
+    const seconds = Math.floor((wait.elapsedMs || 0) / 1000);
+    state.notice = wait.stopping
+      ? { text: "Stopping after this try…" }
+      : { text: `Waiting for another bob run… ${seconds}s`, action: "Stop waiting", actionKey: "stop" };
+    beatsSheetPaintQueue(state);
+  };
 }
 
-function beatsSheetRestoreOverlay(state, stems) {
-  for (const stem of stems) {
-    const entry = state.overlay.get(stem);
-    if (!entry) continue;
-    if (entry.previous) state.overlay.set(stem, entry.previous);
-    else state.overlay.delete(stem);
-  }
+async function beatsSheetRunBatch(state, plan, envelope, primary) {
+  const paths = Object.keys(envelope.expect_records).map((stem) => plan.byStem.get(stem)?.path).filter(Boolean);
+  return await state.plugin.recordRunBatchEnvelope?.(envelope, {
+    type: plan.album.stem,
+    recordPath: plan.byStem.get(primary)?.path || paths[0] || plan.album.path,
+    albumPath: plan.album.path,
+    savePaths: paths,
+    retries: BEATS_SHEET_SAVE_RETRIES,
+    onChange: beatsSheetWaitNotice(state),
+    onSession: (session) => { state.session = session; },
+  }) || { ok: false, code: "needs-bob", message: "Update Bob to support record_batch_v1." };
 }
 
-function beatsSheetDoneText(gesture, plan) {
-  const beat = plan.byStem.get(gesture.stem) || plan.byStem.get(gesture.stems?.[0]) || { title: gesture.title || "beat" };
-  if (gesture.doneText) return gesture.doneText;
-  if (gesture.undoes) return `Put “${beat.title}” back`;
-  if (gesture.kind === "batch") {
-    const count = gesture.stems?.length || 0;
-    return count > 1 ? `📌 Placed “${beat.title}” and ${count - 1} fold${count - 1 === 1 ? "" : "s"}` : `📌 Placed “${beat.title}”`;
-  }
-  const status = gesture.status;
-  const done = typeof CABINET_BEATS_DONE === "object" ? CABINET_BEATS_DONE[status] : null;
-  return done ? done(beat.title) : `Updated “${beat.title}”`;
-}
-
-async function beatsSheetWrite(state, plan, gesture) {
-  const plugin = state.plugin;
-  const album = plan.album;
-  if (gesture.kind === "batch") {
-    const envelope = { ...gesture.envelope, expect_records: { ...gesture.envelope.expect_records } };
-    for (const stem of Object.keys(envelope.expect_records)) {
-      envelope.expect_records[stem] = beatsSheetExpectNow(state, plan, stem) || envelope.expect_records[stem];
-    }
-    envelope.ops = envelope.ops.map((op) => ({ ...op }));
-    const savePaths = Object.keys(envelope.expect_records)
-      .map((stem) => plan.byStem.get(stem)?.path)
-      .filter(Boolean);
-    return plugin.recordRunBatchEnvelope?.(envelope, {
-      type: album.stem,
-      recordPath: savePaths[0] || album.path,
-      albumPath: album.path,
-      savePaths,
-    }) || { ok: false, code: "needs-bob", message: "Update Bob to support record_batch_v1." };
-  }
-  const beat = plan.byStem.get(gesture.stem);
-  const expect = beatsSheetExpectNow(state, plan, gesture.stem);
-  if (!beat || !expect) return { ok: false, code: "missing", message: "Bob can't read this record, so it can't be changed here." };
-  const target = { type: album.stem, stem: beat.stem, recordPath: beat.path, albumPath: album.path };
-  const session = createRecordUpdateSession({ ...target, expect }, recordUpdateServiceDeps(plugin, {
-    ...target,
-    onChange: (snapshot) => {
-      const wait = snapshot?.lockWait;
-      if (!wait || beatsSheetQueues.get(state.key) !== state) return;
-      const seconds = Math.floor((wait.elapsedMs || 0) / 1000);
-      state.notice = wait.stopping
-        ? { text: "Stopping after this try…" }
-        : { text: `Waiting for another bob run… ${seconds}s`, action: "Stop waiting", actionKey: "stop" };
-      beatsSheetPaintQueue(state);
-    },
-  }));
+async function beatsSheetRunSingle(state, plan, write) {
+  const beat = plan.byStem.get(write.stems[0]);
+  if (!beat) return { ok: false, code: "missing", message: `“${write.title}” is no longer in this album` };
+  const target = { type: plan.album.stem, stem: beat.stem, recordPath: beat.path, albumPath: plan.album.path };
+  const session = createRecordUpdateSession(
+    { ...target, expect: write.expect || beat.fingerprint },
+    recordUpdateServiceDeps(state.plugin, { ...target, onChange: beatsSheetWaitNotice(state) }),
+  );
   state.session = session;
   try {
-    let result = await session.applyOps(gesture.ops);
-    if (result?.ok !== true && (result?.code === "save-invalidated" || result?.code === "superseded-during-save")) {
-      result = await session.applyOps(gesture.ops);
-    }
-    return { ...result, syncWarning: session.getState().syncWarning };
+    const ops = write.ops.map(({ stem, ...op }) => op);
+    return await recordUpdateApplyWithRetries(session, ops, BEATS_SHEET_SAVE_RETRIES);
   } catch (error) {
     return { ok: false, code: "failed", message: String(error?.message || error) };
   } finally {
@@ -142,218 +111,180 @@ async function beatsSheetWrite(state, plan, gesture) {
   }
 }
 
-function beatsSheetAffected(result) {
-  if (Array.isArray(result?.affected)) return result.affected;
-  if (Array.isArray(result?.report?.error?.affected)) return result.report.error.affected;
-  return [];
+function beatsSheetSend(state, plan, write) {
+  if (write.envelope) return beatsSheetRunBatch(state, plan, write.envelope, write.stems[0]);
+  if (write.single) return beatsSheetRunSingle(state, plan, write);
+  return beatsSheetRunBatch(state, plan, {
+    schema_version: RECORD_UPDATE_SCHEMA_VERSION,
+    expect_records: Object.fromEntries(write.records.map((row) => [row.stem, row.fingerprint])),
+    ops: write.ops.map((op) => ({ ...op })),
+  }, write.stems[0]);
 }
 
+// Parking an anchor that still carries folds asks what happens to them, then
+// sends the anchor's change and every answer as one write.
 async function beatsSheetResolveStranded(state, plan, gesture, result) {
-  const plugin = state.plugin;
-  const affected = beatsSheetAffected(result);
-  if (result?.ok !== false || result.code !== "prose_anchor_has_folds" || !affected.length
-      || typeof plugin.openStrandedFoldsSheet !== "function") return result;
-  const beat = plan.byStem.get(gesture.stem);
-  const envelope = await plugin.openStrandedFoldsSheet({
-    type: plan.album.stem,
-    albumStem: plan.album.stem,
-    albumPath: plan.album.path,
-    plan,
-    affected,
-    primary: {
-      stem: gesture.stem,
-      expect: beatsSheetExpectNow(state, plan, gesture.stem),
-      ops: gesture.ops,
-    },
+  const { write } = gesture;
+  const affected = recordStrandedAffected(result);
+  if (!write.single || !affected.length || state.plugin.apiRecordBatchUpdateCapable?.() !== true) return result;
+  const beat = plan.byStem.get(write.stems[0]);
+  const ops = write.ops.map(({ stem, ...op }) => op);
+  const envelope = await state.plugin.openStrandedFoldsSheet({
+    type: plan.album.stem, albumStem: plan.album.stem, albumPath: plan.album.path, plan, affected,
+    primary: { stem: beat.stem, expect: beat.fingerprint, ops },
   });
-  if (!envelope) return result;
-  const paths = [beat?.path, ...affected.map((row) => row.path)].filter(Boolean);
-  const next = await plugin.recordRunBatchEnvelope?.(envelope, {
-    type: plan.album.stem,
-    recordPath: beat?.path || plan.album.path,
-    albumPath: plan.album.path,
-    savePaths: paths,
-  });
-  return next ? { ...next, resolvedStranded: next.ok === true } : result;
+  if (!envelope) return { ok: false, cancelled: true };
+  // The folds' answers are part of this gesture now, in the preview too.
+  gesture.write = {
+    ...write,
+    single: false,
+    envelope,
+    stems: Object.keys(envelope.expect_records),
+    patch: beatsSheetPatchFromOps(plan, envelope.ops),
+    done: `${write.done}${recordStrandedDone(envelope, beat.stem, plan)}`,
+  };
+  gesture.before = beatsSheetFactsBefore(plan, gesture.write.patch);
+  beatsSheetPaintQueue(state);
+  return await beatsSheetRunBatch(state, plan, envelope, beat.stem);
 }
 
-function beatsSheetAfterFingerprints(result, stems, primary) {
-  const records = Array.isArray(result?.report?.records) ? result.report.records : [];
-  const map = new Map();
-  for (const stem of stems) {
-    const row = records.find((item) => item?.stem === stem);
-    const after = row?.fingerprint_after
-      || (stem === primary ? result?.report?.fingerprint_after : "");
-    if (after) map.set(stem, after);
-  }
-  return map;
+// An older bob returns no plan with its answer. The gesture stays on screen,
+// and the next one waits, until a list has the write.
+async function beatsSheetRefresh(state) {
+  try { await state.plugin.apiAlbumReport?.({ force: true, wait: true }); } catch (_) {}
 }
 
-async function beatsSheetRun(state, plan, gesture) {
-  const stems = gesture.kind === "batch" ? gesture.stems : [gesture.stem];
-  state.busy = true;
-  state.refusal = null;
+function beatsSheetUndoWrite(state, gesture) {
+  const { undo } = state;
+  if (!undo || undo.id !== gesture.of) return { skip: "Nothing to undo: that change was never written" };
+  const more = undo.stems.length - 1;
+  return {
+    ...undo.inverse, title: undo.title, stems: undo.stems, patch: undo.before, undoes: true,
+    done: `↩️ Put “${undo.title}”${more > 0 ? ` and ${beatsSheetCount(more, "other beat")}` : ""} back`,
+  };
+}
+
+function beatsSheetRememberUndo(state, gesture, report) {
+  const { write } = gesture;
+  let inverse = null;
+  if (write.single && report.inverse_ops?.length) {
+    inverse = { single: true, ops: report.inverse_ops, expect: report.fingerprint_after };
+  } else if (recordJsonObject(report.inverse) && report.inverse.ops?.length) inverse = { envelope: report.inverse };
+  if (write.undoes) inverse = null;
+  state.undo = inverse
+    ? { id: gesture.id, title: write.title, stems: write.stems, before: gesture.before, inverse }
+    : null;
+}
+
+async function beatsSheetRun(state, gesture) {
+  const plan = beatsSheetPlanNow(state);
+  const write = gesture.kind === "undo" ? beatsSheetUndoWrite(state, gesture) : beatsSheetResolveGesture(plan, gesture);
+  if (write.skip !== undefined) return write;
+  Object.assign(gesture, { write, before: beatsSheetFactsBefore(plan, write.patch) });
+  state.running = gesture;
   state.notice = null;
   beatsSheetPaintQueue(state);
-
-  let result = await beatsSheetWrite(state, plan, gesture);
-  if (gesture.kind !== "batch") result = await beatsSheetResolveStranded(state, plan, gesture, result);
-  if (beatsSheetQueues.get(state.key) !== state) return result;
-  state.busy = state.queue.length > 0;
-  state.notice = null;
-  if (result?.ok === true) {
-    const after = beatsSheetAfterFingerprints(result, stems, gesture.stem);
-    const changed = result.changed !== false && (after.size > 0 || result.changed === true);
-    if (changed) {
-      for (const stem of stems) {
-        const entry = state.overlay.get(stem);
-        if (!entry) continue;
-        const fingerprint = after.get(stem) || "";
-        if (fingerprint) {
-          entry.after = fingerprint;
-          entry.seen.add(fingerprint);
-        }
-      }
-      const inverse = result.report?.inverse;
-      const inverseOps = result.report?.inverse_ops;
-      const previousStatuses = Object.fromEntries(stems.map((stem) => [
-        stem,
-        state.overlay.get(stem)?.previous?.status || plan.byStem.get(stem)?.status || "to_write",
-      ]));
-      if (result.resolvedStranded && inverse) {
-        state.undo = { kind: "batch", envelope: inverse, stems, undoes: true, statuses: previousStatuses };
-      } else if (gesture.kind === "batch" && inverse) {
-        state.undo = gesture.undoes ? null : { kind: "batch", envelope: inverse, stems, undoes: true, statuses: previousStatuses };
-      } else if (Array.isArray(inverseOps) && inverseOps.length && !gesture.undoes) {
-        const primary = gesture.stem;
-        const fingerprint = after.get(primary) || result.report?.fingerprint_after || "";
-        state.undo = {
-          kind: "single", stem: primary, ops: inverseOps, expect: fingerprint,
-          status: previousStatuses[primary] || "to_write",
-        };
-      } else {
-        state.undo = null;
-      }
-    } else {
-      for (const stem of stems) state.overlay.delete(stem);
-      state.undo = null;
-      state.plugin.apiAlbumInvalidate?.("beats-unchanged");
-    }
-    const done = beatsSheetDoneText(gesture, plan);
-    const undoable = Boolean(state.undo?.ops?.length || state.undo?.envelope);
-    state.notice = {
-      text: result.syncWarning ? `${done}. ${result.syncWarning.message}` : done,
-      ...(undoable ? { action: "Undo", actionKey: "undo" } : {}),
-    };
-  } else {
-    beatsSheetRestoreOverlay(state, stems);
-    const beat = plan.byStem.get(gesture.stem) || plan.byStem.get(stems[0]);
-    state.refusal = {
-      stem: beat?.stem || stems[0] || "",
-      text: result?.message || "bob couldn't update this record.",
-      hint: result?.kind === "stale" ? "try again once this list refreshes" : result?.hint || "",
-      code: result?.code || "",
-    };
+  let result = await beatsSheetSend(state, plan, write);
+  if (!write.undoes) result = await beatsSheetResolveStranded(state, plan, gesture, result);
+  const live = () => beatsSheetQueues.get(state.key) === state;
+  if (!live()) return result;
+  if (result?.ok === true && !result.report?.prose) await beatsSheetRefresh(state);
+  else if (result?.ok !== true && !result?.cancelled) {
     if (result?.kind === "stale") state.plugin.apiAlbumInvalidate?.("beats-stale");
+    // What is still queued needs the plan as it is now. A plain refusal
+    // changed nothing, so that one is still good.
+    if (result?.kind !== "refused" && state.pending.length > 1) await beatsSheetRefresh(state);
   }
-  beatsSheetPaintQueue(state);
   return result;
 }
 
-async function beatsSheetPump(state, plan) {
+function beatsSheetSettle(state, gesture, result) {
+  state.pending = state.pending.filter((item) => item !== gesture);
+  state.running = null;
+  if (result?.skip !== undefined) {
+    state.skipped = [...(state.skipped || []), result.skip].filter(Boolean);
+    state.notice = state.skipped.length ? { text: state.skipped.join(". ") } : null;
+    return;
+  }
+  if (result?.cancelled) {
+    state.notice = null;
+    return;
+  }
+  if (result?.ok !== true) {
+    state.notice = null;
+    state.refusal = {
+      stem: gesture.write.stems[0] || "",
+      text: result?.message || "bob couldn't update this record.",
+      // bob's stale hint names a CLI command; here the list re-reads itself.
+      hint: result?.kind === "stale" ? "try again once this list refreshes" : result?.hint || "",
+      code: result?.code || "",
+    };
+    return;
+  }
+  if (result.changed !== false) beatsSheetRememberUndo(state, gesture, result.report || {});
+  else state.undo = null;
+  const warning = result.syncWarning?.message || "";
+  state.notice = {
+    text: [gesture.write.done, warning, ...(state.skipped || [])].filter(Boolean).join(". "),
+    ...(state.undo ? { action: "Undo", actionKey: "undo" } : {}),
+  };
+}
+
+async function beatsSheetPump(state) {
   if (state.pumping) return;
   state.pumping = true;
   try {
-    while (state.queue.length) {
-      if (state.plugin?.beatsSheetActive === false) break;
-      const gesture = state.queue.shift();
-      await beatsSheetRun(state, plan, gesture);
+    while (state.pending.length && state.plugin?.beatsSheetActive !== false) {
+      const gesture = state.pending[0];
+      let result;
+      try {
+        result = await beatsSheetRun(state, gesture);
+      } catch (error) {
+        gesture.write = gesture.write || { stems: [gesture.stem] };
+        result = { ok: false, code: "failed", message: String(error?.message || error) };
+      }
+      if (beatsSheetQueues.get(state.key) !== state) return;
+      beatsSheetSettle(state, gesture, result);
+      beatsSheetPaintQueue(state);
     }
   } finally {
     state.pumping = false;
-    state.busy = false;
-    beatsSheetPaintQueue(state);
+    state.pending = state.plugin?.beatsSheetActive === false ? [] : state.pending;
+    state.skipped = null;
   }
 }
 
+// Queue one gesture. One that already can't apply is answered here and now:
+// `{ skip }` says why.
 function beatsSheetEnqueue(plugin, plan, gesture) {
   const state = beatsSheetQueue(plugin, plan);
-  state.queue.push(gesture);
-  const stems = gesture.kind === "batch" ? gesture.stems : [gesture.stem];
-  const statuses = gesture.kind === "batch" ? gesture.statuses : { [gesture.stem]: gesture.status };
-  for (const stem of stems) beatsSheetSetOverlay(state, plan, [stem], statuses[stem]);
-  state.refusal = null;
-  beatsSheetPaintQueue(state);
-  void beatsSheetPump(state, plan);
-  return state;
-}
-
-function beatsSheetEnqueueStatus(plugin, plan, beat, status) {
-  if (!beat?.fingerprint && !beatsSheetQueue(plugin, plan).overlay.get(beat.stem)?.after) return null;
-  return beatsSheetEnqueue(plugin, plan, {
-    kind: "single",
-    stem: beat.stem,
-    status,
-    ops: [{ op: "field.set", field: "status", value: status }],
-    title: beat.title,
-  });
-}
-
-function beatsSheetEnqueuePlaceAll(plugin, plan, gesture) {
-  if (gesture.kind === "empty") return null;
-  if (gesture.kind === "single") {
-    const beat = plan.byStem.get(gesture.stem);
-    return beat ? beatsSheetEnqueueStatus(plugin, plan, beat, gesture.status) : null;
+  const check = gesture.kind === "undo" ? null : beatsSheetResolveGesture(beatsSheetShown(state).plan, gesture);
+  if (check?.skip !== undefined) {
+    if (check.skip) state.notice = { text: check.skip };
+    beatsSheetPaintQueue(state);
+    return { skip: check.skip };
   }
-  return beatsSheetEnqueue(plugin, plan, {
-    kind: "batch",
-    envelope: gesture.envelope,
-    stems: gesture.stems,
-    statuses: gesture.statuses,
-    title: gesture.title,
-  });
-}
-
-function beatsSheetEnqueueBatch(plugin, plan, gesture) {
-  if (!gesture?.envelope?.expect_records || !Array.isArray(gesture.envelope.ops)) return null;
-  const stems = Array.isArray(gesture.stems) ? gesture.stems : Object.keys(gesture.envelope.expect_records);
-  const statuses = gesture.statuses || Object.fromEntries(stems.map((stem) => [
-    stem, plan.byStem.get(stem)?.status || "seed",
-  ]));
-  return beatsSheetEnqueue(plugin, plan, {
-    ...gesture,
-    kind: "batch",
-    stems,
-    statuses,
-  });
+  const queued = { ...gesture, title: check?.title || gesture.title || "", id: state.nextId };
+  state.nextId += 1;
+  state.pending.push(queued);
+  state.refusal = null;
+  state.notice = null;
+  beatsSheetPaintQueue(state);
+  void beatsSheetPump(state);
+  return queued;
 }
 
 function beatsSheetUndo(plugin, plan) {
   const state = beatsSheetQueue(plugin, plan);
-  const undo = state.undo;
-  if (!undo) return null;
-  if (undo.kind === "batch" && undo.envelope) {
-    const statuses = undo.statuses || Object.fromEntries((undo.stems || []).map((stem) => [
-      stem, plan.byStem.get(stem)?.status || "to_write",
-    ]));
-    return beatsSheetEnqueueBatch(plugin, plan, {
-      kind: "batch",
-      envelope: undo.envelope,
-      stems: undo.stems,
-      statuses,
-      title: plan.byStem.get(undo.stems?.[0])?.title || "",
-      undoes: true,
-    });
-  }
-  const beat = plan.byStem.get(undo.stem);
-  if (!beat) return null;
-  return beatsSheetEnqueue(plugin, plan, {
-    kind: "single", stem: undo.stem, status: undo.status, ops: undo.ops, title: beat.title, undoes: true,
-  });
+  const target = beatsSheetUndoTarget(state);
+  if (target !== null) return beatsSheetEnqueue(plugin, plan, { kind: "undo", of: target });
+  state.notice = { text: "Nothing to undo" };
+  beatsSheetPaintQueue(state);
+  return { skip: state.notice.text };
 }
 
 function beatsSheetStopWaiting(plugin, plan) {
-  const state = beatsSheetQueues.get(beatsSheetQueueKey(plan));
+  const state = beatsSheetQueues.get(plan?.album?.stem || "");
   try { state?.session?.stopWaiting?.(); } catch (_) {}
 }
 

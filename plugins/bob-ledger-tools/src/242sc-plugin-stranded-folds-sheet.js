@@ -1,5 +1,59 @@
-// One reusable resolution sheet for any write that would strand folds.
-// It returns a guarded batch envelope and never writes on its own.
+// One sheet for any write that would strand folds: the anchor's change, plus
+// an answer for each fold it carries. It returns a guarded batch envelope and
+// never writes on its own. The Record Card editor, the Beats cabinet, and the
+// Beats sheet all open this one.
+function recordStrandedAffected(result) {
+  if (result?.ok !== false || result.code !== "prose_anchor_has_folds") return [];
+  const rows = Array.isArray(result.affected) ? result.affected : result.report?.error?.affected;
+  return Array.isArray(rows) ? rows : [];
+}
+
+function recordStrandedFolds(count) {
+  return `${count} fold${count === 1 ? "" : "s"}`;
+}
+
+// The anchor's own change, read as one its folds could share. `all(count)` and
+// `one` are the labels, `opsFor(stem)` the ops. Null when there is no such
+// reading, for example after a role is cleared.
+function recordStrandedSame(primary, plan) {
+  const own = (primary?.ops || []).filter((op) => !op.stem || op.stem === primary.stem);
+  const op = (field) => own.find((item) => item.field === field);
+  const value = (item) => (item?.op === "field.set" ? String(item.value || "") : "");
+  const apply = (field, next) => (stem) => [next
+    ? { op: "field.set", stem, field, value: next }
+    : { op: "field.unset", stem, field }];
+  const these = (count) => (count === 1 ? "this fold" : `these ${count}`);
+  if (value(op("role")) === "fold") {
+    const link = value(op("host"));
+    const host = link.replace(/^\[\[|\]\]$/g, "").split("|")[0].split("/").pop();
+    const title = recordCardBeatFor(plan, host)?.title || host;
+    return {
+      host, opsFor: apply("host", link),
+      all: (count) => (link ? `📎 Put ${these(count)} under “${title}” too` : `📎 Leave ${these(count)} without a host too`),
+      one: link ? `Put it under “${title}” too` : "Leave it without a host too",
+    };
+  }
+  const sectionField = plan?.sectionField || "section";
+  if (op(sectionField)) {
+    const next = value(op(sectionField));
+    const name = plan?.sections.find((row) => row.value === next)?.name || next;
+    const where = name ? `to ${name}` : "out of the section";
+    return {
+      opsFor: apply(sectionField, next),
+      all: (count) => `→ Move ${these(count)} ${where} too`, one: `Move it ${where} too`,
+    };
+  }
+  const status = value(op("status"));
+  if (!status) return null;
+  const words = { cut: ["Cut", ""], later: ["Keep", " for later"] }[status]
+    || ["Set", ` to ${BEATS_STATUS[status]?.label || status}`];
+  return {
+    opsFor: apply("status", status),
+    all: (count) => `${BEATS_STATUS[status]?.icon || "•"} ${words[0]} ${these(count)}${words[1]} too`,
+    one: `${words[0]} it${words[1]} too`,
+  };
+}
+
 function recordStrandedFoldsEnvelope(primary, affected, resolutions, plan, albumStem) {
   if (!primary || !primary.stem || !primary.expect || !Array.isArray(primary.ops)
       || !Array.isArray(affected) || !affected.length || !plan || !albumStem) return null;
@@ -13,6 +67,12 @@ function recordStrandedFoldsEnvelope(primary, affected, resolutions, plan, album
     seen.add(stem);
     expectRecords[stem] = fingerprint;
     const resolution = resolutions instanceof Map ? resolutions.get(stem) : resolutions?.[stem];
+    if (resolution?.kind === "same") {
+      const same = recordStrandedSame(primary, plan);
+      if (!same) return null;
+      ops.push(...same.opsFor(stem));
+      continue;
+    }
     if (resolution?.kind === "anchor") {
       ops.push({ op: "field.set", stem, field: "role", value: "anchor" });
       ops.push({ op: "field.unset", stem, field: "host" });
@@ -30,6 +90,20 @@ function recordStrandedFoldsEnvelope(primary, affected, resolutions, plan, album
     expect_records: expectRecords,
     ops,
   };
+}
+
+// The end of "Cut “Webs”": what the answers did with its folds.
+function recordStrandedDone(envelope, primaryStem, plan) {
+  const opsOf = (stem) => envelope.ops.filter((op) => op.stem === stem);
+  const same = recordStrandedSame({ stem: primaryStem, ops: opsOf(primaryStem) }, plan);
+  const folds = Object.keys(envelope.expect_records).filter((stem) => stem !== primaryStem);
+  const shared = same
+    ? folds.filter((stem) => JSON.stringify(opsOf(stem)) === JSON.stringify(same.opsFor(stem))).length
+    : 0;
+  if (!shared) return ` · its ${recordStrandedFolds(folds.length)} stay${folds.length === 1 ? "s" : ""}`;
+  return shared === folds.length
+    ? ` · its ${recordStrandedFolds(folds.length)} too`
+    : ` · ${shared} of its ${recordStrandedFolds(folds.length)} too`;
 }
 
 const RecordStrandedFoldsModalBase = typeof Modal === "function"
@@ -60,47 +134,47 @@ class RecordStrandedFoldsModal extends RecordStrandedFoldsModalBase {
     return node;
   }
 
+  recordSame() {
+    return recordStrandedSame(this.options.primary, this.options.plan);
+  }
+
+  // The other anchors a fold can go to. The one the anchor itself goes under
+  // is already the "too" answer.
   recordCandidates(row) {
     const plan = this.options.plan;
-    const primaryStem = String(this.options.primary?.stem || "");
+    const taken = [String(this.options.primary?.stem || ""), this.recordSame()?.host].filter(Boolean);
     const fold = recordCardBeatFor(plan, row.stem) || { stem: row.stem, section: row.section };
-    return recordCardHostChoices(plan, fold, "").filter((candidate) => candidate.stem !== primaryStem);
+    return recordCardHostChoices(plan, fold, "")
+      .filter((candidate) => candidate.sameSection && !taken.includes(candidate.stem));
   }
 
   recordSelectionRow(row) {
     const doc = recordCardDomDoc(this.contentEl);
     const section = this.recordElement("section", "bob-stranded-fold-row");
     section.setAttribute("data-stranded-stem", row.stem);
-    const title = this.recordElement("div", "bob-stranded-fold-title", `📎 ${row.title || row.stem}`);
-    section.appendChild(title);
+    section.appendChild(this.recordElement("div", "bob-stranded-fold-title", `📎 ${row.title || row.stem}`));
     if (row.lead) section.appendChild(this.recordElement("p", "bob-stranded-fold-lead", row.lead));
     const select = recordCardEl(doc, "select", "bob-stranded-fold-resolution");
-    select.setAttribute("aria-label", `Resolve ${row.title || row.stem}`);
+    select.setAttribute("aria-label", `What happens to ${row.title || row.stem}`);
     select.setAttribute("data-stranded-select", row.stem);
-    const empty = recordCardEl(doc, "option", "");
-    empty.setAttribute("value", "");
-    recordCardText(empty, "Choose what happens to this fold…");
-    select.appendChild(empty);
-    const anchor = recordCardEl(doc, "option", "");
-    anchor.setAttribute("value", "anchor");
-    recordCardText(anchor, "Make it an anchor");
-    select.appendChild(anchor);
+    const option = (value, text, title = "") => {
+      const node = recordCardEl(doc, "option", "");
+      node.setAttribute("value", value);
+      if (title) node.setAttribute("title", title);
+      recordCardText(node, text);
+      select.appendChild(node);
+    };
+    option("", "Choose what happens to this fold…");
+    const same = this.recordSame();
+    if (same) option("same", same.one);
     for (const candidate of this.recordCandidates(row)) {
-      const option = recordCardEl(doc, "option", "");
-      option.setAttribute("value", `host:${candidate.stem}`);
-      if (!candidate.sameSection) {
-        option.disabled = true;
-        option.setAttribute("title", `Different section · ${candidate.sectionName}`);
-      }
-      if (candidate.leadText) option.setAttribute("title", candidate.leadText);
-      recordCardText(option, `Keep as a fold · ${candidate.title} · ${candidate.sectionName}`);
-      select.appendChild(option);
+      option(`host:${candidate.stem}`, `Put it under ⚓ ${candidate.title}`, candidate.leadText);
     }
+    option("anchor", "Make it an anchor");
     select.addEventListener?.("change", () => {
       const value = String(select.value || "");
-      if (value === "anchor") this.resolutions.set(row.stem, { kind: "anchor" });
-      else if (value.startsWith("host:")) this.resolutions.set(row.stem, { kind: "host", host: value.slice(5) });
-      else this.resolutions.delete(row.stem);
+      if (!value) this.resolutions.delete(row.stem);
+      else this.resolutions.set(row.stem, value.startsWith("host:") ? { kind: "host", host: value.slice(5) } : { kind: value });
       this.recordPaintApplyButton();
     });
     section.appendChild(select);
@@ -109,18 +183,22 @@ class RecordStrandedFoldsModal extends RecordStrandedFoldsModalBase {
 
   recordPaintApplyButton() {
     const button = this.contentEl?.querySelector?.("[data-stranded-apply]");
-    if (button) button.disabled = this.resolutions.size !== this.affected.length;
+    if (button) button.disabled = !this.affected.length || this.resolutions.size !== this.affected.length;
   }
 
-  recordSubmit() {
+  recordSubmit(resolutions = this.resolutions) {
     const envelope = recordStrandedFoldsEnvelope(
       this.options.primary,
       this.affected,
-      this.resolutions,
+      resolutions,
       this.options.plan,
       this.options.albumStem,
     );
-    if (!envelope) return;
+    if (!envelope) {
+      const problem = this.contentEl?.querySelector?.("[data-stranded-problem]");
+      if (problem) recordCardText(problem, "These beats have changed. Cancel, then try again.");
+      return;
+    }
     this.recordResolve(envelope);
     this.close();
   }
@@ -130,48 +208,56 @@ class RecordStrandedFoldsModal extends RecordStrandedFoldsModalBase {
     this.close();
   }
 
+  recordButton(className, text, attribute, onClick) {
+    const button = recordCardEl(recordCardDomDoc(this.contentEl), "button", className);
+    button.setAttribute("type", "button");
+    button.setAttribute(attribute, "true");
+    recordCardText(button, text);
+    button.addEventListener?.("click", (event) => { event?.preventDefault?.(); onClick(); });
+    return button;
+  }
+
   onOpen() {
+    const primary = this.options.primary || {};
+    const name = primary.title || recordCardBeatFor(this.options.plan, primary.stem)?.title || primary.stem || "This anchor";
+    const title = `“${name}” carries ${recordStrandedFolds(this.affected.length)}`;
     try {
       this.modalEl?.addClass?.("bob-stranded-folds-modal");
       this.modalEl?.setAttribute?.("role", "dialog");
       this.modalEl?.setAttribute?.("aria-modal", "true");
-      this.modalEl?.setAttribute?.("aria-label", "Resolve stranded folds");
+      this.modalEl?.setAttribute?.("aria-label", title);
     } catch (_) {}
     try { this.contentEl?.empty?.(); } catch (_) {}
-    const doc = recordCardDomDoc(this.contentEl);
-    const title = recordCardEl(doc, "h2", "bob-stranded-folds-title");
-    recordCardText(title, "Keep these folds in the draft");
-    this.contentEl?.appendChild?.(title);
-    const intro = recordCardEl(doc, "p", "bob-stranded-folds-intro");
-    recordCardText(intro, "Choose a new same-section anchor for each fold, or make the fold an anchor. Bob applies the whole resolution with the original change in one write.");
-    this.contentEl?.appendChild?.(intro);
-    for (const row of this.affected) this.contentEl?.appendChild?.(this.recordSelectionRow(row));
-    const actions = recordCardEl(doc, "div", "bob-stranded-folds-actions");
-    const cancel = recordCardEl(doc, "button", "bob-record-card-action");
-    cancel.setAttribute("type", "button");
-    cancel.setAttribute("data-stranded-cancel", "true");
-    recordCardText(cancel, "Cancel");
-    cancel.addEventListener?.("click", () => this.recordCancel());
-    actions.appendChild(cancel);
-    const apply = recordCardEl(doc, "button", "bob-record-card-action is-primary");
-    apply.setAttribute("type", "button");
-    apply.setAttribute("data-stranded-apply", "true");
-    apply.disabled = this.affected.length === 0;
-    recordCardText(apply, "Apply together");
-    apply.addEventListener?.("click", () => this.recordSubmit());
-    actions.appendChild(apply);
-    this.contentEl?.appendChild?.(actions);
-    this.recordClickListener = (event) => {
-      const button = event?.target?.closest?.("[data-stranded-cancel]");
-      if (button) { event.preventDefault?.(); this.recordCancel(); }
-    };
-    this.contentEl?.addEventListener?.("click", this.recordClickListener);
-    apply.focus?.();
+    const content = this.contentEl;
+    content?.appendChild?.(this.recordElement("h2", "bob-stranded-folds-title", title));
+    content?.appendChild?.(this.recordElement("p", "bob-stranded-folds-intro",
+      "Say what happens to them. Bob writes every answer together with the anchor's own change."));
+    const same = this.recordSame();
+    let first = null;
+    if (same && this.affected.length) {
+      first = this.recordButton("bob-record-card-action is-primary bob-stranded-folds-same", same.all(this.affected.length),
+        "data-stranded-same", () => this.recordSubmit(new Map(this.affected.map((row) => [row.stem, { kind: "same" }]))));
+      content?.appendChild?.(first);
+      content?.appendChild?.(this.recordElement("p", "bob-stranded-folds-or",
+        this.affected.length === 1 ? "Or choose for it:" : "Or choose one by one:"));
+    }
+    for (const row of this.affected) content?.appendChild?.(this.recordSelectionRow(row));
+    const problem = this.recordElement("p", "bob-stranded-folds-problem");
+    problem.setAttribute("data-stranded-problem", "true");
+    problem.setAttribute("role", "alert");
+    content?.appendChild?.(problem);
+    const actions = this.recordElement("div", "bob-stranded-folds-actions");
+    actions.appendChild(this.recordButton("bob-record-card-action", "Cancel", "data-stranded-cancel", () => this.recordCancel()));
+    actions.appendChild(this.recordButton("bob-record-card-action is-primary", "Apply together", "data-stranded-apply", () => this.recordSubmit()));
+    content?.appendChild?.(actions);
+    this.recordPaintApplyButton();
+    bobCardWireCloseKeys(this, { backOut: () => this.recordCancel() });
+    (first || content?.querySelector?.("[data-stranded-select]"))?.focus?.();
   }
 
   onClose() {
     this.closed = true;
-    try { this.contentEl?.removeEventListener?.("click", this.recordClickListener); } catch (_) {}
+    bobCardUnwireCloseKeys(this);
     if (!this.resolved) this.recordResolve(null);
     try { this.contentEl?.empty?.(); } catch (_) {}
     if (this.plugin?.strandedFoldsModal === this) this.plugin.strandedFoldsModal = null;
@@ -204,11 +290,8 @@ const recordUndoBeforeStranded = RecordCardModal.prototype.recordUndo;
 
 Object.assign(RecordCardModal.prototype, {
   async recordSettleApplyResult(result, ops, pending) {
-    const affected = Array.isArray(result?.affected)
-      ? result.affected
-      : (Array.isArray(result?.report?.error?.affected) ? result.report.error.affected : []);
-    if (result?.ok === false && result.code === "prose_anchor_has_folds" && affected.length
-        && this.recordPlugin?.apiRecordBatchUpdateCapable?.() === true) {
+    const affected = recordStrandedAffected(result);
+    if (affected.length && this.recordPlugin?.apiRecordBatchUpdateCapable?.() === true) {
       const plan = this.recordBeatPlan();
       const current = recordCardShowRecord(this.latestReport);
       const envelope = await this.recordPlugin.openStrandedFoldsSheet({

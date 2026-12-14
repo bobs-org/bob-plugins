@@ -185,6 +185,10 @@ function beatsBuildSection(doc, section, ui) {
   const count = section.heading
     ? section.active > 0 ? `${section.placed}/${section.active}` : ""
     : String(section.beats.length);
+  if (ui.here !== undefined && ui.here !== null && ui.here === section.value) {
+    wrapper.setAttribute("data-here", "true");
+    head.appendChild(beatsEl(doc, "span", "bob-beats-section-here", "you're here"));
+  }
   if (count) {
     const node = beatsEl(doc, "span", "bob-beats-section-count", count);
     if (section.heading) node.setAttribute("title", `${section.placed} of ${section.active} placed`);
@@ -260,7 +264,8 @@ function beatsBuildNotice(doc, ui) {
   return row;
 }
 
-// The whole cabinet body. Replaces what `container` holds.
+// The whole cabinet body. Replaces what `container` holds. The last message goes
+// under the list, or into `ui.messages` when the list scrolls on its own.
 function beatsBuildPlan(doc, container, plan, ui) {
   while (container.firstChild) container.removeChild(container.firstChild);
   const root = beatsEl(doc, "div", "bob-beats");
@@ -290,8 +295,9 @@ function beatsBuildPlan(doc, container, plan, ui) {
   const refusalShown = ui.refusal && listed
     .some((section) => (typeof ui.filterMatch === "function" || ui.expanded.has(section.value))
       && section.beats.some((beat) => beat.stem === ui.refusal.stem));
-  if (ui.refusal && !refusalShown) root.appendChild(beatsBuildRefusal(doc, ui.refusal));
-  if (ui.notice) root.appendChild(beatsBuildNotice(doc, ui));
+  const messages = ui.messages || root;
+  if (ui.refusal && !refusalShown) messages.appendChild(beatsBuildRefusal(doc, ui.refusal));
+  if (ui.notice) messages.appendChild(beatsBuildNotice(doc, ui));
   container.appendChild(root);
   return root;
 }

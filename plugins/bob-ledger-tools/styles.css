@@ -13826,6 +13826,15 @@ li[data-bob-records-pretty="true"] > .bob-records-native { display: none; }
   margin-top: 0.45em;
 }
 .bob-record-sheet-ghost { color: var(--text-faint); }
+/* The beat line of a bound album's record: what an anchor carries, or the
+   anchor a fold is in. It sits on the field grid so the labels line up. */
+.bob-record-sheet-beats {
+  display: grid;
+  grid-template-columns: minmax(6.5em, 9em) minmax(0, 1fr);
+  gap: 0.35em 0.85em;
+  margin: 0.55em 0 0;
+}
+.bob-record-sheet-beats.is-host { display: block; }
 .bob-record-sheet-warning {
   margin: 0.45em 0 0;
   color: var(--text-muted);
@@ -16079,6 +16088,9 @@ span.bob-beats-section-name { color: var(--text-muted); }
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+.bob-beats-section-here { flex: none; margin-inline-start: auto; color: var(--bob-property-card-accent, var(--text-accent)); }
+.bob-beats-section-here + .bob-beats-section-count { margin-inline-start: 0; }
+.bob-beats-section-here + .bob-beats-section-count::before { content: "· "; color: var(--text-faint); }
 .bob-beats-section[data-finished] .bob-beats-section-toggle[aria-expanded="false"] { color: var(--bob-property-card-accent, var(--text-muted)); }
 :is(.bob-property-card, .bob-beats-sheet) .bob-beats-section[data-finished] a.bob-beats-section-name { color: var(--text-muted); font-weight: 400; }
 .bob-beats-section[data-finished] .bob-beats-section-count { color: var(--text-faint); }
@@ -16235,6 +16247,8 @@ span.bob-beats-section-name { color: var(--text-muted); }
   overflow: auto;
   padding: 0.4em 0.6em 0.8em;
 }
+/* Outside the scrolling list, so Undo and "why nothing happened" stay in sight. */
+.bob-beats-sheet-messages { flex: none; padding: 0.35em 0.6em; }
 .bob-beats-sheet-footer {
   flex: none;
   padding: 0.45em 0.8em 0.7em;
@@ -16282,7 +16296,7 @@ span.bob-beats-section-name { color: var(--text-muted); }
 .bob-beats-sheet-arrange-choice:hover:not(:disabled),
 .bob-beats-sheet-arrange-choice.is-selected { border-color: var(--interactive-accent); background: var(--background-secondary); }
 .bob-beats-sheet-arrange-choice:disabled { opacity: 0.45; cursor: default; }
-.bob-beats-sheet-arrange-rows { max-height: 7em; margin: 0; padding-inline-start: 1.5em; overflow: auto; color: var(--text-muted); }
+.bob-beats-sheet-arrange-rows { max-height: 7em; margin: 0 0 0.5em; padding-inline-start: 1.5em; overflow: auto; color: var(--text-muted); }
 .bob-beats-sheet-cue-input { width: 100%; min-width: 0; font: inherit; }
 .bob-beats-sheet-help { padding: 0.6em 1em 1em; }
 .bob-beats-sheet-help-title { margin: 0 0 0.4em; }
@@ -19302,6 +19316,10 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
 .bob-record-card-host-clear { margin-top: 0.4em; }
 .bob-stranded-folds-modal .modal-content { display: grid; gap: 0.65em; }
 .bob-stranded-folds-title { margin: 0; }
+.bob-stranded-folds-same { justify-self: start; }
+.bob-stranded-folds-or { margin: 0; color: var(--text-muted); font-size: 0.9em; }
+.bob-stranded-folds-problem { margin: 0; color: var(--text-error); }
+.bob-stranded-folds-problem:empty { display: none; }
 .bob-stranded-folds-intro { margin: 0; color: var(--text-muted); }
 .bob-stranded-fold-row { display: grid; gap: 0.3em; padding: 0.55em 0; border-top: 1px solid var(--background-modifier-border); }
 .bob-stranded-fold-title { font-weight: 600; }

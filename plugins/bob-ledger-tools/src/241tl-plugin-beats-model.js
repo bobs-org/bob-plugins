@@ -59,6 +59,8 @@ function beatsDecodeRow(raw, context = {}) {
     status: raw.status || null,
     role: raw.role === "anchor" || raw.role === "fold" ? raw.role : null,
     cue: beatsText(raw.cue),
+    // The stored text, so editing a cue keeps its markup.
+    cueSource: raw.cue || "",
     lead: beatsText(raw.lead),
     section: typeof raw.section === "string" ? raw.section : (context.section ?? null),
     host: typeof raw.host === "string" ? raw.host : (context.host ?? null),
@@ -131,7 +133,7 @@ function beatsDecodePlan(album) {
       || !beatsObject(raw.counts) || !albumJsonCount(raw.counts.placed) || !albumJsonCount(raw.counts.active)
       || !Array.isArray(raw.sections) || !beatsObject(raw.parked) || !Array.isArray(raw.attention)) return null;
     const sections = raw.sections.map(beatsDecodeSection);
-  const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false, carries: [] }));
+    const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false, carries: [] }));
     const parked = {};
     for (const key of BEATS_PARKED) parked[key] = beatsDecodeRows(raw.parked[key]);
     const byStem = new Map();

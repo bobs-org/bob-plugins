@@ -239,30 +239,36 @@ The card starts expanded. Collapse is a per-path session toggle: title plus
 choice chips (group field first) and `· N fields`. `--` folds it (`Toggle
 record details (--)`). Cabinet and collapse state stay out of frontmatter and settings.
 
+On a `subscriptions/*.md` record the existing subscription money line,
+charge timeline, and finding sentence dock as a trailing band of this
+card. Standalone subscription headers yield while the card owns the
+path.
+
 ## Prose beat fields
 
-When the cached album report includes a prose beat plan, an anchor's header shows
-**Carries** chips for its folds; each chip opens that record. A fold's header
-shows its **Host** anchor. These readouts come from the album report and do not
-write to either note. The host field picker filters anchors by title, section,
-or lead text, and places active anchors from the fold's section first. Choosing
-the `fold` role opens that picker and saves the role and host together.
+A record of an album bound to a post is a beat, and its card says where it
+sits. An anchor has a **Carries** line with one chip per fold. A fold has one
+chip, `in ⚓ <host>`, in place of its Host row. Each chip opens that record, and
+its tooltip is the other beat's lead. The line comes from the cached album
+report, so painting never runs bob. A beat with neither has no line, and cards
+of other records don't change.
+
+The [editor](#record-card)'s header has the same chips. Its host picker filters
+anchors by title, section, or lead, with the anchors of the beat's own section
+first. Anchors elsewhere are listed but can't be picked. Choosing the `fold`
+role opens that picker and saves the role and host together. **No host** is
+offered only when the section has no other anchor.
 
 The managed `order` field appears in a **Managed** group after the schema fields.
 It is read-only here and links to the [Beats sheet](beats-sheet.md), which is
 where placement in the section is rearranged.
 
-If a change would strand folds, the shared resolution sheet lists each affected
-fold and its lead. Choose a same-section anchor for each fold or promote it to
-an anchor, then Bob applies the original change and every resolution in one
-guarded `record_batch_v1` update. Cancel leaves the draft unchanged. Batch Undo
-uses the inverse returned by Bob and checks the affected records' fingerprints.
-The sheet is available when the cached report advertises `record_batch_v1`.
-
-On a `subscriptions/*.md` record the existing subscription money line,
-charge timeline, and finding sentence dock as a trailing band of this
-card. Standalone subscription headers yield while the card owns the
-path.
+If a change would strand folds, the
+[stranded-folds sheet](beats-sheet.md#when-an-anchor-carries-folds) opens. One
+button gives every fold the anchor's own change, or you answer for each one.
+Bob applies the change and every answer in one guarded `record_batch_v1` update,
+and Undo takes all of it back. Cancel leaves the draft unchanged. The sheet is
+available when the cached report advertises `record_batch_v1`.
 
 <a id="record-card"></a>
 ## Record Card editor

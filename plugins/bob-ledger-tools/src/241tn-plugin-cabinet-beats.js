@@ -253,12 +253,9 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
   let result = await cabinetBeatsWrite(plugin, path, {
     album: plan.album, stem: beat.stem, recordPath: beat.path, expect, ops: gesture.ops,
   });
-  const affected = Array.isArray(result?.affected)
-    ? result.affected
-    : (Array.isArray(result?.report?.error?.affected) ? result.report.error.affected : []);
-  let resolvedStranded = false;
-  if (result?.ok === false && result.code === "prose_anchor_has_folds" && affected.length
-      && typeof plugin.openStrandedFoldsSheet === "function") {
+  const affected = recordStrandedAffected(result);
+  let foldsDone = "";
+  if (affected.length && typeof plugin.openStrandedFoldsSheet === "function") {
     const envelope = await plugin.openStrandedFoldsSheet({
       type: plan.album.stem,
       albumStem: plan.album.stem,
@@ -275,7 +272,7 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
         albumPath: plan.album.path,
         savePaths: paths,
       }) || result;
-      resolvedStranded = result?.ok === true;
+      if (result?.ok === true) foldsDone = recordStrandedDone(envelope, beat.stem, plan);
     }
   }
   // The plugin unloaded, or the note went away, while bob was writing.
@@ -290,8 +287,8 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
     if (result.changed === true && primaryAfter) {
       entry.after = primaryAfter;
       entry.seen.add(entry.after);
-      state.undo = gesture.undoes ? null : (resolvedStranded && report.inverse
-        ? { batchEnvelope: report.inverse }
+      state.undo = gesture.undoes ? null : (foldsDone && report.inverse
+        ? { batchEnvelope: report.inverse, stem: beat.stem }
         : { stem: beat.stem, ops: report.inverse_ops, expect: entry.after, status: previous?.status || beat.status });
     } else {
       // The record already said so; only the report is behind.
@@ -300,8 +297,7 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
       plugin.apiAlbumInvalidate?.("beats-unchanged");
     }
     const done = gesture.undoes ? `Put “${beat.title}” back`
-      : resolvedStranded ? `${CABINET_BEATS_DONE[gesture.status](beat.title)} · kept its folds in the draft`
-        : CABINET_BEATS_DONE[gesture.status](beat.title);
+      : `${CABINET_BEATS_DONE[gesture.status](beat.title)}${foldsDone}`;
     const undoable = Boolean(
       (Array.isArray(state.undo?.ops) && state.undo.ops.length > 0)
       || (state.undo?.batchEnvelope && Array.isArray(state.undo.batchEnvelope.ops)),
@@ -353,8 +349,10 @@ function cabinetBeatsUndo(plugin, path) {
     }).then((result) => {
       state.busy = false;
       if (result?.ok === true && result.changed === true) {
-        state.undo = result.report?.inverse ? { batchEnvelope: result.report.inverse } : null;
-        state.notice = { text: "Undid the beat and fold changes", ...(state.undo ? { action: "Undo", actionKey: "undo" } : {}) };
+        // The record is back where its row started, so the row lets go of the cut.
+        state.overlay.delete(undo.stem);
+        state.undo = null;
+        state.notice = { text: "Undid the beat and fold changes" };
         plugin.apiAlbumInvalidate?.("beats-batch-undo");
       } else {
         state.notice = { text: result?.message || "The beat changes could not be undone." };

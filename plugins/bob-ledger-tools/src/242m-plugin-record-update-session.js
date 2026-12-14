@@ -153,6 +153,17 @@ function recordUpdateServiceDeps(plugin, options = {}) {
   };
 }
 
+// Saving an open pane can move the vault before the write. The fingerprints
+// still guard the records, so trying again is safe.
+async function recordUpdateApplyWithRetries(session, ops, retries = 0) {
+  let result = await session.applyOps(ops);
+  for (let left = retries; left > 0; left -= 1) {
+    if (result?.ok === true || !["save-invalidated", "superseded-during-save"].includes(result?.code)) break;
+    result = await session.applyOps(ops);
+  }
+  return { ...result, syncWarning: session.getState().syncWarning || null };
+}
+
 // Run a fully chosen stranded-fold resolution through the same guarded
 // writer, saving each open record and the album before Bob applies its one
 // all-or-nothing `expect_records` envelope.
@@ -184,13 +195,15 @@ async function recordUpdateApplyBatch(plugin, options = {}) {
     recordPath,
     albumPath,
     savePaths,
+    onChange: options.onChange,
   }));
+  options.onSession?.(session);
   try {
-    const result = await session.applyOps(envelope.ops);
-    return { ...result, syncWarning: session.getState?.().syncWarning || null };
+    return await recordUpdateApplyWithRetries(session, envelope.ops, options.retries || 0);
   } catch (error) {
     return { ok: false, code: "failed", message: String(error?.message || error) };
   } finally {
     session.close();
+    options.onSession?.(null);
   }
 }

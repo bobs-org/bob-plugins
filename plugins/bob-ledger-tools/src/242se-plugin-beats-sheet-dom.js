@@ -3,11 +3,11 @@
 const BEATS_SHEET_KEYS = Object.freeze([
   ["j / k", "Move between beats"],
   ["↑ / ↓ · Ctrl+N / Ctrl+P", "Move between beats"],
-  ["J / K", "Move this beat earlier or later among its siblings"],
-  ["h", "Choose a host, or move this anchor's folds to another host"],
-  ["a", "Triage this seed as an anchor, or make this beat an anchor"],
-  ["m", "Move this beat and any carried folds to a section"],
-  ["c", "Edit the one-line placement cue"],
+  ["J / K", "Move this beat down or up among its siblings"],
+  ["h", "Pick a host: the beat becomes a fold there, and an anchor brings its folds"],
+  ["a", "Make it an anchor"],
+  ["m", "Move it, and any folds it carries, to another section"],
+  ["c", "Edit its one-line cue"],
   ["Tab / Shift+Tab", "Next / previous section"],
   ["p", "Place it, or take it back to To write"],
   ["P", "Place an anchor and its to-write folds"],
@@ -15,10 +15,10 @@ const BEATS_SHEET_KEYS = Object.freeze([
   ["x", "Cut; again brings it back"],
   ["u", "Undo the last gesture"],
   ["o", "Open the record"],
-  ["Enter", "Close and jump to this section"],
-  ["/", "Filter"],
+  ["Enter", "Go to its section in the post"],
+  ["/", "Filter; Enter returns to the rows, Esc clears it"],
   ["?", "List the keys"],
-  ["Esc · q · Ctrl+[", "Close"],
+  ["Esc · q · Ctrl+[", "Back out, then close"],
 ]);
 
 function beatsSheetEl(doc, tag, className, text) {
@@ -100,15 +100,13 @@ function beatsSheetPaintArrangementChoices(doc, ui, title, rows, kind) {
   }
   const choices = beatsSheetEl(doc, "div", "bob-beats-sheet-arrange-choices");
   for (const [index, row] of rows.entries()) {
-    const label = kind === "host"
-      ? `⚓ ${row.title} · ${row.sectionName}`
-      : row.name;
+    const value = kind === "host" ? row.stem : row.value;
+    const label = kind === "section" ? row.name : row.none ? row.title : `⚓ ${row.title}`;
     const button = beatsSheetButton(doc, "bob-beats-sheet-arrange-choice", label, {
-      key: `arrange:${kind}:${row.stem || row.value}`,
-      label: kind === "host" ? `Choose ${row.title} in ${row.sectionName}` : `Move to ${row.name}`,
+      key: `arrange:${kind}:${value || "none"}`,
+      label: kind === "section" ? `Move to ${row.name}` : row.none ? "Leave it without a host" : `Put it under ${row.title}`,
       title: kind === "host" ? row.leadText || "" : row.heading?.text || "",
-      disabled: kind === "host" && row.sameSection !== true,
-      onClick: () => ui.onArrangeChoice?.(kind, row.stem || row.value),
+      onClick: () => ui.onArrangeChoice?.(kind, value),
     });
     if (index === ui.arrangement?.selected) {
       button.setAttribute("aria-selected", "true");
@@ -129,10 +127,10 @@ function beatsSheetPaintArrangeFooter(doc, ui) {
   const panel = beatsSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
   panel.setAttribute("aria-label", `Arrange ${menu.title || "beat"}`);
   panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-title", `Arrange “${menu.title || "beat"}”`));
-  const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-keys bob-beats-sheet-arrange-choices");
+  const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-keys");
   const items = [
-    { key: "earlier", chord: "J", label: "Earlier", enabled: menu.canEarlier },
-    { key: "later", chord: "K", label: "Later", enabled: menu.canLater },
+    { key: "down", chord: "J", label: "Down", enabled: menu.canDown },
+    { key: "up", chord: "K", label: "Up", enabled: menu.canUp },
     { key: "anchor", chord: "a", label: "Anchor", enabled: menu.canAnchor },
     { key: "host", chord: "h", label: "Host", enabled: menu.canHost },
     { key: "move", chord: "m", label: "Move section", enabled: menu.canMove },
@@ -142,7 +140,7 @@ function beatsSheetPaintArrangeFooter(doc, ui) {
     actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", `${item.chord} ${item.label}`, {
       key: `arrange:${item.key}`,
       label: `${item.label}: ${menu.title || "focused beat"}`,
-      disabled: !item.enabled || ui.busy === true,
+      disabled: !item.enabled,
       onClick: () => ui.onArrangeAction?.(item.key),
     }));
   }
@@ -179,19 +177,22 @@ function beatsSheetPaintFooter(doc, ui) {
     const panel = beatsSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
     panel.setAttribute("aria-label", `Edit cue for ${ui.arrangement?.title || "beat"}`);
     panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-title", `Cue · ${ui.arrangement?.title || "beat"}`));
+    // bob-text: literal Beats sheet placement cue
     const input = beatsSheetEl(doc, "input", "bob-beats-sheet-cue-input");
     input.setAttribute("type", "text");
     input.setAttribute("maxlength", "240");
     input.setAttribute("data-beats-input", "cue");
     input.setAttribute("aria-label", `Placement cue for ${ui.arrangement?.title || "beat"}`);
+    if (ui.arrangement?.triage) input.setAttribute("placeholder", "One line on what it says. Empty skips it.");
     input.value = ui.arrangement?.cue || "";
     panel.appendChild(input);
     const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-confirm-actions");
     actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Save cue", {
       key: "arrange:cue:save", label: "Save placement cue", onClick: () => ui.onArrangeAction?.("save-cue"),
     }));
-    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
-      key: "arrange:cancel", label: "Cancel cue edit", onClick: () => ui.onArrangeAction?.("cancel"),
+    const cancel = ui.arrangement?.triage ? "Skip" : "Cancel";
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", cancel, {
+      key: "arrange:cancel", label: `${cancel} the cue`, onClick: () => ui.onArrangeAction?.("cancel"),
     }));
     panel.appendChild(actions);
     footer.appendChild(panel);
@@ -215,7 +216,7 @@ function beatsSheetPaintFooter(doc, ui) {
     }));
     actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
       key: "confirm:cancel",
-      label: "Cancel placing this beat",
+      label: "Cancel; nothing changes",
       onClick: () => ui.onConfirm?.(false),
     }));
     prompt.appendChild(actions);
@@ -240,7 +241,6 @@ function beatsSheetPaintFooter(doc, ui) {
       key: item.key,
       label: item.label,
       disabled: (item.key === "footer:undo" && !ui.undo) || (item.key === "footer:arrange" && !ui.focused),
-      busy: ui.busy === true && item.key !== "footer:help" && item.key !== "footer:filter",
       onClick: () => ui.onFooter?.(item.key),
     });
     keys.appendChild(button);
@@ -249,7 +249,9 @@ function beatsSheetPaintFooter(doc, ui) {
   return footer;
 }
 
+// Every repaint builds the list again, so the new one takes over its scroll.
 function beatsSheetPaint(doc, host, plan, ui) {
+  const scroll = host.querySelector?.(".bob-beats-sheet-body")?.scrollTop || 0;
   while (host.firstChild) host.removeChild(host.firstChild);
   const root = beatsSheetEl(doc, "div", "bob-beats-sheet");
   root.setAttribute("role", "dialog");
@@ -259,13 +261,15 @@ function beatsSheetPaint(doc, host, plan, ui) {
   if (ui.layer === "help") root.appendChild(beatsSheetPaintHelp(doc));
   const body = beatsSheetEl(doc, "div", "bob-beats-sheet-body");
   if (ui.layer === "help") body.setAttribute("hidden", "");
+  const messages = beatsSheetEl(doc, "div", "bob-beats bob-beats-sheet-messages");
   beatsBuildPlan(doc, body, plan, {
     sheet: true,
     expanded: ui.expanded,
     overlay: ui.overlay,
-    busy: ui.busy,
+    here: ui.here,
     refusal: ui.refusal,
     notice: ui.layer === "confirm" ? null : ui.notice,
+    messages,
     focused: ui.focused,
     filterMatch: ui.filter ? (beat) => beatsMatchQuery(beat, ui.filter) : null,
     allAttention: true,
@@ -277,15 +281,32 @@ function beatsSheetPaint(doc, host, plan, ui) {
     onNotice: ui.onNotice,
   });
   root.appendChild(body);
+  if (messages.firstChild) root.appendChild(messages);
   root.appendChild(beatsSheetPaintFooter(doc, ui));
   host.appendChild(root);
+  if (scroll) body.scrollTop = scroll;
   return root;
 }
 
-function beatsSheetFocusFilter(host) {
-  const input = host.querySelector?.("[data-beats-input='filter']");
-  try { input?.focus?.(); } catch (_) {}
-  return input;
+// The caret in the sheet's own text box, so a repaint can put it back.
+function beatsSheetTypingState(host) {
+  try {
+    const input = host.ownerDocument?.activeElement;
+    const name = input?.getAttribute?.("data-beats-input");
+    if (!name || !host.contains(input)) return null;
+    return { name, start: input.selectionStart, end: input.selectionEnd };
+  } catch (_) {
+    return null;
+  }
+}
+
+function beatsSheetFocusInput(host, name, typing) {
+  const input = host.querySelector?.(`[data-beats-input='${name}']`);
+  try {
+    input?.focus?.();
+    if (typing?.name === name && Number.isInteger(typing.start)) input.setSelectionRange?.(typing.start, typing.end);
+  } catch (_) {}
+  return input || null;
 }
 
 function beatsSheetFocusArrangement(host, index) {
@@ -293,12 +314,6 @@ function beatsSheetFocusArrangement(host, index) {
   const button = host.querySelector?.(`[data-choice-index="${selected}"]`);
   try { button?.focus?.(); } catch (_) {}
   return button || null;
-}
-
-function beatsSheetFocusCue(host) {
-  const input = host.querySelector?.("[data-beats-input='cue']");
-  try { input?.focus?.(); } catch (_) {}
-  return input || null;
 }
 
 function beatsSheetFocusedRow(host, stem) {

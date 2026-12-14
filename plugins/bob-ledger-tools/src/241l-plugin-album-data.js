@@ -348,6 +348,16 @@ function albumIndexReport(report) {
   return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath };
 }
 
+// The same report with some albums' beat plans replaced: `prose` by stem.
+function albumReportWithProse(report, proseByStem) {
+  return albumIndexReport({
+    ...report,
+    albums: report.albums.map((album) => (
+      proseByStem.has(album.stem) ? { ...album, prose: proseByStem.get(album.stem) } : album
+    )),
+  });
+}
+
 function albumDecodeListReport(stdout, stderr = "") {
   let body;
   try {

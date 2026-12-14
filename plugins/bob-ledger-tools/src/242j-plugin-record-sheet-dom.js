@@ -500,10 +500,13 @@ function recordSheetBuildEl(model, options = {}, doc) {
     appendFoldShell();
     return sheet;
   }
+  recordSheetRenderBeatContext(sheet, body, options, host);
   if (body.rows && body.rows.length) {
     const list = recordSheetEl(host, "dl", "bob-record-sheet-fields");
     if (list) {
-      for (const row of body.rows) recordSheetRenderRow(list, row, options, host);
+      for (const row of body.rows) {
+        if (recordSheetRowShown(body, row)) recordSheetRenderRow(list, row, options, host);
+      }
       sheet.appendChild(list);
     }
   }

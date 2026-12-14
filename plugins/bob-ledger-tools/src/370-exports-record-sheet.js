@@ -54,6 +54,8 @@ try {
       recordSheetSelectionNeedsRebuild,
       recordSheetTitleRecognizer,
       recordSheetBuildEl,
+      recordSheetBeatContext,
+      recordSheetBeatSignature,
       recordSheetAppendSubscriptionBand,
       albumSubscriptionHeaderIsSheetOwned,
     });

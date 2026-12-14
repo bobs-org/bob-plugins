@@ -367,6 +367,14 @@ class BobLedgerToolsRecordUpdateMixin {
     return this.recordSpawnUpdate(typeId, stem, envelopeText, { ...options, dryRun: true });
   }
 
+  recordUpdateAdoptProse(albumStem, report) {
+    try {
+      return Boolean(report?.prose) && this.apiAlbumAdoptProse(albumStem, report.prose, "record-update");
+    } catch (_) {
+      return false;
+    }
+  }
+
   apiRecordUpdateApply(typeId, stem, envelopeText, options = {}) {
     const opts = recordJsonObject(options) ? options : {};
     if (this.albumDataActive === false) {
@@ -431,7 +439,12 @@ class BobLedgerToolsRecordUpdateMixin {
           return { ...outcome, refreshed: this.albumReportState?.() || null, wrote, unknown };
         }
         let refreshed = this.albumReportState?.() || null;
-        if (wrote || unknown) {
+        // Bob's answer carries the album's new beat plan. Without one, the
+        // next list brings it.
+        const adopted = Boolean(outcome?.ok && outcome.report?.ok === true && outcome.report.dry_run === false)
+          && this.recordUpdateAdoptProse(typeId, outcome.report) === true;
+        if (adopted) refreshed = this.albumReportState?.() || refreshed;
+        else if (wrote || unknown) {
           try { refreshed = this.apiAlbumInvalidate("record-update"); } catch (_) {}
         }
         return { ...outcome, refreshed, wrote, unknown };

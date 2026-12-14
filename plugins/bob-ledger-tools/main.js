@@ -85639,6 +85639,16 @@ function albumIndexReport(report) {
   return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath };
 }
 
+// The same report with some albums' beat plans replaced: `prose` by stem.
+function albumReportWithProse(report, proseByStem) {
+  return albumIndexReport({
+    ...report,
+    albums: report.albums.map((album) => (
+      proseByStem.has(album.stem) ? { ...album, prose: proseByStem.get(album.stem) } : album
+    )),
+  });
+}
+
 function albumDecodeListReport(stdout, stderr = "") {
   let body;
   try {
@@ -86159,9 +86169,11 @@ class BobLedgerToolsAlbumDataMixin {
             this.albumReportError = null;
             this.albumRememberStems(result.report);
           } else {
-            this.albumReport = result.report;
-            if (nextRaw !== null) this.albumReportRaw = nextRaw;
-            else this.albumReportRaw = null;
+            // A list that started before a write still holds the old beat
+            // plan. Keep the plan that write returned until a newer list.
+            const held = this.albumProseHeldFrom(generation);
+            this.albumReport = held.size ? albumReportWithProse(result.report, held) : result.report;
+            this.albumReportRaw = held.size ? null : nextRaw;
             this.albumReportGeneration = generation;
             this.albumReportStale = generation < (this.albumVaultGeneration || 0);
             this.albumReportError = null;
@@ -86204,6 +86216,35 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumNotify();
       });
     return flight;
+  }
+
+  // The plans written after a list of this generation started. A list that
+  // started later has them, so its arrival drops them.
+  albumProseHeldFrom(generation) {
+    const held = new Map();
+    if (!(this.albumProseWrites instanceof Map)) this.albumProseWrites = new Map();
+    for (const [stem, write] of this.albumProseWrites) {
+      if (generation >= write.generation) this.albumProseWrites.delete(stem);
+      else held.set(stem, write.prose);
+    }
+    return held;
+  }
+
+  // A successful write returns the same `prose` the next list will report. Put
+  // it in the cached report now, so the sheet, the cabinet, the pill, and the
+  // Record Cards move together. A missing, malformed, or unchanged plan does
+  // nothing, and the usual refresh still runs.
+  apiAlbumAdoptProse(stem, prose, reason = "prose-write") {
+    const album = this.albumDataActive === false ? null : this.albumReport?.albumsByStem?.get?.(stem);
+    const plan = album ? beatsDecodePlan({ ...album, prose }) : null;
+    if (!plan || plan.digest === beatsPlanForAlbum(album)?.digest) return false;
+    this.albumReport = albumReportWithProse(this.albumReport, new Map([[stem, prose]]));
+    // The cached object no longer matches any list text.
+    this.albumReportRaw = null;
+    if (!(this.albumProseWrites instanceof Map)) this.albumProseWrites = new Map();
+    this.albumProseWrites.set(stem, { prose, generation: (this.albumVaultGeneration || 0) + 1 });
+    this.apiAlbumInvalidate(reason);
+    return true;
   }
 
   apiAlbumReport(options = {}) {
@@ -86637,6 +86678,7 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumVaultGeneration = 0;
     this.albumReport = null;
     this.albumReportRaw = null;
+    this.albumProseWrites = new Map();
     this.albumReportGeneration = -1;
     this.albumReportStale = true;
     this.albumReportError = null;
@@ -86746,6 +86788,7 @@ class BobLedgerToolsAlbumDataMixin {
     }
     this.albumReport = null;
     this.albumReportRaw = null;
+    this.albumProseWrites = new Map();
     this.albumReportError = null;
     this.albumSyncBusy = false;
     this.albumSyncError = null;
@@ -159092,6 +159135,8 @@ function beatsDecodeRow(raw, context = {}) {
     status: raw.status || null,
     role: raw.role === "anchor" || raw.role === "fold" ? raw.role : null,
     cue: beatsText(raw.cue),
+    // The stored text, so editing a cue keeps its markup.
+    cueSource: raw.cue || "",
     lead: beatsText(raw.lead),
     section: typeof raw.section === "string" ? raw.section : (context.section ?? null),
     host: typeof raw.host === "string" ? raw.host : (context.host ?? null),
@@ -159164,7 +159209,7 @@ function beatsDecodePlan(album) {
       || !beatsObject(raw.counts) || !albumJsonCount(raw.counts.placed) || !albumJsonCount(raw.counts.active)
       || !Array.isArray(raw.sections) || !beatsObject(raw.parked) || !Array.isArray(raw.attention)) return null;
     const sections = raw.sections.map(beatsDecodeSection);
-  const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false, carries: [] }));
+    const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false, carries: [] }));
     const parked = {};
     for (const key of BEATS_PARKED) parked[key] = beatsDecodeRows(raw.parked[key]);
     const byStem = new Map();
@@ -159562,6 +159607,10 @@ function beatsBuildSection(doc, section, ui) {
   const count = section.heading
     ? section.active > 0 ? `${section.placed}/${section.active}` : ""
     : String(section.beats.length);
+  if (ui.here !== undefined && ui.here !== null && ui.here === section.value) {
+    wrapper.setAttribute("data-here", "true");
+    head.appendChild(beatsEl(doc, "span", "bob-beats-section-here", "you're here"));
+  }
   if (count) {
     const node = beatsEl(doc, "span", "bob-beats-section-count", count);
     if (section.heading) node.setAttribute("title", `${section.placed} of ${section.active} placed`);
@@ -159637,7 +159686,8 @@ function beatsBuildNotice(doc, ui) {
   return row;
 }
 
-// The whole cabinet body. Replaces what `container` holds.
+// The whole cabinet body. Replaces what `container` holds. The last message goes
+// under the list, or into `ui.messages` when the list scrolls on its own.
 function beatsBuildPlan(doc, container, plan, ui) {
   while (container.firstChild) container.removeChild(container.firstChild);
   const root = beatsEl(doc, "div", "bob-beats");
@@ -159667,8 +159717,9 @@ function beatsBuildPlan(doc, container, plan, ui) {
   const refusalShown = ui.refusal && listed
     .some((section) => (typeof ui.filterMatch === "function" || ui.expanded.has(section.value))
       && section.beats.some((beat) => beat.stem === ui.refusal.stem));
-  if (ui.refusal && !refusalShown) root.appendChild(beatsBuildRefusal(doc, ui.refusal));
-  if (ui.notice) root.appendChild(beatsBuildNotice(doc, ui));
+  const messages = ui.messages || root;
+  if (ui.refusal && !refusalShown) messages.appendChild(beatsBuildRefusal(doc, ui.refusal));
+  if (ui.notice) messages.appendChild(beatsBuildNotice(doc, ui));
   container.appendChild(root);
   return root;
 }
@@ -159928,12 +159979,9 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
   let result = await cabinetBeatsWrite(plugin, path, {
     album: plan.album, stem: beat.stem, recordPath: beat.path, expect, ops: gesture.ops,
   });
-  const affected = Array.isArray(result?.affected)
-    ? result.affected
-    : (Array.isArray(result?.report?.error?.affected) ? result.report.error.affected : []);
-  let resolvedStranded = false;
-  if (result?.ok === false && result.code === "prose_anchor_has_folds" && affected.length
-      && typeof plugin.openStrandedFoldsSheet === "function") {
+  const affected = recordStrandedAffected(result);
+  let foldsDone = "";
+  if (affected.length && typeof plugin.openStrandedFoldsSheet === "function") {
     const envelope = await plugin.openStrandedFoldsSheet({
       type: plan.album.stem,
       albumStem: plan.album.stem,
@@ -159950,7 +159998,7 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
         albumPath: plan.album.path,
         savePaths: paths,
       }) || result;
-      resolvedStranded = result?.ok === true;
+      if (result?.ok === true) foldsDone = recordStrandedDone(envelope, beat.stem, plan);
     }
   }
   // The plugin unloaded, or the note went away, while bob was writing.
@@ -159965,8 +160013,8 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
     if (result.changed === true && primaryAfter) {
       entry.after = primaryAfter;
       entry.seen.add(entry.after);
-      state.undo = gesture.undoes ? null : (resolvedStranded && report.inverse
-        ? { batchEnvelope: report.inverse }
+      state.undo = gesture.undoes ? null : (foldsDone && report.inverse
+        ? { batchEnvelope: report.inverse, stem: beat.stem }
         : { stem: beat.stem, ops: report.inverse_ops, expect: entry.after, status: previous?.status || beat.status });
     } else {
       // The record already said so; only the report is behind.
@@ -159975,8 +160023,7 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
       plugin.apiAlbumInvalidate?.("beats-unchanged");
     }
     const done = gesture.undoes ? `Put “${beat.title}” back`
-      : resolvedStranded ? `${CABINET_BEATS_DONE[gesture.status](beat.title)} · kept its folds in the draft`
-        : CABINET_BEATS_DONE[gesture.status](beat.title);
+      : `${CABINET_BEATS_DONE[gesture.status](beat.title)}${foldsDone}`;
     const undoable = Boolean(
       (Array.isArray(state.undo?.ops) && state.undo.ops.length > 0)
       || (state.undo?.batchEnvelope && Array.isArray(state.undo.batchEnvelope.ops)),
@@ -160028,8 +160075,10 @@ function cabinetBeatsUndo(plugin, path) {
     }).then((result) => {
       state.busy = false;
       if (result?.ok === true && result.changed === true) {
-        state.undo = result.report?.inverse ? { batchEnvelope: result.report.inverse } : null;
-        state.notice = { text: "Undid the beat and fold changes", ...(state.undo ? { action: "Undo", actionKey: "undo" } : {}) };
+        // The record is back where its row started, so the row lets go of the cut.
+        state.overlay.delete(undo.stem);
+        state.undo = null;
+        state.notice = { text: "Undid the beat and fold changes" };
         plugin.apiAlbumInvalidate?.("beats-batch-undo");
       } else {
         state.notice = { text: result?.message || "The beat changes could not be undone." };
@@ -178339,6 +178388,7 @@ function recordSheetCardSignature(card, extra = {}) {
     hue: extra.hue || "",
     body: card.body && typeof recordSheetSignature === "function"
       ? recordSheetSignature(card.body, extra) : null,
+    beats: recordSheetBeatSignature(card.body?.beats),
     walk: recordSheetWalkSignature(extra.walk || (card.body && card.body.walk) || null),
     collapsed: extra.collapsed === true,
     keyLive: extra.keyLive === true,
@@ -178348,6 +178398,62 @@ function recordSheetCardSignature(card, extra = {}) {
     subscription: extra.subscription || null,
     desktop: extra.desktop !== false,
   });
+}
+// ---- src/242ib-plugin-record-sheet-beats.js ----
+// The beat line on the Record Card in the note: an anchor shows the folds it
+// carries, a fold the anchor it is in. It is read from the cached album
+// report, so painting never spawns bob. A record of an unbound album, or a
+// beat with neither, has no line, and its card is built as if this file were
+// not here.
+function recordSheetBeatContext(report, albumPath, stem) {
+  try {
+    const plan = beatsPlanForAlbum(report?.albumsByPath?.get?.(albumPath));
+    const context = plan ? recordCardBeatContextModel(plan, stem) : null;
+    if (!context || (context.kind === "host" && context.host.role !== "anchor")) return null;
+    return {
+      kind: context.kind,
+      chips: (context.kind === "host" ? [context.host] : context.rows)
+        .map((beat) => ({ path: beat.path, title: beat.title, note: beat.lead || beat.cue || "" })),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+// Scalars only, like the walk's: the card repaints when its own chips change
+// and at no other plan change. Undefined leaves an unbound card's signature as
+// it was.
+function recordSheetBeatSignature(context) {
+  return context
+    ? [context.kind, ...context.chips.map((chip) => `${chip.path}\u0000${chip.title}\u0000${chip.note}`)].join("\u0001")
+    : undefined;
+}
+
+// The chip says where a fold sits, so `host` is not listed again as a field.
+// A host that still needs a fix keeps its row and its lint.
+function recordSheetRowShown(body, row) {
+  return !(body.beats?.kind === "host" && row.key === "host" && !row.lint && row.walkBy !== true);
+}
+
+function recordSheetRenderBeatContext(sheet, body, options, doc) {
+  if (!body.beats) return null;
+  const line = recordSheetEl(doc, "div", `bob-record-sheet-beats is-${body.beats.kind}`);
+  if (!line) return null;
+  const carries = body.beats.kind === "carries";
+  if (carries) {
+    const label = recordSheetEl(doc, "span", "bob-record-sheet-label");
+    recordSheetText(label, "Carries");
+    line.appendChild(label);
+  }
+  const chips = recordSheetEl(doc, "span", "bob-record-sheet-beats-chips");
+  recordSheetRenderChips(chips, doc, body.beats.chips.map((chip) => ({
+    text: carries ? chip.title : `in ⚓ ${chip.title}`,
+    link: { href: chip.path },
+    description: chip.note,
+  })), options);
+  line.appendChild(chips);
+  sheet.appendChild(line);
+  return line;
 }
 // ---- src/242ib-plugin-record-links-model.js ----
 // Synchronous, read-only same-album Record Link index. It indexes only
@@ -180132,10 +180238,13 @@ function recordSheetBuildEl(model, options = {}, doc) {
     appendFoldShell();
     return sheet;
   }
+  recordSheetRenderBeatContext(sheet, body, options, host);
   if (body.rows && body.rows.length) {
     const list = recordSheetEl(host, "dl", "bob-record-sheet-fields");
     if (list) {
-      for (const row of body.rows) recordSheetRenderRow(list, row, options, host);
+      for (const row of body.rows) {
+        if (recordSheetRowShown(body, row)) recordSheetRenderRow(list, row, options, host);
+      }
       sheet.appendChild(list);
     }
   }
@@ -180646,6 +180755,8 @@ class BobLedgerToolsRecordSheetMixin {
       subscription: this.recordSheetSubscription(path),
       gate,
     });
+    const beats = model ? recordSheetBeatContext(state?.report, model.albumPath, recordSheetStemOf(model.path)) : null;
+    if (beats) model.beats = beats;
     if (typeof recordWalkRequestSync === "function") recordWalkRequestSync(this, model?.walk);
     if (model?.walk) this.recordWalkAttachGroupRail?.(path, currentSource, model.walk);
     return model;
@@ -181976,6 +182087,14 @@ class BobLedgerToolsRecordUpdateMixin {
     return this.recordSpawnUpdate(typeId, stem, envelopeText, { ...options, dryRun: true });
   }
 
+  recordUpdateAdoptProse(albumStem, report) {
+    try {
+      return Boolean(report?.prose) && this.apiAlbumAdoptProse(albumStem, report.prose, "record-update");
+    } catch (_) {
+      return false;
+    }
+  }
+
   apiRecordUpdateApply(typeId, stem, envelopeText, options = {}) {
     const opts = recordJsonObject(options) ? options : {};
     if (this.albumDataActive === false) {
@@ -182040,7 +182159,12 @@ class BobLedgerToolsRecordUpdateMixin {
           return { ...outcome, refreshed: this.albumReportState?.() || null, wrote, unknown };
         }
         let refreshed = this.albumReportState?.() || null;
-        if (wrote || unknown) {
+        // Bob's answer carries the album's new beat plan. Without one, the
+        // next list brings it.
+        const adopted = Boolean(outcome?.ok && outcome.report?.ok === true && outcome.report.dry_run === false)
+          && this.recordUpdateAdoptProse(typeId, outcome.report) === true;
+        if (adopted) refreshed = this.albumReportState?.() || refreshed;
+        else if (wrote || unknown) {
           try { refreshed = this.apiAlbumInvalidate("record-update"); } catch (_) {}
         }
         return { ...outcome, refreshed, wrote, unknown };
@@ -182211,6 +182335,17 @@ function recordUpdateServiceDeps(plugin, options = {}) {
   };
 }
 
+// Saving an open pane can move the vault before the write. The fingerprints
+// still guard the records, so trying again is safe.
+async function recordUpdateApplyWithRetries(session, ops, retries = 0) {
+  let result = await session.applyOps(ops);
+  for (let left = retries; left > 0; left -= 1) {
+    if (result?.ok === true || !["save-invalidated", "superseded-during-save"].includes(result?.code)) break;
+    result = await session.applyOps(ops);
+  }
+  return { ...result, syncWarning: session.getState().syncWarning || null };
+}
+
 // Run a fully chosen stranded-fold resolution through the same guarded
 // writer, saving each open record and the album before Bob applies its one
 // all-or-nothing `expect_records` envelope.
@@ -182242,14 +182377,16 @@ async function recordUpdateApplyBatch(plugin, options = {}) {
     recordPath,
     albumPath,
     savePaths,
+    onChange: options.onChange,
   }));
+  options.onSession?.(session);
   try {
-    const result = await session.applyOps(envelope.ops);
-    return { ...result, syncWarning: session.getState?.().syncWarning || null };
+    return await recordUpdateApplyWithRetries(session, envelope.ops, options.retries || 0);
   } catch (error) {
     return { ok: false, code: "failed", message: String(error?.message || error) };
   } finally {
     session.close();
+    options.onSession?.(null);
   }
 }
 // ---- src/242n-plugin-record-card-model.js ----
@@ -186651,6 +186788,11 @@ function recordCardHostChoices(plan, fold, filter = "") {
     || beat.leadText.toLocaleLowerCase().includes(text));
 }
 
+// bob takes a fold without a host only where its section has no other anchor.
+function recordCardHostless(plan, beat) {
+  return Boolean(plan) && !recordCardHostChoices(plan, beat, "").some((choice) => choice.sameSection);
+}
+
 function recordCardBeatContextModel(plan, stem) {
   const beat = recordCardBeatFor(plan, stem);
   if (!beat) return null;
@@ -186734,9 +186876,12 @@ function recordCardPaintHostStage(doc, host, options) {
   if (!host || !doc) return;
   recordCardRegionEmpty(host);
   const label = recordCardEl(doc, "p", "bob-record-card-host-label");
-  recordCardText(label, "Choose an anchor in this album. Same-section anchors come first.");
+  recordCardText(label, options.hostless
+    ? "This section has no other anchor, so this can be a fold without a host."
+    : "Choose an anchor in this album. Same-section anchors come first.");
   host.appendChild(label);
   const filterRow = recordCardEl(doc, "div", "bob-record-card-choice-filter-row");
+  // bob-text: literal Record Card host filter
   const input = recordCardEl(doc, "input", "bob-record-card-choice-filter");
   input.setAttribute("type", "text");
   input.setAttribute("data-record-input", "host-filter");
@@ -186749,7 +186894,7 @@ function recordCardPaintHostStage(doc, host, options) {
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Anchors in this album");
   const choices = Array.isArray(options.hostChoices) ? options.hostChoices : [];
-  if (!choices.length) {
+  if (!choices.length && !options.hostless) {
     const empty = recordCardEl(doc, "p", "bob-record-card-choice-empty");
     recordCardText(empty, options.hostFilter ? "No matching anchors." : "No other active anchors in this section.");
     list.appendChild(empty);
@@ -186780,13 +186925,15 @@ function recordCardPaintHostStage(doc, host, options) {
     }
     list.appendChild(button);
   }
-  if (!options.pendingRoleFold && options.currentRole !== "fold") {
+  const fold = options.pendingRoleFold || options.currentRole === "fold";
+  if (options.hostless || !fold) {
     const current = String(options.currentHost || "");
     const clear = recordCardEl(doc, "button", "bob-record-card-action bob-record-card-host-clear");
     clear.setAttribute("type", "button");
     clear.setAttribute("data-record-action", "pick-host");
     clear.setAttribute("data-choice-value", "");
-    recordCardText(clear, current ? "Clear host" : "Leave unhosted");
+    if (options.hostless && !options.hostSelectedStem) clear.classList?.add?.("is-selected");
+    recordCardText(clear, fold ? "No host" : current ? "Clear host" : "Leave unhosted");
     list.appendChild(clear);
   }
   host.appendChild(list);
@@ -186827,10 +186974,9 @@ Object.assign(RecordCardModal.prototype, {
     const current = recordCardBeatFor(plan, this.recordStem);
     const stageTarget = this.stage?.kind === "host" ? recordCardBeatFor(plan, this.recordStem) : null;
     const choices = stageTarget ? recordCardHostChoices(plan, stageTarget, this.hostFilter) : [];
-    if (this.hostSelectedStem && choices.some((choice) => choice.stem === this.hostSelectedStem)) {
-      // Keep keyboard selection stable while the filter remains unchanged.
-    } else {
-      this.hostSelectedStem = choices[0]?.stem || "";
+    // Keep keyboard selection stable while the filter remains unchanged.
+    if (!choices.some((choice) => choice.sameSection && choice.stem === this.hostSelectedStem)) {
+      this.hostSelectedStem = choices.find((choice) => choice.sameSection)?.stem || "";
     }
     const currentHost = current?.host || "";
     return {
@@ -186839,12 +186985,19 @@ Object.assign(RecordCardModal.prototype, {
       beatContext: recordCardBeatContextModel(plan, this.recordStem),
       hostChoices: choices,
       hostFilter: this.hostFilter || "",
-      hostSelectedStem: this.hostSelectedStem || currentHost,
+      hostSelectedStem: this.hostSelectedStem,
+      hostless: Boolean(stageTarget) && this.recordHostless(),
       currentHost,
       currentRole: current?.role || "",
       pendingRoleFold: this.pendingRoleFold === true,
       hostCaret: this.hostCaret || null,
     };
+  },
+  // Only a fold, or a beat about to become one, can be left without a host here.
+  recordHostless() {
+    const plan = this.recordBeatPlan();
+    const beat = recordCardBeatFor(plan, this.recordStem);
+    return (this.pendingRoleFold === true || beat?.role === "fold") && recordCardHostless(plan, beat);
   },
   recordOpenStage(kind, fieldKey = this.selectedKey, options = {}) {
     const result = recordCardOpenStageBeforeBeats.call(this, kind, fieldKey, options);
@@ -186852,7 +187005,7 @@ Object.assign(RecordCardModal.prototype, {
       this.hostFilter = "";
       const plan = this.recordBeatPlan();
       const beat = recordCardBeatFor(plan, this.recordStem);
-      const choices = recordCardHostChoices(plan, beat, "");
+      const choices = recordCardHostChoices(plan, beat, "").filter((choice) => choice.sameSection);
       this.hostSelectedStem = choices.some((choice) => choice.stem === beat?.host)
         ? beat.host
         : (choices[0]?.stem || "");
@@ -186880,14 +187033,6 @@ Object.assign(RecordCardModal.prototype, {
     if (target?.key === "role" && String(value) === "fold") {
       this.pendingRoleFold = true;
       const host = recordCardTargetByKey(this.recordTargets(), "host");
-      if (!recordCardHostChoices(plan, beat || { stem: this.recordStem, section: null }, "").length) {
-        this.pendingRoleFold = false;
-        this.refusalMessage = "Add an active anchor in this section before making this a fold.";
-        this.refusalHint = "Folds need one same-section anchor to host them.";
-        this.statusKind = "refusal";
-        this.paintRecordCard();
-        return { ok: false, code: "prose_host_required" };
-      }
       this.recordOpenStage("host", host?.key || "host");
       return { ok: true, choosingHost: true };
     }
@@ -186904,7 +187049,9 @@ Object.assign(RecordCardModal.prototype, {
     const ops = this.pendingRoleFold
       ? [
         { op: "field.set", field: "role", value: "fold" },
-        { op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` },
+        value
+          ? { op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` }
+          : { op: "field.unset", field: "host" },
       ]
       : value
         ? [{ op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` }]
@@ -186929,31 +187076,23 @@ Object.assign(RecordCardModal.prototype, {
   recordOnKeyDown(event) {
     if (this.stage?.kind === "host" && event && !event.isComposing && !event.defaultPrevented) {
       const input = event.target?.closest?.("[data-record-input='host-filter']");
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const step = event.key === "ArrowDown" || (!input && event.key === "j") ? 1
+        : event.key === "ArrowUp" || (!input && event.key === "k") ? -1 : 0;
+      if (step) {
         event.preventDefault?.();
-        const choices = recordCardHostChoices(this.recordBeatPlan(), recordCardBeatFor(this.recordBeatPlan(), this.recordStem), this.hostFilter);
+        const plan = this.recordBeatPlan();
+        const choices = recordCardHostChoices(plan, recordCardBeatFor(plan, this.recordStem), this.hostFilter)
+          .filter((choice) => choice.sameSection);
         if (choices.length) {
-          let index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
-          if (index < 0) index = 0;
-          index = (index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
-          this.hostSelectedStem = choices[index].stem;
+          const index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
+          this.hostSelectedStem = choices[(Math.max(0, index) + step + choices.length) % choices.length].stem;
           this.paintRecordCard();
         }
         return;
       }
       if (event.key === "Enter") {
         event.preventDefault?.();
-        if (this.hostSelectedStem) void this.recordApplyHost(this.hostSelectedStem);
-        return;
-      }
-      if (!input && (event.key === "j" || event.key === "k")) {
-        event.preventDefault?.();
-        const choices = recordCardHostChoices(this.recordBeatPlan(), recordCardBeatFor(this.recordBeatPlan(), this.recordStem), this.hostFilter);
-        if (choices.length) {
-          const index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
-          this.hostSelectedStem = choices[((Math.max(0, index) + (event.key === "j" ? 1 : -1) + choices.length) % choices.length)].stem;
-          this.paintRecordCard();
-        }
+        if (this.hostSelectedStem || this.recordHostless()) void this.recordApplyHost(this.hostSelectedStem);
         return;
       }
     }
@@ -187022,8 +187161,62 @@ recordCardPaintAll = function recordCardPaintAllWithBeats(card, sheetModel, opti
   recordCardPaintManagedOrder(card, options, doc);
 };
 // ---- src/242sc-plugin-stranded-folds-sheet.js ----
-// One reusable resolution sheet for any write that would strand folds.
-// It returns a guarded batch envelope and never writes on its own.
+// One sheet for any write that would strand folds: the anchor's change, plus
+// an answer for each fold it carries. It returns a guarded batch envelope and
+// never writes on its own. The Record Card editor, the Beats cabinet, and the
+// Beats sheet all open this one.
+function recordStrandedAffected(result) {
+  if (result?.ok !== false || result.code !== "prose_anchor_has_folds") return [];
+  const rows = Array.isArray(result.affected) ? result.affected : result.report?.error?.affected;
+  return Array.isArray(rows) ? rows : [];
+}
+
+function recordStrandedFolds(count) {
+  return `${count} fold${count === 1 ? "" : "s"}`;
+}
+
+// The anchor's own change, read as one its folds could share. `all(count)` and
+// `one` are the labels, `opsFor(stem)` the ops. Null when there is no such
+// reading, for example after a role is cleared.
+function recordStrandedSame(primary, plan) {
+  const own = (primary?.ops || []).filter((op) => !op.stem || op.stem === primary.stem);
+  const op = (field) => own.find((item) => item.field === field);
+  const value = (item) => (item?.op === "field.set" ? String(item.value || "") : "");
+  const apply = (field, next) => (stem) => [next
+    ? { op: "field.set", stem, field, value: next }
+    : { op: "field.unset", stem, field }];
+  const these = (count) => (count === 1 ? "this fold" : `these ${count}`);
+  if (value(op("role")) === "fold") {
+    const link = value(op("host"));
+    const host = link.replace(/^\[\[|\]\]$/g, "").split("|")[0].split("/").pop();
+    const title = recordCardBeatFor(plan, host)?.title || host;
+    return {
+      host, opsFor: apply("host", link),
+      all: (count) => (link ? `📎 Put ${these(count)} under “${title}” too` : `📎 Leave ${these(count)} without a host too`),
+      one: link ? `Put it under “${title}” too` : "Leave it without a host too",
+    };
+  }
+  const sectionField = plan?.sectionField || "section";
+  if (op(sectionField)) {
+    const next = value(op(sectionField));
+    const name = plan?.sections.find((row) => row.value === next)?.name || next;
+    const where = name ? `to ${name}` : "out of the section";
+    return {
+      opsFor: apply(sectionField, next),
+      all: (count) => `→ Move ${these(count)} ${where} too`, one: `Move it ${where} too`,
+    };
+  }
+  const status = value(op("status"));
+  if (!status) return null;
+  const words = { cut: ["Cut", ""], later: ["Keep", " for later"] }[status]
+    || ["Set", ` to ${BEATS_STATUS[status]?.label || status}`];
+  return {
+    opsFor: apply("status", status),
+    all: (count) => `${BEATS_STATUS[status]?.icon || "•"} ${words[0]} ${these(count)}${words[1]} too`,
+    one: `${words[0]} it${words[1]} too`,
+  };
+}
+
 function recordStrandedFoldsEnvelope(primary, affected, resolutions, plan, albumStem) {
   if (!primary || !primary.stem || !primary.expect || !Array.isArray(primary.ops)
       || !Array.isArray(affected) || !affected.length || !plan || !albumStem) return null;
@@ -187037,6 +187230,12 @@ function recordStrandedFoldsEnvelope(primary, affected, resolutions, plan, album
     seen.add(stem);
     expectRecords[stem] = fingerprint;
     const resolution = resolutions instanceof Map ? resolutions.get(stem) : resolutions?.[stem];
+    if (resolution?.kind === "same") {
+      const same = recordStrandedSame(primary, plan);
+      if (!same) return null;
+      ops.push(...same.opsFor(stem));
+      continue;
+    }
     if (resolution?.kind === "anchor") {
       ops.push({ op: "field.set", stem, field: "role", value: "anchor" });
       ops.push({ op: "field.unset", stem, field: "host" });
@@ -187054,6 +187253,20 @@ function recordStrandedFoldsEnvelope(primary, affected, resolutions, plan, album
     expect_records: expectRecords,
     ops,
   };
+}
+
+// The end of "Cut “Webs”": what the answers did with its folds.
+function recordStrandedDone(envelope, primaryStem, plan) {
+  const opsOf = (stem) => envelope.ops.filter((op) => op.stem === stem);
+  const same = recordStrandedSame({ stem: primaryStem, ops: opsOf(primaryStem) }, plan);
+  const folds = Object.keys(envelope.expect_records).filter((stem) => stem !== primaryStem);
+  const shared = same
+    ? folds.filter((stem) => JSON.stringify(opsOf(stem)) === JSON.stringify(same.opsFor(stem))).length
+    : 0;
+  if (!shared) return ` · its ${recordStrandedFolds(folds.length)} stay${folds.length === 1 ? "s" : ""}`;
+  return shared === folds.length
+    ? ` · its ${recordStrandedFolds(folds.length)} too`
+    : ` · ${shared} of its ${recordStrandedFolds(folds.length)} too`;
 }
 
 const RecordStrandedFoldsModalBase = typeof Modal === "function"
@@ -187084,47 +187297,47 @@ class RecordStrandedFoldsModal extends RecordStrandedFoldsModalBase {
     return node;
   }
 
+  recordSame() {
+    return recordStrandedSame(this.options.primary, this.options.plan);
+  }
+
+  // The other anchors a fold can go to. The one the anchor itself goes under
+  // is already the "too" answer.
   recordCandidates(row) {
     const plan = this.options.plan;
-    const primaryStem = String(this.options.primary?.stem || "");
+    const taken = [String(this.options.primary?.stem || ""), this.recordSame()?.host].filter(Boolean);
     const fold = recordCardBeatFor(plan, row.stem) || { stem: row.stem, section: row.section };
-    return recordCardHostChoices(plan, fold, "").filter((candidate) => candidate.stem !== primaryStem);
+    return recordCardHostChoices(plan, fold, "")
+      .filter((candidate) => candidate.sameSection && !taken.includes(candidate.stem));
   }
 
   recordSelectionRow(row) {
     const doc = recordCardDomDoc(this.contentEl);
     const section = this.recordElement("section", "bob-stranded-fold-row");
     section.setAttribute("data-stranded-stem", row.stem);
-    const title = this.recordElement("div", "bob-stranded-fold-title", `📎 ${row.title || row.stem}`);
-    section.appendChild(title);
+    section.appendChild(this.recordElement("div", "bob-stranded-fold-title", `📎 ${row.title || row.stem}`));
     if (row.lead) section.appendChild(this.recordElement("p", "bob-stranded-fold-lead", row.lead));
     const select = recordCardEl(doc, "select", "bob-stranded-fold-resolution");
-    select.setAttribute("aria-label", `Resolve ${row.title || row.stem}`);
+    select.setAttribute("aria-label", `What happens to ${row.title || row.stem}`);
     select.setAttribute("data-stranded-select", row.stem);
-    const empty = recordCardEl(doc, "option", "");
-    empty.setAttribute("value", "");
-    recordCardText(empty, "Choose what happens to this fold…");
-    select.appendChild(empty);
-    const anchor = recordCardEl(doc, "option", "");
-    anchor.setAttribute("value", "anchor");
-    recordCardText(anchor, "Make it an anchor");
-    select.appendChild(anchor);
+    const option = (value, text, title = "") => {
+      const node = recordCardEl(doc, "option", "");
+      node.setAttribute("value", value);
+      if (title) node.setAttribute("title", title);
+      recordCardText(node, text);
+      select.appendChild(node);
+    };
+    option("", "Choose what happens to this fold…");
+    const same = this.recordSame();
+    if (same) option("same", same.one);
     for (const candidate of this.recordCandidates(row)) {
-      const option = recordCardEl(doc, "option", "");
-      option.setAttribute("value", `host:${candidate.stem}`);
-      if (!candidate.sameSection) {
-        option.disabled = true;
-        option.setAttribute("title", `Different section · ${candidate.sectionName}`);
-      }
-      if (candidate.leadText) option.setAttribute("title", candidate.leadText);
-      recordCardText(option, `Keep as a fold · ${candidate.title} · ${candidate.sectionName}`);
-      select.appendChild(option);
+      option(`host:${candidate.stem}`, `Put it under ⚓ ${candidate.title}`, candidate.leadText);
     }
+    option("anchor", "Make it an anchor");
     select.addEventListener?.("change", () => {
       const value = String(select.value || "");
-      if (value === "anchor") this.resolutions.set(row.stem, { kind: "anchor" });
-      else if (value.startsWith("host:")) this.resolutions.set(row.stem, { kind: "host", host: value.slice(5) });
-      else this.resolutions.delete(row.stem);
+      if (!value) this.resolutions.delete(row.stem);
+      else this.resolutions.set(row.stem, value.startsWith("host:") ? { kind: "host", host: value.slice(5) } : { kind: value });
       this.recordPaintApplyButton();
     });
     section.appendChild(select);
@@ -187133,18 +187346,22 @@ class RecordStrandedFoldsModal extends RecordStrandedFoldsModalBase {
 
   recordPaintApplyButton() {
     const button = this.contentEl?.querySelector?.("[data-stranded-apply]");
-    if (button) button.disabled = this.resolutions.size !== this.affected.length;
+    if (button) button.disabled = !this.affected.length || this.resolutions.size !== this.affected.length;
   }
 
-  recordSubmit() {
+  recordSubmit(resolutions = this.resolutions) {
     const envelope = recordStrandedFoldsEnvelope(
       this.options.primary,
       this.affected,
-      this.resolutions,
+      resolutions,
       this.options.plan,
       this.options.albumStem,
     );
-    if (!envelope) return;
+    if (!envelope) {
+      const problem = this.contentEl?.querySelector?.("[data-stranded-problem]");
+      if (problem) recordCardText(problem, "These beats have changed. Cancel, then try again.");
+      return;
+    }
     this.recordResolve(envelope);
     this.close();
   }
@@ -187154,48 +187371,56 @@ class RecordStrandedFoldsModal extends RecordStrandedFoldsModalBase {
     this.close();
   }
 
+  recordButton(className, text, attribute, onClick) {
+    const button = recordCardEl(recordCardDomDoc(this.contentEl), "button", className);
+    button.setAttribute("type", "button");
+    button.setAttribute(attribute, "true");
+    recordCardText(button, text);
+    button.addEventListener?.("click", (event) => { event?.preventDefault?.(); onClick(); });
+    return button;
+  }
+
   onOpen() {
+    const primary = this.options.primary || {};
+    const name = primary.title || recordCardBeatFor(this.options.plan, primary.stem)?.title || primary.stem || "This anchor";
+    const title = `“${name}” carries ${recordStrandedFolds(this.affected.length)}`;
     try {
       this.modalEl?.addClass?.("bob-stranded-folds-modal");
       this.modalEl?.setAttribute?.("role", "dialog");
       this.modalEl?.setAttribute?.("aria-modal", "true");
-      this.modalEl?.setAttribute?.("aria-label", "Resolve stranded folds");
+      this.modalEl?.setAttribute?.("aria-label", title);
     } catch (_) {}
     try { this.contentEl?.empty?.(); } catch (_) {}
-    const doc = recordCardDomDoc(this.contentEl);
-    const title = recordCardEl(doc, "h2", "bob-stranded-folds-title");
-    recordCardText(title, "Keep these folds in the draft");
-    this.contentEl?.appendChild?.(title);
-    const intro = recordCardEl(doc, "p", "bob-stranded-folds-intro");
-    recordCardText(intro, "Choose a new same-section anchor for each fold, or make the fold an anchor. Bob applies the whole resolution with the original change in one write.");
-    this.contentEl?.appendChild?.(intro);
-    for (const row of this.affected) this.contentEl?.appendChild?.(this.recordSelectionRow(row));
-    const actions = recordCardEl(doc, "div", "bob-stranded-folds-actions");
-    const cancel = recordCardEl(doc, "button", "bob-record-card-action");
-    cancel.setAttribute("type", "button");
-    cancel.setAttribute("data-stranded-cancel", "true");
-    recordCardText(cancel, "Cancel");
-    cancel.addEventListener?.("click", () => this.recordCancel());
-    actions.appendChild(cancel);
-    const apply = recordCardEl(doc, "button", "bob-record-card-action is-primary");
-    apply.setAttribute("type", "button");
-    apply.setAttribute("data-stranded-apply", "true");
-    apply.disabled = this.affected.length === 0;
-    recordCardText(apply, "Apply together");
-    apply.addEventListener?.("click", () => this.recordSubmit());
-    actions.appendChild(apply);
-    this.contentEl?.appendChild?.(actions);
-    this.recordClickListener = (event) => {
-      const button = event?.target?.closest?.("[data-stranded-cancel]");
-      if (button) { event.preventDefault?.(); this.recordCancel(); }
-    };
-    this.contentEl?.addEventListener?.("click", this.recordClickListener);
-    apply.focus?.();
+    const content = this.contentEl;
+    content?.appendChild?.(this.recordElement("h2", "bob-stranded-folds-title", title));
+    content?.appendChild?.(this.recordElement("p", "bob-stranded-folds-intro",
+      "Say what happens to them. Bob writes every answer together with the anchor's own change."));
+    const same = this.recordSame();
+    let first = null;
+    if (same && this.affected.length) {
+      first = this.recordButton("bob-record-card-action is-primary bob-stranded-folds-same", same.all(this.affected.length),
+        "data-stranded-same", () => this.recordSubmit(new Map(this.affected.map((row) => [row.stem, { kind: "same" }]))));
+      content?.appendChild?.(first);
+      content?.appendChild?.(this.recordElement("p", "bob-stranded-folds-or",
+        this.affected.length === 1 ? "Or choose for it:" : "Or choose one by one:"));
+    }
+    for (const row of this.affected) content?.appendChild?.(this.recordSelectionRow(row));
+    const problem = this.recordElement("p", "bob-stranded-folds-problem");
+    problem.setAttribute("data-stranded-problem", "true");
+    problem.setAttribute("role", "alert");
+    content?.appendChild?.(problem);
+    const actions = this.recordElement("div", "bob-stranded-folds-actions");
+    actions.appendChild(this.recordButton("bob-record-card-action", "Cancel", "data-stranded-cancel", () => this.recordCancel()));
+    actions.appendChild(this.recordButton("bob-record-card-action is-primary", "Apply together", "data-stranded-apply", () => this.recordSubmit()));
+    content?.appendChild?.(actions);
+    this.recordPaintApplyButton();
+    bobCardWireCloseKeys(this, { backOut: () => this.recordCancel() });
+    (first || content?.querySelector?.("[data-stranded-select]"))?.focus?.();
   }
 
   onClose() {
     this.closed = true;
-    try { this.contentEl?.removeEventListener?.("click", this.recordClickListener); } catch (_) {}
+    bobCardUnwireCloseKeys(this);
     if (!this.resolved) this.recordResolve(null);
     try { this.contentEl?.empty?.(); } catch (_) {}
     if (this.plugin?.strandedFoldsModal === this) this.plugin.strandedFoldsModal = null;
@@ -187228,11 +187453,8 @@ const recordUndoBeforeStranded = RecordCardModal.prototype.recordUndo;
 
 Object.assign(RecordCardModal.prototype, {
   async recordSettleApplyResult(result, ops, pending) {
-    const affected = Array.isArray(result?.affected)
-      ? result.affected
-      : (Array.isArray(result?.report?.error?.affected) ? result.report.error.affected : []);
-    if (result?.ok === false && result.code === "prose_anchor_has_folds" && affected.length
-        && this.recordPlugin?.apiRecordBatchUpdateCapable?.() === true) {
+    const affected = recordStrandedAffected(result);
+    if (affected.length && this.recordPlugin?.apiRecordBatchUpdateCapable?.() === true) {
       const plan = this.recordBeatPlan();
       const current = recordCardShowRecord(this.latestReport);
       const envelope = await this.recordPlugin.openStrandedFoldsSheet({
@@ -187296,9 +187518,8 @@ Object.assign(RecordCardModal.prototype, {
   },
 });
 // ---- src/242sd-plugin-beats-sheet-model.js ----
-// Beats sheet model: where the sheet opens, which rows j/k walk, and the
-// envelopes for place / later / cut. bob's plan is the authority; this layer
-// never recomputes order or validity.
+// Beats sheet model: where the sheet opens, which rows j/k walk, and how it
+// gets back to the post. What each key writes is in the gesture fragment.
 function beatsSheetPath(value) {
   return typeof albumReportPath === "function" ? albumReportPath(value) : String(value || "");
 }
@@ -187396,97 +187617,13 @@ function beatsSheetBeats(plan, query = "") {
   ));
 }
 
-function beatsSheetShownStatus(beat, overlay) {
-  const shown = overlay instanceof Map ? overlay.get(beat.stem) : overlay?.[beat.stem];
-  if (shown && typeof shown === "object") return shown.status || beat.status;
-  return shown || beat.status;
-}
-
-function beatsSheetReturnStatus(beat) {
+function beatsSheetToggleStatus(beat, parked) {
+  if (beat.status !== parked) return parked;
   return beat.role ? "to_write" : "seed";
 }
 
-function beatsSheetToggleStatus(beat, parked, overlay) {
-  const current = beatsSheetShownStatus(beat, overlay);
-  if (current === parked) return beatsSheetReturnStatus(beat);
-  return parked;
-}
-
-function beatsSheetPlaceStatus(beat, overlay) {
-  return beatsSheetShownStatus(beat, overlay) === "placed" ? "to_write" : "placed";
-}
-
-function beatsSheetExpect(beat, overlay) {
-  const entry = overlay instanceof Map ? overlay.get(beat.stem) : null;
-  if (entry && typeof entry === "object" && entry.after) return entry.after;
-  return beat.fingerprint || "";
-}
-
-function beatsSheetAnchorOf(plan, beat) {
-  if (!beat) return null;
-  if (beat.role === "anchor") return beat;
-  if (beat.host) return plan.byStem.get(beat.host) || null;
-  return null;
-}
-
-function beatsSheetToWriteFolds(plan, anchor, overlay) {
-  const folds = Array.isArray(anchor?.carries) ? anchor.carries : [];
-  return folds.filter((fold) => beatsSheetShownStatus(fold, overlay) === "to_write");
-}
-
-// P places the focused beat's anchor and every to-write fold. One record is
-// a single write; more than one is a batch envelope. Empty means nothing
-// left to place.
-function beatsSheetPlaceAll(plan, beat, overlay) {
-  const anchor = beatsSheetAnchorOf(plan, beat);
-  if (!anchor) {
-    return {
-      kind: "single",
-      stem: beat.stem,
-      status: "placed",
-      ops: [{ op: "field.set", field: "status", value: "placed" }],
-      title: beat.title,
-    };
-  }
-  const folds = beatsSheetToWriteFolds(plan, anchor, overlay);
-  const placeAnchor = beatsSheetShownStatus(anchor, overlay) !== "placed";
-  const targets = [...(placeAnchor ? [anchor] : []), ...folds];
-  if (!targets.length) return { kind: "empty", title: anchor.title, count: 0, anchor };
-  if (targets.length === 1 && targets[0].stem === beat.stem && beat.stem === anchor.stem) {
-    return {
-      kind: "single",
-      stem: beat.stem,
-      status: "placed",
-      ops: [{ op: "field.set", field: "status", value: "placed" }],
-      title: beat.title,
-      count: 0,
-      anchor,
-    };
-  }
-  const expectRecords = {};
-  const ops = [];
-  const statuses = {};
-  for (const row of targets) {
-    expectRecords[row.stem] = beatsSheetExpect(row, overlay);
-    ops.push({ op: "field.set", stem: row.stem, field: "status", value: "placed" });
-    statuses[row.stem] = "placed";
-  }
-  return {
-    kind: "batch",
-    envelope: { schema_version: RECORD_UPDATE_SCHEMA_VERSION, expect_records: expectRecords, ops },
-    stems: targets.map((row) => row.stem),
-    statuses,
-    title: anchor.title,
-    count: folds.length,
-    anchor,
-  };
-}
-
-function beatsSheetPlacePrompt(gesture) {
-  const title = gesture.title || "this beat";
-  if (!gesture.count) return `Place ⚓ ${title}?`;
-  const noun = gesture.count === 1 ? "to-write fold" : "to-write folds";
-  return `Place ⚓ ${title} and ${gesture.count} ${noun}?`;
+function beatsSheetPlaceStatus(beat) {
+  return beat.status === "placed" ? "to_write" : "placed";
 }
 
 function beatsSheetOpening(plan, options = {}) {
@@ -187583,166 +187720,388 @@ function beatsSheetFocusNote(plugin, path) {
   }
 }
 
-function beatsSheetJump(plugin, path, plan, stem) {
+// Where Enter goes: the beat's section in the post. A parked beat goes to the
+// section it was written for.
+function beatsSheetJumpSection(plan, stem) {
   const section = beatsSheetSectionOf(plan, stem);
-  if (!section || section.parked || !section.heading) return false;
+  if (section && !section.parked) return section.heading ? section : null;
+  const value = plan?.byStem.get(stem)?.section;
+  return plan?.sections.find((row) => row.value === value) || null;
+}
+
+function beatsSheetJump(plugin, path, plan, stem) {
+  const section = beatsSheetJumpSection(plan, stem);
+  return section ? cabinetBeatsJump(plugin, path, section) : false;
+}
+
+// The post may be behind a record, in another pane, or not open at all.
+async function beatsSheetRevealNote(plugin, path, sourcePath) {
+  const workspace = plugin?.app?.workspace;
   try {
-    return typeof cabinetBeatsJump === "function" ? cabinetBeatsJump(plugin, path, section) : false;
+    if (workspace?.activeLeaf?.view?.file?.path === path) return true;
+    const leaf = proseNoteCardFindView(plugin, path)?.leaf;
+    if (leaf && typeof workspace.setActiveLeaf === "function") {
+      if (typeof workspace.revealLeaf === "function") await workspace.revealLeaf(leaf);
+      workspace.setActiveLeaf(leaf, { focus: true });
+      return true;
+    }
+    return (await plugin.homeCardOpenPath?.(path, sourcePath))?.ok !== false;
   } catch (_) {
     return false;
   }
 }
-
-function beatsSheetPlanRows(plan) {
-  const rows = [];
-  const seen = new Set();
-  for (const section of beatsSheetSections(plan)) {
-    for (const beat of section.beats || []) {
-      if (beat?.stem && !seen.has(beat.stem)) {
-        seen.add(beat.stem);
-        rows.push(beat);
-      }
-    }
-  }
-  for (const beat of [...(plan?.unsectioned || []), ...Object.values(plan?.parked || {}).flat()]) {
-    if (beat?.stem && !seen.has(beat.stem)) {
-      seen.add(beat.stem);
-      rows.push(beat);
-    }
-  }
-  return rows;
+// ---- src/242sda-plugin-beats-sheet-gestures.js ----
+// Beats sheet gestures. A gesture is a short description of one key press:
+// `{ kind, stem, ... }`. Nothing about it is settled until its turn comes.
+// `beatsSheetResolveGesture` then turns it into a write against the plan of
+// that moment, so fingerprints, neighbours, and carried folds are current.
+// The same function drives the preview: a pending gesture is resolved against
+// the plan as the gestures before it leave it. bob still owns the order; a
+// preview lasts only until its own gesture settles.
+function beatsSheetActiveStatus(status) {
+  return status === "to_write" || status === "placed";
 }
 
-function beatsSheetBatchGesture(plan, rows, ops, title, doneText) {
-  const unique = [];
-  const seen = new Set();
-  for (const beat of rows || []) {
-    if (!beat?.stem || seen.has(beat.stem) || !beat.fingerprint) return null;
-    seen.add(beat.stem);
-    unique.push(beat);
+function beatsSheetCount(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function beatsSheetHostLink(plan, stem) {
+  return `[[${plan.album.stem}/${stem}]]`;
+}
+
+function beatsSheetLinkStem(value) {
+  return String(value || "").replace(/^\[\[|\]\]$/g, "").split("|")[0].split("#")[0].split("/").pop()
+    .replace(/\.md$/i, "").trim() || null;
+}
+
+// The line a beat's `order` counts in. A beat that leaves its line loses its
+// place, as it does in bob.
+function beatsSheetLine(row) {
+  if (row.role === "anchor") return `anchor:${row.section ?? ""}`;
+  if (row.role === "fold") return row.host ? `fold:${row.host}` : `hostless:${row.section ?? ""}`;
+  return "";
+}
+
+// What a list of record ops does to the facts a plan shows, by stem.
+function beatsSheetPatchFromOps(plan, ops) {
+  const facts = { status: "status", role: "role", host: "host", placement: "cue", [plan.sectionField]: "section" };
+  const patch = new Map();
+  for (const op of ops) {
+    const fact = facts[op.field];
+    if (!fact || !op.stem) continue;
+    const value = op.op === "field.unset" ? "" : String(op.value ?? "");
+    const row = patch.get(op.stem) || {};
+    if (fact === "cue") Object.assign(row, { cue: beatsText(value), cueSource: value });
+    else row[fact] = fact === "host" ? beatsSheetLinkStem(value) : value || null;
+    patch.set(op.stem, row);
   }
-  if (!unique.length || !Array.isArray(ops) || !ops.length) return null;
-  return {
-    kind: "batch",
-    envelope: {
-      schema_version: RECORD_UPDATE_SCHEMA_VERSION,
-      expect_records: Object.fromEntries(unique.map((beat) => [beat.stem, beat.fingerprint])),
-      ops: ops.map((op) => ({ ...op })),
-    },
-    stems: unique.map((beat) => beat.stem),
-    statuses: Object.fromEntries(unique.map((beat) => [beat.stem, beat.status || "seed"])),
-    title: title || unique[0].title,
-    doneText: doneText || "Updated the beat structure",
+  return patch;
+}
+
+// The facts a patch is about to change, so an undo can show them again.
+function beatsSheetFactsBefore(plan, patch) {
+  const before = new Map();
+  for (const [stem, facts] of patch || []) {
+    const beat = plan.byStem.get(stem);
+    if (beat) before.set(stem, Object.fromEntries([...Object.keys(facts), "order"].map((fact) => [fact, beat[fact] ?? null])));
+  }
+  return before;
+}
+
+function beatsSheetTitleOrder(left, right) {
+  const [first, second] = [left, right].map((row) => `${row.title.toLocaleLowerCase()}\u0000${row.path}`);
+  return first < second ? -1 : first > second ? 1 : 0;
+}
+
+// The plan with some facts changed, laid out by bob's own rules. Setting a
+// fact a beat already has changes nothing, so a preview can sit on top of the
+// plan that already holds its write.
+function beatsSheetProject(plan, patch) {
+  if (!patch?.size) return plan;
+  const rows = Array.from(plan.byStem.values(), (beat, rank) => {
+    const { nested, carries, ...row } = beat;
+    const facts = patch.get(beat.stem);
+    if (!facts) return { row, rank, moved: false };
+    const next = { ...row, ...facts };
+    if (facts.order === undefined && beatsSheetLine(next) !== beatsSheetLine(row)) next.order = null;
+    return { row: next, rank, moved: true };
+  });
+  const sectionRank = new Map(plan.sections.map((section, index) => [section.value, index]));
+  const active = (item) => item.held === true || beatsSheetActiveStatus(item.row.status);
+  // bob won't park an anchor out from under its folds. It stays where it is
+  // until the stranded-folds sheet has an answer.
+  const drafted = new Set(plan.sections.flatMap((section) => section.beats.map((beat) => beat.stem)));
+  for (const item of rows) {
+    item.held = item.row.role === "anchor" && !beatsSheetActiveStatus(item.row.status) && drafted.has(item.row.stem)
+      && rows.some(({ row }) => row.role === "fold" && row.host === item.row.stem
+        && row.section === item.row.section && beatsSheetActiveStatus(row.status));
+  }
+  const story = (left, right) => {
+    const [first, second] = [left.row.order, right.row.order];
+    if (first !== null && second !== null && first !== second) return first - second;
+    if ((first === null) !== (second === null)) return first === null ? 1 : -1;
+    return left.moved || right.moved ? beatsSheetTitleOrder(left.row, right.row) : left.rank - right.rank;
   };
-}
+  const parkedOrder = (left, right) => {
+    if (!left.moved && !right.moved) return left.rank - right.rank;
+    const [first, second] = [left, right].map((item) => sectionRank.get(item.row.section) ?? Infinity);
+    return first === second ? beatsSheetTitleOrder(left.row, right.row) : first < second ? -1 : 1;
+  };
+  const plain = (item) => ({ ...item.row, nested: false, carries: [] });
 
-function beatsSheetOrderPeers(plan, beat) {
-  if (!beat || !["anchor", "fold"].includes(beat.role)) return [];
-  return beatsSheetPlanRows(plan).filter((row) => {
-    if (row.section !== beat.section || row.role !== beat.role) return false;
-    if (beat.role === "anchor") return row.nested !== true;
-    return String(row.host || "") === String(beat.host || "");
+  const sections = plan.sections.map((section) => {
+    const here = rows.filter((item) => active(item) && item.row.section === section.value);
+    const anchors = here.filter((item) => item.row.role === "anchor").sort(story);
+    const stems = new Set(anchors.map((item) => item.row.stem));
+    const nests = (item) => item.row.role === "fold" && stems.has(item.row.host);
+    const beats = [];
+    for (const anchor of anchors) {
+      const folds = here.filter((item) => nests(item) && item.row.host === anchor.row.stem).sort(story)
+        .map((item) => ({ ...item.row, nested: true }));
+      beats.push({ ...anchor.row, nested: false, carries: folds }, ...folds);
+    }
+    beats.push(...here.filter((item) => item.row.role !== "anchor" && !nests(item)).sort(story).map(plain));
+    const count = (list, test) => list.filter((beat) => test(beat.status)).length;
+    const grown = (test) => count(beats, test) - count(section.beats, test);
+    const placed = section.placed + grown((status) => status === "placed");
+    const total = section.active + grown(beatsSheetActiveStatus);
+    return { ...section, placed, active: total, finished: total > 0 && placed >= total, beats };
+  });
+  const unsectioned = rows.filter((item) => active(item) && !sectionRank.has(item.row.section)).sort(story).map(plain);
+  const parked = Object.fromEntries(BEATS_PARKED.map((key) => [key, rows
+    .filter((item) => !active(item) && (key === "other"
+      ? !["seed", "later", "cut"].includes(item.row.status)
+      : item.row.status === key))
+    .sort(parkedOrder).map((item) => item.row)]));
+  const byStem = new Map();
+  for (const beat of [
+    ...sections.flatMap((section) => section.beats), ...unsectioned, ...BEATS_PARKED.flatMap((key) => parked[key]),
+  ]) byStem.set(beat.stem, beat);
+  const total = (beats, test) => Array.from(beats).filter((beat) => test(beat.status)).length;
+  const grown = (test) => total(byStem.values(), test) - total(plan.byStem.values(), test);
+  return Object.freeze({
+    ...plan,
+    placed: plan.placed + grown((status) => status === "placed"),
+    active: plan.active + grown(beatsSheetActiveStatus),
+    sections, unsectioned, parked, byStem,
   });
 }
 
-function beatsSheetOrderGesture(plan, beat, delta) {
-  const peers = beatsSheetOrderPeers(plan, beat);
-  const index = peers.findIndex((row) => row.stem === beat?.stem);
-  const next = index + (delta < 0 ? -1 : 1);
-  if (index < 0 || next < 0 || next >= peers.length) return null;
-  const target = peers[next];
-  const place = delta < 0 ? { before: target.stem } : { after: target.stem };
-  const verb = delta < 0 ? "before" : "after";
-  return beatsSheetBatchGesture(plan, peers, [
-    { op: "order.move", stem: beat.stem, ...place },
-  ], beat.title, `Moved “${beat.title}” ${verb} “${target.title}”`);
+// The beats `J` and `K` move among: same line, and in the draft. A parked
+// beat is never a neighbour.
+function beatsSheetOrderPeers(plan, beat) {
+  if (!beat?.role || !beatsSheetActiveStatus(beat.status)) return [];
+  return Array.from(plan.byStem.values()).filter((row) => beatsSheetActiveStatus(row.status)
+    && row.section === beat.section && beatsSheetLine(row) === beatsSheetLine(beat));
 }
 
-function beatsSheetAnchorGesture(plan, beat) {
-  if (!beat || !beat.fingerprint) return null;
-  const ops = [];
-  if (beat.role !== "anchor") ops.push({ op: "field.set", stem: beat.stem, field: "role", value: "anchor" });
-  if (beat.role === "fold" || beat.host) ops.push({ op: "field.unset", stem: beat.stem, field: "host" });
-  if (beat.status === "seed") ops.push({ op: "field.set", stem: beat.stem, field: "status", value: "to_write" });
-  if (!ops.length) return null;
-  return beatsSheetBatchGesture(plan, [beat], ops, beat.title, `Triage “${beat.title}” as an anchor`);
+// The whole beat a row belongs to: its anchor, when it has one in the draft.
+function beatsSheetAnchorOf(plan, beat) {
+  if (beat.role === "anchor") return beat;
+  return beat.nested ? plan.byStem.get(beat.host) || null : null;
 }
 
-function beatsSheetHostCandidates(plan, beat) {
-  if (!plan || !beat || typeof recordCardHostChoices !== "function") return [];
-  return recordCardHostChoices(plan, beat, "").filter((candidate) => candidate.sameSection);
-}
-
-function beatsSheetHostGesture(plan, beat, hostStem) {
-  const host = beatsSheetHostCandidates(plan, beat).find((row) => row.stem === hostStem);
-  if (!host) return null;
-  if (beat.role === "anchor") {
-    const folds = Array.isArray(beat.carries) ? beat.carries : [];
-    if (!folds.length) return null;
-    const ops = folds.map((fold) => ({
-      op: "field.set", stem: fold.stem, field: "host", value: `[[${plan.album.stem}/${host.stem}]]`,
-    }));
-    return beatsSheetBatchGesture(plan, folds, ops, beat.title,
-      `Moved ${folds.length} fold${folds.length === 1 ? "" : "s"} from “${beat.title}” to “${host.title}”`);
-  }
-  if (beat.role !== "fold" && beat.status !== "seed") return null;
-  const ops = [];
-  if (beat.role !== "fold") ops.push({ op: "field.set", stem: beat.stem, field: "role", value: "fold" });
-  ops.push({ op: "field.set", stem: beat.stem, field: "host", value: `[[${plan.album.stem}/${host.stem}]]` });
-  if (beat.status === "seed") ops.push({ op: "field.set", stem: beat.stem, field: "status", value: "to_write" });
-  const title = beat.role === "fold" ? `Re-hosted “${beat.title}” under “${host.title}”`
-    : `Triaged “${beat.title}” as a fold under “${host.title}”`;
-  return beatsSheetBatchGesture(plan, [beat], ops, beat.title, title);
+// Where `h` can put a beat: the other active anchors of its section. bob takes
+// a fold without a host only where there is none, so "No host" shows only then.
+function beatsSheetHostChoices(plan, beat, section = beat?.section) {
+  if (!plan || !beat) return [];
+  const anchors = recordCardHostChoices(plan, { ...beat, section }, "").filter((row) => row.sameSection);
+  if (anchors.length) return anchors;
+  const name = plan.sections.find((row) => row.value === section)?.name || "";
+  return [{ stem: "", title: "No host", none: true, sameSection: true, sectionName: name, leadText: "" }];
 }
 
 function beatsSheetMoveSections(plan, beat) {
   return (plan?.sections || []).filter((section) => section.value !== beat?.section);
 }
 
-function beatsSheetMoveHosts(plan, beat, sectionValue) {
-  if (!beat || !sectionValue) return [];
-  return beatsSheetHostCandidates(plan, { ...beat, section: sectionValue });
+function beatsSheetCarried(beat) {
+  return beat?.role === "anchor" && Array.isArray(beat.carries) ? beat.carries : [];
 }
 
-function beatsSheetMoveGesture(plan, beat, sectionValue, hostStem = "") {
-  const section = beatsSheetMoveSections(plan, beat).find((row) => row.value === sectionValue);
-  if (!section) return null;
-  const affected = beat.role === "anchor"
-    ? [beat, ...(Array.isArray(beat.carries) ? beat.carries : [])]
-    : [beat];
-  const ops = affected.map((row) => ({
-    op: "field.set", stem: row.stem, field: plan.sectionField || "section", value: section.value,
-  }));
-  if (beat.role === "fold") {
-    const host = beatsSheetMoveHosts(plan, beat, section.value).find((row) => row.stem === hostStem);
-    if (!host) return null;
-    ops.push({ op: "field.set", stem: beat.stem, field: "host", value: `[[${plan.album.stem}/${host.stem}]]` });
-  }
-  return beatsSheetBatchGesture(plan, affected, ops, beat.title,
-    `Moved “${beat.title}”${affected.length > 1 ? ` and ${affected.length - 1} carried fold${affected.length === 2 ? "" : "s"}` : ""} to ${section.name}`);
+const beatsSheetSet = (beat, field, value) => ({ op: "field.set", stem: beat.stem, field, value });
+const beatsSheetUnset = (beat, field) => ({ op: "field.unset", stem: beat.stem, field });
+
+function beatsSheetHostOps(plan, beat, host) {
+  if (host.stem) return [beatsSheetSet(beat, "host", beatsSheetHostLink(plan, host.stem))];
+  return beat.host ? [beatsSheetUnset(beat, "host")] : [];
 }
 
-function beatsSheetCueGesture(plan, beat, cue) {
-  if (!beat || !beat.fingerprint || /[\r\n]/.test(String(cue || ""))) return null;
-  const value = String(cue || "").trim();
-  const op = value
-    ? { op: "field.set", stem: beat.stem, field: "placement", value }
-    : { op: "field.unset", stem: beat.stem, field: "placement" };
-  return beatsSheetBatchGesture(plan, [beat], [op], beat.title,
-    value ? `Updated the cue for “${beat.title}”` : `Cleared the cue for “${beat.title}”`);
-}
+// Each builder returns `{ records, ops, done }` or `{ skip }` with the reason
+// it does not apply to this plan.
+const BEATS_SHEET_GESTURES = Object.freeze({
+  status(plan, beat, gesture) {
+    if (beat.status === gesture.status) {
+      return { skip: `“${beat.title}” is already ${BEATS_STATUS[gesture.status]?.noun || gesture.status}` };
+    }
+    const done = CABINET_BEATS_DONE[gesture.status];
+    return {
+      single: true, records: [beat], ops: [beatsSheetSet(beat, "status", gesture.status)],
+      done: done ? done(beat.title) : `${BEATS_STATUS[gesture.status]?.icon || "•"} Updated “${beat.title}”`,
+    };
+  },
 
-function beatsSheetArrangeMenu(plan, beat) {
-  const peers = beatsSheetOrderPeers(plan, beat);
-  const index = peers.findIndex((row) => row.stem === beat?.stem);
-  const hostable = beat?.role === "anchor"
-    ? Array.isArray(beat.carries) && beat.carries.length > 0
-    : beat?.role === "fold" || beat?.status === "seed";
+  // The beat's anchor and every fold it still has to place.
+  "place-all"(plan, beat) {
+    const anchor = beatsSheetAnchorOf(plan, beat);
+    const lead = anchor || beat;
+    const folds = beatsSheetCarried(anchor).filter((row) => row.status === "to_write");
+    const records = [...(lead.status === "placed" ? [] : [lead]), ...folds];
+    if (!records.length) return { skip: `Nothing left to place in “${lead.title}”` };
+    const counted = beatsSheetCount(folds.length, "fold");
+    return {
+      single: records.length === 1, records, ops: records.map((row) => beatsSheetSet(row, "status", "placed")),
+      lead, folds,
+      done: records.length === 1 ? `📌 Placed “${records[0].title}”`
+        : records[0] === lead ? `📌 Placed “${lead.title}” and ${counted}`
+          : `📌 Placed ${counted} under “${lead.title}”`,
+    };
+  },
+
+  order(plan, beat, gesture) {
+    if (!beatsSheetActiveStatus(beat.status)) return { skip: `“${beat.title}” is parked, so it has no place to move` };
+    if (!beat.role) return { skip: `Give “${beat.title}” a role before moving it` };
+    const peers = beatsSheetOrderPeers(plan, beat);
+    const index = peers.findIndex((row) => row.stem === beat.stem);
+    const down = gesture.delta > 0;
+    const target = peers[index + (down ? 1 : -1)];
+    if (!target) return { skip: `“${beat.title}” is already ${down ? "last" : "first"} among its siblings` };
+    const sequence = peers.map((row) => row.stem).filter((stem) => stem !== beat.stem);
+    sequence.splice(index + (down ? 1 : -1), 0, beat.stem);
+    return {
+      records: [beat],
+      ops: [{ op: "order.move", stem: beat.stem, [down ? "after" : "before"]: target.stem }],
+      patch: new Map(sequence.map((stem, at) => [stem, { order: (at + 1) * 10 }])),
+      done: `${down ? "↓" : "↑"} Moved “${beat.title}” ${down ? "after" : "before"} “${target.title}”`,
+    };
+  },
+
+  anchor(plan, beat) {
+    const ops = [
+      ...(beat.role === "anchor" ? [] : [beatsSheetSet(beat, "role", "anchor")]),
+      ...(beat.host ? [beatsSheetUnset(beat, "host")] : []),
+      ...(beat.status === "seed" ? [beatsSheetSet(beat, "status", "to_write")] : []),
+    ];
+    if (!ops.length) return { skip: `“${beat.title}” is already an anchor` };
+    return { records: [beat], ops, done: `⚓ “${beat.title}” is now an anchor` };
+  },
+
+  // The beat becomes a fold under `gesture.host`, or a fold with no host. An
+  // anchor brings its folds along.
+  host(plan, beat, gesture) {
+    const host = beatsSheetHostChoices(plan, beat).find((row) => row.stem === gesture.host);
+    if (!host) {
+      return { skip: gesture.host
+        ? `“${plan.byStem.get(gesture.host)?.title || gesture.host}” can't host “${beat.title}” now`
+        : `“${beat.title}” needs a host, because its section has an anchor` };
+    }
+    const folds = beatsSheetCarried(beat);
+    const ops = [
+      ...(beat.role === "fold" ? [] : [beatsSheetSet(beat, "role", "fold")]),
+      ...((beat.host || "") === host.stem ? [] : beatsSheetHostOps(plan, beat, host)),
+      ...(beat.status === "seed" ? [beatsSheetSet(beat, "status", "to_write")] : []),
+      ...folds.flatMap((fold) => beatsSheetHostOps(plan, fold, host)),
+    ];
+    if (!ops.length) {
+      return { skip: host.none ? `“${beat.title}” already has no host` : `“${beat.title}” is already under “${host.title}”` };
+    }
+    const along = folds.length ? ` and ${beatsSheetCount(folds.length, "fold")}` : "";
+    return {
+      records: [beat, ...folds], ops, host, folds,
+      done: host.none
+        ? `📎 “${beat.title}”${along} ${folds.length ? "have" : "has"} no host`
+        : `📎 Put “${beat.title}”${along} under “${host.title}”`,
+    };
+  },
+
+  move(plan, beat, gesture) {
+    const section = plan.sections.find((row) => row.value === gesture.section);
+    if (!section) return { skip: `That section is no longer in ${plan.album.title}` };
+    if (section.value === beat.section) return { skip: `“${beat.title}” is already in ${section.name}` };
+    const folds = beatsSheetCarried(beat);
+    const records = [beat, ...folds];
+    const ops = records.map((row) => beatsSheetSet(row, plan.sectionField, section.value));
+    if (beat.role === "fold") {
+      const host = beatsSheetHostChoices(plan, beat, section.value).find((row) => row.stem === (gesture.host || ""));
+      if (!host) {
+        return { skip: gesture.host
+          ? `“${plan.byStem.get(gesture.host)?.title || gesture.host}” can't host “${beat.title}” in ${section.name} now`
+          : `“${beat.title}” needs a host in ${section.name}` };
+      }
+      ops.push(...beatsSheetHostOps(plan, beat, host));
+    }
+    return {
+      records, ops, section, folds,
+      done: `→ Moved “${beat.title}”${folds.length ? ` and ${beatsSheetCount(folds.length, "fold")}` : ""} to ${section.name}`,
+    };
+  },
+
+  cue(plan, beat, gesture) {
+    const value = String(gesture.cue || "").trim();
+    if (/[\r\n]/.test(value)) return { skip: "A placement cue must be one line" };
+    if (value === String(beat.cueSource || "").trim()) return { skip: "", same: true };
+    return {
+      records: [beat],
+      ops: [value ? beatsSheetSet(beat, "placement", value) : beatsSheetUnset(beat, "placement")],
+      done: value ? `✏️ Updated the cue for “${beat.title}”` : `✏️ Cleared the cue for “${beat.title}”`,
+    };
+  },
+});
+
+function beatsSheetResolveGesture(plan, gesture) {
+  const beat = plan?.byStem.get(gesture?.stem);
+  if (!beat) return { skip: `“${gesture?.title || "That beat"}” is no longer in this album` };
+  const write = BEATS_SHEET_GESTURES[gesture.kind](plan, beat, gesture);
+  if (write.skip !== undefined) return write;
+  const unreadable = write.records.find((row) => !row.fingerprint);
+  if (unreadable) return { skip: `Bob can't read “${unreadable.title}”, so it can't be changed here` };
   return {
-    canEarlier: index > 0 && peers.every((row) => Boolean(row.fingerprint)),
-    canLater: index >= 0 && index < peers.length - 1 && peers.every((row) => Boolean(row.fingerprint)),
-    canHost: Boolean(beat?.fingerprint && hostable && beatsSheetHostCandidates(plan, beat).length),
-    canAnchor: Boolean(beat?.fingerprint && (beat.role !== "anchor" || beat.status === "seed")),
+    ...write,
+    title: beat.title,
+    stems: write.records.map((row) => row.stem),
+    patch: write.patch || beatsSheetPatchFromOps(plan, write.ops),
+  };
+}
+
+// The question to ask first, or null. One record writes straight away: the
+// picker named the destination, and `u` takes it back.
+function beatsSheetConfirmFor(plan, gesture, write) {
+  if (write.records.length < 2) return null;
+  const beat = plan.byStem.get(gesture.stem);
+  if (gesture.kind === "place-all") {
+    const folds = beatsSheetCount(write.folds.length, "to-write fold");
+    return {
+      prompt: write.records[0] === write.lead ? `Place ⚓ ${write.lead.title} and ${folds}?` : `Place ${folds} under ⚓ ${write.lead.title}?`,
+      actionLabel: "Place",
+    };
+  }
+  const folds = beatsSheetCount(write.folds?.length || 0, "fold");
+  const prompt = gesture.kind === "move"
+    ? `Move ⚓ “${beat.title}” and its ${folds} to ${write.section.name}?`
+    : write.host?.none
+      ? `Make ⚓ “${beat.title}” a fold with no host?`
+      : `Make ⚓ “${beat.title}” a fold under ⚓ “${write.host?.title}”?`;
+  return {
+    prompt,
+    details: gesture.kind === "move" ? "" : write.host?.none
+      ? `Its ${folds} lose${write.folds.length === 1 ? "s" : ""} ${write.folds.length === 1 ? "its" : "their"} host too:`
+      : `Its ${folds} move${write.folds.length === 1 ? "s" : ""} there too:`,
+    rows: (write.folds || []).map((fold) => `📎 ${fold.title}`),
+    actionLabel: gesture.kind === "move" ? "Move together" : "Apply together",
+  };
+}
+
+// What the Arrange menu can offer for this beat.
+function beatsSheetArrangeMenu(plan, beat) {
+  const applies = (gesture) => Boolean(beat)
+    && beatsSheetResolveGesture(plan, { stem: beat.stem, ...gesture }).skip === undefined;
+  return {
+    canDown: applies({ kind: "order", delta: 1 }),
+    canUp: applies({ kind: "order", delta: -1 }),
+    canAnchor: applies({ kind: "anchor" }),
+    canHost: Boolean(beat?.fingerprint)
+      && beatsSheetHostChoices(plan, beat).some((host) => applies({ kind: "host", host: host.stem })),
     canMove: Boolean(beat?.fingerprint && beatsSheetMoveSections(plan, beat).length),
     canCue: Boolean(beat?.fingerprint),
   };
@@ -187753,11 +188112,11 @@ function beatsSheetArrangeMenu(plan, beat) {
 const BEATS_SHEET_KEYS = Object.freeze([
   ["j / k", "Move between beats"],
   ["↑ / ↓ · Ctrl+N / Ctrl+P", "Move between beats"],
-  ["J / K", "Move this beat earlier or later among its siblings"],
-  ["h", "Choose a host, or move this anchor's folds to another host"],
-  ["a", "Triage this seed as an anchor, or make this beat an anchor"],
-  ["m", "Move this beat and any carried folds to a section"],
-  ["c", "Edit the one-line placement cue"],
+  ["J / K", "Move this beat down or up among its siblings"],
+  ["h", "Pick a host: the beat becomes a fold there, and an anchor brings its folds"],
+  ["a", "Make it an anchor"],
+  ["m", "Move it, and any folds it carries, to another section"],
+  ["c", "Edit its one-line cue"],
   ["Tab / Shift+Tab", "Next / previous section"],
   ["p", "Place it, or take it back to To write"],
   ["P", "Place an anchor and its to-write folds"],
@@ -187765,10 +188124,10 @@ const BEATS_SHEET_KEYS = Object.freeze([
   ["x", "Cut; again brings it back"],
   ["u", "Undo the last gesture"],
   ["o", "Open the record"],
-  ["Enter", "Close and jump to this section"],
-  ["/", "Filter"],
+  ["Enter", "Go to its section in the post"],
+  ["/", "Filter; Enter returns to the rows, Esc clears it"],
   ["?", "List the keys"],
-  ["Esc · q · Ctrl+[", "Close"],
+  ["Esc · q · Ctrl+[", "Back out, then close"],
 ]);
 
 function beatsSheetEl(doc, tag, className, text) {
@@ -187850,15 +188209,13 @@ function beatsSheetPaintArrangementChoices(doc, ui, title, rows, kind) {
   }
   const choices = beatsSheetEl(doc, "div", "bob-beats-sheet-arrange-choices");
   for (const [index, row] of rows.entries()) {
-    const label = kind === "host"
-      ? `⚓ ${row.title} · ${row.sectionName}`
-      : row.name;
+    const value = kind === "host" ? row.stem : row.value;
+    const label = kind === "section" ? row.name : row.none ? row.title : `⚓ ${row.title}`;
     const button = beatsSheetButton(doc, "bob-beats-sheet-arrange-choice", label, {
-      key: `arrange:${kind}:${row.stem || row.value}`,
-      label: kind === "host" ? `Choose ${row.title} in ${row.sectionName}` : `Move to ${row.name}`,
+      key: `arrange:${kind}:${value || "none"}`,
+      label: kind === "section" ? `Move to ${row.name}` : row.none ? "Leave it without a host" : `Put it under ${row.title}`,
       title: kind === "host" ? row.leadText || "" : row.heading?.text || "",
-      disabled: kind === "host" && row.sameSection !== true,
-      onClick: () => ui.onArrangeChoice?.(kind, row.stem || row.value),
+      onClick: () => ui.onArrangeChoice?.(kind, value),
     });
     if (index === ui.arrangement?.selected) {
       button.setAttribute("aria-selected", "true");
@@ -187879,10 +188236,10 @@ function beatsSheetPaintArrangeFooter(doc, ui) {
   const panel = beatsSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
   panel.setAttribute("aria-label", `Arrange ${menu.title || "beat"}`);
   panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-title", `Arrange “${menu.title || "beat"}”`));
-  const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-keys bob-beats-sheet-arrange-choices");
+  const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-keys");
   const items = [
-    { key: "earlier", chord: "J", label: "Earlier", enabled: menu.canEarlier },
-    { key: "later", chord: "K", label: "Later", enabled: menu.canLater },
+    { key: "down", chord: "J", label: "Down", enabled: menu.canDown },
+    { key: "up", chord: "K", label: "Up", enabled: menu.canUp },
     { key: "anchor", chord: "a", label: "Anchor", enabled: menu.canAnchor },
     { key: "host", chord: "h", label: "Host", enabled: menu.canHost },
     { key: "move", chord: "m", label: "Move section", enabled: menu.canMove },
@@ -187892,7 +188249,7 @@ function beatsSheetPaintArrangeFooter(doc, ui) {
     actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", `${item.chord} ${item.label}`, {
       key: `arrange:${item.key}`,
       label: `${item.label}: ${menu.title || "focused beat"}`,
-      disabled: !item.enabled || ui.busy === true,
+      disabled: !item.enabled,
       onClick: () => ui.onArrangeAction?.(item.key),
     }));
   }
@@ -187929,19 +188286,22 @@ function beatsSheetPaintFooter(doc, ui) {
     const panel = beatsSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
     panel.setAttribute("aria-label", `Edit cue for ${ui.arrangement?.title || "beat"}`);
     panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-title", `Cue · ${ui.arrangement?.title || "beat"}`));
+    // bob-text: literal Beats sheet placement cue
     const input = beatsSheetEl(doc, "input", "bob-beats-sheet-cue-input");
     input.setAttribute("type", "text");
     input.setAttribute("maxlength", "240");
     input.setAttribute("data-beats-input", "cue");
     input.setAttribute("aria-label", `Placement cue for ${ui.arrangement?.title || "beat"}`);
+    if (ui.arrangement?.triage) input.setAttribute("placeholder", "One line on what it says. Empty skips it.");
     input.value = ui.arrangement?.cue || "";
     panel.appendChild(input);
     const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-confirm-actions");
     actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Save cue", {
       key: "arrange:cue:save", label: "Save placement cue", onClick: () => ui.onArrangeAction?.("save-cue"),
     }));
-    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
-      key: "arrange:cancel", label: "Cancel cue edit", onClick: () => ui.onArrangeAction?.("cancel"),
+    const cancel = ui.arrangement?.triage ? "Skip" : "Cancel";
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", cancel, {
+      key: "arrange:cancel", label: `${cancel} the cue`, onClick: () => ui.onArrangeAction?.("cancel"),
     }));
     panel.appendChild(actions);
     footer.appendChild(panel);
@@ -187965,7 +188325,7 @@ function beatsSheetPaintFooter(doc, ui) {
     }));
     actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
       key: "confirm:cancel",
-      label: "Cancel placing this beat",
+      label: "Cancel; nothing changes",
       onClick: () => ui.onConfirm?.(false),
     }));
     prompt.appendChild(actions);
@@ -187990,7 +188350,6 @@ function beatsSheetPaintFooter(doc, ui) {
       key: item.key,
       label: item.label,
       disabled: (item.key === "footer:undo" && !ui.undo) || (item.key === "footer:arrange" && !ui.focused),
-      busy: ui.busy === true && item.key !== "footer:help" && item.key !== "footer:filter",
       onClick: () => ui.onFooter?.(item.key),
     });
     keys.appendChild(button);
@@ -187999,7 +188358,9 @@ function beatsSheetPaintFooter(doc, ui) {
   return footer;
 }
 
+// Every repaint builds the list again, so the new one takes over its scroll.
 function beatsSheetPaint(doc, host, plan, ui) {
+  const scroll = host.querySelector?.(".bob-beats-sheet-body")?.scrollTop || 0;
   while (host.firstChild) host.removeChild(host.firstChild);
   const root = beatsSheetEl(doc, "div", "bob-beats-sheet");
   root.setAttribute("role", "dialog");
@@ -188009,13 +188370,15 @@ function beatsSheetPaint(doc, host, plan, ui) {
   if (ui.layer === "help") root.appendChild(beatsSheetPaintHelp(doc));
   const body = beatsSheetEl(doc, "div", "bob-beats-sheet-body");
   if (ui.layer === "help") body.setAttribute("hidden", "");
+  const messages = beatsSheetEl(doc, "div", "bob-beats bob-beats-sheet-messages");
   beatsBuildPlan(doc, body, plan, {
     sheet: true,
     expanded: ui.expanded,
     overlay: ui.overlay,
-    busy: ui.busy,
+    here: ui.here,
     refusal: ui.refusal,
     notice: ui.layer === "confirm" ? null : ui.notice,
+    messages,
     focused: ui.focused,
     filterMatch: ui.filter ? (beat) => beatsMatchQuery(beat, ui.filter) : null,
     allAttention: true,
@@ -188027,15 +188390,32 @@ function beatsSheetPaint(doc, host, plan, ui) {
     onNotice: ui.onNotice,
   });
   root.appendChild(body);
+  if (messages.firstChild) root.appendChild(messages);
   root.appendChild(beatsSheetPaintFooter(doc, ui));
   host.appendChild(root);
+  if (scroll) body.scrollTop = scroll;
   return root;
 }
 
-function beatsSheetFocusFilter(host) {
-  const input = host.querySelector?.("[data-beats-input='filter']");
-  try { input?.focus?.(); } catch (_) {}
-  return input;
+// The caret in the sheet's own text box, so a repaint can put it back.
+function beatsSheetTypingState(host) {
+  try {
+    const input = host.ownerDocument?.activeElement;
+    const name = input?.getAttribute?.("data-beats-input");
+    if (!name || !host.contains(input)) return null;
+    return { name, start: input.selectionStart, end: input.selectionEnd };
+  } catch (_) {
+    return null;
+  }
+}
+
+function beatsSheetFocusInput(host, name, typing) {
+  const input = host.querySelector?.(`[data-beats-input='${name}']`);
+  try {
+    input?.focus?.();
+    if (typing?.name === name && Number.isInteger(typing.start)) input.setSelectionRange?.(typing.start, typing.end);
+  } catch (_) {}
+  return input || null;
 }
 
 function beatsSheetFocusArrangement(host, index) {
@@ -188045,38 +188425,28 @@ function beatsSheetFocusArrangement(host, index) {
   return button || null;
 }
 
-function beatsSheetFocusCue(host) {
-  const input = host.querySelector?.("[data-beats-input='cue']");
-  try { input?.focus?.(); } catch (_) {}
-  return input || null;
-}
-
 function beatsSheetFocusedRow(host, stem) {
   return host.querySelector?.(`[data-beat="${stem}"]`) || null;
 }
 // ---- src/242sf-plugin-beats-sheet-queue.js ----
-// Beats sheet write queue: optimistic overlay, one envelope at a time,
-// fingerprints from the previous response, rollback on refusal, and a
-// per-gesture undo. Closing the modal does not cancel an in-flight write.
+// Beats sheet write queue, one per album. Gestures wait as descriptions and
+// run one at a time. Each is resolved against the plan of its own turn, and a
+// write's answer carries the next plan, so quick repeats build on each other.
+// Closing the sheet does not cancel anything here.
 const beatsSheetQueues = new Map();
-
-function beatsSheetQueueKey(plan) {
-  return plan?.album?.stem || "";
-}
+const BEATS_SHEET_SAVE_RETRIES = 2;
 
 function beatsSheetQueue(plugin, plan) {
-  const key = beatsSheetQueueKey(plan);
+  const key = plan?.album?.stem || "";
   let state = beatsSheetQueues.get(key);
   if (!state) {
     state = {
-      key, plugin, album: plan.album, overlay: new Map(), queue: [],
-      pumping: false, busy: false, refusal: null, notice: null, undo: null,
-      listeners: new Set(),
+      key, plugin, plan, pending: [], running: null, pumping: false, nextId: 1,
+      refusal: null, notice: null, undo: null, session: null, listeners: new Set(),
     };
     beatsSheetQueues.set(key, state);
   }
   state.plugin = plugin;
-  state.album = plan.album;
   return state;
 }
 
@@ -188091,106 +188461,79 @@ function beatsSheetPaintQueue(state) {
   }
 }
 
-function beatsSheetOverlayMap(state) {
-  return new Map(Array.from(state.overlay, ([stem, entry]) => [stem, entry.status]));
+// The plan in the cached report. The last one stays in use while there is none.
+function beatsSheetPlanNow(state) {
+  const report = state.plugin?.albumReport || state.plugin?.albumReportState?.()?.report;
+  const plan = beatsPlanForAlbum(report?.albumsByStem?.get?.(state.key));
+  if (plan) state.plan = plan;
+  return state.plan;
 }
 
-function beatsSheetSettleOverlay(state, plan) {
-  for (const [stem, entry] of state.overlay) {
-    const fingerprint = plan.byStem.get(stem)?.fingerprint;
-    if (fingerprint === undefined || fingerprint === entry.after || !entry.seen.has(fingerprint)) {
-      state.overlay.delete(stem);
-    }
+// What the sheet paints: the cached plan with every pending gesture applied
+// in turn. `touched` holds the beats whose own change is still on its way.
+function beatsSheetShown(state) {
+  let plan = beatsSheetPlanNow(state);
+  let last = state.undo ? { id: state.undo.id, before: state.undo.before, stems: state.undo.stems } : null;
+  const touched = new Set();
+  for (const gesture of state.pending) {
+    let change = null;
+    if (gesture === state.running) change = gesture.write;
+    else if (gesture.kind === "undo") change = last?.id === gesture.of ? { patch: last.before, stems: last.stems } : null;
+    else change = beatsSheetResolveGesture(plan, gesture);
+    if (!change?.patch) continue;
+    last = gesture.kind === "undo" ? null
+      : { id: gesture.id, before: gesture.before || beatsSheetFactsBefore(plan, change.patch), stems: change.stems };
+    plan = beatsSheetProject(plan, change.patch);
+    for (const stem of change.stems) touched.add(stem);
   }
+  return { plan, touched };
 }
 
-function beatsSheetExpectNow(state, plan, stem) {
-  const entry = state.overlay.get(stem);
-  // The report trails each write, so a pending row trusts the fingerprint its
-  // previous write returned before the one the list still shows.
-  if (entry?.after || entry?.expect) return entry.after || entry.expect;
-  return plan.byStem.get(stem)?.fingerprint || "";
+// The gesture `u` would take back: the last one to run once the queue is
+// empty. There is one level, so nothing after an undo.
+function beatsSheetUndoTarget(state) {
+  let target = state.undo?.id ?? null;
+  for (const gesture of state.pending) target = gesture.kind === "undo" ? null : gesture.id;
+  return target;
 }
 
-function beatsSheetSetOverlay(state, plan, stems, status) {
-  for (const stem of stems) {
-    const beat = plan.byStem.get(stem);
-    const previous = state.overlay.get(stem);
-    const expect = previous?.after || beat?.fingerprint || "";
-    state.overlay.set(stem, {
-      status,
-      expect,
-      after: "",
-      seen: new Set([...(previous?.seen || []), beat?.fingerprint, expect].filter(Boolean)),
-      previous: previous ? { ...previous } : (beat ? { status: beat.status, after: beat.fingerprint, seen: new Set([beat.fingerprint]) } : null),
-    });
-  }
+function beatsSheetWaitNotice(state) {
+  return (snapshot) => {
+    const wait = snapshot?.lockWait;
+    if (!wait || beatsSheetQueues.get(state.key) !== state) return;
+    const seconds = Math.floor((wait.elapsedMs || 0) / 1000);
+    state.notice = wait.stopping
+      ? { text: "Stopping after this try…" }
+      : { text: `Waiting for another bob run… ${seconds}s`, action: "Stop waiting", actionKey: "stop" };
+    beatsSheetPaintQueue(state);
+  };
 }
 
-function beatsSheetRestoreOverlay(state, stems) {
-  for (const stem of stems) {
-    const entry = state.overlay.get(stem);
-    if (!entry) continue;
-    if (entry.previous) state.overlay.set(stem, entry.previous);
-    else state.overlay.delete(stem);
-  }
+async function beatsSheetRunBatch(state, plan, envelope, primary) {
+  const paths = Object.keys(envelope.expect_records).map((stem) => plan.byStem.get(stem)?.path).filter(Boolean);
+  return await state.plugin.recordRunBatchEnvelope?.(envelope, {
+    type: plan.album.stem,
+    recordPath: plan.byStem.get(primary)?.path || paths[0] || plan.album.path,
+    albumPath: plan.album.path,
+    savePaths: paths,
+    retries: BEATS_SHEET_SAVE_RETRIES,
+    onChange: beatsSheetWaitNotice(state),
+    onSession: (session) => { state.session = session; },
+  }) || { ok: false, code: "needs-bob", message: "Update Bob to support record_batch_v1." };
 }
 
-function beatsSheetDoneText(gesture, plan) {
-  const beat = plan.byStem.get(gesture.stem) || plan.byStem.get(gesture.stems?.[0]) || { title: gesture.title || "beat" };
-  if (gesture.doneText) return gesture.doneText;
-  if (gesture.undoes) return `Put “${beat.title}” back`;
-  if (gesture.kind === "batch") {
-    const count = gesture.stems?.length || 0;
-    return count > 1 ? `📌 Placed “${beat.title}” and ${count - 1} fold${count - 1 === 1 ? "" : "s"}` : `📌 Placed “${beat.title}”`;
-  }
-  const status = gesture.status;
-  const done = typeof CABINET_BEATS_DONE === "object" ? CABINET_BEATS_DONE[status] : null;
-  return done ? done(beat.title) : `Updated “${beat.title}”`;
-}
-
-async function beatsSheetWrite(state, plan, gesture) {
-  const plugin = state.plugin;
-  const album = plan.album;
-  if (gesture.kind === "batch") {
-    const envelope = { ...gesture.envelope, expect_records: { ...gesture.envelope.expect_records } };
-    for (const stem of Object.keys(envelope.expect_records)) {
-      envelope.expect_records[stem] = beatsSheetExpectNow(state, plan, stem) || envelope.expect_records[stem];
-    }
-    envelope.ops = envelope.ops.map((op) => ({ ...op }));
-    const savePaths = Object.keys(envelope.expect_records)
-      .map((stem) => plan.byStem.get(stem)?.path)
-      .filter(Boolean);
-    return plugin.recordRunBatchEnvelope?.(envelope, {
-      type: album.stem,
-      recordPath: savePaths[0] || album.path,
-      albumPath: album.path,
-      savePaths,
-    }) || { ok: false, code: "needs-bob", message: "Update Bob to support record_batch_v1." };
-  }
-  const beat = plan.byStem.get(gesture.stem);
-  const expect = beatsSheetExpectNow(state, plan, gesture.stem);
-  if (!beat || !expect) return { ok: false, code: "missing", message: "Bob can't read this record, so it can't be changed here." };
-  const target = { type: album.stem, stem: beat.stem, recordPath: beat.path, albumPath: album.path };
-  const session = createRecordUpdateSession({ ...target, expect }, recordUpdateServiceDeps(plugin, {
-    ...target,
-    onChange: (snapshot) => {
-      const wait = snapshot?.lockWait;
-      if (!wait || beatsSheetQueues.get(state.key) !== state) return;
-      const seconds = Math.floor((wait.elapsedMs || 0) / 1000);
-      state.notice = wait.stopping
-        ? { text: "Stopping after this try…" }
-        : { text: `Waiting for another bob run… ${seconds}s`, action: "Stop waiting", actionKey: "stop" };
-      beatsSheetPaintQueue(state);
-    },
-  }));
+async function beatsSheetRunSingle(state, plan, write) {
+  const beat = plan.byStem.get(write.stems[0]);
+  if (!beat) return { ok: false, code: "missing", message: `“${write.title}” is no longer in this album` };
+  const target = { type: plan.album.stem, stem: beat.stem, recordPath: beat.path, albumPath: plan.album.path };
+  const session = createRecordUpdateSession(
+    { ...target, expect: write.expect || beat.fingerprint },
+    recordUpdateServiceDeps(state.plugin, { ...target, onChange: beatsSheetWaitNotice(state) }),
+  );
   state.session = session;
   try {
-    let result = await session.applyOps(gesture.ops);
-    if (result?.ok !== true && (result?.code === "save-invalidated" || result?.code === "superseded-during-save")) {
-      result = await session.applyOps(gesture.ops);
-    }
-    return { ...result, syncWarning: session.getState().syncWarning };
+    const ops = write.ops.map(({ stem, ...op }) => op);
+    return await recordUpdateApplyWithRetries(session, ops, BEATS_SHEET_SAVE_RETRIES);
   } catch (error) {
     return { ok: false, code: "failed", message: String(error?.message || error) };
   } finally {
@@ -188199,218 +188542,180 @@ async function beatsSheetWrite(state, plan, gesture) {
   }
 }
 
-function beatsSheetAffected(result) {
-  if (Array.isArray(result?.affected)) return result.affected;
-  if (Array.isArray(result?.report?.error?.affected)) return result.report.error.affected;
-  return [];
+function beatsSheetSend(state, plan, write) {
+  if (write.envelope) return beatsSheetRunBatch(state, plan, write.envelope, write.stems[0]);
+  if (write.single) return beatsSheetRunSingle(state, plan, write);
+  return beatsSheetRunBatch(state, plan, {
+    schema_version: RECORD_UPDATE_SCHEMA_VERSION,
+    expect_records: Object.fromEntries(write.records.map((row) => [row.stem, row.fingerprint])),
+    ops: write.ops.map((op) => ({ ...op })),
+  }, write.stems[0]);
 }
 
+// Parking an anchor that still carries folds asks what happens to them, then
+// sends the anchor's change and every answer as one write.
 async function beatsSheetResolveStranded(state, plan, gesture, result) {
-  const plugin = state.plugin;
-  const affected = beatsSheetAffected(result);
-  if (result?.ok !== false || result.code !== "prose_anchor_has_folds" || !affected.length
-      || typeof plugin.openStrandedFoldsSheet !== "function") return result;
-  const beat = plan.byStem.get(gesture.stem);
-  const envelope = await plugin.openStrandedFoldsSheet({
-    type: plan.album.stem,
-    albumStem: plan.album.stem,
-    albumPath: plan.album.path,
-    plan,
-    affected,
-    primary: {
-      stem: gesture.stem,
-      expect: beatsSheetExpectNow(state, plan, gesture.stem),
-      ops: gesture.ops,
-    },
+  const { write } = gesture;
+  const affected = recordStrandedAffected(result);
+  if (!write.single || !affected.length || state.plugin.apiRecordBatchUpdateCapable?.() !== true) return result;
+  const beat = plan.byStem.get(write.stems[0]);
+  const ops = write.ops.map(({ stem, ...op }) => op);
+  const envelope = await state.plugin.openStrandedFoldsSheet({
+    type: plan.album.stem, albumStem: plan.album.stem, albumPath: plan.album.path, plan, affected,
+    primary: { stem: beat.stem, expect: beat.fingerprint, ops },
   });
-  if (!envelope) return result;
-  const paths = [beat?.path, ...affected.map((row) => row.path)].filter(Boolean);
-  const next = await plugin.recordRunBatchEnvelope?.(envelope, {
-    type: plan.album.stem,
-    recordPath: beat?.path || plan.album.path,
-    albumPath: plan.album.path,
-    savePaths: paths,
-  });
-  return next ? { ...next, resolvedStranded: next.ok === true } : result;
+  if (!envelope) return { ok: false, cancelled: true };
+  // The folds' answers are part of this gesture now, in the preview too.
+  gesture.write = {
+    ...write,
+    single: false,
+    envelope,
+    stems: Object.keys(envelope.expect_records),
+    patch: beatsSheetPatchFromOps(plan, envelope.ops),
+    done: `${write.done}${recordStrandedDone(envelope, beat.stem, plan)}`,
+  };
+  gesture.before = beatsSheetFactsBefore(plan, gesture.write.patch);
+  beatsSheetPaintQueue(state);
+  return await beatsSheetRunBatch(state, plan, envelope, beat.stem);
 }
 
-function beatsSheetAfterFingerprints(result, stems, primary) {
-  const records = Array.isArray(result?.report?.records) ? result.report.records : [];
-  const map = new Map();
-  for (const stem of stems) {
-    const row = records.find((item) => item?.stem === stem);
-    const after = row?.fingerprint_after
-      || (stem === primary ? result?.report?.fingerprint_after : "");
-    if (after) map.set(stem, after);
-  }
-  return map;
+// An older bob returns no plan with its answer. The gesture stays on screen,
+// and the next one waits, until a list has the write.
+async function beatsSheetRefresh(state) {
+  try { await state.plugin.apiAlbumReport?.({ force: true, wait: true }); } catch (_) {}
 }
 
-async function beatsSheetRun(state, plan, gesture) {
-  const stems = gesture.kind === "batch" ? gesture.stems : [gesture.stem];
-  state.busy = true;
-  state.refusal = null;
+function beatsSheetUndoWrite(state, gesture) {
+  const { undo } = state;
+  if (!undo || undo.id !== gesture.of) return { skip: "Nothing to undo: that change was never written" };
+  const more = undo.stems.length - 1;
+  return {
+    ...undo.inverse, title: undo.title, stems: undo.stems, patch: undo.before, undoes: true,
+    done: `↩️ Put “${undo.title}”${more > 0 ? ` and ${beatsSheetCount(more, "other beat")}` : ""} back`,
+  };
+}
+
+function beatsSheetRememberUndo(state, gesture, report) {
+  const { write } = gesture;
+  let inverse = null;
+  if (write.single && report.inverse_ops?.length) {
+    inverse = { single: true, ops: report.inverse_ops, expect: report.fingerprint_after };
+  } else if (recordJsonObject(report.inverse) && report.inverse.ops?.length) inverse = { envelope: report.inverse };
+  if (write.undoes) inverse = null;
+  state.undo = inverse
+    ? { id: gesture.id, title: write.title, stems: write.stems, before: gesture.before, inverse }
+    : null;
+}
+
+async function beatsSheetRun(state, gesture) {
+  const plan = beatsSheetPlanNow(state);
+  const write = gesture.kind === "undo" ? beatsSheetUndoWrite(state, gesture) : beatsSheetResolveGesture(plan, gesture);
+  if (write.skip !== undefined) return write;
+  Object.assign(gesture, { write, before: beatsSheetFactsBefore(plan, write.patch) });
+  state.running = gesture;
   state.notice = null;
   beatsSheetPaintQueue(state);
-
-  let result = await beatsSheetWrite(state, plan, gesture);
-  if (gesture.kind !== "batch") result = await beatsSheetResolveStranded(state, plan, gesture, result);
-  if (beatsSheetQueues.get(state.key) !== state) return result;
-  state.busy = state.queue.length > 0;
-  state.notice = null;
-  if (result?.ok === true) {
-    const after = beatsSheetAfterFingerprints(result, stems, gesture.stem);
-    const changed = result.changed !== false && (after.size > 0 || result.changed === true);
-    if (changed) {
-      for (const stem of stems) {
-        const entry = state.overlay.get(stem);
-        if (!entry) continue;
-        const fingerprint = after.get(stem) || "";
-        if (fingerprint) {
-          entry.after = fingerprint;
-          entry.seen.add(fingerprint);
-        }
-      }
-      const inverse = result.report?.inverse;
-      const inverseOps = result.report?.inverse_ops;
-      const previousStatuses = Object.fromEntries(stems.map((stem) => [
-        stem,
-        state.overlay.get(stem)?.previous?.status || plan.byStem.get(stem)?.status || "to_write",
-      ]));
-      if (result.resolvedStranded && inverse) {
-        state.undo = { kind: "batch", envelope: inverse, stems, undoes: true, statuses: previousStatuses };
-      } else if (gesture.kind === "batch" && inverse) {
-        state.undo = gesture.undoes ? null : { kind: "batch", envelope: inverse, stems, undoes: true, statuses: previousStatuses };
-      } else if (Array.isArray(inverseOps) && inverseOps.length && !gesture.undoes) {
-        const primary = gesture.stem;
-        const fingerprint = after.get(primary) || result.report?.fingerprint_after || "";
-        state.undo = {
-          kind: "single", stem: primary, ops: inverseOps, expect: fingerprint,
-          status: previousStatuses[primary] || "to_write",
-        };
-      } else {
-        state.undo = null;
-      }
-    } else {
-      for (const stem of stems) state.overlay.delete(stem);
-      state.undo = null;
-      state.plugin.apiAlbumInvalidate?.("beats-unchanged");
-    }
-    const done = beatsSheetDoneText(gesture, plan);
-    const undoable = Boolean(state.undo?.ops?.length || state.undo?.envelope);
-    state.notice = {
-      text: result.syncWarning ? `${done}. ${result.syncWarning.message}` : done,
-      ...(undoable ? { action: "Undo", actionKey: "undo" } : {}),
-    };
-  } else {
-    beatsSheetRestoreOverlay(state, stems);
-    const beat = plan.byStem.get(gesture.stem) || plan.byStem.get(stems[0]);
-    state.refusal = {
-      stem: beat?.stem || stems[0] || "",
-      text: result?.message || "bob couldn't update this record.",
-      hint: result?.kind === "stale" ? "try again once this list refreshes" : result?.hint || "",
-      code: result?.code || "",
-    };
+  let result = await beatsSheetSend(state, plan, write);
+  if (!write.undoes) result = await beatsSheetResolveStranded(state, plan, gesture, result);
+  const live = () => beatsSheetQueues.get(state.key) === state;
+  if (!live()) return result;
+  if (result?.ok === true && !result.report?.prose) await beatsSheetRefresh(state);
+  else if (result?.ok !== true && !result?.cancelled) {
     if (result?.kind === "stale") state.plugin.apiAlbumInvalidate?.("beats-stale");
+    // What is still queued needs the plan as it is now. A plain refusal
+    // changed nothing, so that one is still good.
+    if (result?.kind !== "refused" && state.pending.length > 1) await beatsSheetRefresh(state);
   }
-  beatsSheetPaintQueue(state);
   return result;
 }
 
-async function beatsSheetPump(state, plan) {
+function beatsSheetSettle(state, gesture, result) {
+  state.pending = state.pending.filter((item) => item !== gesture);
+  state.running = null;
+  if (result?.skip !== undefined) {
+    state.skipped = [...(state.skipped || []), result.skip].filter(Boolean);
+    state.notice = state.skipped.length ? { text: state.skipped.join(". ") } : null;
+    return;
+  }
+  if (result?.cancelled) {
+    state.notice = null;
+    return;
+  }
+  if (result?.ok !== true) {
+    state.notice = null;
+    state.refusal = {
+      stem: gesture.write.stems[0] || "",
+      text: result?.message || "bob couldn't update this record.",
+      // bob's stale hint names a CLI command; here the list re-reads itself.
+      hint: result?.kind === "stale" ? "try again once this list refreshes" : result?.hint || "",
+      code: result?.code || "",
+    };
+    return;
+  }
+  if (result.changed !== false) beatsSheetRememberUndo(state, gesture, result.report || {});
+  else state.undo = null;
+  const warning = result.syncWarning?.message || "";
+  state.notice = {
+    text: [gesture.write.done, warning, ...(state.skipped || [])].filter(Boolean).join(". "),
+    ...(state.undo ? { action: "Undo", actionKey: "undo" } : {}),
+  };
+}
+
+async function beatsSheetPump(state) {
   if (state.pumping) return;
   state.pumping = true;
   try {
-    while (state.queue.length) {
-      if (state.plugin?.beatsSheetActive === false) break;
-      const gesture = state.queue.shift();
-      await beatsSheetRun(state, plan, gesture);
+    while (state.pending.length && state.plugin?.beatsSheetActive !== false) {
+      const gesture = state.pending[0];
+      let result;
+      try {
+        result = await beatsSheetRun(state, gesture);
+      } catch (error) {
+        gesture.write = gesture.write || { stems: [gesture.stem] };
+        result = { ok: false, code: "failed", message: String(error?.message || error) };
+      }
+      if (beatsSheetQueues.get(state.key) !== state) return;
+      beatsSheetSettle(state, gesture, result);
+      beatsSheetPaintQueue(state);
     }
   } finally {
     state.pumping = false;
-    state.busy = false;
-    beatsSheetPaintQueue(state);
+    state.pending = state.plugin?.beatsSheetActive === false ? [] : state.pending;
+    state.skipped = null;
   }
 }
 
+// Queue one gesture. One that already can't apply is answered here and now:
+// `{ skip }` says why.
 function beatsSheetEnqueue(plugin, plan, gesture) {
   const state = beatsSheetQueue(plugin, plan);
-  state.queue.push(gesture);
-  const stems = gesture.kind === "batch" ? gesture.stems : [gesture.stem];
-  const statuses = gesture.kind === "batch" ? gesture.statuses : { [gesture.stem]: gesture.status };
-  for (const stem of stems) beatsSheetSetOverlay(state, plan, [stem], statuses[stem]);
-  state.refusal = null;
-  beatsSheetPaintQueue(state);
-  void beatsSheetPump(state, plan);
-  return state;
-}
-
-function beatsSheetEnqueueStatus(plugin, plan, beat, status) {
-  if (!beat?.fingerprint && !beatsSheetQueue(plugin, plan).overlay.get(beat.stem)?.after) return null;
-  return beatsSheetEnqueue(plugin, plan, {
-    kind: "single",
-    stem: beat.stem,
-    status,
-    ops: [{ op: "field.set", field: "status", value: status }],
-    title: beat.title,
-  });
-}
-
-function beatsSheetEnqueuePlaceAll(plugin, plan, gesture) {
-  if (gesture.kind === "empty") return null;
-  if (gesture.kind === "single") {
-    const beat = plan.byStem.get(gesture.stem);
-    return beat ? beatsSheetEnqueueStatus(plugin, plan, beat, gesture.status) : null;
+  const check = gesture.kind === "undo" ? null : beatsSheetResolveGesture(beatsSheetShown(state).plan, gesture);
+  if (check?.skip !== undefined) {
+    if (check.skip) state.notice = { text: check.skip };
+    beatsSheetPaintQueue(state);
+    return { skip: check.skip };
   }
-  return beatsSheetEnqueue(plugin, plan, {
-    kind: "batch",
-    envelope: gesture.envelope,
-    stems: gesture.stems,
-    statuses: gesture.statuses,
-    title: gesture.title,
-  });
-}
-
-function beatsSheetEnqueueBatch(plugin, plan, gesture) {
-  if (!gesture?.envelope?.expect_records || !Array.isArray(gesture.envelope.ops)) return null;
-  const stems = Array.isArray(gesture.stems) ? gesture.stems : Object.keys(gesture.envelope.expect_records);
-  const statuses = gesture.statuses || Object.fromEntries(stems.map((stem) => [
-    stem, plan.byStem.get(stem)?.status || "seed",
-  ]));
-  return beatsSheetEnqueue(plugin, plan, {
-    ...gesture,
-    kind: "batch",
-    stems,
-    statuses,
-  });
+  const queued = { ...gesture, title: check?.title || gesture.title || "", id: state.nextId };
+  state.nextId += 1;
+  state.pending.push(queued);
+  state.refusal = null;
+  state.notice = null;
+  beatsSheetPaintQueue(state);
+  void beatsSheetPump(state);
+  return queued;
 }
 
 function beatsSheetUndo(plugin, plan) {
   const state = beatsSheetQueue(plugin, plan);
-  const undo = state.undo;
-  if (!undo) return null;
-  if (undo.kind === "batch" && undo.envelope) {
-    const statuses = undo.statuses || Object.fromEntries((undo.stems || []).map((stem) => [
-      stem, plan.byStem.get(stem)?.status || "to_write",
-    ]));
-    return beatsSheetEnqueueBatch(plugin, plan, {
-      kind: "batch",
-      envelope: undo.envelope,
-      stems: undo.stems,
-      statuses,
-      title: plan.byStem.get(undo.stems?.[0])?.title || "",
-      undoes: true,
-    });
-  }
-  const beat = plan.byStem.get(undo.stem);
-  if (!beat) return null;
-  return beatsSheetEnqueue(plugin, plan, {
-    kind: "single", stem: undo.stem, status: undo.status, ops: undo.ops, title: beat.title, undoes: true,
-  });
+  const target = beatsSheetUndoTarget(state);
+  if (target !== null) return beatsSheetEnqueue(plugin, plan, { kind: "undo", of: target });
+  state.notice = { text: "Nothing to undo" };
+  beatsSheetPaintQueue(state);
+  return { skip: state.notice.text };
 }
 
 function beatsSheetStopWaiting(plugin, plan) {
-  const state = beatsSheetQueues.get(beatsSheetQueueKey(plan));
+  const state = beatsSheetQueues.get(plan?.album?.stem || "");
   try { state?.session?.stopWaiting?.(); } catch (_) {}
 }
 
@@ -188422,9 +188727,9 @@ function beatsSheetResetForTests() {
   return true;
 }
 // ---- src/242sg-plugin-beats-sheet.js ----
-// Keyboard-first Beats sheet. Opens on the caret's section, paints from the
-// cached plan, and queues place / later / cut / undo through the shared
-// writer. Esc, q, and Ctrl+[ close; Enter jumps then closes.
+// Keyboard-first Beats sheet. Opens on the caret's section and paints the
+// cached plan with every queued gesture already applied. Esc, q, and Ctrl+[
+// back out one layer; Enter goes to the beat's section in the post.
 const BeatsSheetModalBase = typeof albumSchemaCardModalBase === "function"
   ? albumSchemaCardModalBase()
   : class BeatsSheetFallback {
@@ -188444,6 +188749,9 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.beatsPlan = options.plan || this.beatsTarget?.plan || null;
     this.beatsNotePath = this.beatsTarget?.notePath || this.beatsPlan?.note || "";
     this.beatsSourcePath = this.beatsTarget?.sourcePath || this.beatsNotePath;
+    // Only a sheet opened from the post knows where its caret is.
+    this.beatsHere = this.beatsTarget?.kind === "note"
+      ? beatsSheetCaretSection(this.beatsPlugin, this.beatsNotePath, this.beatsPlan) : null;
     this.beatsSnapshot = options.snapshot || null;
     this.beatsRestore = options.restore !== false;
     this.filter = "";
@@ -188452,6 +188760,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.arrangement = null;
     this.closed = false;
     this.composing = false;
+    this.repaintAfterComposing = false;
     this.scrollFocused = false;
     this.unsubscribeAlbum = null;
     this.unsubscribeQueue = null;
@@ -188463,6 +188772,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       : { focused: "", expanded: new Set() };
     this.focused = opening.focused;
     this.expanded = opening.expanded;
+    this.focusedHome = this.beatsHome();
     if (!this.contentEl) {
       const doc = options.doc || app?.document || (typeof document !== "undefined" ? document : null);
       this.contentEl = doc?.createElement?.("div") || { children: [], appendChild() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
@@ -188486,35 +188796,47 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     return this.beatsPlan ? beatsSheetQueue(this.beatsPlugin, this.beatsPlan) : null;
   }
 
+  beatsHome() {
+    return (this.beatsPlan && beatsSheetSectionOf(this.beatsPlan, this.focused)?.value) ?? null;
+  }
+
+  // The plan to paint. The focused beat stays in view when it changes section,
+  // and a focused beat that left the album hands focus on.
   beatsFreshPlan() {
-    const target = beatsSheetResolve(this.beatsPlugin, { path: this.beatsSourcePath, stem: this.focused });
-    if (target?.plan) {
-      this.beatsPlan = target.plan;
-      this.beatsNotePath = target.notePath;
-      this.beatsTarget = { ...this.beatsTarget, ...target, stem: this.focused || target.stem };
+    const queue = this.beatsQueue();
+    if (!queue) return null;
+    const shown = beatsSheetShown(queue);
+    this.beatsPlan = shown.plan;
+    this.beatsTouched = shown.touched;
+    this.beatsNotePath = this.beatsPlan.note;
+    if (!this.beatsPlan.byStem.has(this.focused)) this.focused = beatsSheetOpening(this.beatsPlan, {}).focused;
+    const home = this.beatsHome();
+    if (home !== this.focusedHome) {
+      this.focusedHome = home;
+      if (home !== null) this.expanded.add(home);
+      this.scrollFocused = true;
     }
     return this.beatsPlan;
   }
 
   beatsUi() {
-    const plan = this.beatsFreshPlan();
+    const plan = this.beatsPlan;
     const queue = this.beatsQueue();
-    if (plan && queue) beatsSheetSettleOverlay(queue, plan);
-    const overlay = queue ? beatsSheetOverlayMap(queue) : new Map();
+    const beat = this.beatsLayerBeat() || this.beatsCurrent();
     return {
       expanded: this.expanded,
-      overlay,
-      busy: queue?.busy === true || queue?.pumping === true,
+      overlay: new Map(Array.from(this.beatsTouched || [], (stem) => [stem, plan.byStem.get(stem)?.status])),
       refusal: queue?.refusal || null,
       notice: queue?.notice || null,
-      undo: queue?.undo || null,
+      undo: queue ? beatsSheetUndoTarget(queue) !== null : false,
+      here: this.beatsHere,
       focused: this.focused,
       filter: this.filter,
       layer: this.layer,
       arrangement: {
         ...(this.arrangement || {}),
-        title: this.beatsCurrent()?.title || "beat",
-        ...(this.layer === "arrange" ? beatsSheetArrangeMenu(plan, this.beatsCurrent()) : {}),
+        title: beat?.title || "beat",
+        ...(this.layer === "arrange" ? beatsSheetArrangeMenu(plan, beat) : {}),
       },
       confirm: this.confirm,
       onToggle: (value) => {
@@ -188523,9 +188845,14 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       },
       onJump: (section) => {
         try { cabinetBeatsJump(this.beatsPlugin, this.beatsNotePath, section); } catch (_) {}
+        if (this.beatsHere !== null) this.beatsHere = section.value;
+        this.paintBeatsSheet();
       },
-      onStatus: (beat, status) => { this.beatsStatus(beat, status); },
-      onOpen: (beat, event) => { this.beatsOpen(beat, event); },
+      onStatus: (row, status) => {
+        this.beatsFocusQuietly(row.stem);
+        this.beatsGesture({ kind: "status", stem: row.stem, status });
+      },
+      onOpen: (row, event) => { this.beatsOpen(row, event); },
       onMoreAttention: () => {},
       onNotice: (key) => {
         if (key === "stop") beatsSheetStopWaiting(this.beatsPlugin, this.beatsPlan);
@@ -188538,14 +188865,22 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     };
   }
 
+  // A report or a finished write can repaint while a text box is in use. The
+  // text and the caret stay, and an IME composition is never interrupted.
   paintBeatsSheet() {
+    if (this.closed) return false;
+    if (this.composing) {
+      this.repaintAfterComposing = true;
+      return false;
+    }
     const host = this.contentEl;
     const doc = host?.ownerDocument || this.app?.document;
     const plan = this.beatsFreshPlan();
     if (!host || !doc || !plan) return false;
+    const typing = beatsSheetTypingState(host);
     beatsSheetPaint(doc, host, plan, this.beatsUi());
-    if (this.layer === "filter") beatsSheetFocusFilter(host);
-    if (this.layer === "cue") beatsSheetFocusCue(host);
+    if (this.layer === "filter") beatsSheetFocusInput(host, "filter", typing);
+    if (this.layer === "cue") beatsSheetFocusInput(host, "cue", typing);
     if (this.layer === "host" || this.layer === "move") {
       beatsSheetFocusArrangement(host, this.arrangement?.selected);
     }
@@ -188560,11 +188895,15 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     return this.beatsPlan ? beatsSheetBeats(this.beatsPlan, this.filter) : [];
   }
 
+  beatsFocusQuietly(stem) {
+    this.focused = stem;
+    this.focusedHome = this.beatsHome();
+    if (this.focusedHome !== null) this.expanded.add(this.focusedHome);
+  }
+
   beatsFocus(stem, options = {}) {
     if (!stem) return;
-    this.focused = stem;
-    const section = this.beatsPlan ? beatsSheetSectionOf(this.beatsPlan, stem) : null;
-    if (section) this.expanded.add(section.value);
+    this.beatsFocusQuietly(stem);
     this.scrollFocused = options.scroll === true;
     this.paintBeatsSheet();
   }
@@ -188583,58 +188922,75 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     return this.beatsPlan?.byStem.get(this.focused) || null;
   }
 
-  beatsStatus(beat, status) {
-    if (!beat || !this.beatsPlan) return;
-    this.focused = beat.stem;
-    beatsSheetEnqueueStatus(this.beatsPlugin, this.beatsPlan, beat, status);
+  // The beat an open picker, confirm, or cue box is about. A report can move
+  // the focus on while one is open; the answer still goes to this beat.
+  beatsLayerBeat() {
+    return this.beatsPlan?.byStem.get(this.arrangement?.stem || "") || null;
+  }
+
+  beatsGesture(gesture) {
+    if (gesture.stem === this.focused) this.scrollFocused = true;
+    return this.beatsPlan ? beatsSheetEnqueue(this.beatsPlugin, this.beatsPlan, gesture) : null;
   }
 
   beatsPlace() {
     const beat = this.beatsCurrent();
-    if (!beat) return;
-    const queue = this.beatsQueue();
-    const overlay = queue?.overlay;
-    this.beatsStatus(beat, beatsSheetPlaceStatus(beat, overlay));
+    if (beat) this.beatsGesture({ kind: "status", stem: beat.stem, status: beatsSheetPlaceStatus(beat) });
   }
 
   beatsPark(parked) {
     const beat = this.beatsCurrent();
-    if (!beat) return;
-    const queue = this.beatsQueue();
-    this.beatsStatus(beat, beatsSheetToggleStatus(beat, parked, queue?.overlay));
+    if (beat) this.beatsGesture({ kind: "status", stem: beat.stem, status: beatsSheetToggleStatus(beat, parked) });
   }
 
   beatsPlaceAll() {
     const beat = this.beatsCurrent();
-    if (!beat || !this.beatsPlan) return;
-    const overlay = this.beatsQueue()?.overlay;
-    const gesture = beatsSheetPlaceAll(this.beatsPlan, beat, overlay);
-    if (gesture.kind === "empty") {
-      const queue = this.beatsQueue();
-      if (queue) queue.notice = { text: `Nothing left to place in “${gesture.title}”` };
+    if (beat) this.beatsCommit({ kind: "place-all", stem: beat.stem });
+  }
+
+  // Ask first when a gesture changes more than one record, else queue it.
+  beatsCommit(gesture) {
+    const write = beatsSheetResolveGesture(this.beatsPlan, gesture);
+    const question = write.skip === undefined ? beatsSheetConfirmFor(this.beatsPlan, gesture, write) : null;
+    if (question) {
+      this.arrangement = { returnLayer: null, ...(this.arrangement || {}), stem: gesture.stem };
+      this.confirm = { ...question, gesture };
+      this.layer = "confirm";
       this.paintBeatsSheet();
       return;
     }
-    if (gesture.kind === "single") {
-      beatsSheetEnqueuePlaceAll(this.beatsPlugin, this.beatsPlan, gesture);
-      return;
+    this.beatsRun(gesture);
+  }
+
+  // A seed that just became a beat needs its cue next, so the box opens.
+  beatsRun(gesture) {
+    const beat = this.beatsPlan.byStem.get(gesture.stem);
+    const triage = beat?.status === "seed" && (gesture.kind === "anchor" || gesture.kind === "host");
+    this.confirm = null;
+    this.beatsLeaveLayer();
+    const queued = this.beatsGesture(gesture);
+    if (triage && queued?.skip === undefined) {
+      this.arrangement = { returnLayer: this.layer, stem: beat.stem, cue: beat.cueSource || "", triage: true };
+      this.layer = "cue";
+      this.paintBeatsSheet();
     }
-    this.layer = "confirm";
-    this.confirm = { gesture, prompt: beatsSheetPlacePrompt(gesture) };
-    this.paintBeatsSheet();
   }
 
   beatsConfirm(ok) {
-    const confirm = this.confirm;
-    const gesture = confirm?.gesture;
-    this.layer = confirm?.returnLayer || null;
-    this.confirm = null;
+    const gesture = this.confirm?.gesture;
     if (ok && gesture) {
-      if (confirm?.arrangement === true) beatsSheetEnqueueBatch(this.beatsPlugin, this.beatsPlan, gesture);
-      else beatsSheetEnqueuePlaceAll(this.beatsPlugin, this.beatsPlan, gesture);
+      this.beatsRun(gesture);
+      return;
     }
-    if (!this.layer) this.arrangement = null;
+    this.confirm = null;
+    this.beatsLeaveLayer();
     this.paintBeatsSheet();
+  }
+
+  // Back to the Arrange menu when the layer came from it, else to the rows.
+  beatsLeaveLayer() {
+    this.layer = this.arrangement?.returnLayer || null;
+    this.arrangement = this.layer ? { returnLayer: null } : null;
   }
 
   beatsArrangeOpen() {
@@ -188643,200 +188999,104 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.paintBeatsSheet();
   }
 
-  beatsArrangeReady() {
-    const queue = this.beatsQueue();
-    if (queue?.busy || queue?.pumping || queue?.queue?.length) {
-      if (queue) queue.notice = { text: "Finish the current beat update before arranging." };
-      this.paintBeatsSheet();
-      return false;
-    }
-    return Boolean(this.beatsCurrent());
-  }
-
   beatsArrangeBegin(kind) {
-    if (!this.beatsArrangeReady()) return;
     const beat = this.beatsCurrent();
+    if (!beat) return;
     const returnLayer = this.layer === "arrange" ? "arrange" : null;
-    this.arrangement = { kind, returnLayer, title: beat.title };
+    const arrangement = { kind, returnLayer, stem: beat.stem, selected: 0 };
+    const folds = beatsSheetCarried(beat);
+    const along = folds.length ? ` Its ${beatsSheetCount(folds.length, "fold")} come${folds.length === 1 ? "s" : ""} along.` : "";
     if (kind === "host") {
-      const choices = beatsSheetHostCandidates(this.beatsPlan, beat);
-      if (!choices.length) {
-        const queue = this.beatsQueue();
-        if (queue) queue.notice = { text: beat.role === "anchor" ? "This anchor has no folds to re-host, or no other anchor in its section." : "Add an active anchor in this section before making this a fold." };
-        this.layer = returnLayer;
-        this.arrangement = returnLayer ? this.arrangement : null;
-        this.paintBeatsSheet();
-        return;
-      }
-      this.arrangement.choices = choices;
-      this.arrangement.selected = choices.findIndex((row) => row.stem === beat.host);
-      if (this.arrangement.selected < 0) this.arrangement.selected = 0;
-      this.arrangement.prompt = beat.role === "anchor"
-        ? `Choose where ${beat.carries.length} carried fold${beat.carries.length === 1 ? "" : "s"} will live.`
-        : beat.role === "fold" ? "Choose a new same-section host." : "Triage this seed as a fold under an active anchor.";
-      this.layer = "host";
+      arrangement.choices = beatsSheetHostChoices(this.beatsPlan, beat);
+      arrangement.selected = Math.max(0, arrangement.choices.findIndex((row) => row.stem === beat.host));
+      arrangement.prompt = arrangement.choices[0].none
+        ? "This section has no other anchor, so it can be a fold without a host."
+        : beat.role === "fold" ? "Choose its new host." : "Choose the anchor it goes under.";
+      arrangement.prompt += along;
     } else if (kind === "move") {
-      const choices = beatsSheetMoveSections(this.beatsPlan, beat);
-      this.arrangement.choices = choices;
-      this.arrangement.selected = 0;
-      this.arrangement.prompt = beat.role === "anchor"
-        ? `Choose a section; ${beat.carries.length} carried fold${beat.carries.length === 1 ? "" : "s"} will move with this anchor.`
-        : "Choose a destination section.";
-      this.layer = "move";
-    } else if (kind === "cue") {
-      this.arrangement.cue = beat.cue || "";
-      this.layer = "cue";
+      arrangement.choices = beatsSheetMoveSections(this.beatsPlan, beat);
+      arrangement.prompt = `Choose its new section.${along}`;
+    } else {
+      arrangement.cue = beat.cueSource || "";
     }
-    this.paintBeatsSheet();
-  }
-
-  beatsArrangeMove(delta) {
-    if (!this.beatsArrangeReady()) return;
-    const beat = this.beatsCurrent();
-    const gesture = beatsSheetOrderGesture(this.beatsPlan, beat, delta);
-    if (!gesture) {
-      const queue = this.beatsQueue();
-      if (queue) queue.notice = { text: "This beat has no sibling in that direction." };
-      this.paintBeatsSheet();
-      return;
-    }
-    beatsSheetEnqueueBatch(this.beatsPlugin, this.beatsPlan, gesture);
-  }
-
-  beatsArrangeConfirm(gesture, prompt, details, rows) {
-    this.confirm = {
-      arrangement: true,
-      returnLayer: this.arrangement?.returnLayer || null,
-      gesture,
-      prompt,
-      details,
-      rows: Array.isArray(rows) ? rows : [],
-      actionLabel: "Apply together",
-    };
-    this.layer = "confirm";
+    this.arrangement = arrangement;
+    this.layer = kind;
     this.paintBeatsSheet();
   }
 
   beatsArrangeSelectHost(hostStem) {
-    const beat = this.beatsCurrent();
-    const host = this.arrangement?.choices?.find((row) => row.stem === hostStem);
-    if (!beat || !host || !this.beatsArrangeReady()) return;
-    let gesture;
-    let prompt;
-    let rows;
-    if (this.arrangement.kind === "move-host") {
-      gesture = beatsSheetMoveGesture(this.beatsPlan, beat, this.arrangement.section, hostStem);
-      prompt = `Move “${beat.title}” to ${host.sectionName} under ⚓ “${host.title}”?`;
-      rows = [beat.title];
-    } else {
-      gesture = beatsSheetHostGesture(this.beatsPlan, beat, hostStem);
-      if (beat.role === "anchor") {
-        rows = beat.carries.map((fold) => `📎 ${fold.title}`);
-        prompt = `Move ${beat.carries.length} fold${beat.carries.length === 1 ? "" : "s"} from ⚓ “${beat.title}” to ⚓ “${host.title}”?`;
-      } else {
-        rows = [beat.title];
-        prompt = beat.status === "seed"
-          ? `Triage “${beat.title}” as a fold under ⚓ “${host.title}”?`
-          : `Re-host “${beat.title}” under ⚓ “${host.title}”?`;
-      }
-    }
-    if (!gesture) return;
-    this.beatsArrangeConfirm(gesture, prompt, "Bob will update the named records in one guarded write.", rows);
+    const { kind, section } = this.arrangement || {};
+    const stem = this.beatsLayerBeat()?.stem;
+    if (!stem) return;
+    this.beatsCommit(kind === "move-host"
+      ? { kind: "move", stem, section, host: hostStem }
+      : { kind: "host", stem, host: hostStem });
   }
 
   beatsArrangeSelectSection(sectionValue) {
-    const beat = this.beatsCurrent();
+    const beat = this.beatsLayerBeat();
     const section = this.arrangement?.choices?.find((row) => row.value === sectionValue);
-    if (!beat || !section || !this.beatsArrangeReady()) return;
-    if (beat.role === "fold") {
-      const choices = beatsSheetMoveHosts(this.beatsPlan, beat, section.value);
-      if (!choices.length) {
-        const queue = this.beatsQueue();
-        if (queue) queue.notice = { text: `No active anchor can host this fold in ${section.name}.` };
-        this.paintBeatsSheet();
-        return;
-      }
-      this.arrangement = {
-        ...this.arrangement,
-        kind: "move-host",
-        section: section.value,
-        choices,
-        selected: 0,
-        prompt: `Choose the new host for “${beat.title}” in ${section.name}.`,
-      };
-      this.layer = "host";
-      this.paintBeatsSheet();
+    if (!beat || !section) return;
+    if (beat.role !== "fold") {
+      this.beatsCommit({ kind: "move", stem: beat.stem, section: section.value });
       return;
     }
-    const gesture = beatsSheetMoveGesture(this.beatsPlan, beat, section.value);
-    if (!gesture) return;
-    const rows = [beat.title, ...(beat.role === "anchor" ? beat.carries.map((fold) => `📎 ${fold.title}`) : [])];
-    this.beatsArrangeConfirm(gesture,
-      `Move “${beat.title}”${beat.role === "anchor" ? " and its carried folds" : ""} to ${section.name}?`,
-      "Bob will change the section on each named record in one guarded write.", rows);
+    const choices = beatsSheetHostChoices(this.beatsPlan, beat, section.value);
+    this.arrangement = {
+      ...this.arrangement, kind: "move-host", section: section.value, choices, selected: 0,
+      prompt: choices[0].none
+        ? `${section.name} has no anchor yet, so the fold goes there without a host.`
+        : `Choose its host in ${section.name}.`,
+    };
+    this.layer = "host";
+    this.paintBeatsSheet();
   }
 
   beatsArrangeChoice(kind, value) {
-    if (kind === "host") return this.beatsArrangeSelectHost(value);
-    if (kind === "section") return this.beatsArrangeSelectSection(value);
+    if (kind === "host") this.beatsArrangeSelectHost(value);
+    if (kind === "section") this.beatsArrangeSelectSection(value);
   }
 
   beatsArrangeAction(key) {
-    if (key === "done") return this.beatsBackOut();
-    if (key === "cancel") return this.beatsBackOut();
-    if (key === "earlier") return this.beatsArrangeMove(-1);
-    if (key === "later") return this.beatsArrangeMove(1);
-    if (key === "host") return this.beatsArrangeBegin("host");
-    if (key === "anchor") {
-      if (!this.beatsArrangeReady()) return;
-      const beat = this.beatsCurrent();
-      const gesture = beatsSheetAnchorGesture(this.beatsPlan, beat);
-      if (gesture) {
-        this.arrangement = { ...(this.arrangement || {}), returnLayer: this.layer === "arrange" ? "arrange" : null };
-        this.beatsArrangeConfirm(gesture,
-          beat.status === "seed" ? `Triage seed “${beat.title}” as an anchor?` : `Make “${beat.title}” an anchor?`,
-          "Bob will set the role, clear any host, and move a seed to To write.", [beat.title]);
-      }
-      return;
+    if (key === "done" || key === "cancel") return this.beatsBackOut();
+    if (key === "save-cue") return this.beatsSaveCue();
+    if (key === "host" || key === "move" || key === "cue") return this.beatsArrangeBegin(key);
+    const beat = this.beatsCurrent();
+    if (!beat) return;
+    if (key === "down" || key === "up") {
+      this.beatsGesture({ kind: "order", stem: beat.stem, delta: key === "down" ? 1 : -1 });
+    } else if (key === "anchor") {
+      this.arrangement = { returnLayer: this.layer === "arrange" ? "arrange" : null, stem: beat.stem };
+      this.beatsCommit({ kind: "anchor", stem: beat.stem });
     }
-    if (key === "move") return this.beatsArrangeBegin("move");
-    if (key === "cue") return this.beatsArrangeBegin("cue");
-    if (key === "save-cue") {
-      const beat = this.beatsCurrent();
-      const input = this.contentEl?.querySelector?.("[data-beats-input='cue']");
-      const gesture = beatsSheetCueGesture(this.beatsPlan, beat, input?.value ?? this.arrangement?.cue ?? "");
-      if (!gesture) {
-        const queue = this.beatsQueue();
-        if (queue) queue.notice = { text: "A placement cue must be one line." };
-        this.paintBeatsSheet();
-        return;
-      }
-      const returnLayer = this.arrangement?.returnLayer || null;
-      this.arrangement = returnLayer ? { returnLayer } : null;
-      this.layer = returnLayer;
-      beatsSheetEnqueueBatch(this.beatsPlugin, this.beatsPlan, gesture);
-      return;
-    }
+  }
+
+  // After a triage an empty box means "no cue yet"; from `c` it clears the cue.
+  beatsSaveCue() {
+    const beat = this.beatsLayerBeat();
+    const cue = String(this.contentEl?.querySelector?.("[data-beats-input='cue']")?.value ?? this.arrangement?.cue ?? "");
+    const skip = this.arrangement?.triage === true && !cue.trim();
+    this.beatsLeaveLayer();
+    if (beat && !skip) this.beatsGesture({ kind: "cue", stem: beat.stem, cue });
+    this.paintBeatsSheet();
   }
 
   beatsArrangeMoveChoice(delta) {
     const choices = this.arrangement?.choices || [];
     if (!choices.length) return;
-    const current = Number.isInteger(this.arrangement.selected) ? this.arrangement.selected : 0;
-    this.arrangement.selected = (current + delta + choices.length) % choices.length;
+    this.arrangement.selected = ((this.arrangement.selected || 0) + delta + choices.length) % choices.length;
     this.paintBeatsSheet();
   }
 
   beatsArrangeCommitChoice() {
     const choice = this.arrangement?.choices?.[this.arrangement.selected || 0];
     if (!choice) return;
-    if (this.layer === "host") return this.beatsArrangeSelectHost(choice.stem);
-    if (this.layer === "move") return this.beatsArrangeSelectSection(choice.value);
+    if (this.layer === "host") this.beatsArrangeSelectHost(choice.stem);
+    else this.beatsArrangeSelectSection(choice.value);
   }
 
   beatsUndo() {
-    if (!this.beatsPlan) return;
-    beatsSheetUndo(this.beatsPlugin, this.beatsPlan);
+    if (this.beatsPlan) beatsSheetUndo(this.beatsPlugin, this.beatsPlan);
   }
 
   beatsOpen(beat, event) {
@@ -188845,18 +189105,38 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     try { this.beatsPlugin?.homeCardOpenPath?.(row.path, this.beatsNotePath, event); } catch (_) {}
   }
 
+  // Enter goes to the beat's section. From a record, the album, or another
+  // pane the post comes up first, once this sheet is out of the way.
   beatsJumpAndClose() {
+    const plugin = this.beatsPlugin;
+    const path = this.beatsNotePath;
+    const plan = this.beatsPlan;
+    const stem = this.focused;
     this.beatsRestore = false;
-    try {
-      this.beatsJumped = beatsSheetJump(this.beatsPlugin, this.beatsNotePath, this.beatsPlan, this.focused) === true;
-    } catch (_) {}
+    const jump = () => {
+      const section = beatsSheetJumpSection(plan, stem);
+      const jumped = beatsSheetJump(plugin, path, plan, stem);
+      if (!jumped && section) plugin.beatsSheetNotice?.(`The post has no heading for ${section.name} yet.`);
+      return jumped;
+    };
+    if (plugin?.app?.workspace?.activeLeaf?.view?.file?.path === path) {
+      this.beatsJumped = jump();
+      this.close();
+      return null;
+    }
+    this.shouldRestoreSelection = false;
     this.close();
+    return beatsSheetRevealNote(plugin, path, this.beatsSourcePath).then((shown) => {
+      if (!shown) return false;
+      const jumped = jump();
+      beatsSheetFocusNote(plugin, path);
+      return jumped;
+    });
   }
 
   beatsFilterOpen() {
     this.layer = "filter";
     this.paintBeatsSheet();
-    beatsSheetFocusFilter(this.contentEl);
   }
 
   beatsHelpToggle() {
@@ -188878,54 +189158,24 @@ class BeatsSheetModal extends BeatsSheetModalBase {
   }
 
   beatsBackOut() {
-    if (this.layer === "confirm") {
-      this.layer = this.confirm?.returnLayer || null;
+    if (["confirm", "host", "move", "cue", "arrange"].includes(this.layer)) {
       this.confirm = null;
-      if (!this.layer) this.arrangement = null;
-      this.paintBeatsSheet();
-      return;
-    }
-    if (this.layer === "help") {
+      this.beatsLeaveLayer();
+    } else if (this.layer === "help") {
       this.layer = null;
-      this.paintBeatsSheet();
-      return;
-    }
-    if (this.layer === "filter") {
-      if (this.filter) {
-        this.filter = "";
-        this.paintBeatsSheet();
-        return;
-      }
+    } else if (this.layer === "filter" || this.filter) {
       this.layer = null;
-      this.paintBeatsSheet();
+      this.filter = "";
+    } else {
+      this.close();
       return;
     }
-    if (this.layer === "host" || this.layer === "move" || this.layer === "cue") {
-      this.layer = this.arrangement?.returnLayer || null;
-      this.arrangement = this.layer ? this.arrangement : null;
-      this.paintBeatsSheet();
-      return;
-    }
-    if (this.layer === "arrange") {
-      this.layer = null;
-      this.arrangement = null;
-      this.paintBeatsSheet();
-      return;
-    }
-    this.close();
+    this.paintBeatsSheet();
   }
 
-  beatsInFilter(event) {
+  beatsIn(event, name) {
     try {
-      return Boolean(event?.target?.closest?.("[data-beats-input='filter']"));
-    } catch (_) {
-      return false;
-    }
-  }
-
-  beatsInCue(event) {
-    try {
-      return Boolean(event?.target?.closest?.("[data-beats-input='cue']"));
+      return Boolean(event?.target?.closest?.(`[data-beats-input='${name}']`));
     } catch (_) {
       return false;
     }
@@ -188933,8 +189183,8 @@ class BeatsSheetModal extends BeatsSheetModalBase {
 
   beatsOnKeyDown(event) {
     if (this.closed || !event || event.isComposing || this.composing) return;
-    const closeKind = typeof bobCardCloseKey === "function" ? bobCardCloseKey(event) : null;
-    if (closeKind === "escape" || closeKind === "ctrl-bracket" || (closeKind === "q" && !this.beatsInFilter(event))) {
+    const closeKind = bobCardCloseKey(event);
+    if (closeKind && !(closeKind === "q" && bobCardTypesText(event, this.modalEl || this.contentEl))) {
       event.preventDefault?.();
       event.stopPropagation?.();
       this.beatsBackOut();
@@ -188943,7 +189193,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     if (this.layer === "confirm") {
       if (event.key === "Enter" || event.key === "P") {
         event.preventDefault?.();
-        this.beatsConfirm(true);
+        this.beatsConfirm(!event.target?.closest?.("[data-beats-key='confirm:cancel']"));
       }
       return;
     }
@@ -188967,22 +189217,27 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     if (this.layer === "cue") {
       if (event.key === "Enter") {
         event.preventDefault?.();
-        this.beatsArrangeAction("save-cue");
+        if (event.target?.closest?.("[data-beats-key='arrange:cancel']")) this.beatsBackOut();
+        else this.beatsSaveCue();
       }
       return;
     }
     const ctrl = event.ctrlKey === true && event.altKey !== true && event.metaKey !== true;
-    if (this.beatsInFilter(event)) {
+    if (this.beatsIn(event, "filter")) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp"
           || (ctrl && (event.key === "n" || event.key === "N" || event.key === "p" || event.key === "P"))) {
         event.preventDefault?.();
         this.beatsMove(event.key === "ArrowUp" || event.key === "p" || event.key === "P" ? -1 : 1);
+      } else if (event.key === "Enter") {
+        event.preventDefault?.();
+        this.layer = null;
+        this.paintBeatsSheet();
       }
       return;
     }
     const key = event.key;
-    if (key === "J") { event.preventDefault?.(); this.beatsArrangeMove(-1); return; }
-    if (key === "K") { event.preventDefault?.(); this.beatsArrangeMove(1); return; }
+    if (key === "J") { event.preventDefault?.(); this.beatsArrangeAction("down"); return; }
+    if (key === "K") { event.preventDefault?.(); this.beatsArrangeAction("up"); return; }
     if (key === "j" || key === "ArrowDown" || (ctrl && (key === "n" || key === "N"))) {
       event.preventDefault?.();
       this.beatsMove(1);
@@ -189035,6 +189290,7 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       this.focused = listed[0].beat.stem;
       const section = beatsSheetSectionOf(this.beatsPlan, this.focused);
       if (section) this.expanded.add(section.value);
+      this.focusedHome = section?.value ?? null;
     }
     this.paintBeatsSheet();
   }
@@ -189067,7 +189323,14 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     try { this.contentEl?.addEventListener?.("keydown", this.beatsKeyListener); } catch (_) {}
     try { this.contentEl?.addEventListener?.("input", this.beatsInputListener); } catch (_) {}
     try { this.contentEl?.addEventListener?.("compositionstart", () => { this.composing = true; }); } catch (_) {}
-    try { this.contentEl?.addEventListener?.("compositionend", () => { this.composing = false; }); } catch (_) {}
+    try {
+      this.contentEl?.addEventListener?.("compositionend", () => {
+        this.composing = false;
+        if (!this.repaintAfterComposing) return;
+        this.repaintAfterComposing = false;
+        this.paintBeatsSheet();
+      });
+    } catch (_) {}
     try {
       if (typeof bobCardWireCloseKeys === "function") {
         bobCardWireCloseKeys(this, { backOut: () => this.beatsBackOut() });
@@ -189077,6 +189340,10 @@ class BeatsSheetModal extends BeatsSheetModalBase {
       const root = this.modalEl?.ownerDocument || this.contentEl?.ownerDocument;
       this.beatsDomKeyListener = (event) => {
         if (this.closed || event?.__schemaEscapeHandled) return;
+        // The stranded-folds sheet opens above this one and has its own keys.
+        // A key another sheet took is not this one's. Esc there has closed that
+        // sheet by now, so its target is gone from the page.
+        if (this.beatsPlugin?.strandedFoldsModal || event?.defaultPrevented || event?.target?.isConnected === false) return;
         const panel = this.modalEl || this.contentEl;
         try {
           if (panel && event?.target && typeof panel.contains === "function" && panel.contains(event.target)) return;
@@ -275918,6 +276185,8 @@ try {
       recordSheetSelectionNeedsRebuild,
       recordSheetTitleRecognizer,
       recordSheetBuildEl,
+      recordSheetBeatContext,
+      recordSheetBeatSignature,
       recordSheetAppendSubscriptionBand,
       albumSubscriptionHeaderIsSheetOwned,
     });
@@ -277072,6 +277341,9 @@ try {
       recordCardBeatFor,
       recordCardHostChoices,
       recordCardBeatContextModel,
+      recordCardHostless,
+      recordStrandedSame,
+      recordStrandedDone,
       recordStrandedFoldsEnvelope,
       RecordStrandedFoldsModal,
       recordUpdateBatchExpect,
@@ -277097,30 +277369,19 @@ try {
       beatsSheetMove,
       beatsSheetMoveSection,
       beatsSheetBeats,
-      beatsSheetPlanRows,
-      beatsSheetBatchGesture,
+      beatsSheetProject,
+      beatsSheetPatchFromOps,
       beatsSheetOrderPeers,
-      beatsSheetOrderGesture,
-      beatsSheetAnchorGesture,
-      beatsSheetHostCandidates,
-      beatsSheetHostGesture,
+      beatsSheetHostChoices,
       beatsSheetMoveSections,
-      beatsSheetMoveHosts,
-      beatsSheetMoveGesture,
-      beatsSheetCueGesture,
+      beatsSheetResolveGesture,
+      beatsSheetConfirmFor,
       beatsSheetArrangeMenu,
-      beatsSheetPlaceAll,
-      beatsSheetPlacePrompt,
-      beatsSheetPlaceStatus,
-      beatsSheetToggleStatus,
-      beatsSheetShownStatus,
       beatsSheetEnqueue,
-      beatsSheetEnqueueStatus,
-      beatsSheetEnqueuePlaceAll,
-      beatsSheetEnqueueBatch,
       beatsSheetUndo,
+      beatsSheetUndoTarget,
       beatsSheetQueue,
-      beatsSheetOverlayMap,
+      beatsSheetShown,
       beatsSheetPaint,
       beatsSheetResetForTests,
       BeatsSheetModal,

@@ -41,6 +41,11 @@ function recordCardHostChoices(plan, fold, filter = "") {
     || beat.leadText.toLocaleLowerCase().includes(text));
 }
 
+// bob takes a fold without a host only where its section has no other anchor.
+function recordCardHostless(plan, beat) {
+  return Boolean(plan) && !recordCardHostChoices(plan, beat, "").some((choice) => choice.sameSection);
+}
+
 function recordCardBeatContextModel(plan, stem) {
   const beat = recordCardBeatFor(plan, stem);
   if (!beat) return null;
@@ -124,9 +129,12 @@ function recordCardPaintHostStage(doc, host, options) {
   if (!host || !doc) return;
   recordCardRegionEmpty(host);
   const label = recordCardEl(doc, "p", "bob-record-card-host-label");
-  recordCardText(label, "Choose an anchor in this album. Same-section anchors come first.");
+  recordCardText(label, options.hostless
+    ? "This section has no other anchor, so this can be a fold without a host."
+    : "Choose an anchor in this album. Same-section anchors come first.");
   host.appendChild(label);
   const filterRow = recordCardEl(doc, "div", "bob-record-card-choice-filter-row");
+  // bob-text: literal Record Card host filter
   const input = recordCardEl(doc, "input", "bob-record-card-choice-filter");
   input.setAttribute("type", "text");
   input.setAttribute("data-record-input", "host-filter");
@@ -139,7 +147,7 @@ function recordCardPaintHostStage(doc, host, options) {
   list.setAttribute("role", "listbox");
   list.setAttribute("aria-label", "Anchors in this album");
   const choices = Array.isArray(options.hostChoices) ? options.hostChoices : [];
-  if (!choices.length) {
+  if (!choices.length && !options.hostless) {
     const empty = recordCardEl(doc, "p", "bob-record-card-choice-empty");
     recordCardText(empty, options.hostFilter ? "No matching anchors." : "No other active anchors in this section.");
     list.appendChild(empty);
@@ -170,13 +178,15 @@ function recordCardPaintHostStage(doc, host, options) {
     }
     list.appendChild(button);
   }
-  if (!options.pendingRoleFold && options.currentRole !== "fold") {
+  const fold = options.pendingRoleFold || options.currentRole === "fold";
+  if (options.hostless || !fold) {
     const current = String(options.currentHost || "");
     const clear = recordCardEl(doc, "button", "bob-record-card-action bob-record-card-host-clear");
     clear.setAttribute("type", "button");
     clear.setAttribute("data-record-action", "pick-host");
     clear.setAttribute("data-choice-value", "");
-    recordCardText(clear, current ? "Clear host" : "Leave unhosted");
+    if (options.hostless && !options.hostSelectedStem) clear.classList?.add?.("is-selected");
+    recordCardText(clear, fold ? "No host" : current ? "Clear host" : "Leave unhosted");
     list.appendChild(clear);
   }
   host.appendChild(list);
@@ -217,10 +227,9 @@ Object.assign(RecordCardModal.prototype, {
     const current = recordCardBeatFor(plan, this.recordStem);
     const stageTarget = this.stage?.kind === "host" ? recordCardBeatFor(plan, this.recordStem) : null;
     const choices = stageTarget ? recordCardHostChoices(plan, stageTarget, this.hostFilter) : [];
-    if (this.hostSelectedStem && choices.some((choice) => choice.stem === this.hostSelectedStem)) {
-      // Keep keyboard selection stable while the filter remains unchanged.
-    } else {
-      this.hostSelectedStem = choices[0]?.stem || "";
+    // Keep keyboard selection stable while the filter remains unchanged.
+    if (!choices.some((choice) => choice.sameSection && choice.stem === this.hostSelectedStem)) {
+      this.hostSelectedStem = choices.find((choice) => choice.sameSection)?.stem || "";
     }
     const currentHost = current?.host || "";
     return {
@@ -229,12 +238,19 @@ Object.assign(RecordCardModal.prototype, {
       beatContext: recordCardBeatContextModel(plan, this.recordStem),
       hostChoices: choices,
       hostFilter: this.hostFilter || "",
-      hostSelectedStem: this.hostSelectedStem || currentHost,
+      hostSelectedStem: this.hostSelectedStem,
+      hostless: Boolean(stageTarget) && this.recordHostless(),
       currentHost,
       currentRole: current?.role || "",
       pendingRoleFold: this.pendingRoleFold === true,
       hostCaret: this.hostCaret || null,
     };
+  },
+  // Only a fold, or a beat about to become one, can be left without a host here.
+  recordHostless() {
+    const plan = this.recordBeatPlan();
+    const beat = recordCardBeatFor(plan, this.recordStem);
+    return (this.pendingRoleFold === true || beat?.role === "fold") && recordCardHostless(plan, beat);
   },
   recordOpenStage(kind, fieldKey = this.selectedKey, options = {}) {
     const result = recordCardOpenStageBeforeBeats.call(this, kind, fieldKey, options);
@@ -242,7 +258,7 @@ Object.assign(RecordCardModal.prototype, {
       this.hostFilter = "";
       const plan = this.recordBeatPlan();
       const beat = recordCardBeatFor(plan, this.recordStem);
-      const choices = recordCardHostChoices(plan, beat, "");
+      const choices = recordCardHostChoices(plan, beat, "").filter((choice) => choice.sameSection);
       this.hostSelectedStem = choices.some((choice) => choice.stem === beat?.host)
         ? beat.host
         : (choices[0]?.stem || "");
@@ -270,14 +286,6 @@ Object.assign(RecordCardModal.prototype, {
     if (target?.key === "role" && String(value) === "fold") {
       this.pendingRoleFold = true;
       const host = recordCardTargetByKey(this.recordTargets(), "host");
-      if (!recordCardHostChoices(plan, beat || { stem: this.recordStem, section: null }, "").length) {
-        this.pendingRoleFold = false;
-        this.refusalMessage = "Add an active anchor in this section before making this a fold.";
-        this.refusalHint = "Folds need one same-section anchor to host them.";
-        this.statusKind = "refusal";
-        this.paintRecordCard();
-        return { ok: false, code: "prose_host_required" };
-      }
       this.recordOpenStage("host", host?.key || "host");
       return { ok: true, choosingHost: true };
     }
@@ -294,7 +302,9 @@ Object.assign(RecordCardModal.prototype, {
     const ops = this.pendingRoleFold
       ? [
         { op: "field.set", field: "role", value: "fold" },
-        { op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` },
+        value
+          ? { op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` }
+          : { op: "field.unset", field: "host" },
       ]
       : value
         ? [{ op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` }]
@@ -319,31 +329,23 @@ Object.assign(RecordCardModal.prototype, {
   recordOnKeyDown(event) {
     if (this.stage?.kind === "host" && event && !event.isComposing && !event.defaultPrevented) {
       const input = event.target?.closest?.("[data-record-input='host-filter']");
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const step = event.key === "ArrowDown" || (!input && event.key === "j") ? 1
+        : event.key === "ArrowUp" || (!input && event.key === "k") ? -1 : 0;
+      if (step) {
         event.preventDefault?.();
-        const choices = recordCardHostChoices(this.recordBeatPlan(), recordCardBeatFor(this.recordBeatPlan(), this.recordStem), this.hostFilter);
+        const plan = this.recordBeatPlan();
+        const choices = recordCardHostChoices(plan, recordCardBeatFor(plan, this.recordStem), this.hostFilter)
+          .filter((choice) => choice.sameSection);
         if (choices.length) {
-          let index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
-          if (index < 0) index = 0;
-          index = (index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
-          this.hostSelectedStem = choices[index].stem;
+          const index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
+          this.hostSelectedStem = choices[(Math.max(0, index) + step + choices.length) % choices.length].stem;
           this.paintRecordCard();
         }
         return;
       }
       if (event.key === "Enter") {
         event.preventDefault?.();
-        if (this.hostSelectedStem) void this.recordApplyHost(this.hostSelectedStem);
-        return;
-      }
-      if (!input && (event.key === "j" || event.key === "k")) {
-        event.preventDefault?.();
-        const choices = recordCardHostChoices(this.recordBeatPlan(), recordCardBeatFor(this.recordBeatPlan(), this.recordStem), this.hostFilter);
-        if (choices.length) {
-          const index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
-          this.hostSelectedStem = choices[((Math.max(0, index) + (event.key === "j" ? 1 : -1) + choices.length) % choices.length)].stem;
-          this.paintRecordCard();
-        }
+        if (this.hostSelectedStem || this.recordHostless()) void this.recordApplyHost(this.hostSelectedStem);
         return;
       }
     }

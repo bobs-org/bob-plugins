@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
-  H, POST, Document, rawReport, indexedReport, rawRows, makeBeatsPlugin, applied, refused, reset,
+  H, POST, Document, rawReport, indexedReport, rawRows, makeBeatsPlugin, makeLiveBeats, applied, refused, reset,
 } = require("./beats-harness.cjs");
 
 const PATH = "post.md";
@@ -360,6 +360,35 @@ test("later and cut send their own status", async () => {
     assert.equal(harness.calls.updates[0].ops[0].value, status);
     assert.equal(row(container, "hook").getAttribute("data-status"), status);
   }
+});
+
+test("cutting an anchor with its folds says what happened to them, and Undo brings them all back", async () => {
+  reset();
+  const harness = makeLiveBeats({ line: 17 });
+  const done = async () => { for (let i = 0; i < 40; i++) await settle(); };
+  let same = true;
+  harness.plugin.openStrandedFoldsSheet = async ({ primary, affected, plan, albumStem }) => H.recordStrandedFoldsEnvelope(
+    primary, affected, new Map(affected.map((fold, at) => [fold.stem, { kind: same || at ? "same" : "anchor" }])), plan, albumStem);
+  const { container } = mountBody(harness);
+  const shown = () => [...H.beatsPlanForNote(harness.plugin, PATH).byStem.values()]
+    .filter((beat) => ["webs", "audits", "decay"].includes(beat.stem)).map((beat) => `${beat.stem} ${beat.status}`).sort();
+  const before = shown();
+  key(container, "beat:webs:cut").click();
+  await done();
+  const notice = () => container.querySelector(".bob-beats-notice-text").textContent;
+  assert.match(notice(), /^✂️ Cut “.+” · its 2 folds too$/);
+  assert.deepEqual(shown(), ["audits cut", "decay cut", "webs cut"]);
+  key(container, "notice:undo").click();
+  await done();
+  assert.equal(notice(), "Undid the beat and fold changes");
+  assert.equal(Boolean(key(container, "notice:undo")), false, "one level, as for one beat");
+  assert.deepEqual(shown(), before);
+  assert.equal(row(container, "webs").getAttribute("data-status"), "to_write", "nothing from the cut is left on the row");
+
+  same = false;
+  key(container, "beat:webs:later").click();
+  await done();
+  assert.match(notice(), / · 1 of its 2 folds too$/);
 });
 
 test("a refusal puts the row back and shows bob's sentence under it", async () => {

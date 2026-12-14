@@ -36,6 +36,7 @@ const TASKS_PATH = "tasks.md";
 const OMEGA_PATH = "omega.md";
 const RECORD_PATH = "movies/equilibrium.md";
 const IDENTIFIED_LINK = "[[omega#^omega]]";
+const CANCEL_HISTORY = "superseded by the parser rewrite";
 const SURFACES = ["S1", "S6", "S10", "S11", "S14", "S15-text", "S15-link"];
 const HELP = [
   "Usage: node scripts/obsidian-prose-task-e2e.cjs [options]",
@@ -149,6 +150,10 @@ function fixture(today) {
     "- [ ] #task Zxqtxt nameless",
     "- [ ] #task Zxqlnk nameless",
     "- [ ] #task Zxqescape nameless",
+    // One human cancel reason, so S6's USED BEFORE band has history to show.
+    "- [-] #task Kappa withdrawn [cancelled:: " + today + "] ^kappa",
+    "\t- ❌ **CANCEL LOG**",
+    "\t\t- *" + today + " 09:00* — " + CANCEL_HISTORY,
     "",
   ].join("\n");
   Object.assign(notes, albumNotes());
@@ -226,6 +231,41 @@ const FIELD_PROBE = `(() => {
     modals: containers.length,
   };
 })()`;
+
+// Boxes for the successor card's inline reason row. The band is whichever
+// element carries the class: the host itself, or a slot inside it.
+const REASON_LAYOUT_PROBE = `(() => {
+  const wrap = document.querySelector(".bob-successor-reason");
+  const box = (el) => {
+    if (!el || el.getClientRects().length === 0) return null;
+    const rect = el.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height };
+  };
+  const bands = wrap ? Array.from(wrap.querySelectorAll(".bob-log-recall-band, .bob-link-band")) : [];
+  const band = bands.find((el) => el.getClientRects().length > 0) || null;
+  return {
+    wrap: box(wrap),
+    input: box(wrap && wrap.querySelector(".bob-successor-reason-input")),
+    hint: box(wrap && wrap.querySelector(".bob-successor-reason-hint")),
+    band: box(band),
+    title: band ? (band.querySelector(".bob-log-recall-title, .bob-link-band-title")?.textContent || "") : "",
+  };
+})()`;
+
+// With a band open, the field keeps its line and the row stays in the card.
+function reasonLayoutChecks(layout) {
+  const { wrap, input, hint, band } = layout || {};
+  const slack = 0.5; // sub-pixel rounding
+  const measured = Boolean(wrap && input && hint && band);
+  return [
+    { name: "cancel-reason-band-opens-below-the-field", ok: measured && band.top >= input.bottom - slack },
+    { name: "cancel-reason-field-keeps-its-width", ok: measured && input.width >= wrap.width * 0.6 },
+    {
+      name: "cancel-reason-hint-and-band-stay-in-the-row",
+      ok: measured && hint.right <= wrap.right + slack && band.right <= wrap.right + slack,
+    },
+  ];
+}
 
 function noteTextExpression(notePath) {
   return `(async () => {
@@ -807,6 +847,14 @@ async function surfaceS6(ctx) {
   await ctx.client.call("Input.dispatchKeyEvent", keyUpEvent("X", 10));
   await waitField((v) => /bob-successor-reason-input/.test(v.className), "dense cancel reason focus");
   const walked = await walkTasks(ctx, entry, HOSTS.S6, "dup of ", NAMED.S6);
+  // The long draft matches no past reason, which is the widest USED BEFORE
+  // heading: it repeats the whole draft.
+  const layout = await ctx.waitFor(ctx.client, REASON_LAYOUT_PROBE,
+    (v) => Boolean(v && v.band && /no match for/i.test(v.title)), "USED BEFORE under the long draft", 10_000)
+    .catch(() => ctx.client.evaluate(REASON_LAYOUT_PROBE));
+  for (const item of reasonLayoutChecks(layout)) check(entry, item.name, item.ok, layout);
+  await shot(ctx, entry, "cancel-reason-no-match", "light");
+  await shot(ctx, entry, "cancel-reason-no-match", "dark");
   await ctx.sleep(400);
   await press("Enter");
   const afterReason = await waitHost(HOSTS.S6, (v) => v.open && v.stage === "picker",
@@ -997,6 +1045,7 @@ function selfTest() {
   assert.match(notes[TASKS_PATH], /^- \[\/\] #task Alpha unlink summary \^alpha$/m);
   assert.match(notes[TASKS_PATH], /^- \[ \] #task Zxqone nameless$/m);
   assert.match(notes[TASKS_PATH], /^- \[ \] #task Sigma successor \^sigma$/m);
+  assert.match(notes[TASKS_PATH], /^- \[-\] #task Kappa withdrawn .*\n\t- ❌ \*\*CANCEL LOG\*\*\n\t\t- \*2026-11-21 09:00\* — superseded by the parser rewrite$/m);
   assert.match(notes[OMEGA_PATH], /^- \[ \] #task Omega identified \^omega$/m);
   assert.match(notes["movies.md"], /reference: \{values: link\}/);
   assert.match(bobConfigYaml(), /linked_from_mentions: true/);
@@ -1008,6 +1057,14 @@ function selfTest() {
   assert.equal(keyDownEvent("[", 2).windowsVirtualKeyCode, 219);
   assert.deepEqual(parseArgs(["--only", "S1,S6,S15-link"]).only, ["S1", "S6", "S15-link"]);
   assert.deepEqual(Object.keys(pluginSource().builds), PLUGIN_IDS);
+  const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+  const passes = (layout) => reasonLayoutChecks(layout).map((item) => item.ok);
+  const stacked = { wrap: box(0, 0, 900, 120), input: box(0, 0, 800, 30), hint: box(808, 8, 92, 16), band: box(0, 34, 900, 86) };
+  assert.deepEqual(passes(stacked), [true, true, true]);
+  // The squeezed row: the band beside an 18px field, the hint past the edge.
+  assert.deepEqual(passes({ ...stacked, input: box(0, 0, 18, 30), hint: box(966, 8, 92, 16), band: box(26, 0, 932, 86) }),
+    [false, false, false]);
+  assert.deepEqual(passes({ ...stacked, band: null }), [false, false, false], "a hidden band proves nothing");
   assert.equal(NAMED.S1.title, "Zxqone nameless");
   assert.throws(() => parseArgs(["--only", "S99"]), /Unknown surface/);
   console.log("offline self-test complete");
@@ -1041,7 +1098,7 @@ async function main() {
   if (!report.pass) process.exitCode = 1;
 }
 
-module.exports = { fixture, keyDownEvent, keyUpEvent, parseArgs, NAMED, IDENTIFIED_LINK };
+module.exports = { fixture, keyDownEvent, keyUpEvent, parseArgs, reasonLayoutChecks, NAMED, IDENTIFIED_LINK, REASON_LAYOUT_PROBE };
 
 if (require.main === module) {
   main().catch((error) => {

@@ -2,7 +2,9 @@
 // §12.22). Covers the nav-card phase: staging, keys, reason field,
 // two-step Esc, guards, footer, v3 parity, and the merge card.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const Module = require("node:module");
+const path = require("node:path");
 const test = require("node:test");
 const { ModalStub, click, pressKey } = require("./modal-harness.cjs");
 
@@ -355,6 +357,42 @@ test("requirement Drop reuses Log Recall, normalizes its reason, and restores st
   restored.modal.allowCloseWithoutArm = true;
   restored.modal.close();
   assert.equal(await restored.pending, null);
+});
+
+// The band's heading never wraps and repeats the draft, so a band laid out
+// beside the field squeezes it to a sliver after two typed characters.
+test("the reason field and hint share a line, and the band opens below at full width", async () => {
+  const styles = fs.readFileSync(
+    path.join(__dirname, "../plugins/bob-navigation-hotkeys/styles.css"),
+    "utf8",
+  );
+  const ruleBody = (selector) => {
+    const body = (styles.match(new RegExp(`(?:^|\\})\\s*\\.${selector}\\s*\\{([^}]*)\\}`, "m")) || [])[1];
+    assert.ok(body, `.${selector} has its own layout rule`);
+    return body;
+  };
+  const wrapRule = ruleBody("bob-successor-reason");
+  assert.match(wrapRule, /display:\s*grid;/);
+  assert.match(wrapRule, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/);
+  assert.match(wrapRule, /grid-template-areas:\s*"input hint"\s*"band band";/);
+  assert.doesNotMatch(wrapRule, /(^|[;\s])(row-)?gap:/, "a row gap would show under the field with no band open");
+  assert.match(ruleBody("bob-successor-reason-input"), /grid-area:\s*input;/);
+  assert.match(ruleBody("bob-successor-reason-recall-host"), /grid-area:\s*band;/);
+  assert.match(ruleBody("bob-successor-reason-hint"), /grid-area:\s*hint;/);
+
+  // Grid areas place only direct children, for Cancel and requirement Drop.
+  for (const model of [verdictModel(1), requirementModel()]) {
+    const { pending, modal } = await openPicker(makePlugin({ now: 5000 }), model);
+    pressVerdict(modal, true);
+    const wrap = findAll(modal.resultsEl, "bob-successor-reason")[0];
+    assert.deepEqual(
+      wrap.children.map((child) => child.classes[0]),
+      ["bob-successor-reason-input", "bob-successor-reason-recall-host", "bob-successor-reason-hint"],
+    );
+    modal.allowCloseWithoutArm = true;
+    modal.close();
+    assert.equal(await pending, null);
+  }
 });
 
 test("S6 reason field opts into links and keeps its draft and band across re-renders", async () => {

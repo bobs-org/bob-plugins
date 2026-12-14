@@ -4208,22 +4208,45 @@
   color: var(--color-red);
 }
 
+/* The field and its hint share the first line. The band host (USED BEFORE,
+   LINK, task links) always opens below at full width: its nowrap heading
+   repeats the draft, so beside the field it would squeeze the field shut.
+   Only the columns get a gap: a row gap would show while the band is hidden. */
 .bob-successor-reason {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "input hint"
+    "band band";
   align-items: baseline;
-  gap: var(--size-4-2);
+  column-gap: var(--size-4-2);
   margin-top: 2px;
 }
 
 .bob-successor-reason-input {
-  flex: 1 1 auto;
+  grid-area: input;
+  width: 100%;
   min-width: 0;
 }
 
+.bob-successor-reason-recall-host {
+  grid-area: band;
+  min-width: 0;
+}
+
+/* Keeps an open band's border off the field. The host is the band itself when
+   Log Recall attaches without links; otherwise each band is a slot inside. */
+.bob-successor-reason-recall-host.bob-log-recall-band,
+.bob-successor-reason-recall-host .bob-log-recall-band,
+.bob-successor-reason-recall-host .bob-link-band {
+  margin-top: var(--size-4-1);
+}
+
 .bob-successor-reason-hint {
-  flex: 0 0 auto;
+  grid-area: hint;
   color: var(--text-faint);
   font-size: var(--font-ui-smaller);
+  white-space: nowrap;
 }
 
 .bob-successor-row.is-shake {

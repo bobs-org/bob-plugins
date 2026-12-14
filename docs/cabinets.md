@@ -136,9 +136,11 @@ cabinet lists five newest versions first; **Show older (n)** reveals the rest.
 Rows open the read-only version sheet, except a `text not kept` row, which
 opens its reference. The sheet fetches verified Markdown from Bob Prose when
 opened, renders it in Obsidian's reading style, and copies the exact Markdown
-source. The version controls step older and newer with `[` and `]` or their
-visible buttons. Reading-copy chips use the reference note's cached frontmatter
-and open that note when one is available.
+source. **Changes since** and **Changes in** render `bob prose diff` by
+section from that same API; Tab cycles the three views. The version controls
+step older and newer with `[` and `]` or their visible buttons. Reading-copy
+chips use the reference note's cached frontmatter and open that note when one
+is available.
 
 A Chapters header leads with bob's counts, for example
 `4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`, adding

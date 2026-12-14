@@ -1746,6 +1746,9 @@ BobArticlesPlugin.prototype.articleSetupProseApi = function articleSetupProseApi
     printSnapshot(path, versionId) {
       return plugin.articlePrintSnapshot(path, versionId);
     },
+    diffSnapshot(path, options) {
+      return plugin.articleDiffSnapshot(path, options || {});
+    },
     subscribe(fn) {
       if (typeof fn !== "function") return () => {};
       plugin.articleProseListeners.add(fn);
@@ -1855,6 +1858,66 @@ function articleDecodeSnapshotText(stdout, outcome = {}) {
   return { ok: true, text: String(stdout ?? "") };
 }
 
+function articleVaultPath(plugin) {
+  const adapter = plugin && plugin.app && plugin.app.vault && plugin.app.vault.adapter;
+  try {
+    return adapter && typeof adapter.getBasePath === "function"
+      ? adapter.getBasePath()
+      : (adapter && adapter.basePath) || "";
+  } catch (_) {
+    return (adapter && adapter.basePath) || "";
+  }
+}
+
+function articleDecodeDiff(stdout, outcome = {}) {
+  let value;
+  try {
+    value = JSON.parse(String(stdout ?? ""));
+  } catch (_) {
+    const detail = String(outcome.stderr || "").split("\n")[0].trim();
+    return {
+      ok: false,
+      code: outcome.exitCode === 0 ? "bad-json" : "diff-failed",
+      message: detail || "Bob returned invalid JSON.",
+    };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, code: "bad-shape", message: "Bob returned an invalid comparison." };
+  }
+  const refusal = value.error && typeof value.error === "object" && !Array.isArray(value.error)
+    ? value.error
+    : null;
+  if (refusal) {
+    return {
+      ok: false,
+      code: String(refusal.code || "diff-failed"),
+      message: String(refusal.message || "Bob could not compare these versions."),
+    };
+  }
+  if (outcome.exitCode !== 0) {
+    const detail = String(outcome.stderr || "").split("\n")[0].trim();
+    return {
+      ok: false,
+      code: "diff-failed",
+      message: detail || "Bob could not compare these versions.",
+    };
+  }
+  if (value.schema_version !== 1 || value.command !== "prose.diff") {
+    return { ok: false, code: "schema-mismatch", message: "Bob returned an unsupported comparison." };
+  }
+  if (!Array.isArray(value.capabilities) || !value.capabilities.includes("prose_diff_v1")) {
+    return {
+      ok: false,
+      code: "capability-missing",
+      message: "Comparing versions needs a bob that reports prose_diff_v1.",
+    };
+  }
+  if (!Array.isArray(value.sections) || !Array.isArray(value.unchanged)) {
+    return { ok: false, code: "bad-shape", message: "Bob returned an incomplete comparison." };
+  }
+  return { ok: true, report: value };
+}
+
 BobArticlesPlugin.prototype.articlePrintSnapshot = function articlePrintSnapshot(path, versionId) {
   const notePath = typeof path === "string" ? path.trim() : "";
   const id = typeof versionId === "string" ? versionId.trim() : "";
@@ -1862,21 +1925,45 @@ BobArticlesPlugin.prototype.articlePrintSnapshot = function articlePrintSnapshot
     return Promise.resolve({ ok: false, code: "invalid-snapshot", message: "A note and saved version are required." });
   }
   const resolved = articleResolveBobPath(this.settings && this.settings.bobPath);
-  const adapter = this.app && this.app.vault && this.app.vault.adapter;
-  let vaultPath = "";
-  try {
-    vaultPath = adapter && typeof adapter.getBasePath === "function"
-      ? adapter.getBasePath()
-      : (adapter && adapter.basePath) || "";
-  } catch (_) {
-    vaultPath = (adapter && adapter.basePath) || "";
-  }
   return articleSpawnBob(
     resolved.path,
     ["prose", "snapshots", notePath, "--print", id],
     "",
-    vaultPath,
+    articleVaultPath(this),
     { timeout: 10000, decoder: articleDecodeSnapshotText },
+  );
+};
+
+BobArticlesPlugin.prototype.articleDiffSnapshot = function articleDiffSnapshot(path, options = {}) {
+  const notePath = typeof path === "string" ? path.trim() : "";
+  const from = typeof options.from === "string" ? options.from.trim() : "";
+  const to = typeof options.to === "string" ? options.to.trim() : "";
+  const hasStdin = Object.prototype.hasOwnProperty.call(options, "stdin");
+  if (!notePath || !from) {
+    return Promise.resolve({ ok: false, code: "invalid-diff", message: "A note and a saved version are required." });
+  }
+  if (hasStdin && to) {
+    return Promise.resolve({
+      ok: false,
+      code: "invalid-diff",
+      message: "A live buffer cannot be compared with a second saved version.",
+    });
+  }
+  const args = ["prose", "diff", notePath, from];
+  if (to) args.push(to);
+  args.push("-f", "json");
+  let input = "";
+  if (hasStdin) {
+    args.push("-s");
+    input = String(options.stdin ?? "");
+  }
+  const resolved = articleResolveBobPath(this.settings && this.settings.bobPath);
+  return articleSpawnBob(
+    resolved.path,
+    args,
+    input,
+    articleVaultPath(this),
+    { timeout: 10000, decoder: articleDecodeDiff },
   );
 };
 
@@ -2757,6 +2844,8 @@ module.exports.helpers = {
   articleDecodePlan,
   articleDecodeProseConversion,
   articleDecodeSnapshotText,
+  articleDecodeDiff,
+  articleVaultPath,
   articleProseConversionArgs,
   articleProseConversionRefusalText,
   articleProseConversionSummary,

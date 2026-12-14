@@ -66,9 +66,16 @@ row shows its label, date, word count, change from the previous version, and a
 chip with the reading-copy state. A chip opens its reference; a kept-text row
 opens the read-only version sheet. The sheet renders the saved Markdown,
 copies its exact source, and steps between versions with `[` and `]` (or the
-visible Older and Newer buttons). `y`, Copy Markdown, and Esc / `q` / Ctrl+`[`
-are also available. Bob Prose prints the verified text only when the sheet
-opens; painting the cabinet uses cached data and reference metadata.
+visible Older and Newer buttons). **Changes since** compares this version with
+the live buffer (unsaved words included). **Changes in** compares it with the
+version before it. Tab cycles Full text, Changes since, and Changes in.
+Inserts are bold and underlined; deletions are struck through, so the
+comparison stays readable without color. Unchanged sections fold into one
+line. A first version, a neighbour whose text was not kept, a damaged
+neighbour, and a version with no edits each show one plain sentence. `y`,
+Copy Markdown, and Esc / `q` / Ctrl+`[` are also available. Bob Prose prints
+the verified text and runs `bob prose diff` only when those views open;
+painting the cabinet uses cached data and reference metadata.
 
 The card never computes counts, numbers, or stubs and never writes the vault.
 Beats row actions are the exception, as described next.

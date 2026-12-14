@@ -351,6 +351,7 @@
   "241to-plugin-cabinet-snapshots-model.js",
   "241tp-plugin-cabinet-snapshots-cabinet.js",
   "241tq-plugin-cabinet-snapshot-sheet.js",
+  "241tr-plugin-cabinet-snapshot-changes.js",
   "241u-plugin-album-header-model.js",
   "241w-plugin-album-schema-model.js",
   "241wg-plugin-album-schema-prose-model.js",

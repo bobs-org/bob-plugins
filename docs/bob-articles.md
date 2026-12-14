@@ -19,7 +19,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.6.2 |
+| Version | 0.6.3 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -126,6 +126,13 @@ newer request, or when no open Markdown view still shows that prose note.
 The plugin triggers workspace event `bob-articles:prose-api-changed` after its
 API is installed on load and after `api.prose` is removed on unload. The API
 namespace stays version 1.
+
+`printSnapshot(path, versionId)` asks Bob for that version's verified Markdown
+and returns `{ ok, text }` or a typed failure. `diffSnapshot(path, options)`
+runs `bob prose diff -f json` for the Changes views: `options.from` is the
+saved version, `options.to` is another saved version, and `options.stdin`
+sends the live buffer with `--stdin` so unsaved words count. `--stdin` cannot
+be combined with `to`. Both methods spawn Bob only when called.
 
 `subscribe(fn)` calls `fn(path)` after each remembered plan or forgotten path
 and returns an unsubscribe function. Read the snapshot again inside the callback.

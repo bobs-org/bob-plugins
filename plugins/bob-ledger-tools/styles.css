@@ -19061,12 +19061,50 @@ button.bob-prose-snapshot-sheet-chip { cursor: pointer; }
   white-space: normal;
 }
 .bob-prose-snapshot-sheet-controls button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.bob-prose-snapshot-sheet-controls button.is-active { border-color: var(--interactive-accent); color: var(--text-normal); }
+.bob-prose-snapshot-sheet-controls button.is-active {
+  border-color: var(--interactive-accent);
+  border-width: 2px;
+  color: var(--text-normal);
+  font-weight: 700;
+}
 .bob-prose-snapshot-sheet-status { min-height: 1.2em; margin: 0; color: var(--text-muted); }
 .bob-prose-snapshot-sheet-body { min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .bob-prose-snapshot-sheet-body > :first-child { margin-top: 0; }
 .bob-prose-snapshot-sheet-body > :last-child { margin-bottom: 0; }
 .bob-prose-snapshot-source { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bob-prose-snapshot-diff { display: grid; gap: 1em; min-width: 0; }
+.bob-prose-snapshot-diff-section { min-width: 0; }
+.bob-prose-snapshot-diff-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35em 0.9em;
+  margin: 0 0 0.35em;
+}
+.bob-prose-snapshot-diff-title { margin: 0; font-size: 1em; font-weight: 600; }
+.bob-prose-snapshot-diff-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35em 0.75em;
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+.bob-prose-snapshot-diff-runs { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bob-prose-snapshot-diff-del {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  color: var(--text-muted);
+}
+.bob-prose-snapshot-diff-ins {
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.12em;
+  color: var(--text-normal);
+}
+.bob-prose-snapshot-diff-unchanged,
+.bob-prose-snapshot-diff-empty { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 @container bob-prose-snapshots (max-width: 30rem) {
   .bob-prose-snapshot-row { flex-wrap: wrap; gap: 0.15em 0.45em; }
   .bob-prose-snapshot-row-main { flex-basis: 100%; }
@@ -19084,6 +19122,9 @@ button.bob-prose-snapshot-sheet-chip { cursor: pointer; }
   .bob-prose-snapshot-row-chip:focus-visible,
   .bob-prose-snapshot-show-older:focus-visible,
   .bob-prose-snapshot-sheet-controls button:focus-visible { outline-color: Highlight; }
+  .bob-prose-snapshot-sheet-controls button.is-active { border: 2px solid ButtonText; font-weight: 700; }
+  .bob-prose-snapshot-diff-del { text-decoration: line-through; }
+  .bob-prose-snapshot-diff-ins { font-weight: 700; text-decoration: underline; }
 }
 /* Prose Snapshots cabinet and sheet: end. */
 

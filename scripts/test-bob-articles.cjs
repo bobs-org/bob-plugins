@@ -206,6 +206,95 @@ test("api.prose exposes Bob's verified saved-text reader", async () => {
   assert.deepEqual(result, { ok: true, text: "# Exact\r\n\r\nSaved bytes.\r\n" });
 });
 
+test("api.prose.diffSnapshot sends stdin for Changes since and versions for Changes in", async () => {
+  const plugin = new BobArticlesPlugin({}, {});
+  plugin.articleSetupProseApi();
+  const calls = [];
+  plugin.articleDiffSnapshot = async (...args) => {
+    calls.push(args);
+    return { ok: true, report: { command: "prose.diff" } };
+  };
+  const since = await plugin.api.prose.diffSnapshot("post.md", { from: "v2", stdin: "unsaved words" });
+  const inside = await plugin.api.prose.diffSnapshot("post.md", { from: "v1", to: "v2" });
+  assert.deepEqual(calls, [
+    ["post.md", { from: "v2", stdin: "unsaved words" }],
+    ["post.md", { from: "v1", to: "v2" }],
+  ]);
+  assert.equal(since.ok, true);
+  assert.equal(inside.ok, true);
+});
+
+test("articleDecodeDiff accepts prose_diff_v1 reports and typed refusals", () => {
+  const report = {
+    schema_version: 1,
+    command: "prose.diff",
+    capabilities: ["prose_diff_v1"],
+    sections: [{ state: "changed", title: "Memory", words: { inserted: 1, deleted: 1 }, runs: [] }],
+    unchanged: ["Opening"],
+  };
+  assert.deepEqual(helpers.articleDecodeDiff(JSON.stringify(report), { exitCode: 0 }), { ok: true, report });
+  const refused = helpers.articleDecodeDiff(JSON.stringify({
+    schema_version: 1,
+    command: "prose.diff",
+    capabilities: ["prose_diff_v1"],
+    error: { code: "text-unavailable", message: "v1 cannot be compared (text not kept)" },
+  }), { exitCode: 2 });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "text-unavailable");
+  assert.match(refused.message, /text not kept/);
+});
+
+test("articleDiffSnapshot refuses a missing version and stdin combined with to", async () => {
+  const plugin = new BobArticlesPlugin({}, {});
+  plugin.settings = {};
+  const missing = await plugin.articleDiffSnapshot("post.md", {});
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, "invalid-diff");
+  const combined = await plugin.articleDiffSnapshot("post.md", { from: "v1", to: "v2", stdin: "live" });
+  assert.equal(combined.ok, false);
+  assert.equal(combined.code, "invalid-diff");
+});
+
+test("bob prose diff JSON decoding receives stdin and preserves the report", async () => {
+  const report = {
+    schema_version: 1,
+    command: "prose.diff",
+    capabilities: ["prose_diff_v1"],
+    sections: [],
+    unchanged: ["Body"],
+  };
+  const argsSeen = [];
+  const stdinChunks = [];
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.stdin = {
+    on() {},
+    end(chunk) {
+      stdinChunks.push(String(chunk));
+      setImmediate(() => {
+        child.stdout.emit("data", Buffer.from(JSON.stringify(report), "utf8"));
+        child.emit("close", 0);
+      });
+    },
+  };
+  child.kill = () => {};
+  const result = await helpers.articleSpawnBob(
+    "bob",
+    ["prose", "diff", "post.md", "v2", "-f", "json", "-s"],
+    "unsaved 🧠\n",
+    "/vault",
+    {
+      childProcess: { spawn(binary, args, options) { argsSeen.push([binary, args, options.env.BOB_DIR]); return child; } },
+      decoder: helpers.articleDecodeDiff,
+    },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.report.command, "prose.diff");
+  assert.deepEqual(stdinChunks, ["unsaved 🧠\n"]);
+  assert.deepEqual(argsSeen, [["bob", ["prose", "diff", "post.md", "v2", "-f", "json", "-s"], "/vault"]]);
+});
+
 test("Bob process decoding receives the exit status and preserves printed Markdown", async () => {
   const markdown = "# Exact\r\n\r\nSaved bytes: 🧠\r\n";
   const argsSeen = [];

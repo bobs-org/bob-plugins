@@ -21,6 +21,8 @@ module.exports.helpers = {
   articleDecodePlan,
   articleDecodeProseConversion,
   articleDecodeSnapshotText,
+  articleDecodeDiff,
+  articleVaultPath,
   articleProseConversionArgs,
   articleProseConversionRefusalText,
   articleProseConversionSummary,

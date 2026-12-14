@@ -212,6 +212,12 @@ BobArticlesPlugin.prototype.articleSetupProseApi = function articleSetupProseApi
     diffSnapshot(path, options) {
       return plugin.articleDiffSnapshot(path, options || {});
     },
+    snapshotPreview: (path, options) => plugin.articleSnapshotPreview(path, options),
+    snapshotWrite: (path, options) => plugin.articleSnapshotWrite(path, options),
+    snapshotBusy: (path) => plugin.articleSnapshotBusy(path),
+    snapshotPrinting: (path) => plugin.articleSnapshotPrinting(path),
+    snapshotAvailable: () => plugin.articleSnapshotAvailable(),
+    snapshotRefresh: (path) => plugin.articleSnapshotRefreshPlan(path),
     subscribe(fn) {
       if (typeof fn !== "function") return () => {};
       plugin.articleProseListeners.add(fn);

@@ -4,7 +4,8 @@ const CABINET_SNAPSHOTS_DIFF_VIEWS = Object.freeze(["full", "since", "in"]);
 const CABINET_SNAPSHOTS_DIFF_STATES = Object.freeze([
   "unchanged", "changed", "added", "deleted", "moved", "renamed", "split",
 ]);
-const CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT = 96;
+const CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT = 120;
+const CABINET_SNAPSHOTS_DIFF_CONTEXT = 48;
 
 function cabinetSnapshotsPreviousVersion(data, version) {
   if (!data || !version) return null;
@@ -107,13 +108,27 @@ function cabinetSnapshotsDiffExtra(section) {
   return "";
 }
 
+// Unchanged text is only context: keep whole words on the side that touches a
+// change, and fold the rest.
 function cabinetSnapshotsDiffRunText(run, index, runs) {
-  if (run.tag !== "equal") return run.text;
-  const text = run.text;
-  if (text.length <= CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT) return text;
-  if (index === 0) return `…${text.slice(-48)}`;
-  if (index === runs.length - 1) return `${text.slice(0, 48)}…`;
-  return " … ";
+  let text = run.text;
+  if (index === 0) text = text.replace(/^\s+/, "");
+  if (run.tag === "delete" && runs[index + 1]?.tag === "insert") text = text.replace(/\s+$/, "");
+  if (index === runs.length - 1) text = text.replace(/\s+$/, "");
+  if (run.tag !== "equal" || text.length <= CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT) return text;
+  const head = text.slice(0, CABINET_SNAPSHOTS_DIFF_CONTEXT).replace(/\S+$/, "").trimEnd();
+  const tail = text.slice(-CABINET_SNAPSHOTS_DIFF_CONTEXT).replace(/^\S+/, "").trimStart();
+  if (index === 0) return `… ${tail}`;
+  if (index === runs.length - 1) return `${head} …`;
+  return `${head} … ${tail}`;
+}
+
+// bob's runs start with the section's heading, which is already shown above.
+function cabinetSnapshotsDiffBody(section) {
+  const [first, ...rest] = section.runs;
+  const heading = section.title.replace(/^\d+(?:\.\d+)*\.?\s+/, "");
+  if (first?.tag !== "equal" || !heading || !first.text.trimStart().startsWith(`${heading}\n`)) return section.runs;
+  return [{ tag: "equal", text: first.text.trimStart().slice(heading.length) }, ...rest];
 }
 
 function cabinetSnapshotsDiffCounts(section) {
@@ -146,7 +161,8 @@ function cabinetSnapshotsRenderDiffSection(doc, section) {
   const article = cabinetSnapshotsSheetEl(doc, "article", "bob-prose-snapshot-diff-section");
   article.setAttribute("data-snapshot-diff-state", section.state);
   const heading = cabinetSnapshotsSheetEl(doc, "header", "bob-prose-snapshot-diff-heading");
-  const title = section.title ? `## ${section.title}` : section.state;
+  // "Opening" is bob's name for the text above the first heading.
+  const title = !section.title ? section.state : section.title === "Opening" ? section.title : `## ${section.title}`;
   heading.appendChild(cabinetSnapshotsSheetEl(doc, "h3", "bob-prose-snapshot-diff-title", title));
   const meta = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-diff-meta");
   const extra = cabinetSnapshotsDiffExtra(section);
@@ -154,8 +170,13 @@ function cabinetSnapshotsRenderDiffSection(doc, section) {
   meta.appendChild(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-diff-counts", cabinetSnapshotsDiffCounts(section)));
   heading.appendChild(meta);
   article.appendChild(heading);
-  if (!["added", "deleted"].includes(section.state) && section.runs.length) {
-    cabinetSnapshotsRenderDiffRuns(doc, article, section.runs);
+  if (["added", "deleted"].includes(section.state)) {
+    // The whole section is the change, so its label and rule mark it once.
+    // Its first line is the heading, already shown above.
+    const text = section.runs.map((run) => run.text).join("").replace(/^\s*[^\n]*\n?/, "").trim();
+    if (text) article.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-prose-snapshot-diff-runs", text));
+  } else if (section.runs.length) {
+    cabinetSnapshotsRenderDiffRuns(doc, article, cabinetSnapshotsDiffBody(section));
   }
   return article;
 }

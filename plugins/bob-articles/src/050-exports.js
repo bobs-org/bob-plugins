@@ -63,5 +63,6 @@ module.exports.helpers = {
   proseSnapshotDecodeCliJson,
   proseSnapshotKeptFromStderr,
   proseSnapshotSha256Hex,
-  proseSnapshotToastForWrite,
+  proseSnapshotSameText,
+  articleSnapshotSpawnCapture,
 };

@@ -1,0 +1,425 @@
+{
+ "reports": {
+  "preview-bad-parent": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--bca4f3ad0e54",
+    "ordinal": 2,
+    "created": false,
+    "unchanged": true,
+    "captured": "2026-12-14T07:31:19-0500",
+    "sha256": "bca4f3ad0e54bfa02347fb199c334d63b8d3d32eedb374d07d16273472f84abf",
+    "words": 12,
+    "words_delta": 4,
+    "label": "before the rewrite",
+    "previous": {
+     "id": "2026-12-14_0731--8350499d3f57",
+     "ordinal": 1,
+     "captured": "2026-12-14T07:31:10-0500"
+    }
+   },
+   "reading": {
+    "state": "failed",
+    "ref": null,
+    "task": null,
+    "error": {
+     "code": "invalid_parent",
+     "message": "no area or project named 'nope'\nhint: run 'bob capture-targets' to list routable notes"
+    }
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  },
+  "preview-changed": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": null,
+    "ordinal": 2,
+    "created": false,
+    "unchanged": false,
+    "captured": null,
+    "sha256": "bca4f3ad0e54bfa02347fb199c334d63b8d3d32eedb374d07d16273472f84abf",
+    "words": 12,
+    "words_delta": 4,
+    "label": null,
+    "previous": {
+     "id": "2026-12-14_0731--8350499d3f57",
+     "ordinal": 1,
+     "captured": "2026-12-14T07:31:10-0500"
+    }
+   },
+   "reading": {
+    "state": "would_file",
+    "ref": null,
+    "task": {
+     "block_id": null,
+     "note": "blog.md"
+    },
+    "error": null
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  },
+  "preview-first": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": null,
+    "ordinal": 1,
+    "created": false,
+    "unchanged": false,
+    "captured": null,
+    "sha256": "8350499d3f57ad9051706c9895e4231e9fa526980eaff152e80034577da6fcbf",
+    "words": 8,
+    "words_delta": null,
+    "label": null,
+    "previous": null
+   },
+   "reading": {
+    "state": "would_file",
+    "ref": null,
+    "task": {
+     "block_id": null,
+     "note": "blog.md"
+    },
+    "error": null
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  },
+  "preview-parent": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--bca4f3ad0e54",
+    "ordinal": 2,
+    "created": false,
+    "unchanged": true,
+    "captured": "2026-12-14T07:31:19-0500",
+    "sha256": "bca4f3ad0e54bfa02347fb199c334d63b8d3d32eedb374d07d16273472f84abf",
+    "words": 12,
+    "words_delta": 4,
+    "label": "before the rewrite",
+    "previous": {
+     "id": "2026-12-14_0731--8350499d3f57",
+     "ordinal": 1,
+     "captured": "2026-12-14T07:31:10-0500"
+    }
+   },
+   "reading": {
+    "state": "would_file",
+    "ref": null,
+    "task": {
+     "block_id": null,
+     "note": "draft.md"
+    },
+    "error": null
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  },
+  "preview-unchanged-copy": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--8350499d3f57",
+    "ordinal": 1,
+    "created": false,
+    "unchanged": true,
+    "captured": "2026-12-14T07:31:10-0500",
+    "sha256": "8350499d3f57ad9051706c9895e4231e9fa526980eaff152e80034577da6fcbf",
+    "words": 8,
+    "words_delta": null,
+    "label": "first",
+    "previous": null
+   },
+   "reading": {
+    "state": "exists",
+    "ref": "ref/notes/post_261214.md",
+    "task": null,
+    "error": null
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  },
+  "preview-unchanged-no-copy": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--8350499d3f57",
+    "ordinal": 1,
+    "created": false,
+    "unchanged": true,
+    "captured": "2026-12-14T07:31:10-0500",
+    "sha256": "8350499d3f57ad9051706c9895e4231e9fa526980eaff152e80034577da6fcbf",
+    "words": 8,
+    "words_delta": null,
+    "label": "first",
+    "previous": null
+   },
+   "reading": {
+    "state": "would_file",
+    "ref": null,
+    "task": {
+     "block_id": null,
+     "note": "blog.md"
+    },
+    "error": null
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  },
+  "refused-expect": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": null,
+   "reading": null,
+   "sync": "none",
+   "warnings": [],
+   "error": {
+    "code": "stale-text",
+    "message": "post.md on disk isn't the expected text (it is bca4f3ad0e54, expected 000000000000); save the note and try again"
+   }
+  },
+  "write-failed": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": true,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--8350499d3f57",
+    "ordinal": 1,
+    "created": true,
+    "unchanged": false,
+    "captured": "2026-12-14T07:31:10-0500",
+    "sha256": "8350499d3f57ad9051706c9895e4231e9fa526980eaff152e80034577da6fcbf",
+    "words": 8,
+    "words_delta": null,
+    "label": "first",
+    "previous": null
+   },
+   "reading": {
+    "state": "failed",
+    "ref": null,
+    "task": null,
+    "error": {
+     "code": "reading_copy_failed",
+     "message": "run xelatex command /nonexistent/xelatex: No such file or directory (os error 2)"
+    }
+   },
+   "sync": "committed",
+   "warnings": [],
+   "error": null
+  },
+  "write-filed": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--8350499d3f57",
+    "ordinal": 1,
+    "created": false,
+    "unchanged": false,
+    "captured": "2026-12-14T07:31:10-0500",
+    "sha256": "8350499d3f57ad9051706c9895e4231e9fa526980eaff152e80034577da6fcbf",
+    "words": 8,
+    "words_delta": null,
+    "label": "first",
+    "previous": null
+   },
+   "reading": {
+    "state": "filed",
+    "ref": "ref/notes/post_261214.md",
+    "task": {
+     "block_id": "ref-post-261214",
+     "note": "blog.md"
+    },
+    "error": null
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  },
+  "write-markdown": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": true,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--bca4f3ad0e54",
+    "ordinal": 2,
+    "created": true,
+    "unchanged": false,
+    "captured": "2026-12-14T07:31:19-0500",
+    "sha256": "bca4f3ad0e54bfa02347fb199c334d63b8d3d32eedb374d07d16273472f84abf",
+    "words": 12,
+    "words_delta": 4,
+    "label": "before the rewrite",
+    "previous": {
+     "id": "2026-12-14_0731--8350499d3f57",
+     "ordinal": 1,
+     "captured": "2026-12-14T07:31:10-0500"
+    }
+   },
+   "reading": {
+    "state": "skipped",
+    "ref": null,
+    "task": null,
+    "error": null
+   },
+   "sync": "committed",
+   "warnings": [],
+   "error": null
+  },
+  "write-unchanged": {
+   "schema_version": 1,
+   "command": "prose.snapshot",
+   "written": false,
+   "note": "post.md",
+   "version": {
+    "id": "2026-12-14_0731--bca4f3ad0e54",
+    "ordinal": 2,
+    "created": false,
+    "unchanged": true,
+    "captured": "2026-12-14T07:31:19-0500",
+    "sha256": "bca4f3ad0e54bfa02347fb199c334d63b8d3d32eedb374d07d16273472f84abf",
+    "words": 12,
+    "words_delta": 4,
+    "label": "before the rewrite",
+    "previous": {
+     "id": "2026-12-14_0731--8350499d3f57",
+     "ordinal": 1,
+     "captured": "2026-12-14T07:31:10-0500"
+    }
+   },
+   "reading": {
+    "state": "skipped",
+    "ref": null,
+    "task": null,
+    "error": null
+   },
+   "sync": "none",
+   "warnings": [],
+   "error": null
+  }
+ },
+ "plan": {
+  "schema_version": 1,
+  "capabilities": [
+   "prose_diff_v1",
+   "prose_snapshots_v1",
+   "prose_snapshot_write_v1"
+  ],
+  "notes": [
+   {
+    "path": "post.md",
+    "status": "unchanged",
+    "reason": null,
+    "sha256": "bca4f3ad0e54bfa02347fb199c334d63b8d3d32eedb374d07d16273472f84abf",
+    "edits": [],
+    "changes": {
+     "numbered": 0,
+     "renumbered": 0,
+     "unnumbered": 0,
+     "promoted": 0,
+     "setext": 0,
+     "links": 0,
+     "layout": 0
+    },
+    "replaced": [],
+    "notice": "Prose note formatted",
+    "findings": [],
+    "outline": {
+     "title": "Why I Built It",
+     "summary": "Scratch post.",
+     "numbering": true,
+     "words": 12,
+     "snapshots": {
+      "versions": [
+       {
+        "id": "2026-12-14_0731--8350499d3f57",
+        "ordinal": 1,
+        "captured": "2026-12-14T07:31:10-0500",
+        "label": "first",
+        "words": 8,
+        "mode": "reading",
+        "text": "kept",
+        "readings": [
+         {
+          "path": "ref/notes/post_261214.md"
+         }
+        ]
+       },
+       {
+        "id": "2026-12-14_0731--bca4f3ad0e54",
+        "ordinal": 2,
+        "captured": "2026-12-14T07:31:19-0500",
+        "label": "before the rewrite",
+        "words": 12,
+        "words_delta": 4,
+        "mode": "markdown_only",
+        "text": "kept",
+        "readings": []
+       }
+      ],
+      "live": {
+       "changed": false,
+       "words_delta": 0
+      }
+     },
+     "preamble": {
+      "line": 9,
+      "words": 7
+     },
+     "sections": [
+      {
+       "number": "1.",
+       "written": "1.",
+       "stale": false,
+       "depth": 1,
+       "level": 2,
+       "title": "Intro",
+       "line": 11,
+       "end_line": 13,
+       "output_line": 11,
+       "words": 2,
+       "stub": false,
+       "summary": null
+      }
+     ]
+    },
+    "inbound": []
+   }
+  ],
+  "summary": {
+   "articles": 1,
+   "changed": 0,
+   "unchanged": 1,
+   "skipped": 0,
+   "errors": 0
+  }
+ }
+}

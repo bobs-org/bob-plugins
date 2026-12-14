@@ -1,7 +1,11 @@
-// Prose Snapshot write service (Bob Prose). One serialized request per note,
-// buffer saves owned here, stderr `version_kept` streamed early, cached plan
-// refreshed when done. A lost result never guesses: the next paint rereads
-// history from bob.
+// Prose Snapshot write service (Bob Prose). It owns the buffer save, proves the
+// disk holds that text before bob reads it, runs one write at a time per note,
+// and passes on bob's early `version_kept` line. Work outlives the sheet that
+// started it. A lost result never guesses: the plan is reread from bob.
+const ARTICLE_SNAPSHOT_CAPABILITY = "prose_snapshot_write_v1";
+const ARTICLE_SNAPSHOT_PREVIEW_TIMEOUT_MS = 60000;
+const ARTICLE_SNAPSHOT_WRITE_TIMEOUT_MS = 300000;
+
 function proseSnapshotCleanPath(value) {
   if (typeof value !== "string") return "";
   const path = value.replace(/\\/g, "/").replace(/^\.\//, "").trim();
@@ -47,6 +51,8 @@ function proseSnapshotWriteArgs(notePath, options = {}) {
   return args;
 }
 
+// bob exits 2 when it refused and kept nothing, and 1 when the text was kept but
+// its reading copy wasn't made. Only the first is a failure of the request.
 function proseSnapshotDecodeCliJson(stdout, outcome = {}) {
   const exitCode = Number.isFinite(outcome.exitCode) ? outcome.exitCode : null;
   const stderr = String(outcome.stderr || "");
@@ -54,11 +60,22 @@ function proseSnapshotDecodeCliJson(stdout, outcome = {}) {
   try {
     value = JSON.parse(String(stdout || ""));
   } catch (_) {
-    const detail = stderr.split("\n").map((line) => line.trim()).filter(Boolean)[0] || "";
+    const detail = stderr.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("{"))[0] || "";
     return { ok: false, code: "bad-json", message: detail || "bob returned invalid snapshot JSON." };
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { ok: false, code: "bad-shape", message: "bob returned an invalid snapshot result." };
+  }
+  const version = value.version && typeof value.version === "object" ? value.version : null;
+  if (!version) {
+    const error = value.error && typeof value.error === "object" ? value.error : {};
+    return {
+      ok: false,
+      code: String(error.code || "refused"),
+      message: String(error.message || "bob kept nothing and gave no reason."),
+      json: value,
+      exitCode,
+    };
   }
   return { ok: true, json: value, exitCode };
 }
@@ -76,32 +93,28 @@ function proseSnapshotKeptFromStderr(stderr) {
   return events.length ? events[events.length - 1] : null;
 }
 
-function proseSnapshotSha256Hex(text) {
+function proseSnapshotSha256Hex(value) {
   try {
     const crypto = require("crypto");
     if (crypto && typeof crypto.createHash === "function") {
-      return crypto.createHash("sha256").update(String(text ?? ""), "utf8").digest("hex");
+      const hash = crypto.createHash("sha256");
+      if (value && typeof value === "object") hash.update(Buffer.from(value));
+      else hash.update(String(value ?? ""), "utf8");
+      return hash.digest("hex");
     }
   } catch (_) {}
   return "";
 }
 
-function proseSnapshotToastForWrite(result) {
-  const json = result && result.json ? result.json : null;
-  const version = json && json.version ? json.version : null;
-  const label = version && Number.isInteger(version.ordinal) ? `v${version.ordinal}` : "version";
-  if (!result || result.ok !== true) {
-    return { kind: "kept-failed", text: `${label} kept · reading copy failed` };
+// Obsidian's editor drops a BOM and turns CRLF into LF. Neither is a difference
+// in the note's text; anything else is.
+function proseSnapshotSameText(bytes, text) {
+  try {
+    const plain = (value) => String(value).replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    return plain(Buffer.from(bytes).toString("utf8")) === plain(text);
+  } catch (_) {
+    return false;
   }
-  const state = json && json.reading ? json.reading.state : "";
-  if (json && json.written === false) {
-    return { kind: "unchanged", text: `Unchanged since ${label}.` };
-  }
-  if (state === "filed") return { kind: "ready", text: `${label} ready to read` };
-  if (state === "queued" || state === "waiting") return { kind: "waiting", text: `${label} kept · waiting to file` };
-  if (state === "failed") return { kind: "kept-failed", text: `${label} kept · reading copy failed` };
-  if (state === "skipped") return { kind: "kept", text: `${label} kept` };
-  return { kind: "kept", text: `${label} kept` };
 }
 
 BobArticlesPlugin.prototype.articleSnapshotVaultPath = function articleSnapshotVaultPath() {
@@ -114,39 +127,53 @@ BobArticlesPlugin.prototype.articleSnapshotVaultPath = function articleSnapshotV
   }
 };
 
-BobArticlesPlugin.prototype.articleSnapshotQueueFor = function articleSnapshotQueueFor(path) {
-  if (!(this.articleSnapshotQueues instanceof Map)) this.articleSnapshotQueues = new Map();
-  const key = proseSnapshotCleanPath(path);
-  if (!this.articleSnapshotQueues.has(key)) this.articleSnapshotQueues.set(key, Promise.resolve());
-  return key;
-};
-
-BobArticlesPlugin.prototype.articleSnapshotSaveView = async function articleSnapshotSaveView(path) {
+// Saves the note's open editor and proves the file now holds its text. Returns
+// the exact file bytes' hash, which bob checks again before it keeps anything.
+BobArticlesPlugin.prototype.articleSnapshotCapture = async function articleSnapshotCapture(path) {
   const notePath = proseSnapshotCleanPath(path);
   if (!notePath) return { ok: false, code: "bad-note", message: "A prose note is required." };
+  const adapter = this.app && this.app.vault && this.app.vault.adapter;
+  if (!adapter || typeof adapter.readBinary !== "function") {
+    return { ok: false, code: "read-failed", message: "Could not read the saved note. Nothing was kept." };
+  }
   let view = null;
   try {
     view = typeof this.articleViewForPath === "function" ? this.articleViewForPath(notePath) : null;
   } catch (_) {
     view = null;
   }
-  if (!view) {
+  const bufferText = () => (view && view.editor && typeof view.editor.getValue === "function" ? view.editor.getValue() : null);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (view && typeof view.save === "function") {
+      try {
+        await view.save();
+      } catch (_) {
+        return { ok: false, code: "save-failed", message: "Could not save the note. Nothing was kept." };
+      }
+    }
+    let bytes = null;
     try {
-      const active = typeof this.articleActiveMarkdownView === "function" ? this.articleActiveMarkdownView() : null;
-      if (active && active.file && active.file.path === notePath) view = active;
-    } catch (_) {}
+      bytes = await adapter.readBinary(notePath);
+    } catch (_) {
+      return { ok: false, code: "read-failed", message: "Could not read the saved note. Nothing was kept." };
+    }
+    const text = bufferText();
+    if (text === null || proseSnapshotSameText(bytes, text)) {
+      const sha256 = proseSnapshotSha256Hex(bytes);
+      if (!sha256) return { ok: false, code: "hash-failed", message: "Could not check the saved note. Nothing was kept." };
+      return { ok: true, sha256 };
+    }
   }
-  if (!view || typeof view.save !== "function") return { ok: true, saved: false, view: null };
-  try {
-    await view.save();
-  } catch (error) {
-    return { ok: false, code: "save-failed", message: "Could not save the note before the snapshot." };
-  }
-  return { ok: true, saved: true, view };
+  return {
+    ok: false,
+    code: "not-saved",
+    message: "The file on disk isn't the text in the editor. Save the note, then try again. Nothing was kept.",
+  };
 };
 
 function articleSnapshotSpawnCapture(binary, args, vaultPath, options = {}) {
-  const timeoutMs = Number.isFinite(options.timeout) && options.timeout > 0 ? options.timeout : 120000;
+  const timeoutMs = Number.isFinite(options.timeout) && options.timeout > 0 ? options.timeout : ARTICLE_SNAPSHOT_WRITE_TIMEOUT_MS;
+  let onKept = typeof options.onKept === "function" ? options.onKept : null;
   return new Promise((resolve) => {
     let childProcess = options.childProcess || null;
     if (!childProcess) {
@@ -189,20 +216,23 @@ function articleSnapshotSpawnCapture(binary, args, vaultPath, options = {}) {
       try {
         child.kill();
       } catch (_) {}
-      finish({ ok: false, code: "timeout", message: `bob timed out after ${Math.round(timeoutMs / 1000)} s.` });
+      finish({
+        ok: false,
+        code: "timeout",
+        message: `bob timed out after ${Math.round(timeoutMs / 1000)} s.`,
+        kept: proseSnapshotKeptFromStderr(stderr),
+      });
     }, timeoutMs);
     child.stdout.on("data", (chunk) => {
       stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8"));
     });
     child.stderr.on("data", (chunk) => {
       stderr += String(chunk);
-      const kept = proseSnapshotKeptFromStderr(stderr);
-      if (kept && typeof options.onKept === "function") {
-        try {
-          options.onKept(kept, stderr);
-        } catch (_) {}
-        options.onKept = null;
-      }
+      const kept = onKept ? proseSnapshotKeptFromStderr(stderr) : null;
+      if (!kept) return;
+      const notify = onKept;
+      onKept = null;
+      try { notify(kept); } catch (_) {}
     });
     child.on("error", (error) => {
       finish({ ok: false, code: "spawn-error", message: String((error && error.message) || error) });
@@ -226,32 +256,30 @@ function articleSnapshotSpawnCapture(binary, args, vaultPath, options = {}) {
   });
 }
 
+// Reread the note's plan, and so its history, from bob. Only an open note has
+// one; a closed note gets a fresh plan when it opens.
 BobArticlesPlugin.prototype.articleSnapshotRefreshPlan = async function articleSnapshotRefreshPlan(path) {
   const notePath = proseSnapshotCleanPath(path);
-  if (!notePath) return false;
+  if (!notePath || this.articleProseUnloaded === true) return false;
   try {
-    if (typeof this.articleRefreshOutlineFromBuffer === "function") {
-      const view = typeof this.articleViewForPath === "function" ? this.articleViewForPath(notePath) : null;
-      const target = view || (typeof this.articleActiveMarkdownView === "function" ? this.articleActiveMarkdownView() : null);
-      if (target && target.file && target.file.path === notePath && target.editor) {
-        await this.articleRefreshOutlineFromBuffer(notePath, target);
-        return true;
-      }
-    }
-  } catch (_) {}
-  return false;
+    const view = typeof this.articleViewForPath === "function" ? this.articleViewForPath(notePath) : null;
+    if (!view || !view.editor || typeof this.articleRefreshOutlineFromBuffer !== "function") return false;
+    await this.articleRefreshOutlineFromBuffer(notePath, view);
+    return true;
+  } catch (_) {
+    return false;
+  }
 };
 
 BobArticlesPlugin.prototype.articleSnapshotRunSerialized = function articleSnapshotRunSerialized(path, runner) {
-  const key = this.articleSnapshotQueueFor(path);
+  if (!(this.articleSnapshotQueues instanceof Map)) this.articleSnapshotQueues = new Map();
   const queues = this.articleSnapshotQueues;
-  const previous = queues.get(key) || Promise.resolve();
-  let release = null;
-  const current = previous.then(() => runner()).finally(() => {
-    if (queues.get(key) === current) queues.delete(key);
-    if (typeof release === "function") release();
+  const previous = queues.get(path) || Promise.resolve();
+  const current = previous.then(() => runner());
+  const settled = current.catch(() => {}).then(() => {
+    if (queues.get(path) === settled) queues.delete(path);
   });
-  queues.set(key, current.catch(() => {}));
+  queues.set(path, settled);
   return current;
 };
 
@@ -260,112 +288,95 @@ BobArticlesPlugin.prototype.articleSnapshotBusy = function articleSnapshotBusy(p
   return Boolean(key && this.articleSnapshotQueues && this.articleSnapshotQueues.has(key));
 };
 
-BobArticlesPlugin.prototype.articleSnapshotPreview = function articleSnapshotPreview(path, options = {}) {
+// The versions whose reading copy is being made right now, by id.
+BobArticlesPlugin.prototype.articleSnapshotPrinting = function articleSnapshotPrinting(path) {
+  const ids = this.articleSnapshotPrintingIds && this.articleSnapshotPrintingIds.get(proseSnapshotCleanPath(path));
+  return ids ? [...ids.keys()] : [];
+};
+
+// Marks one version as printing and returns its release. A later print of the
+// same version takes the mark over, so an old release can't clear it.
+BobArticlesPlugin.prototype.articleSnapshotHoldPrinting = function articleSnapshotHoldPrinting(path, versionId) {
+  if (!(this.articleSnapshotPrintingIds instanceof Map)) this.articleSnapshotPrintingIds = new Map();
+  const marks = this.articleSnapshotPrintingIds;
+  const ids = marks.get(path) || new Map();
+  const token = {};
+  ids.set(versionId, token);
+  marks.set(path, ids);
+  this.articleProseNotify(path);
+  return () => {
+    if (ids.get(versionId) !== token) return;
+    ids.delete(versionId);
+    if (!ids.size && marks.get(path) === ids) marks.delete(path);
+    this.articleProseNotify(path);
+  };
+};
+
+// `null` until bob has described itself in a plan report.
+BobArticlesPlugin.prototype.articleSnapshotAvailable = function articleSnapshotAvailable() {
+  const capabilities = this.articleBobCapabilities;
+  return Array.isArray(capabilities) ? capabilities.includes(ARTICLE_SNAPSHOT_CAPABILITY) : null;
+};
+
+BobArticlesPlugin.prototype.articleSnapshotPreview = async function articleSnapshotPreview(path, options = {}) {
   const notePath = proseSnapshotCleanPath(path);
-  if (!notePath) return Promise.resolve({ ok: false, code: "bad-note", message: "A prose note is required." });
+  if (!notePath) return { ok: false, code: "bad-note", message: "A prose note is required." };
   const label = proseSnapshotLabelValid(options.label);
-  if (!label.ok) return Promise.resolve(label);
-  const parent = typeof options.parent === "string" ? options.parent.trim() : "";
-  return this.articleSnapshotRunSerialized(notePath, async () => {
-    const saved = await this.articleSnapshotSaveView(notePath);
-    if (!saved.ok) return saved;
-    const resolved = articleResolveBobPath(this.settings && this.settings.bobPath);
-    const vaultPath = this.articleSnapshotVaultPath();
-    const args = proseSnapshotPreviewArgs(notePath, { label: label.label, markdownOnly: options.markdownOnly === true, parent });
-    const result = await articleSnapshotSpawnCapture(resolved.path, args, vaultPath, { timeout: 60000 });
-    return result;
+  if (!label.ok) return label;
+  const captured = await this.articleSnapshotCapture(notePath);
+  if (!captured.ok) return captured;
+  const resolved = articleResolveBobPath(this.settings && this.settings.bobPath);
+  const args = proseSnapshotPreviewArgs(notePath, {
+    label: label.label,
+    markdownOnly: options.markdownOnly === true,
+    parent: options.parent,
+  });
+  return articleSnapshotSpawnCapture(resolved.path, args, this.articleSnapshotVaultPath(), {
+    timeout: ARTICLE_SNAPSHOT_PREVIEW_TIMEOUT_MS,
+    childProcess: options.childProcess,
   });
 };
 
+// Without `snapshotId` this keeps the note's current text. With one it prints a
+// reading copy of a version already kept, so the note itself is never consulted.
 BobArticlesPlugin.prototype.articleSnapshotWrite = function articleSnapshotWrite(path, options = {}) {
   const notePath = proseSnapshotCleanPath(path);
   if (!notePath) return Promise.resolve({ ok: false, code: "bad-note", message: "A prose note is required." });
   const label = proseSnapshotLabelValid(options.label);
   if (!label.ok) return Promise.resolve(label);
-  const parent = typeof options.parent === "string" ? options.parent.trim() : "";
-  const expect = typeof options.expect === "string" ? options.expect.trim() : "";
   const snapshotId = typeof options.snapshotId === "string" ? options.snapshotId.trim() : "";
+  const markdownOnly = options.markdownOnly === true;
   const onKept = typeof options.onKept === "function" ? options.onKept : null;
   return this.articleSnapshotRunSerialized(notePath, async () => {
-    const saved = await this.articleSnapshotSaveView(notePath);
-    if (!saved.ok) return saved;
-    let diskSha = "";
-    if (saved.view && saved.view.file) {
-      try {
-        const vault = this.app && this.app.vault;
-        const text = typeof vault.cachedRead === "function"
-          ? await vault.cachedRead(saved.view.file)
-          : typeof vault.read === "function" ? await vault.read(saved.view.file) : "";
-        if (typeof text === "string") diskSha = proseSnapshotSha256Hex(text);
-      } catch (_) {
-        diskSha = "";
-      }
+    let expect = "";
+    if (!snapshotId) {
+      const captured = await this.articleSnapshotCapture(notePath);
+      if (!captured.ok) return captured;
+      expect = captured.sha256;
     }
+    let release = snapshotId ? this.articleSnapshotHoldPrinting(notePath, snapshotId) : null;
     const resolved = articleResolveBobPath(this.settings && this.settings.bobPath);
-    const vaultPath = this.articleSnapshotVaultPath();
     const args = proseSnapshotWriteArgs(notePath, {
-      label: label.label,
-      markdownOnly: options.markdownOnly === true,
-      parent,
-      expect: expect || diskSha,
+      label: snapshotId ? "" : label.label,
+      markdownOnly,
+      parent: options.parent,
+      expect,
       snapshotId,
       again: options.again === true,
     });
-    const result = await articleSnapshotSpawnCapture(resolved.path, args, vaultPath, {
-      timeout: 120000,
-      onKept,
+    const result = await articleSnapshotSpawnCapture(resolved.path, args, this.articleSnapshotVaultPath(), {
+      timeout: ARTICLE_SNAPSHOT_WRITE_TIMEOUT_MS,
       childProcess: options.childProcess,
+      onKept: (kept) => {
+        if (!markdownOnly && typeof kept.id === "string" && kept.id) {
+          release = this.articleSnapshotHoldPrinting(notePath, kept.id);
+          void this.articleSnapshotRefreshPlan(notePath);
+        }
+        if (onKept) onKept(kept);
+      },
     });
-    try {
-      await this.articleSnapshotRefreshPlan(notePath);
-    } catch (_) {}
+    // The version still reads as printing until bob's own history says otherwise.
+    void this.articleSnapshotRefreshPlan(notePath).then(() => { if (release) release(); });
     return result;
   });
 };
-
-// Extend the read-only api.prose with the write capability. The frozen object
-// is replaced so older readers keep working.
-(function articleSnapshotExtendProseApi() {
-  try {
-    const setup = BobArticlesPlugin.prototype.articleSetupProseApi;
-    if (typeof setup !== "function" || setup.articleSnapshotWrapped === true) return;
-    const wrapped = function articleSetupProseApiWithSnapshots() {
-      const result = setup.apply(this, Array.prototype.slice.call(arguments));
-      try {
-        const previous = this.api && this.api.prose ? this.api.prose : null;
-        const plugin = this;
-        const bound = {};
-        if (previous && typeof previous === "object") {
-          for (const key of Object.keys(previous)) {
-            const value = previous[key];
-            bound[key] = typeof value === "function" ? value.bind(previous) : value;
-          }
-        }
-        const extended = Object.freeze({
-          ...bound,
-          version: (previous && previous.version) || 1,
-          snapshot: typeof (previous && previous.snapshot) === "function"
-            ? previous.snapshot.bind(previous)
-            : (path) => plugin.articleProseSnapshots.get(path) || null,
-          printSnapshot: typeof (previous && previous.printSnapshot) === "function"
-            ? previous.printSnapshot.bind(previous)
-            : (path, versionId) => plugin.articlePrintSnapshot(path, versionId),
-          snapshotPreview: (path, options) => plugin.articleSnapshotPreview(path, options),
-          snapshotWrite: (path, options) => plugin.articleSnapshotWrite(path, options),
-          snapshotBusy: (path) => plugin.articleSnapshotBusy(path),
-          subscribe: typeof (previous && previous.subscribe) === "function"
-            ? previous.subscribe.bind(previous)
-            : (fn) => {
-              if (typeof fn !== "function") return () => {};
-              return () => {};
-            },
-        });
-        this.api = this.api || {};
-        this.api.prose = extended;
-      } catch (_) {}
-      return result;
-    };
-    wrapped.articleSnapshotWrapped = true;
-    BobArticlesPlugin.prototype.articleSetupProseApi = wrapped;
-  } catch (_) {}
-})();

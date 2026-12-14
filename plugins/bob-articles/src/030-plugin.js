@@ -101,7 +101,7 @@ class BobArticlesPlugin extends Plugin {
     const metadataCache = this.app && this.app.metadataCache;
     if (metadataCache && typeof metadataCache.on === "function") {
       this.registerEvent(
-        metadataCache.on("changed", () => this.articleRefreshViewClasses()),
+        metadataCache.on("changed", (file) => this.articleHandleMetadataChange(file)),
       );
     }
     if (ArticleEditorView && ArticleEditorView.updateListener) {
@@ -174,10 +174,22 @@ class BobArticlesPlugin extends Plugin {
       this.articleQueueLeave(previous);
     }
     this.articleActiveSnapshot = current;
+    this.articleActiveIsProse = Boolean(current && articleHasArticleType(this.articleFrontmatter(current.file)));
     this.articleRefreshViewClasses();
     const pathChanged = !previous || !current || previous.path !== current.path;
     if (current && (initial || pathChanged)) this.articleEnsureOutline(current, { force: pathChanged });
     this.articleRefreshStatusBar(current && current.view);
+  }
+
+  // A note can open before Obsidian has read its type, as on a first index, or
+  // become prose while open. Ask bob for its plan when the type arrives.
+  articleHandleMetadataChange(file) {
+    this.articleRefreshViewClasses();
+    const active = this.articleActiveSnapshot;
+    if (!active || !file || file.path !== active.path) return;
+    const wasProse = this.articleActiveIsProse;
+    this.articleActiveIsProse = Boolean(articleHasArticleType(this.articleFrontmatter(active.file)));
+    if (this.articleActiveIsProse && !wasProse) this.articleEnsureOutline(active, { force: true });
   }
 
   articleRefreshViewClasses() {
@@ -479,7 +491,9 @@ class BobArticlesPlugin extends Plugin {
     } catch (error) {
       vaultPath = (adapter && adapter.basePath) || "";
     }
-    return articleSpawnBob(resolved.path, args, text, vaultPath, { timeout: options.timeout });
+    const result = await articleSpawnBob(resolved.path, args, text, vaultPath, { timeout: options.timeout });
+    if (result && result.ok && action === "format") this.articleBobCapabilities = result.capabilities || [];
+    return result;
   }
 
   articleCanExtractProseSection(view) {

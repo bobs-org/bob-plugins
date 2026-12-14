@@ -388,6 +388,29 @@ test("section_numbers on a track page does not request a Prose outline or look",
   assert.equal(fixture.plugin.api.prose.snapshot(fixture.file.path), null);
 });
 
+test("a note whose type arrives after it opens asks for one plan", () => {
+  let frontmatter = null;
+  const file = { path: "blog.md" };
+  const view = { file, editor: { getValue: () => "" } };
+  const plugin = new BobArticlesPlugin({ metadataCache: { getFileCache: () => ({ frontmatter }) }, workspace: {} }, {});
+  plugin.settings = {};
+  plugin.articleActiveMarkdownView = () => view;
+  plugin.articleRefreshStatusBar = () => {};
+  const asked = [];
+  plugin.articleRefreshOutlineFromBuffer = async (path) => { asked.push(path); };
+
+  plugin.articleHandleActiveChange(true);
+  plugin.articleHandleMetadataChange(file);
+  assert.deepEqual(asked, [], "Obsidian has not read the type yet");
+
+  frontmatter = { type: "[[prose]]" };
+  plugin.articleHandleMetadataChange({ path: "other.md" });
+  assert.deepEqual(asked, [], "another note's metadata says nothing about this one");
+  plugin.articleHandleMetadataChange(file);
+  plugin.articleHandleMetadataChange(file);
+  assert.deepEqual(asked, ["blog.md"], "later saves do not ask again");
+});
+
 test("outline retries re-read edits and never retry permanent failures", async () => {
   const fixture = outlineFixture({ runPlan: (_args, call) => call === 1
     ? { ok: false, code: "stdin-error" }

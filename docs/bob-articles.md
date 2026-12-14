@@ -9,12 +9,8 @@ typed with the legacy `[[article]]` spelling count too. Bob Prose formats each
 note's layout and section numbers with `bob prose`, gives it a reading look,
 and previews adoption before converting a note.
 
-The Snapshot sheet runs through Bob Prose's snapshot service: it saves the
-buffer, previews with `bob prose snapshot`, then writes with `-w` and the
-disk hash in `-e`. One request runs at a time per note; the `version_kept`
-stderr line fires the first toast while the render continues. When the write
-finishes, the cached plan refreshes, and a lost result rereads history instead
-of guessing.
+The [Snapshot sheet](prose-card.md#snapshot-sheet) runs through Bob Prose's
+snapshot service, described with the [API](#prose-snapshot-service).
 
 The plugin id stays `bob-articles`, as do its existing command ids, settings
 keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
@@ -26,7 +22,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.6.4 |
+| Version | 0.6.5 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -141,10 +137,36 @@ saved version, `options.to` is another saved version, and `options.stdin`
 sends the live buffer with `--stdin` so unsaved words count. `--stdin` cannot
 be combined with `to`. Both methods spawn Bob only when called.
 
-`subscribe(fn)` calls `fn(path)` after each remembered plan or forgotten path
-and returns an unsubscribe function. Read the snapshot again inside the callback.
+`subscribe(fn)` calls `fn(path)` after each remembered plan or forgotten path,
+and when a reading copy starts or stops printing. It returns an unsubscribe function. Read the snapshot again inside the callback.
 Late plans do not replace a newer cached generation. The Prose Card consumes this
 API without spawning Bob or writing the note.
+
+## Prose snapshot service
+
+`api.prose` also runs `bob prose snapshot`, on the desktop app only. These
+members are additive to version 1; feature-detect each one.
+
+| Member | Result |
+| --- | --- |
+| `snapshotPreview(path, { parent })` | What a snapshot would do now. Writes nothing. |
+| `snapshotWrite(path, options)` | Keeps the note's text and, unless `markdownOnly`, prints a reading copy. `options` also takes `label`, `parent`, and `onKept`. With `snapshotId` it prints that kept version instead; `again` allows a second copy. |
+| `snapshotBusy(path)` | Whether a write is running or waiting for this note. |
+| `snapshotPrinting(path)` | The version ids whose reading copies are being made now. |
+| `snapshotAvailable()` | Whether bob lists `prose_snapshot_write_v1`; `null` until bob has read a note. |
+| `snapshotRefresh(path)` | Rereads an open note's plan, and so its history, from bob. |
+
+Before a preview or a write, the service saves the open editor and reads the
+file back. If the file isn't the editor's text after one retry, nothing runs
+and the result is `{ ok: false, code: "not-saved", message }`. The write
+passes the file's SHA-256 in `-e`, so bob refuses if it changes again.
+
+Writes run one at a time per note; previews don't wait for them. `onKept`
+receives bob's early `version_kept` line while the PDF is still printing.
+`ok: true` means the text is kept, and `json` is bob's report: check
+`json.reading.state` for the reading copy. A refusal or a lost result is
+`ok: false` with a `code` and `message`, plus `kept` when the text was kept
+first. Either way the service rereads the note's plan from bob.
 
 ## Related
 

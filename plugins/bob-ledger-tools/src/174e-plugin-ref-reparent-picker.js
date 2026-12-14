@@ -314,6 +314,10 @@ function refReparentPickerCreateSession(plugin, notePath, options = {}) {
     closed: false,
     returnFocus: null,
     onDone: typeof opts.onDone === "function" ? opts.onDone : null,
+    // A caller that only needs a home passes onChoose: nothing is previewed or moved.
+    onChoose: typeof opts.onChoose === "function" ? opts.onChoose : null,
+    title: typeof opts.title === "string" ? opts.title : "",
+    subtitle: typeof opts.subtitle === "string" ? opts.subtitle : "",
     source: typeof opts.source === "string" ? opts.source : "",
     previewDelayMs: Number.isInteger(opts.previewDelayMs) ? opts.previewDelayMs : REF_REPARENT_PICKER_PREVIEW_DEBOUNCE_MS,
     schedule: typeof opts.schedule === "function" ? opts.schedule : ((fn, ms) => setTimeout(fn, ms)),
@@ -326,6 +330,7 @@ function refReparentPickerCreateSession(plugin, notePath, options = {}) {
   }
   try {
     session.currentParent = refReparentPickerCurrentParentRoute(refReparentPickerFrontmatter(plugin, notePath));
+    if (session.onChoose) session.currentParent = String(opts.currentParent || "");
     session.previewParent = session.currentParent;
   } catch (_) {}
   try {
@@ -439,6 +444,7 @@ async function refReparentPickerRunPreview(session, epoch, onPaint) {
 
 function refReparentPickerSchedulePreview(session, onPaint) {
   refReparentPickerClearTimer(session);
+  if (session.onChoose) return;
   const epoch = session.epoch;
   session.previewTimer = session.schedule(() => {
     session.previewTimer = null;
@@ -449,6 +455,7 @@ function refReparentPickerSchedulePreview(session, onPaint) {
 function refReparentPickerPreviewText(session) {
   const state = session.previewState;
   const row = refReparentPickerSelectedRow(session);
+  if (session.onChoose) return { kind: "ready", text: !session.snapshot ? "Loading homes…" : row ? "" : "No home matches. Keep typing." };
   if (state.status === "pending" && state.route) return { kind: "checking", text: `Previewing a move under ${state.route}…` };
   if (state.status === "ok" && state.result) {
     try {
@@ -548,11 +555,11 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
       const icon = header.createDiv({ cls: "bob-ref-reparent-header-icon", attr: { "aria-hidden": "true" } });
       refReparentPickerApplyIcon(icon, "network");
       const headerText = header.createDiv({ cls: "bob-ref-reparent-header-text" });
-      headerText.createDiv({ cls: "bob-ref-reparent-title", text: "Change reference home" });
+      headerText.createDiv({ cls: "bob-ref-reparent-title", text: session.title || "Change reference home" });
       const stem = session.notePath.split("/").pop().replace(/\.md$/i, "");
       headerText.createDiv({
         cls: "bob-ref-reparent-subtitle",
-        text: session.currentParent ? `${stem} · now lives under ${session.currentParent}` : `${stem} · no current home recorded`,
+        text: session.subtitle || (session.currentParent ? `${stem} · now lives under ${session.currentParent}` : `${stem} · no current home recorded`),
       });
     }
     const search = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-search" }) : null;
@@ -577,7 +584,7 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     this.resultsEl = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-results", attr: { role: "listbox", "aria-label": "Home notes" } }) : null;
     if (useObsidian) {
       const footer = host.createDiv({ cls: "bob-ref-reparent-footer" });
-      for (const hint of [["↑↓", "navigate"], ["↵", "move"], ["esc", "cancel"]]) {
+      for (const hint of [["↑↓", "navigate"], ["↵", session.onChoose ? "choose" : "move"], ["esc", "cancel"]]) {
         const group = footer.createDiv({ cls: "bob-ref-reparent-hint" });
         group.createEl("kbd", { text: hint[0] });
         group.createSpan({ cls: "bob-ref-reparent-hint-label", text: hint[1] });
@@ -665,6 +672,10 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
           if (row.disabled) return;
           session.selectedIndex = index;
           session.selectedRoute = row.route;
+          if (session.onChoose) {
+            void this.commitSelection();
+            return;
+          }
           session.epoch += 1;
           session.previewState = { status: "idle", route: "", epoch: session.epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
           refReparentPickerSchedulePreview(session, () => this.paint());
@@ -774,12 +785,19 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     }
     const row = refReparentPickerSelectedRow(session);
     if (!row) {
+      if (session.onChoose) return false;
       const current = session.ranked && session.ranked.current ? session.ranked.current.route : session.currentParent;
       if (current) {
         const stem = session.notePath.split("/").pop().replace(/\.md$/i, "");
         this.announce(`${stem} already lives under ${current}.`);
       }
       return false;
+    }
+    if (session.onChoose) {
+      session.committed = true;
+      this.close();
+      session.onChoose(row.route);
+      return true;
     }
     if (!refReparentPickerPreviewValid(session)) {
       refReparentPickerSchedulePreview(session, () => this.paint());

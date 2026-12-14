@@ -9,9 +9,9 @@
       "sha": "24ced5d4f6f4701f"
     },
     "bob-articles": {
-      "bytes": 112544,
-      "ceiling": 118172,
-      "sha": "48effd18deffcb72"
+      "bytes": 136188,
+      "ceiling": 142998,
+      "sha": "39fd8158295fdf08"
     },
     "bob-chips": {
       "bytes": 436608,
@@ -44,9 +44,9 @@
       "sha": "2138f159592765a4"
     },
     "bob-project-tasks": {
-      "bytes": 8641,
-      "ceiling": 9074,
-      "sha": "d288a4569ecf63aa"
+      "bytes": 9760,
+      "ceiling": 10248,
+      "sha": "a74e61f0403c265d"
     },
     "bob-vim-surround": {
       "bytes": 32666,

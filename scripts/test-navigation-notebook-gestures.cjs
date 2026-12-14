@@ -207,7 +207,11 @@ test("parentRuleKindOf mirrors bob's note classification", () => {
   assert.equal(kind({ type: "[[eat|Eat]]" }), "record");
   assert.equal(kind({ type: ["[[record]]"] }), "record");
   assert.equal(kind({ type: "record" }), "record");
-  for (const reserved of ["prose", "article", "mail", "day", "done", "type"]) {
+  // Prose has its own parent rule, under either spelling.
+  for (const prose of ["prose", "article"]) {
+    assert.equal(kind({ type: `[[${prose}]]` }), "prose", prose);
+  }
+  for (const reserved of ["mail", "day", "done", "type"]) {
     assert.equal(kind({ type: `[[${reserved}]]` }), "other", reserved);
   }
   // A prose note behaves exactly like its legacy [[article]] spelling, in

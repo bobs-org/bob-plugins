@@ -43,6 +43,7 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     this.snapshotOlderButton = null;
     this.snapshotNewerButton = null;
     this.snapshotViewButtons = null;
+    this.snapshotRenderOwner = null;
   }
 
   snapshotCurrentVersion() {
@@ -60,19 +61,18 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
   onOpen() {
     try {
       this.modalEl?.classList?.add?.("bob-prose-snapshot-modal");
-      if (this.modalEl?.style) {
-        this.modalEl.style.width = "min(76rem, calc(100vw - 2rem))";
-        this.modalEl.style.maxWidth = "calc(100vw - 2rem)";
-      }
       this.contentEl?.classList?.add?.("bob-prose-snapshot-sheet");
     } catch (_) {}
     this.snapshotPaint();
     this.snapshotKeyHandler = (event) => this.snapshotHandleKeydown(event);
     try { this.contentEl?.addEventListener?.("keydown", this.snapshotKeyHandler); } catch (_) {}
+    // Obsidian focuses the first button once onOpen returns. Take it back.
+    setTimeout(() => { try { this.contentEl?.querySelector?.(".bob-prose-snapshot-sheet-content")?.focus?.(); } catch (_) {} }, 0);
   }
 
   onClose() {
     this.snapshotRequest += 1;
+    this.snapshotReleaseRender();
     try { this.contentEl?.removeEventListener?.("keydown", this.snapshotKeyHandler); } catch (_) {}
     this.snapshotKeyHandler = null;
     if (this.snapshotPlugin?.proseSnapshotVersionModal === this) this.snapshotPlugin.proseSnapshotVersionModal = null;
@@ -213,8 +213,9 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     header.appendChild(identity);
 
     const referencePath = cabinetSnapshotsReferencePath(version);
-    const chip = cabinetSnapshotsSheetEl(doc, referencePath ? "button" : "span", "bob-prose-snapshot-sheet-chip", cabinetSnapshotsChip(this.snapshotPlugin, version).label);
-    chip.title = cabinetSnapshotsChip(this.snapshotPlugin, version).title;
+    const badge = cabinetSnapshotsChip(this.snapshotPlugin, version, this.snapshotPath);
+    const chip = cabinetSnapshotsSheetEl(doc, referencePath ? "button" : "span", "bob-prose-snapshot-sheet-chip", badge.label);
+    chip.title = badge.title;
     if (referencePath) {
       chip.type = "button";
       chip.setAttribute("aria-label", `Open reading copy: ${chip.textContent}`);
@@ -229,13 +230,6 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
 
     const controls = cabinetSnapshotsSheetEl(doc, "nav", "bob-prose-snapshot-sheet-controls");
     controls.setAttribute("aria-label", "Version controls");
-    this.snapshotOlderButton = cabinetSnapshotsSheetEl(doc, "button", "", "← Older");
-    this.snapshotOlderButton.type = "button";
-    this.snapshotOlderButton.setAttribute("aria-label", "Older version ([)");
-    this.snapshotOlderButton.disabled = !this.snapshotCanStep(-1);
-    this.snapshotOlderButton.addEventListener("click", () => this.snapshotStep(-1));
-    controls.appendChild(this.snapshotOlderButton);
-
     this.snapshotViewButtons = {};
     const views = this.snapshotAvailableViews();
     const viewSpecs = [
@@ -255,6 +249,12 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     }
     this.snapshotSyncViewButtons();
 
+    this.snapshotOlderButton = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-step", "← Older");
+    this.snapshotOlderButton.type = "button";
+    this.snapshotOlderButton.setAttribute("aria-label", "Older version ([)");
+    this.snapshotOlderButton.disabled = !this.snapshotCanStep(-1);
+    this.snapshotOlderButton.addEventListener("click", () => this.snapshotStep(-1));
+    controls.appendChild(this.snapshotOlderButton);
     this.snapshotNewerButton = cabinetSnapshotsSheetEl(doc, "button", "", "Newer →");
     this.snapshotNewerButton.type = "button";
     this.snapshotNewerButton.setAttribute("aria-label", "Newer version (])");
@@ -265,24 +265,23 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     this.snapshotCopyButton = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-copy", "Copy Markdown");
     this.snapshotCopyButton.type = "button";
     this.snapshotCopyButton.setAttribute("aria-label", "Copy Markdown (y)");
-    this.snapshotCopyButton.disabled = this.snapshotText === null;
+    this.snapshotCopyButton.disabled = version.text !== "kept";
     this.snapshotCopyButton.addEventListener("click", () => { void this.snapshotCopyMarkdown(); });
     controls.appendChild(this.snapshotCopyButton);
 
-    const close = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-close", "Close");
-    close.type = "button";
-    close.setAttribute("aria-label", "Close version sheet (Esc)");
-    close.addEventListener("click", () => this.close());
-    controls.appendChild(close);
     shell.appendChild(controls);
 
     this.snapshotStatusEl = cabinetSnapshotsSheetEl(doc, "p", "bob-prose-snapshot-sheet-status", "Loading saved Markdown…");
     this.snapshotStatusEl.setAttribute("role", "status");
     shell.appendChild(this.snapshotStatusEl);
-    this.snapshotBodyEl = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-body");
+    this.snapshotBodyEl = cabinetSnapshotsSheetEl(doc, "div", `bob-prose-snapshot-sheet-body ${this.snapshotReadingClasses()}`.trim());
     this.snapshotBodyEl.setAttribute("aria-label", this.snapshotViewLabel(version));
     shell.appendChild(this.snapshotBodyEl);
+    // Painting replaces the focused control, so the sheet takes focus back. Its
+    // keys stay live from the first paint through every step.
+    shell.setAttribute("tabindex", "-1");
     host.appendChild(shell);
+    try { shell.focus?.(); } catch (_) {}
     void this.snapshotLoadCurrentView();
     return true;
   }
@@ -300,7 +299,6 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     }
     if (typeof this.snapshotText === "string") {
       if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "";
-      if (this.snapshotCopyButton) this.snapshotCopyButton.disabled = false;
       await this.snapshotRenderMarkdown(this.snapshotText);
       return { ok: true, text: this.snapshotText };
     }
@@ -320,7 +318,6 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
       }
       this.snapshotText = result.text;
       if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "";
-      if (this.snapshotCopyButton) this.snapshotCopyButton.disabled = false;
       await this.snapshotRenderMarkdown(result.text);
       return result;
     } catch (error) {
@@ -410,36 +407,73 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     }
   }
 
+  // Renders into a fresh node, then swaps it in: a slow render of one version
+  // can't land under another, and a failed one can't leave half a page.
   async snapshotRenderMarkdown(markdown) {
     const body = this.snapshotBodyEl;
     if (!body) return false;
-    body.empty?.();
-    while (!body.empty && body.firstChild) body.removeChild(body.firstChild);
+    const doc = body.ownerDocument;
+    let page = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-page markdown-rendered");
+    this.snapshotReleaseRender();
     try {
-      const renderer = require("obsidian").MarkdownRenderer;
-      if (renderer && typeof renderer.render === "function") {
-        await renderer.render(this.app, markdown, body, this.snapshotPath, this);
-        return true;
-      }
-      if (renderer && typeof renderer.renderMarkdown === "function") {
-        await renderer.renderMarkdown(markdown, body, this.snapshotPath, this);
-        return true;
-      }
-    } catch (_) {}
-    const pre = cabinetSnapshotsSheetEl(body.ownerDocument, "pre", "bob-prose-snapshot-source", markdown);
-    body.appendChild(pre);
+      const { Component, MarkdownRenderer: renderer } = require("obsidian");
+      const owner = new Component();
+      this.snapshotRenderOwner = owner;
+      owner.load();
+      await renderer.render(this.app, markdown, page, this.snapshotPath, owner);
+      if (this.snapshotRenderOwner !== owner || this.snapshotView !== "full") return false;
+    } catch (_) {
+      page = cabinetSnapshotsSheetEl(doc, "pre", "bob-prose-snapshot-source", markdown);
+    }
+    if (this.snapshotBodyEl !== body) return false;
+    while (body.firstChild) body.removeChild(body.firstChild);
+    body.appendChild(page);
     return true;
   }
 
+  // Bob Prose marks an open prose note with its reading look. Wear the same.
+  snapshotReadingClasses() {
+    try {
+      const leaves = this.app?.workspace?.getLeavesOfType?.("markdown") || [];
+      const root = leaves.find((leaf) => leaf?.view?.file?.path === this.snapshotPath)?.view?.containerEl;
+      return ["bob-article", "bob-article-serif"]
+        .filter((name) => root?.classList?.contains?.(name) || root?.querySelector?.(`.${name}`)).join(" ");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  snapshotReleaseRender() {
+    const owner = this.snapshotRenderOwner;
+    this.snapshotRenderOwner = null;
+    try { owner?.unload?.(); } catch (_) {}
+  }
+
+  // The comparison views never need the source, so fetch it when asked.
+  async snapshotSourceText() {
+    if (typeof this.snapshotText === "string") return this.snapshotText;
+    const version = this.snapshotCurrentVersion();
+    const api = this.snapshotPlugin?.proseNoteCardProviderApi?.();
+    if (version?.text !== "kept" || typeof api?.printSnapshot !== "function") return null;
+    const result = await api.printSnapshot(this.snapshotPath, version.id);
+    if (result?.ok !== true || typeof result.text !== "string") return null;
+    if (this.snapshotCurrentVersion() === version) this.snapshotText = result.text;
+    return result.text;
+  }
+
   async snapshotCopyMarkdown() {
-    if (typeof this.snapshotText !== "string") return false;
     try {
       const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
       if (!clipboard || typeof clipboard.writeText !== "function") {
         if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Clipboard is unavailable.";
         return false;
       }
-      await clipboard.writeText(this.snapshotText);
+      const source = await this.snapshotSourceText();
+      if (source === null) {
+        if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Bob could not read this saved version.";
+        return false;
+      }
+      await clipboard.writeText(source);
       if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Markdown copied.";
       return true;
     } catch (_) {

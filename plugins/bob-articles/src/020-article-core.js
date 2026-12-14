@@ -152,7 +152,9 @@ function articleDecodePlan(stdout) {
   ) {
     return { ok: false, code: "bad-shape", message: "bob returned an incomplete article plan." };
   }
-  return { ok: true, plan: note };
+  const result = { ok: true, plan: note };
+  if (Array.isArray(value.capabilities)) result.capabilities = value.capabilities.filter((name) => typeof name === "string");
+  return result;
 }
 
 function articleSplitText(text) {

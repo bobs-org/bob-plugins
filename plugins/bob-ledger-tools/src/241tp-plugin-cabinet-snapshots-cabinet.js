@@ -3,7 +3,7 @@
 const cabinetSnapshotsExpandedNotes = new Set();
 
 function cabinetSnapshotsOpenReading(plugin, sourcePath, version, event) {
-  const info = cabinetSnapshotsChip(plugin, version);
+  const info = cabinetSnapshotsChip(plugin, version, sourcePath);
   if (!info.path) return false;
   return cabinetSnapshotsOpenReference(plugin, info.path, sourcePath, event);
 }
@@ -44,7 +44,7 @@ function cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list) {
     cabinetSnapshotsOpenVersion(plugin, path, data, version);
   });
 
-  const chip = cabinetSnapshotsChip(plugin, version);
+  const chip = cabinetSnapshotsChip(plugin, version, path);
   const badge = cabinetSnapshotsAppendText(doc, row, chip.path ? "button" : "span", "bob-prose-snapshot-row-chip", chip.label);
   badge.title = chip.title;
   badge.setAttribute("data-snapshot-chip", version.id);
@@ -57,21 +57,19 @@ function cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list) {
       cabinetSnapshotsOpenReading(plugin, path, version, event);
     });
   }
-  try {
-    const action = cabinetSnapshotsRowAction(plugin, path, version);
-    if (action) {
-      const button = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-action", action.label);
-      button.type = "button";
-      button.setAttribute("data-snapshot-action", `${version.id}:${action.kind}`);
-      button.title = action.title;
-      button.setAttribute("aria-label", action.title);
-      button.addEventListener("click", (event) => {
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        cabinetSnapshotsRunRowAction(plugin, path, version, action.kind, event);
-      });
-    }
-  } catch (_) {}
+  const action = cabinetSnapshotsRowAction(plugin, path, version);
+  if (action) {
+    const button = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-action", action.label);
+    button.type = "button";
+    button.setAttribute("data-snapshot-action", `${version.id}:${action.kind}`);
+    button.title = action.title;
+    button.setAttribute("aria-label", action.title);
+    button.addEventListener("click", (event) => {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      void plugin.proseSnapshotSheetPrint(path, version.id, `v${version.ordinal}`);
+    });
+  }
   list.appendChild(row);
   return row;
 }
@@ -93,21 +91,21 @@ function cabinetSnapshotsRender(plugin, path, container) {
   for (const version of visible) cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list);
   container.appendChild(list);
 
-  const snapshotButton = cabinetSnapshotsAppendText(doc, container, "button", "bob-prose-snapshot-add", "＋ Snapshot");
-  snapshotButton.type = "button";
-  snapshotButton.setAttribute("aria-label", "Take a snapshot of this prose note");
-  snapshotButton.addEventListener("click", (event) => {
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    try {
-      if (typeof plugin.openProseSnapshotSheet === "function") void plugin.openProseSnapshotSheet({ path });
-    } catch (_) {}
-  });
-  container.appendChild(snapshotButton);
-
+  const foot = doc.createElement("div");
+  foot.className = "bob-prose-snapshot-foot";
+  if (typeof plugin.openProseSnapshotSheet === "function" && plugin.proseSnapshotProviderApi?.()) {
+    const add = cabinetSnapshotsAppendText(doc, foot, "button", "bob-prose-snapshot-add", "＋ Snapshot");
+    add.type = "button";
+    add.setAttribute("aria-label", "Take a snapshot of this prose note");
+    add.addEventListener("click", (event) => {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      void plugin.openProseSnapshotSheet({ path });
+    });
+  }
   const olderCount = newestFirst.length - visible.length;
   if (olderCount > 0) {
-    const more = cabinetSnapshotsAppendText(doc, container, "button", "bob-prose-snapshot-show-older", `Show older (${olderCount})`);
+    const more = cabinetSnapshotsAppendText(doc, foot, "button", "bob-prose-snapshot-show-older", `Show older (${olderCount})`);
     more.type = "button";
     more.setAttribute("aria-label", `Show ${olderCount} older versions`);
     more.addEventListener("click", () => {
@@ -115,6 +113,7 @@ function cabinetSnapshotsRender(plugin, path, container) {
       cabinetSnapshotsRender(plugin, path, container);
     });
   }
+  if (foot.firstChild) container.appendChild(foot);
   return true;
 }
 
@@ -142,7 +141,7 @@ function cabinetSnapshotsPaintKey(plugin, path) {
       data.versions.map((version) => [
         version.id, version.ordinal, version.captured, version.label, version.words,
         version.words_delta, version.mode, version.text,
-        cabinetSnapshotsChip(plugin, version).label,
+        cabinetSnapshotsChip(plugin, version, notePath).label,
       ]),
     ]);
   } catch (_) {
@@ -163,38 +162,14 @@ function cabinetSnapshotsResetForTests(plugin = null) {
   return true;
 }
 
+// A kept version with no reading copy, and none on its way, can have one made.
 function cabinetSnapshotsRowAction(plugin, path, version) {
-  try {
-    if (!version || version.text !== "kept") return null;
-    if (typeof plugin?.proseSnapshotProviderApi !== "function" || !plugin.proseSnapshotProviderApi()) return null;
-    if (version.mode === "markdown_only" && !cabinetSnapshotsReferencePath(version)) {
-      return { kind: "create-reading", label: "Create reading task", title: `Create a reading task for v${version.ordinal}` };
-    }
-    if (version.mode === "reading" && !cabinetSnapshotsReferencePath(version)) {
-      return { kind: "retry", label: "Retry", title: `Retry the reading copy for v${version.ordinal}` };
-    }
-    return null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function cabinetSnapshotsRunRowAction(plugin, path, version, kind, event = null) {
-  try {
-    if (kind === "retry" && typeof plugin.proseSnapshotSheetRetry === "function") {
-      void plugin.proseSnapshotSheetRetry(path, version.id);
-      return true;
-    }
-    if (kind === "create-reading" && typeof plugin.proseSnapshotSheetCreateReadingTask === "function") {
-      void plugin.proseSnapshotSheetCreateReadingTask(path, version.id);
-      return true;
-    }
-    if (typeof plugin.openProseSnapshotSheet === "function") {
-      void plugin.openProseSnapshotSheet({ path });
-      return true;
-    }
-  } catch (_) {}
-  return false;
+  if (version?.text !== "kept" || version.pending || cabinetSnapshotsReferencePath(version)) return null;
+  if (typeof plugin?.proseSnapshotSheetPrint !== "function" || !plugin.proseSnapshotProviderApi?.()) return null;
+  if (cabinetSnapshotsIsPrinting(plugin, path, version)) return null;
+  return version.mode === "reading"
+    ? { kind: "retry", label: "Retry", title: `Retry the reading copy for v${version.ordinal}` }
+    : { kind: "create-reading", label: "Create reading task", title: `Create a reading task for v${version.ordinal}` };
 }
 
 class BobLedgerToolsCabinetSnapshotsMixin {

@@ -71,7 +71,9 @@ inside its callback; responses older than a newer request are discarded before
 they can replace the cached generation. The Prose Card uses one subscription
 and only filters and rounds these values. Bob Prose triggers workspace event
 `bob-articles:prose-api-changed` after installing or removing the API; its
-namespace remains version 1.
+namespace remains version 1. The additive `snapshot*` methods that keep and
+print versions are in
+[Prose snapshot service](https://bobs-org.github.io/reference/plugins/bob-articles/#prose-snapshot-service).
 
 ## Bob Ledger Tools
 

@@ -390,8 +390,8 @@ test("the ledger api exposes a callable, versioned refReparent namespace", () =>
 function catalogBody(features) {
   return { schema_version: 1, ok: true, protocol: 1, bob_version: "0.0.0-test", features, sections: [], roots: [], aliases: [], entries: [], excluded: [] };
 }
-const ALL_FEATURES = ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"];
-const PRE_REPARENT = ["props_v1", "props_contract_v1", "props_ref_contract_v1"];
+const ALL_FEATURES = ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_prose_contract_v1", "props_ref_reparent_v1"];
+const PRE_REPARENT = ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_prose_contract_v1"];
 const catalogStub = (features) => execStub((callback) => callback(null, JSON.stringify(catalogBody(features)), ""));
 
 test("capability helpers classify catalogs and positive-only show evidence", () => {

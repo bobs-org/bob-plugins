@@ -63,7 +63,9 @@ When Bob Prose has saved versions, a derived Snapshots cabinet appears just
 above Outline. Its closed header shows the latest version, age, and live word
 drift. It lists the newest five versions first, then **Show older (n)**. Each
 row shows its label, date, word count, change from the previous version, and a
-chip with the reading-copy state. A chip opens its reference; a kept-text row
+chip with the reading-copy state. A kept version without a copy offers
+**Retry** or **Create reading task**, except while its copy is `printing…`,
+`waiting to file`, or `not here yet`. A chip opens its reference; a kept-text row
 opens the read-only version sheet. The sheet renders the saved Markdown,
 copies its exact source, and steps between versions with `[` and `]` (or the
 visible Older and Newer buttons). **Changes since** compares this version with
@@ -72,8 +74,8 @@ version before it. Tab cycles Full text, Changes since, and Changes in.
 Inserts are bold and underlined; deletions are struck through, so the
 comparison stays readable without color. Unchanged sections fold into one
 line. A first version, a neighbour whose text was not kept, a damaged
-neighbour, and a version with no edits each show one plain sentence. `y`,
-Copy Markdown, and Esc / `q` / Ctrl+`[` are also available. Bob Prose prints
+neighbour, and a version with no edits each show one plain sentence. `y` or
+Copy Markdown copies the source, and Esc / `q` / Ctrl+`[` close. Bob Prose prints
 the verified text and runs `bob prose diff` only when those views open;
 painting the cabinet uses cached data and reference metadata.
 
@@ -82,17 +84,34 @@ painting the cabinet uses cached data and reference metadata.
 `gs` in Vim normal mode opens the Snapshot sheet, as do the `=` editor's
 Snapshot row, the cabinet's **＋ Snapshot** button, **Snapshot this prose
 note** in the palette and Command Mode, and the existing Highlights snapshot
-commands when the active note is prose. The sheet shows the real next version,
-its word difference, and where the reading task will go, with **change** opening
-the existing area and project picker for this snapshot only. Enter keeps the
-text and prints a reading copy; **Markdown only** (Shift+Enter from the label)
-keeps the text with no PDF, reference, or task. The sheet closes when the text
-is kept, not when the PDF is done: `v4 kept` arrives first, then
-`v4 ready to read` with **Open**, or `v4 kept · reading copy failed` with
-**Retry**. Unchanged text disables Markdown only and offers to print the
-existing version instead. Bob Prose owns buffer saves and runs one request per
-note; after a lost result the next paint rereads history instead of guessing.
-The note's bytes never change.
+commands when the active note is prose. The sheet opens at once, focused on
+an optional one-line label, and fills in bob's answer: the next version, its
+word difference, and where the reading task will go. **change** opens the
+existing area and project picker and applies to this snapshot only.
+
+| Key | Result |
+| --- | --- |
+| Enter | **Snapshot + reading task**: keeps the text, prints a PDF, and adds a task to read it. |
+| Shift+Enter | **Markdown only**: keeps the text with no PDF, reference, or task. |
+| Esc, `q`, Ctrl+`[` | Closes the sheet. `q` types while the label has focus. |
+
+A focused button keeps its own Enter. The sheet closes when the text is kept,
+not when the PDF is done, and the caret goes back where it was. `v4 kept`
+arrives first, then one of these:
+
+| Toast | Meaning |
+| --- | --- |
+| `v4 ready to read` | The task is filed. **Open** shows the reading copy. |
+| `v4 kept · waiting to file` | The PDF is queued on this host. |
+| `v4 kept · reading copy failed` | bob's reason follows. **Retry** prints the kept text, even if the note has changed since. |
+
+If nothing was kept, the sheet stays open with the label and the reason.
+Unchanged text reads `Unchanged since v3, 5h ago.` The first button becomes
+**Create reading task for v3**, or **Print v3 again** when v3 already has a
+copy, and Markdown only is disabled. An unread earlier copy gets one quiet
+line. Bob Prose owns buffer saves and runs one request per note, which
+outlives the sheet; after a lost result the next paint rereads history
+instead of guessing. Bob never writes to the note.
 
 The card never computes counts, numbers, or stubs and never writes the vault.
 Beats row actions are the exception, as described next.

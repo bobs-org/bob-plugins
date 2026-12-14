@@ -51,6 +51,8 @@ function cabinetSnapshotsDecode(raw) {
         text: item.text,
         readings: Object.freeze(readings),
         reference: cabinetSnapshotsPath(item.reference),
+        // Why a kept row has no copy here yet. Unknown reasons read as none.
+        pending: ["queued", "elsewhere"].includes(item.pending) ? item.pending : "",
       }));
     }
     if (!versions.length) return null;
@@ -167,7 +169,8 @@ function cabinetSnapshotsReferenceInfo(plugin, version) {
       .find((value) => Number.isInteger(value) && value >= 0);
     if (["read", "done", "finished", "complete", "completed"].includes(status)) {
       const notes = Number.isInteger(count) ? count : 0;
-      return { path, label: `✓ ${notes} notes`, title: `Open ${path}; ${notes} comments or notes` };
+      const label = `${notes} ${notes === 1 ? "note" : "notes"}`;
+      return { path, label: `✓ ${label}`, title: `Open ${path}, read with ${label}` };
     }
     if (["wip", "reading", "in_progress", "doing"].includes(status)) {
       return { path, label: "◐ reading", title: `Reading task for ${path} is in progress` };
@@ -178,18 +181,33 @@ function cabinetSnapshotsReferenceInfo(plugin, version) {
   }
 }
 
-function cabinetSnapshotsChip(plugin, version) {
-  if (version?.text === "not_kept") return { path: cabinetSnapshotsReferencePath(version), label: "text not kept", title: "This reading copy has no saved source text" };
-  if (version?.text === "damaged") return { path: cabinetSnapshotsReferencePath(version), label: "damaged", title: "Bob could not verify this saved text" };
-  if (version?.mode === "markdown_only" && !cabinetSnapshotsReferencePath(version)) {
-    return { path: "", label: "md only", title: "Saved Markdown only" };
+// True while Bob Prose is making this version's reading copy right now.
+function cabinetSnapshotsIsPrinting(plugin, notePath, version) {
+  try {
+    const api = plugin?.proseSnapshotProviderApi?.();
+    return Boolean(version?.id && api?.snapshotPrinting?.(notePath)?.includes?.(version.id));
+  } catch (_) {
+    return false;
   }
-  if (!cabinetSnapshotsReferencePath(version)) {
-    return version?.mode === "reading"
-      ? { path: "", label: "no reading copy", title: "A reading copy was requested but was not filed" }
-      : { path: "", label: "md only", title: "Saved Markdown only" };
+}
+
+function cabinetSnapshotsChip(plugin, version, notePath = "") {
+  const path = cabinetSnapshotsReferencePath(version);
+  if (version?.text === "not_kept") return { path, label: "text not kept", title: "This reading copy has no saved source text" };
+  if (version?.text === "damaged") return { path, label: "damaged", title: "Bob could not verify this saved text" };
+  if (cabinetSnapshotsIsPrinting(plugin, notePath, version)) {
+    return { path: "", label: "printing…", title: "The reading copy is being made now" };
   }
-  return cabinetSnapshotsReferenceInfo(plugin, version);
+  if (path) return cabinetSnapshotsReferenceInfo(plugin, version);
+  if (version?.pending === "queued") {
+    return { path: "", label: "waiting to file", title: "The PDF is queued on this host. Its reading task appears when it is filed." };
+  }
+  if (version?.pending === "elsewhere") {
+    return { path: "", label: "not here yet", title: "Another host made this reading copy. Its reference hasn't synced here." };
+  }
+  return version?.mode === "reading"
+    ? { path: "", label: "no reading copy", title: "A reading copy was requested but was not filed" }
+    : { path: "", label: "md only", title: "Saved Markdown only" };
 }
 
 function cabinetSnapshotsRememberReferences(plugin, notePath, data) {
@@ -211,17 +229,37 @@ function cabinetSnapshotsRememberReferences(plugin, notePath, data) {
   }
 }
 
+// A new reading copy names its prose note in `source_note`. When one lands for
+// an open note that doesn't list it, only bob can say which version it belongs to.
+function cabinetSnapshotsLandedCopyNote(plugin, path) {
+  try {
+    const file = plugin?.app?.vault?.getAbstractFileByPath?.(path);
+    const cache = plugin?.app?.metadataCache;
+    const source = cache?.getFileCache?.(file)?.frontmatter?.source_note;
+    if (typeof source !== "string") return "";
+    const link = source.trim().replace(/^\[\[/, "").replace(/\]\]$/, "").split(/[|#]/)[0].trim();
+    const target = link ? cache.getFirstLinkpathDest?.(link, path) : null;
+    return cabinetSnapshotsPath(target?.path);
+  } catch (_) {
+    return "";
+  }
+}
+
 function cabinetSnapshotsReferenceChanged(plugin, file) {
   const path = cabinetSnapshotsPath(file?.path);
-  if (!path || !(plugin?.cabinetSnapshotsKnownReferences instanceof Map)) return false;
-  let found = false;
-  for (const [notePath, paths] of plugin.cabinetSnapshotsKnownReferences) {
-    if (!paths?.has(path)) continue;
-    found = true;
-    try { plugin.scheduleProseNoteCardRefresh?.(); } catch (_) {}
-    if (found) break;
+  if (!path) return false;
+  const known = plugin?.cabinetSnapshotsKnownReferences;
+  if (known instanceof Map) {
+    for (const paths of known.values()) {
+      if (!paths?.has(path)) continue;
+      try { plugin.scheduleProseNoteCardRefresh?.(); } catch (_) {}
+      return true;
+    }
   }
-  return found;
+  const notePath = cabinetSnapshotsLandedCopyNote(plugin, path);
+  if (!notePath || !cabinetSnapshotsDataFor(plugin, notePath)) return false;
+  try { void plugin.proseSnapshotProviderApi?.()?.snapshotRefresh?.(notePath); } catch (_) {}
+  return true;
 }
 
 function cabinetSnapshotsResetModel(plugin = null) {

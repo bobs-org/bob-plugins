@@ -140,7 +140,10 @@ source. **Changes since** and **Changes in** render `bob prose diff` by
 section from that same API; Tab cycles the three views. The version controls
 step older and newer with `[` and `]` or their visible buttons. Reading-copy
 chips use the reference note's cached frontmatter and open that note when one
-is available.
+is available. A copy that has no note yet reads `printing…`, `waiting to file`,
+or `not here yet`; any other version offers **Retry** or
+**Create reading task**. **＋ Snapshot** opens the
+[Snapshot sheet](prose-card.md#snapshot-sheet).
 
 A Chapters header leads with bob's counts, for example
 `4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`, adding

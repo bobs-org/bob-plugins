@@ -51067,6 +51067,10 @@ function refReparentPickerCreateSession(plugin, notePath, options = {}) {
     closed: false,
     returnFocus: null,
     onDone: typeof opts.onDone === "function" ? opts.onDone : null,
+    // A caller that only needs a home passes onChoose: nothing is previewed or moved.
+    onChoose: typeof opts.onChoose === "function" ? opts.onChoose : null,
+    title: typeof opts.title === "string" ? opts.title : "",
+    subtitle: typeof opts.subtitle === "string" ? opts.subtitle : "",
     source: typeof opts.source === "string" ? opts.source : "",
     previewDelayMs: Number.isInteger(opts.previewDelayMs) ? opts.previewDelayMs : REF_REPARENT_PICKER_PREVIEW_DEBOUNCE_MS,
     schedule: typeof opts.schedule === "function" ? opts.schedule : ((fn, ms) => setTimeout(fn, ms)),
@@ -51079,6 +51083,7 @@ function refReparentPickerCreateSession(plugin, notePath, options = {}) {
   }
   try {
     session.currentParent = refReparentPickerCurrentParentRoute(refReparentPickerFrontmatter(plugin, notePath));
+    if (session.onChoose) session.currentParent = String(opts.currentParent || "");
     session.previewParent = session.currentParent;
   } catch (_) {}
   try {
@@ -51192,6 +51197,7 @@ async function refReparentPickerRunPreview(session, epoch, onPaint) {
 
 function refReparentPickerSchedulePreview(session, onPaint) {
   refReparentPickerClearTimer(session);
+  if (session.onChoose) return;
   const epoch = session.epoch;
   session.previewTimer = session.schedule(() => {
     session.previewTimer = null;
@@ -51202,6 +51208,7 @@ function refReparentPickerSchedulePreview(session, onPaint) {
 function refReparentPickerPreviewText(session) {
   const state = session.previewState;
   const row = refReparentPickerSelectedRow(session);
+  if (session.onChoose) return { kind: "ready", text: !session.snapshot ? "Loading homes…" : row ? "" : "No home matches. Keep typing." };
   if (state.status === "pending" && state.route) return { kind: "checking", text: `Previewing a move under ${state.route}…` };
   if (state.status === "ok" && state.result) {
     try {
@@ -51301,11 +51308,11 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
       const icon = header.createDiv({ cls: "bob-ref-reparent-header-icon", attr: { "aria-hidden": "true" } });
       refReparentPickerApplyIcon(icon, "network");
       const headerText = header.createDiv({ cls: "bob-ref-reparent-header-text" });
-      headerText.createDiv({ cls: "bob-ref-reparent-title", text: "Change reference home" });
+      headerText.createDiv({ cls: "bob-ref-reparent-title", text: session.title || "Change reference home" });
       const stem = session.notePath.split("/").pop().replace(/\.md$/i, "");
       headerText.createDiv({
         cls: "bob-ref-reparent-subtitle",
-        text: session.currentParent ? `${stem} · now lives under ${session.currentParent}` : `${stem} · no current home recorded`,
+        text: session.subtitle || (session.currentParent ? `${stem} · now lives under ${session.currentParent}` : `${stem} · no current home recorded`),
       });
     }
     const search = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-search" }) : null;
@@ -51330,7 +51337,7 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     this.resultsEl = useObsidian ? host.createDiv({ cls: "bob-ref-reparent-results", attr: { role: "listbox", "aria-label": "Home notes" } }) : null;
     if (useObsidian) {
       const footer = host.createDiv({ cls: "bob-ref-reparent-footer" });
-      for (const hint of [["↑↓", "navigate"], ["↵", "move"], ["esc", "cancel"]]) {
+      for (const hint of [["↑↓", "navigate"], ["↵", session.onChoose ? "choose" : "move"], ["esc", "cancel"]]) {
         const group = footer.createDiv({ cls: "bob-ref-reparent-hint" });
         group.createEl("kbd", { text: hint[0] });
         group.createSpan({ cls: "bob-ref-reparent-hint-label", text: hint[1] });
@@ -51418,6 +51425,10 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
           if (row.disabled) return;
           session.selectedIndex = index;
           session.selectedRoute = row.route;
+          if (session.onChoose) {
+            void this.commitSelection();
+            return;
+          }
           session.epoch += 1;
           session.previewState = { status: "idle", route: "", epoch: session.epoch, result: null, notePath: session.notePath, instanceId: session.id, bobKey: session.bobKey };
           refReparentPickerSchedulePreview(session, () => this.paint());
@@ -51527,12 +51538,19 @@ class RefReparentPickerModal extends RefReparentPickerModalBase {
     }
     const row = refReparentPickerSelectedRow(session);
     if (!row) {
+      if (session.onChoose) return false;
       const current = session.ranked && session.ranked.current ? session.ranked.current.route : session.currentParent;
       if (current) {
         const stem = session.notePath.split("/").pop().replace(/\.md$/i, "");
         this.announce(`${stem} already lives under ${current}.`);
       }
       return false;
+    }
+    if (session.onChoose) {
+      session.committed = true;
+      this.close();
+      session.onChoose(row.route);
+      return true;
     }
     if (!refReparentPickerPreviewValid(session)) {
       refReparentPickerSchedulePreview(session, () => this.paint());
@@ -160111,6 +160129,8 @@ function cabinetSnapshotsDecode(raw) {
         text: item.text,
         readings: Object.freeze(readings),
         reference: cabinetSnapshotsPath(item.reference),
+        // Why a kept row has no copy here yet. Unknown reasons read as none.
+        pending: ["queued", "elsewhere"].includes(item.pending) ? item.pending : "",
       }));
     }
     if (!versions.length) return null;
@@ -160227,7 +160247,8 @@ function cabinetSnapshotsReferenceInfo(plugin, version) {
       .find((value) => Number.isInteger(value) && value >= 0);
     if (["read", "done", "finished", "complete", "completed"].includes(status)) {
       const notes = Number.isInteger(count) ? count : 0;
-      return { path, label: `✓ ${notes} notes`, title: `Open ${path}; ${notes} comments or notes` };
+      const label = `${notes} ${notes === 1 ? "note" : "notes"}`;
+      return { path, label: `✓ ${label}`, title: `Open ${path}, read with ${label}` };
     }
     if (["wip", "reading", "in_progress", "doing"].includes(status)) {
       return { path, label: "◐ reading", title: `Reading task for ${path} is in progress` };
@@ -160238,18 +160259,33 @@ function cabinetSnapshotsReferenceInfo(plugin, version) {
   }
 }
 
-function cabinetSnapshotsChip(plugin, version) {
-  if (version?.text === "not_kept") return { path: cabinetSnapshotsReferencePath(version), label: "text not kept", title: "This reading copy has no saved source text" };
-  if (version?.text === "damaged") return { path: cabinetSnapshotsReferencePath(version), label: "damaged", title: "Bob could not verify this saved text" };
-  if (version?.mode === "markdown_only" && !cabinetSnapshotsReferencePath(version)) {
-    return { path: "", label: "md only", title: "Saved Markdown only" };
+// True while Bob Prose is making this version's reading copy right now.
+function cabinetSnapshotsIsPrinting(plugin, notePath, version) {
+  try {
+    const api = plugin?.proseSnapshotProviderApi?.();
+    return Boolean(version?.id && api?.snapshotPrinting?.(notePath)?.includes?.(version.id));
+  } catch (_) {
+    return false;
   }
-  if (!cabinetSnapshotsReferencePath(version)) {
-    return version?.mode === "reading"
-      ? { path: "", label: "no reading copy", title: "A reading copy was requested but was not filed" }
-      : { path: "", label: "md only", title: "Saved Markdown only" };
+}
+
+function cabinetSnapshotsChip(plugin, version, notePath = "") {
+  const path = cabinetSnapshotsReferencePath(version);
+  if (version?.text === "not_kept") return { path, label: "text not kept", title: "This reading copy has no saved source text" };
+  if (version?.text === "damaged") return { path, label: "damaged", title: "Bob could not verify this saved text" };
+  if (cabinetSnapshotsIsPrinting(plugin, notePath, version)) {
+    return { path: "", label: "printing…", title: "The reading copy is being made now" };
   }
-  return cabinetSnapshotsReferenceInfo(plugin, version);
+  if (path) return cabinetSnapshotsReferenceInfo(plugin, version);
+  if (version?.pending === "queued") {
+    return { path: "", label: "waiting to file", title: "The PDF is queued on this host. Its reading task appears when it is filed." };
+  }
+  if (version?.pending === "elsewhere") {
+    return { path: "", label: "not here yet", title: "Another host made this reading copy. Its reference hasn't synced here." };
+  }
+  return version?.mode === "reading"
+    ? { path: "", label: "no reading copy", title: "A reading copy was requested but was not filed" }
+    : { path: "", label: "md only", title: "Saved Markdown only" };
 }
 
 function cabinetSnapshotsRememberReferences(plugin, notePath, data) {
@@ -160271,17 +160307,37 @@ function cabinetSnapshotsRememberReferences(plugin, notePath, data) {
   }
 }
 
+// A new reading copy names its prose note in `source_note`. When one lands for
+// an open note that doesn't list it, only bob can say which version it belongs to.
+function cabinetSnapshotsLandedCopyNote(plugin, path) {
+  try {
+    const file = plugin?.app?.vault?.getAbstractFileByPath?.(path);
+    const cache = plugin?.app?.metadataCache;
+    const source = cache?.getFileCache?.(file)?.frontmatter?.source_note;
+    if (typeof source !== "string") return "";
+    const link = source.trim().replace(/^\[\[/, "").replace(/\]\]$/, "").split(/[|#]/)[0].trim();
+    const target = link ? cache.getFirstLinkpathDest?.(link, path) : null;
+    return cabinetSnapshotsPath(target?.path);
+  } catch (_) {
+    return "";
+  }
+}
+
 function cabinetSnapshotsReferenceChanged(plugin, file) {
   const path = cabinetSnapshotsPath(file?.path);
-  if (!path || !(plugin?.cabinetSnapshotsKnownReferences instanceof Map)) return false;
-  let found = false;
-  for (const [notePath, paths] of plugin.cabinetSnapshotsKnownReferences) {
-    if (!paths?.has(path)) continue;
-    found = true;
-    try { plugin.scheduleProseNoteCardRefresh?.(); } catch (_) {}
-    if (found) break;
+  if (!path) return false;
+  const known = plugin?.cabinetSnapshotsKnownReferences;
+  if (known instanceof Map) {
+    for (const paths of known.values()) {
+      if (!paths?.has(path)) continue;
+      try { plugin.scheduleProseNoteCardRefresh?.(); } catch (_) {}
+      return true;
+    }
   }
-  return found;
+  const notePath = cabinetSnapshotsLandedCopyNote(plugin, path);
+  if (!notePath || !cabinetSnapshotsDataFor(plugin, notePath)) return false;
+  try { void plugin.proseSnapshotProviderApi?.()?.snapshotRefresh?.(notePath); } catch (_) {}
+  return true;
 }
 
 function cabinetSnapshotsResetModel(plugin = null) {
@@ -160294,7 +160350,7 @@ function cabinetSnapshotsResetModel(plugin = null) {
 const cabinetSnapshotsExpandedNotes = new Set();
 
 function cabinetSnapshotsOpenReading(plugin, sourcePath, version, event) {
-  const info = cabinetSnapshotsChip(plugin, version);
+  const info = cabinetSnapshotsChip(plugin, version, sourcePath);
   if (!info.path) return false;
   return cabinetSnapshotsOpenReference(plugin, info.path, sourcePath, event);
 }
@@ -160335,7 +160391,7 @@ function cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list) {
     cabinetSnapshotsOpenVersion(plugin, path, data, version);
   });
 
-  const chip = cabinetSnapshotsChip(plugin, version);
+  const chip = cabinetSnapshotsChip(plugin, version, path);
   const badge = cabinetSnapshotsAppendText(doc, row, chip.path ? "button" : "span", "bob-prose-snapshot-row-chip", chip.label);
   badge.title = chip.title;
   badge.setAttribute("data-snapshot-chip", version.id);
@@ -160348,21 +160404,19 @@ function cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list) {
       cabinetSnapshotsOpenReading(plugin, path, version, event);
     });
   }
-  try {
-    const action = cabinetSnapshotsRowAction(plugin, path, version);
-    if (action) {
-      const button = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-action", action.label);
-      button.type = "button";
-      button.setAttribute("data-snapshot-action", `${version.id}:${action.kind}`);
-      button.title = action.title;
-      button.setAttribute("aria-label", action.title);
-      button.addEventListener("click", (event) => {
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        cabinetSnapshotsRunRowAction(plugin, path, version, action.kind, event);
-      });
-    }
-  } catch (_) {}
+  const action = cabinetSnapshotsRowAction(plugin, path, version);
+  if (action) {
+    const button = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-action", action.label);
+    button.type = "button";
+    button.setAttribute("data-snapshot-action", `${version.id}:${action.kind}`);
+    button.title = action.title;
+    button.setAttribute("aria-label", action.title);
+    button.addEventListener("click", (event) => {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      void plugin.proseSnapshotSheetPrint(path, version.id, `v${version.ordinal}`);
+    });
+  }
   list.appendChild(row);
   return row;
 }
@@ -160384,21 +160438,21 @@ function cabinetSnapshotsRender(plugin, path, container) {
   for (const version of visible) cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list);
   container.appendChild(list);
 
-  const snapshotButton = cabinetSnapshotsAppendText(doc, container, "button", "bob-prose-snapshot-add", "＋ Snapshot");
-  snapshotButton.type = "button";
-  snapshotButton.setAttribute("aria-label", "Take a snapshot of this prose note");
-  snapshotButton.addEventListener("click", (event) => {
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    try {
-      if (typeof plugin.openProseSnapshotSheet === "function") void plugin.openProseSnapshotSheet({ path });
-    } catch (_) {}
-  });
-  container.appendChild(snapshotButton);
-
+  const foot = doc.createElement("div");
+  foot.className = "bob-prose-snapshot-foot";
+  if (typeof plugin.openProseSnapshotSheet === "function" && plugin.proseSnapshotProviderApi?.()) {
+    const add = cabinetSnapshotsAppendText(doc, foot, "button", "bob-prose-snapshot-add", "＋ Snapshot");
+    add.type = "button";
+    add.setAttribute("aria-label", "Take a snapshot of this prose note");
+    add.addEventListener("click", (event) => {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      void plugin.openProseSnapshotSheet({ path });
+    });
+  }
   const olderCount = newestFirst.length - visible.length;
   if (olderCount > 0) {
-    const more = cabinetSnapshotsAppendText(doc, container, "button", "bob-prose-snapshot-show-older", `Show older (${olderCount})`);
+    const more = cabinetSnapshotsAppendText(doc, foot, "button", "bob-prose-snapshot-show-older", `Show older (${olderCount})`);
     more.type = "button";
     more.setAttribute("aria-label", `Show ${olderCount} older versions`);
     more.addEventListener("click", () => {
@@ -160406,6 +160460,7 @@ function cabinetSnapshotsRender(plugin, path, container) {
       cabinetSnapshotsRender(plugin, path, container);
     });
   }
+  if (foot.firstChild) container.appendChild(foot);
   return true;
 }
 
@@ -160433,7 +160488,7 @@ function cabinetSnapshotsPaintKey(plugin, path) {
       data.versions.map((version) => [
         version.id, version.ordinal, version.captured, version.label, version.words,
         version.words_delta, version.mode, version.text,
-        cabinetSnapshotsChip(plugin, version).label,
+        cabinetSnapshotsChip(plugin, version, notePath).label,
       ]),
     ]);
   } catch (_) {
@@ -160454,38 +160509,14 @@ function cabinetSnapshotsResetForTests(plugin = null) {
   return true;
 }
 
+// A kept version with no reading copy, and none on its way, can have one made.
 function cabinetSnapshotsRowAction(plugin, path, version) {
-  try {
-    if (!version || version.text !== "kept") return null;
-    if (typeof plugin?.proseSnapshotProviderApi !== "function" || !plugin.proseSnapshotProviderApi()) return null;
-    if (version.mode === "markdown_only" && !cabinetSnapshotsReferencePath(version)) {
-      return { kind: "create-reading", label: "Create reading task", title: `Create a reading task for v${version.ordinal}` };
-    }
-    if (version.mode === "reading" && !cabinetSnapshotsReferencePath(version)) {
-      return { kind: "retry", label: "Retry", title: `Retry the reading copy for v${version.ordinal}` };
-    }
-    return null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function cabinetSnapshotsRunRowAction(plugin, path, version, kind, event = null) {
-  try {
-    if (kind === "retry" && typeof plugin.proseSnapshotSheetRetry === "function") {
-      void plugin.proseSnapshotSheetRetry(path, version.id);
-      return true;
-    }
-    if (kind === "create-reading" && typeof plugin.proseSnapshotSheetCreateReadingTask === "function") {
-      void plugin.proseSnapshotSheetCreateReadingTask(path, version.id);
-      return true;
-    }
-    if (typeof plugin.openProseSnapshotSheet === "function") {
-      void plugin.openProseSnapshotSheet({ path });
-      return true;
-    }
-  } catch (_) {}
-  return false;
+  if (version?.text !== "kept" || version.pending || cabinetSnapshotsReferencePath(version)) return null;
+  if (typeof plugin?.proseSnapshotSheetPrint !== "function" || !plugin.proseSnapshotProviderApi?.()) return null;
+  if (cabinetSnapshotsIsPrinting(plugin, path, version)) return null;
+  return version.mode === "reading"
+    ? { kind: "retry", label: "Retry", title: `Retry the reading copy for v${version.ordinal}` }
+    : { kind: "create-reading", label: "Create reading task", title: `Create a reading task for v${version.ordinal}` };
 }
 
 class BobLedgerToolsCabinetSnapshotsMixin {
@@ -160568,6 +160599,7 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     this.snapshotOlderButton = null;
     this.snapshotNewerButton = null;
     this.snapshotViewButtons = null;
+    this.snapshotRenderOwner = null;
   }
 
   snapshotCurrentVersion() {
@@ -160585,19 +160617,18 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
   onOpen() {
     try {
       this.modalEl?.classList?.add?.("bob-prose-snapshot-modal");
-      if (this.modalEl?.style) {
-        this.modalEl.style.width = "min(76rem, calc(100vw - 2rem))";
-        this.modalEl.style.maxWidth = "calc(100vw - 2rem)";
-      }
       this.contentEl?.classList?.add?.("bob-prose-snapshot-sheet");
     } catch (_) {}
     this.snapshotPaint();
     this.snapshotKeyHandler = (event) => this.snapshotHandleKeydown(event);
     try { this.contentEl?.addEventListener?.("keydown", this.snapshotKeyHandler); } catch (_) {}
+    // Obsidian focuses the first button once onOpen returns. Take it back.
+    setTimeout(() => { try { this.contentEl?.querySelector?.(".bob-prose-snapshot-sheet-content")?.focus?.(); } catch (_) {} }, 0);
   }
 
   onClose() {
     this.snapshotRequest += 1;
+    this.snapshotReleaseRender();
     try { this.contentEl?.removeEventListener?.("keydown", this.snapshotKeyHandler); } catch (_) {}
     this.snapshotKeyHandler = null;
     if (this.snapshotPlugin?.proseSnapshotVersionModal === this) this.snapshotPlugin.proseSnapshotVersionModal = null;
@@ -160738,8 +160769,9 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     header.appendChild(identity);
 
     const referencePath = cabinetSnapshotsReferencePath(version);
-    const chip = cabinetSnapshotsSheetEl(doc, referencePath ? "button" : "span", "bob-prose-snapshot-sheet-chip", cabinetSnapshotsChip(this.snapshotPlugin, version).label);
-    chip.title = cabinetSnapshotsChip(this.snapshotPlugin, version).title;
+    const badge = cabinetSnapshotsChip(this.snapshotPlugin, version, this.snapshotPath);
+    const chip = cabinetSnapshotsSheetEl(doc, referencePath ? "button" : "span", "bob-prose-snapshot-sheet-chip", badge.label);
+    chip.title = badge.title;
     if (referencePath) {
       chip.type = "button";
       chip.setAttribute("aria-label", `Open reading copy: ${chip.textContent}`);
@@ -160754,13 +160786,6 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
 
     const controls = cabinetSnapshotsSheetEl(doc, "nav", "bob-prose-snapshot-sheet-controls");
     controls.setAttribute("aria-label", "Version controls");
-    this.snapshotOlderButton = cabinetSnapshotsSheetEl(doc, "button", "", "← Older");
-    this.snapshotOlderButton.type = "button";
-    this.snapshotOlderButton.setAttribute("aria-label", "Older version ([)");
-    this.snapshotOlderButton.disabled = !this.snapshotCanStep(-1);
-    this.snapshotOlderButton.addEventListener("click", () => this.snapshotStep(-1));
-    controls.appendChild(this.snapshotOlderButton);
-
     this.snapshotViewButtons = {};
     const views = this.snapshotAvailableViews();
     const viewSpecs = [
@@ -160780,6 +160805,12 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     }
     this.snapshotSyncViewButtons();
 
+    this.snapshotOlderButton = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-step", "← Older");
+    this.snapshotOlderButton.type = "button";
+    this.snapshotOlderButton.setAttribute("aria-label", "Older version ([)");
+    this.snapshotOlderButton.disabled = !this.snapshotCanStep(-1);
+    this.snapshotOlderButton.addEventListener("click", () => this.snapshotStep(-1));
+    controls.appendChild(this.snapshotOlderButton);
     this.snapshotNewerButton = cabinetSnapshotsSheetEl(doc, "button", "", "Newer →");
     this.snapshotNewerButton.type = "button";
     this.snapshotNewerButton.setAttribute("aria-label", "Newer version (])");
@@ -160790,24 +160821,23 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     this.snapshotCopyButton = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-copy", "Copy Markdown");
     this.snapshotCopyButton.type = "button";
     this.snapshotCopyButton.setAttribute("aria-label", "Copy Markdown (y)");
-    this.snapshotCopyButton.disabled = this.snapshotText === null;
+    this.snapshotCopyButton.disabled = version.text !== "kept";
     this.snapshotCopyButton.addEventListener("click", () => { void this.snapshotCopyMarkdown(); });
     controls.appendChild(this.snapshotCopyButton);
 
-    const close = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-close", "Close");
-    close.type = "button";
-    close.setAttribute("aria-label", "Close version sheet (Esc)");
-    close.addEventListener("click", () => this.close());
-    controls.appendChild(close);
     shell.appendChild(controls);
 
     this.snapshotStatusEl = cabinetSnapshotsSheetEl(doc, "p", "bob-prose-snapshot-sheet-status", "Loading saved Markdown…");
     this.snapshotStatusEl.setAttribute("role", "status");
     shell.appendChild(this.snapshotStatusEl);
-    this.snapshotBodyEl = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-body");
+    this.snapshotBodyEl = cabinetSnapshotsSheetEl(doc, "div", `bob-prose-snapshot-sheet-body ${this.snapshotReadingClasses()}`.trim());
     this.snapshotBodyEl.setAttribute("aria-label", this.snapshotViewLabel(version));
     shell.appendChild(this.snapshotBodyEl);
+    // Painting replaces the focused control, so the sheet takes focus back. Its
+    // keys stay live from the first paint through every step.
+    shell.setAttribute("tabindex", "-1");
     host.appendChild(shell);
+    try { shell.focus?.(); } catch (_) {}
     void this.snapshotLoadCurrentView();
     return true;
   }
@@ -160825,7 +160855,6 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     }
     if (typeof this.snapshotText === "string") {
       if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "";
-      if (this.snapshotCopyButton) this.snapshotCopyButton.disabled = false;
       await this.snapshotRenderMarkdown(this.snapshotText);
       return { ok: true, text: this.snapshotText };
     }
@@ -160845,7 +160874,6 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
       }
       this.snapshotText = result.text;
       if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "";
-      if (this.snapshotCopyButton) this.snapshotCopyButton.disabled = false;
       await this.snapshotRenderMarkdown(result.text);
       return result;
     } catch (error) {
@@ -160935,36 +160963,73 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     }
   }
 
+  // Renders into a fresh node, then swaps it in: a slow render of one version
+  // can't land under another, and a failed one can't leave half a page.
   async snapshotRenderMarkdown(markdown) {
     const body = this.snapshotBodyEl;
     if (!body) return false;
-    body.empty?.();
-    while (!body.empty && body.firstChild) body.removeChild(body.firstChild);
+    const doc = body.ownerDocument;
+    let page = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-page markdown-rendered");
+    this.snapshotReleaseRender();
     try {
-      const renderer = require("obsidian").MarkdownRenderer;
-      if (renderer && typeof renderer.render === "function") {
-        await renderer.render(this.app, markdown, body, this.snapshotPath, this);
-        return true;
-      }
-      if (renderer && typeof renderer.renderMarkdown === "function") {
-        await renderer.renderMarkdown(markdown, body, this.snapshotPath, this);
-        return true;
-      }
-    } catch (_) {}
-    const pre = cabinetSnapshotsSheetEl(body.ownerDocument, "pre", "bob-prose-snapshot-source", markdown);
-    body.appendChild(pre);
+      const { Component, MarkdownRenderer: renderer } = require("obsidian");
+      const owner = new Component();
+      this.snapshotRenderOwner = owner;
+      owner.load();
+      await renderer.render(this.app, markdown, page, this.snapshotPath, owner);
+      if (this.snapshotRenderOwner !== owner || this.snapshotView !== "full") return false;
+    } catch (_) {
+      page = cabinetSnapshotsSheetEl(doc, "pre", "bob-prose-snapshot-source", markdown);
+    }
+    if (this.snapshotBodyEl !== body) return false;
+    while (body.firstChild) body.removeChild(body.firstChild);
+    body.appendChild(page);
     return true;
   }
 
+  // Bob Prose marks an open prose note with its reading look. Wear the same.
+  snapshotReadingClasses() {
+    try {
+      const leaves = this.app?.workspace?.getLeavesOfType?.("markdown") || [];
+      const root = leaves.find((leaf) => leaf?.view?.file?.path === this.snapshotPath)?.view?.containerEl;
+      return ["bob-article", "bob-article-serif"]
+        .filter((name) => root?.classList?.contains?.(name) || root?.querySelector?.(`.${name}`)).join(" ");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  snapshotReleaseRender() {
+    const owner = this.snapshotRenderOwner;
+    this.snapshotRenderOwner = null;
+    try { owner?.unload?.(); } catch (_) {}
+  }
+
+  // The comparison views never need the source, so fetch it when asked.
+  async snapshotSourceText() {
+    if (typeof this.snapshotText === "string") return this.snapshotText;
+    const version = this.snapshotCurrentVersion();
+    const api = this.snapshotPlugin?.proseNoteCardProviderApi?.();
+    if (version?.text !== "kept" || typeof api?.printSnapshot !== "function") return null;
+    const result = await api.printSnapshot(this.snapshotPath, version.id);
+    if (result?.ok !== true || typeof result.text !== "string") return null;
+    if (this.snapshotCurrentVersion() === version) this.snapshotText = result.text;
+    return result.text;
+  }
+
   async snapshotCopyMarkdown() {
-    if (typeof this.snapshotText !== "string") return false;
     try {
       const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
       if (!clipboard || typeof clipboard.writeText !== "function") {
         if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Clipboard is unavailable.";
         return false;
       }
-      await clipboard.writeText(this.snapshotText);
+      const source = await this.snapshotSourceText();
+      if (source === null) {
+        if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Bob could not read this saved version.";
+        return false;
+      }
+      await clipboard.writeText(source);
       if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Markdown copied.";
       return true;
     } catch (_) {
@@ -160996,7 +161061,8 @@ const CABINET_SNAPSHOTS_DIFF_VIEWS = Object.freeze(["full", "since", "in"]);
 const CABINET_SNAPSHOTS_DIFF_STATES = Object.freeze([
   "unchanged", "changed", "added", "deleted", "moved", "renamed", "split",
 ]);
-const CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT = 96;
+const CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT = 120;
+const CABINET_SNAPSHOTS_DIFF_CONTEXT = 48;
 
 function cabinetSnapshotsPreviousVersion(data, version) {
   if (!data || !version) return null;
@@ -161099,13 +161165,27 @@ function cabinetSnapshotsDiffExtra(section) {
   return "";
 }
 
+// Unchanged text is only context: keep whole words on the side that touches a
+// change, and fold the rest.
 function cabinetSnapshotsDiffRunText(run, index, runs) {
-  if (run.tag !== "equal") return run.text;
-  const text = run.text;
-  if (text.length <= CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT) return text;
-  if (index === 0) return `…${text.slice(-48)}`;
-  if (index === runs.length - 1) return `${text.slice(0, 48)}…`;
-  return " … ";
+  let text = run.text;
+  if (index === 0) text = text.replace(/^\s+/, "");
+  if (run.tag === "delete" && runs[index + 1]?.tag === "insert") text = text.replace(/\s+$/, "");
+  if (index === runs.length - 1) text = text.replace(/\s+$/, "");
+  if (run.tag !== "equal" || text.length <= CABINET_SNAPSHOTS_DIFF_EQUAL_LIMIT) return text;
+  const head = text.slice(0, CABINET_SNAPSHOTS_DIFF_CONTEXT).replace(/\S+$/, "").trimEnd();
+  const tail = text.slice(-CABINET_SNAPSHOTS_DIFF_CONTEXT).replace(/^\S+/, "").trimStart();
+  if (index === 0) return `… ${tail}`;
+  if (index === runs.length - 1) return `${head} …`;
+  return `${head} … ${tail}`;
+}
+
+// bob's runs start with the section's heading, which is already shown above.
+function cabinetSnapshotsDiffBody(section) {
+  const [first, ...rest] = section.runs;
+  const heading = section.title.replace(/^\d+(?:\.\d+)*\.?\s+/, "");
+  if (first?.tag !== "equal" || !heading || !first.text.trimStart().startsWith(`${heading}\n`)) return section.runs;
+  return [{ tag: "equal", text: first.text.trimStart().slice(heading.length) }, ...rest];
 }
 
 function cabinetSnapshotsDiffCounts(section) {
@@ -161138,7 +161218,8 @@ function cabinetSnapshotsRenderDiffSection(doc, section) {
   const article = cabinetSnapshotsSheetEl(doc, "article", "bob-prose-snapshot-diff-section");
   article.setAttribute("data-snapshot-diff-state", section.state);
   const heading = cabinetSnapshotsSheetEl(doc, "header", "bob-prose-snapshot-diff-heading");
-  const title = section.title ? `## ${section.title}` : section.state;
+  // "Opening" is bob's name for the text above the first heading.
+  const title = !section.title ? section.state : section.title === "Opening" ? section.title : `## ${section.title}`;
   heading.appendChild(cabinetSnapshotsSheetEl(doc, "h3", "bob-prose-snapshot-diff-title", title));
   const meta = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-diff-meta");
   const extra = cabinetSnapshotsDiffExtra(section);
@@ -161146,8 +161227,13 @@ function cabinetSnapshotsRenderDiffSection(doc, section) {
   meta.appendChild(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-diff-counts", cabinetSnapshotsDiffCounts(section)));
   heading.appendChild(meta);
   article.appendChild(heading);
-  if (!["added", "deleted"].includes(section.state) && section.runs.length) {
-    cabinetSnapshotsRenderDiffRuns(doc, article, section.runs);
+  if (["added", "deleted"].includes(section.state)) {
+    // The whole section is the change, so its label and rule mark it once.
+    // Its first line is the heading, already shown above.
+    const text = section.runs.map((run) => run.text).join("").replace(/^\s*[^\n]*\n?/, "").trim();
+    if (text) article.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-prose-snapshot-diff-runs", text));
+  } else if (section.runs.length) {
+    cabinetSnapshotsRenderDiffRuns(doc, article, cabinetSnapshotsDiffBody(section));
   }
   return article;
 }
@@ -161172,32 +161258,22 @@ function cabinetSnapshotsRenderDiff(doc, host, diff, emptyMessage) {
   return true;
 }
 // ---- src/241tr-plugin-snapshot-sheet-model.js ----
-// Snapshot sheet model: preview -> view model, button labels, toasts, and
-// unchanged handling. Pure: bob's preview JSON is the authority, this layer
-// never recomputes versions or drift.
+// Snapshot sheet model: bob's JSON in, sheet text and toasts out. Pure. bob
+// decides the version, the difference and the destination; nothing here guesses.
 const PROSE_SNAPSHOT_SHEET_MOBILE_NOTICE = "Snapshots need the desktop app.";
 const PROSE_SNAPSHOT_SHEET_MISSING_NOTICE = "Open a prose note to take a snapshot.";
-const PROSE_SNAPSHOT_SHEET_WRITE_TIMEOUT_MS = 120000;
+const PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE = "Snapshots need current versions of bob and the Bob Prose plugin.";
 
-function proseSnapshotSheetCleanPath(value) {
-  if (typeof value !== "string") return "";
-  const path = value.replace(/\\/g, "/").replace(/^\.\//, "").trim();
-  if (!path || path.startsWith("/") || path.split("/").some((part) => !part || part === "..")) return "";
-  return path;
-}
+const proseSnapshotSheetCleanPath = cabinetSnapshotsPath;
 
 function proseSnapshotSheetIsProse(plugin, path) {
   try {
-    if (typeof plugin?.proseNoteCardModelFor === "function") {
-      const model = plugin.proseNoteCardModelFor(path);
-      if (model) return true;
-    }
+    if (plugin?.proseNoteCardModelFor?.(path)) return true;
   } catch (_) {}
   try {
     const frontmatter = plugin?.proseNoteCardFrontmatter?.(path) || plugin?.homeCardFrontmatter?.(path) || null;
     const type = frontmatter && frontmatter.type;
-    const values = Array.isArray(type) ? type : [type];
-    return values.some((value) => {
+    return (Array.isArray(type) ? type : [type]).some((value) => {
       const text = String(value || "").replace(/^\[\[/, "").replace(/\]\]$/, "").trim().toLowerCase();
       return text === "prose" || text === "article";
     });
@@ -161215,112 +161291,157 @@ function proseSnapshotSheetActivePath(plugin, override = "") {
     if (view?.file?.path) return proseSnapshotSheetCleanPath(view.file.path);
   } catch (_) {}
   try {
-    const file = plugin?.app?.workspace?.getActiveFile?.();
-    if (file?.path) return proseSnapshotSheetCleanPath(file.path);
-  } catch (_) {}
-  return "";
-}
-
-function proseSnapshotSheetPreviewState(preview) {
-  const json = preview && preview.json ? preview.json : preview;
-  if (!json || typeof json !== "object") return { kind: "failed", message: "bob could not preview this snapshot." };
-  const version = json.version && typeof json.version === "object" ? json.version : null;
-  const ordinal = version && Number.isInteger(version.ordinal) ? version.ordinal : null;
-  const nextLabel = ordinal ? `v${ordinal}` : "next version";
-  const words = version && Number.isInteger(version.words) ? version.words : null;
-  const delta = version && Number.isInteger(version.words_delta) ? version.words_delta : null;
-  const created = version ? version.created !== false : true;
-  if (json.written === false) {
-    const existing = version && (version.id || ordinal) ? `v${ordinal || "?"}` : "latest";
-    return {
-      kind: "unchanged",
-      ordinal,
-      headline: `Unchanged since ${existing}.`,
-      primary: json?.reading?.state === "exists" || (version && version.hasReadingCopy) ? "Print again" : "Create reading task",
-      markdownOnlyEnabled: false,
-      markdownOnlyHint: "Nothing new to keep",
-    };
-  }
-  const taskNote = json?.reading?.task?.note || json?.parent || "";
-  return {
-    kind: created === false && json?.reading?.state === "exists" ? "unchanged" : "changed",
-    ordinal,
-    nextLabel,
-    words,
-    wordsDelta: delta,
-    label: typeof version?.label === "string" ? version.label : "",
-    taskNote: typeof taskNote === "string" ? taskNote : "",
-    headline: ordinal ? `${nextLabel} · ${Number.isInteger(words) ? words.toLocaleString() + " words" : "preview"}` : "Preview",
-    primary: "Snapshot + reading task",
-    secondary: "Markdown only",
-    markdownOnlyEnabled: true,
-  };
-}
-
-function proseSnapshotSheetDeltaText(delta) {
-  if (!Number.isInteger(delta)) return "";
-  if (delta === 0) return "edited";
-  const sign = delta > 0 ? "+" : "−";
-  return `${sign}${Math.abs(delta).toLocaleString()}`;
-}
-
-function proseSnapshotSheetToastForKept(kept) {
-  const ordinal = kept && Number.isInteger(kept.ordinal) ? kept.ordinal : null;
-  const label = ordinal ? `v${ordinal}` : "version";
-  return `${label} kept`;
-}
-
-function proseSnapshotSheetToastForResult(result) {
-  const json = result && result.json ? result.json : null;
-  const version = json && json.version ? json.version : null;
-  const label = version && Number.isInteger(version.ordinal) ? `v${version.ordinal}` : "version";
-  if (!result || result.ok !== true) {
-    const message = result && (result.message || (result.json && result.json.error)) ? String(result.message || result.json.error) : "bob could not finish the snapshot.";
-    return { kind: "kept-failed", text: `${label} kept · reading copy failed`, detail: message };
-  }
-  const state = json && json.reading ? json.reading.state : "";
-  if (json && json.written === false) return { kind: "unchanged", text: `Unchanged since ${label}.` };
-  if (state === "filed") return { kind: "ready", text: `${label} ready to read` };
-  if (state === "queued") return { kind: "waiting", text: `${label} kept · waiting to file` };
-  if (state === "failed" || state === "busy" || state === "elsewhere") {
-    return { kind: "kept-failed", text: `${label} kept · reading copy failed` };
-  }
-  if (state === "skipped") return { kind: "kept", text: `${label} kept` };
-  return { kind: "kept", text: `${label} kept` };
-}
-
-function proseSnapshotSheetUnreadLine(data) {
-  try {
-    const versions = Array.isArray(data?.versions) ? data.versions : [];
-    const unread = versions.filter((version) => {
-      if (!version || version.mode !== "reading") return false;
-      const chip = version.chip || version.reading || "";
-      return chip === "to_read" || chip === "reading" || /to read|reading/i.test(String(chip));
-    });
-    if (!unread.length) return "";
-    const latest = unread[unread.length - 1];
-    const ordinal = Number.isInteger(latest.ordinal) ? `v${latest.ordinal}` : "latest";
-    return `${ordinal}'s reading copy is still unread.`;
+    return proseSnapshotSheetCleanPath(plugin?.app?.workspace?.getActiveFile?.()?.path);
   } catch (_) {
     return "";
   }
 }
+
+function proseSnapshotSheetVersionName(version) {
+  return Number.isInteger(version?.ordinal) ? `v${version.ordinal}` : "This version";
+}
+
+function proseSnapshotSheetNoteName(path) {
+  return String(path || "").split("/").pop().replace(/\.md$/i, "");
+}
+
+function proseSnapshotSheetDeltaText(delta, previous, now = Date.now()) {
+  if (!Number.isInteger(previous?.ordinal)) return "";
+  const since = `v${previous.ordinal}, ${cabinetSnapshotsAgeLabel(previous.captured, now)}`;
+  if (!Number.isInteger(delta)) return `after ${since}`;
+  if (delta === 0) return `edited since ${since}`;
+  return `${new Intl.NumberFormat().format(Math.abs(delta))} ${delta > 0 ? "more" : "fewer"} than ${since}`;
+}
+
+// What the sheet shows for one `bob prose snapshot` preview. `null` means bob
+// hasn't answered yet. `copyLabel` is the cabinet's chip for an existing copy.
+function proseSnapshotSheetModel(preview, { now = Date.now(), copyLabel = "" } = {}) {
+  const model = {
+    kind: "changed",
+    versionName: "",
+    versionId: "",
+    again: false,
+    version: { key: "…", text: "…" },
+    third: { key: "Task", lead: "goes to", name: "…", path: "", changeable: false },
+    primary: { label: "Snapshot + reading task", dek: "Keeps this text, prints a PDF, and adds a task to read it.", disabled: false },
+    secondary: { label: "Markdown only", dek: "Keeps this text. No PDF, no task.", disabled: false },
+    warnings: [],
+    message: "",
+  };
+  if (!preview) return { ...model, kind: "loading" };
+  const version = preview.ok === true && preview.json?.version ? preview.json.version : null;
+  if (!version) {
+    return {
+      ...model,
+      kind: "refused",
+      version: { key: "", text: "No preview" },
+      third: { ...model.third, name: "—" },
+      message: String(preview.message || "bob could not preview this snapshot."),
+    };
+  }
+  const reading = preview.json.reading || {};
+  const name = proseSnapshotSheetVersionName(version);
+  const taskPath = typeof reading.task?.note === "string" ? reading.task.note : "";
+  model.versionName = name;
+  model.warnings = (Array.isArray(preview.json.warnings) ? preview.json.warnings : [])
+    .filter((warning) => typeof warning === "string" && warning.trim());
+  if (taskPath) {
+    model.third = { ...model.third, name: proseSnapshotSheetNoteName(taskPath), path: taskPath, changeable: true };
+  }
+  if (reading.state === "failed") {
+    // bob can't place the reading task. The text can still be kept.
+    model.third = { ...model.third, lead: "", name: "needs a home", changeable: true };
+    model.message = String(reading.error?.message || "bob can't make this reading copy.").split("\n")[0];
+    model.primary.disabled = true;
+  }
+  if (version.unchanged !== true) {
+    const delta = proseSnapshotSheetDeltaText(version.words_delta, version.previous, now);
+    model.version = { key: name, text: [cabinetSnapshotsWordCount(version.words), delta].filter(Boolean).join(" · ") };
+    return model;
+  }
+  model.kind = "unchanged";
+  model.versionId = typeof version.id === "string" ? version.id : "";
+  model.version = { key: name, text: `Unchanged since ${name}, ${cabinetSnapshotsAgeLabel(version.captured, now)}.` };
+  model.secondary = { label: "Markdown only", dek: "Nothing new to keep", disabled: true };
+  if (["would_file", "failed"].includes(reading.state)) {
+    model.primary = { ...model.primary, label: `Create reading task for ${name}`, dek: "Prints the kept text and adds a task to read it." };
+    return model;
+  }
+  model.again = true;
+  model.primary = { ...model.primary, label: `Print ${name} again`, dek: "Prints the same text and adds another task." };
+  const copy = {
+    queued: "waiting to file",
+    elsewhere: "made on another host, not here yet",
+  }[reading.state] || copyLabel;
+  model.third = { key: "Copy", lead: "", name: copy ? `already made · ${copy}` : "already made", path: "", changeable: false };
+  return model;
+}
+
+// One quiet line about an earlier copy Bryan hasn't read. Never a refusal.
+function proseSnapshotSheetUnreadLine(plugin, path, exceptId = "") {
+  try {
+    const versions = cabinetSnapshotsDataFor(plugin, path)?.versions || [];
+    const latest = [...versions].reverse().find((version) => cabinetSnapshotsReferencePath(version));
+    if (!latest || latest.id === exceptId) return "";
+    return ["○ to read", "◐ reading"].includes(cabinetSnapshotsChip(plugin, latest).label)
+      ? `v${latest.ordinal}'s reading copy is still unread.` : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+// The closing toast for one finished request, or null when `vN kept` already
+// said everything. `action` names the toast's one button.
+function proseSnapshotSheetToast(result, { markdownOnly = false, keptShown = false } = {}) {
+  const json = result?.ok === true ? result.json : null;
+  const version = json?.version || result?.kept || null;
+  const name = proseSnapshotSheetVersionName(version);
+  const versionId = typeof version?.id === "string" ? version.id : "";
+  if (!json) {
+    const detail = String(result?.message || "bob could not finish the snapshot.");
+    if (!result?.kept) return { kind: "refused", text: detail, detail: "", action: "", versionId: "" };
+    return { kind: "failed", text: `${name} kept · reading copy failed`, detail, action: "retry", versionId };
+  }
+  const reading = json.reading || {};
+  const ref = typeof reading.ref === "string" ? reading.ref : "";
+  const detail = (Array.isArray(json.warnings) ? json.warnings : []).find((warning) => typeof warning === "string" && warning) || "";
+  const toast = (kind, text, extra = {}) => ({ kind, text, detail, action: "", versionId, ref, ...extra });
+  if (markdownOnly || reading.state === "skipped") {
+    if (version.unchanged === true) return toast("unchanged", `Unchanged since ${name}. Nothing new to keep.`);
+    return keptShown && !detail ? null : toast("kept", `${name} kept`);
+  }
+  switch (reading.state) {
+    case "filed": return toast("ready", `${name} ready to read`, { action: ref ? "open" : "" });
+    case "exists": return toast("exists", `${name} already has a reading copy`, { action: ref ? "open" : "" });
+    case "queued": return toast("waiting", `${name} kept · waiting to file`);
+    case "elsewhere": return toast("elsewhere", `${name}'s reading copy was made on another host`, { detail: "It isn't here yet." });
+    case "busy": return toast("busy", `${name} is already printing`);
+    default: return toast("failed", `${name} kept · reading copy failed`, {
+      action: "retry",
+      detail: String(reading.error?.message || detail || ""),
+    });
+  }
+}
 // ---- src/241ts-plugin-snapshot-sheet.js ----
-// Snapshot sheet: two labelled outcomes, toasts, retry, and focus-safe keys.
-// Saving and hashing stay in Bob Prose; this sheet never writes the note.
-function proseSnapshotSheetEl(doc, tag, cls, text = "") {
+// The Snapshot sheet. Its layout is built once and filled in, so nothing jumps
+// when bob answers. Saving, hashing and printing belong to Bob Prose; the sheet
+// never writes the note, and closing it never stops a request.
+function proseSnapshotSheetEl(doc, parent, tag, cls, text = "") {
   const node = doc.createElement(tag);
   if (cls) node.className = cls;
   if (text) node.textContent = text;
+  parent.appendChild(node);
   return node;
+}
+
+function proseSnapshotSheetSetText(node, text) {
+  if (node && node.textContent !== text) node.textContent = text;
 }
 
 function proseSnapshotSheetModalBase() {
   if (typeof Modal === "function") return Modal;
   return class SnapshotSheetFallback {
-    constructor(app) {
-      this.app = app;
-    }
+    constructor(app) { this.app = app; }
   };
 }
 
@@ -161329,348 +161450,236 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     super(app);
     this.snapshotPlugin = settings.plugin || null;
     this.snapshotPath = proseSnapshotSheetCleanPath(settings.path);
-    this.snapshotPreview = settings.preview || null;
-    this.snapshotLabel = typeof settings.label === "string" ? settings.label : "";
-    this.snapshotParent = typeof settings.parent === "string" ? settings.parent : "";
+    this.snapshotTitle = String(settings.title || proseSnapshotSheetNoteName(this.snapshotPath));
+    this.snapshotFocusBack = typeof settings.focusBack === "function" ? settings.focusBack : null;
+    this.snapshotPreview = null;
+    this.snapshotParent = "";
     this.snapshotRequest = 0;
-    this.snapshotWriting = false;
-    this.snapshotKeptToast = false;
+    this.snapshotBusy = false;
+    this.snapshotRefusal = "";
+    this.snapshotOpen = false;
+    this.snapshotEls = null;
     this.snapshotKeyHandler = null;
-    this.snapshotBodyEl = null;
-    this.snapshotStatusEl = null;
-    this.snapshotLabelInput = null;
-    this.snapshotPrimaryButton = null;
-    this.snapshotSecondaryButton = null;
-    this.snapshotTaskRow = null;
-  }
-
-  snapshotProseApi() {
-    try {
-      const articles = this.app?.plugins?.plugins?.["bob-articles"];
-      const api = articles?.api?.prose;
-      if (api && typeof api.snapshotWrite === "function") return { api, articles };
-    } catch (_) {}
-    try {
-      const api = this.snapshotPlugin?.proseSnapshotProviderApi?.();
-      if (api && typeof api.snapshotWrite === "function") return { api, articles: null };
-    } catch (_) {}
-    return { api: null, articles: null };
   }
 
   onOpen() {
-    try {
-      this.modalEl?.classList?.add?.("bob-prose-snapshot-create-modal");
-      if (this.modalEl?.style) {
-        this.modalEl.style.width = "min(52rem, calc(100vw - 2rem))";
-        this.modalEl.style.maxWidth = "calc(100vw - 2rem)";
-      }
-      this.contentEl?.classList?.add?.("bob-prose-snapshot-create-sheet");
-    } catch (_) {}
+    this.snapshotOpen = true;
+    try { this.modalEl?.classList?.add?.("bob-prose-snapshot-create-modal"); } catch (_) {}
+    this.snapshotBuild();
     this.snapshotPaint();
     this.snapshotKeyHandler = (event) => this.snapshotHandleKeydown(event);
-    try {
-      this.contentEl?.addEventListener?.("keydown", this.snapshotKeyHandler);
-    } catch (_) {}
-    try {
-      this.snapshotLabelInput?.focus?.();
-      this.snapshotLabelInput?.select?.();
-    } catch (_) {}
+    this.contentEl?.addEventListener?.("keydown", this.snapshotKeyHandler);
+    try { bobCardWireCloseKeys(this, { backOut: () => this.close() }); } catch (_) {}
+    try { this.snapshotEls?.label?.focus?.(); } catch (_) {}
+    void this.snapshotLoad();
   }
 
   onClose() {
+    this.snapshotOpen = false;
     this.snapshotRequest += 1;
-    try {
-      this.contentEl?.removeEventListener?.("keydown", this.snapshotKeyHandler);
-    } catch (_) {}
+    this.contentEl?.removeEventListener?.("keydown", this.snapshotKeyHandler);
     this.snapshotKeyHandler = null;
+    try { bobCardUnwireCloseKeys(this); } catch (_) {}
     if (this.snapshotPlugin?.proseSnapshotSheetModal === this) this.snapshotPlugin.proseSnapshotSheetModal = null;
+    try { this.snapshotFocusBack?.(); } catch (_) {}
   }
 
-  onEscapeKey(event) {
-    event?.preventDefault?.();
-    this.close();
-    return false;
-  }
-
-  snapshotCloseKind(event) {
-    try {
-      if (typeof bobCardCloseKey === "function") {
-        const kind = bobCardCloseKey(event);
-        if (kind) return kind;
-      }
-    } catch (_) {}
-    if (event?.key === "Escape") return "escape";
-    if (event?.ctrlKey && event.key === "[") return "ctrl-bracket";
-    if (event?.shiftKey && event?.key === "Enter") return null;
-    if (event?.key === "q" && !event.altKey && !event.metaKey && !event.ctrlKey) {
-      const target = event.target;
-      if (!target?.closest?.("input,select,textarea,[contenteditable='true']")) return "q";
-    }
-    return null;
-  }
-
-  snapshotHandleKeydown(event) {
-    const closeKind = this.snapshotCloseKind(event);
-    if (closeKind) {
-      event.preventDefault?.();
-      event.stopPropagation?.();
-      this.close();
-      return true;
-    }
-    const target = event?.target;
-    const inLabel = Boolean(target?.closest?.("input,select,textarea,[contenteditable='true']"));
-    if (event.key === "Enter" && (event.shiftKey || !inLabel)) {
-      if (event.shiftKey && inLabel) {
-        event.preventDefault?.();
-        void this.snapshotSubmit(false);
-        return true;
-      }
-      if (!inLabel) {
-        event.preventDefault?.();
-        void this.snapshotSubmit(false);
-        return true;
-      }
-    }
-    return false;
-  }
-
-  snapshotViewModel() {
-    return proseSnapshotSheetPreviewState(this.snapshotPreview);
-  }
-
-  snapshotPaint() {
+  snapshotBuild() {
     const host = this.contentEl;
     const doc = host?.ownerDocument;
-    if (!host || !doc) return false;
-    host.empty?.();
-    while (!host.empty && host.firstChild) host.removeChild(host.firstChild);
-    const model = this.snapshotViewModel();
-    const shell = proseSnapshotSheetEl(doc, "section", "bob-prose-snapshot-create-content");
-    const header = proseSnapshotSheetEl(doc, "header", "bob-prose-snapshot-create-header");
-    header.appendChild(proseSnapshotSheetEl(doc, "h2", "bob-prose-snapshot-create-title", "📸 Snapshot"));
-    const noteName = this.snapshotPath.split("/").pop() || this.snapshotPath;
-    header.appendChild(proseSnapshotSheetEl(doc, "div", "bob-prose-snapshot-create-note", noteName));
-    shell.appendChild(header);
+    if (!doc) return false;
+    while (host.firstChild) host.removeChild(host.firstChild);
+    const shell = proseSnapshotSheetEl(doc, host, "section", "bob-prose-snapshot-create");
+    // A click on blank space keeps focus here, so Enter still works.
+    shell.setAttribute("tabindex", "-1");
+    const title = proseSnapshotSheetEl(doc, shell, "h2", "bob-prose-snapshot-create-title", "📸 Snapshot");
+    proseSnapshotSheetEl(doc, title, "span", "bob-prose-snapshot-create-note", ` · ${this.snapshotTitle}`);
 
-    const labelRow = proseSnapshotSheetEl(doc, "label", "bob-prose-snapshot-create-label-row");
-    labelRow.appendChild(proseSnapshotSheetEl(doc, "span", "", "Label"));
-    this.snapshotLabelInput = doc.createElement("input");
-    this.snapshotLabelInput.type = "text";
-    this.snapshotLabelInput.placeholder = "Optional. What is this version?";
-    this.snapshotLabelInput.value = this.snapshotLabel;
-    this.snapshotLabelInput.setAttribute("aria-label", "Snapshot label");
-    this.snapshotLabelInput.addEventListener("input", () => {
-      this.snapshotLabel = this.snapshotLabelInput.value;
-    });
-    this.snapshotLabelInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && event.shiftKey) {
-        event.preventDefault?.();
-        event.stopPropagation?.();
-        void this.snapshotSubmit(true);
-      }
-    });
-    labelRow.appendChild(this.snapshotLabelInput);
-    shell.appendChild(labelRow);
+    const facts = proseSnapshotSheetEl(doc, shell, "div", "bob-prose-snapshot-create-facts");
+    const labelKey = proseSnapshotSheetEl(doc, facts, "label", "bob-prose-snapshot-create-key", "Label");
+    labelKey.setAttribute("for", "bob-prose-snapshot-label");
+    // bob-text: literal snapshot label
+    const label = proseSnapshotSheetEl(doc, facts, "input", "bob-prose-snapshot-create-label");
+    label.type = "text";
+    label.id = "bob-prose-snapshot-label";
+    label.value = "";
+    label.placeholder = "Optional. What is this version?";
+    label.setAttribute("maxlength", "140");
+    label.setAttribute("autocomplete", "off");
+    const versionKey = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-key is-version");
+    const version = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-value");
+    const thirdKey = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-key");
+    const third = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-value is-third");
+    const thirdLead = proseSnapshotSheetEl(doc, third, "span", "bob-prose-snapshot-create-lead");
+    const thirdName = proseSnapshotSheetEl(doc, third, "span", "bob-prose-snapshot-create-home");
+    const change = proseSnapshotSheetEl(doc, third, "button", "bob-prose-snapshot-create-change", "change");
+    change.type = "button";
+    change.setAttribute("aria-label", "Change where the reading task goes");
+    change.addEventListener("click", () => this.snapshotPickParent());
 
-    const meta = proseSnapshotSheetEl(doc, "div", "bob-prose-snapshot-create-meta");
-    meta.appendChild(proseSnapshotSheetEl(doc, "span", "", model.headline || ""));
-    if (model.taskNote) {
-      this.snapshotTaskRow = proseSnapshotSheetEl(doc, "div", "bob-prose-snapshot-create-task");
-      this.snapshotTaskRow.appendChild(proseSnapshotSheetEl(doc, "span", "", "Task goes to "));
-      const taskName = doc.createElement("strong");
-      taskName.textContent = model.taskNote.split("/").pop() || model.taskNote;
-      taskName.title = model.taskNote;
-      this.snapshotTaskRow.appendChild(taskName);
-      const change = proseSnapshotSheetEl(doc, "button", "bob-prose-snapshot-create-change", "change");
-      change.type = "button";
-      change.addEventListener("click", () => this.snapshotPickParent());
-      this.snapshotTaskRow.appendChild(change);
-      meta.appendChild(this.snapshotTaskRow);
-    }
-    if (model.kind === "unchanged") {
-      meta.appendChild(proseSnapshotSheetEl(doc, "div", "bob-prose-snapshot-create-unchanged", model.headline));
-    }
-    const unread = proseSnapshotSheetUnreadLine(this.snapshotPreview?.json?.snapshots || this.snapshotPreview);
-    if (unread) meta.appendChild(proseSnapshotSheetEl(doc, "div", "bob-prose-snapshot-create-unread", unread));
-    shell.appendChild(meta);
-
-    const actions = proseSnapshotSheetEl(doc, "div", "bob-prose-snapshot-create-actions");
-    this.snapshotPrimaryButton = proseSnapshotSheetEl(doc, "button", "bob-prose-snapshot-create-primary", "");
-    this.snapshotPrimaryButton.type = "button";
-    this.snapshotSecondaryButton = proseSnapshotSheetEl(doc, "button", "bob-prose-snapshot-create-secondary", "");
-    this.snapshotSecondaryButton.type = "button";
-    if (model.kind === "unchanged") {
-      this.snapshotPrimaryButton.textContent = model.primary || "Create reading task";
-      this.snapshotPrimaryButton.disabled = false;
-      this.snapshotPrimaryButton.addEventListener("click", () => {
-        void this.snapshotSubmit(false);
-      });
-      this.snapshotSecondaryButton.textContent = "Markdown only";
-      this.snapshotSecondaryButton.disabled = true;
-      this.snapshotSecondaryButton.title = "Nothing new to keep";
-      const hint = proseSnapshotSheetEl(doc, "div", "bob-prose-snapshot-create-hint", "Nothing new to keep");
-      actions.appendChild(this.snapshotPrimaryButton);
-      actions.appendChild(this.snapshotSecondaryButton);
-      shell.appendChild(actions);
-      shell.appendChild(hint);
-    } else {
-      this.snapshotPrimaryButton.innerHTML = "";
-      this.snapshotPrimaryButton.appendChild(proseSnapshotSheetEl(doc, "span", "", "Snapshot + reading task ⏎"));
-      const primaryDek = proseSnapshotSheetEl(doc, "small", "", "Keeps this text, prints a PDF, and adds a task to read it.");
-      this.snapshotPrimaryButton.appendChild(primaryDek);
-      this.snapshotPrimaryButton.addEventListener("click", () => {
-        void this.snapshotSubmit(false);
-      });
-      this.snapshotSecondaryButton.innerHTML = "";
-      this.snapshotSecondaryButton.appendChild(proseSnapshotSheetEl(doc, "span", "", "Markdown only ⇧⏎"));
-      const secondaryDek = proseSnapshotSheetEl(doc, "small", "", "Keeps this text. No PDF, no task.");
-      this.snapshotSecondaryButton.appendChild(secondaryDek);
-      this.snapshotSecondaryButton.disabled = model.markdownOnlyEnabled === false;
-      this.snapshotSecondaryButton.addEventListener("click", () => {
-        void this.snapshotSubmit(true);
-      });
-      actions.appendChild(this.snapshotPrimaryButton);
-      actions.appendChild(this.snapshotSecondaryButton);
-      shell.appendChild(actions);
-    }
-
-    this.snapshotStatusEl = proseSnapshotSheetEl(doc, "p", "bob-prose-snapshot-create-status");
-    this.snapshotStatusEl.setAttribute("role", "status");
-    shell.appendChild(this.snapshotStatusEl);
-    this.snapshotBodyEl = shell;
-    host.appendChild(shell);
+    const actions = proseSnapshotSheetEl(doc, shell, "div", "bob-prose-snapshot-create-actions");
+    const action = (key, cls, hint, markdownOnly) => {
+      const button = proseSnapshotSheetEl(doc, actions, "button", `bob-prose-snapshot-create-action ${cls}`);
+      button.type = "button";
+      const text = proseSnapshotSheetEl(doc, button, "span", "bob-prose-snapshot-create-action-label");
+      proseSnapshotSheetEl(doc, button, "kbd", "", hint).setAttribute("aria-hidden", "true");
+      const dek = proseSnapshotSheetEl(doc, actions, "span", "bob-prose-snapshot-create-dek");
+      dek.id = `bob-prose-snapshot-dek-${key}`;
+      button.setAttribute("aria-describedby", dek.id);
+      button.addEventListener("click", () => { void this.snapshotSubmit(markdownOnly); });
+      return { button, text, dek };
+    };
+    const primary = action("reading", "mod-cta", "⏎", false);
+    const secondary = action("markdown", "is-secondary", "⇧⏎", true);
+    const notes = proseSnapshotSheetEl(doc, shell, "div", "bob-prose-snapshot-create-notes");
+    const status = proseSnapshotSheetEl(doc, shell, "p", "bob-prose-snapshot-create-status");
+    status.setAttribute("role", "status");
+    this.snapshotEls = {
+      shell, label, versionKey, version, thirdKey, thirdLead, thirdName, change, primary, secondary, notes, status,
+    };
     return true;
   }
 
-  snapshotNotice(text, timeout = 5000) {
+  snapshotModel() {
+    let copyLabel = "";
     try {
-      new Notice(String(text), timeout);
+      const version = cabinetSnapshotsFindVersion(
+        cabinetSnapshotsDataFor(this.snapshotPlugin, this.snapshotPath), this.snapshotPreview?.json?.version?.id,
+      );
+      if (version && cabinetSnapshotsReferencePath(version)) copyLabel = cabinetSnapshotsChip(this.snapshotPlugin, version).label;
     } catch (_) {}
+    return proseSnapshotSheetModel(this.snapshotPreview, { copyLabel });
   }
 
-  snapshotSetStatus(text) {
-    if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = String(text || "");
+  snapshotPaint() {
+    const els = this.snapshotEls;
+    if (!els) return false;
+    const model = this.snapshotModel();
+    els.shell.setAttribute("data-state", this.snapshotBusy ? "keeping" : model.kind);
+    proseSnapshotSheetSetText(els.versionKey, model.version.key);
+    proseSnapshotSheetSetText(els.version, model.version.text);
+    proseSnapshotSheetSetText(els.thirdKey, model.third.key);
+    proseSnapshotSheetSetText(els.thirdLead, model.third.lead);
+    proseSnapshotSheetSetText(els.thirdName, model.third.name);
+    els.thirdName.title = model.third.path;
+    els.change.hidden = !model.third.changeable;
+    els.change.disabled = this.snapshotBusy;
+    for (const [view, spec] of [[els.primary, model.primary], [els.secondary, model.secondary]]) {
+      proseSnapshotSheetSetText(view.text, spec.label);
+      proseSnapshotSheetSetText(view.dek, spec.dek);
+    }
+    els.primary.button.disabled = this.snapshotBusy || model.primary.disabled;
+    els.secondary.button.disabled = this.snapshotBusy || model.secondary.disabled;
+    // A kept version's label can't change. Hand focus on before the field locks.
+    const locked = model.kind === "unchanged";
+    if (locked && !els.label.disabled && els.label.ownerDocument.activeElement === els.label) {
+      try { els.primary.button.focus(); } catch (_) {}
+    }
+    els.label.disabled = locked;
+    els.label.readOnly = this.snapshotBusy;
+    const doc = els.notes.ownerDocument;
+    while (els.notes.firstChild) els.notes.removeChild(els.notes.firstChild);
+    const unread = proseSnapshotSheetUnreadLine(this.snapshotPlugin, this.snapshotPath, model.versionId);
+    for (const line of [unread, ...model.warnings.slice(0, 3)]) {
+      if (line) proseSnapshotSheetEl(doc, els.notes, "p", "", line);
+    }
+    const refusal = this.snapshotRefusal || model.message;
+    if (this.snapshotBusy) this.snapshotSetStatus("Keeping this text…");
+    else this.snapshotSetStatus(refusal, Boolean(refusal));
+    return true;
+  }
+
+  snapshotSetStatus(text, refused = false) {
+    const status = this.snapshotEls?.status;
+    if (!status) return;
+    proseSnapshotSheetSetText(status, String(text || ""));
+    status.setAttribute("data-kind", refused ? "refusal" : "");
+  }
+
+  async snapshotLoad() {
+    const request = ++this.snapshotRequest;
+    const api = this.snapshotPlugin?.proseSnapshotProviderApi?.();
+    let preview = null;
+    try {
+      preview = api
+        ? await api.snapshotPreview(this.snapshotPath, { parent: this.snapshotParent })
+        : { ok: false, code: "needs-bob-prose", message: PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE };
+    } catch (error) {
+      preview = { ok: false, code: "failed", message: String((error && error.message) || error) };
+    }
+    if (request !== this.snapshotRequest || !this.snapshotOpen) return null;
+    this.snapshotPreview = preview || { ok: false, message: "" };
+    this.snapshotPaint();
+    return this.snapshotPreview;
+  }
+
+  snapshotHandleKeydown(event) {
+    if (event?.key !== "Enter" || event.isComposing || event.keyCode === 229
+      || event.ctrlKey || event.metaKey || event.altKey) return false;
+    const onButton = Boolean(event.target?.closest?.("button"));
+    // A focused button keeps its own Enter. Shift+Enter means Markdown only
+    // everywhere, the label field included.
+    if (onButton && !event.shiftKey) {
+      if (event.repeat) event.preventDefault?.();
+      return false;
+    }
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    if (!event.repeat) void this.snapshotSubmit(event.shiftKey === true);
+    return true;
   }
 
   snapshotPickParent() {
-    try {
-      if (typeof this.snapshotPlugin?.openRefReparentPicker === "function") {
-        void this.snapshotPlugin.openRefReparentPicker({ path: this.snapshotPath }).then((picked) => {
-          if (picked && typeof picked.note === "string" && picked.note.trim()) {
-            this.snapshotParent = picked.note.trim();
-            this.snapshotPaint();
-          }
-        });
-        return;
-      }
-    } catch (_) {}
-    this.snapshotNotice("The area and project picker is unavailable here.");
+    const current = this.snapshotModel().third.path;
+    const opened = this.snapshotPlugin?.proseSnapshotSheetPickParent?.(this.snapshotPath, current, (route) => {
+      if (!this.snapshotOpen || this.snapshotBusy) return;
+      this.snapshotParent = route;
+      this.snapshotRefusal = "";
+      void this.snapshotLoad();
+    });
+    if (opened) return;
+    this.snapshotRefusal = "The area and project picker isn't available right now.";
+    this.snapshotPaint();
   }
 
+  // Resolves once the text is kept, or with the reason it wasn't. The reading
+  // copy goes on without the sheet.
   async snapshotSubmit(markdownOnly) {
-    if (this.snapshotWriting) return { ok: false, code: "busy" };
-    const request = ++this.snapshotRequest;
-    const labelCheck = (() => {
-      try {
-        if (typeof proseSnapshotLabelValid === "function") return null;
-      } catch (_) {}
-      return null;
-    })();
-    void labelCheck;
-    this.snapshotLabel = this.snapshotLabelInput ? this.snapshotLabelInput.value : this.snapshotLabel;
-    if (/\r|\n/.test(this.snapshotLabel) || this.snapshotLabel.trim().length > 140) {
-      this.snapshotSetStatus("Label must be one line of at most 140 characters.");
-      return { ok: false, code: "bad-label" };
-    }
-    const { api } = this.snapshotProseApi();
-    if (!api) {
-      this.snapshotSetStatus("Snapshots need an updated Bob Prose plugin.");
-      return { ok: false, code: "needs-bob-prose" };
-    }
-    this.snapshotWriting = true;
-    this.snapshotKeptToast = false;
-    if (this.snapshotPrimaryButton) this.snapshotPrimaryButton.disabled = true;
-    if (this.snapshotSecondaryButton) this.snapshotSecondaryButton.disabled = true;
-    this.snapshotSetStatus(markdownOnly ? "Keeping this text…" : "Keeping this text, then printing…");
-    const onKept = (kept) => {
-      if (request !== this.snapshotRequest) return;
-      const ordinal = kept && Number.isInteger(kept.ordinal) ? kept.ordinal : null;
-      const label = ordinal ? `v${ordinal}` : "version";
-      if (!this.snapshotKeptToast) {
-        this.snapshotKeptToast = true;
-        this.snapshotNotice(`${label} kept`);
-      }
-      this.snapshotSetStatus(`${label} kept · printing…`);
+    if (this.snapshotBusy) return { ok: false, code: "busy" };
+    const model = this.snapshotModel();
+    if ((markdownOnly ? model.secondary : model.primary).disabled) return { ok: false, code: "unavailable" };
+    const kept = model.kind === "unchanged" && model.versionId;
+    const options = {
+      markdownOnly,
+      parent: this.snapshotParent,
+      label: kept ? "" : this.snapshotEls?.label?.value || "",
+      snapshotId: kept ? model.versionId : "",
+      again: Boolean(kept && model.again),
+      versionName: kept ? model.versionName : "",
+      sheetOpen: () => this.snapshotOpen,
     };
-    let result = null;
-    try {
-      result = await api.snapshotWrite(this.snapshotPath, {
-        label: this.snapshotLabel.trim(),
-        markdownOnly,
-        parent: this.snapshotParent,
-        onKept,
-      });
-    } catch (error) {
-      result = { ok: false, code: "spawn-error", message: String((error && error.message) || error) };
-    }
-    if (request !== this.snapshotRequest) return result || { ok: false, code: "stale" };
-    this.snapshotWriting = false;
-    if (!result || result.ok !== true) {
-      const toast = proseSnapshotSheetToastForResult(result);
-      this.snapshotSetStatus((result && (result.message || result?.json?.error)) || "bob could not finish the snapshot.");
-      this.snapshotNotice(toast.text === "version kept · reading copy failed" ? toast.text : `${toast.text}`, 8000);
-      if (this.snapshotPrimaryButton) this.snapshotPrimaryButton.disabled = false;
-      if (this.snapshotSecondaryButton) this.snapshotSecondaryButton.disabled = false;
-      return result || { ok: false, code: "write-failed" };
-    }
-    const toast = proseSnapshotSheetToastForResult(result);
-    if (!this.snapshotKeptToast && toast.kind !== "unchanged") this.snapshotNotice(proseSnapshotSheetToastForKept(result?.json?.version));
-    if (toast.kind === "ready" || toast.kind === "kept" || toast.kind === "unchanged") {
-      this.snapshotNotice(toast.text);
-      try {
-        this.snapshotPlugin?.scheduleProseNoteCardRefresh?.();
-      } catch (_) {}
+    this.snapshotBusy = true;
+    this.snapshotRefusal = "";
+    // A pending preview is moot now; the write reads the note again.
+    this.snapshotRequest += 1;
+    this.snapshotPaint();
+    const outcome = await this.snapshotPlugin.proseSnapshotSheetRun(this.snapshotPath, options);
+    this.snapshotBusy = false;
+    if (!this.snapshotOpen) return outcome;
+    if (outcome.ok) {
       this.close();
-      return result;
+      return outcome;
     }
-    this.snapshotNotice(toast.text, 8000);
-    this.snapshotSetStatus(`${toast.text} — Retry prints the saved text.`);
-    if (this.snapshotPrimaryButton) this.snapshotPrimaryButton.disabled = false;
-    if (this.snapshotSecondaryButton) this.snapshotSecondaryButton.disabled = false;
-    return { ...result, retryable: true };
+    this.snapshotRefusal = outcome.message;
+    this.snapshotPaint();
+    try { if (!this.snapshotEls.label.disabled) this.snapshotEls.label.focus(); } catch (_) {}
+    if (model.kind === "loading") void this.snapshotLoad();
+    return outcome;
   }
-
-  async snapshotRetry(versionId) {
-    const { api } = this.snapshotProseApi();
-    if (!api) {
-      this.snapshotSetStatus("Snapshots need an updated Bob Prose plugin.");
-      return { ok: false, code: "needs-bob-prose" };
-    }
-    this.snapshotSetStatus("Retrying the saved text…");
-    let result = null;
-    try {
-      result = await api.snapshotWrite(this.snapshotPath, { snapshotId: versionId, onKept: null });
-    } catch (error) {
-      result = { ok: false, code: "spawn-error", message: String((error && error.message) || error) };
-    }
-    const toast = proseSnapshotSheetToastForResult(result);
-    this.snapshotNotice(toast.text, 8000);
-    this.snapshotSetStatus(toast.text);
-    try {
-      this.snapshotPlugin?.scheduleProseNoteCardRefresh?.();
-    } catch (_) {}
-    return result;
-  }
-}
-
-function proseSnapshotSheetResolve(plugin, options = {}) {
-  const path = proseSnapshotSheetActivePath(plugin, options.path || "");
-  if (!path) return null;
-  return { path };
 }
 // ---- src/241tt-plugin-snapshot-sheet-entrypoints.js ----
-// Snapshot sheet entry points: palette command, = row, cabinet button, and
-// the version-sheet chips' Retry / Create reading task actions.
+// Snapshot sheet entry points: the command (and `gs`), the = row, the cabinet's
+// button and row actions, and the toasts every one of them shares.
 class BobLedgerToolsSnapshotSheetMixin {
   setupSnapshotSheet() {
     this.proseSnapshotSheetModal = null;
@@ -161726,13 +161735,16 @@ class BobLedgerToolsSnapshotSheetMixin {
     }
   }
 
+  // The write service, or null when Bob Prose or bob is too old for it. bob's
+  // own capability list decides once a prose note has been read.
   proseSnapshotProviderApi() {
     try {
-      const articles = this.app?.plugins?.plugins?.["bob-articles"];
-      const api = articles?.api?.prose;
-      if (api && typeof api.snapshotPreview === "function" && typeof api.snapshotWrite === "function") return api;
-    } catch (_) {}
-    return null;
+      const api = this.app?.plugins?.plugins?.["bob-articles"]?.api?.prose;
+      if (typeof api?.snapshotPreview !== "function" || typeof api.snapshotWrite !== "function") return null;
+      return api.snapshotAvailable?.() === false ? null : api;
+    } catch (_) {
+      return null;
+    }
   }
 
   async openProseSnapshotSheet(options = {}) {
@@ -161741,36 +161753,23 @@ class BobLedgerToolsSnapshotSheetMixin {
       this.proseSnapshotSheetNotice(PROSE_SNAPSHOT_SHEET_MOBILE_NOTICE);
       return { ok: false, reason: "mobile" };
     }
-    const target = proseSnapshotSheetResolve(this, options);
-    if (!target?.path || !proseSnapshotSheetIsProse(this, target.path)) {
+    const path = proseSnapshotSheetActivePath(this, options.path || "");
+    if (!path || !proseSnapshotSheetIsProse(this, path)) {
       this.proseSnapshotSheetNotice(PROSE_SNAPSHOT_SHEET_MISSING_NOTICE);
       return { ok: false, reason: "not-prose" };
     }
-    const api = this.proseSnapshotProviderApi();
-    if (!api) {
-      this.proseSnapshotSheetNotice("Snapshots need an updated Bob Prose plugin.");
+    if (!this.proseSnapshotProviderApi()) {
+      this.proseSnapshotSheetNotice(PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE);
       return { ok: false, reason: "needs-bob-prose" };
     }
-    let preview = null;
-    try {
-      preview = await api.snapshotPreview(target.path, {});
-    } catch (error) {
-      preview = { ok: false, code: "spawn-error", message: String((error && error.message) || error) };
-    }
-    if (!preview || preview.ok !== true) {
-      const detail = preview && (preview.message || preview?.json?.error) ? String(preview.message || preview.json.error) : "bob could not preview this snapshot.";
-      this.proseSnapshotSheetNotice(detail, 8000);
-      return { ok: false, reason: "preview-failed", detail, preview };
-    }
-    try {
-      this.proseSnapshotSheetModal?.close?.();
-    } catch (_) {}
+    const open = this.proseSnapshotSheetModal;
+    if (open?.snapshotOpen && open.snapshotPath === path) return { ok: true, modal: open, path };
+    try { open?.close?.(); } catch (_) {}
     const modal = new ProseSnapshotSheetModal(this.app, {
       plugin: this,
-      path: target.path,
-      preview,
-      label: "",
-      parent: "",
+      path,
+      title: this.proseSnapshotSheetTitle(path),
+      focusBack: this.proseSnapshotSheetFocusBack(path),
     });
     this.proseSnapshotSheetModal = modal;
     try {
@@ -161781,39 +161780,136 @@ class BobLedgerToolsSnapshotSheetMixin {
       this.proseSnapshotSheetNotice(`Could not open the Snapshot sheet: ${detail}`, 8000);
       return { ok: false, reason: "open-failed", detail };
     }
-    return { ok: true, modal, path: target.path, preview };
+    return { ok: true, modal, path };
   }
 
-  proseSnapshotSheetRetry(path, versionId) {
-    const api = this.proseSnapshotProviderApi();
-    if (!api) {
-      this.proseSnapshotSheetNotice("Snapshots need an updated Bob Prose plugin.");
-      return Promise.resolve({ ok: false, code: "needs-bob-prose" });
+  proseSnapshotSheetTitle(path) {
+    try {
+      return proseNoteCardTitleParts(this.proseNoteCardFrontmatter?.(path), path).text;
+    } catch (_) {
+      return proseSnapshotSheetNoteName(path);
     }
-    return api.snapshotWrite(path, { snapshotId: versionId }).then((result) => {
-      const toast = proseSnapshotSheetToastForResult(result);
-      this.proseSnapshotSheetNotice(toast.text, 8000);
-      try {
-        this.scheduleProseNoteCardRefresh?.();
-      } catch (_) {}
-      return result;
+  }
+
+  // Puts the caret back where it was: the note's editor, if it had one open.
+  proseSnapshotSheetFocusBack(path) {
+    try {
+      const view = typeof this.getActiveMarkdownView === "function"
+        ? this.getActiveMarkdownView()
+        : this.app?.workspace?.getActiveViewOfType?.(MarkdownView);
+      if (view?.file?.path !== path || view.getMode?.() === "preview" || typeof view.editor?.focus !== "function") return null;
+      return () => { if (view.file?.path === path) view.editor.focus(); };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // The existing area and project picker, choosing a home without moving
+  // anything. Returns false when it can't open.
+  proseSnapshotSheetPickParent(path, current, onChoose) {
+    try {
+      const session = refReparentPickerCreateSession(this, path, {
+        onChoose,
+        currentParent: String(current || "").replace(/\.md$/i, ""),
+        title: "Choose where the reading task goes",
+        subtitle: "For this snapshot only",
+      });
+      const modal = new RefReparentPickerModal(this.app, this, session);
+      this.refReparentPickerActive = modal;
+      modal.open();
+      return modal.pickerOpen === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Runs one request and tells Bryan how it went. Resolves as soon as the text
+  // is kept, or with the reason it wasn't. The rest happens on its own, so it
+  // survives the sheet. Never guesses: bob's answer decides each toast.
+  proseSnapshotSheetRun(path, options = {}) {
+    const api = this.proseSnapshotProviderApi();
+    if (!api) return Promise.resolve({ ok: false, code: "needs-bob-prose", message: PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE });
+    const snapshotId = String(options.snapshotId || "");
+    return new Promise((resolve) => {
+      let keptShown = false;
+      if (snapshotId) {
+        this.proseSnapshotSheetNotice(`Printing ${options.versionName || "the kept text"}…`);
+        resolve({ ok: true, code: "printing" });
+      }
+      const onKept = (kept) => {
+        keptShown = true;
+        this.proseSnapshotSheetNotice(`${proseSnapshotSheetVersionName(kept)} kept`);
+        resolve({ ok: true, code: "kept" });
+      };
+      Promise.resolve()
+        .then(() => api.snapshotWrite(path, {
+          label: options.label || "",
+          markdownOnly: options.markdownOnly === true,
+          parent: options.parent || "",
+          snapshotId,
+          again: options.again === true,
+          onKept,
+        }))
+        .catch((error) => ({ ok: false, code: "failed", message: String((error && error.message) || error) }))
+        .then((result) => {
+          const toast = proseSnapshotSheetToast(result, { markdownOnly: options.markdownOnly === true, keptShown });
+          // An open sheet shows a refusal itself, beside the label it keeps.
+          const inSheet = toast?.kind === "refused" && !snapshotId && options.sheetOpen?.() === true;
+          if (toast && !inSheet) this.proseSnapshotSheetShowToast(path, toast);
+          resolve(toast?.kind === "refused"
+            ? { ok: false, code: result?.code || "refused", message: toast.text }
+            : { ok: true, code: toast?.kind || "kept" });
+        });
     });
   }
 
-  proseSnapshotSheetCreateReadingTask(path, versionId) {
-    const api = this.proseSnapshotProviderApi();
-    if (!api) {
-      this.proseSnapshotSheetNotice("Snapshots need an updated Bob Prose plugin.");
-      return Promise.resolve({ ok: false, code: "needs-bob-prose" });
+  proseSnapshotSheetShowToast(path, toast) {
+    if (this.proseSnapshotSheetActive === false) return null;
+    try {
+      const notice = new Notice(toast.text, toast.action ? 12000 : toast.detail ? 8000 : 5000);
+      const host = notice?.noticeEl;
+      if (typeof host?.createEl !== "function") return notice;
+      host.classList?.add?.("bob-prose-snapshot-toast");
+      if (toast.detail) host.createEl("div", { cls: "bob-prose-snapshot-toast-detail", text: toast.detail });
+      if (toast.action === "retry" && toast.versionId) {
+        this.proseSnapshotSheetToastButton(notice, "Retry", () => this.proseSnapshotSheetPrint(path, toast.versionId));
+      } else if (toast.action === "open" && toast.ref) {
+        this.proseSnapshotSheetToastButton(notice, "Open", (event) => this.proseSnapshotSheetOpenReading(path, toast.ref, event));
+      }
+      return notice;
+    } catch (_) {
+      return null;
     }
-    return api.snapshotWrite(path, { snapshotId: versionId }).then((result) => {
-      const toast = proseSnapshotSheetToastForResult(result);
-      this.proseSnapshotSheetNotice(toast.text, 8000);
-      try {
-        this.scheduleProseNoteCardRefresh?.();
-      } catch (_) {}
-      return result;
+  }
+
+  proseSnapshotSheetToastButton(notice, label, run) {
+    const button = notice.noticeEl.createEl("button", { cls: "bob-prose-snapshot-toast-action", text: label });
+    button.addEventListener("click", (event) => {
+      event?.stopPropagation?.();
+      notice.hide?.();
+      void run(event);
     });
+    return button;
+  }
+
+  // Obsidian would create an empty note for a path it hasn't indexed yet, so
+  // wait a moment for the new reference to appear.
+  async proseSnapshotSheetOpenReading(path, ref, event = null) {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (this.app?.vault?.getAbstractFileByPath?.(ref)) return cabinetSnapshotsOpenReference(this, ref, path, event);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    this.proseSnapshotSheetNotice("Obsidian hasn't picked up the reading copy yet. Try its chip in the Snapshots cabinet.");
+    return false;
+  }
+
+  // Prints a reading copy of a version that is already kept.
+  async proseSnapshotSheetPrint(path, versionId, versionName = "") {
+    const api = this.proseSnapshotProviderApi();
+    if (api?.snapshotPrinting?.(path)?.includes?.(versionId)) return { ok: false, code: "busy" };
+    const outcome = await this.proseSnapshotSheetRun(path, { snapshotId: versionId, versionName });
+    if (!outcome.ok) this.proseSnapshotSheetNotice(outcome.message, 8000);
+    return outcome;
   }
 }
 
@@ -161840,7 +161936,7 @@ function proseSnapshotSheetPropertyRow(plugin, path) {
       },
       entryType: "prose-snapshot",
       source: false,
-      group: "prose",
+      group: "settings",
     };
   } catch (_) {
     return null;
@@ -265484,16 +265580,9 @@ function propertyEditorSettingsAllEntries(modal) {
     settings.push(entry);
   }
   const project = report.note_kind === "project" ? propertyEditorProjectEntries(report.contract) : [];
-  let snapshot = [];
-  try {
-    if (report.note_kind === "prose" && typeof proseSnapshotSheetPropertyRow === "function"
-      && modal && modal.filePath && typeof modal.propertyPlugin?.openProseSnapshotSheet === "function") {
-      const row = proseSnapshotSheetPropertyRow(modal.propertyPlugin, modal.filePath);
-      if (row) snapshot = [row];
-    }
-  } catch (_) {
-    snapshot = [];
-  }
+  const snapshot = report.note_kind === "prose"
+    ? proseSnapshotSheetPropertyRow(modal.propertyPlugin, modal.filePath) : null;
+  if (snapshot) settings.push(snapshot);
   const groups = { settings, owned, "project-task": project, properties: [], card: [], identity: [], managed: [] };
   for (const sourceEntry of base) {
     let entry = sourceEntry;
@@ -265511,7 +265600,7 @@ function propertyEditorSettingsAllEntries(modal) {
     else if (propertyEditorRoleOf(row) === "card") groups.card.push({ ...entry, group: "card" });
     else groups.properties.push(entry);
   }
-  return [...settings, ...snapshot, ...owned, ...project, ...groups.properties, ...groups.card, ...groups.identity, ...groups.managed];
+  return [...settings, ...owned, ...project, ...groups.properties, ...groups.card, ...groups.identity, ...groups.managed];
 }
 
 function propertyEditorSettingsGroups(modal, query = "", includeCollapsed = false) {
@@ -265568,9 +265657,6 @@ function propertyEditorSettingsFindEntry(modal, id) {
 }
 
 function propertyEditorSettingsActionForRow(row) {
-  if (row && (row.propertyEntryType === "prose-snapshot" || row.key === "Snapshot")) {
-    return { action: "prose-snapshot", key: row.key || "Snapshot" };
-  }
   const kind = row && row.propertyEntryType;
   if (kind === "setting") return row.settingDisabled === true
     ? { action: "locked", reason: row.disabledReason || `${row.key} is disabled for this note.`, key: row.key }
@@ -265578,6 +265664,7 @@ function propertyEditorSettingsActionForRow(row) {
       action: "setting", settingId: row.settingId, declared: row.settingDeclared === true,
       reason: row.help || "Setting actions are unavailable.",
     };
+  if (kind === "prose-snapshot") return { action: "prose-snapshot", key: row.key };
   if (kind === "project-task" || kind === "project-status") {
     if (!row.projectTaskLine) return { action: "locked", reason: "No current ^prj task is available.", key: row.key };
     return { action: "project-task", key: row.key, line: row.projectTaskLine, field: row.projectTaskField || "status" };
@@ -265781,7 +265868,7 @@ propertyEditorActionForRow = function propertyEditorActionForSettingsRow(row) {
 
 const propertyEditorSettingsBaseCanMutate = propertyEditorCanMutate;
 propertyEditorCanMutate = function propertyEditorCanMutateSettingsRow(row) {
-  if (row && ["setting", "project-task", "project-status", "reference-route"].includes(row.propertyEntryType)) return false;
+  if (row && ["setting", "prose-snapshot", "project-task", "project-status", "reference-route"].includes(row.propertyEntryType)) return false;
   return propertyEditorSettingsBaseCanMutate(row);
 };
 
@@ -265957,22 +266044,11 @@ Object.assign(PropertyEditorModal.prototype, {
       }
       return resolved;
     }
-    if (type === "prose-snapshot" || row?.key === "Snapshot") {
+    if (type === "prose-snapshot") {
       const plugin = this.propertyPlugin;
-      const target = this.filePath;
-      try {
-        this.close?.();
-      } catch (_) {}
-      try {
-        if (plugin && typeof plugin.openProseSnapshotSheet === "function") {
-          void plugin.openProseSnapshotSheet({ path: target });
-          return { ok: true };
-        }
-      } catch (_) {}
-      this.announce = "Snapshots need an updated Bob Prose plugin.";
-      this.status = { kind: "ready", text: this.announce };
-      this.refusal = null;
-      return this.paintPropertyEditor();
+      const path = this.filePath;
+      this.close();
+      return plugin.openProseSnapshotSheet({ path });
     }
     if (type === "project-task" || type === "project-status") {
       const resolved = await this.propertyEditorResolveProjectTask(entry);
@@ -266008,7 +266084,7 @@ Object.assign(PropertyEditorModal.prototype, {
       this.selectedId = entry.id;
       return propertyEditorSettingsDelete(this);
     }
-    if (type === "project-task" || type === "project-status") {
+    if (["prose-snapshot", "project-task", "project-status"].includes(type)) {
       return propertyEditorSettingsNotice(this, "locked", `“${entry.row.key}” is a navigation row and cannot be deleted.`);
     }
     return propertyEditorDeleteBeforeSettings.call(this, entry);
@@ -277020,14 +277096,11 @@ try {
       proseSnapshotSheetCleanPath,
       proseSnapshotSheetIsProse,
       proseSnapshotSheetActivePath,
-      proseSnapshotSheetPreviewState,
+      proseSnapshotSheetModel,
       proseSnapshotSheetDeltaText,
-      proseSnapshotSheetToastForKept,
-      proseSnapshotSheetToastForResult,
+      proseSnapshotSheetToast,
       proseSnapshotSheetUnreadLine,
-      proseSnapshotSheetEl,
       ProseSnapshotSheetModal,
-      proseSnapshotSheetResolve,
       proseSnapshotSheetPropertyRow,
       BobLedgerToolsSnapshotSheetMixin,
     });

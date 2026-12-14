@@ -312,16 +312,9 @@ function propertyEditorSettingsAllEntries(modal) {
     settings.push(entry);
   }
   const project = report.note_kind === "project" ? propertyEditorProjectEntries(report.contract) : [];
-  let snapshot = [];
-  try {
-    if (report.note_kind === "prose" && typeof proseSnapshotSheetPropertyRow === "function"
-      && modal && modal.filePath && typeof modal.propertyPlugin?.openProseSnapshotSheet === "function") {
-      const row = proseSnapshotSheetPropertyRow(modal.propertyPlugin, modal.filePath);
-      if (row) snapshot = [row];
-    }
-  } catch (_) {
-    snapshot = [];
-  }
+  const snapshot = report.note_kind === "prose"
+    ? proseSnapshotSheetPropertyRow(modal.propertyPlugin, modal.filePath) : null;
+  if (snapshot) settings.push(snapshot);
   const groups = { settings, owned, "project-task": project, properties: [], card: [], identity: [], managed: [] };
   for (const sourceEntry of base) {
     let entry = sourceEntry;
@@ -339,7 +332,7 @@ function propertyEditorSettingsAllEntries(modal) {
     else if (propertyEditorRoleOf(row) === "card") groups.card.push({ ...entry, group: "card" });
     else groups.properties.push(entry);
   }
-  return [...settings, ...snapshot, ...owned, ...project, ...groups.properties, ...groups.card, ...groups.identity, ...groups.managed];
+  return [...settings, ...owned, ...project, ...groups.properties, ...groups.card, ...groups.identity, ...groups.managed];
 }
 
 function propertyEditorSettingsGroups(modal, query = "", includeCollapsed = false) {
@@ -396,9 +389,6 @@ function propertyEditorSettingsFindEntry(modal, id) {
 }
 
 function propertyEditorSettingsActionForRow(row) {
-  if (row && (row.propertyEntryType === "prose-snapshot" || row.key === "Snapshot")) {
-    return { action: "prose-snapshot", key: row.key || "Snapshot" };
-  }
   const kind = row && row.propertyEntryType;
   if (kind === "setting") return row.settingDisabled === true
     ? { action: "locked", reason: row.disabledReason || `${row.key} is disabled for this note.`, key: row.key }
@@ -406,6 +396,7 @@ function propertyEditorSettingsActionForRow(row) {
       action: "setting", settingId: row.settingId, declared: row.settingDeclared === true,
       reason: row.help || "Setting actions are unavailable.",
     };
+  if (kind === "prose-snapshot") return { action: "prose-snapshot", key: row.key };
   if (kind === "project-task" || kind === "project-status") {
     if (!row.projectTaskLine) return { action: "locked", reason: "No current ^prj task is available.", key: row.key };
     return { action: "project-task", key: row.key, line: row.projectTaskLine, field: row.projectTaskField || "status" };
@@ -609,7 +600,7 @@ propertyEditorActionForRow = function propertyEditorActionForSettingsRow(row) {
 
 const propertyEditorSettingsBaseCanMutate = propertyEditorCanMutate;
 propertyEditorCanMutate = function propertyEditorCanMutateSettingsRow(row) {
-  if (row && ["setting", "project-task", "project-status", "reference-route"].includes(row.propertyEntryType)) return false;
+  if (row && ["setting", "prose-snapshot", "project-task", "project-status", "reference-route"].includes(row.propertyEntryType)) return false;
   return propertyEditorSettingsBaseCanMutate(row);
 };
 
@@ -785,22 +776,11 @@ Object.assign(PropertyEditorModal.prototype, {
       }
       return resolved;
     }
-    if (type === "prose-snapshot" || row?.key === "Snapshot") {
+    if (type === "prose-snapshot") {
       const plugin = this.propertyPlugin;
-      const target = this.filePath;
-      try {
-        this.close?.();
-      } catch (_) {}
-      try {
-        if (plugin && typeof plugin.openProseSnapshotSheet === "function") {
-          void plugin.openProseSnapshotSheet({ path: target });
-          return { ok: true };
-        }
-      } catch (_) {}
-      this.announce = "Snapshots need an updated Bob Prose plugin.";
-      this.status = { kind: "ready", text: this.announce };
-      this.refusal = null;
-      return this.paintPropertyEditor();
+      const path = this.filePath;
+      this.close();
+      return plugin.openProseSnapshotSheet({ path });
     }
     if (type === "project-task" || type === "project-status") {
       const resolved = await this.propertyEditorResolveProjectTask(entry);
@@ -836,7 +816,7 @@ Object.assign(PropertyEditorModal.prototype, {
       this.selectedId = entry.id;
       return propertyEditorSettingsDelete(this);
     }
-    if (type === "project-task" || type === "project-status") {
+    if (["prose-snapshot", "project-task", "project-status"].includes(type)) {
       return propertyEditorSettingsNotice(this, "locked", `“${entry.row.key}” is a navigation row and cannot be deleted.`);
     }
     return propertyEditorDeleteBeforeSettings.call(this, entry);

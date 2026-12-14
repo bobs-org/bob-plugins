@@ -1,5 +1,5 @@
-// Snapshot sheet entry points: palette command, = row, cabinet button, and
-// the version-sheet chips' Retry / Create reading task actions.
+// Snapshot sheet entry points: the command (and `gs`), the = row, the cabinet's
+// button and row actions, and the toasts every one of them shares.
 class BobLedgerToolsSnapshotSheetMixin {
   setupSnapshotSheet() {
     this.proseSnapshotSheetModal = null;
@@ -55,13 +55,16 @@ class BobLedgerToolsSnapshotSheetMixin {
     }
   }
 
+  // The write service, or null when Bob Prose or bob is too old for it. bob's
+  // own capability list decides once a prose note has been read.
   proseSnapshotProviderApi() {
     try {
-      const articles = this.app?.plugins?.plugins?.["bob-articles"];
-      const api = articles?.api?.prose;
-      if (api && typeof api.snapshotPreview === "function" && typeof api.snapshotWrite === "function") return api;
-    } catch (_) {}
-    return null;
+      const api = this.app?.plugins?.plugins?.["bob-articles"]?.api?.prose;
+      if (typeof api?.snapshotPreview !== "function" || typeof api.snapshotWrite !== "function") return null;
+      return api.snapshotAvailable?.() === false ? null : api;
+    } catch (_) {
+      return null;
+    }
   }
 
   async openProseSnapshotSheet(options = {}) {
@@ -70,36 +73,23 @@ class BobLedgerToolsSnapshotSheetMixin {
       this.proseSnapshotSheetNotice(PROSE_SNAPSHOT_SHEET_MOBILE_NOTICE);
       return { ok: false, reason: "mobile" };
     }
-    const target = proseSnapshotSheetResolve(this, options);
-    if (!target?.path || !proseSnapshotSheetIsProse(this, target.path)) {
+    const path = proseSnapshotSheetActivePath(this, options.path || "");
+    if (!path || !proseSnapshotSheetIsProse(this, path)) {
       this.proseSnapshotSheetNotice(PROSE_SNAPSHOT_SHEET_MISSING_NOTICE);
       return { ok: false, reason: "not-prose" };
     }
-    const api = this.proseSnapshotProviderApi();
-    if (!api) {
-      this.proseSnapshotSheetNotice("Snapshots need an updated Bob Prose plugin.");
+    if (!this.proseSnapshotProviderApi()) {
+      this.proseSnapshotSheetNotice(PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE);
       return { ok: false, reason: "needs-bob-prose" };
     }
-    let preview = null;
-    try {
-      preview = await api.snapshotPreview(target.path, {});
-    } catch (error) {
-      preview = { ok: false, code: "spawn-error", message: String((error && error.message) || error) };
-    }
-    if (!preview || preview.ok !== true) {
-      const detail = preview && (preview.message || preview?.json?.error) ? String(preview.message || preview.json.error) : "bob could not preview this snapshot.";
-      this.proseSnapshotSheetNotice(detail, 8000);
-      return { ok: false, reason: "preview-failed", detail, preview };
-    }
-    try {
-      this.proseSnapshotSheetModal?.close?.();
-    } catch (_) {}
+    const open = this.proseSnapshotSheetModal;
+    if (open?.snapshotOpen && open.snapshotPath === path) return { ok: true, modal: open, path };
+    try { open?.close?.(); } catch (_) {}
     const modal = new ProseSnapshotSheetModal(this.app, {
       plugin: this,
-      path: target.path,
-      preview,
-      label: "",
-      parent: "",
+      path,
+      title: this.proseSnapshotSheetTitle(path),
+      focusBack: this.proseSnapshotSheetFocusBack(path),
     });
     this.proseSnapshotSheetModal = modal;
     try {
@@ -110,39 +100,136 @@ class BobLedgerToolsSnapshotSheetMixin {
       this.proseSnapshotSheetNotice(`Could not open the Snapshot sheet: ${detail}`, 8000);
       return { ok: false, reason: "open-failed", detail };
     }
-    return { ok: true, modal, path: target.path, preview };
+    return { ok: true, modal, path };
   }
 
-  proseSnapshotSheetRetry(path, versionId) {
-    const api = this.proseSnapshotProviderApi();
-    if (!api) {
-      this.proseSnapshotSheetNotice("Snapshots need an updated Bob Prose plugin.");
-      return Promise.resolve({ ok: false, code: "needs-bob-prose" });
+  proseSnapshotSheetTitle(path) {
+    try {
+      return proseNoteCardTitleParts(this.proseNoteCardFrontmatter?.(path), path).text;
+    } catch (_) {
+      return proseSnapshotSheetNoteName(path);
     }
-    return api.snapshotWrite(path, { snapshotId: versionId }).then((result) => {
-      const toast = proseSnapshotSheetToastForResult(result);
-      this.proseSnapshotSheetNotice(toast.text, 8000);
-      try {
-        this.scheduleProseNoteCardRefresh?.();
-      } catch (_) {}
-      return result;
+  }
+
+  // Puts the caret back where it was: the note's editor, if it had one open.
+  proseSnapshotSheetFocusBack(path) {
+    try {
+      const view = typeof this.getActiveMarkdownView === "function"
+        ? this.getActiveMarkdownView()
+        : this.app?.workspace?.getActiveViewOfType?.(MarkdownView);
+      if (view?.file?.path !== path || view.getMode?.() === "preview" || typeof view.editor?.focus !== "function") return null;
+      return () => { if (view.file?.path === path) view.editor.focus(); };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // The existing area and project picker, choosing a home without moving
+  // anything. Returns false when it can't open.
+  proseSnapshotSheetPickParent(path, current, onChoose) {
+    try {
+      const session = refReparentPickerCreateSession(this, path, {
+        onChoose,
+        currentParent: String(current || "").replace(/\.md$/i, ""),
+        title: "Choose where the reading task goes",
+        subtitle: "For this snapshot only",
+      });
+      const modal = new RefReparentPickerModal(this.app, this, session);
+      this.refReparentPickerActive = modal;
+      modal.open();
+      return modal.pickerOpen === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Runs one request and tells Bryan how it went. Resolves as soon as the text
+  // is kept, or with the reason it wasn't. The rest happens on its own, so it
+  // survives the sheet. Never guesses: bob's answer decides each toast.
+  proseSnapshotSheetRun(path, options = {}) {
+    const api = this.proseSnapshotProviderApi();
+    if (!api) return Promise.resolve({ ok: false, code: "needs-bob-prose", message: PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE });
+    const snapshotId = String(options.snapshotId || "");
+    return new Promise((resolve) => {
+      let keptShown = false;
+      if (snapshotId) {
+        this.proseSnapshotSheetNotice(`Printing ${options.versionName || "the kept text"}…`);
+        resolve({ ok: true, code: "printing" });
+      }
+      const onKept = (kept) => {
+        keptShown = true;
+        this.proseSnapshotSheetNotice(`${proseSnapshotSheetVersionName(kept)} kept`);
+        resolve({ ok: true, code: "kept" });
+      };
+      Promise.resolve()
+        .then(() => api.snapshotWrite(path, {
+          label: options.label || "",
+          markdownOnly: options.markdownOnly === true,
+          parent: options.parent || "",
+          snapshotId,
+          again: options.again === true,
+          onKept,
+        }))
+        .catch((error) => ({ ok: false, code: "failed", message: String((error && error.message) || error) }))
+        .then((result) => {
+          const toast = proseSnapshotSheetToast(result, { markdownOnly: options.markdownOnly === true, keptShown });
+          // An open sheet shows a refusal itself, beside the label it keeps.
+          const inSheet = toast?.kind === "refused" && !snapshotId && options.sheetOpen?.() === true;
+          if (toast && !inSheet) this.proseSnapshotSheetShowToast(path, toast);
+          resolve(toast?.kind === "refused"
+            ? { ok: false, code: result?.code || "refused", message: toast.text }
+            : { ok: true, code: toast?.kind || "kept" });
+        });
     });
   }
 
-  proseSnapshotSheetCreateReadingTask(path, versionId) {
-    const api = this.proseSnapshotProviderApi();
-    if (!api) {
-      this.proseSnapshotSheetNotice("Snapshots need an updated Bob Prose plugin.");
-      return Promise.resolve({ ok: false, code: "needs-bob-prose" });
+  proseSnapshotSheetShowToast(path, toast) {
+    if (this.proseSnapshotSheetActive === false) return null;
+    try {
+      const notice = new Notice(toast.text, toast.action ? 12000 : toast.detail ? 8000 : 5000);
+      const host = notice?.noticeEl;
+      if (typeof host?.createEl !== "function") return notice;
+      host.classList?.add?.("bob-prose-snapshot-toast");
+      if (toast.detail) host.createEl("div", { cls: "bob-prose-snapshot-toast-detail", text: toast.detail });
+      if (toast.action === "retry" && toast.versionId) {
+        this.proseSnapshotSheetToastButton(notice, "Retry", () => this.proseSnapshotSheetPrint(path, toast.versionId));
+      } else if (toast.action === "open" && toast.ref) {
+        this.proseSnapshotSheetToastButton(notice, "Open", (event) => this.proseSnapshotSheetOpenReading(path, toast.ref, event));
+      }
+      return notice;
+    } catch (_) {
+      return null;
     }
-    return api.snapshotWrite(path, { snapshotId: versionId }).then((result) => {
-      const toast = proseSnapshotSheetToastForResult(result);
-      this.proseSnapshotSheetNotice(toast.text, 8000);
-      try {
-        this.scheduleProseNoteCardRefresh?.();
-      } catch (_) {}
-      return result;
+  }
+
+  proseSnapshotSheetToastButton(notice, label, run) {
+    const button = notice.noticeEl.createEl("button", { cls: "bob-prose-snapshot-toast-action", text: label });
+    button.addEventListener("click", (event) => {
+      event?.stopPropagation?.();
+      notice.hide?.();
+      void run(event);
     });
+    return button;
+  }
+
+  // Obsidian would create an empty note for a path it hasn't indexed yet, so
+  // wait a moment for the new reference to appear.
+  async proseSnapshotSheetOpenReading(path, ref, event = null) {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      if (this.app?.vault?.getAbstractFileByPath?.(ref)) return cabinetSnapshotsOpenReference(this, ref, path, event);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    this.proseSnapshotSheetNotice("Obsidian hasn't picked up the reading copy yet. Try its chip in the Snapshots cabinet.");
+    return false;
+  }
+
+  // Prints a reading copy of a version that is already kept.
+  async proseSnapshotSheetPrint(path, versionId, versionName = "") {
+    const api = this.proseSnapshotProviderApi();
+    if (api?.snapshotPrinting?.(path)?.includes?.(versionId)) return { ok: false, code: "busy" };
+    const outcome = await this.proseSnapshotSheetRun(path, { snapshotId: versionId, versionName });
+    if (!outcome.ok) this.proseSnapshotSheetNotice(outcome.message, 8000);
+    return outcome;
   }
 }
 
@@ -169,7 +256,7 @@ function proseSnapshotSheetPropertyRow(plugin, path) {
       },
       entryType: "prose-snapshot",
       source: false,
-      group: "prose",
+      group: "settings",
     };
   } catch (_) {
     return null;

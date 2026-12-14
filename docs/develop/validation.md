@@ -320,6 +320,22 @@ xvfb-run -a node scripts/obsidian-section-map-e2e.cjs \
   -e /snap/bin/obsidian -r /tmp/section-map/report.json -o /tmp/section-map/shots
 ```
 
+## Prose snapshots
+
+`scripts/obsidian-prose-snapshots-e2e.cjs` drives the
+[Snapshot sheet](https://bobs-org.github.io/reference/plugins/prose-card/#snapshot-sheet), the Snapshots cabinet, and
+the version sheet with real keys in one owned Obsidian on a scratch Git vault.
+`BOB_BIN` is the bob the plugins run. It prints real PDFs, so it needs pandoc
+and xelatex. It covers every door, both outcomes, unchanged text, a failed
+render then Retry, typing during a render, and a reload mid-render. It checks
+that only typed edits change the note and that each PDF prints the kept text,
+and it times opening the sheet. `npm test` runs its offline self-test.
+
+```bash
+BOB_BIN=$(command -v bob) xvfb-run -a node scripts/obsidian-prose-snapshots-e2e.cjs \
+  -r /tmp/prose-snapshots/report.json -o /tmp/prose-snapshots/shots
+```
+
 ## Prose-field walkthrough
 
 `scripts/obsidian-prose-field-e2e.cjs` drives `[[` completion through the real

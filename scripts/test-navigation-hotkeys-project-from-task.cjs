@@ -1512,3 +1512,58 @@ test("removeProjectPromotionSourceTask ignores generated-mirror drift and refuse
   assert.equal(refused.removed, false);
   assert.equal(refused.content, authored);
 });
+
+test("promotion: a requirement's note stamp never enters the new task's title", () => {
+  const stamp = "*2026-12-13 15:02* — ";
+  const signed = "*2026-12-13 15:02 · 🤖 x.y.z* — ";
+  const seed = helpers.buildProjectSeedFromChildBullets(
+    [
+      `\t- [ ] ${stamp}Ping Alice ^ping`,
+      `\t\t- ${stamp}Nested note`,
+      `\t\t- [ ] ${stamp}Nested req`,
+      `\t- [-] ${stamp}Dropped`,
+      `\t- [x] ${signed}Met`,
+      `\t- [ ] 2026-12-13: Not a stamp`,
+      `\t- [ ] #task ${stamp}Own subtask`,
+      `\t- [>] ${stamp}Carried`,
+      `\t- ${stamp}Loose note`,
+    ],
+    "2026-12-14",
+  );
+  assert.equal(seed.lossless, true);
+  assert.deepEqual(
+    seed.taskLines.filter((line) => line.startsWith("- ")),
+    [
+      "- [ ] #task Ping Alice [created::2026-12-14] ^ping",
+      "- [-] #task Dropped [created::2026-12-14]",
+      "- [x] #task Met [created::2026-12-14]",
+      "- [ ] #task 2026-12-13: Not a stamp [created::2026-12-14]",
+      `- [ ] #task ${stamp}Own subtask [created::2026-12-14]`,
+    ],
+  );
+  assert.ok(seed.taskLines.some((line) => /^\s+- /.test(line) && line.endsWith(`- ${stamp}Nested note`)));
+  assert.ok(seed.taskLines.some((line) => line.endsWith(`- [ ] ${stamp}Nested req`)));
+  assert.deepEqual(seed.sections, [
+    { title: "Notes", noteLines: [`- [>] ${stamp}Carried`, `- ${stamp}Loose note`] },
+  ]);
+});
+
+test("buildProjectTaskLineFromChildBullet drops a note stamp from the title", () => {
+  const stamp = "*2026-12-13 15:02* — ";
+  const build = (line) => helpers.buildProjectTaskLineFromChildBullet(
+    helpers.parseProjectChildListItem(line, 0),
+    "2026-12-14",
+  );
+  assert.equal(
+    build(`\t- [ ] ${stamp}Ping Alice ^ping`),
+    "- [ ] #task Ping Alice [created::2026-12-14] ^ping",
+  );
+  assert.equal(
+    build("\t- [-] *2026-12-13 15:02 · 🤖 x.y.z* — Dropped"),
+    "- [-] #task Dropped [created::2026-12-14]",
+  );
+  assert.equal(
+    build(`\t- [ ] #task ${stamp}Own title`),
+    `- [ ] #task ${stamp}Own title [created::2026-12-14]`,
+  );
+});

@@ -50,7 +50,8 @@ function projectSeedReqIsNotesDrawerTitle(title) {
 // Build a promoted task line from a direct-child req or subtask. Pending and
 // unknown marks normalize to open; dropped and legacy keep their mark;
 // subtasks keep their own status. Adds `#task` unless present and
-// `[created::DATE]` unless present, preserving trailing block IDs.
+// `[created::DATE]` unless present, preserving trailing block IDs. A
+// requirement's note stamp is dropped so it never enters the title.
 function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark) {
   if (!parsedChild) {
     return null;
@@ -63,7 +64,7 @@ function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark)
   if (parsedChild.hasTask) {
     taskBody = trimmedBody;
   } else if (trimmedBody) {
-    taskBody = `#task ${trimmedBody}`;
+    taskBody = `#task ${stripNoteStamp(trimmedBody)}`;
   } else {
     taskBody = "#task";
   }

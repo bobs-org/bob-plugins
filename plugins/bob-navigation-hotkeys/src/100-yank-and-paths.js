@@ -504,7 +504,8 @@ function parseProjectChildListItem(lineText, parentIndentLength) {
 // Render a parsed direct-child list item as a top-level project task: preserve
 // any existing checkbox status (defaulting to open), add a standalone #task
 // token unless one is present, and append [created::DATE] unless the child
-// already carries a created field. A trailing block ID is preserved.
+// already carries a created field. A trailing block ID is preserved, and a
+// note stamp never enters the new title.
 function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
   if (!parsedChild) {
     return null;
@@ -519,7 +520,7 @@ function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
   if (parsedChild.hasTask) {
     taskBody = trimmedBody;
   } else {
-    taskBody = trimmedBody ? `#task ${trimmedBody}` : "#task";
+    taskBody = trimmedBody ? `#task ${stripNoteStamp(trimmedBody)}` : "#task";
   }
 
   if (!parsedChild.hasCreated && createdDateString) {

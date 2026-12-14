@@ -162,6 +162,51 @@ class TaskStatusCyclerOpenLineMixin {
     return this.snapshotTaskSettleIdentity(lineText, lineIndex);
   }
 
+  // The CodeMirror 6 view behind a pending scaffold, or null when neither
+  // the Vim adapter nor the editor exposes one holding `contents`.
+  openLineScaffoldView(pending, contents) {
+    const candidates = [
+      pending.cm && pending.cm.cm6,
+      pending.editor && pending.editor.cm,
+    ];
+    return candidates.find((view) => {
+      const doc = view && view.state && view.state.doc;
+      return Boolean(
+        doc &&
+          typeof doc.line === "function" &&
+          typeof view.dispatch === "function" &&
+          doc.toString() === contents,
+      );
+    }) || null;
+  }
+
+  // Dispatch the stamps as one isolated transaction. The Vim adapter's
+  // `replaceRange` drops its origin and tags the edit `input.type.compose`,
+  // which CodeMirror merges into the typing it follows, so one Undo would
+  // take the typed note away with the stamp.
+  dispatchOpenLineNoteStamp(view, stamped) {
+    const doc = view.state.doc;
+    let anchor = doc.line(stamped.cursorLine + 1).from + stamped.cursorCh;
+    const changes = stamped.changes.map((change) => {
+      if (change.line < stamped.cursorLine) {
+        anchor += change.insert.length - (change.to - change.from);
+      }
+      const start = doc.line(change.line + 1).from;
+      return {
+        from: start + change.from,
+        to: start + change.to,
+        insert: change.insert,
+      };
+    });
+    const { isolateHistory } = cyclerReqTypingLoadCodeMirror();
+    view.dispatch({
+      changes,
+      selection: { anchor },
+      annotations: isolateHistory ? [isolateHistory.of("full")] : [],
+      userEvent: "bob.noteStamp",
+    });
+  }
+
   flushOpenLineScaffold(_reason) {
     const pending = this.openLineScaffold;
     if (!pending) return false;
@@ -199,6 +244,11 @@ class TaskStatusCyclerOpenLineMixin {
         cursor: liveCursor,
       });
       if (!stamped) return false;
+      const view = this.openLineScaffoldView(pending, contents);
+      if (view) {
+        this.dispatchOpenLineNoteStamp(view, stamped);
+        return true;
+      }
       this.replaceCodeMirrorTextMinimally(cm, stamped.updated, "bob.noteStamp");
       const ch = this.getCodeMirrorLineClampedCh(cm, stamped.cursorLine, stamped.cursorCh);
       this.setCodeMirrorCursor(cm, stamped.cursorLine, ch);

@@ -18,7 +18,7 @@ A plain note bullet gets a suggestion too, such as a note in a notebook. The
 bullet's `[created::DATE]` stamp and any other inline field are ignored, so
 only the note's own words name it. A canonical note-stamp lead
 (`*YYYY-MM-DD HH:MM* — `, signed or not) is dropped the same way; see the
-[capture note-stamp grammar](https://bobs-org.github.io/capture/).
+[capture note-stamp grammar](https://bobs-org.github.io/capture/#task-note-stamps).
 
 | Note bullet | Suggested ID |
 | --- | --- |

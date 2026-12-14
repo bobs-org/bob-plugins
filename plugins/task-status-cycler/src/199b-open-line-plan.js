@@ -579,31 +579,28 @@ function planOpenLine(contents, lineIndex, direction, today) {
     case "item": {
       const lineText = classified.doc.texts[originLine] || "";
       const prefix = getOpenLineBelowPrefix(lineText);
-      if (dir === "above") {
-        return openLineInsertPlan({
-          originLine,
-          insertBeforeLine: originLine,
-          lines: [prefix],
-          cursorCh: prefix.length,
-          scaffoldKind: "legacy",
-        });
-      }
-      return openLineInsertPlan({
+      return openLineAfterSubtreePlan(
+        classified.doc,
         originLine,
-        insertBeforeLine: openLineSubtreeEnd(classified.doc, originLine) + 1,
-        lines: [prefix],
-        cursorCh: prefix.length,
-        scaffoldKind: "legacy",
-      });
+        dir,
+        prefix,
+        prefix.length,
+        openLineIsProjectSectionBullet(text, classified, originLine) ? "note" : "legacy",
+      );
     }
     default:
       return openLineLegacyPlan(classified.doc, originLine, dir);
   }
 }
 
+// `taskReqDocument` has no line for the final ending, so rejoining its texts
+// must put the original one back.
 function openLineJoin(contents, lines) {
-  const ending = taskBlockDocumentLineEnding(contents);
-  return lines.join(ending);
+  const text = String(contents == null ? "" : contents);
+  const joined = lines.join(taskBlockDocumentLineEnding(text));
+  if (lines.length === 0) return joined;
+  const finalEnding = text.match(/\r?\n$/);
+  return finalEnding ? `${joined}${finalEnding[0]}` : joined;
 }
 
 function applyOpenLinePlanToLines(lines, plan) {
@@ -796,28 +793,40 @@ function openLineCaptureNoteStampSurroundings(contents, lineIndex) {
   };
 }
 
-function openLineNoteStampCursorCh(oldLine, newLine, ch) {
-  const previous = String(oldLine || "");
-  const next = String(newLine || "");
-  let index = 0;
-  const limit = Math.min(previous.length, next.length);
-  while (index < limit && previous.charAt(index) === next.charAt(index)) {
-    index += 1;
-  }
+// A cursor in the words stays on its character; one inside a replaced
+// date-colon lead lands at the start of the words.
+function openLineNoteStampCursorCh(change, ch) {
   const at = Math.max(0, Math.floor(Number(ch) || 0));
-  if (at >= index) return at + (next.length - previous.length);
-  return at;
+  if (at < change.from) return at;
+  return change.from + change.insert.length + Math.max(0, at - change.to);
 }
 
-function openLineNoteStampInProjectNotes(contents, lineIndex) {
-  const drawer = typeof taskBlockProjectNotesDrawer === "function"
-    ? taskBlockProjectNotesDrawer(contents)
-    : null;
-  if (!drawer || lineIndex <= drawer.lineIndex) return false;
-  const doc = taskReqDocument(contents);
-  const span = doc.spans[lineIndex];
-  if (!span || span.start >= drawer.blockEnd) return false;
-  return taskReqListItemBody(doc.texts[lineIndex] || "") !== null;
+// True for an unindented list item that is a `^prj` task's note: the note
+// owns a `^prj` task and the item sits under a `##` section that is not
+// structural (`## Tasks`, `## Pomodoros`, ...).
+function openLineInProjectSection(contents, classified, lineIndex) {
+  if (!classified || classified.kind !== "item") return false;
+  const { doc, tasks } = classified;
+  if (doc.indents[lineIndex] !== 0) return false;
+  if (!tasks.some((task) => taskBlockIsPrjParent(contents, task))) return false;
+  const fenced = openLineFencedSet(doc);
+  const frontmatterEnd = openLineFrontmatterEnd(doc);
+  const firstLine = frontmatterEnd === null ? 0 : frontmatterEnd + 1;
+  for (let index = lineIndex - 1; index >= firstLine; index -= 1) {
+    if (fenced.has(index)) continue;
+    const heading = taskBlockAtxHeading(doc.texts[index]);
+    if (!heading || heading.level > 2) continue;
+    const title = taskReqTrim(heading.title);
+    return heading.level === 2 && title !== "" &&
+      !drawer_is_structural_h2_key(taskReqDrawerKey(title));
+  }
+  return false;
+}
+
+function openLineIsProjectSectionBullet(contents, classified, lineIndex) {
+  const line = classified.doc.texts[lineIndex] || "";
+  return /^[-*+][ \t]/.test(line) && !TASK_CHECKBOX_MARKER_RE.test(line) &&
+    openLineInProjectSection(contents, classified, lineIndex);
 }
 
 function openLineNoteStampLineEligible(contents, lineIndex, indent) {
@@ -829,8 +838,12 @@ function openLineNoteStampLineEligible(contents, lineIndex, indent) {
     return false;
   }
   const classified = openLineClassify(contents, lineIndex);
-  const inProjectNotes = openLineNoteStampInProjectNotes(contents, lineIndex);
-  if (classified.kind !== "note" && !inProjectNotes) return false;
+  if (
+    classified.kind !== "note" &&
+    !openLineInProjectSection(contents, classified, lineIndex)
+  ) {
+    return false;
+  }
   const body = taskReqListItemBody(line);
   if (body === null || taskReqTrim(body) === "") return false;
   if (taskReqIsGmailWireBullet(line)) return false;
@@ -852,14 +865,23 @@ function openLineNoteStampLineEligible(contents, lineIndex, indent) {
   return true;
 }
 
-function openLineStampOneNoteLine(line, stamp) {
-  const match = String(line || "").match(LIST_ITEM_MARKER_RE);
+// The edit that stamps one line, touching only its lead: `from`/`to` bound
+// the typed date-colon text the stamp replaces, or an empty insertion point.
+function openLineNoteStampChange(lineText, lineIndex, stamp) {
+  const match = String(lineText || "").match(LIST_ITEM_MARKER_RE);
   if (!match) return null;
-  const prefix = match[1];
+  const from = match[1].length;
   const body = match[2] || "";
   const stamped = stampNoteText(body, stamp, null);
   if (stamped === body) return null;
-  return `${prefix}${stamped}`;
+  const lead = classifyNoteText(body);
+  const words = lead && lead.kind === "date-colon" ? lead.body : body;
+  return {
+    line: lineIndex,
+    from,
+    to: from + body.length - words.length,
+    insert: stamped.slice(0, stamped.length - words.length),
+  };
 }
 
 function planOpenLineNoteStamp(contents, scaffold, stamp, options) {
@@ -888,25 +910,25 @@ function planOpenLineNoteStamp(contents, scaffold, stamp, options) {
   if (middleStart >= middleEnd) return null;
   const indent = surroundings.indent;
   const next = doc.texts.slice();
-  let wrote = false;
+  const changes = [];
   const cursor = options && options.cursor ? options.cursor : { line: 0, ch: 0 };
   let cursorCh = cursor && typeof cursor.ch === "number" ? cursor.ch : 0;
   const cursorLine = cursor && typeof cursor.line === "number" ? cursor.line : 0;
   for (let index = middleStart; index < middleEnd; index += 1) {
     if (!openLineNoteStampLineEligible(contents, index, indent)) continue;
-    const stamped = openLineStampOneNoteLine(next[index], stampText);
-    if (!stamped) continue;
-    if (cursorLine === index) {
-      cursorCh = openLineNoteStampCursorCh(next[index], stamped, cursorCh);
-    }
-    next[index] = stamped;
-    wrote = true;
+    const line = next[index];
+    const change = openLineNoteStampChange(line, index, stampText);
+    if (!change) continue;
+    if (cursorLine === index) cursorCh = openLineNoteStampCursorCh(change, cursorCh);
+    next[index] = `${line.slice(0, change.from)}${change.insert}${line.slice(change.to)}`;
+    changes.push(change);
   }
-  if (!wrote) return null;
+  if (changes.length === 0) return null;
   const updated = openLineJoin(contents, next);
   const clamped = openLineClampCursor(updated, { line: cursorLine, ch: cursorCh });
   return {
     updated,
+    changes,
     cursorLine: clamped.line,
     cursorCh: clamped.ch,
   };

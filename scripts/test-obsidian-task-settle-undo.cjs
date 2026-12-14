@@ -63,6 +63,28 @@ const CLOSE_CONTENT = [
   `- [ ] #task Weekly review [repeat:: every week] [scheduled:: ${today}]`,
   "",
 ].join("\n");
+const STAMP_CONTENT = [
+  "---",
+  "type: [[area]]",
+  "---",
+  "## Tasks",
+  "",
+  "- [ ] #task Stamp host ^host",
+  "\t- First note",
+  "",
+  "Text after the block.",
+  "",
+].join("\n");
+// One fixture note per gesture, so every case starts with empty undo history.
+const STAMP_CASES = [
+  { open: "o", leave: "escape" },
+  { open: "o", leave: "leaf" },
+  { open: "note-key", leave: "escape" },
+  { open: "note-key", leave: "leaf" },
+].flatMap((entry) => [
+  { ...entry, typed: "Ping Alice" },
+  { ...entry, typed: "" },
+]).map((entry, index) => ({ ...entry, path: `Areas/stamp-${index}.md` }));
 const TASKS_DATA = {
   globalFilter: "#task",
   taskFormat: "dataview",
@@ -133,6 +155,94 @@ async function waitForOwnedTarget(port, vaultPath, child) {
   throw new Error(`No DevTools target reported the scratch vault within 30 seconds (${lastError})`);
 }
 
+// Opens a note with a real key, types it, leaves insert mode, and checks that
+// only the note's lead changed and that the stamp is its own undo step.
+async function runNoteStampCase(client, { open, leave, typed, stampPath, escapeKey }) {
+  const label = `${open}, ${typed ? "typed" : "abandoned"}, ${leave}`;
+  const inEditor = (body) => client.evaluate(
+    `(() => (async () => {
+      const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const app = window.app;
+      const plugin = app.plugins.plugins["task-status-cycler"];
+      await frames();
+      const leaf = app.workspace.getLeaf(false);
+      ${body}
+    })())()`,
+    15_000,
+  );
+  const vimEscape = `
+    const vim = window.CodeMirrorAdapter?.Vim;
+    if (!vim || typeof vim.handleKey !== "function") throw new Error("Obsidian Vim key handler is unavailable");
+    vim.handleKey(leaf.view.editor.cm.cm, "<Esc>", "mapping");
+  `;
+  const before = await inEditor(`
+    const file = app.vault.getAbstractFileByPath(${JSON.stringify(stampPath)});
+    if (!file) throw new Error("note-stamp fixture note missing");
+    await leaf.openFile(file, { state: { mode: "source" } });
+    await frames();
+    const editor = leaf.view.editor;
+    const needle = ${JSON.stringify(open === "o" ? "First note" : "^host")};
+    const line = editor.getValue().split("\\n").findIndex((item) => item.includes(needle));
+    editor.setCursor({ line, ch: 3 });
+    editor.cm.focus();
+    ${vimEscape}
+    return editor.getValue();
+  `);
+  if (before !== STAMP_CONTENT) throw new Error(`note-stamp fixture drifted (${label}): ${JSON.stringify(before)}`);
+  const openKey = open === "o"
+    ? { key: "o", text: "o", unmodifiedText: "o" }
+    : { key: "O", modifiers: 10 };
+  const openCode = { code: "KeyO", windowsVirtualKeyCode: 79, nativeVirtualKeyCode: 79 };
+  await client.call("Input.dispatchKeyEvent", {
+    type: openKey.text ? "keyDown" : "rawKeyDown", ...openKey, ...openCode,
+  }, 5000);
+  await client.call("Input.dispatchKeyEvent", {
+    type: "keyUp", key: openKey.key, modifiers: openKey.modifiers || 0, ...openCode,
+  }, 5000);
+  const armed = await inEditor("return plugin.openLineScaffold?.scaffold.kind || null;");
+  if (armed !== "note") throw new Error(`no note scaffold was armed (${label}): ${armed}`);
+  if (typed) await client.call("Input.insertText", { text: typed }, 5000);
+  const typedBuffer = await inEditor("return leaf.view.editor.getValue();");
+  if (leave === "escape") {
+    await client.call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...escapeKey }, 5000);
+    await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...escapeKey }, 5000);
+    await inEditor(vimEscape);
+  } else {
+    await inEditor('plugin.flushOpenLineScaffold("leaf");');
+  }
+  const outcome = await inEditor(`
+    const editor = leaf.view.editor;
+    if (plugin.openLineScaffold) throw new Error("the note scaffold was not flushed");
+    const settled = editor.getValue();
+    const cursor = editor.getCursor();
+    const afterCursor = editor.getLine(cursor.line).slice(cursor.ch);
+    if (!${JSON.stringify(Boolean(typed))}) return { settled };
+    editor.undo();
+    await frames();
+    const undo = editor.getValue();
+    editor.redo();
+    await frames();
+    return { settled, undo, redo: editor.getValue(), afterCursor };
+  `);
+  let expected = STAMP_CONTENT;
+  if (typed) {
+    const stamp = (outcome.settled.match(/\t- (\*\d{4}-\d{2}-\d{2} \d{2}:\d{2}\* — )/) || [])[1] || "<missing stamp>";
+    const noteLine = (lead) => STAMP_CONTENT.replace("\t- First note\n", `\t- First note\n\t- ${lead}${typed}\n`);
+    expected = noteLine(stamp);
+    if (typedBuffer !== noteLine("") || outcome.undo !== typedBuffer || outcome.redo !== outcome.settled) {
+      throw new Error(`note stamp is not its own undo step (${label}): ${JSON.stringify({ typedBuffer, ...outcome })}`);
+    }
+    // Escape steps back onto the last character; a leaf flush leaves the caret after it.
+    if (outcome.afterCursor !== (leave === "escape" ? typed.slice(-1) : "")) {
+      throw new Error(`note stamp moved the cursor (${label}): ${JSON.stringify(outcome)}`);
+    }
+  }
+  if (outcome.settled !== expected) {
+    throw new Error(`note scaffold changed more than its line (${label}): ${JSON.stringify({ expected, ...outcome })}`);
+  }
+  return { open, leave, typed: Boolean(typed), pass: true };
+}
+
 async function main() {
   if (!fs.existsSync(OBSIDIAN)) throw new Error(`Obsidian Electron app is missing: ${OBSIDIAN}`);
   // Chromium's singleton socket must fit in UNIX's short socket-path limit.
@@ -150,6 +260,7 @@ async function main() {
     [CLOSE_PATH, CLOSE_CONTENT],
     [NAV_PATH, NAV_CONTENT],
     [MIRROR_PATH, NAV_CONTENT],
+    ...STAMP_CASES.map((entry) => [entry.path, STAMP_CONTENT]),
   ]) {
     fs.mkdirSync(path.dirname(path.join(vault, notePath)), { recursive: true });
     fs.writeFileSync(path.join(vault, notePath), contents);
@@ -523,6 +634,11 @@ async function main() {
       throw new Error(`nonempty o scaffold history assertion failed: ${JSON.stringify(scaffold)}`);
     }
 
+    const stamps = [];
+    for (const { open, leave, typed, path: stampPath } of STAMP_CASES) {
+      stamps.push(await runNoteStampCase(client, { open, leave, typed, stampPath, escapeKey }));
+    }
+
     const close = await client.evaluate(
       `(() => (async () => {
         const app = window.app;
@@ -622,7 +738,7 @@ async function main() {
     }
 
     passed = true;
-    console.log(JSON.stringify({ pass: true, result, refusal, promotion, scaffold, close, navigation }));
+    console.log(JSON.stringify({ pass: true, result, refusal, promotion, scaffold, stamps, close, navigation }));
   } finally {
     if (client) client.close();
     if (child.exitCode == null && child.signalCode == null) child.kill("SIGTERM");

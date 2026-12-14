@@ -323,7 +323,11 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
       edits.push({ start: markerEnd, end: markerEnd, text: taskTagText });
     }
     if (stripped !== body) {
-      edits.push({ start: markerEnd, end: line.length, text: stripped });
+      edits.push({
+        start: markerEnd,
+        end: markerEnd + body.length - stripped.length,
+        text: "",
+      });
     }
   } else {
     const prefix = listMatch[1];
@@ -334,7 +338,11 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
     nextLine = `${prefix}${insertionText}${stripped}`;
     edits.push({ start: insertionIndex, end: insertionIndex, text: insertionText });
     if (stripped !== body) {
-      edits.push({ start: insertionIndex, end: line.length, text: stripped });
+      edits.push({
+        start: insertionIndex,
+        end: insertionIndex + body.length - stripped.length,
+        text: "",
+      });
     }
   }
 

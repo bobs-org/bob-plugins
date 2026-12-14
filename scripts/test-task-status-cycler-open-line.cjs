@@ -2,7 +2,9 @@
 // intake-end inside status groups, ^prj intake, managed-line note redirect,
 // empty-scaffold prune, and Ctrl+Shift+] managed refusal.
 const assert = require("node:assert/strict");
+const Module = require("node:module");
 const test = require("node:test");
+const { Annotation, EditorState, Transaction } = require("@codemirror/state");
 const {
   TaskStatusCyclerPlugin,
   createInMemoryObsidianApp,
@@ -30,6 +32,7 @@ const {
   stampNoteText,
   stripNoteStamp,
   rewriteTaskCheckboxMarker,
+  getObsidianTaskToggleCursorCh,
   getPromoteLineToObsidianTaskRewrite,
   promoteLineToObsidianTask,
   drawerTypingEligible,
@@ -1392,6 +1395,7 @@ test("planOpenLineNoteStamp writes an unsigned lead on a finished note", () => {
     cursor: { line: 1, ch: 4 },
   });
   assert.equal(planned.updated, `- [ ] #task Ship\n\t- ${NOTE_STAMP_LEAD}Ping Alice`);
+  assert.deepEqual(planned.changes, [{ line: 1, from: 3, to: 3, insert: NOTE_STAMP_LEAD }]);
   assert.equal(planned.cursorLine, 1);
   assert.equal(planned.cursorCh, 4 + NOTE_STAMP_LEAD.length);
   assert.equal(
@@ -1600,7 +1604,7 @@ test("Ctrl+] keeps a stamp and Ctrl+Shift+] strips it on promote", () => {
   );
   const rewrite = getPromoteLineToObsidianTaskRewrite(stamped, TODAY);
   assert.equal(rewrite.lineText, `\t- [ ] #task Ping Alice [created::${TODAY}]`);
-  assert.ok(rewrite.edits.some((edit) => String(edit.text || "").includes("Ping Alice")));
+  assert.equal(rewrite.edits.some((edit) => String(edit.text || "").includes("Ping Alice")), false);
   assert.equal(String(rewrite.edits.map((edit) => edit.text).join("")).includes(NOTE_STAMP_LEAD), false);
   assert.equal(
     promoteLineToObsidianTask(`- ${NOTE_STAMP_LEAD}Ping Alice`, TODAY),
@@ -1611,4 +1615,291 @@ test("Ctrl+] keeps a stamp and Ctrl+Shift+] strips it on promote", () => {
     `${NOTE_STAMP_LEAD}Ping Alice`,
   );
   assert.equal(stripNoteStamp(`${NOTE_STAMP_LEAD}Ping Alice`), "Ping Alice");
+});
+
+test("promoting a stamped note keeps the cursor on its character", () => {
+  for (const marker of ["- ", "\t- [ ] ", "- [ ]   "]) {
+    for (const lead of [NOTE_STAMP_LEAD, "*2026-12-13 15:02 · 🤖 x.y.z* — "]) {
+      for (const suffix of ["", " ^ping"]) {
+        const before = `${marker}${lead}`;
+        const line = `${before}Ping Alice${suffix}`;
+        const rewrite = getPromoteLineToObsidianTaskRewrite(line, TODAY);
+        const next = rewrite.lineText;
+        assert.ok(next.endsWith(`- [ ] #task Ping Alice [created::${TODAY}]${suffix}`), next);
+        const title = next.indexOf("Ping Alice");
+        const landed = (ch) => getObsidianTaskToggleCursorCh(ch, rewrite);
+        for (let offset = 0; offset < "Ping Alice".length; offset += 1) {
+          assert.equal(landed(before.length + offset), title + offset, `${line} word ${offset}`);
+        }
+        for (let ch = marker.length; ch < before.length; ch += 1) {
+          assert.equal(landed(ch), title, `${line} stamp ${ch}`);
+        }
+        if (suffix) assert.equal(next.slice(landed(line.indexOf("^ping"))), "^ping");
+      }
+    }
+  }
+});
+
+const FINAL_NEWLINE_BODIES = [
+  ["task only", ["- [ ] #task Ship"], 0],
+  ["task with a note", ["- [ ] #task Ship", "\t- first"], 1],
+  ["task with a req", ["- [ ] #task Ship", "\t- [ ] req"], 0],
+  ["text after the block", ["- [ ] #task Ship", "\t- first", "", "## Later", "", "Prose."], 1],
+  [
+    "project note",
+    ["- [ ] #task Project ^prj", "", "## Tasks", "", "- [ ] #task Row", "", "## Notes", "", "- old"],
+    0,
+  ],
+  ["project note without a Notes section", ["- [ ] #task Project ^prj", "", "## Tasks"], 0],
+];
+
+function eachFinalNewlineCase(run) {
+  for (const ending of ["\n", "\r\n"]) {
+    for (const tail of ["", ending, `${ending}${ending}`]) {
+      for (const [name, lines, line] of FINAL_NEWLINE_BODIES) {
+        run(`${lines.join(ending)}${tail}`, line, `${name} ${JSON.stringify(ending + tail)}`);
+      }
+    }
+  }
+}
+
+function openNoteIn(plugin, editor) {
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "Daily.md" } });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, editor, view), true);
+}
+
+test("an abandoned scaffold gives back the original bytes, final newline included", () => {
+  const plugin = makePlugin("Daily.md");
+  const gestures = {
+    o: (editor) => plugin.applyVimOpenLine(editor, "below"),
+    O: (editor) => plugin.applyVimOpenLine(editor, "above"),
+    "Ctrl+Shift+O": (editor) => openNoteIn(plugin, editor),
+  };
+  eachFinalNewlineCase((text, line, label) => {
+    for (const [key, gesture] of Object.entries(gestures)) {
+      const editor = wrapEditor(text, { line, ch: 2 });
+      gesture(editor);
+      assert.notEqual(editor.getValue(), text, `${key}: ${label}`);
+      assert.equal(plugin.flushOpenLineScaffold("insert-leave"), true, `${key}: ${label}`);
+      assert.equal(editor.getValue(), text, `${key}: ${label}`);
+    }
+  });
+});
+
+test("stamping a note changes only its lead, final newline included", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  eachFinalNewlineCase((text, line, label) => {
+    const editor = wrapEditor(text, { line, ch: 2 });
+    if (editor.getLine(line).startsWith("\t- ")) plugin.applyVimOpenLine(editor, "below");
+    else openNoteIn(plugin, editor);
+    fillPendingNote(editor, plugin, "Ping");
+    const typed = editor.getValue();
+    assert.equal(plugin.flushOpenLineScaffold("insert-leave"), true, label);
+    assert.equal(editor.getValue(), typed.replace("- Ping", `- ${NOTE_STAMP_LEAD}Ping`), label);
+  });
+});
+
+// A Vim adapter over a real CodeMirror 6 state, as Obsidian hands it out.
+function wrapCm6Editor(text, cursor) {
+  const toOffset = (doc, position) => doc.line(position.line + 1).from + position.ch;
+  const view = {
+    state: EditorState.create({ doc: text }),
+    specs: [],
+    dispatch(spec) {
+      const transaction = view.state.update(spec);
+      view.specs.push(transaction);
+      view.state = transaction.state;
+    },
+  };
+  const at = (value, ch) => (typeof value === "object" ? value : { line: value, ch });
+  const adapter = {
+    cm6: view,
+    on() {},
+    off() {},
+    getValue: () => view.state.doc.toString(),
+    lineCount: () => view.state.doc.lines,
+    getLine: (line) => view.state.doc.line(line + 1).text,
+    getCursor: () => {
+      const line = view.state.doc.lineAt(view.state.selection.main.head);
+      return { line: line.number - 1, ch: view.state.selection.main.head - line.from };
+    },
+    setCursor(line, ch) {
+      view.dispatch({ selection: { anchor: toOffset(view.state.doc, at(line, ch)) } });
+    },
+    replaceRange(insert, from, to = from) {
+      view.dispatch({
+        changes: {
+          from: toOffset(view.state.doc, from),
+          to: toOffset(view.state.doc, to),
+          insert,
+        },
+        userEvent: "input.type.compose",
+      });
+    },
+  };
+  adapter.setCursor(cursor);
+  return adapter;
+}
+
+function withIsolateHistory(run) {
+  const isolateHistory = Annotation.define();
+  const originalLoad = Module._load;
+  Module._load = function load(request, ...rest) {
+    if (request === "@codemirror/commands") return { isolateHistory };
+    return originalLoad.call(this, request, ...rest);
+  };
+  try {
+    return run(isolateHistory);
+  } finally {
+    Module._load = originalLoad;
+  }
+}
+
+function changedRanges(transaction) {
+  const ranges = [];
+  transaction.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
+    ranges.push({
+      removed: transaction.startState.doc.sliceString(from, to),
+      inserted: insert.toString(),
+    });
+  });
+  return ranges;
+}
+
+test("the stamp is one isolated transaction over the note leads", () => {
+  withIsolateHistory((isolateHistory) => {
+    const plugin = makePlugin("Daily.md");
+    plugin.getTaskLogStamp = () => NOTE_STAMP;
+    const cm = wrapCm6Editor("- [ ] #task Ship\n\t- [ ] req\n\nTail\n", { line: 0, ch: 8 });
+    openNoteIn(plugin, cm);
+    const { scaffold } = fillPendingNote(cm, plugin, "2026-12-01: Talked to Bob");
+    const line = scaffold.lineIndex;
+    cm.replaceRange(`\n${scaffold.emptyText}Ping Alice`, { line, ch: cm.getLine(line).length });
+    cm.setCursor(line + 1, scaffold.emptyText.length + 5);
+    const typed = cm.getValue();
+    const before = cm.cm6.specs.length;
+    assert.equal(plugin.flushOpenLineScaffold("insert-leave"), true);
+
+    assert.equal(cm.cm6.specs.length, before + 1);
+    const stamp = cm.cm6.specs[before];
+    assert.equal(stamp.annotation(Transaction.userEvent), "bob.noteStamp");
+    assert.equal(stamp.annotation(isolateHistory), "full");
+    assert.deepEqual(changedRanges(stamp), [
+      { removed: "2026-12-01: ", inserted: "*2026-12-01 00:00* — " },
+      { removed: "", inserted: NOTE_STAMP_LEAD },
+    ]);
+    assert.equal(
+      cm.getValue(),
+      typed
+        .replace("2026-12-01: Talked", "*2026-12-01 00:00* — Talked")
+        .replace("Ping Alice", `${NOTE_STAMP_LEAD}Ping Alice`),
+    );
+    const cursor = cm.getCursor();
+    assert.equal(cm.getLine(cursor.line).slice(cursor.ch), "Alice");
+  });
+});
+
+test("the editor's own CM6 view stands in when the adapter exposes none", () => {
+  withIsolateHistory(() => {
+    const plugin = makePlugin("Daily.md");
+    plugin.getTaskLogStamp = () => NOTE_STAMP;
+    const cm = wrapCm6Editor("- [ ] #task Ship\n", { line: 0, ch: 8 });
+    const view = cm.cm6;
+    delete cm.cm6;
+    openNoteIn(plugin, cm);
+    fillPendingNote(cm, plugin, "Ping");
+    plugin.openLineScaffold.editor = { cm: view };
+    assert.equal(plugin.flushOpenLineScaffold("leaf"), true);
+    assert.equal(view.specs.at(-1).annotation(Transaction.userEvent), "bob.noteStamp");
+    assert.equal(cm.getValue(), `- [ ] #task Ship\n\t- ${NOTE_STAMP_LEAD}Ping\n`);
+  });
+});
+
+function projectSectionNote(section, marker = "- ", owner = "- [ ] #task Project ^prj") {
+  return [
+    "---",
+    "## not a heading",
+    "---",
+    owner,
+    "",
+    "## Tasks",
+    "",
+    "- plain row",
+    "",
+    section,
+    "",
+    "```",
+    "## Tasks",
+    "```",
+    `${marker}existing`,
+    "\t- nested",
+    "",
+  ].join("\n");
+}
+
+test("o and O beside a ^prj section bullet stamp the new note", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  const run = (text, needle, direction) => {
+    const editor = wrapEditor(text, { line: lineIndex(text, needle), ch: 2 });
+    plugin.applyVimOpenLine(editor, direction);
+    const { scaffold } = fillPendingNote(editor, plugin, "Ping");
+    const wrote = plugin.flushOpenLineScaffold("insert-leave");
+    return { kind: scaffold.kind, emptyText: scaffold.emptyText, wrote, text: editor.getValue() };
+  };
+  for (const section of ["## Notes", "## NOTES", "## Open Questions", "## Notes\n\n### Later"]) {
+    for (const marker of ["- ", "* "]) {
+      for (const owner of ["- [ ] #task Project ^prj", "- [x] #task Project ^prj"]) {
+        const text = projectSectionNote(section, marker, owner);
+        const below = run(text, "existing", "below");
+        assert.deepEqual([below.kind, below.emptyText, below.wrote], ["note", "- ", true]);
+        assert.equal(below.text, text.replace("- nested\n", `- nested\n- ${NOTE_STAMP_LEAD}Ping\n`));
+        const above = run(text, "existing", "above");
+        assert.equal(above.text, text.replace(
+          `${marker}existing`,
+          `- ${NOTE_STAMP_LEAD}Ping\n${marker}existing`,
+        ));
+      }
+    }
+  }
+  const plain = [
+    ["structural section", projectSectionNote("## Events"), "existing"],
+    ["Tasks section", projectSectionNote("## Notes"), "plain row"],
+    ["nested bullet", projectSectionNote("## Notes"), "nested"],
+    ["checklist item", projectSectionNote("## Notes", "- [ ] "), "existing"],
+    ["no ^prj task", projectSectionNote("## Notes", "- ", "- [ ] #task Other ^other"), "existing"],
+    ["top-level heading", projectSectionNote("# Notes"), "existing"],
+  ];
+  for (const [label, text, needle] of plain) {
+    const result = run(text, needle, "below");
+    assert.equal(result.kind, "legacy", label);
+    assert.equal(result.wrote, false, label);
+    assert.equal(result.text.includes(NOTE_STAMP_LEAD), false, label);
+  }
+});
+
+test("a section note moved out of place stays plain, and an empty one is pruned", () => {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  const text = projectSectionNote("## Notes");
+  const open = () => {
+    const editor = wrapEditor(text, { line: lineIndex(text, "existing"), ch: 2 });
+    plugin.applyVimOpenLine(editor, "below");
+    return editor;
+  };
+  const indented = open();
+  const { scaffold } = fillPendingNote(indented, plugin, "Ping");
+  indented.replaceRange("\t", { line: scaffold.lineIndex, ch: 0 });
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(indented.getValue(), /^\t- Ping$/m);
+
+  const checklist = open();
+  fillPendingNote(checklist, plugin, "[ ] Ping");
+  assert.equal(plugin.flushOpenLineScaffold("blur"), false);
+  assert.match(checklist.getValue(), /^- \[ \] Ping$/m);
+
+  const abandoned = open();
+  assert.equal(plugin.flushOpenLineScaffold("insert-leave"), true);
+  assert.equal(abandoned.getValue(), text);
 });

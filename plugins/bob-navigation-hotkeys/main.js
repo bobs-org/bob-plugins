@@ -18180,7 +18180,8 @@ function parseProjectChildListItem(lineText, parentIndentLength) {
 // Render a parsed direct-child list item as a top-level project task: preserve
 // any existing checkbox status (defaulting to open), add a standalone #task
 // token unless one is present, and append [created::DATE] unless the child
-// already carries a created field. A trailing block ID is preserved.
+// already carries a created field. A trailing block ID is preserved, and a
+// note stamp never enters the new title.
 function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
   if (!parsedChild) {
     return null;
@@ -18195,7 +18196,7 @@ function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
   if (parsedChild.hasTask) {
     taskBody = trimmedBody;
   } else {
-    taskBody = trimmedBody ? `#task ${trimmedBody}` : "#task";
+    taskBody = trimmedBody ? `#task ${stripNoteStamp(trimmedBody)}` : "#task";
   }
 
   if (!parsedChild.hasCreated && createdDateString) {
@@ -22281,7 +22282,8 @@ function projectSeedReqIsNotesDrawerTitle(title) {
 // Build a promoted task line from a direct-child req or subtask. Pending and
 // unknown marks normalize to open; dropped and legacy keep their mark;
 // subtasks keep their own status. Adds `#task` unless present and
-// `[created::DATE]` unless present, preserving trailing block IDs.
+// `[created::DATE]` unless present, preserving trailing block IDs. A
+// requirement's note stamp is dropped so it never enters the title.
 function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark) {
   if (!parsedChild) {
     return null;
@@ -22294,7 +22296,7 @@ function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark)
   if (parsedChild.hasTask) {
     taskBody = trimmedBody;
   } else if (trimmedBody) {
-    taskBody = `#task ${trimmedBody}`;
+    taskBody = `#task ${stripNoteStamp(trimmedBody)}`;
   } else {
     taskBody = "#task";
   }

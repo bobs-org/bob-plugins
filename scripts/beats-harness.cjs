@@ -190,7 +190,7 @@ function rawRows(prose) {
 // A plugin with the album service live and bob replaced by `calls`.
 // `calls.reports` counts list spawns. `calls.updates` holds each envelope.
 function makeBeatsPlugin({ edit = null, text = POST, line = 0, update = null, doc = null } = {}) {
-  const calls = { reports: 0, updates: [], opened: [], cursor: null, saved: 0 };
+  const calls = { reports: 0, updates: [], batches: [], opened: [], cursor: null, saved: 0 };
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   const editor = {
     getValue: () => text,
@@ -224,6 +224,13 @@ function makeBeatsPlugin({ edit = null, text = POST, line = 0, update = null, do
     const call = { type, stem, ...JSON.parse(envelope) };
     calls.updates.push(call);
     if (update) return update(call, calls.updates.length);
+    return applied(call);
+  };
+  plugin.recordRunBatchEnvelope = async (envelope, options = {}) => {
+    const call = { type: options.type || "z", stem: "", ...JSON.parse(JSON.stringify(envelope)) };
+    calls.batches.push(call);
+    calls.updates.push(call);
+    if (update) return update(call, calls.batches.length);
     return applied(call);
   };
   return {

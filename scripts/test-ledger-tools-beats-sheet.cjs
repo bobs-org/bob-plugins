@@ -257,3 +257,86 @@ test("the bound post is never in the write's own paths", async () => {
     assert.equal(paths.includes(PATH), false);
   }
 });
+
+test("J and K reorder only fingerprinted siblings with order.move", async () => {
+  reset();
+  const harness = makeBeatsPlugin();
+  const { modal, plan } = openSheet(harness);
+  modal.beatsFocus("rename");
+  modal.beatsOnKeyDown(keyEvent("J"));
+  await drain(harness.plugin, plan);
+  assert.equal(harness.calls.batches.length, 1);
+  assert.deepEqual(harness.calls.batches[0].ops, [
+    { op: "order.move", stem: "rename", before: "webs" },
+  ]);
+  assert.deepEqual(Object.keys(harness.calls.batches[0].expect_records).sort(), ["rename", "webs"]);
+  assert.ok(H.beatsSheetOrderGesture(plan, plan.byStem.get("webs"), -1) === null,
+    "the first sibling cannot move earlier");
+});
+
+test("host and section changes preview named records before one guarded batch", async () => {
+  reset();
+  const harness = makeBeatsPlugin();
+  const { modal, plan } = openSheet(harness);
+  modal.beatsFocus("webs");
+  modal.beatsOnKeyDown(keyEvent("h"));
+  assert.equal(modal.layer, "host");
+  modal.beatsArrangeSelectHost("rename");
+  assert.match(modal.confirm.prompt, /2 folds from/);
+  assert.deepEqual(modal.confirm.rows, ["📎 Every read is logged", "📎 Memories go stale"]);
+  assert.equal(harness.calls.batches.length, 0, "choosing a destination only previews");
+  modal.beatsOnKeyDown(keyEvent("Enter"));
+  await drain(harness.plugin, plan);
+  assert.deepEqual(harness.calls.batches[0].ops, [
+    { op: "field.set", stem: "audits", field: "host", value: "[[z/rename]]" },
+    { op: "field.set", stem: "decay", field: "host", value: "[[z/rename]]" },
+  ]);
+
+  const move = H.beatsSheetMoveGesture(plan, plan.byStem.get("webs"), "what");
+  assert.deepEqual(move.stems, ["webs", "audits", "decay"]);
+  assert.ok(move.envelope.ops.every((op) => op.field === "section" && op.value === "what"));
+});
+
+test("a seed can be triaged as a fold and its cue edited through the sheet", async () => {
+  reset();
+  const harness = makeBeatsPlugin({
+    edit(prose) {
+      prose.parked.seed.find((beat) => beat.stem === "idea").section = "memory";
+    },
+  });
+  const { modal, plan } = openSheet(harness);
+  modal.beatsFocus("idea");
+  modal.beatsOnKeyDown(keyEvent("h"));
+  modal.beatsArrangeSelectHost("webs");
+  assert.match(modal.confirm.prompt, /Triage “A half idea” as a fold under/);
+  modal.beatsOnKeyDown(keyEvent("Enter"));
+  await drain(harness.plugin, plan);
+  assert.deepEqual(harness.calls.batches[0].ops, [
+    { op: "field.set", stem: "idea", field: "role", value: "fold" },
+    { op: "field.set", stem: "idea", field: "host", value: "[[z/webs]]" },
+    { op: "field.set", stem: "idea", field: "status", value: "to_write" },
+  ]);
+
+  modal.beatsOnKeyDown(keyEvent("c"));
+  const input = modal.contentEl.querySelector("[data-beats-input='cue']");
+  input.value = "one sentence about the seed";
+  modal.beatsOnInput({ target: input });
+  modal.beatsArrangeAction("save-cue");
+  await drain(harness.plugin, plan);
+  assert.deepEqual(harness.calls.batches[1].ops, [
+    { op: "field.set", stem: "idea", field: "placement", value: "one sentence about the seed" },
+  ]);
+});
+
+test("Arrange exposes pointer equivalents without adding controls to cabinet rows", () => {
+  reset();
+  const harness = makeBeatsPlugin();
+  const { modal } = openSheet(harness);
+  assert.ok(!row(modal.contentEl, "hook").querySelector("[data-beats-key='arrange:earlier']"));
+  modal.contentEl.querySelector("[data-beats-key='footer:arrange']").click();
+  assert.equal(modal.layer, "arrange");
+  assert.ok(modal.contentEl.querySelector("[data-beats-key='arrange:earlier']"));
+  assert.ok(modal.contentEl.querySelector("[data-beats-key='arrange:host']"));
+  assert.ok(modal.contentEl.querySelector("[data-beats-key='arrange:move']"));
+  assert.ok(modal.contentEl.textContent.includes("Edit cue"));
+});

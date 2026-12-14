@@ -1,0 +1,595 @@
+#!/usr/bin/env node
+// Live Obsidian proof of the prose-album Beats sheet arrangement controls.
+// Every write goes through the scratch vault and the supplied current bob binary.
+"use strict";
+
+const assert = require("node:assert/strict");
+const { spawn, spawnSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const shared = require("./obsidian-record-card-e2e.cjs");
+const scratchLifecycle = require("./e2e-scratch.cjs");
+const repoRoot = path.resolve(__dirname, "..");
+const FIXTURE_TODAY = "2026-12-14";
+const ELECTRON_FALLBACK = "/snap/obsidian/current/app/obsidian";
+const HELP = [
+  "Usage: xvfb-run -a node scripts/obsidian-beats-e2e.cjs [OPTIONS]",
+  "",
+  "Run guarded arrangement, placement, cut, undo, and cue workflows in a scratch Obsidian vault.",
+  "",
+  "Options:",
+  "  -e, --executable PATH   Obsidian Electron binary",
+  "  -o, --out DIRECTORY    Save light and dark PNG screenshots here",
+  "  -r, --report PATH      Write the structured JSON report here",
+  "  -s, --self-test        Validate fixture definitions without launching apps",
+  "  -h, --help             Print this help",
+].join("\n");
+
+function parseArgs(argv) {
+  const args = { executable: null, out: null, report: null, selfTest: false, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (["-e", "--executable", "-o", "--out", "-r", "--report"].includes(value)) {
+      const next = argv[++i];
+      if (!next || next.startsWith("-")) throw new Error(value + " requires a value");
+      if (value === "-e" || value === "--executable") args.executable = next;
+      else if (value === "-o" || value === "--out") args.out = next;
+      else args.report = next;
+    } else if (value === "-s" || value === "--self-test") args.selfTest = true;
+    else if (value === "-h" || value === "--help") args.help = true;
+    else throw new Error("Unknown argument: " + value);
+  }
+  return args;
+}
+
+function fail(message) { throw new Error(message); }
+
+function fixtureNotes() {
+  const album = [
+    "---",
+    'type: "[[album]]"',
+    'parent: "[[blog]]"',
+    "title: Beats",
+    "summary: Scratch prose beats.",
+    "tracks: false",
+    "prose:",
+    '  note: "[[post]]"',
+    "record:",
+    "  noun: zettel",
+    "  fields:",
+    "    status:",
+    "      required: true",
+    "      values: {seed: Seed, to_write: To write, placed: Placed, later: Later, cut: Cut}",
+    "    claim: {required: true}",
+    "    section:",
+    "      values: {intro: Intro, memory: Memory, runs: Runs}",
+    "    role: {values: {anchor: Anchor, fold: Fold}}",
+    "    host: {values: link}",
+    "    placement: {}",
+    "    order: {values: number}",
+    "---",
+    "",
+    "# Beats",
+    "",
+  ].join("\n");
+  const post = [
+    '---\ntype: "[[prose]]"\nparent: "[[blog]]"\ntitle: "Why I Built It"\nsummary: The scratch post.\n---',
+    "",
+    "It started small.",
+    "",
+    "## 1. Intro",
+    "",
+    "Opening prose stays byte-for-byte fixed.",
+    "",
+    "## 2. Memory",
+    "",
+    "The prose bytes are the authority for this proof.",
+    "",
+    "## 3. Runs",
+    "",
+    "The final section hosts a second anchor.",
+    "",
+  ].join("\n");
+  const notes = {
+    "type.md": "# Type\n",
+    "body.md": '---\ntype: "[[area]]"\nparent: "[[type]]"\n---\n\n# Body\n',
+    "blog.md": '---\ntype: "[[area]]"\nparent: "[[body]]"\n---\n\n# Blog\n',
+    "z.md": album,
+    "post.md": post,
+  };
+  const rows = [
+    ["webs", "Webs", "to_write", "memory", "anchor", "", 10],
+    ["rename", "Rename", "to_write", "memory", "anchor", "", 20],
+    ["outline", "Outline", "seed", "memory", "", "", ""],
+    ["idea", "Idea", "seed", "memory", "", "", ""],
+    ["loops", "Loops", "to_write", "runs", "anchor", "", 10],
+    ["audits", "Audits", "to_write", "memory", "fold", "webs", 10],
+    ["refs", "References", "to_write", "memory", "fold", "webs", 20],
+  ];
+  for (const [stem, title, status, section, role, host, order] of rows) {
+    const fields = [
+      "---",
+      'parent: "[[z]]"',
+      'type: "[[record]]"',
+      "title: " + JSON.stringify(title),
+      "status: " + status,
+      "claim: " + JSON.stringify("A claim about " + title + "."),
+      "section: " + section,
+    ];
+    if (role) fields.push("role: " + role);
+    if (host) fields.push('host: "[[z/' + host + ']]"');
+    if (order !== "") fields.push("order: " + order);
+    fields.push("created: 2026-12-10", "---", "");
+    notes["z/" + stem + ".md"] = fields.join("\n");
+  }
+  return notes;
+}
+
+function selfTest() {
+  const notes = fixtureNotes();
+  assert.ok(notes["z.md"].includes("section_field") === false, "section_field should use its schema default");
+  assert.ok(notes["z/webs.md"].includes("role: anchor"));
+  assert.ok(notes["z/audits.md"].includes('host: "[[z/webs]]"'));
+  assert.ok(notes["z/idea.md"].includes("status: seed"));
+  assert.ok(notes["post.md"].includes("## 2. Memory"));
+  process.stdout.write("PASS beats e2e fixture\n");
+}
+
+function writeNote(root, relative, content) {
+  const file = path.join(root, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+function initScratchGit(vaultDir) {
+  const run = (args, cwd = vaultDir) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 20_000 });
+    if (result.status !== 0) throw new Error("git " + args.join(" ") + " failed: " + (result.stderr || result.stdout));
+  };
+  const origin = vaultDir + ".origin.git";
+  run(["init", "-q", "--bare", origin], os.tmpdir());
+  run(["--git-dir", origin, "symbolic-ref", "HEAD", "refs/heads/master"], os.tmpdir());
+  run(["init", "-q"]);
+  run(["symbolic-ref", "HEAD", "refs/heads/master"]);
+  run(["config", "user.email", "beats-e2e@example.com"]);
+  run(["config", "user.name", "Beats E2E"]);
+  run(["remote", "add", "origin", origin]);
+  run(["add", "."]);
+  run(["commit", "-q", "-m", "beats fixtures"]);
+  run(["push", "-q", "-u", "origin", "master"]);
+}
+
+function writePlugin(vaultDir) {
+  const source = path.join(repoRoot, "plugins", "bob-ledger-tools");
+  const target = path.join(vaultDir, ".obsidian", "plugins", "bob-ledger-tools");
+  fs.mkdirSync(target, { recursive: true });
+  for (const name of ["manifest.json", "main.js", "styles.css"]) {
+    fs.copyFileSync(path.join(source, name), path.join(target, name));
+  }
+  fs.writeFileSync(path.join(target, "data.json"), JSON.stringify({ albumChips: true }, null, 2));
+  fs.writeFileSync(path.join(vaultDir, ".obsidian", "community-plugins.json"), JSON.stringify(["bob-ledger-tools"], null, 2));
+  fs.writeFileSync(path.join(vaultDir, ".obsidian", "app.json"), JSON.stringify({
+    livePreview: true, showLineNumber: false, showInlineTitle: true, propertiesInDocument: "visible", vimMode: false,
+  }, null, 2));
+  fs.writeFileSync(path.join(vaultDir, ".obsidian", "appearance.json"), JSON.stringify({ cssTheme: "", theme: "moonstone" }, null, 2));
+}
+
+function bobEnv(bob, vaultDir, profileDir) {
+  const shimDir = path.join(profileDir, "shim");
+  return {
+    ...process.env,
+    HOME: profileDir,
+    BOB_DIR: vaultDir,
+    BOB_NOW: FIXTURE_TODAY + " 12:00:00",
+    BOB_CONFIG_FILE: path.join(profileDir, "missing-test-config.yml"),
+    BOB_RECORD_CARD_E2E_LOG: path.join(profileDir, "bob-invocations.jsonl"),
+    BOB_RECORD_CARD_E2E_REAL: bob.path,
+    PATH: shimDir + path.delimiter + (process.env.PATH || ""),
+    NO_COLOR: "1",
+  };
+}
+
+function runBob(bob, args, vaultDir, profileDir) {
+  const result = spawnSync(bob.path, args, {
+    cwd: vaultDir,
+    encoding: "utf8",
+    timeout: 90_000,
+    maxBuffer: 32 * 1024 * 1024,
+    env: bobEnv(bob, vaultDir, profileDir),
+  });
+  if (result.error) throw result.error;
+  let report = null;
+  try { report = JSON.parse(String(result.stdout || "")); } catch (_) {}
+  return { args, exitCode: result.status, signal: result.signal || null,
+    stderr: String(result.stderr || "").slice(0, 1200), report };
+}
+
+function readField(vaultDir, stem, field) {
+  const text = fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8");
+  const line = text.split(/\r?\n/).find((item) => item.startsWith(field + ":"));
+  if (!line) return null;
+  let value = line.slice(field.length + 1).trim();
+  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+  return value;
+}
+
+async function waitForNode(predicate, label, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try { last = predicate(); if (last) return last; } catch (error) { last = error.message; }
+    await shared.sleep(120);
+  }
+  throw new Error("Timed out waiting for " + label + ": " + String(last));
+}
+
+async function waitForFields(vaultDir, expected, label) {
+  return waitForNode(() => Object.entries(expected).every(([stem, fields]) =>
+    Object.entries(fields).every(([field, value]) => readField(vaultDir, stem, field) === value)), label);
+}
+
+async function waitForModal(client) {
+  await shared.waitFor(client,
+    "Boolean(app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal && document.querySelector('.bob-beats-sheet'))",
+    Boolean, "Beats sheet");
+}
+
+async function waitForQueue(client) {
+  await shared.waitFor(client, `(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const queue = modal?.beatsQueue?.();
+    return queue ? !queue.busy && !queue.pumping && queue.queue.length === 0 : false;
+  })()`, Boolean, "Beats write queue to settle", 30_000);
+}
+
+async function waitForPlan(client, stem, fields) {
+  const expression = `(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const plan = modal?.beatsFreshPlan?.();
+    const beat = plan?.byStem?.get(${JSON.stringify(stem)});
+    return beat ? ${JSON.stringify(fields)}.every(([key, value]) => beat[key] === value) : false;
+  })()`;
+  await shared.waitFor(client, expression, Boolean, "refreshed plan for " + stem, 30_000);
+}
+
+async function focusStem(client, stem) {
+  const result = await client.evaluate(`(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    modal?.beatsFocus?.(${JSON.stringify(stem)}, {scroll:true});
+    return modal?.focused === ${JSON.stringify(stem)};
+  })()`);
+  assert.equal(result, true, "focused beat " + stem);
+}
+
+const keyInfo = {
+  Enter: [13, "Enter", "\r"], Escape: [27, "Escape", ""],
+  ArrowDown: [40, "ArrowDown", ""], ArrowUp: [38, "ArrowUp", ""],
+};
+async function key(client, value) {
+  const known = keyInfo[value];
+  const vk = known?.[0] || value.toUpperCase().charCodeAt(0);
+  const code = known?.[1] || (/^[a-z]$/i.test(value) ? "Key" + value.toUpperCase() : value);
+  const text = known?.[2] ?? value;
+  const base = { key: value, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+  await client.call("Input.dispatchKeyEvent", text
+    ? { type: "keyDown", ...base, text, unmodifiedText: text }
+    : { type: "rawKeyDown", ...base });
+  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+}
+
+async function click(client, selector) {
+  const result = await client.evaluate(`(() => {
+    const node = Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find((item) => {
+      const rect = item.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && !item.disabled;
+    });
+    if (!node) return false;
+    node.click();
+    return true;
+  })()`);
+  assert.equal(result, true, "click " + selector);
+}
+
+async function confirm(client, expectedText) {
+  const text = await client.evaluate("document.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g, ' ').trim() || ''");
+  assert.ok(text.includes(expectedText), "confirmation names " + expectedText + ": " + text);
+  await key(client, "Enter");
+  await waitForQueue(client);
+}
+
+function frontmatterHash(file) {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+async function run(args) {
+  const scratchRun = scratchLifecycle.createScratch({ prefix: "bob-beats-e2e-" });
+  const scratch = scratchRun.dir;
+  const outDir = path.resolve(args.out || path.join(scratch, "screenshots"));
+  const reportPath = path.resolve(args.report || path.join(outDir, "beats-e2e-report.json"));
+  const report = {
+    startedAt: new Date().toISOString(),
+    assertions: [], screenshots: [], bobRuns: [],
+    screenshotDirectory: outDir, reportPath,
+  };
+  const check = (name, pass, detail = null) => {
+    report.assertions.push({ name, status: pass ? "pass" : "fail", detail });
+    assert.ok(pass, name + (detail ? ": " + JSON.stringify(detail) : ""));
+  };
+  const vaultDir = path.join(scratch, "vault");
+  const profileDir = path.join(scratch, "profile");
+  const shimDir = path.join(profileDir, "shim");
+  const postFile = path.join(vaultDir, "post.md");
+  let child = null;
+  let client = null;
+  let successful = false;
+  try {
+    fs.mkdirSync(outDir, { recursive: true });
+    const bob = shared.findBobProvenance();
+    const cliBranch = spawnSync("git", ["-C", bob.checkout, "branch", "--show-current"], { encoding: "utf8" });
+    const cliHead = spawnSync("git", ["-C", bob.checkout, "rev-parse", "HEAD"], { encoding: "utf8" });
+    const cliOrigin = spawnSync("git", ["-C", bob.checkout, "rev-parse", "origin/master"], { encoding: "utf8" });
+    check("bob-built-from-clean-master", cliBranch.status === 0 && cliBranch.stdout.trim() === "master"
+      && cliHead.status === 0 && cliOrigin.status === 0 && cliHead.stdout.trim() === cliOrigin.stdout.trim(),
+    { sourceSha: bob.sourceSha, branch: String(cliBranch.stdout || "").trim(), originMaster: String(cliOrigin.stdout || "").trim() });
+    report.bob = bob;
+    const executable = args.executable || process.env.OBSIDIAN_BIN || ELECTRON_FALLBACK;
+    fs.accessSync(executable, fs.constants.X_OK);
+    const electronCheck = spawnSync(executable, ["--help"], { encoding: "utf8", timeout: 20_000 });
+    if (/unable to find Obsidian/i.test(String(electronCheck.stdout || "") + String(electronCheck.stderr || ""))) {
+      fail("The selected executable is the Obsidian CLI shim, not Electron.");
+    }
+    report.executable = executable;
+    fs.mkdirSync(vaultDir, { recursive: true });
+    const notes = fixtureNotes();
+    for (const [name, content] of Object.entries(notes)) writeNote(vaultDir, name, content);
+    writePlugin(vaultDir);
+    shared.writeBobShim(shimDir);
+    initScratchGit(vaultDir);
+    fs.mkdirSync(profileDir, { recursive: true });
+    shared.seedProfile(profileDir, fs.realpathSync(vaultDir));
+    report.scratch = { root: scratch, vault: fs.realpathSync(vaultDir), profile: profileDir, fixturePaths: Object.keys(notes).sort() };
+
+    const sync = runBob(bob, ["albums", "sync", "-f", "json"], vaultDir, profileDir);
+    report.bobRuns.push(sync);
+    check("bob-album-sync", sync.exitCode === 0 && sync.report?.ok === true, sync);
+    const listed = runBob(bob, ["albums", "list", "-f", "json"], vaultDir, profileDir);
+    report.bobRuns.push(listed);
+    const album = listed.report?.albums?.find((row) => row.stem === "z");
+    check("bob-prose-plan-ready", listed.exitCode === 0 && album?.prose?.state === "ready"
+      && listed.report?.capabilities?.includes("record_batch_v1"), album?.prose || listed.report?.capabilities);
+    report.initialPlan = album.prose;
+    report.noteSafety = { postSha256Before: frontmatterHash(postFile) };
+
+    const port = await shared.freePort();
+    child = spawn(executable, [
+      "--no-sandbox", "--user-data-dir=" + profileDir,
+      "--remote-debugging-port=" + port,
+      "--remote-allow-origins=http://127.0.0.1/*",
+      fs.realpathSync(vaultDir),
+    ], {
+      cwd: os.tmpdir(),
+      env: { ...bobEnv(bob, vaultDir, profileDir), TMPDIR: "/tmp" },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const childErrors = [];
+    child.stderr.on("data", (chunk) => childErrors.push(String(chunk).slice(0, 500)));
+    const target = await shared.selectTarget(port, fs.realpathSync(vaultDir), () => child && child.exitCode == null);
+    client = target.client;
+    report.obsidianProcess = { pid: child.pid, executable };
+    report.consoleExceptions = [];
+    client.on("Runtime.exceptionThrown", (params) => {
+      const detail = params.exceptionDetails || {};
+      report.consoleExceptions.push({ text: detail.text || "", description: detail.exception?.description || "", url: detail.url || "" });
+    });
+    await client.call("Runtime.enable");
+    await client.call("Log.enable");
+    client.on("Log.entryAdded", (params) => {
+      if (params.entry?.level === "error") report.consoleExceptions.push({ text: params.entry.text || "", source: "console" });
+    });
+    await shared.trustCommunityPlugins(client);
+    await shared.waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools']?.albumReport)", Boolean, "Bob album report");
+    await shared.setViewport(client, 1440, 1000);
+    await shared.setTheme(client, "light");
+    const openedNote = await shared.openNote(client, "post.md", "live");
+    check("open-prose-in-live-preview", openedNote.ok && openedNote.mode === "source", openedNote);
+    const caret = await client.evaluate(`(() => {
+      const view = app.workspace.activeLeaf.view;
+      const lines = view.editor.getValue().split("\\n");
+      const line = lines.findIndex((value) => value.includes("## 2. Memory"));
+      if (line < 0) return {ok:false,line};
+      view.editor.setCursor({line,ch:0});
+      view.editor.focus();
+      return {ok:true,line};
+    })()`);
+    check("caret-is-in-memory-section", caret.ok, caret);
+    const openState = await client.evaluate(`(() => {
+      const plugin = app.plugins.plugins['bob-ledger-tools'];
+      const result = plugin.openBeatsSheet({path:'post.md'});
+      const modal = plugin.beatsSheetModal;
+      return {ok:result?.ok===true,kind:result?.kind,focus:modal?.focused,section:modal?.beatsTarget?.section};
+    })()`);
+    check("bound-post-opens-at-caret-section", openState.ok && openState.kind === "note"
+      && openState.focus === "webs" && openState.section === "memory", openState);
+    await waitForModal(client);
+
+    await click(client, '[data-beats-key="footer:arrange"]');
+    await shared.setTheme(client, "light");
+    report.screenshots.push(await shared.capture(client, outDir, "beats-arrange-light", 1440, "light", "live Obsidian sheet with Arrange menu"));
+    await click(client, '[data-beats-key="arrange:host"]');
+    await shared.setTheme(client, "dark");
+    report.screenshots.push(await shared.capture(client, outDir, "beats-host-picker-dark", 1440, "dark", "live Obsidian same-section host picker"));
+    await key(client, "Escape");
+    check("host-picker-cancels-without-writing", readField(vaultDir, "webs", "status") === "to_write"
+      && readField(vaultDir, "audits", "host") === "[[z/webs]]", null);
+
+    // Place all to-write folds, then undo and pin the exact fixture bytes.
+    const originalRecords = Object.fromEntries(["webs", "audits", "refs"].map((stem) =>
+      [stem, fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8")]));
+    await focusStem(client, "webs");
+    await key(client, "P");
+    await confirm(client, "2 to-write folds");
+    await waitForFields(vaultDir, { webs: { status: "placed" }, audits: { status: "placed" }, refs: { status: "placed" } }, "anchor and folds placed");
+    await waitForPlan(client, "webs", [["status", "placed"]]);
+    check("place-anchor-with-two-folds", true, ["webs", "audits", "refs"]);
+    await key(client, "u");
+    await waitForQueue(client);
+    await waitForFields(vaultDir, { webs: { status: "to_write" }, audits: { status: "to_write" }, refs: { status: "to_write" } }, "place undo");
+    for (const [stem, original] of Object.entries(originalRecords)) {
+      assert.equal(fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8"), original, "place undo restores " + stem + " bytes");
+    }
+    check("place-undo-restores-record-bytes", true, Object.keys(originalRecords));
+    await waitForPlan(client, "webs", [["status", "to_write"]]);
+
+    // Reorder only anchors in their section; route one fold to the sibling anchor.
+    await focusStem(client, "rename");
+    await key(client, "J");
+    await waitForQueue(client);
+    await waitForNode(() => Number(readField(vaultDir, "rename", "order")) < Number(readField(vaultDir, "webs", "order")), "anchor sibling reorder");
+    check("sibling-reorder-keeps-anchors-in-memory", true, { rename: readField(vaultDir, "rename", "order"), webs: readField(vaultDir, "webs", "order") });
+    await waitForPlan(client, "rename", [["order", Number(readField(vaultDir, "rename", "order"))]]);
+
+    await focusStem(client, "audits");
+    await key(client, "h");
+    const rehostPicker = await client.evaluate("document.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
+    check("rehost-picker-names-same-section-destination", rehostPicker.includes("Rename") && rehostPicker.includes("Memory"), rehostPicker);
+    await click(client, '[data-beats-key="arrange:host:rename"]');
+    await confirm(client, "Re-host “Audits”");
+    await waitForFields(vaultDir, { audits: { host: "[[z/rename]]" } }, "fold re-host");
+    await waitForPlan(client, "audits", [["host", "rename"]]);
+    check("rehost-fold-under-sibling-anchor", true, readField(vaultDir, "audits", "host"));
+
+    // Both seed paths are explicit; one becomes an anchor and one a cued fold.
+    await focusStem(client, "outline");
+    await key(client, "a");
+    await confirm(client, "Triage seed “Outline” as an anchor");
+    await waitForFields(vaultDir, { outline: { role: "anchor", status: "to_write" } }, "seed to anchor triage");
+    await waitForPlan(client, "outline", [["role", "anchor"], ["status", "to_write"]]);
+    check("triage-seed-as-anchor", true, { role: readField(vaultDir, "outline", "role"), status: readField(vaultDir, "outline", "status") });
+
+    await focusStem(client, "idea");
+    await key(client, "h");
+    const triagePicker = await client.evaluate("document.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
+    check("seed-host-picker-names-explicit-anchor", triagePicker.includes("Webs") && triagePicker.includes("Rename"), triagePicker);
+    await click(client, '[data-beats-key="arrange:host:webs"]');
+    await confirm(client, "Triage “Idea” as a fold under ⚓ “Webs”");
+    await waitForFields(vaultDir, { idea: { role: "fold", host: "[[z/webs]]", status: "to_write" } }, "seed to fold triage");
+    await waitForPlan(client, "idea", [["role", "fold"], ["host", "webs"], ["status", "to_write"]]);
+    check("triage-seed-as-fold", true, { role: readField(vaultDir, "idea", "role"), host: readField(vaultDir, "idea", "host"), status: readField(vaultDir, "idea", "status") });
+
+    await focusStem(client, "idea");
+    await key(client, "c");
+    const cueInput = await client.evaluate("document.querySelector('[data-beats-input=cue]')?.value ?? null");
+    assert.equal(cueInput, "", "seed cue starts empty");
+    await client.evaluate(`(() => {
+      const input = document.querySelector('[data-beats-input="cue"]');
+      input.value = "After the memory section";
+      input.dispatchEvent(new InputEvent("input", {bubbles:true, inputType:"insertText", data:"After the memory section"}));
+    })()`);
+    await click(client, '[data-beats-key="arrange:cue:save"]');
+    await waitForQueue(client);
+    await waitForFields(vaultDir, { idea: { placement: "After the memory section" } }, "placement cue update");
+    await waitForPlan(client, "idea", [["cue", "After the memory section"]]);
+    check("placement-cue-saved", true, readField(vaultDir, "idea", "placement"));
+
+    // Move an anchor and every carried fold as one guarded section gesture.
+    await focusStem(client, "webs");
+    await click(client, '[data-beats-key="footer:arrange"]');
+    await click(client, '[data-beats-key="arrange:move"]');
+    const movePicker = await client.evaluate("document.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
+    check("move-picker-names-section-destination", movePicker.includes("Runs"), movePicker);
+    await click(client, '[data-beats-key="arrange:section:runs"]');
+    const moveConfirm = await client.evaluate("document.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g,' ').trim() || ''");
+    check("section-confirm-names-anchor-and-folds", moveConfirm.includes("Webs") && moveConfirm.includes("References") && moveConfirm.includes("Idea") && moveConfirm.includes("Runs"), moveConfirm);
+    await key(client, "Enter");
+    await waitForQueue(client);
+    await waitForFields(vaultDir, { webs: { section: "runs" }, refs: { section: "runs" }, idea: { section: "runs" } }, "anchor and folds moved to Runs");
+    await waitForPlan(client, "webs", [["section", "runs"]]);
+    check("section-move-carries-folds", true, { webs: readField(vaultDir, "webs", "section"), refs: readField(vaultDir, "refs", "section"), idea: readField(vaultDir, "idea", "section") });
+
+    // Cutting the moved anchor requests an explicit same-section fold destination.
+    await focusStem(client, "webs");
+    await key(client, "x");
+    await shared.waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal)", Boolean, "stranded-fold resolution sheet");
+    const stranded = await client.evaluate(`(() => Array.from(document.querySelectorAll('[data-stranded-select]')).map((select) => ({stem:select.dataset.strandedSelect,options:Array.from(select.options).map((option)=>option.value)})))()`);
+    check("cut-prompts-for-each-carried-fold", stranded.length === 2 && stranded.every((row) => row.options.includes("host:loops")), stranded);
+    await client.evaluate(`(() => {
+      for (const select of document.querySelectorAll('[data-stranded-select]')) {
+        select.value = 'host:loops';
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+      }
+    })()`);
+    await click(client, "[data-stranded-apply]");
+    await waitForQueue(client);
+    await waitForFields(vaultDir, {
+      webs: { status: "cut" }, refs: { host: "[[z/loops]]" }, idea: { host: "[[z/loops]]" },
+    }, "cut resolves all carried folds under Loops");
+    await waitForPlan(client, "webs", [["status", "cut"]]);
+    check("cut-with-folds-rehosts-in-one-write", true, { status: readField(vaultDir, "webs", "status"), refs: readField(vaultDir, "refs", "host"), idea: readField(vaultDir, "idea", "host") });
+    const preCut = Object.fromEntries(["webs", "refs", "idea"].map((stem) => [stem, fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8")]));
+    await key(client, "u");
+    await waitForQueue(client);
+    await waitForFields(vaultDir, {
+      webs: { status: "to_write", section: "runs" }, refs: { host: "[[z/webs]]", section: "runs" }, idea: { host: "[[z/webs]]", section: "runs" },
+    }, "undo cut and fold routing");
+    for (const stem of Object.keys(preCut)) {
+      assert.equal(fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8"), preCut[stem], "cut undo restores " + stem + " bytes");
+    }
+    check("cut-undo-restores-record-bytes", true, Object.keys(preCut));
+
+    const finalPlanRun = runBob(bob, ["prose", "cues", "post", "-f", "json"], vaultDir, profileDir);
+    report.bobRuns.push(finalPlanRun);
+    check("bob-prose-cues-decodes-the-saved-plan", finalPlanRun.exitCode === 0
+      && finalPlanRun.report?.note?.path === "post.md", finalPlanRun.report);
+    report.finalPlan = finalPlanRun.report;
+    report.noteSafety.postSha256After = frontmatterHash(postFile);
+    check("prose-note-bytes-unchanged", report.noteSafety.postSha256Before === report.noteSafety.postSha256After, report.noteSafety);
+    const gitDiff = spawnSync("git", ["-C", vaultDir, "diff", "--", "post.md"], { encoding: "utf8" });
+    check("prose-note-has-no-git-diff", gitDiff.status === 0 && gitDiff.stdout === "", gitDiff.stdout);
+    check("no-console-exceptions", report.consoleExceptions.length === 0, report.consoleExceptions);
+    report.childStderr = childErrors.slice(-10);
+    successful = true;
+  } catch (error) {
+    report.error = error?.stack || String(error);
+    if (client) {
+      try { report.screenshots.push(await shared.capture(client, outDir, "beats-e2e-failure", 1440, "light", "failure state")); }
+      catch (shotError) { report.screenshotError = String(shotError?.message || shotError); }
+    }
+  } finally {
+    if (client) client.close();
+    if (child && child.exitCode == null) {
+      try { child.kill("SIGTERM"); } catch (_) {}
+      await shared.sleep(250);
+      if (child.exitCode == null) { try { child.kill("SIGKILL"); } catch (_) {} }
+    }
+    report.finishedAt = new Date().toISOString();
+    report.pass = successful;
+    report.assertionCounts = report.assertions.reduce((counts, row) => {
+      counts[row.status] = (counts[row.status] || 0) + 1;
+      return counts;
+    }, {});
+    fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+    fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n");
+    scratchLifecycle.finishScratch(scratchRun, { success: successful });
+  }
+  process.stdout.write((report.pass ? "PASS" : "FAIL") + " Beats sheet live Obsidian e2e " + JSON.stringify(report.assertionCounts) + "\n");
+  process.stdout.write("Report: " + reportPath + "\nScreenshots: " + outDir + "\n");
+  if (!report.pass) {
+    if (report.error) process.stderr.write(report.error + "\n");
+    process.exitCode = 1;
+  }
+}
+
+async function main(argv) {
+  let args;
+  try { args = parseArgs(argv); }
+  catch (error) { process.stderr.write(String(error.message || error) + "\n" + HELP + "\n"); process.exitCode = 2; return; }
+  if (args.help) { process.stdout.write(HELP + "\n"); return; }
+  if (args.selfTest) { selfTest(); return; }
+  await run(args);
+}
+
+if (require.main === module) void main(process.argv.slice(2));
+module.exports = { fixtureNotes, parseArgs, readField, selfTest };

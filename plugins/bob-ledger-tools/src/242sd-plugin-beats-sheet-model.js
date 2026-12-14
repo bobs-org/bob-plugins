@@ -280,3 +280,158 @@ function beatsSheetJump(plugin, path, plan, stem) {
     return false;
   }
 }
+
+function beatsSheetPlanRows(plan) {
+  const rows = [];
+  const seen = new Set();
+  for (const section of beatsSheetSections(plan)) {
+    for (const beat of section.beats || []) {
+      if (beat?.stem && !seen.has(beat.stem)) {
+        seen.add(beat.stem);
+        rows.push(beat);
+      }
+    }
+  }
+  for (const beat of [...(plan?.unsectioned || []), ...Object.values(plan?.parked || {}).flat()]) {
+    if (beat?.stem && !seen.has(beat.stem)) {
+      seen.add(beat.stem);
+      rows.push(beat);
+    }
+  }
+  return rows;
+}
+
+function beatsSheetBatchGesture(plan, rows, ops, title, doneText) {
+  const unique = [];
+  const seen = new Set();
+  for (const beat of rows || []) {
+    if (!beat?.stem || seen.has(beat.stem) || !beat.fingerprint) return null;
+    seen.add(beat.stem);
+    unique.push(beat);
+  }
+  if (!unique.length || !Array.isArray(ops) || !ops.length) return null;
+  return {
+    kind: "batch",
+    envelope: {
+      schema_version: RECORD_UPDATE_SCHEMA_VERSION,
+      expect_records: Object.fromEntries(unique.map((beat) => [beat.stem, beat.fingerprint])),
+      ops: ops.map((op) => ({ ...op })),
+    },
+    stems: unique.map((beat) => beat.stem),
+    statuses: Object.fromEntries(unique.map((beat) => [beat.stem, beat.status || "seed"])),
+    title: title || unique[0].title,
+    doneText: doneText || "Updated the beat structure",
+  };
+}
+
+function beatsSheetOrderPeers(plan, beat) {
+  if (!beat || !["anchor", "fold"].includes(beat.role)) return [];
+  return beatsSheetPlanRows(plan).filter((row) => {
+    if (row.section !== beat.section || row.role !== beat.role) return false;
+    if (beat.role === "anchor") return row.nested !== true;
+    return String(row.host || "") === String(beat.host || "");
+  });
+}
+
+function beatsSheetOrderGesture(plan, beat, delta) {
+  const peers = beatsSheetOrderPeers(plan, beat);
+  const index = peers.findIndex((row) => row.stem === beat?.stem);
+  const next = index + (delta < 0 ? -1 : 1);
+  if (index < 0 || next < 0 || next >= peers.length) return null;
+  const target = peers[next];
+  const place = delta < 0 ? { before: target.stem } : { after: target.stem };
+  const verb = delta < 0 ? "before" : "after";
+  return beatsSheetBatchGesture(plan, peers, [
+    { op: "order.move", stem: beat.stem, ...place },
+  ], beat.title, `Moved “${beat.title}” ${verb} “${target.title}”`);
+}
+
+function beatsSheetAnchorGesture(plan, beat) {
+  if (!beat || !beat.fingerprint) return null;
+  const ops = [];
+  if (beat.role !== "anchor") ops.push({ op: "field.set", stem: beat.stem, field: "role", value: "anchor" });
+  if (beat.role === "fold" || beat.host) ops.push({ op: "field.unset", stem: beat.stem, field: "host" });
+  if (beat.status === "seed") ops.push({ op: "field.set", stem: beat.stem, field: "status", value: "to_write" });
+  if (!ops.length) return null;
+  return beatsSheetBatchGesture(plan, [beat], ops, beat.title, `Triage “${beat.title}” as an anchor`);
+}
+
+function beatsSheetHostCandidates(plan, beat) {
+  if (!plan || !beat || typeof recordCardHostChoices !== "function") return [];
+  return recordCardHostChoices(plan, beat, "").filter((candidate) => candidate.sameSection);
+}
+
+function beatsSheetHostGesture(plan, beat, hostStem) {
+  const host = beatsSheetHostCandidates(plan, beat).find((row) => row.stem === hostStem);
+  if (!host) return null;
+  if (beat.role === "anchor") {
+    const folds = Array.isArray(beat.carries) ? beat.carries : [];
+    if (!folds.length) return null;
+    const ops = folds.map((fold) => ({
+      op: "field.set", stem: fold.stem, field: "host", value: `[[${plan.album.stem}/${host.stem}]]`,
+    }));
+    return beatsSheetBatchGesture(plan, folds, ops, beat.title,
+      `Moved ${folds.length} fold${folds.length === 1 ? "" : "s"} from “${beat.title}” to “${host.title}”`);
+  }
+  if (beat.role !== "fold" && beat.status !== "seed") return null;
+  const ops = [];
+  if (beat.role !== "fold") ops.push({ op: "field.set", stem: beat.stem, field: "role", value: "fold" });
+  ops.push({ op: "field.set", stem: beat.stem, field: "host", value: `[[${plan.album.stem}/${host.stem}]]` });
+  if (beat.status === "seed") ops.push({ op: "field.set", stem: beat.stem, field: "status", value: "to_write" });
+  const title = beat.role === "fold" ? `Re-hosted “${beat.title}” under “${host.title}”`
+    : `Triaged “${beat.title}” as a fold under “${host.title}”`;
+  return beatsSheetBatchGesture(plan, [beat], ops, beat.title, title);
+}
+
+function beatsSheetMoveSections(plan, beat) {
+  return (plan?.sections || []).filter((section) => section.value !== beat?.section);
+}
+
+function beatsSheetMoveHosts(plan, beat, sectionValue) {
+  if (!beat || !sectionValue) return [];
+  return beatsSheetHostCandidates(plan, { ...beat, section: sectionValue });
+}
+
+function beatsSheetMoveGesture(plan, beat, sectionValue, hostStem = "") {
+  const section = beatsSheetMoveSections(plan, beat).find((row) => row.value === sectionValue);
+  if (!section) return null;
+  const affected = beat.role === "anchor"
+    ? [beat, ...(Array.isArray(beat.carries) ? beat.carries : [])]
+    : [beat];
+  const ops = affected.map((row) => ({
+    op: "field.set", stem: row.stem, field: plan.sectionField || "section", value: section.value,
+  }));
+  if (beat.role === "fold") {
+    const host = beatsSheetMoveHosts(plan, beat, section.value).find((row) => row.stem === hostStem);
+    if (!host) return null;
+    ops.push({ op: "field.set", stem: beat.stem, field: "host", value: `[[${plan.album.stem}/${host.stem}]]` });
+  }
+  return beatsSheetBatchGesture(plan, affected, ops, beat.title,
+    `Moved “${beat.title}”${affected.length > 1 ? ` and ${affected.length - 1} carried fold${affected.length === 2 ? "" : "s"}` : ""} to ${section.name}`);
+}
+
+function beatsSheetCueGesture(plan, beat, cue) {
+  if (!beat || !beat.fingerprint || /[\r\n]/.test(String(cue || ""))) return null;
+  const value = String(cue || "").trim();
+  const op = value
+    ? { op: "field.set", stem: beat.stem, field: "placement", value }
+    : { op: "field.unset", stem: beat.stem, field: "placement" };
+  return beatsSheetBatchGesture(plan, [beat], [op], beat.title,
+    value ? `Updated the cue for “${beat.title}”` : `Cleared the cue for “${beat.title}”`);
+}
+
+function beatsSheetArrangeMenu(plan, beat) {
+  const peers = beatsSheetOrderPeers(plan, beat);
+  const index = peers.findIndex((row) => row.stem === beat?.stem);
+  const hostable = beat?.role === "anchor"
+    ? Array.isArray(beat.carries) && beat.carries.length > 0
+    : beat?.role === "fold" || beat?.status === "seed";
+  return {
+    canEarlier: index > 0 && peers.every((row) => Boolean(row.fingerprint)),
+    canLater: index >= 0 && index < peers.length - 1 && peers.every((row) => Boolean(row.fingerprint)),
+    canHost: Boolean(beat?.fingerprint && hostable && beatsSheetHostCandidates(plan, beat).length),
+    canAnchor: Boolean(beat?.fingerprint && (beat.role !== "anchor" || beat.status === "seed")),
+    canMove: Boolean(beat?.fingerprint && beatsSheetMoveSections(plan, beat).length),
+    canCue: Boolean(beat?.fingerprint),
+  };
+}

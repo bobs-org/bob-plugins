@@ -3,6 +3,11 @@
 const BEATS_SHEET_KEYS = Object.freeze([
   ["j / k", "Move between beats"],
   ["↑ / ↓ · Ctrl+N / Ctrl+P", "Move between beats"],
+  ["J / K", "Move this beat earlier or later among its siblings"],
+  ["h", "Choose a host, or move this anchor's folds to another host"],
+  ["a", "Triage this seed as an anchor, or make this beat an anchor"],
+  ["m", "Move this beat and any carried folds to a section"],
+  ["c", "Edit the one-line placement cue"],
   ["Tab / Shift+Tab", "Next / previous section"],
   ["p", "Place it, or take it back to To write"],
   ["P", "Place an anchor and its to-write folds"],
@@ -86,15 +91,126 @@ function beatsSheetPaintHelp(doc) {
   return help;
 }
 
+function beatsSheetPaintArrangementChoices(doc, ui, title, rows, kind) {
+  const panel = beatsSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
+  panel.setAttribute("aria-label", title);
+  panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-title", title));
+  if (!rows.length) {
+    panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-empty", "No valid destinations are available."));
+  }
+  const choices = beatsSheetEl(doc, "div", "bob-beats-sheet-arrange-choices");
+  for (const [index, row] of rows.entries()) {
+    const label = kind === "host"
+      ? `⚓ ${row.title} · ${row.sectionName}`
+      : row.name;
+    const button = beatsSheetButton(doc, "bob-beats-sheet-arrange-choice", label, {
+      key: `arrange:${kind}:${row.stem || row.value}`,
+      label: kind === "host" ? `Choose ${row.title} in ${row.sectionName}` : `Move to ${row.name}`,
+      title: kind === "host" ? row.leadText || "" : row.heading?.text || "",
+      disabled: kind === "host" && row.sameSection !== true,
+      onClick: () => ui.onArrangeChoice?.(kind, row.stem || row.value),
+    });
+    if (index === ui.arrangement?.selected) {
+      button.setAttribute("aria-selected", "true");
+      button.classList?.add?.("is-selected");
+    }
+    button.setAttribute("data-choice-index", String(index));
+    if (index === 0) button.setAttribute("data-first-choice", "true");
+    if (kind === "host" && row.sameSection) button.setAttribute("data-same-section", "true");
+    choices.appendChild(button);
+  }
+  panel.appendChild(choices);
+  return panel;
+}
+
+function beatsSheetPaintArrangeFooter(doc, ui) {
+  const menu = ui.arrangement || {};
+  const footer = beatsSheetEl(doc, "footer", "bob-beats-sheet-footer");
+  const panel = beatsSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
+  panel.setAttribute("aria-label", `Arrange ${menu.title || "beat"}`);
+  panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-title", `Arrange “${menu.title || "beat"}”`));
+  const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-keys bob-beats-sheet-arrange-choices");
+  const items = [
+    { key: "earlier", chord: "J", label: "Earlier", enabled: menu.canEarlier },
+    { key: "later", chord: "K", label: "Later", enabled: menu.canLater },
+    { key: "anchor", chord: "a", label: "Anchor", enabled: menu.canAnchor },
+    { key: "host", chord: "h", label: "Host", enabled: menu.canHost },
+    { key: "move", chord: "m", label: "Move section", enabled: menu.canMove },
+    { key: "cue", chord: "c", label: "Edit cue", enabled: menu.canCue },
+  ];
+  for (const item of items) {
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", `${item.chord} ${item.label}`, {
+      key: `arrange:${item.key}`,
+      label: `${item.label}: ${menu.title || "focused beat"}`,
+      disabled: !item.enabled || ui.busy === true,
+      onClick: () => ui.onArrangeAction?.(item.key),
+    }));
+  }
+  actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Done", {
+    key: "arrange:done", label: "Close arrange actions", onClick: () => ui.onArrangeAction?.("done"),
+  }));
+  panel.appendChild(actions);
+  footer.appendChild(panel);
+  return footer;
+}
+
 function beatsSheetPaintFooter(doc, ui) {
+  if (ui.layer === "arrange") return beatsSheetPaintArrangeFooter(doc, ui);
+  if (ui.layer === "host") {
+    const footer = beatsSheetEl(doc, "footer", "bob-beats-sheet-footer");
+    footer.appendChild(beatsSheetPaintArrangementChoices(doc, ui,
+      ui.arrangement?.prompt || "Choose an active anchor in this section.", ui.arrangement?.choices || [], "host"));
+    footer.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
+      key: "arrange:cancel", label: "Cancel host change", onClick: () => ui.onArrangeAction?.("cancel"),
+    }));
+    return footer;
+  }
+  if (ui.layer === "move") {
+    const footer = beatsSheetEl(doc, "footer", "bob-beats-sheet-footer");
+    footer.appendChild(beatsSheetPaintArrangementChoices(doc, ui,
+      ui.arrangement?.prompt || "Choose a destination section.", ui.arrangement?.choices || [], "section"));
+    footer.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
+      key: "arrange:cancel", label: "Cancel section move", onClick: () => ui.onArrangeAction?.("cancel"),
+    }));
+    return footer;
+  }
+  if (ui.layer === "cue") {
+    const footer = beatsSheetEl(doc, "footer", "bob-beats-sheet-footer");
+    const panel = beatsSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
+    panel.setAttribute("aria-label", `Edit cue for ${ui.arrangement?.title || "beat"}`);
+    panel.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-title", `Cue · ${ui.arrangement?.title || "beat"}`));
+    const input = beatsSheetEl(doc, "input", "bob-beats-sheet-cue-input");
+    input.setAttribute("type", "text");
+    input.setAttribute("maxlength", "240");
+    input.setAttribute("data-beats-input", "cue");
+    input.setAttribute("aria-label", `Placement cue for ${ui.arrangement?.title || "beat"}`);
+    input.value = ui.arrangement?.cue || "";
+    panel.appendChild(input);
+    const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-confirm-actions");
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Save cue", {
+      key: "arrange:cue:save", label: "Save placement cue", onClick: () => ui.onArrangeAction?.("save-cue"),
+    }));
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
+      key: "arrange:cancel", label: "Cancel cue edit", onClick: () => ui.onArrangeAction?.("cancel"),
+    }));
+    panel.appendChild(actions);
+    footer.appendChild(panel);
+    return footer;
+  }
   const footer = beatsSheetEl(doc, "footer", "bob-beats-sheet-footer");
   if (ui.layer === "confirm" && ui.confirm) {
     const prompt = beatsSheetEl(doc, "div", "bob-beats-sheet-confirm");
     prompt.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-confirm-text", ui.confirm.prompt));
+    if (ui.confirm.details) prompt.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-arrange-detail", ui.confirm.details));
+    if (Array.isArray(ui.confirm.rows) && ui.confirm.rows.length) {
+      const rows = beatsSheetEl(doc, "ul", "bob-beats-sheet-arrange-rows");
+      for (const name of ui.confirm.rows) rows.appendChild(beatsSheetEl(doc, "li", "", name));
+      prompt.appendChild(rows);
+    }
     const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-confirm-actions");
-    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Place", {
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", ui.confirm.actionLabel || "Place", {
       key: "confirm:place",
-      label: "Place this beat and its to-write folds",
+      label: ui.confirm.actionLabel || "Place this beat and its to-write folds",
       onClick: () => ui.onConfirm?.(true),
     }));
     actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
@@ -108,6 +224,7 @@ function beatsSheetPaintFooter(doc, ui) {
   }
   const keys = beatsSheetEl(doc, "div", "bob-beats-sheet-keys");
   const items = [
+    { key: "footer:arrange", chord: "⋯", label: "Arrange" },
     { key: "footer:place", chord: "p", label: "Place" },
     { key: "footer:place-all", chord: "P", label: "Place beat" },
     { key: "footer:later", chord: "l", label: "Later" },
@@ -122,7 +239,7 @@ function beatsSheetPaintFooter(doc, ui) {
     const button = beatsSheetButton(doc, "bob-beats-sheet-key", `${item.chord} ${item.label}`, {
       key: item.key,
       label: item.label,
-      disabled: item.key === "footer:undo" && !ui.undo,
+      disabled: (item.key === "footer:undo" && !ui.undo) || (item.key === "footer:arrange" && !ui.focused),
       busy: ui.busy === true && item.key !== "footer:help" && item.key !== "footer:filter",
       onClick: () => ui.onFooter?.(item.key),
     });
@@ -169,6 +286,19 @@ function beatsSheetFocusFilter(host) {
   const input = host.querySelector?.("[data-beats-input='filter']");
   try { input?.focus?.(); } catch (_) {}
   return input;
+}
+
+function beatsSheetFocusArrangement(host, index) {
+  const selected = Math.max(0, Number.isInteger(index) ? index : 0);
+  const button = host.querySelector?.(`[data-choice-index="${selected}"]`);
+  try { button?.focus?.(); } catch (_) {}
+  return button || null;
+}
+
+function beatsSheetFocusCue(host) {
+  const input = host.querySelector?.("[data-beats-input='cue']");
+  try { input?.focus?.(); } catch (_) {}
+  return input || null;
 }
 
 function beatsSheetFocusedRow(host, stem) {

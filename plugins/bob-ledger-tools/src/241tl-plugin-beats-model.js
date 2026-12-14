@@ -143,6 +143,7 @@ function beatsDecodePlan(album) {
     return Object.freeze({
       note: albumReportPath(raw.note),
       noteTitle: beatsText(raw.note_title),
+      sectionField: typeof raw.section_field === "string" && raw.section_field ? raw.section_field : "section",
       album: Object.freeze({ stem: album.stem, path: albumReportPath(album.path), title }),
       placed: raw.counts.placed,
       active: raw.counts.active,

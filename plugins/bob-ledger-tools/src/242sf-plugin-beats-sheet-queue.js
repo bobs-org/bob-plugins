@@ -78,6 +78,7 @@ function beatsSheetRestoreOverlay(state, stems) {
 
 function beatsSheetDoneText(gesture, plan) {
   const beat = plan.byStem.get(gesture.stem) || plan.byStem.get(gesture.stems?.[0]) || { title: gesture.title || "beat" };
+  if (gesture.doneText) return gesture.doneText;
   if (gesture.undoes) return `Put “${beat.title}” back`;
   if (gesture.kind === "batch") {
     const count = gesture.stems?.length || 0;
@@ -310,6 +311,20 @@ function beatsSheetEnqueuePlaceAll(plugin, plan, gesture) {
   });
 }
 
+function beatsSheetEnqueueBatch(plugin, plan, gesture) {
+  if (!gesture?.envelope?.expect_records || !Array.isArray(gesture.envelope.ops)) return null;
+  const stems = Array.isArray(gesture.stems) ? gesture.stems : Object.keys(gesture.envelope.expect_records);
+  const statuses = gesture.statuses || Object.fromEntries(stems.map((stem) => [
+    stem, plan.byStem.get(stem)?.status || "seed",
+  ]));
+  return beatsSheetEnqueue(plugin, plan, {
+    ...gesture,
+    kind: "batch",
+    stems,
+    statuses,
+  });
+}
+
 function beatsSheetUndo(plugin, plan) {
   const state = beatsSheetQueue(plugin, plan);
   const undo = state.undo;
@@ -318,7 +333,7 @@ function beatsSheetUndo(plugin, plan) {
     const statuses = undo.statuses || Object.fromEntries((undo.stems || []).map((stem) => [
       stem, plan.byStem.get(stem)?.status || "to_write",
     ]));
-    return beatsSheetEnqueue(plugin, plan, {
+    return beatsSheetEnqueueBatch(plugin, plan, {
       kind: "batch",
       envelope: undo.envelope,
       stems: undo.stems,

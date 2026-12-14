@@ -291,14 +291,16 @@ async function key(client, value) {
 
 async function click(client, selector) {
   const result = await client.evaluate(`(() => {
-    const matches = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const root = modal?.contentEl || document;
+    const matches = Array.from(root.querySelectorAll(${JSON.stringify(selector)}));
     const node = matches.find((item) => {
       const rect = item.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 && !item.disabled;
     });
     const describe = (item) => {
       const rect = item.getBoundingClientRect();
-      const style = getComputedStyle(item);
+      const style = item.ownerDocument?.defaultView?.getComputedStyle(item) || getComputedStyle(item);
       return {
         disabled: Boolean(item.disabled),
         connected: item.isConnected,
@@ -310,8 +312,11 @@ async function click(client, selector) {
       };
     };
     if (!node) {
-      const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
-      const root = modal?.contentEl?.querySelector?.('.bob-beats-sheet') || null;
+      const modalRoot = modal?.contentEl?.querySelector?.('.bob-beats-sheet') || null;
+      const modalDoc = modal?.contentEl?.ownerDocument || null;
+      const modalRect = modal?.modalEl?.getBoundingClientRect?.() || null;
+      const modalStyle = modal?.modalEl && modalDoc?.defaultView
+        ? modalDoc.defaultView.getComputedStyle(modal.modalEl) : null;
       return {
         clicked: false,
         matches: matches.map(describe),
@@ -320,12 +325,20 @@ async function click(client, selector) {
           focused: modal.focused,
           layer: modal.layer,
           closed: modal.closed === true,
-          root: Boolean(root),
-          connected: root?.isConnected === true,
+          root: Boolean(modalRoot),
+          connected: modalRoot?.isConnected === true,
           modalConnected: modal.modalEl?.isConnected === true,
-          ownerDocumentMatches: modal.contentEl?.ownerDocument === document,
+          ownerDocumentMatches: modalDoc === document,
+          ownerDocumentUrl: modalDoc?.URL || null,
+          ownerWindowMatches: modalDoc?.defaultView === window,
+          ownerFrame: modalDoc?.defaultView?.frameElement?.tagName || null,
+          modalRect: modalRect ? { x: modalRect.x, y: modalRect.y, width: modalRect.width, height: modalRect.height } : null,
+          modalDisplay: modalStyle?.display || null,
+          modalVisibility: modalStyle?.visibility || null,
           contentConnected: modal.contentEl?.isConnected === true,
           modalKeys: Array.from(modal.contentEl?.querySelectorAll?.('[data-beats-key]') || [])
+            .map((item) => item.getAttribute('data-beats-key')),
+          modalDocumentKeys: Array.from(modalDoc?.querySelectorAll?.('[data-beats-key]') || [])
             .map((item) => item.getAttribute('data-beats-key')),
           documentKeys: Array.from(document.querySelectorAll('[data-beats-key]'))
             .map((item) => item.getAttribute('data-beats-key')),
@@ -342,7 +355,7 @@ async function click(client, selector) {
 }
 
 async function confirm(client, expectedText) {
-  const text = await client.evaluate("document.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g, ' ').trim() || ''");
+  const text = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g, ' ').trim() || ''");
   assert.ok(text.includes(expectedText), "confirmation names " + expectedText + ": " + text);
   await key(client, "Enter");
   await waitForQueue(client);
@@ -505,7 +518,7 @@ async function run(args) {
 
     await focusStem(client, "audits");
     await key(client, "h");
-    const rehostPicker = await client.evaluate("document.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
+    const rehostPicker = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
     check("rehost-picker-names-same-section-destination", rehostPicker.includes("Rename") && rehostPicker.includes("Memory"), rehostPicker);
     await click(client, '[data-beats-key="arrange:host:rename"]');
     await confirm(client, "Re-host “Audits”");
@@ -523,7 +536,7 @@ async function run(args) {
 
     await focusStem(client, "idea");
     await key(client, "h");
-    const triagePicker = await client.evaluate("document.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
+    const triagePicker = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
     check("seed-host-picker-names-explicit-anchor", triagePicker.includes("Webs") && triagePicker.includes("Rename"), triagePicker);
     await click(client, '[data-beats-key="arrange:host:webs"]');
     await confirm(client, "Triage “Idea” as a fold under ⚓ “Webs”");
@@ -533,10 +546,10 @@ async function run(args) {
 
     await focusStem(client, "idea");
     await key(client, "c");
-    const cueInput = await client.evaluate("document.querySelector('[data-beats-input=cue]')?.value ?? null");
+    const cueInput = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('[data-beats-input=cue]')?.value ?? null");
     assert.equal(cueInput, "", "seed cue starts empty");
     await client.evaluate(`(() => {
-      const input = document.querySelector('[data-beats-input="cue"]');
+      const input = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('[data-beats-input="cue"]');
       input.value = "After the memory section";
       input.dispatchEvent(new InputEvent("input", {bubbles:true, inputType:"insertText", data:"After the memory section"}));
     })()`);
@@ -550,10 +563,10 @@ async function run(args) {
     await focusStem(client, "webs");
     await click(client, '[data-beats-key="footer:arrange"]');
     await click(client, '[data-beats-key="arrange:move"]');
-    const movePicker = await client.evaluate("document.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
+    const movePicker = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-arrange-panel')?.textContent || ''");
     check("move-picker-names-section-destination", movePicker.includes("Runs"), movePicker);
     await click(client, '[data-beats-key="arrange:section:runs"]');
-    const moveConfirm = await client.evaluate("document.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g,' ').trim() || ''");
+    const moveConfirm = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g,' ').trim() || ''");
     check("section-confirm-names-anchor-and-folds", moveConfirm.includes("Webs") && moveConfirm.includes("References") && moveConfirm.includes("Idea") && moveConfirm.includes("Runs"), moveConfirm);
     await key(client, "Enter");
     await waitForQueue(client);

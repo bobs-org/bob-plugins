@@ -281,19 +281,114 @@ async function key(client, value) {
   const known = keyInfo[value];
   const vk = known?.[0] || value.toUpperCase().charCodeAt(0);
   const code = known?.[1] || (/^[a-z]$/i.test(value) ? "Key" + value.toUpperCase() : value);
-  const text = known?.[2] ?? value;
-  const base = { key: value, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
-  await client.call("Input.dispatchKeyEvent", text
-    ? { type: "keyDown", ...base, text, unmodifiedText: text }
-    : { type: "rawKeyDown", ...base });
-  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+  const dispatched = await client.evaluate(`(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const root = modal?.contentEl;
+    const doc = root?.ownerDocument;
+    const win = doc?.defaultView;
+    if (!root || !doc || !win?.KeyboardEvent || modal.closed) return { ok: false, modal: Boolean(modal), closed: modal?.closed === true };
+    const active = doc.activeElement;
+    const target = active && (root.contains(active) || modal.modalEl?.contains?.(active)) ? active : root;
+    const options = {
+      key: ${JSON.stringify(value)}, code: ${JSON.stringify(code)}, keyCode: ${vk}, which: ${vk},
+      bubbles: true, cancelable: true, composed: true,
+      shiftKey: ${JSON.stringify(value.length === 1 && value !== value.toLowerCase())},
+    };
+    target.dispatchEvent(new win.KeyboardEvent('keydown', options));
+    target.dispatchEvent(new win.KeyboardEvent('keyup', options));
+    return { ok: true, targetTag: target.tagName || '', ownerDocumentMatches: doc === document,
+      ownerDocumentUrl: doc.URL || null, layer: modal.layer || null, focused: modal.focused || null };
+  })()`);
+  assert.equal(dispatched?.ok, true, "dispatch key " + value + " to Beats modal: " + JSON.stringify(dispatched));
+}
+
+async function beatsModalDiagnostics(client) {
+  return client.evaluate(`(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const doc = modal?.contentEl?.ownerDocument || null;
+    const root = modal?.contentEl?.querySelector?.('.bob-beats-sheet') || null;
+    const rect = modal?.modalEl?.getBoundingClientRect?.() || null;
+    const style = modal?.modalEl && doc?.defaultView ? doc.defaultView.getComputedStyle(modal.modalEl) : null;
+    return {
+      exists: Boolean(modal), closed: modal?.closed === true, layer: modal?.layer || null,
+      root: Boolean(root), rootConnected: root?.isConnected === true,
+      contentConnected: modal?.contentEl?.isConnected === true, modalConnected: modal?.modalEl?.isConnected === true,
+      ownerDocumentMatches: doc === document, ownerDocumentUrl: doc?.URL || null,
+      ownerWindowMatches: doc?.defaultView === window,
+      ownerFrame: doc?.defaultView?.frameElement?.tagName || null,
+      modalRect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+      modalDisplay: style?.display || null, modalVisibility: style?.visibility || null,
+      modalKeys: Array.from(modal?.contentEl?.querySelectorAll?.('[data-beats-key]') || []).map((item) => item.dataset.beatsKey),
+      documentKeys: Array.from(document.querySelectorAll('[data-beats-key]')).map((item) => item.dataset.beatsKey),
+      contentTail: modal?.contentEl?.outerHTML?.slice(-2400) || '',
+    };
+  })()`);
+}
+
+async function setBeatsTheme(client, theme) {
+  const className = theme === "dark" ? "theme-dark" : "theme-light";
+  const changed = await client.evaluate(`(() => {
+    const doc = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.ownerDocument || document;
+    for (const target of new Set([doc, document])) {
+      target.body?.classList?.remove('theme-light', 'theme-dark');
+      target.body?.classList?.add(${JSON.stringify(className)});
+    }
+    return doc.body?.classList?.contains(${JSON.stringify(className)}) === true;
+  })()`);
+  if (changed !== true) throw new Error("Could not apply Beats sheet theme " + theme);
+  await shared.sleep(100);
+}
+
+async function captureBeats(client, outDir, name, width, theme, mode) {
+  const pluginCss = fs.readFileSync(path.join(repoRoot, "plugins", "bob-ledger-tools", "styles.css"), "utf8");
+  const clone = await client.evaluate(`(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const doc = modal?.contentEl?.ownerDocument || document;
+    if (doc === document) return false;
+    document.querySelector('[data-beats-e2e-modal-capture]')?.remove();
+    document.querySelector('[data-beats-e2e-modal-capture-style]')?.remove();
+    const source = modal?.contentEl?.querySelector?.('.bob-beats-sheet');
+    if (!source) return false;
+    const style = document.createElement('style');
+    style.setAttribute('data-beats-e2e-modal-capture-style', 'true');
+    style.textContent = ${JSON.stringify(pluginCss)};
+    document.head.appendChild(style);
+    const overlay = document.createElement('div');
+    overlay.setAttribute('data-beats-e2e-modal-capture', 'true');
+    Object.assign(overlay.style, {
+      position: 'fixed', inset: '0', zIndex: '2147483647', display: 'grid',
+      placeItems: 'center', padding: '2rem', background: 'rgba(0, 0, 0, 0.38)',
+    });
+    const shell = document.createElement('div');
+    shell.className = 'modal bob-beats-sheet-modal bob-beats-sheet-host';
+    Object.assign(shell.style, {
+      width: 'min(44rem, 90vw)', maxHeight: '85vh', overflow: 'auto',
+      background: 'var(--background-primary)', color: 'var(--text-normal)',
+      border: '1px solid var(--background-modifier-border)',
+      borderRadius: 'var(--radius-m)', boxShadow: 'var(--shadow-l)',
+    });
+    const sheet = source.cloneNode(true);
+    Object.assign(sheet.style, { width: '100%', maxWidth: 'none', maxHeight: 'none', overflow: 'visible' });
+    shell.appendChild(sheet);
+    overlay.appendChild(shell);
+    document.body.appendChild(overlay);
+    return true;
+  })()`);
+  try {
+    const shot = await shared.capture(client, outDir, name, width, theme, mode);
+    return { ...shot, captureContext: clone ? "modal DOM mirrored into inspected page" : "live Obsidian page" };
+  } finally {
+    if (clone) await client.evaluate("document.querySelector('[data-beats-e2e-modal-capture]')?.remove(); document.querySelector('[data-beats-e2e-modal-capture-style]')?.remove()");
+  }
 }
 
 async function click(client, selector) {
   const result = await client.evaluate(`(() => {
-    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
-    const root = modal?.contentEl || document;
-    const matches = Array.from(root.querySelectorAll(${JSON.stringify(selector)}));
+    const plugin = app.plugins.plugins['bob-ledger-tools'];
+    const roots = [plugin?.strandedFoldsModal?.contentEl, plugin?.beatsSheetModal?.contentEl, document]
+      .filter((root, index, all) => root && all.indexOf(root) === index);
+    const matches = roots.flatMap((root) => Array.from(root.querySelectorAll(${JSON.stringify(selector)})))
+      .filter((item, index, all) => all.indexOf(item) === index);
     const node = matches.find((item) => {
       const rect = item.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 && !item.disabled;
@@ -312,6 +407,8 @@ async function click(client, selector) {
       };
     };
     if (!node) {
+      const modal = plugin?.beatsSheetModal;
+      const stranded = plugin?.strandedFoldsModal;
       const modalRoot = modal?.contentEl?.querySelector?.('.bob-beats-sheet') || null;
       const modalDoc = modal?.contentEl?.ownerDocument || null;
       const modalRect = modal?.modalEl?.getBoundingClientRect?.() || null;
@@ -346,17 +443,40 @@ async function click(client, selector) {
           contentLength: modal.contentEl?.outerHTML?.length || 0,
           contentTail: modal.contentEl?.outerHTML?.slice(-2400) || '',
         } : null,
+        stranded: stranded ? {
+          closed: stranded.closed === true,
+          connected: stranded.contentEl?.isConnected === true,
+          ownerDocumentMatches: stranded.contentEl?.ownerDocument === document,
+          ownerDocumentUrl: stranded.contentEl?.ownerDocument?.URL || null,
+          selects: Array.from(stranded.contentEl?.querySelectorAll?.('[data-stranded-select]') || []).map((item) => item.dataset.strandedSelect),
+          tail: stranded.contentEl?.outerHTML?.slice(-1600) || '',
+        } : null,
       };
     }
     node.click();
-    return { clicked: true, node: describe(node) };
+    return { clicked: true, node: describe(node), rootKind: node.closest?.('.bob-stranded-folds-modal') ? 'stranded' : 'beats-or-page' };
   })()`);
   assert.equal(result?.clicked, true, "click " + selector + ": " + JSON.stringify(result));
 }
 
 async function confirm(client, expectedText) {
-  const text = await client.evaluate("app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal?.contentEl?.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g, ' ').trim() || ''");
-  assert.ok(text.includes(expectedText), "confirmation names " + expectedText + ": " + text);
+  const detail = await client.evaluate(`(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const text = modal?.contentEl?.querySelector('.bob-beats-sheet-confirm')?.textContent?.replace(/\\s+/g, ' ').trim() || '';
+    const doc = modal?.contentEl?.ownerDocument || null;
+    const rect = modal?.modalEl?.getBoundingClientRect?.() || null;
+    const style = modal?.modalEl && doc?.defaultView ? doc.defaultView.getComputedStyle(modal.modalEl) : null;
+    return { text, layer: modal?.layer || null, closed: modal?.closed === true,
+      rootConnected: modal?.contentEl?.querySelector?.('.bob-beats-sheet')?.isConnected === true,
+      modalConnected: modal?.modalEl?.isConnected === true, ownerDocumentMatches: doc === document,
+      ownerDocumentUrl: doc?.URL || null, ownerWindowMatches: doc?.defaultView === window,
+      modalRect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+      modalDisplay: style?.display || null, modalVisibility: style?.visibility || null,
+      modalKeys: Array.from(modal?.contentEl?.querySelectorAll?.('[data-beats-key]') || []).map((item) => item.dataset.beatsKey),
+      documentKeys: Array.from(document.querySelectorAll('[data-beats-key]')).map((item) => item.dataset.beatsKey),
+      contentTail: modal?.contentEl?.outerHTML?.slice(-2400) || '' };
+  })()`);
+  assert.ok(detail.text.includes(expectedText), "confirmation names " + expectedText + ": " + JSON.stringify(detail));
   await key(client, "Enter");
   await waitForQueue(client);
 }
@@ -479,13 +599,18 @@ async function run(args) {
       && openState.focus === "webs" && openState.expanded.length === 1
       && openState.expanded[0] === "memory", openState);
     await waitForModal(client);
+    const mounted = await beatsModalDiagnostics(client);
+    check("beats-modal-mounted-and-visible", mounted.root && mounted.rootConnected
+      && mounted.contentConnected && mounted.modalConnected
+      && mounted.modalRect?.width > 0 && mounted.modalRect?.height > 0
+      && mounted.modalDisplay !== "none" && mounted.modalVisibility !== "hidden", mounted);
 
     await click(client, '[data-beats-key="footer:arrange"]');
-    await shared.setTheme(client, "light");
-    report.screenshots.push(await shared.capture(client, outDir, "beats-arrange-light", 1440, "light", "live Obsidian sheet with Arrange menu"));
+    await setBeatsTheme(client, "light");
+    report.screenshots.push(await captureBeats(client, outDir, "beats-arrange-light", 1440, "light", "live Obsidian sheet with Arrange menu"));
     await click(client, '[data-beats-key="arrange:host"]');
-    await shared.setTheme(client, "dark");
-    report.screenshots.push(await shared.capture(client, outDir, "beats-host-picker-dark", 1440, "dark", "live Obsidian same-section host picker"));
+    await setBeatsTheme(client, "dark");
+    report.screenshots.push(await captureBeats(client, outDir, "beats-host-picker-dark", 1440, "dark", "live Obsidian same-section host picker"));
     await key(client, "Escape");
     check("host-picker-cancels-without-writing", readField(vaultDir, "webs", "status") === "to_write"
       && readField(vaultDir, "audits", "host") === "[[z/webs]]", null);
@@ -576,14 +701,29 @@ async function run(args) {
 
     // Cutting the moved anchor requests an explicit same-section fold destination.
     await focusStem(client, "webs");
+    const preCut = Object.fromEntries(["webs", "refs", "idea"].map((stem) =>
+      [stem, fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8")]));
     await key(client, "x");
     await shared.waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal)", Boolean, "stranded-fold resolution sheet");
-    const stranded = await client.evaluate(`(() => Array.from(document.querySelectorAll('[data-stranded-select]')).map((select) => ({stem:select.dataset.strandedSelect,options:Array.from(select.options).map((option)=>option.value)})))()`);
-    check("cut-prompts-for-each-carried-fold", stranded.length === 2 && stranded.every((row) => row.options.includes("host:loops")), stranded);
+    const stranded = await client.evaluate(`(() => {
+      const modal = app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal;
+      const root = modal?.contentEl;
+      const doc = root?.ownerDocument || null;
+      return { rows: Array.from(root?.querySelectorAll?.('[data-stranded-select]') || []).map((select) => ({
+        stem: select.dataset.strandedSelect, options: Array.from(select.options).map((option) => option.value),
+      })), modal: { exists: Boolean(modal), closed: modal?.closed === true,
+        connected: root?.isConnected === true, ownerDocumentMatches: doc === document,
+        ownerDocumentUrl: doc?.URL || null, ownerWindowMatches: doc?.defaultView === window,
+        tail: root?.outerHTML?.slice(-1600) || '' } };
+    })()`);
+    check("cut-prompts-for-each-carried-fold", stranded.rows.length === 2
+      && stranded.rows.every((row) => row.options.includes("host:loops")), stranded);
     await client.evaluate(`(() => {
-      for (const select of document.querySelectorAll('[data-stranded-select]')) {
+      const root = app.plugins.plugins['bob-ledger-tools']?.strandedFoldsModal?.contentEl;
+      const EventCtor = root?.ownerDocument?.defaultView?.Event || Event;
+      for (const select of root?.querySelectorAll?.('[data-stranded-select]') || []) {
         select.value = 'host:loops';
-        select.dispatchEvent(new Event('change', {bubbles:true}));
+        select.dispatchEvent(new EventCtor('change', {bubbles:true}));
       }
     })()`);
     await click(client, "[data-stranded-apply]");
@@ -593,7 +733,6 @@ async function run(args) {
     }, "cut resolves all carried folds under Loops");
     await waitForPlan(client, "webs", [["status", "cut"]]);
     check("cut-with-folds-rehosts-in-one-write", true, { status: readField(vaultDir, "webs", "status"), refs: readField(vaultDir, "refs", "host"), idea: readField(vaultDir, "idea", "host") });
-    const preCut = Object.fromEntries(["webs", "refs", "idea"].map((stem) => [stem, fs.readFileSync(path.join(vaultDir, "z", stem + ".md"), "utf8")]));
     await key(client, "u");
     await waitForQueue(client);
     await waitForFields(vaultDir, {
@@ -606,8 +745,12 @@ async function run(args) {
 
     const finalPlanRun = runBob(bob, ["prose", "cues", "post", "-f", "json"], vaultDir, profileDir);
     report.bobRuns.push(finalPlanRun);
+    const finalPlan = finalPlanRun.report;
+    const decodedIdea = (finalPlan?.sections || []).flatMap((section) => section.anchors || [])
+      .flatMap((anchor) => [anchor, ...(anchor.folds || [])])
+      .find((beat) => beat.stem === "idea");
     check("bob-prose-cues-decodes-the-saved-plan", finalPlanRun.exitCode === 0
-      && finalPlanRun.report?.note?.path === "post.md", finalPlanRun.report);
+      && finalPlan?.note === "post.md" && decodedIdea?.cue === "After the memory section", finalPlan);
     report.finalPlan = finalPlanRun.report;
     report.noteSafety.postSha256After = frontmatterHash(postFile);
     check("prose-note-bytes-unchanged", report.noteSafety.postSha256Before === report.noteSafety.postSha256After, report.noteSafety);
@@ -619,7 +762,7 @@ async function run(args) {
   } catch (error) {
     report.error = error?.stack || String(error);
     if (client) {
-      try { report.screenshots.push(await shared.capture(client, outDir, "beats-e2e-failure", 1440, "light", "failure state")); }
+      try { report.screenshots.push(await captureBeats(client, outDir, "beats-e2e-failure", 1440, "light", "failure state")); }
       catch (shotError) { report.screenshotError = String(shotError?.message || shotError); }
     }
   } finally {

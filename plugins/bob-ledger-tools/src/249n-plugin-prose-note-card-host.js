@@ -107,9 +107,7 @@ class BobLedgerToolsProseNoteCardMixin {
         kind: PROSE_NOTE_CARD_HOST_KIND,
         match: ({ path, frontmatter } = {}) => propertyCardNoteSpecies({ path, frontmatter }) === PROSE_NOTE_CARD_KIND,
         open: ({ path } = {}) => {
-          if (typeof this.openPropertyEditor === "function") {
-            void this.openPropertyEditor({ filePath: path, key: "title" });
-          }
+          proseNoteCardEditorOpen(this, path);
         },
       }) === true;
     } catch (_) { this.proseNoteCardPropertyRegistered = false; }

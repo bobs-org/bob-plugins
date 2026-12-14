@@ -76,7 +76,7 @@ fingerprint decide what each row can do.
 | Reference settings | Title, Summary, Authors, Published, Source, and Aliases; Reading, Lives under, and File name stay read-only with Bob's reason | Edit the value, or open its owner: the reading task or Command Mode with `bob ref rename` |
 | On the `^prj` line | Project goal, starts, and depends-on navigation rows | Open the current project task's Task Card |
 | Loose | Values with no other Bob owner, including `created` | Edit the value here |
-| On the `<Kind>` card | Fields owned by a record, album, bank, root (`summary`), day/period, notebook (`summary`), or prose (`title`) card | Hand off to that card's `=` editor |
+| On the `<Kind>` card | Fields owned by a record, album, bank, root (`summary`), day/period, notebook (`summary`), or prose card | Hand off to that card's `=` editor |
 | Identity | Note identity such as `type`, or a project `status` | Locked, except project `status`, which navigates to `^prj`; `y` opens YAML |
 | Bob-managed | Derived and generated values | Locked with Bob's writer/reason; `y` opens YAML |
 
@@ -162,6 +162,25 @@ Without `props_contract_v1`, the editor renders the landed generic properties
 with **Update bob for typed settings**. Without `props_v1`, cached rows stay
 read-only with YAML recovery. Malformed YAML, duplicates, missing
 fingerprints, and unresolved ownership keep their existing safety behavior.
+
+## Prose settings
+
+On a prose note with `props_prose_contract_v1`, the editor groups **PROSE
+SETTINGS** before ordinary properties: Title, Summary, Lives under, and
+Section numbers. Each row shows its YAML key and declared or effective value.
+A missing title is an empty ghost row; opening the Prose editor never focuses
+an absent `title:` key.
+
+Lives under accepts an area, an open project, or another prose note. Bob
+checks that the parent exists and refuses cycles. Section numbers is a
+one-gesture toggle through `setting.set`; after the write, Bob Prose formats
+the open note. If formatting is unavailable, the setting remains saved and
+any remaining heading updates follow the next format. Setting writes use the
+guarded history, so `u` / Ctrl+Z undoes them.
+
+Without `props_prose_contract_v1`, `=` opens the generic Property Editor on its
+list. It does not start an add-name draft for a missing title. Without
+`props_v1`, cached rows stay read-only with YAML recovery.
 
 ## Browse keys
 

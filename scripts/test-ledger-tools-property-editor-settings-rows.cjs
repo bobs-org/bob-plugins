@@ -109,6 +109,27 @@ function report(kind = "area", overrides = {}) {
   };
 }
 
+function proseReport(overrides = {}) {
+  const settings = [
+    ["title", "Title", ["title"], "text", null, null],
+    ["summary", "Summary", ["summary"], "summary", null, null],
+    ["parent", "Lives under", ["parent"], "parent", null, "[[sase]]"],
+    ["section_numbers", "Section numbers", ["section_numbers"], "toggle", null, true],
+  ].map(([id, label, keys, stage, value, effectiveValue]) => ({
+    id, label, keys, stage, declared: false, value,
+    effective: { value: effectiveValue, source: effectiveValue === null ? "none" : "default", label: effectiveValue === null ? "not set" : "numbered by default" },
+    choices: [], issues: [], help: `${label} help`, disabled: false,
+  }));
+  return {
+    schema_version: 1, ok: true, path: "notes/prose.md", note_kind: "prose",
+    capabilities: ["props_v1", "props_prose_contract_v1"], fingerprint: "sha256:prose",
+    frontmatter: { state: "ok", start_line: 1, end_line: 6 },
+    properties: [row("type", 3, { value: "[[prose]]", role: "identity", reason: "Identity is fixed." })],
+    contract: { kind: "prose", settings },
+    ...overrides,
+  };
+}
+
 function modalFor(show) {
   const modal = new H.PropertyEditorModal({}, { filePath: show.path, report: show });
   modal.paintPropertyEditor = () => {};
@@ -129,6 +150,74 @@ test("the contract capability requires a complete, correctly ordered, kind-match
   assert.equal(H.propertyEditorSettingsSupported(older), false);
   assert.equal(H.propertyEditorSettingsFallbackHint(older), "Update bob for typed settings.");
   assert.equal(H.propertyEditorSettingsFallbackHint({ ...supported, note_kind: "note" }), "");
+});
+
+test("Prose settings require their exact capability and show four typed rows without a title key", () => {
+  const show = proseReport();
+  assert.equal(H.propertyEditorSettingsContractCapabilityFor("prose"), "props_prose_contract_v1");
+  assert.deepEqual(H.PROPERTY_EDITOR_SETTING_ORDER.prose, ["title", "summary", "parent", "section_numbers"]);
+  assert.deepEqual(H.PROPERTY_EDITOR_SETTING_KEYS.section_numbers, ["section_numbers"]);
+  assert.equal(H.propertyEditorSettingsSupported(show), true);
+  const modal = modalFor(show);
+  const groups = H.propertyEditorSettingsGroups(modal);
+  assert.equal(groups[0].title, "PROSE SETTINGS");
+  assert.deepEqual(groups[0].rows.map((entry) => entry.row.settingId), ["title", "summary", "parent", "section_numbers"]);
+  const title = H.propertyEditorSettingsFindEntry(modal, "setting::title");
+  assert.equal(title.row.isGhost, true);
+  assert.equal(show.properties.some((item) => item.key === "title"), false, "no title source row is manufactured");
+  const titleEdit = H.propertyEditorSettingStageBuild(title, { settingId: "title" }, { value: "A title 🎉" });
+  assert.deepEqual(titleEdit.ops, [{ op: "setting.set", setting: "title", value: "A title 🎉" }]);
+  const summary = H.propertyEditorSettingsFindEntry(modal, "setting::summary");
+  const summaryEdit = H.propertyEditorSettingStageBuild(summary, { settingId: "summary" }, { value: "A short summary" });
+  assert.deepEqual(summaryEdit.ops, [{ op: "setting.set", setting: "summary", value: "A short summary" }]);
+  const parent = H.propertyEditorSettingsFindEntry(modal, "setting::parent");
+  const parentEdit = H.propertyEditorParentStageBuild(parent, { parentPickPath: "notes/new-home.md" }, {});
+  assert.deepEqual(parentEdit.ops, [{ op: "setting.set", setting: "parent", value: "[[new-home]]" }]);
+  modal.focusSettings = true;
+  assert.equal(H.propertyEditorSettingsConsumeFocus(modal), true);
+  assert.equal(modal.selectedId, "setting::title");
+  assert.equal(modal.stage, null, "opening selects a row without focusing an absent input");
+
+  const older = proseReport({ capabilities: ["props_v1"], contract: undefined });
+  assert.equal(H.propertyEditorSettingsSupported(older), false);
+  assert.equal(H.propertyEditorSettingsFallbackHint(older), "Update bob for Prose settings.");
+  assert.equal(H.propertyEditorSettingsSupported(proseReport({
+    capabilities: ["props_v1", "props_contract_v1"],
+  })), false, "area/project settings do not authorize the Prose editor");
+});
+
+test("Section numbers saves the typed boolean, then asks Bob Prose to format the open note", async () => {
+  const show = proseReport();
+  const modal = modalFor(show);
+  const applied = [];
+  let undone = false;
+  const formatted = [];
+  const articles = {
+    async articleFormatView(view, options) {
+      formatted.push([view.file.path, options]);
+      return true;
+    },
+  };
+  modal.propertyPlugin = { app: {
+    plugins: { getPlugin: (id) => id === "bob-articles" ? articles : null },
+    workspace: { getLeavesOfType: () => [{ view: { file: { path: show.path }, editor: {} } }] },
+  } };
+  const session = {
+    applyOps: async (ops) => { applied.push(ops); return { ok: true }; },
+    undo: async () => { undone = true; return { ok: true, changed: true, report: show }; },
+    getState: () => ({ status: "browsing" }),
+  };
+  modal.session = session;
+  modal.editorEnsureSession = () => session;
+  const entry = H.propertyEditorSettingsFindEntry(modal, "setting::section_numbers");
+  const result = await modal.propertyEditorActivate(entry);
+  assert.equal(result.ok, true);
+  assert.equal(result.formatted, true);
+  assert.deepEqual(applied, [[{ op: "setting.set", setting: "section_numbers", value: false }]]);
+  assert.deepEqual(formatted, [[show.path, { sectionNumbers: "off" }]]);
+  assert.match(modal.status.text, /headings formatted/);
+  await modal.propertyEditorHistory("undo");
+  assert.equal(undone, true, "the typed write participates in the editor's undo history");
 });
 
 test("show and update decoders retain contract, effects, and warnings without making them required", () => {

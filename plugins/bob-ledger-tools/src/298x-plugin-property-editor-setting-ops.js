@@ -212,7 +212,7 @@ function propertyEditorSettingRootOps(entry) {
 }
 
 function propertyEditorNeedsContractRefresh(report) {
-  return Boolean(report && ["area", "project", "reference"].includes(report.note_kind)
+  return Boolean(report && ["area", "project", "reference", "prose"].includes(report.note_kind)
     && Array.isArray(report.capabilities) && report.capabilities.includes("props_v1"));
 }
 
@@ -267,6 +267,7 @@ propertyEditorRegisterSettingStageHandler("ready_cap", { kind: "ready-cap", wire
 propertyEditorRegisterSettingStageHandler("task_refresh", { kind: "review", wireKind: "number" });
 propertyEditorRegisterSettingStageHandler("project_name_aliases", { kind: "list", wireKind: "list" });
 propertyEditorRegisterSettingStageHandler("root", { kind: "toggle", wireKind: "checkbox" });
+propertyEditorRegisterSettingStageHandler("section_numbers", { kind: "toggle", wireKind: "checkbox" });
 propertyEditorRegisterSettingStageHandler("parent", { kind: "generic-text", wireKind: "text", prose: true });
 propertyEditorRegisterSettingStageHandler("color", { kind: "generic-text", wireKind: "text" });
 propertyEditorRegisterSettingStageHandler("task_type", { kind: "generic-text", wireKind: "text" });

@@ -65,6 +65,9 @@ function parentRuleKindOf(frontmatter) {
   if (names.includes("project")) {
     return "project";
   }
+  if (names.includes("prose") || names.includes("article")) {
+    return "prose";
+  }
   if (names.includes("notebook")) {
     return "notebook";
   }
@@ -110,6 +113,9 @@ const PARENT_RULE_NOTEBOOK_PARENT_KINDS = new Set([
 // area or a project of any status), or "not-record-parent" (a record hangs
 // only under an album).
 function parentKindRefusal(sourceKind, candidateKind) {
+  if (sourceKind === "prose") {
+    return ["area", "project", "prose"].includes(candidateKind) ? null : "not-prose-parent";
+  }
   if (sourceKind === "notebook") {
     return PARENT_RULE_NOTEBOOK_PARENT_KINDS.has(candidateKind)
       ? null
@@ -140,6 +146,12 @@ function parentKindRefusal(sourceKind, candidateKind) {
 
 function parentKindRefusalText(refusal, candidateName) {
   const name = candidateName || "that note";
+  if (refusal === "not-prose-parent") {
+    return `${name} can't hold a prose note — choose an area, an open project, or another prose note`;
+  }
+  if (refusal === "closed-prose-parent") {
+    return `${name} is closed — a prose note can live only under an open project`;
+  }
   if (refusal === "notebook") {
     return `${name} is a notebook — areas, projects, references, albums, and record notes can't hang under one`;
   }
@@ -153,6 +165,15 @@ function parentKindRefusalText(refusal, candidateName) {
     return `${name} can't hold a record — a record hangs under an album`;
   }
   return "";
+}
+
+// Prose has a narrower parent set than ordinary notes, and a terminal
+// project is not an eligible home even though it remains a project note.
+function parentRuleRefusal(source, candidate) {
+  if (!source || !candidate) return null;
+  if (source.ruleKind === "prose" && candidate.ruleKind === "project"
+    && isTerminalProjectNoteInfo(candidate.noteInfo)) return "closed-prose-parent";
+  return parentKindRefusal(source.ruleKind, candidate.ruleKind);
 }
 
 function parentNoteBasenameFromPath(path) {
@@ -315,7 +336,7 @@ function buildParentPickerIndex(records, context = {}) {
     if (excluded.has(record.path)) {
       continue;
     }
-    const refusal = parentKindRefusal(sourceRuleKind, record.ruleKind);
+    const refusal = parentRuleRefusal(source, record);
     if (refusal) {
       hiddenByKind.set(record.path, refusal);
     }
@@ -536,7 +557,7 @@ function parentChangeKindRefusal(index, sourcePath, candidatePath) {
   if (!source || !candidate) {
     return null;
   }
-  const refusal = parentKindRefusal(source.ruleKind, candidate.ruleKind);
+  const refusal = parentRuleRefusal(source, candidate);
   return refusal
     ? parentKindRefusalText(refusal, candidate.basename)
     : null;

@@ -15,6 +15,7 @@ try {
       PROPERTY_CAPABILITY_MAX_PROBE_ATTEMPTS,
       PROPERTY_CAPABILITY_CONTRACT,
       PROPERTY_CAPABILITY_REF_CONTRACT,
+      PROPERTY_CAPABILITY_PROSE_CONTRACT,
       propertyCapabilityBobKey,
       propertyCapabilityClassifyProbe,
       propertyCapabilityProbeArgs,
@@ -24,6 +25,9 @@ try {
       propertyCapabilityClassifyRefCatalogOutcome,
       propertyCapabilityReportHasContract,
       propertyCapabilityReportHasRefContract,
+      propertyCapabilityClassifyProseCatalogOutcome,
+      propertyCapabilityReportHasProseContract,
+      propertyCapabilitySettleProseContract,
       propertyCapabilityEligibleNotePath,
       propertyCapabilityCommandTarget,
       propertyNotePath,
@@ -310,6 +314,12 @@ try {
       propertyEditorParentSyncReport,
       propertyEditorParentStageBuild,
       propertyEditorPaintParentStage,
+      proseNoteCardEditorRoute,
+      proseNoteCardEditorCapabilityConfirmed,
+      proseNoteCardEditorOpen,
+      propertyEditorProseSectionNumbersNext,
+      propertyEditorFormatProseSectionNumbers,
+      propertyEditorToggleProseSectionNumbers,
     });
   }
 } catch (_) {}

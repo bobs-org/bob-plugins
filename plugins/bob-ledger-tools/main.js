@@ -138710,9 +138710,7 @@ class BobLedgerToolsProseNoteCardMixin {
         kind: PROSE_NOTE_CARD_HOST_KIND,
         match: ({ path, frontmatter } = {}) => propertyCardNoteSpecies({ path, frontmatter }) === PROSE_NOTE_CARD_KIND,
         open: ({ path } = {}) => {
-          if (typeof this.openPropertyEditor === "function") {
-            void this.openPropertyEditor({ filePath: path, key: "title" });
-          }
+          proseNoteCardEditorOpen(this, path);
         },
       }) === true;
     } catch (_) { this.proseNoteCardPropertyRegistered = false; }
@@ -142366,6 +142364,43 @@ async function refNoteCardEditorOpenRename(modal, entry) {
     }
   } catch (_) {}
   return { ok: true, opened, copied };
+}
+// ---- src/249va-plugin-prose-note-card-editor-routing.js ----
+// Prose Card `=` routes to typed settings only after this bob path confirms
+// props_prose_contract_v1. Older bobs keep the generic editor, opened on its
+// list so a missing title can never turn the next key into YAML input.
+function proseNoteCardEditorRoute(capabilities) {
+  try {
+    const list = Array.isArray(capabilities) ? capabilities : [];
+    return list.includes("props_prose_contract_v1") ? "settings" : "list";
+  } catch (_) {
+    return "list";
+  }
+}
+
+function proseNoteCardEditorCapabilityConfirmed(plugin) {
+  try {
+    return Boolean(plugin && typeof plugin.propertyCapabilityState === "function"
+      && plugin.propertyCapabilityState().proseContract === "confirmed");
+  } catch (_) {
+    return false;
+  }
+}
+
+function proseNoteCardEditorOpen(plugin, path) {
+  const target = typeof proseNoteCardPath === "function" ? proseNoteCardPath(path) : "";
+  if (!target || !plugin || typeof plugin.openPropertyEditor !== "function") return false;
+  try {
+    if (proseNoteCardEditorCapabilityConfirmed(plugin)) {
+      void plugin.openPropertyEditor({ filePath: target, noteKind: "prose", focusSettings: true });
+    } else {
+      // Keep older bobs usable without requesting focus-or-add on `title`.
+      void plugin.openPropertyEditor({ filePath: target });
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 // ---- src/249w-plugin-ref-note-card-vim-navigation.js ----
 // Ref Card Vim navigation (bob-cli-qp ref-acceptance repair). Like the home
@@ -259848,6 +259883,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (entry.refContract !== "confirmed" && entry.refContract !== "absent" && entry.refContract !== "unconfirmed") {
         entry.refContract = "unknown";
       }
+      if (!["confirmed", "absent", "unconfirmed"].includes(entry.proseContract)) entry.proseContract = "unknown";
       if (!["confirmed", "absent", "unconfirmed"].includes(entry.refReparent)) entry.refReparent = "unknown";
       if (!Number.isInteger(entry.contractAttempts)) entry.contractAttempts = 0;
       if (!Number.isInteger(entry.refContractAttempts)) entry.refContractAttempts = 0;
@@ -259864,11 +259900,12 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       const entry = this.propertyCapabilityByBobPath instanceof Map
         ? this.propertyCapabilityByBobPath.get(lookup)
         : null;
-      if (!entry) return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: lookup };
+      if (!entry) return { status: "unknown", contract: "unknown", refContract: "unknown", proseContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: lookup };
       return {
         status: entry.status || "unknown",
         contract: entry.contract || "unknown",
         refContract: entry.refContract || "unknown",
+        proseContract: entry.proseContract || "unknown",
         attempts: entry.attempts || 0,
         contractAttempts: entry.contractAttempts || 0,
         refContractAttempts: entry.refContractAttempts || 0,
@@ -259878,7 +259915,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         key: lookup,
       };
     } catch (_) {
-      return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: "" };
+      return { status: "unknown", contract: "unknown", refContract: "unknown", proseContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: "" };
     }
   }
 
@@ -259968,6 +260005,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (outcome && outcome.ok === false && outcome.code === "needs-bob") {
         entry.contract = "absent";
         entry.refContract = "absent";
+        entry.proseContract = "absent";
         entry.refReparent = "absent";
       } else if (report && report.ok === true && propertyCapabilityReportHasContract(report)) {
         entry.contract = "confirmed";
@@ -259976,6 +260014,8 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         && propertyCapabilityReportHasRefContract(report)) {
         entry.refContract = "confirmed";
       }
+      if (report && report.ok === true && typeof propertyCapabilityReportHasProseContract === "function"
+        && propertyCapabilityReportHasProseContract(report)) entry.proseContract = "confirmed";
       // A reference report naming the reparent action is positive-only too.
       if (report && report.ok === true && refReparentReportHasCapability(report)) entry.refReparent = "confirmed";
       if (classified.status === "confirmed") {
@@ -260129,12 +260169,11 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (!ensured.entry && this.propertyCapabilityByBobPath instanceof Map) {
         this.propertyCapabilityByBobPath.set(key, entry);
       }
-      // Both contracts settle from one probe, so a confirmed generic slot
-      // alone never parks the schedule: the reference slot still needs its
-      // own observation before `=` may open the settings mode.
+      // Each typed editor slot settles from one probe; a confirmed older
+      // contract never stands in for the prose contract.
       // The reparent slot rides the same probe; a missing reparent action
       // re-probes only to the bounded attempts (see refReparentCapabilitySettled).
-      if (entry.contract === "confirmed" && entry.refContract === "confirmed"
+      if (entry.contract === "confirmed" && entry.refContract === "confirmed" && entry.proseContract === "confirmed"
         && this.refReparentCapabilitySettled(entry)) return "confirmed";
       // Absence re-probes like the generic probe: an upgraded binary is
       // detected on a later lifecycle event.
@@ -260196,6 +260235,9 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       const refClassified = typeof propertyCapabilityClassifyRefCatalogOutcome === "function"
         ? propertyCapabilityClassifyRefCatalogOutcome(outcome)
         : { status: "unconfirmed", reason: "no-ref-classifier" };
+      if (typeof propertyCapabilitySettleProseContract === "function") {
+        propertyCapabilitySettleProseContract(entry, outcome);
+      }
       if (refClassified.status === "confirmed") {
         entry.refContract = "confirmed";
       } else if (refClassified.status === "absent") {
@@ -260487,6 +260529,37 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
     }
   }
 }
+// ---- src/298va-plugin-prose-property-capability.js ----
+// The Prose settings editor needs this exact binary feature. It stays
+// independent of the area/project and reference contract cache slots.
+const PROPERTY_CAPABILITY_PROSE_CONTRACT = "props_prose_contract_v1";
+
+function propertyCapabilityClassifyProseCatalogOutcome(outcome) {
+  if (outcome && outcome.ok === true && outcome.report && outcome.report.ok === true
+    && outcome.report.protocol === 1 && Array.isArray(outcome.report.features)) {
+    return outcome.report.features.includes(PROPERTY_CAPABILITY_PROSE_CONTRACT)
+      ? { status: "confirmed" }
+      : { status: "absent", reason: "missing-contract" };
+  }
+  if (outcome && outcome.code === "needs-bob") return { status: "absent", reason: "needs-bob" };
+  return { status: "unconfirmed", reason: outcome && outcome.code || "probe-failed" };
+}
+
+function propertyCapabilityReportHasProseContract(report) {
+  return Boolean(report && Array.isArray(report.capabilities)
+    && report.capabilities.includes(PROPERTY_CAPABILITY_PROSE_CONTRACT));
+}
+
+function propertyCapabilitySettleProseContract(entry, outcome) {
+  if (!entry || typeof entry !== "object") return "unconfirmed";
+  const classified = propertyCapabilityClassifyProseCatalogOutcome(outcome);
+  if (classified.status === "confirmed" || classified.status === "absent") {
+    entry.proseContract = classified.status;
+  } else if (entry.proseContract !== "confirmed") {
+    entry.proseContract = "unconfirmed";
+  }
+  return entry.proseContract;
+}
 // ---- src/298w-plugin-property-editor-settings-rows.js ----
 // Contract-backed settings and virtual project-task rows for the shared
 // Property Editor. Synthetic rows never enter report.properties and never
@@ -260495,6 +260568,7 @@ const PROPERTY_EDITOR_SETTING_ORDER = Object.freeze({
   area: ["summary", "parent", "color", "task_type", "clock", "ready_cap", "task_refresh", "project_name_aliases"],
   project: ["parent", "color", "task_type", "clock", "root", "ready_cap", "task_refresh", "project_name_aliases"],
   reference: ["title", "summary", "author", "published", "source", "aliases", "reading", "parent", "file_name"],
+  prose: ["title", "summary", "parent", "section_numbers"],
 });
 const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   summary: ["summary"], parent: ["parent"], color: ["color"],
@@ -260503,6 +260577,7 @@ const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   project_name_aliases: ["project_name_aliases"],
   title: ["title"], author: ["author"], published: ["published"],
   source: ["source_url", "url"], aliases: ["aliases"], reading: ["status"],
+  section_numbers: ["section_numbers"],
   file_name: [],
 });
 const PROPERTY_EDITOR_RETIRED_COUNTS = new Set(["task_count", "open_task_count"]);
@@ -260604,6 +260679,7 @@ function propertyEditorSettingsPropertiesMatch(report) {
 
 function propertyEditorSettingsContractCapabilityFor(noteKind) {
   if (noteKind === "reference") return "props_ref_contract_v1";
+  if (noteKind === "prose") return "props_prose_contract_v1";
   if (noteKind === "area" || noteKind === "project") return "props_contract_v1";
   return "";
 }
@@ -260621,10 +260697,11 @@ function propertyEditorSettingsSupported(report) {
 }
 
 function propertyEditorSettingsFallbackHint(report) {
-  if (!report || !["area", "project"].includes(report.note_kind)) return "";
+  if (!report || !["area", "project", "prose"].includes(report.note_kind)) return "";
   if (typeof propertyHasCapability !== "function" || !propertyHasCapability(report)) return "";
   if (!report.frontmatter || !["ok", "absent"].includes(report.frontmatter.state)) return "";
-  return propertyEditorSettingsSupported(report) ? "" : "Update bob for typed settings.";
+  if (propertyEditorSettingsSupported(report)) return "";
+  return report.note_kind === "prose" ? "Update bob for Prose settings." : "Update bob for typed settings.";
 }
 
 function propertyEditorSettingsValueText(value) {
@@ -260836,7 +260913,8 @@ function propertyEditorSettingsGroups(modal, query = "", includeCollapsed = fals
   }
   const entries = propertyEditorSettingsAllEntries(modal);
   const settingsTitle = report.note_kind === "project" ? "PROJECT SETTINGS"
-    : report.note_kind === "reference" ? "REFERENCE SETTINGS" : "AREA SETTINGS";
+    : report.note_kind === "reference" ? "REFERENCE SETTINGS"
+      : report.note_kind === "prose" ? "PROSE SETTINGS" : "AREA SETTINGS";
   const byGroup = new Map([
     ["settings", { title: settingsTitle, rows: [] }],
     ["owned", { title: "OWNED ELSEWHERE", rows: [] }],
@@ -261620,7 +261698,7 @@ function propertyEditorSettingRootOps(entry) {
 }
 
 function propertyEditorNeedsContractRefresh(report) {
-  return Boolean(report && ["area", "project", "reference"].includes(report.note_kind)
+  return Boolean(report && ["area", "project", "reference", "prose"].includes(report.note_kind)
     && Array.isArray(report.capabilities) && report.capabilities.includes("props_v1"));
 }
 
@@ -261675,6 +261753,7 @@ propertyEditorRegisterSettingStageHandler("ready_cap", { kind: "ready-cap", wire
 propertyEditorRegisterSettingStageHandler("task_refresh", { kind: "review", wireKind: "number" });
 propertyEditorRegisterSettingStageHandler("project_name_aliases", { kind: "list", wireKind: "list" });
 propertyEditorRegisterSettingStageHandler("root", { kind: "toggle", wireKind: "checkbox" });
+propertyEditorRegisterSettingStageHandler("section_numbers", { kind: "toggle", wireKind: "checkbox" });
 propertyEditorRegisterSettingStageHandler("parent", { kind: "generic-text", wireKind: "text", prose: true });
 propertyEditorRegisterSettingStageHandler("color", { kind: "generic-text", wireKind: "text" });
 propertyEditorRegisterSettingStageHandler("task_type", { kind: "generic-text", wireKind: "text" });
@@ -263694,6 +263773,84 @@ propertyEditorInstallSettingSession = function propertyEditorInstallSettingSessi
   wrapped._parentSyncWrapped = true;
   return wrapped;
 };
+// ---- src/298zb-plugin-property-editor-prose-settings.js ----
+// Prose has one formatting-aware toggle: save the desired numbering setting
+// through the typed contract, then ask Bob Prose to format the open buffer.
+function propertyEditorProseSectionNumbersNext(entry) {
+  const row = entry && entry.row;
+  if (!row || row.settingId !== "section_numbers") return null;
+  const current = typeof row.effectiveValue === "boolean" ? row.effectiveValue : true;
+  return !current;
+}
+
+async function propertyEditorFormatProseSectionNumbers(modal, enabled) {
+  const plugin = modal && modal.propertyPlugin;
+  const app = (plugin && plugin.app) || (modal && modal.app);
+  const path = modal && modal.filePath;
+  if (!app || !path) return false;
+  let articles = null;
+  try { articles = app.plugins && app.plugins.getPlugin?.("bob-articles"); } catch (_) {}
+  if (!articles || typeof articles.articleFormatView !== "function") return false;
+  let leaves = [];
+  try { leaves = app.workspace?.getLeavesOfType?.("markdown") || []; } catch (_) {}
+  let leaf = leaves.find((item) => item?.view?.file?.path === path) || null;
+  if (!leaf) {
+    try {
+      const active = app.workspace?.activeLeaf;
+      if (active?.view?.file?.path === path) leaf = active;
+    } catch (_) {}
+  }
+  if (!leaf?.view?.editor) return false;
+  try {
+    return await articles.articleFormatView(leaf.view, { sectionNumbers: enabled ? "on" : "off" });
+  } catch (_) {
+    return false;
+  }
+}
+
+async function propertyEditorToggleProseSectionNumbers(entry) {
+  if (this.closed || this.pendingApply) return this.propertyEditorRefuseWhileSaving?.();
+  const enabled = propertyEditorProseSectionNumbersNext(entry);
+  if (enabled === null) return { ok: false, message: "Section numbers are unavailable." };
+  const session = this.editorEnsureSession();
+  if (!session || typeof session.applyOps !== "function") {
+    return propertyEditorSettingsNotice(this, "unavailable", "Property editing is unavailable.");
+  }
+  this.pendingApply = true;
+  this.status = propertyEditorStatusChecking();
+  this.paintPropertyEditor();
+  let result;
+  try { result = await session.applyOps([propertyEditorSettingSetOp("section_numbers", enabled)]); }
+  catch (error) { result = { ok: false, message: error?.message || "The property update failed." }; }
+  finally { this.pendingApply = false; }
+  if (this.closed) return result;
+  if (!result || result.ok !== true) {
+    const refusal = propertyEditorStatusRefusal(result && result.report && result.report.error ? result.report.error : result || {});
+    this.refusal = refusal;
+    this.status = { kind: "refusal", text: refusal.message };
+    this.announce = refusal.message;
+    this.paintPropertyEditor();
+    return result;
+  }
+  this.refusal = null;
+  const formatted = await propertyEditorFormatProseSectionNumbers(this, enabled);
+  this.announce = formatted
+    ? "Section numbers saved and headings formatted."
+    : "Section numbers saved; any remaining heading updates will follow the next format.";
+  this.status = { kind: "saved", text: this.announce };
+  this.paintPropertyEditor();
+  return { ...result, formatted };
+}
+
+const propertyEditorActivateBeforeProseNumbering = PropertyEditorModal.prototype.propertyEditorActivate;
+Object.assign(PropertyEditorModal.prototype, {
+  async propertyEditorActivate(entry) {
+    if (entry && entry.row && entry.row.settingId === "section_numbers") {
+      return propertyEditorToggleProseSectionNumbers.call(this, entry);
+    }
+    return propertyEditorActivateBeforeProseNumbering.call(this, entry);
+  },
+});
 // ---- src/293-keep-inbox-render.js ----
 // Keep inbox render (keep-indicator-view): DOM for the `bob-keep-inbox`
 // status-bar item. Pure DOM helpers plus one paint entry point; no spawn,
@@ -272496,6 +272653,7 @@ try {
       PROPERTY_CAPABILITY_MAX_PROBE_ATTEMPTS,
       PROPERTY_CAPABILITY_CONTRACT,
       PROPERTY_CAPABILITY_REF_CONTRACT,
+      PROPERTY_CAPABILITY_PROSE_CONTRACT,
       propertyCapabilityBobKey,
       propertyCapabilityClassifyProbe,
       propertyCapabilityProbeArgs,
@@ -272505,6 +272663,9 @@ try {
       propertyCapabilityClassifyRefCatalogOutcome,
       propertyCapabilityReportHasContract,
       propertyCapabilityReportHasRefContract,
+      propertyCapabilityClassifyProseCatalogOutcome,
+      propertyCapabilityReportHasProseContract,
+      propertyCapabilitySettleProseContract,
       propertyCapabilityEligibleNotePath,
       propertyCapabilityCommandTarget,
       propertyNotePath,
@@ -272791,6 +272952,12 @@ try {
       propertyEditorParentSyncReport,
       propertyEditorParentStageBuild,
       propertyEditorPaintParentStage,
+      proseNoteCardEditorRoute,
+      proseNoteCardEditorCapabilityConfirmed,
+      proseNoteCardEditorOpen,
+      propertyEditorProseSectionNumbersNext,
+      propertyEditorFormatProseSectionNumbers,
+      propertyEditorToggleProseSectionNumbers,
     });
   }
 } catch (_) {}

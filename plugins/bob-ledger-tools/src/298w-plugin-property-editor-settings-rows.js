@@ -5,6 +5,7 @@ const PROPERTY_EDITOR_SETTING_ORDER = Object.freeze({
   area: ["summary", "parent", "color", "task_type", "clock", "ready_cap", "task_refresh", "project_name_aliases"],
   project: ["parent", "color", "task_type", "clock", "root", "ready_cap", "task_refresh", "project_name_aliases"],
   reference: ["title", "summary", "author", "published", "source", "aliases", "reading", "parent", "file_name"],
+  prose: ["title", "summary", "parent", "section_numbers"],
 });
 const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   summary: ["summary"], parent: ["parent"], color: ["color"],
@@ -13,6 +14,7 @@ const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   project_name_aliases: ["project_name_aliases"],
   title: ["title"], author: ["author"], published: ["published"],
   source: ["source_url", "url"], aliases: ["aliases"], reading: ["status"],
+  section_numbers: ["section_numbers"],
   file_name: [],
 });
 const PROPERTY_EDITOR_RETIRED_COUNTS = new Set(["task_count", "open_task_count"]);
@@ -114,6 +116,7 @@ function propertyEditorSettingsPropertiesMatch(report) {
 
 function propertyEditorSettingsContractCapabilityFor(noteKind) {
   if (noteKind === "reference") return "props_ref_contract_v1";
+  if (noteKind === "prose") return "props_prose_contract_v1";
   if (noteKind === "area" || noteKind === "project") return "props_contract_v1";
   return "";
 }
@@ -131,10 +134,11 @@ function propertyEditorSettingsSupported(report) {
 }
 
 function propertyEditorSettingsFallbackHint(report) {
-  if (!report || !["area", "project"].includes(report.note_kind)) return "";
+  if (!report || !["area", "project", "prose"].includes(report.note_kind)) return "";
   if (typeof propertyHasCapability !== "function" || !propertyHasCapability(report)) return "";
   if (!report.frontmatter || !["ok", "absent"].includes(report.frontmatter.state)) return "";
-  return propertyEditorSettingsSupported(report) ? "" : "Update bob for typed settings.";
+  if (propertyEditorSettingsSupported(report)) return "";
+  return report.note_kind === "prose" ? "Update bob for Prose settings." : "Update bob for typed settings.";
 }
 
 function propertyEditorSettingsValueText(value) {
@@ -346,7 +350,8 @@ function propertyEditorSettingsGroups(modal, query = "", includeCollapsed = fals
   }
   const entries = propertyEditorSettingsAllEntries(modal);
   const settingsTitle = report.note_kind === "project" ? "PROJECT SETTINGS"
-    : report.note_kind === "reference" ? "REFERENCE SETTINGS" : "AREA SETTINGS";
+    : report.note_kind === "reference" ? "REFERENCE SETTINGS"
+      : report.note_kind === "prose" ? "PROSE SETTINGS" : "AREA SETTINGS";
   const byGroup = new Map([
     ["settings", { title: settingsTitle, rows: [] }],
     ["owned", { title: "OWNED ELSEWHERE", rows: [] }],

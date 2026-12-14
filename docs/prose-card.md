@@ -108,9 +108,13 @@ other post.
 
 ## Keys
 
-In Live Preview Vim normal mode, `=` focuses `title` (Add mode prefilled
-when missing), `+` opens the Property Editor, `-` arms the cabinet pick, `-0`
-toggles Properties, and `--` takes one ladder step. Outline is rung `1`.
+In Live Preview Vim normal mode, `=` opens the Prose editor with Title,
+Summary, Lives under, and Section numbers when bob reports
+`props_prose_contract_v1`. It opens on the rows; a missing title is an empty
+Title row, never a focused YAML input. An older bob opens the generic Property
+Editor on its list until that capability is available. `+` still opens the
+generic Property Editor, `-` arms the cabinet pick, `-0` toggles Properties,
+and `--` takes one ladder step. Outline is rung `1`.
 Beats and Prose take the next rungs up when they show, in that order, so a
 post with both has Beats on `2` and Prose on `3`. A lone Outline cabinet
 opens with `--` or `-1`. Bare `_` is Vim's first-non-blank motion. See

@@ -335,6 +335,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (entry.refContract !== "confirmed" && entry.refContract !== "absent" && entry.refContract !== "unconfirmed") {
         entry.refContract = "unknown";
       }
+      if (!["confirmed", "absent", "unconfirmed"].includes(entry.proseContract)) entry.proseContract = "unknown";
       if (!["confirmed", "absent", "unconfirmed"].includes(entry.refReparent)) entry.refReparent = "unknown";
       if (!Number.isInteger(entry.contractAttempts)) entry.contractAttempts = 0;
       if (!Number.isInteger(entry.refContractAttempts)) entry.refContractAttempts = 0;
@@ -351,11 +352,12 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       const entry = this.propertyCapabilityByBobPath instanceof Map
         ? this.propertyCapabilityByBobPath.get(lookup)
         : null;
-      if (!entry) return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: lookup };
+      if (!entry) return { status: "unknown", contract: "unknown", refContract: "unknown", proseContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: lookup };
       return {
         status: entry.status || "unknown",
         contract: entry.contract || "unknown",
         refContract: entry.refContract || "unknown",
+        proseContract: entry.proseContract || "unknown",
         attempts: entry.attempts || 0,
         contractAttempts: entry.contractAttempts || 0,
         refContractAttempts: entry.refContractAttempts || 0,
@@ -365,7 +367,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         key: lookup,
       };
     } catch (_) {
-      return { status: "unknown", contract: "unknown", refContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: "" };
+      return { status: "unknown", contract: "unknown", refContract: "unknown", proseContract: "unknown", attempts: 0, contractAttempts: 0, refContractAttempts: 0, refReparent: "unknown", refReparentAttempts: 0, reason: "", key: "" };
     }
   }
 
@@ -455,6 +457,7 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (outcome && outcome.ok === false && outcome.code === "needs-bob") {
         entry.contract = "absent";
         entry.refContract = "absent";
+        entry.proseContract = "absent";
         entry.refReparent = "absent";
       } else if (report && report.ok === true && propertyCapabilityReportHasContract(report)) {
         entry.contract = "confirmed";
@@ -463,6 +466,8 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
         && propertyCapabilityReportHasRefContract(report)) {
         entry.refContract = "confirmed";
       }
+      if (report && report.ok === true && typeof propertyCapabilityReportHasProseContract === "function"
+        && propertyCapabilityReportHasProseContract(report)) entry.proseContract = "confirmed";
       // A reference report naming the reparent action is positive-only too.
       if (report && report.ok === true && refReparentReportHasCapability(report)) entry.refReparent = "confirmed";
       if (classified.status === "confirmed") {
@@ -616,12 +621,11 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       if (!ensured.entry && this.propertyCapabilityByBobPath instanceof Map) {
         this.propertyCapabilityByBobPath.set(key, entry);
       }
-      // Both contracts settle from one probe, so a confirmed generic slot
-      // alone never parks the schedule: the reference slot still needs its
-      // own observation before `=` may open the settings mode.
+      // Each typed editor slot settles from one probe; a confirmed older
+      // contract never stands in for the prose contract.
       // The reparent slot rides the same probe; a missing reparent action
       // re-probes only to the bounded attempts (see refReparentCapabilitySettled).
-      if (entry.contract === "confirmed" && entry.refContract === "confirmed"
+      if (entry.contract === "confirmed" && entry.refContract === "confirmed" && entry.proseContract === "confirmed"
         && this.refReparentCapabilitySettled(entry)) return "confirmed";
       // Absence re-probes like the generic probe: an upgraded binary is
       // detected on a later lifecycle event.
@@ -683,6 +687,9 @@ class BobLedgerToolsPropertyCapabilityRoutingMixin {
       const refClassified = typeof propertyCapabilityClassifyRefCatalogOutcome === "function"
         ? propertyCapabilityClassifyRefCatalogOutcome(outcome)
         : { status: "unconfirmed", reason: "no-ref-classifier" };
+      if (typeof propertyCapabilitySettleProseContract === "function") {
+        propertyCapabilitySettleProseContract(entry, outcome);
+      }
       if (refClassified.status === "confirmed") {
         entry.refContract = "confirmed";
       } else if (refClassified.status === "absent") {

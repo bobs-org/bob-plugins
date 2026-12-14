@@ -78,6 +78,32 @@ test("parentPicker validate refuses cycles and wrong kinds without writing", () 
   void notices;
 });
 
+test("prose parents allow areas, open projects, and prose while refusing closed or unrelated notes", async () => {
+  assert.equal(helpers.parentRuleKindOf({ type: "[[prose]]" }), "prose");
+  assert.equal(helpers.parentRuleKindOf({ type: "[[article]]" }), "prose", "legacy article notes share the prose parent rule");
+  assert.equal(helpers.parentRuleRefusal({ ruleKind: "prose" }, { ruleKind: "area" }), null);
+  assert.equal(helpers.parentRuleRefusal({ ruleKind: "prose" }, { ruleKind: "project", noteInfo: noteInfo("project") }), null);
+  assert.equal(helpers.parentRuleRefusal({ ruleKind: "prose" }, { ruleKind: "prose" }), null);
+
+  const records = [
+    rec("source.md", { ruleKind: "prose", parentPath: "dev.md" }),
+    rec("dev.md", { ruleKind: "area", noteInfo: noteInfo("area") }),
+    rec("active.md", { ruleKind: "project", noteInfo: noteInfo("project") }),
+    rec("closed.md", { ruleKind: "project", noteInfo: { ...noteInfo("project"), statusKey: "done" } }),
+    rec("sibling-post.md", { ruleKind: "prose" }),
+    rec("paper.md", { ruleKind: "reference" }),
+    rec("notebook.md", { ruleKind: "notebook", noteInfo: { kind: "notebook" } }),
+  ];
+  const api = createParentPickerApi(pluginWith(records));
+  const listed = api.list("source.md", "");
+  assert.equal(listed.ok, true);
+  assert.deepEqual(new Set(listed.items.map((item) => item.path)), new Set(["dev.md", "active.md", "sibling-post.md"]));
+  const prose = listed.items.find((item) => item.path === "sibling-post.md");
+  assert.equal(prose.kind, "prose", "the picker labels prose candidates accurately");
+  assert.equal((await api.choose("source.md", { candidatePath: "closed.md" })).reason, "kind");
+  assert.equal((await api.choose("source.md", { candidatePath: "paper.md" })).reason, "kind");
+});
+
 test("parentPicker choose with a candidate path resolves without writing", async () => {
   const records = [
     rec("dev.md", { noteInfo: noteInfo("area"), ruleKind: "area" }),

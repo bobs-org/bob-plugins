@@ -10,6 +10,7 @@ Object.assign(module.exports.helpers, {
   parentRuleKindOf,
   PARENT_RULE_NON_RECORD_TYPES,
   parentKindRefusal,
+  parentRuleRefusal,
   parentKindRefusalText,
   parentChangeKindRefusal,
   isNotebookType,

@@ -9,7 +9,7 @@ function parentPickerChooseRecordShape(record) {
   return {
     path: record.path,
     basename: typeof record.basename === "string" && record.basename ? record.basename : parentNoteBasenameFromPath(record.path),
-    kind: typeof noteInfo.kind === "string" ? noteInfo.kind : "plain",
+    kind: record.ruleKind === "prose" ? "prose" : (typeof noteInfo.kind === "string" ? noteInfo.kind : "plain"),
     ruleKind: typeof record.ruleKind === "string" ? record.ruleKind : "other",
     current: false,
     up: false,

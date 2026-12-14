@@ -826,9 +826,8 @@ test("a failed summary opener releases the scope before native fallback", async 
 
 // --- Typed settings contract evidence (props_contract_v1, bob-cli-pl.9.1.1) ---
 
-// The current bob catalog: both settings contracts plus the reference
-// reparent action (`props_ref_reparent_v1`).
-function catalogReport(features = ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"]) {
+// The current bob catalog: area/project, reference, and Prose settings.
+function catalogReport(features = ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1", "props_prose_contract_v1"]) {
   return {
     schema_version: 1, ok: true, protocol: 1, bob_version: "0.0.0-test",
     features, sections: [], roots: [], aliases: [], entries: [], excluded: [],
@@ -854,13 +853,17 @@ function typedRefShowReport() {
   return showReport({ path: "ref/paper.md", note_kind: "reference", capabilities: ["props_v1", "props_ref_contract_v1"] });
 }
 
+function typedProseShowReport() {
+  return showReport({ path: "notes/prose.md", note_kind: "prose", capabilities: ["props_v1", "props_prose_contract_v1"] });
+}
+
 test("contract helpers: catalog argv, decode, classify, and report evidence", () => {
   assert.deepEqual(H.propertyCapabilityCatalogArgs(), ["__catalog", "--protocol", "1"]);
   assert.equal(H.PROPERTY_CAPABILITY_CONTRACT, "props_contract_v1");
 
   const decoded = H.propertyDecodeCatalogReport(JSON.stringify(catalogReport()), "", 0);
   assert.equal(decoded.ok, true);
-  assert.deepEqual(decoded.report.features, ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"]);
+  assert.deepEqual(decoded.report.features, ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1", "props_prose_contract_v1"]);
 
   assert.equal(H.propertyDecodeCatalogReport("not json", "", 0).ok, false);
   assert.equal(H.propertyDecodeCatalogReport(JSON.stringify({ ok: true, protocol: 1 }), "", 0).ok, false);
@@ -889,6 +892,17 @@ test("contract helpers: catalog argv, decode, classify, and report evidence", ()
   assert.equal(H.propertyCapabilityReportHasRefContract(typedShowReport()), false, "area reports never establish the reference contract");
   assert.equal(H.propertyCapabilityReportHasRefContract(showReport()), false, "ordinary notes omit the reference contract");
   assert.equal(H.propertyCapabilityReportHasRefContract(null), false);
+
+  assert.equal(H.PROPERTY_CAPABILITY_PROSE_CONTRACT, "props_prose_contract_v1");
+  assert.deepEqual(H.propertyCapabilityClassifyProseCatalogOutcome(decoded), { status: "confirmed" });
+  assert.deepEqual(
+    H.propertyCapabilityClassifyProseCatalogOutcome({ ok: true, report: catalogReport(["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"]) }),
+    { status: "absent", reason: "missing-contract" },
+  );
+  assert.equal(H.propertyCapabilityClassifyProseCatalogOutcome({ ok: false, code: "spawn-failed" }).status, "unconfirmed");
+  assert.equal(H.propertyCapabilityReportHasProseContract(typedProseShowReport()), true);
+  assert.equal(H.propertyCapabilityReportHasProseContract(typedShowReport()), false);
+  assert.equal(H.propertyCapabilityReportHasProseContract(showReport()), false);
 });
 
 test("contract probe confirms, deduplicates in flight, and never needs a note", async () => {
@@ -905,6 +919,7 @@ test("contract probe confirms, deduplicates in flight, and never needs a note", 
     await flushMicrotasks();
     assert.equal(plugin.propertyCapabilityState().contract, "confirmed");
     assert.equal(plugin.propertyCapabilityState().refContract, "confirmed", "one catalog settles both slots");
+    assert.equal(plugin.propertyCapabilityState().proseContract, "confirmed", "the catalog confirms the Prose slot independently");
     assert.equal(plugin.propertyCapabilityRefContractConfirmed(), true);
     assert.equal(plugin.propertyCapabilityState().status, "unknown", "the catalog never decides props_v1");
     assert.equal(plugin.__refreshes(), 1, "confirmation schedules card refreshes");
@@ -925,12 +940,32 @@ test("contract absence records old binaries and a later catalog detects upgrades
     await flushMicrotasks();
     assert.equal(plugin.propertyCapabilityState().contract, "absent");
     assert.equal(plugin.propertyCapabilityState().refContract, "absent");
+    assert.equal(plugin.propertyCapabilityState().proseContract, "absent");
     assert.equal(plugin.propertyCapabilityRefContractConfirmed(), false);
     // Absence re-probes: an upgraded binary is detected on a later event.
     const newStub = routedStub(catalogJson(), showJson(showReport()));
     assert.equal(plugin.schedulePropertyCapabilityContractProbe("file-open", { execFile: newStub.execFile }), "probing");
     await flushMicrotasks();
     assert.equal(plugin.propertyCapabilityState().contract, "confirmed");
+  } finally {
+    plugin.teardownPropertyCapabilityRouting();
+    plugin.teardownPropertyUpdate();
+  }
+});
+
+test("a pre-Prose catalog confirms older typed contracts but keeps probing Prose", async () => {
+  const app = makeApp({ files: ["note.md"], activePath: "note.md" });
+  const plugin = makePlugin(app);
+  try {
+    const oldFeatures = ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"];
+    const stub = routedStub(catalogJson(oldFeatures), showJson(showReport()));
+    assert.equal(plugin.schedulePropertyCapabilityContractProbe("setup", { execFile: stub.execFile }), "probing");
+    await flushMicrotasks();
+    assert.equal(plugin.propertyCapabilityState().contract, "confirmed");
+    assert.equal(plugin.propertyCapabilityState().refContract, "confirmed");
+    assert.equal(plugin.propertyCapabilityState().proseContract, "absent");
+    assert.equal(plugin.schedulePropertyCapabilityContractProbe("file-open", { execFile: stub.execFile }), "probing");
+    assert.equal(stub.calls.length, 2);
   } finally {
     plugin.teardownPropertyCapabilityRouting();
     plugin.teardownPropertyUpdate();

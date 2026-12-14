@@ -123,6 +123,24 @@ test("the prose kit seeds agree with the family and keep the file stem verbatim"
   assert.equal(H.proseNoteCardStem(""), "");
 });
 
+test("= uses the Prose contract when confirmed and opens the safe list on older bob", () => {
+  assert.equal(H.proseNoteCardEditorRoute(["props_v1", "props_prose_contract_v1"]), "settings");
+  assert.equal(H.proseNoteCardEditorRoute(["props_v1", "props_contract_v1"]), "list");
+  const opened = [];
+  const plugin = {
+    propertyCapabilityState: () => ({ proseContract: "confirmed" }),
+    openPropertyEditor: (options) => { opened.push(options); },
+  };
+  assert.equal(H.proseNoteCardEditorCapabilityConfirmed(plugin), true);
+  assert.equal(H.proseNoteCardEditorOpen(plugin, "notes/no-title.md"), true);
+  assert.deepEqual(opened[0], { filePath: "notes/no-title.md", noteKind: "prose", focusSettings: true });
+
+  plugin.propertyCapabilityState = () => ({ proseContract: "absent" });
+  assert.equal(H.proseNoteCardEditorOpen(plugin, "notes/no-title.md"), true);
+  assert.deepEqual(opened[1], { filePath: "notes/no-title.md" }, "older bob opens the list without title focus-or-add");
+  assert.equal(H.proseNoteCardEditorOpen(plugin, ""), false);
+});
+
 test("the local model handles fixtures, both prose spellings, titles, and numbering", () => {
   const legacy = H.proseNoteCardModel({
     path: "scripts/fixtures/note-cards/prose-article-legacy.md",
@@ -424,7 +442,7 @@ test("outline jumps trust a matching Bob heading and otherwise pair metadata hea
   assert.equal(H.proseNoteCardSectionLine({ line: 6, title: "Missing" }, 9, source, []), null);
 });
 
-test("the prose == registration is live immediately and focuses title", async () => {
+test("the prose = registration is live immediately and opens the editor list", async () => {
   let registrations = [];
   let unregistered = [];
   let opens = [];
@@ -443,7 +461,7 @@ test("the prose == registration is live immediately and focuses title", async ()
   assert.equal(entry.match({ path: "notes.md", frontmatter: { type: "[[prose]]" } }), true);
   assert.equal(entry.match({ path: "notes.md", frontmatter: { type: ["[[prose]]", "[[area]]"] } }), false);
   entry.open({ path: "notes.md" });
-  assert.deepEqual(opens, [{ filePath: "notes.md", key: "title" }]);
+  assert.deepEqual(opens, [{ filePath: "notes.md" }], "unknown capability never starts title focus-or-add");
   plugin.proseNoteCardOnDisposeStart();
   assert.deepEqual(unregistered, ["prose"]);
 });
@@ -519,7 +537,7 @@ test("a missing summary shows the shared ghost and routes to the summary field",
   assert.equal(added, 1);
 });
 
-test("the prose ghost opens the Property Editor on summary while = still focuses title", () => {
+test("the prose summary ghost keeps its field route while = opens the safe editor list", () => {
   const opens = [];
   const plugin = Object.create(H.BobLedgerToolsProseNoteCardMixin.prototype);
   Object.assign(plugin, {
@@ -528,6 +546,8 @@ test("the prose ghost opens the Property Editor on summary while = still focuses
   });
   assert.equal(plugin.proseNoteCardOpenSummary("notes/Launch.md"), true);
   assert.deepEqual(opens, [{ filePath: "notes/Launch.md", key: "summary" }]);
+  assert.equal(H.proseNoteCardEditorOpen(plugin, "notes/Launch.md"), true);
+  assert.deepEqual(opens[1], { filePath: "notes/Launch.md" });
   assert.equal(plugin.proseNoteCardOpenSummary(""), false);
 });
 

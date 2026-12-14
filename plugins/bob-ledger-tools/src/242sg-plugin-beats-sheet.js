@@ -423,7 +423,9 @@ class BeatsSheetModal extends BeatsSheetModalBase {
 
   beatsJumpAndClose() {
     this.beatsRestore = false;
-    try { beatsSheetJump(this.beatsPlugin, this.beatsNotePath, this.beatsPlan, this.focused); } catch (_) {}
+    try {
+      this.beatsJumped = beatsSheetJump(this.beatsPlugin, this.beatsNotePath, this.beatsPlan, this.focused) === true;
+    } catch (_) {}
     this.close();
   }
 
@@ -684,9 +686,10 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.unsubscribeAlbum = null;
     this.unsubscribeQueue = null;
     try { this.contentEl?.empty?.(); } catch (_) {}
-    if (this.beatsRestore && this.beatsSnapshot) {
-      try { beatsSheetRestore(this.beatsPlugin, this.beatsSnapshot); } catch (_) {}
-    }
+    const moved = this.beatsRestore
+      ? beatsSheetRestore(this.beatsPlugin, this.beatsSnapshot)
+      : this.beatsJumped === true;
+    if (moved && beatsSheetFocusNote(this.beatsPlugin, this.beatsNotePath)) this.shouldRestoreSelection = false;
     if (this.beatsPlugin?.beatsSheetModal === this) this.beatsPlugin.beatsSheetModal = null;
   }
 }

@@ -271,6 +271,20 @@ function beatsSheetRestore(plugin, snapshot) {
   }
 }
 
+// Modal.close() refocuses the editor's bare DOM after onClose, and a caret this
+// sheet just moved is lost to the first body line. Focusing through the editor
+// keeps it, so the sheet then skips Obsidian's own restore.
+function beatsSheetFocusNote(plugin, path) {
+  try {
+    const view = plugin?.app?.workspace?.activeLeaf?.view;
+    if (!path || view?.file?.path !== path || typeof view.editor?.focus !== "function") return false;
+    view.editor.focus();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function beatsSheetJump(plugin, path, plan, stem) {
   const section = beatsSheetSectionOf(plan, stem);
   if (!section || section.parked || !section.heading) return false;

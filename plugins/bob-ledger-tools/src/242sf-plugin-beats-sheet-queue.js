@@ -49,7 +49,9 @@ function beatsSheetSettleOverlay(state, plan) {
 
 function beatsSheetExpectNow(state, plan, stem) {
   const entry = state.overlay.get(stem);
-  if (entry?.after) return entry.after;
+  // The report trails each write, so a pending row trusts the fingerprint its
+  // previous write returned before the one the list still shows.
+  if (entry?.after || entry?.expect) return entry.after || entry.expect;
   return plan.byStem.get(stem)?.fingerprint || "";
 }
 
@@ -60,6 +62,7 @@ function beatsSheetSetOverlay(state, plan, stems, status) {
     const expect = previous?.after || beat?.fingerprint || "";
     state.overlay.set(stem, {
       status,
+      expect,
       after: "",
       seen: new Set([...(previous?.seen || []), beat?.fingerprint, expect].filter(Boolean)),
       previous: previous ? { ...previous } : (beat ? { status: beat.status, after: beat.fingerprint, seen: new Set([beat.fingerprint]) } : null),

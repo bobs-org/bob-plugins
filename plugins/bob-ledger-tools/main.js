@@ -187393,6 +187393,20 @@ function beatsSheetRestore(plugin, snapshot) {
   }
 }
 
+// Modal.close() refocuses the editor's bare DOM after onClose, and a caret this
+// sheet just moved is lost to the first body line. Focusing through the editor
+// keeps it, so the sheet then skips Obsidian's own restore.
+function beatsSheetFocusNote(plugin, path) {
+  try {
+    const view = plugin?.app?.workspace?.activeLeaf?.view;
+    if (!path || view?.file?.path !== path || typeof view.editor?.focus !== "function") return false;
+    view.editor.focus();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 function beatsSheetJump(plugin, path, plan, stem) {
   const section = beatsSheetSectionOf(plan, stem);
   if (!section || section.parked || !section.heading) return false;
@@ -187916,7 +187930,9 @@ function beatsSheetSettleOverlay(state, plan) {
 
 function beatsSheetExpectNow(state, plan, stem) {
   const entry = state.overlay.get(stem);
-  if (entry?.after) return entry.after;
+  // The report trails each write, so a pending row trusts the fingerprint its
+  // previous write returned before the one the list still shows.
+  if (entry?.after || entry?.expect) return entry.after || entry.expect;
   return plan.byStem.get(stem)?.fingerprint || "";
 }
 
@@ -187927,6 +187943,7 @@ function beatsSheetSetOverlay(state, plan, stems, status) {
     const expect = previous?.after || beat?.fingerprint || "";
     state.overlay.set(stem, {
       status,
+      expect,
       after: "",
       seen: new Set([...(previous?.seen || []), beat?.fingerprint, expect].filter(Boolean)),
       previous: previous ? { ...previous } : (beat ? { status: beat.status, after: beat.fingerprint, seen: new Set([beat.fingerprint]) } : null),
@@ -188654,7 +188671,9 @@ class BeatsSheetModal extends BeatsSheetModalBase {
 
   beatsJumpAndClose() {
     this.beatsRestore = false;
-    try { beatsSheetJump(this.beatsPlugin, this.beatsNotePath, this.beatsPlan, this.focused); } catch (_) {}
+    try {
+      this.beatsJumped = beatsSheetJump(this.beatsPlugin, this.beatsNotePath, this.beatsPlan, this.focused) === true;
+    } catch (_) {}
     this.close();
   }
 
@@ -188915,9 +188934,10 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     this.unsubscribeAlbum = null;
     this.unsubscribeQueue = null;
     try { this.contentEl?.empty?.(); } catch (_) {}
-    if (this.beatsRestore && this.beatsSnapshot) {
-      try { beatsSheetRestore(this.beatsPlugin, this.beatsSnapshot); } catch (_) {}
-    }
+    const moved = this.beatsRestore
+      ? beatsSheetRestore(this.beatsPlugin, this.beatsSnapshot)
+      : this.beatsJumped === true;
+    if (moved && beatsSheetFocusNote(this.beatsPlugin, this.beatsNotePath)) this.shouldRestoreSelection = false;
     if (this.beatsPlugin?.beatsSheetModal === this) this.beatsPlugin.beatsSheetModal = null;
   }
 }

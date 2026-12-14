@@ -194,6 +194,36 @@ test("undo after P restores every record the batch placed", async () => {
   assert.ok(undo.ops.every((op) => op.value === "to_write"));
 });
 
+test("a gesture made before the list refreshes takes its fingerprint from the previous write", async () => {
+  reset();
+  const harness = makeBeatsPlugin();
+  const { modal, plan } = openSheet(harness);
+  const before = plan.byStem.get("hook").fingerprint;
+  modal.beatsOnKeyDown(keyEvent("p"));
+  await drain(harness.plugin, plan);
+  assert.equal(plan.byStem.get("hook").fingerprint, before, "the report still shows the old record");
+  modal.beatsOnKeyDown(keyEvent("u"));
+  await drain(harness.plugin, plan);
+  modal.beatsOnKeyDown(keyEvent("l"));
+  await drain(harness.plugin, plan);
+  assert.deepEqual(harness.calls.updates.map((call) => call.expect),
+    [before, "sha256:after-hook", "sha256:after-hook"]);
+  assert.equal(row(modal.contentEl, "hook").querySelector(".bob-beats-refusal"), null);
+});
+
+test("undo after P takes every fingerprint from the batch response", async () => {
+  reset();
+  const harness = makeBeatsPlugin();
+  const { modal, plan } = openSheet(harness);
+  modal.beatsOnKeyDown(keyEvent("P"));
+  modal.beatsOnKeyDown(keyEvent("Enter"));
+  await drain(harness.plugin, plan);
+  modal.beatsOnKeyDown(keyEvent("u"));
+  await drain(harness.plugin, plan);
+  const undo = harness.calls.updates[harness.calls.updates.length - 1];
+  assert.deepEqual(undo.expect_records, { hook: "sha256:after-hook", opening: "sha256:after-opening" });
+});
+
 test("closing mid-write still finishes the envelope", async () => {
   reset();
   const gate = deferred();
@@ -223,6 +253,29 @@ test("Esc restores the caret; Enter jumps then closes without restoring", () => 
   second.modal.beatsOnKeyDown(keyEvent("Enter"));
   assert.equal(second.modal.closed, true);
   assert.notEqual(again.calls.cursor, 3);
+});
+
+test("the sheet focuses the post itself after it moves the caret, so Obsidian's restore can't undo it", () => {
+  const closing = (key, active = PATH) => {
+    reset();
+    const harness = makeBeatsPlugin({ line: 3 });
+    const order = [];
+    const setCursor = harness.editor.setCursor;
+    harness.editor.setCursor = (position) => { order.push("caret"); setCursor(position); };
+    harness.editor.focus = () => { order.push("focus"); };
+    const { modal } = openSheet(harness);
+    modal.shouldRestoreSelection = true;
+    if (active !== PATH) {
+      harness.plugin.app.workspace.activeLeaf = { view: { file: { path: active }, editor: harness.editor } };
+    }
+    modal.beatsOnKeyDown(keyEvent(key));
+    assert.equal(modal.closed, true);
+    return { order, obsidian: modal.shouldRestoreSelection };
+  };
+  assert.deepEqual(closing("Escape"), { order: ["caret", "focus"], obsidian: false });
+  assert.deepEqual(closing("Enter"), { order: ["caret", "focus"], obsidian: false });
+  assert.deepEqual(closing("Escape", "z/hook.md"), { order: ["caret"], obsidian: true },
+    "another active note keeps Obsidian's own restore");
 });
 
 test("every focused-row action has a visible control, and parked beats are sections", () => {

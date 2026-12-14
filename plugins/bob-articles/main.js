@@ -1503,20 +1503,25 @@ function articleSpawnBob(binary, args, input, vaultPath, options = {}) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
       stdoutChunks.push(buffer);
       stdoutLength += buffer.length;
-      if (stdoutLength > ARTICLE_BOB_MAX_OUTPUT) {
+      if (stdoutLength > (Number.isFinite(options.maxOutput) && options.maxOutput > 0
+        ? options.maxOutput : ARTICLE_BOB_MAX_OUTPUT)) {
         try { child.kill(); } catch (error) { /* The size error still wins. */ }
-        finish({ ok: false, code: "output-too-large", message: "bob returned oversized JSON output." });
+        finish({
+          ok: false,
+          code: "output-too-large",
+          message: options.outputTooLargeMessage || "bob returned oversized output.",
+        });
       }
     });
     child.stderr.on("data", (chunk) => { stderr += String(chunk); });
     child.on("error", (error) => {
       finish({ ok: false, code: error && error.code === "ENOENT" ? "bob-not-found" : "spawn-error", message: String(error && error.message || error) });
     });
-    child.on("close", () => {
+    child.on("close", (exitCode) => {
       if (settled) return;
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       const decoder = typeof options.decoder === "function" ? options.decoder : articleDecodePlan;
-      const decoded = decoder(stdout);
+      const decoded = decoder(stdout, { exitCode, stderr });
       if (decoded.ok) finish(decoded);
       else finish({ ...decoded, detail: stderr.split("\n")[0] || "" });
     });
@@ -1738,6 +1743,9 @@ BobArticlesPlugin.prototype.articleSetupProseApi = function articleSetupProseApi
       if (typeof path !== "string" || !path) return null;
       return plugin.articleProseSnapshots.get(path) || null;
     },
+    printSnapshot(path, versionId) {
+      return plugin.articlePrintSnapshot(path, versionId);
+    },
     subscribe(fn) {
       if (typeof fn !== "function") return () => {};
       plugin.articleProseListeners.add(fn);
@@ -1826,12 +1834,50 @@ BobArticlesPlugin.prototype.articleRememberPlan = function articleRememberPlan(p
     generation,
     status: refused ? "refused" : "ready",
     outline: articleProseFrozenCopy(plan.outline),
+    snapshots: articleProseFrozenCopy(plan.outline?.snapshots),
     findings: articleProseFrozenCopy(Array.isArray(plan.findings) ? plan.findings : []),
     refusal: refusal ? articleProseFrozenCopy(refusal) : null,
     numbering: typeof plan.outline?.numbering === "boolean" ? plan.outline.numbering : null,
   }));
   this.articleProseNotify(path);
   return true;
+};
+
+function articleDecodeSnapshotText(stdout, outcome = {}) {
+  if (outcome.exitCode !== 0) {
+    const detail = String(outcome.stderr || "").split("\n")[0].trim();
+    return {
+      ok: false,
+      code: "snapshot-read-failed",
+      message: detail || "Bob could not read this saved version.",
+    };
+  }
+  return { ok: true, text: String(stdout ?? "") };
+}
+
+BobArticlesPlugin.prototype.articlePrintSnapshot = function articlePrintSnapshot(path, versionId) {
+  const notePath = typeof path === "string" ? path.trim() : "";
+  const id = typeof versionId === "string" ? versionId.trim() : "";
+  if (!notePath || !id) {
+    return Promise.resolve({ ok: false, code: "invalid-snapshot", message: "A note and saved version are required." });
+  }
+  const resolved = articleResolveBobPath(this.settings && this.settings.bobPath);
+  const adapter = this.app && this.app.vault && this.app.vault.adapter;
+  let vaultPath = "";
+  try {
+    vaultPath = adapter && typeof adapter.getBasePath === "function"
+      ? adapter.getBasePath()
+      : (adapter && adapter.basePath) || "";
+  } catch (_) {
+    vaultPath = (adapter && adapter.basePath) || "";
+  }
+  return articleSpawnBob(
+    resolved.path,
+    ["prose", "snapshots", notePath, "--print", id],
+    "",
+    vaultPath,
+    { timeout: 10000, decoder: articleDecodeSnapshotText },
+  );
 };
 
 BobArticlesPlugin.prototype.articleEnsureOutline = function articleEnsureOutline(snapshot, options = {}) {
@@ -2710,6 +2756,7 @@ module.exports.helpers = {
   ARTICLE_PROSE_TYPE_NAMES,
   articleDecodePlan,
   articleDecodeProseConversion,
+  articleDecodeSnapshotText,
   articleProseConversionArgs,
   articleProseConversionRefusalText,
   articleProseConversionSummary,

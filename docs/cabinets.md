@@ -33,6 +33,7 @@ uses `--` as its rest keycap.
 | Beats | Beats | content | Prose cards whose note an album feeds |
 | Chapters | Chapters | content | Ref Card on a book reference |
 | Tracks | Tracks | content | Track Card |
+| Snapshots | Snapshots | content | Prose cards with saved versions |
 | Outline | Outline | content | Prose cards and the Track Card |
 | Branches | Branches | content | Root Card |
 | Links | Links | content | Record cards |
@@ -97,11 +98,12 @@ paint.
 | Outline | On a Track Card, the report member count, falling back to its outline record rows |
 | Tracks | On a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
+| Snapshots | Saved prose versions |
 | Branches | Direct root children left after LIFE and TIME |
 | Links | Displayed neighbours (one row each) |
 | Beats | Beats in the draft: to write plus placed |
 | Chapters | Total chapter tasks in bob's book report |
-| Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
+| Outline on prose cards, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
 
 ## Configuring defaults
 
@@ -127,6 +129,16 @@ cabinets:
 A Beats header reads `5 of 71 placed`, or `No beats in this draft yet`. It
 adds `⚠ to fix +N` when bob reports problems, which never opens the cabinet.
 
+Snapshots appears only when Bob Prose's cached plan has saved history. Its
+closed header gives the newest version, its age, and any live word drift. The
+cabinet lists five newest versions first; **Show older (n)** reveals the rest.
+Rows open the read-only version sheet, except a `text not kept` row, which
+opens its reference. The sheet fetches verified Markdown from Bob Prose when
+opened, renders it in Obsidian's reading style, and copies the exact Markdown
+source. The version controls step older and newer with `[` and `]` or their
+visible buttons. Reading-copy chips use the reference note's cached frontmatter
+and open that note when one is available.
+
 A Chapters header leads with bob's counts, for example
 `4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`, adding
 `N skipped` when chapters were skipped and `No chapters` for an empty
@@ -137,7 +149,7 @@ Card-type keys are the property-card kinds (`album`, `record`, `track`, `day`,
 `week`, `quarter`, `year`, `bank`, `root`, `area`, `project`, `notebook`,
 `prose`, `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet
 keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `beats`, `chapters`, `tracks`,
-`outline`, `branches`, `links`, `schema`, `setup`, `properties`, plus `all`
+`snapshots`, `outline`, `branches`, `links`, `schema`, `setup`, `properties`, plus `all`
 (`records` is the legacy spelling of `outline`).
 `cabinets.prose.prose` means
 the Prose cabinet on prose cards, and `cabinets.record.links` means the Links
@@ -151,10 +163,10 @@ valid pair a card never shows (for example `area.outline`, `album.outline`,
 or `album.tracks`) is harmless; those album rules are inert.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
-for Areas, Projects, Notebooks, Albums, Tracks, Prose, Beats, Chapters, Branches,
-Links, and Outline on Track Cards. Outline on prose cards,
-Schema, Setup, and Properties have no count and therefore stay closed under a
-threshold rule. Branches has no `all:` default in Bryan's config, so it starts
+for Areas, Projects, Notebooks, Albums, Tracks, Prose, Beats, Chapters, Snapshots,
+Branches, Links, and Outline on Track Cards. Outline on prose cards, Schema,
+Setup, and Properties have no count and therefore stay closed under a threshold
+rule. Branches has no `all:` default in Bryan's config, so it starts
 closed. Avoid a broad `all: { all: { open_up_to: N } }` rule: it
 applies to every cabinet and can open every counted collection at once.
 

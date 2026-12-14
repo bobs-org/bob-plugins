@@ -10,6 +10,7 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   beats: Object.freeze({ noun: "Beats", role: "content", rank: 47, defaultOpen: false }),
   chapters: Object.freeze({ noun: "Chapters", role: "content", rank: 50, defaultOpen: false }),
   tracks: Object.freeze({ noun: "Tracks", role: "content", rank: 55, defaultOpen: false }),
+  snapshots: Object.freeze({ noun: "Snapshots", role: "content", rank: 58, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
   branches: Object.freeze({ noun: "Branches", role: "content", rank: 65, defaultOpen: false }),
   links: Object.freeze({ noun: "Links", role: "content", rank: 68, defaultOpen: false }),

@@ -59,8 +59,19 @@ The derived Prose [cabinet](cabinets.md) lists direct child prose notes above
 the Outline cabinet when any exist; it has no stored section and hides
 nothing.
 
-The card never computes counts, numbers, or stubs, starts Bob, or writes the
-vault. The one exception is a Beats row action, described next.
+When Bob Prose has saved versions, a derived Snapshots cabinet appears just
+above Outline. Its closed header shows the latest version, age, and live word
+drift. It lists the newest five versions first, then **Show older (n)**. Each
+row shows its label, date, word count, change from the previous version, and a
+chip with the reading-copy state. A chip opens its reference; a kept-text row
+opens the read-only version sheet. The sheet renders the saved Markdown,
+copies its exact source, and steps between versions with `[` and `]` (or the
+visible Older and Newer buttons). `y`, Copy Markdown, and Esc / `q` / Ctrl+`[`
+are also available. Bob Prose prints the verified text only when the sheet
+opens; painting the cabinet uses cached data and reference metadata.
+
+The card never computes counts, numbers, or stubs and never writes the vault.
+Beats row actions are the exception, as described next.
 
 ## Beats: the album behind a post
 
@@ -115,11 +126,11 @@ Title row, never a focused YAML input. An older bob opens the generic Property
 Editor on its list until that capability is available. `+` still opens the
 generic Property Editor, `-` arms the cabinet pick, `-0` toggles Properties,
 and `--` takes one ladder step. Outline is rung `1`.
-Beats and Prose take the next rungs up when they show, in that order, so a
-post with both has Beats on `2` and Prose on `3`. A lone Outline cabinet
+Snapshots takes the next rung above Outline when present; other cabinets take
+their places in the fixed stack order. A lone Outline cabinet
 opens with `--` or `-1`. Bare `_` is Vim's first-non-blank motion. See
 [Cabinets](cabinets.md). The card owns only the inline title: every body
-heading is a numbered section and stays visible. Painting never spawns bob
-and never writes the vault. Source mode, embeds, hover, canvas, print,
-mobile, uncertain evidence, failed mounts, and unload keep or restore
-native Properties.
+heading is a numbered section and stays visible. Cabinet painting never
+spawns bob or writes the vault. Source mode, embeds, hover, canvas, print,
+mobile, uncertain evidence, failed mounts, and unload keep or restore native
+Properties.

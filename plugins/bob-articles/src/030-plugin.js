@@ -795,20 +795,25 @@ function articleSpawnBob(binary, args, input, vaultPath, options = {}) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
       stdoutChunks.push(buffer);
       stdoutLength += buffer.length;
-      if (stdoutLength > ARTICLE_BOB_MAX_OUTPUT) {
+      if (stdoutLength > (Number.isFinite(options.maxOutput) && options.maxOutput > 0
+        ? options.maxOutput : ARTICLE_BOB_MAX_OUTPUT)) {
         try { child.kill(); } catch (error) { /* The size error still wins. */ }
-        finish({ ok: false, code: "output-too-large", message: "bob returned oversized JSON output." });
+        finish({
+          ok: false,
+          code: "output-too-large",
+          message: options.outputTooLargeMessage || "bob returned oversized output.",
+        });
       }
     });
     child.stderr.on("data", (chunk) => { stderr += String(chunk); });
     child.on("error", (error) => {
       finish({ ok: false, code: error && error.code === "ENOENT" ? "bob-not-found" : "spawn-error", message: String(error && error.message || error) });
     });
-    child.on("close", () => {
+    child.on("close", (exitCode) => {
       if (settled) return;
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       const decoder = typeof options.decoder === "function" ? options.decoder : articleDecodePlan;
-      const decoded = decoder(stdout);
+      const decoded = decoder(stdout, { exitCode, stderr });
       if (decoded.ok) finish(decoded);
       else finish({ ...decoded, detail: stderr.split("\n")[0] || "" });
     });

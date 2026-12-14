@@ -156,6 +156,10 @@ test("api.prose v1 returns frozen copies, notifies subscribers, and forgets cach
     numbering: false,
     words: 1234,
     sections: [{ line: 2, depth: 1, title: "Start", stub: true }],
+    snapshots: {
+      live: { changed: true, words_delta: -2 },
+      versions: [{ id: "article_2026-12-13_2012--abc123", ordinal: 1, captured: "2026-12-13T20:12-0400", words: 1236, words_delta: null, text: "kept", readings: [] }],
+    },
   };
   const findings = [{ code: "deep-section", severity: "info", line: 4, message: "Too deep" }];
   assert.equal(plugin.articleRememberPlan("article.md", {
@@ -165,13 +169,17 @@ test("api.prose v1 returns frozen copies, notifies subscribers, and forgets cach
   assert.equal(snapshot.status, "ready");
   assert.equal(snapshot.numbering, false);
   assert.deepEqual(snapshot.outline, outline);
+  assert.deepEqual(snapshot.snapshots, outline.snapshots);
   assert.deepEqual(snapshot.findings, findings);
   assert.equal(Object.isFrozen(snapshot), true);
   assert.equal(Object.isFrozen(snapshot.outline.sections), true);
+  assert.equal(Object.isFrozen(snapshot.snapshots), true);
+  assert.equal(Object.isFrozen(snapshot.snapshots.versions[0]), true);
   assert.equal(Object.isFrozen(snapshot.findings[0]), true);
   outline.sections[0].title = "mutated";
   findings[0].message = "mutated";
   assert.equal(snapshot.outline.sections[0].title, "Start");
+  assert.equal(snapshot.snapshots.versions[0].id, "article_2026-12-13_2012--abc123");
   assert.equal(snapshot.findings[0].message, "Too deep");
   assert.equal(api.snapshot("article.md"), snapshot);
   assert.deepEqual(notices, ["article.md"]);
@@ -183,6 +191,40 @@ test("api.prose v1 returns frozen copies, notifies subscribers, and forgets cach
   unsubscribe();
   plugin.articleRememberPlan("article.md", { status: "unchanged", outline: { words: 1, sections: [] }, findings: [] });
   assert.deepEqual(notices, ["article.md", "article.md"]);
+});
+
+test("api.prose exposes Bob's verified saved-text reader", async () => {
+  const plugin = new BobArticlesPlugin({}, {});
+  plugin.articleSetupProseApi();
+  const calls = [];
+  plugin.articlePrintSnapshot = async (...args) => {
+    calls.push(args);
+    return { ok: true, text: "# Exact\r\n\r\nSaved bytes.\r\n" };
+  };
+  const result = await plugin.api.prose.printSnapshot("post.md", "post_2026-12-13_2012--abc123");
+  assert.deepEqual(calls, [["post.md", "post_2026-12-13_2012--abc123"]]);
+  assert.deepEqual(result, { ok: true, text: "# Exact\r\n\r\nSaved bytes.\r\n" });
+});
+
+test("Bob process decoding receives the exit status and preserves printed Markdown", async () => {
+  const markdown = "# Exact\r\n\r\nSaved bytes: 🧠\r\n";
+  const argsSeen = [];
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.stdin = { on() {}, end() { setImmediate(() => {
+    child.stdout.emit("data", Buffer.from(markdown, "utf8"));
+    child.emit("close", 0);
+  }); } };
+  child.kill = () => {};
+  const result = await helpers.articleSpawnBob("bob", ["prose", "snapshots", "post.md", "--print", "v1"], "", "/vault", {
+    childProcess: { spawn(binary, args, options) { argsSeen.push([binary, args, options.env.BOB_DIR]); return child; } },
+    decoder: (stdout, outcome) => outcome.exitCode === 0
+      ? { ok: true, text: stdout }
+      : { ok: false, code: "snapshot-read-failed", message: outcome.stderr },
+  });
+  assert.equal(result.text, markdown);
+  assert.deepEqual(argsSeen, [["bob", ["prose", "snapshots", "post.md", "--print", "v1"], "/vault"]]);
 });
 
 test("outline plans use the longer timeout and retry a transient failure before remembering ready", async () => {

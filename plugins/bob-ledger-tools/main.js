@@ -47381,6 +47381,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupCabinetBranches?.();
     this.setupCabinetChapters?.();
     this.setupCabinetBeats?.();
+    this.setupCabinetSnapshots?.();
     this.setupNotebookCard?.();
     this.setupRootCard?.();
     this.setupRefNoteCard?.();
@@ -47610,7 +47611,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
     try { propertyCardSettledCacheReset(); } catch (_) {}
     try {
-      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownCabinetChapters?.(); this.teardownCabinetBeats?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
+      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownCabinetChapters?.(); this.teardownCabinetBeats?.(); this.teardownCabinetSnapshots?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
     } catch (error) {
       // Notebook catalog/data and album data teardown is best-effort.
     }
@@ -116998,6 +116999,7 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   beats: Object.freeze({ noun: "Beats", role: "content", rank: 47, defaultOpen: false }),
   chapters: Object.freeze({ noun: "Chapters", role: "content", rank: 50, defaultOpen: false }),
   tracks: Object.freeze({ noun: "Tracks", role: "content", rank: 55, defaultOpen: false }),
+  snapshots: Object.freeze({ noun: "Snapshots", role: "content", rank: 58, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
   branches: Object.freeze({ noun: "Branches", role: "content", rank: 65, defaultOpen: false }),
   links: Object.freeze({ noun: "Links", role: "content", rank: 68, defaultOpen: false }),
@@ -159918,6 +159920,719 @@ class BobLedgerToolsCabinetBeatsMixin {
     for (const state of cabinetBeatsStates.values()) state.session?.close?.();
     cabinetBeatsResetForTests();
     return true;
+  }
+}
+// ---- src/241to-plugin-cabinet-snapshots-model.js ----
+// Cached, read-only model for the prose Snapshots cabinet. Bob owns the
+// version rows and live drift; this decoder accepts only a complete v1 shape.
+const CABINET_SNAPSHOTS_KIND = "snapshots";
+const CABINET_SNAPSHOTS_VISIBLE_LIMIT = 5;
+
+function cabinetSnapshotsPath(value) {
+  if (typeof value !== "string") return "";
+  const path = value.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  if (!path || path.startsWith("/") || path.split("/").some((part) => !part || part === "..")) return "";
+  return path;
+}
+
+function cabinetSnapshotsDecode(raw) {
+  try {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.versions)) return null;
+    const live = raw.live;
+    if (!live || typeof live !== "object" || Array.isArray(live) || typeof live.changed !== "boolean") return null;
+    if (live.words_delta !== undefined && live.words_delta !== null && !Number.isInteger(live.words_delta)) return null;
+    const seenIds = new Set();
+    const seenOrdinals = new Set();
+    const versions = [];
+    for (const item of raw.versions) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+      if (typeof item.id !== "string" || !item.id.trim() || !Number.isInteger(item.ordinal) || item.ordinal < 1
+        || typeof item.captured !== "string" || !item.captured.trim()) return null;
+      if (seenIds.has(item.id) || seenOrdinals.has(item.ordinal)) return null;
+      if (item.label !== undefined && item.label !== null && typeof item.label !== "string") return null;
+      if (item.words !== undefined && item.words !== null && (!Number.isInteger(item.words) || item.words < 0)) return null;
+      if (item.words_delta !== undefined && item.words_delta !== null && !Number.isInteger(item.words_delta)) return null;
+      if (item.mode !== undefined && item.mode !== null && !["reading", "markdown_only"].includes(item.mode)) return null;
+      if (!["kept", "damaged", "not_kept"].includes(item.text)) return null;
+      if (item.reference !== undefined && item.reference !== null && !cabinetSnapshotsPath(item.reference)) return null;
+      if (item.readings !== undefined && !Array.isArray(item.readings)) return null;
+      const readings = [];
+      for (const reading of item.readings || []) {
+        if (!reading || typeof reading !== "object" || Array.isArray(reading)) return null;
+        const path = cabinetSnapshotsPath(reading.path);
+        if (!path) return null;
+        readings.push(Object.freeze({ path }));
+      }
+      seenIds.add(item.id);
+      seenOrdinals.add(item.ordinal);
+      versions.push(Object.freeze({
+        id: item.id,
+        ordinal: item.ordinal,
+        captured: item.captured,
+        label: typeof item.label === "string" ? item.label : "",
+        words: Number.isInteger(item.words) ? item.words : null,
+        words_delta: Number.isInteger(item.words_delta) ? item.words_delta : null,
+        mode: typeof item.mode === "string" ? item.mode : "",
+        text: item.text,
+        readings: Object.freeze(readings),
+        reference: cabinetSnapshotsPath(item.reference),
+      }));
+    }
+    if (!versions.length) return null;
+    versions.sort((left, right) => left.ordinal - right.ordinal);
+    return Object.freeze({
+      versions: Object.freeze(versions),
+      live: Object.freeze({
+        changed: live.changed,
+        words_delta: Number.isInteger(live.words_delta) ? live.words_delta : null,
+      }),
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetSnapshotsDataFor(plugin, path) {
+  try {
+    const notePath = cabinetSnapshotsPath(path);
+    if (!notePath || typeof plugin?.proseNoteCardSnapshot !== "function") return null;
+    const snapshot = plugin.proseNoteCardSnapshot(notePath);
+    if (!snapshot || snapshot.status !== "ready") return null;
+    return cabinetSnapshotsDecode(snapshot.snapshots || snapshot.outline?.snapshots);
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetSnapshotsFindVersion(data, id) {
+  if (!data || typeof id !== "string") return null;
+  return data.versions.find((version) => version.id === id) || null;
+}
+
+function cabinetSnapshotsDate(captured) {
+  try {
+    const value = String(captured || "").trim().replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? new Date(time) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetSnapshotsDateLabel(captured) {
+  const date = cabinetSnapshotsDate(captured);
+  if (!date) return String(captured || "Unknown date");
+  try {
+    const month = new Intl.DateTimeFormat(undefined, { month: "short" }).format(date);
+    const day = new Intl.DateTimeFormat(undefined, { day: "numeric" }).format(date);
+    const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }).format(date);
+    return `${month} ${day} · ${time}`;
+  } catch (_) {
+    return date.toISOString().slice(0, 16).replace("T", " · ");
+  }
+}
+
+function cabinetSnapshotsAgeLabel(captured, now = Date.now()) {
+  const date = cabinetSnapshotsDate(captured);
+  if (!date) return "date unknown";
+  const minutes = Math.max(0, Math.floor((Number(now) - date.getTime()) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+function cabinetSnapshotsWordCount(words) {
+  if (!Number.isInteger(words) || words < 0) return "word count unavailable";
+  const count = new Intl.NumberFormat().format(words);
+  return `${count} ${words === 1 ? "word" : "words"}`;
+}
+
+function cabinetSnapshotsDelta(delta, { word = false } = {}) {
+  if (!Number.isInteger(delta)) return "";
+  if (delta === 0) return "edited";
+  const amount = `${delta > 0 ? "+" : "−"}${new Intl.NumberFormat().format(Math.abs(delta))}`;
+  if (!word) return amount;
+  return `${amount} ${Math.abs(delta) === 1 ? "word" : "words"}`;
+}
+
+function cabinetSnapshotsSummary(data, now = Date.now()) {
+  const latest = data?.versions?.[data.versions.length - 1];
+  if (!latest) return "";
+  const parts = [`v${latest.ordinal}`, cabinetSnapshotsAgeLabel(latest.captured, now)];
+  if (data.live.changed) {
+    const drift = cabinetSnapshotsDelta(data.live.words_delta, { word: true });
+    if (drift) parts.push(drift);
+  }
+  return parts.join(" · ");
+}
+
+function cabinetSnapshotsReferencePath(version) {
+  if (!version) return "";
+  const explicit = cabinetSnapshotsPath(version.reference);
+  if (explicit) return explicit;
+  const reading = Array.isArray(version.readings) ? version.readings.find((item) => cabinetSnapshotsPath(item?.path)) : null;
+  return cabinetSnapshotsPath(reading?.path);
+}
+
+function cabinetSnapshotsReferenceInfo(plugin, version) {
+  const path = cabinetSnapshotsReferencePath(version);
+  if (!path) return { path: "", label: version?.mode === "markdown_only" ? "md only" : "no reading copy", title: "" };
+  try {
+    const file = plugin?.app?.vault?.getAbstractFileByPath?.(path);
+    if (!file) return { path, label: "not here yet", title: `Reading copy ${path} has not synced to this host` };
+    const cache = plugin?.app?.metadataCache?.getFileCache?.(file);
+    const frontmatter = cache?.frontmatter;
+    if (!frontmatter || typeof frontmatter !== "object" || Array.isArray(frontmatter)) {
+      return { path, label: "not here yet", title: `Reference details for ${path} are not cached yet` };
+    }
+    const status = typeof frontmatter.status === "string" ? frontmatter.status.trim().toLowerCase() : "";
+    const count = [frontmatter.comment_count, frontmatter.comments_count, frontmatter.notes_count, frontmatter.highlights_count]
+      .find((value) => Number.isInteger(value) && value >= 0);
+    if (["read", "done", "finished", "complete", "completed"].includes(status)) {
+      const notes = Number.isInteger(count) ? count : 0;
+      return { path, label: `✓ ${notes} notes`, title: `Open ${path}; ${notes} comments or notes` };
+    }
+    if (["wip", "reading", "in_progress", "doing"].includes(status)) {
+      return { path, label: "◐ reading", title: `Reading task for ${path} is in progress` };
+    }
+    return { path, label: "○ to read", title: `Reading task for ${path} is open` };
+  } catch (_) {
+    return { path, label: "not here yet", title: `Reference details for ${path} are unavailable` };
+  }
+}
+
+function cabinetSnapshotsChip(plugin, version) {
+  if (version?.text === "not_kept") return { path: cabinetSnapshotsReferencePath(version), label: "text not kept", title: "This reading copy has no saved source text" };
+  if (version?.text === "damaged") return { path: cabinetSnapshotsReferencePath(version), label: "damaged", title: "Bob could not verify this saved text" };
+  if (version?.mode === "markdown_only" && !cabinetSnapshotsReferencePath(version)) {
+    return { path: "", label: "md only", title: "Saved Markdown only" };
+  }
+  if (!cabinetSnapshotsReferencePath(version)) {
+    return version?.mode === "reading"
+      ? { path: "", label: "no reading copy", title: "A reading copy was requested but was not filed" }
+      : { path: "", label: "md only", title: "Saved Markdown only" };
+  }
+  return cabinetSnapshotsReferenceInfo(plugin, version);
+}
+
+function cabinetSnapshotsRememberReferences(plugin, notePath, data) {
+  try {
+    if (!(plugin?.cabinetSnapshotsKnownReferences instanceof Map)) plugin.cabinetSnapshotsKnownReferences = new Map();
+    const paths = new Set();
+    for (const version of data?.versions || []) {
+      const path = cabinetSnapshotsReferencePath(version);
+      if (path) paths.add(path);
+    }
+    if (paths.size) plugin.cabinetSnapshotsKnownReferences.set(notePath, paths);
+    else plugin.cabinetSnapshotsKnownReferences.delete(notePath);
+    while (plugin.cabinetSnapshotsKnownReferences.size > 512) {
+      plugin.cabinetSnapshotsKnownReferences.delete(plugin.cabinetSnapshotsKnownReferences.keys().next().value);
+    }
+    return paths;
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function cabinetSnapshotsReferenceChanged(plugin, file) {
+  const path = cabinetSnapshotsPath(file?.path);
+  if (!path || !(plugin?.cabinetSnapshotsKnownReferences instanceof Map)) return false;
+  let found = false;
+  for (const [notePath, paths] of plugin.cabinetSnapshotsKnownReferences) {
+    if (!paths?.has(path)) continue;
+    found = true;
+    try { plugin.scheduleProseNoteCardRefresh?.(); } catch (_) {}
+    if (found) break;
+  }
+  return found;
+}
+
+function cabinetSnapshotsResetModel(plugin = null) {
+  try { plugin?.cabinetSnapshotsKnownReferences?.clear?.(); } catch (_) {}
+  return true;
+}
+// ---- src/241tp-plugin-cabinet-snapshots-cabinet.js ----
+// Derived Snapshots cabinet. History and drift come from Bob Prose's cached
+// API; live reference badges come from Obsidian's metadata cache.
+const cabinetSnapshotsExpandedNotes = new Set();
+
+function cabinetSnapshotsOpenReading(plugin, sourcePath, version, event) {
+  const info = cabinetSnapshotsChip(plugin, version);
+  if (!info.path) return false;
+  return cabinetSnapshotsOpenReference(plugin, info.path, sourcePath, event);
+}
+
+function cabinetSnapshotsAppendText(doc, parent, tag, cls, text) {
+  const node = doc.createElement(tag);
+  if (cls) node.className = cls;
+  node.textContent = String(text ?? "");
+  parent.appendChild(node);
+  return node;
+}
+
+function cabinetSnapshotsRowLabel(version) {
+  const pieces = [`v${version.ordinal}`, cabinetSnapshotsDateLabel(version.captured)];
+  if (version.label) pieces.push(version.label);
+  pieces.push(cabinetSnapshotsWordCount(version.words));
+  const delta = cabinetSnapshotsDelta(version.words_delta);
+  if (delta) pieces.push(delta);
+  return pieces.join(" · ");
+}
+
+function cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list) {
+  const row = doc.createElement("li");
+  row.className = "bob-prose-snapshot-row";
+  row.setAttribute("data-snapshot-row", version.id);
+  const main = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-main", "");
+  main.type = "button";
+  main.setAttribute("data-snapshot-id", version.id);
+  main.setAttribute("aria-label", `${version.text === "not_kept" ? "Open reading copy for" : "Open"} ${cabinetSnapshotsRowLabel(version)}`);
+  main.title = version.label || cabinetSnapshotsRowLabel(version);
+  cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-version", `v${version.ordinal}`);
+  cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-date", cabinetSnapshotsDateLabel(version.captured));
+  if (version.label) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-label", version.label);
+  cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-words", cabinetSnapshotsWordCount(version.words));
+  const delta = cabinetSnapshotsDelta(version.words_delta);
+  if (delta) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-delta", delta);
+  main.addEventListener("click", () => {
+    cabinetSnapshotsOpenVersion(plugin, path, data, version);
+  });
+
+  const chip = cabinetSnapshotsChip(plugin, version);
+  const badge = cabinetSnapshotsAppendText(doc, row, chip.path ? "button" : "span", "bob-prose-snapshot-row-chip", chip.label);
+  badge.title = chip.title;
+  badge.setAttribute("data-snapshot-chip", version.id);
+  if (chip.path) {
+    badge.type = "button";
+    badge.setAttribute("aria-label", `Open reading copy: ${chip.label}`);
+    badge.addEventListener("click", (event) => {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      cabinetSnapshotsOpenReading(plugin, path, version, event);
+    });
+  }
+  list.appendChild(row);
+  return row;
+}
+
+function cabinetSnapshotsRender(plugin, path, container) {
+  const data = cabinetSnapshotsDataFor(plugin, path);
+  if (!data || !container?.ownerDocument) return false;
+  cabinetSnapshotsRememberReferences(plugin, path, data);
+  const doc = container.ownerDocument;
+  container.classList?.add?.("bob-prose-snapshots-body");
+  container.empty?.();
+  while (!container.empty && container.firstChild) container.removeChild(container.firstChild);
+  const list = doc.createElement("ol");
+  list.className = "bob-prose-snapshot-list";
+  list.setAttribute("aria-label", "Saved prose versions");
+  const newestFirst = [...data.versions].sort((left, right) => right.ordinal - left.ordinal);
+  const expanded = cabinetSnapshotsExpandedNotes.has(path);
+  const visible = expanded ? newestFirst : newestFirst.slice(0, CABINET_SNAPSHOTS_VISIBLE_LIMIT);
+  for (const version of visible) cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list);
+  container.appendChild(list);
+
+  const olderCount = newestFirst.length - visible.length;
+  if (olderCount > 0) {
+    const more = cabinetSnapshotsAppendText(doc, container, "button", "bob-prose-snapshot-show-older", `Show older (${olderCount})`);
+    more.type = "button";
+    more.setAttribute("aria-label", `Show ${olderCount} older versions`);
+    more.addEventListener("click", () => {
+      cabinetSnapshotsExpandedNotes.add(path);
+      cabinetSnapshotsRender(plugin, path, container);
+    });
+  }
+  return true;
+}
+
+function cabinetSnapshotsApplies(plugin, context = {}) {
+  try {
+    if (context.species !== "prose") return null;
+    const path = cabinetSnapshotsPath(context.path);
+    const data = cabinetSnapshotsDataFor(plugin, path);
+    if (!data) return null;
+    cabinetSnapshotsRememberReferences(plugin, path, data);
+    return { summary: cabinetSnapshotsSummary(data), count: data.versions.length };
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetSnapshotsPaintKey(plugin, path) {
+  try {
+    const notePath = cabinetSnapshotsPath(path);
+    const data = cabinetSnapshotsDataFor(plugin, notePath);
+    if (!data) return "";
+    cabinetSnapshotsRememberReferences(plugin, notePath, data);
+    return JSON.stringify([
+      data.live,
+      data.versions.map((version) => [
+        version.id, version.ordinal, version.captured, version.label, version.words,
+        version.words_delta, version.mode, version.text,
+        cabinetSnapshotsChip(plugin, version).label,
+      ]),
+    ]);
+  } catch (_) {
+    return "";
+  }
+}
+
+function cabinetSnapshotsBuildBody(plugin, context = {}) {
+  const path = cabinetSnapshotsPath(context.path);
+  if (!cabinetSnapshotsRender(plugin, path, context.container)) {
+    throw new Error("The Snapshots cabinet has no cached history.");
+  }
+}
+
+function cabinetSnapshotsResetForTests(plugin = null) {
+  cabinetSnapshotsExpandedNotes.clear();
+  cabinetSnapshotsResetModel(plugin);
+  return true;
+}
+
+class BobLedgerToolsCabinetSnapshotsMixin {
+  setupCabinetSnapshots() {
+    if (Array.isArray(this.cabinetSnapshotsReleases)) return false;
+    this.cabinetSnapshotsKnownReferences = new Map();
+    this.cabinetSnapshotsReleases = [
+      propertyCardRegisterCabinetProvider(this, CABINET_SNAPSHOTS_KIND, {
+        derived: true,
+        deferWhileHidden: true,
+        applies: (context) => cabinetSnapshotsApplies(this, context || {}),
+        paintKey: (path) => cabinetSnapshotsPaintKey(this, path),
+        buildBody: (context) => cabinetSnapshotsBuildBody(this, context || {}),
+      }),
+    ];
+    try {
+      const cache = this.app?.metadataCache;
+      if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function") {
+        const ref = cache.on("changed", (file) => cabinetSnapshotsReferenceChanged(this, file));
+        if (ref) this.registerEvent(ref);
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  teardownCabinetSnapshots() {
+    for (const release of this.cabinetSnapshotsReleases || []) {
+      try { release(); } catch (_) {}
+    }
+    this.cabinetSnapshotsReleases = null;
+    try { this.proseSnapshotVersionModal?.close?.(); } catch (_) {}
+    this.proseSnapshotVersionModal = null;
+    cabinetSnapshotsResetForTests(this);
+    return true;
+  }
+}
+// ---- src/241tq-plugin-cabinet-snapshot-sheet.js ----
+// Read-only sheet for one saved prose version. It asks Bob Prose for the
+// verified Markdown only when the sheet opens or changes versions.
+function cabinetSnapshotsSheetEl(doc, tag, cls, text = "") {
+  const node = doc.createElement(tag);
+  if (cls) node.className = cls;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function cabinetSnapshotsOpenReference(plugin, path, sourcePath, event = null) {
+  try {
+    if (!path || typeof plugin?.homeCardOpenPath !== "function") return false;
+    void plugin.homeCardOpenPath(path, sourcePath, event);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetSnapshotsModalBase() {
+  if (typeof Modal === "function") return Modal;
+  return class SnapshotModalFallback {
+    constructor(app) { this.app = app; }
+  };
+}
+
+class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
+  constructor(app, settings = {}) {
+    super(app);
+    this.snapshotPlugin = settings.plugin || null;
+    this.snapshotPath = cabinetSnapshotsPath(settings.path);
+    this.snapshotData = settings.data || null;
+    this.snapshotVersionId = String(settings.versionId || "");
+    this.snapshotVersionIndex = Math.max(0, (this.snapshotData?.versions || []).findIndex((version) => version.id === this.snapshotVersionId));
+    this.snapshotText = null;
+    this.snapshotRequest = 0;
+    this.snapshotKeyHandler = null;
+    this.snapshotBodyEl = null;
+    this.snapshotStatusEl = null;
+    this.snapshotCopyButton = null;
+    this.snapshotOlderButton = null;
+    this.snapshotNewerButton = null;
+  }
+
+  snapshotCurrentVersion() {
+    return this.snapshotData?.versions?.[this.snapshotVersionIndex] || null;
+  }
+
+  snapshotCanStep(direction) {
+    const versions = this.snapshotData?.versions || [];
+    for (let index = this.snapshotVersionIndex + direction; index >= 0 && index < versions.length; index += direction) {
+      if (versions[index]?.text !== "not_kept") return true;
+    }
+    return false;
+  }
+
+  onOpen() {
+    try {
+      this.modalEl?.classList?.add?.("bob-prose-snapshot-modal");
+      if (this.modalEl?.style) {
+        this.modalEl.style.width = "min(76rem, calc(100vw - 2rem))";
+        this.modalEl.style.maxWidth = "calc(100vw - 2rem)";
+      }
+      this.contentEl?.classList?.add?.("bob-prose-snapshot-sheet");
+    } catch (_) {}
+    this.snapshotPaint();
+    this.snapshotKeyHandler = (event) => this.snapshotHandleKeydown(event);
+    try { this.contentEl?.addEventListener?.("keydown", this.snapshotKeyHandler); } catch (_) {}
+    void this.snapshotLoadText();
+  }
+
+  onClose() {
+    this.snapshotRequest += 1;
+    try { this.contentEl?.removeEventListener?.("keydown", this.snapshotKeyHandler); } catch (_) {}
+    this.snapshotKeyHandler = null;
+    if (this.snapshotPlugin?.proseSnapshotVersionModal === this) this.snapshotPlugin.proseSnapshotVersionModal = null;
+  }
+
+  onEscapeKey(event) {
+    event?.preventDefault?.();
+    this.close();
+    return false;
+  }
+
+  snapshotCloseKind(event) {
+    try {
+      if (typeof bobCardCloseKey === "function") {
+        const kind = bobCardCloseKey(event);
+        if (kind) return kind;
+      }
+    } catch (_) {}
+    if (event?.key === "Escape") return "escape";
+    if (event?.ctrlKey && event.key === "[") return "ctrl-bracket";
+    if (event?.key === "q" && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      const target = event.target;
+      if (!target?.closest?.("input,select,textarea,[contenteditable='true']")) return "q";
+    }
+    return null;
+  }
+
+  snapshotHandleKeydown(event) {
+    const closeKind = this.snapshotCloseKind(event);
+    if (closeKind) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      this.close();
+      return true;
+    }
+    const target = event?.target;
+    if (target?.closest?.("input,select,textarea,[contenteditable='true']")) return false;
+    if (event.key === "[") {
+      event.preventDefault?.();
+      this.snapshotStep(-1);
+      return true;
+    }
+    if (event.key === "]") {
+      event.preventDefault?.();
+      this.snapshotStep(1);
+      return true;
+    }
+    if (event.key?.toLowerCase?.() === "y") {
+      event.preventDefault?.();
+      void this.snapshotCopyMarkdown();
+      return true;
+    }
+    return false;
+  }
+
+  snapshotStep(direction) {
+    const versions = this.snapshotData?.versions || [];
+    for (let index = this.snapshotVersionIndex + direction; index >= 0 && index < versions.length; index += direction) {
+      if (versions[index]?.text === "not_kept") continue;
+      this.snapshotVersionIndex = index;
+      this.snapshotText = null;
+      this.snapshotPaint();
+      void this.snapshotLoadText();
+      return true;
+    }
+    return false;
+  }
+
+  snapshotPaint() {
+    const host = this.contentEl;
+    const doc = host?.ownerDocument;
+    if (!host || !doc) return false;
+    host.empty?.();
+    while (!host.empty && host.firstChild) host.removeChild(host.firstChild);
+    const version = this.snapshotCurrentVersion();
+    if (!version) return false;
+    const shell = cabinetSnapshotsSheetEl(doc, "section", "bob-prose-snapshot-sheet-content");
+    const header = cabinetSnapshotsSheetEl(doc, "header", "bob-prose-snapshot-sheet-header");
+    const identity = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-identity");
+    const title = cabinetSnapshotsSheetEl(doc, "h2", "bob-prose-snapshot-sheet-title", `v${version.ordinal}`);
+    identity.appendChild(title);
+    const metadata = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-meta");
+    metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", cabinetSnapshotsDateLabel(version.captured)));
+    metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", cabinetSnapshotsWordCount(version.words)));
+    if (version.label) metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-label", version.label));
+    identity.appendChild(metadata);
+    header.appendChild(identity);
+
+    const referencePath = cabinetSnapshotsReferencePath(version);
+    const chip = cabinetSnapshotsSheetEl(doc, referencePath ? "button" : "span", "bob-prose-snapshot-sheet-chip", cabinetSnapshotsChip(this.snapshotPlugin, version).label);
+    chip.title = cabinetSnapshotsChip(this.snapshotPlugin, version).title;
+    if (referencePath) {
+      chip.type = "button";
+      chip.setAttribute("aria-label", `Open reading copy: ${chip.textContent}`);
+      chip.addEventListener("click", (event) => {
+        event.preventDefault?.();
+        cabinetSnapshotsOpenReference(this.snapshotPlugin, referencePath, this.snapshotPath, event);
+        this.close();
+      });
+    }
+    header.appendChild(chip);
+    shell.appendChild(header);
+
+    const controls = cabinetSnapshotsSheetEl(doc, "nav", "bob-prose-snapshot-sheet-controls");
+    controls.setAttribute("aria-label", "Version controls");
+    this.snapshotOlderButton = cabinetSnapshotsSheetEl(doc, "button", "", "← Older");
+    this.snapshotOlderButton.type = "button";
+    this.snapshotOlderButton.setAttribute("aria-label", "Older version ([)");
+    this.snapshotOlderButton.disabled = !this.snapshotCanStep(-1);
+    this.snapshotOlderButton.addEventListener("click", () => this.snapshotStep(-1));
+    controls.appendChild(this.snapshotOlderButton);
+
+    const fullText = cabinetSnapshotsSheetEl(doc, "button", "is-active", "Full text");
+    fullText.type = "button";
+    fullText.setAttribute("aria-pressed", "true");
+    fullText.disabled = true;
+    controls.appendChild(fullText);
+
+    this.snapshotNewerButton = cabinetSnapshotsSheetEl(doc, "button", "", "Newer →");
+    this.snapshotNewerButton.type = "button";
+    this.snapshotNewerButton.setAttribute("aria-label", "Newer version (])");
+    this.snapshotNewerButton.disabled = !this.snapshotCanStep(1);
+    this.snapshotNewerButton.addEventListener("click", () => this.snapshotStep(1));
+    controls.appendChild(this.snapshotNewerButton);
+
+    this.snapshotCopyButton = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-copy", "Copy Markdown");
+    this.snapshotCopyButton.type = "button";
+    this.snapshotCopyButton.setAttribute("aria-label", "Copy Markdown (y)");
+    this.snapshotCopyButton.disabled = this.snapshotText === null;
+    this.snapshotCopyButton.addEventListener("click", () => { void this.snapshotCopyMarkdown(); });
+    controls.appendChild(this.snapshotCopyButton);
+
+    const close = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-close", "Close");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close version sheet (Esc)");
+    close.addEventListener("click", () => this.close());
+    controls.appendChild(close);
+    shell.appendChild(controls);
+
+    this.snapshotStatusEl = cabinetSnapshotsSheetEl(doc, "p", "bob-prose-snapshot-sheet-status", "Loading saved Markdown…");
+    this.snapshotStatusEl.setAttribute("role", "status");
+    shell.appendChild(this.snapshotStatusEl);
+    this.snapshotBodyEl = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-body");
+    this.snapshotBodyEl.setAttribute("aria-label", `Full text, version ${version.ordinal}`);
+    shell.appendChild(this.snapshotBodyEl);
+    host.appendChild(shell);
+    return true;
+  }
+
+  async snapshotLoadText() {
+    const version = this.snapshotCurrentVersion();
+    if (!version || version.text === "damaged") {
+      if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Bob marked this saved text as damaged.";
+      return { ok: false, code: "damaged" };
+    }
+    const api = this.snapshotPlugin?.proseNoteCardProviderApi?.();
+    if (!api || typeof api.printSnapshot !== "function") {
+      if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Reading saved text needs an updated Bob Prose plugin.";
+      return { ok: false, code: "unavailable" };
+    }
+    const request = ++this.snapshotRequest;
+    if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Loading saved Markdown…";
+    try {
+      const result = await api.printSnapshot(this.snapshotPath, version.id);
+      if (request !== this.snapshotRequest || this.snapshotPlugin?.proseSnapshotVersionModal !== this) return result;
+      if (!result || result.ok !== true || typeof result.text !== "string") {
+        if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = result?.message || "Bob could not read this saved version.";
+        return result || { ok: false, code: "bad-result" };
+      }
+      this.snapshotText = result.text;
+      if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "";
+      if (this.snapshotCopyButton) this.snapshotCopyButton.disabled = false;
+      await this.snapshotRenderMarkdown(result.text);
+      return result;
+    } catch (error) {
+      if (request !== this.snapshotRequest) return { ok: false, code: "stale" };
+      if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = String(error?.message || "Bob could not read this saved version.");
+      return { ok: false, code: "snapshot-read-failed" };
+    }
+  }
+
+  async snapshotRenderMarkdown(markdown) {
+    const body = this.snapshotBodyEl;
+    if (!body) return false;
+    body.empty?.();
+    while (!body.empty && body.firstChild) body.removeChild(body.firstChild);
+    try {
+      const renderer = require("obsidian").MarkdownRenderer;
+      if (renderer && typeof renderer.render === "function") {
+        await renderer.render(this.app, markdown, body, this.snapshotPath, this);
+        return true;
+      }
+      if (renderer && typeof renderer.renderMarkdown === "function") {
+        await renderer.renderMarkdown(markdown, body, this.snapshotPath, this);
+        return true;
+      }
+    } catch (_) {}
+    const pre = cabinetSnapshotsSheetEl(body.ownerDocument, "pre", "bob-prose-snapshot-source", markdown);
+    body.appendChild(pre);
+    return true;
+  }
+
+  async snapshotCopyMarkdown() {
+    if (typeof this.snapshotText !== "string") return false;
+    try {
+      const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== "function") {
+        if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Clipboard is unavailable.";
+        return false;
+      }
+      await clipboard.writeText(this.snapshotText);
+      if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Markdown copied.";
+      return true;
+    } catch (_) {
+      if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = "Could not copy Markdown.";
+      return false;
+    }
+  }
+}
+
+function cabinetSnapshotsOpenVersion(plugin, path, data, version) {
+  try {
+    if (!plugin || !version) return false;
+    const referencePath = cabinetSnapshotsReferencePath(version);
+    if (version.text === "not_kept") return cabinetSnapshotsOpenReference(plugin, referencePath, path);
+    try { plugin.proseSnapshotVersionModal?.close?.(); } catch (_) {}
+    const modal = new ProseSnapshotVersionModal(plugin.app, { plugin, path, data, versionId: version.id });
+    plugin.proseSnapshotVersionModal = modal;
+    if (typeof modal.open === "function") modal.open();
+    else modal.onOpen?.();
+    return true;
+  } catch (_) {
+    return false;
   }
 }
 // ---- src/241u-plugin-album-header-model.js ----
@@ -266285,6 +267000,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsCabinetBranchesMixin,
   BobLedgerToolsCabinetChaptersMixin,
   BobLedgerToolsCabinetBeatsMixin,
+  BobLedgerToolsCabinetSnapshotsMixin,
   BobLedgerToolsWorkspaceScrollGuardMixin,
   BobLedgerToolsAlbumRecordsMixin,
   BobLedgerToolsAlbumHeaderMixin,
@@ -272262,6 +272978,37 @@ try {
       cabinetBeatsOnReport,
       cabinetBeatsResetForTests,
       BobLedgerToolsCabinetBeatsMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-cabinet-snapshots.js ----
+// Public and test-facing exports for the derived Snapshots cabinet.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      CABINET_SNAPSHOTS_KIND,
+      CABINET_SNAPSHOTS_VISIBLE_LIMIT,
+      cabinetSnapshotsPath,
+      cabinetSnapshotsDecode,
+      cabinetSnapshotsDataFor,
+      cabinetSnapshotsFindVersion,
+      cabinetSnapshotsDateLabel,
+      cabinetSnapshotsAgeLabel,
+      cabinetSnapshotsWordCount,
+      cabinetSnapshotsDelta,
+      cabinetSnapshotsSummary,
+      cabinetSnapshotsReferencePath,
+      cabinetSnapshotsReferenceInfo,
+      cabinetSnapshotsChip,
+      cabinetSnapshotsApplies,
+      cabinetSnapshotsPaintKey,
+      cabinetSnapshotsBuildBody,
+      cabinetSnapshotsRender,
+      cabinetSnapshotsOpenVersion,
+      ProseSnapshotVersionModal,
+      cabinetSnapshotsReferenceChanged,
+      cabinetSnapshotsResetForTests,
+      BobLedgerToolsCabinetSnapshotsMixin,
     });
   }
 } catch (_) {}

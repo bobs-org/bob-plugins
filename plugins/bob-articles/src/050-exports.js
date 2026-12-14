@@ -20,6 +20,7 @@ module.exports.helpers = {
   ARTICLE_PROSE_TYPE_NAMES,
   articleDecodePlan,
   articleDecodeProseConversion,
+  articleDecodeSnapshotText,
   articleProseConversionArgs,
   articleProseConversionRefusalText,
   articleProseConversionSummary,

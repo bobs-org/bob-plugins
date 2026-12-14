@@ -291,15 +291,45 @@ async function key(client, value) {
 
 async function click(client, selector) {
   const result = await client.evaluate(`(() => {
-    const node = Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find((item) => {
+    const matches = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+    const node = matches.find((item) => {
       const rect = item.getBoundingClientRect();
       return rect.width > 0 && rect.height > 0 && !item.disabled;
     });
-    if (!node) return false;
+    const describe = (item) => {
+      const rect = item.getBoundingClientRect();
+      const style = getComputedStyle(item);
+      return {
+        disabled: Boolean(item.disabled),
+        connected: item.isConnected,
+        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        display: style.display,
+        visibility: style.visibility,
+        opacity: style.opacity,
+        html: item.outerHTML,
+      };
+    };
+    if (!node) {
+      const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+      const root = modal?.contentEl?.querySelector?.('.bob-beats-sheet') || null;
+      return {
+        clicked: false,
+        matches: matches.map(describe),
+        modal: modal ? {
+          focused: modal.focused,
+          layer: modal.layer,
+          closed: modal.closed === true,
+          root: Boolean(root),
+          connected: root?.isConnected === true,
+          modalConnected: modal.modalEl?.isConnected === true,
+          content: modal.contentEl?.outerHTML?.slice(0, 3000) || '',
+        } : null,
+      };
+    }
     node.click();
-    return true;
+    return { clicked: true, node: describe(node) };
   })()`);
-  assert.equal(result, true, "click " + selector);
+  assert.equal(result?.clicked, true, "click " + selector + ": " + JSON.stringify(result));
 }
 
 async function confirm(client, expectedText) {

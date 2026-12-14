@@ -187898,7 +187898,14 @@ class BobLedgerToolsBeatsSheetMixin {
       snapshot,
     });
     this.beatsSheetModal = modal;
-    try { modal.open(); } catch (_) {}
+    try {
+      modal.open();
+    } catch (error) {
+      if (this.beatsSheetModal === modal) this.beatsSheetModal = null;
+      const detail = String(error?.message || error || "unknown error");
+      this.beatsSheetNotice(`Could not open the Beats sheet: ${detail}`);
+      return { ok: false, reason: "open-failed", detail };
+    }
     return { ok: true, modal, plan: target.plan, kind: target.kind };
   }
 }

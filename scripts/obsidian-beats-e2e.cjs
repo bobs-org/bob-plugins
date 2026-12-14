@@ -232,9 +232,18 @@ async function waitForFields(vaultDir, expected, label) {
 }
 
 async function waitForModal(client) {
-  await shared.waitFor(client,
-    "Boolean(app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal && document.querySelector('.bob-beats-sheet'))",
-    Boolean, "Beats sheet");
+  await shared.waitFor(client, `(() => {
+    const modal = app.plugins.plugins['bob-ledger-tools']?.beatsSheetModal;
+    const root = modal?.contentEl?.querySelector?.('.bob-beats-sheet') || null;
+    return {
+      modal: Boolean(modal),
+      closed: modal?.closed === true,
+      root: Boolean(root),
+      connected: root?.isConnected === true,
+      containers: document.querySelectorAll('.modal-container').length,
+    };
+  })()`, (state) => state?.modal && !state.closed && state.root && state.connected,
+  "Beats sheet mounted in Obsidian");
 }
 
 async function waitForQueue(client) {
@@ -409,7 +418,10 @@ async function run(args) {
       const plugin = app.plugins.plugins['bob-ledger-tools'];
       const result = plugin.openBeatsSheet({path:'post.md'});
       const modal = plugin.beatsSheetModal;
-      return {ok:result?.ok===true,kind:result?.kind,focus:modal?.focused,expanded:[...(modal?.expanded||[])]};
+      const root = modal?.contentEl?.querySelector?.('.bob-beats-sheet') || null;
+      return {ok:result?.ok===true,reason:result?.reason,detail:result?.detail,kind:result?.kind,
+        focus:modal?.focused,expanded:[...(modal?.expanded||[])],constructor:modal?.constructor?.name,
+        root:Boolean(root),connected:root?.isConnected===true,modalConnected:modal?.modalEl?.isConnected===true};
     })()`);
     check("bound-post-opens-at-caret-section", openState.ok && openState.kind === "note"
       && openState.focus === "webs" && openState.expanded.length === 1

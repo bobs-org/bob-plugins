@@ -318,6 +318,7 @@ function albumSchemaCardPaintBody(card, model, options, doc) {
   const hintMode = arrange?.hintMode || null;
   const ghost = options?.ghost || null;
   const itemOptions = editable && !options?.stage ? Object.assign({}, options, { grip: true }) : options;
+  schemaProsePaintRow(doc, host, model, { editable, selectedKey });
   if (model.emptySchema && !model.schemaInvalid) {
     const empty = notebookCreateEl(doc, "p", "bob-album-schema-empty");
     notebookSetText(empty, albumHeaderSummaryText(model));

@@ -510,6 +510,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     else if (target?.kind === "add-field") this.schemaStage("field-add", target.key);
     else if (target?.kind === "add-choice") this.schemaStage("choice-add", target.key);
     else if (target?.kind === "issue") void this.schemaJump();
+    else if (target?.kind === "prose") this.schemaOpenProse();
   }
 
   schemaMoveSelected(direction) {
@@ -534,6 +535,7 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
     const target = this.schemaSelectedTarget();
     if (target?.kind === "field") this.schemaQueueOp({ op: "field.remove", field: target.field.key }, target.key);
     else if (target?.kind === "choice") this.schemaQueueOp({ op: "choice.remove", field: target.field.key, value: target.choice.value }, target.key);
+    else if (target?.kind === "prose") this.schemaOpenProse({ unbind: true });
   }
 
   schemaToggleSelected(property) {

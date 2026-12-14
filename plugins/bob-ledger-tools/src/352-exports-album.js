@@ -257,6 +257,9 @@ try {
       albumSchemaCardPaintHints,
       albumSchemaCardPaintSelection,
       albumSchemaCardPaintStage,
+      schemaProseOp,
+      schemaProseHeadingValue,
+      schemaProsePaintFoldRow,
     });
   }
 } catch (error) {

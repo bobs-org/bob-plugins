@@ -387,7 +387,8 @@ pending arrangement (latching while that revision's preview is pending),
 `p` opens the Parent picker on a selected
 choice, `!` and `s` stage required/suggest
 toggles, `w` stages walking records by the selected single-value choices
-field, or unsets it on the current walk field, `n` numbers or unnumbers
+field, or unsets it on the current walk field, `b` opens the
+[prose binding](#prose-binding), `n` numbers or unnumbers
 track sections on the selected Choices field (a selected choice resolves to
 its owning field), `Ctrl+J`/`Ctrl+K` jump to
 the next/previous field (from a chip,
@@ -441,6 +442,58 @@ malformed, cycles, or exceeds the depth cap.
 
 For stored album/record structure and capture routes, see
 [Records](https://bobs-org.github.io/records/).
+
+## Prose binding
+
+An album can feed one prose note: each record becomes a beat of that post. The
+album card editor makes, changes, and removes that binding, so you never edit
+the `prose:` block by hand. Binding never writes to the prose note. For what the
+post's own card shows, see
+[Beats](prose-card.md#beats-the-album-behind-a-post).
+
+**Bind.** Press `b` in the editor, or pick **Bind to a prose note** under `⋯`.
+
+1. Choose the **Prose note**. A note that another album feeds is listed but
+   can't be picked.
+2. Check **Sections from**, the field whose choices are the post's sections. It
+   must be a Choices field that holds one value. `section` is the default.
+3. Match any section that has no heading with the same words. Pick the opening,
+   one of the note's headings, or **Leave unmatched**.
+4. Read what bob will add, then press Enter on **Bind ⏎**.
+
+Bob adds only the fields and choices the album lacks, all in one save. `u`
+undoes it.
+
+**The Prose row.** A bound album shows a **Prose** row above its fields: the
+note, where its sections come from, how many headings are set by hand, and
+`5 of 71 placed`. Press Enter or `b` to change the note, the section field, or
+the headings. On a new note, hand-set headings carry over only if that note has
+them too. A new section field clears them. The Schema cabinet shows the same
+row, with a link to the note.
+
+**Locks.** While an album is bound, its beats need these keys, so each wears a
+🔒 that names the note:
+
+| Field | Locked choices |
+| --- | --- |
+| Status | Seed, To write, Placed, Later, Cut |
+| Role | Anchor, Fold |
+| Host, Placement, Order | |
+| The section field | None; add and remove sections freely |
+
+A lock stops removal only: you can still rename, describe, and reorder these
+keys. `Ctrl+D` on a locked key says which note locks it and offers **Unbind…**.
+
+**Unbind.** Press `Ctrl+D` on the Prose row, then Enter. The binding and its
+locks go. Every field, choice, and record value stays.
+
+**Held bindings.** If bob can't use the block, for example because the note is
+gone, the row shows `⚠ held`. Nothing is locked and the rest of the album works
+as usual. Open the row and pick a note to fix it.
+
+The row and the `b` key need a bob that reports `prose_albums_v1`. Bob 0.9.0
+reports it but can't save a binding yet, so the editor asks you to update
+bob-cli.
 
 ## Track pages
 

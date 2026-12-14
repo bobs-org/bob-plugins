@@ -67,7 +67,8 @@ vault. The one exception is a Beats row action, described next.
 An album can name the prose note it feeds in its `prose:` block. Each record is
 then a **beat**: one piece of the draft, with a status, a section, and a place
 in the story. The note's card gains a pill and a cabinet. A note no album names
-shows neither.
+shows neither. To bind an album, press `b` in its
+[card editor](albums.md#prose-binding).
 
 - **Pill.** `📇 5/71 placed` joins the measure row, and its tooltip names the
   album. It shows even when the other measures don't. Clicking it opens the

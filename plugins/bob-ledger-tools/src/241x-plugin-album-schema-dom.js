@@ -177,6 +177,8 @@ function albumSchemaPaintChips(doc, model, options, bodyId) {
     card.setAttribute("hidden", "");
     return card;
   }
+  const prose = schemaProsePaintFoldRow(doc, model, options);
+  if (prose) card.appendChild(prose);
   if (model.emptySchema && !model.schemaInvalid) {
     const empty = notebookCreateEl(doc, "p", "bob-album-schema-empty");
     notebookSetText(empty, albumHeaderSummaryText(model));

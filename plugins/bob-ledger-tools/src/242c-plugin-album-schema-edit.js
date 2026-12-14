@@ -43,10 +43,12 @@ function albumSchemaPaintedChoiceOrder(field, projected) {
   return declared;
 }
 
-// Painted target order: stats, then each field with its chips and
-// `+ choice` in painted order, then body issues, then `+ field`.
+// Painted target order: stats, then the Prose row of a bound album, then each
+// field with its chips and `+ choice` in painted order, then body issues, then
+// `+ field`.
 function albumSchemaPaintedTargets(model, projected) {
   const targets = [{ key: "stats", kind: "stats" }];
+  if (model?.prose) targets.push({ key: "prose", kind: "prose" });
   const fields = Array.isArray(model?.fields) ? model.fields : [];
   const byKey = new Map(fields.map((field) => [String(field?.key ?? ""), field]));
   for (const key of albumSchemaPaintedFieldOrder(model, projected)) {

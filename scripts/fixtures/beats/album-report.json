@@ -1,0 +1,729 @@
+{
+ "albums": [
+  {
+   "breadcrumb": [
+    "blog",
+    "SASE Zettel"
+   ],
+   "dated_notes": false,
+   "emoji": null,
+   "fields": [
+    {
+     "choices": [
+      {
+       "count": 2,
+       "label": "Seed",
+       "value": "seed"
+      },
+      {
+       "count": 8,
+       "label": "To write",
+       "value": "to_write"
+      },
+      {
+       "count": 3,
+       "label": "Placed",
+       "value": "placed"
+      },
+      {
+       "count": 1,
+       "label": "Later",
+       "value": "later"
+      },
+      {
+       "count": 1,
+       "label": "Cut",
+       "value": "cut"
+      }
+     ],
+     "filled": 15,
+     "key": "status",
+     "kind": "choices",
+     "label": "Status",
+     "line": 14,
+     "list": false,
+     "required": true,
+     "suggest": false
+    },
+    {
+     "choices": [],
+     "filled": 15,
+     "key": "claim",
+     "kind": "text",
+     "label": "Claim",
+     "line": null,
+     "list": false,
+     "required": true,
+     "suggest": false
+    },
+    {
+     "choices": [
+      {
+       "count": 2,
+       "label": "🪝 Intro",
+       "value": "intro"
+      },
+      {
+       "count": 2,
+       "label": "🧱 What is it?",
+       "value": "what"
+      },
+      {
+       "count": 1,
+       "label": "🧩 The Parts",
+       "value": "parts"
+      },
+      {
+       "count": 6,
+       "label": "🧠 Memory",
+       "parent": "parts",
+       "value": "memory"
+      },
+      {
+       "count": 1,
+       "label": "🪓 Axe",
+       "parent": "parts",
+       "value": "axe"
+      },
+      {
+       "count": 0,
+       "label": "🏁 Conclusion",
+       "value": "close"
+      }
+     ],
+     "filled": 12,
+     "key": "section",
+     "kind": "choices",
+     "label": "Section",
+     "line": 18,
+     "list": false,
+     "required": false,
+     "suggest": false
+    },
+    {
+     "choices": [
+      {
+       "count": 7,
+       "label": "Anchor",
+       "value": "anchor"
+      },
+      {
+       "count": 6,
+       "label": "Fold",
+       "value": "fold"
+      }
+     ],
+     "filled": 13,
+     "key": "role",
+     "kind": "choices",
+     "label": "Role",
+     "line": 26,
+     "list": false,
+     "required": false,
+     "suggest": false
+    },
+    {
+     "choices": [],
+     "filled": 5,
+     "key": "host",
+     "kind": "link",
+     "label": "Host",
+     "line": null,
+     "list": false,
+     "required": false,
+     "suggest": false
+    },
+    {
+     "choices": [],
+     "filled": 4,
+     "key": "placement",
+     "kind": "text",
+     "label": "Placement",
+     "line": null,
+     "list": false,
+     "required": false,
+     "suggest": false
+    },
+    {
+     "choices": [],
+     "filled": 10,
+     "key": "order",
+     "kind": "number",
+     "label": "Order",
+     "line": null,
+     "list": false,
+     "required": false,
+     "suggest": false
+    }
+   ],
+   "group_field": "status",
+   "groups": [
+    {
+     "count": 2,
+     "label": "Seed",
+     "peek": [
+      "A half idea",
+      "Another half idea"
+     ],
+     "value": "seed"
+    },
+    {
+     "count": 8,
+     "label": "To write",
+     "peek": [
+      "A Friday-night deploy",
+      "Loops that stop themselves",
+      "Memories go stale"
+     ],
+     "value": "to_write"
+    },
+    {
+     "count": 3,
+     "label": "Placed",
+     "peek": [
+      "A 30 second demo",
+      "Every read is logged",
+      "One paragraph answer"
+     ],
+     "value": "placed"
+    },
+    {
+     "count": 1,
+     "label": "Later",
+     "peek": [
+      "Pricing"
+     ],
+     "value": "later"
+    },
+    {
+     "count": 1,
+     "label": "Cut",
+     "peek": [
+      "The old name"
+     ],
+     "value": "cut"
+    }
+   ],
+   "index": {
+    "state": "missing"
+   },
+   "index_by": null,
+   "index_facets": [
+    "section",
+    "role"
+   ],
+   "index_group_by": null,
+   "issues": [
+    {
+     "code": "album_index_stale",
+     "key_path": null,
+     "line": null,
+     "message": "the generated records index in z.md is missing; run `bob albums sync`",
+     "path": "z.md",
+     "severity": "warning",
+     "suggestions": [
+      "bob albums sync"
+     ]
+    },
+    {
+     "code": "album_prose_placement_missing",
+     "key_path": null,
+     "line": null,
+     "message": "7 of 11 beats in this draft have no placement: “Why another tool”, “One paragraph answer”, “Memory webs beat one big file”, “Renames keep working”, “Waits for a home” and 2 more; add one line saying what each does there",
+     "path": "z.md",
+     "severity": "info",
+     "suggestions": []
+    },
+    {
+     "code": "album_walk_stale",
+     "key_path": null,
+     "line": null,
+     "message": "the record walk in z.md is stale (15 of 15 need lines); run `bob albums sync`",
+     "path": "z.md",
+     "severity": "warning",
+     "suggestions": [
+      "bob albums sync"
+     ]
+    },
+    {
+     "code": "album_prose_heading_missing",
+     "key_path": "prose.sections",
+     "line": 8,
+     "message": "post.md has no heading for “🏁 Conclusion”; add the heading, or set prose.sections to `preamble` or another heading's words",
+     "path": "z.md",
+     "severity": "info",
+     "suggestions": []
+    },
+    {
+     "code": "album_choice_description_missing",
+     "key_path": "record.fields.status.values",
+     "line": 14,
+     "message": "field \"status\" has 5 choices without a description (seed, to_write, placed, later, cut); add one sentence each: what qualifies, and how it differs from its neighbours",
+     "path": "z.md",
+     "severity": "warning",
+     "suggestions": []
+    },
+    {
+     "code": "album_field_description_missing",
+     "key_path": "record.fields",
+     "line": 14,
+     "message": "7 fields have no description (status, claim, section, role, host, placement, order); add one sentence each: what belongs in the field and how to decide it",
+     "path": "z.md",
+     "severity": "warning",
+     "suggestions": []
+    },
+    {
+     "code": "album_choice_description_missing",
+     "key_path": "record.fields.section.values",
+     "line": 19,
+     "message": "field \"section\" has 6 choices without a description (intro, what, parts, memory, axe, close); add one sentence each: what qualifies, and how it differs from its neighbours",
+     "path": "z.md",
+     "severity": "warning",
+     "suggestions": []
+    },
+    {
+     "code": "album_choice_description_missing",
+     "key_path": "record.fields.role.values",
+     "line": 26,
+     "message": "field \"role\" has 2 choices without a description (anchor, fold); add one sentence each: what qualifies, and how it differs from its neighbours",
+     "path": "z.md",
+     "severity": "warning",
+     "suggestions": []
+    },
+    {
+     "code": "album_prose_section_missing",
+     "key_path": "section",
+     "line": null,
+     "message": "“No section yet” is in this draft but has no section; set section to the section it belongs in",
+     "path": "z/homeless.md",
+     "severity": "warning",
+     "suggestions": []
+    },
+    {
+     "code": "album_prose_host_section",
+     "key_path": "host",
+     "line": null,
+     "message": "“Waits for a home” is in “🧠 Memory” but its host “One paragraph answer” is in “🧱 What is it?”; put both in one section, or pick an anchor in “🧠 Memory”",
+     "path": "z/stray.md",
+     "severity": "warning",
+     "suggestions": []
+    }
+   ],
+   "label": "Zettel",
+   "last_record": "2026-11-10",
+   "legacy": [],
+   "needs_status": 0,
+   "noun": "zettel",
+   "owner": "blog",
+   "parent": "blog",
+   "parent_kind": "area",
+   "path": "z.md",
+   "plural": "zettels",
+   "prose": {
+    "attention": [
+     {
+      "code": "prose_host_section",
+      "field": "host",
+      "fix": "put both in one section, or pick an anchor in “🧠 Memory”",
+      "message": "“Waits for a home” is in “🧠 Memory” but its host “One paragraph answer” is in “🧱 What is it?”",
+      "stem": "stray"
+     },
+     {
+      "code": "prose_section_missing",
+      "field": "section",
+      "fix": "set section to the section it belongs in",
+      "message": "“No section yet” is in this draft but has no section",
+      "stem": "homeless"
+     }
+    ],
+    "counts": {
+     "active": 11,
+     "placed": 3
+    },
+    "note": "post.md",
+    "note_title": "Why I Built It",
+    "parked": {
+     "cut": [
+      {
+       "cue": null,
+       "fingerprint": "sha256:37030db893d4fb85d7f9c6d7b9001bd5e8f6356049c9c91df0673e24e8e4ed1d",
+       "host": null,
+       "lead": "A claim about dropped.",
+       "order": null,
+       "path": "z/dropped.md",
+       "role": "fold",
+       "section": "memory",
+       "status": "cut",
+       "stem": "dropped",
+       "title": "The old name"
+      }
+     ],
+     "later": [
+      {
+       "cue": null,
+       "fingerprint": "sha256:4206f402ed9dc76bb7fc1d1381acefffcdfde63f5dd6bf040602d5bf7b8b2b52",
+       "host": null,
+       "lead": "A claim about nextpost.",
+       "order": null,
+       "path": "z/nextpost.md",
+       "role": "anchor",
+       "section": "parts",
+       "status": "later",
+       "stem": "nextpost",
+       "title": "Pricing"
+      }
+     ],
+     "other": [],
+     "seed": [
+      {
+       "cue": null,
+       "fingerprint": "sha256:6e8573c2444a666c977a2838529684b71ddaafccc2eceba031c0478e1b80bed0",
+       "host": null,
+       "lead": "A claim about idea.",
+       "order": null,
+       "path": "z/idea.md",
+       "role": null,
+       "section": null,
+       "status": "seed",
+       "stem": "idea",
+       "title": "A half idea"
+      },
+      {
+       "cue": null,
+       "fingerprint": "sha256:9b49d8dcaff1ab667c65db985b060bf2d5cf65ad330387ab70409d13e8efc831",
+       "host": null,
+       "lead": "A claim about idea2.",
+       "order": null,
+       "path": "z/idea2.md",
+       "role": null,
+       "section": null,
+       "status": "seed",
+       "stem": "idea2",
+       "title": "Another half idea"
+      }
+     ]
+    },
+    "section_field": "section",
+    "sections": [
+     {
+      "active": 2,
+      "anchors": [
+       {
+        "cue": null,
+        "fingerprint": "sha256:3b55a6d452d3956ffba55262b997dc91e48e2692c25c1addaa69ba9005e8a879",
+        "folds": [
+         {
+          "cue": "open on the failed deploy",
+          "fingerprint": "sha256:f3b5c0838cb2f325128ad320beb0f59d55a96a515b3324450d0f33f2c8989c39",
+          "lead": "A claim about opening.",
+          "order": 20,
+          "path": "z/opening.md",
+          "role": "fold",
+          "status": "to_write",
+          "stem": "opening",
+          "title": "A Friday-night deploy"
+         }
+        ],
+        "lead": "Most agent tools throw away *what the agent learned*; `sase` keeps it.",
+        "order": 10,
+        "path": "z/hook.md",
+        "role": "anchor",
+        "status": "to_write",
+        "stem": "hook",
+        "title": "Why another tool"
+       }
+      ],
+      "depth": 0,
+      "heading": {
+       "line": 8,
+       "state": "preamble",
+       "text": null
+      },
+      "label": "🪝 Intro",
+      "loose": [],
+      "placed": 0,
+      "value": "intro"
+     },
+     {
+      "active": 2,
+      "anchors": [
+       {
+        "cue": null,
+        "fingerprint": "sha256:c878bc8b8bdd454de01f39e4c482d8405d5b962f151fd78382bd9f528a92b915",
+        "folds": [
+         {
+          "cue": "link the clip",
+          "fingerprint": "sha256:8b5dc7c5bec23b713b1912c16c927573c1e287257fde92a9a5d690612d4cceab",
+          "lead": "A claim about demo.",
+          "order": 20,
+          "path": "z/demo.md",
+          "role": "fold",
+          "status": "placed",
+          "stem": "demo",
+          "title": "A 30 second demo"
+         }
+        ],
+        "lead": "A claim about onepara.",
+        "order": 10,
+        "path": "z/onepara.md",
+        "role": "anchor",
+        "status": "placed",
+        "stem": "onepara",
+        "title": "One paragraph answer"
+       }
+      ],
+      "depth": 0,
+      "heading": {
+       "line": 10,
+       "state": "matched",
+       "text": "1. What is it?"
+      },
+      "label": "🧱 What is it?",
+      "loose": [],
+      "placed": 2,
+      "value": "what"
+     },
+     {
+      "active": 0,
+      "anchors": [],
+      "depth": 0,
+      "heading": {
+       "line": 14,
+       "state": "matched",
+       "text": "2. The Parts"
+      },
+      "label": "🧩 The Parts",
+      "loose": [],
+      "placed": 0,
+      "value": "parts"
+     },
+     {
+      "active": 5,
+      "anchors": [
+       {
+        "cue": null,
+        "fingerprint": "sha256:639462594950a8aeccaf60f80b721948097eaa9c9f530cf9ed24abc777ef509b",
+        "folds": [
+         {
+          "cue": "one clause on logging",
+          "fingerprint": "sha256:710e01cc3bbc5615eb836e7b7963e684e75e2e7de2d98d31e46051fe3c51e91f",
+          "lead": "A claim about audits.",
+          "order": 20,
+          "path": "z/audits.md",
+          "role": "fold",
+          "status": "placed",
+          "stem": "audits",
+          "title": "Every read is logged"
+         },
+         {
+          "cue": "the correction story",
+          "fingerprint": "sha256:62ee591cebec370f93ed49cc8804580d658bf2c9fc80f1caa4aabeaa4bb8b2fb",
+          "lead": "A claim about decay.",
+          "order": 30,
+          "path": "z/decay.md",
+          "role": "fold",
+          "status": "to_write",
+          "stem": "decay",
+          "title": "Memories go stale"
+         }
+        ],
+        "lead": "A roster that names every note costs a few hundred tokens, and an agent reads only the one note it needs.",
+        "order": 10,
+        "path": "z/webs.md",
+        "role": "anchor",
+        "status": "to_write",
+        "stem": "webs",
+        "title": "Memory webs beat one big file"
+       },
+       {
+        "cue": null,
+        "fingerprint": "sha256:617d2eb1765fc9bce32fac01f9f92f94eca1410df7d56d0914304cb87af32e3c",
+        "folds": [],
+        "lead": "A claim about rename.",
+        "order": 40,
+        "path": "z/rename.md",
+        "role": "anchor",
+        "status": "to_write",
+        "stem": "rename",
+        "title": "Renames keep working"
+       }
+      ],
+      "depth": 1,
+      "heading": {
+       "line": 16,
+       "state": "matched",
+       "text": "2.1 Memory"
+      },
+      "label": "🧠 Memory",
+      "loose": [
+       {
+        "cue": null,
+        "fingerprint": "sha256:7f40853280d3f87e34433fd0654f0d0a92584c48be673124870dc80b7039d3fa",
+        "host": "onepara",
+        "lead": "A claim about stray.",
+        "order": 50,
+        "path": "z/stray.md",
+        "role": "fold",
+        "section": "memory",
+        "status": "to_write",
+        "stem": "stray",
+        "title": "Waits for a home"
+       }
+      ],
+      "placed": 1,
+      "value": "memory"
+     },
+     {
+      "active": 1,
+      "anchors": [
+       {
+        "cue": null,
+        "fingerprint": "sha256:c0e367ea72e46fdcd2eb776dd9738a0962f826baa82f487ddf72ce815c57fe7e",
+        "folds": [],
+        "lead": "A claim about loops.",
+        "order": 10,
+        "path": "z/loops.md",
+        "role": "anchor",
+        "status": "to_write",
+        "stem": "loops",
+        "title": "Loops that stop themselves"
+       }
+      ],
+      "depth": 1,
+      "heading": {
+       "line": 24,
+       "state": "matched",
+       "text": "2.2 Axe"
+      },
+      "label": "🪓 Axe",
+      "loose": [],
+      "placed": 0,
+      "value": "axe"
+     },
+     {
+      "active": 0,
+      "anchors": [],
+      "depth": 0,
+      "heading": {
+       "line": null,
+       "state": "missing",
+       "text": null
+      },
+      "label": "🏁 Conclusion",
+      "loose": [],
+      "placed": 0,
+      "value": "close"
+     }
+    ],
+    "state": "ready",
+    "unsectioned": [
+     {
+      "cue": null,
+      "fingerprint": "sha256:6a8907d60b357c079e69f5ecb3fb478d4607356669895a726b1799373565d9c8",
+      "host": null,
+      "lead": "A claim about homeless.",
+      "order": null,
+      "path": "z/homeless.md",
+      "role": "anchor",
+      "section": null,
+      "status": "to_write",
+      "stem": "homeless",
+      "title": "No section yet"
+     }
+    ]
+   },
+   "records": 15,
+   "root": "blog",
+   "schema_fingerprint": "sha256:a2486a1767c772b3e79c1eefddf4bd19a76d9378cbfc1a862e46519bcaf5d9af",
+   "singular": "zettel",
+   "stem": "z",
+   "summary": "Pieces of one post.",
+   "title": "SASE Zettel",
+   "tracks": {
+    "counts": {
+     "current": 0,
+     "edited": 0,
+     "missing": 0,
+     "orphan": 0,
+     "stale": 0
+    },
+    "fields": [],
+    "items": [],
+    "orphans": [],
+    "selection": "off",
+    "state": "off",
+    "total": 0
+   },
+   "walk": {
+    "counts": {
+     "current": 0,
+     "damaged": 0,
+     "missing": 15,
+     "stale": 0
+    },
+    "groups": [],
+    "order": [
+     "demo",
+     "opening",
+     "idea",
+     "idea2",
+     "audits",
+     "loops",
+     "decay",
+     "webs",
+     "homeless",
+     "onepara",
+     "nextpost",
+     "rename",
+     "dropped",
+     "stray",
+     "hook"
+    ],
+    "state": "stale",
+    "total": 15
+   },
+   "walk_by": null
+  }
+ ],
+ "capabilities": [
+  "record_values_v1",
+  "record_walk_v1",
+  "record_walk_groups_v1",
+  "album_tracks_v1",
+  "album_subtracks_v1",
+  "album_choice_descriptions_v1",
+  "album_field_descriptions_v1",
+  "album_track_numbers_v1",
+  "record_batch_v1",
+  "prose_albums_v1"
+ ],
+ "catalogs": [
+  {
+   "albums": 1,
+   "host": "blog",
+   "issues": [
+    {
+     "code": "album_catalog_stale",
+     "key_path": null,
+     "line": null,
+     "message": "the generated album catalog in blog.md is missing; run `bob albums sync`",
+     "path": "blog.md",
+     "severity": "warning",
+     "suggestions": []
+    }
+   ],
+   "path": "blog.md",
+   "root": "blog",
+   "state": "missing"
+  }
+ ],
+ "counts": {
+  "albums": 1,
+  "errors": 0,
+  "records": 15,
+  "roots": 1,
+  "warnings": 9
+ },
+ "ok": true,
+ "schema_version": 1
+}

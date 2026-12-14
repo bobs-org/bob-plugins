@@ -30,6 +30,7 @@ uses `--` as its rest keycap.
 | Notebooks | Notebooks | content | Area and Project cards |
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
+| Beats | Beats | content | Prose cards whose note an album feeds |
 | Chapters | Chapters | content | Ref Card on a book reference |
 | Tracks | Tracks | content | Track Card |
 | Outline | Outline | content | Prose cards and the Track Card |
@@ -98,6 +99,7 @@ paint.
 | Prose | Direct child prose notes |
 | Branches | Direct root children left after LIFE and TIME |
 | Links | Displayed neighbours (one row each) |
+| Beats | Beats in the draft: to write plus placed |
 | Chapters | Total chapter tasks in bob's book report |
 | Outline, Schema, Setup, Properties | No count in v1; threshold rules resolve closed |
 
@@ -122,6 +124,9 @@ cabinets:
     areas: open
 ```
 
+A Beats header reads `5 of 71 placed`, or `No beats in this draft yet`. It
+adds `⚠ to fix +N` when bob reports problems, which never opens the cabinet.
+
 A Chapters header leads with bob's counts, for example
 `4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`, adding
 `N skipped` when chapters were skipped and `No chapters` for an empty
@@ -131,7 +136,7 @@ unless every open chapter's length is known in one unit.
 Card-type keys are the property-card kinds (`album`, `record`, `track`, `day`,
 `week`, `quarter`, `year`, `bank`, `root`, `area`, `project`, `notebook`,
 `prose`, `ref`) plus `all`, with `article` as an alias of `prose`. Cabinet
-keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `chapters`, `tracks`,
+keys are `areas`, `projects`, `notebooks`, `albums`, `prose`, `beats`, `chapters`, `tracks`,
 `outline`, `branches`, `links`, `schema`, `setup`, `properties`, plus `all`
 (`records` is the legacy spelling of `outline`).
 `cabinets.prose.prose` means
@@ -146,7 +151,7 @@ valid pair a card never shows (for example `area.outline`, `album.outline`,
 or `album.tracks`) is harmless; those album rules are inert.
 
 Thresholds are accepted for every cabinet kind, but v1 supplies counts only
-for Areas, Projects, Notebooks, Albums, Tracks, Prose, Chapters, Branches,
+for Areas, Projects, Notebooks, Albums, Tracks, Prose, Beats, Chapters, Branches,
 Links, and Outline on Track Cards. Outline on prose cards,
 Schema, Setup, and Properties have no count and therefore stay closed under a
 threshold rule. Branches has no `all:` default in Bryan's config, so it starts
@@ -334,7 +339,10 @@ derived digest and the rendered link/dek, so mounted area, project, and prose
 hosts update without touching the parent. A Prose row without a summary ends
 in an inline `＋ Add summary` ghost; when any child lacks one the header
 carries `⚠ no summary +N` (`summary-missing:N`), which never opens the
-cabinet. Links is a derived cabinet with no stored callout: it lists
+cabinet. Beats is a derived cabinet too: it paints the beat plan in the cached
+album report, stands in for no callout, and hides nothing. It mounts only on
+the prose note a ready album binding names, and repaints when that plan
+changes. See [Prose Card](prose-card.md#beats-the-album-behind-a-post). Links is a derived cabinet with no stored callout: it lists
 same-album record links from the shared index and stands in for no callout,
 so it has no Sync action and no section to hide. Warm hosts with no visible,
 hidden, or broken rows mount nothing; hidden-only and broken-only results

@@ -1,0 +1,290 @@
+// Beat plan model for a prose album: the read-only `albums[].prose` object
+// bob publishes (`prose_albums_v1`), indexed by the note the album feeds.
+// bob owns order, nesting, validity, and counts. This layer checks the shape
+// and prepares text; it never recomputes the plan. Anything malformed decodes
+// to null, so a surface shows no plan rather than a partial one.
+const BEATS_CAPABILITY = "prose_albums_v1";
+const BEATS_UNSECTIONED = "\u0000unsectioned";
+
+// Bob's fixed beat statuses and roles, with the glyphs its docs use.
+const BEATS_STATUS = Object.freeze({
+  seed: Object.freeze({ icon: "🌱", noun: "seed", label: "Seed" }),
+  to_write: Object.freeze({ icon: "✍️", noun: "to write", label: "To write" }),
+  placed: Object.freeze({ icon: "📌", noun: "placed", label: "Placed" }),
+  later: Object.freeze({ icon: "⏭️", noun: "later", label: "Later" }),
+  cut: Object.freeze({ icon: "✂️", noun: "cut", label: "Cut" }),
+});
+const BEATS_PARKED = Object.freeze(["seed", "later", "cut", "other"]);
+
+const beatsModels = new WeakMap();
+
+function beatsObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function beatsNullableString(value) {
+  return value === null || value === undefined || typeof value === "string";
+}
+
+// Plain display text: wikilinks, links, code, and emphasis keep their words.
+function beatsText(value) {
+  if (typeof value !== "string") return "";
+  return propertyCardCleanInlineText(value
+    .replace(/!?\[([^\]\[]*)\]\([^)\s]*\)/g, "$1")
+    .replace(/(`+)([^`]+)\1/g, "$2")
+    .replace(/(\*{1,3})(\S(?:[^*]*\S)?)\1/g, "$2"));
+}
+
+// Compare headings the way bob does: words only. The section number, markup,
+// emoji, punctuation, and case can all change without losing the section.
+function beatsHeadingWords(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/^\s*\d{1,3}(?:\.\d{1,3})*\.?\s+/, "")
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function beatsDecodeRow(raw) {
+  if (!beatsObject(raw) || typeof raw.stem !== "string" || !raw.stem
+    || typeof raw.path !== "string" || !raw.path || typeof raw.title !== "string"
+    || !["status", "role", "cue", "lead", "fingerprint"].every((key) => beatsNullableString(raw[key]))) {
+    throw new Error("malformed beat row");
+  }
+  return {
+    stem: raw.stem,
+    path: albumReportPath(raw.path),
+    title: beatsText(raw.title) || raw.stem,
+    status: raw.status || null,
+    role: raw.role === "anchor" || raw.role === "fold" ? raw.role : null,
+    cue: beatsText(raw.cue),
+    lead: beatsText(raw.lead),
+    fingerprint: raw.fingerprint || "",
+  };
+}
+
+function beatsDecodeRows(raw) {
+  if (!Array.isArray(raw)) throw new Error("malformed beat list");
+  return raw.map(beatsDecodeRow);
+}
+
+function beatsDecodeSection(raw) {
+  if (!beatsObject(raw) || typeof raw.value !== "string" || typeof raw.label !== "string"
+    || !albumJsonCount(raw.depth) || !albumJsonCount(raw.placed) || !albumJsonCount(raw.active)
+    || !beatsObject(raw.heading) || typeof raw.heading.state !== "string"
+    || !beatsNullableString(raw.heading.text)
+    || !(raw.heading.line === null || raw.heading.line === undefined || albumJsonCount(raw.heading.line))
+    || !Array.isArray(raw.anchors)) {
+    throw new Error("malformed section");
+  }
+  const heading = {
+    state: raw.heading.state,
+    text: raw.heading.text || "",
+    line: raw.heading.line || null,
+  };
+  const beats = [];
+  for (const anchor of raw.anchors) {
+    beats.push({ ...beatsDecodeRow(anchor), nested: false });
+    for (const fold of beatsDecodeRows(anchor.folds)) beats.push({ ...fold, nested: true });
+  }
+  for (const loose of beatsDecodeRows(raw.loose)) beats.push({ ...loose, nested: false });
+  return {
+    value: raw.value,
+    // A section reads as it does in the post, number included.
+    name: beatsText(heading.text) || beatsText(raw.label) || raw.value,
+    depth: raw.depth,
+    heading,
+    placed: raw.placed,
+    active: raw.active,
+    finished: raw.active > 0 && raw.placed >= raw.active,
+    beats,
+  };
+}
+
+function beatsDecodeNotice(raw) {
+  if (!beatsObject(raw) || typeof raw.stem !== "string" || typeof raw.message !== "string"
+    || !beatsNullableString(raw.fix)) throw new Error("malformed notice");
+  return { stem: raw.stem, message: beatsText(raw.message), fix: beatsText(raw.fix) };
+}
+
+// FNV-1a over the plan's JSON plus its length: enough to tell one plan from
+// the next without carrying the whole object inside card signatures.
+function beatsDigest(text) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
+  }
+  return `${text.length.toString(36)}-${(hash >>> 0).toString(36)}`;
+}
+
+// One ready album's plan, or null for an unbound, held, or malformed one.
+function beatsDecodePlan(album) {
+  try {
+    const raw = album?.prose;
+    if (!beatsObject(raw) || raw.state !== "ready" || typeof raw.note !== "string" || !raw.note
+      || !beatsObject(raw.counts) || !albumJsonCount(raw.counts.placed) || !albumJsonCount(raw.counts.active)
+      || !Array.isArray(raw.sections) || !beatsObject(raw.parked) || !Array.isArray(raw.attention)) return null;
+    const sections = raw.sections.map(beatsDecodeSection);
+    const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false }));
+    const parked = {};
+    for (const key of BEATS_PARKED) parked[key] = beatsDecodeRows(raw.parked[key]);
+    const byStem = new Map();
+    for (const beat of [
+      ...sections.flatMap((section) => section.beats), ...unsectioned,
+      ...BEATS_PARKED.flatMap((key) => parked[key]),
+    ]) byStem.set(beat.stem, beat);
+    const title = beatsText(album.title) || album.stem;
+    return Object.freeze({
+      note: albumReportPath(raw.note),
+      noteTitle: beatsText(raw.note_title),
+      album: Object.freeze({ stem: album.stem, path: albumReportPath(album.path), title }),
+      placed: raw.counts.placed,
+      active: raw.counts.active,
+      sections,
+      unsectioned,
+      parked,
+      attention: raw.attention.map(beatsDecodeNotice),
+      byStem,
+      digest: beatsDigest(JSON.stringify([title, raw])),
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+// Bound albums by the path of the note they feed. Built once per report, so
+// painting any other prose note costs one lookup in a (usually empty) map.
+function beatsNoteIndex(report) {
+  const index = new Map();
+  if (!Array.isArray(report?.capabilities) || !report.capabilities.includes(BEATS_CAPABILITY)) return index;
+  for (const album of Array.isArray(report.albums) ? report.albums : []) {
+    const prose = album?.prose;
+    if (beatsObject(prose) && prose.state === "ready" && typeof prose.note === "string" && prose.note) {
+      index.set(albumReportPath(prose.note), album);
+    }
+  }
+  return index;
+}
+
+function beatsPlanForAlbum(album) {
+  if (!beatsObject(album)) return null;
+  if (!beatsModels.has(album)) beatsModels.set(album, beatsDecodePlan(album));
+  return beatsModels.get(album);
+}
+
+function beatsPlanForNote(plugin, path) {
+  const album = plugin?.albumReport?.albumsByProseNote?.get(path);
+  return album ? beatsPlanForAlbum(album) : null;
+}
+
+function beatsProgressText(plan) {
+  return plan.active > 0 ? `${plan.placed} of ${plan.active} placed` : "No beats in this draft yet";
+}
+
+function beatsPillModel(plan) {
+  if (!plan) return null;
+  return {
+    text: plan.active > 0 ? `📇 ${plan.placed}/${plan.active} placed` : "📇 No beats yet",
+    title: `Beats from ${plan.album.title} · ${beatsProgressText(plan)}`,
+  };
+}
+
+function beatsAttentionChip(plan) {
+  const count = plan.attention.length;
+  if (!count) return null;
+  return {
+    icon: "⚠", word: "to fix", count,
+    title: count === 1 ? "1 beat problem; open Beats for the fix" : `${count} beat problems; open Beats for the fixes`,
+  };
+}
+
+// `[{ key, icon, count, noun, titles }]`, without the empty groups.
+function beatsParkedGroups(plan) {
+  return BEATS_PARKED.filter((key) => plan.parked[key].length > 0).map((key) => {
+    const rows = plan.parked[key];
+    const noun = BEATS_STATUS[key]?.noun || "other";
+    return {
+      key,
+      icon: BEATS_STATUS[key]?.icon || "•",
+      count: rows.length,
+      noun: key === "seed" && rows.length !== 1 ? "seeds" : noun,
+      titles: rows.map((row) => row.title),
+    };
+  });
+}
+
+// Every heading in a live buffer: `{ line, level, words }`, 0-based lines.
+// Frontmatter and fenced code are skipped.
+function beatsBufferHeadings(lines) {
+  const headings = [];
+  let index = 0;
+  if (/^---\s*$/.test(lines[0] || "")) {
+    const end = lines.findIndex((line, at) => at > 0 && /^(?:---|\.\.\.)\s*$/.test(line));
+    if (end > 0) index = end + 1;
+  }
+  let fence = null;
+  for (; index < lines.length; index += 1) {
+    const line = lines[index];
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
+      continue;
+    }
+    if (mark) {
+      fence = mark[1];
+      continue;
+    }
+    const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    if (atx) {
+      headings.push({ line: index, level: atx[1].length, words: beatsHeadingWords(atx[2]) });
+      continue;
+    }
+    const setext = /^ {0,3}(=+|-{2,})[ \t]*$/.exec(lines[index + 1] || "");
+    if (setext && line.trim() && !/^ {0,3}(?:[>|]|[-*+] |\d+[.)] )|^\t| {4}/.test(line)) {
+      headings.push({ line: index, level: setext[1][0] === "=" ? 1 : 2, words: beatsHeadingWords(line) });
+      index += 1;
+    }
+  }
+  return headings;
+}
+
+// Where a section's heading is in the live buffer (0-based), or null. bob's
+// saved line wins while it still reads the same; after an unsaved edit the
+// nearest heading with the same words does.
+function beatsSectionLine(section, headings, lineCount) {
+  const { state, text, line } = section.heading;
+  if (state === "preamble") return line && line <= lineCount ? line - 1 : null;
+  if (state !== "matched" || !line) return null;
+  const words = beatsHeadingWords(text);
+  let best = null;
+  for (const heading of headings) {
+    if (heading.words !== words) continue;
+    if (best === null || Math.abs(heading.line - (line - 1)) < Math.abs(best - (line - 1))) best = heading.line;
+  }
+  return best;
+}
+
+// The section a caret line is in: the nearest heading above it, else that
+// heading's closest listed parent. Before every heading it is the opening.
+function beatsCaretSection(plan, text, caretLine) {
+  if (!plan || typeof text !== "string" || !Number.isInteger(caretLine) || caretLine < 0) return null;
+  const lines = text.split(/\r?\n/);
+  const headings = beatsBufferHeadings(lines);
+  const owners = new Map();
+  for (const section of plan.sections) {
+    if (section.heading.state !== "matched") continue;
+    const line = beatsSectionLine(section, headings, lines.length);
+    if (line !== null && !owners.has(line)) owners.set(line, section.value);
+  }
+  const above = headings.filter((heading) => heading.line <= caretLine);
+  let level = Infinity;
+  for (const heading of above.slice().reverse()) {
+    if (heading.level >= level) continue;
+    if (owners.has(heading.line)) return owners.get(heading.line);
+    level = heading.level;
+  }
+  // A lone H1 is the post's title, so the text under it is still the opening.
+  if (above.some((heading) => heading.level > 1)) return null;
+  return plan.sections.find((section) => section.heading.state === "preamble")?.value ?? null;
+}

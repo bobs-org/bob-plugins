@@ -47380,6 +47380,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupCabinetLinks?.();
     this.setupCabinetBranches?.();
     this.setupCabinetChapters?.();
+    this.setupCabinetBeats?.();
     this.setupNotebookCard?.();
     this.setupRootCard?.();
     this.setupRefNoteCard?.();
@@ -47609,7 +47610,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
     try { propertyCardSettledCacheReset(); } catch (_) {}
     try {
-      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownCabinetChapters?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
+      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownCabinetChapters?.(); this.teardownCabinetBeats?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
     } catch (error) {
       // Notebook catalog/data and album data teardown is best-effort.
     }
@@ -85534,7 +85535,9 @@ function albumIndexReport(report) {
   for (const catalog of report.catalogs) {
     catalogsByHostPath.set(albumReportPath(catalog.path), catalog);
   }
-  return { ...report, albumsByPath, albumsByStem, catalogsByHostPath };
+  // Prose albums by the note they feed; empty without `prose_albums_v1`.
+  const albumsByProseNote = beatsNoteIndex(report);
+  return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath };
 }
 
 function albumDecodeListReport(stdout, stderr = "") {
@@ -116990,6 +116993,7 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   notebooks: Object.freeze({ noun: "Notebooks", role: "content", rank: 30, defaultOpen: false }),
   albums: Object.freeze({ noun: "Albums", role: "content", rank: 40, defaultOpen: false }),
   prose: Object.freeze({ noun: "Prose", role: "content", rank: 45, defaultOpen: false }),
+  beats: Object.freeze({ noun: "Beats", role: "content", rank: 47, defaultOpen: false }),
   chapters: Object.freeze({ noun: "Chapters", role: "content", rank: 50, defaultOpen: false }),
   tracks: Object.freeze({ noun: "Tracks", role: "content", rank: 55, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
@@ -138499,6 +138503,22 @@ function proseNoteCardNumberingNode(doc, model, options) {
   return node;
 }
 
+// The beat pill of a note that an album feeds. It sits beside the Bob Prose
+// measures, so it shows even when that row has nothing else to say.
+function proseNoteCardBeatsNode(doc, pill, onOpen) {
+  const node = proseNoteCardDomEl(doc, "button", "bob-prose-note-card-measure bob-prose-note-card-beats");
+  node.setAttribute("type", "button");
+  node.setAttribute("data-prose-beats", "true");
+  node.setAttribute("title", pill.title);
+  proseNoteCardDomText(doc, node, pill.text);
+  node.addEventListener?.("click", (event) => {
+    try { event?.preventDefault?.(); } catch (_) {}
+    // Repaints move these nodes onto the mounted card, so find it from here.
+    try { onOpen?.(node.closest?.(`[${PROPERTY_CARD_KIND_ATTR}]`)); } catch (_) {}
+  });
+  return node;
+}
+
 // Returns a card root with an empty measures slot and outline shell. The
 // Bob Prose seam fills those regions later without replacing the title page.
 function proseNoteCardBuildEl(doc, model, options = {}) {
@@ -138549,6 +138569,10 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     const measureSlot = proseNoteCardDomEl(doc, "div", "bob-prose-note-card-measures");
     measureSlot.setAttribute("data-prose-measures", "true");
     measureRow.appendChild(measureSlot);
+    if (options.beats) {
+      measureRow.setAttribute("data-beats", "true");
+      measureRow.appendChild(proseNoteCardBeatsNode(doc, options.beats, options.onOpenBeats));
+    }
     card.appendChild(measureRow);
 
     const fold = typeof propertyCardBuildFoldRow === "function"
@@ -138906,6 +138930,8 @@ class BobLedgerToolsProseNoteCardMixin {
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
+      beats: beatsPillModel(beatsPlanForNote(this, sourcePath)),
+      onOpenBeats: (card) => cabinetBeatsOpen(this, sourcePath, card),
       onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),
@@ -138926,6 +138952,7 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.proseApiAvailable === true,
         options?.snapshotPending === true,
         options?.snapshot || null,
+        options?.beats || null,
       ]);
     } catch (_) { return ""; }
   }
@@ -158861,6 +158888,998 @@ class BobLedgerToolsCabinetChaptersMixin {
     try {
       if (typeof cabinetChaptersTeardownPlugin === "function") cabinetChaptersTeardownPlugin(this);
     } catch (_) {}
+    return true;
+  }
+}
+// ---- src/241tl-plugin-beats-model.js ----
+// Beat plan model for a prose album: the read-only `albums[].prose` object
+// bob publishes (`prose_albums_v1`), indexed by the note the album feeds.
+// bob owns order, nesting, validity, and counts. This layer checks the shape
+// and prepares text; it never recomputes the plan. Anything malformed decodes
+// to null, so a surface shows no plan rather than a partial one.
+const BEATS_CAPABILITY = "prose_albums_v1";
+const BEATS_UNSECTIONED = "\u0000unsectioned";
+
+// Bob's fixed beat statuses and roles, with the glyphs its docs use.
+const BEATS_STATUS = Object.freeze({
+  seed: Object.freeze({ icon: "🌱", noun: "seed", label: "Seed" }),
+  to_write: Object.freeze({ icon: "✍️", noun: "to write", label: "To write" }),
+  placed: Object.freeze({ icon: "📌", noun: "placed", label: "Placed" }),
+  later: Object.freeze({ icon: "⏭️", noun: "later", label: "Later" }),
+  cut: Object.freeze({ icon: "✂️", noun: "cut", label: "Cut" }),
+});
+const BEATS_PARKED = Object.freeze(["seed", "later", "cut", "other"]);
+
+const beatsModels = new WeakMap();
+
+function beatsObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function beatsNullableString(value) {
+  return value === null || value === undefined || typeof value === "string";
+}
+
+// Plain display text: wikilinks, links, code, and emphasis keep their words.
+function beatsText(value) {
+  if (typeof value !== "string") return "";
+  return propertyCardCleanInlineText(value
+    .replace(/!?\[([^\]\[]*)\]\([^)\s]*\)/g, "$1")
+    .replace(/(`+)([^`]+)\1/g, "$2")
+    .replace(/(\*{1,3})(\S(?:[^*]*\S)?)\1/g, "$2"));
+}
+
+// Compare headings the way bob does: words only. The section number, markup,
+// emoji, punctuation, and case can all change without losing the section.
+function beatsHeadingWords(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/^\s*\d{1,3}(?:\.\d{1,3})*\.?\s+/, "")
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function beatsDecodeRow(raw) {
+  if (!beatsObject(raw) || typeof raw.stem !== "string" || !raw.stem
+    || typeof raw.path !== "string" || !raw.path || typeof raw.title !== "string"
+    || !["status", "role", "cue", "lead", "fingerprint"].every((key) => beatsNullableString(raw[key]))) {
+    throw new Error("malformed beat row");
+  }
+  return {
+    stem: raw.stem,
+    path: albumReportPath(raw.path),
+    title: beatsText(raw.title) || raw.stem,
+    status: raw.status || null,
+    role: raw.role === "anchor" || raw.role === "fold" ? raw.role : null,
+    cue: beatsText(raw.cue),
+    lead: beatsText(raw.lead),
+    fingerprint: raw.fingerprint || "",
+  };
+}
+
+function beatsDecodeRows(raw) {
+  if (!Array.isArray(raw)) throw new Error("malformed beat list");
+  return raw.map(beatsDecodeRow);
+}
+
+function beatsDecodeSection(raw) {
+  if (!beatsObject(raw) || typeof raw.value !== "string" || typeof raw.label !== "string"
+    || !albumJsonCount(raw.depth) || !albumJsonCount(raw.placed) || !albumJsonCount(raw.active)
+    || !beatsObject(raw.heading) || typeof raw.heading.state !== "string"
+    || !beatsNullableString(raw.heading.text)
+    || !(raw.heading.line === null || raw.heading.line === undefined || albumJsonCount(raw.heading.line))
+    || !Array.isArray(raw.anchors)) {
+    throw new Error("malformed section");
+  }
+  const heading = {
+    state: raw.heading.state,
+    text: raw.heading.text || "",
+    line: raw.heading.line || null,
+  };
+  const beats = [];
+  for (const anchor of raw.anchors) {
+    beats.push({ ...beatsDecodeRow(anchor), nested: false });
+    for (const fold of beatsDecodeRows(anchor.folds)) beats.push({ ...fold, nested: true });
+  }
+  for (const loose of beatsDecodeRows(raw.loose)) beats.push({ ...loose, nested: false });
+  return {
+    value: raw.value,
+    // A section reads as it does in the post, number included.
+    name: beatsText(heading.text) || beatsText(raw.label) || raw.value,
+    depth: raw.depth,
+    heading,
+    placed: raw.placed,
+    active: raw.active,
+    finished: raw.active > 0 && raw.placed >= raw.active,
+    beats,
+  };
+}
+
+function beatsDecodeNotice(raw) {
+  if (!beatsObject(raw) || typeof raw.stem !== "string" || typeof raw.message !== "string"
+    || !beatsNullableString(raw.fix)) throw new Error("malformed notice");
+  return { stem: raw.stem, message: beatsText(raw.message), fix: beatsText(raw.fix) };
+}
+
+// FNV-1a over the plan's JSON plus its length: enough to tell one plan from
+// the next without carrying the whole object inside card signatures.
+function beatsDigest(text) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
+  }
+  return `${text.length.toString(36)}-${(hash >>> 0).toString(36)}`;
+}
+
+// One ready album's plan, or null for an unbound, held, or malformed one.
+function beatsDecodePlan(album) {
+  try {
+    const raw = album?.prose;
+    if (!beatsObject(raw) || raw.state !== "ready" || typeof raw.note !== "string" || !raw.note
+      || !beatsObject(raw.counts) || !albumJsonCount(raw.counts.placed) || !albumJsonCount(raw.counts.active)
+      || !Array.isArray(raw.sections) || !beatsObject(raw.parked) || !Array.isArray(raw.attention)) return null;
+    const sections = raw.sections.map(beatsDecodeSection);
+    const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false }));
+    const parked = {};
+    for (const key of BEATS_PARKED) parked[key] = beatsDecodeRows(raw.parked[key]);
+    const byStem = new Map();
+    for (const beat of [
+      ...sections.flatMap((section) => section.beats), ...unsectioned,
+      ...BEATS_PARKED.flatMap((key) => parked[key]),
+    ]) byStem.set(beat.stem, beat);
+    const title = beatsText(album.title) || album.stem;
+    return Object.freeze({
+      note: albumReportPath(raw.note),
+      noteTitle: beatsText(raw.note_title),
+      album: Object.freeze({ stem: album.stem, path: albumReportPath(album.path), title }),
+      placed: raw.counts.placed,
+      active: raw.counts.active,
+      sections,
+      unsectioned,
+      parked,
+      attention: raw.attention.map(beatsDecodeNotice),
+      byStem,
+      digest: beatsDigest(JSON.stringify([title, raw])),
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+// Bound albums by the path of the note they feed. Built once per report, so
+// painting any other prose note costs one lookup in a (usually empty) map.
+function beatsNoteIndex(report) {
+  const index = new Map();
+  if (!Array.isArray(report?.capabilities) || !report.capabilities.includes(BEATS_CAPABILITY)) return index;
+  for (const album of Array.isArray(report.albums) ? report.albums : []) {
+    const prose = album?.prose;
+    if (beatsObject(prose) && prose.state === "ready" && typeof prose.note === "string" && prose.note) {
+      index.set(albumReportPath(prose.note), album);
+    }
+  }
+  return index;
+}
+
+function beatsPlanForAlbum(album) {
+  if (!beatsObject(album)) return null;
+  if (!beatsModels.has(album)) beatsModels.set(album, beatsDecodePlan(album));
+  return beatsModels.get(album);
+}
+
+function beatsPlanForNote(plugin, path) {
+  const album = plugin?.albumReport?.albumsByProseNote?.get(path);
+  return album ? beatsPlanForAlbum(album) : null;
+}
+
+function beatsProgressText(plan) {
+  return plan.active > 0 ? `${plan.placed} of ${plan.active} placed` : "No beats in this draft yet";
+}
+
+function beatsPillModel(plan) {
+  if (!plan) return null;
+  return {
+    text: plan.active > 0 ? `📇 ${plan.placed}/${plan.active} placed` : "📇 No beats yet",
+    title: `Beats from ${plan.album.title} · ${beatsProgressText(plan)}`,
+  };
+}
+
+function beatsAttentionChip(plan) {
+  const count = plan.attention.length;
+  if (!count) return null;
+  return {
+    icon: "⚠", word: "to fix", count,
+    title: count === 1 ? "1 beat problem; open Beats for the fix" : `${count} beat problems; open Beats for the fixes`,
+  };
+}
+
+// `[{ key, icon, count, noun, titles }]`, without the empty groups.
+function beatsParkedGroups(plan) {
+  return BEATS_PARKED.filter((key) => plan.parked[key].length > 0).map((key) => {
+    const rows = plan.parked[key];
+    const noun = BEATS_STATUS[key]?.noun || "other";
+    return {
+      key,
+      icon: BEATS_STATUS[key]?.icon || "•",
+      count: rows.length,
+      noun: key === "seed" && rows.length !== 1 ? "seeds" : noun,
+      titles: rows.map((row) => row.title),
+    };
+  });
+}
+
+// Every heading in a live buffer: `{ line, level, words }`, 0-based lines.
+// Frontmatter and fenced code are skipped.
+function beatsBufferHeadings(lines) {
+  const headings = [];
+  let index = 0;
+  if (/^---\s*$/.test(lines[0] || "")) {
+    const end = lines.findIndex((line, at) => at > 0 && /^(?:---|\.\.\.)\s*$/.test(line));
+    if (end > 0) index = end + 1;
+  }
+  let fence = null;
+  for (; index < lines.length; index += 1) {
+    const line = lines[index];
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
+      continue;
+    }
+    if (mark) {
+      fence = mark[1];
+      continue;
+    }
+    const atx = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    if (atx) {
+      headings.push({ line: index, level: atx[1].length, words: beatsHeadingWords(atx[2]) });
+      continue;
+    }
+    const setext = /^ {0,3}(=+|-{2,})[ \t]*$/.exec(lines[index + 1] || "");
+    if (setext && line.trim() && !/^ {0,3}(?:[>|]|[-*+] |\d+[.)] )|^\t| {4}/.test(line)) {
+      headings.push({ line: index, level: setext[1][0] === "=" ? 1 : 2, words: beatsHeadingWords(line) });
+      index += 1;
+    }
+  }
+  return headings;
+}
+
+// Where a section's heading is in the live buffer (0-based), or null. bob's
+// saved line wins while it still reads the same; after an unsaved edit the
+// nearest heading with the same words does.
+function beatsSectionLine(section, headings, lineCount) {
+  const { state, text, line } = section.heading;
+  if (state === "preamble") return line && line <= lineCount ? line - 1 : null;
+  if (state !== "matched" || !line) return null;
+  const words = beatsHeadingWords(text);
+  let best = null;
+  for (const heading of headings) {
+    if (heading.words !== words) continue;
+    if (best === null || Math.abs(heading.line - (line - 1)) < Math.abs(best - (line - 1))) best = heading.line;
+  }
+  return best;
+}
+
+// The section a caret line is in: the nearest heading above it, else that
+// heading's closest listed parent. Before every heading it is the opening.
+function beatsCaretSection(plan, text, caretLine) {
+  if (!plan || typeof text !== "string" || !Number.isInteger(caretLine) || caretLine < 0) return null;
+  const lines = text.split(/\r?\n/);
+  const headings = beatsBufferHeadings(lines);
+  const owners = new Map();
+  for (const section of plan.sections) {
+    if (section.heading.state !== "matched") continue;
+    const line = beatsSectionLine(section, headings, lines.length);
+    if (line !== null && !owners.has(line)) owners.set(line, section.value);
+  }
+  const above = headings.filter((heading) => heading.line <= caretLine);
+  let level = Infinity;
+  for (const heading of above.slice().reverse()) {
+    if (heading.level >= level) continue;
+    if (owners.has(heading.line)) return owners.get(heading.line);
+    level = heading.level;
+  }
+  // A lone H1 is the post's title, so the text under it is still the opening.
+  if (above.some((heading) => heading.level > 1)) return null;
+  return plan.sections.find((section) => section.heading.state === "preamble")?.value ?? null;
+}
+// ---- src/241tm-plugin-beats-rows.js ----
+// Beat rows: one renderer for the Beats cabinet, built so the Beats sheet can
+// paint the same rows. Pure DOM from a decoded plan plus view state; every
+// gesture is a callback. Note text only ever enters as text nodes.
+const BEATS_ROLE = Object.freeze({
+  anchor: Object.freeze({ icon: "⚓", label: "Anchor" }),
+  fold: Object.freeze({ icon: "📎", label: "Fold" }),
+});
+const BEATS_NO_ROLE = Object.freeze({ icon: "•", label: "No role yet" });
+const BEATS_ATTENTION_SHOWN = 3;
+const BEATS_PARKED_NAMED = 8;
+
+function beatsEl(doc, tag, className, text) {
+  const node = propertyCardCabinetCreateEl(doc, tag, className);
+  if (text !== undefined && text !== null && text !== "") propertyCardCabinetSetText(node, text);
+  return node;
+}
+
+// `key` names the control across repaints, so focus survives a rebuild. A
+// `busy` control ignores clicks but stays focusable, so a write in flight
+// never drops the keyboard's place.
+function beatsButton(doc, className, text, spec) {
+  const button = beatsEl(doc, "button", className, text);
+  button.setAttribute("type", "button");
+  button.setAttribute("data-beats-key", spec.key);
+  // Obsidian shows aria-label as a tooltip. Above, it covers no refusal.
+  if (spec.label) {
+    button.setAttribute("aria-label", spec.label);
+    button.setAttribute("data-tooltip-position", "top");
+  }
+  if (spec.title) button.setAttribute("title", spec.title);
+  if (spec.disabled) button.disabled = true;
+  if (spec.disabled || spec.busy) button.setAttribute("aria-disabled", "true");
+  button.addEventListener("click", (event) => {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    if (!spec.disabled && !spec.busy) spec.onClick(event);
+  });
+  return button;
+}
+
+function beatsRecordLink(doc, className, text, path) {
+  const link = beatsEl(doc, "a", `internal-link ${className}`, text);
+  link.setAttribute("data-href", path);
+  link.setAttribute("href", path);
+  return link;
+}
+
+// What a row offers for its current status. The first one is the toggle:
+// place it, or take it back to To write.
+function beatsRowActions(status) {
+  return [
+    status === "placed"
+      ? { status: "to_write", icon: "✍️", verb: "Back to To write" }
+      : { status: "placed", icon: "📌", verb: "Place" },
+    { status: "later", icon: "⏭️", verb: "Keep for later" },
+    { status: "cut", icon: "✂️", verb: "Cut" },
+  ];
+}
+
+// One beat. `options.status` is the status to show, which is ahead of bob's
+// plan while a write is in flight. `options.message` is a refusal to show
+// under the row. Callbacks: `onStatus(beat, status)` and `onOpen(beat, event)`.
+function beatsBuildRow(doc, beat, options = {}) {
+  const status = options.status || beat.status;
+  const role = BEATS_ROLE[beat.role] || BEATS_NO_ROLE;
+  const settled = status === "placed" || status === "later" || status === "cut";
+  const row = beatsEl(doc, "li", "bob-beat");
+  row.setAttribute("data-beat", beat.stem);
+  row.setAttribute("data-role", beat.role || "none");
+  row.setAttribute("data-status", status || "none");
+  if (beat.nested) row.setAttribute("data-nested", "true");
+  if (settled) row.setAttribute("data-settled", "true");
+  if (options.pending) row.setAttribute("data-pending", "true");
+
+  const glyph = beatsEl(doc, "span", "bob-beat-glyph", role.icon);
+  glyph.setAttribute("role", "img");
+  glyph.setAttribute("aria-label", role.label);
+  glyph.setAttribute("title", role.label);
+  row.appendChild(glyph);
+
+  const main = beatsEl(doc, "div", "bob-beat-main");
+  const line = beatsEl(doc, "div", "bob-beat-line");
+  line.appendChild(beatsRecordLink(doc, "bob-beat-title", beat.title, beat.path));
+  // A fold is written from its cue, an anchor from its claim.
+  const anchor = beat.role === "anchor";
+  if (!anchor && beat.cue) line.appendChild(beatsEl(doc, "span", "bob-beat-cue", ` — ${beat.cue}`));
+  main.appendChild(line);
+  const lead = anchor && !settled ? beat.lead || beat.cue : "";
+  if (lead) {
+    const node = beatsEl(doc, "div", "bob-beat-lead", lead);
+    node.setAttribute("title", beat.lead && beat.cue ? `${beat.lead}\n\nCue: ${beat.cue}` : lead);
+    main.appendChild(node);
+  }
+  if (options.message) main.appendChild(beatsBuildRefusal(doc, options.message));
+  row.appendChild(main);
+
+  if (settled) {
+    const text = status === "placed" ? "✓ placed" : `${BEATS_STATUS[status].icon} ${BEATS_STATUS[status].noun}`;
+    row.appendChild(beatsEl(doc, "span", "bob-beat-state", text));
+  }
+
+  const actions = beatsEl(doc, "span", "bob-beat-actions");
+  for (const action of beatsRowActions(status)) {
+    actions.appendChild(beatsButton(doc, "bob-beat-action", action.icon, {
+      key: `beat:${beat.stem}:${action.status === "to_write" ? "placed" : action.status}`,
+      label: `${action.verb}: ${beat.title}`,
+      title: beat.fingerprint ? "" : "Bob can't read this record, so it can't be changed here",
+      disabled: !beat.fingerprint,
+      busy: options.busy === true,
+      onClick: () => options.onStatus?.(beat, action.status),
+    }));
+  }
+  actions.appendChild(beatsButton(doc, "bob-beat-action", "↗", {
+    key: `beat:${beat.stem}:open`,
+    label: `Open: ${beat.title}`,
+    onClick: (event) => options.onOpen?.(beat, event),
+  }));
+  row.appendChild(actions);
+  return row;
+}
+
+function beatsBuildRefusal(doc, message) {
+  const node = beatsEl(doc, "div", "bob-beats-refusal", message.text);
+  node.setAttribute("role", "alert");
+  if (message.hint) node.appendChild(beatsEl(doc, "span", "bob-beats-refusal-hint", ` — ${message.hint}`));
+  return node;
+}
+
+function beatsRowFor(doc, beat, ui) {
+  const overlay = ui.overlay?.get(beat.stem);
+  return beatsBuildRow(doc, beat, {
+    status: overlay,
+    pending: overlay !== undefined,
+    busy: ui.busy === true,
+    message: ui.refusal?.stem === beat.stem ? ui.refusal : null,
+    onStatus: ui.onStatus,
+    onOpen: ui.onOpen,
+  });
+}
+
+// One section head plus, while open, its rows. Clicking the name jumps to the
+// heading; the rest of the line opens and closes the section.
+function beatsBuildSection(doc, section, ui) {
+  const open = section.beats.length > 0 && ui.expanded.has(section.value);
+  const wrapper = beatsEl(doc, "section", "bob-beats-section");
+  wrapper.setAttribute("data-beats-section", section.value);
+  wrapper.setAttribute("data-depth", String(Math.min(section.depth, 5)));
+  if (section.finished) wrapper.setAttribute("data-finished", "true");
+  if (!section.beats.length) wrapper.setAttribute("data-empty", "true");
+
+  const head = beatsEl(doc, "div", "bob-beats-section-head");
+  let toggle = null;
+  let bodyId = "";
+  if (section.beats.length) {
+    bodyId = propertyCardFoldNextId();
+    toggle = beatsButton(doc, "bob-beats-section-toggle", section.finished && !open ? "✓" : "▸", {
+      key: `section:${section.value}:toggle`,
+      label: `${open ? "Hide" : "Show"} beats in ${section.name}`,
+      onClick: () => ui.onToggle?.(section.value),
+    });
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.setAttribute("aria-controls", bodyId);
+    head.appendChild(toggle);
+  } else {
+    head.appendChild(beatsEl(doc, "span", "bob-beats-section-toggle"));
+  }
+
+  const jumps = section.heading && (section.heading.state === "matched" || section.heading.state === "preamble");
+  const name = beatsEl(doc, jumps ? "a" : "span", "bob-beats-section-name", section.name);
+  if (jumps) {
+    name.setAttribute("data-beats-key", `section:${section.value}:name`);
+    name.setAttribute("title", "Jump to this section");
+    proseNoteCardBindJump(name, () => ui.onJump?.(section));
+  } else if (section.heading) {
+    name.setAttribute("title", "The note has no heading for this section");
+  }
+  head.appendChild(name);
+  const count = section.heading
+    ? section.active > 0 ? `${section.placed}/${section.active}` : ""
+    : String(section.beats.length);
+  if (count) {
+    const node = beatsEl(doc, "span", "bob-beats-section-count", count);
+    if (section.heading) node.setAttribute("title", `${section.placed} of ${section.active} placed`);
+    head.appendChild(node);
+  }
+  if (toggle) propertyCardCabinetBindFrontClick(head, toggle);
+  wrapper.appendChild(head);
+
+  if (toggle) {
+    const list = beatsEl(doc, "ul", "bob-beats-rows");
+    list.setAttribute("id", bodyId);
+    if (open) for (const beat of section.beats) list.appendChild(beatsRowFor(doc, beat, ui));
+    else list.setAttribute("hidden", "");
+    wrapper.appendChild(list);
+  }
+  return wrapper;
+}
+
+function beatsBuildAttention(doc, plan, ui) {
+  const strip = beatsEl(doc, "div", "bob-beats-attention");
+  strip.setAttribute("role", "group");
+  strip.setAttribute("aria-label", "Needs a fix");
+  strip.appendChild(beatsEl(doc, "div", "bob-beats-attention-label", "⚠ Needs a fix"));
+  const list = beatsEl(doc, "ul", "bob-beats-attention-list");
+  const all = plan.attention;
+  const shown = ui.allAttention === true ? all : all.slice(0, BEATS_ATTENTION_SHOWN);
+  for (const notice of shown) {
+    const item = beatsEl(doc, "li", "bob-beats-attention-row");
+    const path = plan.byStem.get(notice.stem)?.path || `${plan.album.stem}/${notice.stem}.md`;
+    item.appendChild(beatsRecordLink(doc, "bob-beats-attention-message", notice.message, path));
+    if (notice.fix) {
+      const fix = notice.fix.charAt(0).toLocaleUpperCase() + notice.fix.slice(1);
+      item.appendChild(beatsEl(doc, "span", "bob-beats-attention-fix", ` — ${fix}`));
+    }
+    list.appendChild(item);
+  }
+  strip.appendChild(list);
+  if (shown.length < all.length) {
+    strip.appendChild(beatsButton(doc, "bob-beats-link", `Show ${all.length - shown.length} more`, {
+      key: "attention:more",
+      onClick: () => ui.onMoreAttention?.(),
+    }));
+  }
+  return strip;
+}
+
+function beatsBuildParked(doc, plan) {
+  const groups = beatsParkedGroups(plan);
+  if (!groups.length) return null;
+  const row = beatsEl(doc, "div", "bob-beats-parked", "Parked");
+  for (const group of groups) {
+    const node = beatsEl(doc, "span", "bob-beats-parked-group", ` · ${group.icon} ${group.count} ${group.noun}`);
+    const more = group.titles.length - BEATS_PARKED_NAMED;
+    node.setAttribute("title", group.titles.slice(0, BEATS_PARKED_NAMED).join("\n") + (more > 0 ? `\n…and ${more} more` : ""));
+    row.appendChild(node);
+  }
+  return row;
+}
+
+// The last gesture's outcome, with its Undo. It sits under the plan, so no
+// row moves under the pointer. `notice` is `{ text, action, actionKey }`.
+function beatsBuildNotice(doc, ui) {
+  const row = beatsEl(doc, "div", "bob-beats-notice");
+  row.setAttribute("role", "status");
+  row.appendChild(beatsEl(doc, "span", "bob-beats-notice-text", ui.notice.text));
+  if (ui.notice.action) {
+    row.appendChild(beatsButton(doc, "bob-beats-link", ui.notice.action, {
+      key: `notice:${ui.notice.actionKey}`,
+      busy: ui.busy === true && ui.notice.actionKey !== "stop",
+      onClick: () => ui.onNotice?.(ui.notice.actionKey),
+    }));
+  }
+  return row;
+}
+
+// The whole cabinet body. Replaces what `container` holds.
+function beatsBuildPlan(doc, container, plan, ui) {
+  while (container.firstChild) container.removeChild(container.firstChild);
+  const root = beatsEl(doc, "div", "bob-beats");
+  if (plan.attention.length) root.appendChild(beatsBuildAttention(doc, plan, ui));
+  const sections = beatsEl(doc, "div", "bob-beats-sections");
+  for (const section of plan.sections) sections.appendChild(beatsBuildSection(doc, section, ui));
+  if (plan.unsectioned.length) {
+    sections.appendChild(beatsBuildSection(doc, {
+      value: BEATS_UNSECTIONED, name: "No section", depth: 0, heading: null, finished: false, beats: plan.unsectioned,
+    }, ui));
+  }
+  root.appendChild(sections);
+  const parked = beatsBuildParked(doc, plan);
+  if (parked) root.appendChild(parked);
+  // A refused row may have left the plan or sit in a closed section.
+  const refusalShown = ui.refusal && [...plan.sections, { value: BEATS_UNSECTIONED, beats: plan.unsectioned }]
+    .some((section) => ui.expanded.has(section.value) && section.beats.some((beat) => beat.stem === ui.refusal.stem));
+  if (ui.refusal && !refusalShown) root.appendChild(beatsBuildRefusal(doc, ui.refusal));
+  if (ui.notice) root.appendChild(beatsBuildNotice(doc, ui));
+  container.appendChild(root);
+  return root;
+}
+// ---- src/241tn-plugin-cabinet-beats.js ----
+// Beats cabinet: the bound album's beat plan, in story order, on the Prose
+// Card of the note it feeds. Derived from the cached album report. Painting
+// never spawns bob and never reads the vault; a status gesture is one guarded
+// `bob records update` envelope for one record. Nothing here touches the note.
+const CABINET_BEATS_KIND = "beats";
+const CABINET_BEATS_FOCUS_MS = 8000;
+const CABINET_BEATS_PRUNE_MS = 5000;
+
+// Session view state by note path. `expanded` is null until the cabinet's
+// first paint after it opens. `overlay` maps a stem to the status just chosen,
+// shown until bob's next report carries that write.
+const cabinetBeatsStates = new Map();
+const cabinetBeatsBodies = new Map();
+
+function cabinetBeatsState(path) {
+  let state = cabinetBeatsStates.get(path);
+  if (!state) {
+    state = {
+      expanded: null, finished: null, overlay: new Map(), busy: false, session: null,
+      refusal: null, notice: null, undo: null, allAttention: false, focusKey: "", focusAt: 0, stem: "",
+    };
+    cabinetBeatsStates.set(path, state);
+  }
+  return state;
+}
+
+function cabinetBeatsCaretSection(plugin, path, plan, view = null) {
+  try {
+    const pane = proseNoteCardFindView(plugin, path);
+    const cursor = pane?.editor?.getCursor?.();
+    if (Number.isInteger(cursor?.line)) return beatsCaretSection(plan, pane.editor.getValue(), cursor.line);
+    const doc = view?.state?.doc;
+    const head = view?.state?.selection?.main?.head;
+    if (!doc || !Number.isInteger(head)) return null;
+    return beatsCaretSection(plan, doc.toString(), doc.lineAt(head).number - 1);
+  } catch (_) {
+    return null;
+  }
+}
+
+// Opening shows the caret's section and no other.
+function cabinetBeatsResetExpanded(plugin, path, plan, view) {
+  const state = cabinetBeatsState(path);
+  const value = cabinetBeatsCaretSection(plugin, path, plan, view);
+  state.expanded = new Set(value === null ? [] : [value]);
+  state.finished = null;
+  state.allAttention = false;
+  return state;
+}
+
+// A chosen status stays on screen until the report shows that write, or shows
+// that someone else changed the record.
+function cabinetBeatsSettleOverlay(state, plan) {
+  for (const [stem, entry] of state.overlay) {
+    const fingerprint = plan.byStem.get(stem)?.fingerprint;
+    if (fingerprint === undefined || fingerprint === entry.after || !entry.seen.has(fingerprint)) {
+      state.overlay.delete(stem);
+    }
+  }
+}
+
+function cabinetBeatsFocusedKey(container) {
+  try {
+    const active = container.ownerDocument?.activeElement;
+    return active && container.contains?.(active) ? active.getAttribute?.("data-beats-key") || "" : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+// Put focus back on the control that had it. After a cut its row is gone, so
+// the Undo takes it; after an Undo the row it brought back does. Never steals
+// focus from anything else.
+function cabinetBeatsRestoreFocus(container, state) {
+  try {
+    if (!state.focusKey || Date.now() - state.focusAt > CABINET_BEATS_FOCUS_MS) return false;
+    const doc = container.ownerDocument;
+    const active = doc?.activeElement;
+    if (container.isConnected === false || (active && active !== doc.body)) return false;
+    const nodes = Array.from(container.querySelectorAll?.("[data-beats-key]") || []);
+    const target = [state.focusKey, "notice:undo", `beat:${state.stem}:placed`]
+      .map((key) => nodes.find((node) => node.getAttribute("data-beats-key") === key && node.disabled !== true))
+      .find(Boolean);
+    if (!target) return false;
+    target.focus?.({ preventScroll: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetBeatsRender(plugin, path, container, view = null) {
+  const plan = beatsPlanForNote(plugin, path);
+  if (!plan) return false;
+  const doc = container.ownerDocument;
+  const state = cabinetBeatsState(path);
+  if (state.expanded === null) cabinetBeatsResetExpanded(plugin, path, plan, view);
+  cabinetBeatsSettleOverlay(state, plan);
+  // Placing a section's last beat folds it to its tick.
+  const finished = new Set(plan.sections.filter((section) => section.finished).map((section) => section.value));
+  if (state.finished) {
+    for (const value of finished) if (!state.finished.has(value)) state.expanded.delete(value);
+  }
+  state.finished = finished;
+
+  const focused = cabinetBeatsFocusedKey(container);
+  if (focused) {
+    state.focusKey = focused;
+    state.focusAt = Date.now();
+  }
+  const repaint = () => cabinetBeatsRepaint(plugin, path);
+  beatsBuildPlan(doc, container, plan, {
+    expanded: state.expanded,
+    overlay: new Map(Array.from(state.overlay, ([stem, entry]) => [stem, entry.status])),
+    busy: state.busy,
+    refusal: state.refusal,
+    notice: state.notice,
+    allAttention: state.allAttention,
+    onToggle: (value) => {
+      if (!state.expanded.delete(value)) state.expanded.add(value);
+      repaint();
+    },
+    onJump: (section) => cabinetBeatsJump(plugin, path, section),
+    onStatus: (beat, status) => { void cabinetBeatsSetStatus(plugin, path, beat, status); },
+    onOpen: (beat, event) => { void plugin.homeCardOpenPath?.(beat.path, path, event); },
+    onMoreAttention: () => {
+      state.allAttention = true;
+      repaint();
+    },
+    onNotice: (key) => {
+      if (key === "stop") state.session?.stopWaiting?.();
+      else void cabinetBeatsUndo(plugin, path);
+    },
+  });
+  propertyCardCabinetBindBodyLinks(container, path, plugin);
+  if (focused) cabinetBeatsRestoreFocus(container, state);
+  return true;
+}
+
+// View state changed but the plan did not: repaint every mounted body of this
+// note in place, without rebuilding its card.
+function cabinetBeatsRepaint(plugin, path) {
+  let count = 0;
+  for (const container of Array.from(cabinetBeatsBodies.get(path)?.keys() || [])) {
+    try { if (cabinetBeatsRender(plugin, path, container)) count += 1; } catch (_) {}
+  }
+  return count;
+}
+
+function cabinetBeatsTrackBody(path, container) {
+  let bodies = cabinetBeatsBodies.get(path);
+  if (!bodies) {
+    bodies = new Map();
+    cabinetBeatsBodies.set(path, bodies);
+  }
+  const now = Date.now();
+  for (const [node, at] of Array.from(bodies)) {
+    if (node === container || node.isConnected !== false || now - at < CABINET_BEATS_PRUNE_MS) continue;
+    // An emptied body is rebuilt by the cabinet kit if its pane comes back.
+    while (node.firstChild) node.removeChild(node.firstChild);
+    bodies.delete(node);
+  }
+  bodies.set(container, now);
+}
+
+function cabinetBeatsBuildBody(plugin, context = {}) {
+  const path = propertyCardCabinetPath(context.path);
+  const container = context.container;
+  if (!container || !cabinetBeatsRender(plugin, path, container, context.view || null)) {
+    throw new Error("The Beats cabinet has no plan.");
+  }
+  cabinetBeatsTrackBody(path, container);
+  const state = cabinetBeatsState(path);
+  if (state.focusKey && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => cabinetBeatsRestoreFocus(container, state));
+  }
+}
+
+function cabinetBeatsJump(plugin, path, section) {
+  try {
+    const pane = proseNoteCardFindView(plugin, path);
+    if (!pane) return false;
+    const lines = pane.editor.getValue().split(/\r?\n/);
+    const line = beatsSectionLine(section, beatsBufferHeadings(lines), lines.length);
+    return line === null ? false : proseNoteCardSetEditorLine(pane, line);
+  } catch (_) {
+    return false;
+  }
+}
+
+const CABINET_BEATS_DONE = Object.freeze({
+  to_write: (title) => `✍️ “${title}” is back to To write`,
+  placed: (title) => `📌 Placed “${title}”`,
+  later: (title) => `⏭️ Kept “${title}” for later`,
+  cut: (title) => `✂️ Cut “${title}”`,
+});
+
+// One record, one guarded envelope, through the Record Card's own service.
+async function cabinetBeatsWrite(plugin, path, { album, stem, recordPath, expect, ops }) {
+  const state = cabinetBeatsState(path);
+  const target = { type: album.stem, stem, recordPath, albumPath: album.path };
+  const session = createRecordUpdateSession({ ...target, expect }, recordUpdateServiceDeps(plugin, {
+    ...target,
+    onChange: (snapshot) => {
+      const wait = snapshot?.lockWait;
+      if (!wait || cabinetBeatsStates.get(path) !== state) return;
+      const seconds = Math.floor((wait.elapsedMs || 0) / 1000);
+      state.notice = wait.stopping
+        ? { text: "Stopping after this try…" }
+        : { text: `Waiting for another bob run… ${seconds}s`, action: "Stop waiting", actionKey: "stop" };
+      cabinetBeatsRepaint(plugin, path);
+    },
+  }));
+  state.session = session;
+  try {
+    let result = await session.applyOps(ops);
+    // Saving an open pane moved the vault first. The fingerprint still guards
+    // the record, so one more try is safe.
+    if (result?.ok !== true && (result?.code === "save-invalidated" || result?.code === "superseded-during-save")) {
+      result = await session.applyOps(ops);
+    }
+    return { ...result, syncWarning: session.getState().syncWarning };
+  } catch (error) {
+    return { ok: false, code: "failed", message: String(error?.message || error) };
+  } finally {
+    session.close();
+    if (state.session === session) state.session = null;
+  }
+}
+
+// Show the new status at once, then write it. A refusal puts the row back and
+// shows bob's sentence. Resolves to the write's result, or null when it was
+// not started.
+async function cabinetBeatsGesture(plugin, path, gesture) {
+  const plan = beatsPlanForNote(plugin, path);
+  const state = cabinetBeatsState(path);
+  const beat = plan?.byStem.get(gesture.stem);
+  if (state.busy || !beat) return null;
+  const previous = state.overlay.get(beat.stem);
+  const expect = gesture.expect || previous?.after || beat.fingerprint;
+  if (!expect) return null;
+  const entry = {
+    status: gesture.status, after: "",
+    seen: new Set([...(previous?.seen || []), beat.fingerprint, expect]),
+  };
+  state.overlay.set(beat.stem, entry);
+  state.busy = true;
+  state.stem = beat.stem;
+  state.refusal = null;
+  state.notice = null;
+  cabinetBeatsRepaint(plugin, path);
+
+  const result = await cabinetBeatsWrite(plugin, path, {
+    album: plan.album, stem: beat.stem, recordPath: beat.path, expect, ops: gesture.ops,
+  });
+  // The plugin unloaded, or the note went away, while bob was writing.
+  if (cabinetBeatsStates.get(path) !== state) return result;
+  state.busy = false;
+  state.notice = null;
+  if (result.ok === true) {
+    const report = result.report || {};
+    if (result.changed === true && report.fingerprint_after) {
+      entry.after = report.fingerprint_after;
+      entry.seen.add(entry.after);
+      state.undo = gesture.undoes ? null : {
+        stem: beat.stem, ops: report.inverse_ops, expect: entry.after, status: previous?.status || beat.status,
+      };
+    } else {
+      // The record already said so; only the report is behind.
+      state.overlay.delete(beat.stem);
+      state.undo = null;
+      plugin.apiAlbumInvalidate?.("beats-unchanged");
+    }
+    const done = gesture.undoes ? `Put “${beat.title}” back` : CABINET_BEATS_DONE[gesture.status](beat.title);
+    const undoable = Array.isArray(state.undo?.ops) && state.undo.ops.length > 0;
+    state.notice = {
+      text: result.syncWarning ? `${done}. ${result.syncWarning.message}` : done,
+      ...(undoable ? { action: "Undo", actionKey: "undo" } : {}),
+    };
+  } else {
+    if (previous) state.overlay.set(beat.stem, previous);
+    else state.overlay.delete(beat.stem);
+    state.refusal = {
+      stem: beat.stem,
+      text: result.message || "bob couldn't update this record.",
+      // bob's stale hint names a CLI command; here the list re-reads itself.
+      hint: result.kind === "stale" ? "try again once this list refreshes" : result.hint || "",
+      code: result.code || "",
+    };
+    if (result.kind === "stale") plugin.apiAlbumInvalidate?.("beats-stale");
+  }
+  cabinetBeatsRepaint(plugin, path);
+  return result;
+}
+
+function cabinetBeatsSetStatus(plugin, path, beat, status) {
+  return cabinetBeatsGesture(plugin, path, {
+    stem: beat.stem, status, ops: [{ op: "field.set", field: "status", value: status }],
+  });
+}
+
+function cabinetBeatsUndo(plugin, path) {
+  const undo = cabinetBeatsState(path).undo;
+  if (!undo) return Promise.resolve(null);
+  return cabinetBeatsGesture(plugin, path, { ...undo, undoes: true });
+}
+
+function cabinetBeatsSheetReady(plugin) {
+  return typeof plugin?.openBeatsSheet === "function";
+}
+
+// The pill opens the Beats sheet. Without one it opens this cabinet.
+function cabinetBeatsOpen(plugin, path, card) {
+  try {
+    if (cabinetBeatsSheetReady(plugin)) {
+      void plugin.openBeatsSheet({ path });
+      return true;
+    }
+    const panel = card?.querySelector?.(`.bob-cabinet-panel-${CABINET_BEATS_KIND}`);
+    const toggle = panel?.querySelector?.(".bob-cabinet-toggle");
+    if (!toggle) return false;
+    if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+    panel.scrollIntoView?.({ block: "nearest" });
+    toggle.focus?.({ preventScroll: true });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function cabinetBeatsApplies(plugin, context) {
+  if (context.species !== "prose") return null;
+  const path = propertyCardCabinetPath(context.path);
+  const plan = beatsPlanForNote(plugin, path);
+  if (!plan) return null;
+  return {
+    summary: beatsProgressText(plan),
+    count: plan.active,
+    attention: beatsAttentionChip(plan),
+    problems: plan.attention.length ? `beats:${plan.attention.length}` : "",
+    actions: cabinetBeatsSheetReady(plugin)
+      ? [{ label: "Open sheet", title: "Work these beats in the Beats sheet", onClick: () => plugin.openBeatsSheet({ path }) }]
+      : [],
+  };
+}
+
+function cabinetBeatsPaintKey(plugin, path) {
+  return beatsPlanForNote(plugin, propertyCardCabinetPath(path))?.digest || "";
+}
+
+// Repaint prose cards only when some bound note's plan changed. Every other
+// report change costs one map comparison.
+function cabinetBeatsOnReport(plugin, report) {
+  if (!report || report === plugin.cabinetBeatsReport) return false;
+  plugin.cabinetBeatsReport = report;
+  const next = new Map();
+  for (const [path, album] of report.albumsByProseNote || []) {
+    next.set(path, beatsPlanForAlbum(album)?.digest || "");
+  }
+  const before = plugin.cabinetBeatsDigests || new Map();
+  plugin.cabinetBeatsDigests = next;
+  if (before.size === next.size && Array.from(next).every(([path, digest]) => before.get(path) === digest)) return false;
+  plugin.scheduleProseNoteCardRefresh?.();
+  return true;
+}
+
+function cabinetBeatsOnOpenChange(plugin, change) {
+  if (change?.kind !== CABINET_BEATS_KIND) return;
+  const state = cabinetBeatsStates.get(change.path);
+  if (change.open !== true) {
+    if (!state) return;
+    state.expanded = null;
+    state.focusKey = "";
+    state.refusal = null;
+    if (!state.busy) state.notice = null;
+    return;
+  }
+  const plan = beatsPlanForNote(plugin, change.path);
+  if (!plan) return;
+  cabinetBeatsResetExpanded(plugin, change.path, plan, null);
+  cabinetBeatsRepaint(plugin, change.path);
+}
+
+function cabinetBeatsResetForTests() {
+  cabinetBeatsStates.clear();
+  cabinetBeatsBodies.clear();
+  return true;
+}
+
+class BobLedgerToolsCabinetBeatsMixin {
+  setupCabinetBeats() {
+    if (Array.isArray(this.cabinetBeatsReleases)) return false;
+    this.cabinetBeatsReleases = [
+      propertyCardRegisterCabinetProvider(this, CABINET_BEATS_KIND, {
+        // Derived: no stored catalog backs it, so card signatures fold in its
+        // paint key (propertyCardCabinetDerivedDigest).
+        derived: true,
+        deferWhileHidden: true,
+        applies: (context) => cabinetBeatsApplies(this, context || {}),
+        paintKey: (path) => cabinetBeatsPaintKey(this, path),
+        buildBody: (context) => cabinetBeatsBuildBody(this, context || {}),
+      }),
+      propertyCardCabinetOnStateChange((change) => cabinetBeatsOnOpenChange(this, change)),
+    ];
+    const unsubscribe = this.apiAlbumSubscribe?.((state) => cabinetBeatsOnReport(this, state?.report));
+    if (typeof unsubscribe === "function") this.cabinetBeatsReleases.push(unsubscribe);
+    return true;
+  }
+
+  teardownCabinetBeats() {
+    for (const release of this.cabinetBeatsReleases || []) {
+      try { release(); } catch (_) {}
+    }
+    this.cabinetBeatsReleases = null;
+    this.cabinetBeatsReport = null;
+    this.cabinetBeatsDigests = null;
+    for (const state of cabinetBeatsStates.values()) state.session?.close?.();
+    cabinetBeatsResetForTests();
     return true;
   }
 }
@@ -264328,6 +265347,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsCabinetLinksMixin,
   BobLedgerToolsCabinetBranchesMixin,
   BobLedgerToolsCabinetChaptersMixin,
+  BobLedgerToolsCabinetBeatsMixin,
   BobLedgerToolsWorkspaceScrollGuardMixin,
   BobLedgerToolsAlbumRecordsMixin,
   BobLedgerToolsAlbumHeaderMixin,
@@ -270267,6 +271287,41 @@ try {
       cabinetChaptersRegisterProvider,
       cabinetChaptersTeardownPlugin,
       BobLedgerToolsCabinetChaptersMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-cabinet-beats.js ----
+// Test-facing exports for the Beats cabinet and the shared beat plan model.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      CABINET_BEATS_KIND,
+      BEATS_CAPABILITY,
+      BEATS_UNSECTIONED,
+      beatsText,
+      beatsHeadingWords,
+      beatsDecodePlan,
+      beatsNoteIndex,
+      beatsPlanForNote,
+      beatsProgressText,
+      beatsPillModel,
+      beatsAttentionChip,
+      beatsParkedGroups,
+      beatsBufferHeadings,
+      beatsSectionLine,
+      beatsCaretSection,
+      beatsBuildRow,
+      beatsBuildPlan,
+      cabinetBeatsState,
+      cabinetBeatsApplies,
+      cabinetBeatsPaintKey,
+      cabinetBeatsBuildBody,
+      cabinetBeatsSetStatus,
+      cabinetBeatsUndo,
+      cabinetBeatsOpen,
+      cabinetBeatsOnReport,
+      cabinetBeatsResetForTests,
+      BobLedgerToolsCabinetBeatsMixin,
     });
   }
 } catch (_) {}

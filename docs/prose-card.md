@@ -1,6 +1,6 @@
 ---
 title: "Prose Card"
-description: "Reference for the quiet prose title card: identity, measures, outline, and keys."
+description: "Reference for the quiet prose title card: identity, measures, outline, beats, and keys."
 ---
 
 Bob Ledger Tools paints a **prose card** — a quiet title page — at the top
@@ -59,14 +59,59 @@ The derived Prose [cabinet](cabinets.md) lists direct child prose notes above
 the Outline cabinet when any exist; it has no stored section and hides
 nothing.
 
-The card never computes counts, numbers, or stubs, starts Bob, or writes the vault.
+The card never computes counts, numbers, or stubs, starts Bob, or writes the
+vault. The one exception is a Beats row action, described next.
+
+## Beats: the album behind a post
+
+An album can name the prose note it feeds in its `prose:` block. Each record is
+then a **beat**: one piece of the draft, with a status, a section, and a place
+in the story. The note's card gains a pill and a cabinet. A note no album names
+shows neither.
+
+- **Pill.** `📇 5/71 placed` joins the measure row, and its tooltip names the
+  album. It shows even when the other measures don't. Clicking it opens the
+  Beats cabinet.
+- **Cabinet.** **Beats** sits between Prose and Outline and starts closed. Its
+  header reads `5 of 71 placed`. `⚠ to fix +N` appears only when bob reports a
+  problem.
+
+Inside the cabinet, sections follow the post's outline and read as they do in
+the post, each with `placed/active`. Opening the cabinet opens the section your
+cursor is in and no other. Click a section's name to jump to its heading; click
+the rest of the line to open or close it.
+
+| Row | Shows |
+| --- | --- |
+| ⚓ Anchor | Its title, then its lead on one dim line |
+| 📎 Fold | `title — cue`, under its anchor |
+| Placed | One dim line with `✓ placed` |
+| Finished section | Folds to `✓` |
+| Parked | The last line: seeds, later, and cut, with titles in the tooltip |
+
+Problems bob found show in a **Needs a fix** strip at the top, each with its fix
+and a link to the record.
+
+Hover a row, or focus it with the keyboard, for its actions: 📌 place, ⏭️ keep
+for later, ✂️ cut, and ↗ open the record. On a placed row, ✍️ takes it back to
+To write. The row changes at once, then bob writes that one record. If bob
+refuses, the row goes back and bob's message shows under it. **Undo** at the
+bottom reverses the last change. These actions write the record and its album's
+index, never the post.
+
+The card reads the plan from the cached album report, so painting never runs
+bob. bob owns the order, nesting, counts, and problems; see
+[Album cards](albums.md). Beats needs a bob that reports `prose_albums_v1`.
+Without it, or when the binding is broken, the card looks as it does on any
+other post.
 
 ## Keys
 
 In Live Preview Vim normal mode, `=` focuses `title` (Add mode prefilled
 when missing), `+` opens the Property Editor, `-` arms the cabinet pick, `-0`
-toggles Properties, and `--` takes one ladder step. Outline is rung `1`;
-child prose notes add a Prose cabinet as rung `2`. A lone Outline cabinet
+toggles Properties, and `--` takes one ladder step. Outline is rung `1`.
+Beats and Prose take the next rungs up when they show, in that order, so a
+post with both has Beats on `2` and Prose on `3`. A lone Outline cabinet
 opens with `--` or `-1`. Bare `_` is Vim's first-non-blank motion. See
 [Cabinets](cabinets.md). The card owns only the inline title: every body
 heading is a numbered section and stays visible. Painting never spawns bob

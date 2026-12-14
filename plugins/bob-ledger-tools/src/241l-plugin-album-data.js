@@ -343,7 +343,9 @@ function albumIndexReport(report) {
   for (const catalog of report.catalogs) {
     catalogsByHostPath.set(albumReportPath(catalog.path), catalog);
   }
-  return { ...report, albumsByPath, albumsByStem, catalogsByHostPath };
+  // Prose albums by the note they feed; empty without `prose_albums_v1`.
+  const albumsByProseNote = beatsNoteIndex(report);
+  return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath };
 }
 
 function albumDecodeListReport(stdout, stderr = "") {

@@ -743,6 +743,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupCabinetLinks?.();
     this.setupCabinetBranches?.();
     this.setupCabinetChapters?.();
+    this.setupCabinetBeats?.();
     this.setupNotebookCard?.();
     this.setupRootCard?.();
     this.setupRefNoteCard?.();

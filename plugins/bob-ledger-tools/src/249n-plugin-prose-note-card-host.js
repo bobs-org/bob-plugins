@@ -329,6 +329,8 @@ class BobLedgerToolsProseNoteCardMixin {
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
+      beats: beatsPillModel(beatsPlanForNote(this, sourcePath)),
+      onOpenBeats: (card) => cabinetBeatsOpen(this, sourcePath, card),
       onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),
@@ -349,6 +351,7 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.proseApiAvailable === true,
         options?.snapshotPending === true,
         options?.snapshot || null,
+        options?.beats || null,
       ]);
     } catch (_) { return ""; }
   }

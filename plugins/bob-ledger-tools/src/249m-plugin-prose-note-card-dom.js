@@ -58,6 +58,22 @@ function proseNoteCardNumberingNode(doc, model, options) {
   return node;
 }
 
+// The beat pill of a note that an album feeds. It sits beside the Bob Prose
+// measures, so it shows even when that row has nothing else to say.
+function proseNoteCardBeatsNode(doc, pill, onOpen) {
+  const node = proseNoteCardDomEl(doc, "button", "bob-prose-note-card-measure bob-prose-note-card-beats");
+  node.setAttribute("type", "button");
+  node.setAttribute("data-prose-beats", "true");
+  node.setAttribute("title", pill.title);
+  proseNoteCardDomText(doc, node, pill.text);
+  node.addEventListener?.("click", (event) => {
+    try { event?.preventDefault?.(); } catch (_) {}
+    // Repaints move these nodes onto the mounted card, so find it from here.
+    try { onOpen?.(node.closest?.(`[${PROPERTY_CARD_KIND_ATTR}]`)); } catch (_) {}
+  });
+  return node;
+}
+
 // Returns a card root with an empty measures slot and outline shell. The
 // Bob Prose seam fills those regions later without replacing the title page.
 function proseNoteCardBuildEl(doc, model, options = {}) {
@@ -108,6 +124,10 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     const measureSlot = proseNoteCardDomEl(doc, "div", "bob-prose-note-card-measures");
     measureSlot.setAttribute("data-prose-measures", "true");
     measureRow.appendChild(measureSlot);
+    if (options.beats) {
+      measureRow.setAttribute("data-beats", "true");
+      measureRow.appendChild(proseNoteCardBeatsNode(doc, options.beats, options.onOpenBeats));
+    }
     card.appendChild(measureRow);
 
     const fold = typeof propertyCardBuildFoldRow === "function"

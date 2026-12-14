@@ -77,6 +77,23 @@ Copy Markdown, and Esc / `q` / Ctrl+`[` are also available. Bob Prose prints
 the verified text and runs `bob prose diff` only when those views open;
 painting the cabinet uses cached data and reference metadata.
 
+## Snapshot sheet
+
+`gs` in Vim normal mode opens the Snapshot sheet, as do the `=` editor's
+Snapshot row, the cabinet's **＋ Snapshot** button, **Snapshot this prose
+note** in the palette and Command Mode, and the existing Highlights snapshot
+commands when the active note is prose. The sheet shows the real next version,
+its word difference, and where the reading task will go, with **change** opening
+the existing area and project picker for this snapshot only. Enter keeps the
+text and prints a reading copy; **Markdown only** (Shift+Enter from the label)
+keeps the text with no PDF, reference, or task. The sheet closes when the text
+is kept, not when the PDF is done: `v4 kept` arrives first, then
+`v4 ready to read` with **Open**, or `v4 kept · reading copy failed` with
+**Retry**. Unchanged text disables Markdown only and offers to print the
+existing version instead. Bob Prose owns buffer saves and runs one request per
+note; after a lost result the next paint rereads history instead of guessing.
+The note's bytes never change.
+
 The card never computes counts, numbers, or stubs and never writes the vault.
 Beats row actions are the exception, as described next.
 

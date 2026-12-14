@@ -57,6 +57,21 @@ function cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list) {
       cabinetSnapshotsOpenReading(plugin, path, version, event);
     });
   }
+  try {
+    const action = cabinetSnapshotsRowAction(plugin, path, version);
+    if (action) {
+      const button = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-action", action.label);
+      button.type = "button";
+      button.setAttribute("data-snapshot-action", `${version.id}:${action.kind}`);
+      button.title = action.title;
+      button.setAttribute("aria-label", action.title);
+      button.addEventListener("click", (event) => {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        cabinetSnapshotsRunRowAction(plugin, path, version, action.kind, event);
+      });
+    }
+  } catch (_) {}
   list.appendChild(row);
   return row;
 }
@@ -77,6 +92,18 @@ function cabinetSnapshotsRender(plugin, path, container) {
   const visible = expanded ? newestFirst : newestFirst.slice(0, CABINET_SNAPSHOTS_VISIBLE_LIMIT);
   for (const version of visible) cabinetSnapshotsBuildRow(plugin, path, data, version, doc, list);
   container.appendChild(list);
+
+  const snapshotButton = cabinetSnapshotsAppendText(doc, container, "button", "bob-prose-snapshot-add", "＋ Snapshot");
+  snapshotButton.type = "button";
+  snapshotButton.setAttribute("aria-label", "Take a snapshot of this prose note");
+  snapshotButton.addEventListener("click", (event) => {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    try {
+      if (typeof plugin.openProseSnapshotSheet === "function") void plugin.openProseSnapshotSheet({ path });
+    } catch (_) {}
+  });
+  container.appendChild(snapshotButton);
 
   const olderCount = newestFirst.length - visible.length;
   if (olderCount > 0) {
@@ -134,6 +161,40 @@ function cabinetSnapshotsResetForTests(plugin = null) {
   cabinetSnapshotsExpandedNotes.clear();
   cabinetSnapshotsResetModel(plugin);
   return true;
+}
+
+function cabinetSnapshotsRowAction(plugin, path, version) {
+  try {
+    if (!version || version.text !== "kept") return null;
+    if (typeof plugin?.proseSnapshotProviderApi !== "function" || !plugin.proseSnapshotProviderApi()) return null;
+    if (version.mode === "markdown_only" && !cabinetSnapshotsReferencePath(version)) {
+      return { kind: "create-reading", label: "Create reading task", title: `Create a reading task for v${version.ordinal}` };
+    }
+    if (version.mode === "reading" && !cabinetSnapshotsReferencePath(version)) {
+      return { kind: "retry", label: "Retry", title: `Retry the reading copy for v${version.ordinal}` };
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetSnapshotsRunRowAction(plugin, path, version, kind, event = null) {
+  try {
+    if (kind === "retry" && typeof plugin.proseSnapshotSheetRetry === "function") {
+      void plugin.proseSnapshotSheetRetry(path, version.id);
+      return true;
+    }
+    if (kind === "create-reading" && typeof plugin.proseSnapshotSheetCreateReadingTask === "function") {
+      void plugin.proseSnapshotSheetCreateReadingTask(path, version.id);
+      return true;
+    }
+    if (typeof plugin.openProseSnapshotSheet === "function") {
+      void plugin.openProseSnapshotSheet({ path });
+      return true;
+    }
+  } catch (_) {}
+  return false;
 }
 
 class BobLedgerToolsCabinetSnapshotsMixin {

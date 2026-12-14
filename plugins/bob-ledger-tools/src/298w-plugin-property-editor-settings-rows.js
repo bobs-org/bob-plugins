@@ -312,6 +312,16 @@ function propertyEditorSettingsAllEntries(modal) {
     settings.push(entry);
   }
   const project = report.note_kind === "project" ? propertyEditorProjectEntries(report.contract) : [];
+  let snapshot = [];
+  try {
+    if (report.note_kind === "prose" && typeof proseSnapshotSheetPropertyRow === "function"
+      && modal && modal.filePath && typeof modal.propertyPlugin?.openProseSnapshotSheet === "function") {
+      const row = proseSnapshotSheetPropertyRow(modal.propertyPlugin, modal.filePath);
+      if (row) snapshot = [row];
+    }
+  } catch (_) {
+    snapshot = [];
+  }
   const groups = { settings, owned, "project-task": project, properties: [], card: [], identity: [], managed: [] };
   for (const sourceEntry of base) {
     let entry = sourceEntry;
@@ -329,7 +339,7 @@ function propertyEditorSettingsAllEntries(modal) {
     else if (propertyEditorRoleOf(row) === "card") groups.card.push({ ...entry, group: "card" });
     else groups.properties.push(entry);
   }
-  return [...settings, ...owned, ...project, ...groups.properties, ...groups.card, ...groups.identity, ...groups.managed];
+  return [...settings, ...snapshot, ...owned, ...project, ...groups.properties, ...groups.card, ...groups.identity, ...groups.managed];
 }
 
 function propertyEditorSettingsGroups(modal, query = "", includeCollapsed = false) {
@@ -386,6 +396,9 @@ function propertyEditorSettingsFindEntry(modal, id) {
 }
 
 function propertyEditorSettingsActionForRow(row) {
+  if (row && (row.propertyEntryType === "prose-snapshot" || row.key === "Snapshot")) {
+    return { action: "prose-snapshot", key: row.key || "Snapshot" };
+  }
   const kind = row && row.propertyEntryType;
   if (kind === "setting") return row.settingDisabled === true
     ? { action: "locked", reason: row.disabledReason || `${row.key} is disabled for this note.`, key: row.key }
@@ -771,6 +784,23 @@ Object.assign(PropertyEditorModal.prototype, {
         this.paintPropertyEditor();
       }
       return resolved;
+    }
+    if (type === "prose-snapshot" || row?.key === "Snapshot") {
+      const plugin = this.propertyPlugin;
+      const target = this.filePath;
+      try {
+        this.close?.();
+      } catch (_) {}
+      try {
+        if (plugin && typeof plugin.openProseSnapshotSheet === "function") {
+          void plugin.openProseSnapshotSheet({ path: target });
+          return { ok: true };
+        }
+      } catch (_) {}
+      this.announce = "Snapshots need an updated Bob Prose plugin.";
+      this.status = { kind: "ready", text: this.announce };
+      this.refusal = null;
+      return this.paintPropertyEditor();
     }
     if (type === "project-task" || type === "project-status") {
       const resolved = await this.propertyEditorResolveProjectTask(entry);

@@ -106,9 +106,40 @@ module.exports = class BobProjectTasksPlugin extends Plugin {
     );
   }
 
+  snapshotIsProseNote(file) {
+    try {
+      const cache = this.app && this.app.metadataCache ? this.app.metadataCache.getFileCache(file) : null;
+      const type = cache && cache.frontmatter ? cache.frontmatter.type : null;
+      const values = Array.isArray(type) ? type : [type];
+      return values.some((value) => {
+        const text = String(value || "").replace(/^\[\[/, "").replace(/\]\]$/, "").trim().toLowerCase();
+        return text === "prose" || text === "article";
+      });
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async snapshotOpenProseSheet(file) {
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const ledger = plugins && plugins["bob-ledger-tools"];
+      if (ledger && typeof ledger.openProseSnapshotSheet === "function") {
+        const result = await ledger.openProseSnapshotSheet({ path: file.path });
+        return result && result.ok === true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   async snapshotActiveNote(file, includeClosed) {
     if (!isMarkdownFile(file)) {
       return;
+    }
+
+    if (this.snapshotIsProseNote(file)) {
+      const opened = await this.snapshotOpenProseSheet(file);
+      if (opened) return;
     }
 
     if (this.snapshotCommandMode()) {

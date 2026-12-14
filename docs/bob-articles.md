@@ -9,6 +9,13 @@ typed with the legacy `[[article]]` spelling count too. Bob Prose formats each
 note's layout and section numbers with `bob prose`, gives it a reading look,
 and previews adoption before converting a note.
 
+The Snapshot sheet runs through Bob Prose's snapshot service: it saves the
+buffer, previews with `bob prose snapshot`, then writes with `-w` and the
+disk hash in `-e`. One request runs at a time per note; the `version_kept`
+stderr line fires the first toast while the render continues. When the write
+finishes, the cached plan refreshes, and a lost result rereads history instead
+of guessing.
+
 The plugin id stays `bob-articles`, as do its existing command ids, settings
 keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 
@@ -19,7 +26,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.6.3 |
+| Version | 0.6.4 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |

@@ -55,4 +55,13 @@ module.exports.helpers = {
   articleNoteStaleHintTimer,
   articleNoteStaleHintResult,
   articleIsDesktopApp,
+  proseSnapshotCleanPath,
+  proseSnapshotCleanLabel,
+  proseSnapshotLabelValid,
+  proseSnapshotPreviewArgs,
+  proseSnapshotWriteArgs,
+  proseSnapshotDecodeCliJson,
+  proseSnapshotKeptFromStderr,
+  proseSnapshotSha256Hex,
+  proseSnapshotToastForWrite,
 };

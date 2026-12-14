@@ -102,6 +102,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRecordUpdateMixin,
   BobLedgerToolsStrandedFoldsMixin,
   BobLedgerToolsBeatsSheetMixin,
+  BobLedgerToolsSnapshotSheetMixin,
   BobLedgerToolsRecordCardMixin,
   BobLedgerToolsSubscriptionSurfacesMixin,
   BobLedgerToolsAlbumSchemaCardMixin,

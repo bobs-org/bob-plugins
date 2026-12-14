@@ -1,6 +1,102 @@
+// Walk order of two queue rows, or of two notes' places: tier first,
+// then that tier's comparator from `docs/freshness.md` §4. Every arm ends
+// in path and line, so rows in different notes never tie.
+function freshnessCompareWalkOrder(left, right) {
+  const tierOrder =
+    (FRESHNESS_TIER_ORDER[left.tier] ?? 99) -
+    (FRESHNESS_TIER_ORDER[right.tier] ?? 99);
+  if (tierOrder !== 0) {
+    return tierOrder;
+  }
+  if (left.tier === "pre" || left.tier === "post") {
+    const leftIndex = left.stageIndex === null ? Number.POSITIVE_INFINITY : left.stageIndex;
+    const rightIndex = right.stageIndex === null ? Number.POSITIVE_INFINITY : right.stageIndex;
+    return leftIndex - rightIndex || freshnessComparePathLine(left, right);
+  }
+  if (left.tier === "new") {
+    return freshnessComparePathLine(left, right);
+  }
+  if (
+    left.tier === "projects" ||
+    left.tier === "pending" ||
+    left.tier === "next"
+  ) {
+    return (
+      freshnessCompareDueOn(left.dueOn, right.dueOn) ||
+      freshnessCompareCreated(left.created, right.created, false) ||
+      freshnessComparePathLine(left, right)
+    );
+  }
+  if (left.tier === "recurring") {
+    return (
+      freshnessCompareDueOn(left.dueOn, right.dueOn) ||
+      freshnessComparePathLine(left, right)
+    );
+  }
+  if (left.tier === "tickler") {
+    return (
+      freshnessCompareDueOn(left.dueOn, right.dueOn) ||
+      freshnessComparePathLine(left, right)
+    );
+  }
+  return (
+    left.interval - right.interval ||
+    freshnessCompareDueOn(left.dueOn, right.dueOn) ||
+    freshnessCompareCreated(left.created, right.created, true) ||
+    freshnessComparePathLine(left, right)
+  );
+}
+
+// The note's place in its tier: the fields `freshnessCompareWalkOrder`
+// reads outside PRE and POST, detached from the live entry.
+function freshnessNotePlaceFromEntry(entry) {
+  return Object.freeze({
+    tier: entry.tier,
+    interval: entry.interval,
+    dueOn: entry.dueOn,
+    created: entry.created,
+    path: entry.path,
+    line: entry.line,
+  });
+}
+
+// Keeps each note's rows together inside its tier (NR1–NR8). `entries`
+// arrive in comparator order, so a note's first row is its most urgent one
+// and gives the note its place; its other rows follow in their existing
+// order. PRE and POST rows stand alone: stage order wins over the note.
+//
+// `notePlaces` maps tier plus path to the place a note already took. A
+// stored place wins and is never overwritten: the walk steps from the
+// cursor's index in a rebuilt queue, so a note that moved when its most
+// urgent row was answered would drag other notes past the cursor. Without
+// the map this matches `group_by_note` in `src/native/freshness/state.rs`.
+function freshnessGroupQueueByNote(entries, notePlaces) {
+  const remembered = notePlaces instanceof Map ? notePlaces : new Map();
+  const placed = entries.map((entry) => {
+    if (entry.tier === "pre" || entry.tier === "post") {
+      return { entry, place: entry };
+    }
+    const key = `${entry.tier}\u0000${entry.path}`;
+    let place = remembered.get(key);
+    if (!place) {
+      place = freshnessNotePlaceFromEntry(entry);
+      remembered.set(key, place);
+    }
+    return { entry, place };
+  });
+  placed.sort((left, right) =>
+    left.place === right.place
+      ? 0
+      : freshnessCompareWalkOrder(left.place, right.place),
+  );
+  return placed.map((item) => item.entry);
+}
+
 // The tiered review queue PRE → NEW → PROJECTS → PENDING → NEXT →
 // RECURRING → TICKLER → ROTTEN → POST, with each tier's
-// comparator from `docs/freshness.md` §4.
+// comparator from `docs/freshness.md` §4 and each note's rows kept
+// together. `notePlaces` optionally remembers where each note walks; see
+// `freshnessGroupQueueByNote`.
 // Entries
 // carry `{ key, path, line, lineNumber, text, originalMarkdown,
 // blockId, state (null for lane rows), bucket, tier (machine),
@@ -9,7 +105,7 @@
 // tierRank, tierTotal, stage, stageIndex, stageRank, stageTotal }` with
 // 1-based `line` (Tasks' `lineNumber` is 0-based). `decide` means a
 // choice is due, not permission to execute an action.
-function freshnessQueue(rows, todayText, config, evaluatedRows) {
+function freshnessQueue(rows, todayText, config, evaluatedRows, notePlaces) {
   const list = Array.isArray(rows) ? rows : [];
   const cached = Array.isArray(evaluatedRows) ? evaluatedRows : null;
   const entries = [];
@@ -76,54 +172,11 @@ function freshnessQueue(rows, todayText, config, evaluatedRows) {
     });
   }
 
-  entries.sort((left, right) => {
-    const tierOrder =
-      (FRESHNESS_TIER_ORDER[left.tier] ?? 99) -
-      (FRESHNESS_TIER_ORDER[right.tier] ?? 99);
-    if (tierOrder !== 0) {
-      return tierOrder;
-    }
-    if (left.tier === "pre" || left.tier === "post") {
-      const leftIndex = left.stageIndex === null ? Number.POSITIVE_INFINITY : left.stageIndex;
-      const rightIndex = right.stageIndex === null ? Number.POSITIVE_INFINITY : right.stageIndex;
-      return leftIndex - rightIndex || freshnessComparePathLine(left, right);
-    }
-    if (left.tier === "new") {
-      return freshnessComparePathLine(left, right);
-    }
-    if (
-      left.tier === "projects" ||
-      left.tier === "pending" ||
-      left.tier === "next"
-    ) {
-      return (
-        freshnessCompareDueOn(left.dueOn, right.dueOn) ||
-        freshnessCompareCreated(left.created, right.created, false) ||
-        freshnessComparePathLine(left, right)
-      );
-    }
-    if (left.tier === "recurring") {
-      return (
-        freshnessCompareDueOn(left.dueOn, right.dueOn) ||
-        freshnessComparePathLine(left, right)
-      );
-    }
-    if (left.tier === "tickler") {
-      return (
-        freshnessCompareDueOn(left.dueOn, right.dueOn) ||
-        freshnessComparePathLine(left, right)
-      );
-    }
-    return (
-      left.interval - right.interval ||
-      freshnessCompareDueOn(left.dueOn, right.dueOn) ||
-      freshnessCompareCreated(left.created, right.created, true) ||
-      freshnessComparePathLine(left, right)
-    );
-  });
+  entries.sort(freshnessCompareWalkOrder);
+  const grouped = freshnessGroupQueueByNote(entries, notePlaces);
 
-  freshnessAssignQueueRanks(entries);
-  return entries;
+  freshnessAssignQueueRanks(grouped);
+  return grouped;
 }
 
 // Shared numbering pass for `freshnessQueue` and the review-answer

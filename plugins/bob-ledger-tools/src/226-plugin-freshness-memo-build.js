@@ -230,6 +230,24 @@ class BobLedgerToolsFreshnessMemoMixin {
     job.seededCache = true;
   }
 
+  // Where each note walks today (`freshnessGroupQueueByNote`). Answering a
+  // row must not move its note, so the places outlive every memo rebuild
+  // and start over only with a new day or a changed config.
+  freshnessNotePlacesFor(dateText, configKey) {
+    const held = this.freshnessNotePlaces;
+    if (
+      held &&
+      held.places instanceof Map &&
+      held.dateText === dateText &&
+      held.configKey === configKey
+    ) {
+      return held.places;
+    }
+    const places = new Map();
+    this.freshnessNotePlaces = { dateText, configKey, places };
+    return places;
+  }
+
   freshnessMemoAssemble(job) {
     const snapshot = job.inputs.snapshot;
     const dateText = job.inputs.dateText;
@@ -245,7 +263,13 @@ class BobLedgerToolsFreshnessMemoMixin {
     }
     this.freshnessIdentityFacts = identityFacts;
 
-    const queue = freshnessQueue(rows, dateText, snapshot.config, fullEvaluated);
+    const queue = freshnessQueue(
+      rows,
+      dateText,
+      snapshot.config,
+      fullEvaluated,
+      this.freshnessNotePlacesFor(dateText, job.inputs.configKey),
+    );
     const counts = freshnessCounts(rows, dateText, snapshot.config, fullEvaluated);
     const lints = freshnessCollectLints(
       rows,

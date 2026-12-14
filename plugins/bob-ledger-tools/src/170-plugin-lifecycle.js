@@ -27,6 +27,8 @@ class BobLedgerToolsPlugin extends Plugin {
     this.freshnessNoteCacheGen = 0;
     this.freshnessIdentityFacts = new Map();
     this.freshnessNoteCacheEpoch = null;
+    // Each note's place in today's walk (`{ dateText, configKey, places }`).
+    this.freshnessNotePlaces = null;
     this.blockMarksEnabled = true;
     // Freshness config snapshot cache (`{ path, statKey, checkedAt,
     // config, invalid }`): the file is stat-checked at most once per

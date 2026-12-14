@@ -406,22 +406,22 @@ Unresolved complete links show a faint hint; Enter still submits.
 
 `Ctrl+Alt+J/K` walks the tiered freshness review queue PRE → NEW → PROJECTS →
 PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST vault-wide, wrapping with
-notice. `N]s` / `N[s` jump N entries in one landing. `]s` /
+notice. Except in PRE and POST, it finishes a note's due rows before the next
+note. `N]s` / `N[s` jump N entries in one landing. `]s` /
 `[s` (and `Ctrl+Alt+J/K`) away from the current review task first return to it
 with a `Back to current review task` toast; `<C-o>` goes back, and the next
 press steps from the task. `[S` / `]S` jump to the first due task of the
-previous / next occupied review group, cycling. Both land on the
-destination group's first remaining row. Empty groups are skipped. With no
+previous / next occupied review group, cycling. With no
 origin, `]S` enters the first nonempty group and `[S` enters the last.
 `N]S` / `N[S` move N occupied groups in one landing and wrap at the occupied
-ends. Group jumps never return to the current review task. Vault mappings still
+ends. Group jumps never return to the current review task. Vault mappings
 bind `[S` / `]S` to the legacy command IDs `jump-to-first-due-task` /
 `jump-to-last-due-task`.
 Before a same-pane note switch, the plugin saves the active note and checks its
 disk text against the editor. A failed save or mismatch keeps the current note
 open. The landing warning fires only when the pane switched to the new note but
 shows the previous note's text. It stops the walk and disappears after eight
-seconds. The plugin also checks the target's disk text again after Obsidian's
+seconds. The plugin checks the target's disk text again after Obsidian's
 save debounce. A switch Obsidian opens in another tab is not checked on landing,
 for example following a link from a pinned tab. See the Bob CLI vault-git-sync
 docs under “Clobbered notes” for recovery steps.

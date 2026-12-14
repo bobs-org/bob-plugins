@@ -221,6 +221,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     }
     this.freshnessIdentityFacts = null;
     this.freshnessNoteCacheEpoch = null;
+    this.freshnessNotePlaces = null;
     if (this.freshnessFrontValues) {
       this.freshnessFrontValues.clear();
     }

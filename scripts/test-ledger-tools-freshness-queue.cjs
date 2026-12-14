@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const Module = require("node:module");
 const test = require("node:test");
 const {
   helpers,
@@ -10,6 +11,30 @@ const {
   laneRow,
   readyRow,
 } = require("./ledger-tools-harness.cjs");
+
+// Navigation's real walk planner, for the test that walks the real queue.
+const originalLoad = Module._load;
+Module._load = function loadWithObsidianStubs(request, parent, isMain) {
+  if (request === "obsidian") {
+    class EmptyClass {}
+    return {
+      MarkdownView: EmptyClass,
+      Modal: EmptyClass,
+      Notice: EmptyClass,
+      Plugin: EmptyClass,
+      parseYaml: () => ({}),
+    };
+  }
+  if (request === "@codemirror/view") {
+    return { EditorView: class EditorView {} };
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
+const {
+  helpers: navigation,
+} = require("../plugins/bob-navigation-hotkeys/main.js");
+Module._load = originalLoad;
+
 test("Q1 Bryan's example orders A, D, C, B by interval, lateness, newest created", () => {
   const d = readyRow("d.md", 1, "2026-10-07", "2026-09-01");
   d.rawLine = "- [ ] #task A [fresh:: 2026-10-07] [refresh:: 1]";
@@ -180,6 +205,178 @@ test("missing created sorts after dated peers", () => {
     orderedRotten.map((entry) => `${entry.path}:${entry.line}`),
     ["a.md:4", "a.md:3", "a.md:5"],
   );
+});
+
+// --- Note grouping (NR1–NR8, docs/freshness.md §10) -------------------------
+
+const spots = (entries) =>
+  entries.map((entry) => `${entry.path}:${entry.line}`);
+
+// The PENDING rows of NR1, all due today, in scrambled order. Each carries
+// its own text, as real rows do, so the walk can tell them apart.
+function nr1Rows() {
+  return [
+    ["c.md", 1, "2026-10-03"],
+    ["b.md", 5, "2026-10-04"],
+    ["a.md", 3, "2026-10-03"],
+    ["b.md", 1, "2026-10-02"],
+    ["a.md", 9, "2026-10-01"],
+  ].map(([path, line, created]) => {
+    const rawLine = `- [/] #task ${path} ${line} [fresh:: 2026-10-07]`;
+    return {
+      ...laneRow(path, line, "/", "2026-10-07", created),
+      rawLine,
+      originalMarkdown: rawLine,
+    };
+  });
+}
+
+const NR1_ORDER = ["a.md:9", "a.md:3", "b.md:1", "b.md:5", "c.md:1"];
+
+// Answer `a.md:9`, the row that gave its note the first place.
+function nr6Rows() {
+  return nr1Rows().filter((row) => `${row.path}:${row.line}` !== "a.md:9");
+}
+
+test("NR1 a note's rows walk together from its most urgent row", () => {
+  const ordered = freshnessQueue(nr1Rows(), D, CFG);
+  assert.deepEqual(spots(ordered), NR1_ORDER);
+  assert.deepEqual(ordered.map((entry) => entry.rank), [1, 2, 3, 4, 5]);
+  assert.deepEqual(ordered.map((entry) => entry.tierRank), [1, 2, 3, 4, 5]);
+});
+
+test("NR2 a note is never carried across a tier boundary", () => {
+  const rows = [laneRow("a.md", 20, "*", "2026-10-07", "2026-09-01"), ...nr1Rows()];
+  const ordered = freshnessQueue(rows, D, CFG);
+  assert.deepEqual(spots(ordered), [...NR1_ORDER, "a.md:20"]);
+  assert.deepEqual(
+    ordered.map((entry) => entry.tier),
+    ["pending", "pending", "pending", "pending", "pending", "next"],
+  );
+});
+
+test("NR3 a short interval pulls its whole note forward in ROTTEN", () => {
+  const d1 = readyRow("d.md", 1, "2026-10-07", null);
+  d1.rawLine = "- [ ] #task Walk [fresh:: 2026-10-07] [refresh:: 1]";
+  const c2 = readyRow("c.md", 2, "2026-09-28", null);
+  const d5 = readyRow("d.md", 5, "2026-09-30", null);
+  const ordered = freshnessQueue([c2, d5, d1], D, CFG);
+  assert.deepEqual(spots(ordered), ["d.md:1", "d.md:5", "c.md:2"]);
+  assert.ok(ordered.every((entry) => entry.tier === "rotten"));
+});
+
+test("NR4 TICKLER and RECURRING group by note", () => {
+  const rows = [
+    ["a.md", 4, "2026-10-08"],
+    ["b.md", 1, "2026-10-07"],
+    ["a.md", 1, "2026-10-06"],
+  ];
+  const tickler = rows.map(([path, line, scheduled]) => ({
+    ...readyRow(path, line, "2026-10-05", null),
+    scheduled,
+  }));
+  const recurring = rows.map(([path, line, scheduled]) => ({
+    ...readyRow(path, line, null, null),
+    recurring: true,
+    scheduled,
+  }));
+  for (const [tier, list] of Object.entries({ tickler, recurring })) {
+    const ordered = freshnessQueue(list, D, CFG);
+    assert.deepEqual(spots(ordered), ["a.md:1", "a.md:4", "b.md:1"], tier);
+    assert.ok(ordered.every((entry) => entry.tier === tier), tier);
+  }
+});
+
+test("NR5 PRE keeps stage order, with or without remembered places", () => {
+  const config = { ...CFG, preStages: ["terminal", "browser"], postStages: [] };
+  const chore = (path, line, stage) =>
+    sRow({
+      path,
+      line,
+      checklist: "pre",
+      tags: ["#task", "#gtd", "#pre", `#${stage}`],
+      rawLine: `- [ ] #task #gtd #pre #${stage} Chore`,
+    });
+  const rows = [
+    chore("b.md", 1, "browser"),
+    chore("a.md", 1, "browser"),
+    chore("b.md", 9, "terminal"),
+  ];
+  const places = new Map();
+  for (const notePlaces of [undefined, places]) {
+    const ordered = freshnessQueue(rows, D, config, null, notePlaces);
+    assert.deepEqual(spots(ordered), ["b.md:9", "a.md:1", "b.md:1"]);
+    assert.deepEqual(
+      ordered.map((entry) => `${entry.tier} ${entry.stage}`),
+      ["pre terminal", "pre browser", "pre browser"],
+    );
+  }
+  assert.equal(places.size, 0, "a checklist row never takes a note's place");
+});
+
+test("NR6 answering a note's most urgent row does not move the note", () => {
+  const places = new Map();
+  assert.deepEqual(
+    spots(freshnessQueue(nr1Rows(), D, CFG, null, places)),
+    NR1_ORDER,
+  );
+  assert.deepEqual(
+    spots(freshnessQueue(nr6Rows(), D, CFG, null, places)),
+    ["a.md:3", "b.md:1", "b.md:5", "c.md:1"],
+  );
+  assert.deepEqual(
+    spots(freshnessQueue(nr6Rows(), D, CFG)),
+    ["b.md:1", "b.md:5", "a.md:3", "c.md:1"],
+    "a fresh build recomputes the places",
+  );
+});
+
+test("NR7 an arrival leads its note without moving it", () => {
+  const places = new Map();
+  freshnessQueue(nr1Rows(), D, CFG, null, places);
+  freshnessQueue(nr6Rows(), D, CFG, null, places);
+  const arrived = [...nr6Rows(), laneRow("c.md", 9, "/", null, "2026-10-08")];
+  assert.deepEqual(
+    spots(freshnessQueue(arrived, D, CFG, null, places)),
+    ["a.md:3", "b.md:1", "b.md:5", "c.md:9", "c.md:1"],
+  );
+});
+
+test("answering every row from the cursor visits each once, with no wrap", () => {
+  const places = new Map();
+  let rows = nr1Rows();
+  let queue = freshnessQueue(rows, D, CFG, null, places);
+  let cursor = null;
+  let anchor = null;
+  const visited = [];
+  const step = () =>
+    navigation.planReviewJump(queue, {
+      direction: 1,
+      cursor,
+      anchor,
+      todayText: D,
+    });
+  while (rows.length > 0) {
+    const plan = step();
+    assert.equal(plan.kind, "jump");
+    assert.equal(plan.wrapped, false, `no wrap after ${visited.join(", ")}`);
+    const { entry } = plan;
+    visited.push(`${entry.path}:${entry.line}`);
+    // The answer stamps the row: it leaves the queue and the cursor stays
+    // on the rewritten line.
+    anchor = navigation.buildReviewAnchor(queue, [entry.key], plan.rank, D);
+    cursor = {
+      path: entry.path,
+      line: entry.line,
+      text: entry.originalMarkdown.replace("2026-10-07", D),
+    };
+    rows = rows.filter(
+      (row) => row.path !== entry.path || row.line !== entry.line,
+    );
+    queue = freshnessQueue(rows, D, CFG, null, places);
+  }
+  assert.deepEqual(visited, NR1_ORDER);
+  assert.equal(step().kind, "empty");
 });
 
 test("B1 upkeep counts outside the lanes", () => {

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.30 |
+| Version | 1.187.31 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -504,19 +504,20 @@ chips, plus queue, counts, lints, and status bar. `freshness.decay` carries
 per-rung allowances (`pending_keeps` for WIP, `next_keeps` for Next,
 `ready_keeps` for Ready and every P-level, each 0–999 or `false`, resolved
 against the `keeps` fallback), and `decide` is true on due PENDING and NEXT rows
-at their rung limit and due Ready rows, so those rows join the
+at their rung limit and due Ready rows, so they join the
 `counts().decide` "need a decision" total. Folded keep pips always render; the
 leaf plus `Alt+F to decide` needs the navigation decay-card capability with
 decay on. Due lane rows show the leaf only with navigation's rung-aware card
-(capability 3+); older cards keep counting pips with counting-only wording. READY counts gate on the read-time bucket, keeping NEW
+(capability 3+); older cards keep counting-only pips. READY counts gate on the read-time bucket, keeping NEW
 and ROTTEN review out.
 
-PRE/POST sort by stage. Namespace v14 exposes `checklistStages`, stage
+PRE/POST sort by stage; other groups keep a note's rows together, in place for
+the day. Namespace v14 exposes `checklistStages`, stage
 fields, and normalized lists through `config()`. Staged POST says
 `Ctrl+Enter done · ]s skip`; unstaged says
 `Ctrl+Enter done · closes the review`.
 
-Other plugins never place `fresh` stamps; they call the shared stamper instead. `keepLine` is the sole increment helper
+Other plugins never place `fresh` stamps; they call the shared stamper. `keepLine` alone increments
 (a counted keep stamps and increments once, saturating at 999, requiring valid
 prior `fresh` before today; uncounted keeps preserve), and every generic stamper
 clears `keeps`.
@@ -532,9 +533,9 @@ footer: a gold bulb pill counting what a default `bob gkeep pull` would take,
 a chevron connector, and an inbox-tray count of open top-level tasks in the
 inbox tree (`inbox.md` and every area note below it via `parent`, e.g.
 `mac_inbox.md` and `gkeep_inbox.md`; project and untyped notes do not count).
-The Keep segment follows bob's Keep indicator rule and is pinned to the
-K1–K14 vectors in bob-cli `docs/gkeep.md`.
-Segments appear only while above zero; the item disappears when both are zero.
+The Keep segment follows bob's Keep indicator rule, pinned to the K1–K14
+vectors in bob-cli `docs/gkeep.md`.
+Segments, and the item itself, appear only while above zero.
 The bulb is gold when fresh, dashed when last-known; it hides when its count
 is unknown or Keep is unverified. After sign-in expires, a dashed
 `lightbulb-off` pill still shows; the item also hides while unconfigured or

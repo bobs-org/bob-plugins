@@ -518,6 +518,100 @@ test("a write stream publishes by the staleness deadline", () => {
   });
 });
 
+// NR6 and NR8 (docs/freshness.md §10) through both production builds: the
+// synchronous ensure and the sliced background build.
+for (const build of ["ensure", "background"]) {
+  test(`a note keeps its place until the day or config changes (${build})`, () => {
+    withMissingConfig(() => {
+      const pending = (path, line, createdDate) =>
+        makeFreshnessTask({
+          path,
+          lineNumber: line - 1,
+          status: { type: "IN_PROGRESS", name: "Pending", symbol: "/" },
+          createdDate,
+          originalMarkdown: `- [/] #task ${path} ${line} [fresh:: 2026-10-07]`,
+        });
+      const a9 = pending("notes/a.md", 9, "2026-10-01");
+      const tasks = [
+        pending("notes/c.md", 1, "2026-10-03"),
+        pending("notes/b.md", 5, "2026-10-04"),
+        pending("notes/a.md", 3, "2026-10-03"),
+        pending("notes/b.md", 1, "2026-10-02"),
+        a9,
+      ];
+      const start = (extras) => {
+        const { plugin, timers } = loadSlicedPlugin(tasks, extras);
+        const order = () => {
+          if (build === "ensure") {
+            plugin.freshnessEnsureMemo(NOW);
+          } else {
+            assert.equal(plugin.freshnessRequestBackgroundMemo(), true);
+            pumpSlices(plugin, timers);
+          }
+          assert.equal(plugin.freshnessSliceJob, null);
+          return plugin.freshnessMemo.queue.map(
+            (entry) => `${entry.path.slice("notes/".length)}:${entry.line}`,
+          );
+        };
+        return { plugin, order };
+      };
+      const extras = {};
+      const { plugin, order } = start(extras);
+      try {
+        assert.deepEqual(
+          order(),
+          ["a.md:9", "a.md:3", "b.md:1", "b.md:5", "c.md:1"],
+        );
+
+        // NR6: answering a9 leaves a.md first.
+        a9.originalMarkdown = a9.originalMarkdown.replace("2026-10-07", D);
+        plugin.freshnessTasksGen += 1;
+        assert.deepEqual(order(), ["a.md:3", "b.md:1", "b.md:5", "c.md:1"]);
+
+        // NR8: a config change starts the places over.
+        const snapshot = plugin.freshnessConfigSnapshot(NOW);
+        plugin.freshnessConfigSnapshot = () => ({
+          ...snapshot,
+          config: { ...snapshot.config, rottenDailyBudget: 3 },
+        });
+        const afterConfig = order();
+        assert.deepEqual(
+          afterConfig,
+          ["b.md:1", "b.md:5", "a.md:3", "c.md:1"],
+        );
+        const cold = start();
+        try {
+          assert.deepEqual(cold.order(), afterConfig);
+        } finally {
+          cold.plugin.onunload();
+        }
+
+        // NR8: so does a new day. Answering b.md:1 first gives the
+        // remembered and the fresh order something to disagree about.
+        const b1 = tasks[3];
+        b1.originalMarkdown = b1.originalMarkdown.replace("2026-10-07", D);
+        plugin.freshnessTasksGen += 1;
+        assert.deepEqual(order(), ["b.md:5", "a.md:3", "c.md:1"]);
+        extras.todayText = "2026-10-09";
+        const nextDay = order();
+        assert.deepEqual(
+          nextDay,
+          ["a.md:3", "a.md:9", "c.md:1", "b.md:5", "b.md:1"],
+        );
+        const coldNextDay = start({ todayText: "2026-10-09" });
+        try {
+          assert.deepEqual(coldNextDay.order(), nextDay);
+        } finally {
+          coldNextDay.plugin.onunload();
+        }
+      } finally {
+        plugin.onunload();
+      }
+      assert.equal(plugin.freshnessNotePlaces, null, "unload forgets the places");
+    });
+  });
+}
+
 test("unload clears the coalesced announce timer", () => {
   withMissingConfig(() => {
     const tasks = noteTasks(3, 2);

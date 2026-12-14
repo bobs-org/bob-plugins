@@ -5,6 +5,7 @@ const RECORD_UPDATE_SCHEMA_VERSION = 1;
 const RECORD_UPDATE_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const RECORD_UPDATE_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
 const RECORD_UPDATE_PREVIEW_DEBOUNCE_MS = 250;
+const RECORD_UPDATE_BATCH_PREFIX = "record_batch_v1:";
 
 function recordJsonObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -20,12 +21,40 @@ function recordShowArgs(typeId, stem) {
 
 function recordUpdateArgs(typeId, stem, options = {}) {
   const opts = recordJsonObject(options) ? options : {};
-  const args = ["records", "update", String(typeId), String(stem), "-f", "json", "-i", "-"];
+  const args = ["records", "update", String(typeId)];
+  if (String(stem || "").trim()) args.push(String(stem));
+  args.push("-f", "json", "-i", "-");
   if (opts.dryRun === true) args.push("-d");
   return args;
 }
 
+function recordUpdateBatchDescriptor(envelope) {
+  if (!recordJsonObject(envelope) || !recordJsonObject(envelope.expect_records)) return null;
+  const descriptor = { ...envelope };
+  delete descriptor.ops;
+  delete descriptor.schema_version;
+  return { schema_version: RECORD_UPDATE_SCHEMA_VERSION, ...descriptor };
+}
+
+function recordUpdateBatchExpect(envelope) {
+  const descriptor = recordUpdateBatchDescriptor(envelope);
+  return descriptor ? `${RECORD_UPDATE_BATCH_PREFIX}${JSON.stringify(descriptor)}` : "";
+}
+
+function recordUpdateBatchDescriptorFromExpect(expect) {
+  const value = String(expect || "");
+  if (!value.startsWith(RECORD_UPDATE_BATCH_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(value.slice(RECORD_UPDATE_BATCH_PREFIX.length));
+    return recordJsonObject(parsed) && recordJsonObject(parsed.expect_records) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordUpdateEnvelope(expect, ops) {
+  const batch = recordUpdateBatchDescriptorFromExpect(expect);
+  if (batch) return { ...batch, ops: Array.isArray(ops) ? ops : [] };
   return {
     schema_version: RECORD_UPDATE_SCHEMA_VERSION,
     expect: String(expect || ""),
@@ -46,7 +75,9 @@ function recordUpdateErrorShape(error) {
   if (!recordJsonObject(error)) return false;
   if (typeof error.code !== "string" || !error.code) return false;
   if (typeof error.message !== "string") return false;
-  return recordUpdateNullableString(error.hint) && recordUpdateNullableString(error.field);
+  if (!recordUpdateNullableString(error.hint) || !recordUpdateNullableString(error.field)) return false;
+  if (error.affected !== undefined && error.affected !== null && !Array.isArray(error.affected)) return false;
+  return true;
 }
 
 function recordShowRecordShape(record) {
@@ -67,11 +98,15 @@ function recordUpdateReportShape(body) {
   if (body.command !== "update" || typeof body.ok !== "boolean") return false;
   if (typeof body.dry_run !== "boolean") return false;
   if (!Array.isArray(body.changed)) return false;
-  if (typeof body.stem !== "string" || typeof body.path !== "string") return false;
-  if (typeof body.fingerprint_before !== "string" || typeof body.fingerprint_after !== "string") return false;
+  const nullableText = (value) => value === null || typeof value === "string";
+  if (!nullableText(body.stem) || !nullableText(body.path)) return false;
+  if (!nullableText(body.fingerprint_before) || !nullableText(body.fingerprint_after)) return false;
   if (typeof body.consequence !== "string") return false;
   if (!Array.isArray(body.inverse_ops) || !Array.isArray(body.properties) || !Array.isArray(body.changes)) return false;
   if (body.record !== undefined && body.record !== null && !recordShowRecordShape(body.record)) return false;
+  if (body.records !== undefined && (!Array.isArray(body.records) || !body.records.every(recordJsonObject))) return false;
+  if (body.stale_records !== undefined && !Array.isArray(body.stale_records)) return false;
+  if (body.inverse !== undefined && body.inverse !== null && !recordJsonObject(body.inverse)) return false;
   return recordUpdateErrorShape(body.error);
 }
 
@@ -229,6 +264,18 @@ class BobLedgerToolsRecordUpdateMixin {
     }
   }
 
+  recordUpdateRememberBatchUndo(path, envelope) {
+    try {
+      const key = typeof albumReportPath === "function" ? albumReportPath(path) : String(path || "");
+      if (!key || !recordJsonObject(envelope) || !recordJsonObject(envelope.expect_records) || !Array.isArray(envelope.ops)) return null;
+      const record = { batchEnvelope: JSON.parse(JSON.stringify(envelope)) };
+      this.recordUpdateUndoStore().set(key, record);
+      return record;
+    } catch (_) {
+      return null;
+    }
+  }
+
   recordUpdateLastUndo(path) {
     try {
       const key = typeof albumReportPath === "function" ? albumReportPath(path) : String(path || "");
@@ -245,6 +292,17 @@ class BobLedgerToolsRecordUpdateMixin {
         : null;
       return typeof recordSheetHasValuesCapability === "function"
         && recordSheetHasValuesCapability(report);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  apiRecordBatchUpdateCapable() {
+    try {
+      const report = typeof this.albumReportState === "function"
+        ? this.albumReportState()?.report
+        : null;
+      return Array.isArray(report?.capabilities) && report.capabilities.includes("record_batch_v1");
     } catch (_) {
       return false;
     }

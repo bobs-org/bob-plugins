@@ -96048,7 +96048,9 @@ function guardedUpdateReportLockBusy(report) {
 function guardedUpdateReportChanged(report) {
   if (!guardedUpdateJsonObject(report)) return false;
   if (report.changed === true) return true;
-  return Array.isArray(report.changed) && report.changed.length > 0;
+  if (Array.isArray(report.changed) && report.changed.length > 0) return true;
+  return Array.isArray(report.records) && report.records.some((record) =>
+    guardedUpdateJsonObject(record) && Array.isArray(record.changed) && record.changed.length > 0);
 }
 
 function guardedUpdateAfterFingerprint(report, fallback) {
@@ -158979,7 +158981,7 @@ function beatsHeadingWords(value) {
     .trim();
 }
 
-function beatsDecodeRow(raw) {
+function beatsDecodeRow(raw, context = {}) {
   if (!beatsObject(raw) || typeof raw.stem !== "string" || !raw.stem
     || typeof raw.path !== "string" || !raw.path || typeof raw.title !== "string"
     || !["status", "role", "cue", "lead", "fingerprint"].every((key) => beatsNullableString(raw[key]))) {
@@ -158993,13 +158995,16 @@ function beatsDecodeRow(raw) {
     role: raw.role === "anchor" || raw.role === "fold" ? raw.role : null,
     cue: beatsText(raw.cue),
     lead: beatsText(raw.lead),
+    section: typeof raw.section === "string" ? raw.section : (context.section ?? null),
+    host: typeof raw.host === "string" ? raw.host : (context.host ?? null),
+    order: typeof raw.order === "number" && Number.isFinite(raw.order) ? raw.order : null,
     fingerprint: raw.fingerprint || "",
   };
 }
 
-function beatsDecodeRows(raw) {
+function beatsDecodeRows(raw, context = {}) {
   if (!Array.isArray(raw)) throw new Error("malformed beat list");
-  return raw.map(beatsDecodeRow);
+  return raw.map((row) => beatsDecodeRow(row, context));
 }
 
 function beatsDecodeSection(raw) {
@@ -159018,10 +159023,12 @@ function beatsDecodeSection(raw) {
   };
   const beats = [];
   for (const anchor of raw.anchors) {
-    beats.push({ ...beatsDecodeRow(anchor), nested: false });
-    for (const fold of beatsDecodeRows(anchor.folds)) beats.push({ ...fold, nested: true });
+    const folds = beatsDecodeRows(anchor.folds, { section: raw.value, host: anchor.stem })
+      .map((fold) => ({ ...fold, nested: true }));
+    beats.push({ ...beatsDecodeRow(anchor, { section: raw.value }), nested: false, carries: folds });
+    beats.push(...folds);
   }
-  for (const loose of beatsDecodeRows(raw.loose)) beats.push({ ...loose, nested: false });
+  for (const loose of beatsDecodeRows(raw.loose, { section: raw.value })) beats.push({ ...loose, nested: false, carries: [] });
   return {
     value: raw.value,
     // A section reads as it does in the post, number included.
@@ -159059,7 +159066,7 @@ function beatsDecodePlan(album) {
       || !beatsObject(raw.counts) || !albumJsonCount(raw.counts.placed) || !albumJsonCount(raw.counts.active)
       || !Array.isArray(raw.sections) || !beatsObject(raw.parked) || !Array.isArray(raw.attention)) return null;
     const sections = raw.sections.map(beatsDecodeSection);
-    const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false }));
+  const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false, carries: [] }));
     const parked = {};
     for (const key of BEATS_PARKED) parked[key] = beatsDecodeRows(raw.parked[key]);
     const byStem = new Map();
@@ -159753,29 +159760,62 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
   state.notice = null;
   cabinetBeatsRepaint(plugin, path);
 
-  const result = await cabinetBeatsWrite(plugin, path, {
+  let result = await cabinetBeatsWrite(plugin, path, {
     album: plan.album, stem: beat.stem, recordPath: beat.path, expect, ops: gesture.ops,
   });
+  const affected = Array.isArray(result?.affected)
+    ? result.affected
+    : (Array.isArray(result?.report?.error?.affected) ? result.report.error.affected : []);
+  let resolvedStranded = false;
+  if (result?.ok === false && result.code === "prose_anchor_has_folds" && affected.length
+      && typeof plugin.openStrandedFoldsSheet === "function") {
+    const envelope = await plugin.openStrandedFoldsSheet({
+      type: plan.album.stem,
+      albumStem: plan.album.stem,
+      albumPath: plan.album.path,
+      plan,
+      affected,
+      primary: { stem: beat.stem, expect, ops: gesture.ops },
+    });
+    if (envelope) {
+      const paths = [beat.path, ...affected.map((row) => row.path)].filter(Boolean);
+      result = await plugin.recordRunBatchEnvelope?.(envelope, {
+        type: plan.album.stem,
+        recordPath: beat.path,
+        albumPath: plan.album.path,
+        savePaths: paths,
+      }) || result;
+      resolvedStranded = result?.ok === true;
+    }
+  }
   // The plugin unloaded, or the note went away, while bob was writing.
   if (cabinetBeatsStates.get(path) !== state) return result;
   state.busy = false;
   state.notice = null;
   if (result.ok === true) {
     const report = result.report || {};
-    if (result.changed === true && report.fingerprint_after) {
-      entry.after = report.fingerprint_after;
+    const primaryAfter = report.fingerprint_after
+      || report.records?.find?.((row) => row?.stem === beat.stem)?.fingerprint_after
+      || "";
+    if (result.changed === true && primaryAfter) {
+      entry.after = primaryAfter;
       entry.seen.add(entry.after);
-      state.undo = gesture.undoes ? null : {
-        stem: beat.stem, ops: report.inverse_ops, expect: entry.after, status: previous?.status || beat.status,
-      };
+      state.undo = gesture.undoes ? null : (resolvedStranded && report.inverse
+        ? { batchEnvelope: report.inverse }
+        : { stem: beat.stem, ops: report.inverse_ops, expect: entry.after, status: previous?.status || beat.status });
     } else {
       // The record already said so; only the report is behind.
       state.overlay.delete(beat.stem);
       state.undo = null;
       plugin.apiAlbumInvalidate?.("beats-unchanged");
     }
-    const done = gesture.undoes ? `Put “${beat.title}” back` : CABINET_BEATS_DONE[gesture.status](beat.title);
-    const undoable = Array.isArray(state.undo?.ops) && state.undo.ops.length > 0;
+    const done = gesture.undoes ? `Put “${beat.title}” back`
+      : resolvedStranded ? `${CABINET_BEATS_DONE[gesture.status](beat.title)} · kept its folds in the draft`
+        : CABINET_BEATS_DONE[gesture.status](beat.title);
+    const undoable = Boolean(
+      (Array.isArray(state.undo?.ops) && state.undo.ops.length > 0)
+      || (state.undo?.batchEnvelope && Array.isArray(state.undo.batchEnvelope.ops)),
+    );
     state.notice = {
       text: result.syncWarning ? `${done}. ${result.syncWarning.message}` : done,
       ...(undoable ? { action: "Undo", actionKey: "undo" } : {}),
@@ -159805,6 +159845,34 @@ function cabinetBeatsSetStatus(plugin, path, beat, status) {
 function cabinetBeatsUndo(plugin, path) {
   const undo = cabinetBeatsState(path).undo;
   if (!undo) return Promise.resolve(null);
+  if (undo.batchEnvelope) {
+    const plan = beatsPlanForNote(plugin, path);
+    const state = cabinetBeatsState(path);
+    if (!plan || state.busy) return Promise.resolve(null);
+    state.busy = true;
+    state.notice = { text: "Undoing the beat and fold changes…" };
+    cabinetBeatsRepaint(plugin, path);
+    const savePaths = Object.keys(undo.batchEnvelope.expect_records || {})
+      .map((stem) => plan.byStem.get(stem)?.path)
+      .filter(Boolean);
+    return plugin.recordRunBatchEnvelope?.(undo.batchEnvelope, {
+      type: plan.album.stem,
+      recordPath: plan.album.path,
+      albumPath: plan.album.path,
+      savePaths,
+    }).then((result) => {
+      state.busy = false;
+      if (result?.ok === true && result.changed === true) {
+        state.undo = result.report?.inverse ? { batchEnvelope: result.report.inverse } : null;
+        state.notice = { text: "Undid the beat and fold changes", ...(state.undo ? { action: "Undo", actionKey: "undo" } : {}) };
+        plugin.apiAlbumInvalidate?.("beats-batch-undo");
+      } else {
+        state.notice = { text: result?.message || "The beat changes could not be undone." };
+      }
+      cabinetBeatsRepaint(plugin, path);
+      return result;
+    }) || Promise.resolve(null);
+  }
   return cabinetBeatsGesture(plugin, path, { ...undo, undoes: true });
 }
 
@@ -180227,6 +180295,7 @@ const RECORD_UPDATE_SCHEMA_VERSION = 1;
 const RECORD_UPDATE_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const RECORD_UPDATE_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
 const RECORD_UPDATE_PREVIEW_DEBOUNCE_MS = 250;
+const RECORD_UPDATE_BATCH_PREFIX = "record_batch_v1:";
 
 function recordJsonObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -180242,12 +180311,40 @@ function recordShowArgs(typeId, stem) {
 
 function recordUpdateArgs(typeId, stem, options = {}) {
   const opts = recordJsonObject(options) ? options : {};
-  const args = ["records", "update", String(typeId), String(stem), "-f", "json", "-i", "-"];
+  const args = ["records", "update", String(typeId)];
+  if (String(stem || "").trim()) args.push(String(stem));
+  args.push("-f", "json", "-i", "-");
   if (opts.dryRun === true) args.push("-d");
   return args;
 }
 
+function recordUpdateBatchDescriptor(envelope) {
+  if (!recordJsonObject(envelope) || !recordJsonObject(envelope.expect_records)) return null;
+  const descriptor = { ...envelope };
+  delete descriptor.ops;
+  delete descriptor.schema_version;
+  return { schema_version: RECORD_UPDATE_SCHEMA_VERSION, ...descriptor };
+}
+
+function recordUpdateBatchExpect(envelope) {
+  const descriptor = recordUpdateBatchDescriptor(envelope);
+  return descriptor ? `${RECORD_UPDATE_BATCH_PREFIX}${JSON.stringify(descriptor)}` : "";
+}
+
+function recordUpdateBatchDescriptorFromExpect(expect) {
+  const value = String(expect || "");
+  if (!value.startsWith(RECORD_UPDATE_BATCH_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(value.slice(RECORD_UPDATE_BATCH_PREFIX.length));
+    return recordJsonObject(parsed) && recordJsonObject(parsed.expect_records) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function recordUpdateEnvelope(expect, ops) {
+  const batch = recordUpdateBatchDescriptorFromExpect(expect);
+  if (batch) return { ...batch, ops: Array.isArray(ops) ? ops : [] };
   return {
     schema_version: RECORD_UPDATE_SCHEMA_VERSION,
     expect: String(expect || ""),
@@ -180268,7 +180365,9 @@ function recordUpdateErrorShape(error) {
   if (!recordJsonObject(error)) return false;
   if (typeof error.code !== "string" || !error.code) return false;
   if (typeof error.message !== "string") return false;
-  return recordUpdateNullableString(error.hint) && recordUpdateNullableString(error.field);
+  if (!recordUpdateNullableString(error.hint) || !recordUpdateNullableString(error.field)) return false;
+  if (error.affected !== undefined && error.affected !== null && !Array.isArray(error.affected)) return false;
+  return true;
 }
 
 function recordShowRecordShape(record) {
@@ -180289,11 +180388,15 @@ function recordUpdateReportShape(body) {
   if (body.command !== "update" || typeof body.ok !== "boolean") return false;
   if (typeof body.dry_run !== "boolean") return false;
   if (!Array.isArray(body.changed)) return false;
-  if (typeof body.stem !== "string" || typeof body.path !== "string") return false;
-  if (typeof body.fingerprint_before !== "string" || typeof body.fingerprint_after !== "string") return false;
+  const nullableText = (value) => value === null || typeof value === "string";
+  if (!nullableText(body.stem) || !nullableText(body.path)) return false;
+  if (!nullableText(body.fingerprint_before) || !nullableText(body.fingerprint_after)) return false;
   if (typeof body.consequence !== "string") return false;
   if (!Array.isArray(body.inverse_ops) || !Array.isArray(body.properties) || !Array.isArray(body.changes)) return false;
   if (body.record !== undefined && body.record !== null && !recordShowRecordShape(body.record)) return false;
+  if (body.records !== undefined && (!Array.isArray(body.records) || !body.records.every(recordJsonObject))) return false;
+  if (body.stale_records !== undefined && !Array.isArray(body.stale_records)) return false;
+  if (body.inverse !== undefined && body.inverse !== null && !recordJsonObject(body.inverse)) return false;
   return recordUpdateErrorShape(body.error);
 }
 
@@ -180451,6 +180554,18 @@ class BobLedgerToolsRecordUpdateMixin {
     }
   }
 
+  recordUpdateRememberBatchUndo(path, envelope) {
+    try {
+      const key = typeof albumReportPath === "function" ? albumReportPath(path) : String(path || "");
+      if (!key || !recordJsonObject(envelope) || !recordJsonObject(envelope.expect_records) || !Array.isArray(envelope.ops)) return null;
+      const record = { batchEnvelope: JSON.parse(JSON.stringify(envelope)) };
+      this.recordUpdateUndoStore().set(key, record);
+      return record;
+    } catch (_) {
+      return null;
+    }
+  }
+
   recordUpdateLastUndo(path) {
     try {
       const key = typeof albumReportPath === "function" ? albumReportPath(path) : String(path || "");
@@ -180467,6 +180582,17 @@ class BobLedgerToolsRecordUpdateMixin {
         : null;
       return typeof recordSheetHasValuesCapability === "function"
         && recordSheetHasValuesCapability(report);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  apiRecordBatchUpdateCapable() {
+    try {
+      const report = typeof this.albumReportState === "function"
+        ? this.albumReportState()?.report
+        : null;
+      return Array.isArray(report?.capabilities) && report.capabilities.includes("record_batch_v1");
     } catch (_) {
       return false;
     }
@@ -180622,10 +180748,13 @@ function createRecordUpdateSession(init = {}, deps = {}) {
     : String(init.albumPath || "");
   const typeId = String(init.type || init.recordType || "");
   const stem = String(init.stem || "");
+  const savePaths = Array.from(new Set([recordPath, albumPath, ...(init.savePaths || [])]
+    .map((path) => typeof albumReportPath === "function" ? albumReportPath(path) : String(path || ""))
+    .filter(Boolean)));
   const inner = createGuardedUpdateSession({
     identity: recordPath || `${typeId}:${stem}`,
     ownPath: recordPath,
-    savePaths: [recordPath, albumPath].filter(Boolean),
+    savePaths,
     allowDirectApply: true,
     expect: init.expect,
     undo: init.undo,
@@ -180714,6 +180843,9 @@ function recordUpdateServiceDeps(plugin, options = {}) {
   const albumPath = typeof albumReportPath === "function"
     ? albumReportPath(options.albumPath || "")
     : String(options.albumPath || "");
+  const savePaths = Array.from(new Set([recordPath, albumPath, ...(options.savePaths || [])]
+    .map((path) => typeof albumReportPath === "function" ? albumReportPath(path) : String(path || ""))
+    .filter(Boolean)));
   const saveEditors = options.saveEditors || ((paths) =>
     typeof albumSchemaSaveOpenEditors === "function"
       ? albumSchemaSaveOpenEditors(plugin, paths)
@@ -180727,13 +180859,13 @@ function recordUpdateServiceDeps(plugin, options = {}) {
     spawnApply: (_identity, envelopeText, applyOptions) =>
       plugin.apiRecordUpdateApply(typeId, stem, envelopeText, {
         ...applyOptions,
-        ownPaths: [recordPath, albumPath].filter(Boolean),
+        ownPaths: savePaths,
       }),
     spawnVaultSync: () =>
       typeof plugin.apiAlbumVaultSyncRetry === "function"
         ? plugin.apiAlbumVaultSyncRetry()
         : Promise.resolve({ ok: false, code: "sync-unsupported", message: "Sync retry is unavailable here." }),
-    saveEditors,
+    saveEditors: (paths) => saveEditors(Array.from(new Set([...(paths || []), ...savePaths]))),
     getGeneration: () => {
       try {
         if (plugin && Number.isInteger(plugin.albumVaultGeneration)) return plugin.albumVaultGeneration;
@@ -180745,6 +180877,9 @@ function recordUpdateServiceDeps(plugin, options = {}) {
     onApplied: (result) => {
       const report = result && result.report;
       if (!report) return;
+      if (recordJsonObject(report.inverse) && typeof plugin.recordUpdateRememberBatchUndo === "function") {
+        plugin.recordUpdateRememberBatchUndo(recordPath, report.inverse);
+      }
       plugin.recordUpdateRememberUndo(
         recordPath,
         report.inverse_ops,
@@ -180755,6 +180890,48 @@ function recordUpdateServiceDeps(plugin, options = {}) {
       }
     },
   };
+}
+
+// Run a fully chosen stranded-fold resolution through the same guarded
+// writer, saving each open record and the album before Bob applies its one
+// all-or-nothing `expect_records` envelope.
+async function recordUpdateApplyBatch(plugin, options = {}) {
+  const envelope = recordJsonObject(options.envelope) ? options.envelope : null;
+  if (!envelope || !recordJsonObject(envelope.expect_records) || !Array.isArray(envelope.ops) || !envelope.ops.length) {
+    return { ok: false, code: "bad-batch", message: "The beat resolution is incomplete." };
+  }
+  const typeId = String(options.type || "");
+  const recordPath = typeof albumReportPath === "function"
+    ? albumReportPath(options.recordPath || "")
+    : String(options.recordPath || "");
+  const albumPath = typeof albumReportPath === "function"
+    ? albumReportPath(options.albumPath || "")
+    : String(options.albumPath || "");
+  const savePaths = Array.from(new Set([recordPath, albumPath, ...(options.savePaths || [])]
+    .map((path) => typeof albumReportPath === "function" ? albumReportPath(path) : String(path || ""))
+    .filter(Boolean)));
+  const session = createRecordUpdateSession({
+    recordPath,
+    albumPath,
+    type: typeId,
+    stem: "",
+    expect: recordUpdateBatchExpect(envelope),
+    savePaths,
+  }, recordUpdateServiceDeps(plugin, {
+    type: typeId,
+    stem: "",
+    recordPath,
+    albumPath,
+    savePaths,
+  }));
+  try {
+    const result = await session.applyOps(envelope.ops);
+    return { ...result, syncWarning: session.getState?.().syncWarning || null };
+  } catch (error) {
+    return { ok: false, code: "failed", message: String(error?.message || error) };
+  } finally {
+    session.close();
+  }
 }
 // ---- src/242n-plugin-record-card-model.js ----
 // Pure Record Card helpers: targets, opening selection, navigation, choices
@@ -185110,6 +185287,682 @@ Object.assign(RecordCardModal.prototype, {
     if (this.recordProseLinkOpen()) return;
     recordCardStageComboboxAria(binding.inputEl, binding.field, false);
   }
+});
+// ---- src/242sb-plugin-record-card-beats.js ----
+// Prose-aware Record Card cues. The album report is the authority for the
+// beat tree; the card only adds navigation chips and a filtered host picker.
+function recordCardBeatPlan(plugin, albumPath, latestReport = null) {
+  try {
+    const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
+    const report = state?.report || plugin?.albumReport || null;
+    let album = report?.albumsByPath?.get?.(recordCardPath(albumPath)) || null;
+    if (!album) return null;
+    const prose = latestReport?.prose || latestReport?.record?.prose || null;
+    if (prose) album = { ...album, prose };
+    return beatsDecodePlan(album);
+  } catch (_) {
+    return null;
+  }
+}
+
+function recordCardBeatFor(plan, stem) {
+  return plan?.byStem?.get?.(String(stem || "")) || null;
+}
+
+function recordCardHostChoices(plan, fold, filter = "") {
+  if (!plan || !fold) return [];
+  const text = String(filter || "").trim().toLocaleLowerCase();
+  const candidates = plan.sections.flatMap((section, sectionIndex) => section.beats
+    .filter((beat) => !beat.nested && beat.role === "anchor" && beat.stem !== fold.stem
+      && !["seed", "later", "cut"].includes(beat.status))
+    .map((beat) => ({
+      ...beat,
+      sectionName: section.name,
+      sectionIndex,
+      sameSection: beat.section === fold.section,
+      leadText: beat.lead || beat.cue || "",
+    })));
+  candidates.sort((left, right) => Number(right.sameSection) - Number(left.sameSection)
+    || left.sectionIndex - right.sectionIndex
+    || (Number(left.order ?? Number.MAX_SAFE_INTEGER) - Number(right.order ?? Number.MAX_SAFE_INTEGER))
+    || left.title.localeCompare(right.title));
+  return candidates.filter((beat) => !text
+    || beat.title.toLocaleLowerCase().includes(text)
+    || beat.sectionName.toLocaleLowerCase().includes(text)
+    || beat.leadText.toLocaleLowerCase().includes(text));
+}
+
+function recordCardBeatContextModel(plan, stem) {
+  const beat = recordCardBeatFor(plan, stem);
+  if (!beat) return null;
+  if (beat.role === "anchor") {
+    const carries = Array.isArray(beat.carries) ? beat.carries : [];
+    return carries.length ? { kind: "carries", beat, rows: carries } : null;
+  }
+  if (beat.role === "fold" && beat.host) {
+    const host = recordCardBeatFor(plan, beat.host);
+    return host ? { kind: "host", beat, host } : null;
+  }
+  return null;
+}
+
+function recordCardPaintBeatChip(doc, host, text, title, action, stem) {
+  const chip = recordCardEl(doc, "button", "bob-record-card-beat-chip");
+  chip.setAttribute("type", "button");
+  chip.setAttribute("data-record-action", action);
+  chip.setAttribute("data-choice-value", stem);
+  chip.setAttribute("aria-label", title || text);
+  if (title) chip.setAttribute("title", title);
+  recordCardText(chip, text);
+  host.appendChild(chip);
+  return chip;
+}
+
+function recordCardPaintBeatContext(card, options, doc) {
+  const model = options?.beatContext;
+  if (!model) return;
+  const header = recordCardRegion(card, "header");
+  if (!header) return;
+  const row = recordCardEl(doc, "div", `bob-record-card-beat-context is-${model.kind}`);
+  if (model.kind === "carries") {
+    const label = recordCardEl(doc, "span", "bob-record-card-beat-label");
+    recordCardText(label, `Carries ${model.rows.length}`);
+    row.appendChild(label);
+    for (const fold of model.rows) {
+      recordCardPaintBeatChip(doc, row, `📎 ${fold.title}`, fold.lead || fold.cue || fold.title, "open-beat", fold.stem);
+    }
+  } else {
+    const label = recordCardEl(doc, "span", "bob-record-card-beat-label");
+    recordCardText(label, "Host");
+    row.appendChild(label);
+    recordCardPaintBeatChip(doc, row, `⚓ ${model.host.title}`, model.host.lead || model.host.cue || model.host.title, "open-beat", model.host.stem);
+  }
+  header.appendChild(row);
+}
+
+function recordCardPaintManagedOrder(card, options, doc) {
+  const targets = Array.isArray(options?.managedTargets) ? options.managedTargets : [];
+  if (!targets.length) return;
+  const body = recordCardRegion(card, "body");
+  if (!body) return;
+  const group = recordCardEl(doc, "section", "bob-record-card-managed");
+  const heading = recordCardEl(doc, "h3", "bob-record-card-managed-title");
+  recordCardText(heading, "Managed");
+  group.appendChild(heading);
+  for (const target of targets) {
+    const row = recordCardEl(doc, "div", "bob-record-card-managed-row");
+    row.setAttribute("data-managed-key", target.key);
+    const label = recordCardEl(doc, "span", "bob-record-card-label");
+    recordCardText(label, target.label || target.key);
+    const value = recordCardEl(doc, "span", "bob-record-card-value");
+    recordCardPaintValue(value, doc, target, options);
+    row.appendChild(label);
+    row.appendChild(value);
+    group.appendChild(row);
+  }
+  body.appendChild(group);
+}
+
+function recordCardPaintHostStage(doc, host, options) {
+  if (!host || !doc) return;
+  recordCardRegionEmpty(host);
+  const label = recordCardEl(doc, "p", "bob-record-card-host-label");
+  recordCardText(label, "Choose an anchor in this album. Same-section anchors come first.");
+  host.appendChild(label);
+  const filterRow = recordCardEl(doc, "div", "bob-record-card-choice-filter-row");
+  const input = recordCardEl(doc, "input", "bob-record-card-choice-filter");
+  input.setAttribute("type", "text");
+  input.setAttribute("data-record-input", "host-filter");
+  input.setAttribute("aria-label", "Filter anchors");
+  input.setAttribute("placeholder", "Filter anchors");
+  input.value = options.hostFilter || "";
+  filterRow.appendChild(input);
+  host.appendChild(filterRow);
+  const list = recordCardEl(doc, "div", "bob-record-card-host-list");
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", "Anchors in this album");
+  const choices = Array.isArray(options.hostChoices) ? options.hostChoices : [];
+  if (!choices.length) {
+    const empty = recordCardEl(doc, "p", "bob-record-card-choice-empty");
+    recordCardText(empty, options.hostFilter ? "No matching anchors." : "No other active anchors in this section.");
+    list.appendChild(empty);
+  }
+  for (const [index, choice] of choices.entries()) {
+    const button = recordCardEl(doc, "button", `bob-record-card-host-choice${choice.stem === options.hostSelectedStem ? " is-selected" : ""}`);
+    button.setAttribute("type", "button");
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", choice.stem === options.hostSelectedStem ? "true" : "false");
+    if (!choice.sameSection) {
+      button.disabled = true;
+      button.setAttribute("title", `Different section · ${choice.sectionName}`);
+    }
+    button.setAttribute("data-record-action", "pick-host");
+    button.setAttribute("data-choice-value", choice.stem);
+    if (choice.sameSection) button.setAttribute("data-same-section", "true");
+    if (index === 0) button.setAttribute("data-first-host", "true");
+    const title = recordCardEl(doc, "span", "bob-record-card-host-choice-title");
+    recordCardText(title, choice.title);
+    button.appendChild(title);
+    const section = recordCardEl(doc, "span", "bob-record-card-host-choice-section");
+    recordCardText(section, choice.sectionName);
+    button.appendChild(section);
+    if (choice.leadText) {
+      const lead = recordCardEl(doc, "span", "bob-record-card-host-choice-lead");
+      recordCardText(lead, choice.leadText);
+      button.appendChild(lead);
+    }
+    list.appendChild(button);
+  }
+  if (!options.pendingRoleFold && options.currentRole !== "fold") {
+    const current = String(options.currentHost || "");
+    const clear = recordCardEl(doc, "button", "bob-record-card-action bob-record-card-host-clear");
+    clear.setAttribute("type", "button");
+    clear.setAttribute("data-record-action", "pick-host");
+    clear.setAttribute("data-choice-value", "");
+    recordCardText(clear, current ? "Clear host" : "Leave unhosted");
+    list.appendChild(clear);
+  }
+  host.appendChild(list);
+}
+
+// Build the selected rows from the same cached report used by the Prose Card.
+const recordCardTargetsBeforeBeats = RecordCardModal.prototype.recordTargets;
+const recordCardPaintOptionsBeforeBeats = RecordCardModal.prototype.recordPaintOptions;
+const recordCardOpenStageBeforeBeats = RecordCardModal.prototype.recordOpenStage;
+const recordCardCancelStageBeforeBeats = RecordCardModal.prototype.recordCancelStage;
+const recordCardRestoreFocusBeforeBeats = RecordCardModal.prototype.recordRestoreFocus;
+const recordCardApplyChoiceBeforeBeats = RecordCardModal.prototype.recordApplyChoice;
+const recordCardActionBeforeBeats = RecordCardModal.prototype.recordAction;
+const recordCardKeyDownBeforeBeats = RecordCardModal.prototype.recordOnKeyDown;
+const recordCardOnOpenBeforeBeats = RecordCardModal.prototype.onOpen;
+const recordCardConsumeAppliedBeforeBeats = RecordCardModal.prototype.recordConsumeApplied;
+const recordCardPaintStageBeforeBeats = recordCardPaintStage;
+const recordCardPaintAllBeforeBeats = recordCardPaintAll;
+
+Object.assign(RecordCardModal.prototype, {
+  recordBeatPlan() {
+    return recordCardBeatPlan(this.recordPlugin, this.albumPath, this.latestReport);
+  },
+  recordTargets() {
+    const rows = recordCardTargetsBeforeBeats.call(this);
+    const plan = this.recordBeatPlan();
+    if (!plan) return rows;
+    const beat = recordCardBeatFor(plan, this.recordStem);
+    return rows.filter((target) => target.key !== "order").map((target) =>
+      target.key === "host" && (beat?.role === "fold" || this.pendingRoleFold)
+        ? { ...target, stageKind: "host" }
+        : target);
+  },
+  recordPaintOptions() {
+    const options = recordCardPaintOptionsBeforeBeats.call(this);
+    const plan = this.recordBeatPlan();
+    const all = recordCardTargets(this.sheetModel, this.latestReport);
+    const current = recordCardBeatFor(plan, this.recordStem);
+    const stageTarget = this.stage?.kind === "host" ? recordCardBeatFor(plan, this.recordStem) : null;
+    const choices = stageTarget ? recordCardHostChoices(plan, stageTarget, this.hostFilter) : [];
+    if (this.hostSelectedStem && choices.some((choice) => choice.stem === this.hostSelectedStem)) {
+      // Keep keyboard selection stable while the filter remains unchanged.
+    } else {
+      this.hostSelectedStem = choices[0]?.stem || "";
+    }
+    const currentHost = current?.host || "";
+    return {
+      ...options,
+      managedTargets: plan ? all.filter((target) => target.key === "order") : [],
+      beatContext: recordCardBeatContextModel(plan, this.recordStem),
+      hostChoices: choices,
+      hostFilter: this.hostFilter || "",
+      hostSelectedStem: this.hostSelectedStem || currentHost,
+      currentHost,
+      currentRole: current?.role || "",
+      pendingRoleFold: this.pendingRoleFold === true,
+      hostCaret: this.hostCaret || null,
+    };
+  },
+  recordOpenStage(kind, fieldKey = this.selectedKey, options = {}) {
+    const result = recordCardOpenStageBeforeBeats.call(this, kind, fieldKey, options);
+    if (result && this.stage?.kind === "host") {
+      this.hostFilter = "";
+      const plan = this.recordBeatPlan();
+      const beat = recordCardBeatFor(plan, this.recordStem);
+      const choices = recordCardHostChoices(plan, beat, "");
+      this.hostSelectedStem = choices.some((choice) => choice.stem === beat?.host)
+        ? beat.host
+        : (choices[0]?.stem || "");
+      this.paintRecordCard();
+    }
+    return result;
+  },
+  recordCancelStage() {
+    this.pendingRoleFold = false;
+    this.hostFilter = "";
+    this.hostSelectedStem = "";
+    return recordCardCancelStageBeforeBeats.call(this);
+  },
+  recordRestoreFocus() {
+    if (this.stage?.kind === "host") {
+      const input = this.contentEl?.querySelector?.("[data-record-input='host-filter']");
+      if (input?.focus) { input.focus(); return; }
+    }
+    return recordCardRestoreFocusBeforeBeats.call(this);
+  },
+  async recordApplyChoice(value) {
+    const target = this.recordSelected();
+    const plan = this.recordBeatPlan();
+    const beat = recordCardBeatFor(plan, this.recordStem);
+    if (target?.key === "role" && String(value) === "fold") {
+      this.pendingRoleFold = true;
+      const host = recordCardTargetByKey(this.recordTargets(), "host");
+      if (!recordCardHostChoices(plan, beat || { stem: this.recordStem, section: null }, "").length) {
+        this.pendingRoleFold = false;
+        this.refusalMessage = "Add an active anchor in this section before making this a fold.";
+        this.refusalHint = "Folds need one same-section anchor to host them.";
+        this.statusKind = "refusal";
+        this.paintRecordCard();
+        return { ok: false, code: "prose_host_required" };
+      }
+      this.recordOpenStage("host", host?.key || "host");
+      return { ok: true, choosingHost: true };
+    }
+    if (target?.key === "role" && String(value) === "anchor") {
+      return this.recordApplyOps([
+        { op: "field.set", field: "role", value: "anchor" },
+        { op: "field.unset", field: "host" },
+      ]);
+    }
+    return recordCardApplyChoiceBeforeBeats.call(this, value);
+  },
+  async recordApplyHost(stem) {
+    const value = String(stem || "");
+    const ops = this.pendingRoleFold
+      ? [
+        { op: "field.set", field: "role", value: "fold" },
+        { op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` },
+      ]
+      : value
+        ? [{ op: "field.set", field: "host", value: `[[${this.recordType}/${value}]]` }]
+        : [{ op: "field.unset", field: "host" }];
+    const result = await this.recordApplyOps(ops);
+    if (result?.ok === true) this.pendingRoleFold = false;
+    return result;
+  },
+  recordAction(action, payload) {
+    if (action === "pick-host") { void this.recordApplyHost(payload?.value); return; }
+    if (action === "open-beat") {
+      const stem = String(payload?.value || "");
+      if (stem) void this.recordPlugin?.openRecordCard?.({ filePath: `${this.recordType}/${stem}.md` });
+      return;
+    }
+    return recordCardActionBeforeBeats.call(this, action, payload);
+  },
+  recordOnKeyDown(event) {
+    if (this.stage?.kind === "host" && event && !event.isComposing && !event.defaultPrevented) {
+      const input = event.target?.closest?.("[data-record-input='host-filter']");
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault?.();
+        const choices = recordCardHostChoices(this.recordBeatPlan(), recordCardBeatFor(this.recordBeatPlan(), this.recordStem), this.hostFilter);
+        if (choices.length) {
+          let index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
+          if (index < 0) index = 0;
+          index = (index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+          this.hostSelectedStem = choices[index].stem;
+          this.paintRecordCard();
+        }
+        return;
+      }
+      if (event.key === "Enter") {
+        event.preventDefault?.();
+        if (this.hostSelectedStem) void this.recordApplyHost(this.hostSelectedStem);
+        return;
+      }
+      if (!input && (event.key === "j" || event.key === "k")) {
+        event.preventDefault?.();
+        const choices = recordCardHostChoices(this.recordBeatPlan(), recordCardBeatFor(this.recordBeatPlan(), this.recordStem), this.hostFilter);
+        if (choices.length) {
+          const index = choices.findIndex((choice) => choice.stem === this.hostSelectedStem);
+          this.hostSelectedStem = choices[((Math.max(0, index) + (event.key === "j" ? 1 : -1) + choices.length) % choices.length)].stem;
+          this.paintRecordCard();
+        }
+        return;
+      }
+    }
+    return recordCardKeyDownBeforeBeats.call(this, event);
+  },
+  recordConsumeApplied(result) {
+    recordCardConsumeAppliedBeforeBeats.call(this, result);
+    const report = result?.report;
+    if (report?.prose && this.latestReport) this.latestReport = { ...this.latestReport, prose: report.prose };
+    const primary = Array.isArray(report?.records)
+      ? report.records.find((row) => row?.stem === this.recordStem)
+      : null;
+    if (primary && this.latestReport?.record) {
+      this.latestReport = {
+        ...this.latestReport,
+        record: {
+          ...this.latestReport.record,
+          fingerprint: primary.fingerprint_after || this.latestReport.record.fingerprint,
+          properties: Array.isArray(primary.properties) ? primary.properties : this.latestReport.record.properties,
+        },
+      };
+    }
+  },
+  onOpen() {
+    recordCardOnOpenBeforeBeats.call(this);
+    const previous = this.recordInputListener;
+    try { this.contentEl?.removeEventListener?.("input", previous); } catch (_) {}
+    this.recordInputListener = (event) => {
+      const input = event?.target?.closest?.("[data-record-input='host-filter']");
+      if (input) {
+        this.hostFilter = String(input.value || "");
+        this.hostCaret = typeof input.selectionStart === "number"
+          ? { start: input.selectionStart, end: input.selectionEnd }
+          : null;
+        this.hostSelectedStem = "";
+        this.paintRecordCard();
+        return;
+      }
+      previous?.(event);
+    };
+    this.contentEl?.addEventListener?.("input", this.recordInputListener);
+  },
+});
+
+recordCardPaintStage = function recordCardPaintStageWithBeats(card, options, doc) {
+  if (options?.stage?.kind === "host") {
+    const host = recordCardRegion(card, "stage");
+    if (!host) return;
+    host.removeAttribute("hidden");
+    recordCardPaintHostStage(doc, host, options);
+    const input = host.querySelector?.("[data-record-input='host-filter']");
+    if (input?.focus) {
+      input.focus();
+      if (options.hostCaret && typeof input.setSelectionRange === "function") {
+        input.setSelectionRange(options.hostCaret.start, options.hostCaret.end);
+      }
+    }
+    return;
+  }
+  return recordCardPaintStageBeforeBeats(card, options, doc);
+};
+
+recordCardPaintAll = function recordCardPaintAllWithBeats(card, sheetModel, options, doc) {
+  recordCardPaintAllBeforeBeats(card, sheetModel, options, doc);
+  recordCardPaintBeatContext(card, options, doc);
+  recordCardPaintManagedOrder(card, options, doc);
+};
+// ---- src/242sc-plugin-stranded-folds-sheet.js ----
+// One reusable resolution sheet for any write that would strand folds.
+// It returns a guarded batch envelope and never writes on its own.
+function recordStrandedFoldsEnvelope(primary, affected, resolutions, plan, albumStem) {
+  if (!primary || !primary.stem || !primary.expect || !Array.isArray(primary.ops)
+      || !Array.isArray(affected) || !affected.length || !plan || !albumStem) return null;
+  const expectRecords = { [String(primary.stem)]: String(primary.expect) };
+  const ops = primary.ops.map((op) => ({ ...op, stem: String(primary.stem) }));
+  const seen = new Set([String(primary.stem)]);
+  for (const row of affected) {
+    const stem = String(row?.stem || "");
+    const fingerprint = typeof row?.fingerprint === "string" ? row.fingerprint : "";
+    if (!stem || !fingerprint || seen.has(stem)) return null;
+    seen.add(stem);
+    expectRecords[stem] = fingerprint;
+    const resolution = resolutions instanceof Map ? resolutions.get(stem) : resolutions?.[stem];
+    if (resolution?.kind === "anchor") {
+      ops.push({ op: "field.set", stem, field: "role", value: "anchor" });
+      ops.push({ op: "field.unset", stem, field: "host" });
+      continue;
+    }
+    const hostStem = String(resolution?.host || "");
+    const fold = recordCardBeatFor(plan, stem) || { stem, section: row.section };
+    const candidate = recordCardHostChoices(plan, fold, "")
+      .find((beat) => beat.stem === hostStem && beat.sameSection && beat.stem !== primary.stem);
+    if (!candidate) return null;
+    ops.push({ op: "field.set", stem, field: "host", value: `[[${albumStem}/${hostStem}]]` });
+  }
+  return {
+    schema_version: RECORD_UPDATE_SCHEMA_VERSION,
+    expect_records: expectRecords,
+    ops,
+  };
+}
+
+const RecordStrandedFoldsModalBase = typeof Modal === "function"
+  ? Modal
+  : class RecordStrandedFoldsFallback { constructor(app) { this.app = app; } open() { this.onOpen?.(); } close() { this.onClose?.(); } };
+
+class RecordStrandedFoldsModal extends RecordStrandedFoldsModalBase {
+  constructor(app, options = {}) {
+    super(app);
+    this.plugin = options.plugin || null;
+    this.options = options;
+    this.affected = Array.isArray(options.affected) ? options.affected : [];
+    this.resolutions = new Map();
+    this.resolve = typeof options.resolve === "function" ? options.resolve : () => {};
+    this.resolved = false;
+    this.closed = false;
+  }
+
+  recordResolve(value) {
+    if (this.resolved) return;
+    this.resolved = true;
+    try { this.resolve(value); } catch (_) {}
+  }
+
+  recordElement(tag, cls, text = "") {
+    const node = recordCardEl(recordCardDomDoc(this.contentEl), tag, cls);
+    if (text) recordCardText(node, text);
+    return node;
+  }
+
+  recordCandidates(row) {
+    const plan = this.options.plan;
+    const primaryStem = String(this.options.primary?.stem || "");
+    const fold = recordCardBeatFor(plan, row.stem) || { stem: row.stem, section: row.section };
+    return recordCardHostChoices(plan, fold, "").filter((candidate) => candidate.stem !== primaryStem);
+  }
+
+  recordSelectionRow(row) {
+    const doc = recordCardDomDoc(this.contentEl);
+    const section = this.recordElement("section", "bob-stranded-fold-row");
+    section.setAttribute("data-stranded-stem", row.stem);
+    const title = this.recordElement("div", "bob-stranded-fold-title", `📎 ${row.title || row.stem}`);
+    section.appendChild(title);
+    if (row.lead) section.appendChild(this.recordElement("p", "bob-stranded-fold-lead", row.lead));
+    const select = recordCardEl(doc, "select", "bob-stranded-fold-resolution");
+    select.setAttribute("aria-label", `Resolve ${row.title || row.stem}`);
+    select.setAttribute("data-stranded-select", row.stem);
+    const empty = recordCardEl(doc, "option", "");
+    empty.setAttribute("value", "");
+    recordCardText(empty, "Choose what happens to this fold…");
+    select.appendChild(empty);
+    const anchor = recordCardEl(doc, "option", "");
+    anchor.setAttribute("value", "anchor");
+    recordCardText(anchor, "Make it an anchor");
+    select.appendChild(anchor);
+    for (const candidate of this.recordCandidates(row)) {
+      const option = recordCardEl(doc, "option", "");
+      option.setAttribute("value", `host:${candidate.stem}`);
+      if (!candidate.sameSection) {
+        option.disabled = true;
+        option.setAttribute("title", `Different section · ${candidate.sectionName}`);
+      }
+      if (candidate.leadText) option.setAttribute("title", candidate.leadText);
+      recordCardText(option, `Keep as a fold · ${candidate.title} · ${candidate.sectionName}`);
+      select.appendChild(option);
+    }
+    select.addEventListener?.("change", () => {
+      const value = String(select.value || "");
+      if (value === "anchor") this.resolutions.set(row.stem, { kind: "anchor" });
+      else if (value.startsWith("host:")) this.resolutions.set(row.stem, { kind: "host", host: value.slice(5) });
+      else this.resolutions.delete(row.stem);
+      this.recordPaintApplyButton();
+    });
+    section.appendChild(select);
+    return section;
+  }
+
+  recordPaintApplyButton() {
+    const button = this.contentEl?.querySelector?.("[data-stranded-apply]");
+    if (button) button.disabled = this.resolutions.size !== this.affected.length;
+  }
+
+  recordSubmit() {
+    const envelope = recordStrandedFoldsEnvelope(
+      this.options.primary,
+      this.affected,
+      this.resolutions,
+      this.options.plan,
+      this.options.albumStem,
+    );
+    if (!envelope) return;
+    this.recordResolve(envelope);
+    this.close();
+  }
+
+  recordCancel() {
+    this.recordResolve(null);
+    this.close();
+  }
+
+  onOpen() {
+    try {
+      this.modalEl?.addClass?.("bob-stranded-folds-modal");
+      this.modalEl?.setAttribute?.("role", "dialog");
+      this.modalEl?.setAttribute?.("aria-modal", "true");
+      this.modalEl?.setAttribute?.("aria-label", "Resolve stranded folds");
+    } catch (_) {}
+    try { this.contentEl?.empty?.(); } catch (_) {}
+    const doc = recordCardDomDoc(this.contentEl);
+    const title = recordCardEl(doc, "h2", "bob-stranded-folds-title");
+    recordCardText(title, "Keep these folds in the draft");
+    this.contentEl?.appendChild?.(title);
+    const intro = recordCardEl(doc, "p", "bob-stranded-folds-intro");
+    recordCardText(intro, "Choose a new same-section anchor for each fold, or make the fold an anchor. Bob applies the whole resolution with the original change in one write.");
+    this.contentEl?.appendChild?.(intro);
+    for (const row of this.affected) this.contentEl?.appendChild?.(this.recordSelectionRow(row));
+    const actions = recordCardEl(doc, "div", "bob-stranded-folds-actions");
+    const cancel = recordCardEl(doc, "button", "bob-record-card-action");
+    cancel.setAttribute("type", "button");
+    cancel.setAttribute("data-stranded-cancel", "true");
+    recordCardText(cancel, "Cancel");
+    cancel.addEventListener?.("click", () => this.recordCancel());
+    actions.appendChild(cancel);
+    const apply = recordCardEl(doc, "button", "bob-record-card-action is-primary");
+    apply.setAttribute("type", "button");
+    apply.setAttribute("data-stranded-apply", "true");
+    apply.disabled = this.affected.length === 0;
+    recordCardText(apply, "Apply together");
+    apply.addEventListener?.("click", () => this.recordSubmit());
+    actions.appendChild(apply);
+    this.contentEl?.appendChild?.(actions);
+    this.recordClickListener = (event) => {
+      const button = event?.target?.closest?.("[data-stranded-cancel]");
+      if (button) { event.preventDefault?.(); this.recordCancel(); }
+    };
+    this.contentEl?.addEventListener?.("click", this.recordClickListener);
+    apply.focus?.();
+  }
+
+  onClose() {
+    this.closed = true;
+    try { this.contentEl?.removeEventListener?.("click", this.recordClickListener); } catch (_) {}
+    if (!this.resolved) this.recordResolve(null);
+    try { this.contentEl?.empty?.(); } catch (_) {}
+    if (this.plugin?.strandedFoldsModal === this) this.plugin.strandedFoldsModal = null;
+  }
+}
+
+class BobLedgerToolsStrandedFoldsMixin {
+  openStrandedFoldsSheet(options = {}) {
+    if (this.apiRecordBatchUpdateCapable?.() !== true) {
+      return Promise.resolve(null);
+    }
+    try { this.strandedFoldsModal?.close?.(); } catch (_) {}
+    return new Promise((resolve) => {
+      const modal = new RecordStrandedFoldsModal(this.app, { ...options, plugin: this, resolve });
+      this.strandedFoldsModal = modal;
+      try { modal.open(); } catch (_) { modal.recordResolve(null); }
+    });
+  }
+
+  async recordRunBatchEnvelope(envelope, options = {}) {
+    if (this.apiRecordBatchUpdateCapable?.() !== true) {
+      return { ok: false, code: "needs-bob", message: "Update Bob to support record_batch_v1 before resolving these folds." };
+    }
+    return recordUpdateApplyBatch(this, { ...options, envelope });
+  }
+}
+
+const recordSettleApplyResultBeforeStranded = RecordCardModal.prototype.recordSettleApplyResult;
+const recordUndoBeforeStranded = RecordCardModal.prototype.recordUndo;
+
+Object.assign(RecordCardModal.prototype, {
+  async recordSettleApplyResult(result, ops, pending) {
+    const affected = Array.isArray(result?.affected)
+      ? result.affected
+      : (Array.isArray(result?.report?.error?.affected) ? result.report.error.affected : []);
+    if (result?.ok === false && result.code === "prose_anchor_has_folds" && affected.length
+        && this.recordPlugin?.apiRecordBatchUpdateCapable?.() === true) {
+      const plan = this.recordBeatPlan();
+      const current = recordCardShowRecord(this.latestReport);
+      const envelope = await this.recordPlugin.openStrandedFoldsSheet({
+        type: this.recordType,
+        albumStem: this.recordType,
+        albumPath: this.albumPath,
+        plan,
+        affected,
+        primary: {
+          stem: this.recordStem,
+          expect: current?.fingerprint || "",
+          ops: this.recordOps(ops),
+        },
+      });
+      this.pendingRoleFold = false;
+      if (envelope) {
+        this.statusKind = "saving";
+        this.refusalMessage = "";
+        this.paintRecordCard();
+        const paths = [this.recordPath, ...affected.map((row) => row.path)].filter(Boolean);
+        result = await this.recordPlugin.recordRunBatchEnvelope(envelope, {
+          type: this.recordType,
+          recordPath: this.recordPath,
+          albumPath: this.albumPath,
+          savePaths: paths,
+        });
+      }
+    }
+    return recordSettleApplyResultBeforeStranded.call(this, result, ops, pending);
+  },
+  async recordUndo() {
+    const saved = this.recordPlugin?.recordUpdateLastUndo?.(this.recordPath);
+    const envelope = saved?.batchEnvelope || this.recordBatchUndoEnvelope;
+    if (!envelope) return recordUndoBeforeStranded.call(this);
+    if (this.pendingApply || this.closed) return null;
+    this.pendingApply = true;
+    this.statusKind = "saving";
+    this.paintRecordCard();
+    const plan = this.recordBeatPlan();
+    const paths = Object.keys(envelope.expect_records || {}).map((stem) => recordCardBeatFor(plan, stem)?.path).filter(Boolean);
+    const result = await this.recordPlugin.recordRunBatchEnvelope(envelope, {
+      type: this.recordType,
+      recordPath: this.recordPath,
+      albumPath: this.albumPath,
+      savePaths: paths,
+    });
+    if (this.closed) return result;
+    this.pendingApply = false;
+    if (result?.ok === true && result.changed === true) {
+      this.recordBatchUndoEnvelope = result.report?.inverse || null;
+      this.recordConsumeApplied(result);
+      this.statusKind = "saved";
+      this.announce = recordCardLiveAnnouncement("saved");
+    } else {
+      this.statusKind = "refusal";
+      this.refusalMessage = result?.message || result?.report?.error?.message || "The beat change could not be undone.";
+      this.refusalHint = result?.hint || result?.report?.error?.hint || "Refresh the record and try again.";
+    }
+    this.paintRecordCard();
+    return result;
+  },
 });
 // ---- src/241e-plugin-notebook-header-model.js ----
 // Linked notebook headers: pure ancestry and child models.
@@ -267033,6 +267886,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRecordWalkGroupRailMixin,
   BobLedgerToolsRecordSheetPropertiesMixin,
   BobLedgerToolsRecordUpdateMixin,
+  BobLedgerToolsStrandedFoldsMixin,
   BobLedgerToolsRecordCardMixin,
   BobLedgerToolsSubscriptionSurfacesMixin,
   BobLedgerToolsAlbumSchemaCardMixin,
@@ -272978,6 +273832,24 @@ try {
       cabinetBeatsOnReport,
       cabinetBeatsResetForTests,
       BobLedgerToolsCabinetBeatsMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-stranded-folds.js ----
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      recordCardBeatPlan,
+      recordCardBeatFor,
+      recordCardHostChoices,
+      recordCardBeatContextModel,
+      recordStrandedFoldsEnvelope,
+      RecordStrandedFoldsModal,
+      recordUpdateBatchExpect,
+      recordUpdateEnvelopeText,
+      recordUpdateReportShape,
+      recordUpdateApplyBatch,
+      BobLedgerToolsStrandedFoldsMixin,
     });
   }
 } catch (_) {}

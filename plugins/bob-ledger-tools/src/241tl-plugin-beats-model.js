@@ -46,7 +46,7 @@ function beatsHeadingWords(value) {
     .trim();
 }
 
-function beatsDecodeRow(raw) {
+function beatsDecodeRow(raw, context = {}) {
   if (!beatsObject(raw) || typeof raw.stem !== "string" || !raw.stem
     || typeof raw.path !== "string" || !raw.path || typeof raw.title !== "string"
     || !["status", "role", "cue", "lead", "fingerprint"].every((key) => beatsNullableString(raw[key]))) {
@@ -60,13 +60,16 @@ function beatsDecodeRow(raw) {
     role: raw.role === "anchor" || raw.role === "fold" ? raw.role : null,
     cue: beatsText(raw.cue),
     lead: beatsText(raw.lead),
+    section: typeof raw.section === "string" ? raw.section : (context.section ?? null),
+    host: typeof raw.host === "string" ? raw.host : (context.host ?? null),
+    order: typeof raw.order === "number" && Number.isFinite(raw.order) ? raw.order : null,
     fingerprint: raw.fingerprint || "",
   };
 }
 
-function beatsDecodeRows(raw) {
+function beatsDecodeRows(raw, context = {}) {
   if (!Array.isArray(raw)) throw new Error("malformed beat list");
-  return raw.map(beatsDecodeRow);
+  return raw.map((row) => beatsDecodeRow(row, context));
 }
 
 function beatsDecodeSection(raw) {
@@ -85,10 +88,12 @@ function beatsDecodeSection(raw) {
   };
   const beats = [];
   for (const anchor of raw.anchors) {
-    beats.push({ ...beatsDecodeRow(anchor), nested: false });
-    for (const fold of beatsDecodeRows(anchor.folds)) beats.push({ ...fold, nested: true });
+    const folds = beatsDecodeRows(anchor.folds, { section: raw.value, host: anchor.stem })
+      .map((fold) => ({ ...fold, nested: true }));
+    beats.push({ ...beatsDecodeRow(anchor, { section: raw.value }), nested: false, carries: folds });
+    beats.push(...folds);
   }
-  for (const loose of beatsDecodeRows(raw.loose)) beats.push({ ...loose, nested: false });
+  for (const loose of beatsDecodeRows(raw.loose, { section: raw.value })) beats.push({ ...loose, nested: false, carries: [] });
   return {
     value: raw.value,
     // A section reads as it does in the post, number included.
@@ -126,7 +131,7 @@ function beatsDecodePlan(album) {
       || !beatsObject(raw.counts) || !albumJsonCount(raw.counts.placed) || !albumJsonCount(raw.counts.active)
       || !Array.isArray(raw.sections) || !beatsObject(raw.parked) || !Array.isArray(raw.attention)) return null;
     const sections = raw.sections.map(beatsDecodeSection);
-    const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false }));
+  const unsectioned = beatsDecodeRows(raw.unsectioned).map((beat) => ({ ...beat, nested: false, carries: [] }));
     const parked = {};
     for (const key of BEATS_PARKED) parked[key] = beatsDecodeRows(raw.parked[key]);
     const byStem = new Map();

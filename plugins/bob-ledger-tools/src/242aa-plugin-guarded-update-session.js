@@ -24,7 +24,9 @@ function guardedUpdateReportLockBusy(report) {
 function guardedUpdateReportChanged(report) {
   if (!guardedUpdateJsonObject(report)) return false;
   if (report.changed === true) return true;
-  return Array.isArray(report.changed) && report.changed.length > 0;
+  if (Array.isArray(report.changed) && report.changed.length > 0) return true;
+  return Array.isArray(report.records) && report.records.some((record) =>
+    guardedUpdateJsonObject(record) && Array.isArray(record.changed) && record.changed.length > 0);
 }
 
 function guardedUpdateAfterFingerprint(report, fallback) {

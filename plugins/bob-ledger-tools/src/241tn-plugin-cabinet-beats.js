@@ -250,29 +250,62 @@ async function cabinetBeatsGesture(plugin, path, gesture) {
   state.notice = null;
   cabinetBeatsRepaint(plugin, path);
 
-  const result = await cabinetBeatsWrite(plugin, path, {
+  let result = await cabinetBeatsWrite(plugin, path, {
     album: plan.album, stem: beat.stem, recordPath: beat.path, expect, ops: gesture.ops,
   });
+  const affected = Array.isArray(result?.affected)
+    ? result.affected
+    : (Array.isArray(result?.report?.error?.affected) ? result.report.error.affected : []);
+  let resolvedStranded = false;
+  if (result?.ok === false && result.code === "prose_anchor_has_folds" && affected.length
+      && typeof plugin.openStrandedFoldsSheet === "function") {
+    const envelope = await plugin.openStrandedFoldsSheet({
+      type: plan.album.stem,
+      albumStem: plan.album.stem,
+      albumPath: plan.album.path,
+      plan,
+      affected,
+      primary: { stem: beat.stem, expect, ops: gesture.ops },
+    });
+    if (envelope) {
+      const paths = [beat.path, ...affected.map((row) => row.path)].filter(Boolean);
+      result = await plugin.recordRunBatchEnvelope?.(envelope, {
+        type: plan.album.stem,
+        recordPath: beat.path,
+        albumPath: plan.album.path,
+        savePaths: paths,
+      }) || result;
+      resolvedStranded = result?.ok === true;
+    }
+  }
   // The plugin unloaded, or the note went away, while bob was writing.
   if (cabinetBeatsStates.get(path) !== state) return result;
   state.busy = false;
   state.notice = null;
   if (result.ok === true) {
     const report = result.report || {};
-    if (result.changed === true && report.fingerprint_after) {
-      entry.after = report.fingerprint_after;
+    const primaryAfter = report.fingerprint_after
+      || report.records?.find?.((row) => row?.stem === beat.stem)?.fingerprint_after
+      || "";
+    if (result.changed === true && primaryAfter) {
+      entry.after = primaryAfter;
       entry.seen.add(entry.after);
-      state.undo = gesture.undoes ? null : {
-        stem: beat.stem, ops: report.inverse_ops, expect: entry.after, status: previous?.status || beat.status,
-      };
+      state.undo = gesture.undoes ? null : (resolvedStranded && report.inverse
+        ? { batchEnvelope: report.inverse }
+        : { stem: beat.stem, ops: report.inverse_ops, expect: entry.after, status: previous?.status || beat.status });
     } else {
       // The record already said so; only the report is behind.
       state.overlay.delete(beat.stem);
       state.undo = null;
       plugin.apiAlbumInvalidate?.("beats-unchanged");
     }
-    const done = gesture.undoes ? `Put “${beat.title}” back` : CABINET_BEATS_DONE[gesture.status](beat.title);
-    const undoable = Array.isArray(state.undo?.ops) && state.undo.ops.length > 0;
+    const done = gesture.undoes ? `Put “${beat.title}” back`
+      : resolvedStranded ? `${CABINET_BEATS_DONE[gesture.status](beat.title)} · kept its folds in the draft`
+        : CABINET_BEATS_DONE[gesture.status](beat.title);
+    const undoable = Boolean(
+      (Array.isArray(state.undo?.ops) && state.undo.ops.length > 0)
+      || (state.undo?.batchEnvelope && Array.isArray(state.undo.batchEnvelope.ops)),
+    );
     state.notice = {
       text: result.syncWarning ? `${done}. ${result.syncWarning.message}` : done,
       ...(undoable ? { action: "Undo", actionKey: "undo" } : {}),
@@ -302,6 +335,34 @@ function cabinetBeatsSetStatus(plugin, path, beat, status) {
 function cabinetBeatsUndo(plugin, path) {
   const undo = cabinetBeatsState(path).undo;
   if (!undo) return Promise.resolve(null);
+  if (undo.batchEnvelope) {
+    const plan = beatsPlanForNote(plugin, path);
+    const state = cabinetBeatsState(path);
+    if (!plan || state.busy) return Promise.resolve(null);
+    state.busy = true;
+    state.notice = { text: "Undoing the beat and fold changes…" };
+    cabinetBeatsRepaint(plugin, path);
+    const savePaths = Object.keys(undo.batchEnvelope.expect_records || {})
+      .map((stem) => plan.byStem.get(stem)?.path)
+      .filter(Boolean);
+    return plugin.recordRunBatchEnvelope?.(undo.batchEnvelope, {
+      type: plan.album.stem,
+      recordPath: plan.album.path,
+      albumPath: plan.album.path,
+      savePaths,
+    }).then((result) => {
+      state.busy = false;
+      if (result?.ok === true && result.changed === true) {
+        state.undo = result.report?.inverse ? { batchEnvelope: result.report.inverse } : null;
+        state.notice = { text: "Undid the beat and fold changes", ...(state.undo ? { action: "Undo", actionKey: "undo" } : {}) };
+        plugin.apiAlbumInvalidate?.("beats-batch-undo");
+      } else {
+        state.notice = { text: result?.message || "The beat changes could not be undone." };
+      }
+      cabinetBeatsRepaint(plugin, path);
+      return result;
+    }) || Promise.resolve(null);
+  }
   return cabinetBeatsGesture(plugin, path, { ...undo, undoes: true });
 }
 

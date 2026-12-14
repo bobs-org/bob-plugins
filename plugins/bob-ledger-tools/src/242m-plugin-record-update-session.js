@@ -9,10 +9,13 @@ function createRecordUpdateSession(init = {}, deps = {}) {
     : String(init.albumPath || "");
   const typeId = String(init.type || init.recordType || "");
   const stem = String(init.stem || "");
+  const savePaths = Array.from(new Set([recordPath, albumPath, ...(init.savePaths || [])]
+    .map((path) => typeof albumReportPath === "function" ? albumReportPath(path) : String(path || ""))
+    .filter(Boolean)));
   const inner = createGuardedUpdateSession({
     identity: recordPath || `${typeId}:${stem}`,
     ownPath: recordPath,
-    savePaths: [recordPath, albumPath].filter(Boolean),
+    savePaths,
     allowDirectApply: true,
     expect: init.expect,
     undo: init.undo,
@@ -101,6 +104,9 @@ function recordUpdateServiceDeps(plugin, options = {}) {
   const albumPath = typeof albumReportPath === "function"
     ? albumReportPath(options.albumPath || "")
     : String(options.albumPath || "");
+  const savePaths = Array.from(new Set([recordPath, albumPath, ...(options.savePaths || [])]
+    .map((path) => typeof albumReportPath === "function" ? albumReportPath(path) : String(path || ""))
+    .filter(Boolean)));
   const saveEditors = options.saveEditors || ((paths) =>
     typeof albumSchemaSaveOpenEditors === "function"
       ? albumSchemaSaveOpenEditors(plugin, paths)
@@ -114,13 +120,13 @@ function recordUpdateServiceDeps(plugin, options = {}) {
     spawnApply: (_identity, envelopeText, applyOptions) =>
       plugin.apiRecordUpdateApply(typeId, stem, envelopeText, {
         ...applyOptions,
-        ownPaths: [recordPath, albumPath].filter(Boolean),
+        ownPaths: savePaths,
       }),
     spawnVaultSync: () =>
       typeof plugin.apiAlbumVaultSyncRetry === "function"
         ? plugin.apiAlbumVaultSyncRetry()
         : Promise.resolve({ ok: false, code: "sync-unsupported", message: "Sync retry is unavailable here." }),
-    saveEditors,
+    saveEditors: (paths) => saveEditors(Array.from(new Set([...(paths || []), ...savePaths]))),
     getGeneration: () => {
       try {
         if (plugin && Number.isInteger(plugin.albumVaultGeneration)) return plugin.albumVaultGeneration;
@@ -132,6 +138,9 @@ function recordUpdateServiceDeps(plugin, options = {}) {
     onApplied: (result) => {
       const report = result && result.report;
       if (!report) return;
+      if (recordJsonObject(report.inverse) && typeof plugin.recordUpdateRememberBatchUndo === "function") {
+        plugin.recordUpdateRememberBatchUndo(recordPath, report.inverse);
+      }
       plugin.recordUpdateRememberUndo(
         recordPath,
         report.inverse_ops,
@@ -142,4 +151,46 @@ function recordUpdateServiceDeps(plugin, options = {}) {
       }
     },
   };
+}
+
+// Run a fully chosen stranded-fold resolution through the same guarded
+// writer, saving each open record and the album before Bob applies its one
+// all-or-nothing `expect_records` envelope.
+async function recordUpdateApplyBatch(plugin, options = {}) {
+  const envelope = recordJsonObject(options.envelope) ? options.envelope : null;
+  if (!envelope || !recordJsonObject(envelope.expect_records) || !Array.isArray(envelope.ops) || !envelope.ops.length) {
+    return { ok: false, code: "bad-batch", message: "The beat resolution is incomplete." };
+  }
+  const typeId = String(options.type || "");
+  const recordPath = typeof albumReportPath === "function"
+    ? albumReportPath(options.recordPath || "")
+    : String(options.recordPath || "");
+  const albumPath = typeof albumReportPath === "function"
+    ? albumReportPath(options.albumPath || "")
+    : String(options.albumPath || "");
+  const savePaths = Array.from(new Set([recordPath, albumPath, ...(options.savePaths || [])]
+    .map((path) => typeof albumReportPath === "function" ? albumReportPath(path) : String(path || ""))
+    .filter(Boolean)));
+  const session = createRecordUpdateSession({
+    recordPath,
+    albumPath,
+    type: typeId,
+    stem: "",
+    expect: recordUpdateBatchExpect(envelope),
+    savePaths,
+  }, recordUpdateServiceDeps(plugin, {
+    type: typeId,
+    stem: "",
+    recordPath,
+    albumPath,
+    savePaths,
+  }));
+  try {
+    const result = await session.applyOps(envelope.ops);
+    return { ...result, syncWarning: session.getState?.().syncWarning || null };
+  } catch (error) {
+    return { ok: false, code: "failed", message: String(error?.message || error) };
+  } finally {
+    session.close();
+  }
 }

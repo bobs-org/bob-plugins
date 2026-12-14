@@ -239,6 +239,26 @@ The card starts expanded. Collapse is a per-path session toggle: title plus
 choice chips (group field first) and `· N fields`. `--` folds it (`Toggle
 record details (--)`). Cabinet and collapse state stay out of frontmatter and settings.
 
+## Prose beat fields
+
+When the cached album report includes a prose beat plan, an anchor's header shows
+**Carries** chips for its folds; each chip opens that record. A fold's header
+shows its **Host** anchor. These readouts come from the album report and do not
+write to either note. The host field picker filters anchors by title, section,
+or lead text, and places active anchors from the fold's section first. Choosing
+the `fold` role opens that picker and saves the role and host together.
+
+The managed `order` field appears in a **Managed** group after the schema fields.
+Changing a beat's placement in its section remains available from the Prose
+Card; the Record Card presents the current order as a derived value.
+
+If a change would strand folds, the shared resolution sheet lists each affected
+fold and its lead. Choose a same-section anchor for each fold or promote it to
+an anchor, then Bob applies the original change and every resolution in one
+guarded `record_batch_v1` update. Cancel leaves the draft unchanged. Batch Undo
+uses the inverse returned by Bob and checks the affected records' fingerprints.
+The sheet is available when the cached report advertises `record_batch_v1`.
+
 On a `subscriptions/*.md` record the existing subscription money line,
 charge timeline, and finding sentence dock as a trailing band of this
 card. Standalone subscription headers yield while the card owns the

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.24 |
+| Version | 1.187.25 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -49,6 +49,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Jump to current Pomodoro line | `jump-to-current-pomodoro` | Ctrl+9 |
 | Open Reading Board | `open-reading-board` | — |
 | Open Stats | `open-stats` | — |
+| Open beats | `open-beats` | — |
 | Open this week's note | `open-this-weeks-note` | — |
 | Open today's daily note | `open-today-daily-note` | — |
 | Open track record at this section | `open-track-record` | — |

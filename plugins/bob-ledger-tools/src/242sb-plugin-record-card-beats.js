@@ -107,6 +107,14 @@ function recordCardPaintManagedOrder(card, options, doc) {
     recordCardPaintValue(value, doc, target, options);
     row.appendChild(label);
     row.appendChild(value);
+    if (target.key === "order") {
+      const link = recordCardEl(doc, "button", "bob-record-card-managed-beats");
+      link.setAttribute("type", "button");
+      link.setAttribute("data-record-action", "open-beats");
+      link.setAttribute("aria-label", "Open the Beats sheet to rearrange this beat");
+      recordCardText(link, "Beats sheet");
+      row.appendChild(link);
+    }
     group.appendChild(row);
   }
   body.appendChild(group);
@@ -300,6 +308,10 @@ Object.assign(RecordCardModal.prototype, {
     if (action === "open-beat") {
       const stem = String(payload?.value || "");
       if (stem) void this.recordPlugin?.openRecordCard?.({ filePath: `${this.recordType}/${stem}.md` });
+      return;
+    }
+    if (action === "open-beats") {
+      void this.recordPlugin?.openBeatsSheet?.({ path: this.recordPath, stem: this.recordStem });
       return;
     }
     return recordCardActionBeforeBeats.call(this, action, payload);

@@ -62,6 +62,7 @@ const CM_SHEET_SURFACE_ROWS = [
   { plugin: "bob-ledger-tools", id: "toggle-card-details", title: "Pick card cabinet", section: "vault" },
   { plugin: "bob-ledger-tools", id: "step-card-cabinets", title: "Step card cabinets", section: "vault" },
   { plugin: "bob-ledger-tools", id: "edit-album-schema", title: "Edit album schema", section: "vault" },
+  { plugin: "bob-ledger-tools", id: "open-beats", title: "Open beats", section: "vault" },
   { plugin: "bob-ledger-tools", id: "edit-bank-setup", title: "Edit bank setup", section: "vault" },
   { plugin: "bob-ledger-tools", id: "edit-record", title: "Edit record", section: "vault" },
   { plugin: "bob-ledger-tools", id: "edit-note-properties", title: "Edit note properties", section: "vault" },

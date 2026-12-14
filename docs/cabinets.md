@@ -128,6 +128,7 @@ cabinets:
 
 A Beats header reads `5 of 71 placed`, or `No beats in this draft yet`. It
 adds `⚠ to fix +N` when bob reports problems, which never opens the cabinet.
+**Open sheet** opens the [Beats sheet](beats-sheet.md).
 
 Snapshots appears only when Bob Prose's cached plan has saved history. Its
 closed header gives the newest version, its age, and any live word drift. The

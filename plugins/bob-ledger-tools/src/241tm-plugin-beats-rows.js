@@ -128,7 +128,7 @@ function beatsBuildRefusal(doc, message) {
 
 function beatsRowFor(doc, beat, ui) {
   const overlay = ui.overlay?.get(beat.stem);
-  return beatsBuildRow(doc, beat, {
+  const row = beatsBuildRow(doc, beat, {
     status: overlay,
     pending: overlay !== undefined,
     busy: ui.busy === true,
@@ -136,22 +136,29 @@ function beatsRowFor(doc, beat, ui) {
     onStatus: ui.onStatus,
     onOpen: ui.onOpen,
   });
+  if (ui.focused === beat.stem) row.setAttribute("data-focused", "true");
+  return row;
 }
 
 // One section head plus, while open, its rows. Clicking the name jumps to the
 // heading; the rest of the line opens and closes the section.
 function beatsBuildSection(doc, section, ui) {
-  const open = section.beats.length > 0 && ui.expanded.has(section.value);
+  const beats = typeof ui.filterMatch === "function"
+    ? section.beats.filter((beat) => ui.filterMatch(beat))
+    : section.beats;
+  if (typeof ui.filterMatch === "function" && !beats.length) return null;
+  const open = beats.length > 0 && (typeof ui.filterMatch === "function" || ui.expanded.has(section.value));
   const wrapper = beatsEl(doc, "section", "bob-beats-section");
   wrapper.setAttribute("data-beats-section", section.value);
   wrapper.setAttribute("data-depth", String(Math.min(section.depth, 5)));
   if (section.finished) wrapper.setAttribute("data-finished", "true");
-  if (!section.beats.length) wrapper.setAttribute("data-empty", "true");
+  if (section.parked) wrapper.setAttribute("data-parked", "true");
+  if (!beats.length) wrapper.setAttribute("data-empty", "true");
 
   const head = beatsEl(doc, "div", "bob-beats-section-head");
   let toggle = null;
   let bodyId = "";
-  if (section.beats.length) {
+  if (beats.length) {
     bodyId = propertyCardFoldNextId();
     toggle = beatsButton(doc, "bob-beats-section-toggle", section.finished && !open ? "✓" : "▸", {
       key: `section:${section.value}:toggle`,
@@ -189,7 +196,7 @@ function beatsBuildSection(doc, section, ui) {
   if (toggle) {
     const list = beatsEl(doc, "ul", "bob-beats-rows");
     list.setAttribute("id", bodyId);
-    if (open) for (const beat of section.beats) list.appendChild(beatsRowFor(doc, beat, ui));
+    if (open) for (const beat of beats) list.appendChild(beatsRowFor(doc, beat, ui));
     else list.setAttribute("hidden", "");
     wrapper.appendChild(list);
   }
@@ -259,18 +266,30 @@ function beatsBuildPlan(doc, container, plan, ui) {
   const root = beatsEl(doc, "div", "bob-beats");
   if (plan.attention.length) root.appendChild(beatsBuildAttention(doc, plan, ui));
   const sections = beatsEl(doc, "div", "bob-beats-sections");
-  for (const section of plan.sections) sections.appendChild(beatsBuildSection(doc, section, ui));
-  if (plan.unsectioned.length) {
-    sections.appendChild(beatsBuildSection(doc, {
+  const listed = typeof beatsPlanSections === "function"
+    ? beatsPlanSections(plan, { parked: ui.sheet === true })
+    : [...plan.sections, ...(plan.unsectioned.length ? [{
       value: BEATS_UNSECTIONED, name: "No section", depth: 0, heading: null, finished: false, beats: plan.unsectioned,
-    }, ui));
+    }] : [])];
+  let painted = 0;
+  for (const section of listed) {
+    const node = beatsBuildSection(doc, section, ui);
+    if (!node) continue;
+    sections.appendChild(node);
+    painted += 1;
+  }
+  if (!painted && ui.filterMatch) {
+    sections.appendChild(beatsEl(doc, "p", "bob-beats-empty", "No matching beats."));
   }
   root.appendChild(sections);
-  const parked = beatsBuildParked(doc, plan);
-  if (parked) root.appendChild(parked);
+  if (ui.sheet !== true) {
+    const parked = beatsBuildParked(doc, plan);
+    if (parked) root.appendChild(parked);
+  }
   // A refused row may have left the plan or sit in a closed section.
-  const refusalShown = ui.refusal && [...plan.sections, { value: BEATS_UNSECTIONED, beats: plan.unsectioned }]
-    .some((section) => ui.expanded.has(section.value) && section.beats.some((beat) => beat.stem === ui.refusal.stem));
+  const refusalShown = ui.refusal && listed
+    .some((section) => (typeof ui.filterMatch === "function" || ui.expanded.has(section.value))
+      && section.beats.some((beat) => beat.stem === ui.refusal.stem));
   if (ui.refusal && !refusalShown) root.appendChild(beatsBuildRefusal(doc, ui.refusal));
   if (ui.notice) root.appendChild(beatsBuildNotice(doc, ui));
   container.appendChild(root);

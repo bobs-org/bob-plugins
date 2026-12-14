@@ -186,7 +186,7 @@ test("applies paints the header, and only on the bound prose card", () => {
   assert.equal(header.count, 11);
   assert.equal(header.attention.word, "to fix");
   assert.equal(header.attention.count, 2);
-  assert.deepEqual(header.actions, []);
+  assert.deepEqual(header.actions.map((action) => action.label), ["Open sheet"]);
   assert.equal(H.cabinetBeatsApplies(plugin, { species: "prose", path: "plain.md" }), null);
   assert.equal(H.cabinetBeatsApplies(plugin, { species: "area", path: PATH }), null);
   const quiet = makeBeatsPlugin({ edit: (prose) => { prose.attention = []; } });
@@ -544,6 +544,12 @@ test("the pill opens the sheet when there is one, else its cabinet", () => {
   toggle.addEventListener("click", () => { clicks += 1; toggle.setAttribute("aria-expanded", "true"); });
   panel.appendChild(toggle);
   card.appendChild(panel);
+  const sheets = [];
+  plugin.openBeatsSheet = (target) => sheets.push(target);
+  assert.equal(H.cabinetBeatsOpen(plugin, PATH, card), true);
+  assert.deepEqual(sheets, [{ path: PATH }]);
+  assert.equal(clicks, 0, "the pill prefers the sheet");
+  plugin.openBeatsSheet = undefined;
   assert.equal(H.cabinetBeatsOpen(plugin, PATH, card), true);
   assert.equal(clicks, 1);
   assert.equal(panel.scrolls, 1);
@@ -551,10 +557,6 @@ test("the pill opens the sheet when there is one, else its cabinet", () => {
   H.cabinetBeatsOpen(plugin, PATH, card);
   assert.equal(clicks, 1, "an open cabinet stays open");
   assert.equal(H.cabinetBeatsOpen(plugin, PATH, null), false);
-  const sheets = [];
-  plugin.openBeatsSheet = (target) => sheets.push(target);
-  H.cabinetBeatsOpen(plugin, PATH, card);
-  assert.deepEqual(sheets, [{ path: PATH }]);
 });
 
 test("an unbound prose note's card is unchanged and paints without bob", () => {

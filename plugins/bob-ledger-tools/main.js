@@ -47374,7 +47374,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupWorkspaceScrollGuard();
     this.setupNotebookData(); this.setupAlbumData(); this.setupProjectsData(); this.setupAreasData(); this.setupBankData(); this.setupBankActions(); this.setupBankWalk();
     this.setupBankCards(); this.setupBankBadge(); this.setupBankMarks(); this.setupBankSetup(); this.setupBankSetupCard(); this.setupSchemaDoubleEquals?.();
-    this.setupNotebookCatalog(); this.setupAlbumCatalog(); this.setupProjectsCatalog(); this.setupAreasCatalog(); this.setupAlbumRecords(); this.setupNotebookHeader(); this.setupAlbumHeader(); this.setupHomeCard(); this.setupProseNoteCard?.(); this.setupRecordSheet?.(); this.setupIntentionCard?.(); this.setupIntentionUpdate?.(); this.setupIntentionCardEditor?.(); this.setupIntentionCardNavigation?.(); this.setupRecordUpdate?.(); this.setupPropertyUpdate?.(); this.setupRecordCard?.(); this.setupPropertyEditorEntrypoints?.(); this.setupPropertyEditorSettingsEntrypoints?.(); this.setupPropertyCapabilityRouting?.(); this.setupSubscriptionSurfaces(); this.setupAlbumSchemaEntrypoints?.(); this.setupAlbumYamlExcursion?.(); this.setupRefYamlReparentOffer?.();
+    this.setupNotebookCatalog(); this.setupAlbumCatalog(); this.setupProjectsCatalog(); this.setupAreasCatalog(); this.setupAlbumRecords(); this.setupNotebookHeader(); this.setupAlbumHeader(); this.setupHomeCard(); this.setupProseNoteCard?.(); this.setupRecordSheet?.(); this.setupIntentionCard?.(); this.setupIntentionUpdate?.(); this.setupIntentionCardEditor?.(); this.setupIntentionCardNavigation?.(); this.setupRecordUpdate?.(); this.setupPropertyUpdate?.(); this.setupRecordCard?.(); this.setupBeatsSheet?.(); this.setupPropertyEditorEntrypoints?.(); this.setupPropertyEditorSettingsEntrypoints?.(); this.setupPropertyCapabilityRouting?.(); this.setupSubscriptionSurfaces(); this.setupAlbumSchemaEntrypoints?.(); this.setupAlbumYamlExcursion?.(); this.setupRefYamlReparentOffer?.();
     this.setupCabinetHostCatalogs?.();
     this.setupCabinetProse?.();
     this.setupCabinetLinks?.();
@@ -47605,7 +47605,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       // Reading Board data teardown is best-effort.
     }
     try { this.teardownRefLibraryReport?.(); } catch (error) {}
-    try { this.teardownRecordCard?.(); this.teardownRefReparentPicker?.(); this.teardownRefYamlReparentOffer?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
+    try { this.teardownBeatsSheet?.(); this.teardownRecordCard?.(); this.teardownRefReparentPicker?.(); this.teardownRefYamlReparentOffer?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
     try { propertyCardAdoptReleaseAll(); } catch (_) {}
     try { propertyCardTitleSlotReleaseAll(); } catch (_) {}
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
@@ -159154,6 +159154,53 @@ function beatsParkedGroups(plan) {
   });
 }
 
+function beatsParkedValue(key) {
+  return `\u0000parked:${key}`;
+}
+
+// Parked groups as sections so the Beats sheet can land on a seed, later, or
+// cut row. The cabinet keeps the one-line summary.
+function beatsParkedSheetSections(plan) {
+  return beatsParkedGroups(plan).map((group) => ({
+    value: beatsParkedValue(group.key),
+    name: `${group.icon} ${group.noun.charAt(0).toLocaleUpperCase()}${group.noun.slice(1)}`,
+    depth: 0,
+    heading: null,
+    finished: false,
+    placed: 0,
+    active: 0,
+    parked: true,
+    beats: (plan.parked[group.key] || []).map((beat) => ({ ...beat, nested: false, carries: [] })),
+  }));
+}
+
+function beatsUnsectionedSection(plan) {
+  return {
+    value: BEATS_UNSECTIONED,
+    name: "No section",
+    depth: 0,
+    heading: null,
+    finished: false,
+    placed: 0,
+    active: 0,
+    beats: plan.unsectioned,
+  };
+}
+
+function beatsPlanSections(plan, options = {}) {
+  const sections = [...plan.sections];
+  if (plan.unsectioned.length) sections.push(beatsUnsectionedSection(plan));
+  if (options.parked === true) sections.push(...beatsParkedSheetSections(plan));
+  return sections;
+}
+
+function beatsMatchQuery(beat, query) {
+  const text = String(query || "").trim().toLocaleLowerCase();
+  if (!text) return true;
+  return [beat.title, beat.cue, beat.lead, beat.stem]
+    .some((value) => String(value || "").toLocaleLowerCase().includes(text));
+}
+
 // Every heading in a live buffer: `{ line, level, words }`, 0-based lines.
 // Frontmatter and fenced code are skipped.
 function beatsBufferHeadings(lines) {
@@ -159359,7 +159406,7 @@ function beatsBuildRefusal(doc, message) {
 
 function beatsRowFor(doc, beat, ui) {
   const overlay = ui.overlay?.get(beat.stem);
-  return beatsBuildRow(doc, beat, {
+  const row = beatsBuildRow(doc, beat, {
     status: overlay,
     pending: overlay !== undefined,
     busy: ui.busy === true,
@@ -159367,22 +159414,29 @@ function beatsRowFor(doc, beat, ui) {
     onStatus: ui.onStatus,
     onOpen: ui.onOpen,
   });
+  if (ui.focused === beat.stem) row.setAttribute("data-focused", "true");
+  return row;
 }
 
 // One section head plus, while open, its rows. Clicking the name jumps to the
 // heading; the rest of the line opens and closes the section.
 function beatsBuildSection(doc, section, ui) {
-  const open = section.beats.length > 0 && ui.expanded.has(section.value);
+  const beats = typeof ui.filterMatch === "function"
+    ? section.beats.filter((beat) => ui.filterMatch(beat))
+    : section.beats;
+  if (typeof ui.filterMatch === "function" && !beats.length) return null;
+  const open = beats.length > 0 && (typeof ui.filterMatch === "function" || ui.expanded.has(section.value));
   const wrapper = beatsEl(doc, "section", "bob-beats-section");
   wrapper.setAttribute("data-beats-section", section.value);
   wrapper.setAttribute("data-depth", String(Math.min(section.depth, 5)));
   if (section.finished) wrapper.setAttribute("data-finished", "true");
-  if (!section.beats.length) wrapper.setAttribute("data-empty", "true");
+  if (section.parked) wrapper.setAttribute("data-parked", "true");
+  if (!beats.length) wrapper.setAttribute("data-empty", "true");
 
   const head = beatsEl(doc, "div", "bob-beats-section-head");
   let toggle = null;
   let bodyId = "";
-  if (section.beats.length) {
+  if (beats.length) {
     bodyId = propertyCardFoldNextId();
     toggle = beatsButton(doc, "bob-beats-section-toggle", section.finished && !open ? "✓" : "▸", {
       key: `section:${section.value}:toggle`,
@@ -159420,7 +159474,7 @@ function beatsBuildSection(doc, section, ui) {
   if (toggle) {
     const list = beatsEl(doc, "ul", "bob-beats-rows");
     list.setAttribute("id", bodyId);
-    if (open) for (const beat of section.beats) list.appendChild(beatsRowFor(doc, beat, ui));
+    if (open) for (const beat of beats) list.appendChild(beatsRowFor(doc, beat, ui));
     else list.setAttribute("hidden", "");
     wrapper.appendChild(list);
   }
@@ -159490,18 +159544,30 @@ function beatsBuildPlan(doc, container, plan, ui) {
   const root = beatsEl(doc, "div", "bob-beats");
   if (plan.attention.length) root.appendChild(beatsBuildAttention(doc, plan, ui));
   const sections = beatsEl(doc, "div", "bob-beats-sections");
-  for (const section of plan.sections) sections.appendChild(beatsBuildSection(doc, section, ui));
-  if (plan.unsectioned.length) {
-    sections.appendChild(beatsBuildSection(doc, {
+  const listed = typeof beatsPlanSections === "function"
+    ? beatsPlanSections(plan, { parked: ui.sheet === true })
+    : [...plan.sections, ...(plan.unsectioned.length ? [{
       value: BEATS_UNSECTIONED, name: "No section", depth: 0, heading: null, finished: false, beats: plan.unsectioned,
-    }, ui));
+    }] : [])];
+  let painted = 0;
+  for (const section of listed) {
+    const node = beatsBuildSection(doc, section, ui);
+    if (!node) continue;
+    sections.appendChild(node);
+    painted += 1;
+  }
+  if (!painted && ui.filterMatch) {
+    sections.appendChild(beatsEl(doc, "p", "bob-beats-empty", "No matching beats."));
   }
   root.appendChild(sections);
-  const parked = beatsBuildParked(doc, plan);
-  if (parked) root.appendChild(parked);
+  if (ui.sheet !== true) {
+    const parked = beatsBuildParked(doc, plan);
+    if (parked) root.appendChild(parked);
+  }
   // A refused row may have left the plan or sit in a closed section.
-  const refusalShown = ui.refusal && [...plan.sections, { value: BEATS_UNSECTIONED, beats: plan.unsectioned }]
-    .some((section) => ui.expanded.has(section.value) && section.beats.some((beat) => beat.stem === ui.refusal.stem));
+  const refusalShown = ui.refusal && listed
+    .some((section) => (typeof ui.filterMatch === "function" || ui.expanded.has(section.value))
+      && section.beats.some((beat) => beat.stem === ui.refusal.stem));
   if (ui.refusal && !refusalShown) root.appendChild(beatsBuildRefusal(doc, ui.refusal));
   if (ui.notice) root.appendChild(beatsBuildNotice(doc, ui));
   container.appendChild(root);
@@ -185398,6 +185464,14 @@ function recordCardPaintManagedOrder(card, options, doc) {
     recordCardPaintValue(value, doc, target, options);
     row.appendChild(label);
     row.appendChild(value);
+    if (target.key === "order") {
+      const link = recordCardEl(doc, "button", "bob-record-card-managed-beats");
+      link.setAttribute("type", "button");
+      link.setAttribute("data-record-action", "open-beats");
+      link.setAttribute("aria-label", "Open the Beats sheet to rearrange this beat");
+      recordCardText(link, "Beats sheet");
+      row.appendChild(link);
+    }
     group.appendChild(row);
   }
   body.appendChild(group);
@@ -185591,6 +185665,10 @@ Object.assign(RecordCardModal.prototype, {
     if (action === "open-beat") {
       const stem = String(payload?.value || "");
       if (stem) void this.recordPlugin?.openRecordCard?.({ filePath: `${this.recordType}/${stem}.md` });
+      return;
+    }
+    if (action === "open-beats") {
+      void this.recordPlugin?.openBeatsSheet?.({ path: this.recordPath, stem: this.recordStem });
       return;
     }
     return recordCardActionBeforeBeats.call(this, action, payload);
@@ -185964,6 +186042,1301 @@ Object.assign(RecordCardModal.prototype, {
     return result;
   },
 });
+// ---- src/242sd-plugin-beats-sheet-model.js ----
+// Beats sheet model: where the sheet opens, which rows j/k walk, and the
+// envelopes for place / later / cut. bob's plan is the authority; this layer
+// never recomputes order or validity.
+function beatsSheetPath(value) {
+  return typeof albumReportPath === "function" ? albumReportPath(value) : String(value || "");
+}
+
+function beatsSheetActivePath(plugin, override = "") {
+  if (override) return beatsSheetPath(override);
+  try {
+    if (typeof plugin?.recordCardActiveFilePath === "function") {
+      return beatsSheetPath(plugin.recordCardActiveFilePath());
+    }
+  } catch (_) {}
+  try {
+    const view = typeof plugin?.getActiveMarkdownView === "function"
+      ? plugin.getActiveMarkdownView()
+      : plugin?.app?.workspace?.getActiveViewOfType?.(MarkdownView);
+    if (view?.file?.path) return beatsSheetPath(view.file.path);
+  } catch (_) {}
+  try {
+    const file = plugin?.app?.workspace?.activeLeaf?.view?.file;
+    if (file?.path) return beatsSheetPath(file.path);
+  } catch (_) {}
+  return "";
+}
+
+function beatsSheetPlanForAlbumPath(plugin, path) {
+  const album = plugin?.albumReport?.albumsByPath?.get?.(path)
+    || plugin?.albumReportState?.()?.report?.albumsByPath?.get?.(path);
+  return album ? beatsPlanForAlbum(album) : null;
+}
+
+function beatsSheetPlanForRecord(plugin, path) {
+  const report = plugin?.albumReport || plugin?.albumReportState?.()?.report;
+  const albums = Array.isArray(report?.albums) ? report.albums : [];
+  for (const album of albums) {
+    const plan = beatsPlanForAlbum(album);
+    if (!plan) continue;
+    for (const beat of plan.byStem.values()) {
+      if (beatsSheetPath(beat.path) === path) return { plan, beat };
+    }
+  }
+  return null;
+}
+
+function beatsSheetCaretSection(plugin, path, plan) {
+  try {
+    return typeof cabinetBeatsCaretSection === "function"
+      ? cabinetBeatsCaretSection(plugin, path, plan, null)
+      : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// One opening: a bound post (caret's section), a record of that album, or
+// the album note. Anything else is null so the command can refuse.
+function beatsSheetResolve(plugin, options = {}) {
+  const path = beatsSheetActivePath(plugin, options.path || "");
+  if (!path) return null;
+  const fromNote = beatsPlanForNote(plugin, path);
+  if (fromNote) {
+    const section = options.section || beatsSheetCaretSection(plugin, path, fromNote);
+    const stem = options.stem && fromNote.byStem.has(options.stem) ? options.stem : "";
+    return { plan: fromNote, notePath: path, sourcePath: path, section: stem ? null : section, stem, kind: "note" };
+  }
+  const fromAlbum = beatsSheetPlanForAlbumPath(plugin, path);
+  if (fromAlbum) {
+    return { plan: fromAlbum, notePath: fromAlbum.note, sourcePath: path, section: null, stem: "", kind: "album" };
+  }
+  const fromRecord = beatsSheetPlanForRecord(plugin, path);
+  if (fromRecord) {
+    return {
+      plan: fromRecord.plan, notePath: fromRecord.plan.note, sourcePath: path,
+      section: null, stem: fromRecord.beat.stem, kind: "record",
+    };
+  }
+  return null;
+}
+
+function beatsSheetSections(plan) {
+  return typeof beatsPlanSections === "function"
+    ? beatsPlanSections(plan, { parked: true })
+    : [...plan.sections];
+}
+
+function beatsSheetSectionOf(plan, stem) {
+  for (const section of beatsSheetSections(plan)) {
+    if (section.beats.some((beat) => beat.stem === stem)) return section;
+  }
+  return null;
+}
+
+function beatsSheetBeats(plan, query = "") {
+  return beatsSheetSections(plan).flatMap((section) => (
+    section.beats.filter((beat) => beatsMatchQuery(beat, query)).map((beat) => ({ beat, section }))
+  ));
+}
+
+function beatsSheetShownStatus(beat, overlay) {
+  const shown = overlay instanceof Map ? overlay.get(beat.stem) : overlay?.[beat.stem];
+  if (shown && typeof shown === "object") return shown.status || beat.status;
+  return shown || beat.status;
+}
+
+function beatsSheetReturnStatus(beat) {
+  return beat.role ? "to_write" : "seed";
+}
+
+function beatsSheetToggleStatus(beat, parked, overlay) {
+  const current = beatsSheetShownStatus(beat, overlay);
+  if (current === parked) return beatsSheetReturnStatus(beat);
+  return parked;
+}
+
+function beatsSheetPlaceStatus(beat, overlay) {
+  return beatsSheetShownStatus(beat, overlay) === "placed" ? "to_write" : "placed";
+}
+
+function beatsSheetExpect(beat, overlay) {
+  const entry = overlay instanceof Map ? overlay.get(beat.stem) : null;
+  if (entry && typeof entry === "object" && entry.after) return entry.after;
+  return beat.fingerprint || "";
+}
+
+function beatsSheetAnchorOf(plan, beat) {
+  if (!beat) return null;
+  if (beat.role === "anchor") return beat;
+  if (beat.host) return plan.byStem.get(beat.host) || null;
+  return null;
+}
+
+function beatsSheetToWriteFolds(plan, anchor, overlay) {
+  const folds = Array.isArray(anchor?.carries) ? anchor.carries : [];
+  return folds.filter((fold) => beatsSheetShownStatus(fold, overlay) === "to_write");
+}
+
+// P places the focused beat's anchor and every to-write fold. One record is
+// a single write; more than one is a batch envelope. Empty means nothing
+// left to place.
+function beatsSheetPlaceAll(plan, beat, overlay) {
+  const anchor = beatsSheetAnchorOf(plan, beat);
+  if (!anchor) {
+    return {
+      kind: "single",
+      stem: beat.stem,
+      status: "placed",
+      ops: [{ op: "field.set", field: "status", value: "placed" }],
+      title: beat.title,
+    };
+  }
+  const folds = beatsSheetToWriteFolds(plan, anchor, overlay);
+  const placeAnchor = beatsSheetShownStatus(anchor, overlay) !== "placed";
+  const targets = [...(placeAnchor ? [anchor] : []), ...folds];
+  if (!targets.length) return { kind: "empty", title: anchor.title, count: 0, anchor };
+  if (targets.length === 1 && targets[0].stem === beat.stem && beat.stem === anchor.stem) {
+    return {
+      kind: "single",
+      stem: beat.stem,
+      status: "placed",
+      ops: [{ op: "field.set", field: "status", value: "placed" }],
+      title: beat.title,
+      count: 0,
+      anchor,
+    };
+  }
+  const expectRecords = {};
+  const ops = [];
+  const statuses = {};
+  for (const row of targets) {
+    expectRecords[row.stem] = beatsSheetExpect(row, overlay);
+    ops.push({ op: "field.set", stem: row.stem, field: "status", value: "placed" });
+    statuses[row.stem] = "placed";
+  }
+  return {
+    kind: "batch",
+    envelope: { schema_version: RECORD_UPDATE_SCHEMA_VERSION, expect_records: expectRecords, ops },
+    stems: targets.map((row) => row.stem),
+    statuses,
+    title: anchor.title,
+    count: folds.length,
+    anchor,
+  };
+}
+
+function beatsSheetPlacePrompt(gesture) {
+  const title = gesture.title || "this beat";
+  if (!gesture.count) return `Place ⚓ ${title}?`;
+  const noun = gesture.count === 1 ? "to-write fold" : "to-write folds";
+  return `Place ⚓ ${title} and ${gesture.count} ${noun}?`;
+}
+
+function beatsSheetOpening(plan, options = {}) {
+  const listed = beatsSheetBeats(plan, "");
+  const expanded = new Set();
+  let focused = "";
+  if (options.stem && plan.byStem.has(options.stem)) {
+    focused = options.stem;
+  } else if (options.section) {
+    const section = listed.find((row) => row.section.value === options.section);
+    focused = section?.beat.stem || "";
+    expanded.add(options.section);
+  }
+  if (!focused) {
+    const draft = listed.find((row) => row.beat.status === "to_write") || listed[0];
+    focused = draft?.beat.stem || "";
+  }
+  const home = beatsSheetSectionOf(plan, focused);
+  if (home) expanded.add(home.value);
+  if (options.section) expanded.add(options.section);
+  return { focused, expanded };
+}
+
+function beatsSheetMove(listed, focused, delta) {
+  if (!listed.length) return focused;
+  let index = listed.findIndex((row) => row.beat.stem === focused);
+  if (index < 0) index = 0;
+  index = (index + delta + listed.length) % listed.length;
+  return listed[index].beat.stem;
+}
+
+function beatsSheetMoveSection(listed, focused, delta) {
+  if (!listed.length) return focused;
+  const current = listed.find((row) => row.beat.stem === focused)?.section.value;
+  const values = [];
+  for (const row of listed) {
+    if (!values.includes(row.section.value)) values.push(row.section.value);
+  }
+  if (!values.length) return focused;
+  let index = values.indexOf(current);
+  if (index < 0) index = 0;
+  index = (index + delta + values.length) % values.length;
+  return listed.find((row) => row.section.value === values[index])?.beat.stem || focused;
+}
+
+function beatsSheetSnapshot(plugin, path) {
+  try {
+    const view = typeof proseNoteCardFindView === "function" ? proseNoteCardFindView(plugin, path) : null;
+    const editor = view?.editor;
+    if (!editor?.getCursor) return null;
+    const cursor = editor.getCursor();
+    let scroll = null;
+    try { scroll = typeof editor.getScrollInfo === "function" ? editor.getScrollInfo() : null; } catch (_) {}
+    return {
+      path,
+      line: Number.isInteger(cursor?.line) ? cursor.line : 0,
+      ch: Number.isInteger(cursor?.ch) ? cursor.ch : 0,
+      scroll,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function beatsSheetRestore(plugin, snapshot) {
+  if (!snapshot?.path) return false;
+  try {
+    const view = typeof proseNoteCardFindView === "function" ? proseNoteCardFindView(plugin, snapshot.path) : null;
+    const editor = view?.editor;
+    if (!editor?.setCursor) return false;
+    editor.setCursor({ line: snapshot.line, ch: snapshot.ch || 0 });
+    if (snapshot.scroll && typeof editor.scrollTo === "function") {
+      editor.scrollTo(snapshot.scroll.left, snapshot.scroll.top);
+    } else if (typeof editor.scrollIntoView === "function") {
+      editor.scrollIntoView({ from: { line: snapshot.line, ch: 0 }, to: { line: snapshot.line, ch: 0 } }, true);
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function beatsSheetJump(plugin, path, plan, stem) {
+  const section = beatsSheetSectionOf(plan, stem);
+  if (!section || section.parked || !section.heading) return false;
+  try {
+    return typeof cabinetBeatsJump === "function" ? cabinetBeatsJump(plugin, path, section) : false;
+  } catch (_) {
+    return false;
+  }
+}
+// ---- src/242se-plugin-beats-sheet-dom.js ----
+// Beats sheet chrome: header, filter, the shared plan body, footer keys,
+// help, and the Place-all confirm. Row markup comes from beatsBuildPlan.
+const BEATS_SHEET_KEYS = Object.freeze([
+  ["j / k", "Move between beats"],
+  ["↑ / ↓ · Ctrl+N / Ctrl+P", "Move between beats"],
+  ["Tab / Shift+Tab", "Next / previous section"],
+  ["p", "Place it, or take it back to To write"],
+  ["P", "Place an anchor and its to-write folds"],
+  ["l", "Later; again brings it back"],
+  ["x", "Cut; again brings it back"],
+  ["u", "Undo the last gesture"],
+  ["o", "Open the record"],
+  ["Enter", "Close and jump to this section"],
+  ["/", "Filter"],
+  ["?", "List the keys"],
+  ["Esc · q · Ctrl+[", "Close"],
+]);
+
+function beatsSheetEl(doc, tag, className, text) {
+  const node = typeof beatsEl === "function"
+    ? beatsEl(doc, tag, className, text)
+    : (() => {
+      const created = doc.createElement(tag);
+      if (className) created.className = className;
+      if (text !== undefined && text !== null && text !== "") created.textContent = text;
+      return created;
+    })();
+  return node;
+}
+
+function beatsSheetButton(doc, className, text, spec) {
+  if (typeof beatsButton === "function") return beatsButton(doc, className, text, spec);
+  const button = beatsSheetEl(doc, "button", className, text);
+  button.setAttribute("type", "button");
+  button.setAttribute("data-beats-key", spec.key);
+  if (spec.label) button.setAttribute("aria-label", spec.label);
+  if (spec.title) button.setAttribute("title", spec.title);
+  if (spec.disabled) button.disabled = true;
+  button.addEventListener("click", (event) => {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    if (!spec.disabled && !spec.busy) spec.onClick(event);
+  });
+  return button;
+}
+
+function beatsSheetPaintHeader(doc, plan, ui) {
+  const header = beatsSheetEl(doc, "header", "bob-beats-sheet-header");
+  const title = beatsSheetEl(doc, "h2", "bob-beats-sheet-title", "Beats");
+  title.setAttribute("id", "bob-beats-sheet-title");
+  header.appendChild(title);
+  const album = beatsSheetEl(doc, "p", "bob-beats-sheet-album", plan.album.title);
+  header.appendChild(album);
+  const progress = beatsSheetEl(doc, "p", "bob-beats-sheet-progress", beatsProgressText(plan));
+  header.appendChild(progress);
+  const filterRow = beatsSheetEl(doc, "div", "bob-beats-sheet-filter-row");
+  if (ui.layer !== "filter" && !ui.filter) filterRow.setAttribute("hidden", "");
+  // bob-text: literal Beats sheet filter
+  const input = beatsSheetEl(doc, "input", "bob-beats-sheet-filter");
+  input.setAttribute("type", "search");
+  input.setAttribute("data-beats-input", "filter");
+  input.setAttribute("data-beats-key", "filter");
+  input.setAttribute("aria-label", "Filter beats");
+  input.setAttribute("placeholder", "Filter beats");
+  input.value = ui.filter || "";
+  filterRow.appendChild(input);
+  header.appendChild(filterRow);
+  return header;
+}
+
+function beatsSheetPaintHelp(doc) {
+  const help = beatsSheetEl(doc, "div", "bob-beats-sheet-help");
+  help.setAttribute("role", "dialog");
+  help.setAttribute("aria-label", "Beats sheet keys");
+  help.appendChild(beatsSheetEl(doc, "h3", "bob-beats-sheet-help-title", "Keys"));
+  const table = beatsSheetEl(doc, "table", "bob-beats-sheet-help-table");
+  const body = beatsSheetEl(doc, "tbody", "");
+  for (const [key, does] of BEATS_SHEET_KEYS) {
+    const row = beatsSheetEl(doc, "tr", "");
+    row.appendChild(beatsSheetEl(doc, "th", "bob-beats-sheet-help-key", key));
+    row.appendChild(beatsSheetEl(doc, "td", "bob-beats-sheet-help-does", does));
+    body.appendChild(row);
+  }
+  table.appendChild(body);
+  help.appendChild(table);
+  return help;
+}
+
+function beatsSheetPaintFooter(doc, ui) {
+  const footer = beatsSheetEl(doc, "footer", "bob-beats-sheet-footer");
+  if (ui.layer === "confirm" && ui.confirm) {
+    const prompt = beatsSheetEl(doc, "div", "bob-beats-sheet-confirm");
+    prompt.appendChild(beatsSheetEl(doc, "p", "bob-beats-sheet-confirm-text", ui.confirm.prompt));
+    const actions = beatsSheetEl(doc, "div", "bob-beats-sheet-confirm-actions");
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Place", {
+      key: "confirm:place",
+      label: "Place this beat and its to-write folds",
+      onClick: () => ui.onConfirm?.(true),
+    }));
+    actions.appendChild(beatsSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
+      key: "confirm:cancel",
+      label: "Cancel placing this beat",
+      onClick: () => ui.onConfirm?.(false),
+    }));
+    prompt.appendChild(actions);
+    footer.appendChild(prompt);
+    return footer;
+  }
+  const keys = beatsSheetEl(doc, "div", "bob-beats-sheet-keys");
+  const items = [
+    { key: "footer:place", chord: "p", label: "Place" },
+    { key: "footer:place-all", chord: "P", label: "Place beat" },
+    { key: "footer:later", chord: "l", label: "Later" },
+    { key: "footer:cut", chord: "x", label: "Cut" },
+    { key: "footer:undo", chord: "u", label: "Undo" },
+    { key: "footer:open", chord: "o", label: "Open" },
+    { key: "footer:jump", chord: "↵", label: "Jump" },
+    { key: "footer:filter", chord: "/", label: "Filter" },
+    { key: "footer:help", chord: "?", label: "Keys" },
+  ];
+  for (const item of items) {
+    const button = beatsSheetButton(doc, "bob-beats-sheet-key", `${item.chord} ${item.label}`, {
+      key: item.key,
+      label: item.label,
+      disabled: item.key === "footer:undo" && !ui.undo,
+      busy: ui.busy === true && item.key !== "footer:help" && item.key !== "footer:filter",
+      onClick: () => ui.onFooter?.(item.key),
+    });
+    keys.appendChild(button);
+  }
+  footer.appendChild(keys);
+  return footer;
+}
+
+function beatsSheetPaint(doc, host, plan, ui) {
+  while (host.firstChild) host.removeChild(host.firstChild);
+  const root = beatsSheetEl(doc, "div", "bob-beats-sheet");
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-modal", "true");
+  root.setAttribute("aria-labelledby", "bob-beats-sheet-title");
+  root.appendChild(beatsSheetPaintHeader(doc, plan, ui));
+  if (ui.layer === "help") root.appendChild(beatsSheetPaintHelp(doc));
+  const body = beatsSheetEl(doc, "div", "bob-beats-sheet-body");
+  if (ui.layer === "help") body.setAttribute("hidden", "");
+  beatsBuildPlan(doc, body, plan, {
+    sheet: true,
+    expanded: ui.expanded,
+    overlay: ui.overlay,
+    busy: ui.busy,
+    refusal: ui.refusal,
+    notice: ui.layer === "confirm" ? null : ui.notice,
+    focused: ui.focused,
+    filterMatch: ui.filter ? (beat) => beatsMatchQuery(beat, ui.filter) : null,
+    allAttention: true,
+    onToggle: ui.onToggle,
+    onJump: ui.onJump,
+    onStatus: ui.onStatus,
+    onOpen: ui.onOpen,
+    onMoreAttention: ui.onMoreAttention,
+    onNotice: ui.onNotice,
+  });
+  root.appendChild(body);
+  root.appendChild(beatsSheetPaintFooter(doc, ui));
+  host.appendChild(root);
+  return root;
+}
+
+function beatsSheetFocusFilter(host) {
+  const input = host.querySelector?.("[data-beats-input='filter']");
+  try { input?.focus?.(); } catch (_) {}
+  return input;
+}
+
+function beatsSheetFocusedRow(host, stem) {
+  return host.querySelector?.(`[data-beat="${stem}"]`) || null;
+}
+// ---- src/242sf-plugin-beats-sheet-queue.js ----
+// Beats sheet write queue: optimistic overlay, one envelope at a time,
+// fingerprints from the previous response, rollback on refusal, and a
+// per-gesture undo. Closing the modal does not cancel an in-flight write.
+const beatsSheetQueues = new Map();
+
+function beatsSheetQueueKey(plan) {
+  return plan?.album?.stem || "";
+}
+
+function beatsSheetQueue(plugin, plan) {
+  const key = beatsSheetQueueKey(plan);
+  let state = beatsSheetQueues.get(key);
+  if (!state) {
+    state = {
+      key, plugin, album: plan.album, overlay: new Map(), queue: [],
+      pumping: false, busy: false, refusal: null, notice: null, undo: null,
+      listeners: new Set(),
+    };
+    beatsSheetQueues.set(key, state);
+  }
+  state.plugin = plugin;
+  state.album = plan.album;
+  return state;
+}
+
+function beatsSheetListen(state, listener) {
+  if (typeof listener === "function") state.listeners.add(listener);
+  return () => { try { state.listeners.delete(listener); } catch (_) {} };
+}
+
+function beatsSheetPaintQueue(state) {
+  for (const listener of Array.from(state.listeners)) {
+    try { listener(state); } catch (_) {}
+  }
+}
+
+function beatsSheetOverlayMap(state) {
+  return new Map(Array.from(state.overlay, ([stem, entry]) => [stem, entry.status]));
+}
+
+function beatsSheetSettleOverlay(state, plan) {
+  for (const [stem, entry] of state.overlay) {
+    const fingerprint = plan.byStem.get(stem)?.fingerprint;
+    if (fingerprint === undefined || fingerprint === entry.after || !entry.seen.has(fingerprint)) {
+      state.overlay.delete(stem);
+    }
+  }
+}
+
+function beatsSheetExpectNow(state, plan, stem) {
+  const entry = state.overlay.get(stem);
+  if (entry?.after) return entry.after;
+  return plan.byStem.get(stem)?.fingerprint || "";
+}
+
+function beatsSheetSetOverlay(state, plan, stems, status) {
+  for (const stem of stems) {
+    const beat = plan.byStem.get(stem);
+    const previous = state.overlay.get(stem);
+    const expect = previous?.after || beat?.fingerprint || "";
+    state.overlay.set(stem, {
+      status,
+      after: "",
+      seen: new Set([...(previous?.seen || []), beat?.fingerprint, expect].filter(Boolean)),
+      previous: previous ? { ...previous } : (beat ? { status: beat.status, after: beat.fingerprint, seen: new Set([beat.fingerprint]) } : null),
+    });
+  }
+}
+
+function beatsSheetRestoreOverlay(state, stems) {
+  for (const stem of stems) {
+    const entry = state.overlay.get(stem);
+    if (!entry) continue;
+    if (entry.previous) state.overlay.set(stem, entry.previous);
+    else state.overlay.delete(stem);
+  }
+}
+
+function beatsSheetDoneText(gesture, plan) {
+  const beat = plan.byStem.get(gesture.stem) || plan.byStem.get(gesture.stems?.[0]) || { title: gesture.title || "beat" };
+  if (gesture.undoes) return `Put “${beat.title}” back`;
+  if (gesture.kind === "batch") {
+    const count = gesture.stems?.length || 0;
+    return count > 1 ? `📌 Placed “${beat.title}” and ${count - 1} fold${count - 1 === 1 ? "" : "s"}` : `📌 Placed “${beat.title}”`;
+  }
+  const status = gesture.status;
+  const done = typeof CABINET_BEATS_DONE === "object" ? CABINET_BEATS_DONE[status] : null;
+  return done ? done(beat.title) : `Updated “${beat.title}”`;
+}
+
+async function beatsSheetWrite(state, plan, gesture) {
+  const plugin = state.plugin;
+  const album = plan.album;
+  if (gesture.kind === "batch") {
+    const envelope = { ...gesture.envelope, expect_records: { ...gesture.envelope.expect_records } };
+    for (const stem of Object.keys(envelope.expect_records)) {
+      envelope.expect_records[stem] = beatsSheetExpectNow(state, plan, stem) || envelope.expect_records[stem];
+    }
+    envelope.ops = envelope.ops.map((op) => ({ ...op }));
+    const savePaths = Object.keys(envelope.expect_records)
+      .map((stem) => plan.byStem.get(stem)?.path)
+      .filter(Boolean);
+    return plugin.recordRunBatchEnvelope?.(envelope, {
+      type: album.stem,
+      recordPath: savePaths[0] || album.path,
+      albumPath: album.path,
+      savePaths,
+    }) || { ok: false, code: "needs-bob", message: "Update Bob to support record_batch_v1." };
+  }
+  const beat = plan.byStem.get(gesture.stem);
+  const expect = beatsSheetExpectNow(state, plan, gesture.stem);
+  if (!beat || !expect) return { ok: false, code: "missing", message: "Bob can't read this record, so it can't be changed here." };
+  const target = { type: album.stem, stem: beat.stem, recordPath: beat.path, albumPath: album.path };
+  const session = createRecordUpdateSession({ ...target, expect }, recordUpdateServiceDeps(plugin, {
+    ...target,
+    onChange: (snapshot) => {
+      const wait = snapshot?.lockWait;
+      if (!wait || beatsSheetQueues.get(state.key) !== state) return;
+      const seconds = Math.floor((wait.elapsedMs || 0) / 1000);
+      state.notice = wait.stopping
+        ? { text: "Stopping after this try…" }
+        : { text: `Waiting for another bob run… ${seconds}s`, action: "Stop waiting", actionKey: "stop" };
+      beatsSheetPaintQueue(state);
+    },
+  }));
+  state.session = session;
+  try {
+    let result = await session.applyOps(gesture.ops);
+    if (result?.ok !== true && (result?.code === "save-invalidated" || result?.code === "superseded-during-save")) {
+      result = await session.applyOps(gesture.ops);
+    }
+    return { ...result, syncWarning: session.getState().syncWarning };
+  } catch (error) {
+    return { ok: false, code: "failed", message: String(error?.message || error) };
+  } finally {
+    session.close();
+    if (state.session === session) state.session = null;
+  }
+}
+
+function beatsSheetAffected(result) {
+  if (Array.isArray(result?.affected)) return result.affected;
+  if (Array.isArray(result?.report?.error?.affected)) return result.report.error.affected;
+  return [];
+}
+
+async function beatsSheetResolveStranded(state, plan, gesture, result) {
+  const plugin = state.plugin;
+  const affected = beatsSheetAffected(result);
+  if (result?.ok !== false || result.code !== "prose_anchor_has_folds" || !affected.length
+      || typeof plugin.openStrandedFoldsSheet !== "function") return result;
+  const beat = plan.byStem.get(gesture.stem);
+  const envelope = await plugin.openStrandedFoldsSheet({
+    type: plan.album.stem,
+    albumStem: plan.album.stem,
+    albumPath: plan.album.path,
+    plan,
+    affected,
+    primary: {
+      stem: gesture.stem,
+      expect: beatsSheetExpectNow(state, plan, gesture.stem),
+      ops: gesture.ops,
+    },
+  });
+  if (!envelope) return result;
+  const paths = [beat?.path, ...affected.map((row) => row.path)].filter(Boolean);
+  const next = await plugin.recordRunBatchEnvelope?.(envelope, {
+    type: plan.album.stem,
+    recordPath: beat?.path || plan.album.path,
+    albumPath: plan.album.path,
+    savePaths: paths,
+  });
+  return next ? { ...next, resolvedStranded: next.ok === true } : result;
+}
+
+function beatsSheetAfterFingerprints(result, stems, primary) {
+  const records = Array.isArray(result?.report?.records) ? result.report.records : [];
+  const map = new Map();
+  for (const stem of stems) {
+    const row = records.find((item) => item?.stem === stem);
+    const after = row?.fingerprint_after
+      || (stem === primary ? result?.report?.fingerprint_after : "");
+    if (after) map.set(stem, after);
+  }
+  return map;
+}
+
+async function beatsSheetRun(state, plan, gesture) {
+  const stems = gesture.kind === "batch" ? gesture.stems : [gesture.stem];
+  state.busy = true;
+  state.refusal = null;
+  state.notice = null;
+  beatsSheetPaintQueue(state);
+
+  let result = await beatsSheetWrite(state, plan, gesture);
+  if (gesture.kind !== "batch") result = await beatsSheetResolveStranded(state, plan, gesture, result);
+  if (beatsSheetQueues.get(state.key) !== state) return result;
+  state.busy = state.queue.length > 0;
+  state.notice = null;
+  if (result?.ok === true) {
+    const after = beatsSheetAfterFingerprints(result, stems, gesture.stem);
+    const changed = result.changed !== false && (after.size > 0 || result.changed === true);
+    if (changed) {
+      for (const stem of stems) {
+        const entry = state.overlay.get(stem);
+        if (!entry) continue;
+        const fingerprint = after.get(stem) || "";
+        if (fingerprint) {
+          entry.after = fingerprint;
+          entry.seen.add(fingerprint);
+        }
+      }
+      const inverse = result.report?.inverse;
+      const inverseOps = result.report?.inverse_ops;
+      const previousStatuses = Object.fromEntries(stems.map((stem) => [
+        stem,
+        state.overlay.get(stem)?.previous?.status || plan.byStem.get(stem)?.status || "to_write",
+      ]));
+      if (result.resolvedStranded && inverse) {
+        state.undo = { kind: "batch", envelope: inverse, stems, undoes: true, statuses: previousStatuses };
+      } else if (gesture.kind === "batch" && inverse) {
+        state.undo = gesture.undoes ? null : { kind: "batch", envelope: inverse, stems, undoes: true, statuses: previousStatuses };
+      } else if (Array.isArray(inverseOps) && inverseOps.length && !gesture.undoes) {
+        const primary = gesture.stem;
+        const fingerprint = after.get(primary) || result.report?.fingerprint_after || "";
+        state.undo = {
+          kind: "single", stem: primary, ops: inverseOps, expect: fingerprint,
+          status: previousStatuses[primary] || "to_write",
+        };
+      } else {
+        state.undo = null;
+      }
+    } else {
+      for (const stem of stems) state.overlay.delete(stem);
+      state.undo = null;
+      state.plugin.apiAlbumInvalidate?.("beats-unchanged");
+    }
+    const done = beatsSheetDoneText(gesture, plan);
+    const undoable = Boolean(state.undo?.ops?.length || state.undo?.envelope);
+    state.notice = {
+      text: result.syncWarning ? `${done}. ${result.syncWarning.message}` : done,
+      ...(undoable ? { action: "Undo", actionKey: "undo" } : {}),
+    };
+  } else {
+    beatsSheetRestoreOverlay(state, stems);
+    const beat = plan.byStem.get(gesture.stem) || plan.byStem.get(stems[0]);
+    state.refusal = {
+      stem: beat?.stem || stems[0] || "",
+      text: result?.message || "bob couldn't update this record.",
+      hint: result?.kind === "stale" ? "try again once this list refreshes" : result?.hint || "",
+      code: result?.code || "",
+    };
+    if (result?.kind === "stale") state.plugin.apiAlbumInvalidate?.("beats-stale");
+  }
+  beatsSheetPaintQueue(state);
+  return result;
+}
+
+async function beatsSheetPump(state, plan) {
+  if (state.pumping) return;
+  state.pumping = true;
+  try {
+    while (state.queue.length) {
+      if (state.plugin?.beatsSheetActive === false) break;
+      const gesture = state.queue.shift();
+      await beatsSheetRun(state, plan, gesture);
+    }
+  } finally {
+    state.pumping = false;
+    state.busy = false;
+    beatsSheetPaintQueue(state);
+  }
+}
+
+function beatsSheetEnqueue(plugin, plan, gesture) {
+  const state = beatsSheetQueue(plugin, plan);
+  state.queue.push(gesture);
+  const stems = gesture.kind === "batch" ? gesture.stems : [gesture.stem];
+  const statuses = gesture.kind === "batch" ? gesture.statuses : { [gesture.stem]: gesture.status };
+  for (const stem of stems) beatsSheetSetOverlay(state, plan, [stem], statuses[stem]);
+  state.refusal = null;
+  beatsSheetPaintQueue(state);
+  void beatsSheetPump(state, plan);
+  return state;
+}
+
+function beatsSheetEnqueueStatus(plugin, plan, beat, status) {
+  if (!beat?.fingerprint && !beatsSheetQueue(plugin, plan).overlay.get(beat.stem)?.after) return null;
+  return beatsSheetEnqueue(plugin, plan, {
+    kind: "single",
+    stem: beat.stem,
+    status,
+    ops: [{ op: "field.set", field: "status", value: status }],
+    title: beat.title,
+  });
+}
+
+function beatsSheetEnqueuePlaceAll(plugin, plan, gesture) {
+  if (gesture.kind === "empty") return null;
+  if (gesture.kind === "single") {
+    const beat = plan.byStem.get(gesture.stem);
+    return beat ? beatsSheetEnqueueStatus(plugin, plan, beat, gesture.status) : null;
+  }
+  return beatsSheetEnqueue(plugin, plan, {
+    kind: "batch",
+    envelope: gesture.envelope,
+    stems: gesture.stems,
+    statuses: gesture.statuses,
+    title: gesture.title,
+  });
+}
+
+function beatsSheetUndo(plugin, plan) {
+  const state = beatsSheetQueue(plugin, plan);
+  const undo = state.undo;
+  if (!undo) return null;
+  if (undo.kind === "batch" && undo.envelope) {
+    const statuses = undo.statuses || Object.fromEntries((undo.stems || []).map((stem) => [
+      stem, plan.byStem.get(stem)?.status || "to_write",
+    ]));
+    return beatsSheetEnqueue(plugin, plan, {
+      kind: "batch",
+      envelope: undo.envelope,
+      stems: undo.stems,
+      statuses,
+      title: plan.byStem.get(undo.stems?.[0])?.title || "",
+      undoes: true,
+    });
+  }
+  const beat = plan.byStem.get(undo.stem);
+  if (!beat) return null;
+  return beatsSheetEnqueue(plugin, plan, {
+    kind: "single", stem: undo.stem, status: undo.status, ops: undo.ops, title: beat.title, undoes: true,
+  });
+}
+
+function beatsSheetStopWaiting(plugin, plan) {
+  const state = beatsSheetQueues.get(beatsSheetQueueKey(plan));
+  try { state?.session?.stopWaiting?.(); } catch (_) {}
+}
+
+function beatsSheetResetForTests() {
+  for (const state of beatsSheetQueues.values()) {
+    try { state.session?.close?.(); } catch (_) {}
+  }
+  beatsSheetQueues.clear();
+  return true;
+}
+// ---- src/242sg-plugin-beats-sheet.js ----
+// Keyboard-first Beats sheet. Opens on the caret's section, paints from the
+// cached plan, and queues place / later / cut / undo through the shared
+// writer. Esc, q, and Ctrl+[ close; Enter jumps then closes.
+const BeatsSheetModalBase = typeof albumSchemaCardModalBase === "function"
+  ? albumSchemaCardModalBase()
+  : class BeatsSheetFallback {
+    constructor(app) { this.app = app; }
+    open() { this.onOpen?.(); }
+    close() { this.onClose?.(); }
+  };
+
+const BEATS_SHEET_MOBILE_NOTICE = "The Beats sheet is desktop only.";
+const BEATS_SHEET_MISSING_NOTICE = "Open a bound post, one of its records, or its album to work the beats.";
+
+class BeatsSheetModal extends BeatsSheetModalBase {
+  constructor(app, options = {}) {
+    super(app);
+    this.beatsPlugin = options.plugin || null;
+    this.beatsTarget = options.target || null;
+    this.beatsPlan = options.plan || this.beatsTarget?.plan || null;
+    this.beatsNotePath = this.beatsTarget?.notePath || this.beatsPlan?.note || "";
+    this.beatsSourcePath = this.beatsTarget?.sourcePath || this.beatsNotePath;
+    this.beatsSnapshot = options.snapshot || null;
+    this.beatsRestore = options.restore !== false;
+    this.filter = "";
+    this.layer = null;
+    this.confirm = null;
+    this.closed = false;
+    this.composing = false;
+    this.scrollFocused = false;
+    this.unsubscribeAlbum = null;
+    this.unsubscribeQueue = null;
+    const opening = this.beatsPlan
+      ? beatsSheetOpening(this.beatsPlan, {
+        stem: this.beatsTarget?.stem || "",
+        section: this.beatsTarget?.section || "",
+      })
+      : { focused: "", expanded: new Set() };
+    this.focused = opening.focused;
+    this.expanded = opening.expanded;
+    if (!this.contentEl) {
+      const doc = options.doc || app?.document || (typeof document !== "undefined" ? document : null);
+      this.contentEl = doc?.createElement?.("div") || { children: [], appendChild() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
+      this.modalEl = this.contentEl;
+      this.containerEl = this.contentEl;
+    }
+  }
+
+  open() {
+    if (typeof super.open === "function") return super.open();
+    this.onOpen();
+  }
+
+  close() {
+    if (this.closed) return;
+    this.onClose();
+    try { if (typeof super.close === "function") super.close(); } catch (_) {}
+  }
+
+  beatsQueue() {
+    return this.beatsPlan ? beatsSheetQueue(this.beatsPlugin, this.beatsPlan) : null;
+  }
+
+  beatsFreshPlan() {
+    const target = beatsSheetResolve(this.beatsPlugin, { path: this.beatsSourcePath, stem: this.focused });
+    if (target?.plan) {
+      this.beatsPlan = target.plan;
+      this.beatsNotePath = target.notePath;
+      this.beatsTarget = { ...this.beatsTarget, ...target, stem: this.focused || target.stem };
+    }
+    return this.beatsPlan;
+  }
+
+  beatsUi() {
+    const plan = this.beatsFreshPlan();
+    const queue = this.beatsQueue();
+    if (plan && queue) beatsSheetSettleOverlay(queue, plan);
+    const overlay = queue ? beatsSheetOverlayMap(queue) : new Map();
+    return {
+      expanded: this.expanded,
+      overlay,
+      busy: queue?.busy === true || queue?.pumping === true,
+      refusal: queue?.refusal || null,
+      notice: queue?.notice || null,
+      undo: queue?.undo || null,
+      focused: this.focused,
+      filter: this.filter,
+      layer: this.layer,
+      confirm: this.confirm,
+      onToggle: (value) => {
+        if (!this.expanded.delete(value)) this.expanded.add(value);
+        this.paintBeatsSheet();
+      },
+      onJump: (section) => {
+        try { cabinetBeatsJump(this.beatsPlugin, this.beatsNotePath, section); } catch (_) {}
+      },
+      onStatus: (beat, status) => { this.beatsStatus(beat, status); },
+      onOpen: (beat, event) => { this.beatsOpen(beat, event); },
+      onMoreAttention: () => {},
+      onNotice: (key) => {
+        if (key === "stop") beatsSheetStopWaiting(this.beatsPlugin, this.beatsPlan);
+        else this.beatsUndo();
+      },
+      onFooter: (key) => this.beatsFooter(key),
+      onConfirm: (ok) => this.beatsConfirm(ok),
+    };
+  }
+
+  paintBeatsSheet() {
+    const host = this.contentEl;
+    const doc = host?.ownerDocument || this.app?.document;
+    const plan = this.beatsFreshPlan();
+    if (!host || !doc || !plan) return false;
+    beatsSheetPaint(doc, host, plan, this.beatsUi());
+    if (this.layer === "filter") beatsSheetFocusFilter(host);
+    if (this.scrollFocused) {
+      this.scrollFocused = false;
+      try { beatsSheetFocusedRow(host, this.focused)?.scrollIntoView?.({ block: "nearest" }); } catch (_) {}
+    }
+    return true;
+  }
+
+  beatsListed() {
+    return this.beatsPlan ? beatsSheetBeats(this.beatsPlan, this.filter) : [];
+  }
+
+  beatsFocus(stem, options = {}) {
+    if (!stem) return;
+    this.focused = stem;
+    const section = this.beatsPlan ? beatsSheetSectionOf(this.beatsPlan, stem) : null;
+    if (section) this.expanded.add(section.value);
+    this.scrollFocused = options.scroll === true;
+    this.paintBeatsSheet();
+  }
+
+  beatsMove(delta) {
+    const next = beatsSheetMove(this.beatsListed(), this.focused, delta);
+    this.beatsFocus(next, { scroll: true });
+  }
+
+  beatsMoveSection(delta) {
+    const next = beatsSheetMoveSection(this.beatsListed(), this.focused, delta);
+    this.beatsFocus(next, { scroll: true });
+  }
+
+  beatsCurrent() {
+    return this.beatsPlan?.byStem.get(this.focused) || null;
+  }
+
+  beatsStatus(beat, status) {
+    if (!beat || !this.beatsPlan) return;
+    this.focused = beat.stem;
+    beatsSheetEnqueueStatus(this.beatsPlugin, this.beatsPlan, beat, status);
+  }
+
+  beatsPlace() {
+    const beat = this.beatsCurrent();
+    if (!beat) return;
+    const queue = this.beatsQueue();
+    const overlay = queue?.overlay;
+    this.beatsStatus(beat, beatsSheetPlaceStatus(beat, overlay));
+  }
+
+  beatsPark(parked) {
+    const beat = this.beatsCurrent();
+    if (!beat) return;
+    const queue = this.beatsQueue();
+    this.beatsStatus(beat, beatsSheetToggleStatus(beat, parked, queue?.overlay));
+  }
+
+  beatsPlaceAll() {
+    const beat = this.beatsCurrent();
+    if (!beat || !this.beatsPlan) return;
+    const overlay = this.beatsQueue()?.overlay;
+    const gesture = beatsSheetPlaceAll(this.beatsPlan, beat, overlay);
+    if (gesture.kind === "empty") {
+      const queue = this.beatsQueue();
+      if (queue) queue.notice = { text: `Nothing left to place in “${gesture.title}”` };
+      this.paintBeatsSheet();
+      return;
+    }
+    if (gesture.kind === "single") {
+      beatsSheetEnqueuePlaceAll(this.beatsPlugin, this.beatsPlan, gesture);
+      return;
+    }
+    this.layer = "confirm";
+    this.confirm = { gesture, prompt: beatsSheetPlacePrompt(gesture) };
+    this.paintBeatsSheet();
+  }
+
+  beatsConfirm(ok) {
+    const gesture = this.confirm?.gesture;
+    this.layer = null;
+    this.confirm = null;
+    if (ok && gesture) beatsSheetEnqueuePlaceAll(this.beatsPlugin, this.beatsPlan, gesture);
+    this.paintBeatsSheet();
+  }
+
+  beatsUndo() {
+    if (!this.beatsPlan) return;
+    beatsSheetUndo(this.beatsPlugin, this.beatsPlan);
+  }
+
+  beatsOpen(beat, event) {
+    const row = beat || this.beatsCurrent();
+    if (!row) return;
+    try { this.beatsPlugin?.homeCardOpenPath?.(row.path, this.beatsNotePath, event); } catch (_) {}
+  }
+
+  beatsJumpAndClose() {
+    this.beatsRestore = false;
+    try { beatsSheetJump(this.beatsPlugin, this.beatsNotePath, this.beatsPlan, this.focused); } catch (_) {}
+    this.close();
+  }
+
+  beatsFilterOpen() {
+    this.layer = "filter";
+    this.paintBeatsSheet();
+    beatsSheetFocusFilter(this.contentEl);
+  }
+
+  beatsHelpToggle() {
+    this.layer = this.layer === "help" ? null : "help";
+    this.paintBeatsSheet();
+  }
+
+  beatsFooter(key) {
+    if (key === "footer:place") return this.beatsPlace();
+    if (key === "footer:place-all") return this.beatsPlaceAll();
+    if (key === "footer:later") return this.beatsPark("later");
+    if (key === "footer:cut") return this.beatsPark("cut");
+    if (key === "footer:undo") return this.beatsUndo();
+    if (key === "footer:open") return this.beatsOpen();
+    if (key === "footer:jump") return this.beatsJumpAndClose();
+    if (key === "footer:filter") return this.beatsFilterOpen();
+    if (key === "footer:help") return this.beatsHelpToggle();
+  }
+
+  beatsBackOut() {
+    if (this.layer === "confirm") {
+      this.layer = null;
+      this.confirm = null;
+      this.paintBeatsSheet();
+      return;
+    }
+    if (this.layer === "help") {
+      this.layer = null;
+      this.paintBeatsSheet();
+      return;
+    }
+    if (this.layer === "filter") {
+      if (this.filter) {
+        this.filter = "";
+        this.paintBeatsSheet();
+        return;
+      }
+      this.layer = null;
+      this.paintBeatsSheet();
+      return;
+    }
+    this.close();
+  }
+
+  beatsInFilter(event) {
+    try {
+      return Boolean(event?.target?.closest?.("[data-beats-input='filter']"));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  beatsOnKeyDown(event) {
+    if (this.closed || !event || event.isComposing || this.composing) return;
+    const closeKind = typeof bobCardCloseKey === "function" ? bobCardCloseKey(event) : null;
+    if (closeKind === "escape" || closeKind === "ctrl-bracket" || (closeKind === "q" && !this.beatsInFilter(event))) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      this.beatsBackOut();
+      return;
+    }
+    if (this.layer === "confirm") {
+      if (event.key === "Enter" || event.key === "P") {
+        event.preventDefault?.();
+        this.beatsConfirm(true);
+      }
+      return;
+    }
+    if (this.layer === "help") {
+      if (event.key === "?" || event.key === "Enter") {
+        event.preventDefault?.();
+        this.beatsHelpToggle();
+      }
+      return;
+    }
+    const ctrl = event.ctrlKey === true && event.altKey !== true && event.metaKey !== true;
+    if (this.beatsInFilter(event)) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp"
+          || (ctrl && (event.key === "n" || event.key === "N" || event.key === "p" || event.key === "P"))) {
+        event.preventDefault?.();
+        this.beatsMove(event.key === "ArrowUp" || event.key === "p" || event.key === "P" ? -1 : 1);
+      }
+      return;
+    }
+    const key = event.key;
+    if (key === "j" || key === "ArrowDown" || (ctrl && (key === "n" || key === "N"))) {
+      event.preventDefault?.();
+      this.beatsMove(1);
+      return;
+    }
+    if (key === "k" || key === "ArrowUp" || (ctrl && (key === "p" || key === "P"))) {
+      event.preventDefault?.();
+      this.beatsMove(-1);
+      return;
+    }
+    if (key === "Tab") {
+      event.preventDefault?.();
+      this.beatsMoveSection(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (key === "p") { event.preventDefault?.(); this.beatsPlace(); return; }
+    if (key === "P") { event.preventDefault?.(); this.beatsPlaceAll(); return; }
+    if (key === "l") { event.preventDefault?.(); this.beatsPark("later"); return; }
+    if (key === "x") { event.preventDefault?.(); this.beatsPark("cut"); return; }
+    if (key === "u") { event.preventDefault?.(); this.beatsUndo(); return; }
+    if (key === "o") { event.preventDefault?.(); this.beatsOpen(); return; }
+    if (key === "Enter") { event.preventDefault?.(); this.beatsJumpAndClose(); return; }
+    if (key === "/") { event.preventDefault?.(); this.beatsFilterOpen(); return; }
+    if (key === "?") { event.preventDefault?.(); this.beatsHelpToggle(); }
+  }
+
+  beatsOnClick(event) {
+    const row = event?.target?.closest?.("[data-beat]");
+    if (row?.getAttribute) {
+      const stem = row.getAttribute("data-beat");
+      if (stem && stem !== this.focused) this.beatsFocus(stem);
+    }
+  }
+
+  beatsOnInput(event) {
+    const input = event?.target?.closest?.("[data-beats-input='filter']");
+    if (!input) return;
+    this.filter = String(input.value || "");
+    const listed = this.beatsListed();
+    if (listed.length && !listed.some((row) => row.beat.stem === this.focused)) {
+      this.focused = listed[0].beat.stem;
+      const section = beatsSheetSectionOf(this.beatsPlan, this.focused);
+      if (section) this.expanded.add(section.value);
+    }
+    this.paintBeatsSheet();
+  }
+
+  onEscapeKey(event) {
+    event?.preventDefault?.();
+    this.beatsBackOut();
+    return false;
+  }
+
+  onOpen() {
+    try {
+      this.modalEl?.classList?.add?.("bob-beats-sheet-modal");
+      this.modalEl?.addClass?.("bob-beats-sheet-modal");
+      this.modalEl?.setAttribute?.("role", "dialog");
+      this.modalEl?.setAttribute?.("aria-modal", "true");
+      this.modalEl?.setAttribute?.("aria-label", "Beats");
+      this.contentEl?.classList?.add?.("bob-beats-sheet-host");
+      this.contentEl?.addClass?.("bob-beats-sheet-host");
+      if (this.modalEl?.style) {
+        this.modalEl.style.width = "min(44rem, calc(100vw - 2rem))";
+        this.modalEl.style.maxWidth = "calc(100vw - 2rem)";
+      }
+    } catch (_) {}
+    this.paintBeatsSheet();
+    this.beatsClickListener = (event) => this.beatsOnClick(event);
+    this.beatsKeyListener = (event) => this.beatsOnKeyDown(event);
+    this.beatsInputListener = (event) => this.beatsOnInput(event);
+    try { this.contentEl?.addEventListener?.("click", this.beatsClickListener); } catch (_) {}
+    try { this.contentEl?.addEventListener?.("keydown", this.beatsKeyListener); } catch (_) {}
+    try { this.contentEl?.addEventListener?.("input", this.beatsInputListener); } catch (_) {}
+    try { this.contentEl?.addEventListener?.("compositionstart", () => { this.composing = true; }); } catch (_) {}
+    try { this.contentEl?.addEventListener?.("compositionend", () => { this.composing = false; }); } catch (_) {}
+    try {
+      if (typeof bobCardWireCloseKeys === "function") {
+        bobCardWireCloseKeys(this, { backOut: () => this.beatsBackOut() });
+      }
+    } catch (_) {}
+    try {
+      const root = this.modalEl?.ownerDocument || this.contentEl?.ownerDocument;
+      this.beatsDomKeyListener = (event) => {
+        if (this.closed || event?.__schemaEscapeHandled) return;
+        const panel = this.modalEl || this.contentEl;
+        try {
+          if (panel && event?.target && typeof panel.contains === "function" && panel.contains(event.target)) return;
+        } catch (_) {}
+        this.beatsOnKeyDown(event);
+      };
+      root?.addEventListener?.("keydown", this.beatsDomKeyListener, true);
+      this.beatsDomKeyRoot = root;
+    } catch (_) {}
+    try {
+      this.unsubscribeAlbum = this.beatsPlugin?.apiAlbumSubscribe?.(() => this.paintBeatsSheet()) || null;
+    } catch (_) {}
+    try {
+      const queue = this.beatsQueue();
+      this.unsubscribeQueue = queue ? beatsSheetListen(queue, () => {
+        if (!this.closed) this.paintBeatsSheet();
+      }) : null;
+    } catch (_) {}
+  }
+
+  onClose() {
+    if (this.closed) return;
+    this.closed = true;
+    try { if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this); } catch (_) {}
+    try { this.beatsDomKeyRoot?.removeEventListener?.("keydown", this.beatsDomKeyListener, true); } catch (_) {}
+    try { this.contentEl?.removeEventListener?.("click", this.beatsClickListener); } catch (_) {}
+    try { this.contentEl?.removeEventListener?.("keydown", this.beatsKeyListener); } catch (_) {}
+    try { this.contentEl?.removeEventListener?.("input", this.beatsInputListener); } catch (_) {}
+    try { this.unsubscribeAlbum?.(); } catch (_) {}
+    try { this.unsubscribeQueue?.(); } catch (_) {}
+    this.unsubscribeAlbum = null;
+    this.unsubscribeQueue = null;
+    try { this.contentEl?.empty?.(); } catch (_) {}
+    if (this.beatsRestore && this.beatsSnapshot) {
+      try { beatsSheetRestore(this.beatsPlugin, this.beatsSnapshot); } catch (_) {}
+    }
+    if (this.beatsPlugin?.beatsSheetModal === this) this.beatsPlugin.beatsSheetModal = null;
+  }
+}
+// ---- src/242sh-plugin-beats-sheet-entrypoints.js ----
+// Beats sheet entry points: palette command, plugin method, caret snapshot.
+class BobLedgerToolsBeatsSheetMixin {
+  setupBeatsSheet() {
+    this.beatsSheetModal = null;
+    this.beatsSheetActive = true;
+    try {
+      this.addCommand({
+        id: "open-beats",
+        name: "Open beats",
+        callback: () => { void this.openBeatsSheet(); },
+      });
+    } catch (_) {}
+  }
+
+  teardownBeatsSheet() {
+    this.beatsSheetActive = false;
+    try { this.beatsSheetModal?.close?.(); } catch (_) {}
+    this.beatsSheetModal = null;
+  }
+
+  beatsSheetDesktop() {
+    try {
+      if (typeof this.recordSheetDesktop === "function") return this.recordSheetDesktop() === true;
+      if (typeof albumHeaderIsDesktopPlatform === "function") return albumHeaderIsDesktopPlatform() === true;
+    } catch (_) {}
+    return false;
+  }
+
+  beatsSheetNotice(message) {
+    try { new Notice(message); } catch (_) {}
+  }
+
+  openBeatsSheet(options = {}) {
+    if (this.beatsSheetActive === false) return { ok: false, reason: "unloaded" };
+    if (this.beatsSheetDesktop() !== true) {
+      this.beatsSheetNotice(BEATS_SHEET_MOBILE_NOTICE);
+      return { ok: false, reason: "mobile" };
+    }
+    const target = beatsSheetResolve(this, options);
+    if (!target?.plan) {
+      this.beatsSheetNotice(BEATS_SHEET_MISSING_NOTICE);
+      return { ok: false, reason: "unbound" };
+    }
+    const snapshot = beatsSheetSnapshot(this, target.notePath);
+    try { this.beatsSheetModal?.close?.(); } catch (_) {}
+    const modal = new BeatsSheetModal(this.app, {
+      plugin: this,
+      target,
+      plan: target.plan,
+      snapshot,
+    });
+    this.beatsSheetModal = modal;
+    try { modal.open(); } catch (_) {}
+    return { ok: true, modal, plan: target.plan, kind: target.kind };
+  }
+}
 // ---- src/241e-plugin-notebook-header-model.js ----
 // Linked notebook headers: pure ancestry and child models.
 // Bob remains the source of truth; this fragment never writes note bytes
@@ -267887,6 +269260,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRecordSheetPropertiesMixin,
   BobLedgerToolsRecordUpdateMixin,
   BobLedgerToolsStrandedFoldsMixin,
+  BobLedgerToolsBeatsSheetMixin,
   BobLedgerToolsRecordCardMixin,
   BobLedgerToolsSubscriptionSurfacesMixin,
   BobLedgerToolsAlbumSchemaCardMixin,
@@ -273850,6 +275224,39 @@ try {
       recordUpdateReportShape,
       recordUpdateApplyBatch,
       BobLedgerToolsStrandedFoldsMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-beats-sheet.js ----
+// Test-facing exports for the Beats sheet: opening, keys, queue, and modal.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      beatsParkedValue,
+      beatsParkedSheetSections,
+      beatsUnsectionedSection,
+      beatsPlanSections,
+      beatsMatchQuery,
+      beatsSheetResolve,
+      beatsSheetOpening,
+      beatsSheetMove,
+      beatsSheetMoveSection,
+      beatsSheetBeats,
+      beatsSheetPlaceAll,
+      beatsSheetPlacePrompt,
+      beatsSheetPlaceStatus,
+      beatsSheetToggleStatus,
+      beatsSheetShownStatus,
+      beatsSheetEnqueue,
+      beatsSheetEnqueueStatus,
+      beatsSheetEnqueuePlaceAll,
+      beatsSheetUndo,
+      beatsSheetQueue,
+      beatsSheetOverlayMap,
+      beatsSheetPaint,
+      beatsSheetResetForTests,
+      BeatsSheetModal,
+      BobLedgerToolsBeatsSheetMixin,
     });
   }
 } catch (_) {}

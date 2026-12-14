@@ -189,13 +189,15 @@ function rawRows(prose) {
 
 // A plugin with the album service live and bob replaced by `calls`.
 // `calls.reports` counts list spawns. `calls.updates` holds each envelope.
-function makeBeatsPlugin({ edit = null, text = POST, line = 0, update = null } = {}) {
+function makeBeatsPlugin({ edit = null, text = POST, line = 0, update = null, doc = null } = {}) {
   const calls = { reports: 0, updates: [], opened: [], cursor: null, saved: 0 };
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   const editor = {
     getValue: () => text,
     getCursor: () => ({ line, ch: 0 }),
-    setCursor: (position) => { calls.cursor = position.line; },
+    setCursor: (position) => { calls.cursor = position.line; calls.caret = position; },
+    getScrollInfo: () => ({ left: 0, top: line * 20 }),
+    scrollTo: (left, top) => { calls.scroll = { left, top }; },
     scrollIntoView: () => {},
   };
   const view = { file: { path: "post.md" }, editor, save: async () => { calls.saved += 1; } };
@@ -216,6 +218,8 @@ function makeBeatsPlugin({ edit = null, text = POST, line = 0, update = null } =
   plugin.apiAlbumInvalidate = (reason) => { calls.invalidated = [...(calls.invalidated || []), reason]; };
   plugin.recordSheetPushOverlay = () => {};
   plugin.homeCardOpenPath = (target) => { calls.opened.push(target); };
+  plugin.addCommand = (spec) => { calls.commands = [...(calls.commands || []), spec]; };
+  plugin.app.document = doc;
   plugin.apiRecordUpdateApply = async (type, stem, envelope) => {
     const call = { type, stem, ...JSON.parse(envelope) };
     calls.updates.push(call);
@@ -235,6 +239,28 @@ function makeBeatsPlugin({ edit = null, text = POST, line = 0, update = null } =
 
 // What bob prints for one applied status change.
 function applied(call, { was = "to_write", after = `sha256:after-${call.stem}` } = {}) {
+  if (call.expect_records) {
+    const stems = Object.keys(call.expect_records);
+    const records = stems.map((stem) => ({
+      stem,
+      changed: ["status"],
+      fingerprint_before: call.expect_records[stem],
+      fingerprint_after: `sha256:after-${stem}`,
+    }));
+    return {
+      ok: true,
+      report: {
+        schema_version: 1, ok: true, dry_run: false, changed: ["status"], error: null,
+        fingerprint_before: null, fingerprint_after: null, inverse_ops: [],
+        records,
+        inverse: {
+          schema_version: 1,
+          expect_records: Object.fromEntries(records.map((row) => [row.stem, row.fingerprint_after])),
+          ops: (call.ops || []).map((op) => ({ ...op, value: was })),
+        },
+      },
+    };
+  }
   return {
     ok: true,
     report: {
@@ -258,6 +284,7 @@ function refused(call, error) {
 
 function reset() {
   H.cabinetBeatsResetForTests();
+  H.beatsSheetResetForTests?.();
   H.propertyCardCabinetStateResetForTests();
   H.propertyCardCabinetProvidersResetForTests();
 }

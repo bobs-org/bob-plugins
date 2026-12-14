@@ -249,8 +249,8 @@ or lead text, and places active anchors from the fold's section first. Choosing
 the `fold` role opens that picker and saves the role and host together.
 
 The managed `order` field appears in a **Managed** group after the schema fields.
-Changing a beat's placement in its section remains available from the Prose
-Card; the Record Card presents the current order as a derived value.
+It is read-only here and links to the [Beats sheet](beats-sheet.md), which is
+where placement in the section is rearranged.
 
 If a change would strand folds, the shared resolution sheet lists each affected
 fold and its lead. Choose a same-section anchor for each fold or promote it to

@@ -219,6 +219,53 @@ function beatsParkedGroups(plan) {
   });
 }
 
+function beatsParkedValue(key) {
+  return `\u0000parked:${key}`;
+}
+
+// Parked groups as sections so the Beats sheet can land on a seed, later, or
+// cut row. The cabinet keeps the one-line summary.
+function beatsParkedSheetSections(plan) {
+  return beatsParkedGroups(plan).map((group) => ({
+    value: beatsParkedValue(group.key),
+    name: `${group.icon} ${group.noun.charAt(0).toLocaleUpperCase()}${group.noun.slice(1)}`,
+    depth: 0,
+    heading: null,
+    finished: false,
+    placed: 0,
+    active: 0,
+    parked: true,
+    beats: (plan.parked[group.key] || []).map((beat) => ({ ...beat, nested: false, carries: [] })),
+  }));
+}
+
+function beatsUnsectionedSection(plan) {
+  return {
+    value: BEATS_UNSECTIONED,
+    name: "No section",
+    depth: 0,
+    heading: null,
+    finished: false,
+    placed: 0,
+    active: 0,
+    beats: plan.unsectioned,
+  };
+}
+
+function beatsPlanSections(plan, options = {}) {
+  const sections = [...plan.sections];
+  if (plan.unsectioned.length) sections.push(beatsUnsectionedSection(plan));
+  if (options.parked === true) sections.push(...beatsParkedSheetSections(plan));
+  return sections;
+}
+
+function beatsMatchQuery(beat, query) {
+  const text = String(query || "").trim().toLocaleLowerCase();
+  if (!text) return true;
+  return [beat.title, beat.cue, beat.lead, beat.stem]
+    .some((value) => String(value || "").toLocaleLowerCase().includes(text));
+}
+
 // Every heading in a live buffer: `{ line, level, words }`, 0-based lines.
 // Frontmatter and fenced code are skipped.
 function beatsBufferHeadings(lines) {

@@ -83,10 +83,10 @@ shows neither. To bind an album, press `b` in its
 
 - **Pill.** `📇 5/71 placed` joins the measure row, and its tooltip names the
   album. It shows even when the other measures don't. Clicking it opens the
-  Beats cabinet.
+  [Beats sheet](beats-sheet.md).
 - **Cabinet.** **Beats** sits between Prose and Outline and starts closed. Its
   header reads `5 of 71 placed`. `⚠ to fix +N` appears only when bob reports a
-  problem.
+  problem. **Open sheet** opens the [Beats sheet](beats-sheet.md).
 
 Inside the cabinet, sections follow the post's outline and read as they do in
 the post, each with `placed/active`. Opening the cabinet opens the section your

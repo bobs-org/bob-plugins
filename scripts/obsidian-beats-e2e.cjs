@@ -409,10 +409,11 @@ async function run(args) {
       const plugin = app.plugins.plugins['bob-ledger-tools'];
       const result = plugin.openBeatsSheet({path:'post.md'});
       const modal = plugin.beatsSheetModal;
-      return {ok:result?.ok===true,kind:result?.kind,focus:modal?.focused,section:modal?.beatsTarget?.section};
+      return {ok:result?.ok===true,kind:result?.kind,focus:modal?.focused,expanded:[...(modal?.expanded||[])]};
     })()`);
     check("bound-post-opens-at-caret-section", openState.ok && openState.kind === "note"
-      && openState.focus === "webs" && openState.section === "memory", openState);
+      && openState.focus === "webs" && openState.expanded.length === 1
+      && openState.expanded[0] === "memory", openState);
     await waitForModal(client);
 
     await click(client, '[data-beats-key="footer:arrange"]');

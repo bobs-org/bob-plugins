@@ -315,6 +315,7 @@ async function click(client, selector) {
       return {
         clicked: false,
         matches: matches.map(describe),
+        documentUrl: document.URL,
         modal: modal ? {
           focused: modal.focused,
           layer: modal.layer,
@@ -322,7 +323,15 @@ async function click(client, selector) {
           root: Boolean(root),
           connected: root?.isConnected === true,
           modalConnected: modal.modalEl?.isConnected === true,
-          content: modal.contentEl?.outerHTML?.slice(0, 3000) || '',
+          ownerDocumentMatches: modal.contentEl?.ownerDocument === document,
+          contentConnected: modal.contentEl?.isConnected === true,
+          modalKeys: Array.from(modal.contentEl?.querySelectorAll?.('[data-beats-key]') || [])
+            .map((item) => item.getAttribute('data-beats-key')),
+          documentKeys: Array.from(document.querySelectorAll('[data-beats-key]'))
+            .map((item) => item.getAttribute('data-beats-key')),
+          footer: modal.contentEl?.querySelector?.('.bob-beats-sheet-footer')?.outerHTML || null,
+          contentLength: modal.contentEl?.outerHTML?.length || 0,
+          contentTail: modal.contentEl?.outerHTML?.slice(-2400) || '',
         } : null,
       };
     }

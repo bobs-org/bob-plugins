@@ -19,6 +19,9 @@ const NOTE = "post.md";
 const TITLE = "Why I Built It";
 const LAYOUT_BUDGET_MS = 50;
 const NUMBERS_BUDGET_MS = 300;
+// About the size of Bryan's library. On a near-empty vault the numbers are fast
+// however much of the library bob reads, so the budget would prove nothing.
+const LIBRARY_NOTES = 1500;
 const PRINT_TIMEOUT_MS = 90_000;
 const HELP = [
   "Usage: xvfb-run -a node scripts/obsidian-prose-snapshots-e2e.cjs [OPTIONS]",
@@ -87,8 +90,41 @@ function fixtureNotes() {
   };
 }
 
+// Small finished references, none of them about the post.
+function libraryNotes() {
+  const notes = {};
+  for (let index = 1; index <= LIBRARY_NOTES; index += 1) {
+    const type = ["blogs", "papers", "chat"][index % 3];
+    const stem = `library_${String(index).padStart(4, "0")}`;
+    notes[`ref/${type}/${stem}.md`] = [
+      "---",
+      "status: read",
+      'parent: "[[blog]]"',
+      'type: "[[ref]]"',
+      `ref_type: ${type}`,
+      `title: "Library note ${index}"`,
+      `id: ${stem}`,
+      `source_url: "https://example.com/library/${index}"`,
+      `source_pdf: lib/${type}/${stem}.pdf`,
+      "captured: 2026-11-02",
+      "---",
+      "",
+      `# Library note ${index}`,
+      "",
+      "## Highlights",
+      "",
+      "- A short highlight.",
+      "",
+    ].join("\n");
+  }
+  return notes;
+}
+
 function selfTest() {
   const notes = fixtureNotes();
+  const library = Object.entries(libraryNotes());
+  assert.equal(library.length, LIBRARY_NOTES);
+  assert.ok(library.every(([name, text]) => name.startsWith("ref/") && text.includes('type: "[[ref]]"') && !text.includes("source_note")));
   assert.ok(notes[NOTE].includes('type: "[[prose]]"'));
   assert.ok(notes[".gitattributes"].includes("original.md -text"));
   for (const id of PLUGINS) assert.ok(fs.existsSync(path.join(repoRoot, "plugins", id, "main.js")), id);
@@ -109,7 +145,7 @@ function writeBob(binDir, realBob, flag) {
 }
 
 function writeVault(vaultDir, profileDir) {
-  for (const [name, text] of Object.entries(fixtureNotes())) shared.writeNote(vaultDir, name, text);
+  for (const [name, text] of Object.entries({ ...libraryNotes(), ...fixtureNotes() })) shared.writeNote(vaultDir, name, text);
   const config = path.join(vaultDir, ".obsidian");
   for (const id of PLUGINS) {
     const target = path.join(config, "plugins", id);

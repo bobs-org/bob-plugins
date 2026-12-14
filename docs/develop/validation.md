@@ -328,8 +328,11 @@ the version sheet with real keys in one owned Obsidian on a scratch Git vault.
 `BOB_BIN` is the bob the plugins run. It prints real PDFs, so it needs pandoc
 and xelatex. It covers every door, both outcomes, unchanged text, a failed
 render then Retry, typing during a render, and a reload mid-render. It checks
-that only typed edits change the note and that each PDF prints the kept text,
-and it times opening the sheet. `npm test` runs its offline self-test.
+that only typed edits change the note and that each PDF prints the kept text.
+It also times opening the sheet: the layout within 50 ms and the numbers within
+300 ms, on changed text in a vault seeded with 1,500 small references. A
+near-empty vault would pass that budget however much of the library bob reads.
+`npm test` runs its offline self-test.
 
 ```bash
 BOB_BIN=$(command -v bob) xvfb-run -a node scripts/obsidian-prose-snapshots-e2e.cjs \

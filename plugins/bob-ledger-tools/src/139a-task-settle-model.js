@@ -618,8 +618,9 @@ function tsRemoveNamedField(text, key) {
   let output = "";
   let cursor = 0;
   for (const [start, end] of ranges) {
-    const before = text.slice(cursor, start);
-    output += before.replace(/[ \t]+$/, "");
+    // Adjacent removals leave nothing between them: keep one gap, not the
+    // previous removal's gap plus this one's (Rust `remove_ranges_collapsing`).
+    output = (output + text.slice(cursor, start)).replace(/[ \t]+$/, "");
     let next = end;
     while (text[next] === " " || text[next] === "\t") next += 1;
     if (output !== "" && next < text.length) output += " ";

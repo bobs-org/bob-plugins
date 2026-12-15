@@ -118,6 +118,7 @@ now Notice, with the destination-name segment omitted.
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
+| `taskInstants` | 1 | Resolve, place, and remove the `created_at` / `closed_at` minute companions on a task line. |
 | `progressMarks` | 1 | Refresh the display-only In Progress Task Link mark. |
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
@@ -374,7 +375,22 @@ never throws.
 `render(host, field, dateText, { decorative?, inheritColor? })`;
 its fields are `created`, `scheduled`,
 `completion`, and `cancelled`. These glyphs are
-display-only. `progressMarks` exposes `expect(entries)`,
+display-only.
+`taskInstants` is the JavaScript twin of the task-instants contract in
+bob-cli `docs/task-instants.md`.
+`resolve(line)` returns `{ created, closed, issues }`: `created` is
+`{ date, minute }`, `closed` is `{ status, date, minute }` with `status`
+`done` or `cancelled`, and each issue is `{ key, code }`. Dates are
+`YYYY-MM-DD` and minutes `YYYY-MM-DDTHH:MM`; `minute` is `null` unless the
+companion is valid. `parseMinute(value)` returns the strict minute or `null`.
+`place(line, key, minute)` returns `{ line, changed, refused }` and writes the
+companion in canonical order (`[closed_at::] [created_at::]` after the
+freshness group, before the Tasks suffix), or returns the line unchanged with
+the resolver's issue code. `remove(line, key)` strips every occurrence.
+`keys` lists `closed_at` and `created_at`. Writers must place companions
+through `place`, never by appending them. Every member is synchronous and never
+throws.
+`progressMarks` exposes `expect(entries)`,
 `refresh()`, and `isEnabled()`; the
 `unblockedGlyph` namespace exposes `refresh()` and
 `isEnabled()`.

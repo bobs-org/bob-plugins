@@ -638,7 +638,7 @@ function recordLinkIndexSnippet(sourceText, position, options = {}) {
       pieces.push((match ? current.replace(bulletPattern, "") : current).trim());
     }
     let text = recordLinkIndexStripStampLead(pieces.join(" "));
-    text = text.replace(/\[(?:date|created|stamp)::?\s*[^\]]+\]/gi, "");
+    text = text.replace(/\[(?:date|created|created_at|closed_at|stamp)::?\s*[^\]]+\]/gi, "");
     text = recordLinkIndexStripMarkdown(text);
     const limit = Number.isInteger(options.limit) && options.limit > 0
       ? Math.min(options.limit, 500)

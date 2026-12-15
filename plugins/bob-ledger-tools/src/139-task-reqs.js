@@ -218,7 +218,7 @@ function taskReqOwnerName(line) {
     if (!parsed) return "Task";
     return parsed.rest
       .replace(/(?:^|\s)#task(?=\s|$)/g, " ")
-      .replace(/\[(?:type|theme|created|priority|scheduled|due|completion|cancelled|repeat|onCompletion|id|dependsOn|fresh|refresh|keeps|unblocked)\s*::[^\]]*\]/g, " ")
+      .replace(/\[(?:type|theme|created|priority|scheduled|due|completion|cancelled|repeat|onCompletion|id|dependsOn|fresh|refresh|keeps|unblocked|closed_at|created_at)\s*::[^\]]*\]/g, " ")
       .replace(/\([^)]*::[^)]*\)/g, " ")
       .replace(/(?:^|\s)\^[\p{L}\p{N}_-]+\s*$/u, " ")
       .replace(/[ \t]+/g, " ")

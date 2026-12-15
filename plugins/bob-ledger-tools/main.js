@@ -9846,6 +9846,16 @@ function withWorkToneClass(baseCls, tone) {
 // only means Bryan sees the task once more; a misplaced stamp hides
 // Tasks fields — so the risky part lives here, and when ledger-tools is
 // absent or old the gesture simply doesn't stamp.
+//
+// The minute companions `closed_at` / `created_at` (bob-cli
+// `docs/task-instants.md`) also extend the trailing run without joining
+// the Tasks suffix. The canonical order is `[fresh::] [refresh::]
+// [keeps::] [unblocked::] [closed_at::] [created_at::]`, then the suffix,
+// so a stamp or an `[unblocked::]` write lands left of any trailing
+// companions and re-emits them with their text and relative order kept.
+// Companions inside the suffix or in the description stay put; freshness
+// never repairs them. The scan itself lives in `080a`, shared with the
+// `taskInstants` resolver in `081`.
 
 // Tasks keys recognized at the end of a Dataview task line, in the order
 // `docs/freshness.md` pins them.
@@ -10153,203 +10163,6 @@ function freshnessFirstValidKeeps(line) {
   return null;
 }
 
-// The scan floor: the start of the task body, or the end of a leading
-// `#task` global-filter token. The suffix scan never moves left of it.
-// Quote markers are detection-only: the floor is shifted back into the
-// original line's coordinates.
-function freshnessScanFloor(line) {
-  const text = String(line || "");
-  const stripped = freshnessStripBlockquotePrefix(text);
-  const offset = text.length - stripped.length;
-  let index = 0;
-  while (stripped[index] === " " || stripped[index] === "\t") {
-    index += 1;
-  }
-  const after = freshnessAfterListMarker(stripped, index);
-  if (after === null) {
-    return null;
-  }
-  index = after;
-  while (stripped[index] !== undefined && /\s/.test(stripped[index])) {
-    index += 1;
-  }
-  const close = stripped.indexOf("]", index);
-  if (close === -1) {
-    return null;
-  }
-  let bodyStart = close + 1;
-  while (stripped[bodyStart] === " " || stripped[bodyStart] === "\t") {
-    bodyStart += 1;
-  }
-  const body = stripped.slice(bodyStart);
-  if (
-    body === "#task" ||
-    body.startsWith("#task ") ||
-    body.startsWith("#task\t")
-  ) {
-    return offset + bodyStart + "#task".length;
-  }
-  return offset + bodyStart;
-}
-
-function freshnessTrimEndTo(text, cursor) {
-  let end = Math.min(cursor, text.length);
-  while (end > 0 && (text[end - 1] === " " || text[end - 1] === "\t")) {
-    end -= 1;
-  }
-  return end;
-}
-
-// Start of a trailing ` ^id` block link, if `text` ends with one.
-function freshnessTrailingBlockStart(text) {
-  const trimmed = text.replace(/[ \t]+$/, "");
-  const tokenStart = (() => {
-    const last = Math.max(trimmed.lastIndexOf(" "), trimmed.lastIndexOf("\t"));
-    return last === -1 ? 0 : last + 1;
-  })();
-  const token = trimmed.slice(tokenStart);
-  if (!token.startsWith("^")) {
-    return null;
-  }
-  const id = token.slice(1);
-  if (!id || !/^[A-Za-z0-9-]+$/.test(id)) {
-    return null;
-  }
-  if (tokenStart > 0) {
-    const before = trimmed[tokenStart - 1];
-    if (before !== " " && before !== "\t") {
-      return null;
-    }
-  }
-  return text.replace(/[ \t]+$/, "").length - token.length;
-}
-
-// Start of a trailing `#tag`, if `trimmed` (already right-trimmed) ends
-// with one starting at or after `floor`.
-function freshnessTrailingTagStart(trimmed, floor) {
-  const last = Math.max(trimmed.lastIndexOf(" "), trimmed.lastIndexOf("\t"));
-  const tokenStart = last === -1 ? 0 : last + 1;
-  const start = Math.max(tokenStart, floor);
-  const token = trimmed.slice(start);
-  if (!token.startsWith("#")) {
-    return null;
-  }
-  if (start > floor) {
-    const before = trimmed[start - 1];
-    if (before !== " " && before !== "\t") {
-      return null;
-    }
-  }
-  const value = token.slice(1);
-  if (!value || /[\s!@#$%^&*(),.?":{}|<>]/.test(value)) {
-    return null;
-  }
-  return start;
-}
-
-// The `(start, key)` of a trailing `[k:: v]` / `(k:: v)` field: the key
-// must equal its trim.
-function freshnessTrailingFieldKey(trimmed) {
-  let end = trimmed.length;
-  if (trimmed.endsWith(",")) {
-    end -= 1;
-    end = trimmed.slice(0, end).replace(/[ \t]+$/, "").length;
-  }
-  const head = trimmed.slice(0, end);
-  const close = head[head.length - 1];
-  const open = close === "]" ? "[" : close === ")" ? "(" : null;
-  if (open === null) {
-    return null;
-  }
-  const withoutClose = head.slice(0, -1);
-  const start = withoutClose.lastIndexOf(open);
-  if (start === -1) {
-    return null;
-  }
-  const inner = withoutClose.slice(start + 1).trim();
-  const separator = inner.indexOf("::");
-  if (separator === -1) {
-    return null;
-  }
-  const key = inner.slice(0, separator);
-  if (key !== key.trim() || !key.trim()) {
-    return null;
-  }
-  return { start, key: key.trim() };
-}
-
-// Byte offset where the trailing Tasks suffix starts. The suffix starts
-// at the leftmost Tasks element (a Tasks-key field, a trailing tag, or
-// `^id`) of the run scanned from the end of the line. `fresh` /
-// `refresh` / `keeps` / `unblocked` fields extend the run but are not
-// part of the suffix. They are run-extending non-Tasks keys: never add
-// them to the Tasks key registry. Returns the trimmed length when
-// there is no suffix.
-function freshnessTasksSuffixStart(line) {
-  const text = String(line || "");
-  const floor = freshnessScanFloor(text);
-  if (floor === null) {
-    return text.replace(/[ \t\n\r]+$/, "").length;
-  }
-  const trimmedLen = text.replace(/[ \t\n\r]+$/, "").length;
-  let cursor = trimmedLen;
-  let leftmost = null;
-
-  const blockStart = freshnessTrailingBlockStart(text.slice(0, cursor));
-  if (blockStart !== null && blockStart >= floor) {
-    leftmost = blockStart;
-    cursor = freshnessTrimEndTo(text.slice(0, blockStart), blockStart);
-  }
-
-  for (;;) {
-    if (cursor <= floor) {
-      break;
-    }
-    const slice = text.slice(0, cursor);
-    const trimmed = slice.replace(/[ \t\n\r]+$/, "");
-    const end = trimmed.length;
-    if (end <= floor) {
-      break;
-    }
-    const tagStart = freshnessTrailingTagStart(trimmed, floor);
-    if (tagStart !== null) {
-      leftmost = tagStart;
-      cursor = freshnessTrimEndTo(text.slice(0, tagStart), tagStart);
-      continue;
-    }
-    const trailingBlock = freshnessTrailingBlockStart(trimmed);
-    if (trailingBlock !== null && trailingBlock >= floor) {
-      leftmost = trailingBlock;
-      cursor = freshnessTrimEndTo(text.slice(0, trailingBlock), trailingBlock);
-      continue;
-    }
-    const field = freshnessTrailingFieldKey(trimmed);
-    if (!field) {
-      break;
-    }
-    if (field.start < floor) {
-      break;
-    }
-    if (FRESHNESS_TASKS_KEYS.includes(field.key)) {
-      leftmost = field.start;
-      cursor = freshnessTrimEndTo(text.slice(0, field.start), field.start);
-      continue;
-    }
-    if (
-      field.key === "fresh" ||
-      field.key === "refresh" ||
-      field.key === "keeps" ||
-      field.key === "unblocked"
-    ) {
-      cursor = freshnessTrimEndTo(text.slice(0, field.start), field.start);
-      continue;
-    }
-    break;
-  }
-
-  return leftmost === null ? trimmedLen : leftmost;
-}
-
 // Remove selected freshness fields from `text`, collapsing the
 // whitespace each removal leaves to a single space.
 function freshnessRemoveNamedFields(text, names) {
@@ -10383,19 +10196,17 @@ function freshnessRemoveNamedFields(text, names) {
 }
 
 function freshnessRemoveFields(text) {
-  return freshnessRemoveNamedFields(text, [
-    "fresh",
-    "refresh",
-    "keeps",
-    "unblocked",
-  ]);
+  return freshnessRemoveNamedFields(text, FRESHNESS_RUN_KEYS);
 }
 
 // Rebuild `line` with `[fresh:: dateText]` (plus `[refresh:: N]` and
 // `[keeps:: N]` when kept) immediately before the Tasks suffix.
-// Output order is `fresh`, optional `refresh`, optional `keeps`, then
-// the existing Tasks suffix, tags, and block ID. The suffix bytes
-// themselves are never changed.
+// Output order is `fresh`, optional `refresh`, optional `keeps`, the
+// trailing `closed_at` / `created_at` companions peeled off the head
+// (text and relative order kept), then the existing Tasks suffix, tags,
+// and block ID. The suffix bytes themselves are never changed, and a
+// companion inside the suffix or in the description stays put:
+// freshness never repairs companions (P25, P26).
 function freshnessRebuildWithoutFields(
   line,
   dateText,
@@ -10407,7 +10218,9 @@ function freshnessRebuildWithoutFields(
   const suffixStart = Math.min(freshnessTasksSuffixStart(text), trimmedLen);
   const headClean = freshnessRemoveFields(text.slice(0, suffixStart));
   const suffixClean = freshnessRemoveFields(text.slice(suffixStart, trimmedLen));
-  const head = headClean.replace(/[ \t\n\r]+$/, "");
+  const { head, companions } = freshnessPeelTrailingCompanions(
+    headClean.replace(/[ \t\n\r]+$/, ""),
+  );
   const suffix = suffixClean.trim().replace(/^[ \t]+/, "");
 
   let output = head + " [fresh:: " + dateText + "]";
@@ -10416,6 +10229,9 @@ function freshnessRebuildWithoutFields(
   }
   if (keptKeeps !== null && keptKeeps !== undefined) {
     output += " [keeps:: " + keptKeeps + "]";
+  }
+  for (const companion of companions) {
+    output += " " + companion;
   }
   if (suffix !== "") {
     output += " " + suffix;
@@ -10568,15 +10384,22 @@ function freshnessMarkUnblockedLine(line, options = {}) {
       return text;
     }
 
-    const withoutUnblocked = freshnessRemoveNamedFields(text, ["unblocked"]);
+    const withoutUnblocked = freshnessRemoveRangesCollapsing(
+      text,
+      freshnessInlineFields(text, "unblocked").map((field) => [
+        field.start,
+        field.end,
+      ]),
+    );
     const trimmedLen = withoutUnblocked.replace(/[ \t\n\r]+$/, "").length;
     const suffixStart = Math.min(
       freshnessTasksSuffixStart(withoutUnblocked),
       trimmedLen,
     );
-    const head = withoutUnblocked
-      .slice(0, suffixStart)
-      .replace(/[ \t\n\r]+$/, "");
+    // `[unblocked::]` lands left of the trailing companions (UB20).
+    const { head, companions } = freshnessPeelTrailingCompanions(
+      withoutUnblocked.slice(0, suffixStart).replace(/[ \t\n\r]+$/, ""),
+    );
     const suffix = withoutUnblocked
       .slice(suffixStart, trimmedLen)
       .trim()
@@ -10586,6 +10409,7 @@ function freshnessMarkUnblockedLine(line, options = {}) {
       " [unblocked:: " +
       today +
       "]" +
+      companions.map((companion) => " " + companion).join("") +
       (suffix === "" ? "" : " " + suffix)
     );
   } catch (error) {
@@ -10786,6 +10610,739 @@ function readFreshness(line, todayText) {
   };
 }
 
+// ---- src/080a-freshness-trailing-run.js ----
+// --- Task freshness: the trailing run --------------------------------------
+// The end-of-line scan shared by freshness placement (`080`) and the
+// task-instants resolver (`081`): the scan floor, the trailing `^id` /
+// tag / field readers, the trailing run with its Tasks suffix, companion
+// peeling, and the collapsing range remover. Owned by `docs/freshness.md`
+// §3 and `docs/task-instants.md` in bob-cli; the Rust half is
+// `src/native/freshness/placement.rs`.
+
+// The scan floor: the start of the task body, or the end of a leading
+// `#task` global-filter token. The suffix scan never moves left of it.
+// Quote markers are detection-only: the floor is shifted back into the
+// original line's coordinates.
+function freshnessScanFloor(line) {
+  const text = String(line || "");
+  const stripped = freshnessStripBlockquotePrefix(text);
+  const offset = text.length - stripped.length;
+  let index = 0;
+  while (stripped[index] === " " || stripped[index] === "\t") {
+    index += 1;
+  }
+  const after = freshnessAfterListMarker(stripped, index);
+  if (after === null) {
+    return null;
+  }
+  index = after;
+  while (stripped[index] !== undefined && /\s/.test(stripped[index])) {
+    index += 1;
+  }
+  const close = stripped.indexOf("]", index);
+  if (close === -1) {
+    return null;
+  }
+  let bodyStart = close + 1;
+  while (stripped[bodyStart] === " " || stripped[bodyStart] === "\t") {
+    bodyStart += 1;
+  }
+  const body = stripped.slice(bodyStart);
+  if (
+    body === "#task" ||
+    body.startsWith("#task ") ||
+    body.startsWith("#task\t")
+  ) {
+    return offset + bodyStart + "#task".length;
+  }
+  return offset + bodyStart;
+}
+
+function freshnessTrimEndTo(text, cursor) {
+  let end = Math.min(cursor, text.length);
+  while (end > 0 && (text[end - 1] === " " || text[end - 1] === "\t")) {
+    end -= 1;
+  }
+  return end;
+}
+
+// Start of a trailing ` ^id` block link, if `text` ends with one.
+function freshnessTrailingBlockStart(text) {
+  const trimmed = text.replace(/[ \t]+$/, "");
+  const tokenStart = (() => {
+    const last = Math.max(trimmed.lastIndexOf(" "), trimmed.lastIndexOf("\t"));
+    return last === -1 ? 0 : last + 1;
+  })();
+  const token = trimmed.slice(tokenStart);
+  if (!token.startsWith("^")) {
+    return null;
+  }
+  const id = token.slice(1);
+  if (!id || !/^[A-Za-z0-9-]+$/.test(id)) {
+    return null;
+  }
+  if (tokenStart > 0) {
+    const before = trimmed[tokenStart - 1];
+    if (before !== " " && before !== "\t") {
+      return null;
+    }
+  }
+  return text.replace(/[ \t]+$/, "").length - token.length;
+}
+
+// Start of a trailing `#tag`, if `trimmed` (already right-trimmed) ends
+// with one starting at or after `floor`.
+function freshnessTrailingTagStart(trimmed, floor) {
+  const last = Math.max(trimmed.lastIndexOf(" "), trimmed.lastIndexOf("\t"));
+  const tokenStart = last === -1 ? 0 : last + 1;
+  const start = Math.max(tokenStart, floor);
+  const token = trimmed.slice(start);
+  if (!token.startsWith("#")) {
+    return null;
+  }
+  if (start > floor) {
+    const before = trimmed[start - 1];
+    if (before !== " " && before !== "\t") {
+      return null;
+    }
+  }
+  const value = token.slice(1);
+  if (!value || /[\s!@#$%^&*(),.?":{}|<>]/.test(value)) {
+    return null;
+  }
+  return start;
+}
+
+// The trailing `[k:: v]` / `(k:: v)` field of `trimmed` as
+// `{ start, end, key }`: the key must equal its trim, and `end` is just
+// past the closing bracket (before any trailing comma). Mirrors the Rust
+// `trailing_field`.
+function freshnessTrailingFieldKey(trimmed) {
+  let end = trimmed.length;
+  if (trimmed.endsWith(",")) {
+    end -= 1;
+    end = trimmed.slice(0, end).replace(/[ \t]+$/, "").length;
+  }
+  const head = trimmed.slice(0, end);
+  const close = head[head.length - 1];
+  const open = close === "]" ? "[" : close === ")" ? "(" : null;
+  if (open === null) {
+    return null;
+  }
+  const withoutClose = head.slice(0, -1);
+  const start = withoutClose.lastIndexOf(open);
+  if (start === -1) {
+    return null;
+  }
+  const inner = withoutClose.slice(start + 1).trim();
+  const separator = inner.indexOf("::");
+  if (separator === -1) {
+    return null;
+  }
+  const key = inner.slice(0, separator);
+  if (key !== key.trim() || !key.trim()) {
+    return null;
+  }
+  return { start, end, key: key.trim() };
+}
+
+// The freshness-group keys: they extend the trailing run but are not
+// Tasks suffix elements.
+const FRESHNESS_RUN_KEYS = ["fresh", "refresh", "keeps", "unblocked"];
+
+// The minute companions (`docs/task-instants.md` in bob-cli), in
+// canonical writer order. They extend the trailing run after the
+// freshness group without joining the Tasks suffix.
+const FRESHNESS_COMPANION_KEYS = ["closed_at", "created_at"];
+
+function freshnessIsCompanionKey(key) {
+  return FRESHNESS_COMPANION_KEYS.includes(key);
+}
+
+// Whether `key` extends the trailing run without being a Tasks suffix
+// element: the freshness group plus the minute companions. Never add
+// these to `FRESHNESS_TASKS_KEYS`.
+function freshnessIsRunExtendingKey(key) {
+  return FRESHNESS_RUN_KEYS.includes(key) || freshnessIsCompanionKey(key);
+}
+
+// Scan the trailing run of `line` from its end (`docs/freshness.md` §3),
+// the one scan freshness placement and `taskInstants` share. Mirrors the
+// Rust `trailing_run`. Returns null when `line` has no list-item scan
+// floor, else `{ runStart, suffixStart, fields }`:
+// - `runStart` (R): the start of the leftmost run element, or the
+//   trimmed length when the run is empty;
+// - `suffixStart` (S): the start of the leftmost Tasks element (a
+//   Tasks-key field, a trailing tag, or `^id`), or null when there is no
+//   Tasks suffix;
+// - `fields`: every run-extending non-Tasks field (`{ start, end, key }`)
+//   in line order; fields at or after S sit inside the suffix.
+// `options.midRunBlock` also accepts a `^id` inside the run as a suffix
+// element, the freshness writers' repair for `^id [unblocked::]`; the
+// task-instants resolver leaves it off so it reads lines exactly as the
+// Rust resolver does.
+function freshnessTrailingRun(line, options) {
+  const text = String(line || "");
+  const floor = freshnessScanFloor(text);
+  if (floor === null) {
+    return null;
+  }
+  const midRunBlock = Boolean(options && options.midRunBlock);
+  const trimmedLen = text.replace(/[ \t\n\r]+$/, "").length;
+  let cursor = trimmedLen;
+  let leftmost = null;
+  let runStart = trimmedLen;
+  const fields = [];
+
+  // An optional trailing ` ^id` block link opens the run.
+  const blockStart = freshnessTrailingBlockStart(text.slice(0, cursor));
+  if (blockStart !== null && blockStart >= floor) {
+    leftmost = blockStart;
+    runStart = blockStart;
+    cursor = freshnessTrimEndTo(text.slice(0, blockStart), blockStart);
+  }
+
+  for (;;) {
+    if (cursor <= floor) {
+      break;
+    }
+    const slice = text.slice(0, cursor);
+    const trimmed = slice.replace(/[ \t\n\r]+$/, "");
+    const end = trimmed.length;
+    if (end <= floor) {
+      break;
+    }
+    // A trailing tag continues the run and is a suffix element.
+    const tagStart = freshnessTrailingTagStart(trimmed, floor);
+    if (tagStart !== null) {
+      leftmost = tagStart;
+      runStart = tagStart;
+      cursor = freshnessTrimEndTo(text.slice(0, tagStart), tagStart);
+      continue;
+    }
+    if (midRunBlock) {
+      const trailingBlock = freshnessTrailingBlockStart(trimmed);
+      if (trailingBlock !== null && trailingBlock >= floor) {
+        leftmost = trailingBlock;
+        runStart = trailingBlock;
+        cursor = freshnessTrimEndTo(text.slice(0, trailingBlock), trailingBlock);
+        continue;
+      }
+    }
+    // A trailing inline field continues the run. Tasks keys are suffix
+    // elements; the freshness group and the companions only extend it.
+    const field = freshnessTrailingFieldKey(trimmed);
+    if (!field) {
+      break;
+    }
+    if (field.start < floor) {
+      break;
+    }
+    if (FRESHNESS_TASKS_KEYS.includes(field.key)) {
+      leftmost = field.start;
+    } else if (freshnessIsRunExtendingKey(field.key)) {
+      fields.push(field);
+    } else {
+      break;
+    }
+    runStart = field.start;
+    cursor = freshnessTrimEndTo(text.slice(0, field.start), field.start);
+  }
+
+  fields.reverse();
+  return { runStart, suffixStart: leftmost, fields };
+}
+
+// Byte offset where the trailing Tasks suffix starts. The suffix starts
+// at the leftmost Tasks element (a Tasks-key field, a trailing tag, or
+// `^id`) of the run scanned from the end of the line. `fresh` /
+// `refresh` / `keeps` / `unblocked` fields and the minute companions
+// `closed_at` / `created_at` extend the run but are not part of the
+// suffix. They are run-extending non-Tasks keys: never add them to the
+// Tasks key registry. Returns the trimmed length when there is no
+// suffix.
+function freshnessTasksSuffixStart(line) {
+  const text = String(line || "");
+  const run = freshnessTrailingRun(text, { midRunBlock: true });
+  if (run === null || run.suffixStart === null) {
+    return text.replace(/[ \t\n\r]+$/, "").length;
+  }
+  return run.suffixStart;
+}
+
+// Split the trailing minute companions (`closed_at` / `created_at`) off
+// the end of `head`, which must already be right-trimmed and free of
+// freshness-group fields. Returns `{ head, companions }`: the remaining
+// head (right-trimmed) and the companion fields' text in their original
+// relative order. The scan never moves left of the task's scan floor.
+// Mirrors the Rust `peel_trailing_companions`.
+function freshnessPeelTrailingCompanions(head) {
+  const floor = freshnessScanFloor(head);
+  if (floor === null) {
+    return { head, companions: [] };
+  }
+  let rest = head;
+  const companions = [];
+  for (;;) {
+    const field = freshnessTrailingFieldKey(rest);
+    if (!field || field.start < floor || !freshnessIsCompanionKey(field.key)) {
+      break;
+    }
+    companions.push(rest.slice(field.start, field.end));
+    rest = rest.slice(0, field.start).replace(/[ \t\n\r]+$/, "");
+  }
+  companions.reverse();
+  return { head: rest, companions };
+}
+
+// Remove each `[start, end]` range from `text`, collapsing the whitespace
+// each removal leaves to a single space (adjacent removals keep one gap,
+// not two) and dropping trailing whitespace a final removal leaves.
+// Ranges must not overlap. Mirrors the Rust `remove_ranges_collapsing`.
+function freshnessRemoveRangesCollapsing(text, ranges) {
+  if (!ranges || ranges.length === 0) {
+    return text;
+  }
+  const sorted = ranges
+    .slice()
+    .sort((left, right) => left[0] - right[0] || left[1] - right[1]);
+  let output = "";
+  let cursor = 0;
+  for (const [start, end] of sorted) {
+    output = (output + text.slice(cursor, start)).replace(/[ \t]+$/, "");
+    let next = end;
+    while (text[next] === " " || text[next] === "\t") {
+      next += 1;
+    }
+    if (output !== "" && next < text.length) {
+      output += " ";
+    }
+    cursor = next;
+  }
+  output += text.slice(cursor);
+  if (/^[ \t]*$/.test(text.slice(cursor))) {
+    output = output.replace(/[ \t]+$/, "");
+  }
+  return output;
+}
+// ---- src/081-task-instants.js ----
+// --- Task birth and close minutes: the instant resolver ----------------------
+// The JavaScript twin of bob-cli `src/native/task_instants.rs`. Owned by
+// bob-cli `docs/task-instants.md`; both sides run the shared vectors in
+// `tests/fixtures/task_instants/vectors.json`, copied byte for byte into
+// `scripts/fixtures/task_instants/`. A behavior change edits bob-cli first.
+//
+// A companion is an optional, Bob-owned `[key:: YYYY-MM-DDTHH:MM]` field
+// that refines its date-only Tasks partner (`created`, or `completion` /
+// `cancelled`) to the local wall-clock minute. Readers judge one line at a
+// time and never infer a minute from frontmatter, file times, git, or
+// inherited page fields. Only a valid companion yields a minute; anything
+// else is absent plus one issue code. `taskInstantsPlace` writes through
+// the resolver, so it can never produce a companion the resolver rejects.
+//
+// Other plugins reach this through `api.taskInstants` (namespace v1).
+// Offsets are UTF-16 code units; the Rust side uses bytes, which agree
+// on every boundary the grammar can produce.
+
+// The birth-minute companion of `created`.
+const TASK_INSTANTS_CREATED_AT_KEY = "created_at";
+// The close-minute companion of `completion` (done) or `cancelled`.
+const TASK_INSTANTS_CLOSED_AT_KEY = "closed_at";
+// Both keys in canonical writer order (`closed_at` before `created_at`).
+const TASK_INSTANTS_KEYS = Object.freeze([
+  TASK_INSTANTS_CLOSED_AT_KEY,
+  TASK_INSTANTS_CREATED_AT_KEY,
+]);
+
+// Issue codes in rule order: the first failing rule wins, and each key
+// gets at most one issue.
+const TASK_INSTANTS_ISSUE = Object.freeze({
+  duplicate: "task_time_duplicate",
+  malformed: "task_time_malformed",
+  misplaced: "task_time_misplaced",
+  onRecurring: "task_time_on_recurring",
+  closedAtOnOpenTask: "closed_at_on_open_task",
+  mismatch: "task_time_mismatch",
+});
+
+// A strict `YYYY-MM-DDTHH:MM` local minute: 16 characters, zero-padded, a
+// capital `T`, hour `00`-`23`, minute `00`-`59`, and a valid calendar
+// date. Seconds, offsets, and padding are rejected. Returns the canonical
+// string or null. `T00:00` is real midnight, never a "no time" sentinel.
+// Mirrors the Rust `parse_strict_local_minute`.
+function taskInstantsParseMinute(value) {
+  if (typeof value !== "string" || value.length !== 16) {
+    return null;
+  }
+  if (value[10] !== "T" || value[13] !== ":") {
+    return null;
+  }
+  if (parseFreshDateStrict(value.slice(0, 10)) === null) {
+    return null;
+  }
+  const hour = value.slice(11, 13);
+  const minute = value.slice(14, 16);
+  if (!/^[0-9]{2}$/.test(hour) || !/^[0-9]{2}$/.test(minute)) {
+    return null;
+  }
+  if (Number(hour) > 23 || Number(minute) > 59) {
+    return null;
+  }
+  return value;
+}
+
+// Replace every inline code span with NUL characters, keeping offsets. A
+// run of N backticks opens a span that the next run of exactly N
+// backticks closes; an unmatched run is literal text. NUL is neither a
+// key character, a bracket, nor padding, so masked text never forms or
+// completes a field.
+function taskInstantsMaskInlineCode(line) {
+  const text = String(line || "");
+  const runLength = (at) => {
+    let end = at;
+    while (text[end] === "`") {
+      end += 1;
+    }
+    return end - at;
+  };
+  const masked = text.split("");
+  let cursor = 0;
+  for (;;) {
+    const open = text.indexOf("`", cursor);
+    if (open === -1) {
+      break;
+    }
+    const width = runLength(open);
+    let search = open + width;
+    let closeEnd = null;
+    for (;;) {
+      const tick = text.indexOf("`", search);
+      if (tick === -1) {
+        break;
+      }
+      const run = runLength(tick);
+      if (run === width) {
+        closeEnd = tick + run;
+        break;
+      }
+      search = tick + run;
+    }
+    if (closeEnd === null) {
+      cursor = open + width;
+    } else {
+      masked.fill("\0", open, closeEnd);
+      cursor = closeEnd;
+    }
+  }
+  return masked.join("");
+}
+
+const TASK_INSTANTS_GATES = new Map();
+
+// The occurrence gate `(^|[^A-Za-z0-9_-])key\s*::`, ASCII
+// case-insensitive on the key: the date-mark gate, so `created\s*::`
+// never matches `created_at::`. Group 1 is the key as written and group 2
+// the spacing before `::`.
+function taskInstantsGate(key) {
+  let gate = TASK_INSTANTS_GATES.get(key);
+  if (!gate) {
+    const pattern = key
+      .split("")
+      .map((ch) =>
+        /[A-Za-z]/.test(ch)
+          ? "[" + ch.toLowerCase() + ch.toUpperCase() + "]"
+          : ch.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"),
+      )
+      .join("");
+    gate = new RegExp("(?:^|[^A-Za-z0-9_-])(" + pattern + ")(\\s*)::", "g");
+    TASK_INSTANTS_GATES.set(key, gate);
+  }
+  gate.lastIndex = 0;
+  return gate;
+}
+
+function taskInstantsGateCount(masked, key) {
+  const gate = taskInstantsGate(key);
+  let count = 0;
+  while (gate.exec(masked) !== null) {
+    count += 1;
+  }
+  return count;
+}
+
+// The canonical form of the first gated occurrence of `key` on the
+// masked line: a matching bracket pair, ASCII-space padding only, and the
+// lowercase key touching `::`. Returns `{ start, value }` (the value
+// unparsed) or null.
+function taskInstantsCanonicalField(masked, key) {
+  const match = taskInstantsGate(key).exec(masked);
+  if (match === null) {
+    return null;
+  }
+  const keyStart = match.index + match[0].length - 2 - match[2].length - match[1].length;
+  if (match[1] !== key || match[2] !== "") {
+    return null;
+  }
+  const before = masked.slice(0, keyStart).replace(/ +$/, "");
+  const opener = before[before.length - 1];
+  const close = opener === "[" ? "]" : opener === "(" ? ")" : null;
+  if (close === null) {
+    return null;
+  }
+  const valueStart = keyStart + key.length + 2;
+  const closeAt = masked.indexOf(close, valueStart);
+  if (closeAt === -1) {
+    return null;
+  }
+  const value = masked.slice(valueStart, closeAt).replace(/^ +| +$/g, "");
+  return { start: before.length - 1, value };
+}
+
+// One line prepared for judging: its masked twin and the facts every rule
+// shares.
+function taskInstantsLineView(line) {
+  const text = String(line || "");
+  const status = freshnessTaskStatus(text);
+  return {
+    masked: taskInstantsMaskInlineCode(text),
+    isTask: status !== null && text.split(/\s+/).includes("#task"),
+    status,
+    run: freshnessTrailingRun(text),
+  };
+}
+
+function taskInstantsCloseStatus(view) {
+  if (!view.isTask) {
+    return null;
+  }
+  if (view.status === "x" || view.status === "X") {
+    return "done";
+  }
+  return view.status === "-" ? "cancelled" : null;
+}
+
+function taskInstantsPartnerKey(closeStatus) {
+  return closeStatus === "done" ? "completion" : "cancelled";
+}
+
+// The date of a valid partner: exactly one gated occurrence, and that
+// occurrence canonical with a strict calendar date.
+function taskInstantsPartnerDate(view, key) {
+  if (taskInstantsGateCount(view.masked, key) !== 1) {
+    return null;
+  }
+  const field = taskInstantsCanonicalField(view.masked, key);
+  return field === null ? null : parseFreshDateStrict(field.value);
+}
+
+// R <= `start` < S on a `#task` line that has a Tasks suffix.
+function taskInstantsIsPlaced(view, start) {
+  const run = view.run;
+  return (
+    view.isTask &&
+    run !== null &&
+    run.suffixStart !== null &&
+    run.runStart <= start &&
+    start < run.suffixStart
+  );
+}
+
+// Judge one companion: `{ minute: null }` absent, `{ minute }` valid,
+// `{ code }` the first failing rule.
+function taskInstantsJudge(view, key) {
+  const count = taskInstantsGateCount(view.masked, key);
+  if (count === 0) {
+    return { minute: null };
+  }
+  if (count > 1) {
+    return { code: TASK_INSTANTS_ISSUE.duplicate };
+  }
+  const field = taskInstantsCanonicalField(view.masked, key);
+  const minute = field === null ? null : taskInstantsParseMinute(field.value);
+  if (minute === null) {
+    return { code: TASK_INSTANTS_ISSUE.malformed };
+  }
+  if (!taskInstantsIsPlaced(view, field.start)) {
+    return { code: TASK_INSTANTS_ISSUE.misplaced };
+  }
+  let partner = "created";
+  if (key === TASK_INSTANTS_CREATED_AT_KEY) {
+    if (taskInstantsGateCount(view.masked, "repeat") > 0) {
+      return { code: TASK_INSTANTS_ISSUE.onRecurring };
+    }
+  } else {
+    const closeStatus = taskInstantsCloseStatus(view);
+    if (closeStatus === null) {
+      return { code: TASK_INSTANTS_ISSUE.closedAtOnOpenTask };
+    }
+    partner = taskInstantsPartnerKey(closeStatus);
+  }
+  const date = taskInstantsPartnerDate(view, partner);
+  if (date === null || date !== minute.slice(0, 10)) {
+    return { code: TASK_INSTANTS_ISSUE.mismatch };
+  }
+  return { minute };
+}
+
+// Resolve the birth and close instants on one line:
+// - `created`: `{ date, minute }` iff the line is a `#task` line with a
+//   valid `created`; `minute` is set iff `created_at` is valid;
+// - `closed`: `{ status, date, minute }` (`status` is `done` or
+//   `cancelled`) iff the line is a closed `#task` line whose matching
+//   partner is valid; `minute` is set iff `closed_at` is valid;
+// - `issues`: `[{ key, code }]`, `created_at` first, then `closed_at`.
+// Dates are `YYYY-MM-DD` strings and minutes `YYYY-MM-DDTHH:MM` strings.
+function taskInstants(line) {
+  const view = taskInstantsLineView(line);
+  const createdAt = taskInstantsJudge(view, TASK_INSTANTS_CREATED_AT_KEY);
+  const closedAt = taskInstantsJudge(view, TASK_INSTANTS_CLOSED_AT_KEY);
+  const issues = [];
+  if (createdAt.code) {
+    issues.push({ key: TASK_INSTANTS_CREATED_AT_KEY, code: createdAt.code });
+  }
+  if (closedAt.code) {
+    issues.push({ key: TASK_INSTANTS_CLOSED_AT_KEY, code: closedAt.code });
+  }
+
+  let created = null;
+  if (view.isTask) {
+    const date = taskInstantsPartnerDate(view, "created");
+    if (date !== null) {
+      created = { date, minute: createdAt.minute || null };
+    }
+  }
+  let closed = null;
+  const closeStatus = taskInstantsCloseStatus(view);
+  if (closeStatus !== null) {
+    const date = taskInstantsPartnerDate(view, taskInstantsPartnerKey(closeStatus));
+    if (date !== null) {
+      closed = { status: closeStatus, date, minute: closedAt.minute || null };
+    }
+  }
+  return { created, closed, issues };
+}
+
+// Remove every exact-key `key` field outside inline code, collapsing the
+// whitespace each removal leaves to a single space. A field that overlaps
+// a code span stays, so a removal never re-pairs backticks. A line
+// without one comes back unchanged.
+function taskInstantsRemove(line, key) {
+  const text = String(line || "");
+  const masked = taskInstantsMaskInlineCode(text);
+  const ranges = freshnessInlineFields(masked, key)
+    .filter((field) => text.slice(field.start, field.end) === masked.slice(field.start, field.end))
+    .map((field) => [field.start, field.end]);
+  return freshnessRemoveRangesCollapsing(text, ranges);
+}
+
+// Re-emit the run [R, S) of `line` canonically with `field` in its key's
+// slot: the freshness-group fields (text and relative order kept), then
+// both companions in canonical key order (the other companion keeps its
+// text), then a single space and the suffix unchanged.
+function taskInstantsRebuildRun(line, run, key, field) {
+  const suffixStart = run.suffixStart === null ? run.runStart : run.suffixStart;
+  const trimmedLen = line.trimEnd().length;
+  const inRun = run.fields.filter((runField) => runField.start < suffixStart);
+  let output = line.slice(0, run.runStart).trimEnd();
+  for (const runField of inRun) {
+    if (!TASK_INSTANTS_KEYS.includes(runField.key)) {
+      output += " " + line.slice(runField.start, runField.end);
+    }
+  }
+  for (const slot of TASK_INSTANTS_KEYS) {
+    // Same-key fields left here straddled inline code and survived
+    // removal; keeping their text makes the resolver refuse.
+    for (const runField of inRun) {
+      if (runField.key === slot) {
+        output += " " + line.slice(runField.start, runField.end);
+      }
+    }
+    if (slot === key) {
+      output += " " + field;
+    }
+  }
+  return output + " " + line.slice(suffixStart, trimmedLen);
+}
+
+// Write `[key:: minute]` in canonical position on `line`. Every exact-key
+// occurrence is removed first, then the trailing run left of the Tasks
+// suffix is re-emitted canonically. Returns `{ line, changed, refused }`:
+// if the resolver would not accept `key` on the result, the input comes
+// back unchanged with `refused` set to the resolver's code. A `minute`
+// that is not a strict `YYYY-MM-DDTHH:MM` is refused as malformed, and an
+// unknown key as misplaced.
+function taskInstantsPlace(line, key, minute) {
+  const text = String(line || "");
+  const refuse = (code) => ({ line: text, changed: false, refused: code });
+  if (!TASK_INSTANTS_KEYS.includes(key)) {
+    return refuse(TASK_INSTANTS_ISSUE.misplaced);
+  }
+  const canonical = taskInstantsParseMinute(minute);
+  if (canonical === null) {
+    return refuse(TASK_INSTANTS_ISSUE.malformed);
+  }
+  const field = "[" + key + ":: " + canonical + "]";
+  const stripped = taskInstantsRemove(text, key);
+  const run = freshnessTrailingRun(stripped);
+  // No Tasks suffix: the resolver refuses any placement, so the candidate
+  // only has to carry the field.
+  const candidate =
+    run !== null && run.suffixStart !== null
+      ? taskInstantsRebuildRun(stripped, run, key, field)
+      : stripped.trimEnd() + " " + field;
+  const judged = taskInstantsJudge(taskInstantsLineView(candidate), key);
+  if (judged.code) {
+    return refuse(judged.code);
+  }
+  if (judged.minute === null) {
+    // The field never lands inside inline code, so the resolver always
+    // finds it; refuse rather than write if that ever stops holding.
+    return refuse(TASK_INSTANTS_ISSUE.misplaced);
+  }
+  return { line: candidate, changed: candidate !== text, refused: null };
+}
+
+// The `api.taskInstants` namespace (v1): read-only resolver plus the
+// placement and removal helpers later writers share. Every member is
+// synchronous and never throws.
+function createTaskInstantsApi() {
+  return Object.freeze({
+    version: 1,
+    keys: TASK_INSTANTS_KEYS,
+    resolve: (line) => {
+      try {
+        return taskInstants(line);
+      } catch (error) {
+        return null;
+      }
+    },
+    parseMinute: (value) => {
+      try {
+        return taskInstantsParseMinute(value);
+      } catch (error) {
+        return null;
+      }
+    },
+    place: (line, key, minute) => {
+      try {
+        return taskInstantsPlace(line, key, minute);
+      } catch (error) {
+        return {
+          line: typeof line === "string" ? line : "",
+          changed: false,
+          refused: TASK_INSTANTS_ISSUE.misplaced,
+        };
+      }
+    },
+    remove: (line, key) => {
+      try {
+        return taskInstantsRemove(line, key);
+      } catch (error) {
+        return typeof line === "string" ? line : "";
+      }
+    },
+  });
+}
 // ---- src/090-freshness-config.js ----
 // --- Task freshness: config -------------------------------------------------
 // Beside `planCapsBlock` / `coercePlanCaps`: the `freshness:` block in
@@ -26297,7 +26854,7 @@ function taskReqOwnerName(line) {
     if (!parsed) return "Task";
     return parsed.rest
       .replace(/(?:^|\s)#task(?=\s|$)/g, " ")
-      .replace(/\[(?:type|theme|created|priority|scheduled|due|completion|cancelled|repeat|onCompletion|id|dependsOn|fresh|refresh|keeps|unblocked)\s*::[^\]]*\]/g, " ")
+      .replace(/\[(?:type|theme|created|priority|scheduled|due|completion|cancelled|repeat|onCompletion|id|dependsOn|fresh|refresh|keeps|unblocked|closed_at|created_at)\s*::[^\]]*\]/g, " ")
       .replace(/\([^)]*::[^)]*\)/g, " ")
       .replace(/(?:^|\s)\^[\p{L}\p{N}_-]+\s*$/u, " ")
       .replace(/[ \t]+/g, " ")
@@ -27020,8 +27577,9 @@ function tsRemoveNamedField(text, key) {
   let output = "";
   let cursor = 0;
   for (const [start, end] of ranges) {
-    const before = text.slice(cursor, start);
-    output += before.replace(/[ \t]+$/, "");
+    // Adjacent removals leave nothing between them: keep one gap, not the
+    // previous removal's gap plus this one's (Rust `remove_ranges_collapsing`).
+    output = (output + text.slice(cursor, start)).replace(/[ \t]+$/, "");
     let next = end;
     while (text[next] === " " || text[next] === "\t") next += 1;
     if (output !== "" && next < text.length) output += " ";
@@ -31042,7 +31600,9 @@ function dependencyCleanTaskText(text) {
     });
     out = out.replace(/(\*\*|__)(.*?)\1/g, "$2");
     out = out.replace(/(^|\s)[*_~]{1,2}([^ *_~]+)[*_~]{1,2}(\s|$)/g, "$1$2$3");
-    out = out.replace(/\s*\[[a-zA-Z]+\s*::\s*[^\]]*\]/g, "");
+    // Any inline-field key (`docs/task-instants.md` companions such as
+    // `created_at` carry an underscore).
+    out = out.replace(/\s*\[[A-Za-z][A-Za-z0-9_-]*\s*::\s*[^\]]*\]/g, "");
     out = out.replace(/\s+\^[A-Za-z0-9-]+(\s|$)/g, "$1");
     out = out.replace(/#[A-Za-z0-9_/-]+/g, "");
     out = out.replace(/\s+/g, " ").trim();
@@ -47143,6 +47703,11 @@ class BobLedgerToolsPlugin extends Plugin {
       // synchronous and never throws: guard calls with try/catch as
       // well as optional chaining.
       dateMarks: this.dateMarksApi(),
+      // Task birth and close minutes (taskInstants namespace v1): the
+      // `created_at` / `closed_at` resolver plus place/remove helpers, per
+      // bob-cli `docs/task-instants.md`. Additive: top-level api stays v3.
+      // Every member is synchronous and never throws.
+      taskInstants: createTaskInstantsApi(),
       // Task Link In Progress marks (progressMarks v1, additive: api stays
       // v3): display-only half-ring marks before In Progress Task Links
       // under today's open Pomodoros. Every member is synchronous and
@@ -179342,7 +179907,7 @@ function recordLinkIndexSnippet(sourceText, position, options = {}) {
       pieces.push((match ? current.replace(bulletPattern, "") : current).trim());
     }
     let text = recordLinkIndexStripStampLead(pieces.join(" "));
-    text = text.replace(/\[(?:date|created|stamp)::?\s*[^\]]+\]/gi, "");
+    text = text.replace(/\[(?:date|created|created_at|closed_at|stamp)::?\s*[^\]]+\]/gi, "");
     text = recordLinkIndexStripMarkdown(text);
     const limit = Number.isInteger(options.limit) && options.limit > 0
       ? Math.min(options.limit, 500)
@@ -275148,6 +275713,30 @@ try {
 } catch (error) {
   // Test exports are best-effort.
 }
+// ---- src/351-exports-task-instants.js ----
+// Task birth and close minutes: test-facing exports for the instant
+// resolver, the shared trailing-run scan, and the title cleaners that must
+// drop the companions.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      TASK_INSTANTS_KEYS,
+      TASK_INSTANTS_ISSUE,
+      taskInstants,
+      taskInstantsParseMinute,
+      taskInstantsPlace,
+      taskInstantsRemove,
+      taskInstantsMaskInlineCode,
+      createTaskInstantsApi,
+      freshnessTrailingRun,
+      freshnessPeelTrailingCompanions,
+      freshnessRemoveRangesCollapsing,
+      taskReqOwnerName,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
 // ---- src/351a-exports-task-anatomy.js ----
 // Task anatomy forest and mark helpers, exported beside the task-req surface.
 try {
@@ -275179,6 +275768,7 @@ try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
       taskSettleFromStatusTypes,
+      tsPruneUnblocked,
       taskSettleNote,
       taskSettleTransform,
       taskSettleLocalSchedules,

@@ -10,6 +10,16 @@
 // only means Bryan sees the task once more; a misplaced stamp hides
 // Tasks fields — so the risky part lives here, and when ledger-tools is
 // absent or old the gesture simply doesn't stamp.
+//
+// The minute companions `closed_at` / `created_at` (bob-cli
+// `docs/task-instants.md`) also extend the trailing run without joining
+// the Tasks suffix. The canonical order is `[fresh::] [refresh::]
+// [keeps::] [unblocked::] [closed_at::] [created_at::]`, then the suffix,
+// so a stamp or an `[unblocked::]` write lands left of any trailing
+// companions and re-emits them with their text and relative order kept.
+// Companions inside the suffix or in the description stay put; freshness
+// never repairs them. The scan itself lives in `080a`, shared with the
+// `taskInstants` resolver in `081`.
 
 // Tasks keys recognized at the end of a Dataview task line, in the order
 // `docs/freshness.md` pins them.
@@ -317,203 +327,6 @@ function freshnessFirstValidKeeps(line) {
   return null;
 }
 
-// The scan floor: the start of the task body, or the end of a leading
-// `#task` global-filter token. The suffix scan never moves left of it.
-// Quote markers are detection-only: the floor is shifted back into the
-// original line's coordinates.
-function freshnessScanFloor(line) {
-  const text = String(line || "");
-  const stripped = freshnessStripBlockquotePrefix(text);
-  const offset = text.length - stripped.length;
-  let index = 0;
-  while (stripped[index] === " " || stripped[index] === "\t") {
-    index += 1;
-  }
-  const after = freshnessAfterListMarker(stripped, index);
-  if (after === null) {
-    return null;
-  }
-  index = after;
-  while (stripped[index] !== undefined && /\s/.test(stripped[index])) {
-    index += 1;
-  }
-  const close = stripped.indexOf("]", index);
-  if (close === -1) {
-    return null;
-  }
-  let bodyStart = close + 1;
-  while (stripped[bodyStart] === " " || stripped[bodyStart] === "\t") {
-    bodyStart += 1;
-  }
-  const body = stripped.slice(bodyStart);
-  if (
-    body === "#task" ||
-    body.startsWith("#task ") ||
-    body.startsWith("#task\t")
-  ) {
-    return offset + bodyStart + "#task".length;
-  }
-  return offset + bodyStart;
-}
-
-function freshnessTrimEndTo(text, cursor) {
-  let end = Math.min(cursor, text.length);
-  while (end > 0 && (text[end - 1] === " " || text[end - 1] === "\t")) {
-    end -= 1;
-  }
-  return end;
-}
-
-// Start of a trailing ` ^id` block link, if `text` ends with one.
-function freshnessTrailingBlockStart(text) {
-  const trimmed = text.replace(/[ \t]+$/, "");
-  const tokenStart = (() => {
-    const last = Math.max(trimmed.lastIndexOf(" "), trimmed.lastIndexOf("\t"));
-    return last === -1 ? 0 : last + 1;
-  })();
-  const token = trimmed.slice(tokenStart);
-  if (!token.startsWith("^")) {
-    return null;
-  }
-  const id = token.slice(1);
-  if (!id || !/^[A-Za-z0-9-]+$/.test(id)) {
-    return null;
-  }
-  if (tokenStart > 0) {
-    const before = trimmed[tokenStart - 1];
-    if (before !== " " && before !== "\t") {
-      return null;
-    }
-  }
-  return text.replace(/[ \t]+$/, "").length - token.length;
-}
-
-// Start of a trailing `#tag`, if `trimmed` (already right-trimmed) ends
-// with one starting at or after `floor`.
-function freshnessTrailingTagStart(trimmed, floor) {
-  const last = Math.max(trimmed.lastIndexOf(" "), trimmed.lastIndexOf("\t"));
-  const tokenStart = last === -1 ? 0 : last + 1;
-  const start = Math.max(tokenStart, floor);
-  const token = trimmed.slice(start);
-  if (!token.startsWith("#")) {
-    return null;
-  }
-  if (start > floor) {
-    const before = trimmed[start - 1];
-    if (before !== " " && before !== "\t") {
-      return null;
-    }
-  }
-  const value = token.slice(1);
-  if (!value || /[\s!@#$%^&*(),.?":{}|<>]/.test(value)) {
-    return null;
-  }
-  return start;
-}
-
-// The `(start, key)` of a trailing `[k:: v]` / `(k:: v)` field: the key
-// must equal its trim.
-function freshnessTrailingFieldKey(trimmed) {
-  let end = trimmed.length;
-  if (trimmed.endsWith(",")) {
-    end -= 1;
-    end = trimmed.slice(0, end).replace(/[ \t]+$/, "").length;
-  }
-  const head = trimmed.slice(0, end);
-  const close = head[head.length - 1];
-  const open = close === "]" ? "[" : close === ")" ? "(" : null;
-  if (open === null) {
-    return null;
-  }
-  const withoutClose = head.slice(0, -1);
-  const start = withoutClose.lastIndexOf(open);
-  if (start === -1) {
-    return null;
-  }
-  const inner = withoutClose.slice(start + 1).trim();
-  const separator = inner.indexOf("::");
-  if (separator === -1) {
-    return null;
-  }
-  const key = inner.slice(0, separator);
-  if (key !== key.trim() || !key.trim()) {
-    return null;
-  }
-  return { start, key: key.trim() };
-}
-
-// Byte offset where the trailing Tasks suffix starts. The suffix starts
-// at the leftmost Tasks element (a Tasks-key field, a trailing tag, or
-// `^id`) of the run scanned from the end of the line. `fresh` /
-// `refresh` / `keeps` / `unblocked` fields extend the run but are not
-// part of the suffix. They are run-extending non-Tasks keys: never add
-// them to the Tasks key registry. Returns the trimmed length when
-// there is no suffix.
-function freshnessTasksSuffixStart(line) {
-  const text = String(line || "");
-  const floor = freshnessScanFloor(text);
-  if (floor === null) {
-    return text.replace(/[ \t\n\r]+$/, "").length;
-  }
-  const trimmedLen = text.replace(/[ \t\n\r]+$/, "").length;
-  let cursor = trimmedLen;
-  let leftmost = null;
-
-  const blockStart = freshnessTrailingBlockStart(text.slice(0, cursor));
-  if (blockStart !== null && blockStart >= floor) {
-    leftmost = blockStart;
-    cursor = freshnessTrimEndTo(text.slice(0, blockStart), blockStart);
-  }
-
-  for (;;) {
-    if (cursor <= floor) {
-      break;
-    }
-    const slice = text.slice(0, cursor);
-    const trimmed = slice.replace(/[ \t\n\r]+$/, "");
-    const end = trimmed.length;
-    if (end <= floor) {
-      break;
-    }
-    const tagStart = freshnessTrailingTagStart(trimmed, floor);
-    if (tagStart !== null) {
-      leftmost = tagStart;
-      cursor = freshnessTrimEndTo(text.slice(0, tagStart), tagStart);
-      continue;
-    }
-    const trailingBlock = freshnessTrailingBlockStart(trimmed);
-    if (trailingBlock !== null && trailingBlock >= floor) {
-      leftmost = trailingBlock;
-      cursor = freshnessTrimEndTo(text.slice(0, trailingBlock), trailingBlock);
-      continue;
-    }
-    const field = freshnessTrailingFieldKey(trimmed);
-    if (!field) {
-      break;
-    }
-    if (field.start < floor) {
-      break;
-    }
-    if (FRESHNESS_TASKS_KEYS.includes(field.key)) {
-      leftmost = field.start;
-      cursor = freshnessTrimEndTo(text.slice(0, field.start), field.start);
-      continue;
-    }
-    if (
-      field.key === "fresh" ||
-      field.key === "refresh" ||
-      field.key === "keeps" ||
-      field.key === "unblocked"
-    ) {
-      cursor = freshnessTrimEndTo(text.slice(0, field.start), field.start);
-      continue;
-    }
-    break;
-  }
-
-  return leftmost === null ? trimmedLen : leftmost;
-}
-
 // Remove selected freshness fields from `text`, collapsing the
 // whitespace each removal leaves to a single space.
 function freshnessRemoveNamedFields(text, names) {
@@ -547,19 +360,17 @@ function freshnessRemoveNamedFields(text, names) {
 }
 
 function freshnessRemoveFields(text) {
-  return freshnessRemoveNamedFields(text, [
-    "fresh",
-    "refresh",
-    "keeps",
-    "unblocked",
-  ]);
+  return freshnessRemoveNamedFields(text, FRESHNESS_RUN_KEYS);
 }
 
 // Rebuild `line` with `[fresh:: dateText]` (plus `[refresh:: N]` and
 // `[keeps:: N]` when kept) immediately before the Tasks suffix.
-// Output order is `fresh`, optional `refresh`, optional `keeps`, then
-// the existing Tasks suffix, tags, and block ID. The suffix bytes
-// themselves are never changed.
+// Output order is `fresh`, optional `refresh`, optional `keeps`, the
+// trailing `closed_at` / `created_at` companions peeled off the head
+// (text and relative order kept), then the existing Tasks suffix, tags,
+// and block ID. The suffix bytes themselves are never changed, and a
+// companion inside the suffix or in the description stays put:
+// freshness never repairs companions (P25, P26).
 function freshnessRebuildWithoutFields(
   line,
   dateText,
@@ -571,7 +382,9 @@ function freshnessRebuildWithoutFields(
   const suffixStart = Math.min(freshnessTasksSuffixStart(text), trimmedLen);
   const headClean = freshnessRemoveFields(text.slice(0, suffixStart));
   const suffixClean = freshnessRemoveFields(text.slice(suffixStart, trimmedLen));
-  const head = headClean.replace(/[ \t\n\r]+$/, "");
+  const { head, companions } = freshnessPeelTrailingCompanions(
+    headClean.replace(/[ \t\n\r]+$/, ""),
+  );
   const suffix = suffixClean.trim().replace(/^[ \t]+/, "");
 
   let output = head + " [fresh:: " + dateText + "]";
@@ -580,6 +393,9 @@ function freshnessRebuildWithoutFields(
   }
   if (keptKeeps !== null && keptKeeps !== undefined) {
     output += " [keeps:: " + keptKeeps + "]";
+  }
+  for (const companion of companions) {
+    output += " " + companion;
   }
   if (suffix !== "") {
     output += " " + suffix;
@@ -732,15 +548,22 @@ function freshnessMarkUnblockedLine(line, options = {}) {
       return text;
     }
 
-    const withoutUnblocked = freshnessRemoveNamedFields(text, ["unblocked"]);
+    const withoutUnblocked = freshnessRemoveRangesCollapsing(
+      text,
+      freshnessInlineFields(text, "unblocked").map((field) => [
+        field.start,
+        field.end,
+      ]),
+    );
     const trimmedLen = withoutUnblocked.replace(/[ \t\n\r]+$/, "").length;
     const suffixStart = Math.min(
       freshnessTasksSuffixStart(withoutUnblocked),
       trimmedLen,
     );
-    const head = withoutUnblocked
-      .slice(0, suffixStart)
-      .replace(/[ \t\n\r]+$/, "");
+    // `[unblocked::]` lands left of the trailing companions (UB20).
+    const { head, companions } = freshnessPeelTrailingCompanions(
+      withoutUnblocked.slice(0, suffixStart).replace(/[ \t\n\r]+$/, ""),
+    );
     const suffix = withoutUnblocked
       .slice(suffixStart, trimmedLen)
       .trim()
@@ -750,6 +573,7 @@ function freshnessMarkUnblockedLine(line, options = {}) {
       " [unblocked:: " +
       today +
       "]" +
+      companions.map((companion) => " " + companion).join("") +
       (suffix === "" ? "" : " " + suffix)
     );
   } catch (error) {

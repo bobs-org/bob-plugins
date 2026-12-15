@@ -555,7 +555,9 @@ function dependencyCleanTaskText(text) {
     });
     out = out.replace(/(\*\*|__)(.*?)\1/g, "$2");
     out = out.replace(/(^|\s)[*_~]{1,2}([^ *_~]+)[*_~]{1,2}(\s|$)/g, "$1$2$3");
-    out = out.replace(/\s*\[[a-zA-Z]+\s*::\s*[^\]]*\]/g, "");
+    // Any inline-field key (`docs/task-instants.md` companions such as
+    // `created_at` carry an underscore).
+    out = out.replace(/\s*\[[A-Za-z][A-Za-z0-9_-]*\s*::\s*[^\]]*\]/g, "");
     out = out.replace(/\s+\^[A-Za-z0-9-]+(\s|$)/g, "$1");
     out = out.replace(/#[A-Za-z0-9_/-]+/g, "");
     out = out.replace(/\s+/g, " ").trim();

@@ -281,20 +281,27 @@ function getBulletPropertyAppendIndex(line) {
   return blockIdSpan ? blockIdSpan.start : String(line || "").length;
 }
 
+// Run-extending keys never go through the end-append writers: an
+// end-append would leave them inside the Tasks suffix and hide Tasks
+// fields. `fresh` / `refresh` placement lives in bob-ledger-tools
+// (`api.freshness.stampLine` / `setRefreshLine`, api `version >= 3`) and
+// the `closed_at` / `created_at` minute companions go through
+// `api.taskInstants.place` (bob-cli `docs/task-instants.md`).
+function bulletPropertyGuardReason(name) {
+  const key = normalizeBulletPropertyName(name);
+  if (key === "fresh" || key === "refresh") return "fresh-guarded";
+  return key === "closed_at" || key === "created_at" ? "instant-guarded" : null;
+}
+
 function upsertBulletProperty(line, name, value) {
   const text = String(line || "");
-  // Task freshness guard: `fresh` and `refresh` never go through the
-  // end-append writer. Placement lives in bob-ledger-tools
-  // (`api.freshness.stampLine` / `setRefreshLine`, api `version >= 3`);
-  // an end-append would leave them inside the Tasks suffix and hide Tasks
-  // fields. Callers must use the injected stamper instead.
-  const guardedName = normalizeBulletPropertyName(name);
-  if (guardedName === "fresh" || guardedName === "refresh") {
+  const guardReason = bulletPropertyGuardReason(name);
+  if (guardReason !== null) {
     return Object.freeze({
       line: text,
       changed: false,
       action: "none",
-      reason: "fresh-guarded",
+      reason: guardReason,
       field: null,
     });
   }
@@ -362,14 +369,14 @@ function applyBulletPropertyEdits(line, edits) {
 
 function insertMissingBulletProperty(line, name, value) {
   const text = String(line || "");
-  // Task freshness guard: see `upsertBulletProperty` above.
-  const guardedMissingName = normalizeBulletPropertyName(name);
-  if (guardedMissingName === "fresh" || guardedMissingName === "refresh") {
+  // Run-extending key guard: see `bulletPropertyGuardReason` above.
+  const guardReason = bulletPropertyGuardReason(name);
+  if (guardReason !== null) {
     return Object.freeze({
       line: text,
       changed: false,
       action: "none",
-      reason: "fresh-guarded",
+      reason: guardReason,
       field: null,
     });
   }

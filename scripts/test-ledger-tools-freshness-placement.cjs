@@ -8,7 +8,9 @@ const {
   readFreshness,
   LedgerToolsPlugin,
   D,
+  helpers,
 } = require("./ledger-tools-harness.cjs");
+const { freshnessTasksSuffixStart } = helpers;
 // docs/freshness.md §9: input line, expected line, `changed`.
 const PLACEMENT_VECTORS = [
   ["P1", "- [ ] #task Buy milk", "- [ ] #task Buy milk [fresh:: 2026-10-08]", true],
@@ -124,6 +126,87 @@ test("placement vectors P1-P11, P14-P16, P18 stamp canonically", () => {
     assert.equal(stamped.changed, changed, `${id}: changed`);
     assert.equal(stamped.refused, null, `${id}: not refused`);
   }
+});
+
+// docs/freshness.md §9 P21-P26: the `closed_at` / `created_at` minute
+// companions (docs/task-instants.md) sit between the freshness group and
+// the Tasks suffix; freshness never repairs a misplaced one.
+const COMPANION_VECTORS = [
+  [
+    "P21",
+    "- [ ] #task Call the dentist [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist",
+    "- [ ] #task Call the dentist [fresh:: 2026-10-08] [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist",
+  ],
+  [
+    "P22",
+    "- [ ] #task Call [created_at:: 2026-10-01T09:30] [fresh:: 2026-10-02] [created::2026-10-01]",
+    "- [ ] #task Call [fresh:: 2026-10-08] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+  ],
+  [
+    "P23",
+    "- [ ] #task Rename [fresh:: 2026-10-01] [refresh:: 14] [created_at:: 2026-09-10T08:00] [created::2026-09-10] [priority:: low]",
+    "- [ ] #task Rename [fresh:: 2026-10-08] [refresh:: 14] [created_at:: 2026-09-10T08:00] [created::2026-09-10] [priority:: low]",
+  ],
+  [
+    "P24",
+    "- [ ] #task A [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+    "- [ ] #task A [fresh:: 2026-10-08] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+  ],
+  [
+    "P25",
+    "- [ ] #task A [created::2026-10-01] [created_at:: 2026-10-01T09:30]",
+    "- [ ] #task A [fresh:: 2026-10-08] [created::2026-10-01] [created_at:: 2026-10-01T09:30]",
+  ],
+  [
+    "P26",
+    "- [ ] #task Ask [created_at:: 2026-10-01T09:30] about it [created::2026-10-01]",
+    "- [ ] #task Ask [created_at:: 2026-10-01T09:30] about it [fresh:: 2026-10-08] [created::2026-10-01]",
+  ],
+];
+
+test("placement vectors P21-P26 keep the minute companions left of the suffix", () => {
+  for (const [id, input, expected] of COMPANION_VECTORS) {
+    const stamped = freshnessStampLine(input, D);
+    assert.equal(stamped.line, expected, `${id}: stamped line`);
+    assert.equal(stamped.changed, true, `${id}: changed`);
+    assert.equal(stamped.refused, null, `${id}: not refused`);
+    const again = freshnessStampLine(stamped.line, D);
+    assert.equal(again.line, stamped.line, `${id}: restamp`);
+    assert.equal(again.changed, false, `${id}: restamp is a no-op`);
+  }
+});
+
+test("P21 companions never join the Tasks suffix", () => {
+  const line =
+    "- [ ] #task Call [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist";
+  assert.equal(line.slice(freshnessTasksSuffixStart(line)), "[created::2026-10-08] ^dentist");
+  const inside =
+    "- [ ] #task A [created::2026-10-01] [created_at:: 2026-10-01T09:30] [completion:: 2026-10-02]";
+  assert.equal(
+    inside.slice(freshnessTasksSuffixStart(inside)),
+    "[created::2026-10-01] [created_at:: 2026-10-01T09:30] [completion:: 2026-10-02]",
+  );
+});
+
+test("P24 keep and set-refresh put the freshness group before the companions", () => {
+  const kept = freshnessKeepLine(
+    "- [ ] #task A [fresh:: 2026-10-01] [keeps:: 3] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+    D,
+    { counted: false },
+  );
+  assert.equal(
+    kept.line,
+    "- [ ] #task A [fresh:: 2026-10-08] [keeps:: 3] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+  );
+  const refreshed = freshnessSetRefreshLine(
+    "- [ ] #task A [created_at:: 2026-10-01T09:30] [created::2026-10-01] ^a",
+    30,
+    D,
+  );
+  assert.equal(
+    refreshed.line,
+    "- [ ] #task A [fresh:: 2026-10-08] [refresh:: 30] [created_at:: 2026-10-01T09:30] [created::2026-10-01] ^a",
+  );
 });
 
 test("P12 set and clear refresh stamps alongside", () => {

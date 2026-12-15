@@ -453,6 +453,11 @@ class BobLedgerToolsPlugin extends Plugin {
       // synchronous and never throws: guard calls with try/catch as
       // well as optional chaining.
       dateMarks: this.dateMarksApi(),
+      // Task birth and close minutes (taskInstants namespace v1): the
+      // `created_at` / `closed_at` resolver plus place/remove helpers, per
+      // bob-cli `docs/task-instants.md`. Additive: top-level api stays v3.
+      // Every member is synchronous and never throws.
+      taskInstants: createTaskInstantsApi(),
       // Task Link In Progress marks (progressMarks v1, additive: api stays
       // v3): display-only half-ring marks before In Progress Task Links
       // under today's open Pomodoros. Every member is synchronous and

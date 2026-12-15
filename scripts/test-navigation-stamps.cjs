@@ -369,6 +369,20 @@ test("cancel never stamps", () => {
   assert.match(plan.content, /\[-\]/);
 });
 
+test("minute companions never go through the end-append writers", () => {
+  for (const name of ["created_at", "closed_at"]) {
+    const line = "- [ ] #task T [created::2026-12-14]";
+    const upserted = helpers.upsertBulletProperty(line, name, "2026-12-14T19:15");
+    assert.equal(upserted.line, line);
+    assert.equal(upserted.changed, false);
+    assert.equal(upserted.reason, "instant-guarded");
+    const inserted = helpers.insertMissingBulletProperty(line, name, "2026-12-14T19:15");
+    assert.equal(inserted.line, line);
+    assert.equal(inserted.changed, false);
+    assert.equal(inserted.reason, "instant-guarded");
+  }
+});
+
 test("fresh and refresh never go through the end-append writers", () => {
   for (const name of ["fresh", "refresh"]) {
     const upserted = helpers.upsertBulletProperty("- [ ] #task T", name, "x");

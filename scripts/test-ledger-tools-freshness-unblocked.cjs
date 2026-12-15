@@ -198,3 +198,44 @@ test("UB15 a scheduled ^prj resurfaces in PROJECTS", () => {
   assert.equal(evaluated.tier, "projects");
   assert.equal(evaluated.dueOn, "2026-10-07");
 });
+
+test("UB20 lands [unblocked::] left of the trailing minute companions", () => {
+  const before =
+    "- [ ] #task A [fresh:: 2026-10-01] [created_at:: 2026-10-01T09:30] [created::2026-10-01]";
+  const marked = freshnessMarkUnblockedLine(before, { today: D, status: " " });
+  assert.equal(
+    marked,
+    "- [ ] #task A [fresh:: 2026-10-01] [unblocked:: 2026-10-08] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+  );
+  assert.equal(
+    marked.slice(freshnessTasksSuffixStart(marked)),
+    "[created::2026-10-01]",
+    "the Tasks suffix is unchanged",
+  );
+  // Replacing an older value keeps the companion where it is.
+  assert.equal(freshnessMarkUnblockedLine(marked, { today: D, status: " " }), marked);
+  const both = freshnessMarkUnblockedLine(
+    "- [ ] #task A [fresh:: 2026-10-01] [unblocked:: 2026-10-03] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01] ^a",
+    { today: D, status: " " },
+  );
+  assert.equal(
+    both,
+    "- [ ] #task A [fresh:: 2026-10-01] [unblocked:: 2026-10-08] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01] ^a",
+  );
+});
+
+test("adjacent duplicate [unblocked::] removals collapse to one space like Rust", () => {
+  const marked = freshnessMarkUnblockedLine(
+    "- [ ] #task A [fresh:: 2026-10-01] [unblocked:: 2026-10-02]  [unblocked:: 2026-10-03] note [created::2026-10-01]",
+    { today: D, status: " " },
+  );
+  assert.equal(
+    marked,
+    "- [ ] #task A [fresh:: 2026-10-01] note [unblocked:: 2026-10-08] [created::2026-10-01]",
+  );
+  const pruned = helpers.tsPruneUnblocked(
+    "- [ ] #task A [fresh:: 2026-10-08] x [unblocked:: 2026-10-02]  [unblocked:: 2026-10-03] y [created::2026-10-01]",
+    D,
+  );
+  assert.equal(pruned, "- [ ] #task A [fresh:: 2026-10-08] x y [created::2026-10-01]");
+});

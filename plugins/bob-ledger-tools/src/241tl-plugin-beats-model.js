@@ -35,15 +35,100 @@ function beatsText(value) {
     .replace(/(\*{1,3})(\S(?:[^*]*\S)?)\1/g, "$2"));
 }
 
-// Compare headings the way bob does: words only. The section number, markup,
-// emoji, punctuation, and case can all change without losing the section.
+// Heading words, step for step as bob's `heading_words`
+// (src/native/prose/sections.rs). Album sections pair with headings by these
+// words, so both sides must agree byte for byte; bob-cli's
+// tests/fixtures/prose/heading_words.json, copied into scripts/fixtures/prose,
+// pins it. Rust's `\d` is any decimal digit and its `trim` is White_Space
+// (JS `trim` also eats U+FEFF and keeps U+0085), so neither JS default is used.
+const BEATS_SECTION_NUMBER = /^(\p{Nd}{1,3}\.|\p{Nd}{1,3}(?:\.\p{Nd}{1,3})+\.?)(?:[ \t]+|$)/u;
+const BEATS_TRAILING_BLOCK_ID = /[ \t]\^[A-Za-z0-9-]+[ \t]*$/;
+const BEATS_LINK_OR_FOOTNOTE = /\[\^[^\]]*\]|\[([^\[\]]*)\]\([^)]*\)/gu;
+const BEATS_WORD_CHARACTER = /^[\p{Alphabetic}\p{N}]$/u;
+const BEATS_APOSTROPHES = new Set(["'", "\u2018", "\u2019", "\u02bc"]);
+
+function beatsTrimStart(text) {
+  return text.replace(/^\p{White_Space}+/u, "");
+}
+
+function beatsTrim(text) {
+  return beatsTrimStart(text).replace(/\p{White_Space}+$/u, "");
+}
+
+// One leading house-style section number (`3.`, `3.2`, `3.2.`), as bob's
+// `strip_section_number`: `{ token, rest }`, token null when there is none.
+function beatsStripSectionNumber(text) {
+  const title = String(text ?? "");
+  const match = BEATS_SECTION_NUMBER.exec(title);
+  if (!match) return { token: null, rest: title };
+  return { token: match[1], rest: beatsTrimStart(title.slice(match[0].length)) };
+}
+
+// `[[target]]` reads as its target, `[[target|alias]]` as its alias.
+function beatsReplaceWikilinks(text) {
+  let out = "";
+  let rest = text;
+  for (let start = rest.indexOf("[["); start >= 0; start = rest.indexOf("[[")) {
+    out += rest.slice(0, start);
+    rest = rest.slice(start + 2);
+    const end = rest.indexOf("]]");
+    if (end < 0) return `${out}[[${rest}`;
+    const inner = rest.slice(0, end);
+    out += inner.slice(inner.lastIndexOf("|") + 1);
+    rest = rest.slice(end + 2);
+  }
+  return out + rest;
+}
+
+// Code spans keep their text; every other `*` and `_` goes. Only ASCII is
+// compared, so UTF-16 indices walk it the way bob walks chars.
+function beatsStripInlineMarkup(text) {
+  const plain = beatsReplaceWikilinks(text);
+  let out = "";
+  let index = 0;
+  while (index < plain.length) {
+    const character = plain[index];
+    if (character === "`") {
+      let ticks = 1;
+      while (plain[index + ticks] === "`") ticks += 1;
+      const close = plain.indexOf("`".repeat(ticks), index + ticks);
+      if (close >= 0) {
+        out += plain.slice(index + ticks, close);
+        index = close + ticks;
+        continue;
+      }
+    }
+    if (character === "*" || character === "_") {
+      index += plain[index + 1] === character ? 2 : 1;
+      continue;
+    }
+    out += character;
+    index += 1;
+  }
+  return out;
+}
+
+// The words of a heading or a label, and nothing else: no section number,
+// inline markup, emoji, punctuation, or case. Two titles name the same
+// section exactly when their words match. Empty when there are no words.
 function beatsHeadingWords(value) {
-  return String(value === null || value === undefined ? "" : value)
-    .replace(/^\s*\d{1,3}(?:\.\d{1,3})*\.?\s+/, "")
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
+  const title = beatsStripSectionNumber(beatsTrim(String(value ?? ""))).rest
+    .replace(BEATS_TRAILING_BLOCK_ID, "")
+    .replace(BEATS_LINK_OR_FOOTNOTE, "$1");
+  const characters = Array.from(beatsStripInlineMarkup(title).normalize("NFC"));
+  let words = "";
+  for (let index = 0; index < characters.length; index += 1) {
+    const character = characters[index];
+    // A variation selector or keycap mark makes the character before it an
+    // emoji, even when that character is a digit or a letter.
+    const next = characters[index + 1];
+    const emoji = next === "\ufe0f" || next === "\u20e3";
+    // Apostrophes join a word ("what's") instead of splitting it.
+    if (!emoji && BEATS_APOSTROPHES.has(character)) continue;
+    // One character at a time, as Rust's `char::to_lowercase`: no final sigma.
+    words += emoji || !BEATS_WORD_CHARACTER.test(character) ? " " : character.toLowerCase();
+  }
+  return words.split(" ").filter(Boolean).join(" ");
 }
 
 function beatsDecodeRow(raw, context = {}) {

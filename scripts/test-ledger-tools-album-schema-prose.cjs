@@ -507,4 +507,12 @@ test("a stored heading drops its section number but keeps a heading named Preamb
   assert.equal(H.schemaProseHeadingValue("3. Wrapping Up"), "Wrapping Up");
   assert.equal(H.schemaProseHeadingValue("2026 in review"), "2026 in review");
   assert.equal(H.schemaProseHeadingValue("preamble"), "Preamble");
+  // bob strips one number, so stored text keeps the heading's words exactly.
+  assert.equal(H.schemaProseHeadingValue("1. 2. Steps"), "1. 2. Steps");
+  assert.equal(H.schemaProseHeadingValue("4."), "4.");
+  assert.equal(H.schemaProseHeadingValue("1.\u00a0Foo"), "1.\u00a0Foo");
+  assert.equal(H.schemaProseHeadingValue("١. Foo"), "Foo");
+  for (const heading of ["2.1 Memory", "1. 2. Steps", "4. 🧠", "1.\u00a0Foo", "١. Foo"]) {
+    assert.equal(H.beatsHeadingWords(H.schemaProseHeadingValue(heading)), H.beatsHeadingWords(heading), heading);
+  }
 });

@@ -171,11 +171,11 @@ function schemaProseHeadings(app, path) {
 }
 
 // What to store for a picked heading: its own words, without the section
-// number, because numbers move and bob compares words.
+// number, because numbers move and bob compares words. bob strips one number,
+// so a title that would lose a second one, or every word, stays whole.
 function schemaProseHeadingValue(text) {
-  const number = /^\d{1,3}(?:(?:\.\d{1,3})+\.?|\.)\s+/;
-  const plain = text.replace(number, "");
-  const value = number.test(plain) || !beatsHeadingWords(plain) ? text : plain;
+  const { token, rest } = beatsStripSectionNumber(text);
+  const value = !token || beatsStripSectionNumber(rest).token || !beatsHeadingWords(rest) ? text : rest;
   return value === SCHEMA_PROSE_OPENING ? "Preamble" : value;
 }
 

@@ -7,6 +7,7 @@ try {
       BEATS_UNSECTIONED,
       beatsText,
       beatsHeadingWords,
+      beatsStripSectionNumber,
       beatsDecodePlan,
       beatsNoteIndex,
       beatsPlanForNote,

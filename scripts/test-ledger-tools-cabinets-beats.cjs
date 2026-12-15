@@ -4,6 +4,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const {
   H, POST, Document, rawReport, indexedReport, rawRows, makeBeatsPlugin, makeLiveBeats, applied, refused, reset,
@@ -144,6 +146,47 @@ test("a title H1 keeps the opening, and bad positions give nothing", () => {
   assert.equal(H.beatsCaretSection(plan, text, -1), null);
   assert.equal(H.beatsCaretSection(plan, null, 3), null);
   assert.equal(H.beatsCaretSection(null, text, 3), null);
+});
+
+// ---- Heading words ------------------------------------------------------------
+
+test("heading words match bob's shared fixture, case for case", () => {
+  // Copied unchanged from bob-cli's tests/fixtures/prose/heading_words.json.
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "prose", "heading_words.json"), "utf8"));
+  assert.equal(fixture.version, 1);
+  assert.equal(fixture.source, "tests/fixtures/prose/heading_words.json");
+  assert.ok(fixture.cases.length >= 30);
+  const mismatches = fixture.cases
+    .filter((item) => H.beatsHeadingWords(item.input) !== item.words)
+    .map((item) => `${item.name}: ${JSON.stringify(item.input)} -> ${JSON.stringify(H.beatsHeadingWords(item.input))}`);
+  assert.deepEqual(mismatches, []);
+});
+
+test("heading words follow bob where JavaScript's defaults would not", () => {
+  // Each expected value is what bob's heading_words returns.
+  assert.equal(H.beatsHeadingWords("ΟΔΟΣ ΣΑΣ"), "οδοσ σασ", "one character at a time: no final sigma");
+  assert.equal(H.beatsHeadingWords("١. Foo"), "foo", "any decimal digit numbers a section");
+  assert.equal(H.beatsHeadingWords("\ufeff1. Foo"), "1 foo", "a byte-order mark is not trimmed");
+  assert.equal(H.beatsHeadingWords("\u00851. Foo"), "foo", "a next-line mark is trimmed");
+  assert.equal(H.beatsHeadingWords("1.\u00a0Foo"), "1 foo", "only a space or a tab ends a section number");
+  assert.equal(H.beatsHeadingWords(null), "");
+  assert.equal(H.beatsHeadingWords(undefined), "");
+  assert.deepEqual(H.beatsStripSectionNumber("3.2 Memory"), { token: "3.2", rest: "Memory" });
+  assert.deepEqual(H.beatsStripSectionNumber("4."), { token: "4.", rest: "" });
+  assert.deepEqual(H.beatsStripSectionNumber("2024 plans"), { token: null, rest: "2024 plans" });
+});
+
+test("a heading keeps its section through markup, a wikilink, emoji, and a block id", () => {
+  const plan = planFor();
+  const text = POST.replace("## 1. What is it?", "## 3. *What* is [[it]]? ^what")
+    .replace("### 2.1 Memory", "### 2.1 🧠 `Memory`");
+  const lines = text.split("\n");
+  const headings = H.beatsBufferHeadings(lines);
+  const line = (value) => H.beatsSectionLine(plan.sections.find((item) => item.value === value), headings, lines.length);
+  assert.equal(line("what"), lines.indexOf("## 3. *What* is [[it]]? ^what"));
+  assert.equal(line("memory"), lines.indexOf("### 2.1 🧠 `Memory`"));
+  assert.equal(H.beatsCaretSection(plan, text, lines.indexOf("Some words.")), "what");
+  assert.equal(H.beatsCaretSection(plan, text, lines.indexOf("TODO")), "memory");
 });
 
 // ---- Cabinet contract --------------------------------------------------------

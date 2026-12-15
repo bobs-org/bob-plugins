@@ -553,6 +553,154 @@ test("crowded chip: refresh in place keeps the anchor, unload drops it", () => {
   assert.equal(plugin.crowdedWidgets.size, 1);
 });
 
+// --- Daily `bob-plan` CROWDED chip (red only) ------------------------
+
+function calmSnapshot() {
+  return makeSnapshot({
+    totals: {
+      notes: 2,
+      areas: 1,
+      projects: 1,
+      crowded: 0,
+      full: 1,
+      room: 1,
+      empty: 0,
+      exempt: 0,
+      counted: 9,
+      excess: 0,
+      recurring: 0,
+    },
+    notes: [],
+  });
+}
+
+// The daily block container: a stub host whose `aria-label` reads back.
+function stubPlanContainer(label = "TODAY 3/8, PENDING 2/10, NEXT 1/5, READY 12/34") {
+  const host = stubHost();
+  host.attrs["aria-label"] = label;
+  host.setAttribute = (name, value) => {
+    host.attrs[name] = value;
+  };
+  host.getAttribute = (name) =>
+    Object.prototype.hasOwnProperty.call(host.attrs, name)
+      ? host.attrs[name]
+      : null;
+  return host;
+}
+
+test("daily crowded chip: red snapshot paints the shared dash anchor", () => {
+  const snapshot = makeSnapshot();
+  const plugin = makePlugin(snapshot);
+  const container = stubPlanContainer();
+  const anchor = plugin.paintCrowdedPlanChip(
+    container,
+    "daily/2026-10-01.md",
+    new Date(2026, 9, 1, 9, 0),
+  );
+  assert.ok(anchor);
+  assert.equal(container.children.length, 1);
+  assert.equal(container.children[0], anchor);
+  assert.match(anchor.attrs.class, /\bbob-plan-chip\b/);
+  assert.match(anchor.attrs.class, /\bbob-plan-crowded\b/);
+  assert.match(anchor.attrs.class, /\bbob-plan-over\b/);
+  assert.doesNotMatch(anchor.attrs.class, /bob-plan-unavailable|bob-plan-calm/);
+  const label = anchor.children.find(
+    (child) => String(child.attrs.class).indexOf("bob-plan-ready-label") !== -1,
+  );
+  const value = anchor.children.find(
+    (child) => String(child.attrs.class).indexOf("bob-plan-ready-value") !== -1,
+  );
+  assert.equal(label.text, "CROWDED");
+  assert.equal(value.text, "1");
+  const arrow = anchor.children.find(
+    (child) => String(child.attrs.class).indexOf("bob-plan-crowded-arrow") !== -1,
+  );
+  assert.ok(arrow);
+  assert.equal(arrow.text, "↗");
+  assert.equal(arrow.attrs["aria-hidden"], "true");
+  for (const name of ["click", "keydown", "mouseover"]) {
+    assert.ok(anchor.listeners.includes(name), `${name} listener`);
+  }
+  // Same tooltip and aria as the dash chip for the same snapshot.
+  const dash = makePlugin(snapshot).renderCrowdedChip(stubHost(), {
+    sourcePath: "dash.md",
+  });
+  assert.equal(anchor.title, dash.title);
+  assert.equal(anchor.attrs["aria-label"], dash.attrs["aria-label"]);
+  assert.equal(
+    container.attrs["aria-label"],
+    "TODAY 3/8, PENDING 2/10, NEXT 1/5, READY 12/34, CROWDED 1",
+  );
+  // Repaint-driven: never a live crowded widget.
+  assert.equal(plugin.crowdedWidgets.size, 0);
+});
+
+test("daily crowded chip: opens Crowded Notes from the daily note", () => {
+  const plugin = makePlugin(makeSnapshot());
+  const opened = [];
+  plugin.app.workspace.openLinkText = (...args) => opened.push(args);
+  const anchor = plugin.paintCrowdedPlanChip(
+    stubPlanContainer(),
+    "daily/2026-10-01.md",
+    new Date(2026, 9, 1, 9, 0),
+  );
+  anchor.handlers.click[0]({ preventDefault() {}, ctrlKey: false });
+  anchor.handlers.keydown[0]({ key: "Enter", preventDefault() {}, metaKey: true });
+  assert.deepEqual(opened, [
+    ["crowded", "daily/2026-10-01.md", false],
+    ["crowded", "daily/2026-10-01.md", true],
+  ]);
+});
+
+test("daily crowded chip: zero, unavailable, and failures paint nothing", () => {
+  const cases = [
+    ["calm", (plugin) => {
+      plugin.noteReadyEnsureSnapshot = () => calmSnapshot();
+    }],
+    ["unavailable", (plugin) => {
+      plugin.noteReadyEnsureSnapshot = () => ({ available: false });
+    }],
+    ["missing snapshot", (plugin) => {
+      plugin.noteReadyEnsureSnapshot = () => null;
+    }],
+    ["throwing snapshot", (plugin) => {
+      plugin.noteReadyEnsureSnapshot = () => {
+        throw new Error("tasks cache not ready");
+      };
+    }],
+    ["missing snapshot method", (plugin) => {
+      plugin.noteReadyEnsureSnapshot = undefined;
+    }],
+  ];
+  for (const [name, setup] of cases) {
+    const plugin = makePlugin(makeSnapshot());
+    setup(plugin);
+    const container = stubPlanContainer();
+    const before = container.attrs["aria-label"];
+    const result = plugin.paintCrowdedPlanChip(
+      container,
+      "daily/2026-10-01.md",
+      new Date(2026, 9, 1, 9, 0),
+    );
+    assert.equal(result, null, name);
+    assert.equal(container.children.length, 0, name);
+    assert.equal(container.attrs["aria-label"], before, name);
+    assert.equal(plugin.crowdedWidgets.size, 0, name);
+  }
+  const plugin = makePlugin(makeSnapshot());
+  assert.equal(plugin.paintCrowdedPlanChip(null, "daily/x.md", new Date()), null);
+  assert.equal(plugin.paintCrowdedPlanChip({}, "daily/x.md", new Date()), null);
+  assert.equal(plugin.crowdedWidgets.size, 0);
+});
+
+test("daily crowded chip: a container without aria accessors still paints", () => {
+  const plugin = makePlugin(makeSnapshot());
+  const host = stubHost();
+  const anchor = plugin.paintCrowdedPlanChip(host, "daily/x.md", new Date());
+  assert.ok(anchor);
+  assert.equal(host.children.length, 1);
+});
+
 // --- bob-cli-3d anchor-class fix ------------------------------------
 
 test("anchor helper keeps READY, PENDING, NEXT, and CROWDED classes", () => {

@@ -608,6 +608,7 @@ class BobLedgerToolsTodayLocationMixin {
         } catch (error) {
           // The READY badge degrades to a placeholder; other chips stay.
         }
+        this.paintCrowdedPlanChip(container, paintSource, paintDay);
         if (Array.isArray(model.themePills) && model.themePills.length > 0) {
           try {
             this.paintPlanThemePills(container, model.themePills);

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.33 |
+| Version | 1.187.34 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -250,18 +250,19 @@ Timed close classifies Event Task links by meeting span, so lunch still closes
 when its MEET session ends even if the `+15` buffer continues.
 
 The live `bob-plan` block shows on-clock `TODAY 7/10` links (off-clock links
-uncapped; tooltip lists counts by type and omitted off-clock count),
+uncapped; tooltip lists per-type counts and omitted off-clock count),
 `PENDING n/10`, `NEXT n/15`, and `READY n/100` badges opening their sections,
-a starred `★ GOALS · DECKS · BOB` type line, a hue-ringed root-parent line, and
-muted lint lines. Root links open their notes; faint counts are open Today
-tasks per root; `unfiled` is dashed and inert. The root line is omitted without
-Tasks or Today and is never a budget. READY is the live backlog excluding
-Today, never changes PLAN status, and adds `ready_cap_exceeded` over cap.
-PENDING/NEXT show live dashboard section counts excluding Today (`–` while
-Tasks or today's cache is unready), turn red only for strict section excess,
-and report `next_cap_exceeded` / `pending_cap_exceeded` only when red; whole-
-lane pressure stays in the tooltip. Older daily notes follow today's lanes but
-keep their own TODAY-link budget.
+the dash's `CROWDED n` chip only while red, a starred `★ GOALS · DECKS · BOB`
+type line, a hue-ringed root-parent line, and muted lint lines. Root links open
+their notes; faint counts are open Today tasks per root; `unfiled` is dashed
+and inert. The root line, never a budget, is omitted without Tasks or Today.
+READY is the live backlog excluding Today, never changes PLAN status, and adds
+`ready_cap_exceeded` over cap. PENDING/NEXT show live dashboard section counts
+excluding Today (`–` while Tasks or today's cache is unready), turn red only
+for strict section excess, and report
+`next_cap_exceeded`/`pending_cap_exceeded` only when red; whole-lane pressure
+stays in the tooltip. Older daily notes follow today's lanes but keep their own
+TODAY-link budget.
 
 Today means open tasks with a dedicated Task Link under today's open Pomodoros.
 A synchronous cache rebuilds on layout ready, daily-note change, create,

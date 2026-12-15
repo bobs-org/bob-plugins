@@ -522,6 +522,7 @@
   "290a-snoozed-today-cache.js",
   "290b-snooze-waker.js",
   "290c-snoozed-plan-chip.js",
+  "290d-crowded-plan-chip.js",
   "291-plugin-gcal-events.js",
   "291a-plugin-gcal-readiness.js",
   "291g-plugin-gmail-sync.js",

@@ -182,6 +182,7 @@ a.bob-plan-ready:hover {
 .bob-plan .bob-plan-ready,
 .bob-plan .bob-plan-pending,
 .bob-plan .bob-plan-next,
+.bob-plan .bob-plan-crowded,
 .bob-plan .bob-plan-review {
   gap: 0;
   transition: none;
@@ -197,6 +198,8 @@ a.bob-plan-ready:hover {
 .bob-plan .bob-plan-pending .bob-plan-ready-value,
 .bob-plan .bob-plan-next .bob-plan-ready-label,
 .bob-plan .bob-plan-next .bob-plan-ready-value,
+.bob-plan .bob-plan-crowded .bob-plan-ready-label,
+.bob-plan .bob-plan-crowded .bob-plan-ready-value,
 .bob-plan .bob-plan-review .bob-plan-review-label,
 .bob-plan .bob-plan-review .bob-plan-review-value {
   color: inherit;
@@ -212,6 +215,7 @@ a.bob-plan-ready:hover {
 .bob-plan .bob-plan-ready .bob-plan-ready-value::before,
 .bob-plan .bob-plan-pending .bob-plan-ready-value::before,
 .bob-plan .bob-plan-next .bob-plan-ready-value::before,
+.bob-plan .bob-plan-crowded .bob-plan-ready-value::before,
 .bob-plan .bob-plan-review .bob-plan-review-value::before {
   content: "\00a0";
 }
@@ -1114,6 +1118,13 @@ body.bob-fresh-marks .markdown-source-view.is-live-preview .dataview.inline-fiel
 
 .bob-plan-chip.bob-plan-crowded.bob-plan-calm {
   opacity: 0.85;
+}
+
+/* Daily `bob-plan` block paints CROWDED only while red: its value keeps
+   the block's single-tone text and the red accent tints only the border
+   and background. Outranks the dash's red value rule above. */
+.bob-plan .bob-plan-chip.bob-plan-crowded.bob-plan-over .bob-plan-ready-value {
+  color: inherit;
 }
 
 .bob-plan-crowded-arrow {

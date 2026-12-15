@@ -196,6 +196,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsKeepInboxMixin,
   BobLedgerToolsTodayLocationMixin,
   BobLedgerToolsSnoozedPlanChipMixin,
+  BobLedgerToolsCrowdedPlanChipMixin,
   BobLedgerToolsSnoozedTodayMixin,
   BobLedgerToolsTodayMarksMixin,
   BobLedgerToolsTodayMarksReadingMixin,

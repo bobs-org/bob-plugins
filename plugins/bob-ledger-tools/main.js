@@ -242229,6 +242229,7 @@ class BobLedgerToolsTodayLocationMixin {
         } catch (error) {
           // The READY badge degrades to a placeholder; other chips stay.
         }
+        this.paintCrowdedPlanChip(container, paintSource, paintDay);
         if (Array.isArray(model.themePills) && model.themePills.length > 0) {
           try {
             this.paintPlanThemePills(container, model.themePills);
@@ -243809,6 +243810,65 @@ class BobLedgerToolsSnoozedPlanChipMixin {
         }
       });
       return chip;
+    } catch (error) {
+      return null;
+    }
+  }
+}
+// ---- src/290d-crowded-plan-chip.js ----
+// Daily `bob-plan` CROWDED chip: the dash's shared CROWDED anchor,
+// painted after READY only while it is red (at least one note strictly
+// over its Ready cap). Zero, unavailable, and any failure paint nothing.
+// Repaint-driven like the daily lane badges: never registered in
+// `crowdedWidgets`, so each plan-block repaint decides afresh.
+class BobLedgerToolsCrowdedPlanChipMixin {
+  paintCrowdedPlanChip(container, sourcePath, now) {
+    try {
+      if (!container || typeof container.createEl !== "function") {
+        return null;
+      }
+      if (typeof this.noteReadyEnsureSnapshot !== "function") {
+        return null;
+      }
+      let snapshot = null;
+      try {
+        snapshot = this.noteReadyEnsureSnapshot(
+          now instanceof Date ? now : new Date(),
+        );
+      } catch (error) {
+        return null;
+      }
+      const model = noteReadyCrowdedChipModel(snapshot);
+      if (
+        !model ||
+        model.available !== true ||
+        model.over !== true ||
+        model.placeholder === true
+      ) {
+        return null;
+      }
+      const anchor = this.paintCrowdedChipElement(container, model, {
+        sourcePath: typeof sourcePath === "string" ? sourcePath : "",
+      });
+      if (!anchor) {
+        return null;
+      }
+      try {
+        if (
+          typeof container.getAttribute === "function" &&
+          typeof container.setAttribute === "function"
+        ) {
+          const label = container.getAttribute("aria-label");
+          const chipText = `${model.label} ${model.valueText}`;
+          container.setAttribute(
+            "aria-label",
+            typeof label === "string" && label ? `${label}, ${chipText}` : chipText,
+          );
+        }
+      } catch (error) {
+        // The block summary stays as painted; the chip keeps its own aria.
+      }
+      return anchor;
     } catch (error) {
       return null;
     }
@@ -277007,6 +277067,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsKeepInboxMixin,
   BobLedgerToolsTodayLocationMixin,
   BobLedgerToolsSnoozedPlanChipMixin,
+  BobLedgerToolsCrowdedPlanChipMixin,
   BobLedgerToolsSnoozedTodayMixin,
   BobLedgerToolsTodayMarksMixin,
   BobLedgerToolsTodayMarksReadingMixin,

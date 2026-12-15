@@ -713,6 +713,9 @@ function paintNode(tag, options = {}) {
     hasAttribute(name) {
       return name in node.attrs;
     },
+    getAttribute(name) {
+      return name in node.attrs ? node.attrs[name] : null;
+    },
     setText(value) {
       node.text = String(value);
     },
@@ -1143,6 +1146,127 @@ test("daily paint stays unavailable until Tasks and Today are ready", async () =
       process.env.XDG_CONFIG_HOME = savedXdg;
     }
   }
+});
+
+function crowdedSnapshot(crowded) {
+  return {
+    available: true,
+    date: "2026-09-30",
+    cap: { default: 5, source: "default", invalid: false },
+    totals: {
+      notes: 2,
+      areas: 0,
+      projects: 2,
+      crowded,
+      full: 0,
+      room: 2 - crowded,
+      empty: 0,
+      exempt: 0,
+      counted: 9 + crowded * 6,
+      excess: crowded * 6,
+      recurring: 0,
+    },
+    notes: crowded > 0
+      ? [
+          {
+            path: "sase.md",
+            name: "sase",
+            kind: "project",
+            status: null,
+            parent: null,
+            count: 11,
+            cap: 5,
+            cap_source: "default",
+            state: "crowded",
+            over_by: 6,
+            make_up: { ready: 11, new: 0, rotten: 0 },
+            recurring: 0,
+          },
+        ]
+      : [],
+    lints: [],
+  };
+}
+
+function planChildIndex(container, cls) {
+  return container.children.findIndex((child) =>
+    String(child.cls || "")
+      .split(/\s+/)
+      .includes(cls),
+  );
+}
+
+test("daily paint shows CROWDED right after READY only while it is red", async () => {
+  const tasks = [
+    nextTask({ path: "notes/a.md", blockLink: " ^a", description: "a" }),
+  ];
+  const opens = [];
+  await withParityPlugin(tasks, async (plugin) => {
+    let snapshot = crowdedSnapshot(2);
+    plugin.noteReadyEnsureSnapshot = () => snapshot;
+    const dailyEl = paintNode("div");
+    plugin.renderPlanBlock(dailyEl, { sourcePath: "2026/20260930.md" });
+    await new Promise((resolve) => setImmediate(resolve));
+    let container = dailyEl.children[0];
+    const readyAt = planChildIndex(container, "bob-plan-ready");
+    const crowdedAt = planChildIndex(container, "bob-plan-crowded");
+    assert.ok(readyAt >= 0, "expected the READY anchor");
+    assert.equal(crowdedAt, readyAt + 1, "CROWDED follows READY directly");
+    const chip = container.children[crowdedAt];
+    assert.match(chip.cls, /\bbob-plan-over\b/);
+    assert.equal(laneValue(chip), "2");
+    assert.match(container.attrs["aria-label"], /, READY [^,]+, CROWDED 2$/);
+    chip.listeners.click[0]({ preventDefault() {}, metaKey: true });
+    assert.deepEqual(opens[0], {
+      linktext: "crowded",
+      sourcePath: "2026/20260930.md",
+      newLeaf: true,
+    });
+    assert.equal(plugin.crowdedWidgets.size, 0);
+    // The existing plan-block repaint drops the chip once nothing is
+    // over its cap, and paints it again when a note crowds.
+    snapshot = crowdedSnapshot(0);
+    plugin.rerenderPlanBlocks();
+    await new Promise((resolve) => setImmediate(resolve));
+    container = dailyEl.children[0];
+    assert.equal(planChildIndex(container, "bob-plan-crowded"), -1);
+    assert.doesNotMatch(container.attrs["aria-label"], /CROWDED/);
+    snapshot = crowdedSnapshot(1);
+    plugin.rerenderPlanBlocks();
+    await new Promise((resolve) => setImmediate(resolve));
+    container = dailyEl.children[0];
+    assert.equal(
+      planChildIndex(container, "bob-plan-crowded"),
+      planChildIndex(container, "bob-plan-ready") + 1,
+    );
+    assert.equal(plugin.crowdedWidgets.size, 0);
+  }, { opens });
+});
+
+test("daily paint leaves CROWDED out while calm, unavailable, or failing", async () => {
+  const tasks = [
+    nextTask({ path: "notes/a.md", blockLink: " ^a", description: "a" }),
+  ];
+  await withParityPlugin(tasks, async (plugin) => {
+    const stubs = [
+      () => crowdedSnapshot(0),
+      () => ({ available: false }),
+      () => {
+        throw new Error("snapshot unavailable");
+      },
+    ];
+    for (const stub of stubs) {
+      plugin.noteReadyEnsureSnapshot = stub;
+      const dailyEl = paintNode("div");
+      plugin.paintPlanBlock(dailyEl, "2026/20260930.md");
+      await new Promise((resolve) => setImmediate(resolve));
+      const container = dailyEl.children[0];
+      assert.ok(planChildIndex(container, "bob-plan-ready") >= 0);
+      assert.equal(planChildIndex(container, "bob-plan-crowded"), -1);
+      assert.doesNotMatch(container.attrs["aria-label"], /CROWDED/);
+    }
+    assert.equal(plugin.crowdedWidgets.size, 0);
+  });
 });
 
 test("work tones: dashboard lane models carry section tones", () => {

@@ -1423,6 +1423,69 @@ test("READY speaks each host's chip language (daily single-tone, dash two-tone)"
   );
 });
 
+test("daily CROWDED speaks the block's single-tone chip language", () => {
+  const stylesPath = path.join(
+    __dirname,
+    "../plugins/bob-ledger-tools/styles.css",
+  );
+  const flat = fs
+    .readFileSync(stylesPath, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\s+/g, " ");
+  const rules = [];
+  flat.replace(/([^{}]+)\{([^}]*)\}/g, (_, selectors, body) => {
+    rules.push({
+      selectors: selectors.split(",").map((selector) => selector.trim()),
+      body,
+    });
+    return "";
+  });
+  const ruleFor = (selector) =>
+    rules.find((rule) => rule.selectors.includes(selector));
+  const flex = ruleFor(".bob-plan .bob-plan-crowded");
+  assert.ok(flex, "expected a daily CROWDED chip rule");
+  assert.ok(flex.selectors.includes(".bob-plan .bob-plan-ready"));
+  assert.match(flex.body, /gap: 0/);
+  assert.match(flex.body, /transition: none/);
+  const spans = ruleFor(".bob-plan .bob-plan-crowded .bob-plan-ready-label");
+  assert.ok(spans, "expected a daily CROWDED span rule");
+  assert.ok(
+    spans.selectors.includes(".bob-plan .bob-plan-crowded .bob-plan-ready-value"),
+  );
+  assert.ok(
+    spans.selectors.includes(".bob-plan .bob-plan-ready .bob-plan-ready-label"),
+  );
+  for (const declaration of [
+    "color: inherit",
+    "font-size: inherit",
+    "font-weight: inherit",
+    "font-variant-caps: inherit",
+    "font-variant-numeric: inherit",
+    "letter-spacing: inherit",
+  ]) {
+    assert.ok(
+      spans.body.includes(declaration),
+      `expected the daily CROWDED span rule to set ${declaration}`,
+    );
+  }
+  const nbsp = ruleFor(".bob-plan .bob-plan-crowded .bob-plan-ready-value::before");
+  assert.ok(nbsp, "expected the daily CROWDED value nbsp rule");
+  assert.match(nbsp.body, /content: "\\00a0"/);
+  // The dash's red value rule (0,4,0) stays; the daily block outranks it
+  // so the red accent tints only the border and background there.
+  const dashRed = ".bob-plan-chip.bob-plan-crowded.bob-plan-over .bob-plan-ready-value";
+  const dashRule = ruleFor(dashRed);
+  assert.ok(dashRule, "expected the dash's red CROWDED value rule");
+  assert.match(dashRule.body, /color: var\(--task-status-blocked/);
+  const dailyReset = ruleFor(`.bob-plan ${dashRed}`);
+  assert.ok(dailyReset, "expected a daily over-cap CROWDED value reset");
+  assert.match(dailyReset.body, /color: inherit/);
+  assert.ok(
+    rules.indexOf(dailyReset) > rules.indexOf(dashRule),
+    "the daily reset follows the dash's red value rule",
+  );
+});
+
 // --- Daily paint ------------------------------------------------------------------
 // `paintPlanBlock` must carry the same snapshot's lane data to the shared
 // renderer: the rendered daily READY badge agrees with dashboard READY.

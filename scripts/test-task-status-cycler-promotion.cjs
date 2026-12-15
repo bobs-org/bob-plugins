@@ -920,3 +920,39 @@ test("promoting a stamped note drops the canonical lead from the task body", () 
   );
 });
 
+
+test("promoting a note with a datetime created keeps only its date for Tasks", () => {
+  const source = "- Ping Alice [created:: 2026-12-01T09:30] ^ping";
+  const rewrite = helpers.getPromoteLineToObsidianTaskRewrite(source, "2026-12-14");
+  assert.equal(rewrite.lineText, "- [ ] #task Ping Alice [created:: 2026-12-01] ^ping");
+  const timeStart = source.indexOf("T09:30");
+  assert.deepEqual(rewrite.edits, [
+    { start: 2, end: 2, text: "[ ] #task " },
+    { start: timeStart, end: timeStart + "T09:30".length, text: "" },
+  ]);
+  assert.equal(
+    helpers.promoteLineToObsidianTask(
+      "- *2026-12-13 15:02* — Ping Alice [created::2026-12-13T15:02]",
+      "2026-12-14",
+    ),
+    "- [ ] #task Ping Alice [created::2026-12-13]",
+  );
+  assert.equal(
+    helpers.promoteLineToObsidianTask("- [ ] Ping Alice [created::2026-12-01T23:59]", "2026-12-14"),
+    "- [ ] #task Ping Alice [created::2026-12-01]",
+  );
+});
+
+test("promoting keeps a strict created date and leaves other created values alone", () => {
+  for (const line of [
+    "- Ping Alice [created::2026-12-01]",
+    "- Ping Alice [created::someday]",
+    "- Ping Alice [created::2026-02-30T09:30]",
+    "- Ping Alice [created::2026-12-01T24:00]",
+    "- Ping Alice [created::2026-12-01T09:30:15]",
+  ]) {
+    const rewrite = helpers.getPromoteLineToObsidianTaskRewrite(line, "2026-12-14");
+    assert.equal(rewrite.lineText, line.replace("- ", "- [ ] #task "), line);
+    assert.deepEqual(rewrite.edits, [{ start: 2, end: 2, text: "[ ] #task " }], line);
+  }
+});

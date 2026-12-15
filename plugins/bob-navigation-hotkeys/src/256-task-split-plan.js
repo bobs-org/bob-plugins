@@ -1,6 +1,6 @@
 // Task-split planner. JS twin of bob-cli `src/native/task_split/plan.rs`,
 // pinned byte-for-byte by `scripts/fixtures/task_split/vectors.json`
-// (SP1–SP31). Pure: no Obsidian imports, so the node vectors script and the
+// (SP1–SP69). Pure: no Obsidian imports, so the node vectors script and the
 // gesture share it. `planSplitBullets(files, request)` mirrors
 // `plan_task_split`; `listTaskSplitCandidates(files, request)` mirrors
 // `list_task_split_candidates`.
@@ -602,6 +602,25 @@ function taskSplitWithoutTrailingId(title) {
     return text;
   }
   return text.slice(0, text.length - id.length - 1).trimEnd();
+}
+
+// A bracketed inline field (`[key:: value]`) with the horizontal space
+// before it. Mirrors `plan::SPLIT_INLINE_FIELD_RE`: a split drops every one
+// from the new title, so a kept `[created::]` never outranks the new task's
+// own. Parenthesized fields stay; Dataview renders their value as prose.
+const TASK_SPLIT_INLINE_FIELD_RE = /[ \t]*\[[A-Za-z][A-Za-z0-9_-]*[ \t]*::[^\]\n]*\]/g;
+
+function taskSplitWithoutInlineFields(text) {
+  return String(text || "").replace(TASK_SPLIT_INLINE_FIELD_RE, "");
+}
+
+// The words a split carries into the new task's title, stub alias, and
+// minted ID: inline fields, then a trailing `^anchor`, then a canonical
+// note-stamp lead removed. Mirrors `plan::clean_split_title`.
+function taskSplitCleanTitle(text) {
+  return stripNoteStamp(
+    taskSplitWithoutTrailingId(taskSplitWithoutInlineFields(text)),
+  ).trim();
 }
 
 function taskSplitParseBullet(body) {

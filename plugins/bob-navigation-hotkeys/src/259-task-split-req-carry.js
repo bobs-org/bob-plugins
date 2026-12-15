@@ -142,7 +142,7 @@ function taskSplitLineDigest(line) {
 }
 
 // `task_reqs::req_row_key` suffix (`/req/<path>~<8-hex>`) for a candidate's
-// clean title. `ownerKey` is the caller's; the plan matches with `endsWith`.
+// key text. `ownerKey` is the caller's; the plan matches with `endsWith`.
 function taskSplitReqRowSuffix(path, cleanText) {
   const dotted = (Array.isArray(path) ? path : []).join(".");
   return `/req/${dotted}~${taskSplitSha256Hex(String(cleanText == null ? "" : cleanText)).slice(0, 8)}`;
@@ -256,7 +256,7 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
       end,
       indent: taskSplitIndentOf(stripped[node.lineIndex]),
       rawBody: taskSplitReqRawBody(stripped[node.lineIndex]),
-      title: stripNoteStamp(node.text),
+      title: taskSplitCleanTitle(node.text),
       childLines,
       drawerTitle: null,
       parent:
@@ -279,6 +279,9 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
             ? null
             : node.parentIndex,
         excludedBecause: node.excludedBecause || null,
+        // The text its close-card row key hashes; the title also drops
+        // inline fields, so the key keeps its own copy.
+        keyText: stripNoteStamp(node.text),
       },
     };
   });
@@ -480,7 +483,7 @@ function taskSplitValidateCandidates(candidates, selected) {
       continue;
     }
     const parsed = taskSplitParseBullet(item.rawBody);
-    const title = stripNoteStamp(taskSplitWithoutTrailingId(parsed.title));
+    const title = taskSplitCleanTitle(parsed.title);
     if (item.rawBody.includes("#task")) {
       return taskSplitError(
         "split_already_task",
@@ -751,7 +754,7 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       const item = candidates[index];
       if (
         item.req &&
-        key.endsWith(taskSplitReqRowSuffix(item.req.path, item.title))
+        key.endsWith(taskSplitReqRowSuffix(item.req.path, item.req.keyText))
       ) {
         found = index;
         break;

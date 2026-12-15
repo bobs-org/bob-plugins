@@ -63275,7 +63275,7 @@ function createInboxRouteApi(plugin) {
 // ---- src/256-task-split-plan.js ----
 // Task-split planner. JS twin of bob-cli `src/native/task_split/plan.rs`,
 // pinned byte-for-byte by `scripts/fixtures/task_split/vectors.json`
-// (SP1–SP31). Pure: no Obsidian imports, so the node vectors script and the
+// (SP1–SP69). Pure: no Obsidian imports, so the node vectors script and the
 // gesture share it. `planSplitBullets(files, request)` mirrors
 // `plan_task_split`; `listTaskSplitCandidates(files, request)` mirrors
 // `list_task_split_candidates`.
@@ -63879,6 +63879,25 @@ function taskSplitWithoutTrailingId(title) {
   return text.slice(0, text.length - id.length - 1).trimEnd();
 }
 
+// A bracketed inline field (`[key:: value]`) with the horizontal space
+// before it. Mirrors `plan::SPLIT_INLINE_FIELD_RE`: a split drops every one
+// from the new title, so a kept `[created::]` never outranks the new task's
+// own. Parenthesized fields stay; Dataview renders their value as prose.
+const TASK_SPLIT_INLINE_FIELD_RE = /[ \t]*\[[A-Za-z][A-Za-z0-9_-]*[ \t]*::[^\]\n]*\]/g;
+
+function taskSplitWithoutInlineFields(text) {
+  return String(text || "").replace(TASK_SPLIT_INLINE_FIELD_RE, "");
+}
+
+// The words a split carries into the new task's title, stub alias, and
+// minted ID: inline fields, then a trailing `^anchor`, then a canonical
+// note-stamp lead removed. Mirrors `plan::clean_split_title`.
+function taskSplitCleanTitle(text) {
+  return stripNoteStamp(
+    taskSplitWithoutTrailingId(taskSplitWithoutInlineFields(text)),
+  ).trim();
+}
+
 function taskSplitParseBullet(body) {
   const trimmed = String(body || "").trim();
   if (trimmed.startsWith("[ ] ")) {
@@ -64384,7 +64403,7 @@ function taskSplitCollectCandidates(lines, ownerLine, ownerEnd, kind) {
         continue;
       }
       const parsed = taskSplitParseBullet(body);
-      const title = stripNoteStamp(taskSplitWithoutTrailingId(parsed.title));
+      const title = taskSplitCleanTitle(parsed.title);
       const end = taskSplitListSubtreeEnd(stripped, index, ownerEnd);
       const childLines =
         end > index ? lines.slice(index + 1, Math.min(end, lines.length - 1) + 1) : [];
@@ -64426,7 +64445,7 @@ function taskSplitCollectCandidates(lines, ownerLine, ownerEnd, kind) {
         continue;
       }
       const parsed = taskSplitParseBullet(body);
-      const title = stripNoteStamp(taskSplitWithoutTrailingId(parsed.title));
+      const title = taskSplitCleanTitle(parsed.title);
       const end = taskSplitListSubtreeEnd(stripped, index, ownerEnd);
       const childLines =
         end > index ? lines.slice(index + 1, Math.min(end, lines.length - 1) + 1) : [];
@@ -64671,7 +64690,9 @@ function planSplitBullets(files, request, options) {
     const candidate = candidates[candidateIndex];
     const title = candidate.title.trim();
     const anchor = taskSplitTrailingBlockId(
-      taskSplitStripEnding(candidate.rawBody).trimEnd(),
+      taskSplitWithoutInlineFields(
+        taskSplitStripEnding(candidate.rawBody),
+      ).trimEnd(),
     );
     let id;
     if (anchor !== null) {
@@ -65214,7 +65235,7 @@ function taskSplitLineDigest(line) {
 }
 
 // `task_reqs::req_row_key` suffix (`/req/<path>~<8-hex>`) for a candidate's
-// clean title. `ownerKey` is the caller's; the plan matches with `endsWith`.
+// key text. `ownerKey` is the caller's; the plan matches with `endsWith`.
 function taskSplitReqRowSuffix(path, cleanText) {
   const dotted = (Array.isArray(path) ? path : []).join(".");
   return `/req/${dotted}~${taskSplitSha256Hex(String(cleanText == null ? "" : cleanText)).slice(0, 8)}`;
@@ -65328,7 +65349,7 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
       end,
       indent: taskSplitIndentOf(stripped[node.lineIndex]),
       rawBody: taskSplitReqRawBody(stripped[node.lineIndex]),
-      title: stripNoteStamp(node.text),
+      title: taskSplitCleanTitle(node.text),
       childLines,
       drawerTitle: null,
       parent:
@@ -65351,6 +65372,9 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
             ? null
             : node.parentIndex,
         excludedBecause: node.excludedBecause || null,
+        // The text its close-card row key hashes; the title also drops
+        // inline fields, so the key keeps its own copy.
+        keyText: stripNoteStamp(node.text),
       },
     };
   });
@@ -65552,7 +65576,7 @@ function taskSplitValidateCandidates(candidates, selected) {
       continue;
     }
     const parsed = taskSplitParseBullet(item.rawBody);
-    const title = stripNoteStamp(taskSplitWithoutTrailingId(parsed.title));
+    const title = taskSplitCleanTitle(parsed.title);
     if (item.rawBody.includes("#task")) {
       return taskSplitError(
         "split_already_task",
@@ -65823,7 +65847,7 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       const item = candidates[index];
       if (
         item.req &&
-        key.endsWith(taskSplitReqRowSuffix(item.req.path, item.title))
+        key.endsWith(taskSplitReqRowSuffix(item.req.path, item.req.keyText))
       ) {
         found = index;
         break;

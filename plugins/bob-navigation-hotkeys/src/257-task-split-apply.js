@@ -194,7 +194,7 @@ function taskSplitCollectCandidates(lines, ownerLine, ownerEnd, kind) {
         continue;
       }
       const parsed = taskSplitParseBullet(body);
-      const title = stripNoteStamp(taskSplitWithoutTrailingId(parsed.title));
+      const title = taskSplitCleanTitle(parsed.title);
       const end = taskSplitListSubtreeEnd(stripped, index, ownerEnd);
       const childLines =
         end > index ? lines.slice(index + 1, Math.min(end, lines.length - 1) + 1) : [];
@@ -236,7 +236,7 @@ function taskSplitCollectCandidates(lines, ownerLine, ownerEnd, kind) {
         continue;
       }
       const parsed = taskSplitParseBullet(body);
-      const title = stripNoteStamp(taskSplitWithoutTrailingId(parsed.title));
+      const title = taskSplitCleanTitle(parsed.title);
       const end = taskSplitListSubtreeEnd(stripped, index, ownerEnd);
       const childLines =
         end > index ? lines.slice(index + 1, Math.min(end, lines.length - 1) + 1) : [];
@@ -481,7 +481,9 @@ function planSplitBullets(files, request, options) {
     const candidate = candidates[candidateIndex];
     const title = candidate.title.trim();
     const anchor = taskSplitTrailingBlockId(
-      taskSplitStripEnding(candidate.rawBody).trimEnd(),
+      taskSplitWithoutInlineFields(
+        taskSplitStripEnding(candidate.rawBody),
+      ).trimEnd(),
     );
     let id;
     if (anchor !== null) {

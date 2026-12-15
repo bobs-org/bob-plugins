@@ -285,6 +285,33 @@ function addCreatedFieldToObsidianTaskLine(lineText, createdDateString) {
   return `${beforeBlockId} ${createdField} ${blockIdMatch[0].trim()}`;
 }
 
+// A promoted bullet may already carry a note's own minute,
+// `[created::YYYY-MM-DDTHH:MM]`. Tasks reads only a date there, so promotion
+// keeps the date part. A strict date stays as written; any other value is
+// left alone.
+const PROMOTE_DATETIME_CREATED_RE =
+  /(\[created::[ \t]*)(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?=[ \t]*\])/g;
+
+function promoteDatetimeCreatedEdits(lineText) {
+  const line = String(lineText || "");
+  const edits = [];
+  for (const match of line.matchAll(PROMOTE_DATETIME_CREATED_RE)) {
+    if (!parseStrictCalendarDate(match[2])) {
+      continue;
+    }
+    const timeStart = match.index + match[1].length + match[2].length;
+    edits.push({ start: timeStart, end: match.index + match[0].length, text: "" });
+  }
+  return edits;
+}
+
+function normalizePromotedDatetimeCreated(lineText) {
+  return String(lineText || "").replace(
+    PROMOTE_DATETIME_CREATED_RE,
+    (whole, lead, date) => (parseStrictCalendarDate(date) ? `${lead}${date}` : whole),
+  );
+}
+
 function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
   const line = String(lineText || "");
   const checkboxMatch = line.match(TASK_CHECKBOX_MARKER_RE);
@@ -340,6 +367,12 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
         text: "",
       });
     }
+  }
+
+  const datetimeEdits = promoteDatetimeCreatedEdits(line);
+  if (datetimeEdits.length > 0) {
+    edits.push(...datetimeEdits);
+    nextLine = normalizePromotedDatetimeCreated(nextLine);
   }
 
   if (!lineHasCreatedField(nextLine)) {

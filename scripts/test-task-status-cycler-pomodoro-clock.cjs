@@ -373,6 +373,12 @@ test("planPomodoroCloseClock follows the verdict over resolved, unresolved, and 
   }));
   assert.equal(mixed.clock, "worked");
   assert.equal(mixed.message, "◌ HOME stays on the clock: it also links B");
+  // A birth- or close-minute companion never leaks into the label.
+  const stamped = await helpers.planPomodoroCloseClock(lines, 0, "HOME", resolver({
+    a: "- [*] #task A #offclock ^a",
+    b: "- [x] #task B [closed_at:: 2026-12-15T19:42] [created_at:: 2026-12-15T19:15] [created::2026-12-15] [completion:: 2026-12-15] ^b",
+  }));
+  assert.equal(stamped.message, "◌ HOME stays on the clock: it also links B");
   const unresolved = await helpers.planPomodoroCloseClock(lines, 0, "", resolver({ a: "- [*] #task A #offclock ^a" }));
   assert.equal(unresolved.clock, "worked");
   assert.equal(unresolved.message, "◌ the session stays on the clock: [[bob#^b]] does not resolve");

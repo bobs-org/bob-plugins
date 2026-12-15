@@ -266,7 +266,11 @@ function pomodoroClockTaskLineText(lines, blockId) {
 function pomodoroClockTaskLabel(lineText) {
   const body = String(lineText || "")
     .replace(POMODORO_CLOCK_TASK_LINE_RE, "")
-    .replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/, "");
+    .replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/, "")
+    // Whole `[key:: value]` fields drop before tokenizing (bob's
+    // `INLINE_FIELD_RE`), so a spaced value such as a `[created_at:: …]`
+    // minute never survives as a stray token.
+    .replace(/\[[A-Za-z][A-Za-z0-9_-]*::\s*[^\]]*\]/g, " ");
   return body
     .split(/\s+/)
     .filter((token) => token && !token.startsWith("#") && !token.startsWith("[") && !token.startsWith("^"))

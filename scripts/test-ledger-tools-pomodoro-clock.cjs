@@ -291,6 +291,18 @@ test("the lineup clock reads same-note tasks and Event Tasks, and resolves other
     code: "pomodoro_clock_mixed",
     message: "◌ LUNCH stays on the clock: it also links Fix the parser",
   });
+  // A birth-minute companion (or any spaced field value) never leaks into
+  // the label, like bob's cleaned task description.
+  const stamped = helpers.pomodoroLineupClock(
+    lines,
+    10,
+    resolver("- [ ] #task Fix the parser [priority:: high] [created_at:: 2026-12-15T19:15] [created::2026-12-15] ^elsewhere"),
+    "LUNCH",
+  );
+  assert.deepEqual(stamped.notice, {
+    code: "pomodoro_clock_mixed",
+    message: "◌ LUNCH stays on the clock: it also links Fix the parser",
+  });
   const unresolved = helpers.pomodoroLineupClock(lines, 10, resolver(null), "LUNCH");
   assert.equal(unresolved.offClock, false);
   assert.deepEqual(unresolved.notice, {

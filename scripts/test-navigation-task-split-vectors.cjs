@@ -1,9 +1,12 @@
 // Task-split vectors: the copied `scripts/fixtures/task_split/vectors.json`
-// (SP1–SP69, bob-cli source of truth) drives `planSplitBullets`
-// byte-for-byte, including the requirement-carry cases (SP32–SP50). Like the
-// Rust conformance test, optional `stubs`, `placement`, `owner_minted_id`,
-// and `clamped` expectations are only compared when the vector records
-// them, and carried tasks compare with the `req_depth`/`moves` shape.
+// (SP1–SP74, bob-cli source of truth) drives `planSplitBullets`
+// byte-for-byte, including the requirement-carry cases (SP32–SP50) and the
+// birth-minute cases (SP70–SP74). Like the Rust conformance test, an
+// optional `input.now` is the gesture's witnessed minute (absent = date-only),
+// checked through the real bob-ledger-tools `taskInstants` resolver; optional
+// `stubs`, `placement`, `owner_minted_id`, and `clamped` expectations are only
+// compared when the vector records them, and carried tasks compare with the
+// `req_depth`/`moves` shape.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -11,6 +14,9 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 const { helpers } = require("./navigation-hotkeys-harness.cjs");
+const { helpers: ledger } = require("./ledger-tools-harness.cjs");
+
+const taskInstants = ledger.createTaskInstantsApi();
 
 const vectorsPath = path.join(
   __dirname,
@@ -47,9 +53,11 @@ test("task-split vectors pin planSplitBullets byte-for-byte", () => {
       selection: input.selection,
       today: input.today,
       settings: input.settings,
+      minute: input.now,
     };
     const plan = helpers.planSplitBullets(input.files, request, {
       lineDigest,
+      taskInstants,
     });
     const expected = vector.expect || {};
     assert.equal(plan.ok, expected.ok === true, `${vector.id} ok`);

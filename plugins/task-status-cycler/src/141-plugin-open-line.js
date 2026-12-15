@@ -240,8 +240,14 @@ class TaskStatusCyclerOpenLineMixin {
       const liveCursor = typeof cm.getCursor === "function"
         ? cm.getCursor()
         : { line: 0, ch: 0 };
+      // The owner's birth minute gates the lead; without the ledger-tools
+      // resolver every note is stamped, as before companions existed.
+      const instantsApi = typeof this.getTaskInstantsApi === "function"
+        ? this.getTaskInstantsApi()
+        : null;
       const stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
         cursor: liveCursor,
+        resolveInstants: instantsApi ? instantsApi.resolve : null,
       });
       if (!stamped) return false;
       const view = this.openLineScaffoldView(pending, contents);

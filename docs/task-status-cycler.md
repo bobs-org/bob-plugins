@@ -553,7 +553,14 @@ plain.
 
 Empty scaffolds still prune. Nested notes under another note, Gmail wire
 bullets, lone Gmail URLs, notes opened while a new `O` task is still pending,
-and notes that already have a canonical lead stay plain. `Ctrl+]` keeps the
+and notes that already have a canonical lead stay plain. So does a plain note
+finished in the exact minute its task's `[created_at::]` records (a note
+under a requirement reads its task's; a `^prj` section note reads the `^prj`
+line's), as in
+[capture](https://bobs-org.github.io/capture/#task-note-stamps);
+any other minute, a task without a valid `created_at`, or a missing
+bob-ledger-tools keeps the stamp. A `YYYY-MM-DD:` backdate is still written
+as its stamp. `Ctrl+]` keeps the
 lead when it adds a checkbox; `Ctrl+Shift+]` strips it when the note becomes
 a `#task` and leaves the cursor on the same character. Plain Enter, paste,
 mobile, and direct file edits are out of scope.

@@ -22063,7 +22063,8 @@ function dateFamilyMarkModel(source, todayText, options) {
 // `src/native/note_stamp.rs`: dated notes carry the task-log minute as an
 // italic lead `*YYYY-MM-DD HH:MM* — body` (human) or
 // `*YYYY-MM-DD HH:MM · 🤖 NAME* — body` (agent). Readers drop only a
-// canonical lead; date-colon and malformed stamps stay.
+// canonical lead; date-colon and malformed stamps stay. `stampTaskNoteText`
+// adds the birth-minute gate (bob-cli-y6) for notes on an existing task.
 
 const NOTE_STAMP_EM_DASH_LEAD = " — ";
 const NOTE_STAMP_SIGNER_SEP = " · 🤖 ";
@@ -22207,6 +22208,36 @@ function stripNoteStamp(text) {
   if (!lead || lead.kind !== "canonical") return value;
   const index = value.indexOf(NOTE_STAMP_EM_DASH_LEAD);
   return index === -1 ? value : value.slice(index + NOTE_STAMP_EM_DASH_LEAD.length);
+}
+
+// True iff `minute` (the gesture's `YYYY-MM-DD HH:MM` write minute) is
+// exactly `birthMinute`, the owning task's valid `created_at`
+// (`YYYY-MM-DDTHH:MM`, from the bob-ledger-tools `taskInstants` resolver).
+// The whole minute is compared, never the day or the time alone, and an
+// unknown birth (null) never matches.
+function noteStampInBirthMinute(birthMinute, minute) {
+  const birth = typeof birthMinute === "string" && birthMinute.charAt(10) === "T"
+    ? parseNoteStampCalendar(`${birthMinute.slice(0, 10)} ${birthMinute.slice(11)}`)
+    : null;
+  const write = parseNoteStampCalendar(minute);
+  return Boolean(
+    birth && birth.time && write && write.time &&
+      birth.date === write.date && birth.time === write.time,
+  );
+}
+
+// Port of bob-cli `stamp_task_note_text`: stamp one first-level note filed
+// on an existing task. A backdate, an existing lead, and an agent signer
+// keep `stampNoteText`; a plain note a person writes in the task's
+// recorded birth minute stays as typed. Callers exempt a note written with
+// its task before reaching here.
+function stampTaskNoteText(text, minute, signer, birthMinute) {
+  const value = String(text == null ? "" : text);
+  const name = typeof signer === "string" && signer ? signer : null;
+  if (!name && !classifyNoteText(value) && noteStampInBirthMinute(birthMinute, minute)) {
+    return value;
+  }
+  return stampNoteText(value, minute, name);
 }
 // ---- src/136-stamp-marks.js ----
 // --- Note stamp shorthands: pure mark-core ---------------------------------
@@ -280192,6 +280223,8 @@ try {
       classifyNoteText,
       parseNoteStampCalendar,
       isNoteStampAgentName,
+      stampTaskNoteText,
+      noteStampInBirthMinute,
       STAMP_MARK_FIELD,
       stampParseInside,
       stampLeadParse,

@@ -212,6 +212,8 @@ module.exports.helpers = {
   stripNoteStamp,
   parseNoteStampCalendar,
   isNoteStampAgentName,
+  stampTaskNoteText,
+  noteStampInBirthMinute,
   suggestPromptBlockId,
   promptBlockIdCleanHeadline,
   promptBlockIdExtractBulletBody,

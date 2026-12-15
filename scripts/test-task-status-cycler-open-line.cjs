@@ -1903,3 +1903,94 @@ test("a section note moved out of place stays plain, and an empty one is pruned"
   assert.equal(plugin.flushOpenLineScaffold("insert-leave"), true);
   assert.equal(abandoned.getValue(), text);
 });
+
+// Birth-minute gate (bob-cli-y6): a note opened on an existing task in the
+// minute its `created_at` records keeps no lead. The owner's birth comes
+// from bob-ledger-tools' `taskInstants`, wired here as Obsidian wires it.
+const { helpers: ledgerHelpers } = require("./ledger-tools-harness.cjs");
+const BIRTH = "[created_at:: 2026-12-13T15:02] [created::2026-12-13]";
+
+function gatedPlugin(withInstants = true) {
+  const plugin = makePlugin("Daily.md");
+  plugin.getTaskLogStamp = () => NOTE_STAMP;
+  plugin.getTaskInstantsApi = () =>
+    withInstants ? { resolve: (line) => ledgerHelpers.taskInstants(line) } : null;
+  return plugin;
+}
+
+function openTaskNote(plugin, text, body) {
+  const editor = wrapEditor(text, { line: 0, ch: 8 });
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "Daily.md" } });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, editor, view), true);
+  fillPendingNote(editor, plugin, body);
+  return editor;
+}
+
+test("planOpenLineNoteStamp skips the lead only in the owner's birth minute", () => {
+  const resolveInstants = (line) => ledgerHelpers.taskInstants(line);
+  const plan = (task, stamp, options = { resolveInstants }) => {
+    const contents = `${task}\n\t- Ping Alice`;
+    const scaffold = {
+      kind: "note",
+      lineIndex: 1,
+      emptyText: "\t- ",
+      surroundings: openLineCaptureNoteStampSurroundings(contents, 1),
+    };
+    return planOpenLineNoteStamp(contents, scaffold, stamp, { cursor: { line: 1, ch: 4 }, ...options });
+  };
+  const born = `- [ ] #task Ship ${BIRTH} ^ship`;
+  assert.equal(plan(born, NOTE_STAMP), null);
+  assert.equal(
+    plan(born, "2026-12-13 15:03").updated,
+    `${born}\n\t- *2026-12-13 15:03* — Ping Alice`,
+  );
+  assert.equal(
+    plan(born, "2026-12-14 15:02").updated,
+    `${born}\n\t- *2026-12-14 15:02* — Ping Alice`,
+  );
+  const legacy = "- [ ] #task Ship [created::2026-12-13] ^ship";
+  assert.equal(plan(legacy, NOTE_STAMP).updated, `${legacy}\n\t- ${NOTE_STAMP_LEAD}Ping Alice`);
+  assert.equal(plan(born, NOTE_STAMP, {}).updated, `${born}\n\t- ${NOTE_STAMP_LEAD}Ping Alice`);
+});
+
+test("Ctrl+Shift+O in the birth minute leaves the note plain, under a req too", () => {
+  const plugin = gatedPlugin();
+  const task = `- [ ] #task Ship ${BIRTH} ^ship`;
+  const note = openTaskNote(plugin, task, "Ping Alice");
+  assert.equal(plugin.flushOpenLineScaffold("insert-leave"), false);
+  assert.equal(note.getValue(), `${task}\n\t- Ping Alice`);
+
+  const withReq = `${task}\n\t- [ ] req`;
+  const underReq = wrapEditor(withReq, { line: 1, ch: 8 });
+  const reqView = Object.assign(new MarkdownView(), { editor: underReq, file: { path: "Daily.md" } });
+  assert.equal(plugin.handleOpenTaskNoteCommand(false, underReq, reqView), true);
+  fillPendingNote(underReq, plugin, "Ping Alice");
+  underReq.emit("vim-mode-change", { mode: "normal" });
+  assert.equal(underReq.getValue(), `${withReq}\n\t\t- Ping Alice`);
+
+  const backdated = openTaskNote(plugin, task, "2026-12-01: Talked to Bob");
+  assert.equal(plugin.flushOpenLineScaffold("insert-leave"), true);
+  assert.equal(backdated.getValue(), `${task}\n\t- *2026-12-01 00:00* — Talked to Bob`);
+
+  const later = gatedPlugin();
+  later.getTaskLogStamp = () => "2026-12-13 15:03";
+  const stamped = openTaskNote(later, task, "Ping Alice");
+  assert.equal(later.flushOpenLineScaffold("insert-leave"), true);
+  assert.equal(stamped.getValue(), `${task}\n\t- *2026-12-13 15:03* — Ping Alice`);
+
+  // Without the ledger-tools resolver the birth is unknown, so it stamps.
+  const unwiredPlugin = gatedPlugin(false);
+  const unwired = openTaskNote(unwiredPlugin, task, "Ping Alice");
+  assert.equal(unwiredPlugin.flushOpenLineScaffold("insert-leave"), true);
+  assert.equal(unwired.getValue(), `${task}\n\t- ${NOTE_STAMP_LEAD}Ping Alice`);
+});
+
+test("a ^prj section note in the ^prj line's birth minute stays plain", () => {
+  const plugin = gatedPlugin();
+  const text = projectSectionNote("## Notes", "- ", `- [ ] #task Project ${BIRTH} ^prj`);
+  const editor = wrapEditor(text, { line: lineIndex(text, "existing"), ch: 2 });
+  plugin.applyVimOpenLine(editor, "below");
+  fillPendingNote(editor, plugin, "Ping");
+  assert.equal(plugin.flushOpenLineScaffold("insert-leave"), false);
+  assert.equal(editor.getValue(), text.replace("- nested\n", "- nested\n- Ping\n"));
+});

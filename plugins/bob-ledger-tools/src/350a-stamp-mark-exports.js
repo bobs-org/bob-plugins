@@ -7,6 +7,8 @@ try {
       classifyNoteText,
       parseNoteStampCalendar,
       isNoteStampAgentName,
+      stampTaskNoteText,
+      noteStampInBirthMinute,
       STAMP_MARK_FIELD,
       stampParseInside,
       stampLeadParse,

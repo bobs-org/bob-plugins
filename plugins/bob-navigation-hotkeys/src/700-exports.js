@@ -627,6 +627,7 @@ module.exports.helpers = {
   createTypedScheduleValueItem,
   formatBulletPropertyDate,
   classifyNoteText, stampNoteText, stripNoteStamp, parseNoteStampCalendar, isNoteStampAgentName,
+  stampTaskNoteText, noteStampInBirthMinute,
   cleanTaskDisplayText,
   getOpenLocalTasks,
   getLocalTaskDependencyIdentifier,

@@ -66,7 +66,15 @@ test("four source fragments, manifests, bundles, fixtures, and exports stay in s
       bundle.includes(`// ---- src/${entry.fragment} ----\n${source}`),
       `${entry.id} bundle contains its built twin`,
     );
-    for (const helper of ["stampNoteText", "stripNoteStamp", "classifyNoteText", "parseNoteStampCalendar", "isNoteStampAgentName"]) {
+    for (const helper of [
+      "stampNoteText",
+      "stripNoteStamp",
+      "classifyNoteText",
+      "parseNoteStampCalendar",
+      "isNoteStampAgentName",
+      "stampTaskNoteText",
+      "noteStampInBirthMinute",
+    ]) {
       assert.equal(typeof entry.helpers[helper], "function", `${entry.id} exports ${helper}`);
     }
     const copiedFixtureDir = stampFixtureDir(entry.id);
@@ -93,9 +101,17 @@ test("cycler note-stamp fixtures match bob-cli when the bob-cli checkout is pres
 });
 
 const vectors = JSON.parse(fs.readFileSync(path.join(CYCLER_STAMP_DIR, "vectors.json"), "utf8"));
+// A gate case's owning task line resolves through the ledger-tools
+// `taskInstants` twin, as `api.taskInstants.resolve` does in Obsidian.
+const birthMinuteOf = (taskLine) => {
+  if (typeof taskLine !== "string") return null;
+  const instants = ledger.taskInstants(taskLine);
+  return instants.created ? instants.created.minute : null;
+};
 for (const entry of PLUGINS_UNDER_TEST) {
-  test(`${entry.id} bundle runs NS stamp and strip vectors`, () => {
+  test(`${entry.id} bundle runs NS stamp, strip, and gate vectors`, () => {
     const defaultMinute = vectors.minute;
+    let gates = 0;
     for (const vector of vectors.cases) {
       if (vector.op === "stamp") {
         assert.equal(
@@ -105,10 +121,28 @@ for (const entry of PLUGINS_UNDER_TEST) {
         );
       } else if (vector.op === "strip") {
         assert.equal(entry.helpers.stripNoteStamp(vector.input), vector.expect, vector.id);
-      } else {
+      } else if (vector.op === "gate") {
+        gates += 1;
+        assert.equal(
+          entry.helpers.stampTaskNoteText(
+            vector.input,
+            vector.minute || defaultMinute,
+            vector.signer || null,
+            birthMinuteOf(vector.task),
+          ),
+          vector.expect,
+          vector.id,
+        );
+      } else if (vector.op !== "owner") {
         assert.fail(`${vector.id}: unknown op ${vector.op}`);
       }
     }
+    assert.ok(gates > 0, "the fixture carries gate vectors");
+    assert.equal(entry.helpers.noteStampInBirthMinute("2026-12-14T19:15", "2026-12-14 19:15"), true);
+    assert.equal(entry.helpers.noteStampInBirthMinute("2026-12-14T19:15", "2026-12-14 19:16"), false);
+    assert.equal(entry.helpers.noteStampInBirthMinute(null, "2026-12-14 19:15"), false);
+    assert.equal(entry.helpers.noteStampInBirthMinute("2026-12-14 19:15", "2026-12-14 19:15"), false);
+    assert.equal(entry.helpers.noteStampInBirthMinute("2026-02-30T19:15", "2026-02-30 19:15"), false);
     assert.deepEqual(entry.helpers.parseNoteStampCalendar("2024-02-29"), {
       date: "2024-02-29",
       time: null,
@@ -125,3 +159,15 @@ for (const entry of PLUGINS_UNDER_TEST) {
     assert.equal(entry.helpers.isNoteStampAgentName("a".repeat(65)), false);
   });
 }
+
+test("cycler open-line owner resolution runs the NS owner vectors", () => {
+  const owners = vectors.cases.filter((vector) => vector.op === "owner");
+  assert.ok(owners.length > 0, "the fixture carries owner vectors");
+  for (const vector of owners) {
+    assert.equal(
+      cycler.openLineNoteOwnerLine(vector.doc.join("\n"), vector.line),
+      vector.expect,
+      vector.id,
+    );
+  }
+});

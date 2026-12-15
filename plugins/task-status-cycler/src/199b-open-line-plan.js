@@ -876,14 +876,41 @@ function openLineNoteStampLineEligible(contents, lineIndex, indent) {
   return true;
 }
 
+// The line of the task a note line belongs to (the anatomy owner): the
+// enclosing `#task`, also for a note under a requirement, or the `^prj`
+// line for a note in a `^prj` note's section; null otherwise.
+function openLineNoteOwnerLine(contents, lineIndex) {
+  const classified = openLineClassify(contents, lineIndex);
+  if (classified.kind === "note" && classified.task) return classified.task.lineIndex;
+  if (!openLineInProjectSection(contents, classified, lineIndex)) return null;
+  const prj = classified.tasks.find((task) => taskBlockIsPrjParent(contents, task));
+  return prj ? prj.lineIndex : null;
+}
+
+// The owner's valid `created_at` minute through `resolveInstants` (the
+// ledger-tools `taskInstants.resolve`), or null: no resolver means stamp.
+function openLineNoteBirthMinute(contents, lineIndex, resolveInstants) {
+  if (typeof resolveInstants !== "function") return null;
+  const owner = openLineNoteOwnerLine(contents, lineIndex);
+  if (owner === null) return null;
+  try {
+    const instants = resolveInstants(taskReqDocument(contents).texts[owner]);
+    const minute = instants && instants.created ? instants.created.minute : null;
+    return typeof minute === "string" ? minute : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 // The edit that stamps one line, touching only its lead: `from`/`to` bound
 // the typed date-colon text the stamp replaces, or an empty insertion point.
-function openLineNoteStampChange(lineText, lineIndex, stamp) {
+// A plain note in its task's birth minute gets none (bob-cli-y6 gate).
+function openLineNoteStampChange(lineText, lineIndex, stamp, birthMinute = null) {
   const match = String(lineText || "").match(LIST_ITEM_MARKER_RE);
   if (!match) return null;
   const from = match[1].length;
   const body = match[2] || "";
-  const stamped = stampNoteText(body, stamp, null);
+  const stamped = stampTaskNoteText(body, stamp, null, birthMinute);
   if (stamped === body) return null;
   const lead = classifyNoteText(body);
   const words = lead && lead.kind === "date-colon" ? lead.body : body;
@@ -928,7 +955,8 @@ function planOpenLineNoteStamp(contents, scaffold, stamp, options) {
   for (let index = middleStart; index < middleEnd; index += 1) {
     if (!openLineNoteStampLineEligible(contents, index, indent)) continue;
     const line = next[index];
-    const change = openLineNoteStampChange(line, index, stampText);
+    const birth = openLineNoteBirthMinute(contents, index, options && options.resolveInstants);
+    const change = openLineNoteStampChange(line, index, stampText, birth);
     if (!change) continue;
     if (cursorLine === index) cursorCh = openLineNoteStampCursorCh(change, cursorCh);
     next[index] = `${line.slice(0, change.from)}${change.insert}${line.slice(change.to)}`;

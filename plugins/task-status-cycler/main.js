@@ -1521,7 +1521,8 @@ function applyBlockedStatusRetirementToSourceText(sourceText, taskLine, todayDat
 // `src/native/note_stamp.rs`: dated notes carry the task-log minute as an
 // italic lead `*YYYY-MM-DD HH:MM* — body` (human) or
 // `*YYYY-MM-DD HH:MM · 🤖 NAME* — body` (agent). Readers drop only a
-// canonical lead; date-colon and malformed stamps stay.
+// canonical lead; date-colon and malformed stamps stay. `stampTaskNoteText`
+// adds the birth-minute gate (bob-cli-y6) for notes on an existing task.
 
 const NOTE_STAMP_EM_DASH_LEAD = " — ";
 const NOTE_STAMP_SIGNER_SEP = " · 🤖 ";
@@ -1665,6 +1666,36 @@ function stripNoteStamp(text) {
   if (!lead || lead.kind !== "canonical") return value;
   const index = value.indexOf(NOTE_STAMP_EM_DASH_LEAD);
   return index === -1 ? value : value.slice(index + NOTE_STAMP_EM_DASH_LEAD.length);
+}
+
+// True iff `minute` (the gesture's `YYYY-MM-DD HH:MM` write minute) is
+// exactly `birthMinute`, the owning task's valid `created_at`
+// (`YYYY-MM-DDTHH:MM`, from the bob-ledger-tools `taskInstants` resolver).
+// The whole minute is compared, never the day or the time alone, and an
+// unknown birth (null) never matches.
+function noteStampInBirthMinute(birthMinute, minute) {
+  const birth = typeof birthMinute === "string" && birthMinute.charAt(10) === "T"
+    ? parseNoteStampCalendar(`${birthMinute.slice(0, 10)} ${birthMinute.slice(11)}`)
+    : null;
+  const write = parseNoteStampCalendar(minute);
+  return Boolean(
+    birth && birth.time && write && write.time &&
+      birth.date === write.date && birth.time === write.time,
+  );
+}
+
+// Port of bob-cli `stamp_task_note_text`: stamp one first-level note filed
+// on an existing task. A backdate, an existing lead, and an agent signer
+// keep `stampNoteText`; a plain note a person writes in the task's
+// recorded birth minute stays as typed. Callers exempt a note written with
+// its task before reaching here.
+function stampTaskNoteText(text, minute, signer, birthMinute) {
+  const value = String(text == null ? "" : text);
+  const name = typeof signer === "string" && signer ? signer : null;
+  if (!name && !classifyNoteText(value) && noteStampInBirthMinute(birthMinute, minute)) {
+    return value;
+  }
+  return stampNoteText(value, minute, name);
 }
 // ---- src/022-task-close-fields-twin.js ----
 // --- Task close fields: `[completion::]` / `[cancelled::]` ------------------
@@ -29292,8 +29323,14 @@ class TaskStatusCyclerOpenLineMixin {
       const liveCursor = typeof cm.getCursor === "function"
         ? cm.getCursor()
         : { line: 0, ch: 0 };
+      // The owner's birth minute gates the lead; without the ledger-tools
+      // resolver every note is stamped, as before companions existed.
+      const instantsApi = typeof this.getTaskInstantsApi === "function"
+        ? this.getTaskInstantsApi()
+        : null;
       const stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
         cursor: liveCursor,
+        resolveInstants: instantsApi ? instantsApi.resolve : null,
       });
       if (!stamped) return false;
       const view = this.openLineScaffoldView(pending, contents);
@@ -46195,14 +46232,41 @@ function openLineNoteStampLineEligible(contents, lineIndex, indent) {
   return true;
 }
 
+// The line of the task a note line belongs to (the anatomy owner): the
+// enclosing `#task`, also for a note under a requirement, or the `^prj`
+// line for a note in a `^prj` note's section; null otherwise.
+function openLineNoteOwnerLine(contents, lineIndex) {
+  const classified = openLineClassify(contents, lineIndex);
+  if (classified.kind === "note" && classified.task) return classified.task.lineIndex;
+  if (!openLineInProjectSection(contents, classified, lineIndex)) return null;
+  const prj = classified.tasks.find((task) => taskBlockIsPrjParent(contents, task));
+  return prj ? prj.lineIndex : null;
+}
+
+// The owner's valid `created_at` minute through `resolveInstants` (the
+// ledger-tools `taskInstants.resolve`), or null: no resolver means stamp.
+function openLineNoteBirthMinute(contents, lineIndex, resolveInstants) {
+  if (typeof resolveInstants !== "function") return null;
+  const owner = openLineNoteOwnerLine(contents, lineIndex);
+  if (owner === null) return null;
+  try {
+    const instants = resolveInstants(taskReqDocument(contents).texts[owner]);
+    const minute = instants && instants.created ? instants.created.minute : null;
+    return typeof minute === "string" ? minute : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 // The edit that stamps one line, touching only its lead: `from`/`to` bound
 // the typed date-colon text the stamp replaces, or an empty insertion point.
-function openLineNoteStampChange(lineText, lineIndex, stamp) {
+// A plain note in its task's birth minute gets none (bob-cli-y6 gate).
+function openLineNoteStampChange(lineText, lineIndex, stamp, birthMinute = null) {
   const match = String(lineText || "").match(LIST_ITEM_MARKER_RE);
   if (!match) return null;
   const from = match[1].length;
   const body = match[2] || "";
-  const stamped = stampNoteText(body, stamp, null);
+  const stamped = stampTaskNoteText(body, stamp, null, birthMinute);
   if (stamped === body) return null;
   const lead = classifyNoteText(body);
   const words = lead && lead.kind === "date-colon" ? lead.body : body;
@@ -46247,7 +46311,8 @@ function planOpenLineNoteStamp(contents, scaffold, stamp, options) {
   for (let index = middleStart; index < middleEnd; index += 1) {
     if (!openLineNoteStampLineEligible(contents, index, indent)) continue;
     const line = next[index];
-    const change = openLineNoteStampChange(line, index, stampText);
+    const birth = openLineNoteBirthMinute(contents, index, options && options.resolveInstants);
+    const change = openLineNoteStampChange(line, index, stampText, birth);
     if (!change) continue;
     if (cursorLine === index) cursorCh = openLineNoteStampCursorCh(change, cursorCh);
     next[index] = `${line.slice(0, change.from)}${change.insert}${line.slice(change.to)}`;
@@ -47672,8 +47737,11 @@ module.exports.helpers = {
   stripNoteStamp,
   parseNoteStampCalendar,
   isNoteStampAgentName,
+  stampTaskNoteText,
+  noteStampInBirthMinute,
   planOpenLine,
   planOpenLineNoteStamp,
+  openLineNoteOwnerLine,
   openLineCaptureNoteStampSurroundings,
   applyOpenLinePlanToLines,
   pruneOpenLineScaffold,

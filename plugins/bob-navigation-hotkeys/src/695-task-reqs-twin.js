@@ -10,8 +10,11 @@
 // `lineIndex`, `depth`, `parent`, `owner`, `ownerLine`, `ownerText`,
 // `ownerName`, `mark`, `markChar`, `state`, `text`, `anchor`,
 // `depth_exceeded`, `excludedBy`, `excludedBecause`, `markerFrom`,
-// `markerTo`). Fields ending in `Index` / `Indexes` are 0-based; `line`,
-// `parent`, `owner`, `ownerLine`, and `excludedBy` are 1-based.
+// `markerTo`, `createdAt`). Fields ending in `Index` / `Indexes` are 0-based;
+// `line`, `parent`, `owner`, `ownerLine`, and `excludedBy` are 1-based.
+// `createdAt` is the head line's valid req birth minute (`ReqNode::created_at`,
+// through the req-instants twin's `reqBirthInText`) or null; `text` keeps
+// the field, and `taskReqKeyText` peels it.
 
 // --- Requirement recognizer ----------------------------------------------
 
@@ -236,6 +239,7 @@ function taskReqForestIn(doc, options) {
         depth_exceeded: depth > TASK_REQ_MAX_DEPTH,
         markerFrom: head.bodyFrom,
         markerTo: head.bodyFrom + head.markerLength,
+        createdAt: reqBirthInText(head.rest),
       });
     }
   }
@@ -351,11 +355,13 @@ function taskReqPathText(row) {
 // `task_reqs::req_key_text`: the semantic req text every row key and row
 // match reads, so the close card, its writes, its landing, and a carry agree
 // on which row a key names. Takes a row's `text` (the recognizer already
-// peeled its trailing `^anchor`) and peels a canonical note-stamp lead
-// through the note-stamp twin (`stripNoteStamp`); date-colon and malformed
-// leads stay.
+// peeled its trailing `^anchor`), peels a valid req birth minute through the
+// req-instants twin (`reqBirthPeel`), then a canonical note-stamp lead
+// through the note-stamp twin (`stripNoteStamp`). The order is pinned:
+// anchor, field, lead. Invalid fields, date-colon leads, and malformed leads
+// stay: they are what the line says.
 function taskReqKeyText(text) {
-  return stripNoteStamp(String(text == null ? "" : text));
+  return stripNoteStamp(reqBirthPeel(String(text == null ? "" : text)));
 }
 
 // `task_reqs::req_row_key`: the owner key, the sibling path, and the first 8

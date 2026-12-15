@@ -275,14 +275,16 @@ class BobLedgerToolsDateMarksMixin {
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
+      // Requirement marks read the req forest once per build (`266c-…`).
+      const reqState = { doc, updateToken };
       for (const line of lineFacts.lines) {
         try {
-          // Date-family marks plus minute companions (see
-          // `266b-plugin-date-mark-instants.js`). The line attribute sorts
-          // before the line's stamp and date ranges.
+          // Date-family marks plus minute companions and requirement marks
+          // (see `266b-plugin-date-mark-instants.js`). The line attribute
+          // sorts before the line's stamp and date ranges.
           let plan = null;
           try {
-            plan = dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken);
+            plan = dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken, this.dateMarkReqRowFor(line, reqState));
           } catch (error) {
             plan = null;
           }
@@ -593,9 +595,18 @@ class BobLedgerToolsDateMarksMixin {
           }
           for (const carrier of usable ? carriers : []) {
             const carrierEl = this.dateMarkBuildPlannedCarrier(docNode, value, carrier);
-            if (carrierEl) {
-              marks.push({ start: carrier.runStart, end: carrier.fieldEnd, element: carrierEl });
+            if (!carrierEl) {
+              continue;
             }
+            if (carrier.req) {
+              // A req mark sits before its hidden carrier; no mark, no carrier.
+              const reqEl = this.dateMarkBuildReqMark(docNode, carrier.req, today);
+              if (!reqEl) {
+                continue;
+              }
+              marks.push({ start: carrier.fieldStart, end: carrier.fieldStart, element: reqEl });
+            }
+            marks.push({ start: carrier.runStart, end: carrier.fieldEnd, element: carrierEl });
           }
           if (!usable || marks.length === 0) {
             continue;
@@ -824,10 +835,12 @@ class BobLedgerToolsDateMarksMixin {
             node && typeof node.getAttribute === "function"
               ? (name) => node.getAttribute(name)
               : () => null;
-          // A minute mark relabels from `data-time` (and `data-lead`).
+          // A minute mark relabels from `data-time` (and `data-lead`); a
+          // requirement mark also keeps its `data-subject`.
           const time = get("data-time");
+          const subject = get("data-subject") === "req" ? "req" : undefined;
           const model = time
-            ? dateMarkModel(get("data-field"), get("data-date"), today, { time, lead: get("data-lead") })
+            ? dateMarkModel(get("data-field"), get("data-date"), today, { time, lead: get("data-lead"), subject })
             : dateMarkModel(get("data-field"), get("data-date"), today);
           if (!model) {
             continue;

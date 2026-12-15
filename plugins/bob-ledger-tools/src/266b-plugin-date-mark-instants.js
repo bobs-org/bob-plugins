@@ -13,15 +13,18 @@
 //   selection on either piece reveals both.
 // A line whose companion folds also gets a line attribute naming each
 // folding companion and its partner, so the repair flag skips their
-// Dataview pills while the caret reveals the pair. Synchronous; never
-// throws.
+// Dataview pills while the caret reveals the pair. A requirement line whose
+// forest row (`reqRow`) has a valid birth minute renders the req mark
+// (§Requirement marks, `136c-date-mark-reqs.js`) in the field's place and
+// gets `data-bob-req-birth`, so its revealed field is never flagged either.
+// Synchronous; never throws.
 
 // One Live Preview line's date-mark plan: a frozen
 // `{ lineDecoration, ranges }`. `lineDecoration` is null or
 // `{ from, to, decoration }` at `line.from`; `ranges` holds
 // `{ from, to, decoration }` sorted by `from`. The caller adds the line
 // decoration before the line's stamp ranges and the ranges after them.
-function dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken) {
+function dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken, reqRow) {
   const ranges = [];
   let lineDecoration = null;
   try {
@@ -66,14 +69,23 @@ function dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken) {
         continue;
       }
     }
-    if (folding.length > 0 && Decoration && typeof Decoration.line === "function") {
+    const reqPlan = reqRow ? dateMarkReqLivePlan(line, reqRow, selectionRanges, today, inCode) : null;
+    if (reqPlan && reqPlan.model) {
+      push(reqPlan.from, reqPlan.to, Decoration.replace({ widget: new DateMarkWidget(reqPlan.model, reqPlan.fold) }));
+    }
+    const lineAttributes = {};
+    if (folding.length > 0) {
+      lineAttributes["data-bob-date-instants"] = folding.join(" ");
+    }
+    if (reqPlan) {
+      lineAttributes["data-bob-req-birth"] = REQ_INSTANTS_KEY;
+    }
+    if (Object.keys(lineAttributes).length > 0 && Decoration && typeof Decoration.line === "function") {
       try {
         lineDecoration = Object.freeze({
           from: line.from,
           to: line.from,
-          decoration: Decoration.line({
-            attributes: { "data-bob-date-instants": folding.join(" ") },
-          }),
+          decoration: Decoration.line({ attributes: lineAttributes }),
         });
       } catch (error) {
         lineDecoration = null;

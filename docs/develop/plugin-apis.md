@@ -119,6 +119,7 @@ now Notice, with the destination-name segment omitted.
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
 | `taskInstants` | 1 | Resolve, place, and remove the `created_at` / `closed_at` minute companions on a task line. |
+| `reqInstants` | 1 | Resolve, place, remove, and gate a requirement's `created_at` birth minute. |
 | `progressMarks` | 1 | Refresh the display-only In Progress Task Link mark. |
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
@@ -394,6 +395,13 @@ the resolver's issue code. `remove(line, key)` strips every occurrence.
 `keys` lists `closed_at` and `created_at`. Writers must place companions
 through `place`, never by appending them. Every member is synchronous and never
 throws.
+`reqInstants` is the requirement side (bob-cli `docs/task-instants.md`
+§Requirements) over the req-instants twin. `resolve(line)` returns
+`{ minute, issue }`; `peel`, `place(line, minute)`, and `remove` mirror the
+task helpers; `stamp(head, minute, reference, ownerRecurring,
+inCreationSession)` is the write gate, and `gate(contents, parentIndex, head,
+minute, { inCreationSession })` resolves R from the note first (`context`).
+Writers in other plugins stamp a req only while this namespace is loaded.
 `progressMarks` exposes `expect(entries)`,
 `refresh()`, and `isEnabled()`; the
 `unblockedGlyph` namespace exposes `refresh()` and

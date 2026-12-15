@@ -397,7 +397,10 @@ function dateMarkLabel(dateText, todayText) {
 // applies the §Minutes label and tooltip, and `options.lead` (a
 // `dateMarkLeadText` string, only on a close with a time) adds the lead
 // line; both are null when absent, and without them label, tooltip, and
-// `key` are unchanged. Never throws.
+// `key` are unchanged. `options.subject: "req"` (only `created`) makes the
+// requirement mark (§Requirement marks): the verb is `Added`, the lead
+// reads `{lead} after the task`, and the model carries `subject: "req"`.
+// Never throws.
 function dateMarkModel(field, dateText, todayText, options) {
   try {
     let verb = null;
@@ -409,6 +412,16 @@ function dateMarkModel(field, dateText, todayText, options) {
     }
     if (verb === null) {
       return null;
+    }
+    const subject =
+      field === "created" &&
+      options !== null &&
+      typeof options === "object" &&
+      options.subject === "req"
+        ? "req"
+        : null;
+    if (subject !== null) {
+      verb = "Added";
     }
     const date = parseFreshDateStrict(String(dateText || ""));
     if (date === null) {
@@ -451,17 +464,21 @@ function dateMarkModel(field, dateText, todayText, options) {
       " \u00b7 " +
       dateMarkRelativePhrase(delta) +
       (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "") +
-      (lead !== null ? "\n" + lead + " after it was created" : "");
+      (lead !== null
+        ? "\n" + lead + (subject !== null ? " after the task" : " after it was created")
+        : "");
     let key = "";
     try {
       key =
-        time === null
-          ? JSON.stringify([field, date, label, when, tooltip])
-          : JSON.stringify([field, date, label, when, tooltip, time, lead]);
+        subject !== null
+          ? JSON.stringify([field, date, label, when, tooltip, time, lead, subject])
+          : time === null
+            ? JSON.stringify([field, date, label, when, tooltip])
+            : JSON.stringify([field, date, label, when, tooltip, time, lead]);
     } catch (error) {
       key = String(field) + "|" + String(date);
     }
-    return Object.freeze({
+    const model = {
       field,
       date,
       delta,
@@ -471,7 +488,11 @@ function dateMarkModel(field, dateText, todayText, options) {
       key,
       time,
       lead,
-    });
+    };
+    if (subject !== null) {
+      model.subject = subject;
+    }
+    return Object.freeze(model);
   } catch (error) {
     return null;
   }
@@ -480,7 +501,7 @@ function dateMarkModel(field, dateText, todayText, options) {
 // Listener-free mark element, so it survives Dataview's innerHTML
 // round-trip. Produces `span.bob-date-mark[data-field][data-date]`
 // `[data-when][data-fold-space]` (plus `data-time` and `data-lead` for a
-// minute model) containing
+// minute model, and `data-subject="req"` for a requirement mark) containing
 // `span.bob-date-mark-glyph` (the mask, drawn by the single CSS-mask
 // definition in `styles.css`) and `span.bob-date-mark-label` (the
 // calendar text). `rendered` sets `data-rendered="true"` for the
@@ -550,6 +571,9 @@ function buildDateMarkElement(doc, model, options) {
       if (lead !== null) {
         span.setAttribute("data-lead", lead);
       }
+    }
+    if (model.subject === "req") {
+      span.setAttribute("data-subject", "req");
     }
     span.setAttribute("data-when", String(model.when));
     span.setAttribute("data-fold-space", foldSpace ? "true" : "false");

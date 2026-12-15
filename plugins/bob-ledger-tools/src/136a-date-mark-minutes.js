@@ -108,7 +108,8 @@ function dateMarkLeadText(createdMinute, closedMinute) {
 // The time and lead `dateMarkModel` applies for `field`, from its
 // `options`: `{ time, lead }`, each null when absent or non-canonical. A
 // time applies only to `created`, `completion`, and `cancelled`; a lead
-// only to a `completion` or `cancelled` that carries a time.
+// only to a `completion` or `cancelled` that carries a time, or to a
+// requirement mark (`subject: "req"`, a `created` with a time).
 function dateMarkMinuteOptions(field, options) {
   try {
     if (!options || typeof options !== "object") {
@@ -122,7 +123,9 @@ function dateMarkMinuteOptions(field, options) {
       return { time: null, lead: null };
     }
     const lead =
-      field === "created" ? null : dateMarkStrictLead(options.lead);
+      field === "created" && options.subject !== "req"
+        ? null
+        : dateMarkStrictLead(options.lead);
     return { time, lead };
   } catch (error) {
     return { time: null, lead: null };

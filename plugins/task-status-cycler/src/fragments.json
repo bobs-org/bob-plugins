@@ -4,6 +4,7 @@
   "011-shared-config-snapshot-twin.js",
   "020-schedule-and-logs.js",
   "021-note-stamp-twin.js",
+  "021a-req-instants-twin.js",
   "022-task-close-fields-twin.js",
   "023-task-instant-writers-twin.js",
   "030-task-toggles.js",

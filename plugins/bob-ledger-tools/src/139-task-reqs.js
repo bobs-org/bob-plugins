@@ -230,7 +230,8 @@ function taskReqOwnerName(line) {
 
 // Build the subset of the RQ forest needed by the display surfaces. Rows
 // retain source line numbers and the owner line so the glyph can follow the
-// owner's task type. Fences, quotes, structural containers, and nested task
+// owner's task type, and the req birth minute (`createdAt`) the date marks
+// render. Fences, quotes, structural containers, and nested task
 // boundaries follow the Rust recognizer.
 function taskReqForest(contents) {
   try {
@@ -289,6 +290,7 @@ function taskReqForest(contents) {
         lineIndex: index,
         depth,
         parent: parentReq ? parentReq.line : null,
+        parentIndex: parentReq ? parentReq.lineIndex : null,
         owner: owner.line,
         ownerLine: owner.line,
         ownerText: owner.text,
@@ -303,6 +305,9 @@ function taskReqForest(contents) {
         excludedBecause,
         markerFrom: item.bodyFrom + item.body.indexOf("["),
         markerTo: item.bodyFrom + checkbox.markerLength,
+        // The head line's valid req birth minute (`ReqNode::created_at`),
+        // judged by the req-instants twin; `text` keeps the field.
+        createdAt: reqBirthInText(checkbox.rest),
       };
       reqs.set(index, req);
       rows.push(req);

@@ -11455,6 +11455,597 @@ function createTaskInstantsApi() {
     },
   });
 }
+// ---- src/081a-req-instants-twin.js ----
+// --- Requirement birth minutes: the req-mode `created_at` resolver -----------
+// bob-req-instants-twin-v1
+// The JavaScript twin of bob-cli `src/native/req_instants.rs`. Owned by
+// bob-cli `docs/task-instants.md` §Requirements; both sides run the shared
+// vectors in `tests/fixtures/req_instants/vectors.json`, copied byte for byte
+// into each plugin's `scripts/fixtures/req_instants/`. Update bob-cli first,
+// then this file, then its copies. The cycler owns this file;
+// bob-navigation-hotkeys, Block ID Prompt, and bob-ledger-tools copy it byte
+// for byte (`scripts/test-req-instants-twin.cjs`).
+//
+// A req added to its task after the task's creation session may carry one
+// trailing `[created_at:: YYYY-MM-DDTHH:MM]`: the minute Bob witnessed the
+// line become a requirement of that task. It never has a `created` partner,
+// never sits beside `closed_at`, and lives in the trailing slot directly
+// before any trailing `^anchor`. Readers judge one line at a time and never
+// infer a minute; only a valid field yields one. `reqBirthPlace` writes
+// through the resolver, and `reqBirthStamp` is the one write gate.
+//
+// Plugin-agnostic: pure functions and constants only (no `this`, no Obsidian
+// or CodeMirror, no clock, no plugin helpers), so the RQ twin's semantic
+// text (`taskReqKeyText`) peels a valid field the same way in every bundle,
+// with or without bob-ledger-tools. Whether a plugin may write a field at
+// all is the writer's call. Minutes are strict `YYYY-MM-DDTHH:MM` strings,
+// so two minutes compare by string equality. Offsets are UTF-16 code units;
+// Rust uses bytes, which agree on every boundary the grammar can produce.
+
+const REQ_INSTANTS_KEY = "created_at";
+// The global filter a line-level judgement assumes, matched as a whole
+// whitespace-separated token.
+const REQ_INSTANTS_GLOBAL_FILTER = "#task";
+// Issue codes in rule order: the first failing rule wins.
+const REQ_INSTANTS_ISSUE = Object.freeze({
+  duplicate: "req_time_duplicate",
+  malformed: "req_time_malformed",
+  misplaced: "req_time_misplaced",
+  withCreated: "req_time_with_created",
+  withClosedAt: "req_time_with_closed_at",
+});
+// Rust `char::is_whitespace` (Unicode White_Space); JS `\s` differs on
+// U+0085 and U+FEFF, so this twin never uses `\s` or `String#trim`.
+const REQ_INSTANTS_WHITESPACE_CLASS =
+  "\\t\\n\\u000b\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const REQ_INSTANTS_WHITESPACE_RE = new RegExp(`^[${REQ_INSTANTS_WHITESPACE_CLASS}]$`);
+const REQ_INSTANTS_LEADING_WHITESPACE_RE = new RegExp(`^[${REQ_INSTANTS_WHITESPACE_CLASS}]+`);
+const REQ_INSTANTS_TRAILING_WHITESPACE_RE = new RegExp(`[${REQ_INSTANTS_WHITESPACE_CLASS}]+$`);
+const REQ_INSTANTS_WHITESPACE_RUN_RE = new RegExp(`[${REQ_INSTANTS_WHITESPACE_CLASS}]+`);
+// The cheap pre-check: text without it has no gated occurrence, because
+// masking only ever removes matches.
+const REQ_INSTANTS_PRECHECK_RE = new RegExp(`created_at[${REQ_INSTANTS_WHITESPACE_CLASS}]*::`, "i");
+// `task_fields::all_inline_fields`: `[k:: v]` or `(k:: v)` with any value.
+const REQ_INSTANTS_INLINE_FIELD_SOURCE =
+  `\\[([A-Za-z][A-Za-z0-9_-]*)[${REQ_INSTANTS_WHITESPACE_CLASS}]*::[${REQ_INSTANTS_WHITESPACE_CLASS}]*([^\\]\\n]*)\\]` +
+  `|\\(([A-Za-z][A-Za-z0-9_-]*)[${REQ_INSTANTS_WHITESPACE_CLASS}]*::[${REQ_INSTANTS_WHITESPACE_CLASS}]*([^)\\n]*)\\)`;
+const REQ_INSTANTS_GATES = new Map();
+
+function reqInstantsIsWhitespaceChar(character) {
+  return typeof character === "string" && REQ_INSTANTS_WHITESPACE_RE.test(character);
+}
+
+function reqInstantsTrimEnd(text) {
+  return String(text).replace(REQ_INSTANTS_TRAILING_WHITESPACE_RE, "");
+}
+
+function reqInstantsTrimStart(text) {
+  return String(text).replace(REQ_INSTANTS_LEADING_WHITESPACE_RE, "");
+}
+
+// Split one trailing `\r\n` or `\n` off `line`: `{ body, eol }`.
+function reqInstantsSplitEol(line) {
+  const text = String(line == null ? "" : line);
+  if (text.endsWith("\r\n")) return { body: text.slice(0, -2), eol: "\r\n" };
+  if (text.endsWith("\n")) return { body: text.slice(0, -1), eol: "\n" };
+  return { body: text, eol: "" };
+}
+
+// A strict `YYYY-MM-DDTHH:MM` local minute (`parse_strict_local_minute`):
+// 16 characters, zero-padded, a capital `T`, hour `00`-`23`, minute
+// `00`-`59`, and a real calendar day. Returns the canonical string or null.
+// `T00:00` is real midnight, never a "no time" sentinel.
+function reqInstantsParseMinute(value) {
+  if (typeof value !== "string" || value.length !== 16) return null;
+  const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) return null;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (day > days || Number(match[4]) > 23 || Number(match[5]) > 59) return null;
+  return value;
+}
+
+// Replace every inline code span with NUL characters, keeping offsets. A
+// run of N backticks opens a span that the next run of exactly N backticks
+// closes; an unmatched run is literal text. NUL is neither a key
+// character, a bracket, nor padding, so masked text never forms or
+// completes a field.
+function reqInstantsMaskInlineCode(line) {
+  const text = String(line == null ? "" : line);
+  if (text.indexOf("`") === -1) return text;
+  const runLength = (at) => {
+    let end = at;
+    while (text[end] === "`") end += 1;
+    return end - at;
+  };
+  const masked = text.split("");
+  let cursor = 0;
+  for (;;) {
+    const open = text.indexOf("`", cursor);
+    if (open === -1) break;
+    const width = runLength(open);
+    let search = open + width;
+    let closeEnd = null;
+    for (;;) {
+      const tick = text.indexOf("`", search);
+      if (tick === -1) break;
+      const run = runLength(tick);
+      if (run === width) {
+        closeEnd = tick + run;
+        break;
+      }
+      search = tick + run;
+    }
+    if (closeEnd === null) {
+      cursor = open + width;
+    } else {
+      masked.fill("\0", open, closeEnd);
+      cursor = closeEnd;
+    }
+  }
+  return masked.join("");
+}
+
+// The occurrence gate `(^|[^A-Za-z0-9_-])key\s*::`, ASCII case-insensitive
+// on the key, so `created\s*::` never matches `created_at::`. Group 1 is
+// the key as written and group 2 the spacing before `::`.
+function reqInstantsGate(key) {
+  let gate = REQ_INSTANTS_GATES.get(key);
+  if (!gate) {
+    const pattern = key
+      .split("")
+      .map((ch) => (/[A-Za-z]/.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch))
+      .join("");
+    gate = new RegExp(`(?:^|[^A-Za-z0-9_-])(${pattern})([${REQ_INSTANTS_WHITESPACE_CLASS}]*)::`, "g");
+    REQ_INSTANTS_GATES.set(key, gate);
+  }
+  gate.lastIndex = 0;
+  return gate;
+}
+
+function reqInstantsGateCount(masked, key) {
+  const gate = reqInstantsGate(key);
+  let count = 0;
+  while (gate.exec(masked) !== null) count += 1;
+  return count;
+}
+
+// The canonical form of the first gated occurrence of `key` on the masked
+// text: a matching bracket pair, ASCII-space padding only, and the
+// lowercase key touching `::`. Returns `{ start, end, value }` (`start` is
+// the opener, `end` sits just past the closer, the value unparsed) or null.
+function reqInstantsCanonicalField(masked, key) {
+  const match = reqInstantsGate(key).exec(masked);
+  if (match === null) return null;
+  const keyStart = match.index + match[0].length - 2 - match[2].length - match[1].length;
+  if (match[1] !== key || match[2] !== "") return null;
+  const before = masked.slice(0, keyStart).replace(/ +$/, "");
+  const opener = before[before.length - 1];
+  const close = opener === "[" ? "]" : opener === "(" ? ")" : null;
+  if (close === null) return null;
+  const valueStart = keyStart + key.length + 2;
+  const closeAt = masked.indexOf(close, valueStart);
+  if (closeAt === -1) return null;
+  return {
+    start: before.length - 1,
+    end: closeAt + 1,
+    value: masked.slice(valueStart, closeAt).replace(/^ +| +$/g, ""),
+  };
+}
+
+// `collect_done::trailing_block_id_in_line`: the trailing `^anchor` id
+// (ASCII letters, digits, `-`) after whitespace or at the start, or null.
+function reqInstantsTrailingAnchor(text) {
+  const trimmed = reqInstantsTrimEnd(text);
+  const start = trimmed.lastIndexOf("^");
+  if (start === -1) return null;
+  const id = trimmed.slice(start + 1);
+  if (!id || !/^[A-Za-z0-9-]+$/.test(id)) return null;
+  if (start > 0 && !reqInstantsIsWhitespaceChar(trimmed[start - 1])) return null;
+  return id;
+}
+
+// `task_reqs::req_head_rest`: the text after a req-shaped line's checkbox
+// (a checkbox list item without the global filter token, never a quote
+// line), trailing `^anchor` included, or null. Position is not checked.
+function reqInstantsHeadRest(line, globalFilter) {
+  const text = String(line == null ? "" : line);
+  let index = 0;
+  while (text[index] === " " || text[index] === "\t") index += 1;
+  const after = text.slice(index);
+  let markerLength = 0;
+  if (after[0] === "-" || after[0] === "*" || after[0] === "+") {
+    markerLength = 1;
+  } else {
+    const ordered = /^[0-9]+[.)]/.exec(after);
+    if (!ordered) return null;
+    markerLength = ordered[0].length;
+  }
+  let cursor = index + markerLength;
+  const gapStart = cursor;
+  while (text[cursor] === " " || text[cursor] === "\t") cursor += 1;
+  if (cursor === gapStart) return null;
+  const body = text.slice(cursor);
+  if (body[0] !== "[") return null;
+  const point = body.codePointAt(1);
+  if (point === undefined) return null;
+  const mark = String.fromCodePoint(point);
+  const afterMark = body.slice(1 + mark.length);
+  if (afterMark[0] !== "]") return null;
+  const afterClose = afterMark.slice(1);
+  let rest = "";
+  if (afterClose !== "") {
+    if (afterClose[0] !== " " && afterClose[0] !== "\t") return null;
+    rest = afterClose.replace(/^[ \t]+/, "");
+  }
+  const filter = globalFilter === undefined ? REQ_INSTANTS_GLOBAL_FILTER : String(globalFilter);
+  const trimmed = reqInstantsTrimEnd(reqInstantsTrimStart(rest));
+  const tokens = trimmed === "" ? [] : trimmed.split(REQ_INSTANTS_WHITESPACE_RUN_RE);
+  if (filter !== "" && tokens.includes(filter)) return null;
+  return rest;
+}
+
+// Whether `after` (the masked text after a field) is only whitespace, or
+// whitespace, one `^anchor`, and whitespace. The caller also refuses a
+// field right after a `^anchor` token: there it would break the anchor.
+function reqInstantsInTrailingSlot(after) {
+  const trimmed = reqInstantsTrimEnd(after);
+  if (trimmed === "") return true;
+  if (!reqInstantsIsWhitespaceChar(trimmed[0])) return false;
+  const anchor = reqInstantsTrailingAnchor(trimmed);
+  return anchor !== null && reqInstantsTrimStart(trimmed) === `^${anchor}`;
+}
+
+// Judge `text`, the text after a req's checkbox (`isReq`) or a whole line
+// that is not req-shaped: `{ found: null }` absent, `{ found: { start,
+// end, minute } }` valid, or `{ issue }` the first failing rule.
+function reqInstantsJudge(text, isReq) {
+  const value = String(text == null ? "" : text);
+  if (!REQ_INSTANTS_PRECHECK_RE.test(value)) return { found: null };
+  const masked = reqInstantsMaskInlineCode(value);
+  const count = reqInstantsGateCount(masked, REQ_INSTANTS_KEY);
+  if (count === 0) return { found: null };
+  if (count > 1) return { issue: REQ_INSTANTS_ISSUE.duplicate };
+  const field = reqInstantsCanonicalField(masked, REQ_INSTANTS_KEY);
+  const minute = field !== null && masked[field.start] === "[" ? reqInstantsParseMinute(field.value) : null;
+  if (minute === null) return { issue: REQ_INSTANTS_ISSUE.malformed };
+  if (!isReq
+    || !reqInstantsInTrailingSlot(masked.slice(field.end))
+    || reqInstantsTrailingAnchor(masked.slice(0, field.start)) !== null) {
+    return { issue: REQ_INSTANTS_ISSUE.misplaced };
+  }
+  if (reqInstantsGateCount(masked, "created") > 0) return { issue: REQ_INSTANTS_ISSUE.withCreated };
+  if (reqInstantsGateCount(masked, "closed_at") > 0) return { issue: REQ_INSTANTS_ISSUE.withClosedAt };
+  return { found: { start: field.start, end: field.end, minute } };
+}
+
+function reqInstantsResult(judged) {
+  if (judged.issue) return { minute: null, issue: judged.issue };
+  return { minute: judged.found ? judged.found.minute : null, issue: null };
+}
+
+// `req_birth`: resolve the birth minute on one req line, judged on its own
+// (a checkbox list item without `#task`, outside a quote; whether its
+// structural parent makes it a req is the forest's call). A line that is
+// not req-shaped reports any occurrence as `req_time_misplaced`. One
+// trailing `\n` or `\r\n` is ignored. Returns `{ minute, issue }`.
+function reqBirth(line) {
+  const body = reqInstantsSplitEol(line).body;
+  const rest = reqInstantsHeadRest(body, REQ_INSTANTS_GLOBAL_FILTER);
+  return reqInstantsResult(rest === null ? reqInstantsJudge(body, false) : reqInstantsJudge(rest, true));
+}
+
+// `req_birth_in_text`: judge the text after a recognized req's checkbox
+// (trailing `^anchor` included); the forest calls this with the vault's own
+// global filter already applied. Returns `{ minute, issue }`.
+function reqBirthInRest(rest) {
+  return reqInstantsResult(reqInstantsJudge(rest, true));
+}
+
+// The valid minute in a recognized req's rest, or null.
+function reqBirthInText(rest) {
+  return reqBirthInRest(rest).minute;
+}
+
+// `peel_req_birth`: peel a valid field from a req's node text (checkbox
+// and trailing `^anchor` already removed), trimming the space before it.
+// Anything else, an invalid field included, comes back unchanged: it is
+// what the line says.
+function reqBirthPeel(text) {
+  const value = String(text == null ? "" : text);
+  const judged = reqInstantsJudge(value, true);
+  return judged.found ? reqInstantsTrimEnd(value.slice(0, judged.found.start)) : value;
+}
+
+// `freshness::remove_ranges_collapsing`: remove each range, collapsing the
+// spaces and tabs around it to one space (none at the end).
+function reqInstantsRemoveRangesCollapsing(text, ranges) {
+  if (!ranges.length) return text;
+  const sorted = ranges.slice().sort((left, right) => left[0] - right[0] || left[1] - right[1]);
+  let output = "";
+  let cursor = 0;
+  for (const [start, end] of sorted) {
+    output = (output + text.slice(cursor, start)).replace(/[ \t]+$/, "");
+    let next = end;
+    while (text[next] === " " || text[next] === "\t") next += 1;
+    if (output !== "" && next < text.length) output += " ";
+    cursor = next;
+  }
+  output += text.slice(cursor);
+  if (/^[ \t]*$/.test(text.slice(cursor))) output = output.replace(/[ \t]+$/, "");
+  return output;
+}
+
+// `task_instants::remove_instant` for the req key: every exact-key field
+// outside inline code goes; a field that overlaps a code span stays, so a
+// removal never re-pairs backticks.
+function reqInstantsRemoveKey(line) {
+  const masked = reqInstantsMaskInlineCode(line);
+  const pattern = new RegExp(REQ_INSTANTS_INLINE_FIELD_SOURCE, "g");
+  const ranges = [];
+  let match = pattern.exec(masked);
+  while (match !== null) {
+    const key = match[1] !== undefined ? match[1] : match[3];
+    const start = match.index;
+    const end = start + match[0].length;
+    if (key === REQ_INSTANTS_KEY && line.slice(start, end) === masked.slice(start, end)) {
+      ranges.push([start, end]);
+    }
+    match = pattern.exec(masked);
+  }
+  return reqInstantsRemoveRangesCollapsing(line, ranges);
+}
+
+// `remove_req_birth`: remove every exact-key `created_at` field outside
+// inline code from one req line. One trailing `\n` or `\r\n` is preserved.
+function reqBirthRemove(line) {
+  const { body, eol } = reqInstantsSplitEol(line);
+  return reqInstantsRemoveKey(body) + eol;
+}
+
+// `place_req_birth`: write `[created_at:: minute]` in the trailing slot of
+// one req line, directly before a trailing `^anchor` or at the end
+// (trailing whitespace dropped), after removing every existing occurrence.
+// Returns `{ line, changed, refused }`; if the resolver would not accept
+// the result with that minute, the input comes back unchanged with
+// `refused` set to its code. A `minute` that is not strict is refused as
+// malformed. One trailing `\n` or `\r\n` is preserved.
+function reqBirthPlace(line, minute) {
+  const text = String(line == null ? "" : line);
+  const refuse = (code) => ({ line: text, changed: false, refused: code });
+  const canonical = reqInstantsParseMinute(minute);
+  if (canonical === null) return refuse(REQ_INSTANTS_ISSUE.malformed);
+  const { body, eol } = reqInstantsSplitEol(text);
+  const field = `[${REQ_INSTANTS_KEY}:: ${canonical}]`;
+  const trimmed = reqInstantsTrimEnd(reqInstantsRemoveKey(body));
+  const anchor = reqInstantsTrailingAnchor(trimmed);
+  let candidate = `${trimmed} ${field}`;
+  if (anchor !== null) {
+    const anchorStart = trimmed.length - anchor.length - 1;
+    candidate = `${reqInstantsTrimEnd(trimmed.slice(0, anchorStart))} ${field} ${trimmed.slice(anchorStart)}`;
+  }
+  const judged = reqBirth(candidate);
+  if (judged.issue) return refuse(judged.issue);
+  // The field never lands inside inline code and always carries the minute
+  // it was asked for; refuse rather than write if that ever stops holding.
+  if (judged.minute !== canonical) return refuse(REQ_INSTANTS_ISSUE.misplaced);
+  candidate += eol;
+  return { line: candidate, changed: candidate !== text, refused: null };
+}
+
+// `note_stamp::is_birth_minute`: true iff `minute` is exactly the known
+// `birth` minute. An unknown birth never matches.
+function reqBirthIsSameMinute(birth, minute) {
+  return reqInstantsParseMinute(birth) !== null && birth === minute;
+}
+
+// `task_instants::is_recurring_line`: a gated `repeat` occurrence outside
+// inline code. A head under a recurring owner is never stamped.
+function reqBirthIsRecurringLine(line) {
+  return reqInstantsGateCount(reqInstantsMaskInlineCode(line), "repeat") > 0;
+}
+
+// Whether the head line carries any gated `created_at` occurrence outside
+// inline code, valid or not.
+function reqInstantsCarriesCandidate(line) {
+  return reqInstantsGateCount(reqInstantsMaskInlineCode(line), REQ_INSTANTS_KEY) > 0;
+}
+
+// `req_birth_stamp`, the write gate for one newly created req head with the
+// gesture's minute M:
+// 1. a head written in its owner's creation session stays plain;
+// 2. a head under a recurring (`[repeat::]`) owner stays plain;
+// 3. a head that already carries any `created_at` occurrence keeps its
+//    bytes (a writer adds the field, it never rewrites one);
+// 4. a known `reference` (the structural parent's effective birth minute,
+//    `reqBirthReferenceMinute`) equal to M keeps the head plain;
+// 5. otherwise `[created_at:: M]` is placed once through `reqBirthPlace`;
+//    a refusal keeps the head plain.
+// `head` is the head line, optionally followed by the subtree the same
+// gesture writes under it. Only the head line is gated: children inherit
+// its birth and every character after the first line break is kept.
+function reqBirthStamp(head, minute, reference, ownerRecurring, inCreationSession) {
+  const text = String(head == null ? "" : head);
+  const newline = text.indexOf("\n");
+  const split = newline === -1 ? text.length : newline + 1;
+  const headLine = text.slice(0, split);
+  if (inCreationSession
+    || ownerRecurring
+    || reqInstantsCarriesCandidate(reqInstantsSplitEol(headLine).body)
+    || reqBirthIsSameMinute(reference, minute)) {
+    return text;
+  }
+  const placed = reqBirthPlace(headLine, minute);
+  return placed.refused ? text : placed.line + text.slice(split);
+}
+
+// A forest row's 0-based structural parent req line, or null for the owner.
+// Rows carry `parentIndex` (RQ twin, bob-ledger-tools) or a 1-based
+// `parent`.
+function reqInstantsParentIndex(row) {
+  if (Number.isInteger(row.parentIndex)) return row.parentIndex;
+  return Number.isInteger(row.parent) ? row.parent - 1 : null;
+}
+
+// `req_reference_minute`: R for a new req head whose structural parent is
+// the req at 0-based `parentIndex` (null when the parent is the owner
+// task): the parent's effective birth minute, ending at `ownerBirth` (the
+// owner's valid `created_at`). `rows` are forest rows with `lineIndex` and
+// `createdAt`; a parent line that is not a row is unknown (null).
+function reqBirthReferenceMinute(rows, ownerBirth, parentIndex) {
+  const list = Array.isArray(rows) ? rows : [];
+  let cursor = Number.isInteger(parentIndex) ? parentIndex : null;
+  let guard = 0;
+  while (cursor !== null && guard <= list.length) {
+    guard += 1;
+    const line = cursor;
+    const node = list.find((row) => row && row.lineIndex === line);
+    if (!node) return null;
+    if (reqInstantsParseMinute(node.createdAt) !== null) return node.createdAt;
+    cursor = reqInstantsParentIndex(node);
+  }
+  return reqInstantsParseMinute(ownerBirth);
+}
+
+// `req_effective_birth`: a req's own valid `createdAt`, else its structural
+// parent's effective birth minute, ending at `ownerBirth`. A plain req was
+// born with its parent. A line that is not a row is unknown (null).
+function reqBirthEffective(rows, ownerBirth, lineIndex) {
+  const list = Array.isArray(rows) ? rows : [];
+  const node = list.find((row) => row && row.lineIndex === lineIndex);
+  if (!node) return null;
+  if (reqInstantsParseMinute(node.createdAt) !== null) return node.createdAt;
+  return reqBirthReferenceMinute(list, ownerBirth, reqInstantsParentIndex(node));
+}
+// ---- src/081b-req-instants-api.js ----
+// --- Requirement birth minutes: document context and `api.reqInstants` ------
+// bob-ledger-tools' side of bob-cli `docs/task-instants.md` §Requirements,
+// over the byte-identical req-instants twin (`081a-req-instants-twin.js`),
+// the display req forest (`taskReqForest`, `139-task-reqs.js`), and the
+// task-instant resolver (`taskInstants`, `081-task-instants.js`). A req
+// field renders only here, so a writer in another plugin stamps a req only
+// while this namespace is loaded (`docs/develop/plugin-apis.md`).
+
+// The write context for a new req head whose structural parent is the line
+// at 0-based `parentIndex` of `contents` (the owner task or a req):
+// `{ ownerIndex, ownerBirth, ownerRecurring, reference }`, where `reference`
+// is R (`req_reference_minute`: the parent's effective birth minute, ending
+// at the owner's valid `created_at`). `rows` may pass a precomputed
+// `taskReqForest(contents)`. Null when the parent is neither a task line
+// nor a req. Never throws.
+function reqInstantsWriteContext(contents, parentIndex, rows) {
+  try {
+    const text = String(contents == null ? "" : contents).replace(/\r\n?/g, "\n");
+    const lines = text.split("\n");
+    if (!Number.isInteger(parentIndex) || parentIndex < 0 || parentIndex >= lines.length) {
+      return null;
+    }
+    const forest = Array.isArray(rows) ? rows : taskReqForest(text);
+    const parentRow = forest.find((row) => row && row.lineIndex === parentIndex) || null;
+    let ownerIndex = null;
+    if (parentRow) {
+      ownerIndex = parentRow.ownerLine - 1;
+    } else {
+      const item = taskReqListItem(lines[parentIndex]);
+      const checkbox = item && taskReqParseCheckbox(item.body);
+      if (checkbox && taskReqCarriesGlobalFilter(checkbox.rest)) {
+        ownerIndex = parentIndex;
+      }
+    }
+    if (!Number.isInteger(ownerIndex) || ownerIndex < 0 || ownerIndex >= lines.length) {
+      return null;
+    }
+    const ownerLine = lines[ownerIndex];
+    const resolved = taskInstants(ownerLine);
+    const ownerBirth = resolved && resolved.created ? resolved.created.minute || null : null;
+    return Object.freeze({
+      ownerIndex,
+      ownerBirth,
+      ownerRecurring: reqBirthIsRecurringLine(ownerLine),
+      reference: reqBirthReferenceMinute(forest, ownerBirth, parentRow ? parentIndex : null),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// Gate one new req head written under the line at 0-based `parentIndex`
+// of `contents` with the gesture minute `minute` (`reqBirthStamp` over
+// `reqInstantsWriteContext`). `options.inCreationSession` exempts a head
+// written in its owner's creation session. A parent without an owner keeps
+// the head plain. Never throws: on failure the head comes back unchanged.
+function reqInstantsGateIn(contents, parentIndex, head, minute, options) {
+  const text = String(head == null ? "" : head);
+  try {
+    const context = reqInstantsWriteContext(contents, parentIndex);
+    if (context === null) {
+      return text;
+    }
+    const settings = options && typeof options === "object" ? options : {};
+    return reqBirthStamp(
+      text,
+      minute,
+      context.reference,
+      context.ownerRecurring,
+      settings.inCreationSession === true,
+    );
+  } catch (error) {
+    return text;
+  }
+}
+
+// The `api.reqInstants` namespace (v1): the req-mode resolver, placer,
+// remover, semantic-text peel, and write gate. Every member is synchronous
+// and never throws.
+function createReqInstantsApi() {
+  const asText = (value) => (typeof value === "string" ? value : "");
+  return Object.freeze({
+    version: 1,
+    key: REQ_INSTANTS_KEY,
+    resolve: (line) => {
+      try {
+        return reqBirth(line);
+      } catch (error) {
+        return null;
+      }
+    },
+    peel: (text) => {
+      try {
+        return reqBirthPeel(text);
+      } catch (error) {
+        return asText(text);
+      }
+    },
+    place: (line, minute) => {
+      try {
+        return reqBirthPlace(line, minute);
+      } catch (error) {
+        return { line: asText(line), changed: false, refused: REQ_INSTANTS_ISSUE.misplaced };
+      }
+    },
+    remove: (line) => {
+      try {
+        return reqBirthRemove(line);
+      } catch (error) {
+        return asText(line);
+      }
+    },
+    stamp: (head, minute, reference, ownerRecurring, inCreationSession) => {
+      try {
+        return reqBirthStamp(head, minute, reference, ownerRecurring, inCreationSession);
+      } catch (error) {
+        return asText(head);
+      }
+    },
+    context: (contents, parentIndex) => reqInstantsWriteContext(contents, parentIndex),
+    gate: (contents, parentIndex, head, minute, options) =>
+      reqInstantsGateIn(contents, parentIndex, head, minute, options),
+  });
+}
 // ---- src/090-freshness-config.js ----
 // --- Task freshness: config -------------------------------------------------
 // Beside `planCapsBlock` / `coercePlanCaps`: the `freshness:` block in
@@ -20348,7 +20939,10 @@ function dateMarkLabel(dateText, todayText) {
 // applies the §Minutes label and tooltip, and `options.lead` (a
 // `dateMarkLeadText` string, only on a close with a time) adds the lead
 // line; both are null when absent, and without them label, tooltip, and
-// `key` are unchanged. Never throws.
+// `key` are unchanged. `options.subject: "req"` (only `created`) makes the
+// requirement mark (§Requirement marks): the verb is `Added`, the lead
+// reads `{lead} after the task`, and the model carries `subject: "req"`.
+// Never throws.
 function dateMarkModel(field, dateText, todayText, options) {
   try {
     let verb = null;
@@ -20360,6 +20954,16 @@ function dateMarkModel(field, dateText, todayText, options) {
     }
     if (verb === null) {
       return null;
+    }
+    const subject =
+      field === "created" &&
+      options !== null &&
+      typeof options === "object" &&
+      options.subject === "req"
+        ? "req"
+        : null;
+    if (subject !== null) {
+      verb = "Added";
     }
     const date = parseFreshDateStrict(String(dateText || ""));
     if (date === null) {
@@ -20402,17 +21006,21 @@ function dateMarkModel(field, dateText, todayText, options) {
       " \u00b7 " +
       dateMarkRelativePhrase(delta) +
       (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "") +
-      (lead !== null ? "\n" + lead + " after it was created" : "");
+      (lead !== null
+        ? "\n" + lead + (subject !== null ? " after the task" : " after it was created")
+        : "");
     let key = "";
     try {
       key =
-        time === null
-          ? JSON.stringify([field, date, label, when, tooltip])
-          : JSON.stringify([field, date, label, when, tooltip, time, lead]);
+        subject !== null
+          ? JSON.stringify([field, date, label, when, tooltip, time, lead, subject])
+          : time === null
+            ? JSON.stringify([field, date, label, when, tooltip])
+            : JSON.stringify([field, date, label, when, tooltip, time, lead]);
     } catch (error) {
       key = String(field) + "|" + String(date);
     }
-    return Object.freeze({
+    const model = {
       field,
       date,
       delta,
@@ -20422,7 +21030,11 @@ function dateMarkModel(field, dateText, todayText, options) {
       key,
       time,
       lead,
-    });
+    };
+    if (subject !== null) {
+      model.subject = subject;
+    }
+    return Object.freeze(model);
   } catch (error) {
     return null;
   }
@@ -20431,7 +21043,7 @@ function dateMarkModel(field, dateText, todayText, options) {
 // Listener-free mark element, so it survives Dataview's innerHTML
 // round-trip. Produces `span.bob-date-mark[data-field][data-date]`
 // `[data-when][data-fold-space]` (plus `data-time` and `data-lead` for a
-// minute model) containing
+// minute model, and `data-subject="req"` for a requirement mark) containing
 // `span.bob-date-mark-glyph` (the mask, drawn by the single CSS-mask
 // definition in `styles.css`) and `span.bob-date-mark-label` (the
 // calendar text). `rendered` sets `data-rendered="true"` for the
@@ -20501,6 +21113,9 @@ function buildDateMarkElement(doc, model, options) {
       if (lead !== null) {
         span.setAttribute("data-lead", lead);
       }
+    }
+    if (model.subject === "req") {
+      span.setAttribute("data-subject", "req");
     }
     span.setAttribute("data-when", String(model.when));
     span.setAttribute("data-fold-space", foldSpace ? "true" : "false");
@@ -20750,7 +21365,8 @@ function dateMarkLeadText(createdMinute, closedMinute) {
 // The time and lead `dateMarkModel` applies for `field`, from its
 // `options`: `{ time, lead }`, each null when absent or non-canonical. A
 // time applies only to `created`, `completion`, and `cancelled`; a lead
-// only to a `completion` or `cancelled` that carries a time.
+// only to a `completion` or `cancelled` that carries a time, or to a
+// requirement mark (`subject: "req"`, a `created` with a time).
 function dateMarkMinuteOptions(field, options) {
   try {
     if (!options || typeof options !== "object") {
@@ -20764,7 +21380,9 @@ function dateMarkMinuteOptions(field, options) {
       return { time: null, lead: null };
     }
     const lead =
-      field === "created" ? null : dateMarkStrictLead(options.lead);
+      field === "created" && options.subject !== "req"
+        ? null
+        : dateMarkStrictLead(options.lead);
     return { time, lead };
   } catch (error) {
     return { time: null, lead: null };
@@ -21164,6 +21782,123 @@ function dateMarkBucketAccepts(bucket, dateText, todayText) {
     return own !== null && own === bucket;
   } catch (error) {
     return false;
+  }
+}
+// ---- src/136c-date-mark-reqs.js ----
+// --- Task date marks: requirement birth minutes (pure) -----------------------
+// Owned by bob-cli `docs/date-marks.md` §Requirement marks. A req's valid
+// trailing `[created_at:: YYYY-MM-DDTHH:MM]` renders as an exact sibling of
+// the task's own `+` mark: the `created` mark, verb `Added`,
+// `data-subject="req"`. Validity is never decided here: the req-instants twin
+// (`081a-req-instants-twin.js`) judges the line, and the field renders only
+// when that judgement agrees with the req forest row (`createdAt`), so a
+// checkbox outside any task block, in a fence, or in a quote never marks.
+// Every helper is synchronous and never throws; bad input yields null.
+
+// The valid req field on one source line whose forest row is `row`:
+// `{ minute, fieldStart, fieldEnd }` (UTF-16 offsets into `lineText`), or
+// null unless the line is req-shaped with a valid field whose minute equals
+// `row.createdAt`. Lines without the cheap `created_at::` pre-check never
+// reach the resolver.
+function dateMarkReqSource(lineText, row) {
+  try {
+    if (!row || reqInstantsParseMinute(row.createdAt) === null) {
+      return null;
+    }
+    if (typeof lineText !== "string" || !REQ_INSTANTS_PRECHECK_RE.test(lineText)) {
+      return null;
+    }
+    const body = reqInstantsSplitEol(lineText).body;
+    const rest = reqInstantsHeadRest(body);
+    if (rest === null) {
+      return null;
+    }
+    const judged = reqInstantsJudge(rest, true);
+    if (!judged.found || judged.found.minute !== row.createdAt) {
+      return null;
+    }
+    // The rest is always a suffix of the line.
+    const offset = body.length - rest.length;
+    return Object.freeze({
+      minute: judged.found.minute,
+      fieldStart: offset + judged.found.start,
+      fieldEnd: offset + judged.found.end,
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// The model options for a req mark with birth `minute` under the owner task
+// line `ownerText`: `{ time, lead, subject: "req" }`. The lead (tooltip line
+// 2, `{lead} after the task`) is set only when the owner's valid
+// `created_at` (decided by `taskInstants`) is strictly earlier.
+function dateMarkReqOptions(minute, ownerText) {
+  try {
+    const strict = reqInstantsParseMinute(minute);
+    if (strict === null) {
+      return null;
+    }
+    let lead = null;
+    try {
+      const resolved = typeof ownerText === "string" ? taskInstants(ownerText) : null;
+      const owner = resolved && resolved.created ? resolved.created.minute : null;
+      if (reqInstantsParseMinute(owner) !== null && owner < strict) {
+        lead = dateMarkLeadText(owner, strict);
+      }
+    } catch (error) {
+      lead = null;
+    }
+    return Object.freeze({ time: strict.slice(11, 16), lead, subject: "req" });
+  } catch (error) {
+    return null;
+  }
+}
+
+// The render model for a req mark (`dateMarkModel` with the req subject),
+// or null.
+function dateMarkReqModel(minute, ownerText, todayText) {
+  try {
+    const options = dateMarkReqOptions(minute, ownerText);
+    if (options === null) {
+      return null;
+    }
+    return dateMarkModel("created", minute.slice(0, 10), todayText, options);
+  } catch (error) {
+    return null;
+  }
+}
+
+// The Live Preview replace range for one req line's mark, given its forest
+// row: `{ from, to, model, fold }` (absolute offsets; `from` includes the
+// folded space run) plus `planned: true`, or `{ planned: true }` with no
+// range while a selection reveals the raw field, or null when the line has
+// no valid req field. `inCode(position)` excludes code. A planned field
+// is never flagged for repair, revealed or not.
+function dateMarkReqLivePlan(line, row, selectionRanges, today, inCode) {
+  try {
+    const text = line && typeof line.text === "string" ? line.text : "";
+    const source = dateMarkReqSource(text, row);
+    if (source === null || typeof line.from !== "number") {
+      return null;
+    }
+    const absFrom = line.from + source.fieldStart;
+    const absTo = line.from + source.fieldEnd;
+    if (typeof inCode === "function" && inCode(absFrom)) {
+      return null;
+    }
+    const run = dateMarkFoldLength(text, source.fieldStart, dateMarkContentStart(text));
+    const fold = dateMarkSelectionFold(absFrom, absTo, run, selectionRanges);
+    if (fold === null) {
+      return Object.freeze({ planned: true });
+    }
+    const model = dateMarkReqModel(source.minute, row.ownerText, today);
+    if (!model) {
+      return null;
+    }
+    return Object.freeze({ planned: true, from: absFrom - fold, to: absTo, model, fold });
+  } catch (error) {
+    return null;
   }
 }
 // ---- src/136-recurrence-marks.js ----
@@ -27576,7 +28311,8 @@ function taskReqOwnerName(line) {
 
 // Build the subset of the RQ forest needed by the display surfaces. Rows
 // retain source line numbers and the owner line so the glyph can follow the
-// owner's task type. Fences, quotes, structural containers, and nested task
+// owner's task type, and the req birth minute (`createdAt`) the date marks
+// render. Fences, quotes, structural containers, and nested task
 // boundaries follow the Rust recognizer.
 function taskReqForest(contents) {
   try {
@@ -27635,6 +28371,7 @@ function taskReqForest(contents) {
         lineIndex: index,
         depth,
         parent: parentReq ? parentReq.line : null,
+        parentIndex: parentReq ? parentReq.lineIndex : null,
         owner: owner.line,
         ownerLine: owner.line,
         ownerText: owner.text,
@@ -27649,6 +28386,9 @@ function taskReqForest(contents) {
         excludedBecause,
         markerFrom: item.bodyFrom + item.body.indexOf("["),
         markerTo: item.bodyFrom + checkbox.markerLength,
+        // The head line's valid req birth minute (`ReqNode::created_at`),
+        // judged by the req-instants twin; `text` keeps the field.
+        createdAt: reqBirthInText(checkbox.rest),
       };
       reqs.set(index, req);
       rows.push(req);
@@ -48758,6 +49498,12 @@ class BobLedgerToolsPlugin extends Plugin {
       // bob-cli `docs/task-instants.md`. Additive: top-level api stays v3.
       // Every member is synchronous and never throws.
       taskInstants: createTaskInstantsApi(),
+      // Requirement birth minutes (reqInstants namespace v1): the req-mode
+      // `created_at` resolver, placer, remover, semantic-text peel, and
+      // write gate, per bob-cli `docs/task-instants.md` §Requirements.
+      // Additive: top-level api stays v3. Every member is synchronous and
+      // never throws.
+      reqInstants: createReqInstantsApi(),
       // Task Link In Progress marks (progressMarks v1, additive: api stays
       // v3): display-only half-ring marks before In Progress Task Links
       // under today's open Pomodoros. Every member is synchronous and
@@ -199628,6 +200374,7 @@ function taskReqRefreshLineRow(row, line) {
       ...row,
       text: cleaned.text,
       anchor: cleaned.anchor,
+      createdAt: reqBirthInText(checkbox.rest),
       markerFrom: item.bodyFrom + item.body.indexOf("["),
       markerTo: item.bodyFrom + checkbox.markerLength,
     };
@@ -199882,7 +200629,7 @@ class BobLedgerToolsTaskReqMarksMixin {
       if (row.depth >= 2) text += ` · level ${row.depth}`;
       if (state === "excluded" && Number.isInteger(row.excludedBy)) {
         const ancestor = (rows || []).find((candidate) => candidate.line === row.excludedBy);
-        if (ancestor) text += ` · goes with “${ancestor.text || "requirement"}”`;
+        if (ancestor) text += ` · goes with “${reqBirthPeel(ancestor.text) || "requirement"}”`;
       }
       text += "\n" + TASK_REQ_TEACHING_COPY;
       if (state === "pending") text += "\nAlt+[ drop · Ctrl+Shift+T own task";
@@ -200254,7 +201001,7 @@ class BobLedgerToolsTaskReqMarksMixin {
       moot: `Moot — “${owner}” was cancelled`,
       dropped: "Dropped — Alt+] restores it",
       carried: "Carried — open the linked task",
-      excluded: `Goes with “${ancestor && ancestor.text || "requirement"}”`,
+      excluded: `Goes with “${ancestor && reqBirthPeel(ancestor.text) || "requirement"}”`,
     };
     return (copy[row.state] || `Requirements are met when “${owner}” closes — Ctrl+Enter on the task`).replace(/::/g, ":");
   }
@@ -205287,14 +206034,16 @@ class BobLedgerToolsDateMarksMixin {
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
+      // Requirement marks read the req forest once per build (`266c-…`).
+      const reqState = { doc, updateToken };
       for (const line of lineFacts.lines) {
         try {
-          // Date-family marks plus minute companions (see
-          // `266b-plugin-date-mark-instants.js`). The line attribute sorts
-          // before the line's stamp and date ranges.
+          // Date-family marks plus minute companions and requirement marks
+          // (see `266b-plugin-date-mark-instants.js`). The line attribute
+          // sorts before the line's stamp and date ranges.
           let plan = null;
           try {
-            plan = dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken);
+            plan = dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken, this.dateMarkReqRowFor(line, reqState));
           } catch (error) {
             plan = null;
           }
@@ -205605,9 +206354,18 @@ class BobLedgerToolsDateMarksMixin {
           }
           for (const carrier of usable ? carriers : []) {
             const carrierEl = this.dateMarkBuildPlannedCarrier(docNode, value, carrier);
-            if (carrierEl) {
-              marks.push({ start: carrier.runStart, end: carrier.fieldEnd, element: carrierEl });
+            if (!carrierEl) {
+              continue;
             }
+            if (carrier.req) {
+              // A req mark sits before its hidden carrier; no mark, no carrier.
+              const reqEl = this.dateMarkBuildReqMark(docNode, carrier.req, today);
+              if (!reqEl) {
+                continue;
+              }
+              marks.push({ start: carrier.fieldStart, end: carrier.fieldStart, element: reqEl });
+            }
+            marks.push({ start: carrier.runStart, end: carrier.fieldEnd, element: carrierEl });
           }
           if (!usable || marks.length === 0) {
             continue;
@@ -205836,10 +206594,12 @@ class BobLedgerToolsDateMarksMixin {
             node && typeof node.getAttribute === "function"
               ? (name) => node.getAttribute(name)
               : () => null;
-          // A minute mark relabels from `data-time` (and `data-lead`).
+          // A minute mark relabels from `data-time` (and `data-lead`); a
+          // requirement mark also keeps its `data-subject`.
           const time = get("data-time");
+          const subject = get("data-subject") === "req" ? "req" : undefined;
           const model = time
-            ? dateMarkModel(get("data-field"), get("data-date"), today, { time, lead: get("data-lead") })
+            ? dateMarkModel(get("data-field"), get("data-date"), today, { time, lead: get("data-lead"), subject })
             : dateMarkModel(get("data-field"), get("data-date"), today);
           if (!model) {
             continue;
@@ -206442,15 +207202,18 @@ class BobLedgerToolsStampMarksMixin {
 //   selection on either piece reveals both.
 // A line whose companion folds also gets a line attribute naming each
 // folding companion and its partner, so the repair flag skips their
-// Dataview pills while the caret reveals the pair. Synchronous; never
-// throws.
+// Dataview pills while the caret reveals the pair. A requirement line whose
+// forest row (`reqRow`) has a valid birth minute renders the req mark
+// (§Requirement marks, `136c-date-mark-reqs.js`) in the field's place and
+// gets `data-bob-req-birth`, so its revealed field is never flagged either.
+// Synchronous; never throws.
 
 // One Live Preview line's date-mark plan: a frozen
 // `{ lineDecoration, ranges }`. `lineDecoration` is null or
 // `{ from, to, decoration }` at `line.from`; `ranges` holds
 // `{ from, to, decoration }` sorted by `from`. The caller adds the line
 // decoration before the line's stamp ranges and the ranges after them.
-function dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken) {
+function dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken, reqRow) {
   const ranges = [];
   let lineDecoration = null;
   try {
@@ -206495,14 +207258,23 @@ function dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken) {
         continue;
       }
     }
-    if (folding.length > 0 && Decoration && typeof Decoration.line === "function") {
+    const reqPlan = reqRow ? dateMarkReqLivePlan(line, reqRow, selectionRanges, today, inCode) : null;
+    if (reqPlan && reqPlan.model) {
+      push(reqPlan.from, reqPlan.to, Decoration.replace({ widget: new DateMarkWidget(reqPlan.model, reqPlan.fold) }));
+    }
+    const lineAttributes = {};
+    if (folding.length > 0) {
+      lineAttributes["data-bob-date-instants"] = folding.join(" ");
+    }
+    if (reqPlan) {
+      lineAttributes["data-bob-req-birth"] = REQ_INSTANTS_KEY;
+    }
+    if (Object.keys(lineAttributes).length > 0 && Decoration && typeof Decoration.line === "function") {
       try {
         lineDecoration = Object.freeze({
           from: line.from,
           to: line.from,
-          decoration: Decoration.line({
-            attributes: { "data-bob-date-instants": folding.join(" ") },
-          }),
+          decoration: Decoration.line({ attributes: lineAttributes }),
         });
       } catch (error) {
         lineDecoration = null;
@@ -206608,7 +207380,9 @@ function dateMarkAddPlannedRange(builder, additions, range) {
 //   requirements do). Each companion the resolver reports valid with the
 //   same minute is wrapped in a confirmed carrier, and the partner's mark
 //   gets the minute. No section info or a status mismatch writes no minute
-//   and leaves the companion alone;
+//   and leaves the companion alone. A requirement row whose section forest
+//   row has a valid birth minute (§Requirement marks) gets the req mark in
+//   the field's place, followed by the field in a confirmed carrier;
 // - inside a Tasks row, or in a still-detached render outside any list
 //   item (Tasks renders a description before it joins its row, which is
 //   also when `scheduleTasksResultDateMarks` queues it), every companion
@@ -206747,7 +207521,105 @@ class BobLedgerToolsDateMarkInstantsMixin {
   // One pass's caches: per row (gate, source line, companions) and per
   // section (split lines).
   dateMarkInstantPassCache() {
-    return { rows: new Map(), sections: new Map() };
+    return { rows: new Map(), sections: new Map(), reqRows: new Map(), forests: new Map() };
+  }
+
+  // The Live Preview forest row of a visible req-shaped `line` with a valid
+  // field, or null. `state` (`{ doc, updateToken }`, one per build) caches
+  // the req forest model (`264-plugin-task-reqs.js`): after an edit, the
+  // requirement marks' carried model is reused when this build runs first,
+  // so a keystroke never reparses the whole note.
+  dateMarkReqRowFor(line, state) {
+    try {
+      if (!line || typeof line.text !== "string" || !REQ_INSTANTS_PRECHECK_RE.test(line.text)) {
+        return null;
+      }
+      if (reqBirth(line.text).minute === null || !state || typeof this.taskReqModelForDoc !== "function") {
+        return null;
+      }
+      if (state.model === undefined) {
+        state.model = null;
+        const update = state.updateToken;
+        if (update && update.docChanged && typeof this.taskReqCarryModel === "function" &&
+            !TASK_REQ_DOC_FORESTS.has(state.doc)) {
+          this.taskReqCarryModel(update);
+        }
+        state.model = this.taskReqModelForDoc(state.doc);
+      }
+      const byLine = state.model && state.model.byLine;
+      return (byLine && byLine.get(line.number - 1)) || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // The rendered req mark for `req` (`dateMarkReadingRowReq`), or null.
+  dateMarkBuildReqMark(docNode, req, today) {
+    try {
+      const model = dateMarkReqModel(req.minute, req.ownerText, today);
+      return model ? buildDateMarkElement(docNode, model, { foldSpace: false, rendered: true }) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // A reading-view row's requirement birth: `{ minute, ownerText }` when the
+  // row's exact source line is req-shaped with a valid field and the
+  // section's req forest agrees (`createdAt`), else null. The forest is
+  // built at most once per section per pass, and only for such a line.
+  dateMarkReadingRowReq(li, ctx, cache) {
+    try {
+      const reqRows = cache && cache.reqRows instanceof Map ? cache.reqRows : new Map();
+      if (reqRows.has(li)) {
+        return reqRows.get(li);
+      }
+      reqRows.set(li, null);
+      if (!REQ_INSTANTS_PRECHECK_RE.test(dateMarkInstantOwnText(li))) {
+        return null;
+      }
+      if (!ctx || typeof ctx.getSectionInfo !== "function" || typeof this.taskReqReadingSectionLine !== "function") {
+        return null;
+      }
+      let info = null;
+      try {
+        info = ctx.getSectionInfo(li) || null;
+      } catch (error) {
+        info = null;
+      }
+      if (!info || typeof info.text !== "string") {
+        return null;
+      }
+      const sections = cache && cache.sections instanceof Map ? cache.sections : new Map();
+      const key = `${info.lineStart || 0}\0${info.lineEnd || ""}\0${info.text}`;
+      let lines = sections.get(key);
+      if (!lines) {
+        lines = info.text.split(/\r?\n/);
+        sections.set(key, lines);
+      }
+      const mapped = this.taskReqReadingSectionLine(li, info, lines);
+      if (!mapped || typeof mapped.sourceLine !== "string") {
+        return null;
+      }
+      const minute = reqBirth(mapped.sourceLine).minute;
+      if (minute === null) {
+        return null;
+      }
+      const forests = cache && cache.forests instanceof Map ? cache.forests : new Map();
+      let byLine = forests.get(key);
+      if (!byLine) {
+        byLine = new Map(taskReqForest(info.text).map((row) => [row.lineIndex, row]));
+        forests.set(key, byLine);
+      }
+      const row = byLine.get(mapped.lineIndex);
+      if (!row || row.createdAt !== minute) {
+        return null;
+      }
+      const found = Object.freeze({ minute, ownerText: row.ownerText });
+      reqRows.set(li, found);
+      return found;
+    } catch (error) {
+      return null;
+    }
   }
 
   // A reading-view row's valid companions: `dateMarkInstantSources` of its
@@ -206807,8 +207679,9 @@ class BobLedgerToolsDateMarkInstantsMixin {
     try {
       const row = dateMarkInstantRowOf(textNode);
       if (row.kind === "reading") {
-        const companions = this.dateMarkReadingRowCompanions(row.li, ctx, cache);
-        if (!companions || companions.length === 0) {
+        const companions = this.dateMarkReadingRowCompanions(row.li, ctx, cache) || [];
+        const req = this.dateMarkReadingRowReq(row.li, ctx, cache);
+        if (companions.length === 0 && req === null) {
           return null;
         }
         const carriers = [];
@@ -206818,6 +207691,13 @@ class BobLedgerToolsDateMarkInstantsMixin {
           );
           if (valid) {
             carriers.push(Object.assign({}, field, { confirmed: true }));
+          } else if (req !== null && field.key === REQ_INSTANTS_KEY && field.minute === req.minute) {
+            // The req mark replaces the field; its spaces stay visible text.
+            carriers.push(Object.assign({}, field, {
+              runStart: field.fieldStart,
+              confirmed: true,
+              req,
+            }));
           }
         }
         return { companions, carriers };
@@ -280629,6 +281509,41 @@ try {
       tasksDateMarkDescriptionSource,
       tasksDateMarkRowLine,
       tasksDateMarkRowInstants,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/351-exports-req-instants.js ----
+// Requirement birth minutes: test-facing exports for the req-instants twin,
+// the `api.reqInstants` document context and gate, and the requirement date
+// marks.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      REQ_INSTANTS_KEY,
+      REQ_INSTANTS_ISSUE,
+      reqInstantsParseMinute,
+      reqInstantsMaskInlineCode,
+      reqInstantsHeadRest,
+      reqBirth,
+      reqBirthInRest,
+      reqBirthInText,
+      reqBirthPeel,
+      reqBirthPlace,
+      reqBirthRemove,
+      reqBirthStamp,
+      reqBirthIsSameMinute,
+      reqBirthIsRecurringLine,
+      reqBirthReferenceMinute,
+      reqBirthEffective,
+      reqInstantsWriteContext,
+      reqInstantsGateIn,
+      createReqInstantsApi,
+      dateMarkReqSource,
+      dateMarkReqOptions,
+      dateMarkReqModel,
+      dateMarkReqLivePlan,
     });
   }
 } catch (error) {

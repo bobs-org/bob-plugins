@@ -10,7 +10,9 @@
 //   requirements do). Each companion the resolver reports valid with the
 //   same minute is wrapped in a confirmed carrier, and the partner's mark
 //   gets the minute. No section info or a status mismatch writes no minute
-//   and leaves the companion alone;
+//   and leaves the companion alone. A requirement row whose section forest
+//   row has a valid birth minute (§Requirement marks) gets the req mark in
+//   the field's place, followed by the field in a confirmed carrier;
 // - inside a Tasks row, or in a still-detached render outside any list
 //   item (Tasks renders a description before it joins its row, which is
 //   also when `scheduleTasksResultDateMarks` queues it), every companion
@@ -149,7 +151,105 @@ class BobLedgerToolsDateMarkInstantsMixin {
   // One pass's caches: per row (gate, source line, companions) and per
   // section (split lines).
   dateMarkInstantPassCache() {
-    return { rows: new Map(), sections: new Map() };
+    return { rows: new Map(), sections: new Map(), reqRows: new Map(), forests: new Map() };
+  }
+
+  // The Live Preview forest row of a visible req-shaped `line` with a valid
+  // field, or null. `state` (`{ doc, updateToken }`, one per build) caches
+  // the req forest model (`264-plugin-task-reqs.js`): after an edit, the
+  // requirement marks' carried model is reused when this build runs first,
+  // so a keystroke never reparses the whole note.
+  dateMarkReqRowFor(line, state) {
+    try {
+      if (!line || typeof line.text !== "string" || !REQ_INSTANTS_PRECHECK_RE.test(line.text)) {
+        return null;
+      }
+      if (reqBirth(line.text).minute === null || !state || typeof this.taskReqModelForDoc !== "function") {
+        return null;
+      }
+      if (state.model === undefined) {
+        state.model = null;
+        const update = state.updateToken;
+        if (update && update.docChanged && typeof this.taskReqCarryModel === "function" &&
+            !TASK_REQ_DOC_FORESTS.has(state.doc)) {
+          this.taskReqCarryModel(update);
+        }
+        state.model = this.taskReqModelForDoc(state.doc);
+      }
+      const byLine = state.model && state.model.byLine;
+      return (byLine && byLine.get(line.number - 1)) || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // The rendered req mark for `req` (`dateMarkReadingRowReq`), or null.
+  dateMarkBuildReqMark(docNode, req, today) {
+    try {
+      const model = dateMarkReqModel(req.minute, req.ownerText, today);
+      return model ? buildDateMarkElement(docNode, model, { foldSpace: false, rendered: true }) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // A reading-view row's requirement birth: `{ minute, ownerText }` when the
+  // row's exact source line is req-shaped with a valid field and the
+  // section's req forest agrees (`createdAt`), else null. The forest is
+  // built at most once per section per pass, and only for such a line.
+  dateMarkReadingRowReq(li, ctx, cache) {
+    try {
+      const reqRows = cache && cache.reqRows instanceof Map ? cache.reqRows : new Map();
+      if (reqRows.has(li)) {
+        return reqRows.get(li);
+      }
+      reqRows.set(li, null);
+      if (!REQ_INSTANTS_PRECHECK_RE.test(dateMarkInstantOwnText(li))) {
+        return null;
+      }
+      if (!ctx || typeof ctx.getSectionInfo !== "function" || typeof this.taskReqReadingSectionLine !== "function") {
+        return null;
+      }
+      let info = null;
+      try {
+        info = ctx.getSectionInfo(li) || null;
+      } catch (error) {
+        info = null;
+      }
+      if (!info || typeof info.text !== "string") {
+        return null;
+      }
+      const sections = cache && cache.sections instanceof Map ? cache.sections : new Map();
+      const key = `${info.lineStart || 0}\0${info.lineEnd || ""}\0${info.text}`;
+      let lines = sections.get(key);
+      if (!lines) {
+        lines = info.text.split(/\r?\n/);
+        sections.set(key, lines);
+      }
+      const mapped = this.taskReqReadingSectionLine(li, info, lines);
+      if (!mapped || typeof mapped.sourceLine !== "string") {
+        return null;
+      }
+      const minute = reqBirth(mapped.sourceLine).minute;
+      if (minute === null) {
+        return null;
+      }
+      const forests = cache && cache.forests instanceof Map ? cache.forests : new Map();
+      let byLine = forests.get(key);
+      if (!byLine) {
+        byLine = new Map(taskReqForest(info.text).map((row) => [row.lineIndex, row]));
+        forests.set(key, byLine);
+      }
+      const row = byLine.get(mapped.lineIndex);
+      if (!row || row.createdAt !== minute) {
+        return null;
+      }
+      const found = Object.freeze({ minute, ownerText: row.ownerText });
+      reqRows.set(li, found);
+      return found;
+    } catch (error) {
+      return null;
+    }
   }
 
   // A reading-view row's valid companions: `dateMarkInstantSources` of its
@@ -209,8 +309,9 @@ class BobLedgerToolsDateMarkInstantsMixin {
     try {
       const row = dateMarkInstantRowOf(textNode);
       if (row.kind === "reading") {
-        const companions = this.dateMarkReadingRowCompanions(row.li, ctx, cache);
-        if (!companions || companions.length === 0) {
+        const companions = this.dateMarkReadingRowCompanions(row.li, ctx, cache) || [];
+        const req = this.dateMarkReadingRowReq(row.li, ctx, cache);
+        if (companions.length === 0 && req === null) {
           return null;
         }
         const carriers = [];
@@ -220,6 +321,13 @@ class BobLedgerToolsDateMarkInstantsMixin {
           );
           if (valid) {
             carriers.push(Object.assign({}, field, { confirmed: true }));
+          } else if (req !== null && field.key === REQ_INSTANTS_KEY && field.minute === req.minute) {
+            // The req mark replaces the field; its spaces stay visible text.
+            carriers.push(Object.assign({}, field, {
+              runStart: field.fieldStart,
+              confirmed: true,
+              req,
+            }));
           }
         }
         return { companions, carriers };

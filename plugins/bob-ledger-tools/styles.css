@@ -2198,6 +2198,43 @@ li.task-list-item[data-task="-"] .bob-date-mark[data-field="repeat"],
   font-weight: 550;
 }
 
+/* Requirement marks (date-marks §Requirement marks): a req's valid
+   `[created_at::]` renders as the task's `+` mark tagged
+   `data-subject="req"`. Its resting ink follows the req row's own
+   `[data-bob-req-state]`: met, moot, excluded, and dropped rows quiet the
+   mark like their text. Reading view matches direct children only, so a
+   parent row's state (or a hand-ticked parent's `[data-task]`) never leaks
+   into a nested pending or carried req. The mark is an atomic inline box,
+   so a dropped row's line-through never reaches it. A rendered mark is not
+   selectable, so a copy keeps the exact bytes of its hidden carrier, and
+   it hides while marks are off so the carrier shows the raw field. */
+
+.bob-date-mark[data-subject="req"] {
+  text-decoration: none;
+}
+
+.bob-date-mark[data-subject="req"][data-rendered="true"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body:not(.bob-date-marks) .bob-date-mark[data-subject="req"][data-rendered="true"] {
+  display: none;
+}
+
+li.task-list-item:is([data-bob-req-state="pending"], [data-bob-req-state="carried"]) > .bob-date-mark[data-subject="req"][data-when],
+li.task-list-item:is([data-bob-req-state="pending"], [data-bob-req-state="carried"]) > p > .bob-date-mark[data-subject="req"][data-when] {
+  --bob-date-ink: var(--bob-date-color-created, var(--text-muted));
+  opacity: 0.7;
+}
+
+.HyperMD-task-line:is([data-bob-req-state="met"], [data-bob-req-state="moot"], [data-bob-req-state="excluded"], [data-bob-req-state="dropped"]) .bob-date-mark[data-subject="req"][data-when],
+li.task-list-item:is([data-bob-req-state="met"], [data-bob-req-state="moot"], [data-bob-req-state="excluded"], [data-bob-req-state="dropped"]) > .bob-date-mark[data-subject="req"][data-when],
+li.task-list-item:is([data-bob-req-state="met"], [data-bob-req-state="moot"], [data-bob-req-state="excluded"], [data-bob-req-state="dropped"]) > p > .bob-date-mark[data-subject="req"][data-when] {
+  --bob-date-ink: var(--text-faint, var(--text-muted));
+  opacity: 0.75;
+}
+
 /* Repair flag: while marks are on, any leftover
    `created`/`scheduled`/`completion`/`cancelled`/`repeat`/`created_at`/
    `closed_at` Dataview pill in Live Preview is a field Tasks cannot read
@@ -2209,10 +2246,12 @@ li.task-list-item[data-task="-"] .bob-date-mark[data-field="repeat"],
    carries `data-bob-date-instants` naming the companion and partner
    keys (266b). While the caret reveals one piece of that pair, Dataview
    pills the other, so those keys' pills on that line are never flagged.
-   The exclusion sits in `:where()` so the flag's specificity is
-   unchanged. */
+   A requirement line with a valid birth minute carries
+   `data-bob-req-birth` (266b), so its revealed `created_at` pill is never
+   flagged either; an invalid req field keeps the flag. The exclusion sits
+   in `:where()` so the flag's specificity is unchanged. */
 
-body.bob-date-marks .markdown-source-view.is-live-preview .dataview.inline-field:has(> :is(.inline-field-key, .inline-field-standalone-value):is([data-dv-norm-key="created"], [data-dv-norm-key="scheduled"], [data-dv-norm-key="completion"], [data-dv-norm-key="cancelled"], [data-dv-norm-key="repeat"], [data-dv-norm-key="created_at"], [data-dv-norm-key="closed_at"])):not(:where(.cm-line[data-bob-date-instants~="created_at"] .dataview.inline-field:has(> [data-dv-key="created_at"]), .cm-line[data-bob-date-instants~="created"] .dataview.inline-field:has(> [data-dv-key="created"]), .cm-line[data-bob-date-instants~="closed_at"] .dataview.inline-field:has(> [data-dv-key="closed_at"]), .cm-line[data-bob-date-instants~="completion"] .dataview.inline-field:has(> [data-dv-key="completion"]), .cm-line[data-bob-date-instants~="cancelled"] .dataview.inline-field:has(> [data-dv-key="cancelled"]))) {
+body.bob-date-marks .markdown-source-view.is-live-preview .dataview.inline-field:has(> :is(.inline-field-key, .inline-field-standalone-value):is([data-dv-norm-key="created"], [data-dv-norm-key="scheduled"], [data-dv-norm-key="completion"], [data-dv-norm-key="cancelled"], [data-dv-norm-key="repeat"], [data-dv-norm-key="created_at"], [data-dv-norm-key="closed_at"])):not(:where(.cm-line[data-bob-date-instants~="created_at"] .dataview.inline-field:has(> [data-dv-key="created_at"]), .cm-line[data-bob-date-instants~="created"] .dataview.inline-field:has(> [data-dv-key="created"]), .cm-line[data-bob-date-instants~="closed_at"] .dataview.inline-field:has(> [data-dv-key="closed_at"]), .cm-line[data-bob-date-instants~="completion"] .dataview.inline-field:has(> [data-dv-key="completion"]), .cm-line[data-bob-date-instants~="cancelled"] .dataview.inline-field:has(> [data-dv-key="cancelled"]), .cm-line[data-bob-req-birth~="created_at"] .dataview.inline-field:has(> [data-dv-key="created_at"]))) {
   opacity: 1;
   border-style: dashed;
   border-color: color-mix(in srgb, var(--color-orange) 55%, transparent);

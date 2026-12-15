@@ -40,6 +40,7 @@ function taskReqRefreshLineRow(row, line) {
       ...row,
       text: cleaned.text,
       anchor: cleaned.anchor,
+      createdAt: reqBirthInText(checkbox.rest),
       markerFrom: item.bodyFrom + item.body.indexOf("["),
       markerTo: item.bodyFrom + checkbox.markerLength,
     };
@@ -294,7 +295,7 @@ class BobLedgerToolsTaskReqMarksMixin {
       if (row.depth >= 2) text += ` · level ${row.depth}`;
       if (state === "excluded" && Number.isInteger(row.excludedBy)) {
         const ancestor = (rows || []).find((candidate) => candidate.line === row.excludedBy);
-        if (ancestor) text += ` · goes with “${ancestor.text || "requirement"}”`;
+        if (ancestor) text += ` · goes with “${reqBirthPeel(ancestor.text) || "requirement"}”`;
       }
       text += "\n" + TASK_REQ_TEACHING_COPY;
       if (state === "pending") text += "\nAlt+[ drop · Ctrl+Shift+T own task";
@@ -666,7 +667,7 @@ class BobLedgerToolsTaskReqMarksMixin {
       moot: `Moot — “${owner}” was cancelled`,
       dropped: "Dropped — Alt+] restores it",
       carried: "Carried — open the linked task",
-      excluded: `Goes with “${ancestor && ancestor.text || "requirement"}”`,
+      excluded: `Goes with “${ancestor && reqBirthPeel(ancestor.text) || "requirement"}”`,
     };
     return (copy[row.state] || `Requirements are met when “${owner}” closes — Ctrl+Enter on the task`).replace(/::/g, ":");
   }

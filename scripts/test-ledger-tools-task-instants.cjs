@@ -194,6 +194,27 @@ test("the plugin publishes api.taskInstants v1 beside the frozen v3 api", () => 
   });
 });
 
+test("bob-ledger-tools publishes api.reqInstants v1 beside api.taskInstants", () => {
+  withMissingConfig(() => {
+    const plugin = new LedgerToolsPlugin(makeFreshnessApp({ tasks: [makeFreshnessTask()] }), {});
+    plugin.onload();
+    try {
+      assert.equal(plugin.api.version, 3);
+      const api = plugin.api.reqInstants;
+      assert.equal(api.version, 1);
+      for (const member of ["resolve", "peel", "place", "remove", "stamp", "context", "gate"]) {
+        assert.equal(typeof api[member], "function", member);
+      }
+      assert.deepEqual(api.resolve("\t- [ ] Added later [created_at:: 2026-12-15T12:24]"), {
+        minute: "2026-12-15T12:24",
+        issue: null,
+      });
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
 // Key-list audit: a companion never reaches a title, an owner name, a
 // chip, or a snippet.
 const COMPANION_LINE =

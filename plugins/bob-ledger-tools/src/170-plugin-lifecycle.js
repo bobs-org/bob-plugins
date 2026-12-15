@@ -458,6 +458,12 @@ class BobLedgerToolsPlugin extends Plugin {
       // bob-cli `docs/task-instants.md`. Additive: top-level api stays v3.
       // Every member is synchronous and never throws.
       taskInstants: createTaskInstantsApi(),
+      // Requirement birth minutes (reqInstants namespace v1): the req-mode
+      // `created_at` resolver, placer, remover, semantic-text peel, and
+      // write gate, per bob-cli `docs/task-instants.md` §Requirements.
+      // Additive: top-level api stays v3. Every member is synchronous and
+      // never throws.
+      reqInstants: createReqInstantsApi(),
       // Task Link In Progress marks (progressMarks v1, additive: api stays
       // v3): display-only half-ring marks before In Progress Task Links
       // under today's open Pomodoros. Every member is synchronous and

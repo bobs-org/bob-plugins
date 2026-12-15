@@ -87,7 +87,7 @@ function reqCloseWriteFindPending(contents, frozenOwner, fullKey, path, depth, t
   const digest8 = reqCloseDigest8(sha256Hex);
   const matches = taskReqForest(contents).filter((node) => (
     reqCloseWriteStillOpen(node)
-    && node.text === text
+    && taskReqKeyText(node.text) === taskReqKeyText(text)
     && node.depth === depth
     && taskReqPathText(node) === path
     && reqCloseWriteRowSuffix(taskReqRowKey("", node, digest8)) === wanted

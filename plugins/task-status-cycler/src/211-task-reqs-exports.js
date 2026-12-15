@@ -36,6 +36,7 @@ Object.assign(module.exports.helpers, {
   taskReqOwnerOfLine,
   taskReqIsReqLine,
   taskReqPathText,
+  taskReqKeyText,
   taskReqRowKey,
   taskReqGlyph,
   TASK_BLOCK_NOTES_TITLE,

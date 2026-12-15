@@ -39908,11 +39908,22 @@ function taskReqPathText(row) {
   return (row && Array.isArray(row.path) ? row.path : []).join(".");
 }
 
-// `task_reqs::req_row_key`. `digest8(text)` returns the first 8 hex digits
-// of the SHA-256 of the UTF-8 text; it is injected to keep this fragment
-// pure and synchronous.
+// `task_reqs::req_key_text`: the semantic req text every row key and row
+// match reads, so the close card, its writes, its landing, and a carry agree
+// on which row a key names. Takes a row's `text` (the recognizer already
+// peeled its trailing `^anchor`) and peels a canonical note-stamp lead
+// through the note-stamp twin (`stripNoteStamp`); date-colon and malformed
+// leads stay.
+function taskReqKeyText(text) {
+  return stripNoteStamp(String(text == null ? "" : text));
+}
+
+// `task_reqs::req_row_key`: the owner key, the sibling path, and the first 8
+// hex digits of the SHA-256 of the row's semantic text (`taskReqKeyText`).
+// `digest8(text)` is injected to keep this fragment pure and synchronous.
 function taskReqRowKey(ownerKey, row, digest8) {
-  return `${ownerKey}/req/${taskReqPathText(row)}~${String(digest8(row.text)).slice(0, 8)}`;
+  const keyText = taskReqKeyText(row && row.text);
+  return `${ownerKey}/req/${taskReqPathText(row)}~${String(digest8(keyText)).slice(0, 8)}`;
 }
 
 // `task_reqs::req_glyph`: one text glyph per state, never per depth.
@@ -42114,7 +42125,7 @@ function reqCloseWriteFindPending(contents, frozenOwner, fullKey, path, depth, t
   const digest8 = reqCloseDigest8(sha256Hex);
   const matches = taskReqForest(contents).filter((node) => (
     reqCloseWriteStillOpen(node)
-    && node.text === text
+    && taskReqKeyText(node.text) === taskReqKeyText(text)
     && node.depth === depth
     && taskReqPathText(node) === path
     && reqCloseWriteRowSuffix(taskReqRowKey("", node, digest8)) === wanted
@@ -43802,7 +43813,9 @@ function reqLandingReqLine(contents, task, path, text, options) {
     return null;
   }
   const matches = forest.filter(
-    (node) => node && taskReqPathText(node) === String(path || "") && node.text === String(text == null ? "" : text),
+    (node) => node
+      && taskReqPathText(node) === String(path || "")
+      && taskReqKeyText(node.text) === taskReqKeyText(text),
   );
   if (matches.length !== 1) return null;
   return matches[0].lineIndex;
@@ -47885,6 +47898,7 @@ Object.assign(module.exports.helpers, {
   taskReqOwnerOfLine,
   taskReqIsReqLine,
   taskReqPathText,
+  taskReqKeyText,
   taskReqRowKey,
   taskReqGlyph,
   TASK_BLOCK_NOTES_TITLE,

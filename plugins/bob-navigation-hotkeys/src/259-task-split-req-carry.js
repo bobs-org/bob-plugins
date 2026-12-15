@@ -279,9 +279,9 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
             ? null
             : node.parentIndex,
         excludedBecause: node.excludedBecause || null,
-        // The text its close-card row key hashes; the title also drops
-        // inline fields, so the key keeps its own copy.
-        keyText: stripNoteStamp(node.text),
+        // The text its close-card row key hashes (`taskReqKeyText`); the
+        // title also drops inline fields, so the key keeps its own copy.
+        keyText: taskReqKeyText(node.text),
       },
     };
   });

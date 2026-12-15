@@ -51,7 +51,9 @@ function reqLandingReqLine(contents, task, path, text, options) {
     return null;
   }
   const matches = forest.filter(
-    (node) => node && taskReqPathText(node) === String(path || "") && node.text === String(text == null ? "" : text),
+    (node) => node
+      && taskReqPathText(node) === String(path || "")
+      && taskReqKeyText(node.text) === taskReqKeyText(text),
   );
   if (matches.length !== 1) return null;
   return matches[0].lineIndex;

@@ -138722,6 +138722,9 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     }
     card.appendChild(measureRow);
 
+    // The album that feeds this note, linked from the Outline head's trail.
+    const albumLink = typeof proseNoteCardAlbumLinkEl === "function"
+      ? proseNoteCardAlbumLinkEl(doc, options.album, options) : null;
     const fold = typeof propertyCardBuildFoldRow === "function"
       ? propertyCardBuildFoldRow(doc, {
         kind: PROSE_NOTE_CARD_HOST_KIND,
@@ -138729,6 +138732,7 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
         noun: "Outline",
         open: options.expanded === true,
         keyLive: options.keyLive === true,
+        extras: albumLink ? [albumLink] : [],
         tooltip: "Toggle the Prose outline (--)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })
@@ -139065,6 +139069,7 @@ class BobLedgerToolsProseNoteCardMixin {
     const sourcePath = proseNoteCardPath(path);
     const api = this.proseNoteCardEnsureApiSubscription();
     const snapshot = this.proseNoteCardSnapshot(sourcePath);
+    const plan = beatsPlanForNote(this, sourcePath);
     return {
       expanded: this.proseNoteCardIsExpanded(sourcePath),
       keyLive: propertyCardFoldKeyLive(this, surface),
@@ -139075,8 +139080,11 @@ class BobLedgerToolsProseNoteCardMixin {
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
-      beats: beatsPillModel(beatsPlanForNote(this, sourcePath)),
+      beats: beatsPillModel(plan),
       onOpenBeats: (card) => cabinetBeatsOpen(this, sourcePath, card),
+      album: proseAlbumLinkModel(plan),
+      onOpenAlbum: (path, event) => { void this.homeCardOpenPath?.(path, sourcePath, event); },
+      onHoverAlbum: (event, node, path) => propertyCardFootAdapterHoverLink(this, event, node, path, sourcePath),
       onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),
@@ -139098,6 +139106,7 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.snapshotPending === true,
         options?.snapshot || null,
         options?.beats || null,
+        options?.album || null,
       ]);
     } catch (_) { return ""; }
   }
@@ -159419,6 +159428,154 @@ function beatsCaretSection(plan, text, caretLine) {
   if (above.some((heading) => heading.level > 1)) return null;
   return plan.sections.find((section) => section.heading.state === "preamble")?.value ?? null;
 }
+// ---- src/241tlb-plugin-prose-album-links.js ----
+// Links between a bound prose note and its album (bob-cli-y7 album-links):
+// the Outline header's `📇 <album>` link, the Beats sheet's album title, and
+// the Album Card's `📝 Feeds <post>` strip. They read the cached
+// `prose_albums_v1` report and never ask bob for anything.
+//
+// Each link is an `a.internal-link` with `href` and `data-href`, so Ctrl+L
+// link hints and page previews find it. A click opens the note (Mod opens a
+// new tab) and stops there, so a cabinet head behind it never toggles.
+// Truncation lives on an inner label. The link itself never clips, because
+// a hint badge is appended inside it.
+
+function proseAlbumLinkText(doc, parent, value) {
+  if (value) parent.appendChild(doc.createTextNode(String(value)));
+}
+
+// `spec`: { path, text, icon?, className?, focusKey?, onOpen(path, event),
+// onHover?(event, link, path) }. Returns null without a path or a label.
+function proseAlbumLinkEl(doc, spec = {}) {
+  try {
+    const path = typeof spec.path === "string" ? spec.path.trim() : "";
+    const text = typeof spec.text === "string" ? spec.text.trim() : "";
+    if (!doc || typeof doc.createElement !== "function" || !path || !text) return null;
+    const link = doc.createElement("a");
+    link.setAttribute("class", ["internal-link", "bob-album-link", spec.className || ""].filter(Boolean).join(" "));
+    link.setAttribute("href", path);
+    link.setAttribute("data-href", path);
+    if (spec.focusKey) link.setAttribute("data-album-header-focus", String(spec.focusKey));
+    if (spec.icon) {
+      const icon = doc.createElement("span");
+      icon.setAttribute("class", "bob-album-link-icon");
+      icon.setAttribute("aria-hidden", "true");
+      proseAlbumLinkText(doc, icon, spec.icon);
+      link.appendChild(icon);
+    }
+    const label = doc.createElement("span");
+    label.setAttribute("class", "bob-album-link-label");
+    proseAlbumLinkText(doc, label, text);
+    link.appendChild(label);
+    const open = (event) => {
+      try { event?.preventDefault?.(); } catch (_) {}
+      try { event?.stopPropagation?.(); } catch (_) {}
+      try { spec.onOpen?.(path, event); } catch (_) {}
+    };
+    link.addEventListener?.("click", open);
+    // A middle click opens a tab, as it does on any vault link.
+    link.addEventListener?.("auxclick", (event) => {
+      if (event?.button === 1) open(event);
+    });
+    if (typeof spec.onHover === "function") {
+      link.addEventListener?.("mouseover", (event) => {
+        try { spec.onHover(event, link, path); } catch (_) {}
+      });
+    }
+    return link;
+  } catch (_) {
+    return null;
+  }
+}
+
+// `{ path, title }` of the album that feeds a note, from its decoded plan.
+function proseAlbumLinkModel(plan) {
+  const album = plan?.album;
+  const path = typeof album?.path === "string" ? album.path : "";
+  const title = typeof album?.title === "string" && album.title.trim() ? album.title.trim() : String(album?.stem || "");
+  return path && title ? { path, title } : null;
+}
+
+// The Outline header's album link. It sits in the head's trail, outside
+// the toggle button, so it shows while the cabinet is closed.
+function proseNoteCardAlbumLinkEl(doc, album, options = {}) {
+  if (!album) return null;
+  return proseAlbumLinkEl(doc, {
+    path: album.path,
+    text: album.title,
+    icon: "📇",
+    className: "bob-cabinet-album-link",
+    onOpen: options.onOpenAlbum,
+    onHover: options.onHoverAlbum,
+  });
+}
+
+// The Album Card strip: `📝 Feeds <note> · 5/71 placed`, or `⚠ held`
+// while bob holds the binding. Null when the album feeds no note.
+function proseAlbumStripModel(prose) {
+  if (!prose || typeof prose !== "object") return null;
+  const title = typeof prose.title === "string" ? prose.title.trim() : "";
+  if (!title) return null;
+  const ready = prose.ready === true;
+  const counted = ready && Number.isInteger(prose.placed) && Number.isInteger(prose.active);
+  return {
+    note: typeof prose.note === "string" ? prose.note : "",
+    title,
+    ready,
+    progress: counted ? (prose.active > 0 ? `${prose.placed}/${prose.active} placed` : "no beats yet") : "",
+  };
+}
+
+function proseAlbumStripEl(doc, prose, handlers = {}) {
+  try {
+    const model = proseAlbumStripModel(prose);
+    if (!model || !doc || typeof doc.createElement !== "function") return null;
+    const strip = doc.createElement("div");
+    strip.setAttribute("class", "bob-album-prose-strip");
+    strip.setAttribute("data-album-prose-strip", "true");
+    strip.setAttribute("data-state", model.ready ? "ready" : "held");
+    proseAlbumLinkText(doc, strip, "📝 Feeds ");
+    const link = typeof handlers.openPath === "function"
+      ? proseAlbumLinkEl(doc, {
+        path: model.note,
+        text: model.title,
+        className: "bob-album-prose-strip-note",
+        focusKey: "prose-strip",
+        onOpen: (path, event) => handlers.openPath(path, event),
+        onHover: typeof handlers.hoverNote === "function"
+          ? (event, node, path) => handlers.hoverNote(event, node, path)
+          : null,
+      })
+      : null;
+    if (link) {
+      strip.appendChild(link);
+    } else {
+      const name = doc.createElement("span");
+      name.setAttribute("class", "bob-album-prose-strip-note");
+      proseAlbumLinkText(doc, name, model.title);
+      strip.appendChild(name);
+    }
+    if (model.progress) {
+      proseAlbumLinkText(doc, strip, " · ");
+      const progress = doc.createElement("span");
+      progress.setAttribute("class", "bob-album-prose-strip-progress");
+      proseAlbumLinkText(doc, progress, model.progress);
+      strip.appendChild(progress);
+    } else if (!model.ready) {
+      proseAlbumLinkText(doc, strip, " · ");
+      const held = doc.createElement("span");
+      held.setAttribute("class", "bob-album-prose-strip-held");
+      held.setAttribute("title", typeof schemaProseHeldText === "function"
+        ? schemaProseHeldText(prose)
+        : "Bob can't use this binding yet.");
+      proseAlbumLinkText(doc, held, "⚠ held");
+      strip.appendChild(held);
+    }
+    return strip;
+  } catch (_) {
+    return null;
+  }
+}
 // ---- src/241tm-plugin-beats-rows.js ----
 // Beat rows: one renderer for the Beats cabinet, built so the Beats sheet can
 // paint the same rows. Pure DOM from a decoded plan plus view state; every
@@ -164625,6 +164782,7 @@ class BobLedgerToolsAlbumHeaderMixin {
       keyLive,
       handlers: {
         openPath: (path, event) => { void this.albumHeaderOpenPath(path, sourcePath, event); },
+        hoverNote: (event, node, path) => propertyCardFootAdapterHoverLink(this, event, node, path, sourcePath, "bob-album-header"),
         copyCapture: (item) => this.albumHeaderCopyCapture(item),
         toggleSchema: (next) => this.albumHeaderSetExpanded(sourcePath, next, problems),
         openSchemaCard: (item) => (typeof this.openAlbumSchemaEntry === "function" ? this.openAlbumSchemaEntry({ filePath: sourcePath }) : this.openAlbumSchemaCard?.(item, sourcePath)),
@@ -164922,6 +165080,9 @@ class BobLedgerToolsAlbumHeaderMixin {
         note.setAttribute?.("role", "note");
         header.appendChild(note);
       }
+      // The post this album feeds, above Schema: the way back to the prose.
+      const strip = typeof proseAlbumStripEl === "function" ? proseAlbumStripEl(doc, body.prose, options?.handlers) : null;
+      if (strip) header.appendChild(strip);
       albumSchemaHeaderAppend(header, body, options, doc);
       this.albumHeaderAppendFoot?.(header, card, options, doc);
       return header;
@@ -188163,7 +188324,20 @@ function beatsSheetPaintHeader(doc, plan, ui) {
   const title = beatsSheetEl(doc, "h2", "bob-beats-sheet-title", "Beats");
   title.setAttribute("id", "bob-beats-sheet-title");
   header.appendChild(title);
-  const album = beatsSheetEl(doc, "p", "bob-beats-sheet-album", plan.album.title);
+  const album = beatsSheetEl(doc, "p", "bob-beats-sheet-album");
+  // The album's title is a link to it, the same kind as the Outline header's.
+  const link = typeof proseAlbumLinkEl === "function" && typeof ui.onOpenAlbum === "function"
+    ? proseAlbumLinkEl(doc, {
+      path: plan.album.path,
+      text: plan.album.title,
+      icon: "📇",
+      className: "bob-beats-sheet-album-link",
+      onOpen: ui.onOpenAlbum,
+      onHover: ui.onHoverAlbum,
+    })
+    : null;
+  if (link) album.appendChild(link);
+  else album.textContent = plan.album.title;
   header.appendChild(album);
   const progress = beatsSheetEl(doc, "p", "bob-beats-sheet-progress", beatsProgressText(plan));
   header.appendChild(progress);
@@ -188853,6 +189027,8 @@ class BeatsSheetModal extends BeatsSheetModalBase {
         this.beatsGesture({ kind: "status", stem: row.stem, status });
       },
       onOpen: (row, event) => { this.beatsOpen(row, event); },
+      onOpenAlbum: (path, event) => { this.beatsOpenAlbum(path, event); },
+      onHoverAlbum: (event, node, path) => propertyCardFootAdapterHoverLink(this.beatsPlugin, event, node, path, this.beatsNotePath),
       onMoreAttention: () => {},
       onNotice: (key) => {
         if (key === "stop") beatsSheetStopWaiting(this.beatsPlugin, this.beatsPlan);
@@ -189103,6 +189279,17 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     const row = beat || this.beatsCurrent();
     if (!row) return;
     try { this.beatsPlugin?.homeCardOpenPath?.(row.path, this.beatsNotePath, event); } catch (_) {}
+  }
+
+  // The header's album link leaves the sheet for the album. The caret stays
+  // where the album opens, so nothing is restored behind it.
+  beatsOpenAlbum(path, event) {
+    const plugin = this.beatsPlugin;
+    const source = this.beatsNotePath;
+    this.beatsRestore = false;
+    this.shouldRestoreSelection = false;
+    this.close();
+    try { void plugin?.homeCardOpenPath?.(path, source, event); } catch (_) {}
   }
 
   // Enter goes to the beat's section. From a record, the album, or another
@@ -277313,6 +277500,11 @@ try {
       beatsPlanForNote,
       beatsProgressText,
       beatsPillModel,
+      proseAlbumLinkEl,
+      proseAlbumLinkModel,
+      proseNoteCardAlbumLinkEl,
+      proseAlbumStripModel,
+      proseAlbumStripEl,
       beatsAttentionChip,
       beatsParkedGroups,
       beatsBufferHeadings,

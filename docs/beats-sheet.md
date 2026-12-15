@@ -20,6 +20,10 @@ The sheet is desktop only. When it opens from the post, the caret's section
 reads **you're here**. From a record or the album, **Enter** opens the post, or
 brings up the pane that already shows it.
 
+The header's `📇 <album title>` is a vault link to the album. Clicking it closes
+the sheet and opens the album, `Ctrl`/`Cmd`-click or a middle click opens it in
+a new tab, and hovering previews it.
+
 ## Keys
 
 | Key | Does |

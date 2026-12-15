@@ -406,6 +406,114 @@ async function captureBeats(client, outDir, name, width, theme, mode) {
   }
 }
 
+// One album link as Jump to link (Ctrl+L) sees it: found under the root it
+// scans in this mode (the editor in Live Preview, the preview in Reading
+// view), and still visible with a badge placed inside it from its top left.
+function albumLinkProbe(selector) {
+  return `(() => {
+    const view = app.workspace.activeLeaf.view;
+    const mode = view.getMode?.();
+    const root = mode === 'preview'
+      ? view.previewMode?.containerEl?.querySelector('div.markdown-preview-view')
+      : view.currentMode?.editor?.containerEl;
+    if (!root) return { found: false, reason: 'no scan root', mode };
+    const link = Array.from(root.querySelectorAll('a, .metadata-link-inner'))
+      .find((node) => node.matches(${JSON.stringify(selector)}));
+    if (!link) return { found: false, mode };
+    link.scrollIntoView({ block: 'center' });
+    const hitAt = (rect, node) => {
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return Boolean(hit && (hit === node || node.contains(hit)));
+    };
+    const linkRect = link.getBoundingClientRect();
+    const linkVisible = linkRect.width > 0 && linkRect.height > 0 && hitAt(linkRect, link);
+    const position = link.style.position;
+    link.style.position = 'relative';
+    const badge = document.createElement('span');
+    badge.textContent = 'ab';
+    badge.style.cssText = 'position:absolute;top:0;left:0;z-index:10000;display:block;font:700 12px/12px monospace;padding:1px 3px;background:#fb4;color:#000';
+    link.appendChild(badge);
+    const badgeRect = badge.getBoundingClientRect();
+    const badgeVisible = badgeRect.width > 0 && hitAt(badgeRect, badge);
+    badge.remove();
+    link.style.position = position;
+    const head = link.closest('.bob-cabinet-head');
+    const strip = link.closest('[data-album-prose-strip]');
+    const schema = link.closest('.bob-property-card')?.querySelector("[data-card-fold='album']") || null;
+    return {
+      found: true, mode,
+      internal: link.classList.contains('internal-link'),
+      href: link.getAttribute('data-href'),
+      label: link.querySelector('.bob-album-link-label')?.textContent || '',
+      inTrail: Boolean(link.parentElement?.classList.contains('bob-cabinet-trail')),
+      inButton: Boolean(link.closest('button')),
+      outlineOpen: head?.querySelector('.bob-cabinet-toggle')?.getAttribute('aria-expanded') || null,
+      linkOverflow: getComputedStyle(link).overflow,
+      stripText: strip?.textContent || '',
+      stripBeforeSchema: Boolean(strip && schema && (strip.compareDocumentPosition(schema) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      linkVisible, badgeVisible,
+      rect: { x: linkRect.x, y: linkRect.y, width: linkRect.width, height: linkRect.height },
+    };
+  })()`;
+}
+
+// The shown copy of a link. A Markdown view keeps its editor and its preview,
+// so the copy in the hidden mode is skipped.
+function shownLink(selector) {
+  return `Array.from(app.workspace.activeLeaf.view.containerEl.querySelectorAll(${JSON.stringify(selector)}))
+    .find((node) => node.offsetParent !== null)`;
+}
+
+const linkFollowState = `({
+  outlineBefore: app.plugins.plugins['bob-ledger-tools'].proseNoteCardIsExpanded('post.md'),
+  leavesBefore: app.workspace.getLeavesOfType('markdown').length,
+})`;
+
+async function linkFollowed(client, selector, expected, before) {
+  await waitForNodeAsync(async () => client.evaluate("app.workspace.activeLeaf.view.file?.path === " + JSON.stringify(expected)),
+    selector + " opens " + expected);
+  const after = await client.evaluate(`({
+    active: app.workspace.activeLeaf.view.file?.path || null,
+    outlineAfter: app.plugins.plugins['bob-ledger-tools'].proseNoteCardIsExpanded('post.md'),
+    leavesAfter: app.workspace.getLeavesOfType('markdown').length,
+  })`);
+  return { ...before, ...after, sameLeaf: before.leavesBefore === after.leavesAfter };
+}
+
+// Follow a link the way Jump to link does: a plain, bubbling click event.
+async function hintFollow(client, selector, expected) {
+  const before = await client.evaluate(`(() => {
+    const link = ${shownLink(selector)};
+    if (!link) return { clicked: false };
+    const state = { clicked: true, ...${linkFollowState} };
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, metaKey: false }));
+    return state;
+  })()`);
+  return before.clicked ? linkFollowed(client, selector, expected, before) : before;
+}
+
+// Follow a link with a real pointer press, which passes through the editor's
+// own mouse handling in Live Preview.
+async function pointerFollow(client, selector, expected) {
+  const before = await waitForNodeAsync(async () => client.evaluate(`(() => {
+    const link = ${shownLink(selector)};
+    if (!link) return null;
+    link.scrollIntoView({ block: 'center' });
+    const rect = link.getBoundingClientRect();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !(hit === link || link.contains(hit))) return null;
+    return { clicked: true, x, y, ...${linkFollowState} };
+  })()`), selector + " under the pointer");
+  for (const [type, buttons] of [["mouseMoved", 0], ["mousePressed", 1], ["mouseReleased", 0]]) {
+    await client.call("Input.dispatchMouseEvent", {
+      type, x: before.x, y: before.y, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: 1,
+    });
+  }
+  return linkFollowed(client, selector, expected, before);
+}
+
 async function click(client, selector) {
   const result = await client.evaluate(`(() => {
     const plugin = app.plugins.plugins['bob-ledger-tools'];
@@ -877,6 +985,64 @@ async function run(args) {
         editing: app.workspace.activeLeaf.view.editor.hasFocus() }))()`);
       check("enter-opens-the-post-from-" + from, landed.closed && landed.editing, landed);
     }
+
+    // Album links. Jump to link (Ctrl+L) scans the roots below for anchors,
+    // badges each one from inside, and follows a hint with a plain click.
+    for (const mode of ["live", "reading"]) {
+      const opened = await shared.openNote(client, "post.md", mode);
+      assert.ok(opened.ok, "open post.md in " + mode);
+      const probe = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(albumLinkProbe(".bob-cabinet-album-link"));
+        return state.found ? state : null;
+      }, "the Outline album link in " + mode);
+      check("outline-album-link-is-hintable-" + mode, probe.internal && probe.href === "z.md"
+        && probe.label === "Beats" && probe.inTrail && !probe.inButton && probe.outlineOpen === "false"
+        && probe.linkOverflow === "visible" && probe.linkVisible && probe.badgeVisible, probe);
+      if (mode === "live") {
+        for (const theme of ["light", "dark"]) {
+          await shared.setTheme(client, theme);
+          report.screenshots.push(await shared.capture(client, outDir, "outline-album-link-" + theme, 1440, theme, "Outline head with the album link"));
+        }
+        await shared.setTheme(client, "light");
+      }
+      const followed = await hintFollow(client, ".bob-cabinet-album-link", "z.md");
+      check("outline-album-link-opens-the-album-" + mode, followed.active === "z.md" && followed.sameLeaf
+        && followed.outlineBefore === followed.outlineAfter, followed);
+
+      const album = await shared.openNote(client, "z.md", mode);
+      assert.ok(album.ok, "open z.md in " + mode);
+      const strip = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(albumLinkProbe(".bob-album-prose-strip-note"));
+        return state.found ? state : null;
+      }, "the album's prose strip in " + mode);
+      check("album-prose-strip-links-the-post-" + mode, strip.internal && strip.href === "post.md"
+        && /^📝 Feeds .+ · \d+\/\d+ placed$/.test(strip.stripText) && strip.stripBeforeSchema
+        && strip.linkVisible && strip.badgeVisible, strip);
+      if (mode === "live") {
+        for (const theme of ["light", "dark"]) {
+          await shared.setTheme(client, theme);
+          report.screenshots.push(await shared.capture(client, outDir, "album-prose-strip-" + theme, 1440, theme, "Album Card with the prose strip"));
+        }
+        await shared.setTheme(client, "light");
+      }
+      const back = await hintFollow(client, ".bob-album-prose-strip-note", "post.md");
+      check("album-prose-strip-opens-the-post-" + mode, back.active === "post.md" && back.sameLeaf, back);
+      const pointer = await pointerFollow(client, ".bob-cabinet-album-link", "z.md");
+      check("outline-album-link-takes-a-pointer-click-" + mode, pointer.active === "z.md" && pointer.sameLeaf
+        && pointer.outlineBefore === pointer.outlineAfter, pointer);
+    }
+    await shared.openNote(client, "post.md", "live");
+    await client.evaluate("app.plugins.plugins['bob-ledger-tools'].openBeatsSheet({path:'post.md'}).ok");
+    await waitForModal(client);
+    const sheetLink = await client.evaluate(`(() => {
+      const link = app.plugins.plugins['bob-ledger-tools'].beatsSheetModal.contentEl.querySelector('.bob-beats-sheet-album a.bob-beats-sheet-album-link');
+      return link ? { internal: link.classList.contains('internal-link'), href: link.getAttribute('data-href'),
+        label: link.querySelector('.bob-album-link-label')?.textContent || '' } : null;
+    })()`);
+    check("sheet-album-title-is-a-link", sheetLink?.internal && sheetLink.href === "z.md" && sheetLink.label === "Beats", sheetLink);
+    await click(client, ".bob-beats-sheet-album-link");
+    await waitForNodeAsync(async () => client.evaluate("app.workspace.activeLeaf.view.file?.path === 'z.md'"), "the sheet's album link opens the album");
+    check("sheet-album-link-closes-the-sheet", (await sheetState(client)).open === false, await sheetState(client));
 
     const finalPlanRun = runBob(bob, ["prose", "cues", "post", "-f", "json"], vaultDir, profileDir);
     report.bobRuns.push(finalPlanRun);

@@ -317,6 +317,7 @@ class BobLedgerToolsProseNoteCardMixin {
     const sourcePath = proseNoteCardPath(path);
     const api = this.proseNoteCardEnsureApiSubscription();
     const snapshot = this.proseNoteCardSnapshot(sourcePath);
+    const plan = beatsPlanForNote(this, sourcePath);
     return {
       expanded: this.proseNoteCardIsExpanded(sourcePath),
       keyLive: propertyCardFoldKeyLive(this, surface),
@@ -327,8 +328,11 @@ class BobLedgerToolsProseNoteCardMixin {
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
-      beats: beatsPillModel(beatsPlanForNote(this, sourcePath)),
+      beats: beatsPillModel(plan),
       onOpenBeats: (card) => cabinetBeatsOpen(this, sourcePath, card),
+      album: proseAlbumLinkModel(plan),
+      onOpenAlbum: (path, event) => { void this.homeCardOpenPath?.(path, sourcePath, event); },
+      onHoverAlbum: (event, node, path) => propertyCardFootAdapterHoverLink(this, event, node, path, sourcePath),
       onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),
@@ -350,6 +354,7 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.snapshotPending === true,
         options?.snapshot || null,
         options?.beats || null,
+        options?.album || null,
       ]);
     } catch (_) { return ""; }
   }

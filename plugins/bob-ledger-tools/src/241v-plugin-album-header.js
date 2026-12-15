@@ -172,6 +172,7 @@ class BobLedgerToolsAlbumHeaderMixin {
       keyLive,
       handlers: {
         openPath: (path, event) => { void this.albumHeaderOpenPath(path, sourcePath, event); },
+        hoverNote: (event, node, path) => propertyCardFootAdapterHoverLink(this, event, node, path, sourcePath, "bob-album-header"),
         copyCapture: (item) => this.albumHeaderCopyCapture(item),
         toggleSchema: (next) => this.albumHeaderSetExpanded(sourcePath, next, problems),
         openSchemaCard: (item) => (typeof this.openAlbumSchemaEntry === "function" ? this.openAlbumSchemaEntry({ filePath: sourcePath }) : this.openAlbumSchemaCard?.(item, sourcePath)),
@@ -469,6 +470,9 @@ class BobLedgerToolsAlbumHeaderMixin {
         note.setAttribute?.("role", "note");
         header.appendChild(note);
       }
+      // The post this album feeds, above Schema: the way back to the prose.
+      const strip = typeof proseAlbumStripEl === "function" ? proseAlbumStripEl(doc, body.prose, options?.handlers) : null;
+      if (strip) header.appendChild(strip);
       albumSchemaHeaderAppend(header, body, options, doc);
       this.albumHeaderAppendFoot?.(header, card, options, doc);
       return header;

@@ -120,13 +120,19 @@ Beats row actions are the exception, as described next.
 
 An album can name the prose note it feeds in its `prose:` block. Each record is
 then a **beat**: one piece of the draft, with a status, a section, and a place
-in the story. The note's card gains a pill and a cabinet. A note no album names
-shows neither. To bind an album, press `b` in its
+in the story. The note's card gains a pill, an album link, and a cabinet. A
+note no album names shows none of them. To bind an album, press `b` in its
 [card editor](albums.md#prose-binding).
 
 - **Pill.** `📇 5/71 placed` joins the measure row, and its tooltip names the
   album. It shows even when the other measures don't. Clicking it opens the
   [Beats sheet](beats-sheet.md).
+- **Album link.** `📇 <album title>` sits at the right of the Outline header,
+  and it shows while Outline is closed. It is a vault link: clicking it opens
+  the album without opening or closing Outline, `Ctrl`/`Cmd`-click or a middle
+  click opens it in a new tab, and hovering previews it. Jump to link
+  (`Ctrl+L`) labels it in Live Preview and Reading view. The album's card
+  links back to this note; see [Album cards](albums.md#prose-binding).
 - **Cabinet.** **Beats** sits between Prose and Outline and starts closed. Its
   header reads `5 of 71 placed`. `⚠ to fix +N` appears only when bob reports a
   problem. **Open sheet** opens the [Beats sheet](beats-sheet.md).

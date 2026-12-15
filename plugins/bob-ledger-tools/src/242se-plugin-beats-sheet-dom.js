@@ -54,7 +54,20 @@ function beatsSheetPaintHeader(doc, plan, ui) {
   const title = beatsSheetEl(doc, "h2", "bob-beats-sheet-title", "Beats");
   title.setAttribute("id", "bob-beats-sheet-title");
   header.appendChild(title);
-  const album = beatsSheetEl(doc, "p", "bob-beats-sheet-album", plan.album.title);
+  const album = beatsSheetEl(doc, "p", "bob-beats-sheet-album");
+  // The album's title is a link to it, the same kind as the Outline header's.
+  const link = typeof proseAlbumLinkEl === "function" && typeof ui.onOpenAlbum === "function"
+    ? proseAlbumLinkEl(doc, {
+      path: plan.album.path,
+      text: plan.album.title,
+      icon: "📇",
+      className: "bob-beats-sheet-album-link",
+      onOpen: ui.onOpenAlbum,
+      onHover: ui.onHoverAlbum,
+    })
+    : null;
+  if (link) album.appendChild(link);
+  else album.textContent = plan.album.title;
   header.appendChild(album);
   const progress = beatsSheetEl(doc, "p", "bob-beats-sheet-progress", beatsProgressText(plan));
   header.appendChild(progress);

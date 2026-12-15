@@ -124,6 +124,8 @@ class BeatsSheetModal extends BeatsSheetModalBase {
         this.beatsGesture({ kind: "status", stem: row.stem, status });
       },
       onOpen: (row, event) => { this.beatsOpen(row, event); },
+      onOpenAlbum: (path, event) => { this.beatsOpenAlbum(path, event); },
+      onHoverAlbum: (event, node, path) => propertyCardFootAdapterHoverLink(this.beatsPlugin, event, node, path, this.beatsNotePath),
       onMoreAttention: () => {},
       onNotice: (key) => {
         if (key === "stop") beatsSheetStopWaiting(this.beatsPlugin, this.beatsPlan);
@@ -374,6 +376,17 @@ class BeatsSheetModal extends BeatsSheetModalBase {
     const row = beat || this.beatsCurrent();
     if (!row) return;
     try { this.beatsPlugin?.homeCardOpenPath?.(row.path, this.beatsNotePath, event); } catch (_) {}
+  }
+
+  // The header's album link leaves the sheet for the album. The caret stays
+  // where the album opens, so nothing is restored behind it.
+  beatsOpenAlbum(path, event) {
+    const plugin = this.beatsPlugin;
+    const source = this.beatsNotePath;
+    this.beatsRestore = false;
+    this.shouldRestoreSelection = false;
+    this.close();
+    try { void plugin?.homeCardOpenPath?.(path, source, event); } catch (_) {}
   }
 
   // Enter goes to the beat's section. From a record, the album, or another

@@ -15829,6 +15829,54 @@ button.bob-prose-note-card-numbering:hover { color: var(--text-normal); border-c
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
 }
+/* Album links (bob-cli-y7 album-links): the Outline head's `📇 <album>`,
+   the Beats sheet's album title, and the Album Card's `📝 Feeds` strip.
+   The link itself never clips, because a Ctrl+L hint badge is appended
+   inside it. Only the inner label truncates. */
+:is(.bob-property-card, .bob-beats-sheet) a.internal-link.bob-album-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: pointer;
+}
+:is(.bob-property-card, .bob-beats-sheet) a.internal-link.bob-album-link:is(:hover, :focus-visible) {
+  color: var(--link-color-hover, var(--text-accent));
+}
+:is(.bob-property-card, .bob-beats-sheet) a.internal-link.bob-album-link:is(:hover, :focus-visible) .bob-album-link-label {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+:is(.bob-property-card, .bob-beats-sheet) a.internal-link.bob-album-link:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-s);
+}
+.bob-album-link-icon { flex: none; }
+.bob-album-link-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bob-property-card .bob-cabinet-album-link .bob-album-link-label { max-width: 14em; }
+.bob-album-prose-strip {
+  margin: 0.2em 0 0;
+  min-width: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.bob-property-card .bob-album-prose-strip a.internal-link.bob-album-link {
+  display: inline;
+  color: var(--link-color, var(--text-accent));
+}
+.bob-album-prose-strip .bob-album-link-label { white-space: normal; }
+.bob-album-prose-strip-held { color: var(--text-warning); white-space: nowrap; }
 .bob-prose-note-card-refusal { overflow-wrap: anywhere; }
 .bob-prose-note-card-outline {
   min-width: 0;

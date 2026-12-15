@@ -471,6 +471,14 @@ the headings. On a new note, hand-set headings carry over only if that note has
 them too. A new section field clears them. The Schema cabinet shows the same
 row, with a link to the note.
 
+**The prose strip.** Above Schema, the album card itself reads
+`📝 Feeds <note title> · 5/71 placed`, or `no beats yet`. The title is a vault
+link back to the post: click opens it, `Ctrl`/`Cmd`-click or a middle click
+opens a new tab, and hovering previews it. The post's Outline header links to
+this album the same way, so one click goes each way. A held binding reads
+`⚠ held` in place of the count, and links the note when bob still knows its
+path. The strip reads the cached report, so painting never runs bob.
+
 **Locks.** While an album is bound, its beats need these keys, so each wears a
 🔒 that names the note:
 

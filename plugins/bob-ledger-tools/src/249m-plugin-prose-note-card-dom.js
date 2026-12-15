@@ -130,6 +130,9 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     }
     card.appendChild(measureRow);
 
+    // The album that feeds this note, linked from the Outline head's trail.
+    const albumLink = typeof proseNoteCardAlbumLinkEl === "function"
+      ? proseNoteCardAlbumLinkEl(doc, options.album, options) : null;
     const fold = typeof propertyCardBuildFoldRow === "function"
       ? propertyCardBuildFoldRow(doc, {
         kind: PROSE_NOTE_CARD_HOST_KIND,
@@ -137,6 +140,7 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
         noun: "Outline",
         open: options.expanded === true,
         keyLive: options.keyLive === true,
+        extras: albumLink ? [albumLink] : [],
         tooltip: "Toggle the Prose outline (--)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })

@@ -22072,6 +22072,9 @@ class TaskStatusCyclerPlugin extends Plugin {
 
   onunload() {
     this.taskSettleShuttingDown = true;
+    if (typeof this.endReqCreationSession === "function") {
+      this.endReqCreationSession("unload");
+    }
     if (this.dependencyCandidateReader) {
       this.dependencyCandidateReader.unload();
       this.dependencyCandidateReader = null;
@@ -28708,11 +28711,11 @@ class TaskStatusCyclerVimMixin {
       return this.handleVimToggleObsidianTask(cm, actionArgs);
     });
     vim.defineAction("taskStatusCyclerOpenLineBelow", (cm) => {
-      this.flushPendingTaskSettleBeforeCommand();
+      this.flushPendingTaskSettleBeforeCommand(undefined, false, { keepReqSession: true });
       return this.handleVimOpenLineBelow(cm);
     });
     vim.defineAction("taskStatusCyclerOpenLineAbove", (cm) => {
-      this.flushPendingTaskSettleBeforeCommand();
+      this.flushPendingTaskSettleBeforeCommand(undefined, false, { keepReqSession: true });
       return this.handleVimOpenLineAbove(cm);
     });
     vim.defineAction("taskStatusCyclerOpenPreviousLineLink", (cm, actionArgs) => {
@@ -29648,7 +29651,7 @@ class TaskStatusCyclerOpenLineMixin {
     if (!plan || !plan.scaffold) return;
     if (plan.kind !== "insert" && plan.kind !== "replace") return;
     const scaffold = Object.assign({}, plan.scaffold);
-    if (scaffold.kind === "note" && cm) {
+    if ((scaffold.kind === "note" || scaffold.kind === "req") && cm) {
       const surroundings = openLineCaptureNoteStampSurroundings(
         this.getCodeMirrorContents(cm),
         scaffold.lineIndex,
@@ -29737,7 +29740,7 @@ class TaskStatusCyclerOpenLineMixin {
   // `replaceRange` drops its origin and tags the edit `input.type.compose`,
   // which CodeMirror merges into the typing it follows, so one Undo would
   // take the typed note away with the stamp.
-  dispatchOpenLineNoteStamp(view, stamped) {
+  dispatchOpenLineNoteStamp(view, stamped, userEvent = "bob.noteStamp") {
     const doc = view.state.doc;
     let anchor = doc.line(stamped.cursorLine + 1).from + stamped.cursorCh;
     const changes = stamped.changes.map((change) => {
@@ -29756,7 +29759,7 @@ class TaskStatusCyclerOpenLineMixin {
       changes,
       selection: { anchor },
       annotations: isolateHistory ? [isolateHistory.of("full")] : [],
-      userEvent: "bob.noteStamp",
+      userEvent,
     });
   }
 
@@ -29784,31 +29787,41 @@ class TaskStatusCyclerOpenLineMixin {
       const next = openLinePrunedCursor(contents, pruned, liveCursor, pending.origin);
       const ch = this.getCodeMirrorLineClampedCh(cm, next.line, next.ch);
       this.setCodeMirrorCursor(cm, next.line, ch);
+      if (pending.scaffold.creationReq === true) this.touchReqCreationSession(cm, pruned);
       return true;
     }
-    if (pending.scaffold && pending.scaffold.kind === "note") {
-      const stamp = typeof this.getTaskLogStamp === "function"
-        ? this.getTaskLogStamp()
-        : "";
+    const kind = pending.scaffold ? pending.scaffold.kind : null;
+    if (kind === "note" || kind === "req" || (pending.scaffold && pending.scaffold.reqs)) {
       const liveCursor = typeof cm.getCursor === "function"
         ? cm.getCursor()
         : { line: 0, ch: 0 };
-      // The owner's birth minute gates the lead; without the ledger-tools
-      // resolver every note is stamped, as before companions existed.
-      const instantsApi = typeof this.getTaskInstantsApi === "function"
-        ? this.getTaskInstantsApi()
-        : null;
-      const stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
-        cursor: liveCursor,
-        resolveInstants: instantsApi ? instantsApi.resolve : null,
-      });
+      let stamped = null;
+      if (kind === "note") {
+        const stamp = typeof this.getTaskLogStamp === "function"
+          ? this.getTaskLogStamp()
+          : "";
+        // The owner's birth minute gates the lead; without the ledger-tools
+        // resolver every note is stamped, as before companions existed.
+        const instantsApi = typeof this.getTaskInstantsApi === "function"
+          ? this.getTaskInstantsApi()
+          : null;
+        stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
+          cursor: liveCursor,
+          resolveInstants: instantsApi ? instantsApi.resolve : null,
+        });
+      }
+      // New req roots take the flush minute through `api.reqInstants`;
+      // without it (or in a creation session) they stay plain.
+      const notes = stamped;
+      stamped = this.planOpenLineScaffoldReqStamp(pending, contents, liveCursor, stamped);
       if (!stamped) return false;
+      const userEvent = stamped === notes ? "bob.noteStamp" : "bob.reqStamp";
       const view = this.openLineScaffoldView(pending, contents);
       if (view) {
-        this.dispatchOpenLineNoteStamp(view, stamped);
+        this.dispatchOpenLineNoteStamp(view, stamped, userEvent);
         return true;
       }
-      this.replaceCodeMirrorTextMinimally(cm, stamped.updated, "bob.noteStamp");
+      this.replaceCodeMirrorTextMinimally(cm, stamped.updated, userEvent);
       const ch = this.getCodeMirrorLineClampedCh(cm, stamped.cursorLine, stamped.cursorCh);
       this.setCodeMirrorCursor(cm, stamped.cursorLine, ch);
       return true;
@@ -29817,8 +29830,9 @@ class TaskStatusCyclerOpenLineMixin {
       ? pending.editor
       : (typeof cm.getValue === "function" ? cm : null);
     const settlePath = storedPath || livePath;
-    if (!editor || !settlePath || !this.resolveTaskSettleApi()) return false;
     const identity = this.openLineScaffoldTaskIdentity(cm, pending.scaffold);
+    if (identity) this.beginOpenLineTaskCreationSession(pending, cm, settlePath);
+    if (!editor || !settlePath || !this.resolveTaskSettleApi()) return false;
     if (!identity) return false;
     let result;
     try {
@@ -29832,7 +29846,21 @@ class TaskStatusCyclerOpenLineMixin {
     } catch (_error) {
       return false;
     }
+    // The settle may move the task; the session follows its text.
+    this.touchReqCreationSession(cm, this.getCodeMirrorContents(cm));
     return !!(result && result.applied === true);
+  }
+
+  // An `O` task that leaves insert with a title opens its creation session:
+  // the reqs `o` writes on it next stay plain (`141a-plugin-open-line-reqs`).
+  beginOpenLineTaskCreationSession(pending, cm, path) {
+    if (!pending || !pending.scaffold || pending.scaffold.kind !== "task") return false;
+    return this.startReqCreationSession(
+      cm,
+      path || null,
+      this.getCodeMirrorContents(cm),
+      pending.scaffold.lineIndex,
+    );
   }
 
   registerOpenLineScaffoldPrune() {
@@ -29840,10 +29868,16 @@ class TaskStatusCyclerOpenLineMixin {
       return false;
     }
     this.registerEvent(
-      this.app.workspace.on("active-leaf-change", () => this.flushOpenLineScaffold("leaf")),
+      this.app.workspace.on("active-leaf-change", () => {
+        this.flushOpenLineScaffold("leaf");
+        this.endReqCreationSession("leaf");
+      }),
     );
     this.registerEvent(
-      this.app.workspace.on("file-open", () => this.flushOpenLineScaffold("file-open")),
+      this.app.workspace.on("file-open", () => {
+        this.flushOpenLineScaffold("file-open");
+        this.endReqCreationSession("file-open");
+      }),
     );
     return true;
   }
@@ -29878,17 +29912,25 @@ class TaskStatusCyclerOpenLineMixin {
       if (plan && plan.notice) new Notice(plan.notice);
       return;
     }
-    if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return;
-    if (plan.notice) new Notice(plan.notice);
-    const view = this.app && this.app.workspace
-      ? this.app.workspace.getActiveViewOfType(MarkdownView)
-      : null;
-    const path = (view && view.file && view.file.path) || null;
-    this.recordOpenLineJump(plan, path);
-    this.armOpenLineScaffold(cm, plan, path, view && view.editor, {
-      line: cursor.line,
-      ch: cursor.ch || 0,
-    });
+    // The gesture's own insert and cursor move never end a creation session;
+    // `noteOpenLineScaffoldSession` decides once the scaffold is armed.
+    this.reqCreationSessionBusy = true;
+    try {
+      if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return;
+      if (plan.notice) new Notice(plan.notice);
+      const view = this.app && this.app.workspace
+        ? this.app.workspace.getActiveViewOfType(MarkdownView)
+        : null;
+      const path = (view && view.file && view.file.path) || null;
+      this.recordOpenLineJump(plan, path);
+      this.armOpenLineScaffold(cm, plan, path, view && view.editor, {
+        line: cursor.line,
+        ch: cursor.ch || 0,
+      });
+      this.noteOpenLineScaffoldSession(cm, path);
+    } finally {
+      this.reqCreationSessionBusy = false;
+    }
     this.enterVimInsertMode(cm);
   }
 
@@ -29971,6 +30013,226 @@ class TaskStatusCyclerOpenLineMixin {
     }
     if (checking) return true;
     return this.applyOpenNoteKey(cm, view.editor || editor, plan);
+  }
+}
+// ---- src/141a-plugin-open-line-reqs.js ----
+// Requirement birth minutes on o / O scaffolds and the `- [` assist
+// (bob-cli-z1.6). A req scaffold flush gates each new req root with one
+// flush minute (`planOpenLineReqStamp`). The `O → ⌃[ → o` creation session
+// keeps the reqs written with a new task plain: it starts when an `O` task
+// scaffold settles and ends on blur, a leaf or file switch, leaving the task
+// block, any other cycler command or open-line gesture, or after
+// `OPEN_LINE_REQ_SESSION_IDLE_MS` without activity.
+class TaskStatusCyclerOpenLineReqsMixin {
+  // `api.reqInstants` (namespace v1) from bob-ledger-tools, or null.
+  getReqInstantsApi() {
+    return reqInstantsApiOf(this.app);
+  }
+
+  // Milliseconds for the creation session's idle cap; overridable in tests.
+  getReqSessionNow() {
+    return Date.now();
+  }
+
+  // Begin a creation session for the task at `ownerIndex` of `contents`,
+  // written through `cm` in `path`. Replaces any earlier session.
+  startReqCreationSession(cm, path, contents, ownerIndex) {
+    this.endReqCreationSession("restart");
+    const ownerText = openLineReqSessionOwnerText(contents, ownerIndex);
+    if (!cm || ownerText === null) return false;
+    const session = {
+      cm,
+      path: path || null,
+      ownerText,
+      range: openLineReqSessionRange(contents, ownerText, ownerIndex),
+      lastActivity: this.getReqSessionNow(),
+    };
+    session.onBlur = () => this.endReqCreationSession("blur");
+    session.onCursor = () => this.checkReqCreationSessionCursor(session);
+    if (typeof cm.on === "function") {
+      cm.on("blur", session.onBlur);
+      cm.on("cursorActivity", session.onCursor);
+    }
+    this.reqCreationSession = session;
+    return true;
+  }
+
+  endReqCreationSession(_reason) {
+    const session = this.reqCreationSession;
+    if (!session) return false;
+    this.reqCreationSession = null;
+    const cm = session.cm;
+    if (cm && typeof cm.off === "function") {
+      cm.off("blur", session.onBlur);
+      cm.off("cursorActivity", session.onCursor);
+    }
+    return true;
+  }
+
+  // The live session for `cm` / `path`, or null; an idle one ends here.
+  liveReqCreationSession(cm, path) {
+    const session = this.reqCreationSession;
+    if (!session) return null;
+    if (session.cm !== cm || (session.path && path && session.path !== path)) return null;
+    if (this.getReqSessionNow() - session.lastActivity > OPEN_LINE_REQ_SESSION_IDLE_MS) {
+      this.endReqCreationSession("idle");
+      return null;
+    }
+    return session;
+  }
+
+  // Whether a req written at `lineIndex` of `contents` belongs to the live
+  // creation session: same editor and note, within the idle cap, and owned
+  // by the session's task. A req on another task ends the session.
+  reqCreationSessionCovers(cm, path, contents, lineIndex) {
+    const session = this.liveReqCreationSession(cm, path);
+    if (!session) return false;
+    const ownerIndex = openLineOwnerTaskIndex(contents, lineIndex);
+    if (openLineReqSessionOwnerText(contents, ownerIndex) !== session.ownerText) {
+      this.endReqCreationSession("owner");
+      return false;
+    }
+    return true;
+  }
+
+  // Record creation activity and re-read the task block from `contents`.
+  touchReqCreationSession(cm, contents) {
+    const session = this.reqCreationSession;
+    if (!session || session.cm !== cm) return false;
+    session.lastActivity = this.getReqSessionNow();
+    const hint = session.range ? session.range.ownerLine : 0;
+    session.range = openLineReqSessionRange(contents, session.ownerText, hint);
+    if (!session.range) this.endReqCreationSession("owner");
+    return true;
+  }
+
+  // Leaving the task block ends the session. Typing in a pending scaffold
+  // and the cycler's own open-line writes never do.
+  checkReqCreationSessionCursor(session) {
+    if (this.reqCreationSession !== session || this.reqCreationSessionBusy) return;
+    const pending = this.openLineScaffold;
+    if (pending && pending.cm === session.cm) return;
+    const cm = session.cm;
+    const cursor = cm && typeof cm.getCursor === "function" ? cm.getCursor() : null;
+    const line = cursor && typeof cursor.line === "number" ? cursor.line : null;
+    const range = session.range;
+    if (!range || line === null || line < range.ownerLine || line > range.lastLine) {
+      this.endReqCreationSession("cursor");
+    }
+  }
+
+  // After `o` / `O` armed a scaffold: a req scaffold on the session task is
+  // a creation req; any other gesture ends the session.
+  noteOpenLineScaffoldSession(cm, path) {
+    const pending = this.openLineScaffold;
+    const scaffold = pending && pending.cm === cm ? pending.scaffold : null;
+    if (!scaffold || scaffold.kind !== "req") {
+      this.endReqCreationSession("gesture");
+      return false;
+    }
+    if (!this.reqCreationSession) return false;
+    const contents = this.getCodeMirrorContents(cm);
+    if (!this.reqCreationSessionCovers(cm, path, contents, scaffold.lineIndex)) return false;
+    scaffold.creationReq = true;
+    this.touchReqCreationSession(cm, contents);
+    return true;
+  }
+
+  // The req stamps a flushing scaffold adds on top of `base` (its note
+  // stamps, or null) for `contents` and the live `cursor`.
+  planOpenLineScaffoldReqStamp(pending, contents, cursor, base) {
+    const scaffold = pending.scaffold;
+    if (!scaffold || (scaffold.kind !== "req" && scaffold.reqs !== true)) return base;
+    const creation = scaffold.creationReq === true || scaffold.creationNote === true;
+    if (creation) this.touchReqCreationSession(pending.cm, contents);
+    const api = this.getReqInstantsApi();
+    if (!api || creation) return base;
+    const clock = typeof this.getWitnessClock === "function" ? this.getWitnessClock() : null;
+    const reqs = planOpenLineReqStamp(base ? base.updated : contents, scaffold, clock && clock.minute, {
+      gate: api.gate,
+      cursor: base ? { line: base.cursorLine, ch: base.cursorCh } : cursor,
+    });
+    return openLineMergeStampPlans(base, reqs);
+  }
+
+  openLineScaffoldOwnsView(pending, view) {
+    if (!pending || !view) return false;
+    return Boolean(
+      (pending.cm && (pending.cm.cm6 === view || pending.cm === view.cm)) ||
+        (pending.editor && pending.editor.cm === view),
+    );
+  }
+
+  // The `- [` assist expanded a req at `info.lineIndex` of `view`. Upgrade
+  // the pending o / O scaffold to gate it, or arm a req scaffold so a typed
+  // req stamps on insert-leave like an `o` req. A pending `O` task keeps the
+  // req plain (its creation session). Never prunes what the user typed.
+  handleReqTypingExpanded(view, info) {
+    if (!view || !info || !Number.isInteger(info.lineIndex)) return false;
+    if (!this.getReqInstantsApi()) return false;
+    const doc = view.state && view.state.doc;
+    if (!doc || typeof doc.toString !== "function") return false;
+    const pending = this.openLineScaffold;
+    if (this.openLineScaffoldOwnsView(pending, view)) {
+      return this.upgradeOpenLineScaffoldForReq(pending, doc.toString(), info);
+    }
+    // A scaffold left in another pane finishes before this one arms.
+    if (pending) this.flushOpenLineScaffold("assist");
+    const contents = view.state.doc.toString();
+    const cm = view.cm;
+    if (
+      !cm ||
+      typeof cm.on !== "function" ||
+      typeof cm.getLine !== "function" ||
+      typeof cm.replaceRange !== "function"
+    ) {
+      return false;
+    }
+    const markdown = this.app && this.app.workspace &&
+      typeof this.app.workspace.getActiveViewOfType === "function"
+      ? this.app.workspace.getActiveViewOfType(MarkdownView)
+      : null;
+    const editor = markdown && markdown.editor && markdown.editor.cm === view
+      ? markdown.editor
+      : null;
+    const path = editor && markdown.file ? markdown.file.path || null : null;
+    const lineText = taskReqDocument(contents).texts[info.lineIndex] || "";
+    this.armOpenLineScaffold(cm, {
+      kind: "insert",
+      scaffold: { kind: "req", lineIndex: info.lineIndex, emptyText: lineText, prune: false },
+    }, path, editor, null);
+    const armed = this.openLineScaffold;
+    if (!armed || armed.cm !== cm) return false;
+    if (this.reqCreationSessionCovers(cm, path, contents, info.lineIndex)) {
+      armed.scaffold.creationReq = true;
+      this.touchReqCreationSession(cm, contents);
+    }
+    return true;
+  }
+
+  upgradeOpenLineScaffoldForReq(pending, contents, info) {
+    const scaffold = pending.scaffold;
+    if (!scaffold || scaffold.kind === "task") return false;
+    if (scaffold.kind !== "req") scaffold.reqs = true;
+    if (info.rehomed === true || !scaffold.surroundings) {
+      // The expansion moved the line (or the scaffold kept no surroundings):
+      // the session's written lines are this req alone from here on.
+      const surroundings = openLineCaptureNoteStampSurroundings(contents, info.lineIndex);
+      if (surroundings) scaffold.surroundings = surroundings;
+      if (info.rehomed === true) {
+        scaffold.lineIndex = info.lineIndex;
+        scaffold.drawerLineIndex = null;
+        scaffold.drawerEmptyText = null;
+      }
+    }
+    if (
+      scaffold.creationReq !== true &&
+      scaffold.creationNote !== true &&
+      this.reqCreationSessionCovers(pending.cm, pending.path, contents, info.lineIndex)
+    ) {
+      scaffold.creationReq = true;
+    }
+    return true;
   }
 }
 // ---- src/142-plugin-task-settle.js ----
@@ -30067,8 +30329,14 @@ class TaskStatusCyclerTaskSettleMixin {
     return this.schedulePendingTaskSettle({ editor, path, identity });
   }
 
-  flushPendingTaskSettleBeforeCommand(editor, checking = false) {
+  // Every cycler command runs through here, so any command other than the
+  // open-line gestures (`options.keepReqSession`) ends an `O → ⌃[ → o`
+  // requirement creation session.
+  flushPendingTaskSettleBeforeCommand(editor, checking = false, options = null) {
     if (checking === true || this.taskSettleShuttingDown) return [];
+    if (!(options && options.keepReqSession) && typeof this.endReqCreationSession === "function") {
+      this.endReqCreationSession("command");
+    }
     return this.flushPendingTaskSettle({ editor });
   }
 
@@ -45619,6 +45887,15 @@ function cyclerReqTypingRehomePlan(contents, lineIndex, before, after) {
   }
 }
 
+// True when a rehome write changed more than the typed line: it moved the
+// req or scooped notes, so line-based bookkeeping must re-read the document.
+function cyclerReqTypingMovedLines(originalText, rehome) {
+  const before = String(originalText == null ? "" : originalText).split(/\r?\n/);
+  const after = String(rehome && rehome.updated != null ? rehome.updated : "").split(/\r?\n/);
+  if (!rehome || before.length !== after.length) return true;
+  return before.some((text, index) => index !== rehome.lineIndex && text !== after[index]);
+}
+
 // True when the line sits in frontmatter or a fenced code block, where the
 // assist never fires. Only evaluated after a cheap line prefilter matched.
 function cyclerReqTypingBlockedLine(text, lineIndex) {
@@ -45660,8 +45937,12 @@ function cyclerReqTypingLoadCodeMirror() {
 }
 
 // Builds the extension array from the loaded CodeMirror pieces, or returns
-// null (skip the extension silently) when any piece is missing.
-function cyclerReqTypingBuild(cm) {
+// null (skip the extension silently) when any piece is missing. After each
+// expansion, `hooks.onExpanded(view, { lineIndex, rehomed })` (optional)
+// learns the 0-based line now holding the req, and whether a rehome moved
+// lines, so the plugin can arm or upgrade a req scaffold that stamps its
+// birth minute (bob-cli-z1.6).
+function cyclerReqTypingBuild(cm, hooks) {
   if (
     !cm ||
     !cm.EditorView ||
@@ -45703,6 +45984,14 @@ function cyclerReqTypingBuild(cm) {
       before: state.doc.sliceString(line.from, from),
       after: state.doc.sliceString(to, line.to),
     };
+  };
+  const notifyExpanded = (view, lineIndex, rehomed) => {
+    if (!hooks || typeof hooks.onExpanded !== "function") return;
+    try {
+      hooks.onExpanded(view, { lineIndex, rehomed });
+    } catch (error) {
+      // The expansion already landed; a scaffold is best-effort.
+    }
   };
   const singleEmptyCaret = (state) => {
     const selection = state.selection;
@@ -45768,6 +46057,7 @@ function cyclerReqTypingBuild(cm) {
         annotations: [cm.isolateHistory.of("full")],
         userEvent: "input.type",
       });
+      notifyExpanded(view, rehome.lineIndex, cyclerReqTypingMovedLines(originalText, rehome));
       return true;
     }
     view.dispatch({
@@ -45777,6 +46067,7 @@ function cyclerReqTypingBuild(cm) {
       annotations: [cm.isolateHistory.of("full")],
       userEvent: "input.type",
     });
+    notifyExpanded(view, line.number - 1, false);
     return true;
   };
 
@@ -45831,7 +46122,9 @@ class TaskStatusCyclerReqTypingMixin {
       if (typeof this.registerEditorExtension !== "function") {
         return false;
       }
-      const extension = cyclerReqTypingBuild(cyclerReqTypingLoadCodeMirror());
+      const extension = cyclerReqTypingBuild(cyclerReqTypingLoadCodeMirror(), {
+        onExpanded: (view, info) => this.handleReqTypingExpanded(view, info),
+      });
       if (!extension) {
         return false;
       }
@@ -46480,6 +46773,7 @@ function openLineScaffoldIsEmpty(lineText, emptyText) {
 }
 
 function pruneOpenLineScaffold(contents, scaffold) {
+  if (scaffold && scaffold.prune === false) return null;
   if (
     scaffold &&
     typeof scaffold.expectedEmptyText === "string" &&
@@ -47848,6 +48142,199 @@ class TaskStatusCyclerTasksCommandInstantsMixin {
     }
   }
 }
+// ---- src/199g-open-line-req-stamp.js ----
+// Requirement birth minutes on o / O scaffolds (bob-cli-z1.6). Pure: no
+// Obsidian, no clock, no `this`. When a req scaffold flushes, each new req
+// *root* the session wrote (a req whose structural parent lies outside the
+// written lines) is gated once with the flush minute through bob-ledger-tools'
+// `reqInstants.gate` (bob-cli `docs/task-instants.md` §Requirements); its
+// children inherit it and stay plain. Without that namespace nothing is
+// stamped: a client that cannot render or validate the field never writes it.
+
+// How long an `O → ⌃[ → o` creation session may idle before new reqs stamp.
+const OPEN_LINE_REQ_SESSION_IDLE_MS = 2 * 60 * 1000;
+
+const REQ_INSTANTS_API_MEMBERS = Object.freeze(["resolve", "gate"]);
+
+// `api.reqInstants` (namespace v1) from bob-ledger-tools, or null when the
+// plugin, the namespace, or a member is missing.
+function reqInstantsApiOf(app) {
+  try {
+    const plugins = app && app.plugins;
+    const byId = plugins && plugins.plugins ? plugins.plugins["bob-ledger-tools"] : null;
+    const holder =
+      byId ||
+      (plugins && typeof plugins.getPlugin === "function"
+        ? plugins.getPlugin("bob-ledger-tools")
+        : null);
+    const namespace = holder && holder.api ? holder.api.reqInstants : null;
+    if (!namespace || !(Number(namespace.version) >= 1)) return null;
+    return REQ_INSTANTS_API_MEMBERS.every((name) => typeof namespace[name] === "function")
+      ? namespace
+      : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// The minimal one-line edit from `before` to `after` on line `lineIndex`:
+// `{ line, from, to, insert }`, or null when they are equal.
+function openLineLineChange(before, after, lineIndex) {
+  const left = String(before == null ? "" : before);
+  const right = String(after == null ? "" : after);
+  if (left === right) return null;
+  let start = 0;
+  const shared = Math.min(left.length, right.length);
+  while (start < shared && left[start] === right[start]) start += 1;
+  let end = 0;
+  while (
+    end < shared - start &&
+    left[left.length - 1 - end] === right[right.length - 1 - end]
+  ) {
+    end += 1;
+  }
+  return {
+    line: lineIndex,
+    from: start,
+    to: left.length - end,
+    insert: right.slice(start, right.length - end),
+  };
+}
+
+// A cursor before the edit keeps its character; one at or after its end
+// shifts with it; one inside lands after the insert.
+function openLineChangeCursorCh(change, ch) {
+  const at = Math.max(0, Math.floor(Number(ch) || 0));
+  if (at <= change.from) return at;
+  if (at >= change.to) return at + change.insert.length - (change.to - change.from);
+  return change.from + change.insert.length;
+}
+
+// The lines the scaffold session wrote: `[start, end)` between the armed
+// surroundings, or null when the text around them changed.
+function openLineScaffoldMiddle(texts, surroundings) {
+  if (!surroundings || !Array.isArray(surroundings.prefix) || !Array.isArray(surroundings.suffix)) {
+    return null;
+  }
+  const { prefix, suffix } = surroundings;
+  if (texts.length < prefix.length + suffix.length) return null;
+  for (let index = 0; index < prefix.length; index += 1) {
+    if (texts[index] !== prefix[index]) return null;
+  }
+  const end = texts.length - suffix.length;
+  for (let index = 0; index < suffix.length; index += 1) {
+    if (texts[end + index] !== suffix[index]) return null;
+  }
+  return prefix.length < end ? { start: prefix.length, end } : null;
+}
+
+// The new req roots a scaffold session wrote, top-down: forest rows inside
+// the written lines whose structural parent (a req, else the owner task)
+// lies outside them, with a non-empty semantic text.
+function openLineReqStampRoots(contents, middle) {
+  const inside = (index) => index >= middle.start && index < middle.end;
+  return taskReqForest(contents)
+    .filter((row) => inside(row.lineIndex))
+    .map((row) => ({
+      lineIndex: row.lineIndex,
+      parentIndex: Number.isInteger(row.parentIndex) ? row.parentIndex : row.ownerIndex,
+      text: row.text,
+    }))
+    .filter((row) => Number.isInteger(row.parentIndex) && !inside(row.parentIndex))
+    .filter((row) => taskReqTrim(taskReqKeyText(row.text)) !== "")
+    .sort((left, right) => left.lineIndex - right.lineIndex);
+}
+
+// Gate every new req root of a req scaffold session with one flush
+// `minute` (`YYYY-MM-DDTHH:MM`). `options.gate` is `reqInstants.gate`;
+// `options.inCreationSession` keeps every head plain; `options.cursor` is
+// the live cursor. Returns `{ updated, changes, cursorLine, cursorCh }` or
+// null when nothing is stamped (no gate, drifted surroundings, plain heads).
+function planOpenLineReqStamp(contents, scaffold, minute, options) {
+  const settings = options && typeof options === "object" ? options : {};
+  if (!scaffold || typeof settings.gate !== "function") return null;
+  if (settings.inCreationSession === true) return null;
+  if (typeof minute !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(minute)) return null;
+  const text = String(contents == null ? "" : contents);
+  const doc = taskReqDocument(text);
+  const middle = openLineScaffoldMiddle(doc.texts, scaffold.surroundings);
+  if (!middle) return null;
+  const next = doc.texts.slice();
+  const changes = [];
+  const cursor = settings.cursor || { line: 0, ch: 0 };
+  const cursorLine = typeof cursor.line === "number" ? cursor.line : 0;
+  let cursorCh = typeof cursor.ch === "number" ? cursor.ch : 0;
+  let current = text;
+  for (const root of openLineReqStampRoots(text, middle)) {
+    const line = next[root.lineIndex];
+    let gated;
+    try {
+      gated = settings.gate(current, root.parentIndex, line, minute, { inCreationSession: false });
+    } catch (_error) {
+      gated = line;
+    }
+    if (typeof gated !== "string" || /[\r\n]/.test(gated)) continue;
+    const change = openLineLineChange(line, gated, root.lineIndex);
+    if (!change) continue;
+    if (cursorLine === root.lineIndex) cursorCh = openLineChangeCursorCh(change, cursorCh);
+    next[root.lineIndex] = gated;
+    changes.push(change);
+    current = openLineJoin(text, next);
+  }
+  if (changes.length === 0) return null;
+  const clamped = openLineClampCursor(current, { line: cursorLine, ch: cursorCh });
+  return { updated: current, changes, cursorLine: clamped.line, cursorCh: clamped.ch };
+}
+
+// One stamp plan from a note plan and a req plan computed on its result.
+// Their edits touch different lines, so both stay line-local to the
+// original document; the req plan already carries the final cursor.
+function openLineMergeStampPlans(notes, reqs) {
+  if (!reqs) return notes || null;
+  if (!notes) return reqs;
+  return {
+    updated: reqs.updated,
+    changes: notes.changes.concat(reqs.changes).sort((left, right) => left.line - right.line),
+    cursorLine: reqs.cursorLine,
+    cursorCh: reqs.cursorCh,
+  };
+}
+
+// The owning task's line for `lineIndex` (the headline itself, or the task
+// a req, note, drawer, or managed line belongs to), or null.
+function openLineOwnerTaskIndex(contents, lineIndex) {
+  const classified = openLineClassify(contents, lineIndex);
+  return classified && classified.task && Number.isInteger(classified.task.lineIndex)
+    ? classified.task.lineIndex
+    : null;
+}
+
+// The trimmed text that names a creation session's owner task.
+function openLineReqSessionOwnerText(contents, ownerIndex) {
+  const texts = taskReqDocument(contents).texts;
+  if (!Number.isInteger(ownerIndex) || ownerIndex < 0 || ownerIndex >= texts.length) return null;
+  const owner = taskReqTrim(texts[ownerIndex]);
+  return owner === "" ? null : owner;
+}
+
+// The session task's block as 0-based `{ ownerLine, lastLine }`: the task
+// line whose trimmed text is `ownerText` (nearest `hintLine` when several
+// match) through its last block line; null when it is gone.
+function openLineReqSessionRange(contents, ownerText, hintLine) {
+  if (typeof ownerText !== "string" || ownerText === "") return null;
+  const text = String(contents == null ? "" : contents);
+  const doc = taskReqDocument(text);
+  const hint = Number.isInteger(hintLine) ? hintLine : 0;
+  let owner = null;
+  for (const task of taskReqNoteTasks(text)) {
+    if (taskReqTrim(doc.texts[task.lineIndex] || "") !== ownerText) continue;
+    if (owner === null || Math.abs(task.lineIndex - hint) < Math.abs(owner.lineIndex - hint)) {
+      owner = task;
+    }
+  }
+  if (!owner) return null;
+  return { ownerLine: owner.lineIndex, lastLine: openLineTaskLastLine(doc, owner) };
+}
 // ---- src/200-install-methods.js ----
 function installTaskStatusCyclerMixins(pluginClass, mixins) {
   const installedNames = new Set(
@@ -47881,6 +48368,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerSuccessorParkedMixin,
   TaskStatusCyclerVimMixin,
   TaskStatusCyclerOpenLineMixin,
+  TaskStatusCyclerOpenLineReqsMixin,
   TaskStatusCyclerTaskSettleMixin,
   TaskStatusCyclerCloseSettleMixin,
   TaskStatusCyclerStructureSettleMixin,
@@ -48230,6 +48718,17 @@ module.exports.helpers = {
   noteStampInBirthMinute,
   planOpenLine,
   planOpenLineNoteStamp,
+  planOpenLineReqStamp,
+  openLineReqStampRoots,
+  openLineScaffoldMiddle,
+  openLineLineChange,
+  openLineChangeCursorCh,
+  openLineMergeStampPlans,
+  openLineOwnerTaskIndex,
+  openLineReqSessionOwnerText,
+  openLineReqSessionRange,
+  reqInstantsApiOf,
+  OPEN_LINE_REQ_SESSION_IDLE_MS,
   openLineNoteOwnerLine,
   openLineCaptureNoteStampSurroundings,
   applyOpenLinePlanToLines,

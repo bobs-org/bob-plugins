@@ -91,8 +91,14 @@ class TaskStatusCyclerTaskSettleMixin {
     return this.schedulePendingTaskSettle({ editor, path, identity });
   }
 
-  flushPendingTaskSettleBeforeCommand(editor, checking = false) {
+  // Every cycler command runs through here, so any command other than the
+  // open-line gestures (`options.keepReqSession`) ends an `O → ⌃[ → o`
+  // requirement creation session.
+  flushPendingTaskSettleBeforeCommand(editor, checking = false, options = null) {
     if (checking === true || this.taskSettleShuttingDown) return [];
+    if (!(options && options.keepReqSession) && typeof this.endReqCreationSession === "function") {
+      this.endReqCreationSession("command");
+    }
     return this.flushPendingTaskSettle({ editor });
   }
 

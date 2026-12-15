@@ -95,7 +95,7 @@ class TaskStatusCyclerOpenLineMixin {
     if (!plan || !plan.scaffold) return;
     if (plan.kind !== "insert" && plan.kind !== "replace") return;
     const scaffold = Object.assign({}, plan.scaffold);
-    if (scaffold.kind === "note" && cm) {
+    if ((scaffold.kind === "note" || scaffold.kind === "req") && cm) {
       const surroundings = openLineCaptureNoteStampSurroundings(
         this.getCodeMirrorContents(cm),
         scaffold.lineIndex,
@@ -184,7 +184,7 @@ class TaskStatusCyclerOpenLineMixin {
   // `replaceRange` drops its origin and tags the edit `input.type.compose`,
   // which CodeMirror merges into the typing it follows, so one Undo would
   // take the typed note away with the stamp.
-  dispatchOpenLineNoteStamp(view, stamped) {
+  dispatchOpenLineNoteStamp(view, stamped, userEvent = "bob.noteStamp") {
     const doc = view.state.doc;
     let anchor = doc.line(stamped.cursorLine + 1).from + stamped.cursorCh;
     const changes = stamped.changes.map((change) => {
@@ -203,7 +203,7 @@ class TaskStatusCyclerOpenLineMixin {
       changes,
       selection: { anchor },
       annotations: isolateHistory ? [isolateHistory.of("full")] : [],
-      userEvent: "bob.noteStamp",
+      userEvent,
     });
   }
 
@@ -231,31 +231,41 @@ class TaskStatusCyclerOpenLineMixin {
       const next = openLinePrunedCursor(contents, pruned, liveCursor, pending.origin);
       const ch = this.getCodeMirrorLineClampedCh(cm, next.line, next.ch);
       this.setCodeMirrorCursor(cm, next.line, ch);
+      if (pending.scaffold.creationReq === true) this.touchReqCreationSession(cm, pruned);
       return true;
     }
-    if (pending.scaffold && pending.scaffold.kind === "note") {
-      const stamp = typeof this.getTaskLogStamp === "function"
-        ? this.getTaskLogStamp()
-        : "";
+    const kind = pending.scaffold ? pending.scaffold.kind : null;
+    if (kind === "note" || kind === "req" || (pending.scaffold && pending.scaffold.reqs)) {
       const liveCursor = typeof cm.getCursor === "function"
         ? cm.getCursor()
         : { line: 0, ch: 0 };
-      // The owner's birth minute gates the lead; without the ledger-tools
-      // resolver every note is stamped, as before companions existed.
-      const instantsApi = typeof this.getTaskInstantsApi === "function"
-        ? this.getTaskInstantsApi()
-        : null;
-      const stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
-        cursor: liveCursor,
-        resolveInstants: instantsApi ? instantsApi.resolve : null,
-      });
+      let stamped = null;
+      if (kind === "note") {
+        const stamp = typeof this.getTaskLogStamp === "function"
+          ? this.getTaskLogStamp()
+          : "";
+        // The owner's birth minute gates the lead; without the ledger-tools
+        // resolver every note is stamped, as before companions existed.
+        const instantsApi = typeof this.getTaskInstantsApi === "function"
+          ? this.getTaskInstantsApi()
+          : null;
+        stamped = planOpenLineNoteStamp(contents, pending.scaffold, stamp, {
+          cursor: liveCursor,
+          resolveInstants: instantsApi ? instantsApi.resolve : null,
+        });
+      }
+      // New req roots take the flush minute through `api.reqInstants`;
+      // without it (or in a creation session) they stay plain.
+      const notes = stamped;
+      stamped = this.planOpenLineScaffoldReqStamp(pending, contents, liveCursor, stamped);
       if (!stamped) return false;
+      const userEvent = stamped === notes ? "bob.noteStamp" : "bob.reqStamp";
       const view = this.openLineScaffoldView(pending, contents);
       if (view) {
-        this.dispatchOpenLineNoteStamp(view, stamped);
+        this.dispatchOpenLineNoteStamp(view, stamped, userEvent);
         return true;
       }
-      this.replaceCodeMirrorTextMinimally(cm, stamped.updated, "bob.noteStamp");
+      this.replaceCodeMirrorTextMinimally(cm, stamped.updated, userEvent);
       const ch = this.getCodeMirrorLineClampedCh(cm, stamped.cursorLine, stamped.cursorCh);
       this.setCodeMirrorCursor(cm, stamped.cursorLine, ch);
       return true;
@@ -264,8 +274,9 @@ class TaskStatusCyclerOpenLineMixin {
       ? pending.editor
       : (typeof cm.getValue === "function" ? cm : null);
     const settlePath = storedPath || livePath;
-    if (!editor || !settlePath || !this.resolveTaskSettleApi()) return false;
     const identity = this.openLineScaffoldTaskIdentity(cm, pending.scaffold);
+    if (identity) this.beginOpenLineTaskCreationSession(pending, cm, settlePath);
+    if (!editor || !settlePath || !this.resolveTaskSettleApi()) return false;
     if (!identity) return false;
     let result;
     try {
@@ -279,7 +290,21 @@ class TaskStatusCyclerOpenLineMixin {
     } catch (_error) {
       return false;
     }
+    // The settle may move the task; the session follows its text.
+    this.touchReqCreationSession(cm, this.getCodeMirrorContents(cm));
     return !!(result && result.applied === true);
+  }
+
+  // An `O` task that leaves insert with a title opens its creation session:
+  // the reqs `o` writes on it next stay plain (`141a-plugin-open-line-reqs`).
+  beginOpenLineTaskCreationSession(pending, cm, path) {
+    if (!pending || !pending.scaffold || pending.scaffold.kind !== "task") return false;
+    return this.startReqCreationSession(
+      cm,
+      path || null,
+      this.getCodeMirrorContents(cm),
+      pending.scaffold.lineIndex,
+    );
   }
 
   registerOpenLineScaffoldPrune() {
@@ -287,10 +312,16 @@ class TaskStatusCyclerOpenLineMixin {
       return false;
     }
     this.registerEvent(
-      this.app.workspace.on("active-leaf-change", () => this.flushOpenLineScaffold("leaf")),
+      this.app.workspace.on("active-leaf-change", () => {
+        this.flushOpenLineScaffold("leaf");
+        this.endReqCreationSession("leaf");
+      }),
     );
     this.registerEvent(
-      this.app.workspace.on("file-open", () => this.flushOpenLineScaffold("file-open")),
+      this.app.workspace.on("file-open", () => {
+        this.flushOpenLineScaffold("file-open");
+        this.endReqCreationSession("file-open");
+      }),
     );
     return true;
   }
@@ -325,17 +356,25 @@ class TaskStatusCyclerOpenLineMixin {
       if (plan && plan.notice) new Notice(plan.notice);
       return;
     }
-    if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return;
-    if (plan.notice) new Notice(plan.notice);
-    const view = this.app && this.app.workspace
-      ? this.app.workspace.getActiveViewOfType(MarkdownView)
-      : null;
-    const path = (view && view.file && view.file.path) || null;
-    this.recordOpenLineJump(plan, path);
-    this.armOpenLineScaffold(cm, plan, path, view && view.editor, {
-      line: cursor.line,
-      ch: cursor.ch || 0,
-    });
+    // The gesture's own insert and cursor move never end a creation session;
+    // `noteOpenLineScaffoldSession` decides once the scaffold is armed.
+    this.reqCreationSessionBusy = true;
+    try {
+      if (!this.applyOpenLinePlanToCodeMirror(cm, plan)) return;
+      if (plan.notice) new Notice(plan.notice);
+      const view = this.app && this.app.workspace
+        ? this.app.workspace.getActiveViewOfType(MarkdownView)
+        : null;
+      const path = (view && view.file && view.file.path) || null;
+      this.recordOpenLineJump(plan, path);
+      this.armOpenLineScaffold(cm, plan, path, view && view.editor, {
+        line: cursor.line,
+        ch: cursor.ch || 0,
+      });
+      this.noteOpenLineScaffoldSession(cm, path);
+    } finally {
+      this.reqCreationSessionBusy = false;
+    }
     this.enterVimInsertMode(cm);
   }
 

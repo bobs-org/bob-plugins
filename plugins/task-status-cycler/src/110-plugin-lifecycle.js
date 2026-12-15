@@ -160,6 +160,9 @@ class TaskStatusCyclerPlugin extends Plugin {
 
   onunload() {
     this.taskSettleShuttingDown = true;
+    if (typeof this.endReqCreationSession === "function") {
+      this.endReqCreationSession("unload");
+    }
     if (this.dependencyCandidateReader) {
       this.dependencyCandidateReader.unload();
       this.dependencyCandidateReader = null;

@@ -480,6 +480,11 @@ rest of the line. Vim insert mode types and deletes through the same extension;
 normal mode is untouched. Paste, templates, and programmatic edits never
 trigger it.
 
+With bob-ledger-tools, a Vim insert expansion also gives the typed
+requirement its [birth minute](#o-and-o-continuation) when you leave insert:
+it upgrades a pending `o` / `O` note scaffold, or arms a req scaffold that
+never removes what you typed. Under a pending `O` task the req stays plain.
+
 ### Drawer typing and Toggle Drawer
 
 On an empty non-checkbox bullet directly under a real `#task`, typing `*`
@@ -564,6 +569,22 @@ as its stamp. `Ctrl+]` keeps the
 lead when it adds a checkbox; `Ctrl+Shift+]` strips it when the note becomes
 a `#task` and leaves the cursor on the same character. Plain Enter, paste,
 mobile, and direct file edits are out of scope.
+
+Requirements opened with `o` / `O` on an existing task get a birth minute
+when the scaffold flushes. Each new req whose parent is the task or an older
+req gets one trailing `[created_at:: YYYY-MM-DDTHH:MM]` at the flush minute,
+before any `^anchor`, through the
+[requirement write gate](https://bobs-org.github.io/task-instants/#write-gate),
+as its own undo step. The date mark shows `+ 12:24`. Reqs nested under a new
+req stay plain. So do empty reqs, a req finished in its parent's exact birth
+minute (the parent req's field, else the task's `created_at`), reqs under a
+`[repeat::]` task, and every req without bob-ledger-tools
+(`api.reqInstants` v1).
+
+A new task's creation session keeps its first reqs plain. After `O` leaves
+insert with a typed task, reqs written on it by `o` / `O` or the `- [` assist
+stay plain until you blur, switch leaf or file, leave the task block, run
+another cycler command or open-line gesture, or idle two minutes.
 
 ### Ctrl+Shift+O notes
 

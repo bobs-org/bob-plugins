@@ -30,6 +30,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerSuccessorParkedMixin,
   TaskStatusCyclerVimMixin,
   TaskStatusCyclerOpenLineMixin,
+  TaskStatusCyclerOpenLineReqsMixin,
   TaskStatusCyclerTaskSettleMixin,
   TaskStatusCyclerCloseSettleMixin,
   TaskStatusCyclerStructureSettleMixin,

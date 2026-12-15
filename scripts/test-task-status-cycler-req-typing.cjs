@@ -200,8 +200,8 @@ function makeFakeCm() {
 
 // A string document with just enough EditorView surface for the adapter.
 // Every dispatched transaction is recorded with its resulting text.
-function makeFakeView(cm, initial, caret) {
-  const extension = cyclerReqTypingBuild(cm);
+function makeFakeView(cm, initial, caret, hooks) {
+  const extension = cyclerReqTypingBuild(cm, hooks);
   assert.ok(Array.isArray(extension) && extension.length === 3);
   const field = extension.find((entry) => entry && entry.kind === "field");
   const handler = extension.find((entry) => entry && entry.kind === "inputHandler").fn;
@@ -300,6 +300,32 @@ function makeFakeView(cm, initial, caret) {
   };
   return view;
 }
+
+test("each expansion reports the req's line so the plugin can arm a stamping scaffold", () => {
+  const seen = [];
+  const hooks = { onExpanded: (view, info) => seen.push({ text: view.text, ...info }) };
+  const plain = makeFakeView(makeFakeCm(), "- [ ] #task Ship\n\t- [", "- [ ] #task Ship\n\t- [".length, hooks);
+  assert.equal(plain.type(" "), true);
+  assert.deepEqual(seen, [{ text: "- [ ] #task Ship\n\t- [ ] ", lineIndex: 1, rehomed: false }]);
+
+  seen.length = 0;
+  const text = ["- [ ] #task Ship", "\t- loose note", "\t- **FUTURE WORK**", "\t\t- drawer note", "\t- ["].join("\n");
+  const rehome = cyclerReqTypingRehomePlan(text, 4, "\t- [", "");
+  const moved = makeFakeView(makeFakeCm(), text, text.length, hooks);
+  assert.equal(moved.type(" "), true);
+  assert.deepEqual(seen, [{ text: rehome.updated, lineIndex: rehome.lineIndex, rehomed: true }]);
+
+  // A throwing hook never undoes the expansion; no hook is fine too.
+  const throwing = makeFakeView(makeFakeCm(), "- [", 3, { onExpanded: () => { throw new Error("boom"); } });
+  assert.equal(throwing.type(" "), true);
+  assert.equal(throwing.text, "- [ ] ");
+  const absorbed = makeFakeView(makeFakeCm(), "- [", 3, hooks);
+  seen.length = 0;
+  absorbed.type(" ");
+  absorbed.type("]");
+  absorbed.type(" ");
+  assert.equal(seen.length, 1, "absorbed keys never re-report");
+});
 
 test("builds nothing when a CodeMirror piece is missing", () => {
   const cm = makeFakeCm();

@@ -635,6 +635,7 @@ function openLineScaffoldIsEmpty(lineText, emptyText) {
 }
 
 function pruneOpenLineScaffold(contents, scaffold) {
+  if (scaffold && scaffold.prune === false) return null;
   if (
     scaffold &&
     typeof scaffold.expectedEmptyText === "string" &&

@@ -30,11 +30,11 @@ class TaskStatusCyclerVimMixin {
       return this.handleVimToggleObsidianTask(cm, actionArgs);
     });
     vim.defineAction("taskStatusCyclerOpenLineBelow", (cm) => {
-      this.flushPendingTaskSettleBeforeCommand();
+      this.flushPendingTaskSettleBeforeCommand(undefined, false, { keepReqSession: true });
       return this.handleVimOpenLineBelow(cm);
     });
     vim.defineAction("taskStatusCyclerOpenLineAbove", (cm) => {
-      this.flushPendingTaskSettleBeforeCommand();
+      this.flushPendingTaskSettleBeforeCommand(undefined, false, { keepReqSession: true });
       return this.handleVimOpenLineAbove(cm);
     });
     vim.defineAction("taskStatusCyclerOpenPreviousLineLink", (cm, actionArgs) => {

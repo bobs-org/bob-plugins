@@ -94,6 +94,15 @@ function cyclerReqTypingRehomePlan(contents, lineIndex, before, after) {
   }
 }
 
+// True when a rehome write changed more than the typed line: it moved the
+// req or scooped notes, so line-based bookkeeping must re-read the document.
+function cyclerReqTypingMovedLines(originalText, rehome) {
+  const before = String(originalText == null ? "" : originalText).split(/\r?\n/);
+  const after = String(rehome && rehome.updated != null ? rehome.updated : "").split(/\r?\n/);
+  if (!rehome || before.length !== after.length) return true;
+  return before.some((text, index) => index !== rehome.lineIndex && text !== after[index]);
+}
+
 // True when the line sits in frontmatter or a fenced code block, where the
 // assist never fires. Only evaluated after a cheap line prefilter matched.
 function cyclerReqTypingBlockedLine(text, lineIndex) {
@@ -135,8 +144,12 @@ function cyclerReqTypingLoadCodeMirror() {
 }
 
 // Builds the extension array from the loaded CodeMirror pieces, or returns
-// null (skip the extension silently) when any piece is missing.
-function cyclerReqTypingBuild(cm) {
+// null (skip the extension silently) when any piece is missing. After each
+// expansion, `hooks.onExpanded(view, { lineIndex, rehomed })` (optional)
+// learns the 0-based line now holding the req, and whether a rehome moved
+// lines, so the plugin can arm or upgrade a req scaffold that stamps its
+// birth minute (bob-cli-z1.6).
+function cyclerReqTypingBuild(cm, hooks) {
   if (
     !cm ||
     !cm.EditorView ||
@@ -178,6 +191,14 @@ function cyclerReqTypingBuild(cm) {
       before: state.doc.sliceString(line.from, from),
       after: state.doc.sliceString(to, line.to),
     };
+  };
+  const notifyExpanded = (view, lineIndex, rehomed) => {
+    if (!hooks || typeof hooks.onExpanded !== "function") return;
+    try {
+      hooks.onExpanded(view, { lineIndex, rehomed });
+    } catch (error) {
+      // The expansion already landed; a scaffold is best-effort.
+    }
   };
   const singleEmptyCaret = (state) => {
     const selection = state.selection;
@@ -243,6 +264,7 @@ function cyclerReqTypingBuild(cm) {
         annotations: [cm.isolateHistory.of("full")],
         userEvent: "input.type",
       });
+      notifyExpanded(view, rehome.lineIndex, cyclerReqTypingMovedLines(originalText, rehome));
       return true;
     }
     view.dispatch({
@@ -252,6 +274,7 @@ function cyclerReqTypingBuild(cm) {
       annotations: [cm.isolateHistory.of("full")],
       userEvent: "input.type",
     });
+    notifyExpanded(view, line.number - 1, false);
     return true;
   };
 
@@ -306,7 +329,9 @@ class TaskStatusCyclerReqTypingMixin {
       if (typeof this.registerEditorExtension !== "function") {
         return false;
       }
-      const extension = cyclerReqTypingBuild(cyclerReqTypingLoadCodeMirror());
+      const extension = cyclerReqTypingBuild(cyclerReqTypingLoadCodeMirror(), {
+        onExpanded: (view, info) => this.handleReqTypingExpanded(view, info),
+      });
       if (!extension) {
         return false;
       }

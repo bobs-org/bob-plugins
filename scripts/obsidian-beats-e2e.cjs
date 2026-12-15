@@ -65,7 +65,13 @@ function fixtureNotes() {
     "      values: {seed: Seed, to_write: To write, placed: Placed, later: Later, cut: Cut}",
     "    claim: {required: true}",
     "    section:",
-    "      values: {intro: Intro, memory: Memory, runs: Runs}",
+    // Block style, as live albums write it: Align's Undo restores these bytes
+    // exactly. An inline map is reshaped by choice.add and not restored by its
+    // inverse (bob-cli-y0).
+    "      values:",
+    "        intro: Intro",
+    "        memory: Memory",
+    "        runs: Runs",
     "    role: {values: {anchor: Anchor, fold: Fold}}",
     "    host: {values: link}",
     "    placement: {}",
@@ -91,6 +97,11 @@ function fixtureNotes() {
     "## 3. Runs",
     "",
     "The final section hosts a second anchor.",
+    "",
+    // Post-only: the album has no section for it until Align adds one.
+    "## 4. Gates",
+    "",
+    "Who gets in.",
     "",
   ].join("\n");
   const notes = {
@@ -136,6 +147,7 @@ function selfTest() {
   assert.ok(notes["z/audits.md"].includes('host: "[[z/webs]]"'));
   assert.ok(notes["z/idea.md"].includes("status: seed"));
   assert.ok(notes["post.md"].includes("## 2. Memory"));
+  assert.ok(notes["post.md"].includes("## 4. Gates") && !notes["z.md"].includes("gates"), "Gates is a post-only heading");
   process.stdout.write("PASS beats e2e fixture\n");
 }
 
@@ -1016,7 +1028,8 @@ async function run(args) {
         return state.found ? state : null;
       }, "the album's prose strip in " + mode);
       check("album-prose-strip-links-the-post-" + mode, strip.internal && strip.href === "post.md"
-        && /^📝 Feeds .+ · \d+\/\d+ placed$/.test(strip.stripText) && strip.stripBeforeSchema
+        // A bob with prose_align_v1 ends the strip with Align (`⇄ Align N`).
+        && /^📝 Feeds .+ · \d+\/\d+ placed( · ⇄ Align( \d+)?)?$/.test(strip.stripText) && strip.stripBeforeSchema
         && strip.linkVisible && strip.badgeVisible, strip);
       if (mode === "live") {
         for (const theme of ["light", "dark"]) {
@@ -1097,6 +1110,64 @@ async function run(args) {
       await waitForFields(vaultDir, { [target]: { status: "to_write" } }, "Undo from the merged Outline");
       check("merged-outline-places-and-undoes-a-beat", readField(vaultDir, target, "status") === "to_write", { target });
       await click(client, '.bob-cabinet-head[data-cabinet-head-kind="outline"] .bob-cabinet-toggle');
+
+      // Align sheet (bob-cli-y7 align-sheet): the post-only "4. Gates" heading
+      // becomes an album section on Enter, u puts the album's bytes back, and
+      // the post never changes.
+      const albumFile = path.join(vaultDir, "z.md");
+      const albumBefore = fs.readFileSync(albumFile, "utf8");
+      const postBeforeAlign = frontmatterHash(postFile);
+      check("align-outline-command-registered", await client.evaluate(
+        "Boolean(app.commands.commands['bob-ledger-tools:align-outline'])"), null);
+      const chip = await waitForNodeAsync(async () => client.evaluate(`(() => {
+        const node = app.workspace.activeLeaf.view.containerEl.querySelector('.bob-cabinet-head[data-cabinet-head-kind="outline"] .bob-cabinet-trail .bob-outline-align-chip');
+        const trail = node?.parentNode ? Array.from(node.parentNode.children).map((child) => child.className) : [];
+        return node ? { text: node.textContent, trail } : null;
+      })()`), "the Outline header's Align chip");
+      check("align-chip-follows-the-album-link", chip.text === "⇄ Align 1"
+        && chip.trail.findIndex((name) => name.includes("bob-cabinet-album-link")) === chip.trail.findIndex((name) => name.includes("bob-outline-align-chip")) - 1, chip);
+      await click(client, '.bob-cabinet-head[data-cabinet-head-kind="outline"] .bob-outline-align-chip');
+      const alignState = `(() => {
+        const modal = app.plugins.plugins['bob-ledger-tools']?.alignSheetModal;
+        const text = (selector) => modal?.contentEl?.querySelector(selector)?.textContent?.replace(/\\s+/g, ' ').trim() || '';
+        return {
+          open: Boolean(modal) && modal.closed !== true, busy: modal?.busy || '', layer: modal?.layer || null,
+          rows: Array.from(modal?.contentEl?.querySelectorAll('[data-align-item]') || []).map((row) => row.dataset.alignItem + ':' + row.dataset.alignKind + ':' + row.dataset.alignAction),
+          notice: text('.bob-align-sheet-notice'), refusal: text('.bob-align-sheet-refusal'), empty: text('.bob-align-sheet-empty'),
+          status: text('.bob-align-sheet-status'), undo: Boolean(modal?.undo),
+        };
+      })()`;
+      const opened = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(alignState);
+        return state?.open && state.rows.length ? state : null;
+      }, "the Align sheet", 30_000);
+      check("align-sheet-offers-the-post-only-heading", opened.rows.length === 1 && /^h\d+:heading:add$/.test(opened.rows[0])
+        && /1 change to write/.test(opened.status), opened);
+      for (const theme of ["light", "dark"]) {
+        await shared.setTheme(client, theme);
+        report.screenshots.push(await captureBeats(client, outDir, "align-sheet-" + theme, 1440, theme, "Align sheet with a post-only heading"));
+      }
+      await shared.setTheme(client, "light");
+      await key(client, "Enter");
+      const written = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(alignState);
+        return state?.notice && !state.busy ? state : null;
+      }, "the Align write", 60_000);
+      const albumAligned = fs.readFileSync(albumFile, "utf8");
+      check("align-adds-a-section-for-the-post-only-heading", /Wrote 1 change/.test(written.notice) && written.undo
+        && /\n\s+gates:/.test(albumAligned) && /Gates/.test(albumAligned) && !written.refusal, { written, albumAligned });
+      check("align-leaves-the-sheet-agreeing", written.rows.length === 0 && /agree/.test(written.empty), written);
+      check("align-never-writes-the-post", frontmatterHash(postFile) === postBeforeAlign, { postBeforeAlign });
+      await key(client, "u");
+      await waitForNode(() => fs.readFileSync(albumFile, "utf8") === albumBefore, "Undo restores the album's bytes", 60_000);
+      const undone = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(alignState);
+        return state && !state.busy && /Undone/.test(state.notice) ? state : null;
+      }, "the Align undo notice", 30_000);
+      check("align-undo-restores-album-bytes-exactly", fs.readFileSync(albumFile, "utf8") === albumBefore && !undone.undo, undone);
+      check("align-undo-never-writes-the-post", frontmatterHash(postFile) === postBeforeAlign, { postBeforeAlign });
+      await key(client, "Escape");
+      await waitForNodeAsync(async () => !(await client.evaluate(alignState))?.open, "the Align sheet closes on Esc");
     }
 
     const finalPlanRun = runBob(bob, ["prose", "cues", "post", "-f", "json"], vaultDir, profileDir);

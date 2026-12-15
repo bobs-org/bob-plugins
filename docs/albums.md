@@ -477,7 +477,10 @@ link back to the post: click opens it, `Ctrl`/`Cmd`-click or a middle click
 opens a new tab, and hovering previews it. The post's Outline header links to
 this album the same way, so one click goes each way. A held binding reads
 `⚠ held` in place of the count, and links the note when bob still knows its
-path. The strip reads the cached report, so painting never runs bob.
+path. When bob reports `prose_align_v1`, the strip ends in **⇄ Align**, with a
+count when bob has edits that would line the album's sections up with the
+post's headings. It opens the [Align sheet](align-sheet.md). The strip reads
+the cached report, so painting never runs bob.
 
 **Locks.** While an album is bound, its beats need these keys, so each wears a
 🔒 that names the note:

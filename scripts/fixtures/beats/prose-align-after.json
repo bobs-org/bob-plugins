@@ -1,0 +1,24 @@
+{
+  "album": {
+    "emoji": null,
+    "path": "z.md",
+    "stem": "z",
+    "title": "Zettel"
+  },
+  "command": "prose.align",
+  "disclosures": [],
+  "error": null,
+  "expect": "sha256:a181adcaa432b95f4d3e4ca8a0859123ebf36ee2a984c975e78825ebdb399a3a",
+  "items": [],
+  "note": {
+    "path": "post.md",
+    "title": "Why I Built It"
+  },
+  "ok": true,
+  "ops": [],
+  "pending": 0,
+  "schema_version": 1,
+  "section": null,
+  "state": "aligned",
+  "update": null
+}

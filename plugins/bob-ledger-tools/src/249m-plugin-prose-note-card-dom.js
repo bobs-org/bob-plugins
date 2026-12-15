@@ -150,6 +150,10 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     const stamp = proseNoteCardOutlineStampEl(doc, merged?.updating
       ? { text: "updating…", title: "The post changed since bob last read it; these rows settle after the next save." }
       : options.held || null);
+    // `⇄ Align N` after the album link, only when N Align items would write.
+    const alignChip = merged && typeof proseOutlineAlignChipEl === "function"
+      ? proseOutlineAlignChipEl(doc, { pending: merged.pending, className: "bob-outline-align-chip", onAlign: options.onAlign })
+      : null;
     const fold = typeof propertyCardBuildFoldRow === "function"
       ? propertyCardBuildFoldRow(doc, {
         kind: PROSE_NOTE_CARD_HOST_KIND,
@@ -159,7 +163,7 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
         attention: merged && typeof beatsAttentionChip === "function" ? beatsAttentionChip(merged.plan) : null,
         open: options.expanded === true,
         keyLive: options.keyLive === true,
-        extras: [albumLink, stamp].filter(Boolean),
+        extras: [albumLink, alignChip, stamp].filter(Boolean),
         tooltip: "Toggle the Prose outline (--)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })

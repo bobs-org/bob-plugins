@@ -16041,6 +16041,29 @@ a.bob-track-outline-row:focus-visible {
 .bob-outline-merged[data-updating] .bob-outline-entries { opacity: 0.8; }
 .bob-outline-stamp { flex: none; color: var(--text-faint); font-size: 0.85em; white-space: nowrap; }
 .bob-outline-stamp[data-outline-stamp="held"] { color: var(--text-warning); }
+/* `⇄ Align N`: a quiet trail chip that opens the Align sheet (gB). Info, never a warning hue. */
+.bob-align-chip {
+  flex: none;
+  margin: 0;
+  padding: 0 0.45em;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-muted)) 12%, transparent);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  height: auto;
+}
+.bob-align-chip:is(:hover, :focus-visible) {
+  color: var(--text-normal);
+  background: color-mix(in srgb, var(--bob-property-card-accent, var(--text-muted)) 22%, transparent);
+}
+.bob-align-chip:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.bob-album-prose-strip .bob-album-prose-strip-align { font-size: inherit; }
 .bob-prose-note-card-findings-title { margin: 0.6em 0 0.2em; font-size: var(--font-ui-small, 12px); }
 .bob-prose-note-card-findings { display: grid; gap: 0.12em; }
 .bob-prose-note-card-finding {
@@ -16438,6 +16461,50 @@ span.bob-beats-section-name { color: var(--text-muted); }
 }
 .bob-beats-sheet-help-does { padding: 0.2em 0; }
 .bob-beats-sheet .bob-beat[data-focused] { outline: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, transparent); }
+/* Align sheet: one row per bob prose align item, its chosen action on the right. */
+.bob-align-rows { margin: 0; padding: 0; list-style: none; }
+.bob-align-row {
+  margin: 0;
+  padding: 0.3em 0.45em;
+  border-radius: var(--radius-s);
+}
+.bob-align-row[data-focused] { outline: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, transparent); background: var(--background-secondary); }
+.bob-align-row-line { display: flex; align-items: baseline; gap: 0.5em; min-width: 0; }
+.bob-align-row-sign { flex: none; width: 1ch; color: var(--text-muted); font-family: var(--font-monospace); text-align: center; }
+.bob-align-row-kind { flex: none; color: var(--text-faint); font-size: 0.85em; white-space: nowrap; }
+.bob-align-row-summary { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.bob-align-row[data-writes="false"] .bob-align-row-summary { color: var(--text-muted); }
+.bob-align-row-action {
+  flex: none;
+  margin: 0;
+  padding: 0 0.5em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.85em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  height: auto;
+}
+.bob-align-row[data-changed] .bob-align-row-action { border-color: var(--interactive-accent); color: var(--text-normal); }
+.bob-align-row-action:disabled { opacity: 0.5; cursor: default; }
+.bob-align-row-detail { margin-inline-start: 1.5ch; padding-inline-start: 0.5em; color: var(--text-faint); font-size: 0.85em; overflow-wrap: anywhere; }
+.bob-align-sheet-divider { margin: 0.6em 0.45em 0.2em; color: var(--text-faint); font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.04em; }
+.bob-align-sheet-empty { margin: 0.6em 0.45em; color: var(--text-muted); }
+.bob-align-disclosures { margin: 0.6em 0 0; padding: 0 0.45em; list-style: none; color: var(--text-muted); font-size: 0.9em; }
+.bob-align-disclosure-fix { color: var(--text-faint); }
+.bob-align-sheet-refusal,
+.bob-align-sheet-notice { margin: 0; overflow-wrap: anywhere; }
+.bob-align-sheet-refusal { color: var(--text-warning); }
+.bob-align-sheet-notice { color: var(--text-muted); }
+.bob-align-sheet-status[data-align-status="busy"] { color: var(--text-faint); }
+@media (forced-colors: active) {
+  .bob-align-row[data-focused] { outline-color: Highlight; }
+  .bob-align-row[data-changed] .bob-align-row-action { border-color: Highlight; }
+}
 .bob-record-card-managed-beats {
   margin-inline-start: 0.5em;
   padding: 0;

@@ -345,6 +345,7 @@ class BobLedgerToolsProseNoteCardMixin {
       album: proseAlbumLinkModel(plan),
       onOpenAlbum: (path, event) => { void this.homeCardOpenPath?.(path, sourcePath, event); },
       onHoverAlbum: (event, node, path) => propertyCardFootAdapterHoverLink(this, event, node, path, sourcePath),
+      onAlign: () => { void this.openAlignSheet?.({ path: sourcePath }); },
       onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),

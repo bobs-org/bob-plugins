@@ -150,7 +150,7 @@ empty query shows RECENT runs, FOR THIS NOTE rows filled from the active note
 rows for an http(s) URL, and one section per catalog section plus surface rows
 that run existing Obsidian commands (daily note, task types manager, stats, tasks,
 relation labels, reading board, card-properties drawer, album schema editing,
-Open beats, record editing, prose-note formatting and section numbers, plus prose section
+Open beats, Align outline, record editing, prose-note formatting and section numbers, plus prose section
 extraction and inline). RECENT rows show the
 command without the bob path; Enter reruns it under the command's preview or
 confirm guard, Ctrl+Enter reruns it now, and a recorded preview reruns as a

@@ -177,6 +177,9 @@ class BobLedgerToolsAlbumHeaderMixin {
         toggleSchema: (next) => this.albumHeaderSetExpanded(sourcePath, next, problems),
         openSchemaCard: (item) => (typeof this.openAlbumSchemaEntry === "function" ? this.openAlbumSchemaEntry({ filePath: sourcePath }) : this.openAlbumSchemaCard?.(item, sourcePath)),
         jumpYaml: (line) => { void this.albumHeaderJumpYaml(sourcePath, line); },
+        alignOutline: typeof this.openAlignSheet === "function"
+          ? () => { void this.openAlignSheet({ path: sourcePath }); }
+          : null,
       },
       state,
     };

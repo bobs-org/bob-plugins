@@ -79,6 +79,36 @@ function proseNoteCardAlbumLinkEl(doc, album, options = {}) {
   });
 }
 
+// `⇄ Align N`: N Align items would write by default. It opens the Align
+// sheet, and a click never toggles the cabinet head behind it. On the Album
+// Card strip it shows with no count too, because Align is that strip's way to
+// line the album up with the post.
+function proseOutlineAlignChipEl(doc, spec = {}) {
+  try {
+    const pending = Number.isInteger(spec.pending) && spec.pending > 0 ? spec.pending : 0;
+    if (!doc || typeof doc.createElement !== "function" || typeof spec.onAlign !== "function") return null;
+    if (!pending && spec.always !== true) return null;
+    const button = doc.createElement("button");
+    button.setAttribute("type", "button");
+    button.setAttribute("class", ["bob-align-chip", spec.className || ""].filter(Boolean).join(" "));
+    button.setAttribute("data-align-chip", String(pending));
+    const label = pending
+      ? `Align outline: ${pending === 1 ? "1 album change lines" : `${pending} album changes line`} the sections up with the headings`
+      : "Align outline: line the album's sections up with the post's headings";
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", `${label} (gB)`);
+    proseAlbumLinkText(doc, button, pending ? `⇄ Align ${pending}` : "⇄ Align");
+    button.addEventListener?.("click", (event) => {
+      try { event?.preventDefault?.(); } catch (_) {}
+      try { event?.stopPropagation?.(); } catch (_) {}
+      try { spec.onAlign(event); } catch (_) {}
+    });
+    return button;
+  } catch (_) {
+    return null;
+  }
+}
+
 // The Album Card strip: `📝 Feeds <note> · 5/71 placed`, or `⚠ held`
 // while bob holds the binding. Null when the album feeds no note.
 function proseAlbumStripModel(prose) {
@@ -92,6 +122,8 @@ function proseAlbumStripModel(prose) {
     title,
     ready,
     progress: counted ? (prose.active > 0 ? `${prose.placed}/${prose.active} placed` : "no beats yet") : "",
+    // null when bob has no `bob prose align`.
+    alignPending: ready && Number.isInteger(prose.alignPending) ? prose.alignPending : null,
   };
 }
 
@@ -139,6 +171,17 @@ function proseAlbumStripEl(doc, prose, handlers = {}) {
         : "Bob can't use this binding yet.");
       proseAlbumLinkText(doc, held, "⚠ held");
       strip.appendChild(held);
+    }
+    const align = model.alignPending === null ? null : proseOutlineAlignChipEl(doc, {
+      pending: model.alignPending,
+      always: true,
+      className: "bob-album-prose-strip-align",
+      onAlign: handlers.alignOutline,
+    });
+    if (align) {
+      proseAlbumLinkText(doc, strip, " · ");
+      align.setAttribute("data-album-header-focus", "prose-align");
+      strip.appendChild(align);
     }
     return strip;
   } catch (_) {

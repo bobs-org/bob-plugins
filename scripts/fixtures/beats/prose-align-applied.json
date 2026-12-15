@@ -1,0 +1,271 @@
+{
+  "album": {
+    "emoji": null,
+    "path": "z.md",
+    "stem": "z",
+    "title": "Zettel"
+  },
+  "command": "prose.align",
+  "disclosures": [],
+  "error": null,
+  "expect": "sha256:7196bf739d22f847df52edd92b1f0c28efaaf59b233c35e1249fe47e8f3b2f1e",
+  "items": [
+    {
+      "action": "add",
+      "actions": [
+        "add",
+        "skip",
+        "map:c:future",
+        "relabel:c:future"
+      ],
+      "default": "add",
+      "depth": 0,
+      "description": "The timing.",
+      "heading": {
+        "level": 2,
+        "line": 12,
+        "text": "2. Why now?"
+      },
+      "id": "h12",
+      "key": "why_now",
+      "kind": "heading",
+      "parent": null,
+      "position": 2,
+      "summary": "add “Why now?” at the top level as a new section",
+      "writes": true
+    },
+    {
+      "action": "add",
+      "actions": [
+        "add",
+        "skip",
+        "map:c:future",
+        "relabel:c:future"
+      ],
+      "default": "add",
+      "depth": 1,
+      "description": null,
+      "heading": {
+        "level": 3,
+        "line": 20,
+        "text": "3.2 Gates"
+      },
+      "id": "h20",
+      "key": "gates",
+      "kind": "heading",
+      "parent": "parts",
+      "position": 1,
+      "summary": "add “Gates” under “🧩 The Parts” as a new section",
+      "writes": true
+    },
+    {
+      "action": "relabel",
+      "actions": [
+        "relabel",
+        "map",
+        "split"
+      ],
+      "choice": {
+        "label": "🔮 Future Work",
+        "value": "future"
+      },
+      "default": "relabel",
+      "depth": 0,
+      "description": null,
+      "heading": {
+        "level": 2,
+        "line": 22,
+        "text": "4. Plans ahead"
+      },
+      "id": "p:future",
+      "key": "plans_ahead",
+      "kind": "rename_pair",
+      "parent": null,
+      "summary": "rename “🔮 Future Work” to “Plans ahead” to match the heading on line 22",
+      "writes": true
+    },
+    {
+      "action": "clean",
+      "actions": [
+        "clean",
+        "leave"
+      ],
+      "choice": {
+        "label": "🏁 Conclusion",
+        "value": "close"
+      },
+      "default": "clean",
+      "id": "x:close",
+      "kind": "exception",
+      "summary": "drop prose.sections.close: it repeats the label of “🏁 Conclusion”",
+      "writes": true
+    }
+  ],
+  "note": {
+    "path": "post.md",
+    "title": "Why I Built It"
+  },
+  "ok": true,
+  "ops": [
+    {
+      "field": "section",
+      "op": "choice.set",
+      "set": {
+        "emoji": "🔮",
+        "label": "Plans ahead"
+      },
+      "value": "future"
+    },
+    {
+      "description": "The timing.",
+      "field": "section",
+      "label": "Why now?",
+      "op": "choice.add",
+      "position": 2
+    },
+    {
+      "description": null,
+      "field": "section",
+      "label": "Gates",
+      "op": "choice.add",
+      "parent": "parts",
+      "position": 5
+    },
+    {
+      "note": "[[post]]",
+      "op": "prose.set",
+      "sections": {
+        "intro": "preamble"
+      }
+    }
+  ],
+  "pending": 4,
+  "schema_version": 1,
+  "section": null,
+  "state": "applied",
+  "update": {
+    "after_fingerprint": "sha256:f8585a1d8b6343c91e624b06c7682c89a7bffa340b2b915eb9b37881a13386ee",
+    "before_fingerprint": "sha256:afca1b294c32d9a20d9aaae7d623b4834eef25f00049f3542e188fae021da01e",
+    "changed": true,
+    "changes": [
+      {
+        "action": "update",
+        "path": "z.md"
+      }
+    ],
+    "command": "update",
+    "commit": {
+      "sha": "610dd12bb2d25730bf3c8dbda258e100fe39fc99",
+      "subject": "albums: update z.md (4 ops (choice.set section/future +3))"
+    },
+    "consequence": "set choice \"future\" on \"section\": label to \"🔮 Plans ahead\"; add choice \"why_now\" to \"section\" at 2 · 0 records use it; add choice \"gates\" to \"section\" at 5 · 0 records use it; update the binding to [[post]] · 2 records scanned",
+    "derived_keys": [
+      null,
+      "why_now",
+      "gates",
+      null
+    ],
+    "dry_run": false,
+    "error": null,
+    "group_after": "status",
+    "group_before": "status",
+    "inverse_ops": [
+      {
+        "note": "[[post]]",
+        "op": "prose.set",
+        "restore": {
+          "spans": [
+            {
+              "expected": "prose:\n  note: \"[[post]]\"\n  sections:\n    intro: preamble\n",
+              "key_path": "prose",
+              "prior": "prose:\n  note: \"[[post]]\"\n  sections:\n    intro: preamble\n    close: Conclusion\n"
+            }
+          ]
+        },
+        "restore_absent": [],
+        "section_field": "section",
+        "sections": {
+          "close": "Conclusion",
+          "intro": "preamble"
+        }
+      },
+      {
+        "field": "section",
+        "op": "choice.remove",
+        "value": "gates"
+      },
+      {
+        "field": "section",
+        "op": "choice.remove",
+        "value": "why_now"
+      },
+      {
+        "field": "section",
+        "op": "choice.set",
+        "restore": {
+          "spans": [
+            {
+              "expected": "        future: 🔮 Plans ahead\n",
+              "key_path": "record.fields.section.values.future",
+              "prior": "        future: 🔮 Future Work\n"
+            }
+          ]
+        },
+        "set": {
+          "emoji": "🔮",
+          "label": "Future Work"
+        },
+        "value": "future"
+      }
+    ],
+    "ok": true,
+    "path": "z.md",
+    "per_op": [
+      {
+        "count": null,
+        "derived_key": null,
+        "filled": null,
+        "index": 0,
+        "newly_invalid": 0,
+        "op": "choice.set",
+        "summary": "set choice \"future\" on \"section\": label to \"🔮 Plans ahead\""
+      },
+      {
+        "count": 0,
+        "derived_key": "why_now",
+        "filled": null,
+        "index": 1,
+        "newly_invalid": 0,
+        "op": "choice.add",
+        "summary": "add choice \"why_now\" to \"section\" at 2 · 0 records use it"
+      },
+      {
+        "count": 0,
+        "derived_key": "gates",
+        "filled": null,
+        "index": 2,
+        "newly_invalid": 0,
+        "op": "choice.add",
+        "summary": "add choice \"gates\" to \"section\" at 5 · 0 records use it"
+      },
+      {
+        "count": null,
+        "derived_key": null,
+        "filled": null,
+        "index": 3,
+        "newly_invalid": 0,
+        "op": "prose.set",
+        "scaffolded": [],
+        "summary": "update the binding to [[post]]"
+      }
+    ],
+    "schema_version": 1,
+    "stem": "z",
+    "sync": {
+      "post": "ok",
+      "pre": "ok"
+    },
+    "tracks": null,
+    "warnings": []
+  }
+}

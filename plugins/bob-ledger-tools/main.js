@@ -48257,7 +48257,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupWorkspaceScrollGuard();
     this.setupNotebookData(); this.setupAlbumData(); this.setupProjectsData(); this.setupAreasData(); this.setupBankData(); this.setupBankActions(); this.setupBankWalk();
     this.setupBankCards(); this.setupBankBadge(); this.setupBankMarks(); this.setupBankSetup(); this.setupBankSetupCard(); this.setupSchemaDoubleEquals?.();
-    this.setupNotebookCatalog(); this.setupAlbumCatalog(); this.setupProjectsCatalog(); this.setupAreasCatalog(); this.setupAlbumRecords(); this.setupNotebookHeader(); this.setupAlbumHeader(); this.setupHomeCard(); this.setupProseNoteCard?.(); this.setupRecordSheet?.(); this.setupIntentionCard?.(); this.setupIntentionUpdate?.(); this.setupIntentionCardEditor?.(); this.setupIntentionCardNavigation?.(); this.setupRecordUpdate?.(); this.setupPropertyUpdate?.(); this.setupRecordCard?.(); this.setupBeatsSheet?.(); this.setupSnapshotSheet?.(); this.setupPropertyEditorEntrypoints?.(); this.setupPropertyEditorSettingsEntrypoints?.(); this.setupPropertyCapabilityRouting?.(); this.setupSubscriptionSurfaces(); this.setupAlbumSchemaEntrypoints?.(); this.setupAlbumYamlExcursion?.(); this.setupRefYamlReparentOffer?.();
+    this.setupNotebookCatalog(); this.setupAlbumCatalog(); this.setupProjectsCatalog(); this.setupAreasCatalog(); this.setupAlbumRecords(); this.setupNotebookHeader(); this.setupAlbumHeader(); this.setupHomeCard(); this.setupProseNoteCard?.(); this.setupRecordSheet?.(); this.setupIntentionCard?.(); this.setupIntentionUpdate?.(); this.setupIntentionCardEditor?.(); this.setupIntentionCardNavigation?.(); this.setupRecordUpdate?.(); this.setupPropertyUpdate?.(); this.setupRecordCard?.(); this.setupBeatsSheet?.(); this.setupAlignSheet?.(); this.setupSnapshotSheet?.(); this.setupPropertyEditorEntrypoints?.(); this.setupPropertyEditorSettingsEntrypoints?.(); this.setupPropertyCapabilityRouting?.(); this.setupSubscriptionSurfaces(); this.setupAlbumSchemaEntrypoints?.(); this.setupAlbumYamlExcursion?.(); this.setupRefYamlReparentOffer?.();
     this.setupCabinetHostCatalogs?.();
     this.setupCabinetProse?.();
     this.setupCabinetLinks?.();
@@ -48488,7 +48488,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       // Reading Board data teardown is best-effort.
     }
     try { this.teardownRefLibraryReport?.(); } catch (error) {}
-    try { this.teardownSnapshotSheet?.(); this.teardownBeatsSheet?.(); this.teardownRecordCard?.(); this.teardownRefReparentPicker?.(); this.teardownRefYamlReparentOffer?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
+    try { this.teardownSnapshotSheet?.(); this.teardownBeatsSheet?.(); this.teardownAlignSheet?.(); this.teardownRecordCard?.(); this.teardownRefReparentPicker?.(); this.teardownRefYamlReparentOffer?.(); this.teardownPropertyEditorEntrypoints?.(); this.teardownPropertyEditorSettingsEntrypoints?.(); this.teardownRecordUpdate?.(); this.teardownPropertyCapabilityRouting?.(); this.teardownRefReparent?.(); this.teardownPropertyUpdate?.(); this.teardownRecordSheet?.(); this.teardownIntentionCardNavigation?.(); this.teardownIntentionCardEditor?.(); this.teardownIntentionUpdate?.(); this.teardownIntentionCard?.(); this.teardownSubscriptionSurfaces(); this.teardownNotebookCard?.(); this.teardownRootCard?.(); this.teardownRefNoteCard?.(); this.teardownTrackCard?.(); this.teardownProseNoteCard?.(); this.teardownHomeCard(); this.teardownAlbumHeader(); this.teardownNotebookHeader(); this.teardownAlbumYamlExcursion?.(); this.teardownAlbumSchemaEntrypoints?.(); } catch (error) {}
     try { propertyCardAdoptReleaseAll(); } catch (_) {}
     try { propertyCardTitleSlotReleaseAll(); } catch (_) {}
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
@@ -96902,7 +96902,11 @@ class BobLedgerToolsAlbumUpdateMixin {
       }
       let outcome;
       try {
-        outcome = await this.albumSpawnUpdate(stem, envelopeText, { ...opts, dryRun: false });
+        // A caller whose writer is another bob command (Align's `bob prose
+        // align -w`) passes `spawn`; it still takes this writer's turn.
+        outcome = typeof opts.spawn === "function"
+          ? await opts.spawn()
+          : await this.albumSpawnUpdate(stem, envelopeText, { ...opts, dryRun: false });
       } catch (error) {
         outcome = {
           ok: false,
@@ -139586,6 +139590,10 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     const stamp = proseNoteCardOutlineStampEl(doc, merged?.updating
       ? { text: "updating…", title: "The post changed since bob last read it; these rows settle after the next save." }
       : options.held || null);
+    // `⇄ Align N` after the album link, only when N Align items would write.
+    const alignChip = merged && typeof proseOutlineAlignChipEl === "function"
+      ? proseOutlineAlignChipEl(doc, { pending: merged.pending, className: "bob-outline-align-chip", onAlign: options.onAlign })
+      : null;
     const fold = typeof propertyCardBuildFoldRow === "function"
       ? propertyCardBuildFoldRow(doc, {
         kind: PROSE_NOTE_CARD_HOST_KIND,
@@ -139595,7 +139603,7 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
         attention: merged && typeof beatsAttentionChip === "function" ? beatsAttentionChip(merged.plan) : null,
         open: options.expanded === true,
         keyLive: options.keyLive === true,
-        extras: [albumLink, stamp].filter(Boolean),
+        extras: [albumLink, alignChip, stamp].filter(Boolean),
         tooltip: "Toggle the Prose outline (--)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })
@@ -139960,6 +139968,7 @@ class BobLedgerToolsProseNoteCardMixin {
       album: proseAlbumLinkModel(plan),
       onOpenAlbum: (path, event) => { void this.homeCardOpenPath?.(path, sourcePath, event); },
       onHoverAlbum: (event, node, path) => propertyCardFootAdapterHoverLink(this, event, node, path, sourcePath),
+      onAlign: () => { void this.openAlignSheet?.({ path: sourcePath }); },
       onAddSummary: () => { void this.proseNoteCardOpenSummary(sourcePath); },
       onJumpSection: (section, index) => this.proseNoteCardJumpSection(sourcePath, section, index),
       onJumpFinding: (line) => this.proseNoteCardJumpFinding(sourcePath, line),
@@ -161196,6 +161205,36 @@ function proseNoteCardAlbumLinkEl(doc, album, options = {}) {
   });
 }
 
+// `⇄ Align N`: N Align items would write by default. It opens the Align
+// sheet, and a click never toggles the cabinet head behind it. On the Album
+// Card strip it shows with no count too, because Align is that strip's way to
+// line the album up with the post.
+function proseOutlineAlignChipEl(doc, spec = {}) {
+  try {
+    const pending = Number.isInteger(spec.pending) && spec.pending > 0 ? spec.pending : 0;
+    if (!doc || typeof doc.createElement !== "function" || typeof spec.onAlign !== "function") return null;
+    if (!pending && spec.always !== true) return null;
+    const button = doc.createElement("button");
+    button.setAttribute("type", "button");
+    button.setAttribute("class", ["bob-align-chip", spec.className || ""].filter(Boolean).join(" "));
+    button.setAttribute("data-align-chip", String(pending));
+    const label = pending
+      ? `Align outline: ${pending === 1 ? "1 album change lines" : `${pending} album changes line`} the sections up with the headings`
+      : "Align outline: line the album's sections up with the post's headings";
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", `${label} (gB)`);
+    proseAlbumLinkText(doc, button, pending ? `⇄ Align ${pending}` : "⇄ Align");
+    button.addEventListener?.("click", (event) => {
+      try { event?.preventDefault?.(); } catch (_) {}
+      try { event?.stopPropagation?.(); } catch (_) {}
+      try { spec.onAlign(event); } catch (_) {}
+    });
+    return button;
+  } catch (_) {
+    return null;
+  }
+}
+
 // The Album Card strip: `📝 Feeds <note> · 5/71 placed`, or `⚠ held`
 // while bob holds the binding. Null when the album feeds no note.
 function proseAlbumStripModel(prose) {
@@ -161209,6 +161248,8 @@ function proseAlbumStripModel(prose) {
     title,
     ready,
     progress: counted ? (prose.active > 0 ? `${prose.placed}/${prose.active} placed` : "no beats yet") : "",
+    // null when bob has no `bob prose align`.
+    alignPending: ready && Number.isInteger(prose.alignPending) ? prose.alignPending : null,
   };
 }
 
@@ -161256,6 +161297,17 @@ function proseAlbumStripEl(doc, prose, handlers = {}) {
         : "Bob can't use this binding yet.");
       proseAlbumLinkText(doc, held, "⚠ held");
       strip.appendChild(held);
+    }
+    const align = model.alignPending === null ? null : proseOutlineAlignChipEl(doc, {
+      pending: model.alignPending,
+      always: true,
+      className: "bob-album-prose-strip-align",
+      onAlign: handlers.alignOutline,
+    });
+    if (align) {
+      proseAlbumLinkText(doc, strip, " · ");
+      align.setAttribute("data-album-header-focus", "prose-align");
+      strip.appendChild(align);
     }
     return strip;
   } catch (_) {
@@ -164226,7 +164278,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     subtracksCapable,
     trackNumbersCapable,
     proseCapable: capabilities.includes(BEATS_CAPABILITY),
-    prose: capabilities.includes(BEATS_CAPABILITY) ? schemaProseModel(entry, options) : null,
+    prose: capabilities.includes(BEATS_CAPABILITY) ? schemaProseModel(entry, { ...options, capabilities }) : null,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,
@@ -164626,6 +164678,9 @@ function schemaProseModel(entry, options = {}) {
       incomplete: codes.includes("album_prose_contract_incomplete"),
       placed: ready && albumJsonCount(raw.counts?.placed) ? raw.counts.placed : null,
       active: ready && albumJsonCount(raw.counts?.active) ? raw.counts.active : null,
+      // Align items that write by default, when bob can align (`prose_align_v1`).
+      alignPending: ready && Array.isArray(options.capabilities) && options.capabilities.includes("prose_align_v1")
+        ? (albumJsonCount(raw.align?.pending) ? raw.align.pending : 0) : null,
       sections: ready && Array.isArray(raw.sections)
         ? raw.sections.filter(beatsObject).map((section) => ({
           value: String(section.value ?? ""),
@@ -166488,6 +166543,9 @@ class BobLedgerToolsAlbumHeaderMixin {
         toggleSchema: (next) => this.albumHeaderSetExpanded(sourcePath, next, problems),
         openSchemaCard: (item) => (typeof this.openAlbumSchemaEntry === "function" ? this.openAlbumSchemaEntry({ filePath: sourcePath }) : this.openAlbumSchemaCard?.(item, sourcePath)),
         jumpYaml: (line) => { void this.albumHeaderJumpYaml(sourcePath, line); },
+        alignOutline: typeof this.openAlignSheet === "function"
+          ? () => { void this.openAlignSheet({ path: sourcePath }); }
+          : null,
       },
       state,
     };
@@ -191334,6 +191392,1365 @@ class BobLedgerToolsBeatsSheetMixin {
       return { ok: false, reason: "open-failed", detail };
     }
     return { ok: true, modal, plan: target.plan, kind: target.kind };
+  }
+}
+// ---- src/242si-plugin-align-sheet-model.js ----
+// Align sheet model (bob-cli-y7 align-sheet). `bob prose align` plans every
+// edit that lines an album's section choices up with its post's headings; this
+// fragment decodes that plan, keeps the action the sheet chose for each item,
+// and builds the argv that previews or applies them. bob decides what each
+// action writes. The plugin only names the choice (`-a ID=ACTION`,
+// `-d ID=TEXT`) and never composes album ops itself. The post is never written.
+const ALIGN_SHEET_CAPABILITY = "prose_align_v1";
+const ALIGN_SHEET_SCHEMA_VERSION = 1;
+const ALIGN_SHEET_STRUCTURE_ID = "s:structure";
+const ALIGN_SHEET_AGREE_NOTICE = "Outline and album agree ✓";
+const ALIGN_SHEET_MISSING_NOTICE = "Open a bound post, one of its records, or its album to align its outline.";
+const ALIGN_SHEET_UPGRADE_NOTICE = "Align needs a newer bob: this one has no `bob prose align` yet.";
+const ALIGN_SHEET_MOBILE_NOTICE = "Align runs bob, so it is desktop only.";
+
+function alignSheetObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function alignSheetText(value) {
+  return typeof value === "string" ? value : "";
+}
+
+function alignSheetCapable(report) {
+  const capabilities = Array.isArray(report?.capabilities) ? report.capabilities : [];
+  return capabilities.includes(ALIGN_SHEET_CAPABILITY);
+}
+
+// `bob prose align NOTE -f json`, plus each changed row's `-a`, each edited
+// description's `-d`, and on Enter the preview's token and `-w`.
+function alignSheetArgs(note, options = {}) {
+  const args = ["prose", "align", String(note || ""), "-f", "json"];
+  for (const [id, action] of options.actions || []) args.push("-a", `${id}=${action}`);
+  for (const [id, text] of options.describe || []) args.push("-d", `${id}=${text ?? ""}`);
+  if (options.expect) args.push("-e", String(options.expect));
+  if (options.write === true) args.push("-w");
+  return args;
+}
+
+function alignSheetDecodeItem(raw) {
+  if (!alignSheetObject(raw) || typeof raw.id !== "string" || !raw.id || typeof raw.kind !== "string"
+    || typeof raw.action !== "string" || !Array.isArray(raw.actions)) throw new Error("malformed item");
+  const actions = raw.actions.filter((name) => typeof name === "string" && name);
+  const heading = alignSheetObject(raw.heading) && Number.isInteger(raw.heading.line)
+    ? { line: raw.heading.line, text: alignSheetText(raw.heading.text), level: Number.isInteger(raw.heading.level) ? raw.heading.level : null }
+    : null;
+  const choice = alignSheetObject(raw.choice) && typeof raw.choice.value === "string"
+    ? { value: raw.choice.value, label: alignSheetText(raw.choice.label) || raw.choice.value }
+    : null;
+  return Object.freeze({
+    id: raw.id,
+    kind: raw.kind,
+    action: raw.action,
+    default: typeof raw.default === "string" && raw.default ? raw.default : actions[0] || raw.action,
+    actions: Object.freeze(actions.length ? actions : [raw.action]),
+    writes: raw.writes === true,
+    summary: alignSheetText(raw.summary),
+    heading,
+    parent: typeof raw.parent === "string" ? raw.parent : null,
+    depth: Number.isInteger(raw.depth) ? raw.depth : null,
+    choice,
+    // Only an item that can add a section has a key, and only it takes `-d`.
+    key: typeof raw.key === "string" && raw.key ? raw.key : null,
+    description: typeof raw.description === "string" ? raw.description : null,
+    position: Number.isInteger(raw.position) ? raw.position : null,
+    insertLine: Number.isInteger(raw.insert_line) ? raw.insert_line : null,
+  });
+}
+
+function alignSheetDecodeDisclosure(raw) {
+  if (!alignSheetObject(raw) || typeof raw.code !== "string") throw new Error("malformed disclosure");
+  return Object.freeze({
+    code: raw.code,
+    message: alignSheetText(raw.message),
+    fix: alignSheetText(raw.fix),
+    line: Number.isInteger(raw.line) ? raw.line : null,
+  });
+}
+
+// The track pages a reorder moves, from the update preview bob ran.
+function alignSheetMoves(update) {
+  const moves = [];
+  for (const field of Array.isArray(update?.tracks) ? update.tracks : []) {
+    for (const moved of Array.isArray(field?.moves) ? field.moves : []) {
+      if (typeof moved?.from === "string" && typeof moved?.to === "string") moves.push({ key: alignSheetText(moved.key), from: moved.from, to: moved.to });
+    }
+  }
+  return moves;
+}
+
+// One decoded run: a preview, an applied write, or a refusal. The structure
+// item always comes last, so the sheet shows it behind the others.
+function alignSheetDecodePlan(body) {
+  const items = body.items.map(alignSheetDecodeItem);
+  items.sort((left, right) => (left.id === ALIGN_SHEET_STRUCTURE_ID) - (right.id === ALIGN_SHEET_STRUCTURE_ID));
+  const update = alignSheetObject(body.update) ? body.update : null;
+  const error = alignSheetObject(body.error)
+    ? { code: alignSheetText(body.error.code), message: alignSheetText(body.error.message), hint: alignSheetText(body.error.hint) }
+    : null;
+  return Object.freeze({
+    ok: body.ok === true,
+    state: body.state,
+    album: alignSheetObject(body.album)
+      ? { stem: alignSheetText(body.album.stem), path: alignSheetText(body.album.path), title: alignSheetText(body.album.title) || alignSheetText(body.album.stem) }
+      : null,
+    note: alignSheetObject(body.note) ? { path: alignSheetText(body.note.path), title: alignSheetText(body.note.title) } : null,
+    expect: typeof body.expect === "string" ? body.expect : "",
+    pending: Number.isInteger(body.pending) ? body.pending : 0,
+    items: Object.freeze(items),
+    disclosures: Object.freeze((Array.isArray(body.disclosures) ? body.disclosures : []).map(alignSheetDecodeDisclosure)),
+    ops: Array.isArray(body.ops) ? body.ops : [],
+    update,
+    moves: alignSheetMoves(update),
+    inverseOps: Array.isArray(update?.inverse_ops) ? update.inverse_ops : [],
+    afterFingerprint: typeof update?.after_fingerprint === "string" ? update.after_fingerprint : "",
+    error,
+  });
+}
+
+// bob prints one JSON document for every state, including a refusal, so a
+// refusal decodes as a report whose `ok` is false.
+function alignSheetDecodeReport(stdout, stderr = "", exitCode = null) {
+  let body;
+  try {
+    body = JSON.parse(String(stdout ?? ""));
+  } catch (_) {
+    return { ok: false, code: "bad-json", message: "bob prose align returned invalid JSON.", detail: statsFirstLine(stderr), exitCode };
+  }
+  if (!alignSheetObject(body) || body.command !== "prose.align") {
+    return { ok: false, code: "bad-shape", message: "bob prose align returned an unexpected report.", detail: statsFirstLine(stderr), exitCode };
+  }
+  if (body.schema_version !== ALIGN_SHEET_SCHEMA_VERSION) {
+    return { ok: false, code: "schema-mismatch", message: "bob prose align uses a different schema.", detail: statsFirstLine(stderr), exitCode };
+  }
+  if (typeof body.ok !== "boolean" || typeof body.state !== "string" || !Array.isArray(body.items)) {
+    return { ok: false, code: "bad-shape", message: "bob prose align returned an incomplete report.", detail: statsFirstLine(stderr), exitCode };
+  }
+  try {
+    return { ok: true, report: alignSheetDecodePlan(body), exitCode };
+  } catch (_) {
+    return { ok: false, code: "bad-shape", message: "bob prose align returned a malformed item.", detail: statsFirstLine(stderr), exitCode };
+  }
+}
+
+// What the sheet chose: one action per item, plus edited descriptions.
+function alignSheetChoices(plan) {
+  return {
+    chosen: new Map((plan?.items || []).map((item) => [item.id, item.action])),
+    described: new Map(),
+  };
+}
+
+function alignSheetItem(plan, id) {
+  return (plan?.items || []).find((item) => item.id === id) || null;
+}
+
+// A fresh plan keeps every choice it still offers; the rest fall back to bob's.
+function alignSheetAdopt(plan, choices) {
+  const next = alignSheetChoices(plan);
+  for (const item of plan?.items || []) {
+    const action = choices?.chosen?.get(item.id);
+    if (action && item.actions.includes(action)) next.chosen.set(item.id, action);
+    if (item.key && choices?.described?.has(item.id)) next.described.set(item.id, choices.described.get(item.id));
+  }
+  return next;
+}
+
+// The `-a` and `-d` pairs: only rows whose action differs from the default,
+// and only descriptions edited here.
+function alignSheetOverrides(plan, choices) {
+  const actions = [];
+  const describe = [];
+  for (const item of plan?.items || []) {
+    const action = choices?.chosen?.get(item.id) || item.default;
+    if (action !== item.default) actions.push([item.id, action]);
+    if (item.key && choices?.described?.has(item.id)) describe.push([item.id, choices.described.get(item.id)]);
+  }
+  return { actions, describe };
+}
+
+// Space and Tab walk the plain actions. Pointing a heading at one album
+// choice (`map:c:<key>`, `relabel:c:<key>`) is the match picker's job.
+function alignSheetIsMatch(action) {
+  return /^(map|relabel):c:/.test(String(action || ""));
+}
+
+function alignSheetCycleActions(item) {
+  return (item?.actions || []).filter((action) => !alignSheetIsMatch(action));
+}
+
+function alignSheetNextAction(item, current, delta = 1) {
+  const cycle = alignSheetCycleActions(item);
+  if (!cycle.length) return current;
+  const at = cycle.indexOf(current);
+  if (at < 0) return delta < 0 ? cycle[cycle.length - 1] : cycle[0];
+  return cycle[(at + delta + cycle.length) % cycle.length];
+}
+
+// `x`: the item's no-op, when it has one. A rename pair always writes.
+function alignSheetSkipAction(item) {
+  const actions = item?.actions || [];
+  if (actions.includes("skip")) return "skip";
+  if (actions.includes("leave")) return "leave";
+  return null;
+}
+
+function alignSheetWrites(action) {
+  return Boolean(action) && action !== "skip" && action !== "leave";
+}
+
+function alignSheetPending(plan, choices) {
+  return (plan?.items || []).filter((item) => alignSheetWrites(choices?.chosen?.get(item.id) || item.default)).length;
+}
+
+// The album choice an action claims, if any: what bob's conflict check counts.
+function alignSheetClaim(item, action) {
+  const match = /^(?:map|relabel):c:(.+)$/.exec(String(action || ""));
+  if (match) return match[1];
+  if (["relabel", "map", "preamble", "remove"].includes(action)) return item?.choice?.value || null;
+  return null;
+}
+
+// The album choices a heading can stand for, and from an album-only row the
+// headings that can stand for it. `taken` names another row that claims it.
+function alignSheetMatchChoices(plan, choices, id) {
+  const item = alignSheetItem(plan, id);
+  if (!item) return [];
+  const labelOf = (key) => plan.items.find((row) => row.choice?.value === key)?.choice?.label || key;
+  const takenBy = (key, except) => {
+    for (const row of plan.items) {
+      if (row.id === except) continue;
+      if (alignSheetClaim(row, choices.chosen.get(row.id) || row.default) === key) return row;
+    }
+    return null;
+  };
+  const rows = [];
+  if (item.heading) {
+    for (const action of item.actions.filter(alignSheetIsMatch)) {
+      const key = action.replace(/^(?:map|relabel):c:/, "");
+      const map = action.startsWith("map:");
+      const words = item.heading.text;
+      rows.push({
+        id: item.id, action, key, label: labelOf(key),
+        text: map ? `Point “${labelOf(key)}” at “${words}”` : `Rename “${labelOf(key)}” to “${words}”`,
+        taken: takenBy(key, item.id),
+        current: (choices.chosen.get(item.id) || item.default) === action,
+      });
+    }
+    return rows;
+  }
+  const key = item.choice?.value;
+  if (!key) return [];
+  for (const row of plan.items) {
+    if (!row.heading) continue;
+    for (const action of row.actions.filter((name) => alignSheetIsMatch(name) && name.endsWith(`:c:${key}`))) {
+      const map = action.startsWith("map:");
+      rows.push({
+        id: row.id, action, key, label: row.heading.text,
+        text: map ? `Point it at “${row.heading.text}” (line ${row.heading.line})` : `Rename it to “${row.heading.text}” (line ${row.heading.line})`,
+        taken: takenBy(key, row.id),
+        current: (choices.chosen.get(row.id) || row.default) === action,
+      });
+    }
+  }
+  return rows;
+}
+
+// Choosing one row's action. A row that claimed the same album choice lets
+// go of it, so bob never sees two rows claim one choice.
+function alignSheetChoose(plan, choices, id, action) {
+  const item = alignSheetItem(plan, id);
+  if (!item || !item.actions.includes(action)) return false;
+  choices.chosen.set(id, action);
+  const claim = alignSheetClaim(item, action);
+  if (!claim) return true;
+  for (const row of plan.items) {
+    if (row.id === id) continue;
+    const current = choices.chosen.get(row.id) || row.default;
+    if (alignSheetClaim(row, current) !== claim) continue;
+    // A rename pair has no no-op: splitting keeps its choice and adds the
+    // heading, so it stops claiming the choice.
+    const release = alignSheetSkipAction(row)
+      || (row.actions.includes("split") ? "split" : null)
+      || (alignSheetClaim(row, row.default) === claim ? null : row.default);
+    if (release) choices.chosen.set(row.id, release);
+  }
+  return true;
+}
+
+// The row's one-line summary. bob words the action it planned; an action
+// chosen since then reads from the action itself until the next preview.
+function alignSheetSummary(item, action) {
+  if (action === item.action && item.summary) return item.summary;
+  const words = item.heading?.text ? `“${item.heading.text}”` : "the heading";
+  const label = item.choice?.label ? `“${item.choice.label}”` : "the section";
+  const match = /^(map|relabel):c:(.+)$/.exec(action);
+  if (match) return match[1] === "map" ? `point section ${match[2]} at ${words}` : `rename section ${match[2]} to ${words}`;
+  switch (action) {
+    case "add": return `add ${words} as a new section`;
+    case "skip": return item.id === ALIGN_SHEET_STRUCTURE_ID ? "keep the album's order and nesting" : `leave ${words} out of the album`;
+    case "relabel": return `rename ${label} to ${words}`;
+    case "map": return `point ${label} at ${words}; its label stays`;
+    case "split": return `add ${words} as a new section; ${label} stays`;
+    case "leave": return `leave ${label} as it is`;
+    case "preamble": return `let ${label} stand for the opening`;
+    case "remove": return `remove ${label} from the album`;
+    case "clean": return `drop the prose.sections entry for ${label}`;
+    case "reorder": return "reorder and renest the album's sections to follow the headings";
+    default: return action;
+  }
+}
+
+// `+` adds, `~` changes, `−` removes, `·` leaves alone (as `bob prose align`).
+function alignSheetSign(action) {
+  if (action === "add" || action === "split") return "+";
+  if (action === "remove") return "−";
+  if (!alignSheetWrites(action)) return "·";
+  return "~";
+}
+
+// j/k walk the rows in order and wrap.
+function alignSheetMove(plan, focused, delta) {
+  const ids = (plan?.items || []).map((item) => item.id);
+  if (!ids.length) return "";
+  let at = ids.indexOf(focused);
+  if (at < 0) at = 0;
+  return ids[(at + delta + ids.length) % ids.length];
+}
+
+// A reorder waits behind one confirm line that names what moves.
+function alignSheetConfirmFor(plan, choices) {
+  const structure = alignSheetItem(plan, ALIGN_SHEET_STRUCTURE_ID);
+  if (!structure || choices?.chosen?.get(structure.id) !== "reorder") return null;
+  const moves = plan.moves || [];
+  const pages = moves.length === 1 ? "1 track page moves" : `${moves.length} track pages move`;
+  return {
+    prompt: moves.length
+      ? `Reorder the album's sections to follow the headings? ${pages} on the next albums sync.`
+      : "Reorder the album's sections to follow the headings?",
+    rows: moves.slice(0, 12).map((moved) => `${moved.from} → ${moved.to}`),
+    more: Math.max(0, moves.length - 12),
+  };
+}
+
+// Where Align opens: the same post, album, or record `gb` resolves.
+function alignSheetResolve(plugin, options = {}) {
+  const target = typeof beatsSheetResolve === "function" ? beatsSheetResolve(plugin, options) : null;
+  if (!target?.plan) return null;
+  return {
+    plan: target.plan,
+    notePath: target.notePath || target.plan.note,
+    sourcePath: target.sourcePath || target.notePath,
+    albumPath: target.plan.album.path,
+    stem: target.plan.album.stem,
+    kind: target.kind,
+  };
+}
+// ---- src/242sj-plugin-align-sheet-dom.js ----
+// Align sheet chrome: header, one row per item with its chosen action, the
+// match picker, the description box, the reorder confirm line, messages, and
+// footer keys. Every label is text; no state is shown by color alone.
+const ALIGN_SHEET_KEYS = Object.freeze([
+  ["j / k", "Move between items"],
+  ["↑ / ↓ · Ctrl+N / Ctrl+P", "Move between items"],
+  ["Space / Tab", "Next action for this item (Shift+Tab: previous)"],
+  ["m", "Match: point a heading at an album section, or a section at a heading"],
+  ["x", "Skip or leave this item"],
+  ["d", "Describe the section this item adds"],
+  ["Enter", "Apply every chosen action to the album"],
+  ["u", "Undo the last Align write"],
+  ["?", "List the keys"],
+  ["Esc · q · Ctrl+[", "Back out, then close"],
+]);
+
+const ALIGN_SHEET_KIND_WORDS = Object.freeze({
+  heading: "not in album",
+  deep_heading: "deep heading",
+  key_collision: "key taken",
+  rename_pair: "renamed",
+  album_only: "no heading yet",
+  exception: "exception",
+  structure: "order",
+});
+
+function alignSheetEl(doc, tag, className, text) {
+  return beatsSheetEl(doc, tag, className, text);
+}
+
+function alignSheetButton(doc, className, text, spec) {
+  const button = beatsSheetButton(doc, className, text, spec);
+  button.setAttribute("data-align-key", spec.key);
+  return button;
+}
+
+function alignSheetPaintHeader(doc, plan, ui) {
+  const header = alignSheetEl(doc, "header", "bob-beats-sheet-header bob-align-sheet-header");
+  const title = alignSheetEl(doc, "h2", "bob-beats-sheet-title", "Align outline");
+  title.setAttribute("id", "bob-align-sheet-title");
+  header.appendChild(title);
+  const album = alignSheetEl(doc, "p", "bob-beats-sheet-album bob-align-sheet-album");
+  const link = typeof proseAlbumLinkEl === "function" && typeof ui.onOpenAlbum === "function" && plan.album?.path
+    ? proseAlbumLinkEl(doc, {
+      path: plan.album.path,
+      text: plan.album.title,
+      icon: "📇",
+      className: "bob-align-sheet-album-link",
+      onOpen: ui.onOpenAlbum,
+      onHover: ui.onHoverAlbum,
+    })
+    : null;
+  if (link) album.appendChild(link);
+  else if (plan.album?.title) album.appendChild(doc.createTextNode(`📇 ${plan.album.title}`));
+  if (plan.note?.title) album.appendChild(doc.createTextNode(` ⇄ 📝 ${plan.note.title}`));
+  header.appendChild(album);
+  const pending = ui.pending;
+  const count = pending === 0 ? "Nothing to write" : pending === 1 ? "1 change to write" : `${pending} changes to write`;
+  const status = alignSheetEl(doc, "p", "bob-beats-sheet-progress bob-align-sheet-status",
+    ui.busy ? `${count} · ${ui.busy}` : `${count} · the post stays as it is`);
+  status.setAttribute("data-align-status", ui.busy ? "busy" : "idle");
+  status.setAttribute("aria-live", "polite");
+  header.appendChild(status);
+  return header;
+}
+
+function alignSheetPaintHelp(doc) {
+  const help = alignSheetEl(doc, "div", "bob-beats-sheet-help");
+  help.setAttribute("role", "dialog");
+  help.setAttribute("aria-label", "Align sheet keys");
+  help.appendChild(alignSheetEl(doc, "h3", "bob-beats-sheet-help-title", "Keys"));
+  const table = alignSheetEl(doc, "table", "bob-beats-sheet-help-table");
+  const body = alignSheetEl(doc, "tbody", "");
+  for (const [key, does] of ALIGN_SHEET_KEYS) {
+    const row = alignSheetEl(doc, "tr", "");
+    row.appendChild(alignSheetEl(doc, "th", "bob-beats-sheet-help-key", key));
+    row.appendChild(alignSheetEl(doc, "td", "bob-beats-sheet-help-does", does));
+    body.appendChild(row);
+  }
+  table.appendChild(body);
+  help.appendChild(table);
+  return help;
+}
+
+function alignSheetActionLabel(action) {
+  const match = /^(map|relabel):c:(.+)$/.exec(String(action || ""));
+  return match ? `${match[1]} → ${match[2]}` : String(action || "");
+}
+
+function alignSheetPaintRow(doc, item, ui) {
+  const action = ui.choices.chosen.get(item.id) || item.default;
+  const row = alignSheetEl(doc, "li", "bob-align-row");
+  row.setAttribute("data-align-item", item.id);
+  row.setAttribute("data-align-kind", item.kind);
+  row.setAttribute("data-align-action", action);
+  row.setAttribute("data-writes", alignSheetWrites(action) ? "true" : "false");
+  if (action !== item.default) row.setAttribute("data-changed", "true");
+  if (item.id === ui.focused) {
+    row.setAttribute("data-focused", "true");
+    row.setAttribute("aria-current", "true");
+  }
+  const line = alignSheetEl(doc, "div", "bob-align-row-line");
+  const sign = alignSheetEl(doc, "span", "bob-align-row-sign", alignSheetSign(action));
+  sign.setAttribute("aria-hidden", "true");
+  line.appendChild(sign);
+  line.appendChild(alignSheetEl(doc, "span", "bob-align-row-kind", ALIGN_SHEET_KIND_WORDS[item.kind] || item.kind));
+  line.appendChild(alignSheetEl(doc, "span", "bob-align-row-summary", alignSheetSummary(item, action)));
+  const cycle = alignSheetCycleActions(item);
+  const chip = alignSheetButton(doc, "bob-align-row-action", alignSheetActionLabel(action), {
+    key: `row:${item.id}`,
+    label: `Action: ${alignSheetActionLabel(action)}. Space for the next of ${item.actions.join(", ")}`,
+    disabled: ui.busyWrite === true || (cycle.length < 2 && !item.actions.some(alignSheetIsMatch)),
+    onClick: () => ui.onCycle?.(item.id),
+  });
+  line.appendChild(chip);
+  row.appendChild(line);
+  const details = [];
+  if (item.heading) details.push(`line ${item.heading.line}`);
+  if (item.insertLine) details.push(`a heading would go before line ${item.insertLine}`);
+  if (item.key && (action === "add" || action === "split")) {
+    const described = ui.choices.described.has(item.id) ? ui.choices.described.get(item.id) : item.description;
+    details.push(described ? `description: ${described}` : "no description · d adds one");
+  }
+  if (item.id === ALIGN_SHEET_STRUCTURE_ID && action === "reorder" && ui.moves.length) {
+    details.push(ui.moves.length === 1 ? "1 track page moves" : `${ui.moves.length} track pages move`);
+  }
+  if (details.length) row.appendChild(alignSheetEl(doc, "div", "bob-align-row-detail", details.join(" · ")));
+  return row;
+}
+
+function alignSheetPaintBody(doc, body, plan, ui) {
+  const regular = plan.items.filter((item) => item.id !== ALIGN_SHEET_STRUCTURE_ID);
+  const structure = plan.items.filter((item) => item.id === ALIGN_SHEET_STRUCTURE_ID);
+  if (!plan.items.length) {
+    body.appendChild(alignSheetEl(doc, "p", "bob-align-sheet-empty", ALIGN_SHEET_AGREE_NOTICE));
+  }
+  if (regular.length) {
+    const list = alignSheetEl(doc, "ul", "bob-align-rows");
+    list.setAttribute("aria-label", "Align items");
+    for (const item of regular) list.appendChild(alignSheetPaintRow(doc, item, ui));
+    body.appendChild(list);
+  }
+  if (structure.length) {
+    body.appendChild(alignSheetEl(doc, "p", "bob-align-sheet-divider", "Structure"));
+    const list = alignSheetEl(doc, "ul", "bob-align-rows bob-align-rows-structure");
+    list.setAttribute("aria-label", "Section order and nesting");
+    for (const item of structure) list.appendChild(alignSheetPaintRow(doc, item, ui));
+    body.appendChild(list);
+  }
+  if (plan.disclosures.length) {
+    const notes = alignSheetEl(doc, "ul", "bob-align-disclosures");
+    notes.setAttribute("aria-label", "Things Align can't change");
+    for (const disclosure of plan.disclosures) {
+      const note = alignSheetEl(doc, "li", "bob-align-disclosure");
+      note.setAttribute("data-align-disclosure", disclosure.code);
+      note.appendChild(alignSheetEl(doc, "span", "bob-align-disclosure-message", `ⓘ ${disclosure.message}`));
+      if (disclosure.fix) note.appendChild(alignSheetEl(doc, "span", "bob-align-disclosure-fix", ` ${disclosure.fix}`));
+      notes.appendChild(note);
+    }
+    body.appendChild(notes);
+  }
+}
+
+function alignSheetPaintMessages(doc, ui) {
+  const messages = alignSheetEl(doc, "div", "bob-beats-sheet-messages bob-align-sheet-messages");
+  if (ui.refusal) {
+    const refusal = alignSheetEl(doc, "p", "bob-align-sheet-refusal");
+    refusal.setAttribute("role", "alert");
+    refusal.setAttribute("data-align-refusal", ui.refusal.code || "refused");
+    refusal.appendChild(doc.createTextNode(`⚠ ${ui.refusal.message || "bob refused the write."}`));
+    if (ui.refusal.hint) refusal.appendChild(doc.createTextNode(` ${ui.refusal.hint}`));
+    messages.appendChild(refusal);
+  }
+  if (ui.notice) {
+    const notice = alignSheetEl(doc, "p", "bob-align-sheet-notice");
+    notice.setAttribute("data-align-notice", "true");
+    notice.appendChild(doc.createTextNode(ui.notice));
+    if (ui.undo) {
+      notice.appendChild(doc.createTextNode(" "));
+      notice.appendChild(alignSheetButton(doc, "bob-beats-sheet-key", "u Undo", {
+        key: "notice:undo", label: "Undo the last Align write", busy: Boolean(ui.busy), onClick: () => ui.onUndo?.(),
+      }));
+    }
+    messages.appendChild(notice);
+  }
+  return messages.firstChild ? messages : null;
+}
+
+function alignSheetPaintPicker(doc, ui) {
+  const footer = alignSheetEl(doc, "footer", "bob-beats-sheet-footer");
+  const panel = alignSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
+  const picker = ui.picker || { rows: [] };
+  panel.setAttribute("aria-label", picker.title || "Match");
+  panel.appendChild(alignSheetEl(doc, "p", "bob-beats-sheet-arrange-title", picker.title || "Match"));
+  if (!picker.rows.length) {
+    panel.appendChild(alignSheetEl(doc, "p", "bob-beats-sheet-arrange-empty", "Nothing here can match it."));
+  }
+  const list = alignSheetEl(doc, "div", "bob-beats-sheet-arrange-choices");
+  for (const [index, choice] of picker.rows.entries()) {
+    const text = choice.taken ? `${choice.text} · now ${choice.taken.id}` : choice.text;
+    const button = alignSheetButton(doc, "bob-beats-sheet-arrange-choice", choice.current ? `✓ ${text}` : text, {
+      key: `match:${choice.id}:${choice.action}`,
+      label: choice.taken ? `${choice.text}; ${choice.taken.id} lets go of it` : choice.text,
+      onClick: () => ui.onPick?.(index),
+    });
+    button.setAttribute("data-choice-index", String(index));
+    if (index === picker.selected) {
+      button.setAttribute("aria-selected", "true");
+      button.classList?.add?.("is-selected");
+    }
+    list.appendChild(button);
+  }
+  panel.appendChild(list);
+  footer.appendChild(panel);
+  footer.appendChild(alignSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
+    key: "match:cancel", label: "Cancel; nothing changes", onClick: () => ui.onBack?.(),
+  }));
+  return footer;
+}
+
+function alignSheetPaintDescribe(doc, ui) {
+  const footer = alignSheetEl(doc, "footer", "bob-beats-sheet-footer");
+  const panel = alignSheetEl(doc, "section", "bob-beats-sheet-arrange-panel");
+  const editing = ui.describing || {};
+  panel.setAttribute("aria-label", `Describe ${editing.label || "the new section"}`);
+  panel.appendChild(alignSheetEl(doc, "p", "bob-beats-sheet-arrange-title", `Description · ${editing.label || "new section"}`));
+  // bob-text: literal Align sheet section description
+  const input = alignSheetEl(doc, "input", "bob-beats-sheet-cue-input bob-align-describe-input");
+  input.setAttribute("type", "text");
+  input.setAttribute("data-align-input", "describe");
+  input.setAttribute("aria-label", `One sentence on what belongs in ${editing.label || "the new section"}`);
+  input.setAttribute("placeholder", "One sentence on what belongs here. Empty means none.");
+  input.value = editing.text || "";
+  panel.appendChild(input);
+  const actions = alignSheetEl(doc, "div", "bob-beats-sheet-confirm-actions");
+  actions.appendChild(alignSheetButton(doc, "bob-beats-sheet-key", "Save", {
+    key: "describe:save", label: "Save the description", onClick: () => ui.onDescribeSave?.(),
+  }));
+  actions.appendChild(alignSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
+    key: "describe:cancel", label: "Cancel; nothing changes", onClick: () => ui.onBack?.(),
+  }));
+  panel.appendChild(actions);
+  footer.appendChild(panel);
+  return footer;
+}
+
+function alignSheetPaintConfirm(doc, ui) {
+  const footer = alignSheetEl(doc, "footer", "bob-beats-sheet-footer");
+  const confirm = ui.confirm || {};
+  const prompt = alignSheetEl(doc, "div", "bob-beats-sheet-confirm bob-align-sheet-confirm");
+  prompt.appendChild(alignSheetEl(doc, "p", "bob-beats-sheet-confirm-text", confirm.prompt || "Apply?"));
+  if (Array.isArray(confirm.rows) && confirm.rows.length) {
+    const rows = alignSheetEl(doc, "ul", "bob-beats-sheet-arrange-rows");
+    for (const text of confirm.rows) rows.appendChild(alignSheetEl(doc, "li", "", text));
+    if (confirm.more) rows.appendChild(alignSheetEl(doc, "li", "", `and ${confirm.more} more`));
+    prompt.appendChild(rows);
+  }
+  const actions = alignSheetEl(doc, "div", "bob-beats-sheet-confirm-actions");
+  actions.appendChild(alignSheetButton(doc, "bob-beats-sheet-key", "↵ Apply", {
+    key: "confirm:apply", label: "Apply, reorder included", onClick: () => ui.onConfirm?.(true),
+  }));
+  actions.appendChild(alignSheetButton(doc, "bob-beats-sheet-key", "Cancel", {
+    key: "confirm:cancel", label: "Cancel; nothing changes", onClick: () => ui.onConfirm?.(false),
+  }));
+  prompt.appendChild(actions);
+  footer.appendChild(prompt);
+  return footer;
+}
+
+function alignSheetPaintFooter(doc, plan, ui) {
+  if (ui.layer === "match") return alignSheetPaintPicker(doc, ui);
+  if (ui.layer === "describe") return alignSheetPaintDescribe(doc, ui);
+  if (ui.layer === "confirm") return alignSheetPaintConfirm(doc, ui);
+  const footer = alignSheetEl(doc, "footer", "bob-beats-sheet-footer");
+  const keys = alignSheetEl(doc, "div", "bob-beats-sheet-keys");
+  const focused = alignSheetItem(plan, ui.focused);
+  const items = [
+    { key: "footer:cycle", chord: "␣", label: "Action", disabled: !focused },
+    { key: "footer:match", chord: "m", label: "Match", disabled: !focused },
+    { key: "footer:skip", chord: "x", label: "Skip", disabled: !focused || !alignSheetSkipAction(focused) },
+    { key: "footer:describe", chord: "d", label: "Describe", disabled: !focused?.key },
+    { key: "footer:apply", chord: "↵", label: "Apply", disabled: ui.pending === 0 || Boolean(ui.busy) },
+    { key: "footer:undo", chord: "u", label: "Undo", disabled: !ui.undo || Boolean(ui.busy) },
+    { key: "footer:help", chord: "?", label: "Keys" },
+  ];
+  for (const item of items) {
+    keys.appendChild(alignSheetButton(doc, "bob-beats-sheet-key", `${item.chord} ${item.label}`, {
+      key: item.key, label: item.label, disabled: item.disabled, onClick: () => ui.onFooter?.(item.key),
+    }));
+  }
+  footer.appendChild(keys);
+  return footer;
+}
+
+// Every repaint builds the sheet again and keeps the list's scroll.
+function alignSheetPaint(doc, host, plan, ui) {
+  const scroll = host.querySelector?.(".bob-align-sheet-body")?.scrollTop || 0;
+  while (host.firstChild) host.removeChild(host.firstChild);
+  const root = alignSheetEl(doc, "div", "bob-beats-sheet bob-align-sheet");
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-modal", "true");
+  root.setAttribute("aria-labelledby", "bob-align-sheet-title");
+  root.appendChild(alignSheetPaintHeader(doc, plan, ui));
+  if (ui.layer === "help") root.appendChild(alignSheetPaintHelp(doc));
+  const body = alignSheetEl(doc, "div", "bob-beats-sheet-body bob-align-sheet-body");
+  if (ui.layer === "help") body.setAttribute("hidden", "");
+  alignSheetPaintBody(doc, body, plan, ui);
+  root.appendChild(body);
+  const messages = alignSheetPaintMessages(doc, ui);
+  if (messages) root.appendChild(messages);
+  root.appendChild(alignSheetPaintFooter(doc, plan, ui));
+  host.appendChild(root);
+  if (scroll) body.scrollTop = scroll;
+  return root;
+}
+// ---- src/242sk-plugin-align-sheet.js ----
+// Keyboard-first Align sheet. Rows start at bob's defaults, so `g B Enter`
+// applies them. Every change asks bob for a fresh preview, and Enter writes
+// exactly what that preview planned (`-w -e <token>`). Only the album changes.
+// Esc, q, and Ctrl+[ back out one layer, then close.
+const AlignSheetModalBase = typeof albumSchemaCardModalBase === "function"
+  ? albumSchemaCardModalBase()
+  : class AlignSheetFallback {
+    constructor(app) { this.app = app; }
+    open() { this.onOpen?.(); }
+    close() { this.onClose?.(); }
+  };
+
+const ALIGN_SHEET_STALE_CODES = Object.freeze(["align_stale", "stale_schema", "stale_note"]);
+
+class AlignSheetModal extends AlignSheetModalBase {
+  constructor(app, options = {}) {
+    super(app);
+    this.alignPlugin = options.plugin || null;
+    this.alignTarget = options.target || null;
+    this.alignPlan = options.plan || null;
+    this.alignChoices = alignSheetChoices(this.alignPlan);
+    this.focused = this.alignPlan?.items?.[0]?.id || "";
+    this.layer = null;
+    this.picker = null;
+    this.describing = null;
+    this.confirm = null;
+    this.refusal = null;
+    this.notice = null;
+    this.busy = "";
+    this.busyWrite = false;
+    this.undo = this.alignPlugin?.alignSheetUndoFor?.(this.alignTarget?.stem) || null;
+    this.previewFlight = null;
+    this.previewAgain = false;
+    this.closed = false;
+    this.composing = false;
+    if (!this.contentEl) {
+      const doc = options.doc || app?.document || (typeof document !== "undefined" ? document : null);
+      this.contentEl = doc?.createElement?.("div") || { children: [], appendChild() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
+      this.modalEl = this.contentEl;
+      this.containerEl = this.contentEl;
+    }
+  }
+
+  open() {
+    if (typeof super.open === "function") return super.open();
+    this.onOpen();
+  }
+
+  close() {
+    if (this.closed) return;
+    this.onClose();
+    try { if (typeof super.close === "function") super.close(); } catch (_) {}
+  }
+
+  alignUi() {
+    return {
+      choices: this.alignChoices,
+      focused: this.focused,
+      layer: this.layer,
+      picker: this.picker,
+      describing: this.describing,
+      confirm: this.confirm,
+      refusal: this.refusal,
+      notice: this.notice,
+      undo: Boolean(this.undo),
+      busy: this.busy,
+      busyWrite: this.busyWrite,
+      pending: alignSheetPending(this.alignPlan, this.alignChoices),
+      moves: this.alignPlan?.moves || [],
+      onCycle: (id) => { this.alignFocus(id); this.alignCycle(1); },
+      onPick: (index) => this.alignPick(index),
+      onDescribeSave: () => this.alignDescribeSave(),
+      onConfirm: (ok) => this.alignConfirm(ok),
+      onUndo: () => { void this.alignUndo(); },
+      onBack: () => this.alignBackOut(),
+      onFooter: (key) => this.alignFooter(key),
+      onOpenAlbum: (path, event) => this.alignOpenAlbum(path, event),
+      onHoverAlbum: (event, node, path) => propertyCardFootAdapterHoverLink(this.alignPlugin, event, node, path, this.alignTarget?.notePath || ""),
+    };
+  }
+
+  paintAlignSheet() {
+    if (this.closed) return false;
+    if (this.composing) return false;
+    const host = this.contentEl;
+    const doc = host?.ownerDocument || this.app?.document;
+    if (!host || !doc || !this.alignPlan) return false;
+    alignSheetPaint(doc, host, this.alignPlan, this.alignUi());
+    if (this.layer === "describe") {
+      try { host.querySelector?.("[data-align-input='describe']")?.focus?.(); } catch (_) {}
+    } else if (this.layer === "match") {
+      try { host.querySelector?.(`[data-choice-index="${this.picker?.selected || 0}"]`)?.focus?.(); } catch (_) {}
+    } else {
+      try { host.querySelector?.(`[data-align-item="${this.focused}"]`)?.scrollIntoView?.({ block: "nearest" }); } catch (_) {}
+    }
+    return true;
+  }
+
+  alignCurrent() {
+    return alignSheetItem(this.alignPlan, this.focused);
+  }
+
+  alignFocus(id) {
+    if (alignSheetItem(this.alignPlan, id)) this.focused = id;
+  }
+
+  alignMove(delta) {
+    this.focused = alignSheetMove(this.alignPlan, this.focused, delta);
+    this.paintAlignSheet();
+  }
+
+  alignCycle(delta) {
+    const item = this.alignCurrent();
+    if (!item || this.busyWrite) return;
+    const current = this.alignChoices.chosen.get(item.id) || item.default;
+    const next = alignSheetNextAction(item, current, delta);
+    if (next === current) return;
+    alignSheetChoose(this.alignPlan, this.alignChoices, item.id, next);
+    this.alignChanged();
+  }
+
+  alignSkip() {
+    const item = this.alignCurrent();
+    const skip = alignSheetSkipAction(item);
+    if (!item || !skip || this.busyWrite) return;
+    if ((this.alignChoices.chosen.get(item.id) || item.default) === skip) return;
+    alignSheetChoose(this.alignPlan, this.alignChoices, item.id, skip);
+    this.alignChanged();
+  }
+
+  // A changed row repaints at once and asks bob for the matching preview.
+  alignChanged() {
+    this.refusal = null;
+    this.paintAlignSheet();
+    void this.alignPreview();
+  }
+
+  // Previews coalesce: one runs at a time, and the last change always gets
+  // its own. A refused preview keeps the rows and says why.
+  alignPreview() {
+    if (this.previewFlight) {
+      this.previewAgain = true;
+      return this.previewFlight;
+    }
+    const run = async () => {
+      do {
+        this.previewAgain = false;
+        if (!this.busyWrite) this.busy = "previewing…";
+        this.paintAlignSheet();
+        const overrides = alignSheetOverrides(this.alignPlan, this.alignChoices);
+        let outcome;
+        try {
+          outcome = await this.alignPlugin.alignSheetRun(this.alignTarget.notePath, overrides);
+        } catch (error) {
+          outcome = { ok: false, code: "failed", message: String(error?.message || error || "bob prose align failed.") };
+        }
+        if (this.closed) return outcome;
+        this.alignAdopt(outcome);
+      } while (this.previewAgain && !this.closed);
+      return null;
+    };
+    const flight = run().finally(() => {
+      if (this.previewFlight === flight) this.previewFlight = null;
+      if (!this.busyWrite) this.busy = "";
+      this.paintAlignSheet();
+    });
+    this.previewFlight = flight;
+    return flight;
+  }
+
+  alignAdopt(outcome) {
+    const plan = outcome?.ok ? outcome.report : null;
+    if (!plan) {
+      this.refusal = { code: outcome?.code || "failed", message: outcome?.message || "bob prose align failed.", hint: outcome?.detail || "", preview: true };
+      return false;
+    }
+    if (!plan.ok) {
+      this.refusal = { ...(plan.error || { code: "refused", message: "bob refused this plan." }), preview: true };
+      return false;
+    }
+    this.alignPlan = plan;
+    this.alignChoices = alignSheetAdopt(plan, this.alignChoices);
+    if (!alignSheetItem(plan, this.focused)) this.focused = plan.items[0]?.id || "";
+    return true;
+  }
+
+  // Enter applies what the newest preview planned. A reorder asks first.
+  async alignApply(confirmed = false) {
+    if (this.busyWrite || this.closed) return null;
+    if (this.previewFlight) await this.previewFlight;
+    // A plan bob refused to preview can't be written; a write's own refusal
+    // above a fresh plan can.
+    if (this.closed || this.refusal?.preview || !alignSheetPending(this.alignPlan, this.alignChoices)) {
+      this.paintAlignSheet();
+      return null;
+    }
+    const confirm = confirmed ? null : alignSheetConfirmFor(this.alignPlan, this.alignChoices);
+    if (confirm) {
+      this.confirm = confirm;
+      this.layer = "confirm";
+      this.paintAlignSheet();
+      return null;
+    }
+    this.confirm = null;
+    this.layer = null;
+    this.busyWrite = true;
+    this.busy = "writing…";
+    this.notice = null;
+    this.refusal = null;
+    this.paintAlignSheet();
+    const overrides = alignSheetOverrides(this.alignPlan, this.alignChoices);
+    let outcome;
+    try {
+      outcome = await this.alignPlugin.alignSheetWrite(this.alignTarget, overrides, this.alignPlan.expect);
+    } catch (error) {
+      outcome = { ok: false, code: "failed", message: String(error?.message || error || "bob prose align -w failed.") };
+    }
+    this.busyWrite = false;
+    this.busy = "";
+    const applied = outcome?.align?.ok === true && outcome.align.state === "applied";
+    if (applied) {
+      const plan = outcome.align;
+      const count = plan.pending;
+      this.undo = this.alignPlugin.alignSheetRememberUndo?.(this.alignTarget.stem, plan, this.alignTarget.albumPath) || null;
+      this.refusal = null;
+      this.notice = `Wrote ${count === 1 ? "1 change" : `${count} changes`} to ${plan.album?.title || "the album"}.`;
+    } else if (ALIGN_SHEET_STALE_CODES.includes(outcome?.code)) {
+      this.refusal = {
+        code: outcome.code,
+        message: "The post or album changed since this preview, so nothing was written.",
+        hint: "The plan below is fresh again; check it, then press Enter.",
+      };
+    } else {
+      this.refusal = {
+        code: outcome?.code || "failed",
+        message: outcome?.message || "bob prose align -w failed.",
+        hint: outcome?.hint || outcome?.detail || "",
+      };
+    }
+    if (this.closed) return outcome;
+    const refusal = this.refusal;
+    await this.alignPreview();
+    // A refusal stays in sight above the fresh plan; the preview cleared it.
+    if (refusal && !this.refusal) this.refusal = refusal;
+    this.paintAlignSheet();
+    return outcome;
+  }
+
+  alignConfirm(ok) {
+    if (!ok) {
+      this.confirm = null;
+      this.layer = null;
+      this.paintAlignSheet();
+      return null;
+    }
+    return this.alignApply(true);
+  }
+
+  // `u` sends the write's inverse_ops through `bob albums update`, the
+  // Schema Card's own path, against the fingerprint the write left.
+  async alignUndo() {
+    if (!this.undo || this.busyWrite || this.closed) return null;
+    if (this.previewFlight) await this.previewFlight;
+    this.busyWrite = true;
+    this.busy = "undoing…";
+    this.paintAlignSheet();
+    let outcome;
+    try {
+      outcome = await this.alignPlugin.alignSheetUndoWrite(this.undo);
+    } catch (error) {
+      outcome = { ok: false, code: "failed", message: String(error?.message || error || "Undo failed.") };
+    }
+    this.busyWrite = false;
+    this.busy = "";
+    const undone = outcome?.ok === true && outcome.report?.ok === true;
+    if (undone) {
+      this.alignPlugin.alignSheetForgetUndo?.(this.undo.stem);
+      this.undo = null;
+      this.refusal = null;
+      this.notice = "Undone: the album is back as it was.";
+    } else {
+      const error = outcome?.report?.error || outcome?.error || outcome || {};
+      const stale = typeof albumIsStaleUpdateCode === "function" && albumIsStaleUpdateCode(error.code);
+      this.refusal = {
+        code: error.code || "failed",
+        message: stale ? "The album changed after Align wrote it, so Undo would overwrite that change." : (error.message || "Undo failed."),
+        hint: stale ? "Nothing was undone. Change it back from the Schema Card." : (error.hint || ""),
+      };
+    }
+    if (this.closed) return outcome;
+    const refusal = this.refusal;
+    await this.alignPreview();
+    if (refusal && !this.refusal) this.refusal = refusal;
+    this.paintAlignSheet();
+    return outcome;
+  }
+
+  alignMatchOpen() {
+    const item = this.alignCurrent();
+    if (!item || this.busyWrite) return;
+    const rows = alignSheetMatchChoices(this.alignPlan, this.alignChoices, item.id);
+    const title = item.heading
+      ? `Match “${item.heading.text}” to an album section`
+      : `Match “${item.choice?.label || item.id}” to a heading`;
+    this.picker = { title, rows, selected: Math.max(0, rows.findIndex((row) => row.current)) };
+    this.layer = "match";
+    this.paintAlignSheet();
+  }
+
+  alignPickMove(delta) {
+    const rows = this.picker?.rows || [];
+    if (!rows.length) return;
+    this.picker.selected = ((this.picker.selected || 0) + delta + rows.length) % rows.length;
+    this.paintAlignSheet();
+  }
+
+  alignPick(index) {
+    const choice = this.picker?.rows?.[index];
+    this.picker = null;
+    this.layer = null;
+    if (!choice) {
+      this.paintAlignSheet();
+      return;
+    }
+    alignSheetChoose(this.alignPlan, this.alignChoices, choice.id, choice.action);
+    this.focused = choice.id;
+    this.alignChanged();
+  }
+
+  alignDescribeOpen() {
+    const item = this.alignCurrent();
+    if (!item?.key || this.busyWrite) return;
+    const text = this.alignChoices.described.has(item.id) ? this.alignChoices.described.get(item.id) : item.description;
+    this.describing = { id: item.id, label: item.heading?.text || item.key, text: text || "" };
+    this.layer = "describe";
+    this.paintAlignSheet();
+  }
+
+  alignDescribeSave() {
+    const editing = this.describing;
+    const input = this.contentEl?.querySelector?.("[data-align-input='describe']");
+    const text = String(input?.value ?? editing?.text ?? "").trim();
+    this.describing = null;
+    this.layer = null;
+    if (!editing) return this.paintAlignSheet();
+    this.alignChoices.described.set(editing.id, text);
+    // A description only travels with a section the row adds.
+    const item = alignSheetItem(this.alignPlan, editing.id);
+    const action = this.alignChoices.chosen.get(editing.id) || item?.default;
+    if (item && action !== "add" && action !== "split" && item.actions.includes("add")) {
+      alignSheetChoose(this.alignPlan, this.alignChoices, item.id, "add");
+    }
+    this.alignChanged();
+  }
+
+  alignHelpToggle() {
+    this.layer = this.layer === "help" ? null : "help";
+    this.paintAlignSheet();
+  }
+
+  alignFooter(key) {
+    if (key === "footer:cycle") return this.alignCycle(1);
+    if (key === "footer:match") return this.alignMatchOpen();
+    if (key === "footer:skip") return this.alignSkip();
+    if (key === "footer:describe") return this.alignDescribeOpen();
+    if (key === "footer:apply") return this.alignApply();
+    if (key === "footer:undo") return this.alignUndo();
+    if (key === "footer:help") return this.alignHelpToggle();
+    return null;
+  }
+
+  // The header's album link leaves the sheet for the album.
+  alignOpenAlbum(path, event) {
+    const plugin = this.alignPlugin;
+    const source = this.alignTarget?.notePath || "";
+    this.close();
+    try { void plugin?.homeCardOpenPath?.(path, source, event); } catch (_) {}
+  }
+
+  alignBackOut() {
+    if (this.layer) {
+      this.layer = null;
+      this.picker = null;
+      this.describing = null;
+      this.confirm = null;
+      this.paintAlignSheet();
+      return;
+    }
+    this.close();
+  }
+
+  alignOnKeyDown(event) {
+    if (this.closed || !event || event.isComposing || this.composing) return;
+    const closeKind = bobCardCloseKey(event);
+    if (closeKind && !(closeKind === "q" && bobCardTypesText(event, this.modalEl || this.contentEl))) {
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      this.alignBackOut();
+      return;
+    }
+    const key = event.key;
+    const ctrl = event.ctrlKey === true && event.altKey !== true && event.metaKey !== true;
+    const down = key === "j" || key === "ArrowDown" || (ctrl && (key === "n" || key === "N"));
+    const up = key === "k" || key === "ArrowUp" || (ctrl && (key === "p" || key === "P"));
+    if (this.layer === "describe") {
+      if (key === "Enter") {
+        event.preventDefault?.();
+        if (event.target?.closest?.("[data-align-key='describe:cancel']")) this.alignBackOut();
+        else this.alignDescribeSave();
+      }
+      return;
+    }
+    if (this.layer === "confirm") {
+      if (key === "Enter") {
+        event.preventDefault?.();
+        void this.alignConfirm(!event.target?.closest?.("[data-align-key='confirm:cancel']"));
+      }
+      return;
+    }
+    if (this.layer === "help") {
+      if (key === "?" || key === "Enter") {
+        event.preventDefault?.();
+        this.alignHelpToggle();
+      }
+      return;
+    }
+    if (this.layer === "match") {
+      if (down || up) {
+        event.preventDefault?.();
+        this.alignPickMove(down ? 1 : -1);
+      } else if (key === "Enter") {
+        event.preventDefault?.();
+        if (event.target?.closest?.("[data-align-key='match:cancel']")) this.alignBackOut();
+        else this.alignPick(this.picker?.selected || 0);
+      }
+      return;
+    }
+    if (down || up) { event.preventDefault?.(); this.alignMove(down ? 1 : -1); return; }
+    if (key === " " || key === "Spacebar" || key === "Tab") {
+      event.preventDefault?.();
+      this.alignCycle(key === "Tab" && event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (key === "m") { event.preventDefault?.(); this.alignMatchOpen(); return; }
+    if (key === "x") { event.preventDefault?.(); this.alignSkip(); return; }
+    if (key === "d") { event.preventDefault?.(); this.alignDescribeOpen(); return; }
+    if (key === "u") { event.preventDefault?.(); void this.alignUndo(); return; }
+    if (key === "Enter") { event.preventDefault?.(); void this.alignApply(); return; }
+    if (key === "?") { event.preventDefault?.(); this.alignHelpToggle(); }
+  }
+
+  alignOnClick(event) {
+    const row = event?.target?.closest?.("[data-align-item]");
+    const id = row?.getAttribute?.("data-align-item");
+    if (id && id !== this.focused && !event?.target?.closest?.("button")) {
+      this.focused = id;
+      this.paintAlignSheet();
+    }
+  }
+
+  onEscapeKey(event) {
+    event?.preventDefault?.();
+    this.alignBackOut();
+    return false;
+  }
+
+  onOpen() {
+    try {
+      this.modalEl?.classList?.add?.("bob-beats-sheet-modal", "bob-align-sheet-modal");
+      this.modalEl?.setAttribute?.("role", "dialog");
+      this.modalEl?.setAttribute?.("aria-modal", "true");
+      this.modalEl?.setAttribute?.("aria-label", "Align outline");
+      this.contentEl?.classList?.add?.("bob-beats-sheet-host");
+      if (this.modalEl?.style) {
+        this.modalEl.style.width = "min(46rem, calc(100vw - 2rem))";
+        this.modalEl.style.maxWidth = "calc(100vw - 2rem)";
+      }
+    } catch (_) {}
+    this.paintAlignSheet();
+    this.alignClickListener = (event) => this.alignOnClick(event);
+    this.alignKeyListener = (event) => this.alignOnKeyDown(event);
+    try { this.contentEl?.addEventListener?.("click", this.alignClickListener); } catch (_) {}
+    try { this.contentEl?.addEventListener?.("keydown", this.alignKeyListener); } catch (_) {}
+    try { this.contentEl?.addEventListener?.("compositionstart", () => { this.composing = true; }); } catch (_) {}
+    try { this.contentEl?.addEventListener?.("compositionend", () => { this.composing = false; }); } catch (_) {}
+    try {
+      if (typeof bobCardWireCloseKeys === "function") bobCardWireCloseKeys(this, { backOut: () => this.alignBackOut() });
+    } catch (_) {}
+    try {
+      const root = this.modalEl?.ownerDocument || this.contentEl?.ownerDocument;
+      this.alignDomKeyListener = (event) => {
+        if (this.closed || event?.__schemaEscapeHandled || event?.defaultPrevented || event?.target?.isConnected === false) return;
+        const panel = this.modalEl || this.contentEl;
+        try {
+          if (panel && event?.target && typeof panel.contains === "function" && panel.contains(event.target)) return;
+        } catch (_) {}
+        this.alignOnKeyDown(event);
+      };
+      root?.addEventListener?.("keydown", this.alignDomKeyListener, true);
+      this.alignDomKeyRoot = root;
+    } catch (_) {}
+  }
+
+  onClose() {
+    if (this.closed) return;
+    this.closed = true;
+    try { if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this); } catch (_) {}
+    try { this.alignDomKeyRoot?.removeEventListener?.("keydown", this.alignDomKeyListener, true); } catch (_) {}
+    try { this.contentEl?.removeEventListener?.("click", this.alignClickListener); } catch (_) {}
+    try { this.contentEl?.removeEventListener?.("keydown", this.alignKeyListener); } catch (_) {}
+    try { this.contentEl?.empty?.(); } catch (_) {}
+    if (this.alignPlugin?.alignSheetModal === this) this.alignPlugin.alignSheetModal = null;
+  }
+}
+// ---- src/242sl-plugin-align-sheet-entrypoints.js ----
+// Align sheet entry points: the Align outline command (palette, Command Mode,
+// `gB`, the Outline header's `⇄ Align N` chip, the Album Card strip), the bob
+// spawns behind it, and the Undo it keeps per album.
+//
+// Opening saves the post and the album first, so the preview and the write
+// read the same saved bytes and the preview's token covers both. A write takes
+// the album writer's turn (`apiAlbumUpdateApply`'s serialization and refresh),
+// and Undo replays its inverse_ops through `bob albums update`.
+class BobLedgerToolsAlignSheetMixin {
+  setupAlignSheet() {
+    this.alignSheetModal = null;
+    this.alignSheetActive = true;
+    this.alignSheetUndoByStem = new Map();
+    try {
+      this.addCommand({
+        id: "align-outline",
+        name: "Align outline",
+        callback: () => { void this.openAlignSheet(); },
+      });
+    } catch (_) {}
+  }
+
+  teardownAlignSheet() {
+    this.alignSheetActive = false;
+    try { this.alignSheetModal?.close?.(); } catch (_) {}
+    this.alignSheetModal = null;
+  }
+
+  alignSheetNotice(message) {
+    try { new Notice(message); } catch (_) {}
+  }
+
+  alignSheetSpawn(args, label) {
+    return bobSpawnJson(args, alignSheetDecodeReport, {
+      commandLabel: label,
+      resolveBobPath: () => (typeof this.apiStatsBobPath === "function" ? this.apiStatsBobPath() : { path: "bob", source: "path" }),
+      getVaultPath: () => (typeof this.statsVaultBasePath === "function" ? this.statsVaultBasePath() : null),
+      timeout: typeof ALBUM_UPDATE_TIMEOUT_MS === "number" ? ALBUM_UPDATE_TIMEOUT_MS : BOB_SPAWN_TIMEOUT_MS,
+      maxBuffer: typeof ALBUM_UPDATE_MAX_BUFFER === "number" ? ALBUM_UPDATE_MAX_BUFFER : BOB_SPAWN_MAX_BUFFER,
+      firstLine: statsFirstLine,
+    });
+  }
+
+  // A read-only preview with the sheet's overrides.
+  alignSheetRun(note, overrides = {}) {
+    return this.alignSheetSpawn(alignSheetArgs(note, overrides), "bob prose align");
+  }
+
+  // `-w -e <token>` in the album writer's turn. The outcome carries the align
+  // report as `align` and its update report as `report`, so the writer's
+  // refresh sees a write it made.
+  alignSheetWrite(target, overrides = {}, expect = "") {
+    const spawn = async () => {
+      const outcome = await this.alignSheetSpawn(
+        alignSheetArgs(target.notePath, { ...overrides, expect, write: true }), "bob prose align -w");
+      if (!outcome?.ok) return outcome;
+      const align = outcome.report;
+      if (align.ok) return { ok: true, report: align.update, align };
+      return {
+        ok: false,
+        code: align.error?.code || "refused",
+        message: align.error?.message || "bob prose align refused the write.",
+        hint: align.error?.hint || "",
+        report: align.update || undefined,
+        align,
+      };
+    };
+    if (typeof this.apiAlbumUpdateApply !== "function") return spawn();
+    return this.apiAlbumUpdateApply(target.stem, "", { ownPath: target.albumPath, spawn });
+  }
+
+  // The last Align write per album, while the album still is what it left.
+  alignSheetRememberUndo(stem, plan, albumPath = "") {
+    const key = String(stem || "");
+    if (!key || !plan?.inverseOps?.length || !plan.afterFingerprint) return null;
+    const record = {
+      stem: key,
+      albumPath: albumPath || plan.album?.path || "",
+      inverseOps: plan.inverseOps.map((op) => (op && typeof op === "object" ? { ...op } : op)),
+      afterFingerprint: plan.afterFingerprint,
+    };
+    if (!(this.alignSheetUndoByStem instanceof Map)) this.alignSheetUndoByStem = new Map();
+    this.alignSheetUndoByStem.set(key, record);
+    // The Schema Card's Undo can take the same write back.
+    try { this.albumSchemaRememberUndo?.(key, record.inverseOps, record.afterFingerprint); } catch (_) {}
+    return record;
+  }
+
+  alignSheetUndoFor(stem) {
+    const record = this.alignSheetUndoByStem?.get?.(String(stem || "")) || null;
+    if (!record) return null;
+    const album = this.albumReport?.albumsByPath?.get?.(albumReportPath(record.albumPath));
+    const fingerprint = album?.schema_fingerprint || album?.schemaFingerprint || "";
+    // An album edited since the write can't be undone from here.
+    if (fingerprint && fingerprint !== record.afterFingerprint) return null;
+    return record;
+  }
+
+  alignSheetForgetUndo(stem) {
+    try { this.alignSheetUndoByStem?.delete?.(String(stem || "")); } catch (_) {}
+  }
+
+  alignSheetUndoWrite(record) {
+    const envelope = albumUpdateEnvelopeText(record.afterFingerprint, record.inverseOps);
+    return this.apiAlbumUpdateApply(record.stem, envelope, { ownPath: record.albumPath });
+  }
+
+  alignSheetDesktop() {
+    return typeof this.beatsSheetDesktop === "function" ? this.beatsSheetDesktop() === true : true;
+  }
+
+  // Save, preview, then open the sheet, or say the two agree and open nothing.
+  async openAlignSheet(options = {}) {
+    if (this.alignSheetActive === false) return { ok: false, reason: "unloaded" };
+    if (!this.alignSheetDesktop()) {
+      this.alignSheetNotice(ALIGN_SHEET_MOBILE_NOTICE);
+      return { ok: false, reason: "mobile" };
+    }
+    const target = alignSheetResolve(this, options);
+    if (!target) {
+      this.alignSheetNotice(ALIGN_SHEET_MISSING_NOTICE);
+      return { ok: false, reason: "unbound" };
+    }
+    if (!alignSheetCapable(this.albumReport)) {
+      this.alignSheetNotice(ALIGN_SHEET_UPGRADE_NOTICE);
+      return { ok: false, reason: "capability" };
+    }
+    if (this.alignSheetOpening) return { ok: false, reason: "busy" };
+    this.alignSheetOpening = true;
+    try {
+      if (typeof albumSchemaSaveOpenEditors === "function") {
+        const saved = await albumSchemaSaveOpenEditors(this, [target.notePath, target.albumPath]);
+        if (saved?.ok === false && saved.code === "save-failed") {
+          this.alignSheetNotice(`Align needs the post saved first: ${saved.message}`);
+          return { ok: false, reason: "save-failed" };
+        }
+      }
+      const outcome = await this.alignSheetRun(target.notePath);
+      if (!outcome?.ok) {
+        this.alignSheetNotice(`Align could not run: ${outcome?.message || "bob prose align failed."}`);
+        return { ok: false, reason: "spawn", code: outcome?.code || "failed" };
+      }
+      const plan = outcome.report;
+      if (!plan.ok) {
+        const error = plan.error || {};
+        this.alignSheetNotice(`Align: ${error.message || "bob refused."}${error.hint ? ` ${error.hint}` : ""}`);
+        return { ok: false, reason: "refused", code: error.code || plan.state };
+      }
+      if (!plan.items.length) {
+        this.alignSheetNotice(ALIGN_SHEET_AGREE_NOTICE);
+        return { ok: true, agreed: true, plan };
+      }
+      if (this.alignSheetActive === false) return { ok: false, reason: "unloaded" };
+      try { this.alignSheetModal?.close?.(); } catch (_) {}
+      const modal = new AlignSheetModal(this.app, { plugin: this, target, plan });
+      this.alignSheetModal = modal;
+      try {
+        modal.open();
+      } catch (error) {
+        if (this.alignSheetModal === modal) this.alignSheetModal = null;
+        const detail = String(error?.message || error || "unknown error");
+        this.alignSheetNotice(`Could not open the Align sheet: ${detail}`);
+        return { ok: false, reason: "open-failed", detail };
+      }
+      return { ok: true, modal, plan, kind: target.kind };
+    } finally {
+      this.alignSheetOpening = false;
+    }
   }
 }
 // ---- src/241e-plugin-notebook-header-model.js ----
@@ -273411,6 +274828,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRecordUpdateMixin,
   BobLedgerToolsStrandedFoldsMixin,
   BobLedgerToolsBeatsSheetMixin,
+  BobLedgerToolsAlignSheetMixin,
   BobLedgerToolsSnapshotSheetMixin,
   BobLedgerToolsRecordCardMixin,
   BobLedgerToolsSubscriptionSurfacesMixin,
@@ -279493,6 +280911,33 @@ try {
       beatsSheetResetForTests,
       BeatsSheetModal,
       BobLedgerToolsBeatsSheetMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-align-sheet.js ----
+// Test-facing exports for the Align sheet: decoding, choices, argv, and modal.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      ALIGN_SHEET_AGREE_NOTICE,
+      alignSheetArgs,
+      alignSheetDecodeReport,
+      alignSheetChoices,
+      alignSheetAdopt,
+      alignSheetOverrides,
+      alignSheetNextAction,
+      alignSheetSkipAction,
+      alignSheetPending,
+      alignSheetMatchChoices,
+      alignSheetChoose,
+      alignSheetSummary,
+      alignSheetConfirmFor,
+      alignSheetResolve,
+      alignSheetPaint,
+      proseOutlineAlignChipEl,
+      schemaProseModel,
+      AlignSheetModal,
+      BobLedgerToolsAlignSheetMixin,
     });
   }
 } catch (_) {}

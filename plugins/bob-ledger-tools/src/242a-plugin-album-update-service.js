@@ -127,7 +127,11 @@ class BobLedgerToolsAlbumUpdateMixin {
       }
       let outcome;
       try {
-        outcome = await this.albumSpawnUpdate(stem, envelopeText, { ...opts, dryRun: false });
+        // A caller whose writer is another bob command (Align's `bob prose
+        // align -w`) passes `spawn`; it still takes this writer's turn.
+        outcome = typeof opts.spawn === "function"
+          ? await opts.spawn()
+          : await this.albumSpawnUpdate(stem, envelopeText, { ...opts, dryRun: false });
       } catch (error) {
         outcome = {
           ok: false,

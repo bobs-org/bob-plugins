@@ -225,10 +225,11 @@ const readyProse = (extra = {}) => ({
 
 test("the strip model says what the album feeds and how far its beats are", () => {
   assert.deepEqual(H.proseAlbumStripModel(readyProse()),
-    { note: "post.md", title: "Why I Built It", ready: true, progress: "5/71 placed" });
+    { note: "post.md", title: "Why I Built It", ready: true, progress: "5/71 placed", alignPending: null });
+  assert.equal(H.proseAlbumStripModel(readyProse({ alignPending: 2 })).alignPending, 2, "Align's count rides along");
   assert.equal(H.proseAlbumStripModel(readyProse({ placed: 0, active: 0 })).progress, "no beats yet");
   assert.deepEqual(H.proseAlbumStripModel({ ready: false, note: "post.md", title: "Why", placed: null, active: null }),
-    { note: "post.md", title: "Why", ready: false, progress: "" });
+    { note: "post.md", title: "Why", ready: false, progress: "", alignPending: null });
   assert.equal(H.proseAlbumStripModel(null), null);
   assert.equal(H.proseAlbumStripModel({ ready: true, title: " " }), null);
 });

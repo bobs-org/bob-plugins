@@ -30,6 +30,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 
 | Command | Command ID | Default hotkey |
 | --- | --- | --- |
+| Align outline | `align-outline` | — |
 | Bank: acknowledge this day | `bank-ack-day` | — |
 | Bank: note this row | `bank-note-row` | — |
 | Bank: open today | `bank-open-today` | — |

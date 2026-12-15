@@ -33,3 +33,18 @@ test("Command Mode executes Open beats through Obsidian's command route", async 
   assert.deepEqual(calls, ["bob-ledger-tools:open-beats"]);
   assert.equal(closed, true, "the sheet closes before executing the registered surface");
 });
+
+test("Align outline is a Vault surface row behind the palette command", async () => {
+  const rows = helpers.cmSheetSurfaceRows(() => true);
+  const row = rows.find((item) => item.surfaceId === "bob-ledger-tools:align-outline");
+  assert.ok(row, "surface row exists");
+  assert.equal(row.section, "vault");
+  assert.equal(row.title, "Align outline");
+  assert.equal(row.unavailable, null);
+  const calls = [];
+  const modal = Object.create(helpers.CommandModeSheetModal.prototype);
+  modal.app = { commands: { executeCommandById: async (id) => calls.push(id) } };
+  modal.close = () => {};
+  assert.deepEqual(await modal.activateRow(row), { ok: true });
+  assert.deepEqual(calls, ["bob-ledger-tools:align-outline"]);
+});

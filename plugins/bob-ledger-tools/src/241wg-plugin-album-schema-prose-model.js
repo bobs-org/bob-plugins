@@ -65,6 +65,9 @@ function schemaProseModel(entry, options = {}) {
       incomplete: codes.includes("album_prose_contract_incomplete"),
       placed: ready && albumJsonCount(raw.counts?.placed) ? raw.counts.placed : null,
       active: ready && albumJsonCount(raw.counts?.active) ? raw.counts.active : null,
+      // Align items that write by default, when bob can align (`prose_align_v1`).
+      alignPending: ready && Array.isArray(options.capabilities) && options.capabilities.includes("prose_align_v1")
+        ? (albumJsonCount(raw.align?.pending) ? raw.align.pending : 0) : null,
       sections: ready && Array.isArray(raw.sections)
         ? raw.sections.filter(beatsObject).map((section) => ({
           value: String(section.value ?? ""),

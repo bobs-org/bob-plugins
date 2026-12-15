@@ -145,8 +145,11 @@ note no album names shows none of them. To bind an album, press `b` in its
 When bob reports `prose_align_v1` and the album's binding is ready, Outline is
 the one place where the post's headings and the album's sections meet, and the
 Beats cabinet does not mount. The closed header reads
-`Outline · 7 sections · 3 of 11 placed`. After it come the album link and, when
-bob reports a beat problem, `⚠ to fix +N`. Open, Outline is a compact list in
+`Outline · 7 sections · 3 of 11 placed`. After it come the album link,
+`⇄ Align N` when bob has N album edits that would line the sections up with the
+headings, and, when bob reports a beat problem, `⚠ to fix +N`. `⇄ Align N` opens
+the [Align sheet](align-sheet.md), as `gB` does; it never opens or closes
+Outline. Open, Outline is a compact list in
 the post's order, one line per section:
 
 | Row | Shows |
@@ -154,7 +157,7 @@ the post's order, one line per section:
 | Matched | Number, title, summary, and `≈ words` or `to write`, then `placed/active ▸` |
 | Umbrella | A matched section with no beats of its own: a dim `(placed/active)` for its subsections |
 | `¶ Intro` | The text before the first heading, with its words and beats |
-| Post-only | `not in album` and `—`: the album has no section for this heading |
+| Post-only | `not in album` and `—`: the album has no section for this heading; [Align](align-sheet.md) can add one |
 | Album-only | `◌`, the label in italics, `no heading yet`, its beats, and **Copy heading** |
 | Duplicate | `⚠ needs matching` on the second of two headings that read the same; the beats stay with the first |
 | No section | Active beats with no usable section |

@@ -1,0 +1,120 @@
+{
+  "album": {
+    "emoji": null,
+    "path": "z.md",
+    "stem": "z",
+    "title": "Zettel"
+  },
+  "command": "prose.align",
+  "disclosures": [],
+  "error": {
+    "code": "align_action_conflict",
+    "hint": null,
+    "message": "h20 and p:future both claim \"future\"; change one of them",
+    "reasons": []
+  },
+  "expect": "sha256:7196bf739d22f847df52edd92b1f0c28efaaf59b233c35e1249fe47e8f3b2f1e",
+  "items": [
+    {
+      "action": "add",
+      "actions": [
+        "add",
+        "skip",
+        "map:c:future",
+        "relabel:c:future"
+      ],
+      "default": "add",
+      "depth": 0,
+      "description": "The timing.",
+      "heading": {
+        "level": 2,
+        "line": 12,
+        "text": "2. Why now?"
+      },
+      "id": "h12",
+      "key": "why_now",
+      "kind": "heading",
+      "parent": null,
+      "position": 2,
+      "summary": "add “Why now?” at the top level as a new section",
+      "writes": true
+    },
+    {
+      "action": "add",
+      "actions": [
+        "add",
+        "skip",
+        "map:c:future",
+        "relabel:c:future"
+      ],
+      "default": "add",
+      "depth": 1,
+      "description": null,
+      "heading": {
+        "level": 3,
+        "line": 20,
+        "text": "3.2 Gates"
+      },
+      "id": "h20",
+      "key": "gates",
+      "kind": "heading",
+      "parent": "parts",
+      "position": 1,
+      "summary": "add “Gates” under “🧩 The Parts” as a new section",
+      "writes": true
+    },
+    {
+      "action": "relabel",
+      "actions": [
+        "relabel",
+        "map",
+        "split"
+      ],
+      "choice": {
+        "label": "🔮 Future Work",
+        "value": "future"
+      },
+      "default": "relabel",
+      "depth": 0,
+      "description": null,
+      "heading": {
+        "level": 2,
+        "line": 22,
+        "text": "4. Plans ahead"
+      },
+      "id": "p:future",
+      "key": "plans_ahead",
+      "kind": "rename_pair",
+      "parent": null,
+      "summary": "rename “🔮 Future Work” to “Plans ahead” to match the heading on line 22",
+      "writes": true
+    },
+    {
+      "action": "clean",
+      "actions": [
+        "clean",
+        "leave"
+      ],
+      "choice": {
+        "label": "🏁 Conclusion",
+        "value": "close"
+      },
+      "default": "clean",
+      "id": "x:close",
+      "kind": "exception",
+      "summary": "drop prose.sections.close: it repeats the label of “🏁 Conclusion”",
+      "writes": true
+    }
+  ],
+  "note": {
+    "path": "post.md",
+    "title": "Why I Built It"
+  },
+  "ok": false,
+  "ops": [],
+  "pending": 4,
+  "schema_version": 1,
+  "section": null,
+  "state": "refused",
+  "update": null
+}

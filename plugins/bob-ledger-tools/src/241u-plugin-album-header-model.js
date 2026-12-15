@@ -294,7 +294,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     subtracksCapable,
     trackNumbersCapable,
     proseCapable: capabilities.includes(BEATS_CAPABILITY),
-    prose: capabilities.includes(BEATS_CAPABILITY) ? schemaProseModel(entry, options) : null,
+    prose: capabilities.includes(BEATS_CAPABILITY) ? schemaProseModel(entry, { ...options, capabilities }) : null,
     crumbs,
     broken: ancestry.broken,
     cyclic: ancestry.cyclic,

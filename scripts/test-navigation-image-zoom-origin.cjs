@@ -3,7 +3,12 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { helpers, notices } = require("./navigation-hotkeys-harness.cjs");
-const { ImageZoomModal, imageZoomOriginSuffix, imageZoomMiddleTruncate } = helpers;
+const {
+  ImageZoomModal,
+  imageZoomExternalWords,
+  imageZoomOriginSuffix,
+  imageZoomMiddleTruncate,
+} = helpers;
 
 function fakeTimers() {
   let nextId = 0;
@@ -294,6 +299,8 @@ test("r reports each unavailable origin state in the viewer pill", async () => {
     [{ display: "~/tmp/x.png", state: "changed" }, "!Original changed since import · y still copies it"],
     [{ display: "~/tmp/x.png", host: "apollo", state: "elsewhere" }, "!Original lives on apollo"],
     [{ display: "https://mail.google.com/mail/u/0/#all/thread", state: "external" }, "!Gmail attachment has no local source path"],
+    [{ display: "https://mail.google.com/mail/u/0/#all/thread", state: "external", via: "gmail" }, "!Gmail attachment has no local source path"],
+    [{ display: "https://keep.google.com/#NOTE/note-1", state: "external", via: "gkeep" }, "!Google Keep image has no local source path"],
   ];
   for (const [origin, expected] of cases) {
     const session = makeSession({ origin });
@@ -431,6 +438,7 @@ test("origin line renders each recorded state below the title", () => {
     [{ display: "~/tmp/x.png", state: "changed" }, "↳ ~/tmp/x.png", "· changed since import"],
     [{ display: "~/tmp/x.png", host: "apollo", state: "elsewhere" }, "↳ ~/tmp/x.png", "· on apollo"],
     [{ display: "https://mail.google.com/mail/u/0/#all/thread", state: "external" }, "↳ https://mail.google.com/mail/u/0/#all/thread", "· Gmail thread"],
+    [{ display: "https://keep.google.com/#NOTE/note-1", state: "external", via: "gkeep" }, "↳ https://keep.google.com/#NOTE/note-1", "· Google Keep note"],
   ];
   for (const [origin, pathText, stateText] of cases) {
     const session = makeSession({ origin });
@@ -454,6 +462,38 @@ test("external Gmail origins are copyable as links and cannot be restored as pat
   assert.ok(chips.some((chip) => childText(chip) === "ycopy Gmail link"));
   assert.ok(!chips.some((chip) => childText(chip) === "rrestore path"));
   session.modal.close();
+});
+
+test("external Keep origins name the Keep note in every surface", async () => {
+  const origin = {
+    display: "https://keep.google.com/#NOTE/note-1",
+    source: "https://keep.google.com/#NOTE/note-1",
+    state: "external",
+    via: "gkeep",
+  };
+  const session = makeSession({ origin });
+  const chips = allByClass(session.modal.imageZoomFooterEl, "bob-image-zoom-chip");
+  assert.ok(chips.some((chip) => childText(chip) === "ycopy Keep link"));
+  assert.ok(!chips.some((chip) => childText(chip) === "ycopy Gmail link"));
+  assert.ok(!chips.some((chip) => childText(chip) === "rrestore path"));
+  assert.equal(imageZoomOriginSuffix(origin), "Google Keep note");
+  const writes = [];
+  const restoreClipboard = installClipboard(async (text) => writes.push(text));
+  try {
+    await session.modal.handleImageZoomKey({ key: "y" });
+  } finally {
+    restoreClipboard();
+  }
+  assert.deepEqual(writes, ["https://keep.google.com/#NOTE/note-1"]);
+  session.modal.close();
+});
+
+test("external origins with no known via keep the Gmail wording", () => {
+  for (const via of [undefined, "", "zoom", "constructor", "__proto__"]) {
+    const origin = { display: "https://example.test/x", state: "external", via };
+    assert.equal(imageZoomOriginSuffix(origin), "Gmail thread", String(via));
+    assert.equal(imageZoomExternalWords(origin).copy, "copy Gmail link", String(via));
+  }
 });
 
 test("imported viewer shows the longer import pill", () => {

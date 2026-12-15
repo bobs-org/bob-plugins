@@ -96,6 +96,18 @@ display path (for example, `~/tmp/photo.png`) even when the source is missing or
 changed. Without a recorded origin, it copies the vault file's absolute path; for
 web images it copies the URL. Copying shows a pill in the viewer.
 
+A picture bob imported from Gmail or Google Keep records a web link as its
+origin rather than a path, and the viewer names the source:
+
+| Surface | Gmail attachment | Google Keep picture |
+| --- | --- | --- |
+| Origin suffix | `Gmail thread` | `Google Keep note` |
+| `y` chip | `copy Gmail link` | `copy Keep link` |
+| `r` refusal | `Gmail attachment has no local source path` | `Google Keep image has no local source path` |
+
+`y` copies the thread or note link. A linked origin from any other source keeps
+the Gmail wording.
+
 `r` is available when the original source is present. It replaces only the picked
 image link with the recorded display path in one undoable editor change, closes
 the viewer, and confirms that the vault copy remains. A changed, missing, or

@@ -153,6 +153,23 @@ test("resolver candidates cover the image catalog, video catalog, and legacy vid
   assert.equal(plugin.isImageZoomCandidate(webVideo), false);
 });
 
+test("an indented Google Keep picture bullet resolves like a %c embed", () => {
+  const { plugin } = makeResolver({ "img/20261214_163012_keep.jpg": {} });
+  for (const line of [
+    "\t- ![[img/20261214_163012_keep.jpg|400]]",
+    "  - ![[img/20261214_163012_keep.jpg|400]]",
+    "\t\t- ![[img/20261214_163012_keep.jpg|400]]",
+  ]) {
+    const target = resolveOn(plugin, line, 0, "gkeep_inbox.md");
+    assert.equal(target.kind, "image", JSON.stringify(line));
+    assert.equal(target.path, "img/20261214_163012_keep.jpg");
+    assert.equal(
+      line.slice(target.start, target.end),
+      "![[img/20261214_163012_keep.jpg|400]]",
+    );
+  }
+});
+
 test("resolved video targets carry kind video", () => {
   const { plugin } = makeResolver({
     "vid/clip.MP4": {},

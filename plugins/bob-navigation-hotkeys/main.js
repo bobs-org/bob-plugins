@@ -49033,12 +49033,34 @@ function imageZoomNormalizeOrigin(value) {
     : null;
 }
 
+// An `external` origin is a web link, not a path; `via` names whose. An
+// unknown or missing `via` keeps the Gmail wording external origins had first.
+const IMAGE_ZOOM_EXTERNAL_WORDS = {
+  gmail: {
+    suffix: "Gmail thread",
+    copy: "copy Gmail link",
+    refusal: "Gmail attachment has no local source path",
+  },
+  gkeep: {
+    suffix: "Google Keep note",
+    copy: "copy Keep link",
+    refusal: "Google Keep image has no local source path",
+  },
+};
+
+function imageZoomExternalWords(origin) {
+  const via = origin && typeof origin.via === "string" ? origin.via : "";
+  return Object.prototype.hasOwnProperty.call(IMAGE_ZOOM_EXTERNAL_WORDS, via)
+    ? IMAGE_ZOOM_EXTERNAL_WORDS[via]
+    : IMAGE_ZOOM_EXTERNAL_WORDS.gmail;
+}
+
 function imageZoomOriginSuffix(origin) {
   if (!origin) return "";
   if (origin.state === "changed") return "changed since import";
   if (origin.state === "missing") return "no longer on disk";
   if (origin.state === "elsewhere") return `on ${origin.host || "another host"}`;
-  if (origin.state === "external") return "Gmail thread";
+  if (origin.state === "external") return imageZoomExternalWords(origin).suffix;
   return "";
 }
 
@@ -49148,7 +49170,7 @@ ImageZoomModal.prototype.renderImageZoomFooter = function renderImageZoomFooter(
   if (canCopy || canRestore || trailing.length) addDivider();
   if (canCopy) {
     const label = this.imageZoomOrigin && this.imageZoomOrigin.state === "external"
-      ? "copy Gmail link"
+      ? imageZoomExternalWords(this.imageZoomOrigin).copy
       : recorded ? "copy original path" : isUrl ? "copy URL" : "copy file path";
     addChip("y", label);
   }
@@ -49280,7 +49302,7 @@ ImageZoomModal.prototype.restoreImageZoomSource = async function restoreImageZoo
     return false;
   }
   if (origin.state === "external") {
-    this.showImageZoomToast("! Gmail attachment has no local source path", { error: true });
+    this.showImageZoomToast(`! ${imageZoomExternalWords(origin).refusal}`, { error: true });
     return false;
   }
   const display = String(origin.display || origin.source || "");
@@ -164441,6 +164463,7 @@ Object.assign(module.exports.helpers, {
 Object.assign(module.exports.helpers, {
   imageZoomNormalizeOrigin,
   imageZoomOriginSuffix,
+  imageZoomExternalWords,
   imageZoomMiddleTruncate,
   getNavigationAttachmentsApi,
   findMediaPathBullet,

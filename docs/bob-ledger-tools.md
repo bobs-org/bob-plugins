@@ -345,11 +345,12 @@ Marks are display-only; session toggles restore source rendering:
   block-mark rows.
 - The date mark renders each canonical `created`/`scheduled`/`completion`/
   `cancelled` field as one monochrome glyph plus a calendar label (`today`,
-  `tomorrow`, `Fri`, `Oct 22`) in Live Preview and rendered views, including
-  Tasks query results, and each canonical `[repeat:: …]` rule as a quiet loop
-  recurrence mark (`daily`, `Mondays`, `monthly · 1st`) in both views.
-  Malformed fields get a dashed repair flag, and labels
-  roll over at local midnight without a reload.
+  `tomorrow`, `Fri`, `Oct 22`, or today's
+  [minute](https://bobs-org.github.io/date-marks/#minutes) `19:15`) in Live
+  Preview and rendered views, including Tasks query results, and each
+  canonical `[repeat:: …]` rule as a quiet loop recurrence mark (`daily`,
+  `Mondays`, `monthly · 1st`). Malformed fields get a dashed repair flag;
+  labels roll over at midnight without a reload.
 - The stamp shorthand shows each dated note or log lead as its time
   today (`16:39`) or its day (`Dec 8`), with the datetime on
   hover ([contract](https://bobs-org.github.io/date-marks/#stamps)).

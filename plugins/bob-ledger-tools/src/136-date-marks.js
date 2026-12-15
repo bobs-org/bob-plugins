@@ -484,7 +484,8 @@ function dateMarkModel(field, dateText, todayText, options) {
 // `span.bob-date-mark-glyph` (the mask, drawn by the single CSS-mask
 // definition in `styles.css`) and `span.bob-date-mark-label` (the
 // calendar text). `rendered` sets `data-rendered="true"` for the
-// reading-view post-processor's midnight relabel. `decorative`
+// reading-view post-processor's midnight relabel (and `tabindex="0"` on a
+// non-decorative minute mark). `decorative`
 // renders `aria-hidden` with no label; `inheritColor` sets
 // `data-inherit-color="true"` so the ink becomes `currentColor`.
 // `doc` provides `createElement` and `createTextNode` so tests can
@@ -564,6 +565,11 @@ function buildDateMarkElement(doc, model, options) {
       span.setAttribute("role", "img");
       span.setAttribute("aria-label", String(model.tooltip || ""));
       span.setAttribute("data-tooltip-position", "top");
+      // A rendered minute mark is focusable, so keyboard users can open
+      // its tooltip (see `266c-…`).
+      if (rendered && time !== null) {
+        span.setAttribute("tabindex", "0");
+      }
     }
     const glyph = doc.createElement("span");
     glyph.setAttribute("class", "bob-date-mark-glyph");

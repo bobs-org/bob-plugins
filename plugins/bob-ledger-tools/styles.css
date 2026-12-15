@@ -2230,6 +2230,39 @@ body.bob-date-marks .plugin-tasks-list-item [data-bob-date-mark="true"] > span:n
   border: 0;
 }
 
+/* Minute companion carriers (date-marks §Minutes, §Tasks query results).
+   Rendered views wrap a companion's exact text plus its leading spaces in
+   `span.bob-date-instant`. Only a confirmed carrier (`data-valid="true"`,
+   set once the resolver reports it valid and its partner mark names the
+   minute) hides, and only while marks are on: the clip pattern keeps its
+   text in the DOM, so `textContent` and copy keep the exact bytes, and the
+   hidden companion leaves one visual gap. A carrier splits each `::` with
+   a `.bob-date-instant-sep` child, so Dataview never pills it: a visible
+   (unconfirmed) carrier, and every carrier while marks are off, shows the
+   companion's raw text. */
+
+body.bob-date-marks .bob-date-instant[data-valid="true"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* A rendered minute mark is focusable (`tabindex="0"`); keyboard focus
+   shows the hover capsule plus a focus ring, and its tooltip opens. */
+
+.bob-date-mark[data-time][tabindex]:focus-visible {
+  opacity: 1;
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+  outline: 2px solid var(--background-modifier-border-focus, currentColor);
+  outline-offset: 1px;
+}
+
 /* Toggle-off cover: before Tasks re-renders after a toggle, a stale
    Tasks-host mark hides instead of lingering beside the emoji. */
 

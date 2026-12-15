@@ -138,6 +138,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsPriorityMarksMixin,
   BobLedgerToolsMarkGateMixin,
   BobLedgerToolsDateMarksMixin,
+  BobLedgerToolsDateMarkInstantsMixin,
   BobLedgerToolsDateMarksTasksMixin,
   BobLedgerToolsStampMarksMixin,
   BobLedgerToolsProgressMarksMixin,

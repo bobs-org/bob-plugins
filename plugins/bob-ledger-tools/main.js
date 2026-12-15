@@ -20324,7 +20324,8 @@ function dateMarkModel(field, dateText, todayText, options) {
 // `span.bob-date-mark-glyph` (the mask, drawn by the single CSS-mask
 // definition in `styles.css`) and `span.bob-date-mark-label` (the
 // calendar text). `rendered` sets `data-rendered="true"` for the
-// reading-view post-processor's midnight relabel. `decorative`
+// reading-view post-processor's midnight relabel (and `tabindex="0"` on a
+// non-decorative minute mark). `decorative`
 // renders `aria-hidden` with no label; `inheritColor` sets
 // `data-inherit-color="true"` so the ink becomes `currentColor`.
 // `doc` provides `createElement` and `createTextNode` so tests can
@@ -20404,6 +20405,11 @@ function buildDateMarkElement(doc, model, options) {
       span.setAttribute("role", "img");
       span.setAttribute("aria-label", String(model.tooltip || ""));
       span.setAttribute("data-tooltip-position", "top");
+      // A rendered minute mark is focusable, so keyboard users can open
+      // its tooltip (see `266c-…`).
+      if (rendered && time !== null) {
+        span.setAttribute("tabindex", "0");
+      }
     }
     const glyph = doc.createElement("span");
     glyph.setAttribute("class", "bob-date-mark-glyph");
@@ -20748,6 +20754,305 @@ function dateMarkInstantOptions(field, date, companions) {
     return Object.freeze({ time: own.time, lead });
   } catch (error) {
     return null;
+  }
+}
+// ---- src/136b-date-mark-instant-carriers.js ----
+// --- Task date marks: minute companion carriers (pure) ---------------------
+// Owned by bob-cli `docs/date-marks.md` §Minutes and §Tasks query results.
+// Rendered views (reading view, Tasks results) cannot fold a companion into
+// its partner the way Live Preview does, so a companion's exact raw text
+// (plus its leading U+0020 run) is wrapped in a carrier:
+// `span.bob-date-instant[data-key][data-minute]`. A carrier is visible
+// until it is confirmed (`data-valid="true"`, `aria-hidden="true"`); CSS
+// hides only confirmed carriers, and only while marks are on. Validity is
+// never decided here: callers confirm a carrier only after `taskInstants`
+// (through `dateMarkInstantSources`) reports its key valid with the same
+// minute. Dataview re-scans reading-view `innerHTML` for `[k:: v]` after
+// order 50, so no attribute contains `::`, and the carrier puts the second
+// colon of each `::` in its own child span: the HTML never holds `::`, so
+// Dataview never pills a carrier, while `textContent` (and a copied
+// selection) keeps the exact bytes. Dataview may still rebuild a carrier
+// from that HTML, so callers find carriers by querying the DOM at use time
+// and never hold references across passes. Every helper is synchronous and never
+// throws; bad input yields null or `[]`.
+
+const DATE_MARK_INSTANT_CARRIER_CLASS = "bob-date-instant";
+// The child span holding the second colon of each `::` in a carrier.
+const DATE_MARK_INSTANT_SEPARATOR_CLASS = "bob-date-instant-sep";
+
+// A canonical companion field with any value: `[k:: v]` or `(k:: v)`, a
+// lowercase key touching `::`, and ASCII-space padding only. Group 1 is the
+// opener, 2 the key, 3 the value, and 4 the closer.
+const DATE_MARK_INSTANT_FIELD_PATTERN =
+  /([[(]) *(created_at|closed_at):: *([^ \])]*) *([\])])/g;
+
+// The date-mark field a companion's minute can fold into. `closed_at`
+// pairs with `completion` or `cancelled`, decided by the close status.
+function dateMarkInstantPartnerFields(key) {
+  if (key === "created_at") {
+    return Object.freeze(["created"]);
+  }
+  if (key === "closed_at") {
+    return Object.freeze(["completion", "cancelled"]);
+  }
+  return Object.freeze([]);
+}
+
+// Every canonical companion field in one rendered text, in text order: a
+// frozen array of frozen `{ key, minute, fieldStart, fieldEnd, runStart }`.
+// The value must be a strict `YYYY-MM-DDTHH:MM`. `runStart` is the start
+// of the U+0020 run directly before the field, so a carrier from
+// `runStart` leaves one visual gap when it hides. Occurrences are not
+// counted here: a duplicate gets two entries and the resolver rejects
+// both. Returns `[]` unless the text matches the companion gate.
+function dateMarkInstantFieldsInText(text) {
+  try {
+    if (typeof text !== "string" || !DATE_MARK_INSTANT_GATE.test(text)) {
+      return Object.freeze([]);
+    }
+    const out = [];
+    const pattern = new RegExp(DATE_MARK_INSTANT_FIELD_PATTERN.source, "g");
+    let match = pattern.exec(text);
+    let guard = 0;
+    while (match !== null && guard < 1000) {
+      guard += 1;
+      try {
+        const close = match[1] === "[" ? "]" : ")";
+        const minute =
+          typeof taskInstantsParseMinute === "function"
+            ? taskInstantsParseMinute(match[3])
+            : null;
+        if (match[4] === close && minute !== null) {
+          let runStart = match.index;
+          while (runStart > 0 && text[runStart - 1] === " ") {
+            runStart -= 1;
+          }
+          out.push(
+            Object.freeze({
+              key: match[2],
+              minute,
+              fieldStart: match.index,
+              fieldEnd: match.index + match[0].length,
+              runStart,
+            }),
+          );
+        }
+      } catch (error) {
+        // One unreadable match never hides the others.
+      }
+      match = pattern.exec(text);
+    }
+    return Object.freeze(out);
+  } catch (error) {
+    return Object.freeze([]);
+  }
+}
+
+// A listener-free carrier holding `rawText` (the companion's exact bytes,
+// leading spaces included): `span.bob-date-instant[data-key][data-minute]`,
+// unconfirmed (visible). Each `::` is split as `:` plus
+// `span.bob-date-instant-sep` holding `:`, so the carrier's HTML never
+// contains `::`. `confirmed` adds `data-valid="true"` and
+// `aria-hidden="true"`. Null for an unknown key or a non-strict minute.
+function buildDateMarkInstantCarrier(doc, key, minute, rawText, confirmed) {
+  try {
+    if (!doc || typeof doc.createElement !== "function") {
+      return null;
+    }
+    if (typeof doc.createTextNode !== "function") {
+      return null;
+    }
+    if (dateMarkInstantPartnerFields(key).length === 0) {
+      return null;
+    }
+    const strict =
+      typeof taskInstantsParseMinute === "function"
+        ? taskInstantsParseMinute(minute)
+        : null;
+    if (strict === null || typeof rawText !== "string" || rawText === "") {
+      return null;
+    }
+    const span = doc.createElement("span");
+    span.setAttribute("class", DATE_MARK_INSTANT_CARRIER_CLASS);
+    span.setAttribute("data-key", key);
+    span.setAttribute("data-minute", strict);
+    const pieces = rawText.split("::");
+    pieces.forEach((piece, index) => {
+      const last = index === pieces.length - 1;
+      const text = last ? piece : piece + ":";
+      if (text !== "") {
+        span.appendChild(doc.createTextNode(text));
+      }
+      if (!last) {
+        const separator = doc.createElement("span");
+        separator.setAttribute("class", DATE_MARK_INSTANT_SEPARATOR_CLASS);
+        separator.appendChild(doc.createTextNode(":"));
+        span.appendChild(separator);
+      }
+    });
+    if (confirmed) {
+      dateMarkConfirmInstantCarrier(span);
+    }
+    return span;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Confirm one carrier: the partner mark now names the minute, so the
+// carrier hides (CSS) and leaves the accessibility tree. Idempotent.
+// Returns true when the carrier is confirmed afterwards.
+function dateMarkConfirmInstantCarrier(node) {
+  try {
+    if (!node || typeof node.setAttribute !== "function") {
+      return false;
+    }
+    node.setAttribute("data-valid", "true");
+    node.setAttribute("aria-hidden", "true");
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function dateMarkHasClass(node, name) {
+  try {
+    if (!node || node.nodeType !== 1) {
+      return false;
+    }
+    if (node.classList && typeof node.classList.contains === "function") {
+      try {
+        return node.classList.contains(name);
+      } catch (error) {
+        // Fall through to the className parse.
+      }
+    }
+    const text =
+      typeof node.className === "string"
+        ? node.className
+        : typeof node.getAttribute === "function"
+          ? node.getAttribute("class") || ""
+          : "";
+    return String(text).split(/\s+/).indexOf(name) !== -1;
+  } catch (error) {
+    return false;
+  }
+}
+
+function dateMarkReadAttribute(node, name) {
+  try {
+    if (!node || typeof node.getAttribute !== "function") {
+      return null;
+    }
+    const value = node.getAttribute(name);
+    return typeof value === "string" ? value : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// A carrier's `{ key, minute }`, or null when `node` is not a carrier with
+// a known key and a strict minute.
+function dateMarkInstantCarrierInfo(node) {
+  try {
+    if (!dateMarkHasClass(node, DATE_MARK_INSTANT_CARRIER_CLASS)) {
+      return null;
+    }
+    const key = dateMarkReadAttribute(node, "data-key");
+    if (dateMarkInstantPartnerFields(key).length === 0) {
+      return null;
+    }
+    const minute =
+      typeof taskInstantsParseMinute === "function"
+        ? taskInstantsParseMinute(dateMarkReadAttribute(node, "data-minute"))
+        : null;
+    if (minute === null) {
+      return null;
+    }
+    return Object.freeze({ key, minute });
+  } catch (error) {
+    return null;
+  }
+}
+
+// Every carrier under `root` (document order), found by walking the live
+// DOM. Nested lists are skipped: they belong to child rows.
+function dateMarkInstantCarriersUnder(root) {
+  try {
+    const out = [];
+    if (!root) {
+      return out;
+    }
+    const stack = [];
+    const kids = root.childNodes || [];
+    for (let index = kids.length - 1; index >= 0; index -= 1) {
+      stack.push(kids[index]);
+    }
+    let guard = 0;
+    while (stack.length > 0 && guard < 10000) {
+      guard += 1;
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) {
+        continue;
+      }
+      if (dateMarkHasClass(node, DATE_MARK_INSTANT_CARRIER_CLASS)) {
+        out.push(node);
+        continue;
+      }
+      const tag = String(node.tagName || node.nodeName || "").toUpperCase();
+      if (tag === "UL" || tag === "OL") {
+        continue;
+      }
+      const children = node.childNodes || [];
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        stack.push(children[index]);
+      }
+    }
+    return out;
+  } catch (error) {
+    return [];
+  }
+}
+
+// Tasks' relative day bucket for `dateText` against `todayText`, exactly
+// as Tasks writes `data-task-created` / `data-task-done` /
+// `data-task-cancelled` on short-mode components: `today`, `past-Nd` or
+// `future-Nd` (N ≤ 7), else `past-far` / `future-far`. Null on bad input.
+function dateMarkDayBucket(dateText, todayText) {
+  try {
+    const date = parseFreshDateStrict(String(dateText || ""));
+    const today = parseFreshDateStrict(String(todayText || ""));
+    if (date === null || today === null) {
+      return null;
+    }
+    const delta = freshDateDiffDays(today, date);
+    if (!Number.isFinite(delta)) {
+      return null;
+    }
+    if (delta === 0) {
+      return "today";
+    }
+    const side = delta < 0 ? "past-" : "future-";
+    const days = Math.abs(delta);
+    return side + (days <= 7 ? days + "d" : "far");
+  } catch (error) {
+    return null;
+  }
+}
+
+// Whether a short-mode component's relative attribute (`bucket`) accepts
+// a companion dated `dateText`: the companion's own bucket must equal it.
+// `past-far` / `future-far` accept any date beyond seven days on that
+// side, which the computed bucket already encodes.
+function dateMarkBucketAccepts(bucket, dateText, todayText) {
+  try {
+    if (typeof bucket !== "string" || bucket === "") {
+      return false;
+    }
+    const own = dateMarkDayBucket(dateText, todayText);
+    return own !== null && own === bucket;
+  } catch (error) {
+    return false;
   }
 }
 // ---- src/136-recurrence-marks.js ----
@@ -204269,6 +204574,11 @@ class BobLedgerToolsDateMarksMixin {
       } catch (error) {
         // Rendered-view marks are best-effort.
       }
+      try {
+        this.setupDateMarkInspection();
+      } catch (error) {
+        // Keyboard and touch inspection is best-effort.
+      }
     } catch (error) {
       // Marks setup never throws.
     }
@@ -204575,6 +204885,9 @@ class BobLedgerToolsDateMarksMixin {
               if (current.classList.contains("bob-fresh-mark")) {
                 return true;
               }
+              if (current.classList.contains(DATE_MARK_INSTANT_CARRIER_CLASS)) {
+                return true;
+              }
               if (
                 current.classList.contains("dataview") &&
                 current.classList.contains("inline-field")
@@ -204595,6 +204908,7 @@ class BobLedgerToolsDateMarksMixin {
             (classText.indexOf("bob-date-mark") !== -1 ||
               classText.indexOf("bob-priority-mark") !== -1 ||
               classText.indexOf("bob-fresh-mark") !== -1 ||
+              classText.indexOf(DATE_MARK_INSTANT_CARRIER_CLASS) !== -1 ||
               (classText.indexOf("dataview") !== -1 &&
                 classText.indexOf("inline-field") !== -1))
           ) {
@@ -204738,6 +205052,9 @@ class BobLedgerToolsDateMarksMixin {
       } catch (error) {
         return;
       }
+      // Minute companions (`266c-…`): one cache per pass, so each row's
+      // source line resolves at most once.
+      const instantCache = this.dateMarkInstantPassCache();
       for (const textNode of textNodes) {
         try {
           if (!textNode || !textNode.parentNode) {
@@ -204761,7 +205078,9 @@ class BobLedgerToolsDateMarksMixin {
           const sources = dateFamilyMarkSourcesInText(value, () =>
             recurrenceMarkRenderedGuard(textNode, el),
           );
-          if (!sources || sources.length === 0) {
+          const instants = this.dateMarkRenderedInstants(textNode, value, ctx, instantCache, el);
+          const carriers = instants ? instants.carriers : [];
+          if ((!sources || sources.length === 0) && carriers.length === 0) {
             continue;
           }
           const parent = textNode.parentNode;
@@ -204776,9 +205095,14 @@ class BobLedgerToolsDateMarksMixin {
           }
           const marks = [];
           let usable = true;
-          for (const source of sources) {
+          for (const source of sources || []) {
             try {
-              const model = dateFamilyMarkModel(source, today);
+              const minute = instants
+                ? dateMarkInstantOptions(source.field, source.date, instants.companions)
+                : null;
+              const model = minute
+                ? dateFamilyMarkModel(source, today, minute)
+                : dateFamilyMarkModel(source, today);
               if (!model) {
                 usable = false;
                 break;
@@ -204791,22 +205115,32 @@ class BobLedgerToolsDateMarksMixin {
                 usable = false;
                 break;
               }
-              marks.push({ source, element: markEl });
+              marks.push({ start: source.fieldStart, end: source.fieldEnd, element: markEl });
             } catch (error) {
               usable = false;
               break;
             }
           }
+          for (const carrier of usable ? carriers : []) {
+            const carrierEl = this.dateMarkBuildPlannedCarrier(docNode, value, carrier);
+            if (carrierEl) {
+              marks.push({ start: carrier.runStart, end: carrier.fieldEnd, element: carrierEl });
+            }
+          }
           if (!usable || marks.length === 0) {
             continue;
           }
+          marks.sort((a, b) => a.start - b.start);
           try {
             let cursor = 0;
             for (const mark of marks) {
               try {
+                if (mark.start < cursor) {
+                  continue;
+                }
                 const beforeText = value.slice(
                   cursor,
-                  mark.source.fieldStart,
+                  mark.start,
                 );
                 if (beforeText) {
                   parent.insertBefore(
@@ -204815,7 +205149,7 @@ class BobLedgerToolsDateMarksMixin {
                   );
                 }
                 parent.insertBefore(mark.element, textNode);
-                cursor = mark.source.fieldEnd;
+                cursor = mark.end;
               } catch (error) {
                 usable = false;
                 break;
@@ -205020,7 +205354,11 @@ class BobLedgerToolsDateMarksMixin {
             node && typeof node.getAttribute === "function"
               ? (name) => node.getAttribute(name)
               : () => null;
-          const model = dateMarkModel(get("data-field"), get("data-date"), today);
+          // A minute mark relabels from `data-time` (and `data-lead`).
+          const time = get("data-time");
+          const model = time
+            ? dateMarkModel(get("data-field"), get("data-date"), today, { time, lead: get("data-lead") })
+            : dateMarkModel(get("data-field"), get("data-date"), today);
           if (!model) {
             continue;
           }
@@ -205775,6 +206113,366 @@ function dateMarkAddPlannedRange(builder, additions, range) {
     // A range that cannot be added is dropped.
   }
 }
+// ---- src/266c-plugin-date-mark-instants-rendered.js ----
+// --- Task date marks: minute companions in rendered views ------------------
+// `BobLedgerToolsDateMarkInstantsMixin` (see `310-install-methods.js`).
+// Owned by bob-cli `docs/date-marks.md` §Minutes, §Surfaces and
+// interaction, and §Tasks query results. `renderDateMarksIn` (order 50)
+// asks `dateMarkRenderedInstants` about each text node:
+// - inside a reading-view task row (`li.task-list-item[data-task]`, not a
+//   Tasks row) whose own text matches the companion gate, the row's exact
+//   source line is resolved once per row per pass (`ctx.getSectionInfo`,
+//   the row's `data-line`, then the checkbox-status check, as task
+//   requirements do). Each companion the resolver reports valid with the
+//   same minute is wrapped in a confirmed carrier, and the partner's mark
+//   gets the minute. No section info or a status mismatch writes no minute
+//   and leaves the companion alone;
+// - inside a Tasks row, or in a still-detached render outside any list
+//   item (Tasks renders a description before it joins its row, which is
+//   also when `scheduleTasksResultDateMarks` queues it), every companion
+//   matching the grammar is wrapped in an unconfirmed, visible carrier.
+//   The Tasks frame pass (`267a-…`) confirms it later;
+// - anywhere else (a plain bullet, connected text outside a list) nothing
+//   changes.
+// A text whose row has no companion gate match never reaches the resolver.
+// The mixin also makes rendered minute marks inspectable from keyboard and
+// touch. Synchronous throughout; never throws.
+
+// The nearest `li` ancestor of `node` and how the date marks treat it:
+// `{ li, kind }` with kind `tasks`, `reading`, or `other`; `{ li: null,
+// kind: "none" }` outside any list item.
+function dateMarkInstantRowOf(node) {
+  try {
+    let current = node && node.parentNode ? node.parentNode : null;
+    let guard = 0;
+    while (current && guard < 200) {
+      guard += 1;
+      const tag = String(current.tagName || current.nodeName || "").toUpperCase();
+      if (tag === "LI") {
+        if (dateMarkHasClass(current, "plugin-tasks-list-item")) {
+          return { li: current, kind: "tasks" };
+        }
+        const status = dateMarkReadAttribute(current, "data-task");
+        if (dateMarkHasClass(current, "task-list-item") && status !== null) {
+          return { li: current, kind: "reading" };
+        }
+        return { li: current, kind: "other" };
+      }
+      current = current.parentNode || null;
+    }
+    return { li: null, kind: "none" };
+  } catch (error) {
+    return { li: null, kind: "other" };
+  }
+}
+
+// A list item's own text: its text nodes outside nested lists.
+function dateMarkInstantOwnText(li) {
+  try {
+    let out = "";
+    const stack = [];
+    const kids = (li && li.childNodes) || [];
+    for (let index = kids.length - 1; index >= 0; index -= 1) {
+      stack.push(kids[index]);
+    }
+    let guard = 0;
+    while (stack.length > 0 && guard < 10000) {
+      guard += 1;
+      const node = stack.pop();
+      if (!node) {
+        continue;
+      }
+      if (node.nodeType === 3) {
+        out += typeof node.nodeValue === "string" ? node.nodeValue : "";
+        continue;
+      }
+      const tag = String(node.tagName || node.nodeName || "").toUpperCase();
+      if (tag === "UL" || tag === "OL") {
+        continue;
+      }
+      const children = node.childNodes || [];
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        stack.push(children[index]);
+      }
+    }
+    return out;
+  } catch (error) {
+    return "";
+  }
+}
+
+// The `obsidian` module, read once at load for its tooltip exports.
+let dateMarkObsidianModule = null;
+try {
+  dateMarkObsidianModule = require("obsidian");
+} catch (error) {
+  dateMarkObsidianModule = null;
+}
+
+// The Obsidian tooltip functions, feature-detected the way
+// `293-keep-inbox-render.js` does: the `obsidian` module export, then a
+// global, then `window`. Either may be null.
+function dateMarkTooltipFunctions() {
+  const pick = (name) => {
+    try {
+      const mod = dateMarkObsidianModule;
+      if (mod && typeof mod[name] === "function") {
+        return mod[name];
+      }
+    } catch (error) {
+      // Fall through to the globals.
+    }
+    try {
+      const scope = typeof globalThis !== "undefined" ? globalThis : null;
+      if (scope && typeof scope[name] === "function") {
+        return scope[name];
+      }
+      if (typeof window !== "undefined" && window && typeof window[name] === "function") {
+        return window[name];
+      }
+    } catch (error) {
+      // No tooltip function.
+    }
+    return null;
+  };
+  return { display: pick("displayTooltip"), set: pick("setTooltip") };
+}
+
+// The rendered minute mark an event targets: the nearest
+// `.bob-date-mark[data-rendered="true"][data-time]` at or above `target`,
+// else null. Live Preview widgets carry no `data-rendered`, so their
+// inspection stays the caret or tap reveal.
+function dateMarkInspectTarget(target) {
+  try {
+    let current = target || null;
+    let guard = 0;
+    while (current && guard < 20) {
+      guard += 1;
+      if (current.nodeType === 1 && dateMarkHasClass(current, "bob-date-mark")) {
+        const rendered = dateMarkReadAttribute(current, "data-rendered") === "true";
+        const time = dateMarkStrictTime(dateMarkReadAttribute(current, "data-time"));
+        return rendered && time !== null ? current : null;
+      }
+      current = current.parentNode || null;
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+class BobLedgerToolsDateMarkInstantsMixin {
+  // One pass's caches: per row (gate, source line, companions) and per
+  // section (split lines).
+  dateMarkInstantPassCache() {
+    return { rows: new Map(), sections: new Map() };
+  }
+
+  // A reading-view row's valid companions: `dateMarkInstantSources` of its
+  // exact source line, or `[]` when the row has no section info, no source
+  // line, or a status that differs from the source checkbox. Cached per
+  // row per pass, so the resolver runs at most once per row.
+  dateMarkReadingRowCompanions(li, ctx, cache) {
+    try {
+      const rows = cache && cache.rows instanceof Map ? cache.rows : new Map();
+      if (rows.has(li)) {
+        return rows.get(li);
+      }
+      let companions = Object.freeze([]);
+      rows.set(li, companions);
+      if (!DATE_MARK_INSTANT_GATE.test(dateMarkInstantOwnText(li))) {
+        return companions;
+      }
+      if (!ctx || typeof ctx.getSectionInfo !== "function") {
+        return companions;
+      }
+      if (typeof this.taskReqReadingSectionLine !== "function") {
+        return companions;
+      }
+      let info = null;
+      try {
+        info = ctx.getSectionInfo(li) || null;
+      } catch (error) {
+        info = null;
+      }
+      if (!info || typeof info.text !== "string") {
+        return companions;
+      }
+      const sections = cache && cache.sections instanceof Map ? cache.sections : new Map();
+      const key = `${info.lineStart || 0}\0${info.lineEnd || ""}\0${info.text}`;
+      let lines = sections.get(key);
+      if (!lines) {
+        lines = info.text.split(/\r?\n/);
+        sections.set(key, lines);
+      }
+      const mapped = this.taskReqReadingSectionLine(li, info, lines);
+      if (!mapped || typeof mapped.sourceLine !== "string") {
+        return companions;
+      }
+      companions = dateMarkInstantSources(mapped.sourceLine);
+      rows.set(li, companions);
+      return companions;
+    } catch (error) {
+      return Object.freeze([]);
+    }
+  }
+
+  // The minute plan for one rendered text node of the render root `el`, or
+  // null to render it exactly as before: `{ companions, carriers }`.
+  // `companions` feed partner options (`dateMarkInstantOptions`); each
+  // carrier is `{ key, minute, fieldStart, fieldEnd, runStart, confirmed }`.
+  dateMarkRenderedInstants(textNode, value, ctx, cache, el) {
+    try {
+      const row = dateMarkInstantRowOf(textNode);
+      if (row.kind === "reading") {
+        const companions = this.dateMarkReadingRowCompanions(row.li, ctx, cache);
+        if (!companions || companions.length === 0) {
+          return null;
+        }
+        const carriers = [];
+        for (const field of dateMarkInstantFieldsInText(value)) {
+          const valid = companions.some(
+            (companion) => companion.key === field.key && companion.minute === field.minute,
+          );
+          if (valid) {
+            carriers.push(Object.assign({}, field, { confirmed: true }));
+          }
+        }
+        return { companions, carriers };
+      }
+      let detached = false;
+      try {
+        detached = Boolean(el) && el.isConnected === false;
+      } catch (error) {
+        detached = false;
+      }
+      if (row.kind === "tasks" || (row.kind === "none" && detached)) {
+        const fields = dateMarkInstantFieldsInText(value);
+        if (fields.length === 0) {
+          return null;
+        }
+        return {
+          companions: Object.freeze([]),
+          carriers: fields.map((field) => Object.assign({}, field, { confirmed: false })),
+        };
+      }
+      return null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // The listener-free carrier element for one planned carrier in `value`.
+  dateMarkBuildPlannedCarrier(docNode, value, carrier) {
+    try {
+      return buildDateMarkInstantCarrier(
+        docNode,
+        carrier.key,
+        carrier.minute,
+        value.slice(carrier.runStart, carrier.fieldEnd),
+        carrier.confirmed,
+      );
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Keyboard and touch inspection: one delegated `focusin` and `pointerup`
+  // listener per document (the main one, plus popouts as they open),
+  // registered through `registerDomEvent` so unload removes them.
+  setupDateMarkInspection() {
+    try {
+      if (this.dateMarkInspectionDocs) {
+        return;
+      }
+      this.dateMarkInspectionDocs = new Set();
+      if (typeof document !== "undefined" && document) {
+        this.registerDateMarkInspection(document);
+      }
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.on === "function" && typeof this.registerEvent === "function") {
+        this.registerEvent(
+          workspace.on("window-open", (win, openedWindow) => {
+            try {
+              const doc =
+                typeof this.markGatePopoutDocument === "function"
+                  ? this.markGatePopoutDocument(win, openedWindow)
+                  : null;
+              this.registerDateMarkInspection(doc);
+            } catch (error) {
+              // A popout without inspection keeps focusable, named marks.
+            }
+          }),
+        );
+      }
+    } catch (error) {
+      // Inspection is best-effort; marks stay focusable and named.
+    }
+  }
+
+  registerDateMarkInspection(doc) {
+    try {
+      if (!doc || typeof this.registerDomEvent !== "function") {
+        return false;
+      }
+      const seen = this.dateMarkInspectionDocs;
+      if (seen && seen.has(doc)) {
+        return false;
+      }
+      if (seen) {
+        seen.add(doc);
+      }
+      this.registerDomEvent(doc, "focusin", (event) => this.dateMarkInspect(event));
+      this.registerDomEvent(doc, "pointerup", (event) => this.dateMarkInspect(event));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Overridable for tests: the tooltip functions in use.
+  dateMarkTooltipApi() {
+    return dateMarkTooltipFunctions();
+  }
+
+  // Show a rendered minute mark's tooltip (its `aria-label`) on keyboard
+  // focus or a touch tap. Never prevents default, so Tasks' own click
+  // still opens its date editor. Returns true when a tooltip was shown.
+  dateMarkInspect(event) {
+    try {
+      if (!this.dateMarksEnabled || !event) {
+        return false;
+      }
+      if (event.type === "pointerup" && event.pointerType !== "touch") {
+        return false;
+      }
+      if (event.type !== "pointerup" && event.type !== "focusin") {
+        return false;
+      }
+      const mark = dateMarkInspectTarget(event.target);
+      if (!mark) {
+        return false;
+      }
+      const text = dateMarkReadAttribute(mark, "aria-label");
+      if (!text) {
+        return false;
+      }
+      const api = this.dateMarkTooltipApi() || {};
+      const options = { placement: "top" };
+      if (typeof api.display === "function") {
+        api.display(mark, text, options);
+        return true;
+      }
+      if (typeof api.set === "function") {
+        api.set(mark, text, options);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+}
 // ---- src/267-plugin-date-marks-tasks.js ----
 // --- Task date marks in Tasks query results ---------------------------
 // `BobLedgerToolsDateMarksTasksMixin` (see `310-install-methods.js`).
@@ -206208,8 +206906,10 @@ class BobLedgerToolsDateMarksTasksMixin {
   // with `data-host="tasks"` appended inside the span; the span is then
   // flagged `data-bob-date-mark="true"`. Spans with no date/rule (short
   // mode), invalid values, guarded recurrence rules, or unknown shapes
-  // are left untouched, as are `task-due` and `task-start`. The pass is
-  // idempotent, and Tasks' click/contextmenu listeners keep working
+  // are left untouched, as are `task-due` and `task-start`. A row with
+  // minute companion carriers is judged first (`tasksDateMarkRowInstants`),
+  // so a valid companion's partner mark is built with its minute. The pass
+  // is idempotent, and Tasks' click/contextmenu listeners keep working
   // because events bubble to the host span. Returns the decorated count.
   // Never throws.
   decorateTasksResultDates(li, todayText) {
@@ -206233,6 +206933,14 @@ class BobLedgerToolsDateMarksTasksMixin {
         (typeof document !== "undefined" ? document : null);
       if (!docNode) {
         return 0;
+      }
+      // Minute companions (`267a-…`): confirm this row's carriers and get
+      // the minute for its own partner components. Null without a carrier.
+      let minuteOptions = null;
+      try {
+        minuteOptions = tasksDateMarkRowInstants(li, today);
+      } catch (error) {
+        minuteOptions = null;
       }
       const hosts = [];
       try {
@@ -206304,7 +207012,10 @@ class BobLedgerToolsDateMarksTasksMixin {
             if (parseFreshDateStrict(date) === null) {
               continue;
             }
-            model = dateMarkModel(host.field, date, today);
+            const own = minuteOptions ? minuteOptions.get(host.node) : null;
+            model = own
+              ? dateMarkModel(host.field, date, today, own)
+              : dateMarkModel(host.field, date, today);
           }
           if (!model) {
             continue;
@@ -206339,6 +207050,369 @@ class BobLedgerToolsDateMarksTasksMixin {
     } catch (error) {
       return 0;
     }
+  }
+}
+// ---- src/267a-plugin-date-marks-tasks-instants.js ----
+// --- Task date marks in Tasks query results: minute companions ------------
+// Owned by bob-cli `docs/date-marks.md` §Tasks query results. Companions
+// are not Tasks fields, so Tasks renders them inside `.task-description`,
+// where the order-50 pass wrapped each grammar-matching one in an
+// unconfirmed (visible) carrier. `decorateTasksResultDates` calls
+// `tasksDateMarkRowInstants` once per complete row, before it builds the
+// host marks. A row without a carrier returns null and never reaches the
+// resolver. Otherwise the row's line is synthesized from the DOM as
+// `- [S] #task <description source> <suffix>` and judged by the one
+// resolver, `taskInstants` (through `dateMarkInstantSources`):
+// - `S` is the row's `data-task`, a space when empty;
+// - the description source copies text nodes verbatim, gives each carrier
+//   `[key:: minute]`, each date mark `[field:: date]`, each repeat mark
+//   `[repeat:: rule]`, a fresh mark (which folds `fresh`/`refresh`/`keeps`)
+//   the run-key placeholder `[fresh:: mark]`, a priority mark
+//   `[priority:: value]`, a Dataview pill `[key:: value]` (or
+//   `(key:: value)`), inline code a backtick-fenced span the resolver
+//   masks, and any other element its text; nested lists are skipped;
+// - the suffix comes from the row's own components: a full-mode inner ISO
+//   date gives `[field:: D]`; `.task-recurring` gives
+//   `[repeat:: every day]` (only its presence matters). A short-mode
+//   component has no date, so its partner date is the companion's own date
+//   when Tasks' relative bucket (`data-task-created`, `-done`,
+//   `-cancelled`) equals the companion's bucket, else a placeholder the
+//   resolver rejects.
+// Each valid companion whose partner component exists confirms its
+// carriers; in full mode that component's mark also gets the minute. A
+// missing component (a query that hides it) leaves the carrier visible.
+// Synchronous throughout; never throws.
+
+// The Tasks relative-date attribute on each date component.
+const TASKS_DATE_MARK_BUCKET_ATTRIBUTES = Object.freeze({
+  created: "data-task-created",
+  scheduled: "data-task-scheduled",
+  completion: "data-task-done",
+  cancelled: "data-task-cancelled",
+});
+
+// The run-key placeholder a fresh mark stands for. Only the key matters:
+// the trailing run counts any `[fresh:: …]` field.
+const TASKS_DATE_MARK_FRESH_PLACEHOLDER = "[fresh:: mark]";
+
+// One row's own parts: `{ description, components }`, where `components`
+// lists `{ node, field }` for each direct date or recurrence component of
+// the row's `.tasks-list-text`, in order. Nested lists (child rows) are
+// never searched. Null when the row has no `.tasks-list-text`.
+function tasksDateMarkRowParts(li) {
+  try {
+    let body = null;
+    const stack = [];
+    const kids = (li && li.childNodes) || [];
+    for (let index = kids.length - 1; index >= 0; index -= 1) {
+      stack.push(kids[index]);
+    }
+    let guard = 0;
+    while (stack.length > 0 && guard < 10000 && body === null) {
+      guard += 1;
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) {
+        continue;
+      }
+      if (dateMarkHasClass(node, "tasks-list-text")) {
+        body = node;
+        break;
+      }
+      const tag = String(node.tagName || node.nodeName || "").toUpperCase();
+      if (tag === "UL" || tag === "OL") {
+        continue;
+      }
+      const children = node.childNodes || [];
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        stack.push(children[index]);
+      }
+    }
+    if (body === null) {
+      return null;
+    }
+    let description = null;
+    const components = [];
+    for (const child of body.childNodes || []) {
+      if (!child || child.nodeType !== 1) {
+        continue;
+      }
+      if (description === null && dateMarkHasClass(child, "task-description")) {
+        description = child;
+        continue;
+      }
+      for (const host of TASKS_DATE_MARK_HOSTS) {
+        if (dateMarkHasClass(child, host.cls)) {
+          components.push({ node: child, field: host.field });
+          break;
+        }
+      }
+    }
+    return { description, components };
+  } catch (error) {
+    return null;
+  }
+}
+
+// The date text Tasks wrote in one component (its own spans only, never a
+// Bob mark appended earlier), or null in short mode. Unvalidated: an
+// impossible date still marks the component as full mode.
+function tasksDateMarkHostDateText(host) {
+  try {
+    let text = "";
+    for (const child of (host && host.childNodes) || []) {
+      if (!child) {
+        continue;
+      }
+      if (child.nodeType === 1 && dateMarkHasClass(child, "bob-date-mark")) {
+        continue;
+      }
+      text += tasksDateMarkInnerText(child);
+    }
+    const match = TASKS_DATE_MARK_PATTERN.exec(text);
+    return match ? match[1] : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// A backtick fence longer than any backtick run inside `text`, so the
+// resolver masks the span exactly as the source's inline code.
+function tasksDateMarkCodeSource(text) {
+  try {
+    let longest = 0;
+    const runs = String(text).match(/`+/g) || [];
+    for (const run of runs) {
+      longest = Math.max(longest, run.length);
+    }
+    const fence = "`".repeat(longest + 1);
+    return fence + String(text) + fence;
+  } catch (error) {
+    return "";
+  }
+}
+
+// A Dataview inline-field pill's source, or null when `node` is not one.
+function tasksDateMarkPillSource(node) {
+  try {
+    if (!dateMarkHasClass(node, "dataview") || !dateMarkHasClass(node, "inline-field")) {
+      return null;
+    }
+    let key = null;
+    let standalone = false;
+    let value = "";
+    for (const child of node.childNodes || []) {
+      if (!child || child.nodeType !== 1) {
+        continue;
+      }
+      const childKey = dateMarkReadAttribute(child, "data-dv-key");
+      if (dateMarkHasClass(child, "inline-field-key")) {
+        key = childKey || tasksDateMarkInnerText(child);
+      } else if (dateMarkHasClass(child, "inline-field-standalone-value")) {
+        key = childKey;
+        standalone = true;
+        value = tasksDateMarkInnerText(child);
+      } else if (dateMarkHasClass(child, "inline-field-value")) {
+        value = tasksDateMarkInnerText(child);
+      }
+    }
+    if (!key) {
+      return null;
+    }
+    const inner = key + ":: " + String(value).trim();
+    return standalone ? "(" + inner + ")" : "[" + inner + "]";
+  } catch (error) {
+    return null;
+  }
+}
+
+// The source one Bob mark stands for, or null to read its text instead.
+function tasksDateMarkBobSource(node) {
+  try {
+    const carrier = dateMarkInstantCarrierInfo(node);
+    if (carrier) {
+      const lead = /^ */.exec(tasksDateMarkInnerText(node));
+      return (lead ? lead[0] : "") + "[" + carrier.key + ":: " + carrier.minute + "]";
+    }
+    if (dateMarkHasClass(node, "bob-date-mark")) {
+      const field = dateMarkReadAttribute(node, "data-field");
+      if (field === "repeat") {
+        const rule = dateMarkReadAttribute(node, "data-rule");
+        return rule ? "[repeat:: " + rule + "]" : null;
+      }
+      const date = parseFreshDateStrict(String(dateMarkReadAttribute(node, "data-date") || ""));
+      const known = DATE_MARK_FIELDS.some((entry) => entry.key === field);
+      return known && date !== null ? "[" + field + ":: " + date + "]" : null;
+    }
+    if (dateMarkHasClass(node, "bob-fresh-mark")) {
+      return TASKS_DATE_MARK_FRESH_PLACEHOLDER;
+    }
+    if (dateMarkHasClass(node, "bob-priority-mark")) {
+      const value = dateMarkReadAttribute(node, "data-priority");
+      return value ? "[priority:: " + value + "]" : null;
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// The source text a rendered `.task-description` stands for (see the
+// header). Never throws; an unreadable node contributes nothing.
+function tasksDateMarkDescriptionSource(root) {
+  let out = "";
+  let budget = 10000;
+  const visit = (node, depth) => {
+    budget -= 1;
+    if (!node || budget < 0 || depth > 200) {
+      return;
+    }
+    try {
+      if (node.nodeType === 3) {
+        out += typeof node.nodeValue === "string" ? node.nodeValue : "";
+        return;
+      }
+      if (node.nodeType !== 1) {
+        return;
+      }
+      const tag = String(node.tagName || node.nodeName || "").toUpperCase();
+      if (tag === "UL" || tag === "OL") {
+        return;
+      }
+      if (tag === "CODE") {
+        out += tasksDateMarkCodeSource(tasksDateMarkInnerText(node));
+        return;
+      }
+      const source = tasksDateMarkBobSource(node) || tasksDateMarkPillSource(node);
+      if (source !== null) {
+        out += source;
+        return;
+      }
+      for (const child of node.childNodes || []) {
+        visit(child, depth + 1);
+      }
+    } catch (error) {
+      // Skip an unreadable node.
+    }
+  };
+  for (const child of (root && root.childNodes) || []) {
+    visit(child, 0);
+  }
+  return out;
+}
+
+// The synthesized line plus the row's partner components: a frozen
+// `{ line, hosts }` where `hosts` maps a date field to
+// `{ node, date, short }` (`date` null when unknown), or null when the
+// row cannot be read. `carriers` is `dateMarkInstantCarrierInfo` output.
+function tasksDateMarkRowLine(li, parts, carriers, todayText) {
+  try {
+    const status = dateMarkReadAttribute(li, "data-task");
+    if (status === null) {
+      return null;
+    }
+    const box = status === "" ? " " : status;
+    if ([...box].length !== 1) {
+      return null;
+    }
+    const companionDate = (field) => {
+      for (const info of carriers) {
+        if (info && dateMarkInstantPartnerFields(info.key).includes(field)) {
+          return info.minute.slice(0, 10);
+        }
+      }
+      return null;
+    };
+    const suffix = [];
+    const hosts = new Map();
+    for (const component of parts.components) {
+      if (component.field === "repeat") {
+        suffix.push("[repeat:: every day]");
+        continue;
+      }
+      const text = tasksDateMarkHostDateText(component.node);
+      if (text !== null) {
+        suffix.push("[" + component.field + ":: " + text + "]");
+        if (!hosts.has(component.field)) {
+          hosts.set(component.field, {
+            node: component.node,
+            date: parseFreshDateStrict(text),
+            short: false,
+          });
+        }
+        continue;
+      }
+      // Short mode: only the relative bucket is known.
+      const bucket = dateMarkReadAttribute(
+        component.node,
+        TASKS_DATE_MARK_BUCKET_ATTRIBUTES[component.field],
+      );
+      const candidate = companionDate(component.field);
+      const accepted =
+        candidate !== null && dateMarkBucketAccepts(bucket, candidate, todayText);
+      suffix.push("[" + component.field + ":: " + (accepted ? candidate : "?") + "]");
+      if (!hosts.has(component.field)) {
+        hosts.set(component.field, {
+          node: component.node,
+          date: accepted ? candidate : null,
+          short: true,
+        });
+      }
+    }
+    const description = tasksDateMarkDescriptionSource(parts.description);
+    const line = "- [" + box + "] #task " + description + " " + suffix.join(" ");
+    return Object.freeze({ line, hosts });
+  } catch (error) {
+    return null;
+  }
+}
+
+// Judge one complete Tasks row: confirm the carriers of its valid
+// companions and return the minute options for its full-mode partner
+// components as a `Map` from component node to `{ time, lead }`. Null when
+// the row has no carrier (the resolver never runs). Idempotent: a second
+// call confirms nothing new.
+function tasksDateMarkRowInstants(li, todayText) {
+  try {
+    const parts = tasksDateMarkRowParts(li);
+    if (!parts || !parts.description) {
+      return null;
+    }
+    const carrierNodes = dateMarkInstantCarriersUnder(parts.description);
+    if (carrierNodes.length === 0) {
+      return null;
+    }
+    const carriers = carrierNodes.map((node) => dateMarkInstantCarrierInfo(node));
+    const row = tasksDateMarkRowLine(li, parts, carriers, todayText);
+    if (!row) {
+      return null;
+    }
+    const companions = dateMarkInstantSources(row.line);
+    const options = new Map();
+    for (const companion of companions) {
+      try {
+        const host = row.hosts.get(companion.partner);
+        if (!host || host.date === null || host.date !== companion.minute.slice(0, 10)) {
+          continue;
+        }
+        carrierNodes.forEach((node, index) => {
+          const info = carriers[index];
+          if (info && info.key === companion.key && info.minute === companion.minute) {
+            dateMarkConfirmInstantCarrier(node);
+          }
+        });
+        if (!host.short) {
+          const own = dateMarkInstantOptions(companion.partner, host.date, companions);
+          if (own) {
+            options.set(host.node, own);
+          }
+        }
+      } catch (error) {
+        continue;
+      }
+    }
+    return options;
+  } catch (error) {
+    return null;
   }
 }
 // ---- src/268-plugin-progress-marks.js ----
@@ -274864,6 +275938,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsPriorityMarksMixin,
   BobLedgerToolsMarkGateMixin,
   BobLedgerToolsDateMarksMixin,
+  BobLedgerToolsDateMarkInstantsMixin,
   BobLedgerToolsDateMarksTasksMixin,
   BobLedgerToolsStampMarksMixin,
   BobLedgerToolsProgressMarksMixin,
@@ -278349,7 +279424,8 @@ try {
 }
 // ---- src/351-exports-date-mark-minutes.js ----
 // Task date marks: test-facing exports for the minute model, the companion
-// locator, and the Live Preview line plan.
+// locator, the Live Preview line plan, the rendered-view carriers, the
+// Tasks-row line, and keyboard/touch inspection.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
@@ -278362,6 +279438,21 @@ try {
       dateMarkInstantOptions,
       dateMarkInstantResolverCalls,
       dateMarkLiveLinePlan,
+      DATE_MARK_INSTANT_CARRIER_CLASS,
+      DATE_MARK_INSTANT_SEPARATOR_CLASS,
+      dateMarkInstantFieldsInText,
+      buildDateMarkInstantCarrier,
+      dateMarkConfirmInstantCarrier,
+      dateMarkInstantCarrierInfo,
+      dateMarkInstantCarriersUnder,
+      dateMarkDayBucket,
+      dateMarkBucketAccepts,
+      dateMarkInspectTarget,
+      dateMarkTooltipFunctions,
+      tasksDateMarkRowParts,
+      tasksDateMarkDescriptionSource,
+      tasksDateMarkRowLine,
+      tasksDateMarkRowInstants,
     });
   }
 } catch (error) {

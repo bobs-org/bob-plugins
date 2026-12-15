@@ -44,6 +44,11 @@ class BobLedgerToolsDateMarksMixin {
       } catch (error) {
         // Rendered-view marks are best-effort.
       }
+      try {
+        this.setupDateMarkInspection();
+      } catch (error) {
+        // Keyboard and touch inspection is best-effort.
+      }
     } catch (error) {
       // Marks setup never throws.
     }
@@ -350,6 +355,9 @@ class BobLedgerToolsDateMarksMixin {
               if (current.classList.contains("bob-fresh-mark")) {
                 return true;
               }
+              if (current.classList.contains(DATE_MARK_INSTANT_CARRIER_CLASS)) {
+                return true;
+              }
               if (
                 current.classList.contains("dataview") &&
                 current.classList.contains("inline-field")
@@ -370,6 +378,7 @@ class BobLedgerToolsDateMarksMixin {
             (classText.indexOf("bob-date-mark") !== -1 ||
               classText.indexOf("bob-priority-mark") !== -1 ||
               classText.indexOf("bob-fresh-mark") !== -1 ||
+              classText.indexOf(DATE_MARK_INSTANT_CARRIER_CLASS) !== -1 ||
               (classText.indexOf("dataview") !== -1 &&
                 classText.indexOf("inline-field") !== -1))
           ) {
@@ -513,6 +522,9 @@ class BobLedgerToolsDateMarksMixin {
       } catch (error) {
         return;
       }
+      // Minute companions (`266c-…`): one cache per pass, so each row's
+      // source line resolves at most once.
+      const instantCache = this.dateMarkInstantPassCache();
       for (const textNode of textNodes) {
         try {
           if (!textNode || !textNode.parentNode) {
@@ -536,7 +548,9 @@ class BobLedgerToolsDateMarksMixin {
           const sources = dateFamilyMarkSourcesInText(value, () =>
             recurrenceMarkRenderedGuard(textNode, el),
           );
-          if (!sources || sources.length === 0) {
+          const instants = this.dateMarkRenderedInstants(textNode, value, ctx, instantCache, el);
+          const carriers = instants ? instants.carriers : [];
+          if ((!sources || sources.length === 0) && carriers.length === 0) {
             continue;
           }
           const parent = textNode.parentNode;
@@ -551,9 +565,14 @@ class BobLedgerToolsDateMarksMixin {
           }
           const marks = [];
           let usable = true;
-          for (const source of sources) {
+          for (const source of sources || []) {
             try {
-              const model = dateFamilyMarkModel(source, today);
+              const minute = instants
+                ? dateMarkInstantOptions(source.field, source.date, instants.companions)
+                : null;
+              const model = minute
+                ? dateFamilyMarkModel(source, today, minute)
+                : dateFamilyMarkModel(source, today);
               if (!model) {
                 usable = false;
                 break;
@@ -566,22 +585,32 @@ class BobLedgerToolsDateMarksMixin {
                 usable = false;
                 break;
               }
-              marks.push({ source, element: markEl });
+              marks.push({ start: source.fieldStart, end: source.fieldEnd, element: markEl });
             } catch (error) {
               usable = false;
               break;
             }
           }
+          for (const carrier of usable ? carriers : []) {
+            const carrierEl = this.dateMarkBuildPlannedCarrier(docNode, value, carrier);
+            if (carrierEl) {
+              marks.push({ start: carrier.runStart, end: carrier.fieldEnd, element: carrierEl });
+            }
+          }
           if (!usable || marks.length === 0) {
             continue;
           }
+          marks.sort((a, b) => a.start - b.start);
           try {
             let cursor = 0;
             for (const mark of marks) {
               try {
+                if (mark.start < cursor) {
+                  continue;
+                }
                 const beforeText = value.slice(
                   cursor,
-                  mark.source.fieldStart,
+                  mark.start,
                 );
                 if (beforeText) {
                   parent.insertBefore(
@@ -590,7 +619,7 @@ class BobLedgerToolsDateMarksMixin {
                   );
                 }
                 parent.insertBefore(mark.element, textNode);
-                cursor = mark.source.fieldEnd;
+                cursor = mark.end;
               } catch (error) {
                 usable = false;
                 break;
@@ -795,7 +824,11 @@ class BobLedgerToolsDateMarksMixin {
             node && typeof node.getAttribute === "function"
               ? (name) => node.getAttribute(name)
               : () => null;
-          const model = dateMarkModel(get("data-field"), get("data-date"), today);
+          // A minute mark relabels from `data-time` (and `data-lead`).
+          const time = get("data-time");
+          const model = time
+            ? dateMarkModel(get("data-field"), get("data-date"), today, { time, lead: get("data-lead") })
+            : dateMarkModel(get("data-field"), get("data-date"), today);
           if (!model) {
             continue;
           }

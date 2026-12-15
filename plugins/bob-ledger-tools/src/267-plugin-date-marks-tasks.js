@@ -430,8 +430,10 @@ class BobLedgerToolsDateMarksTasksMixin {
   // with `data-host="tasks"` appended inside the span; the span is then
   // flagged `data-bob-date-mark="true"`. Spans with no date/rule (short
   // mode), invalid values, guarded recurrence rules, or unknown shapes
-  // are left untouched, as are `task-due` and `task-start`. The pass is
-  // idempotent, and Tasks' click/contextmenu listeners keep working
+  // are left untouched, as are `task-due` and `task-start`. A row with
+  // minute companion carriers is judged first (`tasksDateMarkRowInstants`),
+  // so a valid companion's partner mark is built with its minute. The pass
+  // is idempotent, and Tasks' click/contextmenu listeners keep working
   // because events bubble to the host span. Returns the decorated count.
   // Never throws.
   decorateTasksResultDates(li, todayText) {
@@ -455,6 +457,14 @@ class BobLedgerToolsDateMarksTasksMixin {
         (typeof document !== "undefined" ? document : null);
       if (!docNode) {
         return 0;
+      }
+      // Minute companions (`267a-…`): confirm this row's carriers and get
+      // the minute for its own partner components. Null without a carrier.
+      let minuteOptions = null;
+      try {
+        minuteOptions = tasksDateMarkRowInstants(li, today);
+      } catch (error) {
+        minuteOptions = null;
       }
       const hosts = [];
       try {
@@ -526,7 +536,10 @@ class BobLedgerToolsDateMarksTasksMixin {
             if (parseFreshDateStrict(date) === null) {
               continue;
             }
-            model = dateMarkModel(host.field, date, today);
+            const own = minuteOptions ? minuteOptions.get(host.node) : null;
+            model = own
+              ? dateMarkModel(host.field, date, today, own)
+              : dateMarkModel(host.field, date, today);
           }
           if (!model) {
             continue;

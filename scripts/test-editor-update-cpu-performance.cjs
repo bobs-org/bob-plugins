@@ -740,6 +740,7 @@ const EXPANDED_HOTSPOTS = [
   "createBlocksChipExtension",
   "createRelationChipExtension",
   "createNoReplyPillExtension",
+  "createAgentChipsExtension",
   "createPomodoroHomeChipExtension",
   // Registered by setupBlockMarks in both workloads (timed before it was named).
   "createBlockMarkFoldExtension",

@@ -1,0 +1,736 @@
+// Agent chips and the alias glyph: AC vectors for the display-only chip after
+// `[[agents/<YYYY>/<stem>|🤖 …]]` links (bob-cli `docs/agents.md` v1 notes).
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const test = require("node:test");
+
+const editorInfoField = { _agentField: "info" };
+const editorLivePreviewField = { _agentField: "live" };
+
+class StubWidgetType {}
+class StubRangeSetBuilder {
+  constructor() { this.adds = []; }
+  add(from, to, value) {
+    const last = this.adds[this.adds.length - 1];
+    if (last && from < last.from) throw new Error("RangeSetBuilder ranges must be sorted");
+    this.adds.push({ from, to, value });
+  }
+  finish() { return { adds: this.adds.slice() }; }
+}
+const StubDecoration = {
+  none: { none: true },
+  widget: (spec) => ({ ...spec, widgetDecoration: true }),
+  mark: (spec) => ({ ...spec, markDecoration: true }),
+};
+const StubStateEffect = {
+  define() {
+    const type = {};
+    type.of = (value) => ({ value, is: (other) => other === type });
+    return type;
+  },
+};
+const StubViewPlugin = { fromClass: (cls, options) => ({ cls, options }) };
+class FakePlugin {
+  constructor(app) { this.app = app; }
+}
+class TestNotice {
+  constructor(message) { TestNotice.messages.push(String(message)); }
+}
+TestNotice.messages = [];
+
+const originalLoad = Module._load;
+Module._load = function loadAgentChipStubs(request, parent, isMain) {
+  if (request === "obsidian") {
+    return {
+      MarkdownRenderChild: class {},
+      Notice: TestNotice,
+      Plugin: FakePlugin,
+      normalizePath: (value) => value,
+      parseYaml: () => ({}),
+      editorInfoField,
+      editorLivePreviewField,
+    };
+  }
+  if (request === "@codemirror/state") {
+    return {
+      Prec: { highest: (value) => value },
+      StateEffect: StubStateEffect,
+      RangeSetBuilder: StubRangeSetBuilder,
+    };
+  }
+  if (request === "@codemirror/view") {
+    return {
+      EditorView: { updateListener: { of: (listener) => ({ listener }) } },
+      keymap: { of: (value) => value },
+      ViewPlugin: StubViewPlugin,
+      Decoration: StubDecoration,
+      WidgetType: StubWidgetType,
+    };
+  }
+  if (request === "@codemirror/language") {
+    return { syntaxTree: () => ({ resolveInner: () => null }) };
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
+
+const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
+Module._load = originalLoad;
+
+const h = LedgerToolsPlugin.helpers;
+const ROOT = path.join(__dirname, "..", "plugins", "bob-ledger-tools");
+const LINK = "[[agents/2026/bob-cli-k3|🤖 bob-cli-k3]]";
+const TASK = `- [/] #task Fix images from Google Keep! ${LINK}`;
+const NOW = new Date("2026-12-14T18:45:30-05:00");
+const RUNNING = Object.freeze({
+  parent: "[[work]]",
+  agent: "bob-cli-k3",
+  run: "run-7f3a",
+  task: "[[work#^gkeep-images]]",
+  project: "bob-cli",
+  mode: "manual",
+  origin: "bind",
+  state: "running",
+  state_since: "2026-12-14T18:33:00-05:00",
+  model: "opus",
+  host: "athena",
+  launched_at: "2026-12-14T18:33:00-05:00",
+  ended_at: null,
+  outcome: null,
+  summary: null,
+  verify: null,
+  evidence: 0,
+  content: "agent-authored",
+});
+const REVIEW = Object.freeze({
+  ...RUNNING,
+  state: "review",
+  state_since: "2026-12-14T19:05:00-05:00",
+  ended_at: "2026-12-14T19:05:00-05:00",
+  outcome: "done",
+  summary: "Pictures copy into img/",
+  verify: "Run bob gkeep pull on a note with a picture",
+  evidence: 3,
+});
+
+function factsFor(frontmatter) {
+  return h.agentNoteFactsFromFrontmatter(frontmatter);
+}
+function modelFor(frontmatter, now = NOW) {
+  return h.agentChipModel(factsFor(frontmatter), now, "bob-cli-k3");
+}
+
+// --- Tokenizer -----------------------------------------------------------------
+
+test("AC1: the tokenizer finds agent links and the alias's robot range", () => {
+  const tokens = h.agentLinkTokens(TASK);
+  assert.equal(tokens.length, 1);
+  const [token] = tokens;
+  assert.equal(TASK.slice(token.start, token.end), LINK);
+  assert.equal(token.pathPart, "agents/2026/bob-cli-k3");
+  assert.equal(token.stem, "bob-cli-k3");
+  assert.equal(TASK.slice(token.glyph.from, token.glyph.to), "🤖");
+
+  const vs16 = "- [ ] #task Go [[agents/2026/a1|🤖️ a1]]";
+  const [withVs16] = h.agentLinkTokens(vs16);
+  assert.equal(vs16.slice(withVs16.glyph.from, withVs16.glyph.to), "🤖️");
+
+  const md = h.agentLinkTokens("- [ ] #task [[agents/2026/a2.md|🤖 a2]]");
+  assert.equal(md[0].pathPart, "agents/2026/a2");
+
+  const two = h.agentLinkTokens("- [ ] #task [[agents/2026/a|🤖 a]] then [[agents/2026/b]]");
+  assert.deepEqual(two.map((entry) => entry.stem), ["a", "b"]);
+  assert.equal(two[1].glyph, null, "a bare agent link has no alias glyph");
+});
+
+test("AC2: non-agent links, embeds, inline code, and bare robots yield no glyph or token", () => {
+  assert.deepEqual(h.agentLinkTokens("- [ ] #task [[mail/2026/note|✉️ Ada]]"), []);
+  assert.deepEqual(h.agentLinkTokens("- [ ] #task [[agents]] [[agents/README]] [[agents/26/x]]"), []);
+  assert.deepEqual(h.agentLinkTokens(`- [ ] #task !${LINK}`), []);
+  assert.deepEqual(h.agentLinkTokens("- [ ] #task `[[agents/2026/x|🤖 x]]`"), []);
+  assert.equal(h.agentLinkTokens("- [ ] #task [[agents/2026/x|🤖]]")[0].glyph, null);
+  assert.equal(h.agentLinkTokens("- [ ] #task [[agents/2026/x|robot 🤖 x]]")[0].glyph, null);
+  assert.equal(h.agentLinkTokens("- [ ] #task [[agents/2026/x#^frag|🤖 x]]")[0].pathPart, "agents/2026/x");
+  assert.deepEqual(h.agentLinkTokens(null), []);
+});
+
+// --- Frontmatter → facts -------------------------------------------------------
+
+test("AC3: frontmatter becomes facts; missing identity keys are damaged", () => {
+  const facts = factsFor(REVIEW);
+  assert.equal(facts.damaged, false);
+  assert.equal(facts.agent, "bob-cli-k3");
+  assert.equal(facts.run, "run-7f3a");
+  assert.equal(facts.state, "review");
+  assert.equal(facts.stateSince, "2026-12-14T19:05:00-05:00");
+  assert.equal(facts.evidence, 3);
+  assert.equal(facts.summary, "Pictures copy into img/");
+  assert.equal(factsFor({ ...REVIEW, evidence: "2" }).evidence, 2, "a quoted count still parses");
+  assert.equal(factsFor({ ...REVIEW, state: "Review" }).state, "review");
+  for (const key of ["agent", "run", "state", "evidence"]) {
+    const broken = { ...REVIEW };
+    delete broken[key];
+    assert.equal(factsFor(broken).damaged, true, `missing ${key} is damaged`);
+  }
+  assert.equal(factsFor({ ...REVIEW, evidence: -1 }).damaged, true);
+  assert.equal(factsFor(null), null);
+  assert.equal(factsFor(["agent"]), null);
+});
+
+// --- Labels --------------------------------------------------------------------
+
+test("AC4: every v1 state renders its label", () => {
+  assert.equal(modelFor(RUNNING).text, "● 12m");
+  assert.equal(modelFor(REVIEW).text, "✓ review · 3");
+  const thin = modelFor({ ...REVIEW, state: "review_thin", evidence: 0 });
+  assert.equal(thin.text, "✓ review · no evidence");
+  assert.equal(thin.tone, "thin", "review_thin is the amber tone");
+  assert.equal(modelFor({ ...REVIEW, state: "declined", outcome: "declined" }).text, "⊘ declined");
+  assert.equal(modelFor({ ...REVIEW, state: "failed" }).text, "✕ failed");
+  assert.equal(modelFor({ ...REVIEW, state: "unknown" }).text, "? unknown");
+});
+
+test("AC5: reserved states render their epic-2 labels", () => {
+  assert.equal(modelFor({ ...RUNNING, state: "claimed" }).text, "◌ claimed");
+  assert.equal(modelFor({ ...RUNNING, state: "queued" }).text, "◌ queued");
+  assert.equal(modelFor({ ...RUNNING, state: "held" }).text, "◌ held");
+  assert.equal(modelFor({ ...RUNNING, state: "needs_you" }).text, "? asks you");
+  assert.equal(modelFor({ ...REVIEW, state: "accepted" }).text, "✓ accepted");
+  assert.equal(modelFor({ ...REVIEW, state: "dropped" }).text, "⊘ dropped");
+});
+
+test("AC6: the state word is always in the label or tooltip, and shapes differ by state", () => {
+  for (const [state, spec] of Object.entries(h.AGENT_CHIP_STATES)) {
+    const model = modelFor({ ...REVIEW, state });
+    assert.ok(model, state);
+    assert.equal(model.state, state);
+    assert.ok(model.text.startsWith(spec.shape + " "), `${state} leads with its shape`);
+    assert.ok(model.tooltip.includes(spec.word), `${state} tooltip names "${spec.word}"`);
+    assert.ok(model.tooltip.startsWith("bob-cli-k3 · "), `${state} tooltip names the agent`);
+  }
+  const shapes = new Set(["running", "review", "declined", "failed", "unknown"].map((state) => h.AGENT_CHIP_STATES[state].shape));
+  assert.equal(shapes.size, 5, "the v1 terminal and live states have distinct shapes");
+  assert.equal(modelFor(RUNNING).tooltip, "bob-cli-k3 · running for 12m");
+  assert.equal(modelFor(REVIEW).tooltip, "bob-cli-k3 · review · 3 evidence items · Pictures copy into img/");
+  assert.equal(modelFor({ ...REVIEW, evidence: 1 }).tooltip, "bob-cli-k3 · review · 1 evidence item · Pictures copy into img/");
+});
+
+test("AC7: untruthful data shows the neutral chip, never a guessed state", () => {
+  const missing = h.agentChipModel(null, NOW, "bob-cli-k3");
+  assert.equal(missing.text, "⋯ no status");
+  assert.equal(missing.tone, "neutral");
+  assert.equal(missing.neutral, "missing");
+  assert.equal(missing.state, "");
+  assert.match(missing.tooltip, /^bob-cli-k3 · no status · Agent note not found$/);
+  assert.equal(h.agentChipModel({ unindexed: true }, NOW, "x").neutral, "unindexed");
+  const damaged = { ...RUNNING };
+  delete damaged.run;
+  assert.equal(modelFor(damaged).neutral, "damaged");
+  assert.equal(modelFor(damaged).text, "⋯ no status");
+  const future = modelFor({ ...RUNNING, state: "paused" });
+  assert.equal(future.neutral, "unrecognized");
+  assert.match(future.tooltip, /unrecognized state: paused/);
+});
+
+test("AC8: running without a usable state_since keeps the word, never a wrong time", () => {
+  assert.equal(modelFor({ ...RUNNING, state_since: null }).text, "● running");
+  assert.equal(modelFor({ ...RUNNING, state_since: "yesterday" }).text, "● running");
+  assert.equal(modelFor({ ...RUNNING, state_since: "2026-12-14T20:00:00-05:00" }).text, "● running");
+  assert.equal(modelFor({ ...REVIEW, evidence: 0 }).text, "✓ review", "an inconsistent zero count is dropped, not shown");
+});
+
+// --- Elapsed -------------------------------------------------------------------
+
+test("AC9: elapsed formatting", () => {
+  const since = "2026-12-14T10:00:00-05:00";
+  const at = (minutes) => new Date(Date.parse(since) + minutes * 60000);
+  assert.equal(h.agentChipElapsed(since, at(0)), "<1m");
+  assert.equal(h.agentChipElapsed(since, at(0.9)), "<1m");
+  assert.equal(h.agentChipElapsed(since, at(1)), "1m");
+  assert.equal(h.agentChipElapsed(since, at(12.99)), "12m", "elapsed floors, never rounds up");
+  assert.equal(h.agentChipElapsed(since, at(59)), "59m");
+  assert.equal(h.agentChipElapsed(since, at(60)), "1h");
+  assert.equal(h.agentChipElapsed(since, at(65)), "1h 5m");
+  assert.equal(h.agentChipElapsed(since, at(24 * 60)), "1d");
+  assert.equal(h.agentChipElapsed(since, at(27 * 60 + 30)), "1d 3h");
+  assert.equal(h.agentChipElapsed(since, at(-3)), "<1m", "small clock skew reads as just started");
+  assert.equal(h.agentChipElapsed(since, at(-30)), "", "a far-future stamp is untruthful");
+  assert.equal(h.agentChipElapsed("not a time", at(5)), "");
+  assert.equal(h.agentChipElapsed("", at(5)), "");
+});
+
+// --- Closed owners -------------------------------------------------------------
+
+test("AC10: closed owners suppress the chip", () => {
+  for (const status of ["x", "X", "-"]) {
+    assert.equal(h.agentChipLineClosed(`- [${status}] #task Done ${LINK}`), true, status);
+  }
+  for (const status of [" ", "/", "*", "?"]) {
+    assert.equal(h.agentChipLineClosed(`- [${status}] #task Open ${LINK}`), false, status);
+  }
+  assert.equal(h.agentChipLineClosed(`- note ${LINK}`), false);
+  assert.equal(h.agentChipLineClosed(`Prose ${LINK}`), false);
+});
+
+// --- Live Preview --------------------------------------------------------------
+
+function docFromText(text) {
+  const lines = text.split("\n");
+  const starts = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  return {
+    length: text.length,
+    lines: lines.length,
+    line(number) {
+      const from = starts[number - 1];
+      return { from, to: from + lines[number - 1].length, number, text: lines[number - 1] };
+    },
+    lineAt(pos) {
+      let index = 0;
+      while (index + 1 < starts.length && starts[index + 1] <= pos) index += 1;
+      const from = starts[index];
+      return { from, to: from + lines[index].length, number: index + 1, text: lines[index] };
+    },
+    toString() { return text; },
+  };
+}
+function makeView(text, live = true) {
+  const doc = docFromText(text);
+  return {
+    visibleRanges: [{ from: 0, to: text.length }],
+    state: {
+      doc,
+      field(field) {
+        if (field === editorLivePreviewField) return live;
+        if (field === editorInfoField) return { file: { path: "work.md" } };
+        return null;
+      },
+    },
+  };
+}
+function metadataCacheFor(notes) {
+  const lookups = [];
+  return {
+    lookups,
+    getFirstLinkpathDest(linkpath) {
+      lookups.push(linkpath);
+      const key = `${linkpath}.md`;
+      return Object.prototype.hasOwnProperty.call(notes, key) ? { path: key } : null;
+    },
+    getFileCache(file) {
+      const frontmatter = notes[file.path];
+      return frontmatter === undefined ? null : { frontmatter };
+    },
+  };
+}
+function pluginWith(notes) {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.agentChipsEnabled = true;
+  plugin.agentChipsNow = () => NOW;
+  plugin.app = { metadataCache: metadataCacheFor(notes) };
+  return plugin;
+}
+
+test("AC11: Live Preview puts the glyph mark on the robot and the chip after ]]", () => {
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": RUNNING });
+  const decorations = plugin.buildAgentChipDecorations(makeView(TASK));
+  assert.equal(decorations.adds.length, 2);
+  const [glyph, chip] = decorations.adds;
+  assert.equal(glyph.value.markDecoration, true);
+  assert.equal(glyph.value.class, h.AGENT_GLYPH_CLASS);
+  assert.equal(glyph.value.attributes[h.AGENT_GLYPH_ATTR], "true");
+  assert.equal(TASK.slice(glyph.from, glyph.to), "🤖");
+  assert.equal(chip.from, TASK.indexOf("]]") + 2);
+  assert.equal(chip.to, chip.from);
+  assert.equal(chip.value.side, 1);
+  assert.ok(chip.value.widget instanceof h.AgentChipWidget);
+  assert.equal(chip.value.widget.model.text, "● 12m");
+  assert.ok(plugin.agentChipsLiveAt > 0, "a painted running chip keeps the minute tick eligible");
+});
+
+test("AC12: a closed task keeps the glyph but drops the chip", () => {
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": REVIEW });
+  const line = `- [x] #task Fix images ${LINK}`;
+  const decorations = plugin.buildAgentChipDecorations(makeView(line));
+  assert.equal(decorations.adds.length, 1);
+  assert.equal(decorations.adds[0].value.markDecoration, true);
+});
+
+test("AC13: toggle off, Source mode, and inline code yield no decorations", () => {
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": RUNNING });
+  plugin.agentChipsEnabled = false;
+  assert.equal(plugin.buildAgentChipDecorations(makeView(TASK)), StubDecoration.none);
+  plugin.agentChipsEnabled = true;
+  assert.equal(plugin.buildAgentChipDecorations(makeView(TASK, false)), StubDecoration.none);
+  assert.equal(plugin.buildAgentChipDecorations(makeView("- [ ] #task `[[agents/2026/bob-cli-k3|🤖 x]]`")).adds.length, 0);
+  assert.equal(plugin.buildAgentChipDecorations(makeView("- [ ] #task No agent here")).adds.length, 0);
+});
+
+test("AC14: a missing or unindexed note paints the neutral chip and waits for the index", () => {
+  const plugin = pluginWith({ "agents/2026/indexing.md": undefined });
+  const missing = plugin.buildAgentChipDecorations(makeView(TASK));
+  assert.equal(missing.adds[1].value.widget.model.text, "⋯ no status");
+  assert.equal(missing.adds[1].value.widget.model.neutral, "missing");
+  assert.equal(plugin.agentChipsAwaitingIndex, true);
+  const cache = metadataCacheFor({});
+  cache.getFirstLinkpathDest = () => ({ path: "agents/2026/indexing.md" });
+  plugin.app = { metadataCache: cache };
+  assert.deepEqual(plugin.agentNoteFacts("agents/2026/indexing", "work.md"), { unindexed: true });
+});
+
+test("AC15: one build looks each agent note up once", () => {
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": REVIEW });
+  const text = [TASK, `- [ ] #task Again ${LINK}`, `- [ ] #task Third ${LINK}`].join("\n");
+  const decorations = plugin.buildAgentChipDecorations(makeView(text));
+  assert.equal(decorations.adds.filter((entry) => entry.value.widgetDecoration).length, 3);
+  assert.equal(plugin.app.metadataCache.lookups.length, 1);
+});
+
+test("AC16: the refresh effect, Live Preview flips, and file switches rebuild; selection does not", () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  const refresh = h.ensureAgentChipsRefresh();
+  const state = (live, file) => ({
+    field(field) {
+      if (field === editorLivePreviewField) return live;
+      if (field === editorInfoField) return { file: { path: file } };
+      return null;
+    },
+  });
+  const base = { docChanged: false, viewportChanged: false, transactions: [] };
+  assert.equal(plugin.agentChipsShouldRebuild({ ...base, selectionSet: true, startState: state(true, "a.md"), state: state(true, "a.md") }), false);
+  assert.equal(plugin.agentChipsShouldRebuild({ ...base, transactions: [{ effects: [refresh.of(null)] }] }), true);
+  assert.equal(plugin.agentChipsShouldRebuild({ ...base, startState: state(false, "a.md"), state: state(true, "a.md") }), true);
+  assert.equal(plugin.agentChipsShouldRebuild({ ...base, startState: state(true, "a.md"), state: state(true, "b.md") }), true);
+  assert.equal(plugin.agentChipsShouldRebuild({ ...base, docChanged: true }), true);
+});
+
+// --- Widget and host ---------------------------------------------------------
+
+function fakeEl(tag) {
+  const attrs = {};
+  return {
+    tagName: String(tag).toUpperCase(),
+    textContent: "",
+    setAttribute(name, value) { attrs[name] = String(value); },
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+    },
+  };
+}
+
+test("AC17: the chip host is listener-free, labelled, and carries state and tone", () => {
+  const model = modelFor({ ...REVIEW, state: "review_thin", evidence: 0 });
+  const host = h.buildAgentChipElement({ createElement: fakeEl }, model);
+  assert.equal(host.getAttribute("class"), "bob-agent-chip");
+  assert.equal(host.getAttribute("role"), "img");
+  assert.equal(host.getAttribute("aria-label"), model.tooltip);
+  assert.equal(host.getAttribute("data-tooltip-position"), "top");
+  assert.equal(host.getAttribute("data-bob-agent-state"), "review_thin");
+  assert.equal(host.getAttribute("data-bob-agent-tone"), "thin");
+  assert.equal(host.getAttribute("title"), null);
+  assert.equal(host.textContent, "✓ review · no evidence");
+  const a = new h.AgentChipWidget(modelFor(RUNNING));
+  assert.equal(a.eq(new h.AgentChipWidget(modelFor(RUNNING))), true);
+  assert.equal(a.eq(new h.AgentChipWidget(modelFor(RUNNING, new Date(NOW.getTime() + 60000)))), false);
+});
+
+// --- Reading view ------------------------------------------------------------
+
+function makeDom() {
+  const doc = {};
+  const attrsOf = (node) => node._attrs;
+  const classesOf = (node) => String(node._attrs.class || "").split(/\s+/).filter(Boolean);
+  function attach(parent, child, before) {
+    if (child.parentNode) child.parentNode.removeChild(child);
+    const index = before ? parent.childNodes.indexOf(before) : -1;
+    if (index === -1) parent.childNodes.push(child);
+    else parent.childNodes.splice(index, 0, child);
+    child.parentNode = parent;
+    return child;
+  }
+  function textNode(value) {
+    const node = {
+      nodeType: 3,
+      nodeValue: String(value),
+      parentNode: null,
+      get textContent() { return this.nodeValue; },
+      get nextSibling() { return sibling(this, 1); },
+      splitText(offset) {
+        const rest = textNode(this.nodeValue.slice(offset));
+        this.nodeValue = this.nodeValue.slice(0, offset);
+        const parent = this.parentNode;
+        if (parent) attach(parent, rest, sibling(this, 1));
+        return rest;
+      },
+    };
+    return node;
+  }
+  function sibling(node, step) {
+    const parent = node.parentNode;
+    if (!parent) return null;
+    return parent.childNodes[parent.childNodes.indexOf(node) + step] || null;
+  }
+  function matches(node, selector) {
+    if (node.nodeType !== 1) return false;
+    if (selector.startsWith(".")) return classesOf(node).includes(selector.slice(1));
+    const tagged = /^([a-z]+)\.([\w-]+)$/.exec(selector);
+    if (tagged) return node.tagName === tagged[1].toUpperCase() && classesOf(node).includes(tagged[2]);
+    const attr = /^([a-z]+)\[([\w-]+)="([^"]*)"\]$/.exec(selector);
+    if (attr) return node.tagName === attr[1].toUpperCase() && attrsOf(node)[attr[2]] === attr[3];
+    throw new Error(`unsupported selector ${selector}`);
+  }
+  function element(tag) {
+    const node = {
+      nodeType: 1,
+      tagName: String(tag).toUpperCase(),
+      ownerDocument: doc,
+      parentNode: null,
+      childNodes: [],
+      _attrs: {},
+      setAttribute(name, value) { this._attrs[name] = String(value); },
+      getAttribute(name) { return Object.prototype.hasOwnProperty.call(this._attrs, name) ? this._attrs[name] : null; },
+      appendChild(child) { return attach(this, child, null); },
+      insertBefore(child, before) { return attach(this, child, before); },
+      removeChild(child) {
+        this.childNodes = this.childNodes.filter((entry) => entry !== child);
+        child.parentNode = null;
+        return child;
+      },
+      get firstChild() { return this.childNodes[0] || null; },
+      get nextSibling() { return sibling(this, 1); },
+      get textContent() { return this.childNodes.map((child) => child.textContent).join(""); },
+      set textContent(value) {
+        for (const child of this.childNodes) child.parentNode = null;
+        this.childNodes = [];
+        if (value !== "") attach(this, textNode(value), null);
+      },
+      querySelectorAll(selector) {
+        const found = [];
+        const walk = (parent) => {
+          for (const child of parent.childNodes) {
+            if (matches(child, selector)) found.push(child);
+            if (child.nodeType === 1) walk(child);
+          }
+        };
+        walk(this);
+        return found;
+      },
+      querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
+    };
+    return node;
+  }
+  doc.createElement = element;
+  doc.createTextNode = textNode;
+  return doc;
+}
+
+function readingTask(doc, { status = "/", href = "agents/2026/bob-cli-k3", text = "🤖 bob-cli-k3" } = {}) {
+  const root = doc.createElement("div");
+  const ul = root.appendChild(doc.createElement("ul"));
+  const li = ul.appendChild(doc.createElement("li"));
+  li.setAttribute("class", "task-list-item");
+  li.setAttribute("data-task", status);
+  li.appendChild(doc.createTextNode("Fix images "));
+  const anchor = li.appendChild(doc.createElement("a"));
+  anchor.setAttribute("class", "internal-link");
+  anchor.setAttribute("data-href", href);
+  anchor.setAttribute("href", href);
+  anchor.appendChild(doc.createTextNode(text));
+  li.appendChild(doc.createTextNode(" "));
+  return { root, li, anchor };
+}
+
+test("AC18: Reading view wraps the robot in the glyph span and adds the chip after the anchor", () => {
+  const doc = makeDom();
+  const { root, li, anchor } = readingTask(doc);
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": REVIEW });
+  plugin.agentChipsReadingViews = new Map();
+  const record = { el: root, sourcePath: "work.md", ctx: {} };
+  assert.equal(plugin.sweepAgentChipsReadingView(record), true);
+  const glyph = anchor.firstChild;
+  assert.equal(glyph.getAttribute("class"), "bob-agent-glyph");
+  assert.equal(glyph.getAttribute("data-bob-agent-glyph"), "true");
+  assert.equal(glyph.textContent, "🤖");
+  assert.equal(anchor.textContent, "🤖 bob-cli-k3", "the anchor's text is unchanged");
+  const chip = anchor.nextSibling;
+  assert.equal(chip.getAttribute("class"), "bob-agent-chip");
+  assert.equal(chip.textContent, "✓ review · 3");
+  // A second sweep is idempotent.
+  plugin.sweepAgentChipsReadingView(record);
+  assert.equal(li.querySelectorAll(".bob-agent-chip").length, 1);
+  assert.equal(anchor.querySelectorAll("span[data-bob-agent-glyph=\"true\"]").length, 1);
+});
+
+test("AC19: Reading view drops the chip on closed owners and when toggled off", () => {
+  const doc = makeDom();
+  const closed = readingTask(doc, { status: "x" });
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": REVIEW });
+  plugin.sweepAgentChipsReadingView({ el: closed.root, sourcePath: "work.md", ctx: {} });
+  assert.equal(closed.root.querySelectorAll(".bob-agent-chip").length, 0);
+  assert.equal(closed.anchor.querySelectorAll("span[data-bob-agent-glyph=\"true\"]").length, 1);
+
+  const open = readingTask(doc);
+  const record = { el: open.root, sourcePath: "work.md", ctx: {} };
+  plugin.sweepAgentChipsReadingView(record);
+  assert.equal(open.root.querySelectorAll(".bob-agent-chip").length, 1);
+  plugin.agentChipsEnabled = false;
+  plugin.sweepAgentChipsReadingView(record);
+  assert.equal(open.root.querySelectorAll(".bob-agent-chip").length, 0);
+});
+
+test("AC20: Reading view repaints a reused chip host in place", () => {
+  const doc = makeDom();
+  const { root, anchor } = readingTask(doc);
+  const notes = { "agents/2026/bob-cli-k3.md": RUNNING };
+  const plugin = pluginWith(notes);
+  const record = { el: root, sourcePath: "work.md", ctx: {} };
+  plugin.sweepAgentChipsReadingView(record);
+  const host = anchor.nextSibling;
+  assert.equal(host.textContent, "● 12m");
+  notes["agents/2026/bob-cli-k3.md"] = { ...REVIEW, state: "failed" };
+  plugin.sweepAgentChipsReadingView(record);
+  assert.equal(anchor.nextSibling, host);
+  assert.equal(host.textContent, "✕ failed");
+  assert.equal(host.getAttribute("data-bob-agent-state"), "failed");
+});
+
+test("AC21: only sections with an agent link are remembered for repaint", () => {
+  const doc = makeDom();
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": REVIEW });
+  plugin.agentChipsReadingViews = new Map();
+  const plain = readingTask(doc, { href: "mail/2026/note", text: "✉️ Ada" });
+  plugin.renderAgentChipsIn(plain.root, { sourcePath: "work.md" });
+  assert.equal(plugin.agentChipsReadingViews.size, 0);
+  assert.equal(plain.root.querySelectorAll(".bob-agent-chip").length, 0);
+  const agent = readingTask(doc);
+  plugin.renderAgentChipsIn(agent.root, { sourcePath: "work.md" });
+  assert.equal(plugin.agentChipsReadingViews.size, 1);
+});
+
+// --- Toggle, liveness, and listeners -------------------------------------------
+
+test("AC22: toggle-agent-chips flips the gate and Notice", () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.agentChipsEnabled = true;
+  plugin.applyMarkGateClass = (name, on) => { plugin.gate = [name, on]; };
+  plugin.refreshAgentChips = () => { plugin.refreshed = (plugin.refreshed || 0) + 1; };
+  TestNotice.messages = [];
+  assert.equal(plugin.toggleAgentChips(), false);
+  assert.deepEqual(plugin.gate, ["bob-agent-chips", false]);
+  assert.equal(plugin.refreshed, 1);
+  assert.deepEqual(TestNotice.messages, ["Agent chips off"]);
+  assert.equal(plugin.toggleAgentChips(), true);
+  assert.equal(TestNotice.messages[1], "Agent chips on");
+});
+
+test("AC23: setup registers the command, extension, post-processor, listeners, and minute tick", () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  const events = {};
+  const ticks = [];
+  plugin.app = {
+    metadataCache: { on(name, fn) { (events[`meta:${name}`] ||= []).push(fn); return fn; } },
+    vault: { on(name, fn) { (events[`vault:${name}`] ||= []).push(fn); return fn; } },
+  };
+  plugin.applyMarkGateClass = (name, on) => { plugin.gate = [name, on]; };
+  plugin.registerMarkGatePopoutSync = () => {};
+  plugin.addCommand = (command) => { (plugin.commands ||= []).push(command); };
+  plugin.registerEditorExtension = (extension) => { (plugin.extensions ||= []).push(extension); };
+  plugin.registerMarkdownPostProcessor = (handler, order) => { (plugin.processors ||= []).push(order); };
+  plugin.registerEvent = (event) => event;
+  plugin.register = (fn) => { (plugin.cleanups ||= []).push(fn); };
+  plugin.subscribeMinuteTick = (name, callback, options) => { ticks.push({ name, callback, options }); };
+  plugin.unsubscribeMinuteTick = (name) => { plugin.unsubscribed = name; };
+  plugin.setupAgentChips();
+  assert.deepEqual(plugin.gate, ["bob-agent-chips", true]);
+  assert.deepEqual(plugin.commands.map((command) => [command.id, command.name]), [["toggle-agent-chips", "Toggle agent chips"]]);
+  assert.equal(plugin.extensions.length, 1);
+  assert.deepEqual(plugin.processors, [63]);
+  assert.deepEqual(Object.keys(events).sort(), ["meta:changed", "meta:resolved", "vault:delete", "vault:rename"]);
+  assert.equal(ticks.length, 1);
+  assert.equal(ticks[0].name, h.AGENT_CHIPS_TICK_NAME);
+
+  // `changed` on unrelated notes never repaints; agent notes do.
+  let scheduled = 0;
+  plugin.scheduleAgentChipsRefresh = () => { scheduled += 1; };
+  events["meta:changed"][0]({ path: "notes/plain.md" });
+  assert.equal(scheduled, 0);
+  events["meta:changed"][0]({ path: "agents/2026/bob-cli-k3.md" });
+  assert.equal(scheduled, 1);
+  // `resolved` repaints only while a chip waits for its note's index.
+  events["meta:resolved"][0]();
+  assert.equal(scheduled, 1);
+  plugin.agentChipsAwaitingIndex = true;
+  events["meta:resolved"][0]();
+  assert.equal(scheduled, 2);
+  events["vault:rename"][0]({ path: "notes/x.md" }, "agents/2026/old.md");
+  assert.equal(scheduled, 3);
+
+  // The tick is eligible only while a running chip was painted recently.
+  const eligible = ticks[0].options.eligible;
+  plugin.agentChipsLiveAt = 0;
+  assert.equal(eligible(), false);
+  plugin.agentChipsLiveAt = Date.now();
+  assert.equal(eligible(), true);
+  plugin.agentChipsLiveAt = Date.now() - h.AGENT_CHIPS_LIVE_WINDOW_MS - 1000;
+  assert.equal(eligible(), false);
+  plugin.agentChipsLiveAt = Date.now();
+  plugin.agentChipsEnabled = false;
+  assert.equal(eligible(), false);
+
+  for (const cleanup of plugin.cleanups) cleanup();
+  assert.equal(plugin.unsubscribed, h.AGENT_CHIPS_TICK_NAME);
+  assert.deepEqual(plugin.gate, ["bob-agent-chips", false]);
+});
+
+test("AC24: a refresh dispatches the effect to every Markdown editor and sweeps Reading views", () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  const dispatched = [];
+  const leaf = (id) => ({ view: { editor: { cm: { dispatch(tr) { dispatched.push({ id, tr }); } } } } });
+  plugin.app = { workspace: { getLeavesOfType: (type) => (type === "markdown" ? [leaf("a"), leaf("b")] : []) } };
+  let swept = 0;
+  plugin.refreshAgentChipsReadingViews = () => { swept += 1; };
+  plugin.agentChipsAwaitingIndex = true;
+  plugin.refreshAgentChips();
+  assert.equal(dispatched.length, 2);
+  for (const { tr } of dispatched) {
+    assert.equal(plugin.agentChipsShouldRebuild({ docChanged: false, viewportChanged: false, transactions: [tr] }), true);
+  }
+  assert.equal(swept, 1);
+  assert.equal(plugin.agentChipsAwaitingIndex, false, "liveness is re-derived by the repaint");
+});
+
+// --- Contracts -----------------------------------------------------------------
+
+test("AC25: the chip runs zero subprocesses", () => {
+  for (const name of ["142m-agent-chips.js", "271j-plugin-agent-chips.js", "271k-plugin-agent-chips-reading.js"]) {
+    const source = fs.readFileSync(path.join(ROOT, "src", name), "utf8");
+    for (const forbidden of ["bobSpawn", "child_process", "spawn(", "execFile", "vault.modify", "vault.process", "vault.create"]) {
+      assert.equal(source.indexOf(forbidden), -1, `${name} must not use ${forbidden}`);
+    }
+  }
+});
+
+test("AC26: styles.css contract: gate, glyph family, caret reveal, amber, a11y media", () => {
+  const css = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8");
+  assert.ok(css.indexOf("body.bob-agent-chips .bob-agent-chip {") !== -1);
+  assert.ok(css.indexOf("body:not(.bob-agent-chips) .bob-agent-chip {") !== -1);
+  const property = /--bob-anatomy-glyph-agent: url\("data:image\/svg\+xml,[^"]+"\);/.exec(css);
+  assert.ok(property, "the glyph is a mask custom property in the anatomy glyph family");
+  assert.match(property[0], /viewBox='0 0 16 16'/);
+  assert.match(property[0], /stroke-width='1\.75'/);
+  assert.match(property[0], /fill='none'/);
+  assert.ok(css.indexOf(".cm-line:not(.cm-active):not(.cm-activeLine) .bob-agent-glyph") !== -1, "the caret line reveals the emoji");
+  assert.ok(css.indexOf("mask: var(--bob-anatomy-glyph-agent)") !== -1);
+  assert.ok(/\.bob-agent-chip\[data-bob-agent-tone="thin"\] \{[^}]*--text-warning/.test(css), "review_thin is amber");
+  const block = css.slice(css.indexOf("/* Agent chips"));
+  const end = block.indexOf("/* No-reply pill");
+  const section = block.slice(0, end);
+  assert.ok(section.indexOf("@media (forced-colors: active)") !== -1);
+  assert.ok(section.indexOf("@media (prefers-reduced-motion: reduce)") !== -1);
+  assert.equal(/animation:(?!\s*none\b)/.test(section), false, "chips never animate");
+});

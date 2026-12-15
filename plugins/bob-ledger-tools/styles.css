@@ -10209,6 +10209,93 @@ body:not(.bob-mail-link-marks) .bob-gmail-open-hint {
   display: none;
 }
 
+/* Agent chips (docs/bob-ledger-tools.md#agent-chips): a display-only chip
+   after each `[[agents/<YYYY>/<stem>|🤖 …]]` link, read from the agent note's
+   frontmatter, and a monochrome stroke robot standing in for the alias's
+   `🤖`. Identity is the chip's shape plus its state word; tone only tints
+   (amber marks a review without evidence). Gated by `body.bob-agent-chips`.
+   Chips and the glyph never animate. */
+body.bob-agent-chips {
+  --bob-anatomy-glyph-agent: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.8 5.4h6.4a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-2.2 2.2H4.8a2.2 2.2 0 0 1-2.2-2.2V7.6a2.2 2.2 0 0 1 2.2-2.2z M8 5.4V2.6 M6 8.6v1.4 M10 8.6v1.4'/%3E%3C/svg%3E");
+  --bob-agent-chip-ink: color-mix(in srgb, var(--text-muted) 70%, var(--text-normal));
+  --bob-agent-chip-fill: color-mix(in srgb, var(--text-muted) 12%, transparent);
+}
+
+body.bob-agent-chips .bob-agent-chip {
+  display: inline-block;
+  margin-inline-start: 0.35em;
+  padding: 0.05em 0.45em;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bob-agent-chip-fill);
+  color: var(--bob-agent-chip-ink);
+  font-family: var(--font-interface);
+  font-size: 0.8em;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  white-space: nowrap;
+  text-decoration: none;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: default;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="thin"] {
+  background: color-mix(in srgb, var(--text-warning) 14%, transparent);
+  color: var(--text-warning);
+}
+
+/* No truthful status: an outlined, faint chip that never claims a state. */
+body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="neutral"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-faint) 60%, transparent);
+  color: var(--text-faint);
+}
+
+body:not(.bob-agent-chips) .bob-agent-chip {
+  display: none;
+}
+
+/* Glyph: at rest the alias's `🤖` yields to the stroke robot in the link's
+   own ink; the caret line in Live Preview shows the emoji again. */
+body.bob-agent-chips .cm-line:not(.cm-active):not(.cm-activeLine) .bob-agent-glyph,
+body.bob-agent-chips :is(.markdown-preview-view, .markdown-rendered) .bob-agent-glyph {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-indent: 2em;
+  vertical-align: -0.15em;
+  background-color: currentColor;
+  -webkit-mask: var(--bob-anatomy-glyph-agent) center / 0.92em 0.92em no-repeat;
+  mask: var(--bob-anatomy-glyph-agent) center / 0.92em 0.92em no-repeat;
+}
+
+@media (forced-colors: active) {
+  body.bob-agent-chips .bob-agent-chip {
+    forced-color-adjust: none;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  body.bob-agent-chips .cm-line:not(.cm-active):not(.cm-activeLine) .bob-agent-glyph,
+  body.bob-agent-chips :is(.markdown-preview-view, .markdown-rendered) .bob-agent-glyph {
+    forced-color-adjust: none;
+    background-color: LinkText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.bob-agent-chips :is(.bob-agent-chip, .bob-agent-glyph) {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* No-reply pill: replaces `#awaiting_reply` on Ready overdue rows.
    Rides Toggle task tag marks (`body.bob-task-tag-marks`). The Live
    Preview widget is a span with the pill text; Reading view annotates

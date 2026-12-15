@@ -51,6 +51,11 @@ class BobLedgerToolsTaskLinkMarksMixin {
       // Gmail open hint is best-effort.
     }
     try {
+      if (typeof this.setupAgentChips === "function") this.setupAgentChips();
+    } catch (error) {
+      // Agent chips are best-effort.
+    }
+    try {
       if (typeof this.setupKeepMovingMarks === "function") this.setupKeepMovingMarks();
     } catch (error) {
       // Keep-moving marks are best-effort.

@@ -12,6 +12,8 @@
   path: bob-ledger-tools.md
 - title: Calendar Events
   path: calendar-events.md
+- title: Agent chips
+  path: agent-chips.md
 - title: Bob Mail
   path: bob-mail.md
 - title: Bob Navigation Hotkeys

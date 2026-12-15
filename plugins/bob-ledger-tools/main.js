@@ -36726,6 +36726,338 @@ if (typeof WidgetType === "function") {
     }
   };
 }
+// ---- src/142m-agent-chips.js ----
+// --- Agent chips: pure core -------------------------------------------------
+// A display-only chip after an agent link (`[[agents/<YYYY>/<stem>|🤖 …]]`)
+// and the inline glyph that stands in for the link's `🤖 ` alias prefix.
+// The chip reads agent-note frontmatter (bob-cli `docs/agents.md`, v1) only
+// through Obsidian's metadata cache: it runs no subprocess and never writes.
+// Identity is shape plus a state word, never color alone. Every helper is
+// synchronous and never throws.
+
+const AGENT_CHIP_SIDE = 1;
+const AGENT_CHIP_CLASS = "bob-agent-chip";
+const AGENT_CHIP_GATE_CLASS = "bob-agent-chips";
+const AGENT_GLYPH_CLASS = "bob-agent-glyph";
+const AGENT_GLYPH_ATTR = "data-bob-agent-glyph";
+// Cheap per-line prefilter before the tokenizer runs.
+const AGENT_CHIP_LINE_PREFILTER = /\[\[agents\//i;
+// Agent notes live at `agents/<YYYY>/<stem>.md` (bob-cli `agents.folder`
+// default). Only that shape is an agent link.
+const AGENT_LINK_PATH_RE = /^agents\/(\d{4})\/([^\/]+)$/i;
+// The robot emoji (optionally with VS16) that opens an agent link alias,
+// followed by whitespace and a name.
+const AGENT_LINK_ROBOT_RE = /^\u{1F916}️?(?=[ \t]+\S)/u;
+const AGENT_CHIP_SUMMARY_MAX = 160;
+// A running note stamped slightly in the future (clock skew between hosts)
+// still reads as just started; anything further ahead hides the elapsed time.
+const AGENT_CHIP_SKEW_MS = 5 * 60 * 1000;
+
+// State → shape, word, and tone. `tone` only tints; the shape and the word
+// always carry the state. States without a v1 writer are reserved for the
+// dispatch epics but still render truthfully.
+const AGENT_CHIP_STATES = Object.freeze({
+  claimed: Object.freeze({ shape: "◌", word: "claimed", tone: "pending" }),
+  queued: Object.freeze({ shape: "◌", word: "queued", tone: "pending" }),
+  held: Object.freeze({ shape: "◌", word: "held", tone: "pending" }),
+  running: Object.freeze({ shape: "●", word: "running", tone: "live" }),
+  needs_you: Object.freeze({ shape: "?", word: "asks you", tone: "asks" }),
+  review: Object.freeze({ shape: "✓", word: "review", tone: "review" }),
+  review_thin: Object.freeze({ shape: "✓", word: "review", tone: "thin" }),
+  declined: Object.freeze({ shape: "⊘", word: "declined", tone: "settled" }),
+  failed: Object.freeze({ shape: "✕", word: "failed", tone: "failed" }),
+  unknown: Object.freeze({ shape: "?", word: "unknown", tone: "settled" }),
+  accepted: Object.freeze({ shape: "✓", word: "accepted", tone: "settled" }),
+  dropped: Object.freeze({ shape: "⊘", word: "dropped", tone: "settled" }),
+});
+
+const AGENT_CHIP_NEUTRAL_SHAPE = "⋯";
+const AGENT_CHIP_NEUTRAL_REASONS = Object.freeze({
+  missing: "Agent note not found",
+  unindexed: "Agent note not indexed yet",
+  damaged: "Agent note is missing its status keys",
+  unrecognized: "Agent note has an unrecognized state",
+});
+
+// Wikilinks into the agents folder, in source order. Inline code is masked
+// first so offsets stay aligned, and embeds (`![[…]]`) are skipped. Each
+// token carries the link span, its stem, and the line-relative range of a
+// leading robot emoji in the alias (null without one).
+function agentLinkTokens(lineText) {
+  try {
+    const text = String(lineText || "");
+    if (!AGENT_CHIP_LINE_PREFILTER.test(text)) return Object.freeze([]);
+    const visible = typeof blockMarkMaskInlineCode === "function"
+      ? blockMarkMaskInlineCode(text)
+      : text;
+    const tokens = [];
+    const matcher = /\[\[([^\[\]|#^\r\n]+)((?:[#^][^\[\]|\r\n]*)?)(?:\|([^\[\]\r\n]*))?\]\]/g;
+    let match = matcher.exec(visible);
+    while (match !== null) {
+      try {
+        const start = match.index;
+        const end = start + match[0].length;
+        if (start > 0 && text[start - 1] === "!") {
+          match = matcher.exec(visible);
+          continue;
+        }
+        let pathPart = String(match[1] || "").trim();
+        if (/\.md$/i.test(pathPart)) pathPart = pathPart.slice(0, -3);
+        const shape = AGENT_LINK_PATH_RE.exec(pathPart);
+        if (shape) {
+          let glyph = null;
+          if (match[3] !== undefined) {
+            const aliasStart = start + 2 + match[1].length + String(match[2] || "").length + 1;
+            const alias = text.slice(aliasStart, end - 2);
+            const robot = AGENT_LINK_ROBOT_RE.exec(alias);
+            if (robot) glyph = Object.freeze({ from: aliasStart, to: aliasStart + robot[0].length });
+          }
+          tokens.push(Object.freeze({ start, end, pathPart, stem: shape[2], glyph }));
+        }
+      } catch (error) {
+        // One bad token never breaks the scan.
+      }
+      match = matcher.exec(visible);
+    }
+    return Object.freeze(tokens);
+  } catch (error) {
+    return Object.freeze([]);
+  }
+}
+
+// True when the line is a checkbox item closed as done (`x`) or cancelled
+// (`-`). An agent link on a closed task fades with its owner: no chip.
+function agentChipLineClosed(lineText) {
+  try {
+    let status = null;
+    if (typeof freshnessTaskStatus === "function") {
+      status = freshnessTaskStatus(String(lineText || ""));
+    } else {
+      const match = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]/.exec(String(lineText || ""));
+      status = match ? match[1] : null;
+    }
+    return status === "x" || status === "X" || status === "-";
+  } catch (error) {
+    return false;
+  }
+}
+
+function agentChipString(value) {
+  try {
+    if (typeof value === "string") return value.trim();
+    if (typeof value === "number" && Number.isFinite(value)) return String(value);
+    if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+    return "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function agentChipCount(value) {
+  try {
+    const number = typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\s*\d+\s*$/.test(value) ? Number(value) : NaN;
+    return Number.isInteger(number) && number >= 0 ? number : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Frontmatter → facts. `agent`, `run`, `state`, and `evidence` must parse,
+// matching bob-cli's own damaged-note rule; anything less is `damaged`, which
+// renders the neutral chip rather than a guess. Never throws.
+function agentNoteFactsFromFrontmatter(frontmatter) {
+  try {
+    if (!frontmatter || typeof frontmatter !== "object" || Array.isArray(frontmatter)) return null;
+    const agent = agentChipString(frontmatter.agent);
+    const run = agentChipString(frontmatter.run);
+    const state = agentChipString(frontmatter.state).toLowerCase();
+    const evidence = agentChipCount(frontmatter.evidence);
+    const damaged = !agent || !run || !state || evidence === null;
+    return Object.freeze({
+      damaged,
+      agent,
+      run,
+      state,
+      stateSince: agentChipString(frontmatter.state_since),
+      evidence: evidence === null ? 0 : evidence,
+      outcome: agentChipString(frontmatter.outcome),
+      summary: agentChipString(frontmatter.summary),
+      host: agentChipString(frontmatter.host),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// Elapsed time since `since` (RFC 3339) as `<1m`, `12m`, `2h 5m`, or `3d 4h`.
+// Empty when the instant is unparseable or further ahead than clock skew.
+function agentChipElapsed(since, now) {
+  try {
+    const text = agentChipString(since);
+    if (!text) return "";
+    const then = Date.parse(text);
+    if (!Number.isFinite(then)) return "";
+    const stamp = now instanceof Date ? now.getTime() : Number.isFinite(now) ? Number(now) : Date.now();
+    if (!Number.isFinite(stamp)) return "";
+    let ms = stamp - then;
+    if (ms < 0) {
+      if (-ms > AGENT_CHIP_SKEW_MS) return "";
+      ms = 0;
+    }
+    const minutes = Math.floor(ms / 60000);
+    if (minutes < 1) return "<1m";
+    if (minutes < 60) return String(minutes) + "m";
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) {
+      const rest = minutes % 60;
+      return String(hours) + "h" + (rest ? " " + String(rest) + "m" : "");
+    }
+    const days = Math.floor(hours / 24);
+    const restHours = hours % 24;
+    return String(days) + "d" + (restHours ? " " + String(restHours) + "h" : "");
+  } catch (error) {
+    return "";
+  }
+}
+
+function agentChipTrim(text, max) {
+  try {
+    const value = String(text || "").replace(/\s+/g, " ").trim();
+    if (value.length <= max) return value;
+    return value.slice(0, Math.max(0, max - 1)).trimEnd() + "…";
+  } catch (error) {
+    return "";
+  }
+}
+
+function agentChipNeutralModel(reason, detail, name) {
+  try {
+    const why = AGENT_CHIP_NEUTRAL_REASONS[reason] || AGENT_CHIP_NEUTRAL_REASONS.missing;
+    const extra = detail ? ": " + agentChipTrim(detail, 40) : "";
+    const who = name ? String(name) + " · " : "";
+    const text = AGENT_CHIP_NEUTRAL_SHAPE + " no status";
+    const tooltip = who + "no status · " + why + extra;
+    return Object.freeze({
+      text,
+      tooltip,
+      state: "",
+      tone: "neutral",
+      neutral: reason || "missing",
+      key: ["neutral", reason, text, tooltip].join("\u0000"),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// One chip model from facts (or null facts) and a clock. `name` labels the
+// tooltip when the note cannot (missing or damaged notes). Never throws;
+// returns null only on an internal failure.
+function agentChipModel(facts, now, name) {
+  try {
+    const label = facts && facts.agent ? facts.agent : String(name || "");
+    if (!facts) return agentChipNeutralModel("missing", "", label);
+    if (facts.unindexed) return agentChipNeutralModel("unindexed", "", label);
+    if (facts.damaged) return agentChipNeutralModel("damaged", "", label);
+    const spec = Object.prototype.hasOwnProperty.call(AGENT_CHIP_STATES, facts.state)
+      ? AGENT_CHIP_STATES[facts.state]
+      : null;
+    if (!spec) return agentChipNeutralModel("unrecognized", facts.state, label);
+    let text = spec.shape + " " + spec.word;
+    let detail = "";
+    if (facts.state === "running") {
+      const elapsed = agentChipElapsed(facts.stateSince, now);
+      if (elapsed) {
+        text = spec.shape + " " + elapsed;
+        detail = "for " + elapsed;
+      }
+    } else if (facts.state === "review") {
+      if (facts.evidence > 0) {
+        text = spec.shape + " review · " + String(facts.evidence);
+        detail = String(facts.evidence) + (facts.evidence === 1 ? " evidence item" : " evidence items");
+      }
+    } else if (facts.state === "review_thin") {
+      text = spec.shape + " review · no evidence";
+      detail = "no evidence";
+    }
+    const parts = [];
+    if (label) parts.push(label);
+    parts.push(spec.word + (detail && facts.state === "running" ? " " + detail : ""));
+    if (detail && facts.state !== "running") parts.push(detail);
+    const summary = agentChipTrim(facts.summary, AGENT_CHIP_SUMMARY_MAX);
+    if (summary && facts.state !== "running") parts.push(summary);
+    const tooltip = parts.join(" · ");
+    return Object.freeze({
+      text,
+      tooltip,
+      state: facts.state,
+      tone: spec.tone,
+      neutral: "",
+      key: [facts.state, text, tooltip].join("\u0000"),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+function buildAgentChipElement(doc, model) {
+  try {
+    if (!doc || typeof doc.createElement !== "function" || !model || !model.text) return null;
+    const host = doc.createElement("span");
+    host.setAttribute("class", AGENT_CHIP_CLASS);
+    host.setAttribute("role", "img");
+    host.setAttribute("aria-label", String(model.tooltip || model.text));
+    host.setAttribute("data-tooltip-position", "top");
+    host.setAttribute("data-bob-agent-state", String(model.state || "none"));
+    host.setAttribute("data-bob-agent-tone", String(model.tone || "neutral"));
+    host.textContent = String(model.text);
+    return host;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Repaint an existing chip host in place (Reading view reuses hosts).
+function paintAgentChipElement(host, model) {
+  try {
+    if (!host || !model || typeof host.setAttribute !== "function") return false;
+    host.setAttribute("aria-label", String(model.tooltip || model.text));
+    host.setAttribute("data-bob-agent-state", String(model.state || "none"));
+    host.setAttribute("data-bob-agent-tone", String(model.tone || "neutral"));
+    if (host.textContent !== String(model.text)) host.textContent = String(model.text);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+let AgentChipWidget = null;
+if (typeof WidgetType === "function") {
+  AgentChipWidget = class extends WidgetType {
+    constructor(model) {
+      super();
+      this.model = model && typeof model === "object" ? { ...model } : {};
+      this.key = String(this.model.key || this.model.text || "");
+    }
+
+    eq(other) {
+      return Boolean(other && other instanceof AgentChipWidget && other.key === this.key);
+    }
+
+    toDOM() {
+      const doc = typeof document !== "undefined" ? document : null;
+      const dom = buildAgentChipElement(doc, this.model);
+      if (dom) return dom;
+      try {
+        return doc && typeof doc.createElement === "function" ? doc.createElement("span") : null;
+      } catch (error) {
+        return null;
+      }
+    }
+  };
+}
 // ---- src/142d-block-marks-render.js ----
 // --- Blocked-reason marks: miniature renderer ------------------------------
 // Owned by bob-cli `docs/blocked-marks.md`. `buildBlockMarkElement` is the
@@ -214254,6 +214586,630 @@ class BobLedgerToolsGmailOpenHintMixin {
     }
   }
 }
+// ---- src/271j-plugin-agent-chips.js ----
+// --- Agent chips: Live Preview, toggle, liveness, and agent-note lookup ----
+// `BobLedgerToolsAgentChipsMixin`, installed in `310-install-methods.js`.
+// A chip after each `[[agents/<YYYY>/<stem>|🤖 …]]` link reads the agent
+// note's frontmatter through the metadata cache, and a mark over the alias's
+// `🤖` lets CSS show a monochrome stroke glyph at rest and the emoji again on
+// the caret line. Display-only: no subprocess, no vault write. The pure core
+// lives in `142m-agent-chips.js`; Reading view in `271k`.
+
+// A running chip keeps the minute tick subscribed for this long after it was
+// last painted; each tick repaints it, so a visible running chip renews it.
+const AGENT_CHIPS_LIVE_WINDOW_MS = 2 * 60 * 1000;
+const AGENT_CHIPS_TICK_NAME = "agent-chips";
+
+let agentChipsRefreshEffect = null;
+function ensureAgentChipsRefresh() {
+  if (agentChipsRefreshEffect) return agentChipsRefreshEffect;
+  try {
+    if (StateEffect && typeof StateEffect.define === "function") {
+      agentChipsRefreshEffect = StateEffect.define();
+    }
+  } catch (error) {
+    agentChipsRefreshEffect = null;
+  }
+  return agentChipsRefreshEffect;
+}
+
+// True for a vault path (or file) inside the agents folder.
+function agentChipsRelevantPath(file) {
+  try {
+    const path = typeof file === "string" ? file : String(file && file.path || "");
+    return /^agents\//i.test(path);
+  } catch (error) {
+    return false;
+  }
+}
+
+class BobLedgerToolsAgentChipsMixin {
+  setupAgentChips() {
+    try {
+      if (typeof this.agentChipsEnabled !== "boolean") this.agentChipsEnabled = true;
+      if (!(this.agentChipsReadingViews instanceof Map)) this.agentChipsReadingViews = new Map();
+      this.agentChipsLiveAt = 0;
+      this.agentChipsAwaitingIndex = false;
+      this.applyMarkGateClass(AGENT_CHIP_GATE_CLASS, this.agentChipsEnabled);
+      this.registerMarkGatePopoutSync(AGENT_CHIP_GATE_CLASS, () => this.agentChipsEnabled);
+      try {
+        if (typeof this.addCommand === "function") {
+          this.addCommand({
+            id: "toggle-agent-chips",
+            name: "Toggle agent chips",
+            callback: () => this.toggleAgentChips(),
+          });
+        }
+      } catch (error) {
+        // The toggle is best-effort.
+      }
+      try {
+        const extension = this.createAgentChipsExtension();
+        if (extension && typeof this.registerEditorExtension === "function") {
+          this.registerEditorExtension(extension);
+        }
+      } catch (error) {
+        // Live Preview is best-effort.
+      }
+      try {
+        if (typeof this.setupAgentChipsReading === "function") this.setupAgentChipsReading();
+      } catch (error) {
+        // Reading view is best-effort.
+      }
+      this.setupAgentChipListeners();
+      if (typeof this.register === "function") this.register(() => this.teardownAgentChips());
+    } catch (error) {
+      // Display-only setup never blocks plugin startup.
+    }
+  }
+
+  setupAgentChipListeners() {
+    try {
+      const register = typeof this.registerEvent === "function";
+      const metadataCache = this.app && this.app.metadataCache;
+      if (register && metadataCache && typeof metadataCache.on === "function") {
+        // Only agent-note changes repaint; `resolved` fires after every save,
+        // so it repaints only while a chip is waiting for its note's index.
+        this.registerEvent(metadataCache.on("changed", (file) => {
+          if (agentChipsRelevantPath(file)) this.scheduleAgentChipsRefresh();
+        }));
+        this.registerEvent(metadataCache.on("resolved", () => {
+          if (this.agentChipsAwaitingIndex) this.scheduleAgentChipsRefresh();
+        }));
+      }
+      const vault = this.app && this.app.vault;
+      if (register && vault && typeof vault.on === "function") {
+        for (const event of ["delete", "rename"]) {
+          this.registerEvent(vault.on(event, (file, oldPath) => {
+            if (agentChipsRelevantPath(file) || agentChipsRelevantPath(oldPath)) {
+              this.scheduleAgentChipsRefresh();
+            }
+          }));
+        }
+      }
+      if (typeof this.subscribeMinuteTick === "function") {
+        this.subscribeMinuteTick(AGENT_CHIPS_TICK_NAME, () => this.refreshAgentChips(), {
+          eligible: () => this.agentChipsTickEligible(),
+        });
+      }
+    } catch (error) {
+      // Liveness listeners are best-effort.
+    }
+  }
+
+  // The minute tick only repaints while a running chip was painted recently.
+  agentChipsTickEligible(now) {
+    try {
+      if (!this.agentChipsEnabled) return false;
+      const last = Number(this.agentChipsLiveAt) || 0;
+      if (!last) return false;
+      const stamp = now instanceof Date ? now.getTime() : Date.now();
+      return stamp - last <= AGENT_CHIPS_LIVE_WINDOW_MS;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  agentChipsNow() {
+    try {
+      if (typeof this.minuteTickerClockNow === "function") return this.minuteTickerClockNow();
+    } catch (error) {
+      // Fall through to the wall clock.
+    }
+    return new Date();
+  }
+
+  // Remember what a painted model implies for liveness: a running chip keeps
+  // the minute tick eligible; a missing or unindexed note waits on `resolved`.
+  agentChipsNoteModel(model) {
+    try {
+      if (!model) return;
+      if (model.state === "running") this.agentChipsLiveAt = Date.now();
+      if (model.neutral === "missing" || model.neutral === "unindexed") this.agentChipsAwaitingIndex = true;
+    } catch (error) {
+      // Liveness bookkeeping is best-effort.
+    }
+  }
+
+  // Agent-note facts for one link, read from the metadata cache only. Null
+  // means the link resolves to no file; `{ unindexed: true }` means the file
+  // has no cache entry yet. `memo` (a Map) dedupes repeated links per build.
+  agentNoteFacts(pathPart, sourcePath, memo) {
+    try {
+      const key = String(pathPart || "") + "\u0000" + String(sourcePath || "");
+      if (memo instanceof Map && memo.has(key)) return memo.get(key);
+      let facts = null;
+      const metadataCache = this.app && this.app.metadataCache;
+      if (
+        metadataCache &&
+        typeof metadataCache.getFirstLinkpathDest === "function" &&
+        typeof metadataCache.getFileCache === "function"
+      ) {
+        const file = pathPart
+          ? metadataCache.getFirstLinkpathDest(String(pathPart), String(sourcePath || ""))
+          : null;
+        if (file) {
+          const cache = metadataCache.getFileCache(file);
+          facts = cache
+            ? agentNoteFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true })
+            : Object.freeze({ unindexed: true });
+        }
+      }
+      if (memo instanceof Map) memo.set(key, facts);
+      return facts;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  agentChipModelFor(token, sourcePath, now, memo) {
+    try {
+      const facts = this.agentNoteFacts(token && token.pathPart, sourcePath, memo);
+      const model = agentChipModel(facts, now, token && token.stem);
+      this.agentChipsNoteModel(model);
+      return model;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  agentChipsAvailable() {
+    try {
+      return Boolean(
+        ViewPlugin && Decoration && typeof Decoration.mark === "function" && WidgetType &&
+        StateEffect && typeof StateEffect.define === "function" && RangeSetBuilder &&
+        editorInfoField && editorLivePreviewField && AgentChipWidget,
+      );
+    } catch (error) {
+      return false;
+    }
+  }
+
+  createAgentChipsExtension() {
+    try {
+      if (!this.agentChipsAvailable() || !ViewPlugin || typeof ViewPlugin.fromClass !== "function" ||
+        !Prec || typeof Prec.highest !== "function") {
+        return null;
+      }
+      const plugin = this;
+      const AgentChipsPluginClass = class {
+        constructor(view) {
+          try { this.decorations = plugin.buildAgentChipDecorations(view); }
+          catch (error) { this.decorations = Decoration.none; }
+          this.visibleSpans = typeof editorVisibleLineSpans === "function"
+            ? editorVisibleLineSpans(view.state.doc, view.visibleRanges)
+            : [];
+          this.syntaxTree = typeof editorSyntaxTree === "function"
+            ? editorSyntaxTree(view, view.state)
+            : null;
+        }
+        update(update) {
+          try {
+            if (plugin.agentChipsShouldRebuild(update)) {
+              this.decorations = updateIncrementalEditorDecorations(plugin, this.decorations, update, this, {
+                build: (view, options) => plugin.buildAgentChipDecorations(view, options),
+                refreshEffect: () => ensureAgentChipsRefresh(),
+                // The caret reveal is CSS (`.cm-active`), so selection moves
+                // never rebuild.
+                selectionSensitive: false,
+              });
+            }
+          } catch (error) {
+            // Keep the last good decoration set.
+          }
+        }
+      };
+      return Prec.highest(ViewPlugin.fromClass(AgentChipsPluginClass, { decorations: (value) => value.decorations }));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  agentChipsShouldRebuild(update) {
+    try {
+      if (!update || typeof update !== "object") return false;
+      if (update.docChanged || update.viewportChanged) return true;
+      const refresh = ensureAgentChipsRefresh();
+      for (const transaction of update.transactions || []) {
+        const raw = transaction && transaction.effects;
+        for (const effect of !raw ? [] : Array.isArray(raw) ? raw : [raw]) {
+          if (effect === refresh || (refresh && effect && typeof effect.is === "function" && effect.is(refresh))) return true;
+        }
+      }
+      if (editorLivePreviewField && update.startState && update.state &&
+        update.startState.field(editorLivePreviewField) !== update.state.field(editorLivePreviewField)) return true;
+      if (editorInfoField && update.startState && update.state) {
+        const before = update.startState.field(editorInfoField);
+        const after = update.state.field(editorInfoField);
+        if ((before && before.file && before.file.path) !== (after && after.file && after.file.path)) return true;
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  agentChipPosInCode(view, updateToken, position) {
+    try {
+      if (typeof editorPositionExcludedBySyntax === "function" && updateToken) {
+        return Boolean(editorPositionExcludedBySyntax(view, updateToken, position));
+      }
+      const tree = typeof editorSyntaxTree === "function" ? editorSyntaxTree(view, view && view.state) : null;
+      return Boolean(tree && typeof freshnessMarkPosInCode === "function" && freshnessMarkPosInCode(tree, position));
+    } catch (error) {
+      return false;
+    }
+  }
+
+  buildAgentChipDecorations(view, options = {}) {
+    try {
+      if (!this.agentChipsEnabled || !Decoration || !RangeSetBuilder || !AgentChipWidget) return Decoration.none;
+      if (!editorInfoField || !editorLivePreviewField) return Decoration.none;
+      if (!view || !view.state || !view.state.field(editorLivePreviewField)) return Decoration.none;
+      const info = view.state.field(editorInfoField);
+      const sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
+      if (!sourcePath) return Decoration.none;
+      const updateToken = options && options.updateToken;
+      const additions = options && Array.isArray(options.additions) ? options.additions : null;
+      const lines = editorLinesForDecorations(
+        view,
+        updateToken,
+        options && Array.isArray(options.lineNumbers) ? options.lineNumbers : undefined,
+      );
+      const builder = new RangeSetBuilder();
+      const emit = (from, to, decoration) => {
+        builder.add(from, to, decoration);
+        if (!additions) return;
+        const range = typeof editorDecorationRange === "function" ? editorDecorationRange(decoration, from, to) : null;
+        if (range) additions.push(range);
+      };
+      const now = this.agentChipsNow();
+      const memo = new Map();
+      for (const line of lines) {
+        try {
+          const text = String(line && line.text || "");
+          if (!AGENT_CHIP_LINE_PREFILTER.test(text)) continue;
+          const tokens = agentLinkTokens(text);
+          if (!tokens.length) continue;
+          const closed = agentChipLineClosed(text);
+          for (const token of tokens) {
+            try {
+              if (this.agentChipPosInCode(view, updateToken, line.from + token.start + 1)) continue;
+              if (token.glyph) {
+                emit(line.from + token.glyph.from, line.from + token.glyph.to, Decoration.mark({
+                  class: AGENT_GLYPH_CLASS,
+                  attributes: { [AGENT_GLYPH_ATTR]: "true" },
+                }));
+              }
+              if (closed) continue;
+              const model = this.agentChipModelFor(token, sourcePath, now, memo);
+              if (!model) continue;
+              const at = line.from + token.end;
+              emit(at, at, Decoration.widget({ widget: new AgentChipWidget(model), side: AGENT_CHIP_SIDE }));
+            } catch (error) {
+              continue;
+            }
+          }
+        } catch (error) {
+          // One bad line never breaks the build.
+          continue;
+        }
+      }
+      return builder.finish();
+    } catch (error) {
+      try { return Decoration.none; } catch (inner) { return null; }
+    }
+  }
+
+  toggleAgentChips() {
+    try {
+      this.agentChipsEnabled = !this.agentChipsEnabled;
+      this.applyMarkGateClass(AGENT_CHIP_GATE_CLASS, this.agentChipsEnabled);
+      this.refreshAgentChips();
+      try {
+        new Notice(this.agentChipsEnabled ? "Agent chips on" : "Agent chips off");
+      } catch (error) {}
+      return this.agentChipsEnabled;
+    } catch (error) {
+      return Boolean(this.agentChipsEnabled);
+    }
+  }
+
+  refreshAgentChipsEditors() {
+    try {
+      const refresh = ensureAgentChipsRefresh();
+      if (!refresh) return;
+      const workspace = this.app && this.app.workspace;
+      const leaves = workspace && typeof workspace.getLeavesOfType === "function"
+        ? workspace.getLeavesOfType("markdown") || []
+        : [];
+      for (const leaf of leaves) {
+        try {
+          const cm = leaf && leaf.view && leaf.view.editor && leaf.view.editor.cm;
+          if (cm && typeof cm.dispatch === "function") cm.dispatch({ effects: refresh.of(null) });
+        } catch (error) {
+          continue;
+        }
+      }
+    } catch (error) {
+      // Editor refresh is best-effort.
+    }
+  }
+
+  // Repaint every Live Preview editor and Reading view now. The liveness
+  // flags are re-derived by the repaint itself.
+  refreshAgentChips() {
+    try {
+      this.agentChipsAwaitingIndex = false;
+      this.refreshAgentChipsEditors();
+      if (typeof this.refreshAgentChipsReadingViews === "function") this.refreshAgentChipsReadingViews();
+    } catch (error) {
+      // Refresh is best-effort.
+    }
+  }
+
+  scheduleAgentChipsRefresh() {
+    try {
+      if (this.agentChipsTimer !== null && this.agentChipsTimer !== undefined) return;
+      const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout.bind(window)
+        : setTimeout;
+      this.agentChipsTimer = schedule(() => {
+        this.agentChipsTimer = null;
+        this.refreshAgentChips();
+      }, 120);
+    } catch (error) {
+      // No timer host; nothing to schedule.
+    }
+  }
+
+  teardownAgentChips() {
+    try {
+      if (this.agentChipsTimer !== null && this.agentChipsTimer !== undefined) clearTimeout(this.agentChipsTimer);
+      this.agentChipsTimer = null;
+      try {
+        if (typeof this.unsubscribeMinuteTick === "function") this.unsubscribeMinuteTick(AGENT_CHIPS_TICK_NAME);
+      } catch (error) {}
+      if (this.agentChipsReadingViews instanceof Map) this.agentChipsReadingViews.clear();
+      this.agentChipsLiveAt = 0;
+      this.agentChipsAwaitingIndex = false;
+      this.applyMarkGateClass(AGENT_CHIP_GATE_CLASS, false);
+    } catch (error) {
+      // Cleanup is best-effort.
+    }
+  }
+}
+// ---- src/271k-plugin-agent-chips-reading.js ----
+// --- Agent chips: Reading view sweeps ----------------------------------------
+// Rendered `a.internal-link` anchors into `agents/<YYYY>/<stem>` get the same
+// chip as Live Preview, placed right after the anchor, and the alias's
+// leading `🤖` is wrapped in a glyph span the gate styles (there is no caret
+// in Reading view, so the glyph always shows while the gate is on). The
+// owning list item's `data-task` decides closed-task suppression.
+
+class BobLedgerToolsAgentChipsReadingMixin {
+  setupAgentChipsReading() {
+    try {
+      if (!(this.agentChipsReadingViews instanceof Map)) this.agentChipsReadingViews = new Map();
+      if (typeof this.registerMarkdownPostProcessor === "function") {
+        this.registerMarkdownPostProcessor((el, ctx) => this.renderAgentChipsIn(el, ctx), 63);
+      }
+    } catch (error) {
+      // Reading-view setup is best-effort.
+    }
+  }
+
+  // Only sections that render an agent link are remembered for repaint; a
+  // section that gains one later is post-processed again anyway.
+  renderAgentChipsIn(el, ctx) {
+    try {
+      const sourcePath = ctx && typeof ctx.sourcePath === "string" ? ctx.sourcePath : "";
+      if (!el || !sourcePath) return;
+      if (this.agentChipReadingAnchors(el).length === 0) return;
+      if (!(this.agentChipsReadingViews instanceof Map)) this.agentChipsReadingViews = new Map();
+      const record = { el, sourcePath, ctx };
+      this.agentChipsReadingViews.set(el, record);
+      this.sweepAgentChipsReadingView(record);
+      if (ctx && typeof ctx.addChild === "function") {
+        const forget = () => this.agentChipsReadingViews && this.agentChipsReadingViews.delete(el);
+        let child = null;
+        try {
+          if (typeof MarkdownRenderChild === "function") {
+            child = new MarkdownRenderChild(el);
+            child.onunload = forget;
+          }
+        } catch (error) {
+          child = null;
+        }
+        if (!child) child = { unload: forget };
+        try { ctx.addChild(child); } catch (error) { /* Optional cleanup hook. */ }
+      }
+    } catch (error) {
+      // A Reading-view chip failure never affects Markdown rendering.
+    }
+  }
+
+  // The vault link path of a rendered internal link, without `.md` or a
+  // `#heading` / `#^block` suffix.
+  agentChipReadingLinkPath(anchor) {
+    try {
+      if (!anchor || typeof anchor.getAttribute !== "function") return "";
+      let href = String(anchor.getAttribute("data-href") || anchor.getAttribute("href") || "").trim();
+      const hash = href.indexOf("#");
+      if (hash !== -1) href = href.slice(0, hash);
+      if (/\.md$/i.test(href)) href = href.slice(0, -3);
+      return href;
+    } catch (error) {
+      return "";
+    }
+  }
+
+  agentChipReadingAnchors(root) {
+    try {
+      const found = root && typeof root.querySelectorAll === "function"
+        ? root.querySelectorAll("a.internal-link")
+        : [];
+      const anchors = [];
+      for (const anchor of found || []) {
+        const path = this.agentChipReadingLinkPath(anchor);
+        const shape = AGENT_LINK_PATH_RE.exec(path);
+        if (shape) anchors.push({ anchor, path, stem: shape[2] });
+      }
+      return anchors;
+    } catch (error) {
+      return [];
+    }
+  }
+
+  // Nearest list item that owns the anchor (null outside lists).
+  agentChipReadingOwnerItem(anchor, root) {
+    try {
+      let node = anchor && anchor.parentNode;
+      let guard = 0;
+      while (node && guard++ < 40) {
+        if (String(node.tagName || "").toUpperCase() === "LI") return node;
+        if (node === root) return null;
+        node = node.parentNode || null;
+      }
+      return null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  agentChipReadingOwnerClosed(item) {
+    try {
+      if (!item || typeof item.getAttribute !== "function") return false;
+      const status = String(item.getAttribute("data-task") || "");
+      return status === "x" || status === "X" || status === "-";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Wrap the alias's leading `🤖` (when it opens the anchor's text) in the
+  // glyph span. Idempotent; the gate's CSS decides whether it shows.
+  agentChipReadingWrapGlyph(anchor) {
+    try {
+      if (!anchor || typeof anchor.querySelector !== "function") return false;
+      if (anchor.querySelector("span[" + AGENT_GLYPH_ATTR + "=\"true\"]")) return true;
+      const doc = anchor.ownerDocument || (typeof document !== "undefined" ? document : null);
+      if (!doc || typeof doc.createElement !== "function") return false;
+      const first = anchor.firstChild;
+      if (!first || first.nodeType !== 3) return false;
+      const match = AGENT_LINK_ROBOT_RE.exec(String(first.nodeValue || ""));
+      if (!match) return false;
+      first.splitText(match[0].length);
+      const span = doc.createElement("span");
+      span.setAttribute("class", AGENT_GLYPH_CLASS);
+      span.setAttribute(AGENT_GLYPH_ATTR, "true");
+      anchor.insertBefore(span, first);
+      span.appendChild(first);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  agentChipReadingRemove(host) {
+    try {
+      if (host && host.parentNode && typeof host.parentNode.removeChild === "function") {
+        host.parentNode.removeChild(host);
+      }
+    } catch (error) {
+      // A stale host is harmless.
+    }
+  }
+
+  agentChipReadingHostAfter(anchor) {
+    try {
+      const next = anchor && anchor.nextSibling;
+      if (!next || next.nodeType !== 1 || typeof next.getAttribute !== "function") return null;
+      const classes = String(next.getAttribute("class") || "").split(/\s+/);
+      return classes.includes(AGENT_CHIP_CLASS) ? next : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  sweepAgentChipsReadingView(record) {
+    try {
+      const root = record && record.el;
+      const sourcePath = String(record && record.sourcePath || "");
+      if (!root || !sourcePath) return false;
+      const doc = root.ownerDocument || (typeof document !== "undefined" ? document : null);
+      if (!doc) return false;
+      const allHosts = typeof root.querySelectorAll === "function"
+        ? Array.from(root.querySelectorAll("." + AGENT_CHIP_CLASS))
+        : [];
+      if (!this.agentChipsEnabled) {
+        for (const host of allHosts) this.agentChipReadingRemove(host);
+        return true;
+      }
+      const now = this.agentChipsNow();
+      const memo = new Map();
+      const seen = new Set();
+      for (const { anchor, path, stem } of this.agentChipReadingAnchors(root)) {
+        try {
+          this.agentChipReadingWrapGlyph(anchor);
+          const existing = this.agentChipReadingHostAfter(anchor);
+          if (this.agentChipReadingOwnerClosed(this.agentChipReadingOwnerItem(anchor, root))) continue;
+          const model = this.agentChipModelFor({ pathPart: path, stem }, sourcePath, now, memo);
+          if (!model) continue;
+          const host = existing || buildAgentChipElement(doc, model);
+          if (!host) continue;
+          paintAgentChipElement(host, model);
+          const parent = anchor.parentNode;
+          if (!existing && parent && typeof parent.insertBefore === "function") {
+            parent.insertBefore(host, anchor.nextSibling || null);
+          }
+          seen.add(host);
+        } catch (error) {
+          continue;
+        }
+      }
+      for (const host of allHosts) {
+        if (!seen.has(host)) this.agentChipReadingRemove(host);
+      }
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  refreshAgentChipsReadingViews() {
+    try {
+      if (!(this.agentChipsReadingViews instanceof Map)) return false;
+      for (const [el, record] of Array.from(this.agentChipsReadingViews.entries())) {
+        if (!el) { this.agentChipsReadingViews.delete(el); continue; }
+        this.sweepAgentChipsReadingView(record);
+      }
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+}
 // ---- src/271g-plugin-keep-moving-marks.js ----
 // --- Ledger keep-moving marks: Live Preview mixin ------------------------
 // `BobLedgerToolsKeepMovingMarksMixin` renders the quiet `⏭ N` mark after a
@@ -238804,6 +239760,11 @@ class BobLedgerToolsTaskLinkMarksMixin {
       if (typeof this.setupGmailOpenHint === "function") this.setupGmailOpenHint();
     } catch (error) {
       // Gmail open hint is best-effort.
+    }
+    try {
+      if (typeof this.setupAgentChips === "function") this.setupAgentChips();
+    } catch (error) {
+      // Agent chips are best-effort.
     }
     try {
       if (typeof this.setupKeepMovingMarks === "function") this.setupKeepMovingMarks();
@@ -275984,6 +276945,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsMailLinkMarksMixin,
   BobLedgerToolsMailLinkMarksReadingMixin,
   BobLedgerToolsGmailOpenHintMixin,
+  BobLedgerToolsAgentChipsMixin,
+  BobLedgerToolsAgentChipsReadingMixin,
   BobLedgerToolsKeepMovingMarksMixin,
   BobLedgerToolsKeepMovingMarksReadingMixin,
   BobLedgerToolsDependencyRenderMixin,
@@ -280165,6 +281128,36 @@ try {
       MailArchiveChipWidget,
       gmailEventsRecentArchiveCount,
       gmailEventsShowRecentArchiveNotice,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/356a-exports-agent-chips.js ----
+// Test exports for the display-only agent chips and alias glyph.
+try {
+  if (typeof module !== "undefined" && module.exports && module.exports.helpers && typeof module.exports === "function") {
+    Object.assign(module.exports.helpers, {
+      AGENT_CHIP_SIDE,
+      AGENT_CHIP_CLASS,
+      AGENT_CHIP_GATE_CLASS,
+      AGENT_GLYPH_CLASS,
+      AGENT_GLYPH_ATTR,
+      AGENT_CHIP_STATES,
+      AGENT_CHIPS_LIVE_WINDOW_MS,
+      AGENT_CHIPS_TICK_NAME,
+      agentLinkTokens,
+      agentChipLineClosed,
+      agentNoteFactsFromFrontmatter,
+      agentChipElapsed,
+      agentChipModel,
+      buildAgentChipElement,
+      paintAgentChipElement,
+      agentChipsRelevantPath,
+      ensureAgentChipsRefresh,
+      AgentChipWidget,
+      BobLedgerToolsAgentChipsMixin,
+      BobLedgerToolsAgentChipsReadingMixin,
     });
   }
 } catch (error) {

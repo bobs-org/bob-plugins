@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.32 |
+| Version | 1.187.33 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -70,6 +70,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Toggle Task Link keep-moving marks | `toggle-keep-moving-marks` | — |
 | Toggle Task Link off-clock chips | `toggle-off-clock-link-chips` | — |
 | Toggle Today marks | `toggle-today-marks` | — |
+| Toggle agent chips | `toggle-agent-chips` | — |
 | Toggle bank marks | `toggle-bank-marks` | — |
 | Toggle blocked-reason marks | `toggle-block-marks` | — |
 | Toggle calendar event painting | `toggle-calendar-event-painting` | — |
@@ -573,8 +574,8 @@ restart.
 
 ## Session toggles
 
-Every `Toggle …` command above is session-only (default on), restoring the
-unmarked rendering for the session. The jump and open commands (`Jump to
+Every `Toggle …` command above is session-only (default on), restoring
+unmarked rendering. The jump and open commands (`Jump to
 current Pomodoro line` on `Ctrl+9`, `Go to today's Task Link`, `Open today's
 daily note`, `Open Stats`, `Open Reading Board`) are the only ones with
 lasting effects; `Ctrl+9` is the only registered default hotkey.
@@ -715,6 +716,7 @@ stay on, stored in bob config.
 ## Related
 
 - [Plan](https://bobs-org.github.io/plan/)
+- [Agent chips](agent-chips.md)
 - [Freshness](https://bobs-org.github.io/freshness/)
 - [Walk attention](https://bobs-org.github.io/walks/)
 - [Task dependencies](https://bobs-org.github.io/task-dependencies/)

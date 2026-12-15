@@ -11072,8 +11072,9 @@ function taskInstantsGateCount(masked, key) {
 
 // The canonical form of the first gated occurrence of `key` on the
 // masked line: a matching bracket pair, ASCII-space padding only, and the
-// lowercase key touching `::`. Returns `{ start, value }` (the value
-// unparsed) or null.
+// lowercase key touching `::`. Returns `{ start, end, value }` (the value
+// unparsed; `start` is the opener and `end` sits just past the closer) or
+// null.
 function taskInstantsCanonicalField(masked, key) {
   const match = taskInstantsGate(key).exec(masked);
   if (match === null) {
@@ -11095,7 +11096,7 @@ function taskInstantsCanonicalField(masked, key) {
     return null;
   }
   const value = masked.slice(valueStart, closeAt).replace(/^ +| +$/g, "");
-  return { start: before.length - 1, value };
+  return { start: before.length - 1, end: closeAt + 1, value };
 }
 
 // One line prepared for judging: its masked twin and the facts every rule
@@ -20227,13 +20228,17 @@ function dateMarkLabel(dateText, todayText) {
 }
 
 // The render model for one mark: a frozen
-// `{ field, date, delta, when, label, tooltip, key }`, or null for an
-// unknown field or a non-canonical date. `when` is `past` | `today` |
-// `future`. The tooltip never contains `::`, because Dataview's
+// `{ field, date, delta, when, label, tooltip, key, time, lead }`, or
+// null for an unknown field or a non-canonical date. `when` is `past` |
+// `today` | `future`. The tooltip never contains `::`, because Dataview's
 // reading-view pass re-scans `innerHTML` for inline fields. A bad
-// `todayText` falls back through `freshnessNormalizeDateText`. Never
-// throws.
-function dateMarkModel(field, dateText, todayText) {
+// `todayText` falls back through `freshnessNormalizeDateText`.
+// `options.time` (strict `HH:MM`, only `created`/`completion`/`cancelled`)
+// applies the §Minutes label and tooltip, and `options.lead` (a
+// `dateMarkLeadText` string, only on a close with a time) adds the lead
+// line; both are null when absent, and without them label, tooltip, and
+// `key` are unchanged. Never throws.
+function dateMarkModel(field, dateText, todayText, options) {
   try {
     let verb = null;
     for (const entry of DATE_MARK_FIELDS) {
@@ -20262,21 +20267,37 @@ function dateMarkModel(field, dateText, todayText) {
     }
     const delta = freshDateDiffDays(today, date);
     const when = delta < 0 ? "past" : delta === 0 ? "today" : "future";
-    const label = dateMarkLabel(date, today);
-    if (label === null) {
+    const dayLabel = dateMarkLabel(date, today);
+    if (dayLabel === null) {
       return null;
     }
+    let minute = { time: null, lead: null };
+    try {
+      if (options !== undefined && typeof dateMarkMinuteOptions === "function") {
+        minute = dateMarkMinuteOptions(field, options);
+      }
+    } catch (error) {
+      minute = { time: null, lead: null };
+    }
+    const time = minute.time;
+    const lead = time === null ? null : minute.lead;
+    const label = time !== null && delta === 0 ? time : dayLabel;
     const short = freshnessShortDate(date, today) || date;
     const tooltip =
       verb +
       " " +
       short +
+      (time !== null ? " at " + time : "") +
       " \u00b7 " +
       dateMarkRelativePhrase(delta) +
-      (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "");
+      (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "") +
+      (lead !== null ? "\n" + lead + " after it was created" : "");
     let key = "";
     try {
-      key = JSON.stringify([field, date, label, when, tooltip]);
+      key =
+        time === null
+          ? JSON.stringify([field, date, label, when, tooltip])
+          : JSON.stringify([field, date, label, when, tooltip, time, lead]);
     } catch (error) {
       key = String(field) + "|" + String(date);
     }
@@ -20288,6 +20309,8 @@ function dateMarkModel(field, dateText, todayText) {
       label,
       tooltip,
       key,
+      time,
+      lead,
     });
   } catch (error) {
     return null;
@@ -20296,7 +20319,8 @@ function dateMarkModel(field, dateText, todayText) {
 
 // Listener-free mark element, so it survives Dataview's innerHTML
 // round-trip. Produces `span.bob-date-mark[data-field][data-date]`
-// `[data-when][data-fold-space]` containing
+// `[data-when][data-fold-space]` (plus `data-time` and `data-lead` for a
+// minute model) containing
 // `span.bob-date-mark-glyph` (the mask, drawn by the single CSS-mask
 // definition in `styles.css`) and `span.bob-date-mark-label` (the
 // calendar text). `rendered` sets `data-rendered="true"` for the
@@ -20355,6 +20379,17 @@ function buildDateMarkElement(doc, model, options) {
     span.setAttribute("class", "bob-date-mark");
     span.setAttribute("data-field", String(model.field));
     span.setAttribute("data-date", String(model.date));
+    // Minutes (§Minutes): the rollover rebuilds the model from these.
+    const time =
+      typeof dateMarkStrictTime === "function" ? dateMarkStrictTime(model.time) : null;
+    if (time !== null) {
+      span.setAttribute("data-time", time);
+      const lead =
+        typeof dateMarkStrictLead === "function" ? dateMarkStrictLead(model.lead) : null;
+      if (lead !== null) {
+        span.setAttribute("data-lead", lead);
+      }
+    }
     span.setAttribute("data-when", String(model.when));
     span.setAttribute("data-fold-space", foldSpace ? "true" : "false");
     if (rendered) {
@@ -20486,6 +20521,234 @@ if (WidgetType && typeof WidgetType === "function") {
       return dom;
     }
   };
+}
+// ---- src/136a-date-mark-minutes.js ----
+// --- Task date marks: minutes (pure) ----------------------------------------
+// Owned by bob-cli `docs/date-marks.md` §Minutes. A `created`, `completion`,
+// or `cancelled` mark can carry the minute of its valid companion
+// (`created_at`, or `closed_at`). Validity is never decided here: every
+// helper defers to the one resolver, `taskInstants` in
+// `081-task-instants.js`. Pure helpers only: the strict `HH:MM` time check,
+// the lead-time text, and the companion locator. Every helper is
+// synchronous and never throws; bad input yields null or `[]`.
+
+// The date fields that can carry a minute, and the companion key each one
+// pairs with. `scheduled` never gets a minute.
+const DATE_MARK_MINUTE_FIELDS = Object.freeze(["created", "completion", "cancelled"]);
+
+// The lead-time grammar `dateMarkLeadText` emits: `Nm`, `Nh`, `Nh Mm`,
+// `Nd`, or `Nd Hh`. Model options are checked against it, so a lead can
+// never smuggle `::` or a second line into a tooltip.
+const DATE_MARK_LEAD_PATTERN = /^(?:\d+m|\d+h(?: \d+m)?|\d+d(?: \d+h)?)$/;
+
+// The cheap companion pre-check: a line or text without it never reaches
+// the resolver.
+const DATE_MARK_INSTANT_GATE = /_at\s*::/i;
+
+// How often the companion locator ran the resolver. Tests read it through
+// `dateMarkInstantResolverCalls()` to prove the pre-check holds.
+const dateMarkInstantCounters = { resolverCalls: 0 };
+
+function dateMarkInstantResolverCalls() {
+  return dateMarkInstantCounters.resolverCalls;
+}
+
+// A strict zero-padded 24-hour `HH:MM`, or null.
+function dateMarkStrictTime(value) {
+  try {
+    if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+      return null;
+    }
+    return value;
+  } catch (error) {
+    return null;
+  }
+}
+
+// A lead-time string in `dateMarkLeadText` grammar, or null.
+function dateMarkStrictLead(value) {
+  try {
+    if (typeof value !== "string" || !DATE_MARK_LEAD_PATTERN.test(value)) {
+      return null;
+    }
+    return value;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Whole minutes since the epoch for a strict `YYYY-MM-DDTHH:MM`, read as
+// UTC so a daylight-saving change never shifts a difference: the lead is
+// naive wall-clock time. Null for anything else.
+function dateMarkMinuteOrdinal(minute) {
+  try {
+    const value =
+      typeof taskInstantsParseMinute === "function"
+        ? taskInstantsParseMinute(minute)
+        : null;
+    if (value === null) {
+      return null;
+    }
+    const ms = Date.UTC(
+      Number(value.slice(0, 4)),
+      Number(value.slice(5, 7)) - 1,
+      Number(value.slice(8, 10)),
+      Number(value.slice(11, 13)),
+      Number(value.slice(14, 16)),
+    );
+    return Number.isFinite(ms) ? Math.round(ms / 60000) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// The lead time from `createdMinute` to `closedMinute` (both strict
+// `YYYY-MM-DDTHH:MM`): `Nm` below 60 minutes, `Nh` or `Nh Mm` below 24
+// hours, and `Nd` or `Nd Hh` from 24 hours on (smaller units dropped).
+// Null when either minute is missing or the close is before the creation.
+function dateMarkLeadText(createdMinute, closedMinute) {
+  try {
+    const created = dateMarkMinuteOrdinal(createdMinute);
+    const closed = dateMarkMinuteOrdinal(closedMinute);
+    if (created === null || closed === null || closed < created) {
+      return null;
+    }
+    const minutes = closed - created;
+    if (minutes < 60) {
+      return minutes + "m";
+    }
+    if (minutes < 1440) {
+      const hours = Math.floor(minutes / 60);
+      const rest = minutes % 60;
+      return rest === 0 ? hours + "h" : hours + "h " + rest + "m";
+    }
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    return hours === 0 ? days + "d" : days + "d " + hours + "h";
+  } catch (error) {
+    return null;
+  }
+}
+
+// The time and lead `dateMarkModel` applies for `field`, from its
+// `options`: `{ time, lead }`, each null when absent or non-canonical. A
+// time applies only to `created`, `completion`, and `cancelled`; a lead
+// only to a `completion` or `cancelled` that carries a time.
+function dateMarkMinuteOptions(field, options) {
+  try {
+    if (!options || typeof options !== "object") {
+      return { time: null, lead: null };
+    }
+    if (!DATE_MARK_MINUTE_FIELDS.includes(field)) {
+      return { time: null, lead: null };
+    }
+    const time = dateMarkStrictTime(options.time);
+    if (time === null) {
+      return { time: null, lead: null };
+    }
+    const lead =
+      field === "created" ? null : dateMarkStrictLead(options.lead);
+    return { time, lead };
+  } catch (error) {
+    return { time: null, lead: null };
+  }
+}
+
+// The valid companions on one line, in line order: a frozen array of
+// frozen `{ key, partner, minute, time, fieldStart, fieldEnd }`. `partner`
+// is `created` for `created_at`, and `completion` or `cancelled` for
+// `closed_at` (by the close status). The span runs from the opening
+// bracket through its matching closer, located on the code-masked line by
+// the resolver's own field grammar. Returns `[]` unless the line matches
+// `/_at\s*::/i`, so other lines never run the resolver. Never throws.
+function dateMarkInstantSources(lineText) {
+  try {
+    if (typeof lineText !== "string" || !DATE_MARK_INSTANT_GATE.test(lineText)) {
+      return Object.freeze([]);
+    }
+    if (typeof taskInstants !== "function") {
+      return Object.freeze([]);
+    }
+    dateMarkInstantCounters.resolverCalls += 1;
+    const resolved = taskInstants(lineText);
+    if (!resolved) {
+      return Object.freeze([]);
+    }
+    const wanted = [];
+    if (resolved.created && resolved.created.minute) {
+      wanted.push({
+        key: TASK_INSTANTS_CREATED_AT_KEY,
+        partner: "created",
+        minute: resolved.created.minute,
+      });
+    }
+    if (resolved.closed && resolved.closed.minute) {
+      wanted.push({
+        key: TASK_INSTANTS_CLOSED_AT_KEY,
+        partner: resolved.closed.status === "done" ? "completion" : "cancelled",
+        minute: resolved.closed.minute,
+      });
+    }
+    if (wanted.length === 0) {
+      return Object.freeze([]);
+    }
+    const masked = taskInstantsMaskInlineCode(lineText);
+    const out = [];
+    for (const entry of wanted) {
+      try {
+        const field = taskInstantsCanonicalField(masked, entry.key);
+        if (!field || typeof field.end !== "number" || field.end <= field.start) {
+          continue;
+        }
+        out.push(
+          Object.freeze({
+            key: entry.key,
+            partner: entry.partner,
+            minute: entry.minute,
+            time: entry.minute.slice(11, 16),
+            fieldStart: field.start,
+            fieldEnd: field.end,
+          }),
+        );
+      } catch (error) {
+        continue;
+      }
+    }
+    out.sort((a, b) => a.fieldStart - b.fieldStart);
+    return Object.freeze(out);
+  } catch (error) {
+    return Object.freeze([]);
+  }
+}
+
+// The model options for one partner field given the line's companions:
+// `{ time, lead }` for a field whose companion is listed (the lead only
+// on a close whose line also has a valid created minute), else null.
+// `companions` is `dateMarkInstantSources` output. Never throws.
+function dateMarkInstantOptions(field, date, companions) {
+  try {
+    const list = Array.isArray(companions) ? companions : [];
+    let own = null;
+    let created = null;
+    for (const companion of list) {
+      if (companion.partner === field && companion.minute.slice(0, 10) === date) {
+        own = companion;
+      }
+      if (companion.key === TASK_INSTANTS_CREATED_AT_KEY) {
+        created = companion;
+      }
+    }
+    if (own === null) {
+      return null;
+    }
+    const lead =
+      field !== "created" && created !== null
+        ? dateMarkLeadText(created.minute, own.minute)
+        : null;
+    return Object.freeze({ time: own.time, lead });
+  } catch (error) {
+    return null;
+  }
 }
 // ---- src/136-recurrence-marks.js ----
 // --- Task recurrence marks: pure mark-core ---------------------------------
@@ -21445,9 +21708,9 @@ function dateFamilyMarkSourcesInText(text, guardResolver) {
 }
 
 // The render model for one date-family source: repeat sources use
-// `recurrenceMarkModel`, everything else uses `dateMarkModel`.
-// Never throws.
-function dateFamilyMarkModel(source, todayText) {
+// `recurrenceMarkModel`, everything else uses `dateMarkModel` (with
+// the optional minute `options`). Never throws.
+function dateFamilyMarkModel(source, todayText, options) {
   try {
     if (!source || typeof source !== "object") {
       return null;
@@ -21464,7 +21727,7 @@ function dateFamilyMarkModel(source, todayText) {
     }
     try {
       if (typeof dateMarkModel === "function") {
-        return dateMarkModel(source.field, source.date, todayText);
+        return dateMarkModel(source.field, source.date, todayText, options);
       }
     } catch (error) {
       return null;
@@ -202817,6 +203080,18 @@ class BobLedgerToolsDateMarksMixin {
       }
       for (const line of lineFacts.lines) {
         try {
+          // Date-family marks plus minute companions (see
+          // `266b-plugin-date-mark-instants.js`). The line attribute sorts
+          // before the line's stamp and date ranges.
+          let plan = null;
+          try {
+            plan = dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken);
+          } catch (error) {
+            plan = null;
+          }
+          if (plan && plan.lineDecoration) {
+            dateMarkAddPlannedRange(builder, additions, plan.lineDecoration);
+          }
           try {
             if (typeof this.buildStampLineDecorations === "function") {
               this.buildStampLineDecorations(
@@ -202832,52 +203107,9 @@ class BobLedgerToolsDateMarksMixin {
           } catch (error) {
             // One bad stamp line never breaks the build.
           }
-            try {
-              if (line.text.indexOf("::") !== -1) {
-                const sources = dateFamilyMarkSources(line.text);
-                for (const source of sources) {
-                  try {
-                    const absFrom = line.from + source.fieldStart;
-                    const absTo = line.from + source.fieldEnd;
-                    // Reveal per field, and never hide a caret in
-                    // the folded run (see `dateMarkSelectionFold`).
-                    const fold = dateMarkSelectionFold(
-                      absFrom,
-                      absTo,
-                      source.foldLength,
-                      selectionRanges,
-                    );
-                    if (fold === null) {
-                      continue;
-                    }
-                    let inCode = false;
-                    try {
-                      inCode = editorPositionExcludedBySyntax(view, updateToken, absFrom);
-                    } catch (error) {
-                      inCode = false;
-                    }
-                    if (inCode) {
-                      continue;
-                    }
-                    const model = dateFamilyMarkModel(source, today);
-                    if (!model) {
-                      continue;
-                    }
-                    const from = absFrom - fold;
-                    const decoration = Decoration.replace({
-                      widget: new DateMarkWidget(model, fold),
-                    });
-                    builder.add(from, absTo, decoration);
-                    const range = editorDecorationRange(decoration, from, absTo);
-                    if (range && additions) additions.push(range);
-                  } catch (error) {
-                    continue;
-                  }
-                }
-              }
-            } catch (error) {
-              // One bad line never breaks the build.
-            }
+          for (const range of plan ? plan.ranges : []) {
+            dateMarkAddPlannedRange(builder, additions, range);
+          }
         } catch (error) {
           continue;
         }
@@ -203438,7 +203670,7 @@ class BobLedgerToolsDateMarksMixin {
           "completion",
           "cancelled",
         ]),
-        model: (field, dateText) => {
+        model: (field, dateText, options) => {
           try {
             let today = null;
             try {
@@ -203446,7 +203678,9 @@ class BobLedgerToolsDateMarksMixin {
             } catch (error) {
               today = null;
             }
-            return dateMarkModel(field, dateText, today);
+            // Additive minute option: only `time` passes through.
+            const time = options && typeof options === "object" ? options.time : undefined;
+            return dateMarkModel(field, dateText, today, time === undefined ? undefined : { time });
           } catch (error) {
             return null;
           }
@@ -203462,7 +203696,8 @@ class BobLedgerToolsDateMarksMixin {
             } catch (error) {
               today = null;
             }
-            const model = dateMarkModel(field, dateText, today);
+            const time = options && typeof options === "object" ? options.time : undefined;
+            const model = dateMarkModel(field, dateText, today, time === undefined ? undefined : { time });
             if (!model) {
               return null;
             }
@@ -203952,6 +204187,175 @@ class BobLedgerToolsStampMarksMixin {
     } catch (error) {
       return 0;
     }
+  }
+}
+// ---- src/266b-plugin-date-mark-instants.js ----
+// --- Task date marks: Live Preview line plan with minute companions --------
+// Owned by bob-cli `docs/date-marks.md` §Minutes and §Repair flag. Called by
+// `buildDateMarkDecorations` once per visible line. A line without `::`
+// yields nothing; a line without a valid companion yields exactly the
+// per-field decorations it always did. A valid companion (decided only by
+// `taskInstants`, through `dateMarkInstantSources`) folds into its
+// partner's mark:
+// - adjacent (only U+0020 between companion and partner): one replace from
+//   the companion's folded space run through the partner, carrying the
+//   partner's minute widget; any selection touching the span reveals both;
+// - separated: the partner keeps its own minute widget and the companion
+//   gets a widget-less replace over its own space run, pair-linked so a
+//   selection on either piece reveals both.
+// A line whose companion folds also gets a line attribute naming each
+// folding companion and its partner, so the repair flag skips their
+// Dataview pills while the caret reveals the pair. Synchronous; never
+// throws.
+
+// One Live Preview line's date-mark plan: a frozen
+// `{ lineDecoration, ranges }`. `lineDecoration` is null or
+// `{ from, to, decoration }` at `line.from`; `ranges` holds
+// `{ from, to, decoration }` sorted by `from`. The caller adds the line
+// decoration before the line's stamp ranges and the ranges after them.
+function dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken) {
+  const ranges = [];
+  let lineDecoration = null;
+  try {
+    const text = line && typeof line.text === "string" ? line.text : "";
+    if (text.indexOf("::") === -1 || typeof line.from !== "number") {
+      return Object.freeze({ lineDecoration, ranges });
+    }
+    const sources = dateFamilyMarkSources(text);
+    const companions = dateMarkInstantSources(text);
+    const inCode = (position) => {
+      try {
+        return Boolean(editorPositionExcludedBySyntax(view, updateToken, position));
+      } catch (error) {
+        return false;
+      }
+    };
+    const push = (from, to, decoration) => {
+      if (decoration && from <= to) {
+        ranges.push({ from, to, decoration });
+      }
+    };
+    // Pair each valid companion with its partner's mark source. A partner
+    // with no mark source (the date-mark gate also counts occurrences in
+    // code) or one in code leaves the companion undecorated.
+    const pairs = new Map();
+    const folding = [];
+    for (const companion of companions) {
+      try {
+        const date = companion.minute.slice(0, 10);
+        const partner = sources.find(
+          (source) => source.field === companion.partner && source.date === date,
+        );
+        if (!partner) {
+          continue;
+        }
+        if (inCode(line.from + partner.fieldStart) || inCode(line.from + companion.fieldStart)) {
+          continue;
+        }
+        pairs.set(companion.partner, companion);
+        folding.push(companion.key, companion.partner);
+      } catch (error) {
+        continue;
+      }
+    }
+    if (folding.length > 0 && Decoration && typeof Decoration.line === "function") {
+      try {
+        lineDecoration = Object.freeze({
+          from: line.from,
+          to: line.from,
+          decoration: Decoration.line({
+            attributes: { "data-bob-date-instants": folding.join(" ") },
+          }),
+        });
+      } catch (error) {
+        lineDecoration = null;
+      }
+    }
+    let contentStart = null;
+    for (const source of sources) {
+      try {
+        const absFrom = line.from + source.fieldStart;
+        const absTo = line.from + source.fieldEnd;
+        const companion = pairs.get(source.field) || null;
+        if (companion === null) {
+          // Reveal per field, and never hide a caret in the folded run
+          // (see `dateMarkSelectionFold`).
+          const fold = dateMarkSelectionFold(absFrom, absTo, source.foldLength, selectionRanges);
+          if (fold === null || inCode(absFrom)) {
+            continue;
+          }
+          const model = dateFamilyMarkModel(source, today);
+          if (!model) {
+            continue;
+          }
+          push(absFrom - fold, absTo, Decoration.replace({ widget: new DateMarkWidget(model, fold) }));
+          continue;
+        }
+        const options = dateMarkInstantOptions(source.field, source.date, companions);
+        const model = dateFamilyMarkModel(source, today, options || undefined);
+        if (!model) {
+          continue;
+        }
+        if (contentStart === null) {
+          contentStart = dateMarkContentStart(text);
+        }
+        const companionFrom = line.from + companion.fieldStart;
+        const companionTo = line.from + companion.fieldEnd;
+        const companionRun = dateMarkFoldLength(text, companion.fieldStart, contentStart);
+        const adjacent =
+          companion.fieldEnd <= source.fieldStart &&
+          /^ *$/.test(text.slice(companion.fieldEnd, source.fieldStart));
+        if (adjacent) {
+          // One span; the widget's mousedown lands the caret at the
+          // companion start, which reveals both fields.
+          const fold = dateMarkSelectionFold(companionFrom, absTo, companionRun, selectionRanges);
+          if (fold === null) {
+            continue;
+          }
+          push(
+            companionFrom - fold,
+            absTo,
+            Decoration.replace({ widget: new DateMarkWidget(model, fold) }),
+          );
+          continue;
+        }
+        const fold = dateMarkSelectionFold(absFrom, absTo, source.foldLength, selectionRanges);
+        const companionFold = dateMarkSelectionFold(
+          companionFrom,
+          companionTo,
+          companionRun,
+          selectionRanges,
+        );
+        if (fold === null || companionFold === null) {
+          continue;
+        }
+        push(absFrom - fold, absTo, Decoration.replace({ widget: new DateMarkWidget(model, fold) }));
+        push(companionFrom - companionFold, companionTo, Decoration.replace({}));
+      } catch (error) {
+        continue;
+      }
+    }
+    ranges.sort((a, b) => a.from - b.from);
+  } catch (error) {
+    // One bad line never breaks the build; keep what was planned.
+  }
+  return Object.freeze({ lineDecoration, ranges });
+}
+
+// Add one planned range to the builder and, for the incremental path
+// (`265b-task-marks-incremental.js`), to `additions`. Never throws.
+function dateMarkAddPlannedRange(builder, additions, range) {
+  try {
+    if (!builder || !range || !range.decoration) {
+      return;
+    }
+    builder.add(range.from, range.to, range.decoration);
+    const added = editorDecorationRange(range.decoration, range.from, range.to);
+    if (added && additions) {
+      additions.push(added);
+    }
+  } catch (error) {
+    // A range that cannot be added is dropped.
   }
 }
 // ---- src/267-plugin-date-marks-tasks.js ----
@@ -276520,6 +276924,26 @@ try {
       freshnessPeelTrailingCompanions,
       freshnessRemoveRangesCollapsing,
       taskReqOwnerName,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/351-exports-date-mark-minutes.js ----
+// Task date marks: test-facing exports for the minute model, the companion
+// locator, and the Live Preview line plan.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      DATE_MARK_MINUTE_FIELDS,
+      dateMarkStrictTime,
+      dateMarkStrictLead,
+      dateMarkLeadText,
+      dateMarkMinuteOptions,
+      dateMarkInstantSources,
+      dateMarkInstantOptions,
+      dateMarkInstantResolverCalls,
+      dateMarkLiveLinePlan,
     });
   }
 } catch (error) {

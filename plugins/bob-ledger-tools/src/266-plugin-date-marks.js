@@ -272,6 +272,18 @@ class BobLedgerToolsDateMarksMixin {
       }
       for (const line of lineFacts.lines) {
         try {
+          // Date-family marks plus minute companions (see
+          // `266b-plugin-date-mark-instants.js`). The line attribute sorts
+          // before the line's stamp and date ranges.
+          let plan = null;
+          try {
+            plan = dateMarkLiveLinePlan(view, line, selectionRanges, today, updateToken);
+          } catch (error) {
+            plan = null;
+          }
+          if (plan && plan.lineDecoration) {
+            dateMarkAddPlannedRange(builder, additions, plan.lineDecoration);
+          }
           try {
             if (typeof this.buildStampLineDecorations === "function") {
               this.buildStampLineDecorations(
@@ -287,52 +299,9 @@ class BobLedgerToolsDateMarksMixin {
           } catch (error) {
             // One bad stamp line never breaks the build.
           }
-            try {
-              if (line.text.indexOf("::") !== -1) {
-                const sources = dateFamilyMarkSources(line.text);
-                for (const source of sources) {
-                  try {
-                    const absFrom = line.from + source.fieldStart;
-                    const absTo = line.from + source.fieldEnd;
-                    // Reveal per field, and never hide a caret in
-                    // the folded run (see `dateMarkSelectionFold`).
-                    const fold = dateMarkSelectionFold(
-                      absFrom,
-                      absTo,
-                      source.foldLength,
-                      selectionRanges,
-                    );
-                    if (fold === null) {
-                      continue;
-                    }
-                    let inCode = false;
-                    try {
-                      inCode = editorPositionExcludedBySyntax(view, updateToken, absFrom);
-                    } catch (error) {
-                      inCode = false;
-                    }
-                    if (inCode) {
-                      continue;
-                    }
-                    const model = dateFamilyMarkModel(source, today);
-                    if (!model) {
-                      continue;
-                    }
-                    const from = absFrom - fold;
-                    const decoration = Decoration.replace({
-                      widget: new DateMarkWidget(model, fold),
-                    });
-                    builder.add(from, absTo, decoration);
-                    const range = editorDecorationRange(decoration, from, absTo);
-                    if (range && additions) additions.push(range);
-                  } catch (error) {
-                    continue;
-                  }
-                }
-              }
-            } catch (error) {
-              // One bad line never breaks the build.
-            }
+          for (const range of plan ? plan.ranges : []) {
+            dateMarkAddPlannedRange(builder, additions, range);
+          }
         } catch (error) {
           continue;
         }
@@ -893,7 +862,7 @@ class BobLedgerToolsDateMarksMixin {
           "completion",
           "cancelled",
         ]),
-        model: (field, dateText) => {
+        model: (field, dateText, options) => {
           try {
             let today = null;
             try {
@@ -901,7 +870,9 @@ class BobLedgerToolsDateMarksMixin {
             } catch (error) {
               today = null;
             }
-            return dateMarkModel(field, dateText, today);
+            // Additive minute option: only `time` passes through.
+            const time = options && typeof options === "object" ? options.time : undefined;
+            return dateMarkModel(field, dateText, today, time === undefined ? undefined : { time });
           } catch (error) {
             return null;
           }
@@ -917,7 +888,8 @@ class BobLedgerToolsDateMarksMixin {
             } catch (error) {
               today = null;
             }
-            const model = dateMarkModel(field, dateText, today);
+            const time = options && typeof options === "object" ? options.time : undefined;
+            const model = dateMarkModel(field, dateText, today, time === undefined ? undefined : { time });
             if (!model) {
               return null;
             }

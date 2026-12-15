@@ -371,11 +371,15 @@ unavailable DOM. Meaningful miniatures get `role="img"` plus the model tooltip a
 synthetic digit models (for example a Task Card `{ key: "p2", family: "waiting" }`)
 and never requires a source task. Every function is synchronous, display-only, and
 never throws.
-`dateMarks` exposes `model(field, dateText)` and
-`render(host, field, dateText, { decorative?, inheritColor? })`;
+`dateMarks` exposes `model(field, dateText, { time? })` and
+`render(host, field, dateText, { decorative?, inheritColor?, time? })`;
 its fields are `created`, `scheduled`,
-`completion`, and `cancelled`. These glyphs are
-display-only.
+`completion`, and `cancelled`. The additive `time` option is a strict
+`HH:MM` minute for `created`, `completion`, or `cancelled`: the mark
+reads `+ 19:15` on its own day, its tooltip says `at 19:15`, and the
+element carries `data-time`. A non-canonical `time`, or one on
+`scheduled`, is ignored and the plain day renders. The version stays 1
+and `fields` is unchanged. These glyphs are display-only.
 `taskInstants` is the JavaScript twin of the task-instants contract in
 bob-cli `docs/task-instants.md`.
 `resolve(line)` returns `{ created, closed, issues }`: `created` is

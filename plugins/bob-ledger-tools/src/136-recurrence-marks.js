@@ -955,9 +955,9 @@ function dateFamilyMarkSourcesInText(text, guardResolver) {
 }
 
 // The render model for one date-family source: repeat sources use
-// `recurrenceMarkModel`, everything else uses `dateMarkModel`.
-// Never throws.
-function dateFamilyMarkModel(source, todayText) {
+// `recurrenceMarkModel`, everything else uses `dateMarkModel` (with
+// the optional minute `options`). Never throws.
+function dateFamilyMarkModel(source, todayText, options) {
   try {
     if (!source || typeof source !== "object") {
       return null;
@@ -974,7 +974,7 @@ function dateFamilyMarkModel(source, todayText) {
     }
     try {
       if (typeof dateMarkModel === "function") {
-        return dateMarkModel(source.field, source.date, todayText);
+        return dateMarkModel(source.field, source.date, todayText, options);
       }
     } catch (error) {
       return null;

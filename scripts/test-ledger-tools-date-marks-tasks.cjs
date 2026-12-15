@@ -656,7 +656,7 @@ test("the Tasks pass never throws on hostile input", () => {
   plugin.runTasksResultDateMarkFrame();
 });
 
-test("T10 real-DOM NodeList children decorate via direct and queued passes", () => {
+test("TQ1 real-DOM NodeList children decorate via direct and queued passes", () => {
   const plugin = pluginWithToday();
   const fx = fakeTasksDom();
   const row = tasksRow(fx, "task-scheduled", " ⏳ 2026-10-09", "");
@@ -714,7 +714,7 @@ test("T10 real-DOM NodeList children decorate via direct and queued passes", () 
   );
 });
 
-test("T11 toggling off before a queued frame runs writes nothing", () => {
+test("TQ2 toggling off before a queued frame runs writes nothing", () => {
   const plugin = pluginWithToday();
   const frames = manualScheduler(plugin);
   const fx = fakeTasksDom();
@@ -742,7 +742,7 @@ test("T11 toggling off before a queued frame runs writes nothing", () => {
   assert.equal(markLabel(markRootsIn(retry.host)[0]), "Fri");
 });
 
-test("T12 a pending-row retry followed by disabling writes nothing", () => {
+test("TQ3 a pending-row retry followed by disabling writes nothing", () => {
   const plugin = pluginWithToday();
   const frames = manualScheduler(plugin);
   const fx = fakeTasksDom();
@@ -772,7 +772,7 @@ test("T12 a pending-row retry followed by disabling writes nothing", () => {
   assert.equal(markLabel(markRootsIn(row.host)[0]), "Fri");
 });
 
-test("T13 unloading before a callback runs writes nothing", () => {
+test("TQ4 unloading before a callback runs writes nothing", () => {
   const plugin = pluginWithToday();
   const frames = manualScheduler(plugin);
   const fx = fakeTasksDom();

@@ -388,13 +388,17 @@ function dateMarkLabel(dateText, todayText) {
 }
 
 // The render model for one mark: a frozen
-// `{ field, date, delta, when, label, tooltip, key }`, or null for an
-// unknown field or a non-canonical date. `when` is `past` | `today` |
-// `future`. The tooltip never contains `::`, because Dataview's
+// `{ field, date, delta, when, label, tooltip, key, time, lead }`, or
+// null for an unknown field or a non-canonical date. `when` is `past` |
+// `today` | `future`. The tooltip never contains `::`, because Dataview's
 // reading-view pass re-scans `innerHTML` for inline fields. A bad
-// `todayText` falls back through `freshnessNormalizeDateText`. Never
-// throws.
-function dateMarkModel(field, dateText, todayText) {
+// `todayText` falls back through `freshnessNormalizeDateText`.
+// `options.time` (strict `HH:MM`, only `created`/`completion`/`cancelled`)
+// applies the §Minutes label and tooltip, and `options.lead` (a
+// `dateMarkLeadText` string, only on a close with a time) adds the lead
+// line; both are null when absent, and without them label, tooltip, and
+// `key` are unchanged. Never throws.
+function dateMarkModel(field, dateText, todayText, options) {
   try {
     let verb = null;
     for (const entry of DATE_MARK_FIELDS) {
@@ -423,21 +427,37 @@ function dateMarkModel(field, dateText, todayText) {
     }
     const delta = freshDateDiffDays(today, date);
     const when = delta < 0 ? "past" : delta === 0 ? "today" : "future";
-    const label = dateMarkLabel(date, today);
-    if (label === null) {
+    const dayLabel = dateMarkLabel(date, today);
+    if (dayLabel === null) {
       return null;
     }
+    let minute = { time: null, lead: null };
+    try {
+      if (options !== undefined && typeof dateMarkMinuteOptions === "function") {
+        minute = dateMarkMinuteOptions(field, options);
+      }
+    } catch (error) {
+      minute = { time: null, lead: null };
+    }
+    const time = minute.time;
+    const lead = time === null ? null : minute.lead;
+    const label = time !== null && delta === 0 ? time : dayLabel;
     const short = freshnessShortDate(date, today) || date;
     const tooltip =
       verb +
       " " +
       short +
+      (time !== null ? " at " + time : "") +
       " \u00b7 " +
       dateMarkRelativePhrase(delta) +
-      (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "");
+      (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "") +
+      (lead !== null ? "\n" + lead + " after it was created" : "");
     let key = "";
     try {
-      key = JSON.stringify([field, date, label, when, tooltip]);
+      key =
+        time === null
+          ? JSON.stringify([field, date, label, when, tooltip])
+          : JSON.stringify([field, date, label, when, tooltip, time, lead]);
     } catch (error) {
       key = String(field) + "|" + String(date);
     }
@@ -449,6 +469,8 @@ function dateMarkModel(field, dateText, todayText) {
       label,
       tooltip,
       key,
+      time,
+      lead,
     });
   } catch (error) {
     return null;
@@ -457,7 +479,8 @@ function dateMarkModel(field, dateText, todayText) {
 
 // Listener-free mark element, so it survives Dataview's innerHTML
 // round-trip. Produces `span.bob-date-mark[data-field][data-date]`
-// `[data-when][data-fold-space]` containing
+// `[data-when][data-fold-space]` (plus `data-time` and `data-lead` for a
+// minute model) containing
 // `span.bob-date-mark-glyph` (the mask, drawn by the single CSS-mask
 // definition in `styles.css`) and `span.bob-date-mark-label` (the
 // calendar text). `rendered` sets `data-rendered="true"` for the
@@ -516,6 +539,17 @@ function buildDateMarkElement(doc, model, options) {
     span.setAttribute("class", "bob-date-mark");
     span.setAttribute("data-field", String(model.field));
     span.setAttribute("data-date", String(model.date));
+    // Minutes (§Minutes): the rollover rebuilds the model from these.
+    const time =
+      typeof dateMarkStrictTime === "function" ? dateMarkStrictTime(model.time) : null;
+    if (time !== null) {
+      span.setAttribute("data-time", time);
+      const lead =
+        typeof dateMarkStrictLead === "function" ? dateMarkStrictLead(model.lead) : null;
+      if (lead !== null) {
+        span.setAttribute("data-lead", lead);
+      }
+    }
     span.setAttribute("data-when", String(model.when));
     span.setAttribute("data-fold-space", foldSpace ? "true" : "false");
     if (rendered) {

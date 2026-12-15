@@ -144,8 +144,9 @@ function taskInstantsGateCount(masked, key) {
 
 // The canonical form of the first gated occurrence of `key` on the
 // masked line: a matching bracket pair, ASCII-space padding only, and the
-// lowercase key touching `::`. Returns `{ start, value }` (the value
-// unparsed) or null.
+// lowercase key touching `::`. Returns `{ start, end, value }` (the value
+// unparsed; `start` is the opener and `end` sits just past the closer) or
+// null.
 function taskInstantsCanonicalField(masked, key) {
   const match = taskInstantsGate(key).exec(masked);
   if (match === null) {
@@ -167,7 +168,7 @@ function taskInstantsCanonicalField(masked, key) {
     return null;
   }
   const value = masked.slice(valueStart, closeAt).replace(/^ +| +$/g, "");
-  return { start: before.length - 1, value };
+  return { start: before.length - 1, end: closeAt + 1, value };
 }
 
 // One line prepared for judging: its masked twin and the facts every rule

@@ -2188,14 +2188,20 @@ li.task-list-item[data-task="-"] .bob-date-mark[data-field="repeat"],
 }
 
 /* Repair flag: while marks are on, any leftover
-   `created`/`scheduled`/`completion`/`cancelled`/`repeat` Dataview pill
-   in Live Preview is a field Tasks cannot read correctly (bad dates,
-   words, datetimes, duplicates, mismatched brackets, uppercase keys,
-   a space before `::`, or the checklist guard). Full opacity plus a
-   dashed orange border, matching the freshness and priority repair
-   flags. */
+   `created`/`scheduled`/`completion`/`cancelled`/`repeat`/`created_at`/
+   `closed_at` Dataview pill in Live Preview is a field Tasks cannot read
+   correctly (bad dates, words, datetimes, duplicates, mismatched
+   brackets, uppercase keys, a space before `::`, or the checklist guard)
+   or a minute companion that fails validity. Full opacity plus a dashed
+   orange border, matching the freshness and priority repair flags.
+   Exception: a line whose valid companion folds into its partner's mark
+   carries `data-bob-date-instants` naming the companion and partner
+   keys (266b). While the caret reveals one piece of that pair, Dataview
+   pills the other, so those keys' pills on that line are never flagged.
+   The exclusion sits in `:where()` so the flag's specificity is
+   unchanged. */
 
-body.bob-date-marks .markdown-source-view.is-live-preview .dataview.inline-field:has(> :is(.inline-field-key, .inline-field-standalone-value):is([data-dv-norm-key="created"], [data-dv-norm-key="scheduled"], [data-dv-norm-key="completion"], [data-dv-norm-key="cancelled"], [data-dv-norm-key="repeat"])) {
+body.bob-date-marks .markdown-source-view.is-live-preview .dataview.inline-field:has(> :is(.inline-field-key, .inline-field-standalone-value):is([data-dv-norm-key="created"], [data-dv-norm-key="scheduled"], [data-dv-norm-key="completion"], [data-dv-norm-key="cancelled"], [data-dv-norm-key="repeat"], [data-dv-norm-key="created_at"], [data-dv-norm-key="closed_at"])):not(:where(.cm-line[data-bob-date-instants~="created_at"] .dataview.inline-field:has(> [data-dv-key="created_at"]), .cm-line[data-bob-date-instants~="created"] .dataview.inline-field:has(> [data-dv-key="created"]), .cm-line[data-bob-date-instants~="closed_at"] .dataview.inline-field:has(> [data-dv-key="closed_at"]), .cm-line[data-bob-date-instants~="completion"] .dataview.inline-field:has(> [data-dv-key="completion"]), .cm-line[data-bob-date-instants~="cancelled"] .dataview.inline-field:has(> [data-dv-key="cancelled"]))) {
   opacity: 1;
   border-style: dashed;
   border-color: color-mix(in srgb, var(--color-orange) 55%, transparent);

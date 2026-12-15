@@ -182,7 +182,8 @@ function stripInternalTaskTags(text) {
     .replace(HIDE_TASK_TAG_GLOBAL_RE, collapseStrippedTagPrefix);
 }
 
-function cleanTaskDisplayText(lineText) {
+function cleanTaskDisplayText(rawLineText) {
+  const lineText = stripAgentLinks(rawLineText);
   const match = getObsidianTaskLineMatch(lineText);
   let text = match ? match[2] || "" : normalizeMarkdownLine(lineText);
 

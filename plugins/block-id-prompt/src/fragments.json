@@ -2,6 +2,7 @@
   "005-done-archive-path.js",
   "010-core.js",
   "014-note-stamp-twin.js",
+  "014a-agent-links-twin.js",
   "015-prompt-block-id-naming.js",
   "020-markers-and-references.js",
   "022-task-wikilink-token.js",
@@ -60,5 +61,6 @@
   "172-req-line-guard-exports.js",
   "173-snooze-model-exports.js",
   "174-snooze-planning-api.js",
-  "175-snooze-planning-api-exports.js"
+  "175-snooze-planning-api-exports.js",
+  "176-agent-links-exports.js"
 ]

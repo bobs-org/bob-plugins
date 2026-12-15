@@ -3,6 +3,7 @@
   "010-requires-and-config.js",
   "011-shared-config-snapshot-twin.js",
   "014-note-stamp-twin.js",
+  "014a-agent-links-twin.js",
   "015-prompt-block-id-naming.js",
   "016-task-close-fields-twin.js",
   "017-task-instant-writers-twin.js",
@@ -382,5 +383,6 @@
   "752-plugin-ref-reparent-dispatch-exports.js",
   "753-mint-confirm-exports.js",
   "754-project-promotion-relations-exports.js",
-  "755-task-instants-exports.js"
+  "755-task-instants-exports.js",
+  "756-agent-links-exports.js"
 ]

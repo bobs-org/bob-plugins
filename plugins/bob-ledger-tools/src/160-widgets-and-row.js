@@ -280,7 +280,9 @@ if (WidgetType && typeof WidgetType === "function") {
 // and `due`/`start` (canonical `YYYY-MM-DD` from the Tasks
 // `dueDate`/`startDate` fields with the same key variants as
 // `scheduled`, else the inline `[due::]`/`[start::]` field, else
-// null) for the RECURRING occurrence date.
+// null) for the RECURRING occurrence date. `text` is the clean
+// description walk titles read, so agent links leave it (trimmed when
+// one left); `originalMarkdown` keeps the raw line for row identity.
 // Never throws: missing fields degrade to an out-of-scope row.
 function freshnessRowFromTask(task, index, context) {
   const safeContext = context || {};
@@ -527,11 +529,16 @@ function freshnessRowFromTask(task, index, context) {
     } catch (error) {
       created = null;
     }
+    let text = typeof description === "string" ? description : "";
+    const unlinked = stripAgentLinks(text);
+    if (unlinked !== text) {
+      text = unlinked.trim();
+    }
     return {
       path,
       line: lineNumber + 1,
       lineNumber,
-      text: typeof description === "string" ? description : "",
+      text,
       originalMarkdown: rawLine,
       blockId,
       tracker,

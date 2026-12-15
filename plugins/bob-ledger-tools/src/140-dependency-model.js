@@ -541,11 +541,12 @@ function dependencyReadingBlockId(anchor) {
 }
 
 // Dependency chips: cleaned task text for a chip (about 40ch in the
-// chip, full text in the tooltip). Strips wiki links to alias/basename,
-// Markdown emphasis, and Tasks suffix fields. Never throws.
+// chip, full text in the tooltip). Drops agent links (`docs/agent-chips.md`),
+// strips other wiki links to alias/basename, Markdown emphasis, and Tasks
+// suffix fields. Never throws.
 function dependencyCleanTaskText(text) {
   try {
-    let out = String(text || "");
+    let out = stripAgentLinks(String(text || ""));
     out = out.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (match, target, alias) => {
       if (alias !== undefined && alias !== null && String(alias).trim()) {
         return String(alias);

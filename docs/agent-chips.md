@@ -35,6 +35,15 @@ In Live Preview the alias's `🤖` hides behind a monochrome stroke robot
 always shows the robot. Source mode and plugins-off Markdown show the plain
 link.
 
+An agent link names who works a task, not what the task is. So, like bob-cli,
+every task title the plugins derive drops it. That covers Task Link pickers
+and modals, the Task Card, relation and dependency chips, block, keep-moving,
+frees, and unblocked marks, Task Link marks, Pomodoro clock labels, block-ID
+suggestions, project-promotion digests, and the review and lane walk `text`.
+Each non-embed `[[agents/…]]` link goes, with the one space before it. Embeds,
+links in inline code, and other wikilinks stay. Only the chips read the raw
+line, so binding an agent never changes a task's title or identity.
+
 The shape and the state word carry each state; color only tints. The tooltip
 names the agent, the state, the evidence count, and the return summary. Forced
 colors draw the chip in system colors, and chips never animate. **Toggle agent

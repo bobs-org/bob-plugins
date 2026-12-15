@@ -143,8 +143,10 @@ function promptBlockIdIndexInSpans(spans, index) {
 // trailing block ID, Dataview inline fields, Tasks emoji date/priority
 // metadata, and standalone letter-tags outside code/link labels. Preserves
 // semantic numbers such as `#123` and technical text inside code spans.
+// Agent links (`[[agents/…|🤖 name]]`) name who works the task, never what
+// it is, so they leave first, as in bob-cli block-ID minting.
 function promptBlockIdCleanHeadline(rawLine) {
-  const body = promptBlockIdExtractBulletBody(rawLine);
+  const body = promptBlockIdExtractBulletBody(stripAgentLinks(rawLine));
   if (body === null) {
     return null;
   }

@@ -425,7 +425,7 @@ function stripTaskTag(text) {
 }
 
 function cleanTaskDisplayText(line) {
-  const text = String(line || "");
+  const text = stripAgentLinks(String(line || ""));
   const match = OBSIDIAN_TASK_LINE_RE.exec(text);
   let body = match ? match[2] || "" : text;
 

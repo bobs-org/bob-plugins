@@ -2,6 +2,7 @@
   "005-done-archive-path.js",
   "010-load-and-constants.js",
   "011-shared-config-snapshot-twin.js",
+  "014a-agent-links-twin.js",
   "015-editor-facts.js",
   "015a-editor-incremental.js",
   "015b-daily-context-incremental.js",
@@ -702,5 +703,6 @@
   "391-minute-ticker-exports.js",
   "392-burst-refresh-exports.js",
   "393-gap-notes-exports.js",
-  "394-gap-section-exports.js"
+  "394-gap-section-exports.js",
+  "395-agent-links-exports.js"
 ]

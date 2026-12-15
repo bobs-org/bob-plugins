@@ -98,10 +98,6 @@ function normalizeTaskMetadataSpacing(lineText) {
   return `${beforeBlockId} ${blockIdMatch[0].trim()}`;
 }
 
-function removeCompletionField(lineText) {
-  return normalizeTaskMetadataSpacing(String(lineText || "").replace(COMPLETION_FIELD_RE, ""));
-}
-
 function isPlainStandaloneTaskTagAt(lineText, startIndex, endIndex) {
   const line = String(lineText || "");
   const before = startIndex > 0 ? line[startIndex - 1] : "";

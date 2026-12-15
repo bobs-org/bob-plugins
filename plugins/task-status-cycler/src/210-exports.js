@@ -1,7 +1,6 @@
 module.exports = TaskStatusCyclerPlugin;
 
 module.exports.helpers = {
-  addOrReplaceCompletionField,
   addCreatedFieldToObsidianTaskLine,
   applyBlockedDependentRecoveryEdits,
   applyBlockedStatusRetirementToSourceText,
@@ -393,8 +392,6 @@ module.exports.helpers = {
   gapNoteCloseLedgerApi,
   getPromoteLineToObsidianTaskRewrite,
   promoteLineToObsidianTask,
-  removeCancelledField,
-  addOrReplaceCancelledField,
   cyclerIsPrjLineText,
   cyclerIsPrjBlockId,
   cyclerNewestCancelLogEntry,
@@ -402,7 +399,6 @@ module.exports.helpers = {
   cyclerRescueGlyphInfo,
   cyclerFormatCancelNotice,
   cyclerFormatReopenNotice,
-  removeCompletionField,
   removeTextRanges,
   replaceLineInSourceText,
   replaceTaskStatusSymbol,
@@ -412,4 +408,7 @@ module.exports.helpers = {
   setDemotionPickerQuery,
   sourceTextLineEnding,
   splitTextByLineEndings,
+  taskCloseClear,
+  taskCloseDateKey,
+  taskCloseSet,
 };

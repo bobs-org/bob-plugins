@@ -15,7 +15,6 @@ const CONTINUATION_TASK_LINE_RE =
   /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+\[[^\]\n]\](?:[ \t]+|$)/;
 const CONTINUATION_BULLET_LINE_RE = /^([ \t]*)[-+*](?:[ \t]+|$)/;
 const LEADING_INDENT_RE = /^([ \t]*)/;
-const COMPLETION_FIELD_RE = /[ \t]*\[completion::\s*[^\]\n]*\]/g;
 const TRAILING_BLOCK_ID_RE = /[ \t]+\^[A-Za-z0-9-]+[ \t]*$/;
 const EMBEDDED_WIKILINK_RE = /!\[\[([^\]\n]+)\]\]/g;
 const BLOCK_ID_RE = /^[A-Za-z0-9-]+$/;

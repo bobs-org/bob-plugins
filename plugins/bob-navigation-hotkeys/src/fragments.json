@@ -4,6 +4,7 @@
   "011-shared-config-snapshot-twin.js",
   "014-note-stamp-twin.js",
   "015-prompt-block-id-naming.js",
+  "016-task-close-fields-twin.js",
   "020-config-load-and-tasks.js",
   "020a-config-bullet-property.js",
   "021-relations-cancel-labels.js",

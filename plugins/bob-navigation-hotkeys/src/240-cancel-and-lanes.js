@@ -126,8 +126,11 @@ function planTaskCancelBatch(content, session, details = {}) {
     const taskId = normalizedId || blockId || null;
 
     const replaced = replaceObsidianTaskCheckboxStatus(oldLine, "-");
-    const upserted = upsertBulletProperty(replaced, "cancelled", dateText);
-    const nextTaskLine = upserted.line;
+    // The shared close-field twin (`016-task-close-fields-twin.js`) owns the
+    // `[cancelled::]` write; "upsert" keeps this batch's in-place bytes.
+    const nextTaskLine = taskCloseSet(replaced, "-", dateText, null, {
+      placement: "upsert",
+    });
     workingLines[target.line] = nextTaskLine;
 
     const targetReason =

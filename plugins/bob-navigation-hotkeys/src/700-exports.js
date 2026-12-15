@@ -883,6 +883,7 @@ module.exports.helpers = {
   getTaskCancelStatusLabel,
   describeCancelTaskRow,
   planTaskCancelBatch,
+  taskCloseClear, taskCloseDateKey, taskCloseSet,
   RELATION_CANCEL_EXPLICIT_TRIGGER,
   applyScheduleLogEntryToLines,
   hasScheduleLogReasonInput,

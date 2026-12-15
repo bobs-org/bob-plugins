@@ -35,7 +35,6 @@ const CONTINUATION_TASK_LINE_RE =
   /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+\[[^\]\n]\](?:[ \t]+|$)/;
 const CONTINUATION_BULLET_LINE_RE = /^([ \t]*)[-+*](?:[ \t]+|$)/;
 const LEADING_INDENT_RE = /^([ \t]*)/;
-const COMPLETION_FIELD_RE = /[ \t]*\[completion::\s*[^\]\n]*\]/g;
 const TRAILING_BLOCK_ID_RE = /[ \t]+\^[A-Za-z0-9-]+[ \t]*$/;
 const EMBEDDED_WIKILINK_RE = /!\[\[([^\]\n]+)\]\]/g;
 const BLOCK_ID_RE = /^[A-Za-z0-9-]+$/;
@@ -1667,6 +1666,117 @@ function stripNoteStamp(text) {
   const index = value.indexOf(NOTE_STAMP_EM_DASH_LEAD);
   return index === -1 ? value : value.slice(index + NOTE_STAMP_EM_DASH_LEAD.length);
 }
+// ---- src/022-task-close-fields-twin.js ----
+// --- Task close fields: `[completion::]` / `[cancelled::]` ------------------
+// The one place bob-plugins writes or strips a task's close date. The cycler
+// owns this file; bob-navigation-hotkeys copies it byte for byte (checked by
+// `scripts/test-task-close-fields-twin.cjs`). It is the plugin side of
+// bob-cli's Rust close-field pair helper (task birth and close minutes,
+// bob-cli-y6). Pure: line text in, line text out; no plugin state, no clock.
+//
+// `taskCloseSet` writes the date a close status implies (`x` → `completion`,
+// `-` → `cancelled`). Done also strips any `cancelled`; Cancelled keeps any
+// `completion`. `taskCloseClear` strips the close dates of the statuses it is
+// given, in that order. `minute` is reserved for the `[closed_at::]`
+// companion: every caller passes `null` until the plugin close writers land,
+// and the date is written alone, which is always valid day-precision history.
+//
+// Two placements keep each caller's bytes exactly as they were:
+// - "reappend" (default; the cycler dispatcher): strip every `[key:: …]`,
+//   then append `  [key:: date]` (two spaces) before the trailing block ID.
+// - "upsert" (the nav cancel batch): rewrite the first `[key:: …]` in place,
+//   or insert ` [key:: date]` (one space) before the trailing block ID; the
+//   date is trimmed, and a line that is not a list item is left unchanged.
+// Today's bytes, quirks included, are pinned by
+// `plugins/task-status-cycler/scripts/fixtures/task_close_fields/`.
+
+const TASK_CLOSE_DATE_KEYS = Object.freeze({ x: "completion", "-": "cancelled" });
+const TASK_CLOSE_STATUSES = Object.freeze(["x", "-"]);
+const TASK_CLOSE_STRIP_RES = Object.freeze({
+  completion: /[ \t]*\[completion::\s*[^\]\n]*\]/g,
+  cancelled: /[ \t]*\[cancelled::\s*[^\]\n]*\]/g,
+});
+const TASK_CLOSE_TRAILING_BLOCK_ID_RE = /[ \t]+\^[A-Za-z0-9-]+[ \t]*$/;
+const TASK_CLOSE_INLINE_FIELD_RE = /\[([^\[\]\n]+?)::([^\]\n]*)\]/g;
+const TASK_CLOSE_LIST_ITEM_RE = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/;
+
+function taskCloseDateKey(status) {
+  return Object.prototype.hasOwnProperty.call(TASK_CLOSE_DATE_KEYS, status)
+    ? TASK_CLOSE_DATE_KEYS[status]
+    : null;
+}
+
+function taskCloseNeedDateKey(status) {
+  const key = taskCloseDateKey(status);
+  if (!key) {
+    throw new Error(`taskClose: ${JSON.stringify(status)} is not a close status`);
+  }
+  return key;
+}
+
+// Trailing whitespace goes; exactly one space stays before a trailing block ID.
+function taskCloseTidyTail(line) {
+  const blockIdMatch = line.match(TASK_CLOSE_TRAILING_BLOCK_ID_RE);
+  if (!blockIdMatch) {
+    return line.replace(/[ \t]+$/, "");
+  }
+  const beforeBlockId = line.slice(0, blockIdMatch.index).replace(/[ \t]+$/, "");
+  return `${beforeBlockId} ${blockIdMatch[0].trim()}`;
+}
+
+function taskCloseStripKey(line, key) {
+  return taskCloseTidyTail(line.replace(TASK_CLOSE_STRIP_RES[key], ""));
+}
+
+function taskCloseReappend(line, key, date) {
+  const field = `[${key}:: ${date}]`;
+  const stripped = taskCloseStripKey(line, key);
+  const blockIdMatch = stripped.match(TASK_CLOSE_TRAILING_BLOCK_ID_RE);
+  if (!blockIdMatch) {
+    return `${stripped}  ${field}`;
+  }
+  const beforeBlockId = stripped.slice(0, blockIdMatch.index).replace(/[ \t]+$/, "");
+  return `${beforeBlockId}  ${field} ${blockIdMatch[0].trim()}`;
+}
+
+function taskCloseUpsert(line, key, date) {
+  if (!TASK_CLOSE_LIST_ITEM_RE.test(line)) {
+    return line;
+  }
+  const field = `[${key}:: ${date == null ? "" : String(date).trim()}]`;
+  for (const match of line.matchAll(TASK_CLOSE_INLINE_FIELD_RE)) {
+    if (match[1].trim() === key) {
+      return line.slice(0, match.index) + field + line.slice(match.index + match[0].length);
+    }
+  }
+  const blockIdMatch = line.match(TASK_CLOSE_TRAILING_BLOCK_ID_RE);
+  const appendIndex = blockIdMatch ? blockIdMatch.index : line.length;
+  const before = line.slice(0, appendIndex).replace(/[ \t]+$/, "");
+  const after = line.slice(appendIndex).replace(/^[ \t]+/, " ");
+  return `${before} ${field}${after}`;
+}
+
+function taskCloseSet(lineText, status, date, minute = null, options = {}) {
+  const key = taskCloseNeedDateKey(status);
+  const placement = (options && options.placement) || "reappend";
+  if (placement !== "reappend" && placement !== "upsert") {
+    throw new Error(`taskCloseSet: unknown placement ${JSON.stringify(placement)}`);
+  }
+  // `minute` is reserved for `[closed_at::]` (see the header); never read yet.
+  const line = String(lineText || "");
+  const written = placement === "upsert"
+    ? taskCloseUpsert(line, key, date)
+    : taskCloseReappend(line, key, date);
+  return status === "x" ? taskCloseStripKey(written, "cancelled") : written;
+}
+
+function taskCloseClear(lineText, statuses = TASK_CLOSE_STATUSES) {
+  let line = String(lineText || "");
+  for (const status of statuses) {
+    line = taskCloseStripKey(line, taskCloseNeedDateKey(status));
+  }
+  return line;
+}
 // ---- src/030-task-toggles.js ----
 function isOpenDoneTaskStatus(taskStatus) {
   return !!taskStatus && OPEN_DONE_TASK_SYMBOLS.has(taskStatus.symbol);
@@ -1766,10 +1876,6 @@ function normalizeTaskMetadataSpacing(lineText) {
 
   const beforeBlockId = line.slice(0, blockIdMatch.index).replace(/[ \t]+$/, "");
   return `${beforeBlockId} ${blockIdMatch[0].trim()}`;
-}
-
-function removeCompletionField(lineText) {
-  return normalizeTaskMetadataSpacing(String(lineText || "").replace(COMPLETION_FIELD_RE, ""));
 }
 
 function isPlainStandaloneTaskTagAt(lineText, startIndex, endIndex) {
@@ -3567,42 +3673,6 @@ function getObsidianTaskToggleDocumentPlan(
   );
 }
 
-const CANCELLED_FIELD_RE = /[ \t]*\[cancelled::\s*[^\]\n]*\]/g;
-
-function removeCancelledField(lineText) {
-  return normalizeTaskMetadataSpacing(String(lineText || "").replace(CANCELLED_FIELD_RE, ""));
-}
-
-function addOrReplaceCancelledField(lineText, cancelledDateString) {
-  const cancelledField = `[cancelled:: ${cancelledDateString}]`;
-  const lineWithoutCancelled = removeCancelledField(lineText);
-  const blockIdMatch = lineWithoutCancelled.match(TRAILING_BLOCK_ID_RE);
-
-  if (!blockIdMatch) {
-    return `${lineWithoutCancelled}  ${cancelledField}`;
-  }
-
-  const beforeBlockId = lineWithoutCancelled
-    .slice(0, blockIdMatch.index)
-    .replace(/[ \t]+$/, "");
-  return `${beforeBlockId}  ${cancelledField} ${blockIdMatch[0].trim()}`;
-}
-
-function addOrReplaceCompletionField(lineText, completionDateString) {
-  const completionField = `[completion:: ${completionDateString}]`;
-  const lineWithoutCompletion = removeCompletionField(lineText);
-  const blockIdMatch = lineWithoutCompletion.match(TRAILING_BLOCK_ID_RE);
-
-  if (!blockIdMatch) {
-    return `${lineWithoutCompletion}  ${completionField}`;
-  }
-
-  const beforeBlockId = lineWithoutCompletion
-    .slice(0, blockIdMatch.index)
-    .replace(/[ \t]+$/, "");
-  return `${beforeBlockId}  ${completionField} ${blockIdMatch[0].trim()}`;
-}
-
 function rewriteTaskLineForLocalFallback(
   lineText,
   nextSymbol,
@@ -3611,17 +3681,16 @@ function rewriteTaskLineForLocalFallback(
 ) {
   const lineWithNextSymbol = replaceTaskStatusSymbol(lineText, nextSymbol);
 
+  // Close dates go through the shared close-field twin
+  // (`022-task-close-fields-twin.js`), the one writer and remover.
   let rewritten;
-  if (nextSymbol === "-") {
-    rewritten = addOrReplaceCancelledField(lineWithNextSymbol, completionDateString);
-  } else if (nextSymbol === "x") {
-    rewritten = removeCancelledField(
-      addOrReplaceCompletionField(lineWithNextSymbol, completionDateString),
-    );
+  if (nextSymbol === "x" || nextSymbol === "-") {
+    rewritten = taskCloseSet(lineWithNextSymbol, nextSymbol, completionDateString, null);
   } else if (nextSymbol === " " || nextSymbol === "/") {
-    rewritten = removeCancelledField(removeCompletionField(lineWithNextSymbol));
+    rewritten = taskCloseClear(lineWithNextSymbol);
   } else {
-    rewritten = removeCancelledField(lineWithNextSymbol);
+    // Any other status drops a stale cancel date and keeps `completion`.
+    rewritten = taskCloseClear(lineWithNextSymbol, ["-"]);
   }
 
   // Freshness is the last transformation of the line. The stamper itself
@@ -46802,7 +46871,6 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
 module.exports = TaskStatusCyclerPlugin;
 
 module.exports.helpers = {
-  addOrReplaceCompletionField,
   addCreatedFieldToObsidianTaskLine,
   applyBlockedDependentRecoveryEdits,
   applyBlockedStatusRetirementToSourceText,
@@ -47194,8 +47262,6 @@ module.exports.helpers = {
   gapNoteCloseLedgerApi,
   getPromoteLineToObsidianTaskRewrite,
   promoteLineToObsidianTask,
-  removeCancelledField,
-  addOrReplaceCancelledField,
   cyclerIsPrjLineText,
   cyclerIsPrjBlockId,
   cyclerNewestCancelLogEntry,
@@ -47203,7 +47269,6 @@ module.exports.helpers = {
   cyclerRescueGlyphInfo,
   cyclerFormatCancelNotice,
   cyclerFormatReopenNotice,
-  removeCompletionField,
   removeTextRanges,
   replaceLineInSourceText,
   replaceTaskStatusSymbol,
@@ -47213,6 +47278,9 @@ module.exports.helpers = {
   setDemotionPickerQuery,
   sourceTextLineEnding,
   splitTextByLineEndings,
+  taskCloseClear,
+  taskCloseDateKey,
+  taskCloseSet,
 };
 // ---- src/211-task-reqs-exports.js ----
 // Task requirement (RQ), task block layout (RL), requirement writer (RW),

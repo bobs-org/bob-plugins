@@ -370,6 +370,20 @@ function taskSplitLocateLine(contents, id) {
   return -1;
 }
 
+// A split task line, born with `[created_at:: M]` when the witnessed
+// minute resolves there; titles are already field-free.
+function taskSplitBornTaskLine(baseIndent, title, today, id, minute, api) {
+  const dateOnly = `${baseIndent}- [ ] #task ${title} [created:: ${today}] ^${id}`;
+  if (minute && api && typeof api.resolve === "function") {
+    const born = `${baseIndent}- [ ] #task ${title} [created_at:: ${minute}] [created:: ${today}] ^${id}`;
+    const resolved = api.resolve(born);
+    if (resolved && resolved.created && resolved.created.minute === minute) {
+      return `${born}\n`;
+    }
+  }
+  return `${dateOnly}\n`;
+}
+
 function planSplitBullets(files, request, options) {
   const sourceFiles = files && typeof files === "object" ? files : {};
   const ownerPath = String((request || {}).ownerPath || "");
@@ -388,6 +402,11 @@ function planSplitBullets(files, request, options) {
   const inboxRoute = settings.inbox_route || "inbox.md";
   const today = String((request || {}).today || "");
   const selection = (request || {}).selection || {};
+  // The gesture's witnessed birth minute (bob-cli-y6): with `options.
+  // taskInstants` (the ledger-tools resolver) it joins `created` on each new
+  // task the resolver accepts; without either, bytes are unchanged.
+  const birthMinute = taskInstantWitness((request || {}).minute, today);
+  const instantsApi = options && options.taskInstants;
 
   const lines = taskSplitLines(source);
   const stripped = lines.map((line) => taskSplitStripEnding(line));
@@ -515,7 +534,7 @@ function planSplitBullets(files, request, options) {
       text: stub.trim(),
     });
     const baseIndent = taskSplitOwnerIndent(sourceLines[owner.line] || "");
-    const taskLine = `${baseIndent}- [ ] #task ${title} [created:: ${today}] ^${id}\n`;
+    const taskLine = taskSplitBornTaskLine(baseIndent, title, today, id, birthMinute, instantsApi);
     const children = taskSplitRebaseChildren(
       candidate.childLines,
       candidate.indent,

@@ -153,7 +153,11 @@ sibling items together, prompting at most once and sending the whole group to
 one section. Every eligible plain-bullet promotion in a note with an exact
 `Tasks` section routes through a section picker (blank Enter chooses `Tasks`
 and converts once to checkbox, `#task`, and `created`, including in-place when
-the bullet is already there; other destinations keep the bullet plain).
+the bullet is already there; other destinations keep the bullet plain). When
+promotion adds `created` itself, it writes `[created_at:: M] [created::D]` in
+the same edit, M the gesture's local minute, kept only when bob-ledger-tools
+reads M back as the [birth minute](https://bobs-org.github.io/task-instants/#witness-rule); a kept `created`, a recurring
+bullet, or a missing bob-ledger-tools stays date-only.
 Demoting from `Tasks` prompts for an existing or new destination; other
 demotions go to the next Markdown section, and emptied non-`Tasks` source
 sections are removed. The toggle refuses to move a column-zero `#task` row
@@ -486,6 +490,11 @@ without `## Tasks`.
 on a nested headline, a sibling nested task above; inside a status group or
 on `^prj`, the `## Tasks` intake with a `<C-o>` jump. A new Ready task is
 `{indent}- [ ] #task  [created::YYYY-MM-DD]` with the caret after `#task `.
+With bob-ledger-tools (`api.taskInstants` v1), `O` also writes the task's
+[birth minute](https://bobs-org.github.io/task-instants/#witness-rule) from the same clock:
+`{indent}- [ ] #task  [created_at:: YYYY-MM-DDTHH:MM] [created::YYYY-MM-DD]`.
+The caret stays after `#task `, so typed text lands left of both fields, and
+an untouched scaffold still prunes.
 
 On a req line, `o` / `O` still continue with `- [ ] ` after the req's subtree
 or directly above, never copying a `[-]` or `[>]` mark. Drawer headers, note

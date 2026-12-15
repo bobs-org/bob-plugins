@@ -505,8 +505,11 @@ function parseProjectChildListItem(lineText, parentIndentLength) {
 // any existing checkbox status (defaulting to open), add a standalone #task
 // token unless one is present, and append [created::DATE] unless the child
 // already carries a created field. A trailing block ID is preserved, and a
-// note stamp never enters the new title.
-function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
+// note stamp never enters the new title. A bullet that becomes a task here
+// is born now: given `instant` (`{minute, api}`, the gesture's clock minute
+// and the ledger-tools `taskInstants` API), its new `created` gains the
+// witnessed `[created_at::]`; a child already a `#task` was born earlier.
+function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString, instant) {
   if (!parsedChild) {
     return null;
   }
@@ -529,9 +532,19 @@ function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
     const before = taskBody.slice(0, appendIndex).replace(/[ \t]+$/, "");
     const after = taskBody.slice(appendIndex).replace(/^[ \t]+/, " ");
     taskBody = `${before} ${createdField}${after}`;
+    if (!parsedChild.hasTask) {
+      return projectSeedBornTaskLine(`- [${status}] ${taskBody}`, createdDateString, instant);
+    }
   }
 
   return `- [${status}] ${taskBody}`;
+}
+
+// `line` with the witnessed `[created_at::]` placed through the resolver,
+// or `line` itself when the minute, the API, or the placement is missing.
+function projectSeedBornTaskLine(line, createdDateString, instant) {
+  const minute = taskInstantWitness(instant && instant.minute, createdDateString);
+  return taskInstantPlace(instant && instant.api, line, "created_at", minute);
 }
 
 // Re-indent a line nested below a direct child so it sits one level deeper than

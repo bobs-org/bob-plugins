@@ -5,6 +5,7 @@
   "020-schedule-and-logs.js",
   "021-note-stamp-twin.js",
   "022-task-close-fields-twin.js",
+  "023-task-instant-writers-twin.js",
   "030-task-toggles.js",
   "040-sections.js",
   "050-picker-and-links.js",
@@ -102,6 +103,7 @@
   "199b-open-line-plan.js",
   "199d-open-note-key-plan.js",
   "199c-task-drawer-typing.js",
+  "199e-plugin-task-instants.js",
   "200-install-methods.js",
   "210-exports.js",
   "211-task-reqs-exports.js",
@@ -109,5 +111,6 @@
   "213-task-settle-exports.js",
   "214-snooze-model-exports.js",
   "215-warm-candidate-reader-exports.js",
-  "216-shared-config-snapshot-exports.js"
+  "216-shared-config-snapshot-exports.js",
+  "217-task-instants-exports.js"
 ]

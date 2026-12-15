@@ -62,14 +62,16 @@ class BobNavigationHotkeysProjectPromotionMixin {
       sourceBlock.childLines,
     );
     const sourceChildLines = promotionLinks.seedChildLines;
-    const createdDate = formatProjectTaskCreatedDate(new Date());
+    // One clock sample: seeded tasks' `created` date and birth minute.
+    const clock = navTaskInstantClock(this);
+    const createdDate = clock.date;
     let convertedChildTaskLines = [];
     let convertedChildSections = [];
     let convertedManagedLogLines = [];
     let childConversionLossy = false;
     const hasChildContent = sourceChildLines.some((line) => String(line || "").trim() !== "");
     if (hasChildContent) {
-      const conversion = buildProjectSeedFromChildBullets(sourceChildLines, createdDate);
+      const conversion = buildProjectSeedFromChildBullets(sourceChildLines, createdDate, clock);
       if (conversion.lossless && (conversion.taskLines.length > 0 || conversion.sections.length > 0 || conversion.managedLogLines.length > 0)) {
         convertedChildTaskLines = conversion.taskLines;
         convertedChildSections = conversion.sections;

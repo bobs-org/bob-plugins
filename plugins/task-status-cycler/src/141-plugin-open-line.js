@@ -308,7 +308,13 @@ class TaskStatusCyclerOpenLineMixin {
       typeof this.getCreatedDateString === "function"
         ? this.getCreatedDateString()
         : formatLocalDate();
-    const plan = planOpenLine(contents, cursor.line, direction, today);
+    // `O` writes the task's birth, so it witnesses its own minute; without
+    // the ledger-tools resolver (which reads companions) it stays date-only.
+    const minute = typeof this.getWitnessedCreatedMinute === "function" &&
+      this.getTaskInstantsApi()
+      ? this.getWitnessedCreatedMinute(today)
+      : null;
+    const plan = planOpenLine(contents, cursor.line, direction, today, minute);
     if (!plan || plan.kind === "refuse") {
       if (plan && plan.notice) new Notice(plan.notice);
       return;

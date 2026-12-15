@@ -1,4 +1,4 @@
-function buildProjectSeedFromChildBullets(childLines, createdDateString) {
+function buildProjectSeedFromChildBullets(childLines, createdDateString, instant) {
   const lines = Array.isArray(childLines)
     ? childLines.map((line) =>
         String(line === null || line === undefined ? "" : line),
@@ -193,6 +193,7 @@ function buildProjectSeedFromChildBullets(childLines, createdDateString) {
       const taskLine = buildProjectTaskLineFromChildBullet(
         parsedChild,
         createdDateString,
+        instant,
       );
       if (
         !parsedChild ||

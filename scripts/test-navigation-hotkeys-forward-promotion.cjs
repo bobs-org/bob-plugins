@@ -936,3 +936,33 @@ test("promotion then reversal restores DEPENDS ON and LINKS", async () => {
   assert.match(direct[0], /DEPENDS ON:/);
   assert.match(direct[1], /LINKS:.*\^keep/);
 });
+
+// Task birth and close minutes (bob-cli-y6): the promotion samples one clock,
+// so reqs seeded as tasks carry the witnessed `[created_at::]` beside the
+// `created` the seed writes. Without ledger-tools they stay date-only.
+test("promotion seeds reqs as tasks born at the gesture's minute", async () => {
+  const { createTaskInstantsApi } = require("./ledger-tools-harness.cjs").helpers;
+  const taskInstants = createTaskInstantsApi();
+  const minute = "2026-09-30T19:15";
+  const today = new Date(2026, 8, 30);
+  const sourceContent = ["---", 'type: "[[area]]"', "---", "", "## Tasks", "", "- [ ] #task Ship it ^ship", "\t- [ ] Design", "\t- [ ] #task Test [created::2026-09-01]"].join("\n");
+  const promote = async (withLedger) => {
+    notices.length = 0;
+    const harness = createProjectForwardHarness({ sourcePath: "Areas/Work.md", sourceContent, today, backlinks: {} });
+    if (withLedger) {
+      harness.plugin.app.plugins.plugins["bob-ledger-tools"] = { api: { version: 3, taskInstants } };
+    }
+    harness.plugin.getWitnessClock = () => ({ date: "2026-09-30", minute });
+    assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+    const created = harness.createdArgs[0];
+    return harness.contents[`${created.basename}.md`].split("\n");
+  };
+  const born = await promote(true);
+  const design = born.find((line) => line.includes("#task Design"));
+  assert.equal(design, `- [ ] #task Design [created_at:: ${minute}] [created::2026-09-30]`);
+  assert.deepEqual(taskInstants.resolve(design).created, { date: "2026-09-30", minute });
+  assert.ok(born.includes("- [ ] #task Test [created::2026-09-01]"), "a child already a task keeps its birth");
+  const legacy = await promote(false);
+  assert.ok(legacy.includes("- [ ] #task Design [created::2026-09-30]"));
+  assert.ok(!legacy.some((line) => line.includes("created_at")));
+});

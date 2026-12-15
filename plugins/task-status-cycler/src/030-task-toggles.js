@@ -269,13 +269,14 @@ function demoteObsidianTaskLine(lineText) {
   return rewrite ? rewrite.lineText : null;
 }
 
-function addCreatedFieldToObsidianTaskLine(lineText, createdDateString) {
+// `birth` is an optional `[created_at:: M] ` prefix written with the date.
+function addCreatedFieldToObsidianTaskLine(lineText, createdDateString, birth = "") {
   const line = normalizeTaskMetadataSpacing(lineText);
   if (lineHasCreatedField(line)) {
     return line;
   }
 
-  const createdField = `[created::${createdDateString || formatLocalDate()}]`;
+  const createdField = `${birth || ""}[created::${createdDateString || formatLocalDate()}]`;
   const blockIdMatch = line.match(TRAILING_BLOCK_ID_RE);
   if (!blockIdMatch) {
     return `${line} ${createdField}`;
@@ -312,7 +313,23 @@ function normalizePromotedDatetimeCreated(lineText) {
   );
 }
 
-function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
+// Promotion writes the task's birth only when it adds `[created::D]`
+// itself. `instant` (`{minute, api}`: the gesture's clock minute and the
+// ledger-tools `taskInstants` API) then adds `[created_at:: M] ` to that
+// same edit, kept only when the resolver reads M back as the birth minute;
+// otherwise, and without `instant`, the date is written alone.
+function promoteCreatedBirth(nextLine, createdDate, instant) {
+  const api = instant && instant.api;
+  const minute = taskInstantWitness(instant && instant.minute, createdDate);
+  if (!minute || !api || typeof api.resolve !== "function") {
+    return "";
+  }
+  const birth = `[created_at:: ${minute}] `;
+  const resolved = api.resolve(addCreatedFieldToObsidianTaskLine(nextLine, createdDate, birth));
+  return resolved && resolved.created && resolved.created.minute === minute ? birth : "";
+}
+
+function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString, instant) {
   const line = String(lineText || "");
   const checkboxMatch = line.match(TASK_CHECKBOX_MARKER_RE);
   const listMatch = checkboxMatch ? null : line.match(LIST_ITEM_MARKER_RE);
@@ -376,7 +393,9 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
   }
 
   if (!lineHasCreatedField(nextLine)) {
-    const createdField = `[created::${createdDateString || formatLocalDate()}]`;
+    const createdDate = createdDateString || formatLocalDate();
+    const birth = promoteCreatedBirth(nextLine, createdDate, instant);
+    const createdField = `${birth}[created::${createdDate}]`;
     const blockIdMatch = line.match(TRAILING_BLOCK_ID_RE);
     const insertionIndex = blockIdMatch ? blockIdMatch.index : line.length;
     edits.push({
@@ -385,7 +404,7 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
       text: ` ${createdField}`,
     });
 
-    nextLine = addCreatedFieldToObsidianTaskLine(nextLine, createdDateString);
+    nextLine = addCreatedFieldToObsidianTaskLine(nextLine, createdDate, birth);
   }
 
   return {
@@ -395,18 +414,18 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
   };
 }
 
-function promoteLineToObsidianTask(lineText, createdDateString) {
-  const rewrite = getPromoteLineToObsidianTaskRewrite(lineText, createdDateString);
+function promoteLineToObsidianTask(lineText, createdDateString, instant) {
+  const rewrite = getPromoteLineToObsidianTaskRewrite(lineText, createdDateString, instant);
   return rewrite ? rewrite.lineText : null;
 }
 
-function getObsidianTaskToggle(lineText, createdDateString) {
+function getObsidianTaskToggle(lineText, createdDateString, instant) {
   const line = String(lineText || "");
   if (isProperObsidianTaskLine(line)) {
     return getDemoteObsidianTaskLineRewrite(line);
   }
 
-  return getPromoteLineToObsidianTaskRewrite(line, createdDateString);
+  return getPromoteLineToObsidianTaskRewrite(line, createdDateString, instant);
 }
 
 function getObsidianTaskToggleCursorCh(cursorCh, toggle) {

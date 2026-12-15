@@ -554,12 +554,18 @@ class TaskStatusCyclerEditorEditsMixin {
     const lines = this.getEditorLineArray(editor);
     const managed = openLineManagedRefuse(lines.join("\n"), cursor.line);
     if (managed) return managed;
+    // Promotion witnesses its own birth minute (bob-cli-y6).
+    const today = this.getCreatedDateString();
+    const instant = typeof this.getWitnessedCreatedMinute === "function"
+      ? { minute: this.getWitnessedCreatedMinute(today), api: this.getTaskInstantsApi() }
+      : null;
     return getObsidianTaskToggleRangeDocumentPlan(
       lines,
       cursor.line,
       cursor.ch,
-      this.getCreatedDateString(),
+      today,
       additionalItems,
+      instant,
     );
   }
 

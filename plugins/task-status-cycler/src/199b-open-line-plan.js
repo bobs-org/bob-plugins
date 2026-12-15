@@ -1,7 +1,10 @@
 // Pure o / O open-line planner (bob-cli-q4.2). Built on the RQ/RL twins;
 // no Obsidian, no clock, no `this`. Headline `o` opens a req; `O` still
 // opens a Ready task `{indent}- [ ] #task  [created::YYYY-MM-DD]` with the
-// caret after `#task `. Non-task lines keep getOpenLineBelowPrefix bytes.
+// caret after `#task `. Given the gesture's witnessed minute on that day,
+// the task is born as `{indent}- [ ] #task  [created_at:: M] [created::D]`
+// (bob-cli-y6), so typed text lands left of both fields. Non-task lines
+// keep getOpenLineBelowPrefix bytes.
 
 const OPEN_LINE_GROUP_TITLES = Object.freeze([
   "Next & In Progress",
@@ -18,8 +21,14 @@ function openLineToday(today) {
     : formatLocalDate();
 }
 
-function formatOpenLineTaskLine(indent, today) {
-  return `${indent}- [ ] #task  [created::${openLineToday(today)}]`;
+// A fixed template: `[created_at:: M] [created::D]` is canonical by
+// construction, so it never routes through the resolver's `place` (which
+// would collapse the two spaces the caret sits between).
+function formatOpenLineTaskLine(indent, today, minute) {
+  const date = openLineToday(today);
+  const witnessed = taskInstantWitness(minute, date);
+  const birth = witnessed ? `[created_at:: ${witnessed}] ` : "";
+  return `${indent}- [ ] #task  ${birth}[created::${date}]`;
 }
 
 function openLineTaskCursorCh(indent) {
@@ -317,8 +326,8 @@ function openLineAfterSubtreePlan(doc, originLine, direction, lineText, cursorCh
   });
 }
 
-function openLineNewTaskPlan(originLine, insertBeforeLine, indent, today, recordJump) {
-  const line = formatOpenLineTaskLine(indent, today);
+function openLineNewTaskPlan(originLine, insertBeforeLine, indent, today, recordJump, minute) {
+  const line = formatOpenLineTaskLine(indent, today, minute);
   return openLineInsertPlan({
     originLine,
     insertBeforeLine,
@@ -488,7 +497,7 @@ function openLineHeadlineReqPlan(contents, originLine, task) {
   });
 }
 
-function planOpenLine(contents, lineIndex, direction, today) {
+function planOpenLine(contents, lineIndex, direction, today, minute) {
   const text = String(contents == null ? "" : contents);
   const dir = direction === "above" ? "above" : "below";
   const date = openLineToday(today);
@@ -502,7 +511,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
       if (!section) {
         return { kind: "refuse", notice: OPEN_LINE_PRJ_NO_TASKS_NOTICE };
       }
-      return openLineNewTaskPlan(originLine, section.intakeEnd, "", date, true);
+      return openLineNewTaskPlan(originLine, section.intakeEnd, "", date, true, minute);
     }
     case "grouped-task": {
       if (dir === "below") {
@@ -521,6 +530,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
         classified.task.indentation,
         date,
         true,
+        minute,
       );
     }
     case "root-task": {
@@ -531,13 +541,14 @@ function planOpenLine(contents, lineIndex, direction, today) {
           classified.task.indentation,
           date,
           false,
+          minute,
         );
       }
       return openLineHeadlineReqPlan(text, originLine, classified.task);
     }
     case "nested-task": {
       const indent = classified.task.indentation;
-      const line = formatOpenLineTaskLine(indent, date);
+      const line = formatOpenLineTaskLine(indent, date, minute);
       if (dir === "above") {
         return openLineInsertPlan({
           originLine,

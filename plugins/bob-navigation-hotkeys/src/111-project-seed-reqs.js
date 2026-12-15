@@ -51,8 +51,10 @@ function projectSeedReqIsNotesDrawerTitle(title) {
 // unknown marks normalize to open; dropped and legacy keep their mark;
 // subtasks keep their own status. Adds `#task` unless present and
 // `[created::DATE]` unless present, preserving trailing block IDs. A
-// requirement's note stamp is dropped so it never enters the title.
-function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark) {
+// requirement's note stamp is dropped so it never enters the title. A req
+// that becomes a task is born now and, given `instant` (`{minute, api}`),
+// gains the witnessed `[created_at::]` beside the `created` added here.
+function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark, instant) {
   if (!parsedChild) {
     return null;
   }
@@ -74,6 +76,9 @@ function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark)
     const before = taskBody.slice(0, appendIndex).replace(/[ \t]+$/, "");
     const after = taskBody.slice(appendIndex).replace(/^[ \t]+/, " ");
     taskBody = `${before} ${createdField}${after}`;
+    if (!parsedChild.hasTask) {
+      return projectSeedBornTaskLine(`- [${mark}] ${taskBody}`, createdDateString, instant);
+    }
   }
   return `- [${mark}] ${taskBody}`;
 }
@@ -132,7 +137,7 @@ function projectSeedReqStripDirectIndent(line, directChildIndent) {
   return text.replace(/^(\s*)/, "");
 }
 
-function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString) {
+function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, instant) {
   const lines = Array.isArray(childLines)
     ? childLines.map((line) => String(line === null || line === undefined ? "" : line))
     : [];
@@ -532,7 +537,7 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString) {
         continue;
       }
       const targetMark = markChar === "-" ? "-" : markChar === "x" || markChar === "X" ? markChar : " ";
-      const taskLine = buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark);
+      const taskLine = buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark, instant);
       if (!taskLine) {
         lossless = false;
         continue;
@@ -757,6 +762,6 @@ const PROJECT_PROMOTION_NO_REQS_NOTICE = "No requirements to promote — Ctrl+] 
 // New seed rule shadows `110-project-seed.js`: requirements become tasks and
 // loose notes become Notes. The old converter stays in place for history;
 // this later fragment wins at runtime.
-function buildProjectSeedFromChildBullets(childLines, createdDateString) {
-  return buildProjectSeedFromChildBulletsReqs(childLines, createdDateString);
+function buildProjectSeedFromChildBullets(childLines, createdDateString, instant) {
+  return buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, instant);
 }

@@ -5,6 +5,7 @@
   "014-note-stamp-twin.js",
   "015-prompt-block-id-naming.js",
   "016-task-close-fields-twin.js",
+  "017-task-instant-writers-twin.js",
   "020-config-load-and-tasks.js",
   "020a-config-bullet-property.js",
   "021-relations-cancel-labels.js",
@@ -314,6 +315,7 @@
   "687a-plugin-window-tab-jump.js",
   "688-plugin-window-prefix-commands.js",
   "689-plugin-window-tab-numbers.js",
+  "689b-plugin-task-instants.js",
   "690-install-plugin-mixins.js",
   "693a-task-drawers-twin.js",
   "694-task-reqs-lines-twin.js",
@@ -379,5 +381,6 @@
   "751-project-cancel-exports.js",
   "752-plugin-ref-reparent-dispatch-exports.js",
   "753-mint-confirm-exports.js",
-  "754-project-promotion-relations-exports.js"
+  "754-project-promotion-relations-exports.js",
+  "755-task-instants-exports.js"
 ]

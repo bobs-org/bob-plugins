@@ -436,6 +436,7 @@ function getObsidianTaskToggleDocumentPlan(
   activeLine,
   cursorCh,
   createdDateString,
+  instant,
 ) {
   if (
     !Array.isArray(lines) ||
@@ -447,7 +448,7 @@ function getObsidianTaskToggleDocumentPlan(
   }
 
   const sourceLineText = String(lines[activeLine] || "");
-  const toggle = getObsidianTaskToggle(sourceLineText, createdDateString);
+  const toggle = getObsidianTaskToggle(sourceLineText, createdDateString, instant);
   if (!toggle) {
     return null;
   }

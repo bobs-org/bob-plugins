@@ -784,8 +784,9 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
 // --- Pure carry planner (`carry::carry_req`) --------------------------------
 // Plans one requirement carry without touching the vault: `files` holds the
 // owner note plus any already-read destination note, `args` carries the
-// 1-based `line`, the `expectedLine` digest the caller saw, and an optional
-// exact `expectedOwnerPreimage` owner-block guard. Returns `{ok: true,
+// 1-based `line`, the `expectedLine` digest the caller saw, an optional
+// exact `expectedOwnerPreimage` owner-block guard, and the optional birth
+// `minute` plus `taskInstants` resolver (bob-cli-y6). Returns `{ok: true,
 // plan, task, moveMap}` or a typed refusal. The caller persists
 // `plan.files` (destination first) and navigates to `task`.
 function taskSplitPlanCarryReq(files, args) {
@@ -855,8 +856,9 @@ function taskSplitPlanCarryReq(files, args) {
     ownerLine: node.ownerIndex + 1,
     selection: { kind: "cursor", line },
     today: String(input.today || ""),
+    minute: input.minute,
     settings: input.settings || {},
-  });
+  }, { taskInstants: input.taskInstants });
   if (!plan.ok) {
     return plan;
   }

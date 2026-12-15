@@ -618,7 +618,9 @@ class BobNavigationHotkeysTaskSplitMixin {
       linked_from_lines: loadRelationsLinkedFromLinesEnabled(),
       inbox_route: INBOX_NOTE_PATH,
     };
-    const today = formatProjectTaskCreatedDate(new Date());
+    // One clock sample: the split's `created` date and its birth minute.
+    const clock = navTaskInstantClock(this);
+    const today = clock.date;
     const files = { [sourceFile.path]: sourceContent };
     let placement;
     try {
@@ -658,8 +660,9 @@ class BobNavigationHotkeysTaskSplitMixin {
       ownerLine: described.ownerLine + 1,
       selection,
       today,
+      minute: clock.minute,
       settings,
-    });
+    }, { taskInstants: clock.api });
     if (!plan.ok) {
       new Notice(plan.message);
       return false;

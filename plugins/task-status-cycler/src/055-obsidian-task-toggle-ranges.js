@@ -47,9 +47,10 @@ function getObsidianTaskToggleRangeDocumentPlan(
   cursorCh,
   createdDateString,
   additionalItems,
+  instant,
 ) {
   const single = getObsidianTaskToggleDocumentPlan(
-    lines, activeLine, cursorCh, createdDateString,
+    lines, activeLine, cursorCh, createdDateString, instant,
   );
   if (!single || single.mode === "refuse" || !Number.isInteger(additionalItems) || additionalItems <= 0) {
     return single;
@@ -69,7 +70,7 @@ function getObsidianTaskToggleRangeDocumentPlan(
   const items = selected.map(({ line }) => ({
     line,
     sourceLineText: String(lines[line]),
-    lineText: getObsidianTaskToggle(lines[line], createdDateString).lineText,
+    lineText: getObsidianTaskToggle(lines[line], createdDateString, instant).lineText,
   }));
   const nextLines = lines.slice();
   for (const item of items) {

@@ -1777,6 +1777,120 @@ function taskCloseClear(lineText, statuses = TASK_CLOSE_STATUSES) {
   }
   return line;
 }
+// ---- src/023-task-instant-writers-twin.js ----
+// --- Task instant writers: the companion minute a gesture may write ----------
+// The plugin writers' side of bob-cli `docs/task-instants.md` (task birth
+// and close minutes, bob-cli-y6). The cycler owns this file;
+// bob-navigation-hotkeys copies it byte for byte (checked by
+// `scripts/test-task-instant-writers-twin.cjs`). Pure except
+// `taskInstantsApiOf`, which reads only the `app` it is given; no clock is
+// ever read here, so callers sample one `Date` per gesture and pass it in.
+//
+// The witness rule: a gesture writes `[created_at::]` or `[closed_at::]`
+// only beside a partner date it writes itself, from the same clock sample,
+// on the same day. Anything else writes the date alone, byte-identical to
+// a host without companions. Placement and validity belong to the
+// bob-ledger-tools resolver (`api.taskInstants`, namespace v1): every
+// companion that is not part of a fixed template goes through its `place`,
+// and a missing, older, or refusing resolver means date-only.
+
+const TASK_INSTANT_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TASK_INSTANT_MINUTE_RE = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d$/;
+const TASK_INSTANT_STAMP_RE = /^(\d{4}-\d{2}-\d{2}) ((?:[01]\d|2[0-3]):[0-5]\d)$/;
+const TASK_INSTANT_API_MEMBERS = Object.freeze(["resolve", "parseMinute", "place", "remove"]);
+
+function taskInstantPad(value, width) {
+  return String(value).padStart(width, "0");
+}
+
+// A `YYYY-MM-DD` string naming a real calendar day.
+function taskInstantIsDate(value) {
+  const match = typeof value === "string" ? TASK_INSTANT_DATE_RE.exec(value) : null;
+  if (!match) {
+    return false;
+  }
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) {
+    return false;
+  }
+  const probe = new Date(0);
+  probe.setUTCFullYear(Number(match[1]), month, 0);
+  return day <= probe.getUTCDate();
+}
+
+// The local `YYYY-MM-DDTHH:MM` of one `Date`, or null for anything else.
+function taskInstantMinute(date) {
+  if (!date || typeof date.getTime !== "function" || Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const day = [
+    taskInstantPad(date.getFullYear(), 4),
+    taskInstantPad(date.getMonth() + 1, 2),
+    taskInstantPad(date.getDate(), 2),
+  ].join("-");
+  return `${day}T${taskInstantPad(date.getHours(), 2)}:${taskInstantPad(date.getMinutes(), 2)}`;
+}
+
+// The minute of a `YYYY-MM-DD HH:MM` task-log stamp whose day is `date`,
+// so a gesture that already stamps a log shares that one sample; null when
+// the stamp is malformed or names another day.
+function taskInstantMinuteFromStamp(stamp, date) {
+  const match = typeof stamp === "string" ? TASK_INSTANT_STAMP_RE.exec(stamp) : null;
+  if (!match || match[1] !== date || !taskInstantIsDate(date)) {
+    return null;
+  }
+  return `${match[1]}T${match[2]}`;
+}
+
+// `minute` iff it is a strict local minute on the partner date's day, else
+// null: a backdated or other-day partner gets the date alone.
+function taskInstantWitness(minute, partnerDate) {
+  if (typeof minute !== "string" || !TASK_INSTANT_MINUTE_RE.test(minute)) {
+    return null;
+  }
+  const day = minute.slice(0, 10);
+  return day === partnerDate && taskInstantIsDate(day) ? minute : null;
+}
+
+// Place `[key:: minute]` on `line` through the resolver's `place`. Returns
+// the placed line, or `line` unchanged when the API is missing, the minute
+// is absent, or the resolver refuses.
+function taskInstantPlace(api, line, key, minute) {
+  const text = typeof line === "string" ? line : String(line == null ? "" : line);
+  if (!minute || !api || typeof api.place !== "function") {
+    return text;
+  }
+  try {
+    const placed = api.place(text, key, minute);
+    return placed && !placed.refused && typeof placed.line === "string" ? placed.line : text;
+  } catch (_error) {
+    return text;
+  }
+}
+
+// bob-ledger-tools' `api.taskInstants` (namespace `version >= 1` with every
+// v1 member a function) on `app`, or null; callers then write date-only.
+function taskInstantsApiOf(app) {
+  try {
+    const plugins = app && app.plugins;
+    const byId = plugins && plugins.plugins ? plugins.plugins["bob-ledger-tools"] : null;
+    const holder =
+      byId ||
+      (plugins && typeof plugins.getPlugin === "function"
+        ? plugins.getPlugin("bob-ledger-tools")
+        : null);
+    const namespace = holder && holder.api ? holder.api.taskInstants : null;
+    if (!namespace || !(Number(namespace.version) >= 1)) {
+      return null;
+    }
+    return TASK_INSTANT_API_MEMBERS.every((name) => typeof namespace[name] === "function")
+      ? namespace
+      : null;
+  } catch (_error) {
+    return null;
+  }
+}
 // ---- src/030-task-toggles.js ----
 function isOpenDoneTaskStatus(taskStatus) {
   return !!taskStatus && OPEN_DONE_TASK_SYMBOLS.has(taskStatus.symbol);
@@ -2049,13 +2163,14 @@ function demoteObsidianTaskLine(lineText) {
   return rewrite ? rewrite.lineText : null;
 }
 
-function addCreatedFieldToObsidianTaskLine(lineText, createdDateString) {
+// `birth` is an optional `[created_at:: M] ` prefix written with the date.
+function addCreatedFieldToObsidianTaskLine(lineText, createdDateString, birth = "") {
   const line = normalizeTaskMetadataSpacing(lineText);
   if (lineHasCreatedField(line)) {
     return line;
   }
 
-  const createdField = `[created::${createdDateString || formatLocalDate()}]`;
+  const createdField = `${birth || ""}[created::${createdDateString || formatLocalDate()}]`;
   const blockIdMatch = line.match(TRAILING_BLOCK_ID_RE);
   if (!blockIdMatch) {
     return `${line} ${createdField}`;
@@ -2092,7 +2207,23 @@ function normalizePromotedDatetimeCreated(lineText) {
   );
 }
 
-function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
+// Promotion writes the task's birth only when it adds `[created::D]`
+// itself. `instant` (`{minute, api}`: the gesture's clock minute and the
+// ledger-tools `taskInstants` API) then adds `[created_at:: M] ` to that
+// same edit, kept only when the resolver reads M back as the birth minute;
+// otherwise, and without `instant`, the date is written alone.
+function promoteCreatedBirth(nextLine, createdDate, instant) {
+  const api = instant && instant.api;
+  const minute = taskInstantWitness(instant && instant.minute, createdDate);
+  if (!minute || !api || typeof api.resolve !== "function") {
+    return "";
+  }
+  const birth = `[created_at:: ${minute}] `;
+  const resolved = api.resolve(addCreatedFieldToObsidianTaskLine(nextLine, createdDate, birth));
+  return resolved && resolved.created && resolved.created.minute === minute ? birth : "";
+}
+
+function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString, instant) {
   const line = String(lineText || "");
   const checkboxMatch = line.match(TASK_CHECKBOX_MARKER_RE);
   const listMatch = checkboxMatch ? null : line.match(LIST_ITEM_MARKER_RE);
@@ -2156,7 +2287,9 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
   }
 
   if (!lineHasCreatedField(nextLine)) {
-    const createdField = `[created::${createdDateString || formatLocalDate()}]`;
+    const createdDate = createdDateString || formatLocalDate();
+    const birth = promoteCreatedBirth(nextLine, createdDate, instant);
+    const createdField = `${birth}[created::${createdDate}]`;
     const blockIdMatch = line.match(TRAILING_BLOCK_ID_RE);
     const insertionIndex = blockIdMatch ? blockIdMatch.index : line.length;
     edits.push({
@@ -2165,7 +2298,7 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
       text: ` ${createdField}`,
     });
 
-    nextLine = addCreatedFieldToObsidianTaskLine(nextLine, createdDateString);
+    nextLine = addCreatedFieldToObsidianTaskLine(nextLine, createdDate, birth);
   }
 
   return {
@@ -2175,18 +2308,18 @@ function getPromoteLineToObsidianTaskRewrite(lineText, createdDateString) {
   };
 }
 
-function promoteLineToObsidianTask(lineText, createdDateString) {
-  const rewrite = getPromoteLineToObsidianTaskRewrite(lineText, createdDateString);
+function promoteLineToObsidianTask(lineText, createdDateString, instant) {
+  const rewrite = getPromoteLineToObsidianTaskRewrite(lineText, createdDateString, instant);
   return rewrite ? rewrite.lineText : null;
 }
 
-function getObsidianTaskToggle(lineText, createdDateString) {
+function getObsidianTaskToggle(lineText, createdDateString, instant) {
   const line = String(lineText || "");
   if (isProperObsidianTaskLine(line)) {
     return getDemoteObsidianTaskLineRewrite(line);
   }
 
-  return getPromoteLineToObsidianTaskRewrite(line, createdDateString);
+  return getPromoteLineToObsidianTaskRewrite(line, createdDateString, instant);
 }
 
 function getObsidianTaskToggleCursorCh(cursorCh, toggle) {
@@ -3580,6 +3713,7 @@ function getObsidianTaskToggleDocumentPlan(
   activeLine,
   cursorCh,
   createdDateString,
+  instant,
 ) {
   if (
     !Array.isArray(lines) ||
@@ -3591,7 +3725,7 @@ function getObsidianTaskToggleDocumentPlan(
   }
 
   const sourceLineText = String(lines[activeLine] || "");
-  const toggle = getObsidianTaskToggle(sourceLineText, createdDateString);
+  const toggle = getObsidianTaskToggle(sourceLineText, createdDateString, instant);
   if (!toggle) {
     return null;
   }
@@ -4137,9 +4271,10 @@ function getObsidianTaskToggleRangeDocumentPlan(
   cursorCh,
   createdDateString,
   additionalItems,
+  instant,
 ) {
   const single = getObsidianTaskToggleDocumentPlan(
-    lines, activeLine, cursorCh, createdDateString,
+    lines, activeLine, cursorCh, createdDateString, instant,
   );
   if (!single || single.mode === "refuse" || !Number.isInteger(additionalItems) || additionalItems <= 0) {
     return single;
@@ -4159,7 +4294,7 @@ function getObsidianTaskToggleRangeDocumentPlan(
   const items = selected.map(({ line }) => ({
     line,
     sourceLineText: String(lines[line]),
-    lineText: getObsidianTaskToggle(lines[line], createdDateString).lineText,
+    lineText: getObsidianTaskToggle(lines[line], createdDateString, instant).lineText,
   }));
   const nextLines = lines.slice();
   for (const item of items) {
@@ -29165,7 +29300,13 @@ class TaskStatusCyclerOpenLineMixin {
       typeof this.getCreatedDateString === "function"
         ? this.getCreatedDateString()
         : formatLocalDate();
-    const plan = planOpenLine(contents, cursor.line, direction, today);
+    // `O` writes the task's birth, so it witnesses its own minute; without
+    // the ledger-tools resolver (which reads companions) it stays date-only.
+    const minute = typeof this.getWitnessedCreatedMinute === "function" &&
+      this.getTaskInstantsApi()
+      ? this.getWitnessedCreatedMinute(today)
+      : null;
+    const plan = planOpenLine(contents, cursor.line, direction, today, minute);
     if (!plan || plan.kind === "refuse") {
       if (plan && plan.notice) new Notice(plan.notice);
       return;
@@ -34764,12 +34905,18 @@ class TaskStatusCyclerEditorEditsMixin {
     const lines = this.getEditorLineArray(editor);
     const managed = openLineManagedRefuse(lines.join("\n"), cursor.line);
     if (managed) return managed;
+    // Promotion witnesses its own birth minute (bob-cli-y6).
+    const today = this.getCreatedDateString();
+    const instant = typeof this.getWitnessedCreatedMinute === "function"
+      ? { minute: this.getWitnessedCreatedMinute(today), api: this.getTaskInstantsApi() }
+      : null;
     return getObsidianTaskToggleRangeDocumentPlan(
       lines,
       cursor.line,
       cursor.ch,
-      this.getCreatedDateString(),
+      today,
       additionalItems,
+      instant,
     );
   }
 
@@ -45102,7 +45249,10 @@ class TaskStatusCyclerReqTypingMixin {
 // Pure o / O open-line planner (bob-cli-q4.2). Built on the RQ/RL twins;
 // no Obsidian, no clock, no `this`. Headline `o` opens a req; `O` still
 // opens a Ready task `{indent}- [ ] #task  [created::YYYY-MM-DD]` with the
-// caret after `#task `. Non-task lines keep getOpenLineBelowPrefix bytes.
+// caret after `#task `. Given the gesture's witnessed minute on that day,
+// the task is born as `{indent}- [ ] #task  [created_at:: M] [created::D]`
+// (bob-cli-y6), so typed text lands left of both fields. Non-task lines
+// keep getOpenLineBelowPrefix bytes.
 
 const OPEN_LINE_GROUP_TITLES = Object.freeze([
   "Next & In Progress",
@@ -45119,8 +45269,14 @@ function openLineToday(today) {
     : formatLocalDate();
 }
 
-function formatOpenLineTaskLine(indent, today) {
-  return `${indent}- [ ] #task  [created::${openLineToday(today)}]`;
+// A fixed template: `[created_at:: M] [created::D]` is canonical by
+// construction, so it never routes through the resolver's `place` (which
+// would collapse the two spaces the caret sits between).
+function formatOpenLineTaskLine(indent, today, minute) {
+  const date = openLineToday(today);
+  const witnessed = taskInstantWitness(minute, date);
+  const birth = witnessed ? `[created_at:: ${witnessed}] ` : "";
+  return `${indent}- [ ] #task  ${birth}[created::${date}]`;
 }
 
 function openLineTaskCursorCh(indent) {
@@ -45418,8 +45574,8 @@ function openLineAfterSubtreePlan(doc, originLine, direction, lineText, cursorCh
   });
 }
 
-function openLineNewTaskPlan(originLine, insertBeforeLine, indent, today, recordJump) {
-  const line = formatOpenLineTaskLine(indent, today);
+function openLineNewTaskPlan(originLine, insertBeforeLine, indent, today, recordJump, minute) {
+  const line = formatOpenLineTaskLine(indent, today, minute);
   return openLineInsertPlan({
     originLine,
     insertBeforeLine,
@@ -45589,7 +45745,7 @@ function openLineHeadlineReqPlan(contents, originLine, task) {
   });
 }
 
-function planOpenLine(contents, lineIndex, direction, today) {
+function planOpenLine(contents, lineIndex, direction, today, minute) {
   const text = String(contents == null ? "" : contents);
   const dir = direction === "above" ? "above" : "below";
   const date = openLineToday(today);
@@ -45603,7 +45759,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
       if (!section) {
         return { kind: "refuse", notice: OPEN_LINE_PRJ_NO_TASKS_NOTICE };
       }
-      return openLineNewTaskPlan(originLine, section.intakeEnd, "", date, true);
+      return openLineNewTaskPlan(originLine, section.intakeEnd, "", date, true, minute);
     }
     case "grouped-task": {
       if (dir === "below") {
@@ -45622,6 +45778,7 @@ function planOpenLine(contents, lineIndex, direction, today) {
         classified.task.indentation,
         date,
         true,
+        minute,
       );
     }
     case "root-task": {
@@ -45632,13 +45789,14 @@ function planOpenLine(contents, lineIndex, direction, today) {
           classified.task.indentation,
           date,
           false,
+          minute,
         );
       }
       return openLineHeadlineReqPlan(text, originLine, classified.task);
     }
     case "nested-task": {
       const indent = classified.task.indentation;
-      const line = formatOpenLineTaskLine(indent, date);
+      const line = formatOpenLineTaskLine(indent, date, minute);
       if (dir === "above") {
         return openLineInsertPlan({
           originLine,
@@ -46838,6 +46996,33 @@ class TaskStatusCyclerDrawerTypingMixin {
     return this.cyclerReqApplyWholeNote(editor, plan.updated, plan.lineIndex, plan.cursorCh);
   }
 }
+// ---- src/199e-plugin-task-instants.js ----
+// Task birth and close minutes (bob-cli-y6): the cycler's reach into the
+// bob-ledger-tools `taskInstants` resolver and its one gesture clock. New
+// mixin so `190-plugin-targets.js` stays under the fragment cap.
+class TaskStatusCyclerTaskInstantsMixin {
+  // `api.taskInstants` (namespace v1) from bob-ledger-tools, or null when
+  // the plugin, the namespace, or a member is missing; gestures then write
+  // their dates alone, exactly as before companions existed.
+  getTaskInstantsApi() {
+    return taskInstantsApiOf(this.app);
+  }
+
+  // One clock sample for a gesture that may write a companion: the local
+  // date and the local `YYYY-MM-DDTHH:MM` of the same instant. Overridable
+  // so tests inject a fixed instant, like `getTaskLogStamp()`.
+  getWitnessClock() {
+    const now = new Date();
+    return { date: formatLocalDate(now), minute: taskInstantMinute(now) };
+  }
+
+  // The witnessed birth minute for a `created` date this gesture writes:
+  // the clock's minute when it falls on `createdDate`, else null.
+  getWitnessedCreatedMinute(createdDate) {
+    const clock = typeof this.getWitnessClock === "function" ? this.getWitnessClock() : null;
+    return taskInstantWitness(clock ? clock.minute : null, createdDate);
+  }
+}
 // ---- src/200-install-methods.js ----
 function installTaskStatusCyclerMixins(pluginClass, mixins) {
   const installedNames = new Set(
@@ -46899,6 +47084,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerReqCloseApplyMixin,
   TaskStatusCyclerReqCloseIntegrationMixin,
   TaskStatusCyclerReqCloseIdlessMixin,
+  TaskStatusCyclerTaskInstantsMixin,
 ]);
 // ---- src/210-exports.js ----
 module.exports = TaskStatusCyclerPlugin;
@@ -47539,5 +47725,17 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     sharedConfigRawViaSnapshot,
     resetSharedConfigSnapshotCache,
     sharedConfigTestCounters,
+  });
+}
+// ---- src/217-task-instants-exports.js ----
+// Task instant writer exports for tests (bob-cli-y6). Sibling fragment so
+// the main exports file stays small; the nav twin exports the same names.
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    taskInstantMinute,
+    taskInstantMinuteFromStamp,
+    taskInstantPlace,
+    taskInstantWitness,
+    taskInstantsApiOf,
   });
 }

@@ -3304,10 +3304,15 @@ function computeSnippetExpansion(trigger, now = new Date()) {
     return { replacement: EM_DASH_REPLACEMENT };
   }
 
+  // `#task` witnesses its birth: one `now` gives the date and the minute
+  // (bob-cli-y6). `findExpansion` keeps the minute only where it resolves.
   if (trigger.kind === "task") {
     const createdDate = formatLocalDate(now);
+    const birthMinute = formatLocalDateTime(now).replace(" ", "T");
     return {
-      replacement: `#task  [created::${createdDate}]`,
+      replacement: `#task  [created_at:: ${birthMinute}] [created::${createdDate}]`,
+      dateOnly: `#task  [created::${createdDate}]`,
+      birthMinute,
       cursorOffset: "#task ".length,
     };
   }
@@ -3399,6 +3404,16 @@ function findExpansion(line, cursorCh, now = new Date()) {
   let fromCh = trigger.startCh;
   let toCh = cursorCh;
   let replacement = snippetExpansion.replacement;
+  // Outside a task line or before `[repeat::]`, the birth stays date-only.
+  if (snippetExpansion.birthMinute) {
+    let created = null;
+    try {
+      created = taskInstants(line.slice(0, fromCh) + replacement + line.slice(toCh)).created;
+    } catch (_error) {}
+    if (!created || created.minute !== snippetExpansion.birthMinute) {
+      replacement = snippetExpansion.dateOnly;
+    }
+  }
 
   if (
     trigger.kind === "ledgerRange" &&

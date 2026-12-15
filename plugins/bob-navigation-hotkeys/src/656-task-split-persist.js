@@ -346,7 +346,9 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
         };
       }
     }
-    const today = formatProjectTaskCreatedDate(new Date());
+    // One clock sample: the carry's `created` date and its birth minute.
+    const clock = navTaskInstantClock(this);
+    const today = clock.date;
     const settings = {
       linked_from_mentions: loadRelationsLinkedFromMentionsEnabled(),
       linked_from_lines: loadRelationsLinkedFromLinesEnabled(),
@@ -434,6 +436,8 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
       expectedLine: input.expectedLine,
       expectedOwnerPreimage: input.expectedOwnerPreimage,
       today,
+      minute: clock.minute,
+      taskInstants: clock.api,
       settings,
     });
     if (!planned.ok) {

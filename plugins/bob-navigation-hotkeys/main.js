@@ -2204,6 +2204,120 @@ function taskCloseClear(lineText, statuses = TASK_CLOSE_STATUSES) {
   }
   return line;
 }
+// ---- src/017-task-instant-writers-twin.js ----
+// --- Task instant writers: the companion minute a gesture may write ----------
+// The plugin writers' side of bob-cli `docs/task-instants.md` (task birth
+// and close minutes, bob-cli-y6). The cycler owns this file;
+// bob-navigation-hotkeys copies it byte for byte (checked by
+// `scripts/test-task-instant-writers-twin.cjs`). Pure except
+// `taskInstantsApiOf`, which reads only the `app` it is given; no clock is
+// ever read here, so callers sample one `Date` per gesture and pass it in.
+//
+// The witness rule: a gesture writes `[created_at::]` or `[closed_at::]`
+// only beside a partner date it writes itself, from the same clock sample,
+// on the same day. Anything else writes the date alone, byte-identical to
+// a host without companions. Placement and validity belong to the
+// bob-ledger-tools resolver (`api.taskInstants`, namespace v1): every
+// companion that is not part of a fixed template goes through its `place`,
+// and a missing, older, or refusing resolver means date-only.
+
+const TASK_INSTANT_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TASK_INSTANT_MINUTE_RE = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d$/;
+const TASK_INSTANT_STAMP_RE = /^(\d{4}-\d{2}-\d{2}) ((?:[01]\d|2[0-3]):[0-5]\d)$/;
+const TASK_INSTANT_API_MEMBERS = Object.freeze(["resolve", "parseMinute", "place", "remove"]);
+
+function taskInstantPad(value, width) {
+  return String(value).padStart(width, "0");
+}
+
+// A `YYYY-MM-DD` string naming a real calendar day.
+function taskInstantIsDate(value) {
+  const match = typeof value === "string" ? TASK_INSTANT_DATE_RE.exec(value) : null;
+  if (!match) {
+    return false;
+  }
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1) {
+    return false;
+  }
+  const probe = new Date(0);
+  probe.setUTCFullYear(Number(match[1]), month, 0);
+  return day <= probe.getUTCDate();
+}
+
+// The local `YYYY-MM-DDTHH:MM` of one `Date`, or null for anything else.
+function taskInstantMinute(date) {
+  if (!date || typeof date.getTime !== "function" || Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const day = [
+    taskInstantPad(date.getFullYear(), 4),
+    taskInstantPad(date.getMonth() + 1, 2),
+    taskInstantPad(date.getDate(), 2),
+  ].join("-");
+  return `${day}T${taskInstantPad(date.getHours(), 2)}:${taskInstantPad(date.getMinutes(), 2)}`;
+}
+
+// The minute of a `YYYY-MM-DD HH:MM` task-log stamp whose day is `date`,
+// so a gesture that already stamps a log shares that one sample; null when
+// the stamp is malformed or names another day.
+function taskInstantMinuteFromStamp(stamp, date) {
+  const match = typeof stamp === "string" ? TASK_INSTANT_STAMP_RE.exec(stamp) : null;
+  if (!match || match[1] !== date || !taskInstantIsDate(date)) {
+    return null;
+  }
+  return `${match[1]}T${match[2]}`;
+}
+
+// `minute` iff it is a strict local minute on the partner date's day, else
+// null: a backdated or other-day partner gets the date alone.
+function taskInstantWitness(minute, partnerDate) {
+  if (typeof minute !== "string" || !TASK_INSTANT_MINUTE_RE.test(minute)) {
+    return null;
+  }
+  const day = minute.slice(0, 10);
+  return day === partnerDate && taskInstantIsDate(day) ? minute : null;
+}
+
+// Place `[key:: minute]` on `line` through the resolver's `place`. Returns
+// the placed line, or `line` unchanged when the API is missing, the minute
+// is absent, or the resolver refuses.
+function taskInstantPlace(api, line, key, minute) {
+  const text = typeof line === "string" ? line : String(line == null ? "" : line);
+  if (!minute || !api || typeof api.place !== "function") {
+    return text;
+  }
+  try {
+    const placed = api.place(text, key, minute);
+    return placed && !placed.refused && typeof placed.line === "string" ? placed.line : text;
+  } catch (_error) {
+    return text;
+  }
+}
+
+// bob-ledger-tools' `api.taskInstants` (namespace `version >= 1` with every
+// v1 member a function) on `app`, or null; callers then write date-only.
+function taskInstantsApiOf(app) {
+  try {
+    const plugins = app && app.plugins;
+    const byId = plugins && plugins.plugins ? plugins.plugins["bob-ledger-tools"] : null;
+    const holder =
+      byId ||
+      (plugins && typeof plugins.getPlugin === "function"
+        ? plugins.getPlugin("bob-ledger-tools")
+        : null);
+    const namespace = holder && holder.api ? holder.api.taskInstants : null;
+    if (!namespace || !(Number(namespace.version) >= 1)) {
+      return null;
+    }
+    return TASK_INSTANT_API_MEMBERS.every((name) => typeof namespace[name] === "function")
+      ? namespace
+      : null;
+  } catch (_error) {
+    return null;
+  }
+}
 // ---- src/020-config-load-and-tasks.js ----
 let blocksLinesConfigCache = { key: null, value: true };
 
@@ -18299,8 +18413,11 @@ function parseProjectChildListItem(lineText, parentIndentLength) {
 // any existing checkbox status (defaulting to open), add a standalone #task
 // token unless one is present, and append [created::DATE] unless the child
 // already carries a created field. A trailing block ID is preserved, and a
-// note stamp never enters the new title.
-function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
+// note stamp never enters the new title. A bullet that becomes a task here
+// is born now: given `instant` (`{minute, api}`, the gesture's clock minute
+// and the ledger-tools `taskInstants` API), its new `created` gains the
+// witnessed `[created_at::]`; a child already a `#task` was born earlier.
+function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString, instant) {
   if (!parsedChild) {
     return null;
   }
@@ -18323,9 +18440,19 @@ function buildProjectTaskLineFromChildBullet(parsedChild, createdDateString) {
     const before = taskBody.slice(0, appendIndex).replace(/[ \t]+$/, "");
     const after = taskBody.slice(appendIndex).replace(/^[ \t]+/, " ");
     taskBody = `${before} ${createdField}${after}`;
+    if (!parsedChild.hasTask) {
+      return projectSeedBornTaskLine(`- [${status}] ${taskBody}`, createdDateString, instant);
+    }
   }
 
   return `- [${status}] ${taskBody}`;
+}
+
+// `line` with the witnessed `[created_at::]` placed through the resolver,
+// or `line` itself when the minute, the API, or the placement is missing.
+function projectSeedBornTaskLine(line, createdDateString, instant) {
+  const minute = taskInstantWitness(instant && instant.minute, createdDateString);
+  return taskInstantPlace(instant && instant.api, line, "created_at", minute);
 }
 
 // Re-indent a line nested below a direct child so it sits one level deeper than
@@ -21382,7 +21509,7 @@ class CopyCardModal extends Modal {
   }
 }
 // ---- src/110-project-seed.js ----
-function buildProjectSeedFromChildBullets(childLines, createdDateString) {
+function buildProjectSeedFromChildBullets(childLines, createdDateString, instant) {
   const lines = Array.isArray(childLines)
     ? childLines.map((line) =>
         String(line === null || line === undefined ? "" : line),
@@ -21577,6 +21704,7 @@ function buildProjectSeedFromChildBullets(childLines, createdDateString) {
       const taskLine = buildProjectTaskLineFromChildBullet(
         parsedChild,
         createdDateString,
+        instant,
       );
       if (
         !parsedChild ||
@@ -22401,8 +22529,10 @@ function projectSeedReqIsNotesDrawerTitle(title) {
 // unknown marks normalize to open; dropped and legacy keep their mark;
 // subtasks keep their own status. Adds `#task` unless present and
 // `[created::DATE]` unless present, preserving trailing block IDs. A
-// requirement's note stamp is dropped so it never enters the title.
-function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark) {
+// requirement's note stamp is dropped so it never enters the title. A req
+// that becomes a task is born now and, given `instant` (`{minute, api}`),
+// gains the witnessed `[created_at::]` beside the `created` added here.
+function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark, instant) {
   if (!parsedChild) {
     return null;
   }
@@ -22424,6 +22554,9 @@ function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark)
     const before = taskBody.slice(0, appendIndex).replace(/[ \t]+$/, "");
     const after = taskBody.slice(appendIndex).replace(/^[ \t]+/, " ");
     taskBody = `${before} ${createdField}${after}`;
+    if (!parsedChild.hasTask) {
+      return projectSeedBornTaskLine(`- [${mark}] ${taskBody}`, createdDateString, instant);
+    }
   }
   return `- [${mark}] ${taskBody}`;
 }
@@ -22482,7 +22615,7 @@ function projectSeedReqStripDirectIndent(line, directChildIndent) {
   return text.replace(/^(\s*)/, "");
 }
 
-function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString) {
+function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, instant) {
   const lines = Array.isArray(childLines)
     ? childLines.map((line) => String(line === null || line === undefined ? "" : line))
     : [];
@@ -22882,7 +23015,7 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString) {
         continue;
       }
       const targetMark = markChar === "-" ? "-" : markChar === "x" || markChar === "X" ? markChar : " ";
-      const taskLine = buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark);
+      const taskLine = buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark, instant);
       if (!taskLine) {
         lossless = false;
         continue;
@@ -23107,8 +23240,8 @@ const PROJECT_PROMOTION_NO_REQS_NOTICE = "No requirements to promote — Ctrl+] 
 // New seed rule shadows `110-project-seed.js`: requirements become tasks and
 // loose notes become Notes. The old converter stays in place for history;
 // this later fragment wins at runtime.
-function buildProjectSeedFromChildBullets(childLines, createdDateString) {
-  return buildProjectSeedFromChildBulletsReqs(childLines, createdDateString);
+function buildProjectSeedFromChildBullets(childLines, createdDateString, instant) {
+  return buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, instant);
 }
 // ---- src/120-project-notes.js ----
 function getProjectBasenameSuffixForIndex(index, length) {
@@ -64586,6 +64719,20 @@ function taskSplitLocateLine(contents, id) {
   return -1;
 }
 
+// A split task line, born with `[created_at:: M]` when the witnessed
+// minute resolves there; titles are already field-free.
+function taskSplitBornTaskLine(baseIndent, title, today, id, minute, api) {
+  const dateOnly = `${baseIndent}- [ ] #task ${title} [created:: ${today}] ^${id}`;
+  if (minute && api && typeof api.resolve === "function") {
+    const born = `${baseIndent}- [ ] #task ${title} [created_at:: ${minute}] [created:: ${today}] ^${id}`;
+    const resolved = api.resolve(born);
+    if (resolved && resolved.created && resolved.created.minute === minute) {
+      return `${born}\n`;
+    }
+  }
+  return `${dateOnly}\n`;
+}
+
 function planSplitBullets(files, request, options) {
   const sourceFiles = files && typeof files === "object" ? files : {};
   const ownerPath = String((request || {}).ownerPath || "");
@@ -64604,6 +64751,11 @@ function planSplitBullets(files, request, options) {
   const inboxRoute = settings.inbox_route || "inbox.md";
   const today = String((request || {}).today || "");
   const selection = (request || {}).selection || {};
+  // The gesture's witnessed birth minute (bob-cli-y6): with `options.
+  // taskInstants` (the ledger-tools resolver) it joins `created` on each new
+  // task the resolver accepts; without either, bytes are unchanged.
+  const birthMinute = taskInstantWitness((request || {}).minute, today);
+  const instantsApi = options && options.taskInstants;
 
   const lines = taskSplitLines(source);
   const stripped = lines.map((line) => taskSplitStripEnding(line));
@@ -64731,7 +64883,7 @@ function planSplitBullets(files, request, options) {
       text: stub.trim(),
     });
     const baseIndent = taskSplitOwnerIndent(sourceLines[owner.line] || "");
-    const taskLine = `${baseIndent}- [ ] #task ${title} [created:: ${today}] ^${id}\n`;
+    const taskLine = taskSplitBornTaskLine(baseIndent, title, today, id, birthMinute, instantsApi);
     const children = taskSplitRebaseChildren(
       candidate.childLines,
       candidate.indent,
@@ -65884,8 +66036,9 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
 // --- Pure carry planner (`carry::carry_req`) --------------------------------
 // Plans one requirement carry without touching the vault: `files` holds the
 // owner note plus any already-read destination note, `args` carries the
-// 1-based `line`, the `expectedLine` digest the caller saw, and an optional
-// exact `expectedOwnerPreimage` owner-block guard. Returns `{ok: true,
+// 1-based `line`, the `expectedLine` digest the caller saw, an optional
+// exact `expectedOwnerPreimage` owner-block guard, and the optional birth
+// `minute` plus `taskInstants` resolver (bob-cli-y6). Returns `{ok: true,
 // plan, task, moveMap}` or a typed refusal. The caller persists
 // `plan.files` (destination first) and navigates to `task`.
 function taskSplitPlanCarryReq(files, args) {
@@ -65955,8 +66108,9 @@ function taskSplitPlanCarryReq(files, args) {
     ownerLine: node.ownerIndex + 1,
     selection: { kind: "cursor", line },
     today: String(input.today || ""),
+    minute: input.minute,
     settings: input.settings || {},
-  });
+  }, { taskInstants: input.taskInstants });
   if (!plan.ok) {
     return plan;
   }
@@ -141747,7 +141901,9 @@ class BobNavigationHotkeysTaskSplitMixin {
       linked_from_lines: loadRelationsLinkedFromLinesEnabled(),
       inbox_route: INBOX_NOTE_PATH,
     };
-    const today = formatProjectTaskCreatedDate(new Date());
+    // One clock sample: the split's `created` date and its birth minute.
+    const clock = navTaskInstantClock(this);
+    const today = clock.date;
     const files = { [sourceFile.path]: sourceContent };
     let placement;
     try {
@@ -141787,8 +141943,9 @@ class BobNavigationHotkeysTaskSplitMixin {
       ownerLine: described.ownerLine + 1,
       selection,
       today,
+      minute: clock.minute,
       settings,
-    });
+    }, { taskInstants: clock.api });
     if (!plan.ok) {
       new Notice(plan.message);
       return false;
@@ -143505,7 +143662,9 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
         };
       }
     }
-    const today = formatProjectTaskCreatedDate(new Date());
+    // One clock sample: the carry's `created` date and its birth minute.
+    const clock = navTaskInstantClock(this);
+    const today = clock.date;
     const settings = {
       linked_from_mentions: loadRelationsLinkedFromMentionsEnabled(),
       linked_from_lines: loadRelationsLinkedFromLinesEnabled(),
@@ -143593,6 +143752,8 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
       expectedLine: input.expectedLine,
       expectedOwnerPreimage: input.expectedOwnerPreimage,
       today,
+      minute: clock.minute,
+      taskInstants: clock.api,
       settings,
     });
     if (!planned.ok) {
@@ -144698,14 +144859,16 @@ class BobNavigationHotkeysProjectPromotionMixin {
       sourceBlock.childLines,
     );
     const sourceChildLines = promotionLinks.seedChildLines;
-    const createdDate = formatProjectTaskCreatedDate(new Date());
+    // One clock sample: seeded tasks' `created` date and birth minute.
+    const clock = navTaskInstantClock(this);
+    const createdDate = clock.date;
     let convertedChildTaskLines = [];
     let convertedChildSections = [];
     let convertedManagedLogLines = [];
     let childConversionLossy = false;
     const hasChildContent = sourceChildLines.some((line) => String(line || "").trim() !== "");
     if (hasChildContent) {
-      const conversion = buildProjectSeedFromChildBullets(sourceChildLines, createdDate);
+      const conversion = buildProjectSeedFromChildBullets(sourceChildLines, createdDate, clock);
       if (conversion.lossless && (conversion.taskLines.length > 0 || conversion.sections.length > 0 || conversion.managedLogLines.length > 0)) {
         convertedChildTaskLines = conversion.taskLines;
         convertedChildSections = conversion.sections;
@@ -159981,6 +160144,40 @@ class BobNavigationHotkeysWindowTabNumbersMixin {
     }
   }
 }
+// ---- src/689b-plugin-task-instants.js ----
+// Task birth and close minutes (bob-cli-y6): Navigation Hotkeys' reach into
+// the bob-ledger-tools `taskInstants` resolver and its one gesture clock.
+// Mirrors the cycler's `TaskStatusCyclerTaskInstantsMixin`.
+class BobNavigationHotkeysTaskInstantsMixin {
+  // `api.taskInstants` (namespace v1) from bob-ledger-tools, or null when
+  // the plugin, the namespace, or a member is missing; gestures then write
+  // their dates alone, exactly as before companions existed.
+  getTaskInstantsApi() {
+    return taskInstantsApiOf(this.app);
+  }
+
+  // One clock sample for a gesture that may write a companion: the local
+  // `created` date and the local `YYYY-MM-DDTHH:MM` of the same instant.
+  // Overridable so tests inject a fixed instant.
+  getWitnessClock() {
+    const now = new Date();
+    return { date: formatProjectTaskCreatedDate(now), minute: taskInstantMinute(now) };
+  }
+}
+
+// A nav gesture's clock: `{date, minute, api}` from the plugin's
+// `getWitnessClock()` and resolver, or today's date-only clock when the
+// host object predates them.
+function navTaskInstantClock(plugin) {
+  const clock =
+    plugin && typeof plugin.getWitnessClock === "function" ? plugin.getWitnessClock() : null;
+  const date = clock && clock.date ? clock.date : formatProjectTaskCreatedDate(new Date());
+  return {
+    date,
+    minute: clock ? taskInstantWitness(clock.minute, date) : null,
+    api: plugin && typeof plugin.getTaskInstantsApi === "function" ? plugin.getTaskInstantsApi() : null,
+  };
+}
 // ---- src/690-install-plugin-mixins.js ----
 function installBobNavigationHotkeysMixins(pluginClass, mixins) {
   const installedNames = new Set(
@@ -160095,6 +160292,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysWindowTabJumpMixin,
   BobNavigationHotkeysWindowPrefixCommandsMixin,
   BobNavigationHotkeysWindowTabNumbersMixin,
+  BobNavigationHotkeysTaskInstantsMixin,
 ]);
 // ---- src/693a-task-drawers-twin.js ----
 // Shared task-drawer reader twin. The bob-cli fixtures are authoritative;
@@ -168441,3 +168639,17 @@ try {
     });
   }
 } catch (_error) {}
+// ---- src/755-task-instants-exports.js ----
+// Task instant writer exports for tests (bob-cli-y6). New fragment so
+// `700-exports.js` stays under its line cap; the cycler exports the same
+// twin names.
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    taskInstantMinute,
+    taskInstantMinuteFromStamp,
+    taskInstantPlace,
+    taskInstantWitness,
+    taskInstantsApiOf,
+    navTaskInstantClock,
+  });
+}

@@ -133,14 +133,61 @@ note no album names shows none of them. To bind an album, press `b` in its
   click opens it in a new tab, and hovering previews it. Jump to link
   (`Ctrl+L`) labels it in Live Preview and Reading view. The album's card
   links back to this note; see [Album cards](albums.md#prose-binding).
-- **Cabinet.** **Beats** sits between Prose and Outline and starts closed. Its
-  header reads `5 of 71 placed`. `⚠ to fix +N` appears only when bob reports a
-  problem. **Open sheet** opens the [Beats sheet](beats-sheet.md).
+- **Beats in Outline.** When bob reports `prose_align_v1`, each section's
+  beats live under it in the [merged Outline](#merged-outline). With an older
+  bob, a **Beats** cabinet sits between Prose and Outline and starts closed.
+  Its header reads `5 of 71 placed`, `⚠ to fix +N` appears only when bob
+  reports a problem, and **Open sheet** opens the
+  [Beats sheet](beats-sheet.md).
 
-Inside the cabinet, sections follow the post's outline and read as they do in
-the post, each with `placed/active`. Opening the cabinet opens the section your
-cursor is in and no other. Click a section's name to jump to its heading; click
-the rest of the line to open or close it.
+### Merged Outline
+
+When bob reports `prose_align_v1` and the album's binding is ready, Outline is
+the one place where the post's headings and the album's sections meet, and the
+Beats cabinet does not mount. The closed header reads
+`Outline · 7 sections · 3 of 11 placed`. After it come the album link and, when
+bob reports a beat problem, `⚠ to fix +N`. Open, Outline is a compact list in
+the post's order, one line per section:
+
+| Row | Shows |
+| --- | --- |
+| Matched | Number, title, summary, and `≈ words` or `to write`, then `placed/active ▸` |
+| Umbrella | A matched section with no beats of its own: a dim `(placed/active)` for its subsections |
+| `¶ Intro` | The text before the first heading, with its words and beats |
+| Post-only | `not in album` and `—`: the album has no section for this heading |
+| Album-only | `◌`, the label in italics, `no heading yet`, its beats, and **Copy heading** |
+| Duplicate | `⚠ needs matching` on the second of two headings that read the same; the beats stay with the first |
+| No section | Active beats with no usable section |
+
+None of these is a warning. Planning a section before you write it is normal,
+and so is prose with no beats. Every state says what it is in words, not only
+in color. The caret's section reads `you're here`. Click a count to open that
+section's beats: the same rows and actions as below, with Undo. Opening or
+closing Outline folds every section back to one line. A title jumps to its
+heading. An album-only row jumps to the heading it would go before.
+**Copy heading** copies a heading for that section, such as `## Conclusion`,
+at the level its siblings use; Bob Prose numbers it on the next format. Bob's
+beat problems sit in a **Needs a fix** strip at the top. Parked beats sit in
+one line, `Parked · 🌱 2 seeds · ✂️ 1 cut`, that opens the Beats sheet.
+Findings come last.
+
+The list joins Bob Prose's outline of the open buffer with bob's report on the
+saved file. A heading pairs with a section by its words, as in bob, so a
+renumbered heading keeps its section. Sometimes the buffer and the report
+disagree, for example after an unsaved heading edit. Then the header shows
+`updating…`, and the list keeps the last rows bob agreed with until the next
+save. Before Bob Prose reads the note, the rows come from bob's report alone,
+with no word counts. When bob holds the binding, Outline shows `⚠ held`
+beside the plain outline, never zero beats. A `beats` rule in `cabinets:`
+still works: if Outline has no rule of its own, the Beats rule opens Outline.
+
+### Beat rows
+
+In the merged Outline, a section's beats open under it. In the older Beats
+cabinet, sections follow the post's outline and read as they do in the post,
+each with `placed/active`. Opening that cabinet opens the section your cursor
+is in and no other. Click a section's name to jump to its heading; click the
+rest of the line to open or close it.
 
 | Row | Shows |
 | --- | --- |
@@ -150,8 +197,8 @@ the rest of the line to open or close it.
 | Finished section | Folds to `✓` |
 | Parked | The last line: seeds, later, and cut, with titles in the tooltip |
 
-Problems bob found show in a **Needs a fix** strip at the top, each with its fix
-and a link to the record.
+In both, problems bob found show in a **Needs a fix** strip at the top, each with
+its fix and a link to the record.
 
 Hover a row, or focus it with the keyboard, for its actions: 📌 place, ⏭️ keep
 for later, ✂️ cut, and ↗ open the record. On a placed row, ✍️ takes it back to
@@ -164,7 +211,8 @@ The card reads the plan from the cached album report, so painting never runs
 bob. bob owns the order, nesting, counts, and problems; see
 [Album cards](albums.md). Beats needs a bob that reports `prose_albums_v1`.
 Without it, or when the binding is broken, the card looks as it does on any
-other post.
+other post, except that a bob with `prose_align_v1` marks a held binding
+`⚠ held` in the Outline header.
 
 ## Keys
 
@@ -176,7 +224,8 @@ Editor on its list until that capability is available. `+` still opens the
 generic Property Editor, `-` arms the cabinet pick, `-0` toggles Properties,
 and `--` takes one ladder step. Outline is rung `1`.
 Snapshots takes the next rung above Outline when present; other cabinets take
-their places in the fixed stack order. A lone Outline cabinet
+their places in the fixed stack order. A merged Outline leaves the ladder one
+cabinet shorter, because Beats does not mount. A lone Outline cabinet
 opens with `--` or `-1`. Bare `_` is Vim's first-non-blank motion. See
 [Cabinets](cabinets.md). The card owns only the inline title: every body
 heading is a numbered section and stays visible. Cabinet painting never

@@ -26,6 +26,36 @@ function beatsNullableString(value) {
   return value === null || value === undefined || typeof value === "string";
 }
 
+function beatsPositive(value) {
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+// One `unmatched_headings` row: a heading no section claims, in note order.
+// Bad rows are dropped, since this list only informs; it never moves a beat.
+function beatsDecodeUnmatched(raw) {
+  if (!Array.isArray(raw)) return [];
+  const rows = [];
+  for (const row of raw) {
+    if (!beatsObject(row) || !beatsPositive(row.line) || typeof row.text !== "string") continue;
+    rows.push({
+      line: row.line,
+      text: row.text,
+      words: beatsHeadingWords(row.text),
+      level: beatsPositive(row.level),
+      parent: typeof row.parent === "string" && row.parent ? row.parent : null,
+      depth: Number.isInteger(row.depth) && row.depth >= 0 ? row.depth : null,
+      action: typeof row.action === "string" ? row.action : "",
+      item: typeof row.item === "string" && row.item ? row.item : null,
+    });
+  }
+  return rows;
+}
+
+function beatsDecodeAlign(raw) {
+  if (!beatsObject(raw) || !albumJsonCount(raw.pending)) return null;
+  return { pending: raw.pending, orderDrift: raw.order_drift === true };
+}
+
 // Plain display text: wikilinks, links, code, and emphasis keep their words.
 function beatsText(value) {
   if (typeof value !== "string") return "";
@@ -168,10 +198,14 @@ function beatsDecodeSection(raw) {
     || !Array.isArray(raw.anchors)) {
     throw new Error("malformed section");
   }
+  // `level` (matched) and `insert_line` (missing) come with `prose_align_v1`;
+  // an older bob leaves them out, and a bad value reads as absent.
   const heading = {
     state: raw.heading.state,
     text: raw.heading.text || "",
     line: raw.heading.line || null,
+    level: beatsPositive(raw.heading.level),
+    insertLine: beatsPositive(raw.heading.insert_line),
   };
   const beats = [];
   for (const anchor of raw.anchors) {
@@ -238,6 +272,9 @@ function beatsDecodePlan(album) {
       unsectioned,
       parked,
       attention: raw.attention.map(beatsDecodeNotice),
+      // `prose_align_v1` additions: empty and null from an older bob.
+      unmatched: beatsDecodeUnmatched(raw.unmatched_headings),
+      align: beatsDecodeAlign(raw.align),
       byStem,
       digest: beatsDigest(JSON.stringify([title, raw])),
     });

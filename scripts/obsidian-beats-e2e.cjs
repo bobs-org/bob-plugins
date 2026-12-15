@@ -1044,6 +1044,61 @@ async function run(args) {
     await waitForNodeAsync(async () => client.evaluate("app.workspace.activeLeaf.view.file?.path === 'z.md'"), "the sheet's album link opens the album");
     check("sheet-album-link-closes-the-sheet", (await sheetState(client)).open === false, await sheetState(client));
 
+    // Merged Outline (bob-cli-y7 merged-outline). A bob with prose_align_v1
+    // folds Beats into Outline: one cabinet, beats under their sections.
+    if (listed.report?.capabilities?.includes("prose_align_v1")) {
+      await shared.openNote(client, "post.md", "live");
+      const outlineState = `(() => {
+        const card = app.workspace.activeLeaf.view.containerEl.querySelector('.bob-prose-note-card');
+        if (!card) return null;
+        const head = card.querySelector('.bob-cabinet-head[data-cabinet-head-kind="outline"]');
+        return {
+          summary: head?.querySelector('.bob-cabinet-summary')?.textContent || '',
+          open: head?.querySelector('.bob-cabinet-toggle')?.getAttribute('aria-expanded') || null,
+          albumLink: Boolean(head?.querySelector('.bob-cabinet-trail .bob-cabinet-album-link')),
+          panels: Array.from(card.querySelectorAll('[data-cabinet-kind]')).map((node) => node.getAttribute('data-cabinet-kind')),
+          rows: Array.from(card.querySelectorAll('.bob-outline-entry')).map((row) => row.dataset.outlineRow + ':' + row.dataset.outlineKey),
+          beats: Array.from(card.querySelectorAll('.bob-outline-entry .bob-beat')).map((row) => row.dataset.beat + ':' + row.dataset.status),
+          memoryCount: card.querySelector('[data-beats-key="outline:s:memory:toggle"]')?.textContent || '',
+        };
+      })()`;
+      const closed = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(outlineState);
+        return state?.summary ? state : null;
+      }, "the merged Outline head");
+      check("merged-outline-head-says-sections-and-progress", /^\d+ sections? · \d+ of \d+ placed$/.test(closed.summary)
+        && closed.albumLink && closed.open === "false", closed);
+      check("merged-outline-retires-the-beats-cabinet", !closed.panels.includes("beats") && closed.panels.includes("outline"), closed);
+      await click(client, '.bob-cabinet-head[data-cabinet-head-kind="outline"] .bob-cabinet-toggle');
+      const open = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(outlineState);
+        return state?.rows?.length >= 3 ? state : null;
+      }, "the merged Outline rows");
+      check("merged-outline-lists-sections-compactly", ["matched:s:intro", "matched:s:memory", "matched:s:runs"]
+        .every((row) => open.rows.includes(row)) && open.beats.length === 0 && /^\d+\/\d+ [▸✓]$/.test(open.memoryCount), open);
+      await click(client, '[data-beats-key="outline:s:memory:toggle"]');
+      const expanded = await waitForNodeAsync(async () => {
+        const state = await client.evaluate(outlineState);
+        return state?.beats?.length ? state : null;
+      }, "Memory's beats under its section");
+      for (const theme of ["light", "dark"]) {
+        await shared.setTheme(client, theme);
+        report.screenshots.push(await shared.capture(client, outDir, "merged-outline-" + theme, 1440, theme, "Merged Outline with Memory's beats"));
+      }
+      await shared.setTheme(client, "light");
+      const target = expanded.beats.map((row) => row.split(":")).find(([, status]) => status === "to_write")?.[0];
+      check("merged-outline-has-a-beat-to-place", Boolean(target), expanded);
+      await click(client, `[data-beats-key="beat:${target}:placed"]`);
+      await waitForFields(vaultDir, { [target]: { status: "placed" } }, "a beat placed from the merged Outline");
+      await waitForNodeAsync(async () => client.evaluate(
+        `Boolean(app.workspace.activeLeaf.view.containerEl.querySelector('.bob-outline-merged [data-beats-key="notice:undo"]'))`,
+      ), "Undo under the merged Outline");
+      await click(client, '.bob-outline-merged [data-beats-key="notice:undo"]');
+      await waitForFields(vaultDir, { [target]: { status: "to_write" } }, "Undo from the merged Outline");
+      check("merged-outline-places-and-undoes-a-beat", readField(vaultDir, target, "status") === "to_write", { target });
+      await click(client, '.bob-cabinet-head[data-cabinet-head-kind="outline"] .bob-cabinet-toggle');
+    }
+
     const finalPlanRun = runBob(bob, ["prose", "cues", "post", "-f", "json"], vaultDir, profileDir);
     report.bobRuns.push(finalPlanRun);
     const finalPlan = finalPlanRun.report;

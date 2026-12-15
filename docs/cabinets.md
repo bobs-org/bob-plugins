@@ -30,7 +30,7 @@ uses `--` as its rest keycap.
 | Notebooks | Notebooks | content | Area and Project cards |
 | Albums | Albums | content | Area and Project cards |
 | Prose | Prose | content | Area, Project, and Prose cards |
-| Beats | Beats | content | Prose cards whose note an album feeds |
+| Beats | Beats | content | Prose cards whose note an album feeds, on a bob without `prose_align_v1` |
 | Chapters | Chapters | content | Ref Card on a book reference |
 | Tracks | Tracks | content | Track Card |
 | Snapshots | Snapshots | content | Prose cards with saved versions |
@@ -128,7 +128,12 @@ cabinets:
 
 A Beats header reads `5 of 71 placed`, or `No beats in this draft yet`. It
 adds `⚠ to fix +N` when bob reports problems, which never opens the cabinet.
-**Open sheet** opens the [Beats sheet](beats-sheet.md).
+**Open sheet** opens the [Beats sheet](beats-sheet.md). When bob reports
+`prose_align_v1`, Beats does not mount: its rows open under their sections in
+the [merged Outline](prose-card.md#merged-outline), whose header carries the
+count and the problems. There, a `beats` rule (for example
+`cabinets.prose.beats: open`) opens Outline when Outline has no rule of its
+own, and a Beats threshold counts the draft's beats.
 
 Snapshots appears only when Bob Prose's cached plan has saved history. Its
 closed header gives the newest version, its age, and any live word drift. The
@@ -359,8 +364,8 @@ in an inline `＋ Add summary` ghost; when any child lacks one the header
 carries `⚠ no summary +N` (`summary-missing:N`), which never opens the
 cabinet. Beats is a derived cabinet too: it paints the beat plan in the cached
 album report, stands in for no callout, and hides nothing. It mounts only on
-the prose note a ready album binding names, and repaints when that plan
-changes. See [Prose Card](prose-card.md#beats-the-album-behind-a-post). Links is a derived cabinet with no stored callout: it lists
+the prose note a ready album binding names, only while bob lacks
+`prose_align_v1`, and repaints when that plan changes. See [Prose Card](prose-card.md#beats-the-album-behind-a-post). Links is a derived cabinet with no stored callout: it lists
 same-album record links from the shared index and stands in for no callout,
 so it has no Sync action and no section to hide. Warm hosts with no visible,
 hidden, or broken rows mount nothing; hidden-only and broken-only results

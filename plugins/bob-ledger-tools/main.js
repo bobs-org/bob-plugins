@@ -118086,6 +118086,22 @@ function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
   return null;
 }
 
+// The rule that names this cabinet itself, for this card type or for `all`
+// types, ignoring `all` cabinet wildcards. Null when the config names none.
+// The merged Outline uses it to let a Beats rule stand in for Outline's own.
+function propertyCardCabinetConfiguredOwnRule(species, kind, options = {}) {
+  try {
+    const type = propertyCardCabinetDefaultsNormalizeType(typeof species === "string" ? species : "");
+    const cabinet = propertyCardCabinetDefaultsNormalizeKind(typeof kind === "string" ? kind : "");
+    if (!cabinet || cabinet === "all") return null;
+    const rules = loadPropertyCardCabinetDefaults(options)?.rules || {};
+    for (const row of [type && type !== "all" ? rules[type] : null, rules.all]) {
+      if (row && Object.prototype.hasOwnProperty.call(row, cabinet)) return row[cabinet];
+    }
+  } catch (_) {}
+  return null;
+}
+
 function propertyCardCabinetConfiguredOpen(species, kind, options = {}) {
   const rule = propertyCardCabinetConfiguredRule(species, kind, options);
   if (rule?.type === "fixed") return rule.open === true;
@@ -139231,6 +139247,17 @@ function proseNoteCardBeatsNode(doc, pill, onOpen) {
   return node;
 }
 
+// `⚠ held` or `updating…` in the Outline head's trail: a quiet stamp with its
+// reason in the tooltip.
+function proseNoteCardOutlineStampEl(doc, stamp) {
+  if (!stamp || !stamp.text) return null;
+  const node = proseNoteCardDomEl(doc, "span", "bob-outline-stamp");
+  node.setAttribute("data-outline-stamp", stamp.text === "⚠ held" ? "held" : "updating");
+  if (stamp.title) node.setAttribute("title", stamp.title);
+  proseNoteCardDomText(doc, node, stamp.text);
+  return node;
+}
+
 // Returns a card root with an empty measures slot and outline shell. The
 // Bob Prose seam fills those regions later without replacing the title page.
 function proseNoteCardBuildEl(doc, model, options = {}) {
@@ -139290,14 +139317,22 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     // The album that feeds this note, linked from the Outline head's trail.
     const albumLink = typeof proseNoteCardAlbumLinkEl === "function"
       ? proseNoteCardAlbumLinkEl(doc, options.album, options) : null;
+    // A merged Outline says what it holds while closed; a held binding or a
+    // join still settling says so beside the album link, never as zeros.
+    const merged = options.merged || null;
+    const stamp = proseNoteCardOutlineStampEl(doc, merged?.updating
+      ? { text: "updating…", title: "The post changed since bob last read it; these rows settle after the next save." }
+      : options.held || null);
     const fold = typeof propertyCardBuildFoldRow === "function"
       ? propertyCardBuildFoldRow(doc, {
         kind: PROSE_NOTE_CARD_HOST_KIND,
         path: model.path,
         noun: "Outline",
+        summary: merged?.summary || "",
+        attention: merged && typeof beatsAttentionChip === "function" ? beatsAttentionChip(merged.plan) : null,
         open: options.expanded === true,
         keyLive: options.keyLive === true,
-        extras: albumLink ? [albumLink] : [],
+        extras: [albumLink, stamp].filter(Boolean),
         tooltip: "Toggle the Prose outline (--)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })
@@ -139491,10 +139526,15 @@ class BobLedgerToolsProseNoteCardMixin {
       ? propertyCardFoldRestamp(propertyCardFoldChoiceFromStored(stored), "")
       : propertyCardFoldChoiceFromStored(stored);
     if (key && choice && choice !== stored) this.proseNoteCardExpandedMap().set(key, choice);
+    if (choice && typeof choice.open === "boolean") return choice.open;
+    // Beats folds into a merged Outline, so its config rule opens Outline.
+    const plan = key ? proseOutlineMergedPlan(this, key) : null;
     return propertyCardFoldResolve({
       choice,
       problems: "",
-      foldDefault: propertyCardCabinetDefaultOpen("outline", { species: "prose" }),
+      foldDefault: plan
+        ? proseOutlineMergedDefaultOpen(plan)
+        : propertyCardCabinetDefaultOpen("outline", { species: "prose" }),
     });
   }
 
@@ -139502,6 +139542,9 @@ class BobLedgerToolsProseNoteCardMixin {
     const key = proseNoteCardPath(path);
     if (!key) return false;
     this.proseNoteCardExpandedMap().set(key, propertyCardFoldChoice(expanded === true, ""));
+    try {
+      if (proseOutlineMergedActive(this, key)) proseOutlineMergedOnOpenChange(key, expanded === true);
+    } catch (_) {}
     this.scheduleProseNoteCardRefresh();
     return true;
   }
@@ -139635,13 +139678,17 @@ class BobLedgerToolsProseNoteCardMixin {
     const api = this.proseNoteCardEnsureApiSubscription();
     const snapshot = this.proseNoteCardSnapshot(sourcePath);
     const plan = beatsPlanForNote(this, sourcePath);
+    const snapshotPending = Boolean(api && !snapshot && !this.proseNoteCardSnapshotSettled?.has?.(sourcePath));
+    const merged = proseOutlineMergedModel(this, sourcePath, snapshot, { pending: snapshotPending });
     return {
       expanded: this.proseNoteCardIsExpanded(sourcePath),
       keyLive: propertyCardFoldKeyLive(this, surface),
       numberingCommandAvailable: this.proseNoteCardNumberingCommandAvailable(),
       proseApiAvailable: Boolean(api),
       snapshot,
-      snapshotPending: Boolean(api && !snapshot && !this.proseNoteCardSnapshotSettled?.has?.(sourcePath)),
+      snapshotPending,
+      merged,
+      held: merged ? null : proseOutlineMergedHeld(this, sourcePath),
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
@@ -139672,6 +139719,8 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.snapshot || null,
         options?.beats || null,
         options?.album || null,
+        options?.merged?.signature || "",
+        options?.held || null,
       ]);
     } catch (_) { return ""; }
   }
@@ -139689,6 +139738,11 @@ class BobLedgerToolsProseNoteCardMixin {
         onToggleOutline: options.onToggleOutline,
         onJumpSection: options.onJumpSection,
         onJumpFinding: options.onJumpFinding,
+        paintMerged: options.merged
+          ? (outline, findings) => proseOutlineMergedPaint(this, model.path, outline, options.merged, {
+            findings, onJumpFinding: options.onJumpFinding,
+          })
+          : null,
       });
     } catch (_) {}
     try { this.proseNoteCardAppendFoot(card, model.path, model, doc, footSpec, options); } catch (_) {}
@@ -140307,13 +140361,15 @@ function proseNoteCardReadingLabel(words) {
 function proseNoteCardHeadingTitle(line) {
   const match = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(String(line || ""));
   if (!match) return "";
-  return match[1].replace(/^\d{1,3}(?:\.\d{1,3})*\.?\s+/, "").trim();
+  return beatsStripSectionNumber(match[1]).rest.trim();
 }
 
+// A buffer line is a section's heading when their words agree, as bob pairs
+// them: section numbers, markup, emoji, punctuation, and case never count,
+// and `## 3 Things` keeps its "3".
 function proseNoteCardHeadingMatches(line, title) {
-  const heading = proseNoteCardHeadingTitle(line).replace(/\s+/g, " ").toLocaleLowerCase();
-  const wanted = String(title || "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
-  return Boolean(heading && wanted && heading.includes(wanted));
+  const heading = beatsHeadingWords(proseNoteCardHeadingTitle(line));
+  return Boolean(heading && heading === beatsHeadingWords(title));
 }
 
 function proseNoteCardSectionLine(section, index, sourceText, headings) {
@@ -140457,12 +140513,22 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
     outlineNode.textContent = "";
     if (options.expanded === true) outlineNode.removeAttribute?.("hidden");
     else outlineNode.setAttribute("hidden", "");
+    // A merged Outline (249pb) paints its own rows from bob's report, so it
+    // shows even while Bob Prose is still reading or has declined the note.
+    const paintMerged = options.expanded === true && typeof options.paintMerged === "function"
+      ? (findings) => {
+        outlineNode.setAttribute("data-state", "ready");
+        outlineNode.setAttribute("data-outline-merged", "true");
+        return options.paintMerged(outlineNode, findings) !== false;
+      }
+      : null;
 
     if (!snapshot) {
       const state = options.pending === true ? "waiting" : "none";
       row.setAttribute("data-state", state);
       measures.setAttribute("data-state", state);
       outlineNode.setAttribute("data-state", state);
+      if (paintMerged) return paintMerged([]);
       if (options.expanded === true) {
         const message = options.proseApiAvailable === false
           ? "Outline needs Bob Prose."
@@ -140484,6 +140550,7 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
       row.setAttribute("data-state", "ready");
       measures.setAttribute("data-state", "ready");
       outlineNode.setAttribute("data-state", failed ? "failed" : "ready");
+      if (paintMerged) return paintMerged(findings);
       if (options.expanded === true && findings.length === 0) {
         proseNoteCardAppendOutlineEmpty(doc, outlineNode, failed
           ? "Bob Prose couldn't read this note."
@@ -140528,6 +140595,7 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
     row.setAttribute("data-state", state);
     measures.setAttribute("data-state", state);
     outlineNode.setAttribute("data-state", state);
+    if (paintMerged) return paintMerged(findings);
 
     if (sections && options.expanded === true) {
       const stubIndices = leafStubs;
@@ -140575,6 +140643,674 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
   } catch (_) {
     return false;
   }
+}
+// ---- src/249pa-plugin-prose-outline-merged-model.js ----
+// Merged Outline model (bob-cli-y7 merged-outline). When bob advertises
+// `prose_align_v1` and a ready album feeds the note, the Prose Card's Outline
+// joins two caches into one list in document order:
+//
+// - Bob Prose's live outline snapshot: the open buffer's headings, words,
+//   summaries, and lines.
+// - bob's album report for the saved file: sections, `unmatched_headings`,
+//   `insert_line`, and beat counts.
+//
+// The join pairs a heading with a section by heading words
+// (`beatsHeadingWords`, which match bob's byte for byte). Line numbers are only
+// used to order rows, never to say which section a heading is. Nothing here
+// spawns bob, reads the vault, or writes. Without the capability or a ready
+// binding there is no model, and the card keeps today's layout exactly.
+const PROSE_OUTLINE_MERGED_CAPABILITY = "prose_align_v1";
+// The last live outline whose join agreed with bob's report, by note path.
+const proseOutlineMergedSources = new Map();
+
+function proseOutlineMergedCapable(report) {
+  const capabilities = Array.isArray(report?.capabilities) ? report.capabilities : [];
+  return capabilities.includes(PROSE_OUTLINE_MERGED_CAPABILITY) && capabilities.includes(BEATS_CAPABILITY);
+}
+
+// The decoded plan a merged Outline paints from, or null for today's layout.
+function proseOutlineMergedPlan(plugin, path) {
+  if (!proseOutlineMergedCapable(plugin?.albumReport)) return null;
+  return beatsPlanForNote(plugin, proseNoteCardPath(path));
+}
+
+function proseOutlineMergedActive(plugin, path) {
+  return proseOutlineMergedPlan(plugin, path) !== null;
+}
+
+// `{ text, title }` when a capable bob holds the binding that names this note,
+// else null. A held binding never shows its beats, so it never shows zeros.
+function proseOutlineMergedHeld(plugin, path) {
+  const report = plugin?.albumReport;
+  const key = proseNoteCardPath(path);
+  if (!key || !proseOutlineMergedCapable(report) || beatsPlanForNote(plugin, key)) return null;
+  const titles = [];
+  for (const album of Array.isArray(report.albums) ? report.albums : []) {
+    const prose = album?.prose;
+    if (!beatsObject(prose) || prose.state !== "held" || typeof prose.note !== "string") continue;
+    if (albumReportPath(prose.note) === key) titles.push(beatsText(album.title) || String(album.stem || ""));
+  }
+  if (!titles.length) return null;
+  const named = titles.map((title) => `“${title}”`).join(" and ");
+  return {
+    text: "⚠ held",
+    title: `Bob can't use the binding from ${named} yet, so this Outline shows no beats. Run bob albums check for the reason.`,
+  };
+}
+
+// One heading, from the live snapshot or the report. `line` is 1-based.
+function proseOutlineMergedEntry(spec) {
+  return {
+    index: spec.index ?? -1,
+    source: spec.source || null,
+    title: spec.title || "",
+    words: spec.words ?? beatsHeadingWords(spec.title),
+    number: spec.number || "",
+    line: beatsPositive(spec.line),
+    depth: Number.isInteger(spec.depth) && spec.depth > 0 ? spec.depth : 1,
+    wordCount: typeof spec.wordCount === "number" && Number.isFinite(spec.wordCount) ? spec.wordCount : null,
+    stub: spec.stub === true,
+    summary: spec.summary || "",
+  };
+}
+
+// The open buffer's headings from Bob Prose, or null when it has none to give.
+function proseOutlineMergedLiveSource(snapshot) {
+  if (!snapshot || snapshot.status !== "ready" || !beatsObject(snapshot.outline)) return null;
+  const outline = snapshot.outline;
+  if (!Array.isArray(outline.sections)) return null;
+  const numbering = snapshot.numbering === true || (snapshot.numbering == null && outline.numbering === true);
+  const stubs = proseNoteCardLeafStubIndices(outline.sections);
+  const entries = [];
+  outline.sections.forEach((section, index) => {
+    if (!beatsObject(section)) return;
+    entries.push(proseOutlineMergedEntry({
+      index,
+      source: section,
+      title: typeof section.title === "string" ? section.title : "",
+      number: numbering && typeof section.number === "string" ? section.number : "",
+      line: section.line,
+      depth: section.depth,
+      wordCount: section.words,
+      stub: stubs.has(index),
+      summary: proseNoteCardSectionSummary(section),
+    }));
+  });
+  const preamble = beatsObject(outline.preamble) ? outline.preamble : null;
+  return {
+    live: true,
+    entries,
+    preamble: preamble ? {
+      line: beatsPositive(preamble.line),
+      words: typeof preamble.words === "number" && Number.isFinite(preamble.words) ? preamble.words : null,
+    } : null,
+  };
+}
+
+// The saved file's headings, from bob's report alone: matched sections and
+// unmatched headings by line. Used before Bob Prose has read the buffer, and
+// while the buffer and the report disagree. No word counts.
+function proseOutlineMergedReportSource(plan) {
+  const entries = [];
+  const lines = new Set();
+  const add = (text, line, depth) => {
+    if (!line || lines.has(line)) return;
+    lines.add(line);
+    const split = beatsStripSectionNumber(String(text || ""));
+    entries.push(proseOutlineMergedEntry({
+      title: beatsText(split.rest) || beatsText(text),
+      words: beatsHeadingWords(text),
+      number: split.token || "",
+      line,
+      depth: depth + 1,
+    }));
+  };
+  for (const section of plan.sections) {
+    if (section.heading?.state === "matched") add(section.heading.text, section.heading.line, section.depth);
+  }
+  for (const row of plan.unmatched) add(row.text, row.line, row.depth ?? 0);
+  entries.sort((a, b) => a.line - b.line);
+  const preamble = plan.sections.find((section) => section.heading?.state === "preamble");
+  return {
+    live: false,
+    entries,
+    preamble: preamble?.heading?.line ? { line: preamble.heading.line, words: null } : null,
+  };
+}
+
+function proseOutlineMergedRollup(sections, at) {
+  const own = sections[at];
+  let placed = 0;
+  let active = 0;
+  for (let next = at + 1; next < sections.length && sections[next].depth > own.depth; next += 1) {
+    placed += sections[next].placed;
+    active += sections[next].active;
+  }
+  return active > 0 ? { placed, active } : null;
+}
+
+// The heading a missing section would get: the level its matched siblings
+// use (else its parent's plus one), and its label without the icon. Bob
+// Prose numbers it on the next format, so the skeleton carries no number.
+function proseOutlineMergedSkeleton(sections, at) {
+  const section = sections[at];
+  const words = String(section.name || "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  if (!words) return "";
+  let level = null;
+  for (const other of sections) {
+    if (other !== section && other.depth === section.depth && other.heading?.level) {
+      level = other.heading.level;
+      break;
+    }
+  }
+  if (!level) {
+    for (let back = at - 1; back >= 0; back -= 1) {
+      if (sections[back].depth >= section.depth) continue;
+      if (sections[back].heading?.level) level = sections[back].heading.level + 1;
+      break;
+    }
+  }
+  level = Math.min(6, level || section.depth + 2);
+  return `${"#".repeat(level)} ${words}`;
+}
+
+function proseOutlineMergedMeasure(entry) {
+  if (!entry) return "";
+  return entry.stub ? "to write" : proseNoteCardWordLabel(entry.wordCount);
+}
+
+function proseOutlineMergedSectionRow(sections, at, kind, depth) {
+  const section = sections[at];
+  return {
+    key: `s:${section.value}`,
+    kind,
+    value: section.value,
+    depth,
+    section,
+    counts: { placed: section.placed, active: section.active },
+    rollup: section.active === 0 ? proseOutlineMergedRollup(sections, at) : null,
+  };
+}
+
+// Pairs headings with sections and lays the rows out in document order:
+// `{ rows, stale, sections }`. `stale` means the buffer and bob's report
+// disagree, which a save and the next report settle.
+function proseOutlineMergedJoin(plan, source) {
+  const sections = plan.sections;
+  const entries = source.entries;
+  const owner = entries.map(() => -1);
+  const entryOf = new Map();
+  const lostTo = new Map();
+  const unpaired = [];
+  let stale = false;
+  sections.forEach((section, at) => {
+    if (section.heading?.state !== "matched") return;
+    const words = beatsHeadingWords(section.heading.text);
+    let lost = -1;
+    for (let index = 0; index < entries.length; index += 1) {
+      if (entries[index].words !== words) continue;
+      if (owner[index] < 0) {
+        owner[index] = at;
+        entryOf.set(at, index);
+        return;
+      }
+      if (lost < 0) lost = index;
+    }
+    if (lost >= 0) lostTo.set(at, lost);
+    else {
+      // The saved note has this heading and the buffer does not.
+      stale = true;
+      unpaired.push(at);
+    }
+  });
+  const unmatched = new Map();
+  for (const row of plan.unmatched) if (!unmatched.has(row.words)) unmatched.set(row.words, row);
+  const held = new Set(entries.filter((_, index) => owner[index] >= 0).map((entry) => entry.words));
+  if (source.live) {
+    for (const words of unmatched.keys()) {
+      if (!entries.some((entry) => entry.words === words)) stale = true;
+    }
+  }
+
+  const before = new Map();
+  const after = new Map();
+  const tail = [];
+  sections.forEach((section, at) => {
+    if (section.heading?.state !== "missing") return;
+    const insert = section.heading.insertLine;
+    const anchor = insert
+      ? sections.findIndex((other) => other.heading?.state === "matched" && other.heading.line === insert)
+      : -1;
+    const index = anchor >= 0 ? entryOf.get(anchor) : undefined;
+    if (index === undefined) tail.push(at);
+    else before.set(index, [...(before.get(index) || []), at]);
+  });
+  for (const [at, index] of lostTo) after.set(index, [...(after.get(index) || []), at]);
+
+  const rows = [];
+  const preambleAt = sections.findIndex((section) => section.heading?.state === "preamble");
+  if (preambleAt >= 0 || (source.preamble?.words || 0) > 0) {
+    const row = preambleAt >= 0
+      ? proseOutlineMergedSectionRow(sections, preambleAt, "preamble", 1)
+      : { key: "preamble", kind: "preamble", value: null, depth: 1, section: null, counts: null, rollup: null };
+    rows.push({
+      ...row,
+      title: "¶ Intro",
+      line: source.preamble?.line || (preambleAt >= 0 ? sections[preambleAt].heading.line : null),
+      words: null,
+      measure: source.preamble ? proseNoteCardWordLabel(source.preamble.words) : "",
+    });
+  }
+  const albumOnly = (at) => {
+    const section = sections[at];
+    const anchor = sections.findIndex((other) => other.heading?.state === "matched"
+      && other.heading.line === section.heading.insertLine);
+    const anchorEntry = anchor >= 0 ? entries[entryOf.get(anchor)] : null;
+    return {
+      ...proseOutlineMergedSectionRow(sections, at, "album-only", section.depth + 1),
+      title: section.name,
+      line: anchorEntry?.line || null,
+      words: anchorEntry?.words ?? null,
+      measure: "",
+      skeleton: proseOutlineMergedSkeleton(sections, at),
+    };
+  };
+  entries.forEach((entry, index) => {
+    for (const at of before.get(index) || []) rows.push(albumOnly(at));
+    const base = { title: entry.title, number: entry.number, summary: entry.summary, line: entry.line,
+      words: entry.words, measure: proseOutlineMergedMeasure(entry), entry };
+    if (owner[index] >= 0) {
+      rows.push({ ...proseOutlineMergedSectionRow(sections, owner[index], "matched", entry.depth), ...base });
+    } else if (held.has(entry.words)) {
+      rows.push({ key: `d:${entry.line || index}`, kind: "duplicate", value: null, depth: entry.depth,
+        section: null, counts: null, rollup: null, ...base });
+    } else {
+      const known = unmatched.get(entry.words) || null;
+      if (source.live && !known) stale = true;
+      rows.push({ key: `h:${entry.line || index}`, kind: "post-only", value: null, depth: entry.depth,
+        section: null, counts: null, rollup: null, align: known ? { action: known.action, item: known.item } : null,
+        ...base });
+    }
+    for (const at of after.get(index) || []) {
+      rows.push({
+        ...proseOutlineMergedSectionRow(sections, at, "ambiguous", entry.depth),
+        title: sections[at].name, line: entry.line, words: entry.words, measure: "",
+      });
+    }
+  });
+  for (const at of [...tail, ...unpaired]) rows.push(albumOnly(at));
+  if (plan.unsectioned.length) {
+    rows.push({
+      key: "unsectioned", kind: "unsectioned", value: BEATS_UNSECTIONED, depth: 1, title: "No section",
+      section: beatsUnsectionedSection(plan), counts: { placed: 0, active: plan.unsectioned.length },
+      rollup: null, line: null, words: null, measure: "",
+    });
+  }
+  return { rows, stale, sections: entries.length };
+}
+
+function proseOutlineMergedSignature(plan, join, flags) {
+  const rows = join.rows.map((row) => [
+    row.key, row.kind, row.depth, row.number || "", row.title, row.summary || "", row.line,
+    row.measure || "", row.counts ? `${row.counts.placed}/${row.counts.active}` : "",
+    row.rollup ? `${row.rollup.placed}/${row.rollup.active}` : "", row.skeleton || "",
+  ]);
+  return beatsDigest(JSON.stringify([plan.digest, flags, rows]));
+}
+
+// The merged Outline for one note, or null for today's layout. `snapshot` is
+// Bob Prose's; `pending` says one is still on its way.
+function proseOutlineMergedModel(plugin, path, snapshot, options = {}) {
+  try {
+    const key = proseNoteCardPath(path);
+    const plan = proseOutlineMergedPlan(plugin, key);
+    if (!plan) return null;
+    const live = proseOutlineMergedLiveSource(snapshot);
+    let join = live ? proseOutlineMergedJoin(plan, live) : null;
+    let stale = Boolean(join?.stale);
+    if (join && !stale) proseOutlineMergedSources.set(key, live);
+    if (stale) {
+      // Keep the last usable rows: the last buffer bob agreed with, against
+      // today's plan, else the saved file's own headings.
+      const last = proseOutlineMergedSources.get(key);
+      const again = last ? proseOutlineMergedJoin(plan, last) : null;
+      join = again && !again.stale ? again : proseOutlineMergedJoin(plan, proseOutlineMergedReportSource(plan));
+    }
+    if (!join) join = proseOutlineMergedJoin(plan, proseOutlineMergedReportSource(plan));
+    const updating = stale || (!live && options.pending === true);
+    const count = join.sections;
+    const parts = [];
+    if (count > 0) parts.push(`${count} ${count === 1 ? "section" : "sections"}`);
+    parts.push(beatsProgressText(plan));
+    return {
+      path: key,
+      plan,
+      rows: join.rows,
+      live: Boolean(live),
+      stale,
+      updating,
+      sections: count,
+      summary: parts.join(" · "),
+      pending: plan.align?.pending || 0,
+      signature: proseOutlineMergedSignature(plan, join, [Boolean(live), stale, updating]),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+// The Outline's first-paint rule on a merged card. Beats folds into Outline,
+// so a Beats rule (`cabinets.prose.beats`, `cabinets.all.beats`) applies to
+// Outline whenever Outline has no rule of its own.
+function proseOutlineMergedDefaultOpen(plan, options = {}) {
+  try {
+    const own = propertyCardCabinetConfiguredOwnRule("prose", "outline", options);
+    const beats = own ? null : propertyCardCabinetConfiguredOwnRule("prose", "beats", options);
+    if (!own && beats) {
+      if (beats.type === "fixed") return beats.open === true;
+      if (beats.type === "upTo") return Number.isInteger(plan?.active) && plan.active >= 1 && plan.active <= beats.max;
+    }
+  } catch (_) {}
+  return propertyCardCabinetDefaultOpen("outline", { ...options, species: "prose" });
+}
+
+function proseOutlineMergedResetForTests() {
+  proseOutlineMergedSources.clear();
+  return true;
+}
+// ---- src/249pb-plugin-prose-outline-merged-dom.js ----
+// Merged Outline painter (bob-cli-y7 merged-outline). One line per section in
+// document order, each with its state in words, its beat count, and on demand
+// the Beats cabinet's own rows (241tm) with their guarded writes and Undo. The
+// rows share the Beats cabinet's session state, so the Beats sheet, the pill,
+// and this Outline show the same pending status. Note text enters as text.
+const PROSE_OUTLINE_MERGED_BADGES = Object.freeze({
+  "post-only": Object.freeze({
+    text: "not in album",
+    title: "The album has no section for this heading. Align can add one.",
+  }),
+  "album-only": Object.freeze({
+    text: "no heading yet",
+    title: "The album plans this section, but the post has no heading for it yet.",
+  }),
+  duplicate: Object.freeze({
+    text: "⚠ needs matching",
+    title: "Another heading reads the same, and bob gives the section to the first one. Reword one of them.",
+  }),
+  ambiguous: Object.freeze({
+    text: "⚠ needs matching",
+    title: "Another section already claims this heading, so its beats stay here. Reword one label.",
+  }),
+});
+
+function proseOutlineMergedState(path) {
+  const state = cabinetBeatsState(path);
+  if (!(state.outlineExpanded instanceof Set)) state.outlineExpanded = new Set();
+  return state;
+}
+
+// Opening or closing Outline starts the compact view again: every row is one
+// line, and only the caret's row carries the accent.
+function proseOutlineMergedOnOpenChange(path, open) {
+  const state = proseOutlineMergedState(proseNoteCardPath(path));
+  state.outlineExpanded = new Set();
+  state.outlineFinished = null;
+  state.allAttention = false;
+  if (open !== true) {
+    state.focusKey = "";
+    state.refusal = null;
+    if (!state.busy) state.notice = null;
+  }
+}
+
+// The row the caret is in: the last row whose heading is at or above it.
+function proseOutlineMergedHere(rows, caretLine) {
+  if (!Number.isInteger(caretLine) || caretLine < 0) return null;
+  let here = null;
+  for (const row of rows) {
+    if (row.kind === "album-only" || row.kind === "unsectioned" || !row.line) continue;
+    if (row.kind === "preamble") {
+      here = row.key;
+      continue;
+    }
+    if (row.line - 1 <= caretLine) here = row.key;
+  }
+  return here;
+}
+
+function proseOutlineMergedCaret(plugin, path) {
+  try {
+    const cursor = proseNoteCardFindView(plugin, path)?.editor?.getCursor?.();
+    return Number.isInteger(cursor?.line) ? cursor.line : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Where a row's heading is in the open buffer (0-based), found by words near
+// the line Bob Prose saw it on; album-only rows use the heading they go before.
+function proseOutlineMergedJumpLine(row, lines) {
+  if (row.kind === "preamble") return row.line && row.line <= lines.length ? row.line - 1 : null;
+  if (row.kind === "album-only" && !row.line) return lines.length ? lines.length - 1 : null;
+  if (!row.line) return null;
+  const want = row.line - 1;
+  let best = null;
+  for (const heading of beatsBufferHeadings(lines)) {
+    if (heading.words !== row.words) continue;
+    if (best === null || Math.abs(heading.line - want) < Math.abs(best - want)) best = heading.line;
+  }
+  if (best !== null) return best;
+  return want < lines.length ? want : null;
+}
+
+function proseOutlineMergedJump(plugin, path, row) {
+  try {
+    const pane = proseNoteCardFindView(plugin, path);
+    if (!pane) return false;
+    const line = proseOutlineMergedJumpLine(row, pane.editor.getValue().split(/\r?\n/));
+    return line === null ? false : proseNoteCardSetEditorLine(pane, line);
+  } catch (_) {
+    return false;
+  }
+}
+
+async function proseOutlineMergedCopy(text) {
+  try {
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null;
+    if (!clipboard || typeof clipboard.writeText !== "function") return false;
+    await clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function proseOutlineMergedCountText(row, open, finished) {
+  const counts = row.counts;
+  if (!counts || counts.active === 0) return "";
+  const text = row.kind === "unsectioned" ? String(counts.active) : `${counts.placed}/${counts.active}`;
+  return `${text} ${open ? "▾" : finished ? "✓" : "▸"}`;
+}
+
+// The jump link: the outline row Ctrl+L hints, as before the merge.
+function proseOutlineMergedLink(doc, row, ui) {
+  const jumpable = Boolean(row.line || row.kind === "album-only");
+  const link = doc.createElement(jumpable ? "a" : "span");
+  link.setAttribute("class", "bob-prose-note-card-outline-row");
+  if (row.number) proseNoteCardCreateText(doc, link, "span", "bob-prose-note-card-outline-number", row.number);
+  proseNoteCardCreateText(doc, link, "span", "bob-prose-note-card-outline-title", row.title || "");
+  if (row.summary) {
+    const dek = proseNoteCardCreateText(doc, link, "span", "bob-prose-note-card-outline-summary", row.summary);
+    dek.setAttribute("title", row.summary);
+  }
+  if (row.measure) proseNoteCardCreateText(doc, link, "span", "bob-prose-note-card-outline-measure", row.measure);
+  if (jumpable) {
+    const where = row.kind === "album-only" ? "Jump to where" : "Jump to";
+    link.setAttribute("aria-label", `${where} ${row.number ? `${row.number} ` : ""}${row.title || "section"}`);
+    link.setAttribute("data-beats-key", `outline:${row.key}:jump`);
+    proseNoteCardBindJump(link, () => ui.onJump?.(row));
+  }
+  return link;
+}
+
+function proseOutlineMergedEntryEl(doc, row, ui) {
+  const value = row.section ? row.section.value : null;
+  const beats = row.section && Array.isArray(row.section.beats) ? row.section.beats : [];
+  const open = beats.length > 0 && ui.expanded.has(value);
+  const finished = row.section?.finished === true;
+  const entry = beatsEl(doc, "div", "bob-outline-entry");
+  entry.setAttribute("data-outline-row", row.kind);
+  entry.setAttribute("data-outline-key", row.key);
+  entry.setAttribute("data-depth", String(Math.min(Math.max(row.depth || 1, 1), 6)));
+  if (row.rollup) entry.setAttribute("data-umbrella", "true");
+  if (finished) entry.setAttribute("data-finished", "true");
+  if (ui.here === row.key) entry.setAttribute("data-here", "true");
+
+  const head = beatsEl(doc, "div", "bob-outline-entry-head");
+  const gutter = beatsEl(doc, "span", "bob-outline-entry-gutter", row.kind === "album-only" ? "◌" : "");
+  gutter.setAttribute("aria-hidden", "true");
+  head.appendChild(gutter);
+  head.appendChild(proseOutlineMergedLink(doc, row, ui));
+  const badge = PROSE_OUTLINE_MERGED_BADGES[row.kind];
+  if (badge) {
+    const node = beatsEl(doc, "span", "bob-outline-entry-badge", badge.text);
+    node.setAttribute("title", badge.title);
+    head.appendChild(node);
+  }
+  if (ui.here === row.key) head.appendChild(beatsEl(doc, "span", "bob-outline-entry-here", "you're here"));
+  if (row.skeleton) {
+    head.appendChild(beatsButton(doc, "bob-beats-link bob-outline-entry-copy", "Copy heading", {
+      key: `outline:${row.key}:copy`,
+      label: `Copy “${row.skeleton}” to paste where the heading goes`,
+      onClick: () => ui.onCopy?.(row),
+    }));
+  }
+  let bodyId = "";
+  if (beats.length) {
+    bodyId = propertyCardFoldNextId();
+    const toggle = beatsButton(doc, "bob-outline-entry-beats", proseOutlineMergedCountText(row, open, finished), {
+      key: `outline:${row.key}:toggle`,
+      label: `${open ? "Hide" : "Show"} beats in ${row.title || "this section"} · ${row.counts.placed} of ${row.counts.active} placed`,
+      onClick: () => ui.onToggle?.(value),
+    });
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.setAttribute("aria-controls", bodyId);
+    head.appendChild(toggle);
+  } else if (row.rollup) {
+    const rollup = beatsEl(doc, "span", "bob-outline-entry-beats is-rollup", `(${row.rollup.placed}/${row.rollup.active})`);
+    rollup.setAttribute("title", `${row.rollup.placed} of ${row.rollup.active} placed in its subsections`);
+    head.appendChild(rollup);
+  } else if (row.kind === "post-only" || row.kind === "duplicate") {
+    const none = beatsEl(doc, "span", "bob-outline-entry-beats is-none", "—");
+    none.setAttribute("title", "No beats: the album has no section for this heading");
+    head.appendChild(none);
+  }
+  entry.appendChild(head);
+  if (beats.length) {
+    const list = beatsEl(doc, "ul", "bob-beats-rows");
+    list.setAttribute("id", bodyId);
+    if (open) for (const beat of beats) list.appendChild(beatsRowFor(doc, beat, ui));
+    else list.setAttribute("hidden", "");
+    entry.appendChild(list);
+  }
+  return entry;
+}
+
+// Parked records live in the Beats sheet; the line says what waits there.
+function proseOutlineMergedParked(doc, plan, ui) {
+  const line = beatsBuildParked(doc, plan);
+  if (!line || typeof ui.onOpenSheet !== "function") return line;
+  const button = beatsButton(doc, "bob-beats-parked bob-outline-parked", "", {
+    key: "outline:parked",
+    label: "Open the parked beats in the Beats sheet",
+    onClick: () => ui.onOpenSheet(),
+  });
+  while (line.firstChild) button.appendChild(line.firstChild);
+  return button;
+}
+
+// Replaces what `container` holds with the merged rows, then the Findings.
+function proseOutlineMergedRender(plugin, path, container, model, extras = {}) {
+  const doc = container?.ownerDocument;
+  const plan = beatsPlanForNote(plugin, path) || model?.plan;
+  if (!doc || !plan || !model) return false;
+  const state = proseOutlineMergedState(path);
+  cabinetBeatsSettleOverlay(state, plan);
+  // Placing a section's last beat folds it to its tick.
+  const finished = new Set(plan.sections.filter((section) => section.finished).map((section) => section.value));
+  if (state.outlineFinished) {
+    for (const value of finished) if (!state.outlineFinished.has(value)) state.outlineExpanded.delete(value);
+  }
+  state.outlineFinished = finished;
+  const focused = cabinetBeatsFocusedKey(container);
+  if (focused) {
+    state.focusKey = focused;
+    state.focusAt = Date.now();
+  }
+  while (container.firstChild) container.removeChild(container.firstChild);
+  const repaint = () => cabinetBeatsRepaint(plugin, path);
+  const ui = {
+    expanded: state.outlineExpanded,
+    overlay: new Map(Array.from(state.overlay, ([stem, entry]) => [stem, entry.status])),
+    busy: state.busy,
+    refusal: state.refusal,
+    notice: state.notice,
+    allAttention: state.allAttention,
+    here: proseOutlineMergedHere(model.rows, proseOutlineMergedCaret(plugin, path)),
+    onToggle: (value) => {
+      if (!state.outlineExpanded.delete(value)) state.outlineExpanded.add(value);
+      repaint();
+    },
+    onJump: (row) => proseOutlineMergedJump(plugin, path, row),
+    onCopy: (row) => {
+      void proseOutlineMergedCopy(row.skeleton).then((ok) => {
+        state.notice = { text: ok ? `Copied “${row.skeleton}”` : "Couldn't copy the heading" };
+        repaint();
+      });
+    },
+    onStatus: (beat, status) => { void cabinetBeatsSetStatus(plugin, path, beat, status); },
+    onOpen: (beat, event) => { void plugin.homeCardOpenPath?.(beat.path, path, event); },
+    onOpenSheet: cabinetBeatsSheetReady(plugin) ? () => plugin.openBeatsSheet({ path }) : null,
+    onMoreAttention: () => {
+      state.allAttention = true;
+      repaint();
+    },
+    onNotice: (key) => {
+      if (key === "stop") state.session?.stopWaiting?.();
+      else void cabinetBeatsUndo(plugin, path);
+    },
+  };
+  const root = beatsEl(doc, "div", "bob-beats bob-outline-merged");
+  root.setAttribute("data-outline-merged", "true");
+  if (model.updating) root.setAttribute("data-updating", "true");
+  if (plan.attention.length) root.appendChild(beatsBuildAttention(doc, plan, ui));
+  const list = beatsEl(doc, "div", "bob-prose-note-card-outline-rows bob-outline-entries");
+  list.setAttribute("data-prose-outline-rows", "true");
+  for (const row of model.rows) list.appendChild(proseOutlineMergedEntryEl(doc, row, ui));
+  if (!model.rows.length) proseNoteCardAppendOutlineEmpty(doc, list, "No sections yet.");
+  root.appendChild(list);
+  const parked = proseOutlineMergedParked(doc, plan, ui);
+  if (parked) root.appendChild(parked);
+  // A refused row may sit in a closed section.
+  const refusalShown = ui.refusal && model.rows.some((row) => row.section
+    && ui.expanded.has(row.section.value) && row.section.beats.some((beat) => beat.stem === ui.refusal.stem));
+  if (ui.refusal && !refusalShown) root.appendChild(beatsBuildRefusal(doc, ui.refusal));
+  if (ui.notice) root.appendChild(beatsBuildNotice(doc, ui));
+  container.appendChild(root);
+  proseNoteCardAppendFindings(doc, container, extras.findings, extras);
+  propertyCardCabinetBindBodyLinks?.(container, path, plugin);
+  if (focused) cabinetBeatsRestoreFocus(container, state);
+  return true;
+}
+
+// Paints the open Outline body and keeps it live: a beat gesture repaints it
+// in place through the Beats cabinet's repaint, without rebuilding the card.
+function proseOutlineMergedPaint(plugin, path, container, model, extras = {}) {
+  const key = proseNoteCardPath(path);
+  if (!container || !model) return false;
+  container.__bobBeatsRender = () => proseOutlineMergedRender(plugin, key, container, model, extras);
+  cabinetBeatsTrackBody(key, container);
+  return proseOutlineMergedRender(plugin, key, container, model, extras);
 }
 // ---- src/249q-plugin-ref-note-card-model.js ----
 // Ref Card identity is local-first: note frontmatter and the opening body H1
@@ -159676,6 +160412,36 @@ function beatsNullableString(value) {
   return value === null || value === undefined || typeof value === "string";
 }
 
+function beatsPositive(value) {
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+// One `unmatched_headings` row: a heading no section claims, in note order.
+// Bad rows are dropped, since this list only informs; it never moves a beat.
+function beatsDecodeUnmatched(raw) {
+  if (!Array.isArray(raw)) return [];
+  const rows = [];
+  for (const row of raw) {
+    if (!beatsObject(row) || !beatsPositive(row.line) || typeof row.text !== "string") continue;
+    rows.push({
+      line: row.line,
+      text: row.text,
+      words: beatsHeadingWords(row.text),
+      level: beatsPositive(row.level),
+      parent: typeof row.parent === "string" && row.parent ? row.parent : null,
+      depth: Number.isInteger(row.depth) && row.depth >= 0 ? row.depth : null,
+      action: typeof row.action === "string" ? row.action : "",
+      item: typeof row.item === "string" && row.item ? row.item : null,
+    });
+  }
+  return rows;
+}
+
+function beatsDecodeAlign(raw) {
+  if (!beatsObject(raw) || !albumJsonCount(raw.pending)) return null;
+  return { pending: raw.pending, orderDrift: raw.order_drift === true };
+}
+
 // Plain display text: wikilinks, links, code, and emphasis keep their words.
 function beatsText(value) {
   if (typeof value !== "string") return "";
@@ -159818,10 +160584,14 @@ function beatsDecodeSection(raw) {
     || !Array.isArray(raw.anchors)) {
     throw new Error("malformed section");
   }
+  // `level` (matched) and `insert_line` (missing) come with `prose_align_v1`;
+  // an older bob leaves them out, and a bad value reads as absent.
   const heading = {
     state: raw.heading.state,
     text: raw.heading.text || "",
     line: raw.heading.line || null,
+    level: beatsPositive(raw.heading.level),
+    insertLine: beatsPositive(raw.heading.insert_line),
   };
   const beats = [];
   for (const anchor of raw.anchors) {
@@ -159888,6 +160658,9 @@ function beatsDecodePlan(album) {
       unsectioned,
       parked,
       attention: raw.attention.map(beatsDecodeNotice),
+      // `prose_align_v1` additions: empty and null from an older bob.
+      unmatched: beatsDecodeUnmatched(raw.unmatched_headings),
+      align: beatsDecodeAlign(raw.align),
       byStem,
       digest: beatsDigest(JSON.stringify([title, raw])),
     });
@@ -160535,6 +161308,8 @@ function beatsBuildPlan(doc, container, plan, ui) {
 // Card of the note it feeds. Derived from the cached album report. Painting
 // never spawns bob and never reads the vault; a status gesture is one guarded
 // `bob records update` envelope for one record. Nothing here touches the note.
+// Where bob reports `prose_align_v1`, the merged Outline (249pa/249pb) paints
+// these rows under its sections instead, and this cabinet does not mount.
 const CABINET_BEATS_KIND = "beats";
 const CABINET_BEATS_FOCUS_MS = 8000;
 const CABINET_BEATS_PRUNE_MS = 5000;
@@ -160671,11 +161446,15 @@ function cabinetBeatsRender(plugin, path, container, view = null) {
 }
 
 // View state changed but the plan did not: repaint every mounted body of this
-// note in place, without rebuilding its card.
+// note in place, without rebuilding its card. A merged Outline body brings
+// its own renderer (`__bobBeatsRender`); every other body is this cabinet's.
 function cabinetBeatsRepaint(plugin, path) {
   let count = 0;
   for (const container of Array.from(cabinetBeatsBodies.get(path)?.keys() || [])) {
-    try { if (cabinetBeatsRender(plugin, path, container)) count += 1; } catch (_) {}
+    try {
+      const render = container.__bobBeatsRender;
+      if (typeof render === "function" ? render() : cabinetBeatsRender(plugin, path, container)) count += 1;
+    } catch (_) {}
   }
   return count;
 }
@@ -160690,7 +161469,10 @@ function cabinetBeatsTrackBody(path, container) {
   for (const [node, at] of Array.from(bodies)) {
     if (node === container || node.isConnected !== false || now - at < CABINET_BEATS_PRUNE_MS) continue;
     // An emptied body is rebuilt by the cabinet kit if its pane comes back.
-    while (node.firstChild) node.removeChild(node.firstChild);
+    // A merged Outline body belongs to its card, which may come back as is.
+    if (typeof node.__bobBeatsRender !== "function") {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
     bodies.delete(node);
   }
   bodies.set(container, now);
@@ -160901,12 +161683,16 @@ function cabinetBeatsSheetReady(plugin) {
   return typeof plugin?.openBeatsSheet === "function";
 }
 
-// The pill opens the Beats sheet. Without one it opens this cabinet.
+// The pill opens the Beats sheet. Without one it opens this cabinet, or the
+// merged Outline that took its place.
 function cabinetBeatsOpen(plugin, path, card) {
   try {
     if (cabinetBeatsSheetReady(plugin)) {
       void plugin.openBeatsSheet({ path });
       return true;
+    }
+    if (proseOutlineMergedActive(plugin, path) && typeof plugin.proseNoteCardSetExpanded === "function") {
+      return plugin.proseNoteCardSetExpanded(path, true) === true;
     }
     const panel = card?.querySelector?.(`.bob-cabinet-panel-${CABINET_BEATS_KIND}`);
     const toggle = panel?.querySelector?.(".bob-cabinet-toggle");
@@ -160924,7 +161710,9 @@ function cabinetBeatsApplies(plugin, context) {
   if (context.species !== "prose") return null;
   const path = propertyCardCabinetPath(context.path);
   const plan = beatsPlanForNote(plugin, path);
-  if (!plan) return null;
+  // A host that paints the merged Outline retires this cabinet: its rows live
+  // under Outline's sections, so the spine is never painted twice.
+  if (!plan || proseOutlineMergedActive(plugin, path)) return null;
   return {
     summary: beatsProgressText(plan),
     count: plan.active,
@@ -278198,6 +278986,33 @@ try {
       cabinetBeatsOnReport,
       cabinetBeatsResetForTests,
       BobLedgerToolsCabinetBeatsMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-prose-outline-merged.js ----
+// Test-facing exports for the merged Outline (bob-cli-y7 merged-outline).
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      PROSE_OUTLINE_MERGED_CAPABILITY,
+      proseOutlineMergedCapable,
+      proseOutlineMergedPlan,
+      proseOutlineMergedActive,
+      proseOutlineMergedHeld,
+      proseOutlineMergedLiveSource,
+      proseOutlineMergedReportSource,
+      proseOutlineMergedJoin,
+      proseOutlineMergedSkeleton,
+      proseOutlineMergedModel,
+      proseOutlineMergedDefaultOpen,
+      proseOutlineMergedOnOpenChange,
+      proseOutlineMergedHere,
+      proseOutlineMergedJumpLine,
+      proseOutlineMergedRender,
+      proseOutlineMergedPaint,
+      proseOutlineMergedResetForTests,
+      proseNoteCardHeadingMatches,
+      propertyCardCabinetConfiguredOwnRule,
     });
   }
 } catch (_) {}

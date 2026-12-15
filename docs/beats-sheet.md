@@ -5,13 +5,16 @@ description: "Keyboard-first sheet for placing, parking, and jumping beats in a 
 
 The Beats sheet is a desktop modal for working the beats behind a bound prose
 note. It paints bob's cached `prose_albums_v1` plan — the same rows as the
-[Beats cabinet](prose-card.md#beats-the-album-behind-a-post) — and writes
+[merged Outline](prose-card.md#merged-outline), or the
+[Beats cabinet](prose-card.md#beats-the-album-behind-a-post) on an older
+bob — and writes
 records through the Record Card's guarded session. It never writes the bound
 post.
 
 Open it with `gb` in Vim normal mode, **Open beats** in the command palette or
-Command Mode, the prose-card pill, the cabinet's **Open sheet** action, or the
-Record Card's managed **order** row. It lands on the caret's section in a bound
+Command Mode, the prose-card pill, the merged Outline's **Parked** line, the
+Beats cabinet's **Open sheet** action, or the Record Card's managed **order**
+row. It lands on the caret's section in a bound
 post, on that beat when a record is active, and on the first to-write beat from
 the album note. Closing restores the caret and scroll, except **Enter**, which
 jumps to the focused section first.
@@ -98,8 +101,9 @@ Or answer for each fold: the same change, another anchor in its section, or
 off until every fold has an answer. Bob writes the anchor and all its folds in
 one guarded batch, so one **Undo** brings them all back. Cancel writes nothing.
 
-The [Beats cabinet](prose-card.md#beats-the-album-behind-a-post) and the
-[Record Card editor](record-card.md#prose-beat-fields) open the same sheet. From
+Beat rows in the [merged Outline](prose-card.md#merged-outline) or the
+[Beats cabinet](prose-card.md#beats-the-album-behind-a-post), and the
+[Record Card editor](record-card.md#prose-beat-fields), open the same sheet. From
 the editor the first button can also read **Move these 3 to Memory too** or
 **Put these 3 under “…” too**.
 

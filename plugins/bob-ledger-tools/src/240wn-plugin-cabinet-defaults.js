@@ -325,6 +325,22 @@ function propertyCardCabinetConfiguredRule(species, kind, options = {}) {
   return null;
 }
 
+// The rule that names this cabinet itself, for this card type or for `all`
+// types, ignoring `all` cabinet wildcards. Null when the config names none.
+// The merged Outline uses it to let a Beats rule stand in for Outline's own.
+function propertyCardCabinetConfiguredOwnRule(species, kind, options = {}) {
+  try {
+    const type = propertyCardCabinetDefaultsNormalizeType(typeof species === "string" ? species : "");
+    const cabinet = propertyCardCabinetDefaultsNormalizeKind(typeof kind === "string" ? kind : "");
+    if (!cabinet || cabinet === "all") return null;
+    const rules = loadPropertyCardCabinetDefaults(options)?.rules || {};
+    for (const row of [type && type !== "all" ? rules[type] : null, rules.all]) {
+      if (row && Object.prototype.hasOwnProperty.call(row, cabinet)) return row[cabinet];
+    }
+  } catch (_) {}
+  return null;
+}
+
 function propertyCardCabinetConfiguredOpen(species, kind, options = {}) {
   const rule = propertyCardCabinetConfiguredRule(species, kind, options);
   if (rule?.type === "fixed") return rule.open === true;

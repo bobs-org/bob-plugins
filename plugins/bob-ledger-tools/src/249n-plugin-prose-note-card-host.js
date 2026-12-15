@@ -174,10 +174,15 @@ class BobLedgerToolsProseNoteCardMixin {
       ? propertyCardFoldRestamp(propertyCardFoldChoiceFromStored(stored), "")
       : propertyCardFoldChoiceFromStored(stored);
     if (key && choice && choice !== stored) this.proseNoteCardExpandedMap().set(key, choice);
+    if (choice && typeof choice.open === "boolean") return choice.open;
+    // Beats folds into a merged Outline, so its config rule opens Outline.
+    const plan = key ? proseOutlineMergedPlan(this, key) : null;
     return propertyCardFoldResolve({
       choice,
       problems: "",
-      foldDefault: propertyCardCabinetDefaultOpen("outline", { species: "prose" }),
+      foldDefault: plan
+        ? proseOutlineMergedDefaultOpen(plan)
+        : propertyCardCabinetDefaultOpen("outline", { species: "prose" }),
     });
   }
 
@@ -185,6 +190,9 @@ class BobLedgerToolsProseNoteCardMixin {
     const key = proseNoteCardPath(path);
     if (!key) return false;
     this.proseNoteCardExpandedMap().set(key, propertyCardFoldChoice(expanded === true, ""));
+    try {
+      if (proseOutlineMergedActive(this, key)) proseOutlineMergedOnOpenChange(key, expanded === true);
+    } catch (_) {}
     this.scheduleProseNoteCardRefresh();
     return true;
   }
@@ -318,13 +326,17 @@ class BobLedgerToolsProseNoteCardMixin {
     const api = this.proseNoteCardEnsureApiSubscription();
     const snapshot = this.proseNoteCardSnapshot(sourcePath);
     const plan = beatsPlanForNote(this, sourcePath);
+    const snapshotPending = Boolean(api && !snapshot && !this.proseNoteCardSnapshotSettled?.has?.(sourcePath));
+    const merged = proseOutlineMergedModel(this, sourcePath, snapshot, { pending: snapshotPending });
     return {
       expanded: this.proseNoteCardIsExpanded(sourcePath),
       keyLive: propertyCardFoldKeyLive(this, surface),
       numberingCommandAvailable: this.proseNoteCardNumberingCommandAvailable(),
       proseApiAvailable: Boolean(api),
       snapshot,
-      snapshotPending: Boolean(api && !snapshot && !this.proseNoteCardSnapshotSettled?.has?.(sourcePath)),
+      snapshotPending,
+      merged,
+      held: merged ? null : proseOutlineMergedHeld(this, sourcePath),
       reducedMotion: propertyCardFootReducedMotion?.() === true,
       onToggleOutline: (next) => this.proseNoteCardSetExpanded(sourcePath, next),
       onToggleNumbering: () => this.proseNoteCardToggleNumbering(),
@@ -355,6 +367,8 @@ class BobLedgerToolsProseNoteCardMixin {
         options?.snapshot || null,
         options?.beats || null,
         options?.album || null,
+        options?.merged?.signature || "",
+        options?.held || null,
       ]);
     } catch (_) { return ""; }
   }
@@ -372,6 +386,11 @@ class BobLedgerToolsProseNoteCardMixin {
         onToggleOutline: options.onToggleOutline,
         onJumpSection: options.onJumpSection,
         onJumpFinding: options.onJumpFinding,
+        paintMerged: options.merged
+          ? (outline, findings) => proseOutlineMergedPaint(this, model.path, outline, options.merged, {
+            findings, onJumpFinding: options.onJumpFinding,
+          })
+          : null,
       });
     } catch (_) {}
     try { this.proseNoteCardAppendFoot(card, model.path, model, doc, footSpec, options); } catch (_) {}

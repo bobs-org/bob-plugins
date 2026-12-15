@@ -2,6 +2,8 @@
 // Card of the note it feeds. Derived from the cached album report. Painting
 // never spawns bob and never reads the vault; a status gesture is one guarded
 // `bob records update` envelope for one record. Nothing here touches the note.
+// Where bob reports `prose_align_v1`, the merged Outline (249pa/249pb) paints
+// these rows under its sections instead, and this cabinet does not mount.
 const CABINET_BEATS_KIND = "beats";
 const CABINET_BEATS_FOCUS_MS = 8000;
 const CABINET_BEATS_PRUNE_MS = 5000;
@@ -138,11 +140,15 @@ function cabinetBeatsRender(plugin, path, container, view = null) {
 }
 
 // View state changed but the plan did not: repaint every mounted body of this
-// note in place, without rebuilding its card.
+// note in place, without rebuilding its card. A merged Outline body brings
+// its own renderer (`__bobBeatsRender`); every other body is this cabinet's.
 function cabinetBeatsRepaint(plugin, path) {
   let count = 0;
   for (const container of Array.from(cabinetBeatsBodies.get(path)?.keys() || [])) {
-    try { if (cabinetBeatsRender(plugin, path, container)) count += 1; } catch (_) {}
+    try {
+      const render = container.__bobBeatsRender;
+      if (typeof render === "function" ? render() : cabinetBeatsRender(plugin, path, container)) count += 1;
+    } catch (_) {}
   }
   return count;
 }
@@ -157,7 +163,10 @@ function cabinetBeatsTrackBody(path, container) {
   for (const [node, at] of Array.from(bodies)) {
     if (node === container || node.isConnected !== false || now - at < CABINET_BEATS_PRUNE_MS) continue;
     // An emptied body is rebuilt by the cabinet kit if its pane comes back.
-    while (node.firstChild) node.removeChild(node.firstChild);
+    // A merged Outline body belongs to its card, which may come back as is.
+    if (typeof node.__bobBeatsRender !== "function") {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
     bodies.delete(node);
   }
   bodies.set(container, now);
@@ -368,12 +377,16 @@ function cabinetBeatsSheetReady(plugin) {
   return typeof plugin?.openBeatsSheet === "function";
 }
 
-// The pill opens the Beats sheet. Without one it opens this cabinet.
+// The pill opens the Beats sheet. Without one it opens this cabinet, or the
+// merged Outline that took its place.
 function cabinetBeatsOpen(plugin, path, card) {
   try {
     if (cabinetBeatsSheetReady(plugin)) {
       void plugin.openBeatsSheet({ path });
       return true;
+    }
+    if (proseOutlineMergedActive(plugin, path) && typeof plugin.proseNoteCardSetExpanded === "function") {
+      return plugin.proseNoteCardSetExpanded(path, true) === true;
     }
     const panel = card?.querySelector?.(`.bob-cabinet-panel-${CABINET_BEATS_KIND}`);
     const toggle = panel?.querySelector?.(".bob-cabinet-toggle");
@@ -391,7 +404,9 @@ function cabinetBeatsApplies(plugin, context) {
   if (context.species !== "prose") return null;
   const path = propertyCardCabinetPath(context.path);
   const plan = beatsPlanForNote(plugin, path);
-  if (!plan) return null;
+  // A host that paints the merged Outline retires this cabinet: its rows live
+  // under Outline's sections, so the spine is never painted twice.
+  if (!plan || proseOutlineMergedActive(plugin, path)) return null;
   return {
     summary: beatsProgressText(plan),
     count: plan.active,

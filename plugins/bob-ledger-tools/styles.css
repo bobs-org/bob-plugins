@@ -15961,6 +15961,80 @@ a.bob-track-outline-row:focus-visible {
 .bob-prose-note-card-outline-row:has(.bob-prose-note-card-outline-summary) .bob-prose-note-card-outline-summary { grid-column: 2 / 4; grid-row: 2; }
 .bob-prose-note-card-outline-row:has(.bob-prose-note-card-outline-summary):not(:has(.bob-prose-note-card-outline-number)) .bob-prose-note-card-outline-title { grid-column: 1; }
 .bob-prose-note-card-outline-row:has(.bob-prose-note-card-outline-summary):not(:has(.bob-prose-note-card-outline-number)) .bob-prose-note-card-outline-summary { grid-column: 1 / 4; }
+/* Merged Outline (bob-cli-y7 merged-outline): one line per section with its
+   state in words and its beat count. A section's beat rows open under it and
+   reuse the Beats rows' look; the lines keep the card's outline type. No state
+   is told by color alone, and a mismatch is never painted as a warning. */
+.bob-prose-note-card .bob-beats.bob-outline-merged { gap: 0.35em; color: inherit; font: inherit; }
+.bob-outline-entries { display: grid; gap: 0.12em; }
+.bob-outline-entry { min-width: 0; }
+.bob-outline-entry[data-depth="2"] { padding-inline-start: 1em; }
+.bob-outline-entry[data-depth="3"] { padding-inline-start: 2em; }
+.bob-outline-entry[data-depth="4"] { padding-inline-start: 3em; }
+.bob-outline-entry[data-depth="5"] { padding-inline-start: 4em; }
+.bob-outline-entry[data-depth="6"] { padding-inline-start: 5em; }
+.bob-outline-entry-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45em;
+  min-width: 0;
+  border-radius: var(--radius-s);
+}
+.bob-outline-entry-head > .bob-prose-note-card-outline-row { flex: 1 1 auto; }
+.bob-outline-entry-gutter { flex: none; width: 1em; color: var(--text-faint); text-align: center; }
+.bob-outline-entry[data-here] > .bob-outline-entry-head {
+  box-shadow: inset 2px 0 0 var(--bob-property-card-accent, var(--text-accent));
+}
+.bob-outline-entry-badge,
+.bob-outline-entry-here { flex: none; font-size: 0.85em; white-space: nowrap; }
+.bob-outline-entry-badge { color: var(--text-faint); }
+.bob-outline-entry:is([data-outline-row="duplicate"], [data-outline-row="ambiguous"]) .bob-outline-entry-badge { color: var(--text-muted); }
+.bob-outline-entry-here { color: var(--bob-property-card-accent, var(--text-accent)); }
+.bob-outline-entry[data-outline-row="album-only"] .bob-prose-note-card-outline-title { font-style: italic; }
+.bob-outline-entry:is([data-outline-row="unsectioned"], [data-outline-row="album-only"]) .bob-prose-note-card-outline-row { color: var(--text-faint); }
+.bob-prose-note-card .bob-outline-entry-beats {
+  flex: none;
+  height: auto;
+  margin: 0;
+  padding: 0 0.2em;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bob-prose-note-card button.bob-outline-entry-beats { cursor: pointer; }
+.bob-prose-note-card button.bob-outline-entry-beats:hover { color: var(--text-normal); }
+.bob-prose-note-card .bob-outline-entry-beats:is(.is-rollup, .is-none) { color: var(--text-faint); }
+.bob-prose-note-card .bob-outline-entry[data-finished] button.bob-outline-entry-beats { color: var(--bob-property-card-accent, var(--text-muted)); }
+.bob-prose-note-card .bob-outline-entry-copy { flex: none; font-size: 0.85em; font-weight: 400; }
+.bob-prose-note-card :is(button.bob-outline-entry-beats, .bob-outline-entry-copy, button.bob-outline-parked):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+.bob-outline-entry .bob-beats-rows { font: var(--font-ui-small, 13px)/1.45 var(--font-interface); }
+.bob-prose-note-card button.bob-outline-parked {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+.bob-prose-note-card button.bob-outline-parked:hover { color: var(--text-normal); }
+.bob-outline-merged[data-updating] .bob-outline-entries { opacity: 0.8; }
+.bob-outline-stamp { flex: none; color: var(--text-faint); font-size: 0.85em; white-space: nowrap; }
+.bob-outline-stamp[data-outline-stamp="held"] { color: var(--text-warning); }
 .bob-prose-note-card-findings-title { margin: 0.6em 0 0.2em; font-size: var(--font-ui-small, 12px); }
 .bob-prose-note-card-findings { display: grid; gap: 0.12em; }
 .bob-prose-note-card-finding {

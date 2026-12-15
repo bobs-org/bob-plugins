@@ -74,6 +74,17 @@ function proseNoteCardBeatsNode(doc, pill, onOpen) {
   return node;
 }
 
+// `⚠ held` or `updating…` in the Outline head's trail: a quiet stamp with its
+// reason in the tooltip.
+function proseNoteCardOutlineStampEl(doc, stamp) {
+  if (!stamp || !stamp.text) return null;
+  const node = proseNoteCardDomEl(doc, "span", "bob-outline-stamp");
+  node.setAttribute("data-outline-stamp", stamp.text === "⚠ held" ? "held" : "updating");
+  if (stamp.title) node.setAttribute("title", stamp.title);
+  proseNoteCardDomText(doc, node, stamp.text);
+  return node;
+}
+
 // Returns a card root with an empty measures slot and outline shell. The
 // Bob Prose seam fills those regions later without replacing the title page.
 function proseNoteCardBuildEl(doc, model, options = {}) {
@@ -133,14 +144,22 @@ function proseNoteCardBuildEl(doc, model, options = {}) {
     // The album that feeds this note, linked from the Outline head's trail.
     const albumLink = typeof proseNoteCardAlbumLinkEl === "function"
       ? proseNoteCardAlbumLinkEl(doc, options.album, options) : null;
+    // A merged Outline says what it holds while closed; a held binding or a
+    // join still settling says so beside the album link, never as zeros.
+    const merged = options.merged || null;
+    const stamp = proseNoteCardOutlineStampEl(doc, merged?.updating
+      ? { text: "updating…", title: "The post changed since bob last read it; these rows settle after the next save." }
+      : options.held || null);
     const fold = typeof propertyCardBuildFoldRow === "function"
       ? propertyCardBuildFoldRow(doc, {
         kind: PROSE_NOTE_CARD_HOST_KIND,
         path: model.path,
         noun: "Outline",
+        summary: merged?.summary || "",
+        attention: merged && typeof beatsAttentionChip === "function" ? beatsAttentionChip(merged.plan) : null,
         open: options.expanded === true,
         keyLive: options.keyLive === true,
-        extras: albumLink ? [albumLink] : [],
+        extras: [albumLink, stamp].filter(Boolean),
         tooltip: "Toggle the Prose outline (--)",
         onToggle: (next) => { try { options.onToggleOutline?.(next === true); } catch (_) {} },
       })

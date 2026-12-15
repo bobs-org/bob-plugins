@@ -55,13 +55,15 @@ function proseNoteCardReadingLabel(words) {
 function proseNoteCardHeadingTitle(line) {
   const match = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(String(line || ""));
   if (!match) return "";
-  return match[1].replace(/^\d{1,3}(?:\.\d{1,3})*\.?\s+/, "").trim();
+  return beatsStripSectionNumber(match[1]).rest.trim();
 }
 
+// A buffer line is a section's heading when their words agree, as bob pairs
+// them: section numbers, markup, emoji, punctuation, and case never count,
+// and `## 3 Things` keeps its "3".
 function proseNoteCardHeadingMatches(line, title) {
-  const heading = proseNoteCardHeadingTitle(line).replace(/\s+/g, " ").toLocaleLowerCase();
-  const wanted = String(title || "").replace(/\s+/g, " ").trim().toLocaleLowerCase();
-  return Boolean(heading && wanted && heading.includes(wanted));
+  const heading = beatsHeadingWords(proseNoteCardHeadingTitle(line));
+  return Boolean(heading && heading === beatsHeadingWords(title));
 }
 
 function proseNoteCardSectionLine(section, index, sourceText, headings) {
@@ -205,12 +207,22 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
     outlineNode.textContent = "";
     if (options.expanded === true) outlineNode.removeAttribute?.("hidden");
     else outlineNode.setAttribute("hidden", "");
+    // A merged Outline (249pb) paints its own rows from bob's report, so it
+    // shows even while Bob Prose is still reading or has declined the note.
+    const paintMerged = options.expanded === true && typeof options.paintMerged === "function"
+      ? (findings) => {
+        outlineNode.setAttribute("data-state", "ready");
+        outlineNode.setAttribute("data-outline-merged", "true");
+        return options.paintMerged(outlineNode, findings) !== false;
+      }
+      : null;
 
     if (!snapshot) {
       const state = options.pending === true ? "waiting" : "none";
       row.setAttribute("data-state", state);
       measures.setAttribute("data-state", state);
       outlineNode.setAttribute("data-state", state);
+      if (paintMerged) return paintMerged([]);
       if (options.expanded === true) {
         const message = options.proseApiAvailable === false
           ? "Outline needs Bob Prose."
@@ -232,6 +244,7 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
       row.setAttribute("data-state", "ready");
       measures.setAttribute("data-state", "ready");
       outlineNode.setAttribute("data-state", failed ? "failed" : "ready");
+      if (paintMerged) return paintMerged(findings);
       if (options.expanded === true && findings.length === 0) {
         proseNoteCardAppendOutlineEmpty(doc, outlineNode, failed
           ? "Bob Prose couldn't read this note."
@@ -276,6 +289,7 @@ function proseNoteCardPaintSnapshot(card, snapshot, options = {}) {
     row.setAttribute("data-state", state);
     measures.setAttribute("data-state", state);
     outlineNode.setAttribute("data-state", state);
+    if (paintMerged) return paintMerged(findings);
 
     if (sections && options.expanded === true) {
       const stubIndices = leafStubs;

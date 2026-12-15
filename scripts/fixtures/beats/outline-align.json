@@ -1,0 +1,113 @@
+{
+  "title": "Why I Built It",
+  "summary": "The post.",
+  "numbering": true,
+  "words": 46,
+  "preamble": {
+    "line": 8,
+    "words": 3
+  },
+  "sections": [
+    {
+      "number": "1.",
+      "written": "1.",
+      "stale": false,
+      "depth": 1,
+      "level": 2,
+      "title": "What is it?",
+      "line": 10,
+      "end_line": 13,
+      "output_line": 10,
+      "words": 2,
+      "stub": false,
+      "summary": null
+    },
+    {
+      "number": "2.",
+      "written": "2.",
+      "stale": false,
+      "depth": 1,
+      "level": 2,
+      "title": "The Parts",
+      "line": 14,
+      "end_line": 15,
+      "output_line": 14,
+      "words": 0,
+      "stub": true,
+      "summary": null
+    },
+    {
+      "number": "2.1",
+      "written": "2.1",
+      "stale": false,
+      "depth": 2,
+      "level": 3,
+      "title": "Memory",
+      "line": 16,
+      "end_line": 23,
+      "output_line": 16,
+      "words": 1,
+      "stub": true,
+      "summary": null
+    },
+    {
+      "number": "2.2",
+      "written": "2.2",
+      "stale": false,
+      "depth": 2,
+      "level": 3,
+      "title": "Axe",
+      "line": 24,
+      "end_line": 27,
+      "output_line": 24,
+      "words": 2,
+      "stub": false,
+      "summary": null
+    },
+    {
+      "number": "2.2.1",
+      "written": null,
+      "stale": true,
+      "depth": 3,
+      "level": 4,
+      "title": "A deeper look",
+      "line": 28,
+      "end_line": 31,
+      "output_line": 28,
+      "words": 2,
+      "stub": false,
+      "summary": null
+    },
+    {
+      "number": "2.3",
+      "written": "2.3",
+      "stale": false,
+      "depth": 2,
+      "level": 3,
+      "title": "Gates",
+      "line": 32,
+      "end_line": 37,
+      "output_line": 32,
+      "words": 7,
+      "stub": false,
+      "summary": {
+        "line": 34,
+        "text": "Where agents wait."
+      }
+    },
+    {
+      "number": "3.",
+      "written": "3.",
+      "stale": false,
+      "depth": 1,
+      "level": 2,
+      "title": "What is it?",
+      "line": 38,
+      "end_line": 40,
+      "output_line": 38,
+      "words": 2,
+      "stub": false,
+      "summary": null
+    }
+  ]
+}

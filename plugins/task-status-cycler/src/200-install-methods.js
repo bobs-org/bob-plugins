@@ -59,4 +59,5 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerReqCloseIntegrationMixin,
   TaskStatusCyclerReqCloseIdlessMixin,
   TaskStatusCyclerTaskInstantsMixin,
+  TaskStatusCyclerTasksCommandInstantsMixin,
 ]);

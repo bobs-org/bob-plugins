@@ -187,6 +187,18 @@ recurring line, or a missing bob-ledger-tools writes the date alone; every
 reopen and re-close strips the old minute. See
 [Task birth and close minutes](https://bobs-org.github.io/task-instants/#witness-rule).
 
+When a gesture hands the status write to an Obsidian Tasks set-status
+command instead — `Ctrl+Enter`, `Alt+]` / `Alt+[`, `completeTaskAtCursor`,
+Pomodoro reopen, and the `^prj` lifecycle fallback — Tasks writes the date and
+spawns any next occurrence, then one follow-up edit, its own undo step like the
+freshness stamp, adds the minute sampled just before the command as
+`[closed_at::]` on the one closed row. The spawned occurrence never gets one
+and loses any `closed_at` Tasks cloned into it; a Tasks reopen strips it. The
+follow-up writes nothing when Tasks wrote no close date, the date crossed
+midnight after the sample, an `onCompletion` delete removed the row, or
+bob-ledger-tools is missing. A raw checkbox click or the Tasks modal is not a
+Bob gesture and writes no minute.
+
 ## Status cycling and note settle
 
 `Alt+]` and `Alt+[` change the checkbox as soon as the command runs. The cycler

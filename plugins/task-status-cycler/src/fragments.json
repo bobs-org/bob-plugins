@@ -104,6 +104,7 @@
   "199d-open-note-key-plan.js",
   "199c-task-drawer-typing.js",
   "199e-plugin-task-instants.js",
+  "199f-tasks-command-instants.js",
   "200-install-methods.js",
   "210-exports.js",
   "211-task-reqs-exports.js",

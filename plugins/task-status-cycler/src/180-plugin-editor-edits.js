@@ -331,7 +331,9 @@ class TaskStatusCyclerEditorEditsMixin {
   }
 
   // Shared Tasks-command write used by Ctrl+Enter (stamp follow-up) and
-  // completeTaskAtCursor (never stamps). Returns whether the command ran.
+  // completeTaskAtCursor (never stamps). Both run the `closed_at`
+  // follow-up (199f) before any freshness stamp. Returns whether the
+  // command ran.
   applyTasksCommandAndMaybeStamp(editor, taskStatus, nextSymbol, options = {}) {
     const stamp = options.stamp !== false;
     // Close-settle policy: deferred (cycling) never settles per-row here;
@@ -343,10 +345,14 @@ class TaskStatusCyclerEditorEditsMixin {
       editor && typeof editor.lineCount === "function"
         ? editor.lineCount()
         : null;
+    // One clock sample before Tasks writes (bob-cli-y6): its close gets
+    // the witnessed `[closed_at::]`, a reopen drops it (199f follow-up).
+    const instant = this.sampleTasksCommandInstant();
     if (
       this.lineMatchesTasksGlobalFilter(taskStatus.lineText) &&
       this.tryExecuteTasksCommand(commandId)
     ) {
+      this.applyTasksCommandInstantFollowUp(editor, taskStatus, nextSymbol, beforeLineCount, instant);
       // Plan option (b): the Tasks plugin rewrote the line; stamp freshness
       // in a follow-up edit only when the line still holds the same task
       // with the expected new status. Placement lives in ledger-tools (see

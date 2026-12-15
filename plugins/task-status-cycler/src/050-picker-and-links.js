@@ -572,10 +572,14 @@ function rewriteTaskLineForLocalFallback(
   const lineWithNextSymbol = replaceTaskStatusSymbol(lineText, nextSymbol);
 
   // Close dates go through the shared close-field twin
-  // (`022-task-close-fields-twin.js`), the one writer and remover.
+  // (`022-task-close-fields-twin.js`), the one writer and remover. A close
+  // writes `[closed_at::]` from `options.closeMinute` through
+  // `options.placeInstant` when both are given; every clear strips it.
   let rewritten;
   if (nextSymbol === "x" || nextSymbol === "-") {
-    rewritten = taskCloseSet(lineWithNextSymbol, nextSymbol, completionDateString, null);
+    rewritten = taskCloseSet(lineWithNextSymbol, nextSymbol, completionDateString,
+      (options && options.closeMinute) || null,
+      { placeInstant: (options && options.placeInstant) || null });
   } else if (nextSymbol === " " || nextSymbol === "/") {
     rewritten = taskCloseClear(lineWithNextSymbol);
   } else {

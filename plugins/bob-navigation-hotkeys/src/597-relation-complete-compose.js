@@ -287,14 +287,21 @@ function applyRelationCloseStaleToPicker(picker, outcome) {
   return true;
 }
 
-function completeTaskLineForRelation(api, rawLine, date, expectedBlockId) {
+// `stamp` is the gesture's `YYYY-MM-DD HH:MM` log stamp: its minute becomes
+// the Done's `[closed_at::]` when it falls on `date` (else date-only).
+// Without a stamp the `minute` key is omitted and the cycler samples its
+// own clock, still matched to `date`.
+function completeTaskLineForRelation(api, rawLine, date, expectedBlockId, stamp = null) {
   const before = String(rawLine || "");
   if (!api || typeof api.completeTaskLineText !== "function") {
     return Object.freeze({ ok: false, reason: "cycler-api" });
   }
+  const options = isTaskLogStamp(stamp)
+    ? { date, minute: taskInstantMinuteFromStamp(stamp, date) }
+    : { date };
   let result;
   try {
-    result = api.completeTaskLineText(before, { date });
+    result = api.completeTaskLineText(before, options);
   } catch (_error) {
     return Object.freeze({ ok: false, reason: "cycler-api" });
   }
@@ -319,7 +326,7 @@ function completeTaskLineForRelation(api, rawLine, date, expectedBlockId) {
   return Object.freeze({ ok: true, lineText: after });
 }
 
-function foldRelationCompleteLine(content, planned, api, date, sourceLine) {
+function foldRelationCompleteLine(content, planned, api, date, sourceLine, stamp = null) {
   const lines = String(content || "").split(/\r?\n/);
   const blockId = normalizeBulletPropertyValue((planned && planned.blockId) || "");
   let line = Math.floor(numericOrDefault(sourceLine, NaN));
@@ -330,7 +337,7 @@ function foldRelationCompleteLine(content, planned, api, date, sourceLine) {
   if (!Number.isInteger(line) || line < 0 || line >= lines.length) {
     return Object.freeze({ ok: false, reason: "source-not-found" });
   }
-  const result = completeTaskLineForRelation(api, lines[line], date, blockId);
+  const result = completeTaskLineForRelation(api, lines[line], date, blockId, stamp);
   if (!result.ok) return result;
   lines[line] = result.lineText;
   return Object.freeze({

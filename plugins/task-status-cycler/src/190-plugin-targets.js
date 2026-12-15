@@ -503,11 +503,13 @@ class TaskStatusCyclerTargetsMixin {
       }
     }
 
+    const closeDate = this.getCompletionDateString();
     return rewriteTaskLineForTranscludedSource(
       lineText,
       nextSymbol,
-      this.getCompletionDateString(),
+      closeDate,
       {
+        ...this.getWitnessedCloseOptions(closeDate),
         stampLine: options.skipFreshnessStamp
           ? null
           : this.getFreshnessStampLine(),

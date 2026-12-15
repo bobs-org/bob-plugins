@@ -24,3 +24,10 @@ function successorOfferCloseStamp(context) {
   const pad = (value) => String(value).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
+
+// The offer-close Done row's `[closed_at::]` minute: the gesture's one
+// stamp (shared with its Cancel Log entries) when it falls on `today`,
+// else null so the close stays date-only (task birth and close minutes).
+function successorOfferCloseMinute(context, today) {
+  return taskInstantMinuteFromStamp(successorOfferCloseStamp(context), today);
+}

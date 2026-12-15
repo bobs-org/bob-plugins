@@ -78,10 +78,15 @@ function isRecurringTaskLine(lineText) {
   return /\[repeat\s*::/i.test(line) || /\(repeat\s*::/i.test(line) || line.includes("🔁");
 }
 
-function rewriteTaskLineAsDone(lineText, date) {
+// `options.closeMinute` / `options.placeInstant` write the witnessed
+// `[closed_at::]` (see `rewriteTaskLineForLocalFallback`); absent, date-only.
+function rewriteTaskLineAsDone(lineText, date, options = {}) {
   const line = String(lineText || "");
   try {
-    return rewriteTaskLineForLocalFallback(line, "x", date);
+    return rewriteTaskLineForLocalFallback(line, "x", date, {
+      closeMinute: options && options.closeMinute,
+      placeInstant: options && options.placeInstant,
+    });
   } catch (_error) {
     return line;
   }

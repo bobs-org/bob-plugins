@@ -171,10 +171,21 @@ existing Schedule Log without ever creating one — and recovers the affected
 Blocked dependents. The stamp is the gesture's write minute, shared with any
 other log the gesture writes. Blocked dependents with a strictly future
 `scheduled` date stay Blocked. Cycling it to Cancelled with `Alt+[` instead
-keeps the `scheduled` date, stamps `[cancelled:: today]`, and writes no
-Schedule Log entry. `Ctrl+Enter` on a Blocked `[?]` `#task` closes it to Done
+keeps the `scheduled` date, stamps `[cancelled:: today]` (with its close
+minute, below), and writes no Schedule Log entry. `Ctrl+Enter` on a Blocked `[?]` `#task` closes it to Done
 like capture `!`, recovering dependents and project residents without retiring
 the future `scheduled` date or writing a Schedule Log entry.
+
+When Bob writes a close date itself — the local write used when Obsidian
+Tasks cannot run its command, transcluded closes, `completeTaskLineText`
+(complete labels, successor offer closes), and Navigation Hotkeys' cancel
+batch — it also writes the gesture's local minute as
+`[closed_at:: YYYY-MM-DDTHH:MM]` beside `[completion::]` or `[cancelled::]`,
+placed by bob-ledger-tools' `taskInstants` resolver, so the date mark reads
+`✓ 19:42`. A minute that falls on another day than the close date, a
+recurring line, or a missing bob-ledger-tools writes the date alone; every
+reopen and re-close strips the old minute. See
+[Task birth and close minutes](https://bobs-org.github.io/task-instants/#witness-rule).
 
 ## Status cycling and note settle
 
@@ -346,7 +357,7 @@ Counted ranges and transcluded `^prj` targets write locally and settle once
 through the same API, and reopening a row whose newest Cancel Log entry is
 Bob's `📁 project canceled` entry settles the residue on the next sync. Without
 the API the cycle writes locally — entering Cancelled stamps
-`[cancelled:: today]`, leaving strips it — and the open tasks follow on the
+`[cancelled:: today]` and its close minute, leaving strips both — and the open tasks follow on the
 next `bob projects sync`. A tagged
 `#prj_is_blocked` `^prj` inherits its parent project's Blocked reason and
 cannot be cycled; closing its last open sub-project pulls in the parent `^prj`.
@@ -363,8 +374,9 @@ plugins do (plugins never import one another's `main.js`):
 retiring references, and `completeTaskAtCursor` closes the cursor `#task`
 through the Tasks command so recurrence fires, appending its additive
 `successorNotice` line to the walk toast on review landings. The api is
-version 4: `completeTaskLineText(lineText, { date }?)` returns a frozen
-result with the exact local-fallback Done bytes (no freshness stamp),
+version 4: `completeTaskLineText(lineText, { date, minute }?)` returns a frozen
+result with the exact local-fallback Done bytes (no freshness stamp; a
+`minute` on `date`, or the clock when `minute` is omitted, adds `closed_at`),
 leaves already-closed lines unchanged and refuses recurring and non-task
 lines. `finalizeClosedTasks(identities, context?)` runs the post-Done pass —
 recovery, embed retirement, the Unblocked notice, and the successor picker —

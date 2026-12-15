@@ -722,6 +722,7 @@ class BobNavigationHotkeysRelationEditMixin {
           liveSource: foldSource, sourceLine: resolvedLine, consumed, cancelEdges, cancelLabels,
           cancelTrigger, cancelDate, cancelStamp, liveAdd, liveRelabel, liveRemove, original,
           stageWrite, cancelledIdentities, cancelledNoticeRows, consumedLinesByPath,
+          cancelPlaceInstant: navTaskInstantPlacer(this),
         });
         if (!folded.ok) {
           return refuse(
@@ -733,12 +734,10 @@ class BobNavigationHotkeysRelationEditMixin {
           closingRows.push(Object.freeze({ ...row, effect: "cancel" }));
         }
         if (completeSource && completeSource.completes) {
+          // One gesture stamp: the complete shares the cancel's minute.
           const completeFold = foldRelationCompleteLine(
-            contentOf(source.path),
-            foldCompleteSource,
-            cyclerApi,
-            completeDate,
-            resolvedLine,
+            contentOf(source.path), foldCompleteSource, cyclerApi,
+            completeDate, resolvedLine, cancelStamp,
           );
           if (!completeFold.ok) {
             return refuse("relation_complete_write_failed", null, {

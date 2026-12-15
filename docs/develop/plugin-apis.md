@@ -512,7 +512,9 @@ contain the source `line` and `rawLine`; blank reasons use `🤷 no reason given
 only when a Cancel Log already exists. `date` writes `[cancelled::]` as
 `YYYY-MM-DD`. Optional `stamp` is the Cancel Log write minute
 (`YYYY-MM-DD HH:MM`); when it is absent or blank, the plugin samples the clock
-once per call so older callers still write a stamp. A present but invalid
+once per call so older callers still write a stamp. When the stamp falls on
+`date` and bob-ledger-tools' `taskInstants` is loaded, its minute is also
+written as `[closed_at::]`. A present but invalid
 stamp is refused. Callers write its returned content through their own
 transaction.
 
@@ -550,10 +552,14 @@ before using each family.
   `options.context.mailCloseConfirmed` to skip a second prompt in the same
   gesture. With `options.successorJumpTarget === "return"`, a compatible
   pinned successor is returned as `jump` for the walk owner to follow.
-- `completeTaskLineText(lineText, { date }?)` returns a frozen result.
+- `completeTaskLineText(lineText, { date, minute }?)` returns a frozen result.
   Completable open tasks return `{ ok: true, unchanged: false, lineText }`
   with the exact local-fallback bytes (`[x]` plus `[completion:: date]`,
-  defaulting to today) and no freshness stamp. Already-closed tasks return
+  defaulting to today) and no freshness stamp. `minute`
+  (`YYYY-MM-DDTHH:MM`) is the caller's close minute: on `date` it adds
+  `[closed_at:: minute]` through bob-ledger-tools' `taskInstants`; `null`
+  writes the date alone; omitted, the cycler samples its clock, still only on
+  `date`. Already-closed tasks return
   `{ ok: true, unchanged: true, lineText }`; recurring and non-task lines
   return `{ ok: false, reason: "recurring"|"not_completable", lineText }`.
   Complete-label writers compose the rewrite with their LINKS edit in one

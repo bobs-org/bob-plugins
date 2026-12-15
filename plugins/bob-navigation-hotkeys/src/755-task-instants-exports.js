@@ -6,8 +6,10 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     taskInstantMinute,
     taskInstantMinuteFromStamp,
     taskInstantPlace,
+    taskInstantPlacer,
     taskInstantWitness,
     taskInstantsApiOf,
     navTaskInstantClock,
+    navTaskInstantPlacer,
   });
 }

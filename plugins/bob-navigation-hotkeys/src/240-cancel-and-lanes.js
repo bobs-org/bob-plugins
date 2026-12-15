@@ -53,6 +53,14 @@ function planTaskCancelBatch(content, session, details = {}) {
   if (!isTaskLogStamp(stampText)) {
     return invalid("Cancel stamp must be YYYY-MM-DD HH:MM");
   }
+  // With the resolver's placer (`details.placeInstant`), every cancel in
+  // the batch writes `[closed_at::]` from this one stamp when it falls on
+  // the cancel date; without it the batch is date-only, byte for byte.
+  const placeInstant =
+    typeof details.placeInstant === "function" ? details.placeInstant : null;
+  const closeMinute = placeInstant
+    ? taskInstantMinuteFromStamp(stampText, dateText)
+    : null;
   const reasonInput = String(details.reason ?? "");
   const fallbackInput = String(details.fallbackReason ?? "");
   const reasonByLine =
@@ -128,8 +136,9 @@ function planTaskCancelBatch(content, session, details = {}) {
     const replaced = replaceObsidianTaskCheckboxStatus(oldLine, "-");
     // The shared close-field twin (`016-task-close-fields-twin.js`) owns the
     // `[cancelled::]` write; "upsert" keeps this batch's in-place bytes.
-    const nextTaskLine = taskCloseSet(replaced, "-", dateText, null, {
+    const nextTaskLine = taskCloseSet(replaced, "-", dateText, closeMinute, {
       placement: "upsert",
+      placeInstant,
     });
     workingLines[target.line] = nextTaskLine;
 

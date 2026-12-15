@@ -8,9 +8,18 @@
 // `taskCloseSet` writes the date a close status implies (`x` → `completion`,
 // `-` → `cancelled`). Done also strips any `cancelled`; Cancelled keeps any
 // `completion`. `taskCloseClear` strips the close dates of the statuses it is
-// given, in that order. `minute` is reserved for the `[closed_at::]`
-// companion: every caller passes `null` until the plugin close writers land,
-// and the date is written alone, which is always valid day-precision history.
+// given, in that order. Both first strip every `[closed_at::]` minute
+// companion, so a re-close or a reopen never keeps a stale minute.
+//
+// `minute` is the gesture's one clock sample (`YYYY-MM-DDTHH:MM`, or null).
+// `taskCloseSet` writes `[closed_at:: minute]` only when the minute falls on
+// `date` (`taskInstantWitness`, from `023-task-instant-writers-twin.js`),
+// the line is not recurring (the plugin never witnesses a spawn here), and
+// the caller injects `options.placeInstant(line, "closed_at", minute)`, the
+// bob-ledger-tools resolver's placer; the placer's refusal (an open or
+// non-`#task` line, a partner mismatch) keeps the date-only line. Without a
+// minute or a placer the date is written alone, byte for byte as before,
+// which is always valid day-precision history.
 //
 // Two placements keep each caller's bytes exactly as they were:
 // - "reappend" (default; the cycler dispatcher): strip every `[key:: …]`,
@@ -19,7 +28,8 @@
 //   or insert ` [key:: date]` (one space) before the trailing block ID; the
 //   date is trimmed, and a line that is not a list item is left unchanged.
 // Today's bytes, quirks included, are pinned by
-// `plugins/task-status-cycler/scripts/fixtures/task_close_fields/`.
+// `plugins/task-status-cycler/scripts/fixtures/task_close_fields/`, whose
+// `minute_cases` pin the companion through the real resolver.
 
 const TASK_CLOSE_DATE_KEYS = Object.freeze({ x: "completion", "-": "cancelled" });
 const TASK_CLOSE_STATUSES = Object.freeze(["x", "-"]);
@@ -27,6 +37,8 @@ const TASK_CLOSE_STRIP_RES = Object.freeze({
   completion: /[ \t]*\[completion::\s*[^\]\n]*\]/g,
   cancelled: /[ \t]*\[cancelled::\s*[^\]\n]*\]/g,
 });
+const TASK_CLOSE_MINUTE_STRIP_RE = /[ \t]*\[closed_at::\s*[^\]\n]*\]/g;
+const TASK_CLOSE_RECURRING_RE = /\[repeat\s*::|\(repeat\s*::|🔁/i;
 const TASK_CLOSE_TRAILING_BLOCK_ID_RE = /[ \t]+\^[A-Za-z0-9-]+[ \t]*$/;
 const TASK_CLOSE_INLINE_FIELD_RE = /\[([^\[\]\n]+?)::([^\]\n]*)\]/g;
 const TASK_CLOSE_LIST_ITEM_RE = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/;
@@ -57,6 +69,27 @@ function taskCloseTidyTail(line) {
 
 function taskCloseStripKey(line, key) {
   return taskCloseTidyTail(line.replace(TASK_CLOSE_STRIP_RES[key], ""));
+}
+
+// Every `[closed_at::]` goes, the date keys' way; a line without one keeps
+// every byte (the "upsert" placement never trims trailing whitespace).
+function taskCloseStripMinute(line) {
+  const stripped = line.replace(TASK_CLOSE_MINUTE_STRIP_RE, "");
+  return stripped === line ? line : taskCloseTidyTail(stripped);
+}
+
+// The witnessed `[closed_at::]` through the injected placer, or `line`.
+function taskClosePlaceMinute(line, date, minute, placeInstant) {
+  const witnessed = taskInstantWitness(minute, date == null ? "" : String(date).trim());
+  if (!witnessed || typeof placeInstant !== "function" || TASK_CLOSE_RECURRING_RE.test(line)) {
+    return line;
+  }
+  try {
+    const placed = placeInstant(line, "closed_at", witnessed);
+    return typeof placed === "string" && placed ? placed : line;
+  } catch (_error) {
+    return line;
+  }
 }
 
 function taskCloseReappend(line, key, date) {
@@ -93,16 +126,16 @@ function taskCloseSet(lineText, status, date, minute = null, options = {}) {
   if (placement !== "reappend" && placement !== "upsert") {
     throw new Error(`taskCloseSet: unknown placement ${JSON.stringify(placement)}`);
   }
-  // `minute` is reserved for `[closed_at::]` (see the header); never read yet.
-  const line = String(lineText || "");
+  const line = taskCloseStripMinute(String(lineText || ""));
   const written = placement === "upsert"
     ? taskCloseUpsert(line, key, date)
     : taskCloseReappend(line, key, date);
-  return status === "x" ? taskCloseStripKey(written, "cancelled") : written;
+  const dated = status === "x" ? taskCloseStripKey(written, "cancelled") : written;
+  return taskClosePlaceMinute(dated, date, minute, options && options.placeInstant);
 }
 
 function taskCloseClear(lineText, statuses = TASK_CLOSE_STATUSES) {
-  let line = String(lineText || "");
+  let line = taskCloseStripMinute(String(lineText || ""));
   for (const status of statuses) {
     line = taskCloseStripKey(line, taskCloseNeedDateKey(status));
   }

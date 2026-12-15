@@ -268,6 +268,8 @@ class TaskStatusCyclerCompletionMixin {
 
   // Cross-plugin Done line rewrite (api v3): return a guarded result so
   // complete-label writers cannot turn a closed or recurring task into Done.
+  // `options.minute` is the caller's close minute (null: date-only; absent:
+  // the clock is sampled); it lands as `[closed_at::]` only on `date`.
   completeTaskLineText(lineText, options = {}) {
     const line = String(lineText || "");
     try {
@@ -295,7 +297,7 @@ class TaskStatusCyclerCompletionMixin {
       return Object.freeze({
         ok: true,
         unchanged: false,
-        lineText: rewriteTaskLineAsDone(line, date),
+        lineText: rewriteTaskLineAsDone(line, date, this.getWitnessedCloseOptions(date, options)),
       });
     } catch (error) {
       return Object.freeze({ ok: false, reason: "not_completable", lineText: line });

@@ -2104,9 +2104,18 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
 // `taskCloseSet` writes the date a close status implies (`x` → `completion`,
 // `-` → `cancelled`). Done also strips any `cancelled`; Cancelled keeps any
 // `completion`. `taskCloseClear` strips the close dates of the statuses it is
-// given, in that order. `minute` is reserved for the `[closed_at::]`
-// companion: every caller passes `null` until the plugin close writers land,
-// and the date is written alone, which is always valid day-precision history.
+// given, in that order. Both first strip every `[closed_at::]` minute
+// companion, so a re-close or a reopen never keeps a stale minute.
+//
+// `minute` is the gesture's one clock sample (`YYYY-MM-DDTHH:MM`, or null).
+// `taskCloseSet` writes `[closed_at:: minute]` only when the minute falls on
+// `date` (`taskInstantWitness`, from `023-task-instant-writers-twin.js`),
+// the line is not recurring (the plugin never witnesses a spawn here), and
+// the caller injects `options.placeInstant(line, "closed_at", minute)`, the
+// bob-ledger-tools resolver's placer; the placer's refusal (an open or
+// non-`#task` line, a partner mismatch) keeps the date-only line. Without a
+// minute or a placer the date is written alone, byte for byte as before,
+// which is always valid day-precision history.
 //
 // Two placements keep each caller's bytes exactly as they were:
 // - "reappend" (default; the cycler dispatcher): strip every `[key:: …]`,
@@ -2115,7 +2124,8 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
 //   or insert ` [key:: date]` (one space) before the trailing block ID; the
 //   date is trimmed, and a line that is not a list item is left unchanged.
 // Today's bytes, quirks included, are pinned by
-// `plugins/task-status-cycler/scripts/fixtures/task_close_fields/`.
+// `plugins/task-status-cycler/scripts/fixtures/task_close_fields/`, whose
+// `minute_cases` pin the companion through the real resolver.
 
 const TASK_CLOSE_DATE_KEYS = Object.freeze({ x: "completion", "-": "cancelled" });
 const TASK_CLOSE_STATUSES = Object.freeze(["x", "-"]);
@@ -2123,6 +2133,8 @@ const TASK_CLOSE_STRIP_RES = Object.freeze({
   completion: /[ \t]*\[completion::\s*[^\]\n]*\]/g,
   cancelled: /[ \t]*\[cancelled::\s*[^\]\n]*\]/g,
 });
+const TASK_CLOSE_MINUTE_STRIP_RE = /[ \t]*\[closed_at::\s*[^\]\n]*\]/g;
+const TASK_CLOSE_RECURRING_RE = /\[repeat\s*::|\(repeat\s*::|🔁/i;
 const TASK_CLOSE_TRAILING_BLOCK_ID_RE = /[ \t]+\^[A-Za-z0-9-]+[ \t]*$/;
 const TASK_CLOSE_INLINE_FIELD_RE = /\[([^\[\]\n]+?)::([^\]\n]*)\]/g;
 const TASK_CLOSE_LIST_ITEM_RE = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/;
@@ -2153,6 +2165,27 @@ function taskCloseTidyTail(line) {
 
 function taskCloseStripKey(line, key) {
   return taskCloseTidyTail(line.replace(TASK_CLOSE_STRIP_RES[key], ""));
+}
+
+// Every `[closed_at::]` goes, the date keys' way; a line without one keeps
+// every byte (the "upsert" placement never trims trailing whitespace).
+function taskCloseStripMinute(line) {
+  const stripped = line.replace(TASK_CLOSE_MINUTE_STRIP_RE, "");
+  return stripped === line ? line : taskCloseTidyTail(stripped);
+}
+
+// The witnessed `[closed_at::]` through the injected placer, or `line`.
+function taskClosePlaceMinute(line, date, minute, placeInstant) {
+  const witnessed = taskInstantWitness(minute, date == null ? "" : String(date).trim());
+  if (!witnessed || typeof placeInstant !== "function" || TASK_CLOSE_RECURRING_RE.test(line)) {
+    return line;
+  }
+  try {
+    const placed = placeInstant(line, "closed_at", witnessed);
+    return typeof placed === "string" && placed ? placed : line;
+  } catch (_error) {
+    return line;
+  }
 }
 
 function taskCloseReappend(line, key, date) {
@@ -2189,16 +2222,16 @@ function taskCloseSet(lineText, status, date, minute = null, options = {}) {
   if (placement !== "reappend" && placement !== "upsert") {
     throw new Error(`taskCloseSet: unknown placement ${JSON.stringify(placement)}`);
   }
-  // `minute` is reserved for `[closed_at::]` (see the header); never read yet.
-  const line = String(lineText || "");
+  const line = taskCloseStripMinute(String(lineText || ""));
   const written = placement === "upsert"
     ? taskCloseUpsert(line, key, date)
     : taskCloseReappend(line, key, date);
-  return status === "x" ? taskCloseStripKey(written, "cancelled") : written;
+  const dated = status === "x" ? taskCloseStripKey(written, "cancelled") : written;
+  return taskClosePlaceMinute(dated, date, minute, options && options.placeInstant);
 }
 
 function taskCloseClear(lineText, statuses = TASK_CLOSE_STATUSES) {
-  let line = String(lineText || "");
+  let line = taskCloseStripMinute(String(lineText || ""));
   for (const status of statuses) {
     line = taskCloseStripKey(line, taskCloseNeedDateKey(status));
   }
@@ -2294,6 +2327,14 @@ function taskInstantPlace(api, line, key, minute) {
   } catch (_error) {
     return text;
   }
+}
+
+// The close twin's `placeInstant(line, key, minute)` over `api`, or null
+// without one, so `taskCloseSet` stays pure and writes date-only.
+function taskInstantPlacer(api) {
+  return api && typeof api.place === "function"
+    ? (line, key, minute) => taskInstantPlace(api, line, key, minute)
+    : null;
 }
 
 // bob-ledger-tools' `api.taskInstants` (namespace `version >= 1` with every
@@ -8556,6 +8597,7 @@ function planRecommendedRollBatch(
     cancelPlan = planTaskCancelBatch(intermediateContent, cancelSession, {
       date: dateText,
       stamp: stampText,
+      placeInstant: details.placeInstant,
       reasonByLine,
       fallbackReason: "",
     });
@@ -59361,6 +59403,14 @@ function planTaskCancelBatch(content, session, details = {}) {
   if (!isTaskLogStamp(stampText)) {
     return invalid("Cancel stamp must be YYYY-MM-DD HH:MM");
   }
+  // With the resolver's placer (`details.placeInstant`), every cancel in
+  // the batch writes `[closed_at::]` from this one stamp when it falls on
+  // the cancel date; without it the batch is date-only, byte for byte.
+  const placeInstant =
+    typeof details.placeInstant === "function" ? details.placeInstant : null;
+  const closeMinute = placeInstant
+    ? taskInstantMinuteFromStamp(stampText, dateText)
+    : null;
   const reasonInput = String(details.reason ?? "");
   const fallbackInput = String(details.fallbackReason ?? "");
   const reasonByLine =
@@ -59436,8 +59486,9 @@ function planTaskCancelBatch(content, session, details = {}) {
     const replaced = replaceObsidianTaskCheckboxStatus(oldLine, "-");
     // The shared close-field twin (`016-task-close-fields-twin.js`) owns the
     // `[cancelled::]` write; "upsert" keeps this batch's in-place bytes.
-    const nextTaskLine = taskCloseSet(replaced, "-", dateText, null, {
+    const nextTaskLine = taskCloseSet(replaced, "-", dateText, closeMinute, {
       placement: "upsert",
+      placeInstant,
     });
     workingLines[target.line] = nextTaskLine;
 
@@ -106163,7 +106214,7 @@ function createDependencyNavApi(plugin) {
     taskLinkLane: createTaskLinkLaneApi(plugin),
     taskScope: createCopyCardTaskScopeApi(),
     notice: createNoticeApi(plugin),
-    cancel: createCancelApi(),
+    cancel: createCancelApi(plugin),
     // USED BEFORE band v1. Phrase data lives in ledger-tools; this API only
     // attaches a controller to a host-owned input and forwards successful writes.
     logRecall: Object.freeze({
@@ -118309,7 +118360,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       return false;
     }
     const plan = planTaskCancelBatch(writeContext.content, session, {
-      date: cancel.dateText, stamp: cancel.stampText,
+      date: cancel.dateText, stamp: cancel.stampText, placeInstant: navTaskInstantPlacer(this),
       reason: cancel.reason,
       fallbackReason: cancel.fallbackReason,
     });
@@ -120715,7 +120766,7 @@ class BobNavigationHotkeysCancelPropertyMixin {
     const planned = [];
     for (const group of groups) {
       const plan = planTaskCancelBatch(group.content, group.session, {
-        date: cancel.dateText, stamp: cancel.stampText,
+        date: cancel.dateText, stamp: cancel.stampText, placeInstant: navTaskInstantPlacer(this),
         reason: cancel.reason,
         fallbackReason: cancel.fallbackReason,
       });
@@ -122584,6 +122635,7 @@ class BobNavigationHotkeysCountedRollMixin {
         recoveryByLine,
         now: commitNow,
         stampText,
+        placeInstant: navTaskInstantPlacer(this),
         schedulingWorkLog: writeSchedulingWorkLog,
         stampLine: this.getFreshnessStampLine(),
         freshDateText: this.getFreshnessDateText(),
@@ -122980,6 +123032,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           schedulingWorkLog: options.schedulingWorkLog || options.workLog,
           now: workLogNow,
           stampText: workLogStamp,
+          placeInstant: navTaskInstantPlacer(this),
           stampLine: this.getFreshnessStampLine(),
           freshDateText: this.getFreshnessDateText(),
           markUnblockedLine: navFreshnessMarkUnblockedLine(
@@ -128367,6 +128420,7 @@ class BobNavigationHotkeysRelationEditMixin {
           liveSource: foldSource, sourceLine: resolvedLine, consumed, cancelEdges, cancelLabels,
           cancelTrigger, cancelDate, cancelStamp, liveAdd, liveRelabel, liveRemove, original,
           stageWrite, cancelledIdentities, cancelledNoticeRows, consumedLinesByPath,
+          cancelPlaceInstant: navTaskInstantPlacer(this),
         });
         if (!folded.ok) {
           return refuse(
@@ -128378,12 +128432,10 @@ class BobNavigationHotkeysRelationEditMixin {
           closingRows.push(Object.freeze({ ...row, effect: "cancel" }));
         }
         if (completeSource && completeSource.completes) {
+          // One gesture stamp: the complete shares the cancel's minute.
           const completeFold = foldRelationCompleteLine(
-            contentOf(source.path),
-            foldCompleteSource,
-            cyclerApi,
-            completeDate,
-            resolvedLine,
+            contentOf(source.path), foldCompleteSource, cyclerApi,
+            completeDate, resolvedLine, cancelStamp,
           );
           if (!completeFold.ok) {
             return refuse("relation_complete_write_failed", null, {
@@ -130912,6 +130964,7 @@ function composeRelationSourceCancel(details = {}) {
   const batch = planTaskCancelBatch(content, session, {
     date: details.cancelDate,
     stamp: details.cancelStamp,
+    placeInstant: details.cancelPlaceInstant,
     reason: "",
     fallbackReason: planned.fallbackReason,
   });
@@ -131149,6 +131202,7 @@ function applyComposedRelationSourceCancel(details = {}) {
     consumed,
     edges: details.cancelEdges,
     cancelLabels: details.cancelLabels,
+    cancelPlaceInstant: details.cancelPlaceInstant,
     trigger: details.cancelTrigger,
     cancelDate: details.cancelDate,
     cancelStamp: details.cancelStamp,
@@ -131651,14 +131705,21 @@ function applyRelationCloseStaleToPicker(picker, outcome) {
   return true;
 }
 
-function completeTaskLineForRelation(api, rawLine, date, expectedBlockId) {
+// `stamp` is the gesture's `YYYY-MM-DD HH:MM` log stamp: its minute becomes
+// the Done's `[closed_at::]` when it falls on `date` (else date-only).
+// Without a stamp the `minute` key is omitted and the cycler samples its
+// own clock, still matched to `date`.
+function completeTaskLineForRelation(api, rawLine, date, expectedBlockId, stamp = null) {
   const before = String(rawLine || "");
   if (!api || typeof api.completeTaskLineText !== "function") {
     return Object.freeze({ ok: false, reason: "cycler-api" });
   }
+  const options = isTaskLogStamp(stamp)
+    ? { date, minute: taskInstantMinuteFromStamp(stamp, date) }
+    : { date };
   let result;
   try {
-    result = api.completeTaskLineText(before, { date });
+    result = api.completeTaskLineText(before, options);
   } catch (_error) {
     return Object.freeze({ ok: false, reason: "cycler-api" });
   }
@@ -131683,7 +131744,7 @@ function completeTaskLineForRelation(api, rawLine, date, expectedBlockId) {
   return Object.freeze({ ok: true, lineText: after });
 }
 
-function foldRelationCompleteLine(content, planned, api, date, sourceLine) {
+function foldRelationCompleteLine(content, planned, api, date, sourceLine, stamp = null) {
   const lines = String(content || "").split(/\r?\n/);
   const blockId = normalizeBulletPropertyValue((planned && planned.blockId) || "");
   let line = Math.floor(numericOrDefault(sourceLine, NaN));
@@ -131694,7 +131755,7 @@ function foldRelationCompleteLine(content, planned, api, date, sourceLine) {
   if (!Number.isInteger(line) || line < 0 || line >= lines.length) {
     return Object.freeze({ ok: false, reason: "source-not-found" });
   }
-  const result = completeTaskLineForRelation(api, lines[line], date, blockId);
+  const result = completeTaskLineForRelation(api, lines[line], date, blockId, stamp);
   if (!result.ok) return result;
   lines[line] = result.lineText;
   return Object.freeze({
@@ -160178,6 +160239,15 @@ function navTaskInstantClock(plugin) {
     api: plugin && typeof plugin.getTaskInstantsApi === "function" ? plugin.getTaskInstantsApi() : null,
   };
 }
+
+// The close twin's `placeInstant` for a nav gesture: the resolver's placer,
+// or null (the close stays date-only) when ledger-tools or the host's
+// accessor is missing. The cancel batch takes it as `details.placeInstant`.
+function navTaskInstantPlacer(plugin) {
+  return taskInstantPlacer(
+    plugin && typeof plugin.getTaskInstantsApi === "function" ? plugin.getTaskInstantsApi() : null,
+  );
+}
 // ---- src/690-install-plugin-mixins.js ----
 function installBobNavigationHotkeysMixins(pluginClass, mixins) {
   const installedNames = new Set(
@@ -164952,7 +165022,9 @@ try {
 // Successor offer cancel and notice APIs (docs/develop/plugin-apis.md §12.13).
 const OFFER_CANCEL_FALLBACK_REASON = "🤷 no reason given";
 
-function createCancelApi() {
+// `plugin` supplies the resolver's placer, so an offer-close cancel writes
+// `[closed_at::]` from its stamp; without it the cancel is date-only.
+function createCancelApi(plugin = null) {
   return Object.freeze({
     version: 1,
     planCancel(content, targets, options = {}) {
@@ -164971,6 +165043,7 @@ function createCancelApi() {
           stamp,
           reason: options.reason,
           fallbackReason: OFFER_CANCEL_FALLBACK_REASON,
+          placeInstant: navTaskInstantPlacer(plugin),
         },
       );
     },
@@ -168648,8 +168721,10 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     taskInstantMinute,
     taskInstantMinuteFromStamp,
     taskInstantPlace,
+    taskInstantPlacer,
     taskInstantWitness,
     taskInstantsApiOf,
     navTaskInstantClock,
+    navTaskInstantPlacer,
   });
 }

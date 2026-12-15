@@ -1677,9 +1677,18 @@ function stripNoteStamp(text) {
 // `taskCloseSet` writes the date a close status implies (`x` → `completion`,
 // `-` → `cancelled`). Done also strips any `cancelled`; Cancelled keeps any
 // `completion`. `taskCloseClear` strips the close dates of the statuses it is
-// given, in that order. `minute` is reserved for the `[closed_at::]`
-// companion: every caller passes `null` until the plugin close writers land,
-// and the date is written alone, which is always valid day-precision history.
+// given, in that order. Both first strip every `[closed_at::]` minute
+// companion, so a re-close or a reopen never keeps a stale minute.
+//
+// `minute` is the gesture's one clock sample (`YYYY-MM-DDTHH:MM`, or null).
+// `taskCloseSet` writes `[closed_at:: minute]` only when the minute falls on
+// `date` (`taskInstantWitness`, from `023-task-instant-writers-twin.js`),
+// the line is not recurring (the plugin never witnesses a spawn here), and
+// the caller injects `options.placeInstant(line, "closed_at", minute)`, the
+// bob-ledger-tools resolver's placer; the placer's refusal (an open or
+// non-`#task` line, a partner mismatch) keeps the date-only line. Without a
+// minute or a placer the date is written alone, byte for byte as before,
+// which is always valid day-precision history.
 //
 // Two placements keep each caller's bytes exactly as they were:
 // - "reappend" (default; the cycler dispatcher): strip every `[key:: …]`,
@@ -1688,7 +1697,8 @@ function stripNoteStamp(text) {
 //   or insert ` [key:: date]` (one space) before the trailing block ID; the
 //   date is trimmed, and a line that is not a list item is left unchanged.
 // Today's bytes, quirks included, are pinned by
-// `plugins/task-status-cycler/scripts/fixtures/task_close_fields/`.
+// `plugins/task-status-cycler/scripts/fixtures/task_close_fields/`, whose
+// `minute_cases` pin the companion through the real resolver.
 
 const TASK_CLOSE_DATE_KEYS = Object.freeze({ x: "completion", "-": "cancelled" });
 const TASK_CLOSE_STATUSES = Object.freeze(["x", "-"]);
@@ -1696,6 +1706,8 @@ const TASK_CLOSE_STRIP_RES = Object.freeze({
   completion: /[ \t]*\[completion::\s*[^\]\n]*\]/g,
   cancelled: /[ \t]*\[cancelled::\s*[^\]\n]*\]/g,
 });
+const TASK_CLOSE_MINUTE_STRIP_RE = /[ \t]*\[closed_at::\s*[^\]\n]*\]/g;
+const TASK_CLOSE_RECURRING_RE = /\[repeat\s*::|\(repeat\s*::|🔁/i;
 const TASK_CLOSE_TRAILING_BLOCK_ID_RE = /[ \t]+\^[A-Za-z0-9-]+[ \t]*$/;
 const TASK_CLOSE_INLINE_FIELD_RE = /\[([^\[\]\n]+?)::([^\]\n]*)\]/g;
 const TASK_CLOSE_LIST_ITEM_RE = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/;
@@ -1726,6 +1738,27 @@ function taskCloseTidyTail(line) {
 
 function taskCloseStripKey(line, key) {
   return taskCloseTidyTail(line.replace(TASK_CLOSE_STRIP_RES[key], ""));
+}
+
+// Every `[closed_at::]` goes, the date keys' way; a line without one keeps
+// every byte (the "upsert" placement never trims trailing whitespace).
+function taskCloseStripMinute(line) {
+  const stripped = line.replace(TASK_CLOSE_MINUTE_STRIP_RE, "");
+  return stripped === line ? line : taskCloseTidyTail(stripped);
+}
+
+// The witnessed `[closed_at::]` through the injected placer, or `line`.
+function taskClosePlaceMinute(line, date, minute, placeInstant) {
+  const witnessed = taskInstantWitness(minute, date == null ? "" : String(date).trim());
+  if (!witnessed || typeof placeInstant !== "function" || TASK_CLOSE_RECURRING_RE.test(line)) {
+    return line;
+  }
+  try {
+    const placed = placeInstant(line, "closed_at", witnessed);
+    return typeof placed === "string" && placed ? placed : line;
+  } catch (_error) {
+    return line;
+  }
 }
 
 function taskCloseReappend(line, key, date) {
@@ -1762,16 +1795,16 @@ function taskCloseSet(lineText, status, date, minute = null, options = {}) {
   if (placement !== "reappend" && placement !== "upsert") {
     throw new Error(`taskCloseSet: unknown placement ${JSON.stringify(placement)}`);
   }
-  // `minute` is reserved for `[closed_at::]` (see the header); never read yet.
-  const line = String(lineText || "");
+  const line = taskCloseStripMinute(String(lineText || ""));
   const written = placement === "upsert"
     ? taskCloseUpsert(line, key, date)
     : taskCloseReappend(line, key, date);
-  return status === "x" ? taskCloseStripKey(written, "cancelled") : written;
+  const dated = status === "x" ? taskCloseStripKey(written, "cancelled") : written;
+  return taskClosePlaceMinute(dated, date, minute, options && options.placeInstant);
 }
 
 function taskCloseClear(lineText, statuses = TASK_CLOSE_STATUSES) {
-  let line = String(lineText || "");
+  let line = taskCloseStripMinute(String(lineText || ""));
   for (const status of statuses) {
     line = taskCloseStripKey(line, taskCloseNeedDateKey(status));
   }
@@ -1867,6 +1900,14 @@ function taskInstantPlace(api, line, key, minute) {
   } catch (_error) {
     return text;
   }
+}
+
+// The close twin's `placeInstant(line, key, minute)` over `api`, or null
+// without one, so `taskCloseSet` stays pure and writes date-only.
+function taskInstantPlacer(api) {
+  return api && typeof api.place === "function"
+    ? (line, key, minute) => taskInstantPlace(api, line, key, minute)
+    : null;
 }
 
 // bob-ledger-tools' `api.taskInstants` (namespace `version >= 1` with every
@@ -1972,10 +2013,15 @@ function isRecurringTaskLine(lineText) {
   return /\[repeat\s*::/i.test(line) || /\(repeat\s*::/i.test(line) || line.includes("🔁");
 }
 
-function rewriteTaskLineAsDone(lineText, date) {
+// `options.closeMinute` / `options.placeInstant` write the witnessed
+// `[closed_at::]` (see `rewriteTaskLineForLocalFallback`); absent, date-only.
+function rewriteTaskLineAsDone(lineText, date, options = {}) {
   const line = String(lineText || "");
   try {
-    return rewriteTaskLineForLocalFallback(line, "x", date);
+    return rewriteTaskLineForLocalFallback(line, "x", date, {
+      closeMinute: options && options.closeMinute,
+      placeInstant: options && options.placeInstant,
+    });
   } catch (_error) {
     return line;
   }
@@ -3849,10 +3895,14 @@ function rewriteTaskLineForLocalFallback(
   const lineWithNextSymbol = replaceTaskStatusSymbol(lineText, nextSymbol);
 
   // Close dates go through the shared close-field twin
-  // (`022-task-close-fields-twin.js`), the one writer and remover.
+  // (`022-task-close-fields-twin.js`), the one writer and remover. A close
+  // writes `[closed_at::]` from `options.closeMinute` through
+  // `options.placeInstant` when both are given; every clear strips it.
   let rewritten;
   if (nextSymbol === "x" || nextSymbol === "-") {
-    rewritten = taskCloseSet(lineWithNextSymbol, nextSymbol, completionDateString, null);
+    rewritten = taskCloseSet(lineWithNextSymbol, nextSymbol, completionDateString,
+      (options && options.closeMinute) || null,
+      { placeInstant: (options && options.placeInstant) || null });
   } else if (nextSymbol === " " || nextSymbol === "/") {
     rewritten = taskCloseClear(lineWithNextSymbol);
   } else {
@@ -16657,6 +16707,13 @@ function successorOfferCloseStamp(context) {
   const pad = (value) => String(value).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 }
+
+// The offer-close Done row's `[closed_at::]` minute: the gesture's one
+// stamp (shared with its Cancel Log entries) when it falls on `today`,
+// else null so the close stays date-only (task birth and close minutes).
+function successorOfferCloseMinute(context, today) {
+  return taskInstantMinuteFromStamp(successorOfferCloseStamp(context), today);
+}
 // ---- src/089g-successor-offer-close.js ----
 // Pure successor-card Done/Cancel descriptors and staged-choice normalization.
 // The per-row consequences reuse the ordinary recover-only successor planner;
@@ -16978,7 +17035,9 @@ function successorOfferCloseWriterAccepts(line, source, context, capabilities) {
   if (typeof completeTaskLineText !== "function" || !writers.cancel ||
       typeof writers.cancel.planCancel !== "function") return false;
   try {
-    const complete = completeTaskLineText(line, { date: context.today });
+    const complete = completeTaskLineText(line, {
+      date: context.today, minute: successorOfferCloseMinute(context, context.today),
+    });
     if (!complete || complete.ok !== true || complete.unchanged === true ||
         typeof complete.lineText !== "string") return false;
     const cancel = writers.cancel.planCancel(
@@ -17493,7 +17552,8 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
     if (typeof completeFn !== "function" || !cancelApi || typeof cancelApi.planCancel !== "function") {
       return { valid: false, key, outcome, refusal: "status", display, status: statusSymbol };
     }
-    const complete = completeFn(current, { date: (context && context.today) || formatLocalDate() });
+    const closeDate = (context && context.today) || formatLocalDate();
+    const complete = completeFn(current, { date: closeDate, minute: successorOfferCloseMinute(context, closeDate) });
     if (!complete || complete.ok !== true || complete.unchanged === true || typeof complete.lineText !== "string") {
       return { valid: false, key, outcome, refusal: "status", display, status: statusSymbol };
     }
@@ -17589,7 +17649,7 @@ function planOfferCloseRoots(options = {}) {
         }
         let result = null;
         try {
-          result = completeFn(currentLines[row.line], { date: today });
+          result = completeFn(currentLines[row.line], { date: today, minute: successorOfferCloseMinute(context, today) });
         } catch (_error) {
           result = null;
         }
@@ -31773,6 +31833,8 @@ class TaskStatusCyclerCompletionMixin {
 
   // Cross-plugin Done line rewrite (api v3): return a guarded result so
   // complete-label writers cannot turn a closed or recurring task into Done.
+  // `options.minute` is the caller's close minute (null: date-only; absent:
+  // the clock is sampled); it lands as `[closed_at::]` only on `date`.
   completeTaskLineText(lineText, options = {}) {
     const line = String(lineText || "");
     try {
@@ -31800,7 +31862,7 @@ class TaskStatusCyclerCompletionMixin {
       return Object.freeze({
         ok: true,
         unchanged: false,
-        lineText: rewriteTaskLineAsDone(line, date),
+        lineText: rewriteTaskLineAsDone(line, date, this.getWitnessedCloseOptions(date, options)),
       });
     } catch (error) {
       return Object.freeze({ ok: false, reason: "not_completable", lineText: line });
@@ -34830,18 +34892,19 @@ class TaskStatusCyclerEditorEditsMixin {
     // Done shares the same local-fallback rewrite so Ctrl+Enter and
     // complete-label commits close from one byte source. The freshness
     // stamper refuses closed lines, so no stamp options here is
-    // byte-identical to the stamped fallback above.
+    // byte-identical to the stamped fallback above. One clock sample gives
+    // a close its witnessed `[closed_at::]` (`getWitnessedCloseOptions`).
+    const closeDate = this.getCompletionDateString();
+    const close = this.getWitnessedCloseOptions(closeDate);
     const nextLineText =
       nextSymbol === "x"
-        ? rewriteTaskLineAsDone(
-            taskStatus.lineText,
-            this.getCompletionDateString(),
-          )
+        ? rewriteTaskLineAsDone(taskStatus.lineText, closeDate, close)
         : rewriteTaskLineForLocalFallback(
             taskStatus.lineText,
             nextSymbol,
-            this.getCompletionDateString(),
+            closeDate,
             {
+              ...close,
               stampLine: this.isPomodoroLedgerLineInEditor(editor, taskStatus.line)
                 ? null
                 : this.getFreshnessStampLine(),
@@ -37205,11 +37268,13 @@ class TaskStatusCyclerTargetsMixin {
       }
     }
 
+    const closeDate = this.getCompletionDateString();
     return rewriteTaskLineForTranscludedSource(
       lineText,
       nextSymbol,
-      this.getCompletionDateString(),
+      closeDate,
       {
+        ...this.getWitnessedCloseOptions(closeDate),
         stampLine: options.skipFreshnessStamp
           ? null
           : this.getFreshnessStampLine(),
@@ -47022,6 +47087,24 @@ class TaskStatusCyclerTaskInstantsMixin {
     const clock = typeof this.getWitnessClock === "function" ? this.getWitnessClock() : null;
     return taskInstantWitness(clock ? clock.minute : null, createdDate);
   }
+
+  // The close twin's options for a close date this gesture writes:
+  // `{closeMinute, placeInstant}`. A defined `source.minute` (a minute
+  // string, or null for date-only) is the gesture's own sample; absent, the
+  // clock is sampled once here. Either way the minute must fall on
+  // `closeDate`, and moves to open statuses ignore both (the twin strips).
+  getWitnessedCloseOptions(closeDate, source = null) {
+    let minute = source && source.minute !== undefined ? source.minute : undefined;
+    if (minute === undefined) {
+      const clock = typeof this.getWitnessClock === "function" ? this.getWitnessClock() : null;
+      minute = clock ? clock.minute : null;
+    }
+    const closeMinute = taskInstantWitness(minute, closeDate);
+    const api = closeMinute && typeof this.getTaskInstantsApi === "function"
+      ? this.getTaskInstantsApi()
+      : null;
+    return { closeMinute, placeInstant: taskInstantPlacer(api) };
+  }
 }
 // ---- src/200-install-methods.js ----
 function installTaskStatusCyclerMixins(pluginClass, mixins) {
@@ -47492,6 +47575,7 @@ module.exports.helpers = {
   replaceLineInSourceText,
   replaceTaskStatusSymbol,
   rewriteTaskCheckboxMarker,
+  rewriteTaskLineAsDone,
   rewriteTaskLineForLocalFallback,
   rewriteTaskLineForTranscludedSource,
   setDemotionPickerQuery,
@@ -47735,6 +47819,7 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     taskInstantMinute,
     taskInstantMinuteFromStamp,
     taskInstantPlace,
+    taskInstantPlacer,
     taskInstantWitness,
     taskInstantsApiOf,
   });

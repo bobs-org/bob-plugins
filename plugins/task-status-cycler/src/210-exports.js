@@ -403,6 +403,7 @@ module.exports.helpers = {
   replaceLineInSourceText,
   replaceTaskStatusSymbol,
   rewriteTaskCheckboxMarker,
+  rewriteTaskLineAsDone,
   rewriteTaskLineForLocalFallback,
   rewriteTaskLineForTranscludedSource,
   setDemotionPickerQuery,

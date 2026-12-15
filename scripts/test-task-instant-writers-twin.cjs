@@ -60,6 +60,7 @@ test("both plugins export the same instant-writer helpers", () => {
     "taskInstantMinute",
     "taskInstantMinuteFromStamp",
     "taskInstantPlace",
+    "taskInstantPlacer",
     "taskInstantWitness",
     "taskInstantsApiOf",
   ]);
@@ -126,6 +127,22 @@ test("taskInstantPlace writes through the resolver and keeps the line on a refus
     assert.equal(helpers.taskInstantPlace({}, open, "created_at", "2026-12-15T09:30"), open);
     const throwing = { place: () => { throw new Error("boom"); } };
     assert.equal(helpers.taskInstantPlace(throwing, open, "created_at", "2026-12-15T09:30"), open);
+  }
+});
+
+test("taskInstantPlacer wraps the resolver's place for the close twin, or is null", () => {
+  const api = ledger.createTaskInstantsApi();
+  const done = "- [x] #task Call [created::2026-12-14]  [completion:: 2026-12-15] ^dentist";
+  for (const { helpers } of PLUGINS) {
+    const placeInstant = helpers.taskInstantPlacer(api);
+    assert.equal(typeof placeInstant, "function");
+    assert.equal(
+      placeInstant(done, "closed_at", "2026-12-15T09:31"),
+      "- [x] #task Call [closed_at:: 2026-12-15T09:31] [created::2026-12-14]  [completion:: 2026-12-15] ^dentist",
+    );
+    assert.equal(placeInstant(done, "closed_at", "2026-12-14T09:31"), done);
+    assert.equal(helpers.taskInstantPlacer(null), null);
+    assert.equal(helpers.taskInstantPlacer({}), null);
   }
 });
 

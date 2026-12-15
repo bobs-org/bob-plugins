@@ -23,4 +23,22 @@ class TaskStatusCyclerTaskInstantsMixin {
     const clock = typeof this.getWitnessClock === "function" ? this.getWitnessClock() : null;
     return taskInstantWitness(clock ? clock.minute : null, createdDate);
   }
+
+  // The close twin's options for a close date this gesture writes:
+  // `{closeMinute, placeInstant}`. A defined `source.minute` (a minute
+  // string, or null for date-only) is the gesture's own sample; absent, the
+  // clock is sampled once here. Either way the minute must fall on
+  // `closeDate`, and moves to open statuses ignore both (the twin strips).
+  getWitnessedCloseOptions(closeDate, source = null) {
+    let minute = source && source.minute !== undefined ? source.minute : undefined;
+    if (minute === undefined) {
+      const clock = typeof this.getWitnessClock === "function" ? this.getWitnessClock() : null;
+      minute = clock ? clock.minute : null;
+    }
+    const closeMinute = taskInstantWitness(minute, closeDate);
+    const api = closeMinute && typeof this.getTaskInstantsApi === "function"
+      ? this.getTaskInstantsApi()
+      : null;
+    return { closeMinute, placeInstant: taskInstantPlacer(api) };
+  }
 }

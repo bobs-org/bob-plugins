@@ -165,7 +165,8 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
     if (typeof completeFn !== "function" || !cancelApi || typeof cancelApi.planCancel !== "function") {
       return { valid: false, key, outcome, refusal: "status", display, status: statusSymbol };
     }
-    const complete = completeFn(current, { date: (context && context.today) || formatLocalDate() });
+    const closeDate = (context && context.today) || formatLocalDate();
+    const complete = completeFn(current, { date: closeDate, minute: successorOfferCloseMinute(context, closeDate) });
     if (!complete || complete.ok !== true || complete.unchanged === true || typeof complete.lineText !== "string") {
       return { valid: false, key, outcome, refusal: "status", display, status: statusSymbol };
     }
@@ -261,7 +262,7 @@ function planOfferCloseRoots(options = {}) {
         }
         let result = null;
         try {
-          result = completeFn(currentLines[row.line], { date: today });
+          result = completeFn(currentLines[row.line], { date: today, minute: successorOfferCloseMinute(context, today) });
         } catch (_error) {
           result = null;
         }

@@ -840,7 +840,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       return false;
     }
     const plan = planTaskCancelBatch(writeContext.content, session, {
-      date: cancel.dateText, stamp: cancel.stampText,
+      date: cancel.dateText, stamp: cancel.stampText, placeInstant: navTaskInstantPlacer(this),
       reason: cancel.reason,
       fallbackReason: cancel.fallbackReason,
     });

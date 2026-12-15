@@ -318,7 +318,9 @@ function successorOfferCloseWriterAccepts(line, source, context, capabilities) {
   if (typeof completeTaskLineText !== "function" || !writers.cancel ||
       typeof writers.cancel.planCancel !== "function") return false;
   try {
-    const complete = completeTaskLineText(line, { date: context.today });
+    const complete = completeTaskLineText(line, {
+      date: context.today, minute: successorOfferCloseMinute(context, context.today),
+    });
     if (!complete || complete.ok !== true || complete.unchanged === true ||
         typeof complete.lineText !== "string") return false;
     const cancel = writers.cancel.planCancel(

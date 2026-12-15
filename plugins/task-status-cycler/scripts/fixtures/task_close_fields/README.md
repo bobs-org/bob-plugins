@@ -19,5 +19,22 @@ output:
 Quirks are pinned on purpose: an unclosed `[cancelled:: …` swallows the
 `completion` that a Done close appends, and a Cancelled close keeps any
 `completion`. Fixing either is a behavior change: edit the twin and this file
-together, never one alone. `closed_at` vectors join when the plugin close
-writers land (task birth and close minutes, bob-cli-y6).
+together, never one alone.
+
+The `[closed_at::]` minute companion (task birth and close minutes,
+bob-cli-y6) has its own JS-only cases; every `cases` entry above has no
+companion and keeps its bytes:
+
+- `minute_cases` — `taskCloseSet(line, status, date, minute, {placement,
+  placeInstant})` with the bob-ledger-tools resolver's placer injected
+  (`set`), and the same call with a null minute and no placer
+  (`date_only`). A witnessed minute lands in canonical order only on a
+  closed, non-recurring `#task` line whose close date is the minute's day;
+  every other case (another day, a malformed minute, any `repeat`
+  spelling, an open or untagged line) equals `date_only`. Every set and
+  every re-close first strips any stale `closed_at`.
+- `minute_clears` — `taskCloseClear` strips every `closed_at` along with
+  the close dates (`x-`), and also when it clears only `cancelled` (`-`),
+  because the line it leaves is open.
+
+`minute` is the shared witnessed minute (`date` at `19:42`, the `stamp`).

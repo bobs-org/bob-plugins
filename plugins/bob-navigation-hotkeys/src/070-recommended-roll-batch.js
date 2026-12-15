@@ -100,6 +100,7 @@ function planRecommendedRollBatch(
     cancelPlan = planTaskCancelBatch(intermediateContent, cancelSession, {
       date: dateText,
       stamp: stampText,
+      placeInstant: details.placeInstant,
       reasonByLine,
       fallbackReason: "",
     });

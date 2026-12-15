@@ -897,7 +897,7 @@ function createDependencyNavApi(plugin) {
     taskLinkLane: createTaskLinkLaneApi(plugin),
     taskScope: createCopyCardTaskScopeApi(),
     notice: createNoticeApi(plugin),
-    cancel: createCancelApi(),
+    cancel: createCancelApi(plugin),
     // USED BEFORE band v1. Phrase data lives in ledger-tools; this API only
     // attaches a controller to a host-owned input and forwards successful writes.
     logRecall: Object.freeze({

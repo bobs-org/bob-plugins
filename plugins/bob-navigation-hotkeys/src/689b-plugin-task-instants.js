@@ -31,3 +31,12 @@ function navTaskInstantClock(plugin) {
     api: plugin && typeof plugin.getTaskInstantsApi === "function" ? plugin.getTaskInstantsApi() : null,
   };
 }
+
+// The close twin's `placeInstant` for a nav gesture: the resolver's placer,
+// or null (the close stays date-only) when ledger-tools or the host's
+// accessor is missing. The cancel batch takes it as `details.placeInstant`.
+function navTaskInstantPlacer(plugin) {
+  return taskInstantPlacer(
+    plugin && typeof plugin.getTaskInstantsApi === "function" ? plugin.getTaskInstantsApi() : null,
+  );
+}

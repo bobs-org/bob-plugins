@@ -479,18 +479,19 @@ class TaskStatusCyclerEditorEditsMixin {
     // Done shares the same local-fallback rewrite so Ctrl+Enter and
     // complete-label commits close from one byte source. The freshness
     // stamper refuses closed lines, so no stamp options here is
-    // byte-identical to the stamped fallback above.
+    // byte-identical to the stamped fallback above. One clock sample gives
+    // a close its witnessed `[closed_at::]` (`getWitnessedCloseOptions`).
+    const closeDate = this.getCompletionDateString();
+    const close = this.getWitnessedCloseOptions(closeDate);
     const nextLineText =
       nextSymbol === "x"
-        ? rewriteTaskLineAsDone(
-            taskStatus.lineText,
-            this.getCompletionDateString(),
-          )
+        ? rewriteTaskLineAsDone(taskStatus.lineText, closeDate, close)
         : rewriteTaskLineForLocalFallback(
             taskStatus.lineText,
             nextSymbol,
-            this.getCompletionDateString(),
+            closeDate,
             {
+              ...close,
               stampLine: this.isPomodoroLedgerLineInEditor(editor, taskStatus.line)
                 ? null
                 : this.getFreshnessStampLine(),

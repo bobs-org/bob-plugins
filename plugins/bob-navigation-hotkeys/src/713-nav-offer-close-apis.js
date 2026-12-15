@@ -1,7 +1,9 @@
 // Successor offer cancel and notice APIs (docs/develop/plugin-apis.md §12.13).
 const OFFER_CANCEL_FALLBACK_REASON = "🤷 no reason given";
 
-function createCancelApi() {
+// `plugin` supplies the resolver's placer, so an offer-close cancel writes
+// `[closed_at::]` from its stamp; without it the cancel is date-only.
+function createCancelApi(plugin = null) {
   return Object.freeze({
     version: 1,
     planCancel(content, targets, options = {}) {
@@ -20,6 +22,7 @@ function createCancelApi() {
           stamp,
           reason: options.reason,
           fallbackReason: OFFER_CANCEL_FALLBACK_REASON,
+          placeInstant: navTaskInstantPlacer(plugin),
         },
       );
     },

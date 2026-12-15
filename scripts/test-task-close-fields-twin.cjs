@@ -8,6 +8,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { helpers: cycler } = require("./task-status-cycler-harness.cjs");
 const { helpers: nav } = require("./navigation-hotkeys-harness.cjs");
+const { helpers: ledger } = require("./ledger-tools-harness.cjs");
 
 const PLUGINS_DIR = path.join(__dirname, "..", "plugins");
 const TWIN = "task-close-fields-twin.js";
@@ -95,14 +96,81 @@ test("the cycler dispatcher and the nav cancel batch keep their recorded bytes",
   assert.ok(batched > 0, "the vectors exercise the cancel batch");
 });
 
-test("minute is reserved: null and omitted write the same date-only bytes", () => {
+test("a null or omitted minute, or no placer, writes the same date-only bytes", () => {
+  const placeInstant = cycler.taskInstantPlacer(ledger.createTaskInstantsApi());
   for (const { helpers } of PLUGINS) {
     for (const { line } of vectors.cases) {
       for (const status of ["x", "-"]) {
-        assert.equal(helpers.taskCloseSet(line, status, vectors.date), helpers.taskCloseSet(line, status, vectors.date, null));
+        const dateOnly = helpers.taskCloseSet(line, status, vectors.date, null);
+        assert.equal(helpers.taskCloseSet(line, status, vectors.date), dateOnly);
+        assert.equal(helpers.taskCloseSet(line, status, vectors.date, vectors.minute), dateOnly);
+        assert.equal(helpers.taskCloseSet(line, status, vectors.date, null, { placeInstant }), dateOnly);
       }
     }
   }
+});
+
+test("both twins place a witnessed closed_at through the resolver and strip stale ones", () => {
+  const api = ledger.createTaskInstantsApi();
+  assert.ok(vectors.minute_cases.length > 0 && vectors.minute_clears.length > 0);
+  for (const { id, helpers } of PLUGINS) {
+    const placeInstant = helpers.taskInstantPlacer(api);
+    for (const { line, status, placement, minute, set, date_only: dateOnly } of vectors.minute_cases) {
+      const label = `${id} ${status} ${JSON.stringify(line)} @ ${minute}`;
+      assert.equal(helpers.taskCloseSet(line, status, vectors.date, minute, { placement, placeInstant }), set, label);
+      assert.equal(helpers.taskCloseSet(line, status, vectors.date, null, { placement }), dateOnly, `${label} date-only`);
+      // Without the placer the line is the date-only line, byte for byte.
+      assert.equal(helpers.taskCloseSet(line, status, vectors.date, minute, { placement }), dateOnly, `${label} no placer`);
+      const resolved = api.resolve(set);
+      assert.deepEqual(resolved.issues, [], `${label} resolves cleanly`);
+      if (set === dateOnly) {
+        assert.doesNotMatch(set, /closed_at/, `${label} stays date-only`);
+      } else {
+        assert.equal(resolved.closed && resolved.closed.minute, minute, `${label} carries the minute`);
+        assert.equal(resolved.closed.date, vectors.date, `${label} beside the close date`);
+      }
+    }
+    for (const { line, clear } of vectors.minute_clears) {
+      assert.equal(helpers.taskCloseClear(line), clear["x-"], `${id} clear x- ${JSON.stringify(line)}`);
+      assert.equal(helpers.taskCloseClear(line, ["-"]), clear["-"], `${id} clear - ${JSON.stringify(line)}`);
+    }
+    // A refusing or throwing placer keeps the date-only line.
+    const line = "- [x] #task Plain ^p";
+    const dateOnly = helpers.taskCloseSet(line, "x", vectors.date, null);
+    assert.equal(helpers.taskCloseSet(line, "x", vectors.date, vectors.minute, { placeInstant: () => { throw new Error("boom"); } }), dateOnly);
+    assert.equal(helpers.taskCloseSet(line, "x", vectors.date, vectors.minute, { placeInstant: () => null }), dateOnly);
+  }
+});
+
+test("the dispatcher and the cancel batch write closed_at only with the injected placer", () => {
+  const api = ledger.createTaskInstantsApi();
+  const placeInstant = cycler.taskInstantPlacer(api);
+  const line = "- [ ] #task Ship it [created::2026-12-01] ^ship";
+  const done = cycler.rewriteTaskLineForLocalFallback(line, "x", vectors.date, { closeMinute: vectors.minute, placeInstant });
+  assert.equal(done, "- [x] #task Ship it [closed_at:: 2026-12-14T19:42] [created::2026-12-01]  [completion:: 2026-12-14] ^ship");
+  const cancelled = cycler.rewriteTaskLineForLocalFallback(line, "-", vectors.date, { closeMinute: vectors.minute, placeInstant });
+  assert.equal(api.resolve(cancelled).closed.minute, vectors.minute);
+  assert.equal(cycler.rewriteTaskLineAsDone(line, vectors.date, { closeMinute: vectors.minute, placeInstant }), done);
+  assert.equal(cycler.rewriteTaskLineAsDone(line, vectors.date), cycler.rewriteTaskLineForLocalFallback(line, "x", vectors.date));
+  // Every move to an open status strips the companion with the dates.
+  for (const symbol of [" ", "/", "!", "*", "?"]) {
+    assert.doesNotMatch(cycler.rewriteTaskLineForLocalFallback(done, symbol, vectors.date), /closed_at/, symbol);
+  }
+
+  const batch = (content, details) => nav.planTaskCancelBatch(
+    content,
+    { valid: true, targets: [{ line: 0, rawLine: content.split("\n")[0] }] },
+    { date: vectors.date, stamp: vectors.stamp, reason: "", ...details },
+  );
+  const withPlacer = batch(line, { placeInstant: nav.taskInstantPlacer(api) });
+  assert.equal(withPlacer.content, "- [-] #task Ship it [closed_at:: 2026-12-14T19:42] [created::2026-12-01] [cancelled:: 2026-12-14] ^ship");
+  assert.equal(batch(line, {}).content, "- [-] #task Ship it [created::2026-12-01] [cancelled:: 2026-12-14] ^ship");
+  // The minute comes from the batch's own stamp; another day stays date-only.
+  assert.equal(batch(line, { placeInstant: nav.taskInstantPlacer(api), stamp: "2026-12-15 00:01" }).content, batch(line, {}).content);
+  assert.equal(batch(line, { placeInstant: nav.taskInstantPlacer(api), date: "2026-12-13" }).content, batch(line, { date: "2026-12-13" }).content);
+  // A stale companion on the line goes even without a placer.
+  const stale = "- [ ] #task Reopened [closed_at:: 2026-12-01T08:00] ^r";
+  assert.equal(batch(stale, {}).content, "- [-] #task Reopened [cancelled:: 2026-12-14] ^r");
 });
 
 test("only close statuses and known placements are accepted", () => {

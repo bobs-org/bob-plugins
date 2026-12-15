@@ -128,6 +128,7 @@ class BobNavigationHotkeysLinkRollScheduleMixin {
           schedulingWorkLog: options.schedulingWorkLog || options.workLog,
           now: workLogNow,
           stampText: workLogStamp,
+          placeInstant: navTaskInstantPlacer(this),
           stampLine: this.getFreshnessStampLine(),
           freshDateText: this.getFreshnessDateText(),
           markUnblockedLine: navFreshnessMarkUnblockedLine(

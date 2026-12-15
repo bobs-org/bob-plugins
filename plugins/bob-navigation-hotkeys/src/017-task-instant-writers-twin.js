@@ -89,6 +89,14 @@ function taskInstantPlace(api, line, key, minute) {
   }
 }
 
+// The close twin's `placeInstant(line, key, minute)` over `api`, or null
+// without one, so `taskCloseSet` stays pure and writes date-only.
+function taskInstantPlacer(api) {
+  return api && typeof api.place === "function"
+    ? (line, key, minute) => taskInstantPlace(api, line, key, minute)
+    : null;
+}
+
 // bob-ledger-tools' `api.taskInstants` (namespace `version >= 1` with every
 // v1 member a function) on `app`, or null; callers then write date-only.
 function taskInstantsApiOf(app) {

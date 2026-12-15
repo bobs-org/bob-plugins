@@ -434,6 +434,7 @@ class BobNavigationHotkeysCountedRollMixin {
         recoveryByLine,
         now: commitNow,
         stampText,
+        placeInstant: navTaskInstantPlacer(this),
         schedulingWorkLog: writeSchedulingWorkLog,
         stampLine: this.getFreshnessStampLine(),
         freshDateText: this.getFreshnessDateText(),

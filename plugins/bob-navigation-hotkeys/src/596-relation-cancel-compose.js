@@ -238,6 +238,7 @@ function composeRelationSourceCancel(details = {}) {
   const batch = planTaskCancelBatch(content, session, {
     date: details.cancelDate,
     stamp: details.cancelStamp,
+    placeInstant: details.cancelPlaceInstant,
     reason: "",
     fallbackReason: planned.fallbackReason,
   });
@@ -475,6 +476,7 @@ function applyComposedRelationSourceCancel(details = {}) {
     consumed,
     edges: details.cancelEdges,
     cancelLabels: details.cancelLabels,
+    cancelPlaceInstant: details.cancelPlaceInstant,
     trigger: details.cancelTrigger,
     cancelDate: details.cancelDate,
     cancelStamp: details.cancelStamp,

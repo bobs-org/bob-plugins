@@ -485,6 +485,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // the root api stays v3 while this index evolves under its own v1.
       relationIndex: this.relationIndexApi(),
       relationLabels: this.relationLabelsApi(),
+      // Pure recurrence rules and occurrence planners; independently
+      // versioned so close surfaces can share one byte-producing contract.
+      taskRecur: createTaskRecurApi(this),
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
       taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
       refReparent: this.refReparentApi(), // v1: callable bob ref reparent + residence model

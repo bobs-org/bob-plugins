@@ -85,6 +85,7 @@ const {
   relationFitMentionQuote,
   buildRelationChipElement,
   RELATION_INVERSE_NAMED_PAIRS,
+  relationLabelApiRows,
   RELATION_STALE_TOOLTIP,
 } = helpers;
 
@@ -219,6 +220,8 @@ test("LC5 LINKED FROM shows the derived inverse phrase", () => {
     "duplicate of": "duplicated by",
     "follow-up of": "followed up by",
     "merged into": "merged from",
+    "recurred from": "recurred to",
+    "recurred to": "recurred from",
     "split from": "split into",
     "starts after": "starts before",
   });
@@ -277,6 +280,15 @@ test("LC5 LINKED FROM shows the derived inverse phrase", () => {
   const doc = new MiniDoc();
   const html = serializeNode(buildRelationChipElement(doc, implemented, {}));
   assert.match(html, /implements/);
+});
+
+test("reserved recurrence labels stay out of relation suggestions", () => {
+  const rows = relationLabelApiRows([
+    { source: { path: "daily.md" }, relationLine: 1, label: "recurred from" },
+    { source: { path: "daily.md" }, relationLine: 2, label: "recurred to" },
+    { source: { path: "daily.md" }, relationLine: 3, label: "helps" },
+  ], {}, "", { hidden: "include" });
+  assert.deepEqual(rows.map((row) => row.name), ["helps"]);
 });
 
 test("LC6 LINKED FROM with an unknown label reads chip, label, this", () => {

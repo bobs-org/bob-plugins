@@ -126,6 +126,7 @@ now Notice, with the destination-name segment omitted.
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
+| `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, archive-ID reader, and `recur.auto_link` reader. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
 | `refReparent` | 1 | Reparent references: [Reference reparent v1](ref-reparent.md). |
 | `bank` | 2 | Fetch cached `bob bank list` / `report` JSON, subscribe mounts, and run guarded acknowledgment and Category card actions. |
@@ -250,6 +251,40 @@ catalog and folded hidden preferences. `hide(name)`, `unhide(name)`, and
 report? }` without rejecting. Writes spawn bob with `--via` and refresh the
 read-only journal fold; rename previews return the dry-run report without
 writing.
+
+### `taskRecur` v1
+
+`api.taskRecur` is the shared JavaScript twin of bob-cli's recurrence grammar,
+date engine, ID mint, and occurrence planners. Check `version === 1` before
+using it. Rule and planner methods are pure and do not write notes:
+
+| Member | Result |
+| --- | --- |
+| `parseRule(text)` | Parsed `{ kind, whenDone, canonical }`, or `null` when the spelling is unsupported. |
+| `normalizeShorthand(text)` | Canonical Tasks recurrence text, or `null` for unsupported shorthand. |
+| `describe(rule)` | Short display label for a rule string or parsed rule, or `null`. |
+| `nextDates(rule, dates, gestureDay)` | `{ ok: true, dates: { start, scheduled, due } }` or `{ ok: false, kind, message }`; absent dates are `null`. |
+| `upcoming(rule, dates, gestureDay, count)` | `{ ok: true, runs }` or the same handled failure shape as `nextDates`. |
+| `firstOnOrAfter(rule, dates, day)` | The first run after the supplied day as `{ ok: true, dates }`, or a handled failure. |
+| `planClose(input)` | `{ ok: true, postimage, summary }` or `{ ok: false, kind, message }`. It accepts `contents`, zero-based `taskLine`, `kind` (`done`, `skip`, or `stop` with an optional reason), a gesture `at` or `clock`, `autoLink`, and `usedIds`. |
+| `planReopenReversal(input)` | `{ state: "pristine", postimage }`, `{ state: "spawn_edited" }`, or `{ state: "no_spawn" }`; accepts `contents`, zero-based `closedLine`, and a gesture `at` or `clock`. |
+| `mintOccurrenceId(description, existingId, date, usedIds)` | A stable occurrence block ID, or `null` for an invalid date. |
+
+`planClose` returns a complete note postimage without applying it. Callers
+combine that postimage with their guarded editor or vault write so the spawn,
+carried recipe, record, and relation chain land atomically. `planReopenReversal`
+returns a postimage only when the next occurrence still matches the pristine
+carry; callers leave an edited spawn intact.
+
+The two readers are the only methods that access the vault or shared config:
+
+| Member | Result |
+| --- | --- |
+| `archiveUsedIds(file)` | Promise of sorted, unique block IDs in the paired `done/` note, or `[]` if the source, archive, or read is unavailable. `file` may be a path or an object with `path` and optional `contents`/`content`; pairing follows `done_tasks:` frontmatter, then `done/<parent>/<stem>_done.md`. |
+| `autoLinkScope()` | `"smart"`, `"all"`, `"non_checklist"`, or `"off"` from Bob's `recur.auto_link` config; missing or invalid config defaults to `"smart"`. |
+
+All methods are additive members of the v1 namespace; the root Ledger Tools API
+version does not change.
 
 `attachments.origin(vaultPath)` resolves to `{ ok, schema_version, path,
 origin, warnings }`; `origin` is a recorded source and state or `null`.

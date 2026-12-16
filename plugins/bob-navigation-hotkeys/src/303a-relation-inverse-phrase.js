@@ -6,6 +6,8 @@ const RELATION_INVERSE_NAMED_PAIRS = Object.freeze({
   "duplicate of": "duplicated by",
   "follow-up of": "followed up by",
   "merged into": "merged from",
+  "recurred from": "recurred to",
+  "recurred to": "recurred from",
   "split from": "split into",
   "starts after": "starts before",
 });

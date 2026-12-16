@@ -206,13 +206,15 @@ function relationLabelRankRows(rows, query, hidden = "exclude") {
 
 function relationLabelApiRows(edges, prefs, query, options = {}) {
   const hidden = options && typeof options.hidden === "string" ? options.hidden : "exclude";
-  return relationLabelRankRows(relationLabelCatalogRows(edges, prefs), query, hidden).map((row) => ({
+  return relationLabelRankRows(relationLabelCatalogRows(edges, prefs), query, hidden)
+    .filter((row) => !["recurred from", "recurred to"].includes(row.key))
+    .map((row) => ({
     key: row.key,
     name: row.name,
     count: row.count,
     hidden: row.hidden,
     inverse: row.inverse,
-  }));
+    }));
 }
 
 function relationLabelsDecodeWrite(stdout, stderr) {

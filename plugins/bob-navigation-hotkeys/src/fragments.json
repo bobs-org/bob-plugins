@@ -8,6 +8,8 @@
   "015-prompt-block-id-naming.js",
   "016-task-close-fields-twin.js",
   "017-task-instant-writers-twin.js",
+  "018-task-line-tags-twin.js",
+  "019-task-line-tags-hide-owner-twin.js",
   "020-config-load-and-tasks.js",
   "020a-config-bullet-property.js",
   "021-relations-cancel-labels.js",
@@ -385,5 +387,6 @@
   "753-mint-confirm-exports.js",
   "754-project-promotion-relations-exports.js",
   "755-task-instants-exports.js",
-  "756-agent-links-exports.js"
+  "756-agent-links-exports.js",
+  "757-task-line-tags-exports.js"
 ]

@@ -195,7 +195,8 @@ The callout type keeps its disc icon and colour even with the card off.
 An **Outline** content cabinet (`-1`, above Properties, below Tracks) reads
 like the Prose Card's Outline. A track page that was printed also shows the
 album's [Snapshots](cabinets.md) history filtered to its own prints, on top
-of the stack (`-3`), with `Close unchanged since v6` in its closed header. A
+of the stack (`-3`), with `album history · Close · 1 edited since v6` (or
+`album history · Close unchanged since v6`) in its closed header. A
 Snapshots row opens the version sheet on that track's **Contents**. Outline is one flat list of quiet numbered rows:
 own records first, then each subtrack section with its records, recursively.
 Each row jumps to its heading; the faint `↗` opens the source record (or the

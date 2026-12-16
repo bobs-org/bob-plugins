@@ -164730,6 +164730,7 @@ function snapshotServiceDecodeReading(value) {
     target: snapshotServiceRoute(value.target),
     options: Object.freeze((Array.isArray(value.options) ? value.options : []).filter((item) => typeof item === "string" && item)),
     status: typeof value.status === "string" ? value.status : "",
+    measure: snapshotServiceMeasure(value.measure),
   });
 }
 
@@ -164773,6 +164774,8 @@ function snapshotServiceDecodeLive(value) {
       targets[key] = Object.freeze({
         changed: target.changed,
         unchangedSince: typeof target.unchanged_since === "string" ? target.unchanged_since : "",
+        members: snapshotServiceMembers(target.members),
+        measure: snapshotServiceMeasure(target.measure),
       });
     }
   }
@@ -165715,6 +165718,12 @@ class BobLedgerToolsSnapshotWritesMixin {
             if (onKept) onKept(kept);
           },
         });
+        // A failed reading holds no print: release now, then refresh. A busy
+        // Retry right after a failure must print again, not read `busy`.
+        try {
+          const decoded = snapshotServiceKeepResult(result);
+          if (decoded && decoded.readingState === "failed" && release) release();
+        } catch (_) {}
         // A version reads as printing until bob's own history says otherwise.
         void this.snapshotServiceRefreshNow("keep").then(() => { if (release) release(); });
         return snapshotServiceKeepResult(result);
@@ -165821,6 +165830,12 @@ class BobLedgerToolsSnapshotWritesMixin {
           if (onKept) onKept(kept);
         },
       });
+      // A failed print holds nothing: release now, then refresh, so an
+      // immediate Retry prints again instead of reading `busy`.
+      try {
+        const failed = result?.ok !== true || result?.json?.reading?.state === "failed";
+        if (failed && release) release();
+      } catch (_) {}
       // The version still reads as printing until bob's own history says otherwise.
       void Promise.resolve(refresh()).catch(() => null).then(() => { if (release) release(); });
       this.snapshotServiceInvalidate?.("prose-keep");
@@ -166258,6 +166273,16 @@ function cabinetSnapshotsResetModel(plugin = null) {
 const CABINET_SNAPSHOTS_SUBJECT_SPECIES = Object.freeze(["album", "track", "record", "project", "area", "notebook"]);
 const CABINET_SNAPSHOTS_TARGET_SPECIES = Object.freeze(["track", "record"]);
 const CABINET_SNAPSHOTS_OPTION_WORDS = Object.freeze({ closed: "closed tasks", show_hidden: "hidden notes", plain: "plain" });
+
+function cabinetSnapshotsOptionWord(option) {
+  if (typeof option !== "string" || !option) return "";
+  if (Object.prototype.hasOwnProperty.call(CABINET_SNAPSHOTS_OPTION_WORDS, option)) return CABINET_SNAPSHOTS_OPTION_WORDS[option];
+  if (option.startsWith("section:")) {
+    const name = option.slice("section:".length).trim();
+    if (name) return `§ ${name}`;
+  }
+  return option;
+}
 // bob's member change words, in bob's own order (`2 new · 5 edited`).
 const CABINET_SNAPSHOTS_MEMBER_WORDS = Object.freeze([
   ["added", "new", "+"], ["edited", "edited", "✎"], ["moved", "moved", "⇄"], ["removed", "removed", "−"],
@@ -166398,8 +166423,8 @@ function cabinetSnapshotsSubjectSummary(data, now = Date.now()) {
   return parts.join(" · ");
 }
 
-// Closed header for a track or record card: whether this page's own records
-// changed since the version bob compared it with.
+// Closed header for a track or record card: this page's own records since
+// the version bob compared it with (`Close · 1 edited since v6`).
 function cabinetSnapshotsTargetSummary(plugin, data, now = Date.now()) {
   const name = cabinetSnapshotsTargetName(plugin, data.subject, data.target);
   const all = data.subject?.versions || data.versions;
@@ -166409,8 +166434,14 @@ function cabinetSnapshotsTargetSummary(plugin, data, now = Date.now()) {
     const since = state.unchangedSince ? all.find((version) => version.id === state.unchangedSince) : null;
     tail = since ? `${name} unchanged since v${since.ordinal}` : `${name} unchanged`;
   } else if (state && state.changed === true) {
+    const members = cabinetSnapshotsMembersText(state.members);
     const compared = [...all].reverse().find((version) => version.store && version.text === "kept");
-    tail = compared ? `${name} changed since v${compared.ordinal}` : `${name} changed`;
+    const since = compared ? `since v${compared.ordinal}` : "";
+    if (members) {
+      tail = `${name} · ${members}${since ? ` ${since}` : ""}`;
+    } else {
+      tail = since ? `${name} changed ${since}` : `${name} changed`;
+    }
   } else {
     const latest = data.versions[data.versions.length - 1];
     tail = `${name} printed from v${latest.ordinal} · ${cabinetSnapshotsAgeLabel(latest.captured, now)}`;
@@ -166467,7 +166498,7 @@ function cabinetSnapshotsVersionChips(plugin, data, version) {
     if (!chip) continue;
     const pieces = [];
     if (named) pieces.push(cabinetSnapshotsTargetName(plugin, data.subject, reading.target));
-    const options = (reading.options || []).map((option) => CABINET_SNAPSHOTS_OPTION_WORDS[option] || option).join(", ");
+    const options = (reading.options || []).map((option) => cabinetSnapshotsOptionWord(option)).filter(Boolean).join(", ");
     if (options) pieces.push(options);
     const prefix = pieces.filter(Boolean).join(" · ");
     chips.push({
@@ -166524,7 +166555,7 @@ function cabinetSnapshotsTargetLiveKey(data) {
   const since = state?.unchangedSince ? all.find((version) => version.id === state.unchangedSince) : null;
   const compared = state?.changed === true
     ? [...all].reverse().find((version) => version.store && version.text === "kept") : null;
-  return [state ? state.changed : null, since?.ordinal || 0, compared?.ordinal || 0];
+  return [state ? state.changed : null, since?.ordinal || 0, compared?.ordinal || 0, state?.members || null, state?.measure || null];
 }
 
 function cabinetSnapshotsSubjectPaintKey(plugin, data) {
@@ -166884,6 +166915,13 @@ function cabinetSnapshotsNotice(message, timeout) {
   } catch (_) {}
 }
 
+function cabinetSnapshotsTargetRowMeasure(data, version) {
+  if (!data?.target) return null;
+  const readings = Array.isArray(version?.readings) ? version.readings : [];
+  const reading = readings.find((item) => item?.target === data.target && item?.measure);
+  return reading?.measure || null;
+}
+
 function cabinetSnapshotsSubjectRowLabel(data, version) {
   const pieces = [`v${version.ordinal}`, cabinetSnapshotsDateLabel(version.captured)];
   if (version.label) pieces.push(version.label);
@@ -166894,6 +166932,9 @@ function cabinetSnapshotsSubjectRowLabel(data, version) {
     if (measure) pieces.push(measure);
     const change = cabinetSnapshotsRowChange(version);
     if (change) pieces.push(change);
+  } else {
+    const measure = cabinetSnapshotsMeasureText(cabinetSnapshotsTargetRowMeasure(data, version));
+    if (measure) pieces.push(measure);
   }
   return pieces.join(" · ");
 }
@@ -166996,6 +167037,9 @@ function cabinetSnapshotsBuildSubjectRow(plugin, data, version, doc, list) {
     if (measure) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-words", measure);
     const change = cabinetSnapshotsRowChange(version);
     if (change) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-delta", change);
+  } else {
+    const measure = cabinetSnapshotsMeasureText(cabinetSnapshotsTargetRowMeasure(data, version));
+    if (measure) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-words", measure);
   }
   main.addEventListener("click", (event) => {
     cabinetSnapshotsSubjectOpenRow(plugin, data, version, event);
@@ -169003,10 +169047,16 @@ function noteSnapshotSheetSpecies(plugin, path) {
 
 // bob's subject kind refines the plugin's guess: a terminal project the card
 // doesn't claim is still a project, and an album page stays a track or record.
+// A page under the album's track tree is a track even when Obsidian hasn't
+// indexed its frontmatter yet (cold open); the badge and title re-derive
+// once metadata arrives while the sheet is open.
 function noteSnapshotSheetSpeciesFromBob(kind, species, { note = "", subject = "" } = {}) {
   const page = NOTE_SNAPSHOT_SHEET_SPECIES.includes(species) ? species : "note";
   if (kind === "album") {
     if (snapshotServiceNotePath(note) === snapshotServiceNotePath(subject) || !note) return "album";
+    const noteRoute = snapshotServiceRoute(note);
+    const subjectRoute = snapshotServiceRoute(subject);
+    if (noteRoute && subjectRoute && noteRoute.toLowerCase().startsWith(`${subjectRoute.toLowerCase()}/tracks/`)) return "track";
     return page === "track" ? "track" : "record";
   }
   if (["prose", "project", "area", "notebook", "note"].includes(kind)) return kind;
@@ -169055,6 +169105,7 @@ function noteSnapshotSheetOrdinalOf(subject, id) {
 
 // What the print target's own content did since it was kept, from bob's
 // cached list. A track that only its siblings changed under reads unchanged.
+// Uses the per-target counts bob now reports (`1 edited since v6`).
 function noteSnapshotSheetTargetDrift(subject, target) {
   const route = snapshotServiceRoute(target);
   const live = route ? subject?.live?.targets?.[route] : null;
@@ -169063,8 +169114,13 @@ function noteSnapshotSheetTargetDrift(subject, target) {
     const ordinal = noteSnapshotSheetOrdinalOf(subject, live.unchangedSince);
     return ordinal ? `unchanged since v${ordinal}` : "unchanged";
   }
+  const members = Array.isArray(live.members)
+    ? ""
+    : cabinetSnapshotsMembersText(live.members);
   const latest = subject?.latest;
-  return Number.isInteger(latest?.ordinal) ? `changed since v${latest.ordinal}` : "changed";
+  const since = Number.isInteger(latest?.ordinal) ? `since v${latest.ordinal}` : "";
+  if (members) return `${members} ${since}`.trim();
+  return since ? `changed ${since}` : "changed";
 }
 
 function noteSnapshotSheetReadingStatus(status) {
@@ -169163,9 +169219,12 @@ function noteSnapshotSheetModel(preview, settings = {}) {
   if (album) model.secondary = { ...model.secondary, dek: "Keeps the album. No PDF, no task." };
   const printedFrom = noteSnapshotSheetOrdinalOf(subject, reading.printed_from);
   if (page) {
+    const cached = noteSnapshotSheetTargetDrift(subject, target);
+    const freshSaysChange = version.unchanged === false
+      || ["would_file", "filed", "failed", "busy"].includes(reading.state);
     const drift = NOTE_SNAPSHOT_SHEET_PRINTED_STATES.includes(reading.state) && printedFrom
       ? `already printed from v${printedFrom}`
-      : noteSnapshotSheetTargetDrift(subject, target);
+      : (cached.includes("unchanged") && freshSaysChange ? "checking…" : cached);
     model.prints = { key: "Prints", text: [pageName || target.split("/").pop(), drift].filter(Boolean).join(" · ") };
   }
   const taskPath = typeof reading.task?.note === "string" ? reading.task.note : "";
@@ -169284,6 +169343,28 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     this.contentEl?.addEventListener?.("keydown", this.snapshotKeyHandler);
     try { bobCardWireCloseKeys(this, { backOut: () => this.close() }); } catch (_) {}
     try { this.snapshotEls?.label?.focus?.(); } catch (_) {}
+    this.snapshotMetadataRef = null;
+    try {
+      const cache = this.app?.metadataCache || null;
+      if (cache && typeof cache.on === "function") {
+        this.snapshotMetadataRef = cache.on("changed", (file) => this.snapshotMetadataChanged(file));
+      }
+    } catch (_) {
+      this.snapshotMetadataRef = null;
+    }
+    this.snapshotServiceRef = null;
+    try {
+      const plugin = this.snapshotPlugin || null;
+      if (plugin && typeof plugin.snapshotServiceSubscribe === "function") {
+        this.snapshotServiceRef = plugin.snapshotServiceSubscribe(() => {
+          try {
+            if (this.snapshotOpen) this.snapshotPaint();
+          } catch (_) {}
+        });
+      }
+    } catch (_) {
+      this.snapshotServiceRef = null;
+    }
     void this.snapshotLoad();
   }
 
@@ -169292,9 +169373,49 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     this.snapshotRequest += 1;
     this.contentEl?.removeEventListener?.("keydown", this.snapshotKeyHandler);
     this.snapshotKeyHandler = null;
+    try {
+      const cache = this.app?.metadataCache || null;
+      if (cache && typeof cache.offref === "function" && this.snapshotMetadataRef) cache.offref(this.snapshotMetadataRef);
+    } catch (_) {}
+    this.snapshotMetadataRef = null;
+    try {
+      if (typeof this.snapshotServiceRef === "function") this.snapshotServiceRef();
+    } catch (_) {}
+    this.snapshotServiceRef = null;
     try { bobCardUnwireCloseKeys(this); } catch (_) {}
     if (this.snapshotPlugin?.proseSnapshotSheetModal === this) this.snapshotPlugin.proseSnapshotSheetModal = null;
     try { this.snapshotFocusBack?.(); } catch (_) {}
+  }
+
+  snapshotMetadataChanged(file) {
+    try {
+      if (!this.snapshotOpen || this.snapshotEngine !== "notes") return;
+      const path = file?.path || "";
+      if (snapshotServiceNotePath(path) !== snapshotServiceNotePath(this.snapshotPath)) return;
+      const plugin = this.snapshotPlugin || null;
+      if (!plugin) return;
+      const species = typeof noteSnapshotSheetSpecies === "function" ? noteSnapshotSheetSpecies(plugin, this.snapshotPath) : this.snapshotSpecies;
+      const title = typeof plugin.proseSnapshotSheetTitle === "function" ? plugin.proseSnapshotSheetTitle(this.snapshotPath, species) : this.snapshotTitle;
+      const crumb = typeof plugin.noteSnapshotSheetCrumb === "function" ? plugin.noteSnapshotSheetCrumb(this.snapshotPath) : this.snapshotCrumb;
+      let changed = false;
+      if (species && species !== this.snapshotSpecies) {
+        this.snapshotSpecies = species;
+        changed = true;
+      }
+      if (title && title !== this.snapshotTitle) {
+        this.snapshotTitle = title;
+        changed = true;
+        try {
+          const note = this.contentEl?.querySelector?.(".bob-prose-snapshot-create-note");
+          if (note) note.textContent = ` · ${title}`;
+        } catch (_) {}
+      }
+      if (typeof crumb === "string" && crumb !== this.snapshotCrumb) {
+        this.snapshotCrumb = crumb;
+        changed = true;
+      }
+      if (changed) this.snapshotPaint();
+    } catch (_) {}
   }
 
   snapshotBuild() {
@@ -170006,7 +170127,18 @@ class BobLedgerToolsSnapshotSheetMixin {
       host.classList?.add?.("bob-prose-snapshot-toast");
       if (toast.detail) host.createEl("div", { cls: "bob-prose-snapshot-toast-detail", text: toast.detail });
       if (toast.action === "retry" && toast.versionId) {
-        this.proseSnapshotSheetToastButton(notice, "Retry", () => this.proseSnapshotSheetPrint(path, toast.versionId, "", toast.print || {}));
+        this.proseSnapshotSheetToastButton(notice, "Retry", async () => {
+          const outcome = await this.proseSnapshotSheetPrint(path, toast.versionId, "", toast.print || {});
+          if (!outcome.ok && outcome.code === "busy") {
+            this.proseSnapshotSheetShowToast(path, {
+              text: outcome.message || "Still printing. Try Retry again.",
+              detail: "",
+              action: "retry",
+              versionId: toast.versionId,
+              print: toast.print || {},
+            });
+          }
+        });
       } else if (toast.action === "open" && toast.ref) {
         this.proseSnapshotSheetToastButton(notice, "Open", (event) => this.proseSnapshotSheetOpenReading(path, toast.ref, event));
       }
@@ -170044,7 +170176,11 @@ class BobLedgerToolsSnapshotSheetMixin {
     const printing = engine === "prose"
       ? this.proseSnapshotProviderApi()?.snapshotPrinting?.(path)
       : this.snapshotServicePrinting?.(path);
-    if (Array.isArray(printing) && printing.includes(versionId)) return { ok: false, code: "busy" };
+    if (Array.isArray(printing) && printing.includes(versionId)) {
+      const message = "Still printing that version. Try Retry again.";
+      this.proseSnapshotSheetNotice(message, 5000);
+      return { ok: false, code: "busy", message };
+    }
     const outcome = await this.proseSnapshotSheetRun(path, {
       engine, snapshotId: versionId, versionName, closed: print?.closed === true, showHidden: print?.showHidden === true,
     });
@@ -289340,6 +289476,9 @@ try {
       cabinetSnapshotsCardSummary,
       cabinetSnapshotsReadingChip,
       cabinetSnapshotsVersionChips,
+      cabinetSnapshotsOptionWord,
+      cabinetSnapshotsTargetRowMeasure,
+      cabinetSnapshotsTargetLiveKey,
       cabinetSnapshotsServiceRowAction,
       cabinetSnapshotsSubjectPaintKey,
       cabinetSnapshotsServicePaintKey,

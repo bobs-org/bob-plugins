@@ -138,7 +138,7 @@ test("a track page keeps the whole album and prints only itself", () => {
   assert.equal(model.species, "track");
   assert.deepEqual(model.keeps.text, "the whole album · 3 records");
   assert.deepEqual(model.version, { key: "v2", text: "1 edited since v1, 3h ago" });
-  assert.deepEqual(model.prints, { key: "Prints", text: "What · unchanged since v1" }, "a sibling edit leaves the track unchanged");
+  assert.deepEqual(model.prints, { key: "Prints", text: "What · checking…" }, "a stale cached unchanged yields to the fresh preview");
   assert.equal(model.primary.dek, "Keeps the album, prints What, and adds a task to read it.");
   assert.equal(model.secondary.dek, "Keeps the album. No PDF, no task.");
   assert.deepEqual(model.options.map((row) => [row.key, row.label]), [["showHidden", "Show #hide notes"]]);
@@ -295,7 +295,7 @@ test("Shift+Enter keeps Markdown only, and an option asks bob again", async () =
   assert.deepEqual({ ...painted, version: painted.version[0] }, {
     keeps: ["Keeps", "the whole album · 3 records"],
     version: "v2",
-    prints: ["Prints", "What · unchanged since v1"],
+    prints: ["Prints", "What · checking…"],
     third: ["Task", "goes to Area"],
     options: ["showHidden=false"],
   });

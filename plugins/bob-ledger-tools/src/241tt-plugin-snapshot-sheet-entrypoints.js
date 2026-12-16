@@ -349,7 +349,18 @@ class BobLedgerToolsSnapshotSheetMixin {
       host.classList?.add?.("bob-prose-snapshot-toast");
       if (toast.detail) host.createEl("div", { cls: "bob-prose-snapshot-toast-detail", text: toast.detail });
       if (toast.action === "retry" && toast.versionId) {
-        this.proseSnapshotSheetToastButton(notice, "Retry", () => this.proseSnapshotSheetPrint(path, toast.versionId, "", toast.print || {}));
+        this.proseSnapshotSheetToastButton(notice, "Retry", async () => {
+          const outcome = await this.proseSnapshotSheetPrint(path, toast.versionId, "", toast.print || {});
+          if (!outcome.ok && outcome.code === "busy") {
+            this.proseSnapshotSheetShowToast(path, {
+              text: outcome.message || "Still printing. Try Retry again.",
+              detail: "",
+              action: "retry",
+              versionId: toast.versionId,
+              print: toast.print || {},
+            });
+          }
+        });
       } else if (toast.action === "open" && toast.ref) {
         this.proseSnapshotSheetToastButton(notice, "Open", (event) => this.proseSnapshotSheetOpenReading(path, toast.ref, event));
       }
@@ -387,7 +398,11 @@ class BobLedgerToolsSnapshotSheetMixin {
     const printing = engine === "prose"
       ? this.proseSnapshotProviderApi()?.snapshotPrinting?.(path)
       : this.snapshotServicePrinting?.(path);
-    if (Array.isArray(printing) && printing.includes(versionId)) return { ok: false, code: "busy" };
+    if (Array.isArray(printing) && printing.includes(versionId)) {
+      const message = "Still printing that version. Try Retry again.";
+      this.proseSnapshotSheetNotice(message, 5000);
+      return { ok: false, code: "busy", message };
+    }
     const outcome = await this.proseSnapshotSheetRun(path, {
       engine, snapshotId: versionId, versionName, closed: print?.closed === true, showHidden: print?.showHidden === true,
     });

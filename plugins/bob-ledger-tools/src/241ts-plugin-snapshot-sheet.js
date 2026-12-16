@@ -58,6 +58,28 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     this.contentEl?.addEventListener?.("keydown", this.snapshotKeyHandler);
     try { bobCardWireCloseKeys(this, { backOut: () => this.close() }); } catch (_) {}
     try { this.snapshotEls?.label?.focus?.(); } catch (_) {}
+    this.snapshotMetadataRef = null;
+    try {
+      const cache = this.app?.metadataCache || null;
+      if (cache && typeof cache.on === "function") {
+        this.snapshotMetadataRef = cache.on("changed", (file) => this.snapshotMetadataChanged(file));
+      }
+    } catch (_) {
+      this.snapshotMetadataRef = null;
+    }
+    this.snapshotServiceRef = null;
+    try {
+      const plugin = this.snapshotPlugin || null;
+      if (plugin && typeof plugin.snapshotServiceSubscribe === "function") {
+        this.snapshotServiceRef = plugin.snapshotServiceSubscribe(() => {
+          try {
+            if (this.snapshotOpen) this.snapshotPaint();
+          } catch (_) {}
+        });
+      }
+    } catch (_) {
+      this.snapshotServiceRef = null;
+    }
     void this.snapshotLoad();
   }
 
@@ -66,9 +88,49 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     this.snapshotRequest += 1;
     this.contentEl?.removeEventListener?.("keydown", this.snapshotKeyHandler);
     this.snapshotKeyHandler = null;
+    try {
+      const cache = this.app?.metadataCache || null;
+      if (cache && typeof cache.offref === "function" && this.snapshotMetadataRef) cache.offref(this.snapshotMetadataRef);
+    } catch (_) {}
+    this.snapshotMetadataRef = null;
+    try {
+      if (typeof this.snapshotServiceRef === "function") this.snapshotServiceRef();
+    } catch (_) {}
+    this.snapshotServiceRef = null;
     try { bobCardUnwireCloseKeys(this); } catch (_) {}
     if (this.snapshotPlugin?.proseSnapshotSheetModal === this) this.snapshotPlugin.proseSnapshotSheetModal = null;
     try { this.snapshotFocusBack?.(); } catch (_) {}
+  }
+
+  snapshotMetadataChanged(file) {
+    try {
+      if (!this.snapshotOpen || this.snapshotEngine !== "notes") return;
+      const path = file?.path || "";
+      if (snapshotServiceNotePath(path) !== snapshotServiceNotePath(this.snapshotPath)) return;
+      const plugin = this.snapshotPlugin || null;
+      if (!plugin) return;
+      const species = typeof noteSnapshotSheetSpecies === "function" ? noteSnapshotSheetSpecies(plugin, this.snapshotPath) : this.snapshotSpecies;
+      const title = typeof plugin.proseSnapshotSheetTitle === "function" ? plugin.proseSnapshotSheetTitle(this.snapshotPath, species) : this.snapshotTitle;
+      const crumb = typeof plugin.noteSnapshotSheetCrumb === "function" ? plugin.noteSnapshotSheetCrumb(this.snapshotPath) : this.snapshotCrumb;
+      let changed = false;
+      if (species && species !== this.snapshotSpecies) {
+        this.snapshotSpecies = species;
+        changed = true;
+      }
+      if (title && title !== this.snapshotTitle) {
+        this.snapshotTitle = title;
+        changed = true;
+        try {
+          const note = this.contentEl?.querySelector?.(".bob-prose-snapshot-create-note");
+          if (note) note.textContent = ` · ${title}`;
+        } catch (_) {}
+      }
+      if (typeof crumb === "string" && crumb !== this.snapshotCrumb) {
+        this.snapshotCrumb = crumb;
+        changed = true;
+      }
+      if (changed) this.snapshotPaint();
+    } catch (_) {}
   }
 
   snapshotBuild() {

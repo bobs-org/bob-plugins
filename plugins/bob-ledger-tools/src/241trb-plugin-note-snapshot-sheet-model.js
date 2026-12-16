@@ -56,10 +56,16 @@ function noteSnapshotSheetSpecies(plugin, path) {
 
 // bob's subject kind refines the plugin's guess: a terminal project the card
 // doesn't claim is still a project, and an album page stays a track or record.
+// A page under the album's track tree is a track even when Obsidian hasn't
+// indexed its frontmatter yet (cold open); the badge and title re-derive
+// once metadata arrives while the sheet is open.
 function noteSnapshotSheetSpeciesFromBob(kind, species, { note = "", subject = "" } = {}) {
   const page = NOTE_SNAPSHOT_SHEET_SPECIES.includes(species) ? species : "note";
   if (kind === "album") {
     if (snapshotServiceNotePath(note) === snapshotServiceNotePath(subject) || !note) return "album";
+    const noteRoute = snapshotServiceRoute(note);
+    const subjectRoute = snapshotServiceRoute(subject);
+    if (noteRoute && subjectRoute && noteRoute.toLowerCase().startsWith(`${subjectRoute.toLowerCase()}/tracks/`)) return "track";
     return page === "track" ? "track" : "record";
   }
   if (["prose", "project", "area", "notebook", "note"].includes(kind)) return kind;
@@ -108,6 +114,7 @@ function noteSnapshotSheetOrdinalOf(subject, id) {
 
 // What the print target's own content did since it was kept, from bob's
 // cached list. A track that only its siblings changed under reads unchanged.
+// Uses the per-target counts bob now reports (`1 edited since v6`).
 function noteSnapshotSheetTargetDrift(subject, target) {
   const route = snapshotServiceRoute(target);
   const live = route ? subject?.live?.targets?.[route] : null;
@@ -116,8 +123,13 @@ function noteSnapshotSheetTargetDrift(subject, target) {
     const ordinal = noteSnapshotSheetOrdinalOf(subject, live.unchangedSince);
     return ordinal ? `unchanged since v${ordinal}` : "unchanged";
   }
+  const members = Array.isArray(live.members)
+    ? ""
+    : cabinetSnapshotsMembersText(live.members);
   const latest = subject?.latest;
-  return Number.isInteger(latest?.ordinal) ? `changed since v${latest.ordinal}` : "changed";
+  const since = Number.isInteger(latest?.ordinal) ? `since v${latest.ordinal}` : "";
+  if (members) return `${members} ${since}`.trim();
+  return since ? `changed ${since}` : "changed";
 }
 
 function noteSnapshotSheetReadingStatus(status) {
@@ -216,9 +228,12 @@ function noteSnapshotSheetModel(preview, settings = {}) {
   if (album) model.secondary = { ...model.secondary, dek: "Keeps the album. No PDF, no task." };
   const printedFrom = noteSnapshotSheetOrdinalOf(subject, reading.printed_from);
   if (page) {
+    const cached = noteSnapshotSheetTargetDrift(subject, target);
+    const freshSaysChange = version.unchanged === false
+      || ["would_file", "filed", "failed", "busy"].includes(reading.state);
     const drift = NOTE_SNAPSHOT_SHEET_PRINTED_STATES.includes(reading.state) && printedFrom
       ? `already printed from v${printedFrom}`
-      : noteSnapshotSheetTargetDrift(subject, target);
+      : (cached.includes("unchanged") && freshSaysChange ? "checking…" : cached);
     model.prints = { key: "Prints", text: [pageName || target.split("/").pop(), drift].filter(Boolean).join(" · ") };
   }
   const taskPath = typeof reading.task?.note === "string" ? reading.task.note : "";

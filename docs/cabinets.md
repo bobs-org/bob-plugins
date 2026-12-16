@@ -208,11 +208,13 @@ in the kind's own units. For example, it shows
 prose note or notebook. An album is one subject, so its card lists the whole
 album history and each row carries one reading chip per printed page
 (`Close ✓ 31 notes`, `Album ✓ 73 notes`); a print with `-C` or `-U` names
-those options on its chip. A Track or Record card lists the album versions
-that printed that page and reads `album history · Close unchanged since v6`
-(or `Close changed since v7`) from bob's per-page drift, so editing an
-unrelated record leaves it untouched. A track or record with no prints has no
-Snapshots cabinet.
+those options on its chip, and a `-S` section names `§ <name>` (for example
+`§ Intro` for `section:Intro`). A Track or Record card lists the album versions
+that printed that page and reads `album history · Close · 1 edited since v6`
+(or `album history · Close unchanged since v6`) from bob's per-target members
+and measure, so editing an unrelated record leaves it untouched. Filtered rows
+show the target's own measure (a track its records, a record its words). A
+track or record with no prints has no Snapshots cabinet.
 
 ### Reading a version
 

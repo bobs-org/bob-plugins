@@ -9,6 +9,13 @@ function cabinetSnapshotsNotice(message, timeout) {
   } catch (_) {}
 }
 
+function cabinetSnapshotsTargetRowMeasure(data, version) {
+  if (!data?.target) return null;
+  const readings = Array.isArray(version?.readings) ? version.readings : [];
+  const reading = readings.find((item) => item?.target === data.target && item?.measure);
+  return reading?.measure || null;
+}
+
 function cabinetSnapshotsSubjectRowLabel(data, version) {
   const pieces = [`v${version.ordinal}`, cabinetSnapshotsDateLabel(version.captured)];
   if (version.label) pieces.push(version.label);
@@ -19,6 +26,9 @@ function cabinetSnapshotsSubjectRowLabel(data, version) {
     if (measure) pieces.push(measure);
     const change = cabinetSnapshotsRowChange(version);
     if (change) pieces.push(change);
+  } else {
+    const measure = cabinetSnapshotsMeasureText(cabinetSnapshotsTargetRowMeasure(data, version));
+    if (measure) pieces.push(measure);
   }
   return pieces.join(" · ");
 }
@@ -121,6 +131,9 @@ function cabinetSnapshotsBuildSubjectRow(plugin, data, version, doc, list) {
     if (measure) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-words", measure);
     const change = cabinetSnapshotsRowChange(version);
     if (change) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-delta", change);
+  } else {
+    const measure = cabinetSnapshotsMeasureText(cabinetSnapshotsTargetRowMeasure(data, version));
+    if (measure) cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-words", measure);
   }
   main.addEventListener("click", (event) => {
     cabinetSnapshotsSubjectOpenRow(plugin, data, version, event);

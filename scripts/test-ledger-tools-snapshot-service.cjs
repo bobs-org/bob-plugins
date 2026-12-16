@@ -179,7 +179,7 @@ test("bob's list decodes into subjects with their versions, readings, and live d
   assert.equal(host.versions[0].reference, "ref/notes/host_old.md");
   const eat = report.bySubject.get("eat.md");
   assert.deepEqual(eat.live.members, { added: 0, edited: 1, removed: 0, moved: 0 });
-  assert.deepEqual(eat.live.targets["eat/tracks/section/what"], { changed: false, unchangedSince: KEPT_ALBUM.id });
+  assert.deepEqual(eat.live.targets["eat/tracks/section/what"], { changed: false, unchangedSince: KEPT_ALBUM.id, members: null, measure: null });
   assert.ok(Object.isFrozen(eat) && Object.isFrozen(eat.versions[0]));
   assert.equal(L.snapshotServiceDecodeList(JSON.stringify(reports["list-empty"])).report.subjects.length, 0);
 });

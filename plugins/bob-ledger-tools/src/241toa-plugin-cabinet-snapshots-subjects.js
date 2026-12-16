@@ -7,6 +7,16 @@
 const CABINET_SNAPSHOTS_SUBJECT_SPECIES = Object.freeze(["album", "track", "record", "project", "area", "notebook"]);
 const CABINET_SNAPSHOTS_TARGET_SPECIES = Object.freeze(["track", "record"]);
 const CABINET_SNAPSHOTS_OPTION_WORDS = Object.freeze({ closed: "closed tasks", show_hidden: "hidden notes", plain: "plain" });
+
+function cabinetSnapshotsOptionWord(option) {
+  if (typeof option !== "string" || !option) return "";
+  if (Object.prototype.hasOwnProperty.call(CABINET_SNAPSHOTS_OPTION_WORDS, option)) return CABINET_SNAPSHOTS_OPTION_WORDS[option];
+  if (option.startsWith("section:")) {
+    const name = option.slice("section:".length).trim();
+    if (name) return `§ ${name}`;
+  }
+  return option;
+}
 // bob's member change words, in bob's own order (`2 new · 5 edited`).
 const CABINET_SNAPSHOTS_MEMBER_WORDS = Object.freeze([
   ["added", "new", "+"], ["edited", "edited", "✎"], ["moved", "moved", "⇄"], ["removed", "removed", "−"],
@@ -147,8 +157,8 @@ function cabinetSnapshotsSubjectSummary(data, now = Date.now()) {
   return parts.join(" · ");
 }
 
-// Closed header for a track or record card: whether this page's own records
-// changed since the version bob compared it with.
+// Closed header for a track or record card: this page's own records since
+// the version bob compared it with (`Close · 1 edited since v6`).
 function cabinetSnapshotsTargetSummary(plugin, data, now = Date.now()) {
   const name = cabinetSnapshotsTargetName(plugin, data.subject, data.target);
   const all = data.subject?.versions || data.versions;
@@ -158,8 +168,14 @@ function cabinetSnapshotsTargetSummary(plugin, data, now = Date.now()) {
     const since = state.unchangedSince ? all.find((version) => version.id === state.unchangedSince) : null;
     tail = since ? `${name} unchanged since v${since.ordinal}` : `${name} unchanged`;
   } else if (state && state.changed === true) {
+    const members = cabinetSnapshotsMembersText(state.members);
     const compared = [...all].reverse().find((version) => version.store && version.text === "kept");
-    tail = compared ? `${name} changed since v${compared.ordinal}` : `${name} changed`;
+    const since = compared ? `since v${compared.ordinal}` : "";
+    if (members) {
+      tail = `${name} · ${members}${since ? ` ${since}` : ""}`;
+    } else {
+      tail = since ? `${name} changed ${since}` : `${name} changed`;
+    }
   } else {
     const latest = data.versions[data.versions.length - 1];
     tail = `${name} printed from v${latest.ordinal} · ${cabinetSnapshotsAgeLabel(latest.captured, now)}`;
@@ -216,7 +232,7 @@ function cabinetSnapshotsVersionChips(plugin, data, version) {
     if (!chip) continue;
     const pieces = [];
     if (named) pieces.push(cabinetSnapshotsTargetName(plugin, data.subject, reading.target));
-    const options = (reading.options || []).map((option) => CABINET_SNAPSHOTS_OPTION_WORDS[option] || option).join(", ");
+    const options = (reading.options || []).map((option) => cabinetSnapshotsOptionWord(option)).filter(Boolean).join(", ");
     if (options) pieces.push(options);
     const prefix = pieces.filter(Boolean).join(" · ");
     chips.push({
@@ -273,7 +289,7 @@ function cabinetSnapshotsTargetLiveKey(data) {
   const since = state?.unchangedSince ? all.find((version) => version.id === state.unchangedSince) : null;
   const compared = state?.changed === true
     ? [...all].reverse().find((version) => version.store && version.text === "kept") : null;
-  return [state ? state.changed : null, since?.ordinal || 0, compared?.ordinal || 0];
+  return [state ? state.changed : null, since?.ordinal || 0, compared?.ordinal || 0, state?.members || null, state?.measure || null];
 }
 
 function cabinetSnapshotsSubjectPaintKey(plugin, data) {

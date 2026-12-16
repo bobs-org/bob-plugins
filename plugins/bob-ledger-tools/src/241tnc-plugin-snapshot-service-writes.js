@@ -378,6 +378,12 @@ class BobLedgerToolsSnapshotWritesMixin {
             if (onKept) onKept(kept);
           },
         });
+        // A failed reading holds no print: release now, then refresh. A busy
+        // Retry right after a failure must print again, not read `busy`.
+        try {
+          const decoded = snapshotServiceKeepResult(result);
+          if (decoded && decoded.readingState === "failed" && release) release();
+        } catch (_) {}
         // A version reads as printing until bob's own history says otherwise.
         void this.snapshotServiceRefreshNow("keep").then(() => { if (release) release(); });
         return snapshotServiceKeepResult(result);
@@ -484,6 +490,12 @@ class BobLedgerToolsSnapshotWritesMixin {
           if (onKept) onKept(kept);
         },
       });
+      // A failed print holds nothing: release now, then refresh, so an
+      // immediate Retry prints again instead of reading `busy`.
+      try {
+        const failed = result?.ok !== true || result?.json?.reading?.state === "failed";
+        if (failed && release) release();
+      } catch (_) {}
       // The version still reads as printing until bob's own history says otherwise.
       void Promise.resolve(refresh()).catch(() => null).then(() => { if (release) release(); });
       this.snapshotServiceInvalidate?.("prose-keep");

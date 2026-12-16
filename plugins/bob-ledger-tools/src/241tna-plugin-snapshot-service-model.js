@@ -259,6 +259,7 @@ function snapshotServiceDecodeReading(value) {
     target: snapshotServiceRoute(value.target),
     options: Object.freeze((Array.isArray(value.options) ? value.options : []).filter((item) => typeof item === "string" && item)),
     status: typeof value.status === "string" ? value.status : "",
+    measure: snapshotServiceMeasure(value.measure),
   });
 }
 
@@ -302,6 +303,8 @@ function snapshotServiceDecodeLive(value) {
       targets[key] = Object.freeze({
         changed: target.changed,
         unchangedSince: typeof target.unchanged_since === "string" ? target.unchanged_since : "",
+        members: snapshotServiceMembers(target.members),
+        measure: snapshotServiceMeasure(target.measure),
       });
     }
   }

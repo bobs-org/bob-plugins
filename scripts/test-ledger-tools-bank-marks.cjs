@@ -992,3 +992,262 @@ test("caption contrast stays at least 4.5:1 on waiting and acknowledged rows in 
   // The override is what keeps acknowledged rows legible in the light theme.
   assert.ok(ratio(mix(themes.light.muted, themes.light.bg, opacity), themes.light.bg) < 4.5);
 });
+
+// Real-CodeMirror bank row regression: synthetic December-15 style block with
+// eight waiting rows. Exercises the locked Decoration/WidgetType/RangeSetBuilder
+// (not the file's stub doubles), walks the cursor down the first four rows and
+// back out, and checks the incremental recompute path too.
+function loadRealLedgerTools() {
+  const obsidianStub = {
+    Notice: NoticeStub,
+    Plugin: PluginStub,
+    MarkdownView: class MarkdownView {},
+    normalizePath: (value) => value,
+    parseYaml: (text) => JSON.parse(text),
+    editorInfoField,
+    editorLivePreviewField,
+  };
+  const originalLoad = Module._load;
+  Module._load = function (request, ...args) {
+    if (request === "obsidian") return obsidianStub;
+    return originalLoad.call(this, request, ...args);
+  };
+  try {
+    delete require.cache[entryPath];
+    return require(entryPath);
+  } finally {
+    Module._load = originalLoad;
+  }
+}
+
+function realCollectRanges(rangeSet, length) {
+  const out = [];
+  if (!rangeSet || typeof rangeSet.between !== "function") return out;
+  rangeSet.between(0, length, (from, to, value) => {
+    out.push({ from, to, value });
+  });
+  return out;
+}
+
+function realAmountRangesForLine(ranges, lineFrom, lineTo, amountFrom, amountTo) {
+  return ranges.filter((entry) => (
+    entry.from === amountFrom && entry.to === amountTo
+    && entry.value && entry.value.widget && entry.value.widget.model
+    && typeof entry.value.widget.model.amountDisplay === "string"
+  ) && entry.from >= lineFrom && entry.to <= lineTo);
+}
+
+function realDollarOverlapsAmount(ranges, amountFrom, amountTo) {
+  return ranges.filter((entry) => (
+    entry.to === entry.from + 1
+    && entry.from >= amountFrom && entry.to <= amountTo
+    && !(entry.from === amountFrom && entry.to === amountTo)
+  ));
+}
+
+function syntheticEightRowSource() {
+  return [
+    "---",
+    "month: 2026-11",
+    "---",
+    "",
+    "# 🏦 November 2026",
+    "",
+    "## Thu Nov 12",
+    "",
+    "- [ ] $61.20 ShopRite [cat:: groceries] ^bank-aaa11111",
+    "- [ ] $61.20 ShopRite [cat:: groceries] ^bank-bbb22222",
+    "- [ ] $9.99 Tunely [cat:: dining] [[subscriptions/tunely|🔁]] ^bank-ccc33333",
+    "- [ ] $4.00 GhostSub [cat:: dining] [[subscriptions/ghostsub|🔁]] ^bank-ddd44444",
+    "- [ ] $13.71 Smashburger [cat:: dining] ^bank-eee55555",
+    "- [ ] $1,250.00 Payroll [cat:: income]",
+    "- [ ] -$4.25 Fee [cat:: dining]",
+    "- [ ] **$13.71** Boldmart [cat:: groceries]",
+    "",
+  ].join("\n");
+}
+
+function makeRealPlugin(RealLedgerToolsPlugin, source) {
+  NoticeStub.messages = [];
+  const plugin = new RealLedgerToolsPlugin(appFor({ source }), {});
+  plugin.applyMarkGateClass = (name, enabled) => { plugin.gate = [name, enabled]; };
+  plugin.registerMarkGatePopoutSync = () => {};
+  plugin.markGateDocuments = () => [];
+  plugin.bankCardRootHue = () => "magenta";
+  plugin.bankMarkReport = report;
+  plugin.bankMarkReports = new Map([["2026-11", report]]);
+  plugin.apiBankSubscribe = (spec, subscriber) => {
+    subscriber({ report, stale: false, error: null });
+    return () => {};
+  };
+  plugin.bankTimerApi = () => ({ setInterval: () => 1, clearTimeout: () => {}, setTimeout: (fn) => fn() });
+  plugin.setupBankMarks();
+  return plugin;
+}
+
+test("real CodeMirror: eight waiting rows keep one amount replacement and no overlapping dollar", () => {
+  const RealLedgerToolsPlugin = loadRealLedgerTools();
+  const RealH = RealLedgerToolsPlugin.helpers;
+  const RealState = require("@codemirror/state");
+  const source = syntheticEightRowSource();
+  const plugin = makeRealPlugin(RealLedgerToolsPlugin, source);
+  const tokens = RealH.bankTokenizeSource("bank/2026-11.md", source);
+  assert.equal(tokens.rows.length, 8);
+  const catalogs = plugin.bankMarkCatalogs();
+  const doc = makeDoc(source);
+  const blank = doc.line(8);
+  const rowLines = tokens.rows.map((row) => doc.line(row.line));
+  const walk = [blank, rowLines[0], rowLines[1], rowLines[2], rowLines[3], blank];
+  const extension = plugin.createBankMarkExtension();
+  assert.ok(extension, "bank mark extension exists with real CodeMirror");
+  let previousSet = null;
+  for (const cursorLine of walk) {
+    const view = makeView("bank/2026-11.md", source, {
+      selection: [{ from: cursorLine.from + 0, to: cursorLine.from + 0 }],
+    });
+    const set = plugin.buildBankMarkDecorations(view);
+    const ranges = realCollectRanges(set, doc.length);
+    for (let index = 0; index < tokens.rows.length; index += 1) {
+      const row = tokens.rows[index];
+      const line = rowLines[index];
+      const amountFrom = line.from + row.amount.start;
+      const amountTo = line.from + row.amount.end;
+      const selected = line.number === cursorLine.number;
+      const expected = RealH.bankRowPresentation(row, catalogs);
+      assert.ok(expected && expected.amountDisplay, `row ${line.number} has a presentation`);
+      const amounts = realAmountRangesForLine(ranges, line.from, line.to, amountFrom, amountTo);
+      if (selected) {
+        assert.equal(amounts.length, 0, `selected line ${line.number} reveals raw digits`);
+        const dollars = ranges.filter((entry) => (
+          entry.to === entry.from + 1 && entry.from >= line.from && entry.to <= line.to
+        ));
+        assert.ok(dollars.length >= 1, `selected line ${line.number} protects exposed dollars`);
+      } else {
+        assert.equal(amounts.length, 1, `line ${line.number} keeps exactly one amount replacement`);
+        assert.equal(
+          amounts[0].value.widget.model.amountDisplay,
+          expected.amountDisplay,
+          `line ${line.number} shows ${expected.amountDisplay}`,
+        );
+        assert.equal(
+          realDollarOverlapsAmount(ranges, amountFrom, amountTo).length,
+          0,
+          `line ${line.number} has no dollar replacement inside the amount`,
+        );
+      }
+    }
+    // Incremental recompute for the cursor line matches the full build there.
+    const dirty = [cursorLine.number];
+    const additions = [];
+    plugin.buildBankMarkDecorations(view, { lineNumbers: dirty, additions });
+    const fullForLine = ranges.filter((entry) => entry.from >= cursorLine.from && entry.to <= cursorLine.to);
+    const incForLine = additions.filter((entry) => entry.from >= cursorLine.from && entry.to <= cursorLine.to);
+    assert.equal(
+      incForLine.length,
+      fullForLine.length,
+      `incremental rebuild matches full build on line ${cursorLine.number}`,
+    );
+    previousSet = set;
+  }
+  assert.ok(previousSet, "walk produced decoration sets");
+  // Leaving a plain unsigned row refreshes the leading dollar with the digits.
+  const plain = tokens.rows[0];
+  const plainLine = doc.line(plain.line);
+  const plainAmountFrom = plainLine.from + plain.amount.start;
+  const plainAmountTo = plainLine.from + plain.amount.end;
+  const selectedView = makeView("bank/2026-11.md", source, {
+    selection: [{ from: plainLine.from + 4, to: plainLine.from + 4 }],
+  });
+  const blankView = makeView("bank/2026-11.md", source, {
+    selection: [{ from: blank.from, to: blank.from }],
+  });
+  const oldSet = plugin.buildBankMarkDecorations(selectedView);
+  const newSet = plugin.buildBankMarkDecorations(blankView);
+  const points = [];
+  const rangesSeen = [];
+  RealState.RangeSet.compare([oldSet], [newSet], RealState.ChangeSet.empty(doc.length), {
+    compareRange: (pos, end, activeA, activeB) => { rangesSeen.push({ pos, end }); },
+    comparePoint: (pos, end) => { points.push({ pos, end }); },
+  });
+  assert.ok(points.length >= 2, "leaving the row reports point changes");
+  const minPoint = Math.min(...points.map((point) => point.pos));
+  const maxPoint = Math.max(...points.map((point) => point.end));
+  assert.ok(minPoint <= plainAmountFrom, `refresh starts at the leading dollar (${minPoint} <= ${plainAmountFrom})`);
+  assert.ok(maxPoint >= plainAmountTo, `refresh covers the digits (${maxPoint} >= ${plainAmountTo})`);
+  delete require.cache[entryPath];
+});
+
+test("real CodeMirror: checked, signed, bold, grouped, and noted dollars stay covered", () => {
+  const RealLedgerToolsPlugin = loadRealLedgerTools();
+  const RealH = RealLedgerToolsPlugin.helpers;
+  const plugin = makeRealPlugin(RealLedgerToolsPlugin, monthNote);
+  const view = makeView("bank/2026-11.md", monthNote);
+  const set = plugin.buildBankMarkDecorations(view);
+  const doc = makeDoc(monthNote);
+  const ranges = realCollectRanges(set, doc.length);
+  const tokens = RealH.bankTokenizeSource("bank/2026-11.md", monthNote);
+  assert.ok(tokens.rows.length >= 5, "fixture rows tokenize");
+  for (const row of tokens.rows) {
+    const line = doc.line(row.line);
+    const amountFrom = line.from + row.amount.start;
+    const amountTo = line.from + row.amount.end;
+    const amounts = realAmountRangesForLine(ranges, line.from, line.to, amountFrom, amountTo);
+    assert.equal(amounts.length, 1, `fixture line ${row.line} keeps one amount replacement`);
+    assert.equal(realDollarOverlapsAmount(ranges, amountFrom, amountTo).length, 0, `fixture line ${row.line} hides inner dollars`);
+  }
+  // A note owns every dollar in its span; the caption never gets a dollar widget.
+  const notedSource = notedMathSource();
+  const notedPlugin = makeRealPlugin(RealLedgerToolsPlugin, notedSource);
+  const notedRanges = realCollectRanges(
+    notedPlugin.buildBankMarkDecorations(makeView("bank/2026-11.md", notedSource)),
+    makeDoc(notedSource).length,
+  );
+  const notedLine = makeDoc(notedSource).line(9);
+  const notedRow = RealH.bankTokenizeSource("bank/2026-11.md", notedSource).rows[0];
+  const noteStart = notedLine.from + (notedRow.noteMarkerSpan && Number.isInteger(notedRow.noteMarkerSpan.start)
+    ? notedRow.noteMarkerSpan.start
+    : notedRow.noteSpan.start);
+  const noteEnd = notedLine.from + notedRow.noteSpan.end;
+  const caption = notedRanges.find((entry) => entry.from === noteStart && entry.to === noteEnd);
+  assert.ok(caption, "noted row carries one caption replacement");
+  const rowText = "- [ ] $12.00 Lunch — split $25 w/ Alex, $10 tip ^bank-1a2b3c4d";
+  for (let index = 0; index < rowText.length; index += 1) {
+    if (rowText[index] !== "$" || index <= 10) continue;
+    const from = notedLine.from + index;
+    const insideCaption = caption.from <= from && caption.to >= from + 1;
+    assert.ok(insideCaption, `note dollar at ${index} sits inside the caption`);
+    const own = notedRanges.find((entry) => entry !== caption && entry.from === from && entry.to === from + 1);
+    assert.equal(own, undefined, `no dollar widget inside the caption at ${index}`);
+  }
+  // The cursor line reveals raw digits and protects each exposed dollar.
+  const shop = RealH.bankTokenizeSource("bank/2026-11.md", monthNote).rows.find((row) => row.payee === "ShopRite");
+  const shopLine = makeDoc(monthNote).line(shop.line);
+  const revealed = realCollectRanges(
+    plugin.buildBankMarkDecorations(makeView("bank/2026-11.md", monthNote, {
+      selection: [{ from: shopLine.from + 4, to: shopLine.from + 4 }],
+    })),
+    doc.length,
+  );
+  const revealedAmounts = revealed.filter((entry) => (
+    entry.from >= shopLine.from && entry.to <= shopLine.to
+    && entry.value && entry.value.widget && entry.value.widget.model
+  ));
+  assert.equal(revealedAmounts.length, 0, "selected fixture row reveals raw digits");
+  // Marks off keeps raw digits and protects each exposed dollar once.
+  plugin.bankMarksSessionEnabled = false;
+  const offRanges = realCollectRanges(
+    plugin.buildBankMarkDecorations(makeView("bank/2026-11.md", mathNote)),
+    makeDoc(mathNote).length,
+  );
+  assert.ok(offRanges.every((entry) => !(entry.value && entry.value.widget && entry.value.widget.model)), "marks off removes amount widgets");
+  assert.ok(offRanges.some((entry) => entry.to === entry.from + 1), "marks off still protects dollars");
+  // Toggling back on, scrolling out and back, restores the same coverage.
+  plugin.bankMarksSessionEnabled = true;
+  const restored = realCollectRanges(plugin.buildBankMarkDecorations(view), doc.length);
+  assert.equal(restored.length, ranges.length, "toggling marks restores coverage");
+  // Source mode stays raw and fences, stubs, and ordinary math stay untouched.
+  const sourceMode = plugin.buildBankMarkDecorations(makeView("bank/2026-11.md", monthNote, { sourceMode: true }));
+  assert.equal(realCollectRanges(sourceMode, doc.length).length, 0, "Source mode carries no replacements");
+  assert.equal(RealH.bankTokenizeSource("ideas.md", "- [ ] $12.00 coffee").rows.length, 0, "ordinary math is not a bank row");
+  delete require.cache[entryPath];
+});

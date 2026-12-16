@@ -111992,61 +111992,68 @@ class BobLedgerToolsBankMarksMixin {
         if (!line) continue;
         if (!this.bankMarkLineIsVisible(line, ranges, wanted)) continue;
         if (inCode(line.from + row.amount.start)) continue;
+        const rowReplacements = [];
+        const pushRowReplace = (from, to, spec) => {
+          adds.push({ from, to, spec });
+          if (Number.isFinite(from) && Number.isFinite(to) && to > from) {
+            rowReplacements.push({ from, to });
+          }
+        };
         const cursor = bankLineHasCursor(line.from, line.to, selection);
         if (decorate && !cursor && BankAmountWidget) {
           const model = bankRowPresentation(row, catalogs);
           if (model) {
-            adds.push({
-              from: line.from + row.amount.start,
-              to: line.from + row.amount.end,
-              spec: Decoration.replace({ widget: new BankAmountWidget(model) }),
-            });
+            pushRowReplace(
+              line.from + row.amount.start,
+              line.from + row.amount.end,
+              Decoration.replace({ widget: new BankAmountWidget(model) }),
+            );
             if (row.category && row.category.span && BankChipWidget) {
-              adds.push({
-                from: line.from + row.category.span.start,
-                to: line.from + row.category.span.end,
-                spec: Decoration.replace({ widget: new BankChipWidget("cat", model.categoryLabel) }),
-              });
+              pushRowReplace(
+                line.from + row.category.span.start,
+                line.from + row.category.span.end,
+                Decoration.replace({ widget: new BankChipWidget("cat", model.categoryLabel) }),
+              );
             }
             if (row.account && row.account.span && BankChipWidget) {
-              adds.push({
-                from: line.from + row.account.span.start,
-                to: line.from + row.account.span.end,
-                spec: Decoration.replace({ widget: new BankChipWidget("acct", model.accountLabel) }),
-              });
+              pushRowReplace(
+                line.from + row.account.span.start,
+                line.from + row.account.span.end,
+                Decoration.replace({ widget: new BankChipWidget("acct", model.accountLabel) }),
+              );
             }
             if (row.flagSpan && BankChipWidget) {
-              adds.push({
-                from: line.from + row.flagSpan.start,
-                to: line.from + row.flagSpan.end,
-                spec: Decoration.replace({ widget: new BankChipWidget("flag", "⚑") }),
-              });
+              pushRowReplace(
+                line.from + row.flagSpan.start,
+                line.from + row.flagSpan.end,
+                Decoration.replace({ widget: new BankChipWidget("flag", "⚑") }),
+              );
             }
             if (row.bankIdSpan && BankIdWidget) {
-              adds.push({
-                from: line.from + row.bankIdSpan.start,
-                to: line.from + row.bankIdSpan.end,
-                spec: Decoration.replace({ widget: new BankIdWidget() }),
-              });
+              pushRowReplace(
+                line.from + row.bankIdSpan.start,
+                line.from + row.bankIdSpan.end,
+                Decoration.replace({ widget: new BankIdWidget() }),
+              );
             }
             if (row.noteSpan && BankNoteWidget && bankNoteCaptionText(row.noteSpan.text)) {
               const noteStart = row.noteMarkerSpan && Number.isInteger(row.noteMarkerSpan.start)
                 ? row.noteMarkerSpan.start
                 : row.noteSpan.start;
-              adds.push({
-                from: line.from + noteStart,
-                to: line.from + row.noteSpan.end,
-                spec: Decoration.replace({ widget: new BankNoteWidget(row.noteSpan.text) }),
-              });
+              pushRowReplace(
+                line.from + noteStart,
+                line.from + row.noteSpan.end,
+                Decoration.replace({ widget: new BankNoteWidget(row.noteSpan.text) }),
+              );
             }
             const subChip = this.bankMarkSubscriptionChip(row, catalogs, report);
             if (subChip && BankSubscriptionChipWidget) {
               if (subChip.span && Number.isInteger(subChip.span.start) && Number.isInteger(subChip.span.end)) {
-                adds.push({
-                  from: line.from + subChip.span.start,
-                  to: line.from + subChip.span.end,
-                  spec: Decoration.replace({ widget: new BankSubscriptionChipWidget(subChip, this) }),
-                });
+                pushRowReplace(
+                  line.from + subChip.span.start,
+                  line.from + subChip.span.end,
+                  Decoration.replace({ widget: new BankSubscriptionChipWidget(subChip, this) }),
+                );
               } else if (Number.isInteger(subChip.widgetOffset)) {
                 adds.push({
                   from: line.from + subChip.widgetOffset,
@@ -112073,13 +112080,7 @@ class BobLedgerToolsBankMarksMixin {
           for (const offset of row.dollars) {
             const from = line.from + offset;
             const to = from + 1;
-            const covered = adds.some((add) => (
-              add
-              && add.spec
-              && add.spec.replace
-              && add.from <= from
-              && add.to >= to
-            ));
+            const covered = rowReplacements.some((span) => span.from <= from && span.to >= to);
             if (covered) {
               continue;
             }

@@ -892,6 +892,24 @@ function assertHasMath(probe) {
   return { ok: true };
 }
 
+function assertBankAmountVisible(visibleLines, payee, expectedAmount) {
+  const lines = Array.isArray(visibleLines) ? visibleLines.map((line) => String(line || "")) : [];
+  const hits = lines.filter((line) => line.includes(payee));
+  if (hits.length === 0) return { ok: false, reason: `no visible line for ${payee}`, payee, expectedAmount };
+  for (const line of hits) {
+    const prefix = line.slice(0, line.indexOf(payee));
+    const count = prefix.split(expectedAmount).length - 1;
+    if (count !== 1) {
+      return { ok: false, reason: `expected ${expectedAmount} once before ${payee}, got ${count}`, line, payee, expectedAmount };
+    }
+    const rest = prefix.split(expectedAmount).join("");
+    if (rest.includes("$")) {
+      return { ok: false, reason: `extra dollar in amount prefix for ${payee}`, line, payee, expectedAmount };
+    }
+  }
+  return { ok: true, lines: hits };
+}
+
 function BANK_UI_PROBE() {
   return `(() => { try {
     const visible = (el) => {
@@ -987,11 +1005,13 @@ function BANK_UI_PROBE() {
     const cycler = window.app && window.app.plugins && window.app.plugins.plugins && window.app.plugins.plugins["task-status-cycler"];
     const bankProp = document.querySelector('.metadata-property[data-property-key="bank"]');
     const hubClass = Boolean(document.querySelector(".bob-bank-setup-surface"));
+    const editorLines = Array.from(document.querySelectorAll(".cm-content .cm-line")).map(textOf);
     return {
       cards,
       badges,
       badgeCount: document.querySelectorAll(".bob-bank-badge").length,
       marks,
+      editorLines,
       mathCount: math.length,
       path: active && active.path || null,
       mode: state.mode || null,
@@ -1468,6 +1488,7 @@ module.exports = {
   assertEnsureArgv,
   assertNoMath,
   assertHasMath,
+  assertBankAmountVisible,
   assertLiveDefault,
   assertBankIdentity,
   assertMissingMapping,

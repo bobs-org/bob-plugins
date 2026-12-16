@@ -507,6 +507,26 @@ function runSelfTest() {
     }
     if (bank.assertNoMath({ mathCount: 1 }).ok) throw new Error("math leak must fail");
     if (!bank.assertHasMath({ mathCount: 1 }).ok) throw new Error("ordinary math helper failed");
+    const goodVisible = bank.assertBankAmountVisible(
+      ["- [ ] $61.20 ShopRite [cat:: groceries]", "- [x] $13.71 Smashburger"],
+      "ShopRite",
+      "$61.20",
+    );
+    if (!goodVisible.ok) throw new Error(`visible amount helper failed: ${goodVisible.reason}`);
+    const notePrefixOk = bank.assertBankAmountVisible(
+      ["- [ ] $12.00 Lunch split $25 w/ Alex, $10 tip"],
+      "Lunch",
+      "$12.00",
+    );
+    if (!notePrefixOk.ok) throw new Error(`amount prefix must ignore note dollars: ${notePrefixOk.reason}`);
+    for (const [lines, payee, expected, label] of [
+      [["- [ ] $ ShopRite"], "ShopRite", "$61.20", "lone dollar"],
+      [["- [ ] $$61.20 ShopRite"], "ShopRite", "$61.20", "second leading dollar"],
+      [["- [ ] ShopRite"], "ShopRite", "$61.20", "hidden amount"],
+      [["- [ ] $61.21 ShopRite"], "ShopRite", "$61.20", "wrong value"],
+    ]) {
+      if (bank.assertBankAmountVisible(lines, payee, expected).ok) throw new Error(`${label} must fail`);
+    }
     const shimDir = path.join(tmp, "shim");
     const shimPath = bank.writeShim(shimDir, "");
     if (!fs.existsSync(shimPath)) throw new Error("shim was not written");
@@ -517,7 +537,7 @@ function runSelfTest() {
     const log = bank.readArgvLog(shimDir);
     if (!log.length || log[0].argv[1] !== "list") throw new Error("shim did not log argv");
     const source = fs.readFileSync(__filename, "utf8");
-    for (const token of ["toggle-bank-marks", "bank-open-today", "cycle-task-status-forward", "window-open", "xvfb-run", "never $0.00", ".math", "bob-bank-category-modal", "bob-bank-category-card", "walk-ctrl-enter-c", "walk-note", "walk-note-suggest", "walk-note-suggest.png", "walk-note-suggest-cold", "walk-note-suggest-cold.png", "walk-card.png", "walk-real-key-swallowed", "Input.dispatchKeyEvent", "walk-learn-coffee", "walk-learn-accept"]) {
+    for (const token of ["toggle-bank-marks", "bank-open-today", "cycle-task-status-forward", "window-open", "xvfb-run", "never $0.00", ".math", "bob-bank-category-modal", "bob-bank-category-card", "walk-ctrl-enter-c", "walk-note", "walk-note-suggest", "walk-note-suggest.png", "walk-note-suggest-cold", "walk-note-suggest-cold.png", "walk-card.png", "walk-real-key-swallowed", "Input.dispatchKeyEvent", "walk-learn-coffee", "walk-learn-accept", "assertBankAmountVisible", "marks-visible-after", "note-bytes-unchanged-navigation", "editorLines"]) {
       if (!source.includes(token) && token !== "never $0.00") {
         if (token === "never $0.00") continue;
         throw new Error(`e2e source missing ${token}`);
@@ -902,6 +922,10 @@ async function runE2e(parsed) {
     const shotMarksLive = path.join(outDir, "marks-live.png");
     await capturePage(client, shotMarksLive);
     report.screenshots.push(shotMarksLive);
+    for (const [payee, expected] of [["Smashburger", "$13.71"], ["ShopRite", "$61.20"], ["Flagged bang", "$9.99"]]) {
+      const visible = bank.assertBankAmountVisible(marksLive.editorLines || [], payee, expected);
+      record(`marks-visible-${payee.split(" ")[0].toLowerCase()}`, visible.ok, visible.ok ? `${expected} once` : visible.reason);
+    }
 
     const novBytesBefore = fs.readFileSync(path.join(vaultDir, "bank/2026-11.md"));
     await client.evaluate(`(() => {
@@ -914,6 +938,24 @@ async function runE2e(parsed) {
     await sleep(300);
     const cursorSnap = await client.evaluate(probe());
     record("cursor-reveals-raw", /\$61\.20/.test(String(cursorSnap.lineText || "")), JSON.stringify(cursorSnap.lineText).slice(0, 160));
+    for (const [payee, expected] of [["Smashburger", "$13.71"], ["Flagged bang", "$9.99"]]) {
+      const visible = bank.assertBankAmountVisible(cursorSnap.editorLines || [], payee, expected);
+      record(`marks-visible-untouched-${payee.split(" ")[0].toLowerCase()}`, visible.ok, visible.ok ? `${expected} once` : visible.reason);
+    }
+    await client.evaluate(`(() => {
+      const editor = window.app.workspace.activeLeaf.view.editor;
+      editor.setCursor({ line: 0, ch: 0 });
+      return true;
+    })()`);
+    await sleep(300);
+    const afterLeave = await client.evaluate(probe());
+    for (const [payee, expected] of [["Smashburger", "$13.71"], ["ShopRite", "$61.20"], ["Flagged bang", "$9.99"]]) {
+      const visible = bank.assertBankAmountVisible(afterLeave.editorLines || [], payee, expected);
+      const tag = payee === "ShopRite" ? "just-left" : payee === "Flagged bang" ? "untouched" : "checked";
+      record(`marks-visible-after-${tag}`, visible.ok, visible.ok ? `${expected} once` : visible.reason);
+    }
+    const novBytesMid = fs.readFileSync(path.join(vaultDir, "bank/2026-11.md"));
+    record("note-bytes-unchanged-navigation", Buffer.compare(novBytesBefore, novBytesMid) === 0, `bytes ${novBytesBefore.length} -> ${novBytesMid.length}`);
 
     await openNote(client, "bank/2026-11.md", "source");
     await sleep(400);

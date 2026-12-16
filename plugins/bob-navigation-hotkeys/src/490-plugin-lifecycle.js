@@ -568,6 +568,9 @@ class BobNavigationHotkeysPlugin extends Plugin {
       this.registerObsidianProtocolHandler("bob-open-notes", (params) => {
         void this.enqueueBobOpenNotesUri(params);
       });
+      this.registerObsidianProtocolHandler("bob-ref", (params) => {
+        void this.openBobRefUri(params);
+      });
     }
 
     this.app.workspace.onLayoutReady(() => {

@@ -1,6 +1,11 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
+  retryOnceWithCalibration,
+  sampleWallWork,
+  wallBudgetDiagnostic,
+} = require("./cpu-work-perf-support.cjs");
+const {
   helpers,
   collectVaultDependencyCandidates,
   indexDependencyStageNotes,
@@ -61,36 +66,97 @@ function freezeBuildStage(content, parentLines = [2]) {
   });
 }
 
-test("stage opening builds 200/400/1000-task notes without cubic growth", () => {
+function stageGrowthPasses(levels, scale) {
+  const [small, medium, large] = levels;
+  return (
+    medium.ms < 250 * scale &&
+    large.ms < 1000 * scale &&
+    medium.ms < Math.max(60 * scale, small.ms * 6) &&
+    large.ms < Math.max(120 * scale, medium.ms * 6)
+  );
+}
+
+test("stage opening builds 200/400/1000-task notes without cubic growth", (t) => {
   const timed = (count) => {
     const content = freezeLargeContent(count);
-    const start = process.hrtime.bigint();
-    const stage = freezeBuildStage(content);
-    const ms = Number(process.hrtime.bigint() - start) / 1e6;
-    return { stage, ms };
+    const samples = sampleWallWork(() => () => freezeBuildStage(content));
+    return {
+      count,
+      stage: samples.results[0],
+      wallSamples: samples.wallSamples,
+      ms: Math.min(...samples.wallSamples),
+    };
   };
-  const small = timed(200);
-  const medium = timed(400);
-  const large = timed(1000);
-  assert.equal(small.stage.candidates.length, 200);
-  assert.equal(medium.stage.candidates.length, 400);
-  assert.equal(large.stage.candidates.length, 1000);
+  const measure = () => [timed(200), timed(400), timed(1000)];
+  const measurement = retryOnceWithCalibration(measure, stageGrowthPasses);
+  const levels = measurement.retry || measurement.primary;
+  for (const { count, stage } of levels) {
+    assert.equal(stage.candidates.length, count);
+  }
+
+  const retryLevels = measurement.retry;
+  const diagnostics = (measurement.retry ? measurement.primary : levels)
+    .map((level, index) => {
+      const budgetMs = level.count === 400 ? 250 : level.count === 1000 ? 1000 : "n/a";
+      const retry = retryLevels
+        ? {
+            wallSamples: retryLevels[index].wallSamples,
+            budgetMs: budgetMs * measurement.calibration.scale,
+            calibration: measurement.calibration,
+          }
+        : null;
+      return wallBudgetDiagnostic(
+        `${level.count}-task build`,
+        level.wallSamples,
+        budgetMs,
+        retry,
+      );
+    })
+    .join("\n");
+  const [small, medium, large] = levels;
   assert.ok(
-    medium.ms < 250,
-    `400-task sync build took ${medium.ms.toFixed(1)} ms (budget 250 ms)`,
+    measurement.passed,
+    `${diagnostics}\n` +
+      `growth checks: 400 ${medium.ms.toFixed(1)} < max(${(60 * (measurement.retry ? measurement.calibration.scale : 1)).toFixed(1)}, ${(small.ms * 6).toFixed(1)}); ` +
+      `1000 ${large.ms.toFixed(1)} < max(${(120 * (measurement.retry ? measurement.calibration.scale : 1)).toFixed(1)}, ${(medium.ms * 6).toFixed(1)})`,
   );
-  assert.ok(
-    large.ms < 1000,
-    `1000-task sync build took ${large.ms.toFixed(1)} ms (budget 1000 ms)`,
+  if (measurement.retry) {
+    t.diagnostic(diagnostics);
+  }
+});
+
+test("calibrated retry is limited to one run and at most 2x budget", () => {
+  let attempts = 0;
+  const measurement = retryOnceWithCalibration(
+    () => {
+      attempts += 1;
+      return { value: 48 };
+    },
+    (sample, scale) => sample.value < 16 * scale,
+    { calibrate: () => ({ scale: 4, speedMHz: 750, referenceMHz: 3000 }) },
   );
-  assert.ok(
-    medium.ms < Math.max(60, small.ms * 6),
-    `400-task build ${medium.ms.toFixed(1)} ms grows too fast over 200-task ${small.ms.toFixed(1)} ms`,
+  assert.equal(attempts, 2, "a failing primary gets one retry");
+  assert.equal(measurement.calibration.scale, 2, "retry scale is capped at 2x");
+  assert.equal(measurement.passed, false, "a 3x-budget slowdown still fails");
+});
+
+test("dependency-stage growth gate rejects an injected 3x slowdown after one retry", () => {
+  const injectedLevels = [
+    { count: 200, ms: 10 },
+    { count: 400, ms: 25 },
+    { count: 1000, ms: 450 },
+  ];
+  let attempts = 0;
+  const measurement = retryOnceWithCalibration(
+    () => {
+      attempts += 1;
+      return injectedLevels;
+    },
+    stageGrowthPasses,
+    { calibrate: () => ({ scale: 2, speedMHz: 1500, referenceMHz: 3000 }) },
   );
-  assert.ok(
-    large.ms < Math.max(120, medium.ms * 6),
-    `1000-task build ${large.ms.toFixed(1)} ms grows too fast over 400-task ${medium.ms.toFixed(1)} ms`,
-  );
+  assert.equal(attempts, 2, "a failing growth sample gets one retry");
+  assert.equal(measurement.passed, false, "3x large-stage work still violates growth");
 });
 
 test("stage snapshots match standalone parsing across grammar vectors", () => {

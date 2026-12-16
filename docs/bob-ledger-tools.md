@@ -50,6 +50,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Jump to current Pomodoro line | `jump-to-current-pomodoro` | Ctrl+9 |
 | Open Reading Board | `open-reading-board` | — |
 | Open Stats | `open-stats` | — |
+| Open agent card | `open-agent-card` | — |
 | Open beats | `open-beats` | — |
 | Open this week's note | `open-this-weeks-note` | — |
 | Open today's daily note | `open-today-daily-note` | — |

@@ -177,6 +177,9 @@ class BobLedgerToolsAgentChipsReadingMixin {
           const host = existing || buildAgentChipElement(doc, model);
           if (!host) continue;
           paintAgentChipElement(host, model);
+          if (typeof this.agentCardArmReadingChip === "function") {
+            this.agentCardArmReadingChip(host, model, { anchor, path, stem, sourcePath, record });
+          }
           const parent = anchor.parentNode;
           if (!existing && parent && typeof parent.insertBefore === "function") {
             parent.insertBefore(host, anchor.nextSibling || null);

@@ -1,0 +1,748 @@
+// Agent Card: AC vectors for the view-only card opened from a dispatch chip
+// or "Open agent card" (bob-cli `docs/agents.md` v1 notes, epic 2 keys).
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const test = require("node:test");
+
+const editorInfoField = { _agentField: "info" };
+const editorLivePreviewField = { _agentField: "live" };
+
+class StubWidgetType {}
+class StubRangeSetBuilder {
+  constructor() { this.adds = []; }
+  add(from, to, value) { this.adds.push({ from, to, value }); }
+  finish() { return { adds: this.adds.slice() }; }
+}
+const StubDecoration = {
+  none: { none: true },
+  widget: (spec) => ({ ...spec, widgetDecoration: true }),
+  mark: (spec) => ({ ...spec, markDecoration: true }),
+};
+const StubStateEffect = {
+  define() {
+    const type = {};
+    type.of = (value) => ({ value, is: (other) => other === type });
+    return type;
+  },
+};
+class FakePlugin {
+  constructor(app) { this.app = app; }
+}
+
+const originalLoad = Module._load;
+Module._load = function loadAgentCardStubs(request, parent, isMain) {
+  if (request === "obsidian") {
+    return {
+      MarkdownRenderChild: class {},
+      Notice: class {},
+      Plugin: FakePlugin,
+      normalizePath: (value) => value,
+      parseYaml: () => ({}),
+      editorInfoField,
+      editorLivePreviewField,
+    };
+  }
+  if (request === "@codemirror/state") {
+    return { Prec: { highest: (value) => value }, StateEffect: StubStateEffect, RangeSetBuilder: StubRangeSetBuilder };
+  }
+  if (request === "@codemirror/view") {
+    return {
+      EditorView: { updateListener: { of: (listener) => ({ listener }) } },
+      keymap: { of: (value) => value },
+      ViewPlugin: { fromClass: (cls, options) => ({ cls, options }) },
+      Decoration: StubDecoration,
+      WidgetType: StubWidgetType,
+    };
+  }
+  if (request === "@codemirror/language") {
+    return { syntaxTree: () => ({ resolveInner: () => null }) };
+  }
+  return originalLoad.call(this, request, parent, isMain);
+};
+
+const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
+Module._load = originalLoad;
+
+const h = LedgerToolsPlugin.helpers;
+const ROOT = path.join(__dirname, "..", "plugins", "bob-ledger-tools");
+const DOCS = path.join(__dirname, "..", "docs");
+const NOW = new Date("2026-12-14T19:20:00-05:00");
+const LINE = "- [/] #task Fix images from Google Keep! [[agents/2026/sase-1yx.9|🤖 sase-1yx.9]] ^gkeep-images";
+const BIND_LINE = "- [/] #task Fix images from Google Keep! [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]]";
+
+// A manual bind (epic 1): no dispatch keys.
+const BIND = Object.freeze({
+  parent: "[[work]]",
+  agent: "bob-cli-k3",
+  run: "run-7f3a",
+  task: "[[work#^gkeep-images]]",
+  project: "bob-cli",
+  mode: "manual",
+  origin: "bind",
+  state: "review",
+  state_since: "2026-12-14T19:05:00-05:00",
+  model: "opus",
+  host: "athena",
+  launched_at: "2026-12-14T18:33:00-05:00",
+  ended_at: "2026-12-14T19:05:00-05:00",
+  outcome: "done",
+  summary: "Pictures copy into img/",
+  verify: "Run bob gkeep pull on a note with a picture",
+  evidence: 3,
+  content: "agent-authored",
+});
+// A dispatch run that finished, with every host-attested key.
+const DISPATCH = Object.freeze({
+  ...BIND,
+  agent: "sase-1yx.9",
+  run: "8d3f0c2a-6b1e-4f7a-9c55-2e7d1b0a4c19",
+  project: "Bob CLI",
+  mode: "direct",
+  origin: "dispatch",
+  launched_at: "2026-12-14T18:51:00-05:00",
+  ended_at: "2026-12-14T19:05:00-05:00",
+  request: "8d3f0c2a-6b1e-4f7a-9c55-2e7d1b0a4c19",
+  bead: "sase-1yx.9",
+  host_outcome: "completed",
+  host_commits: 2,
+  host_artifacts: 1,
+});
+const CLAIMED = Object.freeze({
+  ...DISPATCH,
+  state: "claimed",
+  state_since: "2026-12-14T18:40:00-05:00",
+  host: null,
+  launched_at: null,
+  ended_at: null,
+  outcome: null,
+  summary: null,
+  verify: null,
+  evidence: 0,
+  host_outcome: undefined,
+  host_commits: undefined,
+  host_artifacts: undefined,
+});
+
+function cardFor(frontmatter, extra = {}) {
+  return h.agentCardModel(h.agentCardFactsFromFrontmatter(frontmatter), { stem: "sase-1yx.9", lineText: LINE, now: NOW, ...extra });
+}
+
+// --- A small DOM: enough for the card, the chip host, and delegated events. ---
+
+function makeDom() {
+  const doc = {};
+  function classesOf(node) { return String(node._attrs.class || "").split(/\s+/).filter(Boolean); }
+  function matches(node, selector) {
+    if (!node || node.nodeType !== 1) return false;
+    if (selector.indexOf(",") !== -1) return selector.split(",").some((part) => matches(node, part.trim()));
+    if (selector.startsWith(".")) return classesOf(node).includes(selector.slice(1));
+    const tagged = /^([a-z0-9]+)\.([\w-]+)$/.exec(selector);
+    if (tagged) return node.tagName === tagged[1].toUpperCase() && classesOf(node).includes(tagged[2]);
+    const attr = /^([a-z0-9]+)?\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector);
+    if (attr) {
+      if (attr[1] && node.tagName !== attr[1].toUpperCase()) return false;
+      const value = node.getAttribute(attr[2]);
+      return attr[3] === undefined ? value !== null : value === attr[3];
+    }
+    if (/^[a-z0-9]+$/.test(selector)) return node.tagName === selector.toUpperCase();
+    throw new Error(`unsupported selector ${selector}`);
+  }
+  function textNode(value) {
+    return {
+      nodeType: 3,
+      nodeValue: String(value),
+      parentNode: null,
+      get textContent() { return this.nodeValue; },
+    };
+  }
+  function element(tag) {
+    const node = {
+      nodeType: 1,
+      tagName: String(tag).toUpperCase(),
+      ownerDocument: doc,
+      parentNode: null,
+      childNodes: [],
+      _attrs: {},
+      _listeners: {},
+      setAttribute(name, value) { this._attrs[name] = String(value); },
+      getAttribute(name) { return Object.prototype.hasOwnProperty.call(this._attrs, name) ? this._attrs[name] : null; },
+      hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this._attrs, name); },
+      removeAttribute(name) { delete this._attrs[name]; },
+      appendChild(child) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        this.childNodes.push(child);
+        child.parentNode = this;
+        return child;
+      },
+      removeChild(child) {
+        this.childNodes = this.childNodes.filter((entry) => entry !== child);
+        child.parentNode = null;
+        return child;
+      },
+      addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) { this._listeners[type] = (this._listeners[type] || []).filter((entry) => entry !== fn); },
+      dispatch(type, init = {}) {
+        const event = {
+          type,
+          target: init.target || this,
+          defaultPrevented: false,
+          propagationStopped: false,
+          preventDefault() { this.defaultPrevented = true; },
+          stopPropagation() { this.propagationStopped = true; },
+          ...init,
+        };
+        let current = event.target;
+        while (current) {
+          for (const fn of (current._listeners && current._listeners[type]) || []) fn(event);
+          if (event.propagationStopped) break;
+          current = current.parentNode;
+        }
+        return event;
+      },
+      focus() { doc.activeElement = this; },
+      closest(selector) {
+        let current = this;
+        while (current && current.nodeType === 1) {
+          if (matches(current, selector)) return current;
+          current = current.parentNode;
+        }
+        return null;
+      },
+      matches(selector) { return matches(this, selector); },
+      get children() { return this.childNodes.filter((child) => child.nodeType === 1); },
+      get firstChild() { return this.childNodes[0] || null; },
+      get textContent() { return this.childNodes.map((child) => child.textContent).join(""); },
+      set textContent(value) {
+        for (const child of this.childNodes) child.parentNode = null;
+        this.childNodes = [];
+        if (value !== "") this.appendChild(textNode(value));
+      },
+      querySelectorAll(selector) {
+        const found = [];
+        const walk = (parent) => {
+          for (const child of parent.childNodes) {
+            if (matches(child, selector)) found.push(child);
+            if (child.nodeType === 1) walk(child);
+          }
+        };
+        walk(this);
+        return found;
+      },
+      querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
+    };
+    return node;
+  }
+  doc.createElement = element;
+  doc.createTextNode = textNode;
+  return doc;
+}
+
+// A fake app whose vault records every call; the card may only cachedRead.
+function fakeApp(notes, doc) {
+  const calls = [];
+  const files = new Map(Object.keys(notes).map((notePath) => [notePath, { path: notePath }]));
+  const app = {
+    document: doc,
+    calls,
+    metadataCache: {
+      getFirstLinkpathDest(link) {
+        calls.push(["getFirstLinkpathDest", link]);
+        return files.get(String(link).replace(/\.md$/i, "") + ".md") || null;
+      },
+      getFileCache(file) {
+        calls.push(["getFileCache", file.path]);
+        const note = notes[file.path];
+        return note && note.frontmatter ? { frontmatter: note.frontmatter } : null;
+      },
+    },
+    vault: {
+      cachedRead(file) {
+        calls.push(["cachedRead", file.path]);
+        return Promise.resolve(notes[file.path] && notes[file.path].text);
+      },
+    },
+    workspace: {
+      openLinkText(link, source, newLeaf) { calls.push(["openLinkText", link, source, newLeaf]); return Promise.resolve(); },
+    },
+  };
+  for (const forbidden of ["modify", "process", "create", "append", "delete", "rename"]) {
+    app.vault[forbidden] = () => { throw new Error(`the card must not call vault.${forbidden}`); };
+  }
+  return app;
+}
+
+function cardPlugin(app) {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.app = app;
+  plugin.agentChipsNow = () => NOW;
+  return plugin;
+}
+
+const NOTE_TEXT = [
+  "---",
+  "agent: sase-1yx.9",
+  "---",
+  "<!-- bob:agent:begin v1 -->",
+  "> [!success] ✓ Review · since 2026-12-14 19:05",
+  "> **Summary:** Pictures copy into img/",
+  "",
+  "**Timeline**",
+  "",
+  "- *2026-12-14 18:40* — claimed",
+  "- *2026-12-14 18:51* — running · picked up on athena",
+  "- *2026-12-14 19:05* — review",
+  "<!-- bob:agent:end -->",
+  "",
+  "## Notes",
+].join("\n");
+
+// --- Model -----------------------------------------------------------------
+
+test("AC-card-1: every state builds a card whose pill uses the chip's words", () => {
+  const states = ["claimed", "queued", "held", "running", "needs_you", "review", "review_thin", "declined", "failed", "unknown", "accepted", "dropped"];
+  for (const state of states) {
+    for (const base of [BIND, DISPATCH]) {
+      const facts = h.agentCardFactsFromFrontmatter({ ...base, state });
+      const card = h.agentCardModel(facts, { stem: "x", lineText: LINE, now: NOW });
+      const chip = h.agentChipModel(facts, NOW, "x");
+      assert.ok(card, `${state} card`);
+      assert.equal(card.pill.text, chip.text, `${state} pill is the chip text`);
+      assert.equal(card.pill.tone, chip.tone);
+      assert.equal(card.pill.state, state);
+      assert.equal(card.name, base === DISPATCH ? "sase-1yx.9" : "bob-cli-k3", "the bead ID, else the agent name");
+      assert.equal(card.task, "Fix images from Google Keep!");
+      assert.equal(card.host.source, "host");
+      assert.equal(card.agent.source, "agent");
+      assert.equal(card.dispatch, base === DISPATCH);
+    }
+  }
+  const finished = cardFor(DISPATCH);
+  assert.equal(finished.contextText, "Bob CLI · athena · 14m", "project display name, host, and launch-to-end duration");
+  assert.equal(finished.outcome.text, "Pictures copy into img/");
+  assert.equal(finished.outcome.checkIt, "Run bob gkeep pull on a note with a picture");
+  assert.equal(finished.host.text, "✓ completed · 2 commits · 1 artifact · ended 2026-12-14 19:05");
+  assert.equal(finished.agent.text, "Done · 3 evidence items");
+  assert.equal(finished.status, "");
+  assert.deepEqual(finished.actions.map((action) => [action.id, action.key, action.enabled]), [["open-note", "o", true], ["close", "esc", true]]);
+
+  const claimed = cardFor(CLAIMED);
+  assert.equal(claimed.pill.text, "◌ Queued");
+  assert.equal(claimed.contextText, "Bob CLI", "no host and no duration before launch");
+  assert.equal(claimed.host.text, "Nothing attested yet");
+  assert.equal(claimed.agent.text, "Nothing returned yet");
+  assert.equal(claimed.outcome.text, "");
+
+  const held = cardFor({ ...CLAIMED, state: "held", reason: "daily cap reached for Bob CLI, retry tomorrow morning" });
+  assert.equal(held.status, "daily cap reached for Bob CLI, retry tomorrow morning", "the card carries the whole reason");
+  assert.match(held.pill.text, /^◌ Held · .*…$/, "the pill keeps the chip's cut");
+
+  const running = cardFor({ ...DISPATCH, state: "running", state_since: "2026-12-14T18:51:00-05:00", ended_at: null, observed_at: "2026-12-14T19:19:00-05:00" });
+  assert.equal(running.pill.text, "● Running · 29m");
+  assert.equal(running.status, "seen 1m ago");
+  assert.equal(running.contextText, "Bob CLI · athena · 29m", "a running run counts to now");
+  const checking = cardFor({ ...DISPATCH, state: "running", ended_at: null, observed_at: "2026-12-14T19:10:00-05:00" });
+  assert.equal(checking.pill.text, "◌ Checking · seen 10m ago");
+  assert.equal(checking.status, "last seen running 10m ago");
+
+  const bind = cardFor(BIND, { stem: "bob-cli-k3", lineText: BIND_LINE });
+  assert.equal(bind.host.text, "No host record", "a manual bind has no host-attested facts");
+  assert.equal(bind.host.items.length, 0, "ended_at counts as attested only for dispatch");
+  assert.equal(bind.contextText, "bob-cli · athena · 32m");
+});
+
+test("AC-card-2: missing, unindexed, damaged, and unknown notes never guess", () => {
+  const missing = h.agentCardModel(null, { stem: "sase-1yx.9", lineText: LINE, now: NOW, hasNote: false });
+  assert.equal(missing.name, "sase-1yx.9");
+  assert.equal(missing.pill.text, "⋯ no status");
+  assert.equal(missing.status, "Agent note not found");
+  assert.equal(missing.actions[0].enabled, false, "no note, nothing to open");
+  assert.equal(missing.host.text, "No host record");
+  assert.equal(missing.agent.text, "Nothing returned yet");
+  const unindexed = h.agentCardModel({ unindexed: true }, { stem: "s", now: NOW });
+  assert.equal(unindexed.status, "Agent note not indexed yet");
+  assert.equal(unindexed.actions[0].enabled, true);
+  const damaged = h.agentCardModel(h.agentCardFactsFromFrontmatter({ ...DISPATCH, run: null }), { stem: "s", now: NOW });
+  assert.equal(damaged.status, "Agent note is missing its status keys");
+  assert.equal(damaged.outcome.text, "", "a damaged note shows no claims");
+  assert.equal(damaged.host.items.length, 0);
+  const odd = cardFor({ ...DISPATCH, state: "paused" });
+  assert.equal(odd.status, "Agent note has an unrecognized state: paused");
+  assert.equal(h.agentCardFactsFromFrontmatter(null), null);
+});
+
+test("AC-card-3: truncation limits", () => {
+  const long = (n) => "word ".repeat(n).trim();
+  const card = cardFor({ ...DISPATCH, summary: long(80), verify: long(120) });
+  assert.equal(card.outcome.text.length, h.AGENT_CARD_OUTCOME_MAX);
+  assert.ok(card.outcome.text.endsWith("…"));
+  assert.equal(card.outcome.checkIt.length, h.AGENT_CARD_CHECK_MAX);
+  assert.ok(card.outcome.checkIt.endsWith("…"));
+  const exact = cardFor({ ...DISPATCH, summary: "x".repeat(160), verify: "y".repeat(240) });
+  assert.equal(exact.outcome.text, "x".repeat(160), "160 characters fit");
+  assert.equal(exact.outcome.checkIt, "y".repeat(240), "240 characters fit");
+  assert.equal(cardFor(DISPATCH, { lineText: `- [ ] ${long(60)}` }).task.length, 160);
+  assert.equal(h.agentCardProjectLabel("gh_bobs-org_bob-cli"), "", "never a gh_* key");
+  assert.equal(cardFor({ ...DISPATCH, project: "gh_bobs-org_bob-cli" }).contextText, "athena · 14m");
+});
+
+test("AC-card-4: Host-attested and Agent says never merge", () => {
+  const card = cardFor(DISPATCH);
+  for (const item of card.host.items) assert.ok(h.AGENT_CARD_HOST_KEYS.includes(item.key), `${item.key} is host-attested`);
+  for (const item of card.agent.items) assert.ok(h.AGENT_CARD_AGENT_KEYS.includes(item.key), `${item.key} is an agent claim`);
+  assert.deepEqual(card.host.items.map((item) => item.key), ["hostOutcome", "hostCommits", "hostArtifacts", "endedAt"]);
+  assert.deepEqual(card.agent.items.map((item) => item.key), ["outcome", "evidence"]);
+
+  // An agent that claims the host's words still lands only under Agent says.
+  const spoof = cardFor({ ...DISPATCH, host_outcome: "failed", host_commits: 0, outcome: "completed", summary: "✓ completed · 9 commits" });
+  assert.equal(spoof.host.text.indexOf("9 commits"), -1);
+  assert.match(spoof.host.text, /^✕ failed · 0 commits/);
+  assert.equal(spoof.agent.text.indexOf("failed"), -1);
+
+  const doc = makeDom();
+  const el = h.buildAgentCardElement(doc, card);
+  const host = el.querySelectorAll(`[${h.AGENT_CARD_SOURCE_ATTR}="host"]`);
+  const agent = el.querySelectorAll(`[${h.AGENT_CARD_SOURCE_ATTR}="agent"]`);
+  assert.equal(host.length, 1, "one host-attested section");
+  assert.equal(agent.length, 2, "the outcome block and Agent says");
+  assert.equal(host[0].getAttribute("class"), "bob-agent-card-facts-group bob-agent-card-attested");
+  assert.equal(host[0].textContent, "Host-attested✓ completed · 2 commits · 1 artifact · ended 2026-12-14 19:05");
+  for (const node of agent) {
+    assert.equal(node.querySelector(`[${h.AGENT_CARD_SOURCE_ATTR}="host"]`), null, "no host facts nest in agent sections");
+    assert.equal(node.textContent.indexOf("2 commits"), -1);
+  }
+  assert.equal(host[0].textContent.indexOf("Pictures copy"), -1);
+  assert.equal(host[0].textContent.indexOf("Done"), -1);
+});
+
+test("AC-card-5: the card DOM reads top to bottom and renders agent text only as text", () => {
+  const doc = makeDom();
+  const card = cardFor({ ...DISPATCH, summary: "See [[secret]] and https://example.com/x", verify: "Open <a href=x>this</a>" });
+  const el = h.buildAgentCardElement(doc, card);
+  const classes = el.children.map((child) => child.getAttribute("class"));
+  assert.deepEqual(classes, [
+    "bob-agent-card-head",
+    "bob-agent-card-task",
+    "bob-agent-card-context",
+    "bob-agent-card-outcome",
+    "bob-agent-card-facts",
+    "bob-agent-card-actions",
+    "bob-agent-card-history",
+    "bob-agent-card-hint",
+  ]);
+  assert.equal(el.querySelector("h2.bob-agent-card-name").textContent, "sase-1yx.9");
+  assert.equal(el.querySelector(".bob-agent-card-pill").textContent, "✓ review · 3");
+  assert.equal(el.querySelectorAll("a").length, 0, "no agent-authored link becomes an anchor");
+  const actions = el.querySelectorAll(`[${h.AGENT_CARD_ACTION_ATTR}]`).map((node) => node.getAttribute(h.AGENT_CARD_ACTION_ATTR));
+  assert.deepEqual(actions, ["open-note", "close", "history"], "Open note, Esc, and History only");
+  assert.equal(el.querySelector("details.bob-agent-card-history").getAttribute("open"), null, "History starts collapsed");
+  assert.equal(el.querySelector(".bob-agent-card-hint").textContent, "o open note · h history · esc close");
+  const status = h.buildAgentCardElement(doc, cardFor({ ...CLAIMED, state: "held", reason: "route changed" }));
+  assert.equal(status.children[1].getAttribute("class"), "bob-agent-card-status");
+  assert.equal(status.children[1].textContent, "route changed");
+});
+
+test("AC-card-6: History reads the managed region's timeline only", () => {
+  const ok = h.agentCardHistory(NOTE_TEXT);
+  assert.equal(ok.state, "ok");
+  assert.deepEqual(ok.entries.map((entry) => [entry.at, entry.text]), [
+    ["2026-12-14 18:40", "claimed"],
+    ["2026-12-14 18:51", "running · picked up on athena"],
+    ["2026-12-14 19:05", "review"],
+  ]);
+  assert.equal(h.agentCardHistory("---\nagent: x\n---\n\n## Notes\n").state, "none");
+  assert.equal(h.agentCardHistory(null).state, "unread");
+  const dup = NOTE_TEXT.replace("## Notes", "<!-- bob:agent:begin v1 -->\n<!-- bob:agent:end -->");
+  assert.equal(h.agentCardHistory(dup).state, "damaged");
+  assert.equal(h.agentCardHistory(NOTE_TEXT.replace("bob:agent:end", "bob:agent:stop")).state, "damaged");
+  const fenced = NOTE_TEXT.replace("## Notes", "```\n<!-- bob:agent:begin v1 -->\n```");
+  assert.equal(h.agentCardHistory(fenced).state, "ok", "markers in a code fence do not count");
+  const noEntries = NOTE_TEXT.replace(/- \*2026[^\n]*\n/g, "");
+  assert.equal(h.agentCardHistory(noEntries).state, "empty");
+  // Bryan's own Notes below the region never join History.
+  const notes = NOTE_TEXT.replace("## Notes", "## Notes\n- *2026-12-15 09:00* — my own line");
+  assert.equal(h.agentCardHistory(notes).entries.length, 3);
+  const many = NOTE_TEXT.replace(
+    "- *2026-12-14 19:05* — review",
+    Array.from({ length: 40 }, (_, index) => `- *2026-12-14 19:${String(index + 10).padStart(2, "0")}* — event ${index}`).join("\n"),
+  );
+  const capped = h.agentCardHistory(many);
+  assert.equal(capped.entries.length, h.AGENT_CARD_HISTORY_MAX);
+  assert.equal(capped.earlier, 42 - h.AGENT_CARD_HISTORY_MAX);
+  assert.equal(capped.entries[capped.entries.length - 1].text, "event 39", "newest kept, oldest first");
+
+  const doc = makeDom();
+  const body = doc.createElement("div");
+  h.paintAgentCardHistory(body, capped, doc);
+  assert.equal(body.querySelector(".bob-agent-card-history-earlier").textContent, "12 earlier events");
+  assert.equal(body.querySelectorAll("li").length, 30);
+  h.paintAgentCardHistory(body, h.agentCardHistory(dup), doc);
+  assert.equal(body.textContent, "History unreadable: the managed region is damaged");
+});
+
+// --- Chips open the card -----------------------------------------------------
+
+test("AC-card-7: only a dispatch chip is focusable and opens on click, Enter, or Space", () => {
+  const dispatchModel = h.agentChipModel(h.agentNoteFactsFromFrontmatter(DISPATCH), NOW, "sase-1yx.9");
+  const bindModel = h.agentChipModel(h.agentNoteFactsFromFrontmatter(BIND), NOW, "bob-cli-k3");
+  assert.equal(dispatchModel.card, true);
+  assert.equal(bindModel.card, false);
+  assert.equal(bindModel.key, ["review", bindModel.text, bindModel.tooltip].join("\u0000"), "epic 1 keys are unchanged");
+  assert.equal(h.agentChipModel(null, NOW, "x").card, false);
+
+  const doc = makeDom();
+  const host = h.buildAgentChipElement(doc, dispatchModel);
+  let opened = 0;
+  assert.equal(h.armAgentChipCard(host, () => { opened += 1; }), true);
+  assert.equal(host.getAttribute("role"), "button");
+  assert.equal(host.getAttribute("tabindex"), "0");
+  assert.equal(host.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(host.getAttribute(h.AGENT_CARD_CHIP_ATTR), "true");
+  assert.equal(host.getAttribute("aria-label"), dispatchModel.tooltip, "the tooltip is unchanged");
+  assert.equal(host.dispatch("click").defaultPrevented, true);
+  host.dispatch("keydown", { key: "Enter" });
+  host.dispatch("keydown", { key: " " });
+  host.dispatch("keydown", { key: "Enter", ctrlKey: true });
+  host.dispatch("keydown", { key: "x" });
+  assert.equal(opened, 3);
+  assert.equal(host.dispatch("mousedown").defaultPrevented, true, "the caret stays put");
+
+  // Re-arming swaps the opener without stacking listeners.
+  let second = 0;
+  h.armAgentChipCard(host, () => { second += 1; });
+  host.dispatch("click");
+  assert.equal(opened, 3);
+  assert.equal(second, 1);
+  assert.equal(host._listeners.click.length, 1);
+  h.disarmAgentChipCard(host);
+  assert.equal(host.getAttribute("role"), "img");
+  assert.equal(host.getAttribute("tabindex"), null);
+  assert.equal(host.getAttribute(h.AGENT_CARD_CHIP_ATTR), null);
+  host.dispatch("click");
+  assert.equal(second, 1, "a disarmed chip opens nothing");
+
+  // A manual bind's chip host stays exactly as epic 1 drew it.
+  const plain = h.buildAgentChipElement(doc, bindModel);
+  assert.deepEqual(Object.keys(plain._attrs).sort(), ["aria-label", "class", "data-bob-agent-state", "data-bob-agent-tone", "data-tooltip-position", "role"]);
+  assert.equal(Object.keys(plain._listeners).length, 0);
+});
+
+test("AC-card-8: the Live Preview widget arms dispatch chips and finds their line at click time", () => {
+  const doc = makeDom();
+  const previous = global.document;
+  global.document = doc;
+  try {
+    const dispatchModel = h.agentChipModel(h.agentNoteFactsFromFrontmatter(DISPATCH), NOW, "sase-1yx.9");
+    const bindModel = h.agentChipModel(h.agentNoteFactsFromFrontmatter(BIND), NOW, "bob-cli-k3");
+    const calls = [];
+    const open = (view, dom) => calls.push([view, dom]);
+    const armed = new h.AgentChipWidget(dispatchModel, open).toDOM("VIEW");
+    assert.equal(armed.getAttribute("role"), "button");
+    armed.dispatch("click");
+    assert.deepEqual(calls, [["VIEW", armed]]);
+    const plain = new h.AgentChipWidget(bindModel, open).toDOM("VIEW");
+    assert.equal(plain.getAttribute("role"), "img", "a manual bind's widget is never armed");
+    assert.equal(new h.AgentChipWidget(dispatchModel).toDOM("VIEW").getAttribute("role"), "img", "no opener, no button");
+    assert.equal(new h.AgentChipWidget(dispatchModel, open).eq(new h.AgentChipWidget(dispatchModel, open)), true);
+    assert.equal(new h.AgentChipWidget(dispatchModel, open).eq(new h.AgentChipWidget(dispatchModel)), false);
+    assert.equal(new h.AgentChipWidget(bindModel, open).eq(new h.AgentChipWidget(bindModel)), true, "epic 1 widgets compare as before");
+  } finally {
+    global.document = previous;
+  }
+
+  const plugin = cardPlugin({});
+  const opened = [];
+  plugin.openAgentCard = (request) => { opened.push(request); return "modal"; };
+  const text = "- [ ] Two [[agents/2026/a-1|🤖 a-1]] and [[agents/2026/sase-1yx.9|🤖 sase-1yx.9]]";
+  const second = h.agentLinkTokens(text)[1];
+  const view = {
+    posAtDOM: () => 100 + second.end,
+    state: {
+      doc: { lineAt: () => ({ from: 100, text }) },
+      field: (field) => (field === editorInfoField ? { file: { path: "work.md" } } : null),
+    },
+  };
+  assert.equal(plugin.openAgentCardFromEditorChip(view, {}), "modal");
+  assert.deepEqual(opened, [{ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: text }]);
+  assert.equal(plugin.agentCardEditorOpener(), plugin.agentCardEditorOpener(), "one stable opener per plugin");
+});
+
+test("AC-card-9: Reading view arms dispatch chips, disarms reused hosts, and reads the source line", () => {
+  const doc = makeDom();
+  const plugin = cardPlugin({});
+  const host = h.buildAgentChipElement(doc, h.agentChipModel(h.agentNoteFactsFromFrontmatter(DISPATCH), NOW, "s"));
+  const opened = [];
+  plugin.openAgentCard = (request) => { opened.push(request); return null; };
+  const record = {
+    el: doc.createElement("div"),
+    ctx: { getSectionInfo: () => ({ text: `# Work\n\n${BIND_LINE}\n${LINE}\n`, lineStart: 2, lineEnd: 3 }) },
+  };
+  const target = { anchor: null, path: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", record };
+  plugin.agentCardArmReadingChip(host, { card: true }, target);
+  host.dispatch("click");
+  assert.deepEqual(opened, [{ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE }]);
+  plugin.agentCardArmReadingChip(host, { card: false }, target);
+  assert.equal(host.getAttribute("role"), "img");
+  host.dispatch("click");
+  assert.equal(opened.length, 1);
+
+  // Without section info, the owning list item's own text stands in.
+  const li = doc.createElement("li");
+  li.appendChild(doc.createTextNode("Fix images "));
+  const anchor = li.appendChild(doc.createElement("a"));
+  anchor.setAttribute("class", "internal-link");
+  anchor.setAttribute("data-href", "agents/2026/sase-1yx.9");
+  anchor.appendChild(doc.createTextNode("🤖 sase-1yx.9"));
+  li.appendChild(h.buildAgentChipElement(doc, h.agentChipModel(null, NOW, "x")));
+  const nested = li.appendChild(doc.createElement("ul"));
+  nested.appendChild(doc.createTextNode("child row"));
+  const text = plugin.agentCardReadingLineText({ ...target, anchor, record: { el: li, ctx: null } });
+  assert.equal(h.agentCardTaskTitle(text), "Fix images");
+});
+
+// --- The modal ---------------------------------------------------------------
+
+test("AC-card-10: opening reads the cache and one cachedRead, writes nothing, and paints History", async () => {
+  const doc = makeDom();
+  const app = fakeApp({ "agents/2026/sase-1yx.9.md": { frontmatter: DISPATCH, text: NOTE_TEXT } }, doc);
+  const plugin = cardPlugin(app);
+  const modal = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  assert.ok(modal instanceof h.AgentCardModal);
+  assert.equal(plugin.agentCardModal, modal);
+  assert.equal(modal.cardEl.querySelector("h2.bob-agent-card-name").textContent, "sase-1yx.9");
+  assert.equal(modal.cardEl.querySelector("div.bob-agent-card-history-body").textContent, "Reading History…");
+  await modal.historyRead;
+  assert.equal(modal.cardEl.querySelectorAll("li.bob-agent-card-history-row").length, 3);
+  assert.deepEqual(app.calls.map((call) => call[0]), ["getFirstLinkpathDest", "getFileCache", "cachedRead"]);
+
+  // A second open closes the first card; it never stacks.
+  const again = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  assert.equal(modal.closed, true);
+  assert.equal(plugin.agentCardModal, again);
+  await again.historyRead;
+  assert.equal(app.calls.filter((call) => call[0] === "cachedRead").length, 2, "one cachedRead per open");
+
+  // A link to no note still opens a truthful card, with nothing to open.
+  const missing = plugin.openAgentCard({ pathPart: "agents/2026/gone", stem: "gone", sourcePath: "work.md", lineText: LINE });
+  assert.equal(missing.cardEl.querySelector(".bob-agent-card-pill").textContent, "⋯ no status");
+  assert.equal(missing.cardEl.querySelector(`button[${h.AGENT_CARD_ACTION_ATTR}="open-note"]`).getAttribute("disabled"), "true");
+  await missing.historyRead;
+  assert.equal(missing.cardEl.querySelector("div.bob-agent-card-history-body").textContent, "History unreadable");
+});
+
+test("AC-card-11: keyboard: o opens the note, h toggles History, and q, Ctrl+[, and Close close", () => {
+  const doc = makeDom();
+  const app = fakeApp({ "agents/2026/sase-1yx.9.md": { frontmatter: DISPATCH, text: NOTE_TEXT } }, doc);
+  const plugin = cardPlugin(app);
+  const make = () => {
+    const modal = new h.AgentCardModal(app, { plugin, model: cardFor(DISPATCH), file: { path: "agents/2026/sase-1yx.9.md" }, sourcePath: "work.md" });
+    const handlers = [];
+    modal.scope = { register(mods, key, handler) { handlers.push(handler); return handler; }, unregister() {} };
+    modal.contentEl = doc.createElement("div");
+    modal.contentEl.empty = function empty() { this.childNodes = []; };
+    modal.modalEl = doc.createElement("div");
+    modal.open();
+    return { modal, handlers };
+  };
+
+  let { modal, handlers } = make();
+  assert.equal(modal.modalEl.getAttribute("role"), "dialog");
+  assert.equal(modal.modalEl.getAttribute("aria-modal"), "true");
+  assert.equal(modal.modalEl.getAttribute("aria-label"), "Agent card · sase-1yx.9");
+  const details = modal.cardEl.querySelector("details.bob-agent-card-history");
+  modal.cardEl.dispatch("keydown", { key: "h" });
+  assert.equal(details.getAttribute("open"), "", "h opens History");
+  modal.cardEl.dispatch("keydown", { key: "h" });
+  assert.equal(details.getAttribute("open"), null, "h folds it again");
+  modal.cardEl.dispatch("keydown", { key: "o", ctrlKey: true });
+  assert.equal(app.calls.length, 0, "a modified key is not a card key");
+  const event = modal.cardEl.dispatch("keydown", { key: "o" });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(modal.closed, true, "Open note closes the card");
+  assert.deepEqual(app.calls.at(-1), ["openLinkText", "agents/2026/sase-1yx.9.md", "work.md", false]);
+
+  ({ modal, handlers } = make());
+  assert.equal(handlers.length, 1, "q and Ctrl+[ go through the shared close keys");
+  handlers[0]({ key: "q", target: modal.cardEl, preventDefault() {}, stopPropagation() {} });
+  assert.equal(modal.closed, true);
+  ({ modal, handlers } = make());
+  handlers[0]({ key: "[", code: "BracketLeft", ctrlKey: true, preventDefault() {}, stopPropagation() {} });
+  assert.equal(modal.closed, true);
+
+  ({ modal } = make());
+  const close = modal.cardEl.querySelector(`button[${h.AGENT_CARD_ACTION_ATTR}="close"]`);
+  close.dispatch("click");
+  assert.equal(modal.closed, true);
+  assert.equal(modal.contentEl.childNodes.length, 0, "closing empties the card");
+  assert.equal(app.calls.filter((call) => call[0] === "openLinkText").length, 1);
+});
+
+test("AC-card-12: the command opens the card for the agent link under the caret", () => {
+  const plugin = cardPlugin({});
+  const commands = [];
+  plugin.addCommand = (command) => commands.push(command);
+  plugin.setupAgentCard();
+  assert.deepEqual(commands.map((command) => [command.id, command.name]), [["open-agent-card", "Open agent card"]]);
+  const opened = [];
+  plugin.openAgentCard = (request) => opened.push(request);
+  const text = "- [ ] Two [[agents/2026/a-1|🤖 a-1]] and [[agents/2026/sase-1yx.9|🤖 sase-1yx.9]]";
+  const editor = (line, ch) => ({ getCursor: () => ({ line: 0, ch }), getLine: () => line });
+  const view = { file: { path: "work.md" } };
+  const check = commands[0].editorCheckCallback;
+  assert.equal(check(true, editor("- [ ] no agent here", 3), view), false, "hidden off agent-linked lines");
+  assert.equal(check(true, editor(text, 3), view), true);
+  assert.equal(opened.length, 0, "checking opens nothing");
+  assert.equal(check(false, editor(text, text.indexOf("sase-1yx.9") + 2), view), true);
+  assert.equal(check(false, editor(text, 0), view), true);
+  assert.deepEqual(opened.map((request) => request.stem), ["sase-1yx.9", "a-1"]);
+  assert.equal(opened[0].sourcePath, "work.md");
+  assert.equal(opened[0].lineText, text);
+});
+
+// --- Contracts -----------------------------------------------------------------
+
+test("AC-card-13: the card fragments run no subprocess, never write, and never poll", () => {
+  for (const name of ["142n-agent-card-model.js", "271l-plugin-agent-card.js"]) {
+    const source = fs.readFileSync(path.join(ROOT, "src", name), "utf8");
+    for (const forbidden of [
+      "bobSpawn", "child_process", "spawn(", "execFile", "vault.modify", "vault.process", "vault.create",
+      "vault.append", "vault.adapter", "processFrontMatter", "setInterval", "requestAnimationFrame", "subscribeMinuteTick",
+    ]) {
+      assert.equal(source.indexOf(forbidden), -1, `${name} must not use ${forbidden}`);
+    }
+    assert.ok(source.split("\n").length <= 1000, `${name} stays within the fragment cap`);
+  }
+  const plugin = fs.readFileSync(path.join(ROOT, "src", "271l-plugin-agent-card.js"), "utf8");
+  assert.equal((plugin.match(/cachedRead\(/g) || []).length, 1, "one cachedRead per open");
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "fragments.json"), "utf8"));
+  const order = manifest.fragments || manifest;
+  assert.ok(order.indexOf("142n-agent-card-model.js") === order.indexOf("142m-agent-chips.js") + 1);
+  assert.ok(order.indexOf("271l-plugin-agent-card.js") === order.indexOf("271k-plugin-agent-chips-reading.js") + 1);
+});
+
+test("AC-card-14: styles.css: stacked actions on narrow widths, forced colors, no motion, separate trust sections", () => {
+  const css = fs.readFileSync(path.join(ROOT, "styles.css"), "utf8");
+  const start = css.indexOf("/* Agent card");
+  assert.ok(start !== -1, "the card has its own section");
+  const rest = css.slice(start + 1);
+  const end = rest.search(/\n\/\* (?!Agent card)/);
+  const section = end === -1 ? rest : rest.slice(0, end);
+  assert.ok(section.indexOf(".bob-agent-card-attested {") !== -1);
+  assert.ok(section.indexOf(".bob-agent-card-claims {") !== -1);
+  assert.match(section, /\.bob-agent-card-claims \{[^}]*dashed/, "agent claims are drawn apart from attested facts");
+  assert.match(section, /@media \(max-width: [0-9]+px\) \{[^@]*\.bob-agent-card-actions \{[^}]*flex-direction: column/, "actions stack on narrow widths");
+  assert.ok(section.indexOf("@media (forced-colors: active)") !== -1);
+  assert.ok(section.indexOf("@media (prefers-reduced-motion: reduce)") !== -1);
+  assert.equal(/animation:(?!\s*none\b)/.test(section), false, "the card never animates");
+  assert.equal(/transition:(?!\s*none\b)/.test(section), false, "the card never transitions");
+  assert.ok(section.indexOf(`.bob-agent-chip[${h.AGENT_CARD_CHIP_ATTR}="true"]`) !== -1, "an openable chip shows its affordance");
+  assert.match(section, /\[data-bob-agent-card="true"\]:focus-visible \{/);
+});
+
+test("AC-card-15: docs describe the card", () => {
+  const doc = fs.readFileSync(path.join(DOCS, "agent-chips.md"), "utf8");
+  for (const phrase of ["Agent Card", "Open agent card", "Host-attested", "Agent says", "Check it", "History", "Open note"]) {
+    assert.ok(doc.indexOf(phrase) !== -1, `docs mention ${phrase}`);
+  }
+});

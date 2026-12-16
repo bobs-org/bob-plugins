@@ -6,7 +6,9 @@
 // Identity is shape plus a state word, never color alone. Every helper is
 // synchronous and never throws. The sentence-case words (Queued, Needs you,
 // Held, Checking, and a `· reason`) render only from states and keys that
-// only the dispatch loop writes, so a manual bind's chip never changes.
+// only the dispatch loop writes, so a manual bind's chip never changes. For
+// the same reason only a dispatch run's chip (`origin: dispatch`) is armed to
+// open the view-only Agent Card (`142n`, `271l`).
 
 const AGENT_CHIP_SIDE = 1;
 const AGENT_CHIP_CLASS = "bob-agent-chip";
@@ -316,6 +318,7 @@ function agentChipNeutralModel(reason, detail, name) {
       state: "",
       tone: "neutral",
       neutral: reason || "missing",
+      card: false,
       key: ["neutral", reason, text, tooltip].join("\u0000"),
     });
   } catch (error) {
@@ -386,6 +389,9 @@ function agentChipModel(facts, now, name) {
       tone,
       neutral: "",
       checking,
+      // A dispatch run's chip opens the Agent Card (`271l`); a manual
+      // bind's chip stays a plain label.
+      card: facts.origin === "dispatch",
       key: [facts.state, text, tooltip].join("\u0000"),
     });
   } catch (error) {
@@ -427,19 +433,29 @@ function paintAgentChipElement(host, model) {
 let AgentChipWidget = null;
 if (typeof WidgetType === "function") {
   AgentChipWidget = class extends WidgetType {
-    constructor(model) {
+    // `open(view, dom, event)` opens the Agent Card; only a dispatch chip
+    // (`model.card`) is armed with it.
+    constructor(model, open) {
       super();
       this.model = model && typeof model === "object" ? { ...model } : {};
       this.key = String(this.model.key || this.model.text || "");
+      this.open = typeof open === "function" ? open : null;
     }
 
     eq(other) {
-      return Boolean(other && other instanceof AgentChipWidget && other.key === this.key);
+      return Boolean(
+        other && other instanceof AgentChipWidget && other.key === this.key &&
+        Boolean(other.model.card && other.open) === Boolean(this.model.card && this.open),
+      );
     }
 
-    toDOM() {
+    toDOM(view) {
       const doc = typeof document !== "undefined" ? document : null;
       const dom = buildAgentChipElement(doc, this.model);
+      if (dom && this.model.card && this.open && typeof armAgentChipCard === "function") {
+        const open = this.open;
+        armAgentChipCard(dom, (event) => open(view, dom, event));
+      }
       if (dom) return dom;
       try {
         return doc && typeof doc.createElement === "function" ? doc.createElement("span") : null;

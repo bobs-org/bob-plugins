@@ -1,6 +1,6 @@
 ---
 title: "Agent chips"
-description: "The display-only agent chip and robot glyph on task-line agent links in Bob Ledger Tools."
+description: "The display-only agent chip, the robot glyph on task-line agent links, and the view-only Agent Card in Bob Ledger Tools."
 ---
 
 ## Agent chips
@@ -75,3 +75,39 @@ names the agent, the state, any reason, the evidence count, and the return
 summary. Forced colors draw the chip in system colors, with Checking still
 dashed, and chips never animate or pulse, whatever the motion setting. **Toggle agent
 chips** hides the chips and the robot glyph for the session.
+
+## Agent Card {#agent-card}
+
+A dispatch run's chip (its agent note has `origin: dispatch`) opens the
+**Agent Card**: click the chip, or focus it and press Enter or Space.
+**Open agent card** opens the card for the agent link under the caret, or
+the line's first one, and works for a manual bind too. A manual bind's chip
+stays a plain label, exactly as before.
+
+The card is a 20-second, view-only read of one run, top to bottom:
+
+1. The bead ID (the agent name for a manual bind) and a state pill in the
+   chip's words. Under it is what the pill cuts short: the whole reason, when
+   a running run was last seen, or why there is no status.
+2. The task title, with agent links, tags, fields, and the block ID dropped.
+   Then the project display name (never a `gh_*` key), the host, and the
+   duration: launch to end, or launch to now while it runs.
+3. The outcome, the agent's one-line `summary` (at most 160 characters), and
+   one **Check it** line from `verify` (at most 240).
+4. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
+   `host_artifacts`, and, on a dispatch note, `ended_at`. **Agent says**, the
+   agent's `outcome` and evidence count, sits apart in a dashed box. The two
+   never mix: an agent that writes "completed" in its summary still shows
+   only as its own words.
+5. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
+   Ctrl+[) closes the card. Those are the only actions, and nothing an agent
+   wrote is ever a link or an action.
+6. **History** (`h`), collapsed: the managed region's timeline, oldest
+   first, up to the newest 30 events.
+
+The card reads the metadata cache plus one `vault.cachedRead` per open, for
+History. It runs no `bob` command, writes nothing, never polls, and never
+animates, so it shows the run as it stood when it opened. A missing or
+damaged note opens a card that says so instead of guessing. Forced colors
+keep the pill outlined and Agent says dashed, and the actions stack on
+narrow screens.

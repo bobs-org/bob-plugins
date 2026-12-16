@@ -1,4 +1,5 @@
-// Test exports for the display-only agent chips and alias glyph.
+// Test exports for the display-only agent chips, the alias glyph, and the
+// view-only Agent Card.
 try {
   if (typeof module !== "undefined" && module.exports && module.exports.helpers && typeof module.exports === "function") {
     Object.assign(module.exports.helpers, {
@@ -30,6 +31,32 @@ try {
       AgentChipWidget,
       BobLedgerToolsAgentChipsMixin,
       BobLedgerToolsAgentChipsReadingMixin,
+      AGENT_CARD_CLASS,
+      AGENT_CARD_MODAL_CLASS,
+      AGENT_CARD_CHIP_ATTR,
+      AGENT_CARD_ACTION_ATTR,
+      AGENT_CARD_SOURCE_ATTR,
+      AGENT_CARD_OUTCOME_MAX,
+      AGENT_CARD_CHECK_MAX,
+      AGENT_CARD_HISTORY_MAX,
+      AGENT_CARD_HOST_KEYS,
+      AGENT_CARD_AGENT_KEYS,
+      agentCardFactsFromFrontmatter,
+      agentCardTaskTitle,
+      agentCardProjectLabel,
+      agentCardStamp,
+      agentCardDuration,
+      agentCardStatusLine,
+      agentCardHostFacts,
+      agentCardAgentFacts,
+      agentCardModel,
+      agentCardHistory,
+      paintAgentCardHistory,
+      buildAgentCardElement,
+      armAgentChipCard,
+      disarmAgentChipCard,
+      AgentCardModal,
+      BobLedgerToolsAgentCardMixin,
     });
   }
 } catch (error) {

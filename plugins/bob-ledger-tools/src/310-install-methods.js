@@ -188,6 +188,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsGmailOpenHintMixin,
   BobLedgerToolsAgentChipsMixin,
   BobLedgerToolsAgentChipsReadingMixin,
+  BobLedgerToolsAgentCardMixin,
   BobLedgerToolsKeepMovingMarksMixin,
   BobLedgerToolsKeepMovingMarksReadingMixin,
   BobLedgerToolsDependencyRenderMixin,

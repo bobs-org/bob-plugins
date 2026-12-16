@@ -4,7 +4,8 @@
 // note's frontmatter through the metadata cache, and a mark over the alias's
 // `🤖` lets CSS show a monochrome stroke glyph at rest and the emoji again on
 // the caret line. Display-only: no subprocess, no vault write. The pure core
-// lives in `142m-agent-chips.js`; Reading view in `271k`.
+// lives in `142m-agent-chips.js`; Reading view in `271k`; a dispatch chip
+// opens the view-only Agent Card (`271l`).
 
 // A running chip keeps the minute tick subscribed for this long after it was
 // last painted; each tick repaints it, so a visible running chip renews it.
@@ -53,6 +54,11 @@ class BobLedgerToolsAgentChipsMixin {
         }
       } catch (error) {
         // The toggle is best-effort.
+      }
+      try {
+        if (typeof this.setupAgentCard === "function") this.setupAgentCard();
+      } catch (error) {
+        // The Agent Card is best-effort.
       }
       try {
         const extension = this.createAgentChipsExtension();
@@ -296,6 +302,7 @@ class BobLedgerToolsAgentChipsMixin {
       };
       const now = this.agentChipsNow();
       const memo = new Map();
+      const openCard = typeof this.agentCardEditorOpener === "function" ? this.agentCardEditorOpener() : null;
       for (const line of lines) {
         try {
           const text = String(line && line.text || "");
@@ -316,7 +323,7 @@ class BobLedgerToolsAgentChipsMixin {
               const model = this.agentChipModelFor(token, sourcePath, now, memo);
               if (!model) continue;
               const at = line.from + token.end;
-              emit(at, at, Decoration.widget({ widget: new AgentChipWidget(model), side: AGENT_CHIP_SIDE }));
+              emit(at, at, Decoration.widget({ widget: new AgentChipWidget(model, openCard), side: AGENT_CHIP_SIDE }));
             } catch (error) {
               continue;
             }
@@ -402,6 +409,9 @@ class BobLedgerToolsAgentChipsMixin {
         if (typeof this.unsubscribeMinuteTick === "function") this.unsubscribeMinuteTick(AGENT_CHIPS_TICK_NAME);
       } catch (error) {}
       if (this.agentChipsReadingViews instanceof Map) this.agentChipsReadingViews.clear();
+      try {
+        if (typeof this.teardownAgentCard === "function") this.teardownAgentCard();
+      } catch (error) {}
       this.agentChipsLiveAt = 0;
       this.agentChipsAwaitingIndex = false;
       this.applyMarkGateClass(AGENT_CHIP_GATE_CLASS, false);

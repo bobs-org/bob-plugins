@@ -37646,7 +37646,9 @@ if (typeof WidgetType === "function") {
 // Identity is shape plus a state word, never color alone. Every helper is
 // synchronous and never throws. The sentence-case words (Queued, Needs you,
 // Held, Checking, and a `· reason`) render only from states and keys that
-// only the dispatch loop writes, so a manual bind's chip never changes.
+// only the dispatch loop writes, so a manual bind's chip never changes. For
+// the same reason only a dispatch run's chip (`origin: dispatch`) is armed to
+// open the view-only Agent Card (`142n`, `271l`).
 
 const AGENT_CHIP_SIDE = 1;
 const AGENT_CHIP_CLASS = "bob-agent-chip";
@@ -37956,6 +37958,7 @@ function agentChipNeutralModel(reason, detail, name) {
       state: "",
       tone: "neutral",
       neutral: reason || "missing",
+      card: false,
       key: ["neutral", reason, text, tooltip].join("\u0000"),
     });
   } catch (error) {
@@ -38026,6 +38029,9 @@ function agentChipModel(facts, now, name) {
       tone,
       neutral: "",
       checking,
+      // A dispatch run's chip opens the Agent Card (`271l`); a manual
+      // bind's chip stays a plain label.
+      card: facts.origin === "dispatch",
       key: [facts.state, text, tooltip].join("\u0000"),
     });
   } catch (error) {
@@ -38067,19 +38073,29 @@ function paintAgentChipElement(host, model) {
 let AgentChipWidget = null;
 if (typeof WidgetType === "function") {
   AgentChipWidget = class extends WidgetType {
-    constructor(model) {
+    // `open(view, dom, event)` opens the Agent Card; only a dispatch chip
+    // (`model.card`) is armed with it.
+    constructor(model, open) {
       super();
       this.model = model && typeof model === "object" ? { ...model } : {};
       this.key = String(this.model.key || this.model.text || "");
+      this.open = typeof open === "function" ? open : null;
     }
 
     eq(other) {
-      return Boolean(other && other instanceof AgentChipWidget && other.key === this.key);
+      return Boolean(
+        other && other instanceof AgentChipWidget && other.key === this.key &&
+        Boolean(other.model.card && other.open) === Boolean(this.model.card && this.open),
+      );
     }
 
-    toDOM() {
+    toDOM(view) {
       const doc = typeof document !== "undefined" ? document : null;
       const dom = buildAgentChipElement(doc, this.model);
+      if (dom && this.model.card && this.open && typeof armAgentChipCard === "function") {
+        const open = this.open;
+        armAgentChipCard(dom, (event) => open(view, dom, event));
+      }
       if (dom) return dom;
       try {
         return doc && typeof doc.createElement === "function" ? doc.createElement("span") : null;
@@ -38088,6 +38104,476 @@ if (typeof WidgetType === "function") {
       }
     }
   };
+}
+// ---- src/142n-agent-card-model.js ----
+// --- Agent Card: pure model, History parser, and DOM ---------------------------
+// A view-only card for one agent run, opened from a dispatch chip or the
+// "Open agent card" command (`271l`). It reads cached facts only: the agent
+// note's frontmatter from the metadata cache, the task line the opener
+// already holds, and the note text from one `vault.cachedRead` per open for
+// History. It runs no subprocess, never writes, never polls, and never
+// animates. Host-attested facts and the agent's own claims stay in separate
+// sections, and an agent-authored string is only ever text, never an action.
+// Every helper is synchronous and never throws.
+
+const AGENT_CARD_CLASS = "bob-agent-card";
+const AGENT_CARD_MODAL_CLASS = "bob-agent-card-modal";
+// Set on a chip that opens the card (dispatch notes only).
+const AGENT_CARD_CHIP_ATTR = "data-bob-agent-card";
+const AGENT_CARD_ACTION_ATTR = "data-bob-agent-card-action";
+// Which side of the trust boundary a section's facts come from.
+const AGENT_CARD_SOURCE_ATTR = "data-bob-agent-card-source";
+const AGENT_CARD_OUTCOME_MAX = 160;
+const AGENT_CARD_CHECK_MAX = 240;
+const AGENT_CARD_TASK_MAX = 160;
+const AGENT_CARD_HISTORY_MAX = 30;
+const AGENT_CARD_HISTORY_TEXT_MAX = 160;
+const AGENT_CARD_REGION_BEGIN = "<!-- bob:agent:begin v1 -->";
+const AGENT_CARD_REGION_END = "<!-- bob:agent:end -->";
+const AGENT_CARD_REGION_PREFIX = "<!-- bob:agent:";
+const AGENT_CARD_TIMELINE_HEAD = "**Timeline**";
+const AGENT_CARD_TIMELINE_RE = /^\s*[-*+]\s+\*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\*\s+—\s+(.*)$/;
+
+// Host-attested facts (bob-cli `docs/agents.md`: what the host's own records
+// say) and the agent's claims. A card section only ever reads its own list.
+const AGENT_CARD_HOST_KEYS = Object.freeze(["hostOutcome", "hostCommits", "hostArtifacts", "endedAt"]);
+const AGENT_CARD_AGENT_KEYS = Object.freeze(["summary", "verify", "outcome", "evidence"]);
+
+const AGENT_CARD_HOST_OUTCOMES = Object.freeze({
+  completed: Object.freeze({ shape: "✓", word: "completed" }),
+  failed: Object.freeze({ shape: "✕", word: "failed" }),
+  unknown: Object.freeze({ shape: "?", word: "unknown" }),
+});
+
+const AGENT_CARD_ACTIONS = Object.freeze([
+  Object.freeze({ id: "open-note", key: "o", label: "Open note" }),
+  Object.freeze({ id: "close", key: "esc", label: "Close" }),
+]);
+const AGENT_CARD_HINT = "o open note · h history · esc close";
+
+// Chip facts plus the run facts only the card shows. Null when the
+// frontmatter is not an object, exactly like agentNoteFactsFromFrontmatter.
+function agentCardFactsFromFrontmatter(frontmatter) {
+  try {
+    const base = agentNoteFactsFromFrontmatter(frontmatter);
+    if (!base) return null;
+    return Object.freeze({
+      ...base,
+      project: agentChipString(frontmatter.project),
+      verify: agentChipString(frontmatter.verify),
+      launchedAt: agentChipString(frontmatter.launched_at),
+      endedAt: agentChipString(frontmatter.ended_at),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// The task title from its raw line: list marker, checkbox, tags, fields,
+// the block ID, and every agent link dropped, as every other derived title.
+function agentCardTaskTitle(lineText) {
+  try {
+    const raw = String(lineText || "");
+    if (!raw.trim()) return "";
+    const title = typeof keepMovingMarkRowTitle === "function"
+      ? keepMovingMarkRowTitle(raw)
+      : stripAgentLinks(raw);
+    return agentChipTrim(title, AGENT_CARD_TASK_MAX);
+  } catch (error) {
+    return "";
+  }
+}
+
+// A project display name, never a `gh_*` key
+// (`decisions:project-labels-never-keys`).
+function agentCardProjectLabel(project) {
+  try {
+    const value = agentChipTrim(project, 60);
+    return /^gh_/i.test(value) ? "" : value;
+  } catch (error) {
+    return "";
+  }
+}
+
+// `YYYY-MM-DD HH:MM` as the stamp's own wall clock (how bob writes the
+// timeline), or empty when the instant is unreadable.
+function agentCardStamp(instant) {
+  try {
+    const text = agentChipString(instant);
+    const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(text);
+    if (!match || !Number.isFinite(Date.parse(text))) return "";
+    return match[1] + " " + match[2];
+  } catch (error) {
+    return "";
+  }
+}
+
+// How long the worker ran: launch to end for a finished run, launch to now
+// for a running one, and nothing for a run that never launched.
+function agentCardDuration(facts, now) {
+  try {
+    if (!facts || facts.damaged || facts.unindexed) return "";
+    if (facts.state === "running") {
+      return agentChipElapsed(facts.launchedAt || facts.stateSince, now);
+    }
+    if (!facts.launchedAt || !facts.endedAt) return "";
+    const ended = Date.parse(facts.endedAt);
+    return Number.isFinite(ended) ? agentChipElapsed(facts.launchedAt, ended) : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function agentCardPlural(count, one, many) {
+  return String(count) + " " + (count === 1 ? one : many);
+}
+
+// What the pill cannot say in six words: the whole dispatch reason, when a
+// running run was last seen, or why there is no status.
+function agentCardStatusLine(facts, chip, now) {
+  try {
+    if (!chip) return "";
+    if (chip.neutral) {
+      const why = AGENT_CHIP_NEUTRAL_REASONS[chip.neutral] || AGENT_CHIP_NEUTRAL_REASONS.missing;
+      const state = chip.neutral === "unrecognized" && facts && facts.state ? ": " + agentChipTrim(facts.state, 40) : "";
+      return why + state;
+    }
+    const parts = [];
+    if (facts.reason) parts.push(facts.reason);
+    if (facts.state === "running" && facts.observedAt) {
+      const seenMs = agentChipAgeMs(facts.observedAt, now);
+      const seen = seenMs === null ? "" : agentChipElapsed(facts.observedAt, now);
+      if (!seen) parts.push("last seen time unreadable");
+      else parts.push((chip.checking ? "last seen running " : "seen ") + seen + " ago");
+    }
+    return parts.join(" · ");
+  } catch (error) {
+    return "";
+  }
+}
+
+// Host-attested facts only. `ended_at` counts as attested only on a dispatch
+// note, whose writer corrects it toward the host's records.
+function agentCardHostFacts(facts) {
+  try {
+    const items = [];
+    if (facts && !facts.damaged && !facts.unindexed) {
+      const outcome = AGENT_CARD_HOST_OUTCOMES[facts.hostOutcome];
+      if (outcome) items.push(Object.freeze({ key: "hostOutcome", text: outcome.shape + " " + outcome.word }));
+      if (facts.hostCommits !== null && facts.hostCommits !== undefined) {
+        items.push(Object.freeze({ key: "hostCommits", text: agentCardPlural(facts.hostCommits, "commit", "commits") }));
+      }
+      if (facts.hostArtifacts !== null && facts.hostArtifacts !== undefined) {
+        items.push(Object.freeze({ key: "hostArtifacts", text: agentCardPlural(facts.hostArtifacts, "artifact", "artifacts") }));
+      }
+      const ended = facts.origin === "dispatch" ? agentCardStamp(facts.endedAt) : "";
+      if (ended) items.push(Object.freeze({ key: "endedAt", text: "ended " + ended }));
+    }
+    const dispatch = Boolean(facts && facts.origin === "dispatch");
+    return Object.freeze({
+      source: "host",
+      label: "Host-attested",
+      items: Object.freeze(items),
+      text: items.map((item) => item.text).join(" · ") || (dispatch ? "Nothing attested yet" : "No host record"),
+      empty: items.length === 0,
+    });
+  } catch (error) {
+    return Object.freeze({ source: "host", label: "Host-attested", items: Object.freeze([]), text: "No host record", empty: true });
+  }
+}
+
+// The agent's claims only: its verdict and its evidence count. Its summary
+// and `verify` are the outcome line and Check it, also marked as its words.
+function agentCardAgentFacts(facts) {
+  try {
+    const items = [];
+    if (facts && !facts.damaged && !facts.unindexed) {
+      const outcome = agentChipTrim(facts.outcome, 40);
+      if (outcome) items.push(Object.freeze({ key: "outcome", text: agentChipTitleWord(outcome) }));
+      if (facts.evidence > 0) {
+        items.push(Object.freeze({ key: "evidence", text: agentCardPlural(facts.evidence, "evidence item", "evidence items") }));
+      }
+    }
+    return Object.freeze({
+      source: "agent",
+      label: "Agent says",
+      items: Object.freeze(items),
+      text: items.map((item) => item.text).join(" · ") || "Nothing returned yet",
+      empty: items.length === 0,
+    });
+  } catch (error) {
+    return Object.freeze({ source: "agent", label: "Agent says", items: Object.freeze([]), text: "Nothing returned yet", empty: true });
+  }
+}
+
+// One card model from facts (or null facts) and what the opener knows:
+// `stem` (the link's note name), `lineText` (the raw task line), `now`, and
+// `hasNote` (false when the link resolves to no file). Never throws.
+function agentCardModel(facts, context) {
+  try {
+    const ctx = context && typeof context === "object" ? context : {};
+    const now = ctx.now === undefined ? new Date() : ctx.now;
+    const stem = String(ctx.stem || "");
+    const readable = Boolean(facts && !facts.damaged && !facts.unindexed);
+    const chip = agentChipModel(facts, now, stem);
+    const name = readable ? facts.bead || facts.agent || stem : stem || (facts && facts.agent) || "Agent";
+    const strip = [];
+    if (readable) {
+      const project = agentCardProjectLabel(facts.project);
+      if (project) strip.push(project);
+      if (facts.host) strip.push(agentChipTrim(facts.host, 40));
+      const duration = agentCardDuration(facts, now);
+      if (duration) strip.push(duration);
+    }
+    const outcome = readable ? agentChipTrim(facts.summary, AGENT_CARD_OUTCOME_MAX) : "";
+    const checkIt = readable ? agentChipTrim(facts.verify, AGENT_CARD_CHECK_MAX) : "";
+    const hasNote = ctx.hasNote !== false && Boolean(facts);
+    return Object.freeze({
+      name,
+      pill: Object.freeze({
+        text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
+        tone: chip ? chip.tone : "neutral",
+        state: chip ? chip.state : "",
+        label: chip ? chip.tooltip : "no status",
+      }),
+      status: agentCardStatusLine(facts, chip, now),
+      task: agentCardTaskTitle(ctx.lineText),
+      context: Object.freeze(strip),
+      contextText: strip.join(" · "),
+      outcome: Object.freeze({ source: "agent", text: outcome, checkIt }),
+      host: agentCardHostFacts(facts),
+      agent: agentCardAgentFacts(facts),
+      actions: Object.freeze(AGENT_CARD_ACTIONS.map((action) => Object.freeze({
+        ...action,
+        enabled: action.id === "open-note" ? hasNote : true,
+      }))),
+      hint: AGENT_CARD_HINT,
+      dispatch: Boolean(readable && facts.origin === "dispatch"),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+function agentCardHistoryResult(state, entries, earlier) {
+  return Object.freeze({ state, entries: Object.freeze(entries || []), earlier: earlier || 0 });
+}
+
+// The managed region's timeline from the agent note's text, oldest first,
+// capped to the newest AGENT_CARD_HISTORY_MAX entries. `state` is `ok`,
+// `empty` (a region with no entries), `none` (no region yet), `damaged`
+// (markers duplicated, out of order, or unknown, which bob refuses too), or
+// `unread` (no text). Markers inside a code fence do not count.
+function agentCardHistory(text) {
+  try {
+    if (typeof text !== "string") return agentCardHistoryResult("unread");
+    const lines = text.split(/\r?\n/);
+    let fence = "";
+    let begin = -1;
+    let end = -1;
+    let damaged = false;
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (fenceMatch) {
+        if (!fence) fence = fenceMatch[1][0];
+        else if (fenceMatch[1][0] === fence) fence = "";
+        continue;
+      }
+      if (fence || line.indexOf(AGENT_CARD_REGION_PREFIX) === -1) continue;
+      const marker = line.trim();
+      if (marker === AGENT_CARD_REGION_BEGIN && begin === -1 && end === -1) begin = index;
+      else if (marker === AGENT_CARD_REGION_END && begin !== -1 && end === -1) end = index;
+      else damaged = true;
+    }
+    if (damaged || (begin === -1) !== (end === -1)) return agentCardHistoryResult("damaged");
+    if (begin === -1) return agentCardHistoryResult("none");
+    const entries = [];
+    let inTimeline = false;
+    for (const line of lines.slice(begin + 1, end)) {
+      if (line.trim() === AGENT_CARD_TIMELINE_HEAD) {
+        inTimeline = true;
+        continue;
+      }
+      if (!inTimeline) continue;
+      const match = AGENT_CARD_TIMELINE_RE.exec(line);
+      if (match) {
+        entries.push(Object.freeze({ at: match[1], text: agentChipTrim(match[2], AGENT_CARD_HISTORY_TEXT_MAX) }));
+      }
+    }
+    if (!entries.length) return agentCardHistoryResult("empty");
+    const shown = entries.slice(-AGENT_CARD_HISTORY_MAX);
+    return agentCardHistoryResult("ok", shown, entries.length - shown.length);
+  } catch (error) {
+    return agentCardHistoryResult("unread");
+  }
+}
+
+const AGENT_CARD_HISTORY_MESSAGES = Object.freeze({
+  loading: "Reading History…",
+  empty: "No events yet",
+  none: "No events yet",
+  damaged: "History unreadable: the managed region is damaged",
+  unread: "History unreadable",
+});
+
+function agentCardEl(doc, tag, className, text) {
+  const el = doc.createElement(tag);
+  if (className) el.setAttribute("class", className);
+  if (text !== undefined && text !== null && text !== "") el.textContent = String(text);
+  return el;
+}
+
+// Fill (or refill) the History body. Each entry is plain text; nothing in it
+// is ever a link or an action.
+function paintAgentCardHistory(body, history, doc) {
+  try {
+    if (!body || !doc || typeof doc.createElement !== "function") return false;
+    while (body.firstChild) body.removeChild(body.firstChild);
+    const state = history && history.state ? history.state : "loading";
+    body.setAttribute("data-bob-agent-card-history", state);
+    if (state !== "ok") {
+      body.appendChild(agentCardEl(doc, "div", "bob-agent-card-history-empty", AGENT_CARD_HISTORY_MESSAGES[state] || AGENT_CARD_HISTORY_MESSAGES.unread));
+      return true;
+    }
+    if (history.earlier > 0) {
+      body.appendChild(agentCardEl(doc, "div", "bob-agent-card-history-earlier", agentCardPlural(history.earlier, "earlier event", "earlier events")));
+    }
+    const list = body.appendChild(agentCardEl(doc, "ol", "bob-agent-card-history-list"));
+    for (const entry of history.entries) {
+      const row = list.appendChild(agentCardEl(doc, "li", "bob-agent-card-history-row"));
+      row.appendChild(agentCardEl(doc, "span", "bob-agent-card-history-at", entry.at));
+      row.appendChild(agentCardEl(doc, "span", "bob-agent-card-history-text", entry.text));
+    }
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function agentCardFactsSection(doc, facts, className) {
+  const section = agentCardEl(doc, "section", "bob-agent-card-facts-group " + className);
+  section.setAttribute(AGENT_CARD_SOURCE_ATTR, facts.source);
+  section.setAttribute("data-bob-agent-card-empty", facts.empty ? "true" : "false");
+  section.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts-label", facts.label));
+  section.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts-text", facts.text));
+  return section;
+}
+
+// The card's DOM, top to bottom: name and pill, status, task, context,
+// outcome and Check it, Host-attested apart from Agent says, actions, and a
+// collapsed History. Listener-free: the modal delegates clicks and keys.
+function buildAgentCardElement(doc, model) {
+  try {
+    if (!doc || typeof doc.createElement !== "function" || !model) return null;
+    const card = agentCardEl(doc, "div", AGENT_CARD_CLASS);
+    card.setAttribute("tabindex", "-1");
+    card.setAttribute("data-bob-agent-state", String(model.pill.state || "none"));
+    const head = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-head"));
+    const name = head.appendChild(agentCardEl(doc, "h2", "bob-agent-card-name", model.name));
+    name.setAttribute("id", "bob-agent-card-name");
+    const pill = head.appendChild(agentCardEl(doc, "span", "bob-agent-card-pill", model.pill.text));
+    pill.setAttribute("data-bob-agent-state", String(model.pill.state || "none"));
+    pill.setAttribute("data-bob-agent-tone", String(model.pill.tone || "neutral"));
+    pill.setAttribute("aria-label", String(model.pill.label || model.pill.text));
+    if (model.status) card.appendChild(agentCardEl(doc, "div", "bob-agent-card-status", model.status));
+    if (model.task) card.appendChild(agentCardEl(doc, "div", "bob-agent-card-task", model.task));
+    if (model.contextText) card.appendChild(agentCardEl(doc, "div", "bob-agent-card-context", model.contextText));
+    if (model.outcome.text || model.outcome.checkIt) {
+      const outcome = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-outcome"));
+      outcome.setAttribute(AGENT_CARD_SOURCE_ATTR, model.outcome.source);
+      if (model.outcome.text) outcome.appendChild(agentCardEl(doc, "div", "bob-agent-card-outcome-text", model.outcome.text));
+      if (model.outcome.checkIt) {
+        const check = outcome.appendChild(agentCardEl(doc, "div", "bob-agent-card-check"));
+        check.appendChild(agentCardEl(doc, "span", "bob-agent-card-check-label", "Check it"));
+        check.appendChild(agentCardEl(doc, "span", "bob-agent-card-check-text", model.outcome.checkIt));
+      }
+    }
+    const facts = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts"));
+    facts.appendChild(agentCardFactsSection(doc, model.host, "bob-agent-card-attested"));
+    facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
+    const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
+    for (const action of model.actions) {
+      const button = actions.appendChild(agentCardEl(doc, "button", "bob-agent-card-action" + (action.id === "open-note" ? " mod-cta" : "")));
+      button.setAttribute("type", "button");
+      button.setAttribute(AGENT_CARD_ACTION_ATTR, action.id);
+      button.setAttribute("aria-keyshortcuts", action.key === "esc" ? "Escape" : action.key.toUpperCase());
+      if (!action.enabled) button.setAttribute("disabled", "true");
+      button.appendChild(agentCardEl(doc, "kbd", "bob-agent-card-key", action.key));
+      button.appendChild(agentCardEl(doc, "span", "bob-agent-card-action-label", action.label));
+    }
+    const history = card.appendChild(agentCardEl(doc, "details", "bob-agent-card-history"));
+    const summary = history.appendChild(agentCardEl(doc, "summary", "bob-agent-card-history-summary", "History"));
+    summary.setAttribute(AGENT_CARD_ACTION_ATTR, "history");
+    summary.setAttribute("aria-keyshortcuts", "H");
+    paintAgentCardHistory(history.appendChild(agentCardEl(doc, "div", "bob-agent-card-history-body")), null, doc);
+    card.appendChild(agentCardEl(doc, "div", "bob-agent-card-hint", model.hint));
+    return card;
+  } catch (error) {
+    return null;
+  }
+}
+
+function agentChipCardActivate(host, event) {
+  try {
+    const open = host && host.bobAgentCardOpen;
+    if (typeof open !== "function") return false;
+    try { if (event && typeof event.preventDefault === "function") event.preventDefault(); } catch (error) {}
+    try { if (event && typeof event.stopPropagation === "function") event.stopPropagation(); } catch (error) {}
+    open(event);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+// Make a chip host open the card: focusable, announced as a button that
+// opens a dialog, and listening for click, Enter, and Space. Re-arming swaps
+// the opener without stacking listeners. A chip whose model is not a
+// dispatch run is never armed, so a manual bind's chip stays a plain label.
+function armAgentChipCard(host, open) {
+  try {
+    if (!host || typeof host.setAttribute !== "function") return false;
+    if (typeof open !== "function") return disarmAgentChipCard(host);
+    host.bobAgentCardOpen = open;
+    host.setAttribute(AGENT_CARD_CHIP_ATTR, "true");
+    host.setAttribute("role", "button");
+    host.setAttribute("tabindex", "0");
+    host.setAttribute("aria-haspopup", "dialog");
+    if (!host.bobAgentCardArmed && typeof host.addEventListener === "function") {
+      host.bobAgentCardArmed = true;
+      host.addEventListener("mousedown", (event) => {
+        // Keep the editor caret where it is.
+        if (typeof host.bobAgentCardOpen === "function" && event && typeof event.preventDefault === "function") {
+          event.preventDefault();
+        }
+      });
+      host.addEventListener("click", (event) => agentChipCardActivate(host, event));
+      host.addEventListener("keydown", (event) => {
+        const key = event && event.key;
+        if (event && (event.ctrlKey || event.metaKey || event.altKey)) return;
+        if (key === "Enter" || key === " ") agentChipCardActivate(host, event);
+      });
+    }
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function disarmAgentChipCard(host) {
+  try {
+    if (!host || typeof host.setAttribute !== "function") return false;
+    host.bobAgentCardOpen = null;
+    if (typeof host.getAttribute === "function" && host.getAttribute(AGENT_CARD_CHIP_ATTR) === null) return true;
+    if (typeof host.removeAttribute === "function") {
+      for (const name of [AGENT_CARD_CHIP_ATTR, "tabindex", "aria-haspopup"]) host.removeAttribute(name);
+    }
+    host.setAttribute("role", "img");
+    return true;
+  } catch (error) {
+    return false;
+  }
 }
 // ---- src/142d-block-marks-render.js ----
 // --- Blocked-reason marks: miniature renderer ------------------------------
@@ -217761,7 +218247,8 @@ class BobLedgerToolsGmailOpenHintMixin {
 // note's frontmatter through the metadata cache, and a mark over the alias's
 // `🤖` lets CSS show a monochrome stroke glyph at rest and the emoji again on
 // the caret line. Display-only: no subprocess, no vault write. The pure core
-// lives in `142m-agent-chips.js`; Reading view in `271k`.
+// lives in `142m-agent-chips.js`; Reading view in `271k`; a dispatch chip
+// opens the view-only Agent Card (`271l`).
 
 // A running chip keeps the minute tick subscribed for this long after it was
 // last painted; each tick repaints it, so a visible running chip renews it.
@@ -217810,6 +218297,11 @@ class BobLedgerToolsAgentChipsMixin {
         }
       } catch (error) {
         // The toggle is best-effort.
+      }
+      try {
+        if (typeof this.setupAgentCard === "function") this.setupAgentCard();
+      } catch (error) {
+        // The Agent Card is best-effort.
       }
       try {
         const extension = this.createAgentChipsExtension();
@@ -218053,6 +218545,7 @@ class BobLedgerToolsAgentChipsMixin {
       };
       const now = this.agentChipsNow();
       const memo = new Map();
+      const openCard = typeof this.agentCardEditorOpener === "function" ? this.agentCardEditorOpener() : null;
       for (const line of lines) {
         try {
           const text = String(line && line.text || "");
@@ -218073,7 +218566,7 @@ class BobLedgerToolsAgentChipsMixin {
               const model = this.agentChipModelFor(token, sourcePath, now, memo);
               if (!model) continue;
               const at = line.from + token.end;
-              emit(at, at, Decoration.widget({ widget: new AgentChipWidget(model), side: AGENT_CHIP_SIDE }));
+              emit(at, at, Decoration.widget({ widget: new AgentChipWidget(model, openCard), side: AGENT_CHIP_SIDE }));
             } catch (error) {
               continue;
             }
@@ -218159,6 +218652,9 @@ class BobLedgerToolsAgentChipsMixin {
         if (typeof this.unsubscribeMinuteTick === "function") this.unsubscribeMinuteTick(AGENT_CHIPS_TICK_NAME);
       } catch (error) {}
       if (this.agentChipsReadingViews instanceof Map) this.agentChipsReadingViews.clear();
+      try {
+        if (typeof this.teardownAgentCard === "function") this.teardownAgentCard();
+      } catch (error) {}
       this.agentChipsLiveAt = 0;
       this.agentChipsAwaitingIndex = false;
       this.applyMarkGateClass(AGENT_CHIP_GATE_CLASS, false);
@@ -218347,6 +218843,9 @@ class BobLedgerToolsAgentChipsReadingMixin {
           const host = existing || buildAgentChipElement(doc, model);
           if (!host) continue;
           paintAgentChipElement(host, model);
+          if (typeof this.agentCardArmReadingChip === "function") {
+            this.agentCardArmReadingChip(host, model, { anchor, path, stem, sourcePath, record });
+          }
           const parent = anchor.parentNode;
           if (!existing && parent && typeof parent.insertBefore === "function") {
             parent.insertBefore(host, anchor.nextSibling || null);
@@ -218376,6 +218875,423 @@ class BobLedgerToolsAgentChipsReadingMixin {
     } catch (error) {
       return false;
     }
+  }
+}
+// ---- src/271l-plugin-agent-card.js ----
+// --- Agent Card: modal, openers, and the "Open agent card" command ----------
+// `BobLedgerToolsAgentCardMixin`, installed in `310-install-methods.js`.
+// A click, Enter, or Space on a dispatch chip, or "Open agent card" with the
+// caret on an agent-linked line, opens a view-only card for that run. The
+// card reads the metadata cache plus one `vault.cachedRead` per open (for
+// History) and changes nothing: no subprocess, no vault write, no polling.
+// Its one action opens the agent note; Esc, `q`, and Ctrl+[ close it. The
+// pure model and DOM live in `142n-agent-card-model.js`.
+
+// BLT fragments load in stub test environments without Obsidian's Modal; the
+// album Schema Card base falls back to a test-safe stand-in there.
+const AgentCardModalBase = typeof albumSchemaCardModalBase === "function"
+  ? albumSchemaCardModalBase()
+  : class AgentCardModalFallback {
+    constructor(app) { this.app = app; }
+    open() { if (typeof this.onOpen === "function") this.onOpen(); }
+    close() { if (typeof this.onClose === "function") this.onClose(); }
+  };
+
+// True for a key with no modifier other than Shift.
+function agentCardPlainKey(event, key) {
+  try {
+    if (!event || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return false;
+    return String(event.key || "").toLowerCase() === key;
+  } catch (error) {
+    return false;
+  }
+}
+
+class AgentCardModal extends AgentCardModalBase {
+  constructor(app, options = {}) {
+    super(app);
+    this.agentCardPlugin = options.plugin || null;
+    this.model = options.model || null;
+    this.file = options.file || null;
+    this.sourcePath = String(options.sourcePath || "");
+    this.history = null;
+    this.cardEl = null;
+    this.closed = false;
+  }
+
+  agentCardDoc() {
+    try {
+      const root = this.contentEl || this.modalEl;
+      if (root && root.ownerDocument) return root.ownerDocument;
+    } catch (error) {}
+    try {
+      if (this.app && this.app.document) return this.app.document;
+    } catch (error) {}
+    return typeof document !== "undefined" ? document : null;
+  }
+
+  onOpen() {
+    try {
+      const modalEl = this.modalEl;
+      if (modalEl) {
+        if (typeof modalEl.addClass === "function") modalEl.addClass(AGENT_CARD_MODAL_CLASS);
+        if (typeof modalEl.setAttribute === "function") {
+          modalEl.setAttribute("role", "dialog");
+          modalEl.setAttribute("aria-modal", "true");
+          modalEl.setAttribute("aria-label", "Agent card · " + String(this.model && this.model.name || "agent"));
+        }
+      }
+      const contentEl = this.contentEl;
+      if (contentEl && typeof contentEl.empty === "function") contentEl.empty();
+      this.cardEl = buildAgentCardElement(this.agentCardDoc(), this.model);
+      if (contentEl && this.cardEl && typeof contentEl.appendChild === "function") contentEl.appendChild(this.cardEl);
+      if (this.history) this.setHistory(this.history);
+      this.agentCardClickListener = (event) => this.agentCardOnClick(event);
+      this.agentCardKeyListener = (event) => this.agentCardOnKeyDown(event);
+      if (contentEl && typeof contentEl.addEventListener === "function") {
+        contentEl.addEventListener("click", this.agentCardClickListener);
+        contentEl.addEventListener("keydown", this.agentCardKeyListener);
+      }
+      try {
+        if (typeof bobCardWireCloseKeys === "function") bobCardWireCloseKeys(this, { backOut: () => this.close() });
+      } catch (error) {}
+      this.agentCardFocus();
+    } catch (error) {
+      // A card that fails to paint still closes normally.
+    }
+  }
+
+  // Focus the card itself so its single keys work at once.
+  agentCardFocus() {
+    try {
+      const doc = this.agentCardDoc();
+      const win = doc && doc.defaultView;
+      const card = this.cardEl;
+      if (!win || typeof win.setTimeout !== "function" || !card || typeof card.focus !== "function") return;
+      win.setTimeout(() => {
+        try { if (!this.closed) card.focus(); } catch (error) {}
+      }, 0);
+    } catch (error) {}
+  }
+
+  // Delegated clicks on the card's buttons. History is a native
+  // `<details>`, so its summary toggles itself.
+  agentCardOnClick(event) {
+    try {
+      const target = event && event.target;
+      const button = target && typeof target.closest === "function"
+        ? target.closest("[" + AGENT_CARD_ACTION_ATTR + "]")
+        : target;
+      const action = button && typeof button.getAttribute === "function"
+        ? button.getAttribute(AGENT_CARD_ACTION_ATTR)
+        : "";
+      if (action === "open-note" || action === "close") {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        this.agentCardAction(action);
+      }
+    } catch (error) {}
+  }
+
+  agentCardOnKeyDown(event) {
+    try {
+      if (!event || event.defaultPrevented) return;
+      let action = "";
+      if (agentCardPlainKey(event, "o")) action = "open-note";
+      else if (agentCardPlainKey(event, "h")) action = "history";
+      if (!action) return;
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      this.agentCardAction(action);
+    } catch (error) {}
+  }
+
+  agentCardAction(action) {
+    try {
+      if (this.closed) return false;
+      if (action === "close") {
+        this.close();
+        return true;
+      }
+      if (action === "history") return this.agentCardToggleHistory();
+      if (action === "open-note") return this.agentCardOpenNote();
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  agentCardHistoryEl() {
+    try {
+      const card = this.cardEl;
+      return card && typeof card.querySelector === "function" ? card.querySelector("details.bob-agent-card-history") : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  agentCardToggleHistory() {
+    try {
+      const details = this.agentCardHistoryEl();
+      if (!details) return false;
+      const open = typeof details.hasAttribute === "function"
+        ? details.hasAttribute("open")
+        : details.getAttribute("open") !== null;
+      if (open) details.removeAttribute("open");
+      else details.setAttribute("open", "");
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Open the agent note itself (never an agent-authored link), then close.
+  agentCardOpenNote() {
+    try {
+      const file = this.file;
+      const workspace = this.app && this.app.workspace;
+      if (!file || !workspace || typeof workspace.openLinkText !== "function") return false;
+      const path = String(file.path || "");
+      if (!path) return false;
+      this.close();
+      void Promise.resolve(workspace.openLinkText(path, this.sourcePath, false)).catch(() => {});
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  setHistory(history) {
+    try {
+      this.history = history || null;
+      if (this.closed || !this.cardEl || typeof this.cardEl.querySelector !== "function") return false;
+      const body = this.cardEl.querySelector("div.bob-agent-card-history-body");
+      return paintAgentCardHistory(body, this.history, this.agentCardDoc());
+    } catch (error) {
+      return false;
+    }
+  }
+
+  onClose() {
+    this.closed = true;
+    try { if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this); } catch (error) {}
+    try {
+      const contentEl = this.contentEl;
+      if (contentEl && typeof contentEl.removeEventListener === "function") {
+        contentEl.removeEventListener("click", this.agentCardClickListener);
+        contentEl.removeEventListener("keydown", this.agentCardKeyListener);
+      }
+      if (contentEl && typeof contentEl.empty === "function") contentEl.empty();
+    } catch (error) {}
+    this.cardEl = null;
+    const plugin = this.agentCardPlugin;
+    if (plugin && plugin.agentCardModal === this) plugin.agentCardModal = null;
+  }
+}
+
+// Same vault path, ignoring case and a `.md` suffix.
+function agentCardSameLinkPath(left, right) {
+  const tidy = (value) => String(value || "").trim().replace(/\.md$/i, "").toLowerCase();
+  return tidy(left) !== "" && tidy(left) === tidy(right);
+}
+
+class BobLedgerToolsAgentCardMixin {
+  setupAgentCard() {
+    try {
+      if (typeof this.addCommand !== "function") return;
+      this.addCommand({
+        id: "open-agent-card",
+        name: "Open agent card",
+        editorCheckCallback: (checking, editor, view) => this.agentCardCommand(checking, editor, view),
+      });
+    } catch (error) {
+      // The command is best-effort.
+    }
+  }
+
+  // The agent link under the caret (else the line's first one) opens.
+  agentCardCommand(checking, editor, view) {
+    try {
+      if (!editor || typeof editor.getCursor !== "function" || typeof editor.getLine !== "function") return false;
+      const cursor = editor.getCursor();
+      const lineText = String(editor.getLine(cursor && cursor.line) || "");
+      const tokens = agentLinkTokens(lineText);
+      if (!tokens.length) return false;
+      if (checking) return true;
+      const ch = Number(cursor && cursor.ch);
+      const token = tokens.find((entry) => ch >= entry.start && ch <= entry.end) || tokens[0];
+      const file = view && view.file;
+      const sourcePath = file && typeof file.path === "string" ? file.path : "";
+      this.openAgentCard({ pathPart: token.pathPart, stem: token.stem, sourcePath, lineText });
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // One stable opener for every Live Preview chip widget.
+  agentCardEditorOpener() {
+    if (typeof this.agentCardEditorOpenFn !== "function") {
+      this.agentCardEditorOpenFn = (view, dom) => this.openAgentCardFromEditorChip(view, dom);
+    }
+    return this.agentCardEditorOpenFn;
+  }
+
+  // The chip widget sits right after its link's `]]`, so its position names
+  // the link; the line is read at click time, never from a stale build.
+  openAgentCardFromEditorChip(view, dom) {
+    try {
+      if (!view || !view.state || typeof view.posAtDOM !== "function") return null;
+      const pos = view.posAtDOM(dom);
+      const line = view.state.doc.lineAt(pos);
+      const offset = pos - line.from;
+      const tokens = agentLinkTokens(line.text);
+      if (!tokens.length) return null;
+      const before = tokens.filter((entry) => entry.end <= offset);
+      const token = tokens.find((entry) => entry.end === offset) || before[before.length - 1] || tokens[0];
+      const info = editorInfoField ? view.state.field(editorInfoField) : null;
+      const sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
+      return this.openAgentCard({ pathPart: token.pathPart, stem: token.stem, sourcePath, lineText: line.text });
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Arm (or disarm) a Reading-view chip host on every sweep.
+  agentCardArmReadingChip(host, model, target) {
+    try {
+      if (model && model.card) {
+        return armAgentChipCard(host, () => this.openAgentCardFromReading(target));
+      }
+      return disarmAgentChipCard(host);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  openAgentCardFromReading(target) {
+    try {
+      const lineText = this.agentCardReadingLineText(target);
+      return this.openAgentCard({
+        pathPart: target && target.path,
+        stem: target && target.stem,
+        sourcePath: target && target.sourcePath,
+        lineText,
+      });
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // The raw task line behind a Reading-view chip: the section's source line
+  // that links the note, else the owning list item's own visible text.
+  agentCardReadingLineText(target) {
+    try {
+      const record = target && target.record;
+      const ctx = record && record.ctx;
+      const info = ctx && typeof ctx.getSectionInfo === "function" ? ctx.getSectionInfo(record.el) : null;
+      if (info && typeof info.text === "string") {
+        const lines = info.text.split(/\r?\n/).slice(Number(info.lineStart) || 0, (Number(info.lineEnd) || 0) + 1);
+        for (const line of lines) {
+          if (agentLinkTokens(line).some((token) => agentCardSameLinkPath(token.pathPart, target.path))) return line;
+        }
+      }
+      return this.agentCardReadingItemText(target);
+    } catch (error) {
+      return "";
+    }
+  }
+
+  agentCardReadingItemText(target) {
+    try {
+      const anchor = target && target.anchor;
+      const root = target && target.record && target.record.el;
+      const item = typeof this.agentChipReadingOwnerItem === "function"
+        ? this.agentChipReadingOwnerItem(anchor, root)
+        : null;
+      if (!item) return "";
+      let text = "";
+      for (const node of Array.from(item.childNodes || [])) {
+        if (!node) continue;
+        if (node.nodeType === 3) {
+          text += String(node.nodeValue || "");
+          continue;
+        }
+        if (node.nodeType !== 1) continue;
+        const tag = String(node.tagName || "").toUpperCase();
+        if (tag === "UL" || tag === "OL") continue;
+        const classes = String(typeof node.getAttribute === "function" ? node.getAttribute("class") || "" : "").split(/\s+/);
+        if (classes.includes(AGENT_CHIP_CLASS)) continue;
+        if (tag === "A" && typeof this.agentChipReadingLinkPath === "function" &&
+          AGENT_LINK_PATH_RE.test(this.agentChipReadingLinkPath(node))) continue;
+        text += String(node.textContent || "");
+      }
+      return text;
+    } catch (error) {
+      return "";
+    }
+  }
+
+  // Open the card for one agent link. Reads the metadata cache now and the
+  // note text once (History); writes nothing. Returns the modal.
+  openAgentCard(request) {
+    try {
+      const pathPart = String(request && request.pathPart || "");
+      const sourcePath = String(request && request.sourcePath || "");
+      const metadataCache = this.app && this.app.metadataCache;
+      let file = null;
+      let facts = null;
+      if (pathPart && metadataCache && typeof metadataCache.getFirstLinkpathDest === "function") {
+        file = metadataCache.getFirstLinkpathDest(pathPart, sourcePath) || null;
+      }
+      if (file && typeof metadataCache.getFileCache === "function") {
+        const cache = metadataCache.getFileCache(file);
+        facts = cache
+          ? agentCardFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true })
+          : Object.freeze({ unindexed: true });
+      }
+      const now = typeof this.agentChipsNow === "function" ? this.agentChipsNow() : new Date();
+      const model = agentCardModel(facts, {
+        stem: request && request.stem,
+        lineText: request && request.lineText,
+        now,
+        hasNote: Boolean(file),
+      });
+      if (!model) return null;
+      try {
+        if (this.agentCardModal && typeof this.agentCardModal.close === "function") this.agentCardModal.close();
+      } catch (error) {}
+      const modal = new AgentCardModal(this.app, { plugin: this, model, file, sourcePath });
+      this.agentCardModal = modal;
+      modal.open();
+      modal.historyRead = this.agentCardReadHistory(modal, file);
+      return modal;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // The one `cachedRead` per open; the card paints History when it lands.
+  agentCardReadHistory(modal, file) {
+    try {
+      const vault = this.app && this.app.vault;
+      if (!file || !vault || typeof vault.cachedRead !== "function") {
+        modal.setHistory(agentCardHistory(null));
+        return Promise.resolve(false);
+      }
+      return Promise.resolve(vault.cachedRead(file)).then(
+        (text) => modal.setHistory(agentCardHistory(text)),
+        () => modal.setHistory(agentCardHistory(null)),
+      );
+    } catch (error) {
+      return Promise.resolve(false);
+    }
+  }
+
+  teardownAgentCard() {
+    try {
+      if (this.agentCardModal && typeof this.agentCardModal.close === "function") this.agentCardModal.close();
+    } catch (error) {}
+    this.agentCardModal = null;
   }
 }
 // ---- src/271g-plugin-keep-moving-marks.js ----
@@ -280177,6 +281093,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsGmailOpenHintMixin,
   BobLedgerToolsAgentChipsMixin,
   BobLedgerToolsAgentChipsReadingMixin,
+  BobLedgerToolsAgentCardMixin,
   BobLedgerToolsKeepMovingMarksMixin,
   BobLedgerToolsKeepMovingMarksReadingMixin,
   BobLedgerToolsDependencyRenderMixin,
@@ -284405,7 +285322,8 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/356a-exports-agent-chips.js ----
-// Test exports for the display-only agent chips and alias glyph.
+// Test exports for the display-only agent chips, the alias glyph, and the
+// view-only Agent Card.
 try {
   if (typeof module !== "undefined" && module.exports && module.exports.helpers && typeof module.exports === "function") {
     Object.assign(module.exports.helpers, {
@@ -284437,6 +285355,32 @@ try {
       AgentChipWidget,
       BobLedgerToolsAgentChipsMixin,
       BobLedgerToolsAgentChipsReadingMixin,
+      AGENT_CARD_CLASS,
+      AGENT_CARD_MODAL_CLASS,
+      AGENT_CARD_CHIP_ATTR,
+      AGENT_CARD_ACTION_ATTR,
+      AGENT_CARD_SOURCE_ATTR,
+      AGENT_CARD_OUTCOME_MAX,
+      AGENT_CARD_CHECK_MAX,
+      AGENT_CARD_HISTORY_MAX,
+      AGENT_CARD_HOST_KEYS,
+      AGENT_CARD_AGENT_KEYS,
+      agentCardFactsFromFrontmatter,
+      agentCardTaskTitle,
+      agentCardProjectLabel,
+      agentCardStamp,
+      agentCardDuration,
+      agentCardStatusLine,
+      agentCardHostFacts,
+      agentCardAgentFacts,
+      agentCardModel,
+      agentCardHistory,
+      paintAgentCardHistory,
+      buildAgentCardElement,
+      armAgentChipCard,
+      disarmAgentChipCard,
+      AgentCardModal,
+      BobLedgerToolsAgentCardMixin,
     });
   }
 } catch (error) {

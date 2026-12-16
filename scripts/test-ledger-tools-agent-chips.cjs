@@ -669,7 +669,11 @@ test("AC23: setup registers the command, extension, post-processor, listeners, a
   plugin.unsubscribeMinuteTick = (name) => { plugin.unsubscribed = name; };
   plugin.setupAgentChips();
   assert.deepEqual(plugin.gate, ["bob-agent-chips", true]);
-  assert.deepEqual(plugin.commands.map((command) => [command.id, command.name]), [["toggle-agent-chips", "Toggle agent chips"]]);
+  assert.deepEqual(plugin.commands.map((command) => [command.id, command.name]), [
+    ["toggle-agent-chips", "Toggle agent chips"],
+    ["open-agent-card", "Open agent card"],
+  ]);
+  assert.equal(typeof plugin.commands[1].editorCheckCallback, "function", "the card opens from the caret line only");
   assert.equal(plugin.extensions.length, 1);
   assert.deepEqual(plugin.processors, [63]);
   assert.deepEqual(Object.keys(events).sort(), ["meta:changed", "meta:resolved", "vault:delete", "vault:rename"]);
@@ -887,8 +891,14 @@ test("AC31: epic 1 notes render byte-identically", () => {
 
 // --- Contracts -----------------------------------------------------------------
 
-test("AC25: the chip runs zero subprocesses", () => {
-  for (const name of ["142m-agent-chips.js", "271j-plugin-agent-chips.js", "271k-plugin-agent-chips-reading.js"]) {
+test("AC25: the chip and the Agent Card run zero subprocesses", () => {
+  for (const name of [
+    "142m-agent-chips.js",
+    "142n-agent-card-model.js",
+    "271j-plugin-agent-chips.js",
+    "271k-plugin-agent-chips-reading.js",
+    "271l-plugin-agent-card.js",
+  ]) {
     const source = fs.readFileSync(path.join(ROOT, "src", name), "utf8");
     for (const forbidden of ["bobSpawn", "child_process", "spawn(", "execFile", "vault.modify", "vault.process", "vault.create"]) {
       assert.equal(source.indexOf(forbidden), -1, `${name} must not use ${forbidden}`);

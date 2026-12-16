@@ -1,6 +1,6 @@
 ---
 title: "Agent chips"
-description: "The display-only agent chip, the robot glyph on task-line agent links, and the view-only Agent Card in Bob Ledger Tools."
+description: "The display-only agent chip, the robot glyph on task-line agent links, and the Agent Card in Bob Ledger Tools."
 ---
 
 ## Agent chips
@@ -84,14 +84,15 @@ A dispatch run's chip (its agent note has `origin: dispatch`) opens the
 the line's first one, and works for a manual bind too. A manual bind's chip
 stays a plain label, exactly as before.
 
-The card is a 20-second, view-only read of one run, top to bottom:
+The card is a 20-second read of one run, top to bottom:
 
 1. The bead ID (the agent name for a manual bind) and a state pill in the
    chip's words. Under it is what the pill cuts short: the whole reason, when
    a running run was last seen, or why there is no status.
 2. The task title, with agent links, tags, fields, and the block ID dropped.
-   Then the project display name (never a `gh_*` key), the host, and the
-   duration: launch to end, or launch to now while it runs.
+   Then the project display name (never a `gh_*` key), visibility (`🔒` or
+   `🌐`), size, host, and duration: launch to end, or launch to now while it
+   runs. Missing values are omitted.
 3. The outcome, the agent's one-line `summary` (at most 160 characters), and
    one **Check it** line from `verify` (at most 240).
 4. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
@@ -100,14 +101,20 @@ The card is a 20-second, view-only read of one run, top to bottom:
    never mix: an agent that writes "completed" in its summary still shows
    only as its own words.
 5. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
-   Ctrl+[) closes the card. Those are the only actions, and nothing an agent
-   wrote is ever a link or an action.
+   Ctrl+[) closes the card. Dispatch actions are off by default; set
+   `agent_card.actions: true` in `~/.config/bob/config.yml` to enable them.
+   **Accept & close** (`↵`) settles Review runs; **Request changes** (`r`)
+   shows the project and visibility before sending feedback; **Drop** (`d`)
+   drops eligible runs. Each appears only in its allowed state. Manual binds
+   stay view-only. Without a visibility key, the modal says **Checking
+   visibility** and keeps Send disabled.
+   Nothing an agent wrote is ever a link or an action.
 6. **History** (`h`), collapsed: the managed region's timeline, oldest
    first, up to the newest 30 events.
 
 The card reads the metadata cache plus one `vault.cachedRead` per open, for
-History. It runs no `bob` command, writes nothing, never polls, and never
-animates, so it shows the run as it stood when it opened. A missing or
-damaged note opens a card that says so instead of guessing. Forced colors
-keep the pill outlined and Agent says dashed, and the actions stack on
-narrow screens.
+History. Actions call only the corresponding `bob agents` verb; the card
+waits for the metadata cache before repainting, with no polling. A missing
+or damaged note opens a card that says so instead of guessing. Forced colors
+keep the pill outlined and Agent says dashed, reduced motion stays off, and
+actions stack on narrow screens.

@@ -1,12 +1,7 @@
-// --- Agent Card: pure model, History parser, and DOM ---------------------------
-// A view-only card for one agent run, opened from a dispatch chip or the
-// "Open agent card" command (`271l`). It reads cached facts only: the agent
-// note's frontmatter from the metadata cache, the task line the opener
-// already holds, and the note text from one `vault.cachedRead` per open for
-// History. It runs no subprocess, never writes, never polls, and never
-// animates. Host-attested facts and the agent's own claims stay in separate
-// sections, and an agent-authored string is only ever text, never an action.
-// Every helper is synchronous and never throws.
+// --- Agent Card: model, History parser, and DOM --------------------------------
+// The card reads cached facts and one cached note read for History. Optional
+// dispatch actions are available only behind the shared-config switch; manual
+// bind cards remain view-only. Agent-authored strings are always text.
 
 const AGENT_CARD_CLASS = "bob-agent-card";
 const AGENT_CARD_MODAL_CLASS = "bob-agent-card-modal";
@@ -20,6 +15,7 @@ const AGENT_CARD_CHECK_MAX = 240;
 const AGENT_CARD_TASK_MAX = 160;
 const AGENT_CARD_HISTORY_MAX = 30;
 const AGENT_CARD_HISTORY_TEXT_MAX = 160;
+const AGENT_CARD_FEEDBACK_MAX = 2000;
 const AGENT_CARD_REGION_BEGIN = "<!-- bob:agent:begin v1 -->";
 const AGENT_CARD_REGION_END = "<!-- bob:agent:end -->";
 const AGENT_CARD_REGION_PREFIX = "<!-- bob:agent:";
@@ -38,10 +34,18 @@ const AGENT_CARD_HOST_OUTCOMES = Object.freeze({
 });
 
 const AGENT_CARD_ACTIONS = Object.freeze([
+  Object.freeze({ id: "accept", key: "↵", keyName: "Enter", label: "Accept & close" }),
+  Object.freeze({ id: "request-changes", key: "r", keyName: "R", label: "Request changes" }),
+  Object.freeze({ id: "drop", key: "d", keyName: "D", label: "Drop" }),
   Object.freeze({ id: "open-note", key: "o", label: "Open note" }),
   Object.freeze({ id: "close", key: "esc", label: "Close" }),
 ]);
 const AGENT_CARD_HINT = "o open note · h history · esc close";
+const AGENT_CARD_ACTION_STATES = Object.freeze({
+  accept: Object.freeze(["review", "review_thin"]),
+  "request-changes": Object.freeze(["review", "review_thin", "failed", "declined"]),
+  drop: Object.freeze(["needs_you", "queued", "held", "review", "review_thin", "failed", "declined"]),
+});
 
 // Chip facts plus the run facts only the card shows. Null when the
 // frontmatter is not an object, exactly like agentNoteFactsFromFrontmatter.
@@ -52,6 +56,8 @@ function agentCardFactsFromFrontmatter(frontmatter) {
     return Object.freeze({
       ...base,
       project: agentChipString(frontmatter.project),
+      size: agentChipString(frontmatter.size),
+      visibility: agentChipString(frontmatter.visibility),
       verify: agentChipString(frontmatter.verify),
       launchedAt: agentChipString(frontmatter.launched_at),
       endedAt: agentChipString(frontmatter.ended_at),
@@ -85,6 +91,24 @@ function agentCardProjectLabel(project) {
   } catch (error) {
     return "";
   }
+}
+
+function agentCardVisibility(value) {
+  const visibility = String(value || "").trim().toLowerCase();
+  return visibility === "private" || visibility === "public" ? visibility : "";
+}
+
+function agentCardSize(value) {
+  const size = String(value || "").trim().toLowerCase();
+  return ["xsmall", "small", "medium", "large", "xlarge"].includes(size) ? size : "";
+}
+
+function agentCardActionHint(actions) {
+  const keys = (Array.isArray(actions) ? actions : [])
+    .filter((action) => action && action.enabled)
+    .map((action) => `${action.key.toLowerCase()} ${action.label.toLowerCase()}`);
+  keys.push("h history", "esc close");
+  return keys.join(" · ");
 }
 
 // `YYYY-MM-DD HH:MM` as the stamp's own wall clock (how bob writes the
@@ -210,9 +234,12 @@ function agentCardModel(facts, context) {
     const chip = agentChipModel(facts, now, stem);
     const name = readable ? facts.bead || facts.agent || stem : stem || (facts && facts.agent) || "Agent";
     const strip = [];
+    const project = readable ? agentCardProjectLabel(facts.project) : "";
+    const visibility = readable ? agentCardVisibility(facts.visibility) : "";
+    const size = readable ? agentCardSize(facts.size) : "";
     if (readable) {
-      const project = agentCardProjectLabel(facts.project);
-      if (project) strip.push(project);
+      if (project) strip.push(project + (visibility === "private" ? " 🔒" : visibility === "public" ? " 🌐" : ""));
+      if (size) strip.push(size);
       if (facts.host) strip.push(agentChipTrim(facts.host, 40));
       const duration = agentCardDuration(facts, now);
       if (duration) strip.push(duration);
@@ -220,6 +247,18 @@ function agentCardModel(facts, context) {
     const outcome = readable ? agentChipTrim(facts.summary, AGENT_CARD_OUTCOME_MAX) : "";
     const checkIt = readable ? agentChipTrim(facts.verify, AGENT_CARD_CHECK_MAX) : "";
     const hasNote = ctx.hasNote !== false && Boolean(facts);
+    const dispatch = Boolean(readable && facts.origin === "dispatch");
+    const actionsEnabled = Boolean(ctx.cardActionsEnabled && dispatch);
+    const state = readable ? facts.state : "";
+    const actions = AGENT_CARD_ACTIONS.filter((action) => {
+      if (action.id === "accept" || action.id === "request-changes" || action.id === "drop") {
+        return actionsEnabled && AGENT_CARD_ACTION_STATES[action.id].includes(state);
+      }
+      return true;
+    }).map((action) => Object.freeze({
+      ...action,
+      enabled: action.id === "open-note" ? hasNote : true,
+    }));
     return Object.freeze({
       name,
       pill: Object.freeze({
@@ -232,15 +271,21 @@ function agentCardModel(facts, context) {
       task: agentCardTaskTitle(ctx.lineText),
       context: Object.freeze(strip),
       contextText: strip.join(" · "),
+      project,
+      visibility,
+      size,
+      agentStem: readable ? agentChipString(facts.agent) : "",
+      feedbackDestination: project && visibility
+        ? `→ ${project} ${visibility === "private" ? "🔒" : "🌐"}`
+        : visibility ? "→ Checking project" : "→ Checking visibility",
+      feedbackReady: Boolean(project && visibility),
       outcome: Object.freeze({ source: "agent", text: outcome, checkIt }),
       host: agentCardHostFacts(facts),
       agent: agentCardAgentFacts(facts),
-      actions: Object.freeze(AGENT_CARD_ACTIONS.map((action) => Object.freeze({
-        ...action,
-        enabled: action.id === "open-note" ? hasNote : true,
-      }))),
-      hint: AGENT_CARD_HINT,
-      dispatch: Boolean(readable && facts.origin === "dispatch"),
+      actions: Object.freeze(actions),
+      hint: actionsEnabled ? agentCardActionHint(actions) : AGENT_CARD_HINT,
+      dispatch,
+      cardActionsEnabled: actionsEnabled,
     });
   } catch (error) {
     return null;
@@ -386,10 +431,10 @@ function buildAgentCardElement(doc, model) {
     facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
     for (const action of model.actions) {
-      const button = actions.appendChild(agentCardEl(doc, "button", "bob-agent-card-action" + (action.id === "open-note" ? " mod-cta" : "")));
+      const button = actions.appendChild(agentCardEl(doc, "button", "bob-agent-card-action" + (["accept", "open-note"].includes(action.id) ? " mod-cta" : "")));
       button.setAttribute("type", "button");
       button.setAttribute(AGENT_CARD_ACTION_ATTR, action.id);
-      button.setAttribute("aria-keyshortcuts", action.key === "esc" ? "Escape" : action.key.toUpperCase());
+      button.setAttribute("aria-keyshortcuts", action.keyName || (action.key === "esc" ? "Escape" : action.key.toUpperCase()));
       if (!action.enabled) button.setAttribute("disabled", "true");
       button.appendChild(agentCardEl(doc, "kbd", "bob-agent-card-key", action.key));
       button.appendChild(agentCardEl(doc, "span", "bob-agent-card-action-label", action.label));

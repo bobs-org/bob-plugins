@@ -10378,8 +10378,8 @@ body.bob-agent-chips :is(.markdown-preview-view, .markdown-rendered) .bob-agent-
   }
 }
 
-/* Agent card (docs/agent-chips.md#agent-card): a view-only card for one
-   agent run, opened from a dispatch chip or "Open agent card". Host-attested
+/* Agent card (docs/agent-chips.md#agent-card): a card for one agent run,
+   opened from a dispatch chip or "Open agent card". Host-attested
    facts sit in a solid box and the agent's own words apart in a dashed one,
    so the trust boundary is visible. Actions stack on narrow widths. Neither
    the card nor an openable chip ever animates. */
@@ -10393,6 +10393,11 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 }
 
 .modal.bob-agent-card-modal {
+  animation: none;
+  transition: none;
+}
+
+.modal.bob-agent-card-feedback-modal {
   animation: none;
   transition: none;
 }
@@ -10525,6 +10530,40 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   font-size: 0.85em;
 }
 
+.bob-agent-card-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  max-width: 36em;
+}
+
+.bob-agent-card-feedback-title {
+  margin: 0;
+}
+
+.bob-agent-card-feedback-destination {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.bob-agent-card-feedback-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+
+.bob-agent-card-feedback textarea {
+  width: 100%;
+  min-height: 8em;
+  resize: vertical;
+}
+
+.bob-agent-card-feedback-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5em;
+}
+
 .bob-agent-card-history-summary {
   color: var(--text-muted);
   cursor: pointer;
@@ -10558,6 +10597,10 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 @media (max-width: 480px) {
   .bob-agent-card-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .bob-agent-card-feedback-actions {
     flex-direction: column;
     align-items: stretch;
   }
@@ -10598,7 +10641,9 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 @media (prefers-reduced-motion: reduce) {
   .bob-agent-card,
-  .bob-agent-card * {
+  .bob-agent-card *,
+  .bob-agent-card-feedback-modal,
+  .bob-agent-card-feedback-modal * {
     animation: none;
     transition: none;
     scroll-behavior: auto;

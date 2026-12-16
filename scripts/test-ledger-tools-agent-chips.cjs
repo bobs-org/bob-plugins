@@ -891,7 +891,7 @@ test("AC31: epic 1 notes render byte-identically", () => {
 
 // --- Contracts -----------------------------------------------------------------
 
-test("AC25: the chip and the Agent Card run zero subprocesses", () => {
+test("AC25: chips never spawn and optional Agent Card verbs use bobSpawnJson", () => {
   for (const name of [
     "142m-agent-chips.js",
     "142n-agent-card-model.js",
@@ -900,8 +900,15 @@ test("AC25: the chip and the Agent Card run zero subprocesses", () => {
     "271l-plugin-agent-card.js",
   ]) {
     const source = fs.readFileSync(path.join(ROOT, "src", name), "utf8");
-    for (const forbidden of ["bobSpawn", "child_process", "spawn(", "execFile", "vault.modify", "vault.process", "vault.create"]) {
+    const forbiddenNames = name === "271l-plugin-agent-card.js"
+      ? ["child_process", "execFile", "vault.modify", "vault.process", "vault.create"]
+      : ["bobSpawn", "child_process", "spawn(", "execFile", "vault.modify", "vault.process", "vault.create"];
+    for (const forbidden of forbiddenNames) {
       assert.equal(source.indexOf(forbidden), -1, `${name} must not use ${forbidden}`);
+    }
+    if (name === "271l-plugin-agent-card.js") {
+      assert.match(source, /agentCardActionsEnabled/, "card actions have an off-by-default switch");
+      assert.match(source, /bobSpawnJson/, "enabled card actions use the shared Bob boundary");
     }
   }
 });

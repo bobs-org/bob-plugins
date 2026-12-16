@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
 const test = require("node:test");
+const noticeCalls = [];
 
 const editorInfoField = { _agentField: "info" };
 const editorLivePreviewField = { _agentField: "live" };
@@ -36,7 +37,7 @@ Module._load = function loadAgentCardStubs(request, parent, isMain) {
   if (request === "obsidian") {
     return {
       MarkdownRenderChild: class {},
-      Notice: class {},
+      Notice: class { constructor(message) { noticeCalls.push(String(message)); } },
       Plugin: FakePlugin,
       normalizePath: (value) => value,
       parseYaml: () => ({}),
@@ -196,6 +197,7 @@ function makeDom() {
         let current = event.target;
         while (current) {
           for (const fn of (current._listeners && current._listeners[type]) || []) fn(event);
+          for (const fn of (current.listeners && current.listeners.get(type)) || []) fn(event);
           if (event.propagationStopped) break;
           current = current.parentNode;
         }
@@ -243,6 +245,7 @@ function makeDom() {
 function fakeApp(notes, doc) {
   const calls = [];
   const files = new Map(Object.keys(notes).map((notePath) => [notePath, { path: notePath }]));
+  const metadataListeners = new Set();
   const app = {
     document: doc,
     calls,
@@ -256,6 +259,12 @@ function fakeApp(notes, doc) {
         const note = notes[file.path];
         return note && note.frontmatter ? { frontmatter: note.frontmatter } : null;
       },
+      on(event, callback) {
+        const ref = { event, callback };
+        metadataListeners.add(ref);
+        return ref;
+      },
+      offref(ref) { metadataListeners.delete(ref); },
     },
     vault: {
       cachedRead(file) {
@@ -270,6 +279,10 @@ function fakeApp(notes, doc) {
   for (const forbidden of ["modify", "process", "create", "append", "delete", "rename"]) {
     app.vault[forbidden] = () => { throw new Error(`the card must not call vault.${forbidden}`); };
   }
+  app.emitMetadataChanged = (notePath) => {
+    const file = files.get(notePath);
+    for (const ref of metadataListeners) if (ref.event === "changed") ref.callback(file);
+  };
   return app;
 }
 
@@ -277,6 +290,7 @@ function cardPlugin(app) {
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   plugin.app = app;
   plugin.agentChipsNow = () => NOW;
+  plugin.agentCardActionsEnabled = () => false;
   return plugin;
 }
 
@@ -350,6 +364,73 @@ test("AC-card-1: every state builds a card whose pill uses the chip's words", ()
   assert.equal(bind.host.text, "No host record", "a manual bind has no host-attested facts");
   assert.equal(bind.host.items.length, 0, "ended_at counts as attested only for dispatch");
   assert.equal(bind.contextText, "bob-cli · athena · 32m");
+});
+
+test("AC-card-1a: actions are opt-in, dispatch-only, and limited to allowed states", () => {
+  const allowed = {
+    review: ["accept", "request-changes", "drop"],
+    review_thin: ["accept", "request-changes", "drop"],
+    failed: ["request-changes", "drop"],
+    declined: ["request-changes", "drop"],
+    needs_you: ["drop"],
+    queued: ["drop"],
+    held: ["drop"],
+  };
+  for (const state of ["claimed", "queued", "held", "running", "needs_you", "review", "review_thin", "declined", "failed", "unknown", "accepted", "dropped"]) {
+    const facts = h.agentCardFactsFromFrontmatter({ ...DISPATCH, state });
+    const model = h.agentCardModel(facts, { stem: "sase-1yx.9", lineText: LINE, now: NOW, cardActionsEnabled: true });
+    assert.deepEqual(model.actions.map((action) => action.id).filter((id) => ["accept", "request-changes", "drop"].includes(id)), allowed[state] || []);
+  }
+  const disabled = h.agentCardModel(h.agentCardFactsFromFrontmatter(DISPATCH), { stem: "sase-1yx.9", now: NOW });
+  const explicitlyOff = h.agentCardModel(h.agentCardFactsFromFrontmatter(DISPATCH), { stem: "sase-1yx.9", now: NOW, cardActionsEnabled: false });
+  assert.deepEqual(explicitlyOff, disabled, "the default-off model preserves the view-only card");
+  const manual = h.agentCardModel(h.agentCardFactsFromFrontmatter(BIND), { stem: "bob-cli-k3", now: NOW, cardActionsEnabled: true });
+  assert.deepEqual(manual.actions.map((action) => action.id), ["open-note", "close"]);
+
+  const facts = h.agentCardFactsFromFrontmatter({ ...DISPATCH, size: "medium", visibility: "private" });
+  const model = h.agentCardModel(facts, { stem: "sase-1yx.9", lineText: LINE, now: NOW, cardActionsEnabled: true });
+  assert.equal(model.contextText, "Bob CLI 🔒 · medium · athena · 14m");
+  assert.equal(model.feedbackDestination, "→ Bob CLI 🔒");
+  assert.equal(model.feedbackReady, true);
+  assert.match(model.hint, /↵ accept & close/);
+  assert.match(model.hint, /r request changes/);
+  assert.match(model.hint, /d drop/);
+  const noVisibility = h.agentCardModel(h.agentCardFactsFromFrontmatter({ ...DISPATCH, size: "medium" }), { stem: "sase-1yx.9", now: NOW, cardActionsEnabled: true });
+  assert.equal(noVisibility.feedbackDestination, "→ Checking visibility");
+  assert.equal(noVisibility.feedbackReady, false);
+
+  const snapshot = (node) => ({
+    tag: node.tagName,
+    attrs: { ...node._attrs },
+    children: node.childNodes.map((child) => child.nodeType === 3 ? child.nodeValue : snapshot(child)),
+  });
+  assert.deepEqual(snapshot(h.buildAgentCardElement(makeDom(), disabled)), snapshot(h.buildAgentCardElement(makeDom(), explicitlyOff)));
+});
+
+test("AC-card-1b: card action switch reads the shared config and defaults off", () => {
+  const configFs = {
+    statSync: () => ({ mtimeMs: 1, ctimeMs: 1, ino: 1, size: 6 }),
+    readFileSync: () => "config",
+  };
+  assert.equal(h.agentCardActionsEnabled({
+    configPath: "/tmp/bob/config.yml",
+    fsModule: configFs,
+    parseYaml: () => ({ agent_card: { actions: true } }),
+  }), true);
+  assert.equal(h.agentCardActionsEnabled({
+    configPath: "/tmp/bob/config-off.yml",
+    fsModule: configFs,
+    parseYaml: () => ({ agent_card: { actions: false } }),
+  }), false);
+  assert.equal(h.agentCardActionsEnabled({
+    configPath: "/tmp/bob/config-missing-key.yml",
+    fsModule: configFs,
+    parseYaml: () => ({}),
+  }), false);
+  assert.deepEqual(h.agentCardVerbArgs("accept", "sase-1yx.9", "review"), ["agents", "accept", "-a", "sase-1yx.9", "--expect-state", "review", "-f", "json"]);
+  assert.deepEqual(h.agentCardVerbArgs("drop", "sase-1yx.9", "held"), ["agents", "drop", "-a", "sase-1yx.9", "--expect-state", "held", "-f", "json"]);
+  assert.deepEqual(h.agentCardVerbArgs("request-changes", "sase-1yx.9", "failed"), ["agents", "redo", "-a", "sase-1yx.9", "--expect-state", "failed", "--feedback-file", "-", "-f", "json"]);
+  assert.equal(h.agentCardVerbArgs("accept", "../shell", "review"), null, "link text cannot become a command argument");
 });
 
 test("AC-card-2: missing, unindexed, damaged, and unknown notes never guess", () => {
@@ -678,6 +759,119 @@ test("AC-card-11: keyboard: o opens the note, h toggles History, and q, Ctrl+[, 
   assert.equal(app.calls.filter((call) => call[0] === "openLinkText").length, 1);
 });
 
+test("AC-card-11a: Accept coalesces key repeats and repaints only after metadata changes", async () => {
+  noticeCalls.length = 0;
+  const notePath = "agents/2026/sase-1yx.9.md";
+  const notes = { [notePath]: { frontmatter: { ...DISPATCH, state: "review" }, text: NOTE_TEXT } };
+  const doc = makeDom();
+  const app = fakeApp(notes, doc);
+  const plugin = cardPlugin(app);
+  plugin.agentCardActionsEnabled = () => true;
+  const calls = [];
+  let finishAction;
+  plugin.agentCardSpawnJson = (args, decode, options) => {
+    calls.push({ args, options });
+    return new Promise((resolve) => { finishAction = resolve; });
+  };
+  const modal = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  await modal.historyRead;
+  const repeated = modal.cardEl.dispatch("keydown", { key: "Enter", repeat: true });
+  assert.equal(repeated.defaultPrevented, false);
+  modal.cardEl.dispatch("keydown", { key: "Enter" });
+  modal.cardEl.dispatch("keydown", { key: "Enter" });
+  assert.equal(calls.length, 1, "one verb is in flight for the card");
+  assert.deepEqual(calls[0].args, ["agents", "accept", "-a", "sase-1yx.9", "--expect-state", "review", "-f", "json"]);
+  assert.equal(modal.agentCardActionPending, true);
+  finishAction({ ok: true, report: { ok: true, changed: true, state: "accepted" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(noticeCalls, ["Accepted and closed."]);
+  assert.equal(modal.agentCardWaitingForMetadata, true);
+  assert.equal(modal.cardEl.querySelector(".bob-agent-card-pill").textContent, "✓ review · 3", "the old card remains until cache refresh");
+
+  notes[notePath].frontmatter = { ...DISPATCH, state: "accepted" };
+  app.emitMetadataChanged(notePath);
+  assert.equal(modal.agentCardWaitingForMetadata, false);
+  assert.equal(modal.cardEl.querySelector(".bob-agent-card-pill").textContent, "✓ accepted");
+  assert.deepEqual(modal.model.actions.map((action) => action.id), ["open-note", "close"]);
+  modal.close();
+});
+
+test("AC-card-11b: Request changes shows its destination and pipes feedback on stdin", async () => {
+  noticeCalls.length = 0;
+  const notePath = "agents/2026/sase-1yx.9.md";
+  const app = fakeApp({ [notePath]: { frontmatter: { ...DISPATCH, state: "review", size: "medium", visibility: "public" }, text: NOTE_TEXT } }, makeDom());
+  const plugin = cardPlugin(app);
+  plugin.agentCardActionsEnabled = () => true;
+  const calls = [];
+  plugin.agentCardSpawnJson = async (args, decode, options) => {
+    calls.push({ args, options });
+    return { ok: true, report: { ok: true, changed: true } };
+  };
+  const card = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  await card.historyRead;
+  card.cardEl.dispatch("keydown", { key: "r" });
+  const feedback = card.feedbackModal;
+  assert.ok(feedback);
+  assert.equal(feedback.contentEl.querySelector(".bob-agent-card-feedback-destination").textContent, "→ Bob CLI 🌐");
+  const textarea = feedback.contentEl.querySelector("textarea");
+  const send = feedback.contentEl.querySelector("button[data-bob-agent-card-feedback=\"send\"]");
+  assert.equal(send.disabled, true, "empty feedback cannot be sent");
+  textarea.value = "Please include the retry behavior.";
+  textarea.dispatch("input");
+  assert.equal(send.disabled, false);
+  assert.equal(await feedback.feedbackSubmit(), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, ["agents", "redo", "-a", "sase-1yx.9", "--expect-state", "review", "--feedback-file", "-", "-f", "json"]);
+  assert.equal(calls[0].options.stdin, "Please include the retry behavior.");
+  assert.equal(JSON.stringify(calls[0].args).includes("retry behavior"), false, "feedback is not command text");
+  assert.equal(feedback.closed, true);
+  assert.equal(card.agentCardWaitingForMetadata, true);
+  assert.deepEqual(noticeCalls, ["Changes requested."]);
+  card.close();
+});
+
+test("AC-card-11c: missing visibility opens a blocked feedback modal without spawning bob", async () => {
+  const notePath = "agents/2026/sase-1yx.9.md";
+  const app = fakeApp({ [notePath]: { frontmatter: { ...DISPATCH, state: "review", size: "medium" }, text: NOTE_TEXT } }, makeDom());
+  const plugin = cardPlugin(app);
+  plugin.agentCardActionsEnabled = () => true;
+  let spawns = 0;
+  plugin.agentCardSpawnJson = async () => { spawns += 1; return { ok: true }; };
+  const card = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  await card.historyRead;
+  card.agentCardAction("request-changes");
+  const feedback = card.feedbackModal;
+  assert.equal(feedback.contentEl.querySelector(".bob-agent-card-feedback-destination").textContent, "→ Checking visibility");
+  const send = feedback.contentEl.querySelector("button[data-bob-agent-card-feedback=\"send\"]");
+  assert.equal(send.disabled, true);
+  feedback.textarea.value = "Please retry.";
+  assert.equal(await feedback.feedbackSubmit(), false);
+  assert.equal(spawns, 0);
+  card.close();
+});
+
+test("AC-card-11d: action refusals become one sentence-case Notice with a fix", async () => {
+  for (const [code, expected] of [
+    ["agent_refused", "Ask Bryan to settle agent work."],
+    ["state_conflict", "This run changed. Reopen the card and try again."],
+  ]) {
+    noticeCalls.length = 0;
+    const notePath = "agents/2026/sase-1yx.9.md";
+    const app = fakeApp({ [notePath]: { frontmatter: { ...DISPATCH, state: "held" }, text: NOTE_TEXT } }, makeDom());
+    const plugin = cardPlugin(app);
+    plugin.agentCardActionsEnabled = () => true;
+    plugin.agentCardSpawnJson = async () => ({ ok: false, code });
+    const card = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+    await card.historyRead;
+    card.agentCardAction("drop");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(noticeCalls, [expected]);
+    assert.equal(/error/i.test(noticeCalls[0]), false);
+    assert.equal(card.agentCardWaitingForMetadata, false);
+    card.close();
+  }
+});
+
 test("AC-card-12: the command opens the card for the agent link under the caret", () => {
   const plugin = cardPlugin({});
   const commands = [];
@@ -702,11 +896,11 @@ test("AC-card-12: the command opens the card for the agent link under the caret"
 
 // --- Contracts -----------------------------------------------------------------
 
-test("AC-card-13: the card fragments run no subprocess, never write, and never poll", () => {
+test("AC-card-13: card mutations stay behind bob verbs, never write directly or poll", () => {
   for (const name of ["142n-agent-card-model.js", "271l-plugin-agent-card.js"]) {
     const source = fs.readFileSync(path.join(ROOT, "src", name), "utf8");
     for (const forbidden of [
-      "bobSpawn", "child_process", "spawn(", "execFile", "vault.modify", "vault.process", "vault.create",
+      "child_process", "execFile", "vault.modify", "vault.process", "vault.create",
       "vault.append", "vault.adapter", "processFrontMatter", "setInterval", "requestAnimationFrame", "subscribeMinuteTick",
     ]) {
       assert.equal(source.indexOf(forbidden), -1, `${name} must not use ${forbidden}`);
@@ -715,6 +909,7 @@ test("AC-card-13: the card fragments run no subprocess, never write, and never p
   }
   const plugin = fs.readFileSync(path.join(ROOT, "src", "271l-plugin-agent-card.js"), "utf8");
   assert.equal((plugin.match(/cachedRead\(/g) || []).length, 1, "one cachedRead per open");
+  assert.match(plugin, /bobSpawnJson/, "enabled actions use the shared bob command boundary");
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "src", "fragments.json"), "utf8"));
   const order = manifest.fragments || manifest;
   assert.ok(order.indexOf("142n-agent-card-model.js") === order.indexOf("142m-agent-chips.js") + 1);
@@ -740,9 +935,9 @@ test("AC-card-14: styles.css: stacked actions on narrow widths, forced colors, n
   assert.match(section, /\[data-bob-agent-card="true"\]:focus-visible \{/);
 });
 
-test("AC-card-15: docs describe the card", () => {
-  const doc = fs.readFileSync(path.join(DOCS, "agent-chips.md"), "utf8");
-  for (const phrase of ["Agent Card", "Open agent card", "Host-attested", "Agent says", "Check it", "History", "Open note"]) {
+test("AC-card-15: docs describe the card actions and default-off switch", () => {
+  const doc = fs.readFileSync(path.join(DOCS, "agent-chips.md"), "utf8").replace(/\s+/g, " ");
+  for (const phrase of ["Agent Card", "Open agent card", "Host-attested", "Agent says", "Check it", "History", "Open note", "Accept & close", "Request changes", "Drop", "agent_card.actions: true", "Checking visibility"]) {
     assert.ok(doc.indexOf(phrase) !== -1, `docs mention ${phrase}`);
   }
 });

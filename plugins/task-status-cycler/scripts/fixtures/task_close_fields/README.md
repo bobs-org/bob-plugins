@@ -16,10 +16,11 @@ output:
 - `cancel_batch` — nav's `planTaskCancelBatch` on a one-line note with no
   reason; absent where the batch skips the line.
 
-Quirks are pinned on purpose: an unclosed `[cancelled:: …` swallows the
-`completion` that a Done close appends, and a Cancelled close keeps any
-`completion`. Fixing either is a behavior change: edit the twin and this file
-together, never one alone.
+A Done close strips `[cancelled::]`; a Cancelled close strips
+`[completion::]` (bob-cli-yl). An unclosed `[key::` is authored text: the
+scanner never reads into the next `[` or off the line, and the new close
+field is written as if that prefix were absent (bob-cli-yk). Edit the twin
+and this file together, never one alone.
 
 The `[closed_at::]` minute companion (task birth and close minutes,
 bob-cli-y6) has its own JS-only cases; every `cases` entry above has no
@@ -38,3 +39,12 @@ companion and keeps its bytes:
   because the line it leaves is open.
 
 `minute` is the shared witnessed minute (`date` at `19:42`, the `stamp`).
+
+bob-cli copies this file byte for byte to
+`tests/fixtures/task_close_fields/vectors.json`. Rust `set_close(Done)` is
+`set_reappend.x`; `set_close(Cancelled)` is `set_upsert["-"]` on lines that
+already carry `[completion::`. JS Cancelled upsert trims end-of-line
+trailing whitespace and collapses a wide gap before `^id`; Rust keeps
+both. `clear["-"]` always tidies in JS; Rust `clear_close_status(Cancelled)`
+leaves trailing whitespace when no cancelled field was present. Those
+spacing differences stay family-local.

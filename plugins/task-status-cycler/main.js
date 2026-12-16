@@ -2265,10 +2265,15 @@ function reqBirthEffective(rows, ownerBirth, lineIndex) {
 // bob-cli-y6). Pure: line text in, line text out; no plugin state, no clock.
 //
 // `taskCloseSet` writes the date a close status implies (`x` → `completion`,
-// `-` → `cancelled`). Done also strips any `cancelled`; Cancelled keeps any
-// `completion`. `taskCloseClear` strips the close dates of the statuses it is
-// given, in that order. Both first strip every `[closed_at::]` minute
-// companion, so a re-close or a reopen never keeps a stale minute.
+// `-` → `cancelled`). Each close first strips the opposite date field, so
+// Done drops `[cancelled::]` and Cancelled drops `[completion::]` (and the
+// shared `[closed_at::]` companion already went with the first strip).
+// An unclosed `[key::` is authored text: the scanner never reads into the
+// next `[` or off the line, and the new close field is written as if that
+// prefix were absent. `taskCloseClear` strips the close dates of the
+// statuses it is given, in that order. Both first strip every
+// `[closed_at::]` minute companion, so a re-close or a reopen never keeps
+// a stale minute.
 //
 // `minute` is the gesture's one clock sample (`YYYY-MM-DDTHH:MM`, or null).
 // `taskCloseSet` writes `[closed_at:: minute]` only when the minute falls on
@@ -2293,13 +2298,13 @@ function reqBirthEffective(rows, ownerBirth, lineIndex) {
 const TASK_CLOSE_DATE_KEYS = Object.freeze({ x: "completion", "-": "cancelled" });
 const TASK_CLOSE_STATUSES = Object.freeze(["x", "-"]);
 const TASK_CLOSE_STRIP_RES = Object.freeze({
-  completion: /[ \t]*\[completion::\s*[^\]\n]*\]/g,
-  cancelled: /[ \t]*\[cancelled::\s*[^\]\n]*\]/g,
+  completion: /[ \t]*\[completion::\s*[^\[\]\n]*\]/g,
+  cancelled: /[ \t]*\[cancelled::\s*[^\[\]\n]*\]/g,
 });
-const TASK_CLOSE_MINUTE_STRIP_RE = /[ \t]*\[closed_at::\s*[^\]\n]*\]/g;
+const TASK_CLOSE_MINUTE_STRIP_RE = /[ \t]*\[closed_at::\s*[^\[\]\n]*\]/g;
 const TASK_CLOSE_RECURRING_RE = /\[repeat\s*::|\(repeat\s*::|🔁/i;
 const TASK_CLOSE_TRAILING_BLOCK_ID_RE = /[ \t]+\^[A-Za-z0-9-]+[ \t]*$/;
-const TASK_CLOSE_INLINE_FIELD_RE = /\[([^\[\]\n]+?)::([^\]\n]*)\]/g;
+const TASK_CLOSE_INLINE_FIELD_RE = /\[([^\[\]\n]+?)::([^\[\]\n]*)\]/g;
 const TASK_CLOSE_LIST_ITEM_RE = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s/;
 
 function taskCloseDateKey(status) {
@@ -2328,6 +2333,14 @@ function taskCloseTidyTail(line) {
 
 function taskCloseStripKey(line, key) {
   return taskCloseTidyTail(line.replace(TASK_CLOSE_STRIP_RES[key], ""));
+}
+
+// Opposite close date only. Tidies when a field actually left, so an
+// upsert on a line with no opposite field keeps its trailing whitespace.
+function taskCloseStripOpposite(line, status) {
+  const opposite = status === "x" ? "cancelled" : "completion";
+  const stripped = line.replace(TASK_CLOSE_STRIP_RES[opposite], "");
+  return stripped === line ? line : taskCloseTidyTail(stripped);
 }
 
 // Every `[closed_at::]` goes, the date keys' way; a line without one keeps
@@ -2385,12 +2398,14 @@ function taskCloseSet(lineText, status, date, minute = null, options = {}) {
   if (placement !== "reappend" && placement !== "upsert") {
     throw new Error(`taskCloseSet: unknown placement ${JSON.stringify(placement)}`);
   }
-  const line = taskCloseStripMinute(String(lineText || ""));
+  const line = taskCloseStripOpposite(
+    taskCloseStripMinute(String(lineText || "")),
+    status,
+  );
   const written = placement === "upsert"
     ? taskCloseUpsert(line, key, date)
     : taskCloseReappend(line, key, date);
-  const dated = status === "x" ? taskCloseStripKey(written, "cancelled") : written;
-  return taskClosePlaceMinute(dated, date, minute, options && options.placeInstant);
+  return taskClosePlaceMinute(written, date, minute, options && options.placeInstant);
 }
 
 function taskCloseClear(lineText, statuses = TASK_CLOSE_STATUSES) {

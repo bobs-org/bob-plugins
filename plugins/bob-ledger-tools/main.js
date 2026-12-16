@@ -49564,6 +49564,7 @@ class BobLedgerToolsPlugin extends Plugin {
       projectLifecycle: this.projectLifecycleApi(), // v1: bob-owned project lifecycle
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),
+      snapshots: this.snapshotServiceApi(), // v1: shared SnapshotService (`bob snapshots`)
     });
     try {
       this.taskRelateWarmCapability();
@@ -49815,7 +49816,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupStatsBlock();
     this.setupReadingBoardData();
     this.setupWorkspaceScrollGuard();
-    this.setupNotebookData(); this.setupAlbumData(); this.setupProjectsData(); this.setupAreasData(); this.setupBankData(); this.setupBankActions(); this.setupBankWalk();
+    this.setupNotebookData(); this.setupAlbumData(); this.setupSnapshotService(); this.setupProjectsData(); this.setupAreasData(); this.setupBankData(); this.setupBankActions(); this.setupBankWalk();
     this.setupBankCards(); this.setupBankBadge(); this.setupBankMarks(); this.setupBankSetup(); this.setupBankSetupCard(); this.setupSchemaDoubleEquals?.();
     this.setupNotebookCatalog(); this.setupAlbumCatalog(); this.setupProjectsCatalog(); this.setupAreasCatalog(); this.setupAlbumRecords(); this.setupNotebookHeader(); this.setupAlbumHeader(); this.setupHomeCard(); this.setupProseNoteCard?.(); this.setupRecordSheet?.(); this.setupIntentionCard?.(); this.setupIntentionUpdate?.(); this.setupIntentionCardEditor?.(); this.setupIntentionCardNavigation?.(); this.setupRecordUpdate?.(); this.setupPropertyUpdate?.(); this.setupRecordCard?.(); this.setupBeatsSheet?.(); this.setupAlignSheet?.(); this.setupSnapshotSheet?.(); this.setupPropertyEditorEntrypoints?.(); this.setupPropertyEditorSettingsEntrypoints?.(); this.setupPropertyCapabilityRouting?.(); this.setupSubscriptionSurfaces(); this.setupAlbumSchemaEntrypoints?.(); this.setupAlbumYamlExcursion?.(); this.setupRefYamlReparentOffer?.();
     this.setupCabinetHostCatalogs?.();
@@ -50054,7 +50055,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     try { propertyCardFrontmatterReleaseAll(); } catch (_) {}
     try { propertyCardSettledCacheReset(); } catch (_) {}
     try {
-      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownCabinetChapters?.(); this.teardownCabinetBeats?.(); this.teardownCabinetSnapshots?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownAlbumData(); this.teardownProjectsData();
+      this.teardownAlbumRecords(); this.teardownAreasCatalog(); this.teardownProjectsCatalog(); this.teardownAlbumCatalog(); this.teardownNotebookCatalog(); this.teardownCabinetBranches?.(); this.teardownCabinetLinks?.(); this.teardownCabinetProse?.(); this.teardownCabinetChapters?.(); this.teardownCabinetBeats?.(); this.teardownCabinetSnapshots?.(); this.teardownAreasData(); this.teardownNotebookData(); this.teardownSnapshotService(); this.teardownAlbumData(); this.teardownProjectsData();
     } catch (error) {
       // Notebook catalog/data and album data teardown is best-effort.
     }
@@ -163672,6 +163673,1355 @@ class BobLedgerToolsCabinetBeatsMixin {
     for (const state of cabinetBeatsStates.values()) state.session?.close?.();
     cabinetBeatsResetForTests();
     return true;
+  }
+}
+// ---- src/241tna-plugin-snapshot-service-model.js ----
+// Snapshot service model (pure). bob's `snapshots_v1` list and
+// `snapshot_write_v1` keep JSON in, frozen values out. bob owns every version,
+// digest, and drift; nothing here guesses one. The prose argument builders and
+// decoders moved here from Bob Prose unchanged, so its wire stays identical.
+const SNAPSHOT_SERVICE_READ_CAPABILITY = "snapshots_v1";
+const SNAPSHOT_SERVICE_WRITE_CAPABILITY = "snapshot_write_v1";
+const SNAPSHOT_SERVICE_LIST_SCHEMA_VERSION = 1;
+const SNAPSHOT_SERVICE_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
+const SNAPSHOT_SERVICE_PREVIEW_TIMEOUT_MS = 60000;
+const SNAPSHOT_SERVICE_WRITE_TIMEOUT_MS = 300000;
+// Background list timing: the first read after layout, a refresh after a
+// keep, focus, or a reference change, and a slower one after source edits.
+const SNAPSHOT_SERVICE_START_DELAY_MS = 1500;
+const SNAPSHOT_SERVICE_REFRESH_DELAY_MS = 400;
+const SNAPSHOT_SERVICE_SOURCE_DELAY_MS = 2000;
+// An older bob has no `bob snapshots`. Ask again only this often.
+const SNAPSHOT_SERVICE_UNSUPPORTED_RETRY_MS = 10 * 60 * 1000;
+const SNAPSHOT_SERVICE_REF_DIR = "ref/";
+const SNAPSHOT_SERVICE_VERSION_TEXTS = Object.freeze(["kept", "damaged", "not_kept"]);
+const SNAPSHOT_SERVICE_PENDING = Object.freeze(["queued", "elsewhere"]);
+const SNAPSHOT_SERVICE_MEMBER_KEYS = Object.freeze(["added", "edited", "removed", "moved"]);
+
+function snapshotServicePath(value) {
+  if (typeof value !== "string") return "";
+  const path = value.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  if (!path || path.startsWith("/") || path.split("/").some((part) => !part || part === "..")) return "";
+  return path;
+}
+
+// A vault path with its `.md`, from a path or a route.
+function snapshotServiceNotePath(value) {
+  const path = snapshotServicePath(value);
+  if (!path) return "";
+  return /\.md$/i.test(path) ? path : `${path}.md`;
+}
+
+function snapshotServiceRoute(value) {
+  return snapshotServicePath(value).replace(/\.md$/i, "");
+}
+
+function snapshotServiceIsReferencePath(value) {
+  const path = snapshotServicePath(value);
+  return Boolean(path && path.startsWith(SNAPSHOT_SERVICE_REF_DIR) && /\.md$/i.test(path));
+}
+
+function snapshotServiceCleanLabel(value) {
+  if (value === undefined || value === null) return "";
+  const text = String(value).replace(/\r\n/g, "\n").split("\n")[0] ?? "";
+  if (/\r|\n/.test(String(value))) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  if (trimmed.length > 140) return null;
+  return trimmed;
+}
+
+function snapshotServiceLabelValid(label) {
+  if (label === undefined || label === null || String(label).trim() === "") return { ok: true, label: "" };
+  const cleaned = snapshotServiceCleanLabel(label);
+  if (cleaned === null) return { ok: false, code: "bad-label", message: "Label must be one line of at most 140 characters." };
+  return { ok: true, label: cleaned };
+}
+
+function snapshotServiceProsePreviewArgs(notePath, options = {}) {
+  const args = ["prose", "snapshot", notePath];
+  if (typeof options.label === "string" && options.label) args.push("-l", options.label);
+  if (options.markdownOnly === true) args.push("-m");
+  if (typeof options.parent === "string" && options.parent.trim()) args.push("-P", options.parent.trim());
+  args.push("-f", "json");
+  return args;
+}
+
+function snapshotServiceProseWriteArgs(notePath, options = {}) {
+  const args = ["prose", "snapshot", notePath, "-w"];
+  if (typeof options.label === "string" && options.label) args.push("-l", options.label);
+  if (options.markdownOnly === true) args.push("-m");
+  if (typeof options.parent === "string" && options.parent.trim()) args.push("-P", options.parent.trim());
+  if (typeof options.expect === "string" && options.expect.trim()) args.push("-e", options.expect.trim());
+  if (typeof options.snapshotId === "string" && options.snapshotId.trim()) args.push("-s", options.snapshotId.trim());
+  if (options.again === true) args.push("-a");
+  args.push("-f", "json");
+  return args;
+}
+
+// `bob snapshots keep NOTE`: a preview unless `write`. `-m` conflicts with
+// every print flag in bob, so a Markdown-only request drops them here.
+function snapshotServiceKeepArgs(notePath, options = {}) {
+  const args = ["snapshots", "keep", notePath];
+  if (options.write === true) args.push("-w");
+  const markdownOnly = options.markdownOnly === true;
+  const snapshotId = typeof options.snapshotId === "string" ? options.snapshotId.trim() : "";
+  if (!snapshotId && typeof options.label === "string" && options.label) args.push("-l", options.label);
+  if (markdownOnly) {
+    args.push("-m");
+  } else {
+    if (typeof options.parent === "string" && options.parent.trim()) args.push("-P", options.parent.trim());
+    if (snapshotId) args.push("-s", snapshotId);
+    if (options.again === true) args.push("-a");
+    if (options.closed === true) args.push("-C");
+    if (options.showHidden === true) args.push("-U");
+  }
+  if (!snapshotId && typeof options.expect === "string" && options.expect.trim()) args.push("-e", options.expect.trim());
+  args.push("-f", "json");
+  return args;
+}
+
+function snapshotServiceListArgs() {
+  return ["snapshots", "list", "-f", "json"];
+}
+
+// bob exits 2 when it refused and kept nothing, and 1 when the text was kept but
+// its reading copy wasn't made. Only the first is a failure of the request.
+function snapshotServiceDecodeCliJson(stdout, outcome = {}) {
+  const exitCode = Number.isFinite(outcome.exitCode) ? outcome.exitCode : null;
+  const stderr = String(outcome.stderr || "");
+  let value = null;
+  try {
+    value = JSON.parse(String(stdout || ""));
+  } catch (_) {
+    const detail = stderr.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("{"))[0] || "";
+    return { ok: false, code: "bad-json", message: detail || "bob returned invalid snapshot JSON." };
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, code: "bad-shape", message: "bob returned an invalid snapshot result." };
+  }
+  const version = value.version && typeof value.version === "object" ? value.version : null;
+  if (!version) {
+    const error = value.error && typeof value.error === "object" ? value.error : {};
+    return {
+      ok: false,
+      code: String(error.code || "refused"),
+      message: String(error.message || "bob kept nothing and gave no reason."),
+      json: value,
+      exitCode,
+    };
+  }
+  return { ok: true, json: value, exitCode };
+}
+
+function snapshotServiceKeptFromStderr(stderr) {
+  const events = [];
+  for (const line of String(stderr || "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const value = JSON.parse(trimmed);
+      if (value && value.event === "version_kept") events.push(value);
+    } catch (_) {}
+  }
+  return events.length ? events[events.length - 1] : null;
+}
+
+function snapshotServiceSha256Hex(value) {
+  try {
+    const crypto = require("crypto");
+    if (crypto && typeof crypto.createHash === "function") {
+      const hash = crypto.createHash("sha256");
+      if (value && typeof value === "object") hash.update(Buffer.from(value));
+      else hash.update(String(value ?? ""), "utf8");
+      return hash.digest("hex");
+    }
+  } catch (_) {}
+  return "";
+}
+
+// Obsidian's editor drops a BOM and turns CRLF into LF. Neither is a difference
+// in the note's text; anything else is.
+function snapshotServiceSameText(bytes, text) {
+  try {
+    const plain = (value) => String(value).replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+    return plain(Buffer.from(bytes).toString("utf8")) === plain(text);
+  } catch (_) {
+    return false;
+  }
+}
+
+// What one `bob snapshots keep` run means, typed. `state` is `kept` (a new
+// version), `unchanged` (an existing one answers), `previewed`, `refused`
+// (nothing kept), or `failed` (no answer). `kept` is bob's early event, so a
+// lost answer after the keep still names the version.
+function snapshotServiceKeepResult(raw, { preview = false } = {}) {
+  const result = raw && typeof raw === "object" ? raw : {};
+  const json = result.ok === true && result.json && typeof result.json === "object" ? result.json : null;
+  const kept = result.kept && typeof result.kept === "object" ? result.kept : null;
+  const exitCode = Number.isFinite(result.exitCode) ? result.exitCode : null;
+  if (!json) {
+    const refused = result.refused === true || Boolean(result.json && typeof result.json === "object");
+    return Object.freeze({
+      ok: false,
+      state: refused ? "refused" : kept ? "kept" : "failed",
+      code: String(result.code || "failed"),
+      message: String(result.message || "bob could not finish the snapshot."),
+      kind: typeof result.json?.error?.kind === "string" ? result.json.error.kind : "",
+      exitCode,
+      json: result.json || null,
+      kept,
+      subject: typeof kept?.subject === "string" ? kept.subject : "",
+      target: typeof kept?.target === "string" ? kept.target : "",
+      version: null,
+      reading: null,
+      readingState: "",
+      sync: "",
+      warnings: Object.freeze([]),
+      disclosure: "",
+    });
+  }
+  const version = json.version;
+  const reading = json.reading && typeof json.reading === "object" ? json.reading : null;
+  const state = preview ? "previewed" : version.unchanged === true ? "unchanged" : "kept";
+  return Object.freeze({
+    ok: true,
+    state,
+    code: "",
+    message: "",
+    kind: typeof json.kind === "string" ? json.kind : "",
+    exitCode,
+    json,
+    kept,
+    subject: typeof json.subject === "string" ? json.subject : "",
+    target: typeof json.target === "string" ? json.target : "",
+    version,
+    reading,
+    readingState: typeof reading?.state === "string" ? reading.state : "",
+    sync: typeof json.sync === "string" ? json.sync : "",
+    warnings: Object.freeze((Array.isArray(json.warnings) ? json.warnings : []).filter((line) => typeof line === "string" && line)),
+    disclosure: typeof json.disclosure === "string" ? json.disclosure : "",
+  });
+}
+
+function snapshotServiceObject(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function snapshotServiceCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function snapshotServiceMembers(value) {
+  if (!snapshotServiceObject(value)) return null;
+  const members = {};
+  for (const key of SNAPSHOT_SERVICE_MEMBER_KEYS) members[key] = snapshotServiceCount(value[key]) ?? 0;
+  return Object.freeze(members);
+}
+
+function snapshotServiceMeasure(value) {
+  if (!snapshotServiceObject(value) || typeof value.unit !== "string" || !value.unit) return null;
+  return Object.freeze({
+    unit: value.unit,
+    value: snapshotServiceCount(value.value),
+    delta: Number.isInteger(value.delta) ? value.delta : null,
+  });
+}
+
+function snapshotServiceDecodeReading(value) {
+  if (!snapshotServiceObject(value)) return null;
+  const path = snapshotServicePath(value.path);
+  if (!path) return null;
+  return Object.freeze({
+    path,
+    target: snapshotServiceRoute(value.target),
+    options: Object.freeze((Array.isArray(value.options) ? value.options : []).filter((item) => typeof item === "string" && item)),
+    status: typeof value.status === "string" ? value.status : "",
+  });
+}
+
+function snapshotServiceDecodeVersion(value) {
+  if (!snapshotServiceObject(value)) return null;
+  if (typeof value.id !== "string" || !value.id.trim() || !Number.isInteger(value.ordinal) || value.ordinal < 1) return null;
+  if (typeof value.captured !== "string" || !value.captured.trim()) return null;
+  if (!SNAPSHOT_SERVICE_VERSION_TEXTS.includes(value.text)) return null;
+  if (value.readings !== undefined && !Array.isArray(value.readings)) return null;
+  const readings = [];
+  for (const item of value.readings || []) {
+    const reading = snapshotServiceDecodeReading(item);
+    if (!reading) return null;
+    readings.push(reading);
+  }
+  return Object.freeze({
+    id: value.id,
+    ordinal: value.ordinal,
+    captured: value.captured,
+    label: typeof value.label === "string" ? value.label : "",
+    mode: ["reading", "markdown_only"].includes(value.mode) ? value.mode : "",
+    text: value.text,
+    store: ["prose", "notes"].includes(value.store) ? value.store : "",
+    measure: snapshotServiceMeasure(value.measure),
+    members: snapshotServiceMembers(value.members),
+    readings: Object.freeze(readings),
+    pending: SNAPSHOT_SERVICE_PENDING.includes(value.pending) ? value.pending : "",
+    reference: snapshotServicePath(value.reference),
+    recovered: typeof value.recovered === "string" ? value.recovered : "",
+  });
+}
+
+function snapshotServiceDecodeLive(value) {
+  if (value === null || value === undefined) return null;
+  if (!snapshotServiceObject(value) || typeof value.changed !== "boolean") return undefined;
+  const targets = {};
+  if (snapshotServiceObject(value.targets)) {
+    for (const [route, target] of Object.entries(value.targets)) {
+      const key = snapshotServiceRoute(route);
+      if (!key || !snapshotServiceObject(target) || typeof target.changed !== "boolean") continue;
+      targets[key] = Object.freeze({
+        changed: target.changed,
+        unchangedSince: typeof target.unchanged_since === "string" ? target.unchanged_since : "",
+      });
+    }
+  }
+  return Object.freeze({
+    changed: value.changed,
+    measureDelta: Number.isInteger(value.measure_delta) ? value.measure_delta : null,
+    members: snapshotServiceMembers(value.members),
+    targets: Object.freeze(targets),
+  });
+}
+
+// One subject, or null when bob's row is not a complete v1 subject.
+function snapshotServiceDecodeSubject(value) {
+  if (!snapshotServiceObject(value) || !Array.isArray(value.versions)) return null;
+  const subject = snapshotServicePath(value.subject);
+  if (!subject || typeof value.kind !== "string" || !value.kind) return null;
+  const live = snapshotServiceDecodeLive(value.live);
+  if (live === undefined) return null;
+  const seenIds = new Set();
+  const seenOrdinals = new Set();
+  const versions = [];
+  for (const item of value.versions) {
+    const version = snapshotServiceDecodeVersion(item);
+    if (!version || seenIds.has(version.id) || seenOrdinals.has(version.ordinal)) return null;
+    seenIds.add(version.id);
+    seenOrdinals.add(version.ordinal);
+    versions.push(version);
+  }
+  if (!versions.length) return null;
+  versions.sort((left, right) => left.ordinal - right.ordinal);
+  return Object.freeze({
+    subject,
+    route: snapshotServiceRoute(subject),
+    kind: value.kind,
+    created: typeof value.created === "string" ? value.created : "",
+    versions: Object.freeze(versions),
+    latest: versions[versions.length - 1],
+    live,
+  });
+}
+
+function snapshotServiceCapabilities(value) {
+  return Object.freeze((Array.isArray(value) ? value : []).filter((item) => typeof item === "string" && item));
+}
+
+// True when this bob can list and keep every eligible kind.
+function snapshotServiceSupported(capabilities) {
+  return Array.isArray(capabilities)
+    && capabilities.includes(SNAPSHOT_SERVICE_READ_CAPABILITY)
+    && capabilities.includes(SNAPSHOT_SERVICE_WRITE_CAPABILITY);
+}
+
+function snapshotServiceUnsupportedStderr(stderr) {
+  return /unrecognized subcommand|unexpected argument|invalid value .*snapshots/i.test(String(stderr || ""));
+}
+
+// `bob snapshots list -f json` for bobSpawnJson. An older bob has no such
+// command: that is `unsupported`, an answer, not an error to retry.
+function snapshotServiceDecodeList(stdout, stderr = "", exitCode = null) {
+  const raw = String(stdout === undefined || stdout === null ? "" : stdout);
+  let body = null;
+  try {
+    body = JSON.parse(raw);
+  } catch (_) {
+    if (snapshotServiceUnsupportedStderr(stderr)) {
+      return { ok: false, code: "unsupported", message: "This bob has no `bob snapshots`.", detail: statsFirstLine(stderr) };
+    }
+    return { ok: false, code: "bad-json", message: "bob snapshots list returned output that is not JSON.", detail: statsFirstLine(stderr) };
+  }
+  if (!snapshotServiceObject(body) || body.command !== "snapshots.list") {
+    return { ok: false, code: "bad-shape", message: "bob snapshots list returned an unexpected JSON shape.", detail: statsFirstLine(stderr) };
+  }
+  if (body.schema_version !== SNAPSHOT_SERVICE_LIST_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      code: "schema-mismatch",
+      message: `bob snapshots list returned schema ${String(body.schema_version)}; this plugin reads schema ${SNAPSHOT_SERVICE_LIST_SCHEMA_VERSION}.`,
+      detail: "",
+    };
+  }
+  const capabilities = snapshotServiceCapabilities(body.capabilities);
+  if (snapshotServiceObject(body.error)) {
+    return {
+      ok: false,
+      code: typeof body.error.code === "string" && body.error.code ? body.error.code : "bob-error",
+      message: typeof body.error.message === "string" && body.error.message ? body.error.message : "bob snapshots list failed.",
+      detail: "",
+      capabilities,
+    };
+  }
+  if (!Array.isArray(body.subjects)) {
+    return { ok: false, code: "bad-shape", message: "bob snapshots list returned no subjects.", detail: "" };
+  }
+  const subjects = [];
+  let dropped = 0;
+  for (const item of body.subjects) {
+    const subject = snapshotServiceDecodeSubject(item);
+    if (subject) subjects.push(subject);
+    else dropped += 1;
+  }
+  void exitCode;
+  return { ok: true, raw, report: snapshotServiceIndex({ capabilities, subjects, dropped }) };
+}
+
+// The cached list with its lookups. `subjectFor` and `readingFor` read only
+// these maps, so a card can ask on every paint.
+function snapshotServiceIndex({ capabilities = [], subjects = [], dropped = 0 } = {}) {
+  const bySubject = new Map();
+  const byRoute = new Map();
+  const albumDirs = new Map();
+  const byReading = new Map();
+  for (const subject of subjects) {
+    bySubject.set(subject.subject, subject);
+    byRoute.set(subject.route, subject);
+    if (subject.kind === "album") albumDirs.set(`${subject.route}/`, subject);
+    for (const version of subject.versions) {
+      for (const reading of version.readings) {
+        byReading.set(reading.path, Object.freeze({ subject, version, reading }));
+      }
+    }
+  }
+  return Object.freeze({
+    capabilities: snapshotServiceCapabilities(capabilities),
+    subjects: Object.freeze([...subjects]),
+    dropped,
+    bySubject,
+    byRoute,
+    albumDirs,
+    byReading,
+  });
+}
+
+// The subject whose history covers this note: the note itself, or the album
+// whose folder holds it (a track page or a record). Never spawns.
+function snapshotServiceSubjectFor(report, value) {
+  if (!report) return null;
+  const route = snapshotServiceRoute(value);
+  if (!route) return null;
+  const direct = report.byRoute.get(route);
+  if (direct) return direct;
+  if (!report.albumDirs.size) return null;
+  const parts = route.split("/");
+  for (let end = parts.length - 1; end > 0; end -= 1) {
+    const album = report.albumDirs.get(`${parts.slice(0, end).join("/")}/`);
+    if (album) return album;
+  }
+  return null;
+}
+
+// The version a reading copy was printed from, by the reference note's path.
+function snapshotServiceReadingFor(report, value) {
+  if (!report) return null;
+  const path = snapshotServicePath(value);
+  return path ? report.byReading.get(path) || null : null;
+}
+// ---- src/241tnb-plugin-snapshot-service.js ----
+// Shared SnapshotService, reads half (writes: 241tnc). One cached background
+// `bob snapshots list -f json` answers every card, sheet, and strip. It
+// refreshes after a keep, on window focus, when a reference under `ref/`
+// appears or changes, and (debounced) when a file of a subject with history
+// changes. Stale data stays visible while a refresh runs. Reading the cache
+// never starts bob, so no paint spawns. `snapshots_v1` and `snapshot_write_v1`
+// gate everything: an older bob answers `unsupported` and nothing new appears.
+class BobLedgerToolsSnapshotServiceMixin {
+  snapshotServiceTimerApi() {
+    if (this.snapshotServiceTimers && typeof this.snapshotServiceTimers === "object") return this.snapshotServiceTimers;
+    return typeof window !== "undefined" && window ? window : globalThis;
+  }
+
+  snapshotServiceSetTimeout(callback, delay) {
+    const timers = this.snapshotServiceTimerApi();
+    const schedule = timers && typeof timers.setTimeout === "function" ? timers.setTimeout.bind(timers) : setTimeout;
+    return schedule(callback, delay);
+  }
+
+  snapshotServiceClearTimeout(timer) {
+    if (timer === null || timer === undefined) return;
+    const timers = this.snapshotServiceTimerApi();
+    const clear = timers && typeof timers.clearTimeout === "function" ? timers.clearTimeout.bind(timers) : clearTimeout;
+    clear(timer);
+  }
+
+  snapshotServiceNow() {
+    return typeof this.snapshotServiceClock === "function" ? this.snapshotServiceClock() : Date.now();
+  }
+
+  // Desktop only: mobile has no bob to run.
+  snapshotServiceCanSpawn() {
+    if (this.snapshotServiceActive !== true) return false;
+    try {
+      if (typeof Platform !== "undefined" && Platform && Platform.isDesktopApp === false) return false;
+    } catch (_) {}
+    return true;
+  }
+
+  // `true` when this bob keeps every eligible kind, `false` when it can't (an
+  // older bob, or mobile), and `null` until bob has answered once.
+  snapshotServiceAvailable() {
+    if (!this.snapshotServiceCanSpawn()) return false;
+    const report = this.snapshotServiceReport;
+    if (report) return snapshotServiceSupported(report.capabilities);
+    return this.snapshotServiceUnsupported === true ? false : null;
+  }
+
+  snapshotServiceState() {
+    const report = this.snapshotServiceReport || null;
+    return Object.freeze({
+      report,
+      revision: this.snapshotServiceRevision || 0,
+      available: this.snapshotServiceAvailable(),
+      stale: Boolean(report && (this.snapshotServiceReportGeneration || 0) < (this.snapshotServiceGeneration || 0)),
+      refreshing: Boolean(this.snapshotServiceFlight),
+      unsupported: this.snapshotServiceUnsupported === true,
+      error: this.snapshotServiceError || null,
+      generation: this.snapshotServiceGeneration || 0,
+    });
+  }
+
+  // The gated, cached report, or null. Never spawns.
+  snapshotServiceReadable() {
+    return this.snapshotServiceAvailable() === true ? this.snapshotServiceReport : null;
+  }
+
+  snapshotServiceSubject(path) {
+    try {
+      return snapshotServiceSubjectFor(this.snapshotServiceReadable(), path);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  snapshotServiceReading(path) {
+    try {
+      return snapshotServiceReadingFor(this.snapshotServiceReadable(), path);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  snapshotServiceNotify(reason = "report") {
+    if (this.snapshotServiceActive !== true || !(this.snapshotServiceSubscribers instanceof Set)) return;
+    const state = this.snapshotServiceState();
+    for (const subscriber of [...this.snapshotServiceSubscribers]) {
+      try {
+        subscriber(state, reason);
+      } catch (_) {
+        // One mounted surface can't break the others.
+      }
+    }
+  }
+
+  // Calls `fn(state, reason)` after the report changes and when a reading copy
+  // starts or stops printing. Subscribing never starts bob.
+  snapshotServiceSubscribe(fn) {
+    if (typeof fn !== "function" || this.snapshotServiceActive !== true) return () => {};
+    if (!(this.snapshotServiceSubscribers instanceof Set)) this.snapshotServiceSubscribers = new Set();
+    this.snapshotServiceSubscribers.add(fn);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      this.snapshotServiceSubscribers?.delete?.(fn);
+    };
+  }
+
+  // An older bob was asked recently; don't ask again yet.
+  snapshotServiceUnsupportedQuiet() {
+    return this.snapshotServiceUnsupported === true
+      && this.snapshotServiceNow() - (this.snapshotServiceCheckedAt || 0) < SNAPSHOT_SERVICE_UNSUPPORTED_RETRY_MS;
+  }
+
+  // Marks the report stale and schedules one background read.
+  snapshotServiceInvalidate(reason = "vault", options = {}) {
+    if (this.snapshotServiceActive !== true) return this.snapshotServiceState();
+    this.snapshotServiceGeneration = (this.snapshotServiceGeneration || 0) + 1;
+    this.snapshotServiceReason = String(reason || "vault");
+    if (options.schedule !== false) {
+      this.snapshotServiceSchedule(Number.isFinite(options.delay) ? options.delay : SNAPSHOT_SERVICE_REFRESH_DELAY_MS);
+    }
+    return this.snapshotServiceState();
+  }
+
+  snapshotServiceSchedule(delay = SNAPSHOT_SERVICE_REFRESH_DELAY_MS) {
+    if (this.snapshotServiceActive !== true || this.snapshotServiceLayoutReady !== true) return false;
+    this.snapshotServiceClearTimeout(this.snapshotServiceTimer);
+    this.snapshotServiceTimer = this.snapshotServiceSetTimeout(() => {
+      this.snapshotServiceTimer = null;
+      void this.snapshotServiceFetch();
+    }, Math.max(0, delay));
+    return true;
+  }
+
+  // Reads the list now, after any read already running. For writers and
+  // explicit refreshes, not for paint.
+  snapshotServiceRefreshNow(reason = "manual") {
+    this.snapshotServiceInvalidate(reason, { schedule: false });
+    this.snapshotServiceClearTimeout(this.snapshotServiceTimer);
+    this.snapshotServiceTimer = null;
+    return this.snapshotServiceFetch({ force: true });
+  }
+
+  // Resolves once bob has answered at least once (or can't be asked).
+  snapshotServiceEnsure() {
+    if (this.snapshotServiceReport || this.snapshotServiceUnsupportedQuiet() || !this.snapshotServiceCanSpawn()) {
+      return Promise.resolve(this.snapshotServiceState());
+    }
+    return this.snapshotServiceFetch({ force: true });
+  }
+
+  // Starts or joins a list read that covers every change so far.
+  snapshotServiceFetch(options = {}) {
+    if (!this.snapshotServiceCanSpawn()) return Promise.resolve(this.snapshotServiceState());
+    if (options.force !== true && this.snapshotServiceUnsupportedQuiet()) return Promise.resolve(this.snapshotServiceState());
+    const target = this.snapshotServiceGeneration || 0;
+    const flight = this.snapshotServiceFlight;
+    if (flight) {
+      if (flight.generation >= target) return flight.promise;
+      this.snapshotServiceQueued = Math.max(this.snapshotServiceQueued || 0, target);
+      return this.snapshotServiceWaitFor(target);
+    }
+    if (options.force !== true && this.snapshotServiceReport && (this.snapshotServiceReportGeneration || 0) >= target) {
+      return Promise.resolve(this.snapshotServiceState());
+    }
+    return this.snapshotServiceStartFetch(target).promise;
+  }
+
+  snapshotServiceWaitFor(generation) {
+    return new Promise((resolve) => {
+      if (!Array.isArray(this.snapshotServiceWaiters)) this.snapshotServiceWaiters = [];
+      this.snapshotServiceWaiters.push({ generation, resolve });
+    });
+  }
+
+  snapshotServiceResolveWaiters(generation = Number.POSITIVE_INFINITY) {
+    const waiters = Array.isArray(this.snapshotServiceWaiters) ? this.snapshotServiceWaiters : [];
+    const keep = [];
+    const state = this.snapshotServiceState();
+    for (const waiter of waiters) {
+      if (waiter.generation <= generation || this.snapshotServiceActive !== true) {
+        try { waiter.resolve(state); } catch (_) {}
+      } else {
+        keep.push(waiter);
+      }
+    }
+    this.snapshotServiceWaiters = keep;
+  }
+
+  snapshotServiceSpawnList() {
+    return bobSpawnJson(snapshotServiceListArgs(), snapshotServiceDecodeList, {
+      commandLabel: "bob snapshots list",
+      execFile: this.snapshotServiceExecFile || undefined,
+      resolveBobPath: () => (typeof this.apiStatsBobPath === "function" ? this.apiStatsBobPath() : { path: "bob", source: "path" }),
+      getVaultPath: () => (typeof this.statsVaultBasePath === "function" ? this.statsVaultBasePath() : null),
+      timeout: SNAPSHOT_SERVICE_LIST_TIMEOUT_MS,
+      maxBuffer: BOB_SPAWN_MAX_BUFFER,
+      firstLine: statsFirstLine,
+    });
+  }
+
+  snapshotServiceStartFetch(generation) {
+    const epoch = this.snapshotServiceEpoch || 0;
+    if ((this.snapshotServiceQueued || 0) <= generation) this.snapshotServiceQueued = 0;
+    const flight = { generation, epoch, promise: null };
+    this.snapshotServiceFlight = flight;
+    this.snapshotServiceCheckedAt = this.snapshotServiceNow();
+    flight.promise = Promise.resolve()
+      .then(() => this.snapshotServiceSpawnList())
+      .catch((error) => ({ ok: false, code: "failed", message: String((error && error.message) || error || "bob snapshots list failed.") }))
+      .then((result) => {
+        if (this.snapshotServiceActive === true && this.snapshotServiceEpoch === epoch) this.snapshotServiceApplyList(result, generation);
+        return this.snapshotServiceState();
+      })
+      .finally(() => {
+        if (this.snapshotServiceFlight === flight) this.snapshotServiceFlight = null;
+        this.snapshotServiceResolveWaiters(generation);
+        const queued = this.snapshotServiceQueued || 0;
+        if (this.snapshotServiceActive === true && this.snapshotServiceEpoch === epoch && queued > generation) {
+          this.snapshotServiceQueued = 0;
+          this.snapshotServiceStartFetch(queued);
+        }
+      });
+    return flight;
+  }
+
+  snapshotServiceApplyList(result, generation) {
+    const before = [this.snapshotServiceRevision || 0, this.snapshotServiceUnsupported === true, this.snapshotServiceError?.code || ""];
+    if (result && result.ok && result.report) {
+      const raw = typeof result.raw === "string" ? result.raw : null;
+      // Byte-identical output keeps the same report object, so surfaces that
+      // key on it don't repaint.
+      if (!(raw !== null && raw === this.snapshotServiceRaw && this.snapshotServiceReport)) {
+        this.snapshotServiceReport = result.report;
+        this.snapshotServiceRaw = raw;
+        this.snapshotServiceRevision = (this.snapshotServiceRevision || 0) + 1;
+      }
+      this.snapshotServiceReportGeneration = generation;
+      this.snapshotServiceUnsupported = false;
+      this.snapshotServiceError = null;
+    } else if (result && result.code === "unsupported") {
+      this.snapshotServiceUnsupported = true;
+      this.snapshotServiceError = null;
+      if (this.snapshotServiceReport) {
+        this.snapshotServiceReport = null;
+        this.snapshotServiceRaw = null;
+        this.snapshotServiceRevision = (this.snapshotServiceRevision || 0) + 1;
+      }
+    } else {
+      // Keep the last good report on screen, marked stale.
+      const failure = result && typeof result === "object" ? result : {};
+      this.snapshotServiceError = Object.freeze({
+        code: typeof failure.code === "string" && failure.code ? failure.code : "failed",
+        message: typeof failure.message === "string" && failure.message ? failure.message : "bob snapshots list failed.",
+        detail: typeof failure.detail === "string" ? failure.detail : "",
+      });
+    }
+    const after = [this.snapshotServiceRevision || 0, this.snapshotServiceUnsupported === true, this.snapshotServiceError?.code || ""];
+    if (after.some((value, index) => value !== before[index])) this.snapshotServiceNotify("report");
+  }
+
+  // A reference change can move a reading copy: a new copy, a status, a
+  // `source_note`. Other references can't, so their edits read nothing.
+  snapshotServiceReferenceMatters(path) {
+    if (this.snapshotServiceReading(path)) return true;
+    try {
+      const file = this.app?.vault?.getAbstractFileByPath?.(path);
+      const frontmatter = file ? this.app?.metadataCache?.getFileCache?.(file)?.frontmatter : null;
+      if (!frontmatter || typeof frontmatter !== "object") return true;
+      return frontmatter.source_note !== undefined || String(frontmatter.ref_type || "").trim().toLowerCase() === "notes";
+    } catch (_) {
+      return true;
+    }
+  }
+
+  snapshotServiceHandleVaultEvent(event, file, oldPath) {
+    if (this.snapshotServiceActive !== true || this.snapshotServiceLayoutReady !== true) return false;
+    const path = snapshotServicePath(typeof file === "string" ? file : file?.path);
+    const old = snapshotServicePath(oldPath);
+    if (snapshotServiceIsReferencePath(path) || snapshotServiceIsReferencePath(old)) {
+      if (event === "modify" && !this.snapshotServiceReferenceMatters(path)) return false;
+      this.snapshotServiceInvalidate(`reference-${event}`);
+      return true;
+    }
+    const report = this.snapshotServiceReadable();
+    if (!report) return false;
+    const belongs = [path, old].some((candidate) => /\.md$/i.test(candidate) && snapshotServiceSubjectFor(report, candidate));
+    if (!belongs) return false;
+    this.snapshotServiceInvalidate(`source-${event}`, { delay: SNAPSHOT_SERVICE_SOURCE_DELAY_MS });
+    return true;
+  }
+
+  snapshotServiceMarkLayoutReady() {
+    if (this.snapshotServiceActive !== true || this.snapshotServiceLayoutReady === true) return false;
+    this.snapshotServiceLayoutReady = true;
+    this.snapshotServiceSchedule(SNAPSHOT_SERVICE_START_DELAY_MS);
+    return true;
+  }
+
+  setupSnapshotService() {
+    this.snapshotServiceActive = true;
+    this.snapshotServiceEpoch = (this.snapshotServiceEpoch || 0) + 1;
+    this.snapshotServiceLayoutReady = false;
+    this.snapshotServiceReport = null;
+    this.snapshotServiceRaw = null;
+    this.snapshotServiceRevision = 0;
+    this.snapshotServiceGeneration = 0;
+    this.snapshotServiceReportGeneration = -1;
+    this.snapshotServiceUnsupported = false;
+    this.snapshotServiceCheckedAt = 0;
+    this.snapshotServiceError = null;
+    this.snapshotServiceFlight = null;
+    this.snapshotServiceQueued = 0;
+    this.snapshotServiceWaiters = [];
+    this.snapshotServiceTimer = null;
+    this.snapshotServiceSubscribers = new Set();
+    if (!(this.snapshotServiceQueues instanceof Map)) this.snapshotServiceQueues = new Map();
+    if (!(this.snapshotServicePrintingIds instanceof Map)) this.snapshotServicePrintingIds = new Map();
+    if (!this.snapshotServiceCanSpawn()) return;
+    try {
+      const vault = this.app && this.app.vault;
+      if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function") {
+        for (const event of ["create", "modify", "delete", "rename"]) {
+          this.registerEvent(vault.on(event, (file, oldPath) => this.snapshotServiceHandleVaultEvent(event, file, oldPath)));
+        }
+      }
+    } catch (_) {
+      // Vault events are optional on partial hosts.
+    }
+    try {
+      if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
+        this.registerDomEvent(window, "focus", () => this.snapshotServiceInvalidate("window-focus"));
+      }
+    } catch (_) {
+      // Focus is best-effort.
+    }
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.onLayoutReady === "function") {
+        workspace.onLayoutReady(() => this.snapshotServiceMarkLayoutReady());
+      } else {
+        this.snapshotServiceMarkLayoutReady();
+      }
+    } catch (_) {
+      this.snapshotServiceMarkLayoutReady();
+    }
+  }
+
+  // Requests already running finish on their own; only the cache stops.
+  teardownSnapshotService() {
+    this.snapshotServiceActive = false;
+    this.snapshotServiceEpoch = (this.snapshotServiceEpoch || 0) + 1;
+    this.snapshotServiceClearTimeout(this.snapshotServiceTimer);
+    this.snapshotServiceTimer = null;
+    this.snapshotServiceResolveWaiters();
+    this.snapshotServiceSubscribers?.clear?.();
+    this.snapshotServiceReport = null;
+    this.snapshotServiceRaw = null;
+    this.snapshotServiceFlight = null;
+    this.snapshotServiceError = null;
+  }
+
+  // `api.snapshots`, namespace v1. Every reader is synchronous, never throws,
+  // and never starts bob; `refresh`, `keep`, `retry`, `preview`, and the prose
+  // writers do.
+  snapshotServiceApi() {
+    const plugin = this;
+    const safe = (read, fallback) => (...args) => {
+      try {
+        return read(...args);
+      } catch (_) {
+        return fallback;
+      }
+    };
+    return Object.freeze({
+      version: 1,
+      available: safe(() => plugin.snapshotServiceAvailable(), false),
+      capabilities: safe(() => plugin.snapshotServiceReport?.capabilities || null, null),
+      state: safe(() => plugin.snapshotServiceState(), null),
+      subject: safe((path) => plugin.snapshotServiceSubject(path), null),
+      reading: safe((path) => plugin.snapshotServiceReading(path), null),
+      albumFor: safe((path) => plugin.snapshotServiceAlbumFor(path), ""),
+      subscribe: safe((fn) => plugin.snapshotServiceSubscribe(fn), () => {}),
+      busy: safe((path) => plugin.snapshotServiceBusy(path), false),
+      printing: safe((path) => plugin.snapshotServicePrinting(path), []),
+      refresh: (reason) => plugin.snapshotServiceRefreshNow(reason || "api"),
+      keep: (note, options) => plugin.snapshotServiceKeep(note, options || {}),
+      retry: (note, versionId, options) => plugin.snapshotServiceRetry(note, versionId, options || {}),
+      preview: (note, options) => plugin.snapshotServicePreview(note, options || {}),
+      // Bob Prose's `api.prose.snapshot*` run here, on `bob prose snapshot`,
+      // with its own bob path and its plan refresh.
+      prose: Object.freeze({
+        version: 1,
+        preview: (path, options) => plugin.snapshotServiceProsePreview(path, options || {}),
+        write: (path, options) => plugin.snapshotServiceProseWrite(path, options || {}),
+      }),
+    });
+  }
+}
+// ---- src/241tnc-plugin-snapshot-service-writes.js ----
+// Shared SnapshotService, writes half. It owns the buffer save, proves the
+// disk holds that text before bob reads it, runs one write at a time per
+// subject, and passes on bob's early `version_kept` line. Work outlives the
+// sheet that started it. A lost result never guesses: history is reread from
+// bob. Moved here from Bob Prose, whose `api.prose.snapshot*` now call it.
+function snapshotServiceSpawnCapture(binary, args, vaultPath, options = {}) {
+  const timeoutMs = Number.isFinite(options.timeout) && options.timeout > 0 ? options.timeout : SNAPSHOT_SERVICE_WRITE_TIMEOUT_MS;
+  let onKept = typeof options.onKept === "function" ? options.onKept : null;
+  return new Promise((resolve) => {
+    let childProcess = options.childProcess || null;
+    if (!childProcess) {
+      try {
+        childProcess = require("child_process");
+      } catch (_) {
+        childProcess = null;
+      }
+    }
+    if (!childProcess || typeof childProcess.spawn !== "function") {
+      resolve({ ok: false, code: "bob-not-found", message: "Running bob needs the desktop app." });
+      return;
+    }
+    let env = {};
+    try {
+      env = { ...(typeof process !== "undefined" ? process.env : {}) };
+    } catch (_) {
+      env = {};
+    }
+    if (vaultPath) env.BOB_DIR = vaultPath;
+    env.NO_COLOR = "1";
+    let child = null;
+    const stdoutChunks = [];
+    let stderr = "";
+    let settled = false;
+    let timer = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    try {
+      child = childProcess.spawn(binary, args, { env, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      finish({ ok: false, code: "spawn-error", message: String((error && error.message) || error) });
+      return;
+    }
+    timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch (_) {}
+      finish({
+        ok: false,
+        code: "timeout",
+        message: `bob timed out after ${Math.round(timeoutMs / 1000)} s.`,
+        kept: snapshotServiceKeptFromStderr(stderr),
+      });
+    }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8"));
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+      const kept = onKept ? snapshotServiceKeptFromStderr(stderr) : null;
+      if (!kept) return;
+      const notify = onKept;
+      onKept = null;
+      try { notify(kept); } catch (_) {}
+    });
+    child.on("error", (error) => {
+      finish({ ok: false, code: "spawn-error", message: String((error && error.message) || error) });
+    });
+    child.on("close", (exitCode) => {
+      if (settled) return;
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const kept = snapshotServiceKeptFromStderr(stderr);
+      const decoded = snapshotServiceDecodeCliJson(stdout, { exitCode, stderr });
+      if (!decoded.ok) {
+        finish({ ...decoded, stderr, kept });
+        return;
+      }
+      finish({ ok: true, json: decoded.json, exitCode, stderr, kept });
+    });
+    try {
+      if (child.stdin && typeof child.stdin.end === "function") child.stdin.end("");
+    } catch (error) {
+      finish({ ok: false, code: "stdin-error", message: String((error && error.message) || error) });
+    }
+  });
+}
+
+// A refusal before bob ran: nothing was kept.
+function snapshotServiceRefusal(code, message) {
+  return snapshotServiceKeepResult({ ok: false, code, message, refused: true });
+}
+
+class BobLedgerToolsSnapshotWritesMixin {
+  snapshotServiceVaultPath() {
+    try {
+      const adapter = this.app && this.app.vault && this.app.vault.adapter;
+      if (adapter && typeof adapter.getBasePath === "function") return adapter.getBasePath() || "";
+      return (adapter && adapter.basePath) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  // A caller may name its own bob (Bob Prose passes its setting).
+  snapshotServiceBob(options = {}) {
+    if (typeof options.binary === "string" && options.binary) return options.binary;
+    try {
+      const resolved = typeof this.apiStatsBobPath === "function" ? this.apiStatsBobPath() : null;
+      if (resolved && typeof resolved.path === "string" && resolved.path) return resolved.path;
+    } catch (_) {}
+    return "bob";
+  }
+
+  // Every open Markdown editor whose note passes `test`.
+  snapshotServiceOpenViews(test) {
+    const views = [];
+    try {
+      const workspace = this.app && this.app.workspace;
+      for (const leaf of workspace?.getLeavesOfType?.("markdown") || []) {
+        const view = leaf && leaf.view;
+        if (view && view.file && view.editor && test(view.file.path) && !views.includes(view)) views.push(view);
+      }
+      const active = workspace?.getActiveViewOfType?.(MarkdownView);
+      if (active && active.file && active.editor && test(active.file.path) && !views.includes(active)) views.push(active);
+    } catch (_) {}
+    return views;
+  }
+
+  snapshotServiceViewFor(path) {
+    return this.snapshotServiceOpenViews((candidate) => candidate === path)[0] || null;
+  }
+
+  // Makes the file hold its editor's text. `saveFirst` saves even when the
+  // disk already matches (Bob Prose's rule); otherwise only a dirty editor is
+  // saved. Returns the exact bytes that bob will read.
+  async snapshotServiceSettle(notePath, view, { saveFirst = true } = {}) {
+    const adapter = this.app && this.app.vault && this.app.vault.adapter;
+    if (!adapter || typeof adapter.readBinary !== "function") {
+      return { ok: false, code: "read-failed", message: "Could not read the saved note. Nothing was kept.", path: notePath };
+    }
+    const bufferText = () => (view && view.editor && typeof view.editor.getValue === "function" ? view.editor.getValue() : null);
+    for (const save of saveFirst ? [true, true] : [false, true, true]) {
+      if (save && view && typeof view.save === "function") {
+        try {
+          await view.save();
+        } catch (_) {
+          return { ok: false, code: "save-failed", message: "Could not save the note. Nothing was kept.", path: notePath };
+        }
+      }
+      let bytes = null;
+      try {
+        bytes = await adapter.readBinary(notePath);
+      } catch (_) {
+        return { ok: false, code: "read-failed", message: "Could not read the saved note. Nothing was kept.", path: notePath };
+      }
+      const text = bufferText();
+      if (text === null || snapshotServiceSameText(bytes, text)) return { ok: true, bytes };
+    }
+    return {
+      ok: false,
+      code: "not-saved",
+      message: "The file on disk isn't the text in the editor. Save the note, then try again. Nothing was kept.",
+      path: notePath,
+    };
+  }
+
+  // Saves the note's open editor and proves the file now holds its text.
+  // Returns the exact file bytes' hash, which bob checks again with `-e`.
+  async snapshotServiceCapture(path, options = {}) {
+    const notePath = snapshotServicePath(path);
+    if (!notePath) return { ok: false, code: "bad-note", message: options.missing || "A note is required." };
+    let view = null;
+    try {
+      view = typeof options.viewFor === "function" ? options.viewFor(notePath) : this.snapshotServiceViewFor(notePath);
+    } catch (_) {
+      view = null;
+    }
+    const settled = await this.snapshotServiceSettle(notePath, view, { saveFirst: true });
+    if (!settled.ok) {
+      const { path: _path, ...failure } = settled;
+      return failure;
+    }
+    const sha256 = snapshotServiceSha256Hex(settled.bytes);
+    if (!sha256) return { ok: false, code: "hash-failed", message: "Could not check the saved note. Nothing was kept." };
+    return { ok: true, sha256 };
+  }
+
+  // Before an album-family keep: save every open editor on `<album>.md` or
+  // under `<album>/` whose text isn't on disk, so an unsaved record edit is
+  // never silently missed. bob reads the whole set twice itself.
+  async snapshotServiceFlushAlbum(albumPath) {
+    const album = snapshotServiceNotePath(albumPath);
+    if (!album) return { ok: false, code: "bad-note", message: "An album is required." };
+    const folder = `${album.replace(/\.md$/i, "")}/`;
+    const views = this.snapshotServiceOpenViews((path) => path === album || String(path || "").startsWith(folder));
+    for (const view of views) {
+      const settled = await this.snapshotServiceSettle(view.file.path, view, { saveFirst: false });
+      if (!settled.ok) {
+        return settled.code === "not-saved"
+          ? { ...settled, message: `${view.file.path} isn't saved: the file on disk isn't the text in the editor. Save it, then try again. Nothing was kept.` }
+          : settled;
+      }
+    }
+    return { ok: true, editors: views.length };
+  }
+
+  // The album note whose history a note's keep belongs to, or "" for a
+  // single-note subject. bob's own answer first, then the album report, then
+  // the note's and its folders' `type`.
+  snapshotServiceAlbumFor(path) {
+    const notePath = snapshotServiceNotePath(path);
+    if (!notePath) return "";
+    const known = snapshotServiceSubjectFor(this.snapshotServiceReadable?.() || null, notePath);
+    if (known) return known.kind === "album" ? known.subject : "";
+    const albums = this.albumReport?.albumsByPath;
+    const isAlbum = (candidate) => {
+      try {
+        if (albums instanceof Map && albums.has(candidate)) return true;
+        const file = this.app?.vault?.getAbstractFileByPath?.(candidate);
+        if (!file) return false;
+        return albumFrontmatterFingerprint(this.app?.metadataCache?.getFileCache?.(file)?.frontmatter).isAlbum === true;
+      } catch (_) {
+        return false;
+      }
+    };
+    if (isAlbum(notePath)) return notePath;
+    const parts = notePath.replace(/\.md$/i, "").split("/");
+    for (let end = parts.length - 1; end > 0; end -= 1) {
+      const candidate = `${parts.slice(0, end).join("/")}.md`;
+      if (isAlbum(candidate)) return candidate;
+    }
+    return "";
+  }
+
+  // One queue and one set of printing marks per subject: an album's track
+  // pages and records share the album's.
+  snapshotServiceSubjectKey(path) {
+    const notePath = snapshotServiceNotePath(path);
+    if (!notePath) return "";
+    const album = this.snapshotServiceAlbumFor(notePath);
+    if (album) return album;
+    return this.snapshotServiceSubject?.(notePath)?.subject || notePath;
+  }
+
+  snapshotServiceRunSerialized(key, runner) {
+    if (!(this.snapshotServiceQueues instanceof Map)) this.snapshotServiceQueues = new Map();
+    const queues = this.snapshotServiceQueues;
+    const previous = queues.get(key) || Promise.resolve();
+    const current = previous.then(() => runner());
+    const settled = current.catch(() => {}).then(() => {
+      if (queues.get(key) === settled) queues.delete(key);
+    });
+    queues.set(key, settled);
+    return current;
+  }
+
+  snapshotServiceBusy(path) {
+    const key = snapshotServicePath(path);
+    const queues = this.snapshotServiceQueues;
+    if (!key || !(queues instanceof Map) || !queues.size) return false;
+    return queues.has(key) || queues.has(this.snapshotServiceSubjectKey(key));
+  }
+
+  // The versions whose reading copy is being made right now, by id.
+  snapshotServicePrinting(path) {
+    const key = snapshotServicePath(path);
+    const marks = this.snapshotServicePrintingIds;
+    if (!key || !(marks instanceof Map) || !marks.size) return [];
+    const ids = new Set([...(marks.get(key)?.keys() || [])]);
+    const subject = this.snapshotServiceSubjectKey(key);
+    if (subject && subject !== key) for (const id of marks.get(subject)?.keys() || []) ids.add(id);
+    return [...ids];
+  }
+
+  // Marks one version as printing and returns its release. A later print of the
+  // same version takes the mark over, so an old release can't clear it.
+  snapshotServiceHoldPrinting(key, versionId, notify = null) {
+    if (!(this.snapshotServicePrintingIds instanceof Map)) this.snapshotServicePrintingIds = new Map();
+    const marks = this.snapshotServicePrintingIds;
+    const ids = marks.get(key) || new Map();
+    const token = {};
+    ids.set(versionId, token);
+    marks.set(key, ids);
+    this.snapshotServicePrintingChanged(key, notify);
+    return () => {
+      if (ids.get(versionId) !== token) return;
+      ids.delete(versionId);
+      if (!ids.size && marks.get(key) === ids) marks.delete(key);
+      this.snapshotServicePrintingChanged(key, notify);
+    };
+  }
+
+  snapshotServicePrintingChanged(key, notify) {
+    if (typeof notify === "function") {
+      try { notify(key); } catch (_) {}
+    }
+    this.snapshotServiceNotify?.("printing");
+  }
+
+  // Null when this bob can keep every eligible kind, else the refusal.
+  async snapshotServiceGate() {
+    if (this.snapshotServiceActive !== true) return snapshotServiceRefusal("unloaded", "Bob Ledger Tools has unloaded.");
+    if (!this.snapshotServiceCanSpawn()) return snapshotServiceRefusal("desktop-only", "Snapshots need the desktop app.");
+    if (this.snapshotServiceAvailable() === null) await this.snapshotServiceEnsure();
+    const available = this.snapshotServiceAvailable();
+    if (available === true) return null;
+    // bob never answered (missing, timed out): say so, not "too old".
+    const error = available === null ? this.snapshotServiceError : null;
+    if (error) return snapshotServiceRefusal(error.code, error.message);
+    return snapshotServiceRefusal("unsupported", "Snapshots of every note need a newer bob.");
+  }
+
+  // Saves what bob is about to read: every dirty album editor, or the note's
+  // own editor with its hash for `-e`.
+  async snapshotServicePrepare(notePath, album) {
+    if (album) {
+      const flushed = await this.snapshotServiceFlushAlbum(album);
+      return flushed.ok ? { ok: true, expect: "" } : flushed;
+    }
+    const captured = await this.snapshotServiceCapture(notePath);
+    return captured.ok ? { ok: true, expect: captured.sha256 } : captured;
+  }
+
+  // Keeps NOTE's subject and, unless `markdownOnly`, prints NOTE's reading
+  // copy: `bob snapshots keep NOTE -w -f json`. Resolves with a typed
+  // result. `onKept` gets bob's early `version_kept` line while the PDF prints.
+  // With `snapshotId` it prints that kept version and reads nothing.
+  snapshotServiceKeep(note, options = {}) {
+    const notePath = snapshotServiceNotePath(note);
+    if (!notePath) return Promise.resolve(snapshotServiceRefusal("bad-note", "A note is required."));
+    const snapshotId = typeof options.snapshotId === "string" ? options.snapshotId.trim() : "";
+    const label = snapshotId ? { ok: true, label: "" } : snapshotServiceLabelValid(options.label);
+    if (!label.ok) return Promise.resolve(snapshotServiceRefusal(label.code, label.message));
+    const markdownOnly = options.markdownOnly === true;
+    const onKept = typeof options.onKept === "function" ? options.onKept : null;
+    return (async () => {
+      const refused = await this.snapshotServiceGate();
+      if (refused) return refused;
+      const album = this.snapshotServiceAlbumFor(notePath);
+      const key = album || this.snapshotServiceSubjectKey(notePath);
+      return this.snapshotServiceRunSerialized(key, async () => {
+        let expect = "";
+        if (!snapshotId) {
+          const prepared = await this.snapshotServicePrepare(notePath, album);
+          if (!prepared.ok) return snapshotServiceRefusal(prepared.code, prepared.message);
+          expect = prepared.expect;
+        }
+        let release = snapshotId && !markdownOnly ? this.snapshotServiceHoldPrinting(key, snapshotId) : null;
+        const args = snapshotServiceKeepArgs(notePath, {
+          write: true,
+          label: label.label,
+          markdownOnly,
+          parent: options.parent,
+          expect,
+          snapshotId,
+          again: options.again === true,
+          closed: options.closed === true,
+          showHidden: options.showHidden === true,
+        });
+        const result = await snapshotServiceSpawnCapture(this.snapshotServiceBob(options), args, this.snapshotServiceVaultPath(), {
+          timeout: SNAPSHOT_SERVICE_WRITE_TIMEOUT_MS,
+          childProcess: options.childProcess,
+          onKept: (kept) => {
+            if (!markdownOnly && typeof kept.id === "string" && kept.id) {
+              release = this.snapshotServiceHoldPrinting(snapshotServiceNotePath(kept.subject) || key, kept.id);
+            }
+            void this.snapshotServiceRefreshNow("keep");
+            if (onKept) onKept(kept);
+          },
+        });
+        // A version reads as printing until bob's own history says otherwise.
+        void this.snapshotServiceRefreshNow("keep").then(() => { if (release) release(); });
+        return snapshotServiceKeepResult(result);
+      });
+    })();
+  }
+
+  // Prints a version that is already kept: `-s VERSION`. Nothing is read.
+  snapshotServiceRetry(note, versionId, options = {}) {
+    const id = typeof versionId === "string" ? versionId.trim() : "";
+    if (!id) return Promise.resolve(snapshotServiceRefusal("snapshot-not-found", "Name the version to print."));
+    return this.snapshotServiceKeep(note, { ...options, snapshotId: id, markdownOnly: false, label: "" });
+  }
+
+  // What a keep would do now. Saves first, writes nothing, and doesn't wait
+  // for a running keep.
+  async snapshotServicePreview(note, options = {}) {
+    const notePath = snapshotServiceNotePath(note);
+    if (!notePath) return snapshotServiceRefusal("bad-note", "A note is required.");
+    const label = snapshotServiceLabelValid(options.label);
+    if (!label.ok) return snapshotServiceRefusal(label.code, label.message);
+    const refused = await this.snapshotServiceGate();
+    if (refused) return refused;
+    const prepared = await this.snapshotServicePrepare(notePath, this.snapshotServiceAlbumFor(notePath));
+    if (!prepared.ok) return snapshotServiceRefusal(prepared.code, prepared.message);
+    const args = snapshotServiceKeepArgs(notePath, {
+      label: label.label,
+      markdownOnly: options.markdownOnly === true,
+      parent: options.parent,
+      again: options.again === true,
+      closed: options.closed === true,
+      showHidden: options.showHidden === true,
+    });
+    const result = await snapshotServiceSpawnCapture(this.snapshotServiceBob(options), args, this.snapshotServiceVaultPath(), {
+      timeout: SNAPSHOT_SERVICE_PREVIEW_TIMEOUT_MS,
+      childProcess: options.childProcess,
+    });
+    return snapshotServiceKeepResult(result, { preview: true });
+  }
+
+  // Bob Prose's preview: `bob prose snapshot NOTE -f json`, unchanged.
+  async snapshotServiceProsePreview(path, options = {}) {
+    const notePath = snapshotServicePath(path);
+    if (!notePath) return { ok: false, code: "bad-note", message: "A prose note is required." };
+    const label = snapshotServiceLabelValid(options.label);
+    if (!label.ok) return label;
+    const captured = await this.snapshotServiceCapture(notePath, { missing: "A prose note is required.", viewFor: options.viewFor });
+    if (!captured.ok) return captured;
+    const args = snapshotServiceProsePreviewArgs(notePath, {
+      label: label.label,
+      markdownOnly: options.markdownOnly === true,
+      parent: options.parent,
+    });
+    return snapshotServiceSpawnCapture(this.snapshotServiceBob(options), args, this.snapshotServiceVaultPath(), {
+      timeout: SNAPSHOT_SERVICE_PREVIEW_TIMEOUT_MS,
+      childProcess: options.childProcess,
+    });
+  }
+
+  // Bob Prose's write: `bob prose snapshot NOTE -w -f json`, unchanged.
+  // `refresh(path)` rereads Bob Prose's plan; `notify(path)` repaints its
+  // subscribers when a reading copy starts or stops printing.
+  snapshotServiceProseWrite(path, options = {}) {
+    const notePath = snapshotServicePath(path);
+    if (!notePath) return Promise.resolve({ ok: false, code: "bad-note", message: "A prose note is required." });
+    const label = snapshotServiceLabelValid(options.label);
+    if (!label.ok) return Promise.resolve(label);
+    const snapshotId = typeof options.snapshotId === "string" ? options.snapshotId.trim() : "";
+    const markdownOnly = options.markdownOnly === true;
+    const onKept = typeof options.onKept === "function" ? options.onKept : null;
+    const notify = typeof options.notify === "function" ? options.notify : null;
+    const refresh = () => {
+      try {
+        return typeof options.refresh === "function" ? options.refresh(notePath) : null;
+      } catch (_) {
+        return null;
+      }
+    };
+    return this.snapshotServiceRunSerialized(notePath, async () => {
+      let expect = "";
+      if (!snapshotId) {
+        const captured = await this.snapshotServiceCapture(notePath, { missing: "A prose note is required.", viewFor: options.viewFor });
+        if (!captured.ok) return captured;
+        expect = captured.sha256;
+      }
+      let release = snapshotId ? this.snapshotServiceHoldPrinting(notePath, snapshotId, notify) : null;
+      const args = snapshotServiceProseWriteArgs(notePath, {
+        label: snapshotId ? "" : label.label,
+        markdownOnly,
+        parent: options.parent,
+        expect,
+        snapshotId,
+        again: options.again === true,
+      });
+      const result = await snapshotServiceSpawnCapture(this.snapshotServiceBob(options), args, this.snapshotServiceVaultPath(), {
+        timeout: SNAPSHOT_SERVICE_WRITE_TIMEOUT_MS,
+        childProcess: options.childProcess,
+        onKept: (kept) => {
+          if (!markdownOnly && typeof kept.id === "string" && kept.id) {
+            release = this.snapshotServiceHoldPrinting(notePath, kept.id, notify);
+            void refresh();
+          }
+          this.snapshotServiceInvalidate?.("prose-keep");
+          if (onKept) onKept(kept);
+        },
+      });
+      // The version still reads as printing until bob's own history says otherwise.
+      void Promise.resolve(refresh()).catch(() => null).then(() => { if (release) release(); });
+      this.snapshotServiceInvalidate?.("prose-keep");
+      return result;
+    });
   }
 }
 // ---- src/241to-plugin-cabinet-snapshots-model.js ----
@@ -277999,6 +279349,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsStrandedFoldsMixin,
   BobLedgerToolsBeatsSheetMixin,
   BobLedgerToolsAlignSheetMixin,
+  BobLedgerToolsSnapshotServiceMixin,
+  BobLedgerToolsSnapshotWritesMixin,
   BobLedgerToolsSnapshotSheetMixin,
   BobLedgerToolsRecordCardMixin,
   BobLedgerToolsSubscriptionSurfacesMixin,
@@ -284198,6 +285550,45 @@ try {
       schemaProseModel,
       AlignSheetModal,
       BobLedgerToolsAlignSheetMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-snapshot-service.js ----
+// Public and test-facing exports for the shared SnapshotService.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      SNAPSHOT_SERVICE_READ_CAPABILITY,
+      SNAPSHOT_SERVICE_WRITE_CAPABILITY,
+      SNAPSHOT_SERVICE_START_DELAY_MS,
+      SNAPSHOT_SERVICE_REFRESH_DELAY_MS,
+      SNAPSHOT_SERVICE_SOURCE_DELAY_MS,
+      SNAPSHOT_SERVICE_UNSUPPORTED_RETRY_MS,
+      snapshotServicePath,
+      snapshotServiceNotePath,
+      snapshotServiceRoute,
+      snapshotServiceIsReferencePath,
+      snapshotServiceCleanLabel,
+      snapshotServiceLabelValid,
+      snapshotServiceProsePreviewArgs,
+      snapshotServiceProseWriteArgs,
+      snapshotServiceKeepArgs,
+      snapshotServiceListArgs,
+      snapshotServiceDecodeCliJson,
+      snapshotServiceKeptFromStderr,
+      snapshotServiceSha256Hex,
+      snapshotServiceSameText,
+      snapshotServiceKeepResult,
+      snapshotServiceDecodeSubject,
+      snapshotServiceDecodeList,
+      snapshotServiceSupported,
+      snapshotServiceIndex,
+      snapshotServiceSubjectFor,
+      snapshotServiceReadingFor,
+      snapshotServiceSpawnCapture,
+      snapshotServiceRefusal,
+      BobLedgerToolsSnapshotServiceMixin,
+      BobLedgerToolsSnapshotWritesMixin,
     });
   }
 } catch (_) {}

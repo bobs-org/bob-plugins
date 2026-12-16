@@ -103,6 +103,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsStrandedFoldsMixin,
   BobLedgerToolsBeatsSheetMixin,
   BobLedgerToolsAlignSheetMixin,
+  BobLedgerToolsSnapshotServiceMixin,
+  BobLedgerToolsSnapshotWritesMixin,
   BobLedgerToolsSnapshotSheetMixin,
   BobLedgerToolsRecordCardMixin,
   BobLedgerToolsSubscriptionSurfacesMixin,

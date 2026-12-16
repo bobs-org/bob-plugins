@@ -73,7 +73,8 @@ and only filters and rounds these values. Bob Prose triggers workspace event
 `bob-articles:prose-api-changed` after installing or removing the API; its
 namespace remains version 1. The additive `snapshot*` methods that keep and
 print versions are in
-[Prose snapshot service](https://bobs-org.github.io/reference/plugins/bob-articles/#prose-snapshot-service).
+[Prose snapshot service](https://bobs-org.github.io/reference/plugins/bob-articles/#prose-snapshot-service);
+they run through Bob Ledger Tools' [`snapshots`](#snapshots-v1) service.
 
 ## Bob Ledger Tools
 
@@ -131,6 +132,7 @@ now Notice, with the destination-name segment omitted.
 | `bankWalk` | 1 | Serve the read-only bank-row walk snapshot, the shared step/day planners, cursor locate, live-buffer identity resolution, the session anchor, and the Category-card busy flag behind `]b` / `[b` and `]B` / `[B`. |
 | `periodNotes` | 2 | Open or create a canonical period note through `bob periods ensure`; v2 refuses pre-adoption past targets unless `allowPreAdoption`. |
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
+| `snapshots` | 1 | Serve the cached `bob snapshots list` history of every note, keep and print versions through `bob snapshots keep`, and run Bob Prose's `bob prose snapshot` writes: [`snapshots` v1](#snapshots-v1). |
 
 `api.gapNotes` (namespace version 2) never throws. `open({ offer } |
 { date, pin })` resolves `{ ok }`; `offerForLine(line)` resolves
@@ -144,6 +146,63 @@ write twin-guarded, and call `api.logs.noteUsed("gap", text)`.
 ### `taskSettle` v1
 
 See [Task settle v1](task-settle.md).
+
+### `snapshots` v1
+
+`snapshots` is the shared SnapshotService behind every note's kept versions
+(bob-cli `docs/snapshots.md`). One cached background
+`bob snapshots list -f json` serves every reader. It is read after layout, and
+again after a keep, on window focus, when a reference under `ref/` is created
+or a reading copy's reference changes, and, after two quiet seconds, when a
+file of a subject with history changes. A refresh keeps the last list on
+screen, marked `stale`.
+
+Readers are synchronous, never throw, and never start bob, so a card can call
+them while painting:
+
+| Member | Result |
+| --- | --- |
+| `available()` | `true` when bob lists both `snapshots_v1` and `snapshot_write_v1`; `false` on an older bob or mobile; `null` until bob has answered. |
+| `state()` | Frozen `{ report, revision, available, stale, refreshing, unsupported, error, generation }`. `revision` changes only when the list does. |
+| `subject(path)` | The subject whose history covers a note: the note, or the album whose folder holds a track page or record. `null` without history. |
+| `reading(path)` | `{ subject, version, reading }` for a reading copy's reference note, or `null`. |
+| `albumFor(path)` | The album note a keep of this note belongs to, or `""`. |
+| `busy(path)`, `printing(path)` | Whether a write is running or queued for the note's subject, and the version ids whose reading copies are printing now. |
+| `subscribe(fn)` | Calls `fn(state, reason)` when the list changes (`report`) or a print starts or stops (`printing`). Returns an unsubscribe function. |
+
+A subject has `subject`, `route`, `kind`, `created`, `versions` (oldest first,
+each with `id`, `ordinal`, `captured`, `label`, `mode`, `text`, `store`,
+`measure`, `members`, `readings`, `pending`, `reference`, and `recovered`),
+`latest`, and `live` (`changed`, `measureDelta`, `members`, and `targets` by
+route, each `{ changed, unchangedSince }`), or `live: null`. bob's malformed
+subject rows are dropped one by one.
+
+Writers run bob on the desktop app only and resolve a frozen typed result:
+`{ ok, state, code, message, kind, exitCode, json, kept, subject, target,
+version, reading, readingState, sync, warnings, disclosure }`. `state` is
+`kept`, `unchanged`, `previewed`, `refused` (nothing kept), or `failed` (no
+answer). `ok: true` means bob answered with a version; check `readingState`
+for the reading copy. A lost answer after bob announced the version keeps
+`kept` and names its subject.
+
+| Member | Runs |
+| --- | --- |
+| `keep(note, options)` | `bob snapshots keep NOTE -w -f json`. `options`: `label`, `markdownOnly`, `parent`, `again`, `closed` (`-C`), `showHidden` (`-U`), and `onKept(event)`, called with bob's `version_kept` line as soon as the version is verified. |
+| `retry(note, versionId, options)` | The same with `-s VERSION`: prints a kept version and reads nothing. |
+| `preview(note, options)` | `bob snapshots keep NOTE -f json`: what a keep would do now. It doesn't wait for a running keep. |
+| `refresh(reason)` | Reads the list now, after any read already running, and resolves with the state. |
+| `prose.preview`, `prose.write` | Bob Prose's `bob prose snapshot` preview and write, with its contract unchanged. Bob Prose passes its bob path, plan refresh, and repaint. |
+
+Before a single-note keep or preview, the service saves the note's open editor
+and reads the file back; a write passes its SHA-256 in `-e`. Before an
+album-family keep, it saves every open editor on `<album>.md` or under
+`<album>/` whose text isn't on disk yet. A file that won't save refuses with
+`not-saved` and bob never runs. Writes run one at a time per subject, so an
+album's track pages and records share the album's queue. A printing version
+stays marked until the reread list shows its copy. Without both capabilities
+every writer refuses with `unsupported`, and an older bob is asked again at
+most every ten minutes. When bob can't be run at all, the refusal names that
+failure instead, such as `bob-not-found` or `timeout`.
 
 `logs.fetch({ force? })` resolves `{ status, catalog, fetchedAt }`, where
 `status` is `ok`, `stale`, `unavailable`, `unsupported`, or `error`. A cached

@@ -1,0 +1,473 @@
+{
+  "reports": {
+    "list-empty": {
+      "schema_version": 1,
+      "command": "snapshots.list",
+      "capabilities": [
+        "snapshots_v1",
+        "snapshot_write_v1",
+        "snapshot_diff_v1"
+      ],
+      "subjects": []
+    },
+    "list": {
+      "schema_version": 1,
+      "command": "snapshots.list",
+      "capabilities": [
+        "snapshots_v1",
+        "snapshot_write_v1",
+        "snapshot_diff_v1"
+      ],
+      "subjects": [
+        {
+          "subject": "eat.md",
+          "kind": "album",
+          "created": "2026-10-02T08:11-0400",
+          "versions": [
+            {
+              "id": "2026-12-15_0904--466262371111",
+              "ordinal": 1,
+              "captured": "2026-12-15T09:04:00-0500",
+              "mode": "markdown_only",
+              "text": "kept",
+              "store": "notes",
+              "measure": {
+                "unit": "records",
+                "value": 3
+              },
+              "readings": [
+                {
+                  "path": "ref/notes/eat_what.md",
+                  "target": "eat/tracks/section/what",
+                  "options": [],
+                  "status": "read"
+                }
+              ]
+            }
+          ],
+          "live": {
+            "changed": true,
+            "measure_delta": 0,
+            "members": {
+              "added": 0,
+              "edited": 1,
+              "removed": 0,
+              "moved": 0
+            },
+            "targets": {
+              "eat": {
+                "changed": true
+              },
+              "eat/tracks/section/what": {
+                "changed": false,
+                "unchanged_since": "2026-12-15_0904--466262371111"
+              }
+            }
+          }
+        },
+        {
+          "subject": "notes/host.md",
+          "kind": "note",
+          "created": "2026-12-01T09:00",
+          "versions": [
+            {
+              "id": "ref:ref/notes/host_old.md",
+              "ordinal": 1,
+              "captured": "2026-12-10T10:00:00-05:00",
+              "text": "not_kept",
+              "readings": [
+                {
+                  "path": "ref/notes/host_old.md",
+                  "target": "notes/host",
+                  "options": [],
+                  "status": "abandoned"
+                }
+              ],
+              "reference": "ref/notes/host_old.md"
+            },
+            {
+              "id": "2026-12-15_0902--0321bfe9c1fc",
+              "ordinal": 2,
+              "captured": "2026-12-15T09:02:00-0500",
+              "label": "first cut",
+              "mode": "markdown_only",
+              "text": "kept",
+              "store": "notes",
+              "measure": {
+                "unit": "words",
+                "value": 10
+              },
+              "readings": []
+            }
+          ],
+          "live": {
+            "changed": false,
+            "measure_delta": 0,
+            "targets": {
+              "notes/host": {
+                "changed": false,
+                "unchanged_since": "2026-12-15_0902--0321bfe9c1fc"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "list-track": {
+      "schema_version": 1,
+      "command": "snapshots.list",
+      "capabilities": [
+        "snapshots_v1",
+        "snapshot_write_v1",
+        "snapshot_diff_v1"
+      ],
+      "note": "eat/tracks/section/what.md",
+      "target": "eat/tracks/section/what",
+      "subjects": [
+        {
+          "subject": "eat.md",
+          "kind": "album",
+          "created": "2026-10-02T08:11-0400",
+          "versions": [
+            {
+              "id": "2026-12-15_0904--466262371111",
+              "ordinal": 1,
+              "captured": "2026-12-15T09:04:00-0500",
+              "mode": "markdown_only",
+              "text": "kept",
+              "store": "notes",
+              "measure": {
+                "unit": "records",
+                "value": 3
+              },
+              "readings": [
+                {
+                  "path": "ref/notes/eat_what.md",
+                  "target": "eat/tracks/section/what",
+                  "options": [],
+                  "status": "read"
+                }
+              ]
+            }
+          ],
+          "live": {
+            "changed": true,
+            "measure_delta": 0,
+            "members": {
+              "added": 0,
+              "edited": 1,
+              "removed": 0,
+              "moved": 0
+            },
+            "targets": {
+              "eat": {
+                "changed": true
+              },
+              "eat/tracks/section/what": {
+                "changed": false,
+                "unchanged_since": "2026-12-15_0904--466262371111"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "preview-first": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": false,
+      "note": "notes/host.md",
+      "subject": "notes/host.md",
+      "target": "notes/host",
+      "kind": "note",
+      "version": {
+        "id": null,
+        "ordinal": 1,
+        "created": false,
+        "unchanged": false,
+        "captured": null,
+        "sha256": "0321bfe9c1fc13be474c6355167563a1302f232ad79e28ce6bb860bf675bb33c",
+        "digest_scheme": "sha256",
+        "store": "notes",
+        "mode": "reading",
+        "measure": {
+          "unit": "words",
+          "value": 10
+        },
+        "label": null,
+        "previous": null
+      },
+      "reading": {
+        "state": "would_file",
+        "target": "notes/host",
+        "options": [],
+        "ref": null,
+        "task": {
+          "block_id": null,
+          "note": "Area.md"
+        },
+        "error": null
+      },
+      "disclosure": "Keeps the exact text, including #hide notes and closed tasks the PDF omits; kept text syncs with the vault.",
+      "sync": "none",
+      "warnings": [],
+      "error": null
+    },
+    "keep-note": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": true,
+      "note": "notes/host.md",
+      "subject": "notes/host.md",
+      "target": "notes/host",
+      "kind": "note",
+      "version": {
+        "id": "2026-12-15_0902--0321bfe9c1fc",
+        "ordinal": 1,
+        "created": true,
+        "unchanged": false,
+        "captured": "2026-12-15T09:02:00-0500",
+        "sha256": "0321bfe9c1fc13be474c6355167563a1302f232ad79e28ce6bb860bf675bb33c",
+        "digest_scheme": "sha256",
+        "store": "notes",
+        "mode": "markdown_only",
+        "measure": {
+          "unit": "words",
+          "value": 10
+        },
+        "label": "first cut",
+        "previous": null
+      },
+      "reading": {
+        "state": "skipped",
+        "target": "notes/host",
+        "options": [],
+        "ref": null,
+        "task": null,
+        "error": null
+      },
+      "disclosure": "Keeps the exact text, including #hide notes and closed tasks the PDF omits; kept text syncs with the vault.",
+      "sync": "committed",
+      "warnings": [],
+      "error": null
+    },
+    "keep-note-unchanged": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": false,
+      "note": "notes/host.md",
+      "subject": "notes/host.md",
+      "target": "notes/host",
+      "kind": "note",
+      "version": {
+        "id": "2026-12-15_0902--0321bfe9c1fc",
+        "ordinal": 1,
+        "created": false,
+        "unchanged": true,
+        "captured": "2026-12-15T09:02:00-0500",
+        "sha256": "0321bfe9c1fc13be474c6355167563a1302f232ad79e28ce6bb860bf675bb33c",
+        "digest_scheme": "sha256",
+        "store": "notes",
+        "mode": "markdown_only",
+        "measure": {
+          "unit": "words",
+          "value": 10
+        },
+        "label": "first cut",
+        "previous": null
+      },
+      "reading": {
+        "state": "skipped",
+        "target": "notes/host",
+        "options": [],
+        "ref": null,
+        "task": null,
+        "error": null
+      },
+      "sync": "none",
+      "warnings": [],
+      "error": null
+    },
+    "preview-unchanged": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": false,
+      "note": "notes/host.md",
+      "subject": "notes/host.md",
+      "target": "notes/host",
+      "kind": "note",
+      "version": {
+        "id": "2026-12-15_0902--0321bfe9c1fc",
+        "ordinal": 1,
+        "created": false,
+        "unchanged": true,
+        "captured": "2026-12-15T09:02:00-0500",
+        "sha256": "0321bfe9c1fc13be474c6355167563a1302f232ad79e28ce6bb860bf675bb33c",
+        "digest_scheme": "sha256",
+        "store": "notes",
+        "mode": "markdown_only",
+        "measure": {
+          "unit": "words",
+          "value": 10
+        },
+        "label": "first cut",
+        "previous": null
+      },
+      "reading": {
+        "state": "would_file",
+        "target": "notes/host",
+        "options": [],
+        "ref": null,
+        "task": {
+          "block_id": null,
+          "note": "Area.md"
+        },
+        "error": null
+      },
+      "sync": "none",
+      "warnings": [],
+      "error": null
+    },
+    "keep-album": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": true,
+      "note": "eat/tracks/section/what.md",
+      "subject": "eat.md",
+      "target": "eat/tracks/section/what",
+      "kind": "album",
+      "version": {
+        "id": "2026-12-15_0904--466262371111",
+        "ordinal": 1,
+        "created": true,
+        "unchanged": false,
+        "captured": "2026-12-15T09:04:00-0500",
+        "sha256": "4662623711119129188d086405efd85ae22f1ddac78aa94f9386b464fcf52c94",
+        "digest_scheme": "bob-album-edition-v1",
+        "store": "notes",
+        "mode": "markdown_only",
+        "measure": {
+          "unit": "records",
+          "value": 3
+        },
+        "label": null,
+        "previous": null
+      },
+      "reading": {
+        "state": "skipped",
+        "target": "eat/tracks/section/what",
+        "options": [],
+        "ref": null,
+        "task": null,
+        "error": null
+      },
+      "disclosure": "Keeps the exact text, including #hide notes and closed tasks the PDF omits; kept text syncs with the vault.",
+      "sync": "committed",
+      "warnings": [],
+      "error": null
+    },
+    "preview-album": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": false,
+      "note": "eat/tracks/section/what.md",
+      "subject": "eat.md",
+      "target": "eat/tracks/section/what",
+      "kind": "album",
+      "version": {
+        "id": null,
+        "ordinal": 2,
+        "created": false,
+        "unchanged": false,
+        "captured": null,
+        "sha256": "07492633fc0860a78bbb8c679ac28c9ad35d127432a8180a1df8a52a36656f3b",
+        "digest_scheme": "bob-album-edition-v1",
+        "store": "notes",
+        "mode": "reading",
+        "measure": {
+          "unit": "records",
+          "value": 3,
+          "delta": 0
+        },
+        "members": {
+          "added": 0,
+          "edited": 1,
+          "removed": 0,
+          "moved": 0
+        },
+        "label": null,
+        "previous": {
+          "id": "2026-12-15_0904--466262371111",
+          "ordinal": 1,
+          "captured": "2026-12-15T09:04:00-0500"
+        }
+      },
+      "reading": {
+        "state": "would_file",
+        "target": "eat/tracks/section/what",
+        "options": [],
+        "ref": null,
+        "task": {
+          "block_id": null,
+          "note": "Area.md"
+        },
+        "error": null
+      },
+      "sync": "none",
+      "warnings": [],
+      "error": null
+    },
+    "refused-ref": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": false,
+      "note": null,
+      "subject": null,
+      "target": null,
+      "kind": null,
+      "version": null,
+      "reading": null,
+      "sync": "none",
+      "warnings": [],
+      "error": {
+        "code": "not-eligible",
+        "message": "ref/notes/old.md is a reference note. Reference notes are already reading copies; snapshot the note it was printed from.",
+        "kind": "reference"
+      }
+    },
+    "refused-expect": {
+      "schema_version": 1,
+      "command": "snapshots.keep",
+      "written": false,
+      "note": "notes/host.md",
+      "subject": "notes/host.md",
+      "target": "notes/host",
+      "kind": "note",
+      "version": null,
+      "reading": null,
+      "sync": "none",
+      "warnings": [],
+      "error": {
+        "code": "stale-text",
+        "message": "notes/host.md on disk isn't the expected text (it is 0321bfe9c1fc, expected 000000000000); save the note and try again"
+      }
+    }
+  },
+  "stderr": {
+    "keep-note": "{\"event\":\"version_kept\",\"id\":\"2026-12-15_0902--0321bfe9c1fc\",\"ordinal\":1,\"subject\":\"notes/host.md\",\"target\":\"notes/host\"}\n",
+    "keep-album": "{\"event\":\"version_kept\",\"id\":\"2026-12-15_0904--466262371111\",\"ordinal\":1,\"subject\":\"eat.md\",\"target\":\"eat/tracks/section/what\"}\n"
+  },
+  "exit": {
+    "list-empty": 0,
+    "list": 0,
+    "list-track": 0,
+    "preview-first": 0,
+    "keep-note": 0,
+    "keep-note-unchanged": 0,
+    "preview-unchanged": 0,
+    "keep-album": 0,
+    "preview-album": 0,
+    "refused-ref": 2,
+    "refused-expect": 2
+  }
+}

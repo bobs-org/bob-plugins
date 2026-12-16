@@ -1,8 +1,10 @@
 "use strict";
 
-// Bob Prose's snapshot service against real `bob prose snapshot -f json`
-// reports. scripts/fixtures/prose-snapshots/reports.json was captured from bob
-// 0.9.0 (`prose_snapshot_write_v1`) over a scratch vault.
+// Bob Prose's snapshot API against real `bob prose snapshot -f json` reports.
+// The work runs in Bob Ledger Tools' shared SnapshotService, so each test
+// wires a real Bob Prose plugin to a real Ledger Tools service.
+// scripts/fixtures/prose-snapshots/reports.json was captured from bob 0.9.0
+// (`prose_snapshot_write_v1`) over a scratch vault.
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
@@ -22,12 +24,15 @@ Module._load = function loadWithStubs(request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 let ArticlesPlugin;
+let LedgerToolsPlugin;
 try {
   ArticlesPlugin = require("../plugins/bob-articles/main.js");
+  LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
 } finally {
   Module._load = originalLoad;
 }
 const { helpers: H } = ArticlesPlugin;
+const { helpers: L } = LedgerToolsPlugin;
 const { reports, plan } = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "prose-snapshots", "reports.json"), "utf8"));
 
 const NOTE = "post.md";
@@ -58,6 +63,17 @@ function fakeBob() {
   };
 }
 
+// Ledger Tools' service on the same vault. Its background list never runs:
+// the timers are held and no list is ever spawned here.
+function makeService(app) {
+  const ledger = Object.create(LedgerToolsPlugin.prototype);
+  ledger.app = app;
+  ledger.snapshotServiceTimers = { setTimeout: () => 1, clearTimeout: () => {} };
+  ledger.snapshotServiceExecFile = () => { throw new Error("no list in prose tests"); };
+  ledger.setupSnapshotService();
+  return ledger;
+}
+
 // The note as the editor holds it, and as the disk holds it.
 function makePlugin({ text = "Hello.\n", disk = null, onSave = null } = {}) {
   const state = { text, disk: disk === null ? text : disk, saves: 0, refreshes: [], notified: [] };
@@ -67,6 +83,8 @@ function makePlugin({ text = "Hello.\n", disk = null, onSave = null } = {}) {
     getBasePath: () => "/vault",
     readBinary: async () => Uint8Array.from(Buffer.from(state.disk, "utf8")).buffer,
   } } };
+  const ledger = makeService(plugin.app);
+  plugin.app.plugins = { plugins: { "bob-ledger-tools": { api: { snapshots: ledger.snapshotServiceApi() } } } };
   const view = {
     file: { path: NOTE },
     editor: { getValue: () => state.text },
@@ -76,40 +94,40 @@ function makePlugin({ text = "Hello.\n", disk = null, onSave = null } = {}) {
   plugin.articleRefreshOutlineFromBuffer = async (target) => { state.refreshes.push(target); };
   plugin.articleSetupProseApi();
   plugin.api.prose.subscribe((target) => state.notified.push(target));
-  return { plugin, state, api: plugin.api.prose };
+  return { plugin, ledger, state, api: plugin.api.prose };
 }
 
 test("snapshot labels accept one line and refuse breaks or long text", () => {
-  assert.equal(H.proseSnapshotCleanLabel("  Before the rewrite  "), "Before the rewrite");
-  assert.equal(H.proseSnapshotCleanLabel(null), "");
-  assert.equal(H.proseSnapshotCleanLabel("a\nb"), null);
-  assert.equal(H.proseSnapshotLabelValid("").ok, true);
-  assert.equal(H.proseSnapshotLabelValid("x".repeat(141)).ok, false);
+  assert.equal(L.snapshotServiceCleanLabel("  Before the rewrite  "), "Before the rewrite");
+  assert.equal(L.snapshotServiceCleanLabel(null), "");
+  assert.equal(L.snapshotServiceCleanLabel("a\nb"), null);
+  assert.equal(L.snapshotServiceLabelValid("").ok, true);
+  assert.equal(L.snapshotServiceLabelValid("x".repeat(141)).ok, false);
 });
 
 test("preview and write args carry label, parent, markdown-only, expect, retry", () => {
-  assert.deepEqual(H.proseSnapshotPreviewArgs("post.md", {}), ["prose", "snapshot", "post.md", "-f", "json"]);
+  assert.deepEqual(L.snapshotServiceProsePreviewArgs("post.md", {}), ["prose", "snapshot", "post.md", "-f", "json"]);
   assert.deepEqual(
-    H.proseSnapshotWriteArgs("post.md", { label: "v4", markdownOnly: true, parent: "p.md", expect: "abc", snapshotId: "id1", again: true }),
+    L.snapshotServiceProseWriteArgs("post.md", { label: "v4", markdownOnly: true, parent: "p.md", expect: "abc", snapshotId: "id1", again: true }),
     ["prose", "snapshot", "post.md", "-w", "-l", "v4", "-m", "-P", "p.md", "-e", "abc", "-s", "id1", "-a", "-f", "json"],
   );
 });
 
 test("bob's refusals fail with its own code and sentence, and a kept version never does", () => {
-  const decode = (name, exitCode) => H.proseSnapshotDecodeCliJson(JSON.stringify(reports[name]), { exitCode });
+  const decode = (name, exitCode) => L.snapshotServiceDecodeCliJson(JSON.stringify(reports[name]), { exitCode });
   const refused = decode("refused-expect", 2);
   assert.equal(refused.ok, false);
   assert.equal(refused.code, "stale-text");
   assert.equal(refused.message, reports["refused-expect"].error.message);
   assert.equal(decode("write-failed", 1).ok, true, "exit 1 means the text was kept");
   assert.equal(decode("preview-changed", 0).ok, true);
-  const old = H.proseSnapshotDecodeCliJson("", { exitCode: 2, stderr: `${JSON.stringify(KEPT)}\nerror: unrecognized subcommand 'snapshot'\n` });
+  const old = L.snapshotServiceDecodeCliJson("", { exitCode: 2, stderr: `${JSON.stringify(KEPT)}\nerror: unrecognized subcommand 'snapshot'\n` });
   assert.equal(old.code, "bad-json");
   assert.match(old.message, /unrecognized subcommand/);
 });
 
 test("a write saves the buffer and passes the disk bytes' hash", async () => {
-  const { plugin, state, api } = makePlugin({ text: "New words.\n", disk: "Old words.\n" });
+  const { ledger, state, api } = makePlugin({ text: "New words.\n", disk: "Old words.\n" });
   const bob = fakeBob();
   const kept = [];
   const write = api.snapshotWrite(NOTE, { label: " cut ", onKept: (event) => kept.push(event.ordinal), childProcess: bob });
@@ -118,7 +136,7 @@ test("a write saves the buffer and passes the disk bytes' hash", async () => {
   assert.equal(api.snapshotBusy(NOTE), true);
   const { args, binary } = bob.runs[0];
   assert.equal(binary, "/opt/bob");
-  assert.equal(args[args.indexOf("-e") + 1], H.proseSnapshotSha256Hex("New words.\n"));
+  assert.equal(args[args.indexOf("-e") + 1], L.snapshotServiceSha256Hex("New words.\n"));
   assert.equal(args[args.indexOf("-l") + 1], "cut");
 
   bob.runs[0].kept();
@@ -135,7 +153,7 @@ test("a write saves the buffer and passes the disk bytes' hash", async () => {
   assert.deepEqual(api.snapshotPrinting(NOTE), []);
   assert.equal(state.refreshes.length, 2);
   assert.ok(state.notified.length >= 2, "cards repaint when printing starts and stops");
-  assert.equal(plugin.articleSnapshotQueues.size, 0);
+  assert.equal(ledger.snapshotServiceQueues.size, 0);
 });
 
 test("text that can't be saved is never kept, and bob never starts", async () => {
@@ -153,8 +171,8 @@ test("text that can't be saved is never kept, and bob never starts", async () =>
 
 test("a BOM and CRLF are the same text, anything else is not", () => {
   const bytes = (text) => Buffer.from(text, "utf8");
-  assert.equal(H.proseSnapshotSameText(bytes("﻿a\r\nb\r\n"), "a\nb\n"), true);
-  assert.equal(H.proseSnapshotSameText(bytes("a\nb"), "a\nb\n"), false);
+  assert.equal(L.snapshotServiceSameText(bytes("﻿a\r\nb\r\n"), "a\nb\n"), true);
+  assert.equal(L.snapshotServiceSameText(bytes("a\nb"), "a\nb\n"), false);
 });
 
 test("one write at a time per note; previews don't wait for a render", async () => {
@@ -216,4 +234,28 @@ test("bob's capability list decides whether snapshots are offered", async () => 
   assert.equal(api.snapshotAvailable(), true);
   plugin.articleBobCapabilities = [];
   assert.equal(api.snapshotAvailable(), false);
+});
+
+test("without Bob Ledger Tools the writers say so and run nothing", async () => {
+  const { plugin, api } = makePlugin();
+  plugin.app.plugins = { plugins: {} };
+  const bob = fakeBob();
+  assert.equal((await api.snapshotWrite(NOTE, { childProcess: bob })).code, "needs-ledger-tools");
+  assert.equal((await api.snapshotPreview(NOTE, { childProcess: bob })).code, "needs-ledger-tools");
+  assert.equal(api.snapshotBusy(NOTE), false);
+  assert.deepEqual(api.snapshotPrinting(NOTE), []);
+  assert.equal(bob.runs.length, 0);
+});
+
+test("a prose keep marks the shared list stale, and the service owns the queue", async () => {
+  const { ledger, api } = makePlugin();
+  const bob = fakeBob();
+  const generation = ledger.snapshotServiceGeneration;
+  const write = api.snapshotWrite(NOTE, { childProcess: bob });
+  await settle();
+  assert.equal(ledger.snapshotServiceBusy(NOTE), true, "Bob Prose's busy is the service's");
+  bob.runs[0].kept();
+  assert.ok(ledger.snapshotServiceGeneration > generation, "the list is stale once text is kept");
+  bob.runs[0].finish(reports["write-filed"]);
+  await write;
 });

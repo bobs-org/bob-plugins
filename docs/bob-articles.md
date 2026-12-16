@@ -10,7 +10,8 @@ note's layout and section numbers with `bob prose`, gives it a reading look,
 and previews adoption before converting a note.
 
 The [Snapshot sheet](prose-card.md#snapshot-sheet) runs through Bob Prose's
-snapshot service, described with the [API](#prose-snapshot-service).
+snapshot API, described with the [API](#prose-snapshot-service). Bob Ledger
+Tools' shared snapshot service does the work.
 
 The plugin id stays `bob-articles`, as do its existing command ids, settings
 keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
@@ -22,7 +23,7 @@ keys, and `.bob-article` CSS class. The section gesture is **Ctrl+Shift+E**.
 | --- | --- |
 | Name | Bob Prose |
 | ID | `bob-articles` |
-| Version | 0.6.5 |
+| Version | 0.6.6 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Format Bob prose notes, preview section extraction and inline, toggle section numbers, and adopt notes as prose. |
@@ -145,7 +146,11 @@ API without spawning Bob or writing the note.
 ## Prose snapshot service
 
 `api.prose` also runs `bob prose snapshot`, on the desktop app only. These
-members are additive to version 1; feature-detect each one.
+members are additive to version 1; feature-detect each one. Bob Ledger Tools'
+shared [`snapshots` service](https://bobs-org.github.io/develop/plugins/plugin-apis/#snapshots-v1) does the
+work with Bob Prose's bob path, plan refresh, and repaint. Without Bob Ledger
+Tools, previews and writes return
+`{ ok: false, code: "needs-ledger-tools", message }`.
 
 | Member | Result |
 | --- | --- |

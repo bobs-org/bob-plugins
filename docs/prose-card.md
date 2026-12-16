@@ -109,9 +109,9 @@ If nothing was kept, the sheet stays open with the label and the reason.
 Unchanged text reads `Unchanged since v3, 5h ago.` The first button becomes
 **Create reading task for v3**, or **Print v3 again** when v3 already has a
 copy, and Markdown only is disabled. An unread earlier copy gets one quiet
-line. Bob Prose owns buffer saves and runs one request per note, which
-outlives the sheet; after a lost result the next paint rereads history
-instead of guessing. Bob never writes to the note.
+line. The shared snapshot service in Bob Ledger Tools owns buffer saves and
+runs one request per note, which outlives the sheet; after a lost result the
+next paint rereads history instead of guessing. Bob never writes to the note.
 
 The card never computes counts, numbers, or stubs and never writes the vault.
 Beats row actions are the exception, as described next.

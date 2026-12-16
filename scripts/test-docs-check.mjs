@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,7 +52,29 @@ function stubJust(bin, logDir, { exitCode = 0 } = {}) {
       `printf '%s\\n' "$PWD" > ${JSON.stringify(path.join(logDir, "cwd"))}`,
       `printf '%s\\n' "\${BOB_DOCS_BOB_PLUGINS_DIR-}" > ${JSON.stringify(path.join(logDir, "plugins_dir"))}`,
       `printf '%s\\n' "$*" > ${JSON.stringify(path.join(logDir, "args"))}`,
+      `printf '%s\\n' "\${CARGO_TARGET_DIR-}" > ${JSON.stringify(path.join(logDir, "cargo_target_dir"))}`,
+      'if [[ -n "${CARGO_TARGET_DIR-}" ]]; then',
+      '  mkdir -p "$CARGO_TARGET_DIR"',
+      '  printf ok > "$CARGO_TARGET_DIR/just-probe"',
+      "fi",
       `exit ${exitCode}`,
+      "",
+    ].join("\n"),
+  );
+}
+
+function stubJustSerializing(bin, sharedLog) {
+  writeExecutable(
+    path.join(bin, "just"),
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      `shared=${JSON.stringify(sharedLog)}`,
+      `printf 'start %s\\n' "$(date +%s%N)" >> "$shared"`,
+      `printf '%s\\n' "\${CARGO_TARGET_DIR-}" >> "$shared"`,
+      "sleep 1",
+      `printf 'finish %s\\n' "$(date +%s%N)" >> "$shared"`,
+      "exit 0",
       "",
     ].join("\n"),
   );
@@ -300,4 +322,112 @@ test("just failures propagate", () => {
     env: { BOB_CLI_DIR: override, HOME: root },
   });
   assert.equal(result.status, 7);
+});
+
+test("cache clone build ignores the caller's CARGO_TARGET_DIR", () => {
+  const root = fixtureRoot();
+  const pluginRoot = installPlugin(path.join(root, "workspace"));
+  const cache = makeDir(root, "cache home", "bob-plugins-docs", "bob-cli");
+  writeJustfile(cache);
+  const logDir = makeDir(root, "log");
+  const bin = makeDir(root, "bin");
+  stubJust(bin, logDir);
+  stubGit(bin, logDir);
+  const sentinel = path.join(root, "caller-target");
+  fs.mkdirSync(sentinel, { recursive: true });
+
+  const result = runScript(pluginRoot, {
+    bin,
+    env: {
+      HOME: root,
+      XDG_CACHE_HOME: path.join(root, "cache home"),
+      CARGO_TARGET_DIR: sentinel,
+    },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  const expectedTarget = path.join(root, "cache home", "bob-plugins-docs", "target");
+  assert.equal(fs.readFileSync(path.join(logDir, "cargo_target_dir"), "utf8").trim(), expectedTarget);
+  assert.equal(fs.readFileSync(path.join(expectedTarget, "just-probe"), "utf8"), "ok");
+  assert.equal(fs.existsSync(path.join(sentinel, "just-probe")), false);
+  assert.deepEqual(fs.readdirSync(sentinel), []);
+});
+
+test("user-owned checkouts keep the caller's CARGO_TARGET_DIR", () => {
+  const root = fixtureRoot();
+  const pluginRoot = installPlugin(path.join(root, "workspace"));
+  const override = makeDir(root, "cli");
+  writeJustfile(override);
+  const logDir = makeDir(root, "log");
+  const bin = makeDir(root, "bin");
+  stubJust(bin, logDir);
+  const callerTarget = makeDir(root, "caller-target");
+
+  const result = runScript(pluginRoot, {
+    bin,
+    env: {
+      BOB_CLI_DIR: override,
+      HOME: root,
+      XDG_CACHE_HOME: path.join(root, "unused-cache"),
+      CARGO_TARGET_DIR: callerTarget,
+    },
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(logDir, "cargo_target_dir"), "utf8").trim(), callerTarget);
+});
+
+test("concurrent cache runs serialize and both succeed", async () => {
+  const root = fixtureRoot();
+  const cacheHome = path.join(root, "cache home");
+  const cache = makeDir(cacheHome, "bob-plugins-docs", "bob-cli");
+  writeJustfile(cache);
+  const bin = makeDir(root, "bin");
+  const sharedLog = path.join(root, "events.log");
+  fs.writeFileSync(sharedLog, "");
+  stubJustSerializing(bin, sharedLog);
+  stubGit(bin, makeDir(root, "git-log"));
+
+  const pluginA = installPlugin(path.join(root, "workspace-a"));
+  const pluginB = installPlugin(path.join(root, "workspace-b"));
+
+  function runAsync(pluginRoot) {
+    const merged = {
+      ...process.env,
+      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      HOME: root,
+      XDG_CACHE_HOME: cacheHome,
+    };
+    delete merged.BOB_CLI_DIR;
+    delete merged.BOB_DOCS_BOB_PLUGINS_DIR;
+    return new Promise((resolve, reject) => {
+      const child = spawn("bash", [path.join(pluginRoot, "scripts", "docs-check.sh")], {
+        cwd: pluginRoot,
+        env: merged,
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    });
+  }
+
+  const [a, b] = await Promise.all([runAsync(pluginA), runAsync(pluginB)]);
+  assert.equal(a.status, 0, a.stderr);
+  assert.equal(b.status, 0, b.stderr);
+
+  const lines = fs.readFileSync(sharedLog, "utf8").trim().split("\n");
+  const starts = lines.filter((line) => line.startsWith("start ")).length;
+  const finishes = lines.filter((line) => line.startsWith("finish ")).length;
+  assert.equal(starts, 2);
+  assert.equal(finishes, 2);
+  // Serialized runs never interleave: start, finish, start, finish.
+  assert.match(lines.join("\n"), /^start .*\n.*\nfinish .*\nstart .*\n.*\nfinish .*$/s);
+  assert.doesNotMatch(lines.join("\n"), /^start .*\n.*\nstart .*$/m);
 });

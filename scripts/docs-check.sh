@@ -19,6 +19,9 @@ bob-cli resolution order:
 
 User-owned checkouts ($BOB_CLI_DIR and the sibling) are never fetched or reset.
 just docs-check runs with BOB_DOCS_BOB_PLUGINS_DIR set to this repository.
+The managed cache clone builds with CARGO_TARGET_DIR under the cache root and
+holds a lock under the cache root across refresh and build, so concurrent runs
+serialize instead of racing on one target/docs tree.
 EOF
 }
 
@@ -37,6 +40,8 @@ plugin_root=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
 
 cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/bob-plugins-docs"
 cache_cli="$cache_root/bob-cli"
+cache_target="$cache_root/target"
+cache_lock="$cache_root/docs-check.lock"
 
 fail() {
   printf 'docs-check: %s\n' "$*" >&2
@@ -109,14 +114,17 @@ refresh_cache() {
     fail "could not reset cached bob-cli clone at $dest"
 }
 
-resolve_cli() {
+# User-owned resolution only. Prints the checkout and returns 0 when
+# $BOB_CLI_DIR or the sibling checkout selects a bob-cli tree. Returns 1 when
+# neither is present, meaning the caller wants the managed cache clone.
+resolve_user_owned() {
   if [[ -n "${BOB_CLI_DIR+x}" ]]; then
     if [[ -z "${BOB_CLI_DIR}" ]]; then
       fail 'BOB_CLI_DIR is set but empty; an explicit override never falls through'
     fi
     validate_user_owned "$BOB_CLI_DIR" '$BOB_CLI_DIR'
     printf '%s\n' "$BOB_CLI_DIR"
-    return
+    return 0
   fi
 
   local sibling
@@ -124,35 +132,93 @@ resolve_cli() {
   if [[ -e "$sibling" ]]; then
     validate_user_owned "$sibling" 'sibling'
     printf '%s\n' "$sibling"
-    return
+    return 0
   fi
 
+  return 1
+}
+
+run_just_in() {
+  local cli_root=$1
+  (
+    CDPATH= cd -- "$cli_root"
+    export BOB_DOCS_BOB_PLUGINS_DIR="$plugin_root"
+    just docs-check
+  )
+}
+
+run_just_in_cache() {
+  (
+    CDPATH= cd -- "$cache_cli"
+    export BOB_DOCS_BOB_PLUGINS_DIR="$plugin_root"
+    export CARGO_TARGET_DIR="$cache_target"
+    mkdir -p "$CARGO_TARGET_DIR"
+    just docs-check
+  )
+}
+
+# Refresh (or clone) the managed cache clone and run docs-check inside it.
+# Must be called while holding the cache lock.
+refresh_and_check_cache() {
   if [[ -e "$cache_cli" ]]; then
     if ! is_bob_cli "$cache_cli"; then
       fail "cached clone $cache_cli $(describe_invalid "$cache_cli")"
     fi
     refresh_cache "$cache_cli"
-    printf '%s\n' "$cache_cli"
-    return
+  else
+    clone_cache "$cache_cli"
+    if ! is_bob_cli "$cache_cli"; then
+      fail "cloned $CLI_REMOTE into $cache_cli but $(describe_invalid "$cache_cli")"
+    fi
   fi
 
-  clone_cache "$cache_cli"
-  if ! is_bob_cli "$cache_cli"; then
-    fail "cloned $CLI_REMOTE into $cache_cli but $(describe_invalid "$cache_cli")"
+  if ! command -v just >/dev/null 2>&1; then
+    fail "just is not on PATH; install just to run docs-check in $cache_cli"
   fi
-  printf '%s\n' "$cache_cli"
+
+  printf 'docs-check: using bob-cli %s with BOB_DOCS_BOB_PLUGINS_DIR=%s\n' "$cache_cli" "$plugin_root"
+  run_just_in_cache
 }
 
-cli_root=$(resolve_cli)
+run_cached_locked() {
+  mkdir -p "$cache_root"
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock 9
+      refresh_and_check_cache
+    ) 9>"$cache_lock"
+    return $?
+  fi
 
-if ! command -v just >/dev/null 2>&1; then
-  fail "just is not on PATH; install just to run docs-check in $cli_root"
+  # Portable fallback for hosts without flock (e.g. macOS): a mkdir lock dir.
+  local lockdir="${cache_lock}.d"
+  while ! mkdir "$lockdir" 2>/dev/null; do
+    sleep 0.2
+  done
+  local status=0
+  refresh_and_check_cache || status=$?
+  rmdir "$lockdir" 2>/dev/null || true
+  return $status
+}
+
+set +e
+cli_root=$(resolve_user_owned)
+resolve_status=$?
+set -e
+
+if [[ $resolve_status -eq 0 ]]; then
+  if ! command -v just >/dev/null 2>&1; then
+    fail "just is not on PATH; install just to run docs-check in $cli_root"
+  fi
+
+  printf 'docs-check: using bob-cli %s with BOB_DOCS_BOB_PLUGINS_DIR=%s\n' "$cli_root" "$plugin_root"
+
+  run_just_in "$cli_root"
+  exit $?
+elif [[ $resolve_status -ne 1 ]]; then
+  # resolve_user_owned already printed the failure (exit 2): an explicit
+  # choice never falls through to the cache.
+  exit "$resolve_status"
 fi
 
-printf 'docs-check: using bob-cli %s with BOB_DOCS_BOB_PLUGINS_DIR=%s\n' "$cli_root" "$plugin_root"
-
-(
-  CDPATH= cd -- "$cli_root"
-  export BOB_DOCS_BOB_PLUGINS_DIR="$plugin_root"
-  just docs-check
-)
+run_cached_locked

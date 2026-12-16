@@ -832,7 +832,9 @@ class BobNavigationHotkeysTaskSplitMixin {
     }
     const stagedLines = taskSplitLines(after);
     const stagedTaskLine = Math.max(0, (plan.cursor.line || 1) - 1);
-    const stagedTaskText = String(stagedLines[stagedTaskLine] || "");
+    const stagedTaskText = taskSplitStripEnding(
+      String(stagedLines[stagedTaskLine] || ""),
+    );
     const taskAnchor = navResolveSettledTaskAnchor(settledContents, {
       path: sourceFile.path,
       line: stagedTaskLine + 1,

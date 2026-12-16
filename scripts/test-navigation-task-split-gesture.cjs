@@ -10,6 +10,7 @@ const {
   helpers,
   NavigationHotkeysPlugin,
   TransactionEditor,
+  notices,
 } = require("./navigation-hotkeys-harness.cjs");
 const { pressKey } = require("./modal-harness.cjs");
 
@@ -449,6 +450,55 @@ test("a same-note split applies in one undoable transaction", () => {
     line: plan.cursor.line - 1,
     ch: 0,
   });
+});
+
+function applySameNoteSettledSplit(content, cursorLine = 1) {
+  const { plan } = planFor(content, { cursorLine });
+  const editor = new TransactionEditor(content, { line: cursorLine, ch: 2 });
+  const plugin = new NavigationHotkeysPlugin();
+  plugin.applyNavSettledEditorWrite = (target, _path, options) => {
+    target.content = String(options.contents);
+    return { applied: true, contents: String(options.contents) };
+  };
+  plugin.applyNavSettledRestoreWrite = (target, _path, options) => {
+    target.content = String(options.contents);
+    return { applied: true, contents: String(options.contents) };
+  };
+  plugin.ensureVimJumpHistory = () => {};
+  plugin.vimJumpHistory = helpers.createVimJumpHistory();
+  const noticeStart = notices.length;
+  const ok = plugin.applyTaskSplitSameNote(
+    editor,
+    { path: "db.md" },
+    content,
+    { line: cursorLine, ch: 2 },
+    plan,
+    "2026-11-03",
+  );
+  return { plan, editor, ok, notices: notices.slice(noticeStart) };
+}
+
+test("a same-note split through a settled write lands on LF, CRLF, and no-final-newline files", () => {
+  const cases = [
+    ["lf", SOURCE],
+    ["crlf", SOURCE.replaceAll("\n", "\r\n")],
+    ["no-final-newline", SOURCE.replace(/\n$/, "")],
+  ];
+  for (const [label, content] of cases) {
+    const result = applySameNoteSettledSplit(content);
+    assert.equal(result.ok, true, `${label}: ${result.notices.join("; ")}`);
+    assert.equal(result.editor.content, result.plan.files["db.md"], label);
+    assert.deepEqual(
+      result.editor.cursor,
+      { line: result.plan.cursor.line - 1, ch: 0 },
+      label,
+    );
+    assert.equal(
+      result.notices.at(-1),
+      helpers.formatTaskSplitGestureNotice(result.plan),
+      label,
+    );
+  }
 });
 
 const REQ_SOURCE = [

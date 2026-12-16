@@ -104,7 +104,7 @@ class BobLedgerToolsDateMarksMixin {
         update(u) {
           try {
             if (plugin.dateMarkShouldRebuild(u)) {
-              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildDateMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureDateMarksRefresh === "function" ? ensureDateMarksRefresh() : null) });
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildDateMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureDateMarksRefresh === "function" ? ensureDateMarksRefresh() : null), extraDirtyLines: dateMarkReqStampedLineNumbers });
             }
           } catch (error) {
             // Keep previous decorations on failure.

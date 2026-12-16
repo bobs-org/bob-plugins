@@ -42,6 +42,33 @@ function dateMarkReqSource(lineText, row) {
   }
 }
 
+// The date-mark provider's `extraDirtyLines` hook (`265b-…`): every visible
+// line whose own text carries a field that could render a req mark (the
+// cheap pre-check, then `reqBirth`, which rejects task lines). A req mark's
+// plan reads its forest row (req-ness, `createdAt`, the owner's minute), so
+// an edit to the owner or a parent must re-plan these unchanged lines. A
+// note with no such visible line re-plans nothing extra and never builds the
+// forest. Never throws.
+function dateMarkReqStampedLineNumbers(update, currentSet) {
+  const numbers = [];
+  try {
+    const facts = editorDocumentFacts(update && update.view && update.view.state && update.view.state.doc);
+    if (!facts || !currentSet) {
+      return numbers;
+    }
+    for (const number of currentSet) {
+      const line = facts.line(number);
+      const text = line && typeof line.text === "string" ? line.text : "";
+      if (REQ_INSTANTS_PRECHECK_RE.test(text) && reqBirth(text).minute !== null) {
+        numbers.push(number);
+      }
+    }
+    return numbers;
+  } catch (error) {
+    return numbers;
+  }
+}
+
 // The model options for a req mark with birth `minute` under the owner task
 // line `ownerText`: `{ time, lead, subject: "req" }`. The lead (tooltip line
 // 2, `{lead} after the task`) is set only when the owner's valid

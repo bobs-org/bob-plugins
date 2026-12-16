@@ -31,6 +31,8 @@ try {
       editorDecorationRange,
       mapAndReplaceEditorDecorations,
       updateIncrementalEditorDecorations,
+      taskMarkDirtyLineNumbers,
+      updateTaskMarkDecorations,
       editorMapAndReplaceDecorationSet,
       editorFactsTestCountersReset,
       editorFactsTestCountersSnapshot,

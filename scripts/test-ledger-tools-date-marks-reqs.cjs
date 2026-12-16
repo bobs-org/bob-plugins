@@ -5,11 +5,36 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
+const { ChangeSet, Text } = require("@codemirror/state");
 
 const editorInfoField = { _reqMarkField: "info" };
 const editorLivePreviewField = { _reqMarkField: "live" };
 
 class StubWidgetType {}
+
+// A CodeMirror-shaped decoration set: `adds` plus `map` and `update`, so a
+// mounted provider takes the bounded incremental path
+// (`updateTaskMarkDecorations`) instead of a full rebuild.
+class StubRangeSet {
+  constructor(adds) {
+    this._decorations = true;
+    this.adds = adds;
+  }
+
+  map(changes) {
+    return new StubRangeSet(
+      this.adds.map((add) => {
+        const from = changes.mapPos(add.from, 1);
+        return { ...add, from, to: Math.max(from, changes.mapPos(add.to, -1)) };
+      }),
+    );
+  }
+
+  update({ filter, filterFrom, filterTo, add = [] }) {
+    const kept = this.adds.filter((range) => range.to < filterFrom || range.from > filterTo || filter(range.from, range.to, range.value));
+    return new StubRangeSet(kept.concat(add).sort((left, right) => left.from - right.from || left.to - right.to));
+  }
+}
 
 class StubRangeSetBuilder {
   constructor() {
@@ -21,14 +46,19 @@ class StubRangeSetBuilder {
   }
 
   finish() {
-    return { _decorations: true, adds: this.adds.slice() };
+    return new StubRangeSet(this.adds.slice());
   }
+}
+
+// `range` mirrors CodeMirror so the incremental `additions` path is visible.
+function stubRange(from, to = from) {
+  return { from, to, value: this };
 }
 
 const StubDecoration = {
   none: { _decorationNone: true },
-  replace: (spec) => ({ _decorationReplace: true, ...spec }),
-  line: (spec) => ({ _decorationLine: true, ...spec }),
+  replace: (spec) => ({ _decorationReplace: true, ...spec, range: stubRange }),
+  line: (spec) => ({ _decorationLine: true, ...spec, range: stubRange }),
 };
 
 const StubStateEffect = {
@@ -385,6 +415,217 @@ test("LP: a plain note never builds the req forest", () => {
   assert.equal(calls, 0);
   plugin.buildDateMarkDecorations(makeView(NOTE.trimEnd().split("\n")));
   assert.equal(calls, 1, "one forest read per build, however many req lines");
+});
+
+// --- Live Preview: incremental updates -----------------------------------------
+// A req mark's plan reads its forest row (req-ness, `createdAt`, the owner's
+// minute), so an edit to the owner or a parent must refresh unchanged req
+// lines that the bounded updater would otherwise leave stale.
+
+function lpState(doc, selection = []) {
+  return {
+    doc,
+    selection: { ranges: selection },
+    field: (field) => {
+      if (field === editorLivePreviewField) {
+        return true;
+      }
+      if (field === editorInfoField) {
+        return { file: { path: "a.md" } };
+      }
+      return null;
+    },
+  };
+}
+
+// Mount the date-mark provider on `lines`, then apply `edit(doc)` (change
+// specs over the original document) as one doc-changing update through the
+// provider's bounded path. Returns the mounted instance, the update, and a
+// fresh full build of the edited note.
+function editMounted(lines, edit, plugin = pluginWithToday()) {
+  const before = Text.of(lines);
+  const view = {
+    visibleRanges: [{ from: 0, to: before.length }],
+    state: lpState(before),
+    posAtDOM: () => 0,
+    dispatch() {},
+    focus() {},
+  };
+  const extension = plugin.createDateMarkExtension();
+  const instance = new extension.cls(view);
+  const mounted = instance.decorations;
+  const changes = ChangeSet.of(edit(before), before.length);
+  const after = changes.apply(before);
+  const startState = view.state;
+  view.state = lpState(after);
+  view.visibleRanges = [{ from: 0, to: after.length }];
+  const update = {
+    view,
+    state: view.state,
+    startState,
+    changes,
+    docChanged: true,
+    viewportChanged: false,
+    selectionSet: false,
+    transactions: [{ effects: [], changes }],
+  };
+  instance.update(update);
+  return { instance, mounted, update, after, fresh: plugin.buildDateMarkDecorations(view) };
+}
+
+// One line's decorations in `set`: its req-birth line attribute and the
+// tooltip of each req mark.
+function reqMarksOn(set, doc, number) {
+  const line = doc.line(number);
+  const adds = set.adds.filter((add) => add.from >= line.from && add.to <= line.to);
+  const attributes = adds.filter((add) => add.value._decorationLine).map((add) => add.value.attributes);
+  return {
+    reqBirth: attributes.some((attrs) => attrs && attrs["data-bob-req-birth"]),
+    tooltips: adds
+      .filter((add) => add.value.widget && add.value.widget.model && add.value.widget.model.subject === "req")
+      .map((add) => add.value.widget.model.tooltip),
+  };
+}
+
+// Every range as `[from, to, attributes or widget tooltip]`, so an
+// incremental set compares against a fresh full build.
+function decorationKey(set) {
+  return set.adds.map((add) => [
+    add.from,
+    add.to,
+    add.value._decorationLine ? JSON.stringify(add.value.attributes) : add.value.widget && add.value.widget.model ? add.value.widget.model.tooltip : "hidden",
+  ]);
+}
+
+// The change spec rewriting the first `from` on line `number` to `to`.
+function rewrite(number, from, to) {
+  return (doc) => {
+    const line = doc.line(number);
+    const at = line.text.indexOf(from);
+    assert.ok(at !== -1, "missing " + from + " on line " + number);
+    return [{ from: line.from + at, to: line.from + at + from.length, insert: to }];
+  };
+}
+
+test("LP incremental: an owner minute edit relabels the unchanged req's lead", () => {
+  const lines = NOTE.trimEnd().split("\n");
+  const { instance, mounted, after, fresh } = editMounted(lines, rewrite(1, "T12:12", "T12:20"));
+  assert.deepEqual(reqMarksOn(mounted, Text.of(lines), 3).tooltips, ["Added Tue, Dec 15 at 12:24 · today\n12m after the task"]);
+  const later = reqMarksOn(instance.decorations, after, 3);
+  assert.equal(later.reqBirth, true);
+  assert.deepEqual(later.tooltips, ["Added Tue, Dec 15 at 12:24 · today\n4m after the task"]);
+  const label = instance.decorations.adds.find((add) => add.value.widget && add.value.widget.model && add.value.widget.model.subject === "req");
+  assert.equal(label.value.widget.model.label, "12:24");
+  assert.deepEqual(reqMarksOn(instance.decorations, after, 4).tooltips, ["Added Tue, Dec 15 at 12:30 · today\n10m after the task"]);
+  assert.deepEqual(decorationKey(instance.decorations), decorationKey(fresh));
+});
+
+test("LP incremental: an owner that loses #task drops the unchanged req's mark", () => {
+  const lines = NOTE.trimEnd().split("\n");
+  const { instance, mounted, after, fresh } = editMounted(lines, rewrite(1, "#task ", ""));
+  assert.equal(reqMarksOn(mounted, Text.of(lines), 3).reqBirth, true);
+  for (const number of [3, 4]) {
+    const marks = reqMarksOn(instance.decorations, after, number);
+    assert.equal(marks.reqBirth, false, "the field is flagged for repair again, line " + number);
+    assert.deepEqual(marks.tooltips, [], "line " + number);
+  }
+  assert.deepEqual(decorationKey(instance.decorations), decorationKey(fresh));
+});
+
+test("LP incremental: a parent that gains #task marks its unchanged child's field", () => {
+  const lines = ["- [ ] Plan the release", PLAIN, LATER];
+  const { instance, mounted, after, fresh } = editMounted(lines, rewrite(1, "- [ ] ", "- [ ] #task "));
+  assert.deepEqual(reqMarksOn(mounted, Text.of(lines), 3), { reqBirth: false, tooltips: [] });
+  assert.deepEqual(reqMarksOn(instance.decorations, after, 3), {
+    reqBirth: true,
+    tooltips: ["Added Tue, Dec 15 at 12:24 · today"],
+  });
+  assert.deepEqual(decorationKey(instance.decorations), decorationKey(fresh));
+});
+
+test("LP incremental: a plain note re-plans only the changed lines and never builds the forest", () => {
+  const plugin = pluginWithToday();
+  let forests = 0;
+  const original = plugin.taskReqModelForDoc;
+  plugin.taskReqModelForDoc = function countingModel(doc) {
+    forests += 1;
+    return original.call(this, doc);
+  };
+  const planned = [];
+  const build = plugin.buildDateMarkDecorations;
+  plugin.buildDateMarkDecorations = function recordingBuild(view, options) {
+    if (options && Array.isArray(options.lineNumbers)) {
+      planned.push(options.lineNumbers.slice());
+    }
+    return build.call(this, view, options);
+  };
+  const lines = [OWNER, PLAIN, "\t- note [created:: 2026-12-15]", "plain", "tail"];
+  const { update } = editMounted(lines, rewrite(5, "tail", "tails"), plugin);
+  assert.deepEqual(planned, [[4, 5]]);
+  assert.equal(forests, 0);
+  assert.deepEqual(helpers.dateMarkReqStampedLineNumbers(update, new Set([1, 2, 3, 4, 5])), []);
+});
+
+test("LP incremental: the hook's candidates are visible lines with a field valid on its own", () => {
+  const lines = [
+    OWNER,
+    LATER,
+    "\t- [ ] Malformed [created_at:: 2026-12-15 12:24]",
+    "- [ ] Not under a task [created_at:: 2026-12-15T12:24]",
+    "> - [ ] Quoted [created_at:: 2026-12-15T12:24]",
+    ANCHORED,
+  ];
+  const doc = Text.of(lines);
+  const update = { view: { state: lpState(doc) } };
+  assert.deepEqual(helpers.dateMarkReqStampedLineNumbers(update, new Set([1, 2, 3, 4, 5])), [2, 4], "the forest decides req-ness");
+  assert.deepEqual(helpers.dateMarkReqStampedLineNumbers(update, new Set([1, 3, 5])), [], "only visible lines");
+  assert.deepEqual(helpers.dateMarkReqStampedLineNumbers(null, new Set([2])), []);
+});
+
+test("LP incremental: the shared updater's dirty set is unchanged without the hook", () => {
+  const lines = NOTE.trimEnd().split("\n");
+  const { update } = editMounted(lines, rewrite(1, "T12:12", "T12:20"));
+  const before = update.startState.doc;
+  const visibleSpans = helpers.editorVisibleLineSpans(before, [{ from: 0, to: before.length }]);
+  const dirty = (options) => helpers.taskMarkDirtyLineNumbers(update, { visibleSpans }, options).dirty;
+  assert.deepEqual(dirty({ selectionSensitive: true }), [1, 2], "only the changed line and its neighbor");
+  assert.deepEqual(dirty({ selectionSensitive: true, extraDirtyLines: undefined }), [1, 2]);
+  assert.deepEqual(dirty({ selectionSensitive: true, extraDirtyLines: helpers.dateMarkReqStampedLineNumbers }), [1, 2, 3, 4]);
+  assert.deepEqual(dirty({ selectionSensitive: true, extraDirtyLines: () => [3, 99, -1] }), [1, 2, 3], "lines outside the viewport are dropped");
+  assert.deepEqual(
+    dirty({ selectionSensitive: true, extraDirtyLines: () => { throw new Error("boom"); } }),
+    [1, 2],
+    "a throwing hook adds nothing",
+  );
+});
+
+test("LP incremental: the hook runs only on a non-full doc change", () => {
+  const lines = NOTE.trimEnd().split("\n");
+  const doc = Text.of(lines);
+  const view = { visibleRanges: [{ from: 0, to: doc.length }], state: lpState(doc) };
+  const instance = { visibleSpans: helpers.editorVisibleLineSpans(doc, view.visibleRanges), syntaxTree: null };
+  let calls = 0;
+  const hook = () => {
+    calls += 1;
+    return [];
+  };
+  const unchanged = ChangeSet.of([], doc.length);
+  const base = { view, state: view.state, startState: view.state, changes: unchanged, transactions: [] };
+  const caretState = lpState(doc, [{ from: 3, to: 3 }]);
+  helpers.taskMarkDirtyLineNumbers({ ...base, state: caretState, selectionSet: true }, instance, { extraDirtyLines: hook });
+  helpers.taskMarkDirtyLineNumbers({ ...base, viewportChanged: true }, instance, { extraDirtyLines: hook });
+  assert.equal(calls, 0, "selection-only and viewport-only updates skip the hook");
+  const refresh = StubStateEffect.define();
+  const fence = ChangeSet.of([{ from: doc.length, insert: "\n```" }], doc.length);
+  const fenced = { ...base, docChanged: true, changes: fence, state: lpState(fence.apply(doc)) };
+  view.state = fenced.state;
+  helpers.taskMarkDirtyLineNumbers(fenced, instance, { extraDirtyLines: hook });
+  helpers.taskMarkDirtyLineNumbers({ ...fenced, transactions: [{ effects: [refresh.of(null)] }] }, instance, { refresh, extraDirtyLines: hook });
+  assert.equal(calls, 0, "a full rebuild already covers every line");
+  const typed = ChangeSet.of([{ from: doc.line(1).to, insert: "!" }], doc.length);
+  view.state = lpState(typed.apply(doc));
+  helpers.taskMarkDirtyLineNumbers({ ...base, docChanged: true, changes: typed, state: view.state }, instance, { extraDirtyLines: hook });
+  assert.equal(calls, 1);
 });
 
 // --- Reading view ------------------------------------------------------------

@@ -85,6 +85,21 @@ function taskMarkChangeTouchesFence(update) {
   }
 }
 
+// Extra visible lines a provider re-plans on a doc change because its plan
+// reads other lines (the date-mark provider's req marks read their owner's
+// forest row). `extraDirtyLines(update, currentSet)` is called only on a
+// non-full doc change; anything outside `currentSet` is dropped. Providers
+// without the hook get nothing, so their dirty set is unchanged.
+function taskMarkExtraDirtyLines(update, currentSet, extraDirtyLines) {
+  try {
+    if (typeof extraDirtyLines !== "function") return [];
+    const numbers = extraDirtyLines(update, currentSet);
+    return Array.isArray(numbers) ? numbers.filter((number) => currentSet.has(number)) : [];
+  } catch (error) {
+    return [];
+  }
+}
+
 function taskMarkDirtyLineNumbers(update, instance, options = {}) {
   const selectionSensitive = options.selectionSensitive !== false;
   const refresh = options.refresh || null;
@@ -118,6 +133,8 @@ function taskMarkDirtyLineNumbers(update, instance, options = {}) {
       if (taskMarkChangeTouchesFence(update)) {
         for (const number of oldSet) dirty.add(number);
         for (const number of currentSet) dirty.add(number);
+      } else {
+        for (const number of taskMarkExtraDirtyLines(update, currentSet, options.extraDirtyLines)) dirty.add(number);
       }
     } else if (update.viewportChanged) {
       for (const number of oldSet) if (!currentSet.has(number)) dirty.add(number);
@@ -144,7 +161,8 @@ function taskMarkDirtyLineNumbers(update, instance, options = {}) {
 // the plugin method name invoked as
 // `plugin[buildMethod](view, { updateToken: update, lineNumbers, additions })`.
 // Selection-independent providers pass `{ selectionSensitive: false }` so
-// pure cursor movement reuses every decoration object.
+// pure cursor movement reuses every decoration object. A provider whose plan
+// reads other lines passes `extraDirtyLines` (see `taskMarkExtraDirtyLines`).
 function updateTaskMarkDecorations(plugin, previous, update, instance, buildMethod, options = {}) {
   try {
     const view = update && update.view;

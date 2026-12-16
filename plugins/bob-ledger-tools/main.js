@@ -21829,6 +21829,33 @@ function dateMarkReqSource(lineText, row) {
   }
 }
 
+// The date-mark provider's `extraDirtyLines` hook (`265b-…`): every visible
+// line whose own text carries a field that could render a req mark (the
+// cheap pre-check, then `reqBirth`, which rejects task lines). A req mark's
+// plan reads its forest row (req-ness, `createdAt`, the owner's minute), so
+// an edit to the owner or a parent must re-plan these unchanged lines. A
+// note with no such visible line re-plans nothing extra and never builds the
+// forest. Never throws.
+function dateMarkReqStampedLineNumbers(update, currentSet) {
+  const numbers = [];
+  try {
+    const facts = editorDocumentFacts(update && update.view && update.view.state && update.view.state.doc);
+    if (!facts || !currentSet) {
+      return numbers;
+    }
+    for (const number of currentSet) {
+      const line = facts.line(number);
+      const text = line && typeof line.text === "string" ? line.text : "";
+      if (REQ_INSTANTS_PRECHECK_RE.test(text) && reqBirth(text).minute !== null) {
+        numbers.push(number);
+      }
+    }
+    return numbers;
+  } catch (error) {
+    return numbers;
+  }
+}
+
 // The model options for a req mark with birth `minute` under the owner task
 // line `ownerText`: `{ time, lead, subject: "req" }`. The lead (tooltip line
 // 2, `{lead} after the task`) is set only when the owner's valid
@@ -205427,6 +205454,21 @@ function taskMarkChangeTouchesFence(update) {
   }
 }
 
+// Extra visible lines a provider re-plans on a doc change because its plan
+// reads other lines (the date-mark provider's req marks read their owner's
+// forest row). `extraDirtyLines(update, currentSet)` is called only on a
+// non-full doc change; anything outside `currentSet` is dropped. Providers
+// without the hook get nothing, so their dirty set is unchanged.
+function taskMarkExtraDirtyLines(update, currentSet, extraDirtyLines) {
+  try {
+    if (typeof extraDirtyLines !== "function") return [];
+    const numbers = extraDirtyLines(update, currentSet);
+    return Array.isArray(numbers) ? numbers.filter((number) => currentSet.has(number)) : [];
+  } catch (error) {
+    return [];
+  }
+}
+
 function taskMarkDirtyLineNumbers(update, instance, options = {}) {
   const selectionSensitive = options.selectionSensitive !== false;
   const refresh = options.refresh || null;
@@ -205460,6 +205502,8 @@ function taskMarkDirtyLineNumbers(update, instance, options = {}) {
       if (taskMarkChangeTouchesFence(update)) {
         for (const number of oldSet) dirty.add(number);
         for (const number of currentSet) dirty.add(number);
+      } else {
+        for (const number of taskMarkExtraDirtyLines(update, currentSet, options.extraDirtyLines)) dirty.add(number);
       }
     } else if (update.viewportChanged) {
       for (const number of oldSet) if (!currentSet.has(number)) dirty.add(number);
@@ -205486,7 +205530,8 @@ function taskMarkDirtyLineNumbers(update, instance, options = {}) {
 // the plugin method name invoked as
 // `plugin[buildMethod](view, { updateToken: update, lineNumbers, additions })`.
 // Selection-independent providers pass `{ selectionSensitive: false }` so
-// pure cursor movement reuses every decoration object.
+// pure cursor movement reuses every decoration object. A provider whose plan
+// reads other lines passes `extraDirtyLines` (see `taskMarkExtraDirtyLines`).
 function updateTaskMarkDecorations(plugin, previous, update, instance, buildMethod, options = {}) {
   try {
     const view = update && update.view;
@@ -205863,7 +205908,7 @@ class BobLedgerToolsDateMarksMixin {
         update(u) {
           try {
             if (plugin.dateMarkShouldRebuild(u)) {
-              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildDateMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureDateMarksRefresh === "function" ? ensureDateMarksRefresh() : null) });
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildDateMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureDateMarksRefresh === "function" ? ensureDateMarksRefresh() : null), extraDirtyLines: dateMarkReqStampedLineNumbers });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -281321,6 +281366,8 @@ try {
       editorDecorationRange,
       mapAndReplaceEditorDecorations,
       updateIncrementalEditorDecorations,
+      taskMarkDirtyLineNumbers,
+      updateTaskMarkDecorations,
       editorMapAndReplaceDecorationSet,
       editorFactsTestCountersReset,
       editorFactsTestCountersSnapshot,
@@ -281544,6 +281591,7 @@ try {
       dateMarkReqOptions,
       dateMarkReqModel,
       dateMarkReqLivePlan,
+      dateMarkReqStampedLineNumbers,
     });
   }
 } catch (error) {

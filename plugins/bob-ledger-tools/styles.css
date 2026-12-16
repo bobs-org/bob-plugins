@@ -19882,15 +19882,29 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
 .bob-prose-snapshot-create-notes p,
 .bob-prose-snapshot-create-status { margin: 0; overflow-wrap: anywhere; }
 .bob-prose-snapshot-create-status[data-kind="refusal"] { color: var(--text-normal); font-weight: 600; }
+/* Every species: a badge in the card's accent hue, the album a page belongs
+   to, and the print options that mean something for this note. */
+.bob-snapshot-sheet-kicker { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25em 0.6em; min-width: 0; margin-bottom: -0.6em; }
+.bob-snapshot-sheet-kicker:empty { display: none; }
+.bob-snapshot-sheet-crumb { color: var(--text-muted); font-size: 0.9em; overflow-wrap: anywhere; }
+.bob-snapshot-sheet-crumb::before { content: "› "; }
+.bob-prose-snapshot-create [hidden] { display: none !important; }
+.bob-snapshot-sheet-options { gap: 0.2em 1.2em; }
+.bob-snapshot-sheet-option { display: inline-flex; align-items: center; gap: 0.4em; min-height: 28px; cursor: pointer; }
+.bob-snapshot-sheet-option input { margin: 0; }
+.bob-snapshot-sheet-option input:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .bob-prose-snapshot-toast { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em 0.9em; }
 .bob-prose-snapshot-toast-detail { flex-basis: 100%; opacity: 0.8; font-size: 0.9em; overflow-wrap: anywhere; }
 @media (max-width: 34rem) {
   .bob-prose-snapshot-create-actions { grid-template-columns: minmax(0, 1fr); gap: 0.25em; }
   .bob-prose-snapshot-create-dek { margin-bottom: 0.6em; }
+  .bob-prose-snapshot-create-facts { gap: 0.2em 0.7em; }
 }
 @media (forced-colors: active) {
   button.bob-prose-snapshot-create-action { border: 1px solid ButtonText; }
   .bob-prose-snapshot-create button:focus-visible { outline-color: Highlight; }
+  .bob-snapshot-sheet-option input:focus-visible { outline-color: Highlight; }
+  .bob-snapshot-sheet-crumb { color: CanvasText; }
 }
 /* Prose Snapshots cabinet and sheet: end. */
 

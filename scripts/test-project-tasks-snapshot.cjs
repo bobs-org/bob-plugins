@@ -285,3 +285,74 @@ test("off desktop, bob spawning is refused with the desktop-app explanation", as
   assert.equal(result.ok, false);
   assert.equal(result.message, "Spawning bob needs the desktop app.");
 });
+
+// Bob Ledger Tools' Snapshot sheet, as the ledger's open door reports it.
+function makePluginWithLedger(activeFile, open) {
+  const plugin = makePlugin(activeFile);
+  const opened = [];
+  plugin.app.plugins.plugins["bob-ledger-tools"] = {
+    openNoteSnapshotSheet: async (options) => {
+      opened.push(options);
+      return open(options);
+    },
+  };
+  const spawned = [];
+  plugin.snapshotSpawnBob = async (args) => {
+    spawned.push(args);
+    return { ok: true, stdout: "pdf: x.pdf\n", stderr: "" };
+  };
+  return { plugin, opened, spawned };
+}
+
+test("on a note bob can keep, both commands open the Snapshot sheet; the closed-tasks one presets -C", async () => {
+  const { plugin, opened, spawned } = makePluginWithLedger(new MockTFile("area/sase_blog.md"), () => ({ ok: true }));
+  const commands = plugin.commands.filter((command) => command.id.startsWith("snapshot-note-to-highlights"));
+  commands[0].checkCallback(false);
+  commands[1].checkCallback(false);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(opened.map(({ path, closed, quiet }) => [path, closed, quiet]), [
+    ["area/sase_blog.md", false, true],
+    ["area/sase_blog.md", true, true],
+  ]);
+  assert.deepEqual(spawned, [], "the sheet keeps first; nothing runs bob ref create");
+  assert.equal(notices.length, 0);
+});
+
+test("a refused kind or an older bob behaves as before: bob ref create", async () => {
+  const { plugin, opened, spawned } = makePluginWithLedger(new MockTFile("2026/20261215.md"), () => ({ ok: false, reason: "not-eligible" }));
+
+  await plugin.snapshotActiveNote(new MockTFile("2026/20261215.md"), true);
+
+  assert.equal(opened.length, 1);
+  assert.deepEqual(spawned, [["ref", "create", "2026/20261215.md", "-C"]]);
+});
+
+test("bob's refusal after the sheet opened prints the note the old way", async () => {
+  let refuse = null;
+  const { plugin, spawned } = makePluginWithLedger(new MockTFile("notes/thread.md"), (options) => {
+    refuse = options.onRefused;
+    return { ok: true };
+  });
+
+  await plugin.snapshotActiveNote(new MockTFile("notes/thread.md"), false);
+  assert.deepEqual(spawned, []);
+  refuse({ path: "notes/thread.md", code: "not-eligible", message: "notes/thread.md is a mail note." });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(spawned, [["ref", "create", "notes/thread.md"]]);
+});
+
+test("prose notes still open the prose sheet first", async () => {
+  const { plugin, opened, spawned } = makePluginWithLedger(new MockTFile("post.md"), () => ({ ok: true }));
+  const prose = [];
+  plugin.app.plugins.plugins["bob-ledger-tools"].openProseSnapshotSheet = async (options) => {
+    prose.push(options);
+    return { ok: true };
+  };
+  plugin.app.metadataCache.getFileCache = () => ({ frontmatter: { type: "[[prose]]" } });
+
+  await plugin.snapshotActiveNote(new MockTFile("post.md"), false);
+
+  assert.deepEqual([prose, opened, spawned], [[{ path: "post.md" }], [], []]);
+});

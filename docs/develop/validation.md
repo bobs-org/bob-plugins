@@ -334,6 +334,22 @@ It also times opening the sheet: the layout within 50 ms and the numbers within
 near-empty vault would pass that budget however much of the library bob reads.
 `npm test` runs its offline self-test.
 
+`scripts/obsidian-note-snapshots-e2e.cjs` proves the same sheet on every other
+note kind with a bob that has `bob snapshots`, keyboard only and through the
+real command id: a cardless ordinary note (label, Enter, the kept bytes, focus
+back at the caret), a track page `bob albums sync` generated (the whole album
+kept, an option toggled with Tab and Space, Markdown only, then a print of the
+unchanged page), an unrelated record edit that leaves the page unchanged, a
+refused daily note's one sentence, and Bob Project Tasks' closed-tasks command.
+It screenshots light, dark, forced colors, and a 320 px window, checks the
+sheet never overflows it, and holds the same 50 ms and 300 ms budgets on the
+ordinary note. `npm test` runs its offline self-test.
+
+```bash
+BOB_BIN=/path/to/bob xvfb-run -a node scripts/obsidian-note-snapshots-e2e.cjs \
+  -r /tmp/note-snapshots/report.json -o /tmp/note-snapshots/shots
+```
+
 ```bash
 BOB_BIN=$(command -v bob) xvfb-run -a node scripts/obsidian-prose-snapshots-e2e.cjs \
   -r /tmp/prose-snapshots/report.json -o /tmp/prose-snapshots/shots

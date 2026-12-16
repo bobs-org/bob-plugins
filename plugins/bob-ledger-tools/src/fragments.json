@@ -371,6 +371,7 @@
   "241tq-plugin-cabinet-snapshot-sheet.js",
   "241tr-plugin-cabinet-snapshot-changes.js",
   "241tr-plugin-snapshot-sheet-model.js",
+  "241trb-plugin-note-snapshot-sheet-model.js",
   "241ts-plugin-snapshot-sheet.js",
   "241tt-plugin-snapshot-sheet-entrypoints.js",
   "241u-plugin-album-header-model.js",

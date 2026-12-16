@@ -231,9 +231,19 @@ async function run(args) {
   };
   const SHIFT = 8;
 
+  // After a reload Obsidian may not have indexed the vault yet, and a reading
+  // copy opened a moment ago can still take the leaf back. Wait for the file,
+  // then make sure the post is what the active leaf shows.
   const openPost = async () => {
-    const opened = await shared.openNote(client, NOTE, "live");
-    check("open-post", opened.ok, opened);
+    await shared.waitFor(client, `Boolean(app.vault.getAbstractFileByPath('${NOTE}'))`, Boolean, "post.md indexed", 30_000);
+    let opened = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      opened = await shared.openNote(client, NOTE, "live");
+      await shared.sleep(250);
+      opened.active = await client.evaluate("app.workspace.getActiveFile()?.path || ''");
+      if (opened.ok && opened.path === NOTE && opened.active === NOTE) break;
+    }
+    check("open-post", opened.ok && opened.path === NOTE && opened.active === NOTE, opened);
     await shared.waitFor(client, `${prose}.snapshot('${NOTE}')?.status`, (status) => status === "ready", "Bob Prose plan");
   };
   const caretAt = (needle) => client.evaluate(`(() => {

@@ -1,6 +1,9 @@
 // The Snapshot sheet. Its layout is built once and filled in, so nothing jumps
-// when bob answers. Saving, hashing and printing belong to Bob Prose; the sheet
-// never writes the note, and closing it never stops a request.
+// when bob answers. Saving, hashing and printing belong to the SnapshotService
+// (Bob Prose for prose notes); the sheet never writes the note, and closing it
+// never stops a request. A prose note keeps its label-first layout. Every other
+// eligible note gets the species rows: Keeps, Version, Prints, Task, Label, and
+// Options where a print flag means something.
 function proseSnapshotSheetEl(doc, parent, tag, cls, text = "") {
   const node = doc.createElement(tag);
   if (cls) node.className = cls;
@@ -35,6 +38,15 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     this.snapshotOpen = false;
     this.snapshotEls = null;
     this.snapshotKeyHandler = null;
+    this.snapshotEngine = settings.engine === "notes" ? "notes" : "prose";
+    this.snapshotSpecies = String(settings.species || (this.snapshotEngine === "prose" ? "prose" : "note"));
+    this.snapshotCrumb = String(settings.crumb || "");
+    this.snapshotHue = String(settings.hue || "");
+    this.snapshotEmbeds = Number.isInteger(settings.embeds) ? settings.embeds : 0;
+    this.snapshotClosedPreset = settings.closed === true;
+    this.snapshotOptions = { closed: settings.closed === true, showHidden: settings.showHidden === true };
+    this.snapshotOnRefused = typeof settings.onRefused === "function" ? settings.onRefused : null;
+    this.snapshotBadge = "";
   }
 
   onOpen() {
@@ -64,33 +76,61 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     const doc = host?.ownerDocument;
     if (!doc) return false;
     while (host.firstChild) host.removeChild(host.firstChild);
+    const notes = this.snapshotEngine === "notes";
     const shell = proseSnapshotSheetEl(doc, host, "section", "bob-prose-snapshot-create");
     // A click on blank space keeps focus here, so Enter still works.
     shell.setAttribute("tabindex", "-1");
+    shell.setAttribute("data-engine", this.snapshotEngine);
+    noteSnapshotSheetApplyHue(shell, this.snapshotHue);
+    const kicker = proseSnapshotSheetEl(doc, shell, "div", "bob-snapshot-sheet-kicker");
     const title = proseSnapshotSheetEl(doc, shell, "h2", "bob-prose-snapshot-create-title", "📸 Snapshot");
     proseSnapshotSheetEl(doc, title, "span", "bob-prose-snapshot-create-note", ` · ${this.snapshotTitle}`);
 
     const facts = proseSnapshotSheetEl(doc, shell, "div", "bob-prose-snapshot-create-facts");
-    const labelKey = proseSnapshotSheetEl(doc, facts, "label", "bob-prose-snapshot-create-key", "Label");
-    labelKey.setAttribute("for", "bob-prose-snapshot-label");
-    // bob-text: literal snapshot label
-    const label = proseSnapshotSheetEl(doc, facts, "input", "bob-prose-snapshot-create-label");
-    label.type = "text";
-    label.id = "bob-prose-snapshot-label";
-    label.value = "";
-    label.placeholder = "Optional. What is this version?";
-    label.setAttribute("maxlength", "140");
-    label.setAttribute("autocomplete", "off");
-    const versionKey = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-key is-version");
-    const version = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-value");
-    const thirdKey = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-key");
-    const third = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-value is-third");
+    const fact = (key, cls = "") => {
+      const keyEl = proseSnapshotSheetEl(doc, facts, "span", `bob-prose-snapshot-create-key${cls ? ` ${cls}` : ""}`, key);
+      const valueEl = proseSnapshotSheetEl(doc, facts, "span", "bob-prose-snapshot-create-value");
+      return [keyEl, valueEl];
+    };
+    const labelRow = () => {
+      const labelKey = proseSnapshotSheetEl(doc, facts, "label", "bob-prose-snapshot-create-key", "Label");
+      labelKey.setAttribute("for", "bob-prose-snapshot-label");
+      // bob-text: literal snapshot label
+      const input = proseSnapshotSheetEl(doc, facts, "input", "bob-prose-snapshot-create-label");
+      input.type = "text";
+      input.id = "bob-prose-snapshot-label";
+      input.value = "";
+      input.placeholder = "Optional. What is this version?";
+      input.setAttribute("maxlength", "140");
+      input.setAttribute("autocomplete", "off");
+      return input;
+    };
+    let label = null;
+    let keepsKey = null;
+    let keeps = null;
+    if (notes) [keepsKey, keeps] = fact("Keeps");
+    else label = labelRow();
+    const [versionKey, version] = fact("", "is-version");
+    let printsKey = null;
+    let prints = null;
+    if (notes) [printsKey, prints] = fact("Prints");
+    const [thirdKey, third] = fact("");
+    third.classList.add("is-third");
     const thirdLead = proseSnapshotSheetEl(doc, third, "span", "bob-prose-snapshot-create-lead");
     const thirdName = proseSnapshotSheetEl(doc, third, "span", "bob-prose-snapshot-create-home");
     const change = proseSnapshotSheetEl(doc, third, "button", "bob-prose-snapshot-create-change", "change");
     change.type = "button";
     change.setAttribute("aria-label", "Change where the reading task goes");
     change.addEventListener("click", () => this.snapshotPickParent());
+    let optionsKey = null;
+    let options = null;
+    if (notes) {
+      label = labelRow();
+      [optionsKey, options] = fact("Options");
+      options.classList.add("bob-snapshot-sheet-options");
+      options.setAttribute("role", "group");
+      options.setAttribute("aria-label", "Print options");
+    }
 
     const actions = proseSnapshotSheetEl(doc, shell, "div", "bob-prose-snapshot-create-actions");
     const action = (key, cls, hint, markdownOnly) => {
@@ -106,16 +146,86 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     };
     const primary = action("reading", "mod-cta", "⏎", false);
     const secondary = action("markdown", "is-secondary", "⇧⏎", true);
-    const notes = proseSnapshotSheetEl(doc, shell, "div", "bob-prose-snapshot-create-notes");
+    const notesEl = proseSnapshotSheetEl(doc, shell, "div", "bob-prose-snapshot-create-notes");
     const status = proseSnapshotSheetEl(doc, shell, "p", "bob-prose-snapshot-create-status");
     status.setAttribute("role", "status");
     this.snapshotEls = {
-      shell, label, versionKey, version, thirdKey, thirdLead, thirdName, change, primary, secondary, notes, status,
+      shell, kicker, label, versionKey, version, thirdKey, thirdLead, thirdName, change, primary, secondary, notes: notesEl, status,
+      keepsKey, keeps, printsKey, prints, optionsKey, options, optionInputs: new Map(),
     };
+    this.snapshotBadge = "";
+    this.snapshotPaintKicker(this.snapshotSpecies);
     return true;
   }
 
+  // The species badge in the card's accent hue, and the album a page belongs to.
+  snapshotPaintKicker(species) {
+    const kicker = this.snapshotEls?.kicker;
+    if (!kicker || this.snapshotBadge === species) return;
+    this.snapshotBadge = species;
+    const doc = kicker.ownerDocument;
+    while (kicker.firstChild) kicker.removeChild(kicker.firstChild);
+    let badge = null;
+    try {
+      badge = typeof propertyCardBuildIdentityBadge === "function" ? propertyCardBuildIdentityBadge(doc, { kind: species }) : null;
+    } catch (_) {
+      badge = null;
+    }
+    if (!badge) {
+      badge = proseSnapshotSheetEl(doc, kicker, "span", "bob-property-card-identity");
+      proseSnapshotSheetEl(doc, badge, "span", "bob-property-card-identity-word", species === "note" ? "Note" : species);
+    } else {
+      kicker.appendChild(badge);
+    }
+    this.snapshotEls.shell.setAttribute("data-species", species);
+    if (this.snapshotCrumb && NOTE_SNAPSHOT_SHEET_ALBUM_FAMILY.includes(species) && species !== "album") {
+      proseSnapshotSheetEl(doc, kicker, "span", "bob-snapshot-sheet-crumb", this.snapshotCrumb);
+    }
+  }
+
+  // One checkbox per print flag that means something for this note.
+  snapshotPaintOptions(rows) {
+    const els = this.snapshotEls;
+    if (!els?.options) return;
+    const keys = rows.map((row) => row.key).join("|");
+    if (els.options.getAttribute("data-keys") !== keys) {
+      const doc = els.options.ownerDocument;
+      while (els.options.firstChild) els.options.removeChild(els.options.firstChild);
+      els.optionInputs = new Map();
+      for (const row of rows) {
+        const wrap = proseSnapshotSheetEl(doc, els.options, "label", "bob-snapshot-sheet-option");
+        wrap.title = row.title;
+        const input = proseSnapshotSheetEl(doc, wrap, "input", "");
+        input.type = "checkbox";
+        input.setAttribute("data-snapshot-option", row.key);
+        input.addEventListener("change", () => this.snapshotToggleOption(row.key, input.checked === true));
+        proseSnapshotSheetEl(doc, wrap, "span", "", row.label);
+        els.optionInputs.set(row.key, input);
+      }
+      els.options.setAttribute("data-keys", keys);
+    }
+    for (const row of rows) {
+      const input = els.optionInputs.get(row.key);
+      if (!input) continue;
+      input.checked = row.checked === true;
+      input.disabled = this.snapshotBusy;
+    }
+    els.options.hidden = !rows.length;
+    els.optionsKey.hidden = !rows.length;
+  }
+
+  snapshotToggleOption(key, checked) {
+    if (!this.snapshotOpen || this.snapshotBusy || !(key in this.snapshotOptions)) return;
+    this.snapshotOptions = { ...this.snapshotOptions, [key]: checked === true };
+    this.snapshotRefusal = "";
+    // What prints, and whether a copy exists, depends on the options.
+    this.snapshotPreview = null;
+    this.snapshotPaint();
+    void this.snapshotLoad();
+  }
+
   snapshotModel() {
+    if (this.snapshotEngine === "notes") return this.snapshotNotesModel();
     let copyLabel = "";
     try {
       const version = cabinetSnapshotsFindVersion(
@@ -124,6 +234,37 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
       if (version && cabinetSnapshotsReferencePath(version)) copyLabel = cabinetSnapshotsChip(this.snapshotPlugin, version).label;
     } catch (_) {}
     return proseSnapshotSheetModel(this.snapshotPreview, { copyLabel });
+  }
+
+  snapshotSubject() {
+    try {
+      return this.snapshotPlugin?.snapshotServiceSubject?.(this.snapshotPath) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  snapshotNotesModel() {
+    let copyLabel = "";
+    try {
+      const ref = this.snapshotPreview?.json?.reading?.ref;
+      if (typeof ref === "string" && ref) copyLabel = cabinetSnapshotsReferenceInfo(this.snapshotPlugin, { readings: [{ path: ref }] }).label;
+    } catch (_) {}
+    return noteSnapshotSheetModel(this.snapshotPreview, {
+      species: this.snapshotSpecies,
+      subject: this.snapshotSubject(),
+      targetName: this.snapshotTitle,
+      embeds: this.snapshotEmbeds,
+      copyLabel,
+      options: { ...this.snapshotOptions, closedPreset: this.snapshotClosedPreset },
+    });
+  }
+
+  snapshotNotesLines(model) {
+    const unread = noteSnapshotSheetUnreadLine(this.snapshotSubject(), model.target || snapshotServiceRoute(this.snapshotPath), {
+      exceptId: model.versionId, targetName: this.snapshotTitle, page: model.page,
+    });
+    return [unread, ...model.notes, ...model.warnings.slice(0, 3)];
   }
 
   snapshotPaint() {
@@ -152,10 +293,20 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     }
     els.label.disabled = locked;
     els.label.readOnly = this.snapshotBusy;
+    if (this.snapshotEngine === "notes") {
+      this.snapshotPaintKicker(model.species);
+      proseSnapshotSheetSetText(els.keeps, model.keeps.text);
+      proseSnapshotSheetSetText(els.prints, model.prints?.text || "");
+      els.prints.hidden = !model.prints;
+      els.printsKey.hidden = !model.prints;
+      this.snapshotPaintOptions(model.options);
+    }
     const doc = els.notes.ownerDocument;
     while (els.notes.firstChild) els.notes.removeChild(els.notes.firstChild);
-    const unread = proseSnapshotSheetUnreadLine(this.snapshotPlugin, this.snapshotPath, model.versionId);
-    for (const line of [unread, ...model.warnings.slice(0, 3)]) {
+    const lines = this.snapshotEngine === "notes"
+      ? this.snapshotNotesLines(model)
+      : [proseSnapshotSheetUnreadLine(this.snapshotPlugin, this.snapshotPath, model.versionId), ...model.warnings.slice(0, 3)];
+    for (const line of lines) {
       if (line) proseSnapshotSheetEl(doc, els.notes, "p", "", line);
     }
     const refusal = this.snapshotRefusal || model.message;
@@ -173,19 +324,41 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
 
   async snapshotLoad() {
     const request = ++this.snapshotRequest;
-    const api = this.snapshotPlugin?.proseSnapshotProviderApi?.();
+    const plugin = this.snapshotPlugin;
+    const api = this.snapshotEngine === "notes" ? null : plugin?.proseSnapshotProviderApi?.();
     let preview = null;
     try {
-      preview = api
-        ? await api.snapshotPreview(this.snapshotPath, { parent: this.snapshotParent })
-        : { ok: false, code: "needs-bob-prose", message: PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE };
+      if (this.snapshotEngine === "notes") {
+        preview = typeof plugin?.snapshotServicePreview === "function"
+          ? await plugin.snapshotServicePreview(this.snapshotPath, { parent: this.snapshotParent, ...this.snapshotOptions })
+          : { ok: false, code: "unsupported", message: PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE };
+      } else {
+        preview = api
+          ? await api.snapshotPreview(this.snapshotPath, { parent: this.snapshotParent })
+          : { ok: false, code: "needs-bob-prose", message: PROSE_SNAPSHOT_SHEET_PROVIDER_NOTICE };
+      }
     } catch (error) {
       preview = { ok: false, code: "failed", message: String((error && error.message) || error) };
     }
     if (request !== this.snapshotRequest || !this.snapshotOpen) return null;
     this.snapshotPreview = preview || { ok: false, message: "" };
+    // bob says this note can never be kept: its sentence replaces the sheet.
+    if (this.snapshotEngine === "notes" && this.snapshotRefuseIfClosing()) return this.snapshotPreview;
     this.snapshotPaint();
     return this.snapshotPreview;
+  }
+
+  snapshotRefuseIfClosing() {
+    const model = this.snapshotNotesModel();
+    if (!model.closing) return false;
+    const onRefused = this.snapshotOnRefused;
+    const path = this.snapshotPath;
+    // Closing puts the caret back where it was.
+    this.close();
+    try {
+      this.snapshotPlugin?.noteSnapshotSheetRefused?.(path, { code: model.code, message: model.message }, onRefused);
+    } catch (_) {}
+    return true;
   }
 
   snapshotHandleKeydown(event) {
@@ -225,6 +398,9 @@ class ProseSnapshotSheetModal extends proseSnapshotSheetModalBase() {
     if ((markdownOnly ? model.secondary : model.primary).disabled) return { ok: false, code: "unavailable" };
     const kept = model.kind === "unchanged" && model.versionId;
     const options = {
+      engine: this.snapshotEngine,
+      closed: this.snapshotOptions.closed === true,
+      showHidden: this.snapshotOptions.showHidden === true,
       markdownOnly,
       parent: this.snapshotParent,
       label: kept ? "" : this.snapshotEls?.label?.value || "",

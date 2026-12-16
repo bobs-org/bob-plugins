@@ -132,6 +132,28 @@ module.exports = class BobProjectTasksPlugin extends Plugin {
     return false;
   }
 
+  // Any other note opens Bob Ledger Tools' Snapshot sheet when bob can keep
+  // it (`snapshot_write_v1`) and the note is an eligible kind; the closed-tasks
+  // command presets -C. `quiet` makes the sheet answer instead of showing a
+  // notice, so a refused or older setup falls through to `bob ref create`.
+  async snapshotOpenNoteSheet(file, includeClosed) {
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const ledger = plugins && plugins["bob-ledger-tools"];
+      if (!ledger || typeof ledger.openNoteSnapshotSheet !== "function") return false;
+      const result = await ledger.openNoteSnapshotSheet({
+        path: file.path,
+        closed: includeClosed === true,
+        quiet: true,
+        // bob refused once the sheet had opened: print the old way instead.
+        onRefused: () => { void this.snapshotRefCreate(file, includeClosed); },
+      });
+      return Boolean(result && result.ok === true);
+    } catch (_) {
+      return false;
+    }
+  }
+
   async snapshotActiveNote(file, includeClosed) {
     if (!isMarkdownFile(file)) {
       return;
@@ -140,8 +162,15 @@ module.exports = class BobProjectTasksPlugin extends Plugin {
     if (this.snapshotIsProseNote(file)) {
       const opened = await this.snapshotOpenProseSheet(file);
       if (opened) return;
+    } else if (await this.snapshotOpenNoteSheet(file, includeClosed)) {
+      return;
     }
 
+    await this.snapshotRefCreate(file, includeClosed);
+  }
+
+  // `bob ref create NOTE [-C]`, exactly as before the Snapshot sheet.
+  async snapshotRefCreate(file, includeClosed) {
     if (this.snapshotCommandMode()) {
       await this.snapshotActiveNoteViaCommandMode(file, includeClosed);
       return;

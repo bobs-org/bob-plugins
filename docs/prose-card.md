@@ -83,12 +83,14 @@ painting the cabinet uses cached data and reference metadata.
 ## Snapshot sheet
 
 `gs` in Vim normal mode opens the Snapshot sheet, as do the `=` editor's
-Snapshot row, the cabinet's **＋ Snapshot** button, **Snapshot this prose
-note** in the palette and Command Mode, and the existing Highlights snapshot
-commands when the active note is prose. The sheet opens at once, focused on
-an optional one-line label, and fills in bob's answer: the next version, its
-word difference, and where the reading task will go. **change** opens the
-existing area and project picker and applies to this snapshot only.
+Snapshot row, the cabinet's **＋ Snapshot** button, **Snapshot this note** in
+the palette and Command Mode (command id `open-prose-snapshot`), and the
+existing Highlights snapshot commands when the active note is prose. The sheet
+opens at once, focused on an optional one-line label, and fills in bob's
+answer: the next version, its word difference, and where the reading task will
+go. **change** opens the existing area and project picker and applies to this
+snapshot only. The same command works on every other note kind bob keeps; see
+[Every eligible note](#every-eligible-note).
 
 | Key | Result |
 | --- | --- |
@@ -113,6 +115,50 @@ copy, and Markdown only is disabled. An unread earlier copy gets one quiet
 line. The shared snapshot service in Bob Ledger Tools owns buffer saves and
 runs one request per note, which outlives the sheet; after a lost result the
 next paint rereads history instead of guessing. Bob never writes to the note.
+
+### Every eligible note
+
+With a bob that reports `snapshots_v1` and `snapshot_write_v1`, `gs` and
+**Snapshot this note** open the same sheet on every kind bob keeps: albums,
+their track pages and records, projects (terminal ones too), areas,
+notebooks, and ordinary notes with no card. bob's subject kind decides, not
+the note's card: the sheet runs `bob snapshots keep` through the shared
+snapshot service. A prose note keeps the layout above and its
+`bob prose snapshot` path. Every other note shows a species badge in its
+card's accent hue, then these rows:
+
+| Row | Shows |
+| --- | --- |
+| Keeps | What is frozen: `this note` (and how many notes it embeds), or `the whole album · 76 records` for an album, a track page, or a record. |
+| Version | The next version and its change, in the kind's own unit: `12 words · 4 more than v6, 3h ago`, `12 open tasks · 4 fewer than v6, 3h ago`, or `2 new · 5 edited since v6, 3h ago` for the album family. |
+| Prints | On a track page or record only: the page that prints and its own drift, such as `Close · unchanged since v6` or `Close · already printed from v6`. |
+| Task | Where the reading task goes, with **change**. When a copy already answers, **Copy** names it instead. |
+| Label | The optional one-line label. It has focus when the sheet opens. |
+| Options | Only where a print flag means something: **Show #hide notes** (`-U`) on the album family, **Include closed tasks** (`-C`) on projects and areas. Changing one asks bob again, because a copy is per (version, page, options). |
+
+The buttons follow bob's answer for the page you started on:
+
+| bob says | Enter | Shift+Enter |
+| --- | --- | --- |
+| Changed, or no version yet | **Snapshot + reading task** | **Markdown only** |
+| Changed, but this page's content is unchanged since a version that printed it | **Keep v7 · Close is already printed from v6**: keeps the album, makes no new copy | **Markdown only** |
+| Unchanged, page never printed | **Create reading task for v7 · Close** | Disabled: nothing new to keep |
+| Unchanged, page already printed | **Print v7 · Close again** | Disabled |
+
+The first keep of a note adds bob's one-line disclosure: the version keeps the
+exact text, including `#hide` notes and closed tasks the PDF omits. An unread
+copy of this page gets one quiet line, such as `v6's Close copy is still
+unread.` Before a single-note keep the service saves the editor and passes
+`-e`; before an album-family keep it saves every unsaved editor on the album
+note or under its folder. Toasts, Retry, and focus work as above, and Retry
+reprints with the options first asked for.
+
+bob refuses reference notes, daily and period notes, `bank.md` and bank
+months, `root.md`, and mail notes. On those, `gs` shows bob's one teaching
+sentence as a notice, such as `2026/20261215.md is a daily note. Daily and
+period notes are already dated records; vault Git keeps their history.`, and
+never opens the sheet. With an older bob the command stays prose-only, as
+before.
 
 The card never computes counts, numbers, or stubs and never writes the vault.
 Beats row actions are the exception, as described next.

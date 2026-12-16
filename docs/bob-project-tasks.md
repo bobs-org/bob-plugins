@@ -12,7 +12,7 @@ Bob Project Tasks snapshots Markdown notes to Highlights.
 | --- | --- |
 | Name | Bob Project Tasks |
 | ID | `bob-project-tasks` |
-| Version | 1.2.1 |
+| Version | 1.2.2 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Snapshot notes to Highlights. |
@@ -93,6 +93,15 @@ command palette or bind them in Obsidian's hotkey settings.
 On a prose note (`type: [[prose]]`, including legacy `[[article]]`), both
 commands open the Snapshot sheet instead of running `bob ref create`, so the
 exact text is kept write-once before any reading copy is printed.
+
+On any other note, both commands open the same
+[Snapshot sheet](prose-card.md#every-eligible-note) when Bob Ledger Tools is
+enabled, bob reports `snapshot_write_v1`, and the note is a kind bob keeps.
+**Snapshot note to Highlights (with closed tasks)** opens it with **Include
+closed tasks** (`-C`) already checked. On a kind bob refuses (a reference,
+daily or period note, a bank note, `root.md`, or a mail note), with an older
+bob, or without Bob Ledger Tools, the commands run `bob ref create` exactly as
+before.
 
 ## Settings
 

@@ -25,7 +25,7 @@ uses `--` as its rest keycap.
 
 | Cabinet | Noun | Role | On |
 | --- | --- | --- | --- |
-| Snapshots | Snapshots | content | Prose, Album, Track, Record, Project, Area, and Notebook cards with saved versions |
+| Snapshots | Snapshots | content | Prose, Album, Track, Record, Project, Area, and Notebook cards with [history](#snapshots) |
 | Areas | Areas | content | Area and Project cards |
 | Projects | Projects | content | Area and Project cards |
 | Notebooks | Notebooks | content | Area and Project cards |
@@ -138,55 +138,6 @@ count and the problems. There, a `beats` rule (for example
 `cabinets.prose.beats: open`) opens Outline when Outline has no rule of its
 own, and a Beats threshold counts the draft's beats.
 
-Snapshots appears only when the note has history: kept versions or old
-reading copies whose text was never kept. It sits at the top of every stack.
-On a Prose card its rows come from Bob Prose's cached plan. On Album, Track,
-Record, Project, Area, and Notebook cards they come from the shared
-[SnapshotService](https://bobs-org.github.io/develop/plugins/plugin-apis/#snapshots-v1)'s one cached
-`bob snapshots list`, so painting starts no process. The closed header gives
-the newest version, its age, and the live drift in the kind's own units:
-`v7 · 3h ago · 76 records · 2 new · 5 edited` on an album, `v3 · 2h ago ·
-12 open · 4 fewer` on a project or area, and `v2 · 1d ago · +12 words` on a
-prose note or notebook. An album is one subject, so its card lists the whole
-album history and each row carries one reading chip per printed page
-(`Close ✓ 31 notes`, `Album ✓ 73 notes`); a print with `-C` or `-U` names
-those options on its chip. A Track or Record card lists the album versions
-that printed that page and reads `album history · Close unchanged since v6`
-(or `Close changed since v7`) from bob's per-page drift, so editing an
-unrelated record leaves it untouched. A page never printed shows no cabinet.
-The cabinet lists five newest versions first; **Show older (n)** reveals the
-rest. A row opens the read-only version sheet, except a `text not kept` row,
-which opens its reading copy. On a Prose card the sheet fetches verified
-Markdown from Bob Prose, renders it in Obsidian's reading style, and renders
-**Changes since** and **Changes in** from `bob prose diff` by section. On every
-other card it reads the kept bytes with `bob snapshots show` and the changes
-with `bob snapshots diff -f json`, only when a view opens. An Album, Track, or
-Record sheet is headed `Album · <what> · album history`. Album and Track
-sheets open on **Contents**: the version's record titles under their groups,
-in edition order, and each body loads when its row opens (a Track sheet lists
-only that track's records). A Record sheet opens on the record's full text. A
-Project or Area sheet opens on its frozen **Outline**; a Notebook or ordinary
-note sheet opens on its full text. **Changes since** compares the version with
-the note now (an open editor's unsaved text included, except on an album,
-whose files are read as saved); **Changes in** compares it with the version
-before it. Album changes list records as added `＋`, edited `✎`, moved `⇄`, or
-removed `−`, with edited records' section diffs one click deep and unchanged
-records folded into the summary count. Project, area, and other line diffs
-mark inserted lines `+` in bold and deleted lines `−` struck through. Kept
-text is always inert: Dataview and other query blocks show as labelled code,
-tasks as glyphs without checkboxes, and links and embeds as plain text, so
-nothing in a kept version runs or rewrites the vault. Tab cycles the sheet's
-views. The version controls step older and newer with `[` and `]` or their
-visible buttons, `y` copies the version's Markdown, and Esc, `q`, or Ctrl+`[`
-close it. Reading-copy chips use the
-reference note's cached frontmatter (bob's listed status until Obsidian has
-cached it) and open that note when one is available: `○ to read`,
-`◐ reading`, `✓ N notes`, or `⊗ abandoned`. A copy that has no note yet reads
-`printing…`, `waiting to file`, or `not here yet`; any other version offers
-**Retry** or **Create reading task**, which print that kept version (on a
-non-prose card through `bob snapshots keep -s`). **＋ Snapshot** opens the
-[Snapshot sheet](prose-card.md#snapshot-sheet) on any note the sheet accepts.
-
 A Chapters header leads with bob's counts, for example
 `4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`, adding
 `N skipped` when chapters were skipped and `No chapters` for an empty
@@ -236,6 +187,78 @@ ignores only that entry and keeps the rest, logging one warning per config.
 Mobile, a missing file, or a parse error all fall back to closed. A config edit
 reaches untouched cabinets on their next paint and invalidates their threshold
 latches.
+
+## Snapshots
+
+The top cabinet lists kept versions and their reading copies, newest first.
+It appears as soon as a note has history, even when its only row is an old
+reading copy marked `text not kept`. Ordinary notes have no card. Use `gs`
+to open the [Snapshot sheet](prose-card.md#every-eligible-note) there or on
+a card that has no history yet.
+
+On a Prose card the rows come from Bob Prose's cached plan. On Album, Track,
+Record, Project, Area, and Notebook cards they come from the shared
+[SnapshotService](https://bobs-org.github.io/develop/plugins/plugin-apis/#snapshots-v1)'s one cached
+`bob snapshots list`, so painting starts no process.
+
+The closed header gives the newest version, its age, and the live drift
+in the kind's own units. For example, it shows
+`v7 · 3h ago · 76 records · 2 new · 5 edited` on an album, `v3 · 2h ago ·
+12 open · 4 fewer` on a project or area, and `v2 · 1d ago · +12 words` on a
+prose note or notebook. An album is one subject, so its card lists the whole
+album history and each row carries one reading chip per printed page
+(`Close ✓ 31 notes`, `Album ✓ 73 notes`); a print with `-C` or `-U` names
+those options on its chip. A Track or Record card lists the album versions
+that printed that page and reads `album history · Close unchanged since v6`
+(or `Close changed since v7`) from bob's per-page drift, so editing an
+unrelated record leaves it untouched. A track or record with no prints has no
+Snapshots cabinet.
+
+### Reading a version
+
+The cabinet lists the five newest versions first. **Show older (n)** reveals
+the rest. A row opens the read-only version sheet, except a `text not kept` row,
+which opens its reading copy. On a Prose card the sheet fetches verified
+Markdown from Bob Prose, renders it in Obsidian's reading style, and renders
+**Changes since** and **Changes in** from `bob prose diff` by section. On every
+other card it reads the kept bytes with `bob snapshots show` and the changes
+with `bob snapshots diff -f json`, only when a view opens. An Album, Track, or
+Record sheet is headed `Album · <what> · album history`. Album and Track
+sheets open on **Contents**: the version's record titles under their groups,
+in edition order, and each body loads when its row opens (a Track sheet lists
+only that track's records). A Record sheet opens on the record's full text. A
+Project or Area sheet opens on its frozen **Outline**; a Notebook or ordinary
+note sheet opens on its full text. **Changes since** compares the version with
+the note now (an open editor's unsaved text included, except on an album,
+whose files are read as saved); **Changes in** compares it with the version
+before it. Album changes list records as added `＋`, edited `✎`, moved `⇄`, or
+removed `−`, with edited records' section diffs one click deep and unchanged
+records folded into the summary count. Project, area, and other line diffs
+mark inserted lines `+` in bold and deleted lines `−` struck through.
+
+On non-prose sheets, kept text is inert. Dataview and other query blocks show as labelled code,
+tasks as glyphs without checkboxes, and links and embeds as plain text, so
+nothing in a kept version runs or rewrites the vault. Tab cycles the sheet's
+views. The version controls step older and newer with `[` and `]` or their
+visible buttons, `y` copies the version's Markdown, and Esc, `q`, or Ctrl+`[`
+close it.
+
+### Reading copies
+
+A **snapshot** holds the source text. A **reading copy** adds a PDF, a
+reference note and a reading task. Open the reference from its chip, then
+use [Printed from](ref-card.md#printed-from) to compare the version you
+annotated with the note now.
+
+Reading-copy chips use the reference note's cached frontmatter (bob's
+listed status until Obsidian has cached it) and open that note when one is available: `○ to read`,
+`◐ reading`, `✓ N notes`, or `⊗ abandoned`. A copy that has no note yet reads
+`printing…`, `waiting to file`, or `not here yet`; any other version offers
+**Retry** or **Create reading task**, which print that kept version (on a
+non-prose card through `bob snapshots keep -s`). **＋ Snapshot** opens the
+[Snapshot sheet](prose-card.md#snapshot-sheet) for the current page.
+See [Note snapshots and reading copies](https://bobs-org.github.io/snapshots/)
+for the equivalent terminal commands and exact recovery from vault Git.
 
 <a id="the-pick-and-the-ladder"></a>
 ## The `-` pick and the `--` ladder

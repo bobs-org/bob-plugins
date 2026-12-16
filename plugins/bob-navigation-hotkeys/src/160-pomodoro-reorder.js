@@ -668,7 +668,7 @@ function planDeferredPomodoroLinkCleanup(dailyContent, targets, options = {}) {
     }
     const block = findCurrentBulletChildBlock(lines, line);
     const noteReplacement = deferredPomodoroPreservedNoteReplacement(
-      lines, contexts, lineMatches, block, targetList, options.keepNotes,
+      lines, lineMatches, block, targetList, options.keepNotes,
     );
     if (noteReplacement !== null) {
       preservedNoteLines.set(line, noteReplacement);
@@ -835,9 +835,7 @@ function planDeferredPomodoroLinkCleanup(dailyContent, targets, options = {}) {
       .slice()
       .sort((left, right) => right.occurrence.start - left.occurrence.start);
     for (const match of sorted) {
-      nextLine =
-        nextLine.slice(0, match.occurrence.start) +
-        nextLine.slice(match.occurrence.end);
+      nextLine = removePomodoroLinkToken(nextLine, match, options.cancelKeepsNotes);
     }
     // Collapse and trim only the bullet's body — the leading indent and list
     // marker must survive untouched even when they happen to contain runs of

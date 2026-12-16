@@ -36,13 +36,13 @@ class BobNavigationHotkeysCancelPropertyMixin {
 
     const pruneTargets = [];
     for (const { group, plan } of planned) {
-      for (const entry of plan.cancelled) {
-        if (entry.blockId) {
-          pruneTargets.push(
-            Object.freeze({ path: group.path, blockId: entry.blockId }),
-          );
-        }
-      }
+      pruneTargets.push(
+        ...cancelPomodoroTargetsWithDisplayText(
+          group.path,
+          group.content,
+          plan.cancelled,
+        ),
+      );
     }
     let pomodoroSnapshot = null;
     let dailyCleanupPlan = null;
@@ -70,6 +70,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
             {
               dailyPath: pomodoroSnapshot.dailyPath,
               noteIndex: pomodoroSnapshot.noteIndex,
+              keepNotes: true,
+              cancelKeepsNotes: true,
             },
           );
           if (folded && dailyCleanupPlan.changed) {

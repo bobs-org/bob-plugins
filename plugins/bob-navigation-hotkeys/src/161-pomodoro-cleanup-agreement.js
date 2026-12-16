@@ -32,7 +32,6 @@ function deferredPomodoroTargetsFromLines(sourcePath, lines, lineNumbers) {
 // child list items; other consumed bullets retain the ordinary cleanup path.
 function deferredPomodoroPreservedNoteReplacement(
   lines,
-  contexts,
   lineMatches,
   block,
   targets,
@@ -48,8 +47,7 @@ function deferredPomodoroPreservedNoteReplacement(
   ) {
     const text = String(lines[childLine] || "");
     if (
-      !contexts[childLine]?.inFence &&
-      PROJECT_LIST_ITEM_RE.test(text) &&
+      text.trim() &&
       getBulletIndentWidth(text) > parentIndent
     ) {
       hasChildNotes = true;
@@ -68,6 +66,72 @@ function deferredPomodoroPreservedNoteReplacement(
   const prefix = (PROJECT_LIST_ITEM_RE.exec(lineMatches[0].lineText) || [""])[0];
   const fallback = `^${lineMatches[0].occurrence.blockId}`;
   return `${prefix}${names.length ? names.join(" · ") : fallback}`;
+}
+
+function cancelPomodoroTargetsWithDisplayText(
+  sourcePath,
+  sourceContent,
+  cancelled,
+) {
+  const path = normalizeVaultRelativePath(sourcePath);
+  const lines = splitMarkdownContent(String(sourceContent || "")).lines;
+  return (Array.isArray(cancelled) ? cancelled : []).flatMap((entry) => {
+    const blockId = normalizeBulletPropertyValue(entry && entry.blockId);
+    if (!path || !blockId) return [];
+    const lineNumber = Math.floor(numericOrDefault(entry.originalLine, -1));
+    const rawLine = lineNumber >= 0 ? String(lines[lineNumber] || "") : "";
+    const displayText = cleanTaskDisplayText(rawLine) || blockId;
+    return [Object.freeze({ path, blockId, displayText })];
+  });
+}
+
+function removePomodoroLinkTokenForCancel(line, start, end) {
+  const prefix = line.slice(0, start);
+  const suffix = line.slice(end);
+  const marker = (PROJECT_LIST_ITEM_RE.exec(line) || [""])[0];
+  const firstToken = prefix.slice(marker.length).trim() === "";
+
+  const dropLeadingSeparator = (value) => {
+    const trimmed = value.replace(/^[ \t]*/, "");
+    if (!trimmed.startsWith(",") && !trimmed.startsWith("·")) {
+      return { value, removed: false };
+    }
+    return {
+      value: trimmed.slice(1).replace(/^[ \t]*/, ""),
+      removed: true,
+    };
+  };
+
+  if (firstToken) {
+    return prefix + dropLeadingSeparator(suffix).value.replace(/^[ \t]*/, "");
+  }
+  if (suffix.trim() === "") {
+    let body = prefix.slice(marker.length).replace(/[ \t]*$/, "");
+    if (body.endsWith(",") || body.endsWith("·")) {
+      body = body.slice(0, -1).replace(/[ \t]*$/, "");
+    }
+    return prefix.slice(0, marker.length) + body;
+  }
+
+  const following = dropLeadingSeparator(suffix);
+  if (following.removed) return prefix + following.value;
+
+  const leftSpace = /[ \t]$/.test(prefix);
+  const rightSpace = /^[ \t]/.test(suffix);
+  if (leftSpace && rightSpace) {
+    return `${prefix.replace(/[ \t]*$/, "")} ${suffix.replace(/^[ \t]*/, "")}`;
+  }
+  if (leftSpace) return prefix.replace(/[ \t]*$/, "") + suffix;
+  if (rightSpace) return prefix + suffix.replace(/^[ \t]*/, "");
+  return prefix + suffix;
+}
+
+function removePomodoroLinkToken(line, match, cancelKeepsNotes) {
+  const start = match.occurrence.start;
+  const end = match.occurrence.end;
+  return cancelKeepsNotes === true
+    ? removePomodoroLinkTokenForCancel(line, start, end)
+    : line.slice(0, start) + line.slice(end);
 }
 
 function deferredPomodoroPreservedNoteLineEdits(noteLines, lines, lineStarts) {

@@ -278,6 +278,7 @@ function composeRelationSourceCancel(details = {}) {
         getTrailingBlockId(String(batch.content.split(/\r?\n/)[sourceLine] || "")) ||
         liveSource.blockId ||
         null,
+      displayText: cleanTaskDisplayText(rawLine),
       taskId: (cancelled && cancelled.taskId) || null,
     }),
     noticeRow: Object.freeze({
@@ -304,7 +305,11 @@ function foldRelationCancelDailyCleanup(sourceWrites, identities, snapshot) {
   const pruneTargets = identities
     .filter((entry) => entry && entry.path && entry.blockId)
     .map((entry) =>
-      Object.freeze({ path: entry.path, blockId: entry.blockId }),
+      Object.freeze({
+        path: entry.path,
+        blockId: entry.blockId,
+        displayText: entry.displayText || entry.blockId,
+      }),
     );
   if (pruneTargets.length === 0) {
     return Object.freeze({ plan: null, folded: false });
@@ -318,6 +323,8 @@ function foldRelationCancelDailyCleanup(sourceWrites, identities, snapshot) {
   const plan = planDeferredPomodoroLinkCleanup(dailyBase, pruneTargets, {
     dailyPath,
     noteIndex: snapshot.noteIndex,
+    keepNotes: true,
+    cancelKeepsNotes: true,
   });
   if (staged && plan && plan.changed) {
     sourceWrites.set(dailyPath, {

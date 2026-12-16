@@ -89,7 +89,12 @@ test("prune vectors drive planDeferredPomodoroLinkCleanup", () => {
     const plan = helpers.planDeferredPomodoroLinkCleanup(
       vector.content,
       vector.targets,
-      { dailyPath: vector.dailyPath, noteIndex },
+      {
+        dailyPath: vector.dailyPath,
+        noteIndex,
+        keepNotes: vector.keepNotes === true,
+        cancelKeepsNotes: vector.cancelKeepsNotes === true,
+      },
     );
     const expected = vector.expected;
     assert.equal(plan.changed, expected.changed, vector.name);

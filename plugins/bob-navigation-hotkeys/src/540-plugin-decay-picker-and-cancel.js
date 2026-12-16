@@ -877,14 +877,11 @@ class BobNavigationHotkeysDecayCancelMixin {
     let finalCursorLine = plan.cursorLineShift(cursor.line);
     let pomodoroSnapshot = null;
     let dailyCleanupPlan = null;
-    const pruneTargets = [];
-    for (const entry of plan.cancelled) {
-      if (entry.blockId) {
-        pruneTargets.push(
-          Object.freeze({ path: filePath, blockId: entry.blockId }),
-        );
-      }
-    }
+    const pruneTargets = cancelPomodoroTargetsWithDisplayText(
+      filePath,
+      writeContext.content,
+      plan.cancelled,
+    );
     if (pruneTargets.length > 0) {
       pomodoroSnapshot = await this.readDeferredPomodoroSnapshot(this.app, {
         sourcePath: filePath,
@@ -908,6 +905,8 @@ class BobNavigationHotkeysDecayCancelMixin {
             {
               dailyPath: pomodoroSnapshot.dailyPath,
               noteIndex: pomodoroSnapshot.noteIndex,
+              keepNotes: true,
+              cancelKeepsNotes: true,
             },
           );
           dailyCleanupPlan = await agreeDeferredPomodoroLinkCleanup(
@@ -930,6 +929,8 @@ class BobNavigationHotkeysDecayCancelMixin {
             {
               dailyPath: pomodoroSnapshot.dailyPath,
               noteIndex: pomodoroSnapshot.noteIndex,
+              keepNotes: true,
+              cancelKeepsNotes: true,
             },
           );
           dailyCleanupPlan = await agreeDeferredPomodoroLinkCleanup(

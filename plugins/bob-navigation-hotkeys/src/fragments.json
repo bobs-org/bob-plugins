@@ -169,6 +169,7 @@
   "350-picker-task-card.js",
   "351-picker-task-card-theme-context.js",
   "352-picker-task-card-theme-stage.js",
+  "353-picker-task-card-tags-commit.js",
   "360-picker-schedule-review.js",
   "370-picker-schedule-work-log.js",
   "380-picker-cancel-and-lane.js",

@@ -141,6 +141,19 @@ function resolveTaskCardKey(model, event) {
         targetCount: selected.targetCount || model.session.targetCount,
       });
     }
+    if (selected && selected.id === "tags") {
+      if (!selected.enabled) {
+        return unavailable(
+          "clear-tags",
+          selected.unavailableReason || "Tags editing is unavailable",
+        );
+      }
+      return Object.freeze({
+        type: "clear-tags",
+        rowId: selected.id,
+        targetCount: selected.targetCount || model.session.targetCount,
+      });
+    }
     if (!selected || selected.kind !== "property" || !selected.deletable) {
       return unavailable("delete-property", "Only a selected property can be deleted");
     }

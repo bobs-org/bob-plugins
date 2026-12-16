@@ -407,6 +407,8 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
         result = await this.clearTaskCardRelations(intent.rowId);
       } else if (intent.type === "clear-theme") {
         result = await this.applyTaskCardThemeDefault();
+      } else if (intent.type === "clear-tags") {
+        result = await this.applyTaskCardTagsClearAll();
       } else if (intent.type === "open-action") {
         result = await this.openTaskCardAction(intent.rowId, intent.action);
       } else if (intent.type === "open-property") {

@@ -78,6 +78,15 @@ function reviewOutcomeResolves(tier, outcome, todayText) {
     if (kind === "link-today") {
       return recurring ? true : !checklist;
     }
+    if (kind === "tags") {
+      // `#hide` is a lane-visible exclusion (NEW/PROJECTS/PENDING/NEXT/
+      // RECURRING/TICKLER). PRE/POST stay even when the tag would drop
+      // the row from the queue.
+      if (checklist) {
+        return false;
+      }
+      return outcome.hideAdded === true;
+    }
     if (kind !== "card") {
       return false;
     }

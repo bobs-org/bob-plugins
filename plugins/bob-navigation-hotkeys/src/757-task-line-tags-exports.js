@@ -11,4 +11,7 @@ Object.assign(module.exports.helpers, {
   taskCardTagsResolveTypedQuery,
   taskCardTagsTypeKey,
   taskCardTagsStageItem,
+  taskCardTagsCommitNotice,
+  taskCardTagsLocateLine,
+  taskCardTagsLineGainedHide,
 });

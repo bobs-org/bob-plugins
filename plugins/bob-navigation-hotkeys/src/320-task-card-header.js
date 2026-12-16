@@ -166,6 +166,7 @@ function buildTaskCardHeader(details = {}) {
     priority,
     schedule,
     theme: buildTaskCardThemeHeader(details.themeProjection),
+    tags: buildTaskCardTagsHeader(details.tagsProjection),
     dependencies,
     review: refresh,
     chips: Object.freeze(chips),
@@ -265,7 +266,7 @@ function presentTaskCardRow(row) {
     action: row.action,
     shortcut,
     label,
-    detail: row.id === "theme"
+    detail: row.id === "theme" || row.id === "tags"
       ? row.detail || row.unavailableReason || ""
       : row.enabled
       ? row.currentLabel || row.detail || ""

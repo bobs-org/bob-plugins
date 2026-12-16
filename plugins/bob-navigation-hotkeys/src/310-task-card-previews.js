@@ -289,6 +289,67 @@ function taskCardPriorityRecommendation(context, session, priorityProperty) {
   });
 }
 
+// Tags row projection for the Task Card: detail text, header pills, and
+// availability all derive from the staged-tags model so the row, the header
+// line, and the stage judge the same targets.
+function buildTaskCardTagsRowProjection({ report, session, filePath } = {}) {
+  const unavailable = (reason) => Object.freeze({
+    available: false,
+    unavailableReason: reason,
+    detail: "",
+    mixed: false,
+    deletable: false,
+    pills: Object.freeze([]),
+    targetCount: (session && session.targetCount) || 0,
+  });
+  if (!session || session.valid !== true || session.targetCount === 0) {
+    return unavailable(
+      (session && session.error) || "No task targets are available",
+    );
+  }
+  if (!report || !Array.isArray(report.tags)) {
+    return unavailable("Tags catalog is unavailable");
+  }
+  let model = null;
+  try {
+    model = buildTaskCardTagsStageModel({
+      report,
+      targets: taskCardTagsCardTargets(session, filePath),
+    });
+  } catch (_error) {
+    model = null;
+  }
+  if (!model || model.available !== true) {
+    return unavailable(
+      (model && model.unavailableReason) || "Tags editing is unavailable",
+    );
+  }
+  const liveCount = model.eligibleTargetCount;
+  const present = model.rows.filter((row) => row.presentCount > 0);
+  const mixed = present.some((row) => row.presentCount !== liveCount);
+  const detail = present.length === 0
+    ? "none · g to add"
+    : mixed
+      ? `mixed · ${formatCountLabel(model.targetCount, "task")}`
+      : present.map((row) => row.tag).join(", ");
+  const pills = present.map((row) => Object.freeze({
+    text: row.tag,
+    hue: row.hue || null,
+  }));
+  const deletable = model.rows.some(
+    (row) => row.presentCount > 0 && row.state !== "disabled",
+  );
+  return Object.freeze({
+    available: true,
+    unavailableReason: null,
+    detail,
+    mixed,
+    deletable,
+    pills: Object.freeze(pills),
+    targetCount: session.targetCount,
+  });
+}
+
 function taskCardAvailabilityReason(session, rowName) {
   if (!session.valid) {
     return session.error || "Task context is unavailable";
@@ -390,6 +451,11 @@ function planTaskCard(context = {}) {
     noteContents: context.themeNoteContents,
     filePath: context.filePath || "",
     content: session.content,
+  });
+  const tagsProjection = buildTaskCardTagsRowProjection({
+    report: context.taskTagsReport,
+    session,
+    filePath: context.filePath || "",
   });
   const targetStatuses = targets.map((target) =>
     getObsidianTaskCheckboxStatus((target && target.rawLine) || ""),
@@ -636,6 +702,22 @@ function planTaskCard(context = {}) {
       deletable: false,
       targetCount: session.targetCount,
     }),
+    row({
+      id: "tags",
+      kind: "property",
+      action: "tags",
+      propertyName: "",
+      label: "Tags",
+      enabled: tagsProjection.available,
+      unavailableReason: tagsProjection.available
+        ? null
+        : tagsProjection.unavailableReason || "Tags editing is unavailable",
+      detail: tagsProjection.detail,
+      mixed: tagsProjection.mixed,
+      valueState: tagsProjection.available ? "common" : "unavailable",
+      deletable: tagsProjection.deletable,
+      targetCount: session.targetCount,
+    }),
   ]);
   const selectedRowId = rows.some((item) => item.id === context.selectedRowId)
     ? context.selectedRowId
@@ -665,6 +747,7 @@ function planTaskCard(context = {}) {
     mixedMetadata: frozenMixedMetadata,
     refreshDescription,
     themeProjection,
+    tagsProjection,
     rows,
     baseDate,
     inboxRoute: context.inboxRoute || null,
@@ -723,6 +806,7 @@ function planTaskCard(context = {}) {
       refresh: refreshAvailable,
       cancel: cancelAvailable,
       lane: laneAvailable,
+      tags: tagsProjection.available,
     }),
   });
 }

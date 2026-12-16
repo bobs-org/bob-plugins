@@ -80383,6 +80383,67 @@ function taskCardPriorityRecommendation(context, session, priorityProperty) {
   });
 }
 
+// Tags row projection for the Task Card: detail text, header pills, and
+// availability all derive from the staged-tags model so the row, the header
+// line, and the stage judge the same targets.
+function buildTaskCardTagsRowProjection({ report, session, filePath } = {}) {
+  const unavailable = (reason) => Object.freeze({
+    available: false,
+    unavailableReason: reason,
+    detail: "",
+    mixed: false,
+    deletable: false,
+    pills: Object.freeze([]),
+    targetCount: (session && session.targetCount) || 0,
+  });
+  if (!session || session.valid !== true || session.targetCount === 0) {
+    return unavailable(
+      (session && session.error) || "No task targets are available",
+    );
+  }
+  if (!report || !Array.isArray(report.tags)) {
+    return unavailable("Tags catalog is unavailable");
+  }
+  let model = null;
+  try {
+    model = buildTaskCardTagsStageModel({
+      report,
+      targets: taskCardTagsCardTargets(session, filePath),
+    });
+  } catch (_error) {
+    model = null;
+  }
+  if (!model || model.available !== true) {
+    return unavailable(
+      (model && model.unavailableReason) || "Tags editing is unavailable",
+    );
+  }
+  const liveCount = model.eligibleTargetCount;
+  const present = model.rows.filter((row) => row.presentCount > 0);
+  const mixed = present.some((row) => row.presentCount !== liveCount);
+  const detail = present.length === 0
+    ? "none · g to add"
+    : mixed
+      ? `mixed · ${formatCountLabel(model.targetCount, "task")}`
+      : present.map((row) => row.tag).join(", ");
+  const pills = present.map((row) => Object.freeze({
+    text: row.tag,
+    hue: row.hue || null,
+  }));
+  const deletable = model.rows.some(
+    (row) => row.presentCount > 0 && row.state !== "disabled",
+  );
+  return Object.freeze({
+    available: true,
+    unavailableReason: null,
+    detail,
+    mixed,
+    deletable,
+    pills: Object.freeze(pills),
+    targetCount: session.targetCount,
+  });
+}
+
 function taskCardAvailabilityReason(session, rowName) {
   if (!session.valid) {
     return session.error || "Task context is unavailable";
@@ -80484,6 +80545,11 @@ function planTaskCard(context = {}) {
     noteContents: context.themeNoteContents,
     filePath: context.filePath || "",
     content: session.content,
+  });
+  const tagsProjection = buildTaskCardTagsRowProjection({
+    report: context.taskTagsReport,
+    session,
+    filePath: context.filePath || "",
   });
   const targetStatuses = targets.map((target) =>
     getObsidianTaskCheckboxStatus((target && target.rawLine) || ""),
@@ -80730,6 +80796,22 @@ function planTaskCard(context = {}) {
       deletable: false,
       targetCount: session.targetCount,
     }),
+    row({
+      id: "tags",
+      kind: "property",
+      action: "tags",
+      propertyName: "",
+      label: "Tags",
+      enabled: tagsProjection.available,
+      unavailableReason: tagsProjection.available
+        ? null
+        : tagsProjection.unavailableReason || "Tags editing is unavailable",
+      detail: tagsProjection.detail,
+      mixed: tagsProjection.mixed,
+      valueState: tagsProjection.available ? "common" : "unavailable",
+      deletable: tagsProjection.deletable,
+      targetCount: session.targetCount,
+    }),
   ]);
   const selectedRowId = rows.some((item) => item.id === context.selectedRowId)
     ? context.selectedRowId
@@ -80759,6 +80841,7 @@ function planTaskCard(context = {}) {
     mixedMetadata: frozenMixedMetadata,
     refreshDescription,
     themeProjection,
+    tagsProjection,
     rows,
     baseDate,
     inboxRoute: context.inboxRoute || null,
@@ -80817,6 +80900,7 @@ function planTaskCard(context = {}) {
       refresh: refreshAvailable,
       cancel: cancelAvailable,
       lane: laneAvailable,
+      tags: tagsProjection.available,
     }),
   });
 }
@@ -81771,6 +81855,33 @@ function buildTaskCardThemeProjection(context = {}) {
   });
 }
 
+// Tags header line for the Task Card, rendered under the Type line. Parts
+// mirror the theme pill markup so color is never the only signal: every pill
+// carries its `#` text.
+function buildTaskCardTagsHeader(projection) {
+  if (!projection || projection.available !== true) {
+    return null;
+  }
+  const pills = Array.isArray(projection.pills) ? projection.pills : [];
+  const parts = pills.map((pill) => Object.freeze({
+    type: "tag",
+    text: typeof pill.text === "string" && pill.text ? pill.text : "",
+    hue: pill.hue == null ? null : pill.hue,
+    themeKey: typeof pill.text === "string" && pill.text ? pill.text : null,
+  }));
+  const text = parts.length > 0
+    ? `Tags ${parts.map((part) => part.text).join(" ")}`
+    : "Tags none · g to add";
+  return Object.freeze({
+    text,
+    parts,
+    state: "common",
+    mixed: projection.mixed === true,
+    targetCount: projection.targetCount || 0,
+    tooltip: parts.length > 0 ? text : null,
+  });
+}
+
 function buildTaskCardThemeHeader(projection) {
   if (!projection || !projection.display) {
     return null;
@@ -81856,7 +81967,7 @@ function resolveTaskCardKey(model, event) {
   const movement = (direction) =>
     Object.freeze({ type: "move-selection", direction, fromRowId: model.selectedRowId });
   const actionKey =
-    (!modified && /^[0-9bflxtz]$/i.test(key)) ||
+    (!modified && /^[0-9bflxtzg]$/i.test(key)) ||
     (shift && !ctrl && !meta && !alt && (event.code === "KeyB" || event.code === "KeyL" || key === "B" || key === "L")) ||
     (ctrl && !meta && !shift && !alt && ["Enter", "r", "d"].includes(key)) ||
     (meta && !ctrl && !shift && !alt && key === "Enter") ||
@@ -82026,6 +82137,9 @@ function resolveTaskCardKey(model, event) {
   if (!modified && lower === "t") {
     return taskCardIntentForRow(rowById("theme"));
   }
+  if (!modified && lower === "g") {
+    return taskCardIntentForRow(rowById("tags"));
+  }
   if (!modified && lower === "x") {
     return taskCardIntentForRow(rowById("cancel"));
   }
@@ -82054,6 +82168,7 @@ const TASK_CARD_ROW_ORDER = Object.freeze([
   "review-every",
   "lane",
   "theme",
+  "tags",
   "cancel",
 ]);
 
@@ -82061,6 +82176,7 @@ const TASK_CARD_ROW_SHORTCUTS = Object.freeze({
   schedule: "Enter",
   snooze: "z",
   theme: "t",
+  tags: "g",
   "depends-on": "b",
   blocks: "⇧B",
   "links-to": "l",
@@ -83290,6 +83406,40 @@ function taskCardTagsLineTags(target, catalog) {
   return taskLineTagsRead(target.rawLine, catalog);
 }
 
+// Map a card session's targets onto the stage/commit model input shape. The
+// card row projection and the commit model share this so both judge the same
+// targets. Closed flags ride the session targets; the landed flag stays false
+// here because the row never settles the walk.
+function taskCardTagsCardTargets(session, filePath) {
+  const targets = session && Array.isArray(session.targets) ? session.targets : [];
+  return targets.map((target, index) => {
+    const source = target && typeof target === "object" ? target : {};
+    const line = Number.isInteger(source.line)
+      ? source.line
+      : Number.isInteger(source.cursorLine)
+        ? source.cursorLine
+        : index;
+    return {
+      path: typeof source.path === "string" && source.path
+        ? source.path
+        : typeof filePath === "string" ? filePath : "",
+      line,
+      rawLine: typeof source.rawLine === "string"
+        ? source.rawLine
+        : typeof source.lineText === "string"
+          ? source.lineText
+          : "",
+      noteText: typeof source.content === "string"
+        ? source.content
+        : typeof source.noteText === "string"
+          ? source.noteText
+          : typeof session.content === "string" ? session.content : "",
+      closed: source.closed === true,
+      landed: false,
+    };
+  });
+}
+
 function taskCardTagsHasName(tags, name) {
   const key = taskCardTagsKey(name);
   return (tags && Array.isArray(tags.present) ? tags.present : []).some(
@@ -84328,6 +84478,7 @@ function buildTaskCardHeader(details = {}) {
     priority,
     schedule,
     theme: buildTaskCardThemeHeader(details.themeProjection),
+    tags: buildTaskCardTagsHeader(details.tagsProjection),
     dependencies,
     review: refresh,
     chips: Object.freeze(chips),
@@ -84427,7 +84578,7 @@ function presentTaskCardRow(row) {
     action: row.action,
     shortcut,
     label,
-    detail: row.id === "theme"
+    detail: row.id === "theme" || row.id === "tags"
       ? row.detail || row.unavailableReason || ""
       : row.enabled
       ? row.currentLabel || row.detail || ""
@@ -85067,6 +85218,46 @@ function renderTaskCardThemeHeader(container, theme) {
   return line;
 }
 
+// Tags header line under the Type line. Pills always show their `#` text so
+// color is never the only signal; hue mirrors the catalog report.
+function renderTaskCardTagsHeader(container, tags) {
+  if (!container || !tags) {
+    return null;
+  }
+  const parts = Array.isArray(tags.parts) ? tags.parts : [];
+  const stateClass = tags.state ? ` is-${tags.state}` : "";
+  const line = container.createDiv({
+    cls: `bob-task-card-tags-line${stateClass}${tags.mixed ? " is-mixed" : ""}`,
+    attr: {
+      "aria-label": tags.text || "Tags unavailable",
+      title: tags.tooltip || tags.text || "Tags unavailable",
+    },
+  });
+  line.setAttribute("aria-label", tags.text || "Tags unavailable");
+  if (tags.tooltip || tags.text) {
+    line.setAttribute("title", tags.tooltip || tags.text);
+  }
+  line.createSpan({ cls: "bob-task-card-tags-label", text: "Tags" });
+  if (parts.length === 0) {
+    line.createSpan({ cls: "bob-task-card-tags-empty", text: "none" });
+    return line;
+  }
+  for (const part of parts) {
+    if (!part || !part.text) {
+      continue;
+    }
+    const pill = line.createSpan({
+      cls: `bob-task-card-tags-pill${part.hue ? ` is-${part.hue}` : " is-muted"}`,
+    });
+    pill.createSpan({
+      cls: `bob-cnp-theme-swatch${part.hue ? ` is-${part.hue}` : " is-muted"}`,
+      attr: { "aria-hidden": "true" },
+    });
+    pill.createSpan({ cls: "bob-task-card-tags-pill-name", text: part.text });
+  }
+  return line;
+}
+
 function renderTaskCardView(container, model, options = {}) {
   if (!container) {
     return null;
@@ -85188,6 +85379,7 @@ function renderTaskCardView(container, model, options = {}) {
     errorEl.setAttribute("role", "alert");
   }
   renderTaskCardThemeHeader(container, headerModel.theme);
+  renderTaskCardTagsHeader(container, headerModel.tags);
   const isCardActivationKey = (event) =>
     Boolean(event) &&
     (event.key === "Enter" || event.key === " ") &&
@@ -85872,6 +86064,9 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     return {
       config: this.config,
       ...buildTaskCardThemeRuntimeContext(this),
+      taskTagsReport: typeof this.taskCardTagsCommitReport === "function"
+        ? this.taskCardTagsCommitReport()
+        : null,
       content: this.getEditorContent(),
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
@@ -86102,6 +86297,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
 
   returnToTaskCard(options = {}) {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
+    if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
     this.revealQuickRollCard();
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
@@ -86246,6 +86442,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   async openTaskCardAction(rowId, action) {
     if (action === "theme" || rowId === "theme") {
       this.openTaskCardStage(() => this.openTaskCardThemeStage());
+      return false;
+    }
+    if (action === "tags" || rowId === "tags") {
+      this.openTaskCardStage(() => this.openTaskCardTagsStage());
       return false;
     }
     if (action === "schedule" || rowId === "schedule") {
@@ -86581,6 +86781,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   // closed modal.
   onClose() {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
+    if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
     this.clearRelationLabelSubscriptions();
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;
@@ -87990,7 +88191,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     return taskCardTagsBuiltinReport();
   }
 
-  currentTaskCardTagsCommitModel() {
+  currentTaskCardTagsCommitModel(options = {}) {
     if (this.taskCardTagsStageModel && this.taskCardTagsStageModel.editPlan) {
       return this.taskCardTagsStageModel;
     }
@@ -88019,11 +88220,15 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     const review = origin
       ? { hasLanding: true, tier: origin.tier || origin.landingTier || "" }
       : {};
+    const effectiveClock = options && typeof options.effectiveClock === "function"
+      ? options.effectiveClock
+      : undefined;
     return typeof buildTaskCardTagsStageModel === "function"
       ? buildTaskCardTagsStageModel({
           report: this.taskCardTagsCommitReport(),
           targets,
           review,
+          effectiveClock,
         })
       : null;
   }
@@ -88264,6 +88469,772 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       return { status: "failed", reason: "late" };
     }
     return { status, written, reason: status === "failed" ? "Could not write the tags; nothing was written" : null };
+  }
+}
+// ---- src/354-picker-task-card-tags-stage.js ----
+// Task Card Tags stage: g/Enter on the Tags row opens a staged multi-toggle
+// picker on the Type stage frame. Rows come from the pure stage model
+// (317/318): state wells, hue pills, annotations, ghost clock state, diff
+// chips, consequence clauses, and a byte-exact line preview. Enter applies
+// the draft through the guarded tags commit (353); Esc, q, and Ctrl+[ clear
+// a non-empty query first, then back out one layer. Nothing is highlighted
+// on open. No ledger relocation: unlike Type, tags keep the review origin.
+class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
+  taskCardTagsApi() {
+    try {
+      const ledger = typeof this.getTaskCardLedgerApi === "function"
+        ? this.getTaskCardLedgerApi()
+        : null;
+      const api = ledger && ledger.taskTags;
+      if (api && Number(api.version) >= 1 && typeof api.snapshot === "function") {
+        return api;
+      }
+      return null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  taskCardTagsSnapshotSource() {
+    try {
+      const api = this.taskCardTagsApi();
+      if (!api) {
+        return "fallback";
+      }
+      const snapshot = api.snapshot();
+      if (snapshot && typeof snapshot.source === "string" && snapshot.source) {
+        return snapshot.source;
+      }
+      return "live";
+    } catch (_error) {
+      return "fallback";
+    }
+  }
+
+  // Adapt the ledger clock shape (`{ clock, source, sourceName }`) onto the
+  // stage model's resolver shape (`{ offClock, source, notePath }`). A null
+  // return leaves the physical line tags authoritative.
+  taskCardTagsClockResolver(path, rawLine) {
+    try {
+      const api = this.taskCardTagsApi();
+      if (!api || typeof api.effectiveClock !== "function") {
+        return null;
+      }
+      const result = api.effectiveClock(path, rawLine);
+      if (!result || (result.clock !== "on" && result.clock !== "off")) {
+        return null;
+      }
+      return {
+        offClock: result.clock === "off",
+        source: typeof result.source === "string" ? result.source : null,
+        notePath: typeof result.sourceName === "string" ? result.sourceName : null,
+      };
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  currentTaskCardTagsStageModel() {
+    if (typeof this.currentTaskCardTagsCommitModel !== "function") {
+      return null;
+    }
+    return this.currentTaskCardTagsCommitModel({
+      effectiveClock: (path, rawLine) => this.taskCardTagsClockResolver(path, rawLine),
+    });
+  }
+
+  taskCardTagsStageIsActive(generation = this.taskCardTagsStageGeneration) {
+    return Boolean(
+      this.pickerOpen &&
+      this.stage === "value" &&
+      this.taskCardTagsStageModel &&
+      generation === this.taskCardTagsStageGeneration,
+    );
+  }
+
+  openTaskCardTagsStage() {
+    const model = this.currentTaskCardTagsStageModel();
+    if (!model || model.available !== true) {
+      new Notice(
+        (model && model.unavailableReason) || "Tags editing is unavailable",
+      );
+      return false;
+    }
+    this.taskCardTagsStageModel = model;
+    this.taskCardTagsStageGeneration = (this.taskCardTagsStageGeneration || 0) + 1;
+    const generation = this.taskCardTagsStageGeneration;
+    this.taskCardTagsConfirmNonce = null;
+    this.taskCardTagsFlashKey = null;
+    this.selectedIndex = -1;
+    this.showTaskCardTagsStage();
+    try {
+      const api = this.taskCardTagsApi();
+      if (api && typeof api.fetch === "function") {
+        Promise.resolve(api.fetch())
+          .then(() => {
+            if (this.taskCardTagsStageIsActive(generation)) {
+              this.showTaskCardTagsStage({ keepSelection: true });
+            }
+          })
+          .catch(() => {});
+      }
+    } catch (_error) {
+      // Fetch is best-effort; cached rows already render.
+    }
+    return false;
+  }
+
+  taskCardTagsStageSubtitle() {
+    const model = this.taskCardTagsStageModel;
+    if (!model) {
+      return "";
+    }
+    if (model.available !== true) {
+      return model.unavailableReason || "Tags editing is unavailable";
+    }
+    if (model.confirmArmed && this.taskCardTagsConfirmNonce) {
+      return "Press Enter again to confirm";
+    }
+    if (model.targetCount > 1) {
+      return formatCountLabel(model.eligibleTargetCount, "task");
+    }
+    return "";
+  }
+
+  taskCardTagsFooterHints(model) {
+    const hints = [];
+    if (model && model.confirmArmed && this.taskCardTagsConfirmNonce) {
+      hints.push({ keys: ["↵"], label: "press again to confirm" });
+    } else if (model && model.changeCount > 0) {
+      hints.push({
+        keys: ["↵"],
+        label: `apply ${model.changeCount} ${model.changeCount === 1 ? "change" : "changes"}`,
+      });
+    } else {
+      hints.push({ keys: ["↵"], label: "nothing to apply" });
+    }
+    hints.push({ keys: ["Space"], label: "toggle" });
+    hints.push({ keys: ["^D"], label: "clear all" });
+    hints.push({ keys: ["esc"], label: "close without writing" });
+    return hints;
+  }
+
+  taskCardTagsStageItemsFor(model) {
+    if (!model || !Array.isArray(model.filteredRows)) {
+      return [];
+    }
+    return model.filteredRows.map(taskCardTagsStageItem);
+  }
+
+  showTaskCardTagsStage(options = {}) {
+    const model = (options && options.model) || this.taskCardTagsStageModel;
+    if (!model || model.available !== true) {
+      new Notice((model && model.unavailableReason) || "Tags editing is unavailable");
+      this.returnToTaskCard({ rebuild: true });
+      return;
+    }
+    this.taskCardTagsStageModel = model;
+    this.taskCardTagsStageItems = this.taskCardTagsStageItemsFor(model);
+    this.items = this.taskCardTagsStageItems;
+    this.stage = "value";
+    this.selectedPropertyItem = null;
+    this.pendingTask = null;
+    if (options.keepSelection !== true) {
+      this.selectedIndex = -1;
+    }
+    // Shadow the two base methods the stage customizes: nothing is
+    // highlighted on open, and every render resyncs a natively edited query
+    // through the model before repainting the footer. Deleted on clear.
+    const proto = FilteredPickerModal.prototype;
+    this.clampSelectedIndex = (index, length) => {
+      if (!Number.isInteger(length) || length <= 0) {
+        return 0;
+      }
+      return Math.min(Math.max(index, -1), length - 1);
+    };
+    this.renderResults = () => {
+      let current = this.taskCardTagsStageModel;
+      if (current && this.inputEl) {
+        const query = String(this.inputEl.value || "");
+        if (query !== current.query) {
+          current = taskCardTagsQuery(current, query);
+          this.taskCardTagsConfirmNonce = null;
+          this.refreshTaskCardTagsStageItems(current);
+        }
+      }
+      proto.renderResults.call(this);
+      this.refreshTaskCardTagsFooter();
+    };
+    this.applyOptions({
+      items: this.items,
+      title: "Tags",
+      headerIcon: "tag",
+      inputLabel: "Filter tags",
+      placeholder: "Filter tags or type an accelerator",
+      resultsLabel: "tags",
+      emptyText: "No matching tags",
+      footerHints: this.taskCardTagsFooterHints(model),
+      getSubtitle: () => this.taskCardTagsStageSubtitle(),
+      filterItem: () => true,
+      renderItem: (item, rowEl, query) => this.renderTaskCardTagsStageItem(item, rowEl, query),
+      openItem: (item) => this.toggleTaskCardTagsStageItem(item),
+    });
+    if (this.resultsEl) {
+      this.renderAll({ clearQuery: options.keepSelection !== true });
+      this.resultsEl.setAttribute("aria-multiselectable", "true");
+    }
+    this.ensureTaskCardTagsFooter();
+    this.refreshTaskCardTagsFooter();
+  }
+
+  refreshTaskCardTagsStageItems(model) {
+    this.taskCardTagsStageModel = model;
+    this.taskCardTagsStageItems = this.taskCardTagsStageItemsFor(model);
+    this.items = this.taskCardTagsStageItems;
+  }
+
+  refreshTaskCardTagsStageModel(next, options = {}) {
+    const highlighted = options.highlightKey
+      ? (this.items || []).findIndex((item) => item && item.key === options.highlightKey)
+      : -1;
+    const keepKey = options.keepHighlight === true && !options.highlightKey
+      ? ((this.visibleItems || [])[this.selectedIndex] || {}).key || null
+      : null;
+    this.taskCardTagsConfirmNonce = null;
+    this.refreshTaskCardTagsStageItems(next);
+    if (highlighted >= 0) {
+      this.selectedIndex = highlighted;
+    } else if (keepKey) {
+      const found = this.items.findIndex((item) => item && item.key === keepKey);
+      this.selectedIndex = found >= 0 ? found : -1;
+    }
+    if (this.inputEl && typeof this.inputEl.value === "string") {
+      this.inputEl.value = next.query || "";
+    }
+    if (this.resultsEl) {
+      this.renderAll({});
+    } else {
+      this.applyOptions({
+        items: this.items,
+        footerHints: this.taskCardTagsFooterHints(next),
+      });
+    }
+    this.refreshTaskCardTagsFooter();
+  }
+
+  clearTaskCardTagsStage() {
+    this.taskCardTagsStageGeneration = (this.taskCardTagsStageGeneration || 0) + 1;
+    if (typeof this.taskCardTagsCommitGeneration === "number") {
+      this.taskCardTagsCommitGeneration = this.taskCardTagsCommitGeneration + 1;
+    }
+    this.taskCardTagsCommitInFlight = false;
+    this.taskCardTagsStageModel = null;
+    this.taskCardTagsStageItems = null;
+    this.taskCardTagsConfirmNonce = null;
+    this.taskCardTagsFlashKey = null;
+    delete this.renderResults;
+    delete this.clampSelectedIndex;
+    if (this.taskCardTagsFooterEl && this.taskCardTagsFooterEl.parentElement) {
+      try {
+        this.taskCardTagsFooterEl.parentElement.removeChild(this.taskCardTagsFooterEl);
+      } catch (_error) {
+        // Footer cleanup never blocks the stage teardown.
+      }
+    }
+    this.taskCardTagsFooterEl = null;
+  }
+
+  taskCardTagsStageWellText(item) {
+    if (!item || item.state === "disabled") {
+      return "⊘";
+    }
+    if (item.state === "mixed") {
+      return "◐";
+    }
+    if (item.state === "present") {
+      return item.group ? "◉" : "☑";
+    }
+    return item.group ? "○" : "☐";
+  }
+
+  taskCardTagsStageItemLabel(item, model) {
+    if (!item) {
+      return "tag";
+    }
+    const bits = [item.tag || `#${item.tagName || "tag"}`];
+    if (item.group) {
+      bits.push(`${item.group} group`);
+    }
+    if (item.state === "present") {
+      bits.push("on");
+    } else if (item.state === "none") {
+      bits.push("off");
+    } else if (item.state === "mixed") {
+      const total = model && Number.isInteger(model.eligibleTargetCount)
+        ? model.eligibleTargetCount
+        : item.draftPresentCount;
+      bits.push(`mixed, ${item.draftPresentCount} of ${total}`);
+    } else if (item.state === "disabled") {
+      bits.push("unavailable");
+    }
+    if (item.disabledReason) {
+      bits.push(item.disabledReason);
+    } else if (item.annotation) {
+      bits.push(item.annotation);
+    }
+    if (item.ghost) {
+      bits.push(`inherited ${item.ghostSource || "note clock"}`);
+    }
+    return bits.join(", ");
+  }
+
+  renderTaskCardTagsStageItem(item, rowEl, query) {
+    if (!item || !rowEl || typeof rowEl.createDiv !== "function") {
+      return;
+    }
+    rowEl.empty();
+    const model = this.taskCardTagsStageModel;
+    addElementClasses(
+      rowEl,
+      "bob-cnp-row",
+      "bob-task-card-tags-option",
+      `is-${item.state || "none"}`,
+    );
+    if (item.group) {
+      addElementClasses(rowEl, "is-grouped");
+    }
+    if (item.state === "disabled") {
+      addElementClasses(rowEl, "is-disabled");
+    }
+    if (item.state === "mixed") {
+      addElementClasses(rowEl, "is-mixed");
+    }
+    if (this.taskCardTagsFlashKey && item.key === this.taskCardTagsFlashKey) {
+      addElementClasses(rowEl, "is-flash");
+    }
+    rowEl.setAttribute("id", `bob-task-card-tags-row-${item.key}`);
+    rowEl.setAttribute("role", "option");
+    rowEl.setAttribute(
+      "aria-selected",
+      item.draftPresentCount > 0 ? "true" : "false",
+    );
+    if (item.state === "disabled") {
+      rowEl.setAttribute("aria-disabled", "true");
+    }
+    const label = this.taskCardTagsStageItemLabel(item, model);
+    rowEl.setAttribute("aria-label", label);
+    if (item.disabledReason) {
+      rowEl.setAttribute("title", item.disabledReason);
+    }
+    if (item.accelerator) {
+      const badge = rowEl.createSpan({ cls: "bob-task-card-tags-badge" });
+      badge.createEl("kbd", {
+        cls: "bob-cnp-kbd",
+        text: item.accelerator,
+      });
+    } else {
+      rowEl.createDiv({ cls: "bob-task-card-tags-badge-spacer" });
+    }
+    if (item.tagName === "hide") {
+      const well = rowEl.createSpan({ cls: "bob-task-card-tags-well is-hide" });
+      try {
+        applyIcon(well, "eye-off");
+      } catch (_error) {
+        well.setText("⊘");
+      }
+      well.setAttribute("aria-hidden", "true");
+    } else {
+      rowEl.createSpan({
+        cls: "bob-task-card-tags-well",
+        text: this.taskCardTagsStageWellText(item),
+        attr: { "aria-hidden": "true" },
+      });
+    }
+    const pill = rowEl.createSpan({
+      cls: `bob-task-card-tags-pill${item.hue ? ` is-${item.hue}` : " is-muted"}`,
+    });
+    pill.createSpan({
+      cls: `bob-cnp-theme-swatch${item.hue ? ` is-${item.hue}` : " is-muted"}`,
+      attr: { "aria-hidden": "true" },
+    });
+    pill.createSpan({ cls: "bob-task-card-tags-pill-name", text: item.tag });
+    if (item.detail) {
+      const description = rowEl.createDiv({ cls: "bob-task-card-tags-description" });
+      appendHighlighted(description, item.detail, query);
+    }
+    if (item.ghost) {
+      rowEl.createSpan({
+        cls: "bob-task-card-tags-ghost",
+        text: `◌ inherited · ${item.ghostSource || "note"}`,
+      });
+    }
+    if (item.annotation) {
+      rowEl.createSpan({
+        cls: "bob-task-card-tags-annotation",
+        text: item.annotation,
+      });
+    }
+  }
+
+  toggleTaskCardTagsStageItem(item) {
+    const model = this.taskCardTagsStageModel;
+    if (!model || this.stage !== "value" || !item) {
+      return false;
+    }
+    const name = item.tagName || String(item.tag || "").replace(/^#/, "");
+    if (!name) {
+      return false;
+    }
+    const next = taskCardTagsToggleRow(model, name);
+    const disabled = next && next.lastAction && next.lastAction.kind === "disabled";
+    this.taskCardTagsFlashKey = disabled ? item.key : null;
+    if (disabled) {
+      new Notice(next.lastAction.reason || "That tag cannot be changed here");
+    }
+    this.refreshTaskCardTagsStageModel(next, { highlightKey: item.key });
+    return false;
+  }
+
+  taskCardTagsItemKeyForName(name) {
+    const wanted = String(name || "").toLowerCase();
+    const found = (this.items || []).find(
+      (item) => item && String(item.tagName || "").toLowerCase() === wanted,
+    );
+    return (found && found.key) || null;
+  }
+
+  async commitTaskCardTagsStage() {
+    const model = this.taskCardTagsStageModel;
+    if (!model || this.stage !== "value") {
+      return false;
+    }
+    if (this.taskCardTagsCommitInFlight) {
+      return false;
+    }
+    if (typeof taskCardTagsActionableEdits === "function" && taskCardTagsActionableEdits(model.editPlan).length > 0) {
+      return await this.applyTaskCardTagsStagePlan(model);
+    }
+    const highlighted = (this.visibleItems || [])[this.selectedIndex] || null;
+    const name = highlighted
+      ? highlighted.tagName || String(highlighted.tag || "").replace(/^#/, "")
+      : "";
+    if (highlighted && name) {
+      const toggled = taskCardTagsToggleRow(model, name);
+      const toggledActionable = typeof taskCardTagsActionableEdits === "function"
+        ? taskCardTagsActionableEdits(toggled.editPlan)
+        : [];
+      this.taskCardTagsFlashKey = null;
+      if (toggled.lastAction && toggled.lastAction.kind === "disabled") {
+        this.taskCardTagsFlashKey = highlighted.key;
+        new Notice(toggled.lastAction.reason || "That tag cannot be changed here");
+        this.refreshTaskCardTagsStageModel(toggled, { highlightKey: highlighted.key });
+        return false;
+      }
+      if (toggledActionable.length === 0) {
+        new Notice(toggled.hint || "nothing to apply");
+        this.refreshTaskCardTagsStageModel(toggled, { highlightKey: highlighted.key });
+        return false;
+      }
+      this.taskCardTagsFlashKey = null;
+      this.refreshTaskCardTagsStageItems(toggled);
+      if (this.inputEl && typeof this.inputEl.value === "string") {
+        this.inputEl.value = toggled.query || "";
+      }
+      return await this.applyTaskCardTagsStagePlan(this.taskCardTagsStageModel);
+    }
+    new Notice((model && model.hint) || "nothing to apply");
+    return false;
+  }
+
+  async applyTaskCardTagsStagePlan(model) {
+    if (!model) {
+      return false;
+    }
+    const draftKey = JSON.stringify(
+      (model.editPlan || []).map((edit) => [edit.path, edit.line, edit.before, edit.after]),
+    );
+    if (model.confirmArmed && this.taskCardTagsConfirmNonce !== draftKey) {
+      this.taskCardTagsConfirmNonce = draftKey;
+      new Notice("Adds an agent tag on several tasks · press Enter again to confirm");
+      this.applyOptions({ footerHints: this.taskCardTagsFooterHints(model) });
+      if (typeof this.renderFooter === "function" && this.footerEl) {
+        this.renderFooter();
+      }
+      this.refreshTaskCardTagsFooter();
+      return false;
+    }
+    this.taskCardTagsConfirmNonce = null;
+    if (typeof this.applyTaskCardTagsDraft !== "function") {
+      new Notice("Tags commit is unavailable");
+      return false;
+    }
+    return await this.applyTaskCardTagsDraft(model.editPlan, { model });
+  }
+
+  ensureTaskCardTagsFooter() {
+    if (!this.contentEl || !this.footerEl) {
+      return null;
+    }
+    if (
+      this.taskCardTagsFooterEl &&
+      this.taskCardTagsFooterEl.parentElement === this.contentEl
+    ) {
+      return this.taskCardTagsFooterEl;
+    }
+    const el = this.contentEl.createDiv({
+      cls: "bob-task-card-tags-footer",
+      attr: { "aria-live": "polite" },
+    });
+    try {
+      if (
+        this.footerEl.parentElement === this.contentEl &&
+        typeof this.contentEl.insertBefore === "function"
+      ) {
+        this.contentEl.insertBefore(el, this.footerEl);
+      }
+    } catch (_error) {
+      // Best-effort placement between the list and the footer.
+    }
+    this.taskCardTagsFooterEl = el;
+    return el;
+  }
+
+  taskCardTagsPreviewSegments(preview) {
+    if (!preview || typeof preview.text !== "string") {
+      return [];
+    }
+    const text = preview.text;
+    const inserted = Array.isArray(preview.inserted) ? preview.inserted : [];
+    const removed = Array.isArray(preview.removed) ? preview.removed : [];
+    const firstInserted = inserted[0] || null;
+    const firstRemoved = removed[0] || null;
+    if (!firstInserted && !firstRemoved) {
+      return [{ kind: "same", text }];
+    }
+    const gapStart = Math.min(
+      firstInserted ? firstInserted.start : text.length,
+      firstRemoved ? firstRemoved.start : text.length,
+    );
+    const segments = [];
+    if (gapStart > 0) {
+      segments.push({ kind: "same", text: text.slice(0, gapStart) });
+    }
+    if (firstRemoved) {
+      segments.push({ kind: "removed", text: firstRemoved.text });
+    }
+    if (firstInserted) {
+      segments.push({ kind: "inserted", text: firstInserted.text });
+    }
+    const tailStart = Math.max(
+      firstInserted ? firstInserted.end : gapStart,
+      gapStart,
+    );
+    if (tailStart < text.length) {
+      segments.push({ kind: "same", text: text.slice(tailStart) });
+    }
+    return segments;
+  }
+
+  refreshTaskCardTagsFooter() {
+    const el = this.taskCardTagsFooterEl && this.taskCardTagsFooterEl.parentElement === this.contentEl
+      ? this.taskCardTagsFooterEl
+      : this.ensureTaskCardTagsFooter();
+    if (!el) {
+      return;
+    }
+    el.empty();
+    const model = this.taskCardTagsStageModel;
+    if (!model) {
+      return;
+    }
+    const netChange = (model.diffChips || []).map((chip) => chip.label).join(" · ");
+    el.setAttribute("aria-label", netChange ? `Staged changes: ${netChange}` : "No staged changes");
+    if (this.taskCardTagsSnapshotSource() === "fallback") {
+      el.createDiv({
+        cls: "bob-task-card-tags-fallback",
+        text: "bob unavailable · showing built-in tags",
+      });
+    }
+    if (Array.isArray(model.foreignTags) && model.foreignTags.length > 0) {
+      el.createDiv({
+        cls: "bob-task-card-tags-foreign",
+        text: `also on the line: ${model.foreignTags.map((entry) => `#${entry.name}`).join(", ")}`,
+      });
+    }
+    const chips = Array.isArray(model.diffChips) ? model.diffChips : [];
+    if (chips.length > 0) {
+      const chipsEl = el.createDiv({
+        cls: "bob-task-card-tags-chips",
+        attr: { "aria-label": `Staged changes: ${netChange}` },
+      });
+      for (const chip of chips) {
+        const count = Number(chip.targetCount) > 1 ? ` ×${chip.targetCount}` : "";
+        chipsEl.createSpan({
+          cls: `bob-task-card-tags-chip is-${chip.kind}`,
+          text: `${chip.label}${count}`,
+        });
+      }
+    }
+    for (const clause of model.consequences || []) {
+      if (!clause) {
+        continue;
+      }
+      el.createDiv({ cls: "bob-task-card-tags-consequence", text: clause });
+    }
+    if (model.linePreview && typeof model.linePreview.text === "string") {
+      const previewEl = el.createDiv({
+        cls: "bob-task-card-tags-preview",
+        attr: { "aria-label": `Line preview: ${model.linePreview.text}` },
+      });
+      for (const segment of this.taskCardTagsPreviewSegments(model.linePreview)) {
+        if (segment.kind === "inserted") {
+          previewEl.createSpan({ cls: "is-insert", text: segment.text });
+        } else if (segment.kind === "removed") {
+          previewEl.createSpan({ cls: "is-remove", text: segment.text });
+        } else {
+          previewEl.appendText(segment.text);
+        }
+      }
+      if (model.linePreview.moreLabel) {
+        previewEl.createSpan({
+          cls: "bob-task-card-tags-preview-more",
+          text: ` ${model.linePreview.moreLabel}`,
+        });
+      }
+    }
+  }
+
+  handleTaskCardTagsKeydown(event) {
+    if (!event || !this.taskCardTagsStageModel || this.stage !== "value") {
+      return false;
+    }
+    if (event.isComposing === true || event.keyCode === 229) {
+      return event.key === "Enter";
+    }
+    const key = String(event.key || "");
+    const stop = () => {
+      if (typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      if (typeof event.stopPropagation === "function") {
+        event.stopPropagation();
+      }
+    };
+    // Esc, q, and Ctrl+[ share one layering: a non-empty query clears first,
+    // then the stage backs out to the card and discards the draft.
+    if (key === "Escape" || isTaskCardCloseKeydown(event)) {
+      stop();
+      if (event.repeat === true) {
+        return true;
+      }
+      const model = this.taskCardTagsStageModel;
+      if (model && model.query) {
+        this.taskCardTagsFlashKey = null;
+        this.refreshTaskCardTagsStageModel(taskCardTagsQuery(model, ""), {});
+      } else {
+        this.clearTaskCardTagsStage();
+        this.returnToTaskCard();
+      }
+      return true;
+    }
+    if (isCtrlKey(event, "d")) {
+      stop();
+      if (event.repeat === true || this.opening || this.taskCardTagsCommitInFlight) {
+        return true;
+      }
+      this.taskCardTagsFlashKey = null;
+      this.refreshTaskCardTagsStageModel(
+        taskCardTagsClearAllPresent(this.taskCardTagsStageModel),
+        { keepHighlight: true },
+      );
+      return true;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && key === "Enter") {
+      stop();
+      if (event.repeat === true || this.opening) {
+        return true;
+      }
+      void runPickerLatchedGesture(
+        this,
+        () => this.commitTaskCardTagsStage(),
+        { onError: () => new Notice("Could not apply the tags — see the console") },
+      );
+      return true;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && key === " ") {
+      stop();
+      if (event.repeat === true || this.opening) {
+        return true;
+      }
+      const item = (this.visibleItems || [])[this.selectedIndex] || null;
+      if (item) {
+        this.toggleTaskCardTagsStageItem(item);
+      }
+      return true;
+    }
+    if (
+      key === "ArrowDown" || key === "ArrowUp" ||
+      isCtrlKey(event, "n") || isCtrlKey(event, "p")
+    ) {
+      stop();
+      const items = this.visibleItems || [];
+      if (items.length === 0) {
+        return true;
+      }
+      const delta = key === "ArrowDown" || isCtrlKey(event, "n") ? 1 : -1;
+      this.selectedIndex = this.selectedIndex < 0
+        ? (delta > 0 ? 0 : items.length - 1)
+        : (this.selectedIndex + delta + items.length) % items.length;
+      this.renderResults();
+      return true;
+    }
+    if (
+      !event.ctrlKey && !event.metaKey && !event.altKey &&
+      key.length === 1 && key !== " "
+    ) {
+      const model = this.taskCardTagsStageModel;
+      let result = null;
+      try {
+        result = taskCardTagsTypeKey(model, key);
+      } catch (_error) {
+        result = null;
+      }
+      if (!result || result.kind === "ignored") {
+        return false;
+      }
+      stop();
+      this.taskCardTagsFlashKey = null;
+      const next = result.model || model;
+      let highlightKey = null;
+      if (result.kind === "disabled-accelerator") {
+        highlightKey = this.taskCardTagsItemKeyForName(result.flash);
+        this.taskCardTagsFlashKey = highlightKey;
+        new Notice(result.reason || "That tag cannot be changed here");
+      } else if (result.flash) {
+        highlightKey = this.taskCardTagsItemKeyForName(result.flash);
+      }
+      this.refreshTaskCardTagsStageModel(next, highlightKey ? { highlightKey } : { keepHighlight: true });
+      return true;
+    }
+    if (key === "Backspace") {
+      const model = this.taskCardTagsStageModel;
+      if (
+        model && !model.query && model._state && model._state.overtype &&
+        this.inputEl && event.target === this.inputEl
+      ) {
+        stop();
+        this.refreshTaskCardTagsStageModel(
+          buildTaskCardTagsStageModel({
+            ...model._input,
+            state: { ...model._state, overtype: null, lastAction: null },
+          }),
+          { keepHighlight: true },
+        );
+        return true;
+      }
+      return false;
+    }
+    return false;
   }
 }
 // ---- src/360-picker-schedule-review.js ----
@@ -103392,6 +104363,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         return;
       }
     }
+    if (this.stage === "value" && this.taskCardTagsStageModel && typeof this.handleTaskCardTagsKeydown === "function") {
+      if (this.handleTaskCardTagsKeydown(event) === true) {
+        return;
+      }
+    }
     if (this.stage === "relation-label" && this.handleRelationLabelKeydown(event)) {
       return;
     }
@@ -105677,6 +106653,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardMixin,
   BulletPropertyPickerTaskCardThemeStageMixin,
   BulletPropertyPickerTaskCardTagsCommitMixin,
+  BulletPropertyPickerTaskCardTagsStageMixin,
   BulletPropertyPickerQuickRollMixin,
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,
@@ -167520,7 +168497,7 @@ module.exports.helpers = {
   getBulletPropertyCurrentLabel,
   createBulletPropertyItems,
   buildTaskCardPriorityPreviews,
-  buildTaskCardThemeProjection, buildTaskCardThemeHeader, buildTaskCardThemeRuntimeContext,
+  buildTaskCardThemeProjection, buildTaskCardThemeHeader, buildTaskCardTagsHeader, buildTaskCardThemeRuntimeContext,
   taskCardThemeNormalizeKey, taskCardThemeCanonicalName, taskCardThemeCatalogSpelling, taskCardThemeExemptKeys,
   taskCardThemeSingleComponent, taskCardThemeValidateNewName, buildTaskCardThemeStageModel, planTaskCardThemeEdits,
   taskCardThemeRevalidateEdit, taskCardThemeStageItem, taskCardThemeUnchangedNotice, taskCardThemeSavedNotice,
@@ -172176,6 +173153,8 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
 }
 // ---- src/757-task-line-tags-exports.js ----
 Object.assign(module.exports.helpers, {
+  taskCardTagsCardTargets,
+  taskCardTagsActionableEdits,
   taskLineTagsBuiltinCatalog,
   taskLineTagsRead,
   taskLineTagsApply,

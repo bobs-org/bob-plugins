@@ -50,6 +50,9 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     return {
       config: this.config,
       ...buildTaskCardThemeRuntimeContext(this),
+      taskTagsReport: typeof this.taskCardTagsCommitReport === "function"
+        ? this.taskCardTagsCommitReport()
+        : null,
       content: this.getEditorContent(),
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
@@ -280,6 +283,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
 
   returnToTaskCard(options = {}) {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
+    if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
     this.revealQuickRollCard();
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
@@ -424,6 +428,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   async openTaskCardAction(rowId, action) {
     if (action === "theme" || rowId === "theme") {
       this.openTaskCardStage(() => this.openTaskCardThemeStage());
+      return false;
+    }
+    if (action === "tags" || rowId === "tags") {
+      this.openTaskCardStage(() => this.openTaskCardTagsStage());
       return false;
     }
     if (action === "schedule" || rowId === "schedule") {
@@ -759,6 +767,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   // closed modal.
   onClose() {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
+    if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
     this.clearRelationLabelSubscriptions();
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;

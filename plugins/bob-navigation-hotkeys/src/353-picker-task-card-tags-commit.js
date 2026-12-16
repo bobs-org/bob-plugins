@@ -188,7 +188,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     return taskCardTagsBuiltinReport();
   }
 
-  currentTaskCardTagsCommitModel() {
+  currentTaskCardTagsCommitModel(options = {}) {
     if (this.taskCardTagsStageModel && this.taskCardTagsStageModel.editPlan) {
       return this.taskCardTagsStageModel;
     }
@@ -217,11 +217,15 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     const review = origin
       ? { hasLanding: true, tier: origin.tier || origin.landingTier || "" }
       : {};
+    const effectiveClock = options && typeof options.effectiveClock === "function"
+      ? options.effectiveClock
+      : undefined;
     return typeof buildTaskCardTagsStageModel === "function"
       ? buildTaskCardTagsStageModel({
           report: this.taskCardTagsCommitReport(),
           targets,
           review,
+          effectiveClock,
         })
       : null;
   }

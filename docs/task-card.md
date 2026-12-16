@@ -68,10 +68,11 @@ consequence copy.
 | `⌃B` / `⌃⇧B` / `⌃L` / `⌃⇧L` | In any of the four relationship stages, set the highlighted pair's tie: wait on it, make it wait, plain link out, or plain link in. Chords are desired-state commands through `applyTieChange`; a second press never flips the state back. Ctrl only, never Meta; repeat and IME events are ignored. |
 | `f` | Open Review every (Refresh). |
 | `t` | Open Type; `Enter` on the Type row opens the same stage. The stage offers Use default first with its inherited reason (`Use default · BUILD from dev`, `Use default · CHORE default type`), then Today, Recent, and a validated typed new name. Any type is choosable, including PLAN and other exempt types. Type rows use Bob's reported hue in a tinted pill with a swatch; uncolored types (exempt or unconfigured), such as PLAN, are grey. The inherited type's row is marked Default. A consequence line under the selected row states the live-link outcome before Enter (`link moves FIX → BUILD`, `running FIX becomes BUILD`, `FIX placeholder becomes BUILD`, `new BUILD Pomodoro below FIX`, `no live link · ledger unchanged`, or `already under BUILD`). |
+| `g` | Open Tags; `Enter` on the Tags row opens the same stage. The stage toggles the `%o:` catalog on the card's tasks with one `Enter` commit. See Tags. |
 | `z` | Open the Snooze Card for the card's task, or for every target of a counted or Task Link batch. Ineligible targets are skipped. Schedule stays the default selected row. |
 | `x` | Open the cancel-reason stage; the key alone never cancels. The written Cancel Log entry uses the local write stamp (`YYYY-MM-DD HH:MM`); `[cancelled::]` stays a date. On a lone `^prj`, the stage is **Cancel project**: it shows bob's cascade preview, needs a second ↵ when the cascade crosses sub-project notes or takes more than 15 open tasks, applies through `bob projects cancel`, and the notice offers guarded Undo. Other nav `^prj` cancels keep their JS write then settle; without bob, today's JS path runs and open tasks follow on the next projects sync. |
 | `Alt+N` | Commit to Next or release to Ready. |
-| `Ctrl+D` | Delete the selected property; Schedule is selected by default. On Type, clear to Use default through the same relocate path (field clearing only, never Recent hide; type need not be in the configured property list). On Links to, clear all outgoing relations (a cleared source that still mentions the target keeps a `(💬 mentions)` entry); Linked from is generated and refuses clearing. In the relation-label stage, hide or unhide the selected label; row zero toggles one-off instead. |
+| `Ctrl+D` | Delete the selected property; Schedule is selected by default. On Type, clear to Use default through the same relocate path (field clearing only, never Recent hide; type need not be in the configured property list). On Tags, stage removal of every present editable tag. On Links to, clear all outgoing relations (a cleared source that still mentions the target keeps a `(💬 mentions)` entry); Linked from is generated and refuses clearing. In the relation-label stage, hide or unhide the selected label; row zero toggles one-off instead. |
 | `Ctrl+H` | In the relation-label stage, show or hide the Hidden section. |
 | Backspace on an empty field or Back | Return to the card without writing. |
 | Escape, `q`, `Q` | Close and discard uncommitted state. `q` does not close while a text field is focused. In a reason field, Escape first closes an open LINK band, then restores a recalled draft. |
@@ -103,7 +104,9 @@ The header shows the cleaned task text, note, lane, priority, schedule,
 dependency counts, and review interval, plus a Type line (`Type [X] this
 task`, `Type [X] from note`, `Type none · t to set`) with catalog spelling,
 declaring-note hue dot, and unknown/repair/mixed signals with tooltips; color
-is never the only signal. Batch cards name their scope and mixed values and
+is never the only signal. Below it, a Tags line shows the present catalog
+tags as hue pills (`Tags #agent #off`, `Tags none · g to add`) with the
+same pill treatment. Batch cards name their scope and mixed values and
 never imply a value or default applies to all targets when it differs.
 Counted sessions identify their N+1-item scope and mixed values. Task Links
 show `via Task Link` and name their target notes. Each priority level shows
@@ -242,6 +245,43 @@ notes move into today's Snoozed row, and the footer names the Pomodoro entry
 it leaves. Re-snoozing a woken task replaces its struck Snoozed row with a
 new active row. Snoozing from a closed ledger history link leaves that closed
 Pomodoro's link untouched.
+
+## Tags
+
+`g` stages tag toggles from the same closed catalog `%o:` writes, then one
+`Enter` commits them as one guarded write per note with one undo and one
+notice (`🏷 #agent_research added · #hide removed`; batches name their
+skips). Rows stay in catalog order with state wells (`☐`/`☑` ungrouped,
+`○`/`◉` grouped, `◐` mixed, `⊘` disabled with its reason), hue pills that
+always show their `#` text, muted descriptions, and annotations (`+ add`,
+`− remove`, `↔ replaces #agent`, `+ on 3 of 5`). The off row shows the
+ghost clock (`◌ inherited · love`) when the clock is inherited rather than
+tagged. Only catalog tags are editable and bob-owned tags are never rows;
+foreign tags appear in a read-only strip. Group rows behave like radio
+buttons: a swap replaces the old member and never writes both, and
+re-toggling a swapped-in row clears the group instead of bringing the old
+member back.
+
+A toggle stages the removal of the other present members, and `Ctrl+D`
+stages removal of every present editable tag. Typing a row's accelerator
+toggles it and clears the query; continuation keys of the toggled name are
+absorbed as overtype. `Space` or a click toggles the highlighted row;
+`↑`/`↓` and `Ctrl+P`/`Ctrl+N` move the highlight. With nothing staged and a
+highlighted row, `Enter` toggles that row and applies; with nothing staged
+and no highlight it reports `nothing to apply`. Adding an agent tag to two
+or more targets needs a second `Enter`. `Backspace` on an empty query, or
+Back, returns to the card and discards the draft; `Esc`, `q`, and `Ctrl+[`
+clear a non-empty query first, then back out one layer. Nothing is
+highlighted on open. Rows use the listbox pattern with
+`aria-multiselectable`, and mixed rows announce `mixed, 3 of 5`.
+
+`#hide` cannot be toggled on an open `^prj` (bob projects sync owns it
+there). On ordinary tasks in a dated project, adding `#hide` is refused and
+removing it is allowed. Closed tasks are skipped and listed. On a resolving
+`]s` landing, adding newly effective `#hide` advances the walk once;
+everything else stays, and freshness is never stamped. Without bob, the
+footer reads `bob unavailable · showing built-in tags`, and writes still
+work because the twin is pure JS.
 
 ## Undo and direct stages
 

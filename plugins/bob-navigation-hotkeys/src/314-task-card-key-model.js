@@ -62,7 +62,7 @@ function resolveTaskCardKey(model, event) {
   const movement = (direction) =>
     Object.freeze({ type: "move-selection", direction, fromRowId: model.selectedRowId });
   const actionKey =
-    (!modified && /^[0-9bflxtz]$/i.test(key)) ||
+    (!modified && /^[0-9bflxtzg]$/i.test(key)) ||
     (shift && !ctrl && !meta && !alt && (event.code === "KeyB" || event.code === "KeyL" || key === "B" || key === "L")) ||
     (ctrl && !meta && !shift && !alt && ["Enter", "r", "d"].includes(key)) ||
     (meta && !ctrl && !shift && !alt && key === "Enter") ||
@@ -232,6 +232,9 @@ function resolveTaskCardKey(model, event) {
   if (!modified && lower === "t") {
     return taskCardIntentForRow(rowById("theme"));
   }
+  if (!modified && lower === "g") {
+    return taskCardIntentForRow(rowById("tags"));
+  }
   if (!modified && lower === "x") {
     return taskCardIntentForRow(rowById("cancel"));
   }
@@ -260,6 +263,7 @@ const TASK_CARD_ROW_ORDER = Object.freeze([
   "review-every",
   "lane",
   "theme",
+  "tags",
   "cancel",
 ]);
 
@@ -267,6 +271,7 @@ const TASK_CARD_ROW_SHORTCUTS = Object.freeze({
   schedule: "Enter",
   snooze: "z",
   theme: "t",
+  tags: "g",
   "depends-on": "b",
   blocks: "⇧B",
   "links-to": "l",

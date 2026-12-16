@@ -466,6 +466,33 @@ function buildTaskCardThemeProjection(context = {}) {
   });
 }
 
+// Tags header line for the Task Card, rendered under the Type line. Parts
+// mirror the theme pill markup so color is never the only signal: every pill
+// carries its `#` text.
+function buildTaskCardTagsHeader(projection) {
+  if (!projection || projection.available !== true) {
+    return null;
+  }
+  const pills = Array.isArray(projection.pills) ? projection.pills : [];
+  const parts = pills.map((pill) => Object.freeze({
+    type: "tag",
+    text: typeof pill.text === "string" && pill.text ? pill.text : "",
+    hue: pill.hue == null ? null : pill.hue,
+    themeKey: typeof pill.text === "string" && pill.text ? pill.text : null,
+  }));
+  const text = parts.length > 0
+    ? `Tags ${parts.map((part) => part.text).join(" ")}`
+    : "Tags none · g to add";
+  return Object.freeze({
+    text,
+    parts,
+    state: "common",
+    mixed: projection.mixed === true,
+    targetCount: projection.targetCount || 0,
+    tooltip: parts.length > 0 ? text : null,
+  });
+}
+
 function buildTaskCardThemeHeader(projection) {
   if (!projection || !projection.display) {
     return null;

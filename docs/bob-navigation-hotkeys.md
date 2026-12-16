@@ -133,7 +133,7 @@ including `type` and `status`. A notice warns if cached `type` lacks `[[project]
 Blocks, Links, and Linked from. A Task Link targets its linked task; dependency,
 relation, and requirement lines target their owner. Untargeted album and record
 notes open Schema and Record Cards. The four stages use `⌃B` / `⌃⇧B` / `⌃L` /
-`⌃⇧L` to set the pair's tie. See [Task Card](task-card.md).
+`⌃⇧L` to set the pair's tie. `g` opens Tags. See [Task Card](task-card.md).
 
 ## Mail Close Card
 
@@ -157,7 +157,7 @@ tabs round-trip. Bank filings add `api.recordJump`.
 
 ## Section map
 
-Every `Ctrl+J` / `Ctrl+K` section jump briefly shows a passive Section Map
+Every `Ctrl+J` / `Ctrl+K` section jump shows a passive Section Map
 in the jumping pane: headings at real nesting depth; a pill/rail on the current
 section; a hollow ring on the section just left; `⌃J` / `⌃K` chips where each
 next press lands, accented `↻` when wrapping; a `↻ wrapped` pill and `n / total`

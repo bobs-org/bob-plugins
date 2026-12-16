@@ -118,6 +118,40 @@ function taskCardTagsLineTags(target, catalog) {
   return taskLineTagsRead(target.rawLine, catalog);
 }
 
+// Map a card session's targets onto the stage/commit model input shape. The
+// card row projection and the commit model share this so both judge the same
+// targets. Closed flags ride the session targets; the landed flag stays false
+// here because the row never settles the walk.
+function taskCardTagsCardTargets(session, filePath) {
+  const targets = session && Array.isArray(session.targets) ? session.targets : [];
+  return targets.map((target, index) => {
+    const source = target && typeof target === "object" ? target : {};
+    const line = Number.isInteger(source.line)
+      ? source.line
+      : Number.isInteger(source.cursorLine)
+        ? source.cursorLine
+        : index;
+    return {
+      path: typeof source.path === "string" && source.path
+        ? source.path
+        : typeof filePath === "string" ? filePath : "",
+      line,
+      rawLine: typeof source.rawLine === "string"
+        ? source.rawLine
+        : typeof source.lineText === "string"
+          ? source.lineText
+          : "",
+      noteText: typeof source.content === "string"
+        ? source.content
+        : typeof source.noteText === "string"
+          ? source.noteText
+          : typeof session.content === "string" ? session.content : "",
+      closed: source.closed === true,
+      landed: false,
+    };
+  });
+}
+
 function taskCardTagsHasName(tags, name) {
   const key = taskCardTagsKey(name);
   return (tags && Array.isArray(tags.present) ? tags.present : []).some(

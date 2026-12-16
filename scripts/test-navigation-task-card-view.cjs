@@ -551,10 +551,12 @@ test("card renderer paints header, banner, strip, stable rows, more, and footer 
     "review-every",
     "lane",
     "theme",
+    "tags",
     "cancel",
   ]);
   assert.equal(orderedTaskCardRows(model).find((row) => row.id === "blocks").shortcut, "⇧B");
   assert.equal(orderedTaskCardRows(model).find((row) => row.id === "theme").shortcut, "t");
+  assert.equal(orderedTaskCardRows(model).find((row) => row.id === "tags").shortcut, "g");
   const list = byClass(root, "bob-task-card-actions")[0];
   assert.equal(list.attributes.role, "listbox");
   const strip = byClass(root, "bob-task-card-strip")[0];
@@ -3422,4 +3424,80 @@ test("task card is unchanged without the block marks api", () => {
   assert.equal(miniatureSpans(fallback).length, 0);
   assert.equal(byClass(fallback, "bob-task-card-block-reasons").length, 0);
   assert.equal(flattenText(fallback), expected);
+});
+
+function tagsCatalogReport() {
+  return {
+    schema_version: 1,
+    source: "builtin",
+    tags: [
+      { name: "agent", tag: "#agent", group: "agent", accelerator: "a", description: "Ask Bob", hue: "violet", listed: true, reserved: true },
+      { name: "off", tag: "#off", group: "clock", accelerator: "of", description: "Off the clock", hue: null, listed: true, reserved: true },
+      { name: "on", tag: "#on", group: "clock", accelerator: "on", description: "On the clock", hue: "green", listed: true, reserved: true },
+      { name: "hide", tag: "#hide", group: null, accelerator: "h", description: "Hide it", hue: null, listed: true, reserved: false },
+    ],
+    deprecated: [],
+    bob_owned: [],
+    warnings: [],
+  };
+}
+
+test("Tags header line renders hue pills with text under the Type line", () => {
+  const line = "- [ ] #task Ship it #agent #off ^ship";
+  const model = makeModel({ content: line, lineText: line, taskTagsReport: tagsCatalogReport() });
+  assert.equal(model.header.tags.text, "Tags #agent #off");
+  const root = new ElementStub();
+  renderTaskCardView(root, model);
+  const tagsLine = byClass(root, "bob-task-card-tags-line")[0];
+  assert.ok(tagsLine);
+  assert.equal(tagsLine.attributes["aria-label"], "Tags #agent #off");
+  const pills = byClass(tagsLine, "bob-task-card-tags-pill");
+  assert.equal(pills.length, 2);
+  assert.match(flattenText(pills[0]), /#agent/);
+  assert.ok(pills[0].classes.includes("is-violet"));
+  assert.match(flattenText(pills[1]), /#off/);
+  assert.ok(pills[1].classes.includes("is-muted"));
+  const themeLine = byClass(root, "bob-task-card-theme-line")[0];
+  const children = root.children.filter((child) => child instanceof ElementStub);
+  assert.ok(children.indexOf(tagsLine) > children.indexOf(themeLine));
+  const tagsRow = descendants(root).find(
+    (item) => item.attributes.id === "bob-task-card-row-tags",
+  );
+  assert.ok(tagsRow);
+  assert.equal(tagsRow.attributes["aria-disabled"], "false");
+  assert.match(flattenText(tagsRow), /g Tags/);
+  assert.match(flattenText(tagsRow), /#agent, #off/);
+  assert.match(STYLES, /\.bob-task-card-tags-pill\s*\{[^}]*border-radius: 999px/s);
+  assert.match(STYLES, /\.bob-task-card-tags-pill\.is-violet\s*\{[^}]*border-color: color-mix/s);
+});
+
+test("Tags header shows none and mixed states without pills implying color alone", () => {
+  const bare = makeModel({ taskTagsReport: tagsCatalogReport() });
+  const bareRoot = new ElementStub();
+  renderTaskCardView(bareRoot, bare);
+  const bareLine = byClass(bareRoot, "bob-task-card-tags-line")[0];
+  assert.ok(bareLine);
+  assert.equal(bareLine.attributes["aria-label"], "Tags none · g to add");
+  assert.equal(byClass(bareLine, "bob-task-card-tags-pill").length, 0);
+  const bareRow = descendants(bareRoot).find(
+    (item) => item.attributes.id === "bob-task-card-row-tags",
+  );
+  assert.match(flattenText(bareRow), /none · g to add/);
+
+  const multi = makeModel({
+    content: ["- [ ] #task One #off ^one", "- [ ] #task Two ^two"].join("\n"),
+    lineText: "- [ ] #task One #off ^one",
+    cursorLine: 0,
+    taskSession: {
+      explicit: true,
+      targets: [
+        { line: 0, rawLine: "- [ ] #task One #off ^one" },
+        { line: 1, rawLine: "- [ ] #task Two ^two" },
+      ],
+    },
+    taskTagsReport: tagsCatalogReport(),
+  });
+  const mixedRow = multi.rows.find((row) => row.id === "tags");
+  assert.equal(mixedRow.detail, "mixed · 2 tasks");
+  assert.equal(multi.header.tags.mixed, true);
 });

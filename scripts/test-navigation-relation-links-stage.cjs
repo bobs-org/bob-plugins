@@ -872,6 +872,7 @@ test("links-to row follows blocks with N, first label, cut target, and +K", () =
     "cancel",
     "lane",
     "theme",
+    "tags",
   ]);
   const row = model.rows.find((entry) => entry.id === "links-to");
   assert.equal(row.kind, "action");

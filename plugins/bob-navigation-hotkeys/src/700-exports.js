@@ -406,7 +406,7 @@ module.exports.helpers = {
   getBulletPropertyCurrentLabel,
   createBulletPropertyItems,
   buildTaskCardPriorityPreviews,
-  buildTaskCardThemeProjection, buildTaskCardThemeHeader, buildTaskCardThemeRuntimeContext,
+  buildTaskCardThemeProjection, buildTaskCardThemeHeader, buildTaskCardTagsHeader, buildTaskCardThemeRuntimeContext,
   taskCardThemeNormalizeKey, taskCardThemeCanonicalName, taskCardThemeCatalogSpelling, taskCardThemeExemptKeys,
   taskCardThemeSingleComponent, taskCardThemeValidateNewName, buildTaskCardThemeStageModel, planTaskCardThemeEdits,
   taskCardThemeRevalidateEdit, taskCardThemeStageItem, taskCardThemeUnchangedNotice, taskCardThemeSavedNotice,

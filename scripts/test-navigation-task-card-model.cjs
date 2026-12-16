@@ -133,6 +133,22 @@ function noteSuggestion(name, options = {}) {
   };
 }
 
+function tagsReport() {
+  return {
+    schema_version: 1,
+    source: "builtin",
+    tags: [
+      { name: "agent", tag: "#agent", group: "agent", accelerator: "a", description: "Ask Bob", hue: "violet", listed: true, reserved: true },
+      { name: "off", tag: "#off", group: "clock", accelerator: "of", description: "Off the clock", hue: null, listed: true, reserved: true },
+      { name: "on", tag: "#on", group: "clock", accelerator: "on", description: "On the clock", hue: "green", listed: true, reserved: true },
+      { name: "hide", tag: "#hide", group: null, accelerator: "h", description: "Hide it", hue: null, listed: true, reserved: false },
+    ],
+    deprecated: [],
+    bob_owned: [],
+    warnings: [],
+  };
+}
+
 function makeModel(overrides = {}) {
   const content =
     overrides.content ||
@@ -144,6 +160,7 @@ function makeModel(overrides = {}) {
     lineText,
     cursorLine: 0,
     filePath: "Tasks/Alpha.md",
+    taskTagsReport: tagsReport(),
     propertyContext: { isObsidianTask: true },
     baseDate: BASE_DATE,
     random: sequence([0.1, 0.35, 0.6, 0.8, 0.95, 0.2, 0.45, 0.7]),
@@ -169,7 +186,7 @@ test("card model builds stable rows, scope metadata, and an existing recommendat
   assert.equal(model.selectedRowId, "schedule");
   assert.deepEqual(
     model.rows.map((row) => row.id),
-    ["schedule", "snooze", "depends-on", "blocks", "links-to", "linked-from", "review-every", "cancel", "lane", "theme"],
+    ["schedule", "snooze", "depends-on", "blocks", "links-to", "linked-from", "review-every", "cancel", "lane", "theme", "tags"],
   );
   assert.ok(model.rows.find((row) => row.id === "schedule").enabled);
   assert.ok(model.rows.find((row) => row.id === "depends-on").enabled);
@@ -1246,4 +1263,57 @@ test("task card header keeps a null block mark for batches, other lanes, and fal
     blockMarks: stubBlockMarkModel(null).api,
   });
   assert.equal(neutral.header.blocked, null);
+});
+
+test("Tags row sits after Type, opens with g, and reports its detail", () => {
+  const model = makeModel();
+  const tags = model.rows.find((row) => row.id === "tags");
+  assert.ok(tags);
+  assert.equal(tags.label, "Tags");
+  assert.equal(tags.kind, "property");
+  assert.equal(tags.action, "tags");
+  assert.equal(tags.enabled, true);
+  assert.equal(tags.detail, "none · g to add");
+  assert.equal(tags.deletable, false);
+  assert.equal(model.availability.tags, true);
+  const ordered = helpers.orderedTaskCardRows(model);
+  assert.deepEqual(
+    ordered.map((row) => row.id),
+    ["schedule", "snooze", "depends-on", "blocks", "links-to", "linked-from", "review-every", "lane", "theme", "tags", "cancel"],
+  );
+  const presented = ordered.find((row) => row.id === "tags");
+  assert.equal(presented.shortcut, "g");
+  assert.equal(presented.detail, "none · g to add");
+  const opened = key(model, "g");
+  assert.equal(opened.type, "open-action");
+  assert.equal(opened.action, "tags");
+  assert.equal(opened.rowId, "tags");
+  const entered = key({ ...model, selectedRowId: "tags" }, "Enter");
+  assert.equal(entered.type, "open-action");
+  assert.equal(entered.action, "tags");
+  assert.equal(key(model, "g", { repeat: true }).type, "ignored");
+  assert.equal(key(model, "g", { ctrlKey: true }), null);
+  assert.equal(model.header.tags.text, "Tags none · g to add");
+  assert.deepEqual(model.header.tags.parts, []);
+});
+
+test("Tags row details present tags, mixed batches, and catalog outages", () => {
+  const tagged = makeModel({
+    content: "- [ ] #task Ship it #off ^ship",
+    lineText: "- [ ] #task Ship it #off ^ship",
+  });
+  const row = tagged.rows.find((item) => item.id === "tags");
+  assert.equal(row.enabled, true);
+  assert.equal(row.detail, "#off");
+  assert.equal(row.deletable, true);
+  assert.equal(tagged.header.tags.text, "Tags #off");
+  assert.equal(tagged.header.tags.parts.length, 1);
+  assert.equal(tagged.header.tags.parts[0].text, "#off");
+
+  const noReport = makeModel({ taskTagsReport: null });
+  const missing = noReport.rows.find((item) => item.id === "tags");
+  assert.equal(missing.enabled, false);
+  assert.match(missing.unavailableReason, /catalog/i);
+  assert.equal(noReport.header.tags, null);
+  assert.equal(noReport.availability.tags, false);
 });

@@ -50,6 +50,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         return;
       }
     }
+    if (this.stage === "value" && this.taskCardTagsStageModel && typeof this.handleTaskCardTagsKeydown === "function") {
+      if (this.handleTaskCardTagsKeydown(event) === true) {
+        return;
+      }
+    }
     if (this.stage === "relation-label" && this.handleRelationLabelKeydown(event)) {
       return;
     }

@@ -104,6 +104,46 @@ function renderTaskCardThemeHeader(container, theme) {
   return line;
 }
 
+// Tags header line under the Type line. Pills always show their `#` text so
+// color is never the only signal; hue mirrors the catalog report.
+function renderTaskCardTagsHeader(container, tags) {
+  if (!container || !tags) {
+    return null;
+  }
+  const parts = Array.isArray(tags.parts) ? tags.parts : [];
+  const stateClass = tags.state ? ` is-${tags.state}` : "";
+  const line = container.createDiv({
+    cls: `bob-task-card-tags-line${stateClass}${tags.mixed ? " is-mixed" : ""}`,
+    attr: {
+      "aria-label": tags.text || "Tags unavailable",
+      title: tags.tooltip || tags.text || "Tags unavailable",
+    },
+  });
+  line.setAttribute("aria-label", tags.text || "Tags unavailable");
+  if (tags.tooltip || tags.text) {
+    line.setAttribute("title", tags.tooltip || tags.text);
+  }
+  line.createSpan({ cls: "bob-task-card-tags-label", text: "Tags" });
+  if (parts.length === 0) {
+    line.createSpan({ cls: "bob-task-card-tags-empty", text: "none" });
+    return line;
+  }
+  for (const part of parts) {
+    if (!part || !part.text) {
+      continue;
+    }
+    const pill = line.createSpan({
+      cls: `bob-task-card-tags-pill${part.hue ? ` is-${part.hue}` : " is-muted"}`,
+    });
+    pill.createSpan({
+      cls: `bob-cnp-theme-swatch${part.hue ? ` is-${part.hue}` : " is-muted"}`,
+      attr: { "aria-hidden": "true" },
+    });
+    pill.createSpan({ cls: "bob-task-card-tags-pill-name", text: part.text });
+  }
+  return line;
+}
+
 function renderTaskCardView(container, model, options = {}) {
   if (!container) {
     return null;
@@ -225,6 +265,7 @@ function renderTaskCardView(container, model, options = {}) {
     errorEl.setAttribute("role", "alert");
   }
   renderTaskCardThemeHeader(container, headerModel.theme);
+  renderTaskCardTagsHeader(container, headerModel.tags);
   const isCardActivationKey = (event) =>
     Boolean(event) &&
     (event.key === "Enter" || event.key === " ") &&

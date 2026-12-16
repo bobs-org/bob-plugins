@@ -1,4 +1,6 @@
 Object.assign(module.exports.helpers, {
+  taskCardTagsCardTargets,
+  taskCardTagsActionableEdits,
   taskLineTagsBuiltinCatalog,
   taskLineTagsRead,
   taskLineTagsApply,

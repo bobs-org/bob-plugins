@@ -92,7 +92,10 @@ inline `＋ Add summary` ghost that opens the child note and focuses `summary`.
 When any child lacks a summary the header carries a `⚠ no summary +N` chip
 (`N prose notes need a one-line summary`, problems `summary-missing:N`). `-`
 always arms the numbered pick, including on a card whose only extra is Prose;
-`--` or `-1` opens that extra. The stored callouts stay in the note and
+`--` or `-1` opens that extra. A note with saved versions or old reading
+copies adds a [Snapshots](cabinets.md) cabinet on top of the stack, so no
+other cabinet's number moves; its header counts open tasks
+(`v3 · 2h ago · 12 open · 4 fewer`). The stored callouts stay in the note and
 show in Source mode and every fail-open context; Prose has no stored callout
 and hides nothing. See [Cabinets](cabinets.md) for order, defaults, the pick,
 and absorption.

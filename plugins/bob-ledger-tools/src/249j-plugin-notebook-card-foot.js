@@ -118,7 +118,8 @@ class BobLedgerToolsNotebookCardFootMixin {
 
   notebookCardFootExtra(path, model) {
     try {
-      return propertyCardFootAdapterExtra(path, this.notebookCardFootSpec(path, model));
+      const extra = propertyCardFootAdapterExtra(path, this.notebookCardFootSpec(path, model));
+      return typeof cabinetSnapshotsFoldDigest === "function" ? cabinetSnapshotsFoldDigest(this, notebookCardPath(path), extra) : extra;
     } catch (_) {
       return propertyCardFootAdapterExtra(path, {
         path: notebookCardPath(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null,

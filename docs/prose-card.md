@@ -59,11 +59,12 @@ The derived Prose [cabinet](cabinets.md) lists direct child prose notes above
 the Outline cabinet when any exist; it has no stored section and hides
 nothing.
 
-When Bob Prose has saved versions, a derived Snapshots cabinet appears just
-above Outline. Its closed header shows the latest version, age, and live word
+When Bob Prose has saved versions, a derived Snapshots cabinet appears at the
+top of the card's cabinet stack. Its closed header shows the latest version, age, and live word
 drift. It lists the newest five versions first, then **Show older (n)**. Each
 row shows its label, date, word count, change from the previous version, and a
-chip with the reading-copy state. A kept version without a copy offers
+chip with the reading-copy state (`⊗ abandoned` when the reading task was
+dropped). A kept version without a copy offers
 **Retry** or **Create reading task**, except while its copy is `printing…`,
 `waiting to file`, or `not here yet`. A chip opens its reference; a kept-text row
 opens the read-only version sheet. The sheet renders the saved Markdown,
@@ -226,8 +227,8 @@ Title row, never a focused YAML input. An older bob opens the generic Property
 Editor on its list until that capability is available. `+` still opens the
 generic Property Editor, `-` arms the cabinet pick, `-0` toggles Properties,
 and `--` takes one ladder step. Outline is rung `1`.
-Snapshots takes the next rung above Outline when present; other cabinets take
-their places in the fixed stack order. A merged Outline leaves the ladder one
+Snapshots takes the top rung when present, so its arrival never renumbers
+another cabinet; other cabinets take their places in the fixed stack order. A merged Outline leaves the ladder one
 cabinet shorter, because Beats does not mount. A lone Outline cabinet
 opens with `--` or `-1`. Bare `_` is Vim's first-non-blank motion. See
 [Cabinets](cabinets.md). The card owns only the inline title: every body

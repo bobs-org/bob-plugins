@@ -1,5 +1,8 @@
-// Derived Snapshots cabinet. History and drift come from Bob Prose's cached
-// API; live reference badges come from Obsidian's metadata cache.
+// Derived Snapshots cabinet, first in every card's stack. On Prose cards,
+// history and drift come from Bob Prose's cached API; on Album, Track, Record,
+// Project, Area, and Notebook cards, from the shared SnapshotService's cached
+// `bob snapshots list` (241toa). Live reference badges come from Obsidian's
+// metadata cache. Nothing here spawns bob.
 const cabinetSnapshotsExpandedNotes = new Set();
 
 function cabinetSnapshotsOpenReading(plugin, sourcePath, version, event) {
@@ -119,8 +122,12 @@ function cabinetSnapshotsRender(plugin, path, container) {
 
 function cabinetSnapshotsApplies(plugin, context = {}) {
   try {
-    if (context.species !== "prose") return null;
     const path = cabinetSnapshotsPath(context.path);
+    if (context.species !== "prose") {
+      const species = String(context.species || "");
+      const subject = species ? cabinetSnapshotsSubjectData(plugin, path, species) : null;
+      return subject ? { summary: cabinetSnapshotsCardSummary(plugin, subject), count: subject.versions.length } : null;
+    }
     const data = cabinetSnapshotsDataFor(plugin, path);
     if (!data) return null;
     cabinetSnapshotsRememberReferences(plugin, path, data);
@@ -130,9 +137,36 @@ function cabinetSnapshotsApplies(plugin, context = {}) {
   }
 }
 
+// The paint key of a service-backed card's cabinet, or "" with no history
+// there. Reads only the SnapshotService's cache and reference metadata.
+function cabinetSnapshotsServicePaintKey(plugin, path) {
+  try {
+    const subject = cabinetSnapshotsSubjectData(plugin, cabinetSnapshotsPath(path));
+    return subject ? cabinetSnapshotsSubjectPaintKey(plugin, subject) : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+// Album, record, track, and notebook signatures don't read derived cabinets,
+// so their foot digest carries this one: a card rebuilds when its history
+// does. A card with no history keeps its digest exactly.
+function cabinetSnapshotsFoldDigest(plugin, path, extra) {
+  try {
+    if (!extra || typeof extra !== "object" || !Array.isArray(plugin?.cabinetSnapshotsReleases)) return extra;
+    const key = cabinetSnapshotsServicePaintKey(plugin, path);
+    if (!key) return extra;
+    return { ...extra, footDigest: `${extra.footDigest == null ? "" : String(extra.footDigest)}\n${key}` };
+  } catch (_) {
+    return extra;
+  }
+}
+
 function cabinetSnapshotsPaintKey(plugin, path) {
   try {
     const notePath = cabinetSnapshotsPath(path);
+    const service = cabinetSnapshotsServicePaintKey(plugin, notePath);
+    if (service) return service;
     const data = cabinetSnapshotsDataFor(plugin, notePath);
     if (!data) return "";
     cabinetSnapshotsRememberReferences(plugin, notePath, data);
@@ -151,9 +185,72 @@ function cabinetSnapshotsPaintKey(plugin, path) {
 
 function cabinetSnapshotsBuildBody(plugin, context = {}) {
   const path = cabinetSnapshotsPath(context.path);
-  if (!cabinetSnapshotsRender(plugin, path, context.container)) {
-    throw new Error("The Snapshots cabinet has no cached history.");
+  const species = String(context.species || "");
+  const subject = species === "prose" ? null : cabinetSnapshotsSubjectData(plugin, path, species);
+  const painted = subject
+    ? cabinetSnapshotsRenderSubject(plugin, path, context.container, subject)
+    : cabinetSnapshotsRender(plugin, path, context.container);
+  if (!painted) throw new Error("The Snapshots cabinet has no cached history.");
+}
+
+// The card schedulers that repaint a mount registered without its own.
+const CABINET_SNAPSHOTS_CARD_REFRESH = Object.freeze({
+  album: "scheduleAlbumHeaderRefresh",
+  record: "scheduleRecordSheetRefresh",
+  track: "scheduleTrackCardRefresh",
+  area: "scheduleHomeCardRefresh",
+  project: "scheduleHomeCardRefresh",
+  notebook: "scheduleNotebookCardRefresh",
+});
+
+function cabinetSnapshotsStackSpecies(stack) {
+  try {
+    const card = stack?.closest?.("[data-card-kind]");
+    return String(card?.getAttribute?.("data-card-kind") || "");
+  } catch (_) {
+    return "";
   }
+}
+
+// After the SnapshotService's list (or a reading copy's status) changes,
+// repaint only the mounted cards whose Snapshots cabinet would now differ.
+// Prose cards repaint through Bob Prose's own subscription.
+function cabinetSnapshotsRepaintMounts(plugin) {
+  let mounts = null;
+  try {
+    mounts = typeof propertyCardCabinetMounts !== "undefined" ? propertyCardCabinetMounts : null;
+  } catch (_) {
+    mounts = null;
+  }
+  if (!plugin || !mounts || typeof mounts[Symbol.iterator] !== "function") return 0;
+  const keys = new Map();
+  const schedulers = new Set();
+  let requested = 0;
+  for (const mount of Array.from(mounts)) {
+    try {
+      if (!mount || mount.plugin !== plugin || !mount.stack || mount.stack.isConnected === false) continue;
+      const path = cabinetSnapshotsPath(mount.path);
+      if (!path) continue;
+      if (!keys.has(path)) keys.set(path, cabinetSnapshotsServicePaintKey(plugin, path));
+      const key = keys.get(path);
+      const last = typeof mount.stack.__bobSnapshotsPaintKey === "string" ? mount.stack.__bobSnapshotsPaintKey : "";
+      if (key === last) continue;
+      mount.stack.__bobSnapshotsPaintKey = key;
+      if (typeof mount.repaint === "function" && typeof propertyCardCabinetRequestRepaint === "function") {
+        if (propertyCardCabinetRequestRepaint(mount.view, path, CABINET_SNAPSHOTS_KIND) === true) requested += 1;
+        continue;
+      }
+      const method = CABINET_SNAPSHOTS_CARD_REFRESH[cabinetSnapshotsStackSpecies(mount.stack)];
+      if (method && typeof plugin[method] === "function") schedulers.add(method);
+    } catch (_) {}
+  }
+  for (const method of schedulers) {
+    try {
+      plugin[method]();
+      requested += 1;
+    } catch (_) {}
+  }
+  return requested;
 }
 
 function cabinetSnapshotsResetForTests(plugin = null) {
@@ -183,8 +280,20 @@ class BobLedgerToolsCabinetSnapshotsMixin {
         applies: (context) => cabinetSnapshotsApplies(this, context || {}),
         paintKey: (path) => cabinetSnapshotsPaintKey(this, path),
         buildBody: (context) => cabinetSnapshotsBuildBody(this, context || {}),
+        // What this stack painted from, so a service change repaints only
+        // the cards it moves.
+        onStackMounted: (context) => {
+          try {
+            if (context?.stack) context.stack.__bobSnapshotsPaintKey = cabinetSnapshotsServicePaintKey(this, context.path);
+          } catch (_) {}
+        },
       }),
     ];
+    try {
+      if (typeof this.snapshotServiceSubscribe === "function") {
+        this.cabinetSnapshotsReleases.push(this.snapshotServiceSubscribe(() => cabinetSnapshotsRepaintMounts(this)));
+      }
+    } catch (_) {}
     try {
       const cache = this.app?.metadataCache;
       if (cache && typeof cache.on === "function" && typeof this.registerEvent === "function") {

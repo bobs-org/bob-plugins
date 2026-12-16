@@ -413,7 +413,7 @@ test("a merged card retires the Beats cabinet and Outline keeps rung 1", () => {
   const today = makeBeatsPlugin();
   assert.ok(H.cabinetBeatsApplies(today.plugin, { species: "prose", path: PATH }), "an older bob keeps Beats");
   const numbers = (kinds) => Object.fromEntries(H.propertyCardCabinetNumbering(kinds).map((item) => [item.kind, item.number]));
-  assert.deepEqual(numbers(["outline", "snapshots", "prose"]), { prose: 3, snapshots: 2, outline: 1 });
+  assert.deepEqual(numbers(["outline", "snapshots", "prose"]), { snapshots: 3, prose: 2, outline: 1 });
   assert.deepEqual(numbers(["outline", "prose"]), { prose: 2, outline: 1 });
   const plan = { path: PATH, properties: { open: false }, rungSource: "cabinets", rungs: [
     { kind: "outline", number: 1, noun: "Outline", open: false },

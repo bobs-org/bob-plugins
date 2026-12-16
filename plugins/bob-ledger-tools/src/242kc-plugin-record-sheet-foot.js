@@ -88,7 +88,8 @@ class BobLedgerToolsRecordSheetFootMixin {
     try {
       open = typeof propertyCardFootIsOpen === "function" && propertyCardFootIsOpen(path, "record");
     } catch (_) {}
-    return { footOpen: open, footDigest: this.recordSheetFootDigest(spec), footSpec: spec };
+    const extra = { footOpen: open, footDigest: this.recordSheetFootDigest(spec), footSpec: spec };
+    return typeof cabinetSnapshotsFoldDigest === "function" ? cabinetSnapshotsFoldDigest(this, recordSheetPath(path), extra) : extra;
   }
 
   recordSheetFootDigest(spec) {

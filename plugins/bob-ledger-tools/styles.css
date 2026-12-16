@@ -19438,6 +19438,23 @@ button.bob-prose-snapshot-row-main:hover { box-shadow: none; background: var(--b
 }
 button.bob-prose-snapshot-row-chip { box-shadow: none; background: transparent; cursor: pointer; }
 button.bob-prose-snapshot-row-chip:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+/* Every other eligible card: one chip per printed page in the chip column,
+   and "text not kept" or "damaged" where the measure would be. */
+.bob-prose-snapshot-row-chips {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 6;
+  gap: 0.25em;
+  min-width: 0;
+}
+.bob-prose-snapshot-row-chips .bob-prose-snapshot-row-chip { grid-column: auto; }
+.bob-prose-snapshot-row-state {
+  grid-column: 4 / 6;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  font-style: italic;
+  white-space: nowrap;
+}
 .bob-prose-snapshot-foot { display: flex; flex-wrap: wrap; gap: 0.5em; margin-top: 0.4em; }
 .bob-prose-snapshot-foot button,
 button.bob-prose-snapshot-row-action {

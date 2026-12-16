@@ -32,7 +32,9 @@ card's floor, below that cabinet.
 In Live Preview Vim normal mode, `=` focuses `summary` (Add mode
 prefilled when missing), `+` opens the Property Editor, `-` arms the cabinet
 pick, `-0` toggles the Properties cabinet, and `--` steps the details fold
-when it is the only rung. Bare `_` is Vim's first-non-blank motion. See
+when it is the only rung. A notebook with saved versions or old reading
+copies shows a [Snapshots](cabinets.md) cabinet as `-1`, and the details fold
+stops being a rung. Bare `_` is Vim's first-non-blank motion. See
 [Cabinets](cabinets.md). The card paints from local data
 and the shared report; painting never spawns bob and never writes the
 vault. Source mode, embeds, hover, canvas, print, mobile, uncertain

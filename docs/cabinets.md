@@ -25,6 +25,7 @@ uses `--` as its rest keycap.
 
 | Cabinet | Noun | Role | On |
 | --- | --- | --- | --- |
+| Snapshots | Snapshots | content | Prose, Album, Track, Record, Project, Area, and Notebook cards with saved versions |
 | Areas | Areas | content | Area and Project cards |
 | Projects | Projects | content | Area and Project cards |
 | Notebooks | Notebooks | content | Area and Project cards |
@@ -33,7 +34,6 @@ uses `--` as its rest keycap.
 | Beats | Beats | content | Prose cards whose note an album feeds, on a bob without `prose_align_v1` |
 | Chapters | Chapters | content | Ref Card on a book reference |
 | Tracks | Tracks | content | Track Card |
-| Snapshots | Snapshots | content | Prose cards with saved versions |
 | Outline | Outline | content | Prose cards and the Track Card |
 | Branches | Branches | content | Root Card |
 | Links | Links | content | Record cards |
@@ -46,11 +46,14 @@ key, with managed and sync-owned rows grouped under **Managed**. Day, week,
 quarter, and year cards have Properties and no extras. A card with no extras
 but a compact details fold (notebook, ref, a leaf area or project, and a
 record without Links) treats that fold as its one ladder rung. Links is the
-record's only numbered extra (rung `1`, keycap `-1`, above Properties `-0`);
+record's first numbered extra (rung `1`, keycap `-1`, above Properties `-0`);
 with Links mounted the details fold is not a ladder rung. Chapters is likewise
 a book reference's only numbered extra on the Ref Card: rung `1` above
 Properties `0`, and the ref's details fold stops being a rung while it is
-mounted. See [The `-` pick
+mounted. Snapshots is first in every stack, so it takes the highest number on
+its card (`-2` above a record's Links; `-1` on a notebook, whose details fold
+then stops being a rung). A note gaining history never moves another
+cabinet's key. See [The `-` pick
 and the `--` ladder](#the-pick-and-the-ladder).
 
 ## Look
@@ -98,7 +101,7 @@ paint.
 | Outline | On a Track Card, the report member count, falling back to its outline record rows |
 | Tracks | On a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
-| Snapshots | Saved prose versions |
+| Snapshots | Rows in the card's history; on a Track or Record card, the album versions that printed it |
 | Branches | Direct root children left after LIFE and TIME |
 | Links | Displayed neighbours (one row each) |
 | Beats | Beats in the draft: to write plus placed |
@@ -135,20 +138,37 @@ count and the problems. There, a `beats` rule (for example
 `cabinets.prose.beats: open`) opens Outline when Outline has no rule of its
 own, and a Beats threshold counts the draft's beats.
 
-Snapshots appears only when Bob Prose's cached plan has saved history. Its
-closed header gives the newest version, its age, and any live word drift. The
-cabinet lists five newest versions first; **Show older (n)** reveals the rest.
-Rows open the read-only version sheet, except a `text not kept` row, which
-opens its reference. The sheet fetches verified Markdown from Bob Prose when
-opened, renders it in Obsidian's reading style, and copies the exact Markdown
-source. **Changes since** and **Changes in** render `bob prose diff` by
-section from that same API; Tab cycles the three views. The version controls
-step older and newer with `[` and `]` or their visible buttons. Reading-copy
-chips use the reference note's cached frontmatter and open that note when one
-is available. A copy that has no note yet reads `printing…`, `waiting to file`,
-or `not here yet`; any other version offers **Retry** or
-**Create reading task**. **＋ Snapshot** opens the
-[Snapshot sheet](prose-card.md#snapshot-sheet).
+Snapshots appears only when the note has history: kept versions or old
+reading copies whose text was never kept. It sits at the top of every stack.
+On a Prose card its rows come from Bob Prose's cached plan. On Album, Track,
+Record, Project, Area, and Notebook cards they come from the shared
+[SnapshotService](https://bobs-org.github.io/develop/plugins/plugin-apis/#snapshots-v1)'s one cached
+`bob snapshots list`, so painting starts no process. The closed header gives
+the newest version, its age, and the live drift in the kind's own units:
+`v7 · 3h ago · 76 records · 2 new · 5 edited` on an album, `v3 · 2h ago ·
+12 open · 4 fewer` on a project or area, and `v2 · 1d ago · +12 words` on a
+prose note or notebook. An album is one subject, so its card lists the whole
+album history and each row carries one reading chip per printed page
+(`Close ✓ 31 notes`, `Album ✓ 73 notes`); a print with `-C` or `-U` names
+those options on its chip. A Track or Record card lists the album versions
+that printed that page and reads `album history · Close unchanged since v6`
+(or `Close changed since v7`) from bob's per-page drift, so editing an
+unrelated record leaves it untouched. A page never printed shows no cabinet.
+The cabinet lists five newest versions first; **Show older (n)** reveals the
+rest. Prose rows open the read-only version sheet, except a `text not kept`
+row, which opens its reference; on every other card a row opens its reading
+copy. The sheet fetches verified Markdown from Bob Prose when opened, renders
+it in Obsidian's reading style, and copies the exact Markdown source.
+**Changes since** and **Changes in** render `bob prose diff` by section from
+that same API; Tab cycles the three views. The version controls step older and
+newer with `[` and `]` or their visible buttons. Reading-copy chips use the
+reference note's cached frontmatter (bob's listed status until Obsidian has
+cached it) and open that note when one is available: `○ to read`,
+`◐ reading`, `✓ N notes`, or `⊗ abandoned`. A copy that has no note yet reads
+`printing…`, `waiting to file`, or `not here yet`; any other version offers
+**Retry** or **Create reading task**, which print that kept version (on a
+non-prose card through `bob snapshots keep -s`). **＋ Snapshot** opens the
+[Snapshot sheet](prose-card.md#snapshot-sheet) on any note the sheet accepts.
 
 A Chapters header leads with bob's counts, for example
 `4 of 17 read · up next 5. <title> · 17 min · 3 h 41 min left`, adding

@@ -124,11 +124,11 @@ function modalFor(plugin, data, versionId) {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test("Snapshots is rank 58, closed by default, and keeps Outline rung one", () => {
+test("Snapshots is rank 5, closed by default, and keeps Outline rung one", () => {
   reset();
   assert.equal(H.CABINET_SNAPSHOTS_KIND, "snapshots");
   assert.deepEqual(H.PROPERTY_CARD_CABINET_KINDS.snapshots, {
-    noun: "Snapshots", role: "content", rank: 58, defaultOpen: false,
+    noun: "Snapshots", role: "content", rank: 5, defaultOpen: false,
   });
   assert.equal(H.propertyCardCabinetDefaultOpen("snapshots", { species: "prose" }), false);
   assert.deepEqual(H.propertyCardCabinetNumbering(["outline"]), [{ kind: "outline", number: 1 }]);
@@ -136,9 +136,29 @@ test("Snapshots is rank 58, closed by default, and keeps Outline rung one", () =
     { kind: "snapshots", number: 2 }, { kind: "outline", number: 1 },
   ]);
   assert.deepEqual(H.propertyCardCabinetNumbering(["outline", "snapshots", "beats", "prose"]), [
-    { kind: "prose", number: 4 }, { kind: "beats", number: 3 },
-    { kind: "snapshots", number: 2 }, { kind: "outline", number: 1 },
+    { kind: "snapshots", number: 4 }, { kind: "prose", number: 3 },
+    { kind: "beats", number: 2 }, { kind: "outline", number: 1 },
   ]);
+});
+
+test("on every card type, history appearing numbers Snapshots on top and moves no existing key", () => {
+  reset();
+  const cards = {
+    prose: ["prose", "beats", "outline"],
+    album: ["schema"],
+    track: ["tracks", "outline"],
+    record: ["links"],
+    project: ["areas", "projects", "notebooks", "albums", "prose"],
+    area: ["areas", "projects", "notebooks", "albums", "prose"],
+    notebook: [],
+  };
+  for (const [species, extras] of Object.entries(cards)) {
+    const before = H.propertyCardCabinetNumbering(extras);
+    const after = H.propertyCardCabinetNumbering([...extras, "snapshots"]);
+    assert.deepEqual(H.propertyCardCabinetOrder([...extras, "snapshots", "properties"])[0], "snapshots", `${species}: Snapshots is first`);
+    assert.deepEqual(after[0], { kind: "snapshots", number: extras.length + 1 }, `${species}: Snapshots takes the top number`);
+    assert.deepEqual(after.slice(1), before, `${species}: every other cabinet keeps its number`);
+  }
 });
 
 test("snapshots config accepts an open_up_to count for Prose cards", () => {
@@ -402,4 +422,386 @@ test("metadata changes on a referenced reading copy repaint the mounted cabinet"
   assert.equal(plugin.teardownCabinetSnapshots(), true);
   assert.equal(H.propertyCardCabinetProviderFor("snapshots"), null);
   reset();
+});
+
+// ---- Every eligible card: the SnapshotService's `snapshots_v1` subjects ----
+
+const ALBUM = "blog.md";
+const CLOSE = "blog/tracks/section/close";
+const V1 = "ref:ref/notes/blog_album_261208.md";
+const V2 = "2026-12-14_2102--3b9e00000000";
+const V3 = "2026-12-15_0940--8c1d00000000";
+const NOW = Date.parse("2026-12-15T11:40:00-05:00");
+
+function albumSubject(overrides = {}) {
+  return {
+    subject: ALBUM,
+    kind: "album",
+    created: "2026-10-02T08:11-0400",
+    versions: [
+      {
+        id: V1, ordinal: 1, captured: "2026-12-08T18:20:00-05:00", text: "not_kept",
+        readings: [{ path: "ref/notes/blog_album_261208.md", target: "blog", options: [], status: "read" }],
+        reference: "ref/notes/blog_album_261208.md",
+      },
+      {
+        id: V2, ordinal: 2, captured: "2026-12-14T21:02:00-0500", mode: "reading", text: "kept", store: "notes",
+        measure: { unit: "records", value: 74, delta: 0 },
+        members: { added: 0, edited: 3, removed: 0, moved: 0 },
+        readings: [{ path: "ref/notes/blog_close_261214.md", target: CLOSE, options: [], status: "read" }],
+      },
+      {
+        id: V3, ordinal: 3, captured: "2026-12-15T09:40:00-0500", label: "before the Close rewrite",
+        mode: "markdown_only", text: "kept", store: "notes",
+        measure: { unit: "records", value: 76, delta: 2 },
+        members: { added: 2, edited: 5, removed: 0, moved: 0 },
+        readings: [],
+      },
+    ],
+    live: {
+      changed: true,
+      measure_delta: 0,
+      members: { added: 0, edited: 1, removed: 0, moved: 0 },
+      targets: { blog: { changed: true }, [CLOSE]: { changed: false, unchanged_since: V2 } },
+    },
+    ...overrides,
+  };
+}
+
+function projectSubject() {
+  return {
+    subject: "work/ship.md",
+    kind: "project",
+    versions: [
+      {
+        id: "2026-12-13_1000--aaaaaaaaaaaa", ordinal: 1, captured: "2026-12-13T10:00:00-0500", mode: "reading",
+        text: "kept", store: "notes", measure: { unit: "open_tasks", value: 16 },
+        readings: [{ path: "ref/notes/ship_261213.md", target: "work/ship", options: ["closed"], status: "wip" }],
+      },
+      {
+        id: "2026-12-15_0940--bbbbbbbbbbbb", ordinal: 2, captured: "2026-12-15T09:40:00-0500", mode: "reading",
+        text: "kept", store: "notes", measure: { unit: "open_tasks", value: 16, delta: 0 }, readings: [],
+      },
+    ],
+    live: { changed: true, measure_delta: -4, targets: { "work/ship": { changed: true } } },
+  };
+}
+
+function notebookSubject() {
+  return {
+    subject: "nb/journal.md",
+    kind: "notebook",
+    versions: [{
+      id: "2026-12-15_0940--cccccccccccc", ordinal: 1, captured: "2026-12-15T09:40:00-0500", mode: "reading",
+      text: "kept", store: "notes", measure: { unit: "words", value: 900 },
+      readings: [{ path: "ref/notes/journal_261215.md", target: "nb/journal", options: [], status: "abandoned" }],
+    }],
+    live: { changed: true, measure_delta: 12, targets: {} },
+  };
+}
+
+function serviceReport(subjects) {
+  const decoded = H.snapshotServiceDecodeList(JSON.stringify({
+    schema_version: 1,
+    command: "snapshots.list",
+    capabilities: ["snapshots_v1", "snapshot_write_v1", "snapshot_diff_v1"],
+    subjects,
+  }));
+  assert.equal(decoded.ok, true);
+  return decoded.report;
+}
+
+const SERVICE_FILES = {
+  "blog/tracks/section/close.md": { frontmatter: { title: "Close" } },
+  "ref/notes/blog_album_261208.md": { frontmatter: { status: "read", comment_count: 73 } },
+  "ref/notes/blog_close_261214.md": { frontmatter: { status: "read", comment_count: 31 } },
+  "ref/notes/ship_261213.md": { frontmatter: { status: "wip" } },
+  "ref/notes/journal_261215.md": {},
+};
+
+function makeServicePlugin(subjects = [albumSubject(), projectSubject(), notebookSubject()], files = SERVICE_FILES) {
+  const { plugin, calls } = makeBeatsPlugin();
+  const cache = new Map(Object.entries(files));
+  const opened = [];
+  const retries = [];
+  const sheets = [];
+  plugin.snapshotServiceActive = true;
+  plugin.snapshotServiceReport = serviceReport(subjects);
+  plugin.proseNoteCardSnapshot = () => null;
+  plugin.homeCardOpenPath = (path) => { opened.push(path); return true; };
+  plugin.snapshotServiceRetry = async (note, id) => {
+    retries.push([note, id]);
+    return { ok: true, readingState: "filed" };
+  };
+  plugin.proseSnapshotSheetEligible = (path) => path === ALBUM;
+  plugin.openProseSnapshotSheet = async (options) => { sheets.push(options); return { ok: true }; };
+  plugin.app.vault.getAbstractFileByPath = (path) => cache.has(path) ? { path } : null;
+  plugin.app.metadataCache.getFileCache = (file) => cache.get(file?.path) || null;
+  return { plugin, calls, opened, retries, sheets, cache };
+}
+
+function renderCard(plugin, path, species) {
+  const doc = new Document();
+  const container = doc.createElement("div");
+  H.cabinetSnapshotsBuildBody(plugin, { path, species, container });
+  return container;
+}
+
+function rowTexts(container, id, cls) {
+  const row = container.querySelector(`[data-snapshot-row="${id}"]`);
+  return row ? row.querySelectorAll(`.${cls}`).map((node) => node.textContent) : null;
+}
+
+test("the cabinet mounts on every eligible card with history and nowhere else", () => {
+  reset();
+  const { plugin } = makeServicePlugin();
+  const applies = (path, species) => H.cabinetSnapshotsApplies(plugin, { path, species });
+  assert.equal(applies(ALBUM, "album").count, 3);
+  assert.equal(applies("work/ship.md", "project").count, 2);
+  assert.equal(applies("work/ship.md", "area").count, 2, "an area card reads its own subject");
+  assert.equal(applies("nb/journal.md", "notebook").count, 1);
+  assert.equal(applies(`${CLOSE}.md`, "track").count, 1, "the Close card lists the one version that printed Close");
+  assert.equal(applies("blog/beats/opening.md", "record"), null, "a record never printed has no cabinet");
+  assert.equal(applies(ALBUM, "project"), null);
+  assert.equal(applies(`${CLOSE}.md`, "album"), null);
+  assert.equal(applies("work/ship.md", "ref"), null);
+  assert.equal(applies("work/ship.md", ""), null);
+  assert.equal(applies("work/other.md", "project"), null);
+  plugin.snapshotServiceReport = serviceReport([
+    { ...projectSubject(), subject: "drafts/post.md", kind: "prose" },
+  ]);
+  assert.equal(applies("drafts/post.md", "project"), null, "a prose subject belongs to Bob Prose's own cabinet");
+});
+
+test("an older bob, mobile, or no report shows nothing and spawns nothing", () => {
+  reset();
+  const { plugin, calls } = makeServicePlugin();
+  plugin.snapshotServiceReport = null;
+  assert.equal(H.cabinetSnapshotsApplies(plugin, { path: ALBUM, species: "album" }), null);
+  assert.equal(H.cabinetSnapshotsPaintKey(plugin, ALBUM), "");
+  plugin.snapshotServiceReport = serviceReport([albumSubject()]);
+  plugin.snapshotServiceUnsupported = true;
+  plugin.snapshotServiceReport = { ...plugin.snapshotServiceReport, capabilities: ["snapshots_v1"] };
+  assert.equal(H.cabinetSnapshotsApplies(plugin, { path: ALBUM, species: "album" }), null);
+  plugin.snapshotServiceActive = false;
+  assert.equal(H.cabinetSnapshotsApplies(plugin, { path: ALBUM, species: "album" }), null);
+  assert.equal(calls.reports, 0, "no paint read started bob");
+});
+
+test("closed headers give the census in each kind's own units", () => {
+  reset();
+  const { plugin } = makeServicePlugin();
+  const data = (path, species) => H.cabinetSnapshotsSubjectData(plugin, path, species);
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data(ALBUM, "album"), NOW), "v3 · 2h ago · 76 records · 1 edited");
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data("work/ship.md", "project"), NOW), "v2 · 2h ago · 12 open · 4 fewer");
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data("nb/journal.md", "notebook"), NOW), "v1 · 2h ago · +12 words");
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data(`${CLOSE}.md`, "track"), NOW), "album history · Close unchanged since v2");
+
+  const changed = albumSubject();
+  changed.live = { ...changed.live, members: { added: 1, edited: 0, removed: 0, moved: 0 }, targets: { [CLOSE]: { changed: true } } };
+  plugin.snapshotServiceReport = serviceReport([changed]);
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data(ALBUM, "album"), NOW), "v3 · 2h ago · 76 records · 1 new");
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data(`${CLOSE}.md`, "track"), NOW), "album history · Close changed since v3");
+
+  const quiet = albumSubject();
+  quiet.live = { changed: false, measure_delta: 0, targets: {} };
+  plugin.snapshotServiceReport = serviceReport([quiet]);
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data(ALBUM, "album"), NOW), "v3 · 2h ago · 76 records");
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, data(`${CLOSE}.md`, "track"), NOW), "album history · Close printed from v2 · 14h ago");
+});
+
+test("album rows carry records, member changes, and one chip per printed page", async () => {
+  reset();
+  const { plugin, opened, retries, sheets } = makeServicePlugin();
+  const container = renderCard(plugin, ALBUM, "album");
+  assert.deepEqual(container.querySelectorAll("[data-snapshot-id]").map((row) => row.getAttribute("data-snapshot-id")), [V3, V2, V1]);
+  assert.deepEqual(rowTexts(container, V3, "bob-prose-snapshot-row-label"), ["before the Close rewrite"]);
+  assert.deepEqual(rowTexts(container, V3, "bob-prose-snapshot-row-words"), ["76 records"]);
+  assert.deepEqual(rowTexts(container, V3, "bob-prose-snapshot-row-delta"), ["+2 ✎5"]);
+  assert.deepEqual(rowTexts(container, V3, "bob-prose-snapshot-row-chip"), ["md only"]);
+  assert.deepEqual(rowTexts(container, V2, "bob-prose-snapshot-row-delta"), ["✎3"]);
+  assert.deepEqual(rowTexts(container, V2, "bob-prose-snapshot-row-chip"), ["Close ✓ 31 notes"]);
+  assert.deepEqual(rowTexts(container, V1, "bob-prose-snapshot-row-state"), ["text not kept"]);
+  assert.deepEqual(rowTexts(container, V1, "bob-prose-snapshot-row-chip"), ["Album ✓ 73 notes"]);
+  assert.deepEqual(rowTexts(container, V1, "bob-prose-snapshot-row-words"), []);
+
+  container.querySelector(`[data-snapshot-chip="${V2}"]`).click();
+  assert.deepEqual(opened, ["ref/notes/blog_close_261214.md"]);
+  container.querySelector(`[data-snapshot-id="${V1}"]`).click();
+  assert.deepEqual(opened.slice(-1), ["ref/notes/blog_album_261208.md"], "a non-prose row opens its reading copy");
+
+  const action = container.querySelector(`[data-snapshot-action="${V3}:create-reading"]`);
+  assert.equal(action.textContent, "Create reading task");
+  assert.equal(container.querySelectorAll(".bob-prose-snapshot-row-action").length, 1, "only the md-only row offers one");
+  action.click();
+  await settle();
+  assert.deepEqual(retries, [[ALBUM, V3]]);
+
+  container.querySelector(".bob-prose-snapshot-add").click();
+  assert.deepEqual(sheets, [{ path: ALBUM }]);
+});
+
+test("a track card lists only the album versions that printed it", () => {
+  reset();
+  const { plugin, opened } = makeServicePlugin();
+  const container = renderCard(plugin, `${CLOSE}.md`, "track");
+  assert.deepEqual(container.querySelectorAll("[data-snapshot-id]").map((row) => row.getAttribute("data-snapshot-id")), [V2]);
+  assert.equal(container.querySelector(".bob-prose-snapshot-list").getAttribute("aria-label"), "Album versions that printed Close");
+  assert.deepEqual(rowTexts(container, V2, "bob-prose-snapshot-row-chip"), ["✓ 31 notes"]);
+  assert.deepEqual(rowTexts(container, V2, "bob-prose-snapshot-row-words"), [], "the album's record count is not this page's");
+  assert.equal(container.querySelector(".bob-prose-snapshot-row-action"), null);
+  assert.equal(container.querySelector(".bob-prose-snapshot-add"), null, "＋ Snapshot waits for the sheet to accept this page");
+  container.querySelector(`[data-snapshot-id="${V2}"]`).click();
+  assert.deepEqual(opened, ["ref/notes/blog_close_261214.md"]);
+});
+
+test("project, notebook, and print-option chips read live reference status, abandoned included", () => {
+  reset();
+  const { plugin, cache } = makeServicePlugin();
+  const project = renderCard(plugin, "work/ship.md", "project");
+  assert.deepEqual(rowTexts(project, "2026-12-13_1000--aaaaaaaaaaaa", "bob-prose-snapshot-row-chip"), ["closed tasks ◐ reading"]);
+  assert.deepEqual(rowTexts(project, "2026-12-15_0940--bbbbbbbbbbbb", "bob-prose-snapshot-row-words"), ["16 open"]);
+  assert.deepEqual(rowTexts(project, "2026-12-15_0940--bbbbbbbbbbbb", "bob-prose-snapshot-row-chip"), ["no reading copy"]);
+  assert.equal(project.querySelector(".bob-prose-snapshot-row-action").textContent, "Retry");
+
+  const notebook = renderCard(plugin, "nb/journal.md", "notebook");
+  assert.deepEqual(rowTexts(notebook, "2026-12-15_0940--cccccccccccc", "bob-prose-snapshot-row-chip"), ["⊗ abandoned"],
+    "bob's status stands in until Obsidian caches the reference");
+  cache.set("ref/notes/journal_261215.md", { frontmatter: { status: "ready" } });
+  const reread = renderCard(plugin, "nb/journal.md", "notebook");
+  assert.deepEqual(rowTexts(reread, "2026-12-15_0940--cccccccccccc", "bob-prose-snapshot-row-chip"), ["○ to read"]);
+  cache.delete("ref/notes/journal_261215.md");
+  const missing = renderCard(plugin, "nb/journal.md", "notebook");
+  assert.deepEqual(rowTexts(missing, "2026-12-15_0940--cccccccccccc", "bob-prose-snapshot-row-chip"), ["not here yet"]);
+});
+
+test("a Prose reading copy marked abandoned reads abandoned, not to read", () => {
+  reset();
+  const data = { live: { changed: false, words_delta: null }, versions: [version(1, { readings: [{ path: "ref/dropped.md" }] })] };
+  const { plugin } = makePlugin(data, { refs: { "ref/dropped.md": { frontmatter: { status: "abandoned" } } } });
+  const { container } = render(plugin);
+  assert.equal(chips(container)[0].textContent, "⊗ abandoned");
+  assert.equal(H.cabinetSnapshotsStatusChip("ref/x.md", "Dropped").label, "⊗ abandoned");
+  assert.equal(H.cabinetSnapshotsStatusChip("ref/x.md", "read", null).label, "✓ read");
+  assert.equal(H.cabinetSnapshotsStatusChip("ref/x.md", "read", 1).label, "✓ 1 note");
+});
+
+test("a printing version shows printing… and offers no second print", () => {
+  reset();
+  const { plugin } = makeServicePlugin();
+  plugin.snapshotServicePrinting = (path) => (path === ALBUM ? [V3] : []);
+  const container = renderCard(plugin, ALBUM, "album");
+  assert.deepEqual(rowTexts(container, V3, "bob-prose-snapshot-row-chip"), ["printing…"]);
+  assert.equal(container.querySelector(".bob-prose-snapshot-row-action"), null);
+});
+
+test("each print outcome is one line from bob's answer", () => {
+  reset();
+  const line = (result) => H.cabinetSnapshotsPrintOutcome(result, "v3").text;
+  assert.equal(line({ ok: true, readingState: "filed" }), "v3 ready to read");
+  assert.equal(line({ ok: true, readingState: "exists" }), "v3 already has a reading copy");
+  assert.equal(line({ ok: true, readingState: "queued" }), "v3 kept · waiting to file");
+  assert.equal(line({ ok: true, readingState: "busy" }), "v3 is already printing");
+  assert.equal(line({ ok: true, readingState: "failed", reading: { error: { message: "xelatex exited 1" } } }), "v3 · reading copy failed: xelatex exited 1");
+  assert.equal(line({ ok: false, message: "Snapshots of every note need a newer bob." }), "v3 · reading copy failed: Snapshots of every note need a newer bob.");
+});
+
+test("Show older reveals the rest of a long album history", () => {
+  reset();
+  const many = albumSubject();
+  many.versions = Array.from({ length: 7 }, (_, index) => ({
+    id: `2026-12-0${index + 1}_0900--${String(index).repeat(12)}`, ordinal: index + 1,
+    captured: `2026-12-0${index + 1}T09:00:00-0500`, mode: "markdown_only", text: "kept", store: "notes",
+    measure: { unit: "records", value: 70 + index }, readings: [],
+  }));
+  const { plugin } = makeServicePlugin([many]);
+  const container = renderCard(plugin, ALBUM, "album");
+  assert.equal(container.querySelectorAll("[data-snapshot-id]").length, 5);
+  const older = container.querySelector(".bob-prose-snapshot-show-older");
+  assert.equal(older.textContent, "Show older (2)");
+  older.click();
+  assert.equal(container.querySelectorAll("[data-snapshot-id]").length, 7);
+});
+
+test("paint keys and foot digests change only with a card's own history", () => {
+  reset();
+  const { plugin } = makeServicePlugin();
+  const extra = { footOpen: false, footDigest: "foot", footSpec: {} };
+  assert.equal(H.cabinetSnapshotsFoldDigest(plugin, ALBUM, extra), extra, "unregistered: unchanged");
+  plugin.cabinetSnapshotsReleases = [];
+  assert.equal(H.cabinetSnapshotsFoldDigest(plugin, "blog/beats/opening.md", extra), extra, "no history here: the same object");
+  const folded = H.cabinetSnapshotsFoldDigest(plugin, ALBUM, extra);
+  assert.notEqual(folded.footDigest, "foot");
+  assert.ok(folded.footDigest.startsWith("foot\n"));
+  const albumKey = H.cabinetSnapshotsPaintKey(plugin, ALBUM);
+  const closeKey = H.cabinetSnapshotsPaintKey(plugin, `${CLOSE}.md`);
+  assert.ok(albumKey && closeKey && albumKey !== closeKey);
+
+  const sibling = albumSubject();
+  sibling.live = { ...sibling.live, members: { added: 0, edited: 2, removed: 0, moved: 0 } };
+  plugin.snapshotServiceReport = serviceReport([sibling, projectSubject(), notebookSubject()]);
+  assert.notEqual(H.cabinetSnapshotsPaintKey(plugin, ALBUM), albumKey, "an edited sibling moves the album card");
+  assert.equal(H.cabinetSnapshotsPaintKey(plugin, `${CLOSE}.md`), closeKey, "but not the Close card, whose records held");
+});
+
+test("on an album card the stack puts Snapshots first and repaints when bob's list moves", () => {
+  reset();
+  H.propertyCardCabinetProvidersResetForTests();
+  const { plugin } = makeServicePlugin();
+  plugin.registerEvent = (ref) => ref;
+  assert.equal(plugin.setupCabinetSnapshots(), true);
+  const doc = new Document();
+  const card = doc.createElement("section");
+  card.className = "bob-property-card";
+  card.setAttribute("data-card-kind", "album");
+  const fold = H.propertyCardBuildFoldRow(doc, { kind: "album", path: ALBUM, noun: "Schema", summary: "3 fields", open: false });
+  card.appendChild(fold.element);
+  const body = doc.createElement("div");
+  body.setAttribute("id", fold.bodyId);
+  card.appendChild(body);
+  const foot = H.propertyCardFootBuildEl(doc, {
+    path: ALBUM, disclosureId: "foot-album", open: false,
+    inventory: { count: 1, rows: [], groups: [], issues: [] }, stamp: null, handlers: { onToggle: (_path, next) => next },
+  });
+  card.appendChild(foot.element);
+  let repaints = 0;
+  const view = { dom: card };
+  const stack = H.propertyCardCabinetsAssemble(card, ALBUM, foot.element, {
+    plugin, view, component: { register() {} }, keyLive: true, repaint: () => { repaints += 1; return true; },
+  });
+  const kinds = stack.querySelectorAll("[data-cabinet-kind]").map((panel) => panel.getAttribute("data-cabinet-kind"));
+  assert.deepEqual(kinds, ["snapshots", "schema", "properties"]);
+  const snapshots = stack.querySelector('[data-cabinet-kind="snapshots"]');
+  assert.equal(snapshots.querySelector(".bob-cabinet-keycap").textContent, "-2");
+  assert.match(snapshots.textContent, /v3 · .* · 76 records · 1 edited/);
+
+  plugin.snapshotServiceNotify("report");
+  assert.equal(repaints, 0, "an unchanged list repaints nothing");
+  const next = albumSubject();
+  next.live = { changed: false, measure_delta: 0, targets: {} };
+  plugin.snapshotServiceReport = serviceReport([next]);
+  plugin.snapshotServiceNotify("report");
+  assert.equal(repaints, 1, "a changed history repaints its card once");
+  plugin.snapshotServiceNotify("report");
+  assert.equal(repaints, 1);
+  assert.equal(plugin.teardownCabinetSnapshots(), true);
+  plugin.snapshotServiceReport = serviceReport([albumSubject()]);
+  plugin.snapshotServiceNotify("report");
+  assert.equal(repaints, 1, "teardown unsubscribes");
+  H.propertyCardCabinetMountsReleasePlugin(plugin);
+});
+
+test("bob's real list: the album card and its printed track read the captured report", () => {
+  reset();
+  const fixture = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "snapshots", "reports.json"), "utf8"));
+  const decoded = H.snapshotServiceDecodeList(JSON.stringify(fixture.reports.list));
+  const { plugin } = makeServicePlugin([], { "eat/tracks/section/what.md": { frontmatter: { title: "What" } } });
+  plugin.snapshotServiceReport = decoded.report;
+  const album = H.cabinetSnapshotsSubjectData(plugin, "eat.md", "album");
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, album, Date.parse("2026-12-15T10:04:00-0500")), "v1 · 1h ago · 3 records · 1 edited");
+  const track = H.cabinetSnapshotsSubjectData(plugin, "eat/tracks/section/what.md", "track");
+  assert.equal(H.cabinetSnapshotsCardSummary(plugin, track), "album history · What unchanged since v1");
+  const container = renderCard(plugin, "eat.md", "album");
+  assert.deepEqual(container.querySelectorAll(".bob-prose-snapshot-row-chip").map((chip) => chip.textContent), ["What not here yet"]);
+  assert.equal(H.cabinetSnapshotsSubjectData(plugin, "notes/host.md", "notebook").versions.length, 2);
 });

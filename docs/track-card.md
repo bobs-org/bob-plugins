@@ -193,7 +193,9 @@ The callout type keeps its disc icon and colour even with the card off.
 ## Outline cabinet
 
 An **Outline** content cabinet (`-1`, above Properties, below Tracks) reads
-like the Prose Card's Outline. It is one flat list of quiet numbered rows:
+like the Prose Card's Outline. A track page that was printed also shows the
+album's [Snapshots](cabinets.md) history filtered to its own prints, on top
+of the stack (`-3`), with `Close unchanged since v6` in its closed header. It is one flat list of quiet numbered rows:
 own records first, then each subtrack section with its records, recursively.
 Each row jumps to its heading; the faint `↗` opens the source record (or the
 subtrack, for a section). A section row with a choice description shows that

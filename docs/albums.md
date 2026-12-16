@@ -100,6 +100,10 @@ authored properties, and mount rules.
 When bob's report arrives, `＋ <noun>` and the **Schema** cabinet join the
 card. The stored `[!records]` index renders inline below the card. In Live
 Preview Vim normal mode, `-` arms the cabinet pick; `--` or `-1` opens Schema.
+Once the album has saved versions or old reading copies, a
+[Snapshots](cabinets.md) cabinet joins on top at `-2` with the whole album
+family's history: one version keeps the album note and every record, and each
+row names the pages it printed.
 **Pick card cabinet** also works in Reading and outside Vim. With a valid
 `walk_by`, the Schema header ends with `· walks by Section` (the field's
 label), whose tooltip reads `Record walk: grouped by Section, then title`;

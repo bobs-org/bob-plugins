@@ -94,7 +94,8 @@ class BobLedgerToolsAlbumHeaderFootMixin {
         stamp: null,
       };
     }
-    return propertyCardFootAdapterExtra(path, spec, "album");
+    const extra = propertyCardFootAdapterExtra(path, spec, "album");
+    return typeof cabinetSnapshotsFoldDigest === "function" ? cabinetSnapshotsFoldDigest(this, albumHeaderPath(path), extra) : extra;
   }
 
   albumHeaderFootHandlers(path) {

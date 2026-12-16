@@ -164,21 +164,30 @@ function cabinetSnapshotsReferenceInfo(plugin, version) {
     if (!frontmatter || typeof frontmatter !== "object" || Array.isArray(frontmatter)) {
       return { path, label: "not here yet", title: `Reference details for ${path} are not cached yet` };
     }
-    const status = typeof frontmatter.status === "string" ? frontmatter.status.trim().toLowerCase() : "";
     const count = [frontmatter.comment_count, frontmatter.comments_count, frontmatter.notes_count, frontmatter.highlights_count]
       .find((value) => Number.isInteger(value) && value >= 0);
-    if (["read", "done", "finished", "complete", "completed"].includes(status)) {
-      const notes = Number.isInteger(count) ? count : 0;
-      const label = `${notes} ${notes === 1 ? "note" : "notes"}`;
-      return { path, label: `✓ ${label}`, title: `Open ${path}, read with ${label}` };
-    }
-    if (["wip", "reading", "in_progress", "doing"].includes(status)) {
-      return { path, label: "◐ reading", title: `Reading task for ${path} is in progress` };
-    }
-    return { path, label: "○ to read", title: `Reading task for ${path} is open` };
+    return cabinetSnapshotsStatusChip(path, frontmatter.status, Number.isInteger(count) ? count : 0);
   } catch (_) {
     return { path, label: "not here yet", title: `Reference details for ${path} are unavailable` };
   }
+}
+
+// One reading copy's chip from its reference's `status:`. `count` is its
+// notes, or null when unknown (bob's status alone carries no count).
+function cabinetSnapshotsStatusChip(path, rawStatus, count = null) {
+  const status = typeof rawStatus === "string" ? rawStatus.trim().toLowerCase() : "";
+  if (["read", "done", "finished", "complete", "completed"].includes(status)) {
+    if (!Number.isInteger(count)) return { path, label: "✓ read", title: `Open ${path}, read` };
+    const label = `${count} ${count === 1 ? "note" : "notes"}`;
+    return { path, label: `✓ ${label}`, title: `Open ${path}, read with ${label}` };
+  }
+  if (["wip", "reading", "in_progress", "doing"].includes(status)) {
+    return { path, label: "◐ reading", title: `Reading task for ${path} is in progress` };
+  }
+  if (["abandoned", "dropped"].includes(status)) {
+    return { path, label: "⊗ abandoned", title: `Reading task for ${path} was abandoned` };
+  }
+  return { path, label: "○ to read", title: `Reading task for ${path} is open` };
 }
 
 // True while Bob Prose is making this version's reading copy right now.
@@ -248,6 +257,12 @@ function cabinetSnapshotsLandedCopyNote(plugin, path) {
 function cabinetSnapshotsReferenceChanged(plugin, file) {
   const path = cabinetSnapshotsPath(file?.path);
   if (!path) return false;
+  // A reading copy bob already listed: its chip reads this frontmatter now.
+  try {
+    if (plugin?.snapshotServiceReading?.(path) && typeof cabinetSnapshotsRepaintMounts === "function") {
+      cabinetSnapshotsRepaintMounts(plugin);
+    }
+  } catch (_) {}
   const known = plugin?.cabinetSnapshotsKnownReferences;
   if (known instanceof Map) {
     for (const paths of known.values()) {

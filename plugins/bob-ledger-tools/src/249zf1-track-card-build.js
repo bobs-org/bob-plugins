@@ -668,7 +668,8 @@ class BobLedgerToolsTrackCardBuildMixin {
     try {
       const spec = this.trackCardFootSpec(path, model)
         || { path: trackCardPath(path), inventory: propertyCardFootAdapterPendingInventory(), stamp: null };
-      return propertyCardFootAdapterExtra(path, spec, "track");
+      const extra = propertyCardFootAdapterExtra(path, spec, "track");
+      return typeof cabinetSnapshotsFoldDigest === "function" ? cabinetSnapshotsFoldDigest(this, trackCardPath(path), extra) : extra;
     } catch (_) {
       return null;
     }

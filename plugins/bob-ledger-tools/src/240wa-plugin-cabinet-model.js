@@ -1,7 +1,10 @@
 // Frozen cabinet vocabulary and the canonical top-to-bottom stack order.
 // Numbers count upward from the bottom extra, so they stay useful when one
-// host owns only a subset of the family.
+// host owns only a subset of the family. Snapshots sits first: a cabinet
+// renumbers every cabinet ranked above it, so only the top slot lets a note
+// gain history without moving a `-N` key Bryan already uses.
 const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
+  snapshots: Object.freeze({ noun: "Snapshots", role: "content", rank: 5, defaultOpen: false }),
   areas: Object.freeze({ noun: "Areas", role: "content", rank: 10, defaultOpen: false }),
   projects: Object.freeze({ noun: "Projects", role: "content", rank: 20, defaultOpen: false }),
   notebooks: Object.freeze({ noun: "Notebooks", role: "content", rank: 30, defaultOpen: false }),
@@ -10,7 +13,6 @@ const PROPERTY_CARD_CABINET_KINDS = Object.freeze({
   beats: Object.freeze({ noun: "Beats", role: "content", rank: 47, defaultOpen: false }),
   chapters: Object.freeze({ noun: "Chapters", role: "content", rank: 50, defaultOpen: false }),
   tracks: Object.freeze({ noun: "Tracks", role: "content", rank: 55, defaultOpen: false }),
-  snapshots: Object.freeze({ noun: "Snapshots", role: "content", rank: 58, defaultOpen: false }),
   outline: Object.freeze({ noun: "Outline", role: "content", rank: 60, defaultOpen: false }),
   branches: Object.freeze({ noun: "Branches", role: "content", rank: 65, defaultOpen: false }),
   links: Object.freeze({ noun: "Links", role: "content", rank: 68, defaultOpen: false }),

@@ -10305,6 +10305,26 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="neutral"] {
   color: var(--text-faint);
 }
 
+/* Dispatch states (only the dispatch loop writes them, so a manual bind's
+   chip never changes): Queued and Held wait in an outline, Needs you asks in
+   the accent tint, and Checking (a run no host has confirmed for 3 minutes)
+   is dashed. Each keeps its shape and word; none of them pulses. */
+body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="pending"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 45%, transparent);
+}
+
+body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="asks"] {
+  background: color-mix(in srgb, var(--text-accent) 14%, transparent);
+  color: var(--text-accent);
+}
+
+body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="checking"] {
+  background: none;
+  outline: 1px dashed color-mix(in srgb, var(--text-muted) 60%, transparent);
+  outline-offset: -1px;
+}
+
 body:not(.bob-agent-chips) .bob-agent-chip {
   display: none;
 }
@@ -10331,6 +10351,18 @@ body.bob-agent-chips :is(.markdown-preview-view, .markdown-rendered) .bob-agent-
     background: Canvas;
     color: CanvasText;
     box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  body.bob-agent-chips .bob-agent-chip:is([data-bob-agent-tone="pending"], [data-bob-agent-tone="asks"]) {
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="checking"] {
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+    outline: 1px dashed CanvasText;
+    outline-offset: -1px;
   }
   body.bob-agent-chips .cm-line:not(.cm-active):not(.cm-activeLine) .bob-agent-glyph,
   body.bob-agent-chips :is(.markdown-preview-view, .markdown-rendered) .bob-agent-glyph {

@@ -440,7 +440,8 @@ function stampTaskNoteText(text, minute, signer, birthMinute) {
 }
 // ---- src/014a-agent-links-twin.js ----
 // Shared agent-link stripper (bob-agent-links-twin-v1). Byte-identical copies
-// live in block-id-prompt, bob-navigation-hotkeys, and bob-ledger-tools.
+// live in block-id-prompt, bob-navigation-hotkeys, bob-ledger-tools, and
+// task-status-cycler.
 // Port of bob-cli `strip_agent_links_in` (`src/native/agents/links.rs`).
 // `bob agents bind` writes `[[agents/<YYYY>/<stem>|🤖 <name>]]` on the bound
 // task's line. The link names who works the task, not what the task is, so

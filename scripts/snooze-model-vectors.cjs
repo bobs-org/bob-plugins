@@ -2,7 +2,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const CANONICAL_DIR = path.join(__dirname, "..", "..", "..", "..", "..", "tests", "fixtures", "snooze");
+const { bobCliFixturePath } = require("./bob-cli-checkout.cjs");
+
+const CANONICAL_DIR = bobCliFixturePath("snooze");
 const FIXTURE_DIR = path.join(__dirname, "..", "plugins", "bob-ledger-tools", "scripts", "fixtures", "snooze");
 const ALL_GROUPS = Object.freeze(["rows", "when", "live", "snooze", "wake", "cleanup"]);
 const IMPLEMENTED_GROUPS = Object.freeze(["rows", "when", "live", "cleanup"]);

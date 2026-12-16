@@ -8,6 +8,7 @@ const {
   readGapNotesVectors,
 } = require("./gap-notes-model-vectors.cjs");
 const { helpers: ledgerTools } = require("./ledger-tools-harness.cjs");
+const { BOB_CLI_SKIP } = require("./bob-cli-checkout.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const PLUGINS = Object.freeze([
@@ -50,7 +51,7 @@ test("gap notes model fragments are ordered before consumers and present verbati
   assert.deepEqual(IMPLEMENTED_GROUPS, ["rows", "write"]);
 });
 
-test("all plugin gap notes fixture copies match the canonical bob-cli fixture", () => {
+test("all plugin gap notes fixture copies match the canonical bob-cli fixture", { skip: BOB_CLI_SKIP }, () => {
   const canonical = fs.readFileSync(path.join(CANONICAL_DIR, "vectors.json"));
   for (const plugin of PLUGINS) {
     const copy = path.join(ROOT, "plugins", plugin.id, "scripts", "fixtures", "gap_notes", "vectors.json");

@@ -18,7 +18,8 @@ function successorIsDonePath(path) {
 }
 
 // Row display text: the mint-pipeline cleaning of the body after the status
-// box (mirroring Rust's `clean_description` row text).
+// box (mirroring Rust's `clean_title` row text). Agent links name who works
+// a task, not what it is, so they drop first.
 function successorDisplayText(task, globalFilter = "#task") {
   if (!task) {
     return "";
@@ -29,12 +30,14 @@ function successorDisplayText(task, globalFilter = "#task") {
   const rawLine = task.rawLine || task.lineText;
   if (rawLine) {
     return cleanDescription(
-      successorBodyAfterStatusBox(rawLine),
+      stripAgentLinks(successorBodyAfterStatusBox(rawLine)),
       filter,
       task.blockId || null,
     );
   }
-  return String(task.text || "");
+  const text = String(task.text || "");
+  const stripped = stripAgentLinks(text);
+  return stripped === text ? text : stripped.trim();
 }
 
 function collectSuccessorUsedIds(noteText) {

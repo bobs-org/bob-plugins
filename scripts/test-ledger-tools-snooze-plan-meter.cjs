@@ -14,15 +14,8 @@ const PLUGIN_FIXTURE = path.join(
   "snooze",
   "marks.json",
 );
-const BOB_CLI_DIR =
-  process.env.BOB_CLI_DIR || path.resolve(__dirname, "../../../../..");
-const CANONICAL_FIXTURE = path.join(
-  BOB_CLI_DIR,
-  "tests",
-  "fixtures",
-  "snooze",
-  "marks.json",
-);
+const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
+const CANONICAL_FIXTURE = bobCliFixturePath("snooze", "marks.json");
 
 const {
   planBlockModel,
@@ -40,14 +33,14 @@ function meterOutput(meter) {
   };
 }
 
-test("plan-meter fixture copy matches bob-cli marks.json byte for byte", () => {
+test("plan-meter fixture copy matches bob-cli marks.json byte for byte", { skip: BOB_CLI_SKIP }, () => {
   assert.deepEqual(
     fs.readFileSync(PLUGIN_FIXTURE),
     fs.readFileSync(CANONICAL_FIXTURE),
   );
 });
 
-test("the plan meter runs every canonical SM-P vector verbatim", () => {
+test("the plan meter runs every canonical SM-P vector verbatim", { skip: BOB_CLI_SKIP }, () => {
   const fixture = JSON.parse(fs.readFileSync(CANONICAL_FIXTURE, "utf8"));
   const vectors = fixture.groups.plan;
   assert.equal(vectors.length, 14);

@@ -59,20 +59,25 @@ const {
   SnoozeWokenWidget,
 } = helpers;
 
-const CLI_DIR = process.env.BOB_CLI_DIR
-  ? path.resolve(process.env.BOB_CLI_DIR)
-  : path.resolve(__dirname, "../../../../..");
-const CANONICAL_PATH = path.join(CLI_DIR, "tests", "fixtures", "snooze", "marks.json");
+const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
+const CANONICAL_PATH = bobCliFixturePath("snooze", "marks.json");
 const PLUGIN_PATH = path.join(__dirname, "..", "plugins", "bob-ledger-tools", "scripts", "fixtures", "snooze", "marks.json");
-const canonicalBytes = fs.readFileSync(CANONICAL_PATH);
-const pluginBytes = fs.readFileSync(PLUGIN_PATH);
-const fixture = JSON.parse(canonicalBytes.toString("utf8"));
+// Read lazily, so an absent bob-cli checkout skips the canonical tests
+// instead of failing the whole file at load. The seeded interaction tests
+// read the plugin's copy, which the first test pins byte-identical.
+let canonicalFixture = null;
+function canonicalMarks() {
+  if (!canonicalFixture) canonicalFixture = JSON.parse(fs.readFileSync(CANONICAL_PATH, "utf8"));
+  return canonicalFixture;
+}
+const pluginMarks = JSON.parse(fs.readFileSync(PLUGIN_PATH, "utf8"));
 
-test("plugin snooze display fixture is byte-identical to bob-cli canonical marks", () => {
-  assert.ok(pluginBytes.equals(canonicalBytes));
+test("plugin snooze display fixture is byte-identical to bob-cli canonical marks", { skip: BOB_CLI_SKIP }, () => {
+  assert.ok(fs.readFileSync(PLUGIN_PATH).equals(fs.readFileSync(CANONICAL_PATH)));
 });
 
-test("all canonical SM-W vectors produce their exact pill, tooltip, and navigation", () => {
+test("all canonical SM-W vectors produce their exact pill, tooltip, and navigation", { skip: BOB_CLI_SKIP }, () => {
+  const fixture = canonicalMarks();
   const rows = fixture.groups.woken;
   assert.equal(rows.length, 18);
   const allIds = Object.values(fixture.groups).flat().map((row) => row.id);
@@ -83,10 +88,10 @@ test("all canonical SM-W vectors produce their exact pill, tooltip, and navigati
 });
 
 test("woken path and block identity distinguish identical block IDs in different notes", () => {
-  const input = structuredClone(fixture.groups.woken[0].input);
+  const input = structuredClone(pluginMarks.groups.woken[0].input);
   input.link.route = "job.md";
   input.history.push({ route: "other.md", block: "email-dan", line: 11, woke_at: "15:59", target: "1530" });
-  assert.deepEqual(snoozeWokenPillModel(input), fixture.groups.woken[0].expected);
+  assert.deepEqual(snoozeWokenPillModel(input), pluginMarks.groups.woken[0].expected);
   input.history = input.history.filter((row) => row.route === "other.md");
   assert.deepEqual(snoozeWokenPillModel(input), {
     pill: "none", text: null, tooltip: null, navigates_to: null,
@@ -160,7 +165,7 @@ function fakeElement(tag) {
 }
 
 test("woken host is copy-safe and the widget preserves plain caret placement while Mod-click jumps", () => {
-  const model = fixture.groups.woken[0].expected;
+  const model = pluginMarks.groups.woken[0].expected;
   const doc = { createElement: (tag) => fakeElement(tag) };
   const host = buildSnoozeWokenElement(doc, model);
   assert.equal(host.getAttribute("role"), "img");

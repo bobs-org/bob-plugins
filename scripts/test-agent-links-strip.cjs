@@ -8,6 +8,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { helpers: blockId } = require("./block-id-prompt-harness.cjs");
 const { helpers: nav } = require("./navigation-hotkeys-harness.cjs");
+const { helpers: cycler } = require("./task-status-cycler-harness.cjs");
 const ledgerHarness = require("./ledger-tools-harness.cjs");
 
 const ledger = ledgerHarness.helpers;
@@ -32,6 +33,12 @@ const PLUGINS_UNDER_TEST = [
     exports: "395-agent-links-exports.js",
     helpers: ledger,
   },
+  {
+    id: "task-status-cycler",
+    readers: ["062-pomodoro-clock.js", "085d-successor-relation-merge.js"],
+    exports: "218-agent-links-exports.js",
+    helpers: cycler,
+  },
 ];
 const fragmentPath = (plugin, file) => path.join(PLUGINS, plugin, "src", file);
 const manifestOf = (plugin) => JSON.parse(fs.readFileSync(fragmentPath(plugin, "fragments.json"), "utf8"));
@@ -44,7 +51,7 @@ const LEADING = "- [ ] [[agents/2026/k3|🤖 k3]] Fix images";
 const ONLY_AGENT = "- [ ] #task [[agents/2026/k3|🤖 k3]]";
 const IN_CODE = "- [ ] #task Fix `[[agents/2026/k3]]` now";
 
-test("three source twins, manifests, bundles, and exports stay in sync", () => {
+test("four source twins, manifests, bundles, and exports stay in sync", () => {
   const canonical = fs.readFileSync(fragmentPath("block-id-prompt", TWIN));
   for (const entry of PLUGINS_UNDER_TEST) {
     const manifest = manifestOf(entry.id);
@@ -74,6 +81,15 @@ test("three source twins, manifests, bundles, and exports stay in sync", () => {
     );
     assert.equal(typeof entry.helpers.stripAgentLinks, "function", `${entry.id} exports stripAgentLinks`);
   }
+  const twinPlugins = fs
+    .readdirSync(PLUGINS)
+    .filter((id) => fs.existsSync(fragmentPath(id, TWIN)))
+    .sort();
+  assert.deepEqual(
+    twinPlugins,
+    PLUGINS_UNDER_TEST.map((entry) => entry.id).sort(),
+    "every plugin carrying the twin is under test",
+  );
   assert.ok(
     fs
       .readFileSync(fragmentPath("block-id-prompt", "015-prompt-block-id-naming.js"))
@@ -215,6 +231,45 @@ test("ledger-tools pomodoroClockTaskLabel drops agent links only", () => {
     ledger.pomodoroLineupClock(lines, 4, resolver, "LUNCH").notice.message,
     "◌ LUNCH stays on the clock: it also links Fix the parser",
   );
+});
+
+test("task-status-cycler pomodoroClockTaskLabel and the mixed notice drop agent links only", async () => {
+  const label = cycler.pomodoroClockTaskLabel;
+  assert.equal(label(BOUND), "Fix images");
+  assert.equal(label(UNBOUND), "Fix images");
+  assert.equal(label(LEADING), "Fix images");
+  assert.equal(label(EMBED), "Fix images ![[agents/2026/k3]]");
+  assert.equal(label("- [ ] #task Read [[work]] [[agents/2026/k3|🤖 k3]] ^read"), label("- [ ] #task Read [[work]] ^read"));
+  for (const line of [BOUND, UNBOUND, LEADING, EMBED, OTHER, IN_CODE]) {
+    assert.equal(label(line), ledger.pomodoroClockTaskLabel(line), `cycler and ledger-tools labels agree: ${line}`);
+  }
+  const lines = [
+    "- [ ] (**0800-0900** [t:: 60m]) — HOME",
+    "  - [[bob#^a]]",
+    "  - [[bob#^b]]",
+  ];
+  const resolver = (map) => async (link) => map[link.blockId] ?? null;
+  const mixed = await cycler.planPomodoroCloseClock(lines, 0, "HOME", resolver({
+    a: "- [*] #task A #offclock ^a",
+    b: "- [*] #task Fix the parser [[agents/2026/k3|🤖 k3]] ^b",
+  }));
+  assert.equal(mixed.message, "◌ HOME stays on the clock: it also links Fix the parser");
+});
+
+test("task-status-cycler successorDisplayText drops agent links only", () => {
+  const display = (line, blockId = null) => cycler.successorDisplayText({ rawLine: line, blockId });
+  assert.equal(display(BOUND, "fix-images"), "Fix images");
+  assert.equal(display(UNBOUND, "fix-images"), "Fix images");
+  assert.equal(display(LEADING), "Fix images");
+  assert.equal(display(ONLY_AGENT), "");
+  assert.match(display(EMBED, "fix-images"), /!\[\[agents\/2026\/k3\]\]$/, "an embed stays");
+  assert.equal(display(OTHER, "read"), "Read [[work#^a|the design]]");
+  assert.equal(display(IN_CODE), "Fix `[[agents/2026/k3]]` now");
+  assert.equal(display("- [ ] #task Fix images [[agents/2026/k3|🤖 k3]] #urgent"), "Fix images #urgent");
+  assert.equal(cycler.successorDisplayText({ text: "Fix images [[agents/2026/k3|🤖 k3]]" }), "Fix images");
+  assert.equal(cycler.successorDisplayText({ text: "[[agents/2026/k3|🤖 k3]] Fix images" }), "Fix images");
+  assert.equal(cycler.successorDisplayText({ text: " Fix  images " }), " Fix  images ", "unbound text is untouched");
+  assert.equal(cycler.successorDisplayText({ lineText: BOUND, blockId: "fix-images" }), "Fix images");
 });
 
 function freshnessTask(description, originalMarkdown, overrides = {}) {

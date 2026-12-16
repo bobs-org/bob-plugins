@@ -10,6 +10,7 @@ const {
 } = require("./block-id-prompt-harness.cjs");
 
 const vectors = require("./fixtures/task_wikilinks/prose_trigger_vectors.json");
+const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
 
 function makeHarness({ files, editors = [], resolveLink, beforeProcess } = {}) {
   const store = { ...(files || {}) };
@@ -87,17 +88,20 @@ function rowWithTitle(session, title) {
   return row;
 }
 
-test("taskLinks v1 prose detector replays bob-cli's shared vectors", () => {
-  assert.equal(vectors.source, "tests/fixtures/task_wikilinks/prose_trigger_vectors.json");
+test("the prose vectors are a byte-identical bob-cli copy", { skip: BOB_CLI_SKIP }, () => {
   const pluginFixture = fs.readFileSync(
     path.join(__dirname, "fixtures/task_wikilinks/prose_trigger_vectors.json"),
     "utf8",
   );
   const bobFixture = fs.readFileSync(
-    path.resolve(__dirname, "../../../../../tests/fixtures/task_wikilinks/prose_trigger_vectors.json"),
+    bobCliFixturePath("task_wikilinks", "prose_trigger_vectors.json"),
     "utf8",
   );
   assert.equal(pluginFixture, bobFixture, "the shared prose vectors must be byte-identical");
+});
+
+test("taskLinks v1 prose detector replays bob-cli's shared vectors", () => {
+  assert.equal(vectors.source, "tests/fixtures/task_wikilinks/prose_trigger_vectors.json");
   const api = helpers.createTaskLinksApi({ app: {} });
   for (const vector of vectors.cases) {
     const text = vector.before + vector.after;

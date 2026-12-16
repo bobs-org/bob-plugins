@@ -13,6 +13,7 @@ const test = require("node:test");
 const {
   CANONICAL_DIR,
 } = require("./snooze-model-vectors.cjs");
+const { BOB_CLI_SKIP } = require("./bob-cli-checkout.cjs");
 
 class StubWidgetType {}
 
@@ -171,13 +172,13 @@ function readPluginMarks() {
   return JSON.parse(fs.readFileSync(PLUGIN_FIXTURE_PATH, "utf8"));
 }
 
-test("row-paint fixture copy is byte-identical to the canonical bob-cli fixture", () => {
+test("row-paint fixture copy is byte-identical to the canonical bob-cli fixture", { skip: BOB_CLI_SKIP }, () => {
   const canonical = fs.readFileSync(path.join(CANONICAL_DIR, "marks.json"));
   const copy = fs.readFileSync(PLUGIN_FIXTURE_PATH);
   assert.ok(copy.equals(canonical), "plugin marks.json matches canonical marks.json");
 });
 
-test("canonical rows group has 18 unique SM-R vectors", () => {
+test("canonical rows group has 18 unique SM-R vectors", { skip: BOB_CLI_SKIP }, () => {
   const fixture = readCanonicalMarks();
   assert.equal(fixture.schema_version, 1);
   const rows = fixture.groups.rows;

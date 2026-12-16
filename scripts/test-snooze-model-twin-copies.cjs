@@ -11,6 +11,7 @@ const { helpers: ledgerTools } = require("./ledger-tools-harness.cjs");
 const { helpers: navigation } = require("./navigation-hotkeys-harness.cjs");
 const { helpers: blockIdPrompt } = require("./block-id-prompt-harness.cjs");
 const { helpers: taskStatusCycler } = require("./task-status-cycler-harness.cjs");
+const { BOB_CLI_SKIP } = require("./bob-cli-checkout.cjs");
 
 const ROOT = path.join(__dirname, "..");
 const PLUGINS = Object.freeze([
@@ -56,7 +57,7 @@ test("model fragments are ordered before consumers and present verbatim in each 
   assert.deepEqual(IMPLEMENTED_GROUPS, ["rows", "when", "live", "cleanup"]);
 });
 
-test("all plugin snooze fixture copies match the canonical bob-cli fixture", () => {
+test("all plugin snooze fixture copies match the canonical bob-cli fixture", { skip: BOB_CLI_SKIP }, () => {
   const canonical = fs.readFileSync(path.join(CANONICAL_DIR, "vectors.json"));
   for (const plugin of PLUGINS) {
     const copy = path.join(ROOT, "plugins", plugin.id, "scripts", "fixtures", "snooze", "vectors.json");

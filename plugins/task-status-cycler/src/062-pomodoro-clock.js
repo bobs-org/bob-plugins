@@ -272,10 +272,10 @@ function pomodoroClockVerdict(facts) {
   return { kind: "off-clock", reason: null, index: null };
 }
 
-// Mirror of bob's `close_task_text` label: the task text without tags,
-// fields, and the block id.
+// Mirror of bob's `close_task_text` label: the task text without agent
+// links, tags, fields, and the block id.
 function pomodoroClockTaskLabel(lineText) {
-  const body = String(lineText || "")
+  const body = stripAgentLinks(String(lineText || ""))
     .replace(TASK_LINE_RE, "")
     .replace(/(?:^|\s)\^[A-Za-z0-9-]+\s*$/, "")
     // Whole `[key:: value]` fields drop before tokenizing (bob's

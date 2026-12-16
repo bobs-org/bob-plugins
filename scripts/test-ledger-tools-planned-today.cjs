@@ -34,18 +34,8 @@ const FIXTURE_PATH = path.join(
   "walks",
   "planned-today.json",
 );
-const CANONICAL_PATH = path.join(
-  __dirname,
-  "..",
-  "..",
-  "..",
-  "..",
-  "..",
-  "tests",
-  "fixtures",
-  "walks",
-  "planned-today.json",
-);
+const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
+const CANONICAL_PATH = bobCliFixturePath("walks", "planned-today.json");
 
 const DAY = "2026/20261117.md";
 const CLOCK = new Date(2026, 10, 17, 12, 0, 0);
@@ -208,7 +198,7 @@ function freshnessTierFor(plugin, task, tasks) {
   return helpers.freshnessEvaluate(row, DATE_TEXT, CFG).tier;
 }
 
-test("planned-today fixture copy matches bob-cli byte-for-byte", () => {
+test("planned-today fixture copy matches bob-cli byte-for-byte", { skip: BOB_CLI_SKIP }, () => {
   const copy = fs.readFileSync(FIXTURE_PATH);
   const canonical = fs.readFileSync(CANONICAL_PATH);
   assert.equal(copy.length, canonical.length);

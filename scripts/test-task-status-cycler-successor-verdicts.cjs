@@ -8,11 +8,8 @@ const FIXTURE_PATH = path.join(
   __dirname,
   "../plugins/task-status-cycler/scripts/fixtures/offer_close/vectors.json",
 );
-const CANONICAL_PATH = path.join(
-  __dirname,
-  "..", "..", "..", "..", "..",
-  "tests", "fixtures", "offer_close", "vectors.json",
-);
+const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
+const CANONICAL_PATH = bobCliFixturePath("offer_close", "vectors.json");
 const fixtureBytes = fs.readFileSync(FIXTURE_PATH);
 const vectors = JSON.parse(fixtureBytes.toString("utf8"));
 const TODAY = "2026-11-05";
@@ -113,7 +110,7 @@ function descriptorFor(vector, { group, source, line, pathName, extra = {} } = {
   return { descriptor: descriptors.get(offer.key), context, offer, descriptors };
 }
 
-test("SV fixture is copied byte-for-byte from bob-cli", () => {
+test("SV fixture is copied byte-for-byte from bob-cli", { skip: BOB_CLI_SKIP }, () => {
   assert.deepEqual(fixtureBytes, fs.readFileSync(CANONICAL_PATH));
   assert.equal(vectors.schema_version, 1);
   assert.ok(vectors.cases.length >= 22, "the shared vectors retain their original scenarios");

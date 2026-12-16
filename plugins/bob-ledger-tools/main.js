@@ -821,7 +821,8 @@ try {
 } catch (_error) {}
 // ---- src/014a-agent-links-twin.js ----
 // Shared agent-link stripper (bob-agent-links-twin-v1). Byte-identical copies
-// live in block-id-prompt, bob-navigation-hotkeys, and bob-ledger-tools.
+// live in block-id-prompt, bob-navigation-hotkeys, bob-ledger-tools, and
+// task-status-cycler.
 // Port of bob-cli `strip_agent_links_in` (`src/native/agents/links.rs`).
 // `bob agents bind` writes `[[agents/<YYYY>/<stem>|🤖 <name>]]` on the bound
 // task's line. The link names who works the task, not what the task is, so
@@ -37643,7 +37644,9 @@ if (typeof WidgetType === "function") {
 // The chip reads agent-note frontmatter (bob-cli `docs/agents.md`, v1) only
 // through Obsidian's metadata cache: it runs no subprocess and never writes.
 // Identity is shape plus a state word, never color alone. Every helper is
-// synchronous and never throws.
+// synchronous and never throws. The sentence-case words (Queued, Needs you,
+// Held, Checking, and a `· reason`) render only from states and keys that
+// only the dispatch loop writes, so a manual bind's chip never changes.
 
 const AGENT_CHIP_SIDE = 1;
 const AGENT_CHIP_CLASS = "bob-agent-chip";
@@ -37662,16 +37665,23 @@ const AGENT_CHIP_SUMMARY_MAX = 160;
 // A running note stamped slightly in the future (clock skew between hosts)
 // still reads as just started; anything further ahead hides the elapsed time.
 const AGENT_CHIP_SKEW_MS = 5 * 60 * 1000;
+// A dispatch run whose host last saw it alive within this window reads as
+// Running; past it, as Checking (the bridge cannot confirm it right now).
+const AGENT_CHIP_CHECKING_AFTER_MS = 3 * 60 * 1000;
+// Chip text holds at most this many words, not counting the shape or the
+// `·` separators; a reason gets what the state word leaves and ends in `…`.
+const AGENT_CHIP_MAX_WORDS = 6;
+const AGENT_CHIP_REASON_MAX = 32;
 
 // State → shape, word, and tone. `tone` only tints; the shape and the word
-// always carry the state. States without a v1 writer are reserved for the
-// dispatch epics but still render truthfully.
+// always carry the state. `claimed`, `queued`, `held`, `needs_you`, and
+// `dropped` have only the dispatch writer; `accepted` has none yet.
 const AGENT_CHIP_STATES = Object.freeze({
-  claimed: Object.freeze({ shape: "◌", word: "claimed", tone: "pending" }),
-  queued: Object.freeze({ shape: "◌", word: "queued", tone: "pending" }),
-  held: Object.freeze({ shape: "◌", word: "held", tone: "pending" }),
+  claimed: Object.freeze({ shape: "◌", word: "Queued", tone: "pending" }),
+  queued: Object.freeze({ shape: "◌", word: "Queued", tone: "pending" }),
+  held: Object.freeze({ shape: "◌", word: "Held", tone: "pending" }),
   running: Object.freeze({ shape: "●", word: "running", tone: "live" }),
-  needs_you: Object.freeze({ shape: "?", word: "asks you", tone: "asks" }),
+  needs_you: Object.freeze({ shape: "?", word: "Needs you", tone: "asks" }),
   review: Object.freeze({ shape: "✓", word: "review", tone: "review" }),
   review_thin: Object.freeze({ shape: "✓", word: "review", tone: "thin" }),
   declined: Object.freeze({ shape: "⊘", word: "declined", tone: "settled" }),
@@ -37680,6 +37690,13 @@ const AGENT_CHIP_STATES = Object.freeze({
   accepted: Object.freeze({ shape: "✓", word: "accepted", tone: "settled" }),
   dropped: Object.freeze({ shape: "⊘", word: "dropped", tone: "settled" }),
 });
+
+// A dispatch `reason` joins the chip text for these states, as
+// `<Word> · <reason>`; every state keeps the full reason in its tooltip.
+const AGENT_CHIP_REASON_STATES = Object.freeze(["held", "failed", "declined", "dropped"]);
+// Checking borrows the pending shape: the run may be alive, but no host has
+// confirmed it within AGENT_CHIP_CHECKING_AFTER_MS.
+const AGENT_CHIP_CHECKING = Object.freeze({ shape: "◌", word: "Checking", tone: "checking" });
 
 const AGENT_CHIP_NEUTRAL_SHAPE = "⋯";
 const AGENT_CHIP_NEUTRAL_REASONS = Object.freeze({
@@ -37776,7 +37793,9 @@ function agentChipCount(value) {
 
 // Frontmatter → facts. `agent`, `run`, `state`, and `evidence` must parse,
 // matching bob-cli's own damaged-note rule; anything less is `damaged`, which
-// renders the neutral chip rather than a guess. Never throws.
+// renders the neutral chip rather than a guess. The seven dispatch keys are
+// sparse: a missing or unreadable one is unknown (empty, or null for a
+// count), never damage. Never throws.
 function agentNoteFactsFromFrontmatter(frontmatter) {
   try {
     if (!frontmatter || typeof frontmatter !== "object" || Array.isArray(frontmatter)) return null;
@@ -37795,7 +37814,33 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       outcome: agentChipString(frontmatter.outcome),
       summary: agentChipString(frontmatter.summary),
       host: agentChipString(frontmatter.host),
+      origin: agentChipString(frontmatter.origin).toLowerCase(),
+      request: agentChipString(frontmatter.request),
+      bead: agentChipString(frontmatter.bead),
+      reason: agentChipString(frontmatter.reason).replace(/\s+/g, " "),
+      observedAt: agentChipString(frontmatter.observed_at),
+      hostOutcome: agentChipString(frontmatter.host_outcome).toLowerCase(),
+      hostCommits: agentChipCount(frontmatter.host_commits),
+      hostArtifacts: agentChipCount(frontmatter.host_artifacts),
     });
+  } catch (error) {
+    return null;
+  }
+}
+
+// Milliseconds since `since` (RFC 3339), with small clock skew read as 0.
+// Null when the instant is unparseable or further ahead than clock skew.
+function agentChipAgeMs(since, now) {
+  try {
+    const text = agentChipString(since);
+    if (!text) return null;
+    const then = Date.parse(text);
+    if (!Number.isFinite(then)) return null;
+    const stamp = now instanceof Date ? now.getTime() : Number.isFinite(now) ? Number(now) : Date.now();
+    if (!Number.isFinite(stamp)) return null;
+    const ms = stamp - then;
+    if (ms >= 0) return ms;
+    return -ms > AGENT_CHIP_SKEW_MS ? null : 0;
   } catch (error) {
     return null;
   }
@@ -37805,17 +37850,8 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
 // Empty when the instant is unparseable or further ahead than clock skew.
 function agentChipElapsed(since, now) {
   try {
-    const text = agentChipString(since);
-    if (!text) return "";
-    const then = Date.parse(text);
-    if (!Number.isFinite(then)) return "";
-    const stamp = now instanceof Date ? now.getTime() : Number.isFinite(now) ? Number(now) : Date.now();
-    if (!Number.isFinite(stamp)) return "";
-    let ms = stamp - then;
-    if (ms < 0) {
-      if (-ms > AGENT_CHIP_SKEW_MS) return "";
-      ms = 0;
-    }
+    const ms = agentChipAgeMs(since, now);
+    if (ms === null) return "";
     const minutes = Math.floor(ms / 60000);
     if (minutes < 1) return "<1m";
     if (minutes < 60) return String(minutes) + "m";
@@ -37840,6 +37876,71 @@ function agentChipTrim(text, max) {
   } catch (error) {
     return "";
   }
+}
+
+// A dispatch reason for chip text: at most `words` whole words and
+// AGENT_CHIP_REASON_MAX characters, cut with `…` (a lone over-long word is
+// cut mid-word). The tooltip keeps the reason whole.
+function agentChipReasonText(reason, words) {
+  try {
+    const value = String(reason || "").replace(/\s+/g, " ").trim();
+    if (!value || !(words > 0)) return "";
+    const parts = value.split(" ");
+    if (parts.length <= words && value.length <= AGENT_CHIP_REASON_MAX) return value;
+    let kept = "";
+    for (const part of parts.slice(0, words)) {
+      const next = kept ? kept + " " + part : part;
+      if (next.length + 1 > AGENT_CHIP_REASON_MAX) break;
+      kept = next;
+    }
+    return kept ? kept + "…" : agentChipTrim(parts[0], AGENT_CHIP_REASON_MAX);
+  } catch (error) {
+    return "";
+  }
+}
+
+// Words in chip text, not counting the shape or the `·` separators.
+function agentChipWordCount(text) {
+  try {
+    const parts = String(text || "").trim().split(/\s+/).filter((part) => part && part !== "·");
+    return Math.max(0, parts.length - 1);
+  } catch (error) {
+    return 0;
+  }
+}
+
+function agentChipTitleWord(word) {
+  const value = String(word || "");
+  return value ? value[0].toUpperCase() + value.slice(1) : value;
+}
+
+// A running dispatch note with `observed_at`: Running while the host saw it
+// within AGENT_CHIP_CHECKING_AFTER_MS, else Checking with the time since it
+// was last seen. An unreadable or far-future `observed_at` proves nothing,
+// so it reads as Checking without a time.
+function agentChipRunningDispatch(facts, now) {
+  const elapsed = agentChipElapsed(facts.stateSince, now);
+  const seenMs = agentChipAgeMs(facts.observedAt, now);
+  const seen = seenMs === null ? "" : agentChipElapsed(facts.observedAt, now);
+  if (seenMs !== null && seenMs <= AGENT_CHIP_CHECKING_AFTER_MS) {
+    const spec = AGENT_CHIP_STATES.running;
+    return {
+      shape: spec.shape,
+      tone: spec.tone,
+      text: spec.shape + " Running" + (elapsed ? " · " + elapsed : ""),
+      headline: "Running" + (elapsed ? " for " + elapsed : ""),
+      detail: "seen " + seen + " ago",
+      checking: false,
+    };
+  }
+  return {
+    shape: AGENT_CHIP_CHECKING.shape,
+    tone: AGENT_CHIP_CHECKING.tone,
+    text: AGENT_CHIP_CHECKING.shape + " " + AGENT_CHIP_CHECKING.word + (seen ? " · seen " + seen + " ago" : ""),
+    headline: AGENT_CHIP_CHECKING.word,
+    detail: seen ? "last seen running " + seen + " ago" : "last seen time unreadable",
+    checking: true,
+  };
 }
 
 function agentChipNeutralModel(reason, detail, name) {
@@ -37877,11 +37978,22 @@ function agentChipModel(facts, now, name) {
     if (!spec) return agentChipNeutralModel("unrecognized", facts.state, label);
     let text = spec.shape + " " + spec.word;
     let detail = "";
-    if (facts.state === "running") {
+    let headline = spec.word;
+    let tone = spec.tone;
+    let checking = false;
+    const reason = typeof facts.reason === "string" ? facts.reason.trim() : "";
+    if (facts.state === "running" && facts.observedAt) {
+      const live = agentChipRunningDispatch(facts, now);
+      text = live.text;
+      headline = live.headline;
+      detail = live.detail;
+      tone = live.tone;
+      checking = live.checking;
+    } else if (facts.state === "running") {
       const elapsed = agentChipElapsed(facts.stateSince, now);
       if (elapsed) {
         text = spec.shape + " " + elapsed;
-        detail = "for " + elapsed;
+        headline = spec.word + " for " + elapsed;
       }
     } else if (facts.state === "review") {
       if (facts.evidence > 0) {
@@ -37892,10 +38004,18 @@ function agentChipModel(facts, now, name) {
       text = spec.shape + " review · no evidence";
       detail = "no evidence";
     }
+    if (reason && AGENT_CHIP_REASON_STATES.indexOf(facts.state) !== -1) {
+      const word = agentChipTitleWord(spec.word);
+      const room = AGENT_CHIP_MAX_WORDS - agentChipWordCount(spec.shape + " " + word);
+      const shown = agentChipReasonText(reason, room);
+      text = spec.shape + " " + word + (shown ? " · " + shown : "");
+      headline = word;
+    }
     const parts = [];
     if (label) parts.push(label);
-    parts.push(spec.word + (detail && facts.state === "running" ? " " + detail : ""));
-    if (detail && facts.state !== "running") parts.push(detail);
+    parts.push(headline);
+    if (reason) parts.push(reason);
+    if (detail) parts.push(detail);
     const summary = agentChipTrim(facts.summary, AGENT_CHIP_SUMMARY_MAX);
     if (summary && facts.state !== "running") parts.push(summary);
     const tooltip = parts.join(" · ");
@@ -37903,8 +38023,9 @@ function agentChipModel(facts, now, name) {
       text,
       tooltip,
       state: facts.state,
-      tone: spec.tone,
+      tone,
       neutral: "",
+      checking,
       key: [facts.state, text, tooltip].join("\u0000"),
     });
   } catch (error) {
@@ -283672,12 +283793,20 @@ try {
       AGENT_GLYPH_CLASS,
       AGENT_GLYPH_ATTR,
       AGENT_CHIP_STATES,
+      AGENT_CHIP_CHECKING,
+      AGENT_CHIP_CHECKING_AFTER_MS,
+      AGENT_CHIP_MAX_WORDS,
+      AGENT_CHIP_REASON_MAX,
+      AGENT_CHIP_REASON_STATES,
       AGENT_CHIPS_LIVE_WINDOW_MS,
       AGENT_CHIPS_TICK_NAME,
       agentLinkTokens,
       agentChipLineClosed,
       agentNoteFactsFromFrontmatter,
+      agentChipAgeMs,
       agentChipElapsed,
+      agentChipReasonText,
+      agentChipWordCount,
       agentChipModel,
       buildAgentChipElement,
       paintAgentChipElement,

@@ -2,6 +2,7 @@
   "005-done-archive-path.js",
   "010-core.js",
   "011-shared-config-snapshot-twin.js",
+  "014a-agent-links-twin.js",
   "020-schedule-and-logs.js",
   "021-note-stamp-twin.js",
   "021a-req-instants-twin.js",
@@ -116,5 +117,6 @@
   "214-snooze-model-exports.js",
   "215-warm-candidate-reader-exports.js",
   "216-shared-config-snapshot-exports.js",
-  "217-task-instants-exports.js"
+  "217-task-instants-exports.js",
+  "218-agent-links-exports.js"
 ]

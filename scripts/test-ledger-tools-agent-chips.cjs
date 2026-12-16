@@ -114,6 +114,22 @@ const REVIEW = Object.freeze({
   evidence: 3,
 });
 
+// A claimed dispatch note (bob-cli bob-claim): the seven dispatch keys are
+// sparse and follow `content`; `run` is the request ID.
+const DISPATCH = Object.freeze({
+  ...RUNNING,
+  agent: "sase-1yx.9",
+  run: "8d3f0c2a-6b1e-4f7a-9c55-2e7d1b0a4c19",
+  mode: "direct",
+  origin: "dispatch",
+  state: "claimed",
+  host: null,
+  launched_at: null,
+  request: "8d3f0c2a-6b1e-4f7a-9c55-2e7d1b0a4c19",
+  bead: "sase-1yx.9",
+});
+const OBSERVED = (minutesAgo) => new Date(NOW.getTime() - minutesAgo * 60000).toISOString();
+
 function factsFor(frontmatter) {
   return h.agentNoteFactsFromFrontmatter(frontmatter);
 }
@@ -191,11 +207,17 @@ test("AC4: every v1 state renders its label", () => {
   assert.equal(modelFor({ ...REVIEW, state: "unknown" }).text, "? unknown");
 });
 
-test("AC5: reserved states render their epic-2 labels", () => {
-  assert.equal(modelFor({ ...RUNNING, state: "claimed" }).text, "◌ claimed");
-  assert.equal(modelFor({ ...RUNNING, state: "queued" }).text, "◌ queued");
-  assert.equal(modelFor({ ...RUNNING, state: "held" }).text, "◌ held");
-  assert.equal(modelFor({ ...RUNNING, state: "needs_you" }).text, "? asks you");
+test("AC5: dispatch-only states render their dispatch words; accepted stays reserved", () => {
+  const claimed = modelFor({ ...DISPATCH, state: "claimed" });
+  assert.equal(claimed.text, "◌ Queued");
+  assert.equal(claimed.tone, "pending");
+  assert.equal(claimed.state, "claimed", "the note state is kept for the card and CSS");
+  assert.equal(modelFor({ ...DISPATCH, state: "queued" }).text, "◌ Queued");
+  assert.equal(modelFor({ ...DISPATCH, state: "held" }).text, "◌ Held");
+  const asks = modelFor({ ...DISPATCH, state: "needs_you" });
+  assert.equal(asks.text, "? Needs you");
+  assert.equal(asks.tone, "asks");
+  assert.equal(asks.tooltip, "sase-1yx.9 · Needs you");
   assert.equal(modelFor({ ...REVIEW, state: "accepted" }).text, "✓ accepted");
   assert.equal(modelFor({ ...REVIEW, state: "dropped" }).text, "⊘ dropped");
 });
@@ -704,6 +726,165 @@ test("AC24: a refresh dispatches the effect to every Markdown editor and sweeps 
   assert.equal(plugin.agentChipsAwaitingIndex, false, "liveness is re-derived by the repaint");
 });
 
+// --- Dispatch facts, reasons, and Checking ----------------------------------------
+
+test("AC27: facts read the seven dispatch keys, and a missing one is never damage", () => {
+  const facts = factsFor({
+    ...DISPATCH,
+    state: "review",
+    reason: "  needs a   second look ",
+    observed_at: "2026-12-14T18:44:00-05:00",
+    host_outcome: "Completed",
+    host_commits: 2,
+    host_artifacts: "1",
+  });
+  assert.equal(facts.damaged, false);
+  assert.equal(facts.origin, "dispatch");
+  assert.equal(facts.request, DISPATCH.request);
+  assert.equal(facts.bead, "sase-1yx.9");
+  assert.equal(facts.reason, "needs a second look");
+  assert.equal(facts.observedAt, "2026-12-14T18:44:00-05:00");
+  assert.equal(facts.hostOutcome, "completed");
+  assert.equal(facts.hostCommits, 2);
+  assert.equal(facts.hostArtifacts, 1);
+  const bare = factsFor(RUNNING);
+  assert.equal(bare.damaged, false, "an epic 1 note has none of the dispatch keys");
+  assert.equal(bare.origin, "bind");
+  for (const key of ["request", "bead", "reason", "observedAt", "hostOutcome"]) assert.equal(bare[key], "", key);
+  assert.equal(bare.hostCommits, null);
+  assert.equal(bare.hostArtifacts, null);
+  const odd = factsFor({ ...RUNNING, reason: ["x"], observed_at: { at: 1 }, host_commits: -2, host_artifacts: "many" });
+  assert.equal(odd.damaged, false, "unreadable dispatch keys are unknown, not damage");
+  assert.equal(odd.reason, "");
+  assert.equal(odd.observedAt, "");
+  assert.equal(odd.hostCommits, null);
+  assert.equal(odd.hostArtifacts, null);
+  assert.equal(modelFor({ ...RUNNING, host_commits: 4, host_outcome: "completed" }).text, "● 12m", "host facts alone change no chip");
+});
+
+test("AC28: held, failed, declined, and dropped show a reason; failed and declined without one are unchanged", () => {
+  assert.equal(modelFor({ ...DISPATCH, state: "held", reason: "changed" }).text, "◌ Held · changed");
+  assert.equal(modelFor({ ...DISPATCH, state: "held" }).text, "◌ Held");
+  const failed = modelFor({ ...DISPATCH, state: "failed", reason: "launch failed", summary: "Stopped early" });
+  assert.equal(failed.text, "✕ Failed · launch failed");
+  assert.equal(failed.tone, "failed");
+  assert.equal(failed.tooltip, "sase-1yx.9 · Failed · launch failed · Stopped early");
+  assert.equal(modelFor({ ...DISPATCH, state: "failed" }).text, "✕ failed");
+  assert.equal(modelFor({ ...REVIEW, state: "failed" }).text, "✕ failed");
+  assert.equal(modelFor({ ...DISPATCH, state: "declined", reason: "out of scope" }).text, "⊘ Declined · out of scope");
+  assert.equal(modelFor({ ...REVIEW, state: "declined" }).text, "⊘ declined");
+  assert.equal(modelFor({ ...DISPATCH, state: "dropped", reason: "task closed" }).text, "⊘ Dropped · task closed");
+  const gated = modelFor({ ...DISPATCH, state: "needs_you", reason: "launch" });
+  assert.equal(gated.text, "? Needs you", "Needs you keeps its reason in the tooltip only");
+  assert.equal(gated.tooltip, "sase-1yx.9 · Needs you · launch");
+  assert.equal(modelFor({ ...DISPATCH, state: "review", evidence: 2, reason: "x" }).text, "✓ review · 2");
+  assert.equal(modelFor({ ...DISPATCH, state: "held", reason: "   " }).text, "◌ Held", "a blank reason is no reason");
+  const host = h.buildAgentChipElement({ createElement: fakeEl }, failed);
+  assert.equal(host.getAttribute("aria-label"), failed.tooltip, "aria-label carries the full reason");
+  assert.equal(host.textContent, "✕ Failed · launch failed");
+});
+
+test("AC29: chip text stays within six words; the tooltip keeps the whole reason", () => {
+  const long = "launch unproven after the second retry window closed";
+  const held = modelFor({ ...DISPATCH, state: "held", reason: long });
+  assert.equal(held.text, "◌ Held · launch unproven after the…");
+  assert.ok(held.tooltip.includes(long));
+  const word = "supercalifragilisticexpialidocious-and-more-text-here";
+  assert.equal(modelFor({ ...DISPATCH, state: "failed", reason: word }).text, "✕ Failed · supercalifragilisticexpialidoci…");
+  assert.equal(h.agentChipReasonText("one two three four five six seven", 5), "one two three four five…");
+  assert.equal(h.agentChipReasonText("one two", 5), "one two");
+  assert.equal(h.agentChipReasonText("one two", 0), "");
+  assert.equal(h.agentChipReasonText("", 5), "");
+  const reasons = [long, word, "a b c d e f g h i j", "x".repeat(60), "changed"];
+  for (const state of h.AGENT_CHIP_REASON_STATES) {
+    for (const reason of reasons) {
+      const model = modelFor({ ...DISPATCH, state, reason });
+      assert.ok(h.agentChipWordCount(model.text) <= h.AGENT_CHIP_MAX_WORDS, `${state}: ${model.text}`);
+      assert.ok(model.text.startsWith(h.AGENT_CHIP_STATES[state].shape + " "), `${state} keeps its shape`);
+      assert.ok(model.tooltip.includes(reason), `${state} tooltip keeps the reason`);
+    }
+  }
+  for (const minutes of [4, 125, 27 * 60 + 30]) {
+    const model = modelFor({ ...DISPATCH, state: "running", observed_at: OBSERVED(minutes) });
+    assert.ok(h.agentChipWordCount(model.text) <= h.AGENT_CHIP_MAX_WORDS, model.text);
+  }
+  assert.equal(h.agentChipWordCount("◌ Checking · seen 2h 5m ago"), 5);
+});
+
+test("AC30: a running note with observed_at shows Running for 3 minutes, then Checking", () => {
+  const running = (minutesAgo) => modelFor({ ...DISPATCH, state: "running", observed_at: OBSERVED(minutesAgo) });
+  const fresh = running(1);
+  assert.equal(fresh.text, "● Running · 12m");
+  assert.equal(fresh.tone, "live");
+  assert.equal(fresh.checking, false);
+  assert.equal(fresh.tooltip, "sase-1yx.9 · Running for 12m · seen 1m ago");
+  assert.equal(running(0).text, "● Running · 12m");
+  assert.equal(running(3).text, "● Running · 12m", "exactly 3 minutes is still within the window");
+  const stale = running(4);
+  assert.equal(stale.text, "◌ Checking · seen 4m ago");
+  assert.equal(stale.tone, "checking");
+  assert.equal(stale.checking, true);
+  assert.equal(stale.state, "running", "the note state stays running so the minute tick keeps it current");
+  assert.equal(stale.tooltip, "sase-1yx.9 · Checking · last seen running 4m ago");
+  assert.equal(running(3.05).text, "◌ Checking · seen 3m ago");
+  assert.equal(running(125).text, "◌ Checking · seen 2h 5m ago");
+  assert.equal(running(-2).text, "● Running · 12m", "small clock skew reads as just seen");
+  const future = modelFor({ ...DISPATCH, state: "running", observed_at: OBSERVED(-30) });
+  assert.equal(future.text, "◌ Checking", "a far-future observation proves nothing");
+  const unreadable = modelFor({ ...DISPATCH, state: "running", observed_at: "soon" });
+  assert.equal(unreadable.text, "◌ Checking");
+  assert.equal(unreadable.tooltip, "sase-1yx.9 · Checking · last seen time unreadable");
+  assert.equal(
+    modelFor({ ...DISPATCH, state: "running", state_since: null, observed_at: OBSERVED(1) }).text,
+    "● Running",
+    "no usable state_since keeps the word, never a wrong time",
+  );
+  assert.equal(modelFor({ ...DISPATCH, state: "running" }).text, "● 12m", "no observed_at renders as today");
+  assert.equal(modelFor({ ...DISPATCH, state: "held", observed_at: OBSERVED(9) }).text, "◌ Held", "observed_at only matters while running");
+  assert.equal(h.AGENT_CHIP_CHECKING_AFTER_MS, 3 * 60 * 1000);
+
+  // Live Preview: a Checking chip keeps the minute tick eligible, so it
+  // flips from Running and its "seen" time advances without a note edit.
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": { ...DISPATCH, state: "running", observed_at: OBSERVED(9) } });
+  const decorations = plugin.buildAgentChipDecorations(makeView(TASK));
+  assert.equal(decorations.adds[1].value.widget.model.text, "◌ Checking · seen 9m ago");
+  assert.ok(plugin.agentChipsLiveAt > 0);
+  const host = h.buildAgentChipElement({ createElement: fakeEl }, stale);
+  assert.equal(host.getAttribute("data-bob-agent-state"), "running");
+  assert.equal(host.getAttribute("data-bob-agent-tone"), "checking");
+});
+
+test("AC31: epic 1 notes render byte-identically", () => {
+  // Pinned from the build before dispatch states existed.
+  const EPIC1 = [
+    [RUNNING, "running", "● 12m", "bob-cli-k3 · running for 12m", "live"],
+    [RUNNING, "review", "✓ review", "bob-cli-k3 · review", "review"],
+    [RUNNING, "review_thin", "✓ review · no evidence", "bob-cli-k3 · review · no evidence", "thin"],
+    [RUNNING, "declined", "⊘ declined", "bob-cli-k3 · declined", "settled"],
+    [RUNNING, "failed", "✕ failed", "bob-cli-k3 · failed", "failed"],
+    [RUNNING, "unknown", "? unknown", "bob-cli-k3 · unknown", "settled"],
+    [RUNNING, "accepted", "✓ accepted", "bob-cli-k3 · accepted", "settled"],
+    [RUNNING, "dropped", "⊘ dropped", "bob-cli-k3 · dropped", "settled"],
+    [REVIEW, "running", "● running", "bob-cli-k3 · running", "live"],
+    [REVIEW, "review", "✓ review · 3", "bob-cli-k3 · review · 3 evidence items · Pictures copy into img/", "review"],
+    [REVIEW, "review_thin", "✓ review · no evidence", "bob-cli-k3 · review · no evidence · Pictures copy into img/", "thin"],
+    [REVIEW, "declined", "⊘ declined", "bob-cli-k3 · declined · Pictures copy into img/", "settled"],
+    [REVIEW, "failed", "✕ failed", "bob-cli-k3 · failed · Pictures copy into img/", "failed"],
+    [REVIEW, "unknown", "? unknown", "bob-cli-k3 · unknown · Pictures copy into img/", "settled"],
+    [REVIEW, "accepted", "✓ accepted", "bob-cli-k3 · accepted · Pictures copy into img/", "settled"],
+    [REVIEW, "dropped", "⊘ dropped", "bob-cli-k3 · dropped · Pictures copy into img/", "settled"],
+  ];
+  for (const [base, state, text, tooltip, tone] of EPIC1) {
+    const model = modelFor({ ...base, state });
+    assert.equal(model.text, text, `${state} text`);
+    assert.equal(model.tooltip, tooltip, `${state} tooltip`);
+    assert.equal(model.tone, tone, `${state} tone`);
+    assert.equal(model.state, state);
+    assert.equal(model.key, [state, text, tooltip].join("\u0000"), `${state} widget key`);
+    assert.equal(model.checking, false);
+  }
+});
+
 // --- Contracts -----------------------------------------------------------------
 
 test("AC25: the chip runs zero subprocesses", () => {
@@ -733,4 +914,12 @@ test("AC26: styles.css contract: gate, glyph family, caret reveal, amber, a11y m
   assert.ok(section.indexOf("@media (forced-colors: active)") !== -1);
   assert.ok(section.indexOf("@media (prefers-reduced-motion: reduce)") !== -1);
   assert.equal(/animation:(?!\s*none\b)/.test(section), false, "chips never animate");
+  assert.equal(/transition:(?!\s*none\b)/.test(section), false, "chips never transition");
+  for (const tone of ["pending", "asks", "checking"]) {
+    assert.ok(section.indexOf(`.bob-agent-chip[data-bob-agent-tone="${tone}"] {`) !== -1, `${tone} has a style`);
+  }
+  assert.match(section, /\[data-bob-agent-tone="checking"\] \{[^}]*outline: 1px dashed/, "Checking is dashed");
+  const forced = section.slice(section.indexOf("@media (forced-colors: active)"), section.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(forced, /\[data-bob-agent-tone="checking"\] \{[^}]*outline: 1px dashed CanvasText/, "forced colors keep Checking dashed");
+  assert.match(forced, /\[data-bob-agent-tone="pending"\], \[data-bob-agent-tone="asks"\]\) \{[^}]*CanvasText/, "forced colors redraw the dispatch tints");
 });

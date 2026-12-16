@@ -19,16 +19,40 @@ and writes nothing.
 | `declined` | `⊘ declined` |
 | `failed` | `✕ failed` |
 | `unknown` | `? unknown` |
-| `claimed`, `queued`, `held` (reserved) | `◌ <state>` |
-| `needs_you` (reserved) | `? asks you` |
-| `accepted`, `dropped` (reserved) | `✓ accepted`, `⊘ dropped` |
+| `claimed`, `queued` | `◌ Queued`, outlined |
+| `held` | `◌ Held · <reason>`, or `◌ Held` without a reason, outlined |
+| `needs_you` | `? Needs you`, in the accent tint |
+| `dropped` | `⊘ dropped` |
+| `accepted` (reserved) | `✓ accepted` |
+
+Only the `#agent` dispatch loop writes `claimed`, `queued`, `held`,
+`needs_you`, and `dropped`, and only it writes the sparse dispatch keys
+(`reason`, `observed_at`, and the host-attested counts) that the bob-cli
+[agent note](https://bobs-org.github.io/agents/) keeps after `content`. So a
+manual bind's chip reads exactly as the table's first rows, and a missing
+dispatch key is unknown, never a damaged note.
+
+**Reasons.** A dispatch `reason` joins the chip for `held`, `failed`,
+`declined`, and `dropped`: `✕ Failed · launch failed`, `⊘ Declined · out of
+scope`, `⊘ Dropped · task closed`. Without one, `failed` and `declined` keep
+`✕ failed` and `⊘ declined`. Chip text holds at most six words, not counting
+the shape or the `·`; a longer reason ends in `…`. The tooltip and the
+`aria-label` always carry the whole reason, for every state (`Needs you ·
+launch`, for one).
+
+**Checking.** A `running` note that carries `observed_at`, the instant a host
+last saw the run alive, reads `● Running · 12m` while that sighting is at most
+3 minutes old. After that it reads `◌ Checking · seen 4m ago`, dashed, until
+the next sighting lands. An unreadable or far-future `observed_at` reads
+`◌ Checking` with no time. A `running` note without `observed_at` (every
+manual bind) shows `● 12m` as before.
 
 A missing or not-yet-indexed note, a note without `agent`, `run`, `state`, or
 `evidence`, or a state this release does not know shows a faint outlined
 `⋯ no status` instead of a guess. The chip disappears once its task line is
 closed (`[x]` or `[-]`); the link stays. Agent-note edits repaint at once, and
-the running time advances on the shared minute tick, which runs only while a
-running chip is on screen.
+the running and Checking times advance on the shared minute tick, which runs
+only while a running chip is on screen.
 
 In Live Preview the alias's `🤖` hides behind a monochrome stroke robot
 (`--bob-anatomy-glyph-agent`) and comes back on the caret line. Reading view
@@ -38,13 +62,16 @@ link.
 An agent link names who works a task, not what the task is. So, like bob-cli,
 every task title the plugins derive drops it. That covers Task Link pickers
 and modals, the Task Card, relation and dependency chips, block, keep-moving,
-frees, and unblocked marks, Task Link marks, Pomodoro clock labels, block-ID
-suggestions, project-promotion digests, and the review and lane walk `text`.
+frees, and unblocked marks, Task Link marks, Pomodoro clock labels and the
+`pomodoro_clock_mixed` notice (in Bob Ledger Tools and Task Status Cycler),
+successor offer and verdict rows, block-ID suggestions, project-promotion
+digests, and the review and lane walk `text`.
 Each non-embed `[[agents/…]]` link goes, with the one space before it. Embeds,
 links in inline code, and other wikilinks stay. Only the chips read the raw
 line, so binding an agent never changes a task's title or identity.
 
 The shape and the state word carry each state; color only tints. The tooltip
-names the agent, the state, the evidence count, and the return summary. Forced
-colors draw the chip in system colors, and chips never animate. **Toggle agent
+names the agent, the state, any reason, the evidence count, and the return
+summary. Forced colors draw the chip in system colors, with Checking still
+dashed, and chips never animate or pulse, whatever the motion setting. **Toggle agent
 chips** hides the chips and the robot glyph for the session.

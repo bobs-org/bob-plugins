@@ -2,7 +2,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const CANONICAL_DIR = path.join(__dirname, "..", "..", "..", "..", "..", "tests", "fixtures", "gap_notes");
+const { bobCliFixturePath } = require("./bob-cli-checkout.cjs");
+
+const CANONICAL_DIR = bobCliFixturePath("gap_notes");
 const FIXTURE_DIR = path.join(__dirname, "..", "plugins", "bob-ledger-tools", "scripts", "fixtures", "gap_notes");
 const ALL_GROUPS = Object.freeze(["rows", "write", "join", "offer"]);
 const IMPLEMENTED_GROUPS = Object.freeze(["rows", "write"]);

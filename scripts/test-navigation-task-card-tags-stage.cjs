@@ -193,8 +193,10 @@ test("accelerators toggle, overtype is absorbed, and longer names replace their 
 
 test("the preview and resolving hide consequence match the staged write", () => {
   const stage = helpers.taskCardTagsToggleRow(model([
-    target("- [ ] #task Focus ^focus", { landed: true, status: "next" }),
+    target("- [*] #task Focus ^focus", { landed: true }),
   ], { review: { hasLanding: true, tier: "NEXT" } }), "hide");
+  assert.equal(stage.editPlan[0].refusal, undefined);
+  assert.match(stage.editPlan[0].after, /#hide/);
   assert.equal(stage.resolvesWalk, true);
   assert.equal(stage.consequences[0], "leaves walks, plan counts, and pull-in offers · walk moves on · stays Next · skips its daily lane review");
   assert.equal(stage.linePreview.text, stage.editPlan[0].after);
@@ -206,6 +208,15 @@ test("the preview and resolving hide consequence match the staged write", () => 
   ], { review: { hasLanding: true, tier: "PRE" } }), "hide");
   assert.equal(pre.resolvesWalk, false);
   assert.doesNotMatch(pre.consequences[0], /walk moves on/);
+});
+
+test("adding agent to a Blocked checkbox plans the edit and warns it will wait", () => {
+  const stage = helpers.taskCardTagsToggleRow(model([
+    target("- [?] #task Wait here ^wait"),
+  ]), "agent");
+  assert.equal(stage.editPlan[0].refusal, undefined);
+  assert.match(stage.editPlan[0].after, /#agent/);
+  assert.ok(stage.consequences.includes("🤖 request waits · Blocked tasks are not dispatched"));
 });
 
 test("clock rows show inherited ghost state and event/recurring consequences", () => {

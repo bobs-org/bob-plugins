@@ -3405,9 +3405,11 @@ function taskTagsCheckboxPrefix(line) {
   if (line.charCodeAt(index + 2) !== 0x5d) return null;
   if (
     mark !== 0x20 &&
+    mark !== 0x2a &&
+    mark !== 0x2f &&
+    mark !== 0x3f &&
     mark !== 0x78 &&
     mark !== 0x58 &&
-    mark !== 0x2f &&
     mark !== 0x2d &&
     mark !== 0x21
   ) {

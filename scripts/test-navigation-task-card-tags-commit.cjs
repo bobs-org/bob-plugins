@@ -170,6 +170,22 @@ test("one editor transaction and one undo apply a hide tag", async () => {
   assert.equal(picker.closed, true);
 });
 
+test("open-editor hide commit on a Next line keeps the star mark", async () => {
+  clearNotices();
+  const line = "- [*] #task Ship it ^ship";
+  const written = "- [*] #task Ship it #hide ^ship";
+  const { model, plan } = hidePlan(line, { landed: true });
+  const { picker, editor } = tagsPicker({ line, model });
+  const ok = await picker.applyTaskCardTagsDraft(plan, { model });
+  assert.equal(ok, true);
+  assert.equal(editor.transactions.length, 1);
+  assert.equal(editor.undoGroups, 1);
+  assert.equal(editor.getValue().split(/\r?\n/)[0], written);
+  assert.match(editor.getValue().split(/\r?\n/)[0], /\[\*\]/);
+  assert.equal(notices.at(-1), "🏷 #hide added");
+  assert.equal(picker.closed, true);
+});
+
 test("stale preimage refuses that note and writes nothing", async () => {
   clearNotices();
   const line = "- [ ] #task Ship it ^ship";

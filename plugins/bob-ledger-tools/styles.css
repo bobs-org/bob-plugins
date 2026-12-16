@@ -15879,6 +15879,40 @@ button.bob-property-card-foot-lint-chip {
 }
 /* Ref Card (bob-cli-qp ref-readouts): end. */
 
+/* Ref Card Printed-from strip (bob-cli-z0 version_sheet): a reading copy names
+   the kept version it was printed from. Stays visible on a folded card. */
+.bob-ref-card-printed-from {
+  flex: 1 0 100%;
+  min-inline-size: 0;
+  margin-block-start: 0.35em;
+  color: var(--text-muted);
+  font-size: 0.82em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.bob-ref-card-printed-from-kicker { letter-spacing: 0.06em; font-weight: 600; }
+.bob-ref-card-printed-from-version { color: var(--text-normal); font-weight: 600; }
+button.bob-ref-card-printed-from-changes {
+  height: auto;
+  min-height: 24px;
+  padding: 0 0.2em;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+button.bob-ref-card-printed-from-changes:hover,
+button.bob-ref-card-printed-from-changes:focus-visible { color: var(--text-normal); }
+button.bob-ref-card-printed-from-changes:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+@media (forced-colors: active) {
+  button.bob-ref-card-printed-from-changes { color: LinkText; }
+  button.bob-ref-card-printed-from-changes:focus-visible { outline-color: Highlight; }
+}
+
 /* Notebook Card (bob-cli-qm notebook-card): start. Title identity and local fields. */
 .bob-property-card[data-card-kind="notebook"] { --bob-property-card-tint: 3%; }
 .bob-notebook-card {
@@ -19816,6 +19850,116 @@ button.bob-prose-snapshot-sheet-chip { cursor: pointer; }
   .bob-prose-snapshot-sheet-controls button.is-active { border: 2px solid ButtonText; font-weight: 700; }
   .bob-prose-snapshot-diff-del { text-decoration: line-through; }
   .bob-prose-snapshot-diff-ins { font-weight: 700; text-decoration: underline; }
+}
+/* The note version sheet (bob-cli-z0 version_sheet): every kind's kept
+   version as inert text, Contents for the album family, and record or line
+   diffs. Marks never rely on color alone. */
+.bob-note-snapshot-sheet-kicker {
+  margin: 0 0 0.2em;
+  color: var(--text-muted);
+  font-size: 0.8em;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+.bob-note-snapshot-sheet-chips { display: flex; flex-wrap: wrap; gap: 0.35em; min-width: 0; }
+.bob-snapshot-inert,
+.bob-snapshot-contents,
+.bob-snapshot-records,
+.bob-snapshot-text-diff { max-width: 42rem; margin-inline: auto; min-width: 0; font-family: var(--font-text); line-height: 1.6; }
+.bob-snapshot-inert > :first-child { margin-top: 0; }
+.bob-snapshot-inert > :last-child { margin-bottom: 0; }
+.bob-snapshot-inert-p { margin: 0 0 0.75em; white-space: pre-wrap; }
+.bob-snapshot-inert-heading { margin: 1em 0 0.4em; }
+.bob-snapshot-inert-li {
+  display: flex;
+  gap: 0.45em;
+  margin: 0.1em 0;
+  padding-inline-start: calc(var(--bob-snapshot-inert-depth, 0) * 1.4em);
+}
+.bob-snapshot-inert-bullet,
+.bob-snapshot-inert-task { flex: none; min-width: 1.1em; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.bob-snapshot-inert-task { color: var(--text-normal); }
+.bob-snapshot-inert-li[data-task="x"],
+.bob-snapshot-inert-li[data-task="X"] { color: var(--text-muted); }
+.bob-snapshot-inert-quote { margin: 0 0 0.75em; padding-inline-start: 0.75em; border-inline-start: 3px solid var(--background-modifier-border); color: var(--text-muted); }
+.bob-snapshot-inert-pre {
+  margin: 0;
+  padding: 0.5em 0.75em;
+  border-radius: 6px;
+  background: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: 0.88em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bob-snapshot-inert-fence,
+.bob-snapshot-inert-table { margin: 0 0 0.75em; }
+.bob-snapshot-inert-fence.is-query .bob-snapshot-inert-pre { border: 1px dashed var(--background-modifier-border); background: transparent; color: var(--text-muted); }
+.bob-snapshot-inert-caption { margin: 0 0 0.25em; color: var(--text-muted); font-size: 0.85em; font-style: italic; }
+.bob-snapshot-inert-code { font-family: var(--font-monospace); font-size: 0.9em; }
+/* Links and embeds stay text: a dotted underline, never a pointer. */
+.bob-snapshot-inert-link { color: var(--text-normal); text-decoration: underline dotted; text-underline-offset: 0.2em; cursor: text; }
+.bob-snapshot-inert-embed { color: var(--text-muted); font-style: italic; }
+.bob-snapshot-inert-properties { margin: 0 0 0.75em; }
+.bob-snapshot-inert-properties > summary { color: var(--text-muted); font-size: 0.9em; cursor: pointer; }
+.bob-snapshot-contents,
+.bob-snapshot-records { display: grid; gap: 0.6em; }
+.bob-snapshot-records-summary,
+.bob-snapshot-diff-label { margin: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.bob-snapshot-diff-label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.35em 0.9em; color: var(--text-normal); }
+.bob-snapshot-records-heading { margin: 0 0 0.35em; font-weight: 600; }
+.bob-snapshot-record-list { display: grid; gap: 0.15em; margin: 0; padding: 0; list-style: none; }
+.bob-snapshot-record { min-width: 0; }
+.bob-snapshot-record-line,
+button.bob-snapshot-record-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2em 0.6em;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 0.25em 0.4em;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button.bob-snapshot-record-toggle {
+  height: auto;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font: inherit;
+  cursor: pointer;
+}
+button.bob-snapshot-record-toggle::before { content: "▸"; flex: none; color: var(--text-muted); }
+button.bob-snapshot-record-toggle[aria-expanded="true"]::before { content: "▾"; }
+button.bob-snapshot-record-toggle:hover { background: var(--background-modifier-hover); }
+button.bob-snapshot-record-toggle:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.bob-snapshot-record-mark { flex: none; min-width: 1.2em; font-weight: 700; }
+.bob-snapshot-record-title { font-weight: 600; }
+.bob-snapshot-record-crumb { color: var(--text-muted); font-size: 0.88em; }
+.bob-snapshot-record[data-record-state="removed"] .bob-snapshot-record-title { text-decoration: line-through; color: var(--text-muted); }
+.bob-snapshot-record-body { min-width: 0; margin: 0.25em 0 0.6em; padding-inline-start: 1.6em; border-inline-start: 1px solid var(--background-modifier-border); }
+.bob-snapshot-record-body[hidden] { display: none; }
+.bob-snapshot-contents-group { margin: 0.6em 0 0.1em; color: var(--text-muted); font-size: 0.85em; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; }
+.bob-snapshot-contents-group:first-child { margin-top: 0; }
+.bob-snapshot-album-note,
+.bob-snapshot-other-files { min-width: 0; }
+.bob-snapshot-other-file { margin: 0 0 0.6em; }
+.bob-snapshot-text-diff { display: grid; gap: 0.75em; }
+.bob-snapshot-text-hunk { display: grid; min-width: 0; font-family: var(--font-monospace); font-size: 0.88em; }
+.bob-snapshot-text-hunk-head { margin: 0 0 0.2em; color: var(--text-muted); }
+.bob-snapshot-text-line { display: block; padding-inline: 0.4em; white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none; }
+.bob-snapshot-text-line.is-insert { font-weight: 700; border-inline-start: 3px solid var(--text-normal); }
+.bob-snapshot-text-line.is-delete { color: var(--text-muted); text-decoration: line-through; border-inline-start: 3px dashed var(--text-faint); }
+.bob-snapshot-text-line.is-equal { color: var(--text-muted); }
+@media (forced-colors: active) {
+  button.bob-snapshot-record-toggle:focus-visible { outline-color: Highlight; }
+  .bob-snapshot-text-line.is-insert { font-weight: 700; border-inline-start-color: CanvasText; }
+  .bob-snapshot-text-line.is-delete { text-decoration: line-through; border-inline-start-color: CanvasText; }
+  .bob-snapshot-inert-link { text-decoration: underline dotted; }
 }
 /* The Snapshot sheet: label, version and task, then two outcomes. */
 .modal.bob-prose-snapshot-create-modal { width: min(44rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); }

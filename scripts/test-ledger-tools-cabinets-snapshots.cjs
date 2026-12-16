@@ -651,8 +651,14 @@ test("a track card lists only the album versions that printed it", () => {
   assert.deepEqual(rowTexts(container, V2, "bob-prose-snapshot-row-words"), [], "the album's record count is not this page's");
   assert.equal(container.querySelector(".bob-prose-snapshot-row-action"), null);
   assert.equal(container.querySelector(".bob-prose-snapshot-add"), null, "＋ Snapshot waits for the sheet to accept this page");
+  container.querySelector(`[data-snapshot-chip="${V2}"]`).click();
+  assert.deepEqual(opened, ["ref/notes/blog_close_261214.md"], "the chip opens the reading copy");
   container.querySelector(`[data-snapshot-id="${V2}"]`).click();
-  assert.deepEqual(opened, ["ref/notes/blog_close_261214.md"]);
+  assert.deepEqual(opened, ["ref/notes/blog_close_261214.md"], "the row opens the version sheet, not the copy");
+  const sheet = plugin.proseSnapshotVersionModal;
+  assert.ok(sheet instanceof H.NoteSnapshotVersionModal);
+  assert.equal(sheet.snapshotPath, `${CLOSE}.md`, "scoped to the Close page");
+  assert.equal(sheet.snapshotCurrentVersion().id, V2);
 });
 
 test("project, notebook, and print-option chips read live reference status, abandoned included", () => {

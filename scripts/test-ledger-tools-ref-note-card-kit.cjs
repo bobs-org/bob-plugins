@@ -369,6 +369,30 @@ test("the shell has accessible access, readout, fold, and narrow-state slots", (
   assert.equal(blog.querySelectorAll("[data-ref-access-row]").length, 0);
 });
 
+test("a reading copy's Printed-from strip sits below the details, visible on a compact card", () => {
+  const doc = miniDocument();
+  const model = H.refNoteCardModel(fixtureNote("ref-finished-blog.md"));
+  const plain = H.refNoteCardBuildEl(doc, model, {});
+  assert.equal(plain.querySelectorAll("[data-ref-printed-from]").length, 0, "no history, no strip");
+  let opened = 0;
+  const printedFrom = {
+    versionId: "2026-12-13_2012--aaaaaaaaaaaa", ordinal: 6, subject: "drafts/post.md", route: "drafts/post",
+    details: ["Dec 13", "2 newer versions"], compare: true, tooltip: "Printed from v6 of drafts/post.md",
+  };
+  const card = H.refNoteCardBuildEl(doc, model, { collapsed: true, printedFrom, onOpenPrintedFrom: () => { opened += 1; } });
+  const strip = card.querySelectorAll("[data-ref-printed-from]")[0];
+  assert.ok(strip);
+  assert.equal(strip.textContent, "PRINTED FROM v6 · Dec 13 · 2 newer versions · Changes since");
+  assert.equal(card.children.indexOf(strip), card.children.indexOf(card.querySelectorAll(".bob-ref-card-details")[0]) + 1);
+  assert.equal(card.querySelectorAll(".bob-ref-card-details")[0].getAttribute("hidden"), "", "details fold away");
+  strip.querySelectorAll(".bob-ref-card-printed-from-changes")[0].fire("click");
+  assert.equal(opened, 1);
+  const host = Object.create(LedgerToolsPlugin.prototype);
+  const signature = (options) => host.refNoteCardSignature(model, {}, options);
+  assert.notEqual(signature({ printedFrom }), signature({}), "a strip change rebuilds the card");
+  assert.equal(signature({ printedFrom }), signature({ printedFrom: { ...printedFrom } }));
+});
+
 test("the Ref host eligibility follows the active host and title key routes to title", () => {
   const host = new H.BobLedgerToolsRefNoteCardMixin();
   const note = fixtureNote("ref-finished-blog.md");

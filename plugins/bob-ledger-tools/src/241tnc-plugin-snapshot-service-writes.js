@@ -6,6 +6,9 @@
 function snapshotServiceSpawnCapture(binary, args, vaultPath, options = {}) {
   const timeoutMs = Number.isFinite(options.timeout) && options.timeout > 0 ? options.timeout : SNAPSHOT_SERVICE_WRITE_TIMEOUT_MS;
   let onKept = typeof options.onKept === "function" ? options.onKept : null;
+  // Sheet reads (241tnd) bring their own decoder and stdin.
+  const decode = typeof options.decode === "function" ? options.decode : null;
+  const input = typeof options.input === "string" ? options.input : "";
   return new Promise((resolve) => {
     let childProcess = options.childProcess || null;
     if (!childProcess) {
@@ -72,6 +75,10 @@ function snapshotServiceSpawnCapture(binary, args, vaultPath, options = {}) {
     child.on("close", (exitCode) => {
       if (settled) return;
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      if (decode) {
+        finish(decode(stdout, { exitCode, stderr }));
+        return;
+      }
       const kept = snapshotServiceKeptFromStderr(stderr);
       const decoded = snapshotServiceDecodeCliJson(stdout, { exitCode, stderr });
       if (!decoded.ok) {
@@ -81,7 +88,7 @@ function snapshotServiceSpawnCapture(binary, args, vaultPath, options = {}) {
       finish({ ok: true, json: decoded.json, exitCode, stderr, kept });
     });
     try {
-      if (child.stdin && typeof child.stdin.end === "function") child.stdin.end("");
+      if (child.stdin && typeof child.stdin.end === "function") child.stdin.end(input);
     } catch (error) {
       finish({ ok: false, code: "stdin-error", message: String((error && error.message) || error) });
     }

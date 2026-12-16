@@ -215,6 +215,7 @@ class BobLedgerToolsRefNoteCardMixin {
     try { propertyCardFrontmatterCoordinatorBind?.(this, REF_NOTE_CARD_HOST_KIND); } catch (_) {}
     try { this.refNoteCardFoldUnregister = this.refNoteCardRegisterFold(); } catch (_) { this.refNoteCardFoldUnregister = null; }
     try { this.refNoteCardFootBind?.(); } catch (_) {}
+    try { this.refNoteCardPrintedFromBind?.(); } catch (_) {}
     this.refNoteCardRegisterTitleKey();
     try { this.refNoteCardRegisterVisibleBodyNavigation?.(); } catch (_) {}
     try {
@@ -239,6 +240,7 @@ class BobLedgerToolsRefNoteCardMixin {
     this.refNoteCardFoldUnregister = null;
     try { this.refNoteCardFootUnbind?.(); } catch (_) {}
     try { this.refNoteCardReadoutsUnbind?.(); } catch (_) {}
+    try { this.refNoteCardPrintedFromUnbind?.(); } catch (_) {}
     this.refNoteCardUnregisterTitleKey();
   }
 
@@ -304,6 +306,8 @@ class BobLedgerToolsRefNoteCardMixin {
       onLink: (target, event) => { void this.homeCardOpenPath?.(target, path, event); },
       onOpenPdf: (target) => { void this.refNoteCardOpenPdf(path, target); },
       onListen: (target) => { void this.refNoteCardOpenVaultPath(path, target); },
+      printedFrom: this.refNoteCardPrintedFrom?.(path) || null,
+      onOpenPrintedFrom: () => { this.refNoteCardOpenPrintedFrom?.(path); },
     };
   }
 
@@ -327,6 +331,7 @@ class BobLedgerToolsRefNoteCardMixin {
         options?.pdfMode || "",
         typeof this.openPropertyEditor === "function",
         readoutDigest,
+        typeof refNoteCardPrintedFromDigest === "function" ? refNoteCardPrintedFromDigest(options?.printedFrom) : "",
       ]);
     } catch (_) { return ""; }
   }

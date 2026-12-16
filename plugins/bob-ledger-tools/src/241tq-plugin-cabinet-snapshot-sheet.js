@@ -192,26 +192,21 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     return false;
   }
 
-  snapshotPaint() {
-    const host = this.contentEl;
-    const doc = host?.ownerDocument;
-    if (!host || !doc) return false;
-    host.empty?.();
-    while (!host.empty && host.firstChild) host.removeChild(host.firstChild);
-    const version = this.snapshotCurrentVersion();
-    if (!version) return false;
-    const shell = cabinetSnapshotsSheetEl(doc, "section", "bob-prose-snapshot-sheet-content");
-    const header = cabinetSnapshotsSheetEl(doc, "header", "bob-prose-snapshot-sheet-header");
-    const identity = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-identity");
-    const title = cabinetSnapshotsSheetEl(doc, "h2", "bob-prose-snapshot-sheet-title", `v${version.ordinal}`);
-    identity.appendChild(title);
+  // Header and view hooks. A note sheet (241tqb) overrides them; a prose
+  // version reads as its words and its one reading copy.
+  snapshotHeaderKicker() {
+    return null;
+  }
+
+  snapshotHeaderMeta(doc, version) {
     const metadata = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-meta");
     metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", cabinetSnapshotsDateLabel(version.captured)));
     metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", cabinetSnapshotsWordCount(version.words)));
     if (version.label) metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-label", version.label));
-    identity.appendChild(metadata);
-    header.appendChild(identity);
+    return metadata;
+  }
 
+  snapshotHeaderChips(doc, header, version) {
     const referencePath = cabinetSnapshotsReferencePath(version);
     const badge = cabinetSnapshotsChip(this.snapshotPlugin, version, this.snapshotPath);
     const chip = cabinetSnapshotsSheetEl(doc, referencePath ? "button" : "span", "bob-prose-snapshot-sheet-chip", badge.label);
@@ -226,18 +221,41 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
       });
     }
     header.appendChild(chip);
+  }
+
+  snapshotViewSpecs() {
+    return [
+      ["full", "Full text", "Full text (Tab)"],
+      ["since", "Changes since", "Changes since this version (Tab)"],
+      ["in", "Changes in", "Changes in this version (Tab)"],
+    ];
+  }
+
+  snapshotPaint() {
+    const host = this.contentEl;
+    const doc = host?.ownerDocument;
+    if (!host || !doc) return false;
+    host.empty?.();
+    while (!host.empty && host.firstChild) host.removeChild(host.firstChild);
+    const version = this.snapshotCurrentVersion();
+    if (!version) return false;
+    const shell = cabinetSnapshotsSheetEl(doc, "section", "bob-prose-snapshot-sheet-content");
+    const header = cabinetSnapshotsSheetEl(doc, "header", "bob-prose-snapshot-sheet-header");
+    const identity = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-identity");
+    const kicker = this.snapshotHeaderKicker(doc, version);
+    if (kicker) identity.appendChild(kicker);
+    const title = cabinetSnapshotsSheetEl(doc, "h2", "bob-prose-snapshot-sheet-title", `v${version.ordinal}`);
+    identity.appendChild(title);
+    identity.appendChild(this.snapshotHeaderMeta(doc, version));
+    header.appendChild(identity);
+    this.snapshotHeaderChips(doc, header, version);
     shell.appendChild(header);
 
     const controls = cabinetSnapshotsSheetEl(doc, "nav", "bob-prose-snapshot-sheet-controls");
     controls.setAttribute("aria-label", "Version controls");
     this.snapshotViewButtons = {};
     const views = this.snapshotAvailableViews();
-    const viewSpecs = [
-      ["full", "Full text", "Full text (Tab)"],
-      ["since", "Changes since", "Changes since this version (Tab)"],
-      ["in", "Changes in", "Changes in this version (Tab)"],
-    ];
-    for (const [name, label, aria] of viewSpecs) {
+    for (const [name, label, aria] of this.snapshotViewSpecs()) {
       const button = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-view", label);
       button.type = "button";
       button.setAttribute("data-snapshot-view", name);

@@ -190,6 +190,11 @@ function refNoteCardBuildEl(doc, model, options = {}) {
     details.setAttribute("id", bodyId);
     if (options.collapsed === true) details.setAttribute("hidden", "");
     card.appendChild(details);
+    // A reading copy's kept-version line stays visible on a compact card.
+    if (options.printedFrom && typeof refNoteCardPrintedFromEl === "function") {
+      const strip = refNoteCardPrintedFromEl(doc, options.printedFrom, options);
+      if (strip) card.appendChild(strip);
+    }
     try { options.appendFoot?.(card, model, doc); } catch (_) {}
     return card;
   } catch (_) {

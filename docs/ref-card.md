@@ -1,6 +1,6 @@
 ---
 title: "Ref Card"
-description: "Reference for the ref title card: identity, provenance, reading state, and keys."
+description: "Reference for the ref title card: identity, provenance, reading state, printed-from version, and keys."
 ---
 
 Bob Ledger Tools paints a **Ref Card** at the top of a library reference in desktop
@@ -48,6 +48,19 @@ Today marker, annotation counts, reread version, identifiers, and diagnostics in
 card's existing slots. A missing or stale report leaves the local identity card intact.
 The card reserves the readout area only when the note declares PDF or audio;
 it never invents reading progress or annotation counts.
+
+## Printed from
+
+A reading copy printed from a kept version shows a **Printed from** strip below its
+details, even on a compacted card: `PRINTED FROM v6 · Dec 13 · 2 newer versions ·
+Changes since`. It names the version, the day bob kept it, and where the note stands
+now: `unchanged since`, `N newer versions`, or `edited since`. A copy of an album page
+reads that page's own drift. A version whose text was not kept, or is damaged, says so
+and offers no comparison. **Changes since** opens the version sheet on that comparison
+(see [Cabinets](cabinets.md)). The strip reads the shared
+[SnapshotService](https://bobs-org.github.io/develop/plugins/plugin-apis/#snapshots-v1)'s
+cached `bob snapshots list`, so painting it never starts bob; a new list repaints it.
+A reference that is not a reading copy, or whose note has no history, shows no strip.
 
 ## Chapters
 

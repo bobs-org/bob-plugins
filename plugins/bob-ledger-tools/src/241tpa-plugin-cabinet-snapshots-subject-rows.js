@@ -1,7 +1,8 @@
 // Snapshots cabinet rows for every eligible card but Prose. Same row shape
 // and classes as the Prose rows; the measure is the kind's own, and a row
-// carries one chip per printed page. Until a version sheet exists for these
-// kinds, a row opens its reading copy.
+// carries one chip per printed page. A kept row opens the version sheet
+// (241tqb); a `text not kept` row, or a bob that can't show kept text,
+// opens its reading copy.
 function cabinetSnapshotsNotice(message, timeout) {
   try {
     if (typeof Notice === "function") new Notice(String(message), timeout);
@@ -36,7 +37,12 @@ function cabinetSnapshotsSubjectRowReading(plugin, data, version) {
   return "";
 }
 
+function cabinetSnapshotsSubjectOpensSheet(plugin, version) {
+  return version?.text !== "not_kept" && snapshotVersionSheetAvailable(plugin);
+}
+
 function cabinetSnapshotsSubjectOpenRow(plugin, data, version, event = null) {
+  if (cabinetSnapshotsSubjectOpensSheet(plugin, version) && snapshotVersionOpen(plugin, data, version)) return true;
   const path = cabinetSnapshotsSubjectRowReading(plugin, data, version);
   if (path) return cabinetSnapshotsOpenReference(plugin, path, data.path, event);
   cabinetSnapshotsNotice(`v${version.ordinal} has no reading copy on this host yet.`);
@@ -103,7 +109,7 @@ function cabinetSnapshotsBuildSubjectRow(plugin, data, version, doc, list) {
   const main = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-main", "");
   main.type = "button";
   main.setAttribute("data-snapshot-id", version.id);
-  main.setAttribute("aria-label", `Open reading copy for ${label}`);
+  main.setAttribute("aria-label", `${cabinetSnapshotsSubjectOpensSheet(plugin, version) ? "Open" : "Open reading copy for"} ${label}`);
   main.title = version.label || label;
   cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-version", `v${version.ordinal}`);
   cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-date", cabinetSnapshotsDateLabel(version.captured));

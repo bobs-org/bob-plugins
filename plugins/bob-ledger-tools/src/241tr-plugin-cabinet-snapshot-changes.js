@@ -49,14 +49,13 @@ async function cabinetSnapshotsLiveBuffer(plugin, path) {
   return null;
 }
 
-function cabinetSnapshotsDecodeDiff(raw) {
+// bob's `prose_diff_v1` sections (also the shape of `snapshot_diff_v1`'s
+// prose and words engines), or null when any one is malformed.
+function cabinetSnapshotsDecodeSections(items) {
   try {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    if (raw.schema_version !== 1 || raw.command !== "prose.diff") return null;
-    if (!Array.isArray(raw.capabilities) || !raw.capabilities.includes("prose_diff_v1")) return null;
-    if (!Array.isArray(raw.sections) || !Array.isArray(raw.unchanged)) return null;
+    if (!Array.isArray(items)) return null;
     const sections = [];
-    for (const item of raw.sections) {
+    for (const item of items) {
       if (!item || typeof item !== "object" || Array.isArray(item)) return null;
       if (!CABINET_SNAPSHOTS_DIFF_STATES.includes(item.state) || typeof item.title !== "string") return null;
       const words = item.words && typeof item.words === "object" && !Array.isArray(item.words) ? item.words : {};
@@ -83,13 +82,27 @@ function cabinetSnapshotsDecodeDiff(raw) {
         runs: Object.freeze(runs),
       }));
     }
+    return Object.freeze(sections);
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetSnapshotsDecodeDiff(raw) {
+  try {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.schema_version !== 1 || raw.command !== "prose.diff") return null;
+    if (!Array.isArray(raw.capabilities) || !raw.capabilities.includes("prose_diff_v1")) return null;
+    if (!Array.isArray(raw.sections) || !Array.isArray(raw.unchanged)) return null;
+    const sections = cabinetSnapshotsDecodeSections(raw.sections);
+    if (!sections) return null;
     const unchanged = [];
     for (const title of raw.unchanged) {
       if (typeof title !== "string") return null;
       unchanged.push(title);
     }
     return Object.freeze({
-      sections: Object.freeze(sections),
+      sections,
       unchanged: Object.freeze(unchanged),
     });
   } catch (_) {

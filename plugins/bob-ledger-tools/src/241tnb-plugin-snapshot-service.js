@@ -363,8 +363,8 @@ class BobLedgerToolsSnapshotServiceMixin {
   }
 
   // `api.snapshots`, namespace v1. Every reader is synchronous, never throws,
-  // and never starts bob; `refresh`, `keep`, `retry`, `preview`, and the prose
-  // writers do.
+  // and never starts bob; `refresh`, `keep`, `retry`, `preview`, `show`,
+  // `diff`, and the prose writers do.
   snapshotServiceApi() {
     const plugin = this;
     const safe = (read, fallback) => (...args) => {
@@ -389,6 +389,10 @@ class BobLedgerToolsSnapshotServiceMixin {
       keep: (note, options) => plugin.snapshotServiceKeep(note, options || {}),
       retry: (note, versionId, options) => plugin.snapshotServiceRetry(note, versionId, options || {}),
       preview: (note, options) => plugin.snapshotServicePreview(note, options || {}),
+      // Version-sheet reads: kept bytes and `snapshot_diff_v1`, on demand.
+      canCompare: safe(() => plugin.snapshotServiceCanCompare(), false),
+      show: (note, versionId, options) => plugin.snapshotServiceShow(note, versionId, options || {}),
+      diff: (note, options) => plugin.snapshotServiceDiff(note, options || {}),
       // Bob Prose's `api.prose.snapshot*` run here, on `bob prose snapshot`,
       // with its own bob path and its plan refresh.
       prose: Object.freeze({

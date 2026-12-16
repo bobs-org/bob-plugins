@@ -155,13 +155,30 @@ that printed that page and reads `album history · Close unchanged since v6`
 (or `Close changed since v7`) from bob's per-page drift, so editing an
 unrelated record leaves it untouched. A page never printed shows no cabinet.
 The cabinet lists five newest versions first; **Show older (n)** reveals the
-rest. Prose rows open the read-only version sheet, except a `text not kept`
-row, which opens its reference; on every other card a row opens its reading
-copy. The sheet fetches verified Markdown from Bob Prose when opened, renders
-it in Obsidian's reading style, and copies the exact Markdown source.
-**Changes since** and **Changes in** render `bob prose diff` by section from
-that same API; Tab cycles the three views. The version controls step older and
-newer with `[` and `]` or their visible buttons. Reading-copy chips use the
+rest. A row opens the read-only version sheet, except a `text not kept` row,
+which opens its reading copy. On a Prose card the sheet fetches verified
+Markdown from Bob Prose, renders it in Obsidian's reading style, and renders
+**Changes since** and **Changes in** from `bob prose diff` by section. On every
+other card it reads the kept bytes with `bob snapshots show` and the changes
+with `bob snapshots diff -f json`, only when a view opens. An Album, Track, or
+Record sheet is headed `Album · <what> · album history`. Album and Track
+sheets open on **Contents**: the version's record titles under their groups,
+in edition order, and each body loads when its row opens (a Track sheet lists
+only that track's records). A Record sheet opens on the record's full text. A
+Project or Area sheet opens on its frozen **Outline**; a Notebook or ordinary
+note sheet opens on its full text. **Changes since** compares the version with
+the note now (an open editor's unsaved text included, except on an album,
+whose files are read as saved); **Changes in** compares it with the version
+before it. Album changes list records as added `＋`, edited `✎`, moved `⇄`, or
+removed `−`, with edited records' section diffs one click deep and unchanged
+records folded into the summary count. Project, area, and other line diffs
+mark inserted lines `+` in bold and deleted lines `−` struck through. Kept
+text is always inert: Dataview and other query blocks show as labelled code,
+tasks as glyphs without checkboxes, and links and embeds as plain text, so
+nothing in a kept version runs or rewrites the vault. Tab cycles the sheet's
+views. The version controls step older and newer with `[` and `]` or their
+visible buttons, `y` copies the version's Markdown, and Esc, `q`, or Ctrl+`[`
+close it. Reading-copy chips use the
 reference note's cached frontmatter (bob's listed status until Obsidian has
 cached it) and open that note when one is available: `○ to read`,
 `◐ reading`, `✓ N notes`, or `⊗ abandoned`. A copy that has no note yet reads

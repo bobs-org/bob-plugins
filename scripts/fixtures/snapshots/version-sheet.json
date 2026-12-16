@@ -1,0 +1,1063 @@
+{
+ "_comment": "Captured from this bob-cli build (bob snapshots diff -f json / show) over a scratch vault: an album eat.md with records r1-r7 and track pages, a project work/ship.md, and an ordinary note notes/host.md. v1 then v2 (r1 edited, r7 added, project task closed and one replaced, note edited); r7 edited live after v2.",
+ "list": {
+  "schema_version": 1,
+  "command": "snapshots.list",
+  "capabilities": [
+   "snapshots_v1",
+   "snapshot_write_v1",
+   "snapshot_diff_v1"
+  ],
+  "subjects": [
+   {
+    "subject": "eat.md",
+    "kind": "album",
+    "versions": [
+     {
+      "id": "2026-12-15_2343--3865c97a01ad",
+      "ordinal": 1,
+      "captured": "2026-12-15T23:43:46-0500",
+      "mode": "markdown_only",
+      "text": "kept",
+      "store": "notes",
+      "measure": {
+       "unit": "records",
+       "value": 6
+      },
+      "readings": []
+     },
+     {
+      "id": "2026-12-15_2343--feaf956380c1",
+      "ordinal": 2,
+      "captured": "2026-12-15T23:43:58-0500",
+      "label": "second cut",
+      "mode": "markdown_only",
+      "text": "kept",
+      "store": "notes",
+      "measure": {
+       "unit": "records",
+       "value": 7,
+       "delta": 1
+      },
+      "members": {
+       "added": 1,
+       "edited": 1,
+       "removed": 0,
+       "moved": 0
+      },
+      "readings": []
+     }
+    ],
+    "live": {
+     "changed": true,
+     "measure_delta": 0,
+     "members": {
+      "added": 0,
+      "edited": 1,
+      "removed": 0,
+      "moved": 0
+     },
+     "targets": {
+      "eat": {
+       "changed": true
+      }
+     }
+    }
+   },
+   {
+    "subject": "notes/host.md",
+    "kind": "note",
+    "versions": [
+     {
+      "id": "2026-12-15_2343--f44490c6bbb3",
+      "ordinal": 1,
+      "captured": "2026-12-15T23:43:46-0500",
+      "mode": "markdown_only",
+      "text": "kept",
+      "store": "notes",
+      "measure": {
+       "unit": "words",
+       "value": 14
+      },
+      "readings": []
+     },
+     {
+      "id": "2026-12-15_2343--6d2731821173",
+      "ordinal": 2,
+      "captured": "2026-12-15T23:43:58-0500",
+      "label": "second cut",
+      "mode": "markdown_only",
+      "text": "kept",
+      "store": "notes",
+      "measure": {
+       "unit": "words",
+       "value": 16,
+       "delta": 2
+      },
+      "readings": []
+     }
+    ],
+    "live": {
+     "changed": false,
+     "measure_delta": 0,
+     "targets": {
+      "notes/host": {
+       "changed": false,
+       "unchanged_since": "2026-12-15_2343--6d2731821173"
+      }
+     }
+    }
+   },
+   {
+    "subject": "work/ship.md",
+    "kind": "project",
+    "versions": [
+     {
+      "id": "2026-12-15_2343--790d85a6f70a",
+      "ordinal": 1,
+      "captured": "2026-12-15T23:43:46-0500",
+      "mode": "markdown_only",
+      "text": "kept",
+      "store": "notes",
+      "measure": {
+       "unit": "open_tasks",
+       "value": 0
+      },
+      "readings": []
+     },
+     {
+      "id": "2026-12-15_2343--9a6341291296",
+      "ordinal": 2,
+      "captured": "2026-12-15T23:43:58-0500",
+      "label": "second cut",
+      "mode": "markdown_only",
+      "text": "kept",
+      "store": "notes",
+      "measure": {
+       "unit": "open_tasks",
+       "value": 0,
+       "delta": 0
+      },
+      "readings": []
+     }
+    ],
+    "live": {
+     "changed": false,
+     "measure_delta": 0,
+     "targets": {
+      "work/ship": {
+       "changed": false,
+       "unchanged_since": "2026-12-15_2343--9a6341291296"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "diffs": {
+  "contents-album": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "eat.md",
+   "kind": "album",
+   "note": "eat.md",
+   "target": "eat",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--3865c97a01ad",
+    "ordinal": 1,
+    "captured": "2026-12-15T23:43:46-0500"
+   },
+   "to": {
+    "kind": "version",
+    "id": "2026-12-15_2343--3865c97a01ad",
+    "ordinal": 1,
+    "captured": "2026-12-15T23:43:46-0500"
+   },
+   "changed": false,
+   "engine": "records",
+   "scope": "album",
+   "summary": {
+    "from": 6,
+    "to": 6,
+    "added": 0,
+    "edited": 0,
+    "moved": 0,
+    "removed": 0,
+    "unchanged": 6
+   },
+   "album": {
+    "path": "eat.md",
+    "title": "Nested Album",
+    "state": "unchanged"
+   },
+   "records": [
+    {
+     "state": "unchanged",
+     "path": "eat/r6.md",
+     "title": "What Extra",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r1.md",
+     "title": "What Full",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r2.md",
+     "title": "What Row",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r3.md",
+     "title": "Macros Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r4.md",
+     "title": "Inner Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros",
+      "🧩 Inner"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r5.md",
+     "title": "Box Card",
+     "group": [
+      "✨ Extra",
+      "📦 Box"
+     ]
+    }
+   ]
+  },
+  "contents-track": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "eat.md",
+   "kind": "album",
+   "note": "eat/tracks/section/what.md",
+   "target": "eat/tracks/section/what",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--feaf956380c1",
+    "ordinal": 2,
+    "captured": "2026-12-15T23:43:58-0500",
+    "label": "second cut"
+   },
+   "to": {
+    "kind": "version",
+    "id": "2026-12-15_2343--feaf956380c1",
+    "ordinal": 2,
+    "captured": "2026-12-15T23:43:58-0500",
+    "label": "second cut"
+   },
+   "changed": false,
+   "engine": "records",
+   "scope": "track",
+   "summary": {
+    "from": 6,
+    "to": 6,
+    "added": 0,
+    "edited": 0,
+    "moved": 0,
+    "removed": 0,
+    "unchanged": 6
+   },
+   "album": {
+    "path": "eat.md",
+    "title": "Nested Album",
+    "state": "unchanged"
+   },
+   "records": [
+    {
+     "state": "unchanged",
+     "path": "eat/r7.md",
+     "title": "Ship It",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r6.md",
+     "title": "What Extra",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r1.md",
+     "title": "What Full",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r2.md",
+     "title": "What Row",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r3.md",
+     "title": "Macros Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r4.md",
+     "title": "Inner Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros",
+      "🧩 Inner"
+     ]
+    }
+   ]
+  },
+  "in-album": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "eat.md",
+   "kind": "album",
+   "note": "eat.md",
+   "target": "eat",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--3865c97a01ad",
+    "ordinal": 1,
+    "captured": "2026-12-15T23:43:46-0500"
+   },
+   "to": {
+    "kind": "version",
+    "id": "2026-12-15_2343--feaf956380c1",
+    "ordinal": 2,
+    "captured": "2026-12-15T23:43:58-0500",
+    "label": "second cut"
+   },
+   "changed": true,
+   "engine": "records",
+   "scope": "album",
+   "summary": {
+    "from": 6,
+    "to": 7,
+    "added": 1,
+    "edited": 1,
+    "moved": 0,
+    "removed": 0,
+    "unchanged": 5
+   },
+   "album": {
+    "path": "eat.md",
+    "title": "Nested Album",
+    "state": "unchanged"
+   },
+   "records": [
+    {
+     "state": "added",
+     "path": "eat/r7.md",
+     "title": "Ship It",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r6.md",
+     "title": "What Extra",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "edited",
+     "path": "eat/r1.md",
+     "title": "What Full",
+     "group": [
+      "🧱 What"
+     ],
+     "words": {
+      "inserted": 7,
+      "deleted": 4
+     },
+     "sections": [
+      {
+       "state": "unchanged",
+       "title": "Properties",
+       "words": {
+        "from": 28,
+        "to": 28,
+        "inserted": 0,
+        "deleted": 0,
+        "equal": 28
+       },
+       "from_index": 0,
+       "to_index": 0
+      },
+      {
+       "state": "added",
+       "title": "Opening",
+       "words": {
+        "from": 0,
+        "to": 7,
+        "inserted": 7,
+        "deleted": 0,
+        "equal": 0
+       },
+       "to_index": 1,
+       "runs": [
+        {
+         "tag": "insert",
+         "text": "Every loop closes with one shipped change.\n"
+        }
+       ]
+      },
+      {
+       "state": "deleted",
+       "title": "Opening",
+       "words": {
+        "from": 4,
+        "to": 0,
+        "inserted": 0,
+        "deleted": 4,
+        "equal": 0
+       },
+       "from_index": 1,
+       "runs": [
+        {
+         "tag": "delete",
+         "text": "Every loop ends here.\n"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r2.md",
+     "title": "What Row",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r3.md",
+     "title": "Macros Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r4.md",
+     "title": "Inner Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros",
+      "🧩 Inner"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r5.md",
+     "title": "Box Card",
+     "group": [
+      "✨ Extra",
+      "📦 Box"
+     ]
+    }
+   ]
+  },
+  "since-album": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "eat.md",
+   "kind": "album",
+   "note": "eat.md",
+   "target": "eat",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--feaf956380c1",
+    "ordinal": 2,
+    "captured": "2026-12-15T23:43:58-0500",
+    "label": "second cut"
+   },
+   "to": {
+    "kind": "live"
+   },
+   "changed": true,
+   "engine": "records",
+   "scope": "album",
+   "summary": {
+    "from": 7,
+    "to": 7,
+    "added": 0,
+    "edited": 1,
+    "moved": 0,
+    "removed": 0,
+    "unchanged": 6
+   },
+   "album": {
+    "path": "eat.md",
+    "title": "Nested Album",
+    "state": "unchanged"
+   },
+   "records": [
+    {
+     "state": "edited",
+     "path": "eat/r7.md",
+     "title": "Ship It",
+     "group": [
+      "🧱 What"
+     ],
+     "words": {
+      "inserted": 1,
+      "deleted": 0
+     },
+     "sections": [
+      {
+       "state": "unchanged",
+       "title": "Properties",
+       "words": {
+        "from": 11,
+        "to": 11,
+        "inserted": 0,
+        "deleted": 0,
+        "equal": 11
+       },
+       "from_index": 0,
+       "to_index": 0
+      },
+      {
+       "state": "renamed",
+       "title": "Opening",
+       "from_title": "Opening",
+       "words": {
+        "from": 4,
+        "to": 5,
+        "inserted": 1,
+        "deleted": 0,
+        "equal": 4
+       },
+       "from_index": 1,
+       "to_index": 1,
+       "runs": [
+        {
+         "tag": "equal",
+         "text": "Ship the smallest "
+        },
+        {
+         "tag": "insert",
+         "text": "useful "
+        },
+        {
+         "tag": "equal",
+         "text": "thing.\n"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r6.md",
+     "title": "What Extra",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r1.md",
+     "title": "What Full",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r2.md",
+     "title": "What Row",
+     "group": [
+      "🧱 What"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r3.md",
+     "title": "Macros Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r4.md",
+     "title": "Inner Card",
+     "group": [
+      "🧱 What",
+      "📜 Macros",
+      "🧩 Inner"
+     ]
+    },
+    {
+     "state": "unchanged",
+     "path": "eat/r5.md",
+     "title": "Box Card",
+     "group": [
+      "✨ Extra",
+      "📦 Box"
+     ]
+    }
+   ]
+  },
+  "in-record": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "eat.md",
+   "kind": "album",
+   "note": "eat/r1.md",
+   "target": "eat/r1",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--3865c97a01ad",
+    "ordinal": 1,
+    "captured": "2026-12-15T23:43:46-0500"
+   },
+   "to": {
+    "kind": "version",
+    "id": "2026-12-15_2343--feaf956380c1",
+    "ordinal": 2,
+    "captured": "2026-12-15T23:43:58-0500",
+    "label": "second cut"
+   },
+   "changed": true,
+   "engine": "records",
+   "scope": "record",
+   "summary": {
+    "from": 1,
+    "to": 1,
+    "added": 0,
+    "edited": 1,
+    "moved": 0,
+    "removed": 0,
+    "unchanged": 0
+   },
+   "album": {
+    "path": "eat.md",
+    "title": "Nested Album",
+    "state": "unchanged"
+   },
+   "records": [
+    {
+     "state": "edited",
+     "path": "eat/r1.md",
+     "title": "What Full",
+     "group": [
+      "🧱 What"
+     ],
+     "words": {
+      "inserted": 7,
+      "deleted": 4
+     },
+     "sections": [
+      {
+       "state": "unchanged",
+       "title": "Properties",
+       "words": {
+        "from": 28,
+        "to": 28,
+        "inserted": 0,
+        "deleted": 0,
+        "equal": 28
+       },
+       "from_index": 0,
+       "to_index": 0
+      },
+      {
+       "state": "added",
+       "title": "Opening",
+       "words": {
+        "from": 0,
+        "to": 7,
+        "inserted": 7,
+        "deleted": 0,
+        "equal": 0
+       },
+       "to_index": 1,
+       "runs": [
+        {
+         "tag": "insert",
+         "text": "Every loop closes with one shipped change.\n"
+        }
+       ]
+      },
+      {
+       "state": "deleted",
+       "title": "Opening",
+       "words": {
+        "from": 4,
+        "to": 0,
+        "inserted": 0,
+        "deleted": 4,
+        "equal": 0
+       },
+       "from_index": 1,
+       "runs": [
+        {
+         "tag": "delete",
+         "text": "Every loop ends here.\n"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "in-project": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "work/ship.md",
+   "kind": "project",
+   "note": "work/ship.md",
+   "target": "work/ship",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--790d85a6f70a",
+    "ordinal": 1,
+    "captured": "2026-12-15T23:43:46-0500"
+   },
+   "to": {
+    "kind": "version",
+    "id": "2026-12-15_2343--9a6341291296",
+    "ordinal": 2,
+    "captured": "2026-12-15T23:43:58-0500",
+    "label": "second cut"
+   },
+   "changed": true,
+   "engine": "text",
+   "label": "Text diff · archived tasks appear as removed",
+   "lines": {
+    "from": 9,
+    "to": 9,
+    "inserted": 2,
+    "deleted": 2
+   },
+   "hunks": [
+    {
+     "from_start": 4,
+     "from_count": 6,
+     "to_start": 4,
+     "to_count": 6,
+     "lines": [
+      {
+       "tag": "equal",
+       "text": "---"
+      },
+      {
+       "tag": "equal",
+       "text": "# Ship"
+      },
+      {
+       "tag": "equal",
+       "text": ""
+      },
+      {
+       "tag": "delete",
+       "text": "- [ ] write the post"
+      },
+      {
+       "tag": "insert",
+       "text": "- [x] write the post"
+      },
+      {
+       "tag": "equal",
+       "text": "- [ ] cut the release"
+      },
+      {
+       "tag": "delete",
+       "text": "- [x] draft the outline"
+      },
+      {
+       "tag": "insert",
+       "text": "- [ ] announce it"
+      }
+     ]
+    }
+   ]
+  },
+  "in-note": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "notes/host.md",
+   "kind": "note",
+   "note": "notes/host.md",
+   "target": "notes/host",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--f44490c6bbb3",
+    "ordinal": 1,
+    "captured": "2026-12-15T23:43:46-0500"
+   },
+   "to": {
+    "kind": "version",
+    "id": "2026-12-15_2343--6d2731821173",
+    "ordinal": 2,
+    "captured": "2026-12-15T23:43:58-0500",
+    "label": "second cut"
+   },
+   "changed": true,
+   "engine": "words",
+   "sections": [
+    {
+     "state": "changed",
+     "title": "Properties",
+     "words": {
+      "from": 2,
+      "to": 2,
+      "inserted": 1,
+      "deleted": 1,
+      "equal": 1
+     },
+     "from_index": 0,
+     "to_index": 0,
+     "runs": [
+      {
+       "tag": "equal",
+       "text": "status: "
+      },
+      {
+       "tag": "delete",
+       "text": "draft"
+      },
+      {
+       "tag": "insert",
+       "text": "ready"
+      },
+      {
+       "tag": "equal",
+       "text": "\n"
+      }
+     ]
+    },
+    {
+     "state": "changed",
+     "title": "Host",
+     "words": {
+      "from": 13,
+      "to": 15,
+      "inserted": 3,
+      "deleted": 1,
+      "equal": 17
+     },
+     "from_index": 1,
+     "to_index": 1,
+     "runs": [
+      {
+       "tag": "equal",
+       "text": "Host\n\nOne two "
+      },
+      {
+       "tag": "delete",
+       "text": "three."
+      },
+      {
+       "tag": "insert",
+       "text": "four, and five."
+      },
+      {
+       "tag": "equal",
+       "text": "\n\n- [ ] a task\n\n```dataview\nLIST FROM \"notes\"\n```\n\n![[part]]\n\nSee [[ship|the ship]].\n"
+      }
+     ]
+    }
+   ],
+   "unchanged": [],
+   "files": [
+    {
+     "path": "part.md",
+     "role": "embed",
+     "state": "unchanged"
+    }
+   ]
+  },
+  "since-note-stdin": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "subject": "notes/host.md",
+   "kind": "note",
+   "note": "notes/host.md",
+   "target": "notes/host",
+   "from": {
+    "kind": "version",
+    "id": "2026-12-15_2343--f44490c6bbb3",
+    "ordinal": 1,
+    "captured": "2026-12-15T23:43:46-0500"
+   },
+   "to": {
+    "kind": "stdin"
+   },
+   "changed": true,
+   "engine": "words",
+   "sections": [
+    {
+     "state": "changed",
+     "title": "Properties",
+     "words": {
+      "from": 2,
+      "to": 2,
+      "inserted": 1,
+      "deleted": 1,
+      "equal": 1
+     },
+     "from_index": 0,
+     "to_index": 0,
+     "runs": [
+      {
+       "tag": "equal",
+       "text": "status: "
+      },
+      {
+       "tag": "delete",
+       "text": "draft"
+      },
+      {
+       "tag": "insert",
+       "text": "ready"
+      },
+      {
+       "tag": "equal",
+       "text": "\n"
+      }
+     ]
+    },
+    {
+     "state": "changed",
+     "title": "Host",
+     "words": {
+      "from": 13,
+      "to": 15,
+      "inserted": 3,
+      "deleted": 1,
+      "equal": 17
+     },
+     "from_index": 1,
+     "to_index": 1,
+     "runs": [
+      {
+       "tag": "equal",
+       "text": "Host\n\nOne two "
+      },
+      {
+       "tag": "delete",
+       "text": "three."
+      },
+      {
+       "tag": "insert",
+       "text": "four, and five."
+      },
+      {
+       "tag": "equal",
+       "text": "\n\n- [ ] a task\n\n```dataview\nLIST FROM \"notes\"\n```\n\n![[part]]\n\nSee [[ship|the ship]].\n"
+      }
+     ]
+    }
+   ],
+   "unchanged": [],
+   "files": [
+    {
+     "path": "part.md",
+     "role": "embed",
+     "state": "unchanged"
+    }
+   ]
+  },
+  "refused-stdin": {
+   "schema_version": 1,
+   "command": "snapshots.diff",
+   "capabilities": [
+    "snapshots_v1",
+    "snapshot_write_v1",
+    "snapshot_diff_v1"
+   ],
+   "error": {
+    "code": "stdin-unsupported",
+    "message": "--stdin compares one note's text, and eat.md is an album whose versions keep every record; save the record and compare without --stdin"
+   }
+  }
+ },
+ "shows": {
+  "show-r1": "---\ntype: [[record]]\ntitle: \"What Full\"\nparent: [[eat]]\nsection: what\nstatus: seed\nclaim: What full claim is long enough to count as featured prose for the nested print fixture.\n---\nEvery loop ends here.\n",
+  "show-record": "---\ntype: [[record]]\ntitle: \"What Full\"\nparent: [[eat]]\nsection: what\nstatus: seed\nclaim: What full claim is long enough to count as featured prose for the nested print fixture.\n---\nEvery loop ends here.\n",
+  "show-project": "---\ntype: [[project]]\nparent: [[Area]]\n---\n# Ship\n\n- [ ] write the post\n- [ ] cut the release\n- [x] draft the outline\n"
+ },
+ "errors": {
+  "show-missing": "bob snapshots: \"v9\" is not a kept version of eat.md; run `bob snapshots list eat`\n"
+ }
+}

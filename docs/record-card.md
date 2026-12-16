@@ -171,7 +171,8 @@ no bodies. Below 28rem of cabinet width the snippet and group chip shed first.
 
 Links is the record's first numbered extra: rung `1`, keycap `-1`, above
 Properties (`-0`). A printed record also shows the album's
-[Snapshots](cabinets.md) history filtered to its own prints, on top at `-2`. With Links mounted the details fold is not a ladder rung;
+[Snapshots](cabinets.md) history filtered to its own prints, on top at `-2`; a
+row opens the record's kept text. With Links mounted the details fold is not a ladder rung;
 without Links the details-only ladder and foot remain. The threshold counts
 displayed neighbours (one row each): `cabinets.record.links`
 `{ open_up_to: N }` opens the cabinet on first paint when that count is 1

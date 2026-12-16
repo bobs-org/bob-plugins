@@ -103,7 +103,8 @@ Preview Vim normal mode, `-` arms the cabinet pick; `--` or `-1` opens Schema.
 Once the album has saved versions or old reading copies, a
 [Snapshots](cabinets.md) cabinet joins on top at `-2` with the whole album
 family's history: one version keeps the album note and every record, and each
-row names the pages it printed.
+row names the pages it printed. A row opens that version's sheet on its
+**Contents**, the kept record titles under their groups.
 **Pick card cabinet** also works in Reading and outside Vim. With a valid
 `walk_by`, the Schema header ends with `· walks by Section` (the field's
 label), whose tooltip reads `Record walk: grouped by Section, then title`;

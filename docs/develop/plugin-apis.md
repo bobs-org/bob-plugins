@@ -169,6 +169,7 @@ them while painting:
 | `albumFor(path)` | The album note a keep of this note belongs to, or `""`. |
 | `busy(path)`, `printing(path)` | Whether a write is running or queued for the note's subject, and the version ids whose reading copies are printing now. |
 | `subscribe(fn)` | Calls `fn(state, reason)` when the list changes (`report`) or a print starts or stops (`printing`). Returns an unsubscribe function. |
+| `canCompare()` | `true` when the cached list's capabilities include `snapshot_diff_v1`. |
 
 A subject has `subject`, `route`, `kind`, `created`, `versions` (oldest first,
 each with `id`, `ordinal`, `captured`, `label`, `mode`, `text`, `store`,
@@ -192,6 +193,15 @@ for the reading copy. A lost answer after bob announced the version keeps
 | `preview(note, options)` | `bob snapshots keep NOTE -f json`: what a keep would do now. It doesn't wait for a running keep. |
 | `refresh(reason)` | Reads the list now, after any read already running, and resolves with the state. |
 | `prose.preview`, `prose.write` | Bob Prose's `bob prose snapshot` preview and write, with its contract unchanged. Bob Prose passes its bob path, plan refresh, and repaint. |
+
+Two readers run bob for an open version sheet only, never while a card
+paints. They read kept bytes, write nothing, and resolve `{ ok, text }` or
+`{ ok, report }`, else `{ ok: false, code, message }` with bob's refusal line:
+
+| Member | Runs |
+| --- | --- |
+| `show(note, versionId, { file })` | `bob snapshots show NOTE VERSION`, with `-F PATH` for one kept file such as an album record; resolves the exact kept text. |
+| `diff(note, { from, to, stdin })` | `bob snapshots diff NOTE [FROM] [TO] -f json`, after checking `canCompare()`; resolves the `snapshot_diff_v1` report. Without `to` it compares the live note; `stdin` passes an unsaved single-file buffer with `-s`. |
 
 Before a single-note keep or preview, the service saves the note's open editor
 and reads the file back; a write passes its SHA-256 in `-e`. Before an

@@ -144269,6 +144269,11 @@ function refNoteCardBuildEl(doc, model, options = {}) {
     details.setAttribute("id", bodyId);
     if (options.collapsed === true) details.setAttribute("hidden", "");
     card.appendChild(details);
+    // A reading copy's kept-version line stays visible on a compact card.
+    if (options.printedFrom && typeof refNoteCardPrintedFromEl === "function") {
+      const strip = refNoteCardPrintedFromEl(doc, options.printedFrom, options);
+      if (strip) card.appendChild(strip);
+    }
     try { options.appendFoot?.(card, model, doc); } catch (_) {}
     return card;
   } catch (_) {
@@ -144493,6 +144498,7 @@ class BobLedgerToolsRefNoteCardMixin {
     try { propertyCardFrontmatterCoordinatorBind?.(this, REF_NOTE_CARD_HOST_KIND); } catch (_) {}
     try { this.refNoteCardFoldUnregister = this.refNoteCardRegisterFold(); } catch (_) { this.refNoteCardFoldUnregister = null; }
     try { this.refNoteCardFootBind?.(); } catch (_) {}
+    try { this.refNoteCardPrintedFromBind?.(); } catch (_) {}
     this.refNoteCardRegisterTitleKey();
     try { this.refNoteCardRegisterVisibleBodyNavigation?.(); } catch (_) {}
     try {
@@ -144517,6 +144523,7 @@ class BobLedgerToolsRefNoteCardMixin {
     this.refNoteCardFoldUnregister = null;
     try { this.refNoteCardFootUnbind?.(); } catch (_) {}
     try { this.refNoteCardReadoutsUnbind?.(); } catch (_) {}
+    try { this.refNoteCardPrintedFromUnbind?.(); } catch (_) {}
     this.refNoteCardUnregisterTitleKey();
   }
 
@@ -144582,6 +144589,8 @@ class BobLedgerToolsRefNoteCardMixin {
       onLink: (target, event) => { void this.homeCardOpenPath?.(target, path, event); },
       onOpenPdf: (target) => { void this.refNoteCardOpenPdf(path, target); },
       onListen: (target) => { void this.refNoteCardOpenVaultPath(path, target); },
+      printedFrom: this.refNoteCardPrintedFrom?.(path) || null,
+      onOpenPrintedFrom: () => { this.refNoteCardOpenPrintedFrom?.(path); },
     };
   }
 
@@ -144605,6 +144614,7 @@ class BobLedgerToolsRefNoteCardMixin {
         options?.pdfMode || "",
         typeof this.openPropertyEditor === "function",
         readoutDigest,
+        typeof refNoteCardPrintedFromDigest === "function" ? refNoteCardPrintedFromDigest(options?.printedFrom) : "",
       ]);
     } catch (_) { return ""; }
   }
@@ -146002,6 +146012,177 @@ class BobLedgerToolsRefNoteCardReadoutsMixin {
     } catch (_) {
       return false;
     }
+  }
+}
+// ---- src/249ua-plugin-ref-note-card-printed-from.js ----
+// Ref Card "Printed from" strip. On a reading copy whose subject has kept
+// history, one line from the SnapshotService's cached `bob snapshots list`:
+// `PRINTED FROM v6 · Dec 13 · 2 newer versions · Changes since`. Changes
+// since opens that version's sheet on its comparison with the live note, so
+// one key answers "has this passage changed since I annotated it?". Painting
+// reads only the cache: it never starts bob, and with no history it shows
+// nothing.
+function refNoteCardPrintedFromDay(captured) {
+  const date = typeof cabinetSnapshotsDate === "function" ? cabinetSnapshotsDate(captured) : null;
+  if (!date) return "";
+  try {
+    return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
+  } catch (_) {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+// Where the page this copy printed stands now: unchanged since this version
+// (a track that an unrelated record edit didn't touch), newer versions
+// kept since, or live edits not yet kept.
+function refNoteCardPrintedFromStanding(subject, version, route) {
+  const versions = Array.isArray(subject?.versions) ? subject.versions : [];
+  const newer = versions.filter((item) => item.ordinal > version.ordinal).length;
+  const live = subject?.live || null;
+  const state = live?.targets?.[route] || null;
+  const since = state?.unchangedSince ? versions.find((item) => item.id === state.unchangedSince) : null;
+  if (state?.changed === false && since && since.ordinal <= version.ordinal) return "unchanged since";
+  if (newer > 0) return `${newer} newer ${newer === 1 ? "version" : "versions"}`;
+  if (state?.changed === true || (!state && live?.changed === true)) return "edited since";
+  return "";
+}
+
+// The history a strip's sheet steps through: the subject's, filtered to an
+// album page's own prints, in cabinetSnapshotsSubjectData's shape.
+function refNoteCardPrintedFromData(subject, reading) {
+  const target = subject.kind === "album" && reading?.target && reading.target !== subject.route ? reading.target : "";
+  const versions = target
+    ? subject.versions.filter((version) => version.readings.some((item) => item.target === target))
+    : subject.versions;
+  return Object.freeze({
+    source: "service",
+    path: target ? `${target}.md` : subject.subject,
+    subject,
+    kind: subject.kind,
+    target,
+    versions: Object.freeze([...versions]),
+    live: subject.live || null,
+  });
+}
+
+// The strip for one reference note, or null. Reads the service cache only.
+function refNoteCardPrintedFromModel(plugin, path) {
+  try {
+    const key = typeof refNoteCardPath === "function" ? refNoteCardPath(path) : String(path || "");
+    if (!key || typeof plugin?.snapshotServiceReading !== "function") return null;
+    const hit = plugin.snapshotServiceReading(key);
+    const subject = hit?.subject;
+    const version = hit?.version;
+    if (!subject || !version || !Number.isInteger(version.ordinal)) return null;
+    const reading = hit.reading || null;
+    const route = subject.kind === "album" && reading?.target ? reading.target : subject.route;
+    const details = [refNoteCardPrintedFromDay(version.captured)];
+    if (version.text === "not_kept") details.push("text not kept");
+    else if (version.text === "damaged") details.push("damaged");
+    else details.push(refNoteCardPrintedFromStanding(subject, version, route));
+    const compare = version.text === "kept" && typeof snapshotVersionSheetAvailable === "function"
+      && snapshotVersionSheetAvailable(plugin) && plugin.snapshotServiceCanCompare?.() === true;
+    return Object.freeze({
+      versionId: version.id,
+      ordinal: version.ordinal,
+      subject: subject.subject,
+      route,
+      details: Object.freeze(details.filter(Boolean)),
+      compare,
+      tooltip: `Printed from v${version.ordinal} of ${subject.subject}, kept ${typeof cabinetSnapshotsDateLabel === "function" ? cabinetSnapshotsDateLabel(version.captured) : version.captured}`,
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+function refNoteCardPrintedFromDigest(model) {
+  if (!model) return "";
+  try {
+    return JSON.stringify([model.versionId, model.ordinal, model.subject, model.details, model.compare]);
+  } catch (_) {
+    return "printed-from";
+  }
+}
+
+// The strip's text: `PRINTED FROM v6 · Dec 13 · 2 newer versions`.
+function refNoteCardPrintedFromText(model) {
+  return [`PRINTED FROM v${model.ordinal}`, ...model.details].join(" · ");
+}
+
+function refNoteCardPrintedFromEl(doc, model, options = {}) {
+  try {
+    if (!doc || !model) return null;
+    const strip = doc.createElement("div");
+    strip.setAttribute("class", "bob-ref-card-printed-from");
+    strip.setAttribute("data-ref-printed-from", model.versionId);
+    strip.setAttribute("title", model.tooltip);
+    const kicker = doc.createElement("span");
+    kicker.setAttribute("class", "bob-ref-card-printed-from-kicker");
+    kicker.appendChild(doc.createTextNode("PRINTED FROM"));
+    strip.appendChild(kicker);
+    strip.appendChild(doc.createTextNode(" "));
+    const version = doc.createElement("span");
+    version.setAttribute("class", "bob-ref-card-printed-from-version");
+    version.appendChild(doc.createTextNode(`v${model.ordinal}`));
+    strip.appendChild(version);
+    if (model.details.length) strip.appendChild(doc.createTextNode(` · ${model.details.join(" · ")}`));
+    if (model.compare) {
+      strip.appendChild(doc.createTextNode(" · "));
+      const button = doc.createElement("button");
+      button.setAttribute("type", "button");
+      button.setAttribute("class", "bob-ref-card-printed-from-changes");
+      button.setAttribute("aria-label", `Changes since v${model.ordinal}: compare it with the live note`);
+      button.appendChild(doc.createTextNode("Changes since"));
+      button.addEventListener?.("click", (event) => {
+        try { event?.preventDefault?.(); } catch (_) {}
+        try { options.onOpenPrintedFrom?.(event); } catch (_) {}
+      });
+      strip.appendChild(button);
+    }
+    return strip;
+  } catch (_) {
+    return null;
+  }
+}
+
+class BobLedgerToolsRefNoteCardPrintedFromMixin {
+  refNoteCardPrintedFrom(path) {
+    return refNoteCardPrintedFromModel(this, path);
+  }
+
+  // Opens the version this copy printed from, on Changes since. Reads the
+  // cache again, so a strip painted before a refresh opens current history.
+  refNoteCardOpenPrintedFrom(path) {
+    try {
+      const hit = this.snapshotServiceReading?.(refNoteCardPath(path));
+      if (!hit?.subject || !hit.version || hit.version.text !== "kept") return false;
+      const data = refNoteCardPrintedFromData(hit.subject, hit.reading);
+      return snapshotVersionOpen(this, data, hit.version, { view: "since" });
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // A new list can move a strip (a newer version, a live edit); the cards'
+  // signatures keep every unmoved card as it is.
+  refNoteCardPrintedFromBind() {
+    if (typeof this.refNoteCardPrintedFromRelease === "function") return false;
+    try {
+      if (typeof this.snapshotServiceSubscribe !== "function") return false;
+      this.refNoteCardPrintedFromRelease = this.snapshotServiceSubscribe((_state, reason) => {
+        if (reason === "report") this.scheduleRefNoteCardRefresh?.();
+      });
+      return true;
+    } catch (_) {
+      this.refNoteCardPrintedFromRelease = null;
+      return false;
+    }
+  }
+
+  refNoteCardPrintedFromUnbind() {
+    try { this.refNoteCardPrintedFromRelease?.(); } catch (_) {}
+    this.refNoteCardPrintedFromRelease = null;
   }
 }
 // ---- src/249v-plugin-ref-note-card-editor-routing.js ----
@@ -165112,8 +165293,8 @@ class BobLedgerToolsSnapshotServiceMixin {
   }
 
   // `api.snapshots`, namespace v1. Every reader is synchronous, never throws,
-  // and never starts bob; `refresh`, `keep`, `retry`, `preview`, and the prose
-  // writers do.
+  // and never starts bob; `refresh`, `keep`, `retry`, `preview`, `show`,
+  // `diff`, and the prose writers do.
   snapshotServiceApi() {
     const plugin = this;
     const safe = (read, fallback) => (...args) => {
@@ -165138,6 +165319,10 @@ class BobLedgerToolsSnapshotServiceMixin {
       keep: (note, options) => plugin.snapshotServiceKeep(note, options || {}),
       retry: (note, versionId, options) => plugin.snapshotServiceRetry(note, versionId, options || {}),
       preview: (note, options) => plugin.snapshotServicePreview(note, options || {}),
+      // Version-sheet reads: kept bytes and `snapshot_diff_v1`, on demand.
+      canCompare: safe(() => plugin.snapshotServiceCanCompare(), false),
+      show: (note, versionId, options) => plugin.snapshotServiceShow(note, versionId, options || {}),
+      diff: (note, options) => plugin.snapshotServiceDiff(note, options || {}),
       // Bob Prose's `api.prose.snapshot*` run here, on `bob prose snapshot`,
       // with its own bob path and its plan refresh.
       prose: Object.freeze({
@@ -165157,6 +165342,9 @@ class BobLedgerToolsSnapshotServiceMixin {
 function snapshotServiceSpawnCapture(binary, args, vaultPath, options = {}) {
   const timeoutMs = Number.isFinite(options.timeout) && options.timeout > 0 ? options.timeout : SNAPSHOT_SERVICE_WRITE_TIMEOUT_MS;
   let onKept = typeof options.onKept === "function" ? options.onKept : null;
+  // Sheet reads (241tnd) bring their own decoder and stdin.
+  const decode = typeof options.decode === "function" ? options.decode : null;
+  const input = typeof options.input === "string" ? options.input : "";
   return new Promise((resolve) => {
     let childProcess = options.childProcess || null;
     if (!childProcess) {
@@ -165223,6 +165411,10 @@ function snapshotServiceSpawnCapture(binary, args, vaultPath, options = {}) {
     child.on("close", (exitCode) => {
       if (settled) return;
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      if (decode) {
+        finish(decode(stdout, { exitCode, stderr }));
+        return;
+      }
       const kept = snapshotServiceKeptFromStderr(stderr);
       const decoded = snapshotServiceDecodeCliJson(stdout, { exitCode, stderr });
       if (!decoded.ok) {
@@ -165232,7 +165424,7 @@ function snapshotServiceSpawnCapture(binary, args, vaultPath, options = {}) {
       finish({ ok: true, json: decoded.json, exitCode, stderr, kept });
     });
     try {
-      if (child.stdin && typeof child.stdin.end === "function") child.stdin.end("");
+      if (child.stdin && typeof child.stdin.end === "function") child.stdin.end(input);
     } catch (error) {
       finish({ ok: false, code: "stdin-error", message: String((error && error.message) || error) });
     }
@@ -165633,6 +165825,142 @@ class BobLedgerToolsSnapshotWritesMixin {
       this.snapshotServiceInvalidate?.("prose-keep");
       return result;
     });
+  }
+}
+// ---- src/241tnd-plugin-snapshot-service-reads.js ----
+// Shared SnapshotService, sheet reads. `bob snapshots show` prints one kept
+// file's verified bytes and `bob snapshots diff -f json` compares two texts of
+// a subject. Only an open version sheet asks (when it opens, steps, changes
+// view, or expands a record); no paint ever does. Both read kept bytes and
+// write nothing. `snapshot_diff_v1` gates every comparison.
+const SNAPSHOT_SERVICE_DIFF_CAPABILITY = "snapshot_diff_v1";
+const SNAPSHOT_SERVICE_READ_TIMEOUT_MS = 30000;
+const SNAPSHOT_SERVICE_DIFF_ENGINES = Object.freeze(["prose", "words", "text", "records"]);
+
+function snapshotServiceShowArgs(notePath, versionId, options = {}) {
+  const args = ["snapshots", "show", notePath, versionId];
+  const file = snapshotServicePath(options.file);
+  if (file) args.push("-F", file);
+  return args;
+}
+
+// FROM defaults to bob's `latest`; no TO compares with the live note, and
+// `stdin` (a single-file subject's unsaved buffer) stands in for it.
+function snapshotServiceDiffArgs(notePath, options = {}) {
+  const args = ["snapshots", "diff", notePath];
+  const from = typeof options.from === "string" ? options.from.trim() : "";
+  const to = typeof options.to === "string" ? options.to.trim() : "";
+  if (from) args.push(from);
+  if (to) args.push(to);
+  if (!to && typeof options.stdin === "string") args.push("-s");
+  args.push("-f", "json");
+  return args;
+}
+
+// bob's refusal line, without its `bob snapshots show:` prefix.
+function snapshotServiceStderrMessage(stderr, fallback) {
+  const line = String(stderr || "").split(/\r?\n/).map((part) => part.trim())
+    .find((part) => part && !part.startsWith("{")) || "";
+  return line.replace(/^bob snapshots(?: [a-z]+)?:\s*/i, "") || fallback;
+}
+
+function snapshotServiceDecodeShow(stdout, outcome = {}) {
+  if (outcome.exitCode === 0) return { ok: true, text: String(stdout ?? "") };
+  return {
+    ok: false,
+    code: outcome.exitCode === 2 ? "refused" : "show-failed",
+    message: snapshotServiceStderrMessage(outcome.stderr, "bob could not read this kept version."),
+  };
+}
+
+// The `snapshot_diff_v1` envelope, checked; the sheet decodes each engine.
+function snapshotServiceDecodeDiff(stdout, outcome = {}) {
+  let value = null;
+  try {
+    value = JSON.parse(String(stdout || ""));
+  } catch (_) {
+    return {
+      ok: false,
+      code: "bad-json",
+      message: snapshotServiceStderrMessage(outcome.stderr, "bob returned a comparison that is not JSON."),
+    };
+  }
+  if (!snapshotServiceObject(value) || value.command !== "snapshots.diff" || value.schema_version !== 1) {
+    return { ok: false, code: "schema-mismatch", message: "bob returned an unsupported comparison." };
+  }
+  if (snapshotServiceObject(value.error)) {
+    return {
+      ok: false,
+      code: typeof value.error.code === "string" && value.error.code ? value.error.code : "refused",
+      message: typeof value.error.message === "string" && value.error.message
+        ? value.error.message : "bob could not compare these versions.",
+    };
+  }
+  if (!Array.isArray(value.capabilities) || !value.capabilities.includes(SNAPSHOT_SERVICE_DIFF_CAPABILITY)) {
+    return { ok: false, code: "capability-missing", message: "Comparing versions needs a bob that reports snapshot_diff_v1." };
+  }
+  if (!SNAPSHOT_SERVICE_DIFF_ENGINES.includes(value.engine)) {
+    return { ok: false, code: "bad-shape", message: "bob returned a comparison this plugin can't read." };
+  }
+  return { ok: true, report: value };
+}
+
+class BobLedgerToolsSnapshotReadsMixin {
+  // True when the cached list says this bob can compare versions. Never spawns.
+  snapshotServiceCanCompare() {
+    try {
+      const capabilities = this.snapshotServiceReadable?.()?.capabilities;
+      return Array.isArray(capabilities) && capabilities.includes(SNAPSHOT_SERVICE_DIFF_CAPABILITY);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async snapshotServiceReadGate() {
+    const refused = typeof this.snapshotServiceGate === "function"
+      ? await this.snapshotServiceGate()
+      : { code: "unavailable", message: "Snapshots need Bob Ledger Tools." };
+    return refused ? { ok: false, code: refused.code || "unavailable", message: refused.message || "Snapshots are unavailable." } : null;
+  }
+
+  // One kept file's exact text: NOTE's page (or the subject note), or the
+  // kept file `file` names, such as an album record.
+  async snapshotServiceShow(note, versionId, options = {}) {
+    const notePath = snapshotServiceNotePath(note);
+    const id = typeof versionId === "string" ? versionId.trim() : "";
+    if (!notePath || !id) return { ok: false, code: "bad-request", message: "A note and a kept version are required." };
+    const refused = await this.snapshotServiceReadGate();
+    if (refused) return refused;
+    return snapshotServiceSpawnCapture(
+      this.snapshotServiceBob(options), snapshotServiceShowArgs(notePath, id, options), this.snapshotServiceVaultPath(),
+      { timeout: SNAPSHOT_SERVICE_READ_TIMEOUT_MS, childProcess: options.childProcess, decode: snapshotServiceDecodeShow },
+    );
+  }
+
+  // `snapshot_diff_v1` for NOTE: `from` and `to` name kept versions; with no
+  // `to`, the live note (or `stdin`, an unsaved buffer) is compared.
+  async snapshotServiceDiff(note, options = {}) {
+    const notePath = snapshotServiceNotePath(note);
+    if (!notePath) return { ok: false, code: "bad-request", message: "A note is required." };
+    const hasStdin = typeof options.stdin === "string";
+    const to = typeof options.to === "string" ? options.to.trim() : "";
+    if (hasStdin && to) {
+      return { ok: false, code: "bad-request", message: "A live buffer cannot be compared with a second kept version." };
+    }
+    const refused = await this.snapshotServiceReadGate();
+    if (refused) return refused;
+    if (!this.snapshotServiceCanCompare()) {
+      return { ok: false, code: "unsupported", message: "Comparing versions needs a newer bob." };
+    }
+    return snapshotServiceSpawnCapture(
+      this.snapshotServiceBob(options), snapshotServiceDiffArgs(notePath, options), this.snapshotServiceVaultPath(),
+      {
+        timeout: SNAPSHOT_SERVICE_READ_TIMEOUT_MS,
+        childProcess: options.childProcess,
+        input: hasStdin ? options.stdin : "",
+        decode: snapshotServiceDecodeDiff,
+      },
+    );
   }
 }
 // ---- src/241to-plugin-cabinet-snapshots-model.js ----
@@ -166546,8 +166874,9 @@ class BobLedgerToolsCabinetSnapshotsMixin {
 // ---- src/241tpa-plugin-cabinet-snapshots-subject-rows.js ----
 // Snapshots cabinet rows for every eligible card but Prose. Same row shape
 // and classes as the Prose rows; the measure is the kind's own, and a row
-// carries one chip per printed page. Until a version sheet exists for these
-// kinds, a row opens its reading copy.
+// carries one chip per printed page. A kept row opens the version sheet
+// (241tqb); a `text not kept` row, or a bob that can't show kept text,
+// opens its reading copy.
 function cabinetSnapshotsNotice(message, timeout) {
   try {
     if (typeof Notice === "function") new Notice(String(message), timeout);
@@ -166582,7 +166911,12 @@ function cabinetSnapshotsSubjectRowReading(plugin, data, version) {
   return "";
 }
 
+function cabinetSnapshotsSubjectOpensSheet(plugin, version) {
+  return version?.text !== "not_kept" && snapshotVersionSheetAvailable(plugin);
+}
+
 function cabinetSnapshotsSubjectOpenRow(plugin, data, version, event = null) {
+  if (cabinetSnapshotsSubjectOpensSheet(plugin, version) && snapshotVersionOpen(plugin, data, version)) return true;
   const path = cabinetSnapshotsSubjectRowReading(plugin, data, version);
   if (path) return cabinetSnapshotsOpenReference(plugin, path, data.path, event);
   cabinetSnapshotsNotice(`v${version.ordinal} has no reading copy on this host yet.`);
@@ -166649,7 +166983,7 @@ function cabinetSnapshotsBuildSubjectRow(plugin, data, version, doc, list) {
   const main = cabinetSnapshotsAppendText(doc, row, "button", "bob-prose-snapshot-row-main", "");
   main.type = "button";
   main.setAttribute("data-snapshot-id", version.id);
-  main.setAttribute("aria-label", `Open reading copy for ${label}`);
+  main.setAttribute("aria-label", `${cabinetSnapshotsSubjectOpensSheet(plugin, version) ? "Open" : "Open reading copy for"} ${label}`);
   main.title = version.label || label;
   cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-version", `v${version.ordinal}`);
   cabinetSnapshotsAppendText(doc, main, "span", "bob-prose-snapshot-row-date", cabinetSnapshotsDateLabel(version.captured));
@@ -166924,26 +167258,21 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
     return false;
   }
 
-  snapshotPaint() {
-    const host = this.contentEl;
-    const doc = host?.ownerDocument;
-    if (!host || !doc) return false;
-    host.empty?.();
-    while (!host.empty && host.firstChild) host.removeChild(host.firstChild);
-    const version = this.snapshotCurrentVersion();
-    if (!version) return false;
-    const shell = cabinetSnapshotsSheetEl(doc, "section", "bob-prose-snapshot-sheet-content");
-    const header = cabinetSnapshotsSheetEl(doc, "header", "bob-prose-snapshot-sheet-header");
-    const identity = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-identity");
-    const title = cabinetSnapshotsSheetEl(doc, "h2", "bob-prose-snapshot-sheet-title", `v${version.ordinal}`);
-    identity.appendChild(title);
+  // Header and view hooks. A note sheet (241tqb) overrides them; a prose
+  // version reads as its words and its one reading copy.
+  snapshotHeaderKicker() {
+    return null;
+  }
+
+  snapshotHeaderMeta(doc, version) {
     const metadata = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-meta");
     metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", cabinetSnapshotsDateLabel(version.captured)));
     metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", cabinetSnapshotsWordCount(version.words)));
     if (version.label) metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-label", version.label));
-    identity.appendChild(metadata);
-    header.appendChild(identity);
+    return metadata;
+  }
 
+  snapshotHeaderChips(doc, header, version) {
     const referencePath = cabinetSnapshotsReferencePath(version);
     const badge = cabinetSnapshotsChip(this.snapshotPlugin, version, this.snapshotPath);
     const chip = cabinetSnapshotsSheetEl(doc, referencePath ? "button" : "span", "bob-prose-snapshot-sheet-chip", badge.label);
@@ -166958,18 +167287,41 @@ class ProseSnapshotVersionModal extends cabinetSnapshotsModalBase() {
       });
     }
     header.appendChild(chip);
+  }
+
+  snapshotViewSpecs() {
+    return [
+      ["full", "Full text", "Full text (Tab)"],
+      ["since", "Changes since", "Changes since this version (Tab)"],
+      ["in", "Changes in", "Changes in this version (Tab)"],
+    ];
+  }
+
+  snapshotPaint() {
+    const host = this.contentEl;
+    const doc = host?.ownerDocument;
+    if (!host || !doc) return false;
+    host.empty?.();
+    while (!host.empty && host.firstChild) host.removeChild(host.firstChild);
+    const version = this.snapshotCurrentVersion();
+    if (!version) return false;
+    const shell = cabinetSnapshotsSheetEl(doc, "section", "bob-prose-snapshot-sheet-content");
+    const header = cabinetSnapshotsSheetEl(doc, "header", "bob-prose-snapshot-sheet-header");
+    const identity = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-identity");
+    const kicker = this.snapshotHeaderKicker(doc, version);
+    if (kicker) identity.appendChild(kicker);
+    const title = cabinetSnapshotsSheetEl(doc, "h2", "bob-prose-snapshot-sheet-title", `v${version.ordinal}`);
+    identity.appendChild(title);
+    identity.appendChild(this.snapshotHeaderMeta(doc, version));
+    header.appendChild(identity);
+    this.snapshotHeaderChips(doc, header, version);
     shell.appendChild(header);
 
     const controls = cabinetSnapshotsSheetEl(doc, "nav", "bob-prose-snapshot-sheet-controls");
     controls.setAttribute("aria-label", "Version controls");
     this.snapshotViewButtons = {};
     const views = this.snapshotAvailableViews();
-    const viewSpecs = [
-      ["full", "Full text", "Full text (Tab)"],
-      ["since", "Changes since", "Changes since this version (Tab)"],
-      ["in", "Changes in", "Changes in this version (Tab)"],
-    ];
-    for (const [name, label, aria] of viewSpecs) {
+    for (const [name, label, aria] of this.snapshotViewSpecs()) {
       const button = cabinetSnapshotsSheetEl(doc, "button", "bob-prose-snapshot-view", label);
       button.type = "button";
       button.setAttribute("data-snapshot-view", name);
@@ -167230,6 +167582,634 @@ function cabinetSnapshotsOpenVersion(plugin, path, data, version) {
     return false;
   }
 }
+// ---- src/241tqa-plugin-snapshot-inert-markdown.js ----
+// Inert Markdown for kept bytes. A kept version is a record, not a live note,
+// so the version sheet never hands it to Obsidian's renderer: this builds the
+// page from text nodes alone. No Dataview query runs (a query shows as its
+// code), a task is a glyph with no checkbox to toggle, an embed is a labelled
+// placeholder rather than the live note, and a link shows its text exactly as
+// written: nothing resolves, navigates, or rewrites it.
+const SNAPSHOT_INERT_TASKS = Object.freeze({
+  " ": ["☐", "open task"],
+  x: ["☑", "done task"],
+  X: ["☑", "done task"],
+  "/": ["◐", "task in progress"],
+  "-": ["⊘", "cancelled task"],
+  ">": ["↷", "deferred task"],
+});
+// Fenced languages that run a query or script when Obsidian renders them.
+const SNAPSHOT_INERT_QUERY_LANGUAGES = Object.freeze(["dataview", "dataviewjs", "query", "tasks", "base"]);
+const SNAPSHOT_INERT_INLINE = new RegExp([
+  "(`+)([^`]|[^`][\\s\\S]*?[^`])\\1(?!`)", // 1-2 inline code (and inline Dataview)
+  "!\\[\\[([^\\]\\n]+)\\]\\]", // 3 wiki embed
+  "!\\[([^\\]\\n]*)\\]\\(([^)\\n]*)\\)", // 4-5 Markdown embed
+  "\\[\\[([^\\]\\n]+)\\]\\]", // 6 wikilink
+  "\\[([^\\]\\n]+)\\]\\(([^)\\n]+)\\)", // 7-8 Markdown link
+  "\\*\\*([^*\\n]+?)\\*\\*", // 9 bold
+  "__([^_\\n]+?)__", // 10 bold
+  "~~([^~\\n]+?)~~", // 11 strike
+  "==([^=\\n]+?)==", // 12 highlight
+  "\\*([^*\\s][^*\\n]*?)\\*", // 13 italic
+  "(?<![\\w])_([^_\\s][^_\\n]*?)_(?![\\w])", // 14 italic
+].join("|"), "g");
+
+function snapshotInertEl(doc, tag, cls, text = "") {
+  const node = doc.createElement(tag);
+  if (cls) node.className = cls;
+  if (text) node.appendChild(doc.createTextNode(String(text)));
+  return node;
+}
+
+function snapshotInertSplitFrontmatter(text) {
+  const normalized = String(text ?? "").replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  const match = /^---\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(normalized);
+  if (!match) return { frontmatter: "", body: normalized };
+  return { frontmatter: match[1], body: normalized.slice(match[0].length) };
+}
+
+// `target|alias` reads as the alias, else as the target as written.
+function snapshotInertLinkText(inner) {
+  const [target, ...alias] = String(inner).split("|");
+  const shown = alias.join("|").trim();
+  return shown || target.trim();
+}
+
+function snapshotInertAppendInline(doc, parent, text) {
+  const source = String(text ?? "");
+  // A fresh scanner per call: emphasis recurses into its own text.
+  const pattern = new RegExp(SNAPSHOT_INERT_INLINE.source, "g");
+  let at = 0;
+  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+    if (match.index > at) parent.appendChild(doc.createTextNode(source.slice(at, match.index)));
+    at = match.index + match[0].length;
+    if (match[2] !== undefined) {
+      parent.appendChild(snapshotInertEl(doc, "code", "bob-snapshot-inert-code", match[2]));
+    } else if (match[3] !== undefined || match[4] !== undefined) {
+      const name = match[3] !== undefined ? snapshotInertLinkText(match[3]) : (match[4] || match[5] || "image");
+      const embed = snapshotInertEl(doc, "span", "bob-snapshot-inert-embed", `⧉ ${name}`);
+      embed.setAttribute("title", `Embedded ${match[0]} — not shown live in a kept version`);
+      embed.setAttribute("data-inert", "embed");
+      parent.appendChild(embed);
+    } else if (match[6] !== undefined || match[7] !== undefined) {
+      const wiki = match[6] !== undefined;
+      const link = snapshotInertEl(doc, "span", "bob-snapshot-inert-link", wiki ? snapshotInertLinkText(match[6]) : match[7]);
+      link.setAttribute("title", wiki ? match[0] : match[8]);
+      link.setAttribute("data-inert", "link");
+      parent.appendChild(link);
+    } else {
+      const inner = match[9] ?? match[10] ?? match[11] ?? match[12] ?? match[13] ?? match[14];
+      const tag = match[9] !== undefined || match[10] !== undefined ? "strong"
+        : match[11] !== undefined ? "del" : match[12] !== undefined ? "mark" : "em";
+      const node = snapshotInertEl(doc, tag, "");
+      snapshotInertAppendInline(doc, node, inner);
+      parent.appendChild(node);
+    }
+  }
+  if (at < source.length) parent.appendChild(doc.createTextNode(source.slice(at)));
+  return parent;
+}
+
+// Obsidian hides a trailing block id in reading view; so does this page.
+function snapshotInertLine(line) {
+  return String(line).replace(/\s+\^[A-Za-z0-9-]+\s*$/, "");
+}
+
+function snapshotInertAppendLines(doc, parent, lines) {
+  lines.forEach((line, index) => {
+    if (index) parent.appendChild(doc.createElement("br"));
+    snapshotInertAppendInline(doc, parent, snapshotInertLine(line));
+  });
+  return parent;
+}
+
+function snapshotInertIndent(text) {
+  let width = 0;
+  for (const char of String(text)) width += char === "\t" ? 4 : 1;
+  return width;
+}
+
+function snapshotInertCodeBlock(doc, info, lines) {
+  const language = String(info || "").trim().split(/\s+/)[0].toLowerCase();
+  const block = snapshotInertEl(doc, "div", "bob-snapshot-inert-fence");
+  if (SNAPSHOT_INERT_QUERY_LANGUAGES.includes(language)) {
+    block.classList?.add?.("is-query");
+    block.appendChild(snapshotInertEl(doc, "p", "bob-snapshot-inert-caption", `${language} query · not run in a kept version`));
+  }
+  const pre = snapshotInertEl(doc, "pre", "bob-snapshot-inert-pre");
+  const code = snapshotInertEl(doc, "code", "", lines.join("\n"));
+  if (language) code.setAttribute("data-language", language);
+  pre.appendChild(code);
+  block.appendChild(pre);
+  return block;
+}
+
+function snapshotInertListItem(doc, match) {
+  const depth = Math.min(8, Math.ceil(snapshotInertIndent(match[1]) / 4));
+  const item = snapshotInertEl(doc, "p", "bob-snapshot-inert-li");
+  item.setAttribute("data-depth", String(depth));
+  item.setAttribute("style", `--bob-snapshot-inert-depth: ${depth}`);
+  let rest = match[3];
+  const task = /^\[(.)\](?:\s+|$)([\s\S]*)$/.exec(rest);
+  if (task) {
+    const [glyph, label] = SNAPSHOT_INERT_TASKS[task[1]] || [`[${task[1]}]`, `task marked ${task[1]}`];
+    const mark = snapshotInertEl(doc, "span", "bob-snapshot-inert-task", glyph);
+    mark.setAttribute("aria-label", label);
+    mark.setAttribute("data-task", task[1]);
+    item.appendChild(mark);
+    item.setAttribute("data-task", task[1]);
+    rest = task[2];
+  } else {
+    const marker = /^\d/.test(match[2]) ? match[2] : "•";
+    const bullet = snapshotInertEl(doc, "span", "bob-snapshot-inert-bullet", marker);
+    bullet.setAttribute("aria-hidden", "true");
+    item.appendChild(bullet);
+  }
+  snapshotInertAppendInline(doc, item, snapshotInertLine(rest));
+  return item;
+}
+
+// Kept Markdown as an inert page: properties, headings, paragraphs, lists,
+// tasks, quotes, tables, and fenced code, all as text.
+function snapshotInertRender(doc, markdown, options = {}) {
+  const page = snapshotInertEl(doc, "div", `bob-snapshot-inert markdown-rendered ${options.className || ""}`.trim());
+  page.setAttribute("data-inert", "page");
+  const { frontmatter, body } = snapshotInertSplitFrontmatter(markdown);
+  if (frontmatter.trim() && options.properties !== false) {
+    const details = snapshotInertEl(doc, "details", "bob-snapshot-inert-properties");
+    details.appendChild(snapshotInertEl(doc, "summary", "", "Properties"));
+    details.appendChild(snapshotInertEl(doc, "pre", "bob-snapshot-inert-pre", frontmatter));
+    page.appendChild(details);
+  }
+  const lines = body.split("\n");
+  let paragraph = [];
+  let listOpen = false;
+  const flush = () => {
+    if (paragraph.length) page.appendChild(snapshotInertAppendLines(doc, snapshotInertEl(doc, "p", "bob-snapshot-inert-p"), paragraph));
+    paragraph = [];
+  };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      flush();
+      listOpen = false;
+      const code = [];
+      const close = new RegExp(`^\\s*${fence[1][0] === "`" ? "`" : "~"}{${fence[1].length},}\\s*$`);
+      for (index += 1; index < lines.length && !close.test(lines[index]); index += 1) code.push(lines[index]);
+      page.appendChild(snapshotInertCodeBlock(doc, fence[2], code));
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      listOpen = false;
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (heading) {
+      flush();
+      listOpen = false;
+      const node = snapshotInertEl(doc, `h${heading[1].length}`, "bob-snapshot-inert-heading");
+      page.appendChild(snapshotInertAppendInline(doc, node, snapshotInertLine(heading[2])));
+      continue;
+    }
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      flush();
+      listOpen = false;
+      page.appendChild(doc.createElement("hr"));
+      continue;
+    }
+    const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (item) {
+      flush();
+      listOpen = true;
+      page.appendChild(snapshotInertListItem(doc, item));
+      continue;
+    }
+    if (/^\s{0,3}>/.test(line)) {
+      flush();
+      listOpen = false;
+      const quoted = [];
+      for (; index < lines.length && /^\s{0,3}>/.test(lines[index]); index += 1) {
+        quoted.push(lines[index].replace(/^\s{0,3}>\s?/, ""));
+      }
+      index -= 1;
+      const quote = snapshotInertEl(doc, "blockquote", "bob-snapshot-inert-quote");
+      quote.appendChild(snapshotInertAppendLines(doc, snapshotInertEl(doc, "p", "bob-snapshot-inert-p"), quoted));
+      page.appendChild(quote);
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      flush();
+      listOpen = false;
+      const rows = [];
+      for (; index < lines.length && /^\s*\|.*\|\s*$/.test(lines[index]); index += 1) rows.push(lines[index]);
+      index -= 1;
+      page.appendChild(snapshotInertEl(doc, "pre", "bob-snapshot-inert-pre bob-snapshot-inert-table", rows.join("\n")));
+      continue;
+    }
+    // An indented line under a list item continues that item.
+    const last = page.children ? page.children[page.children.length - 1] : page.lastChild;
+    if (listOpen && /^\s+\S/.test(line) && last?.classList?.contains?.("bob-snapshot-inert-li")) {
+      last.appendChild(doc.createElement("br"));
+      snapshotInertAppendInline(doc, last, snapshotInertLine(line.trim()));
+      continue;
+    }
+    listOpen = false;
+    paragraph.push(line);
+  }
+  flush();
+  return page;
+}
+// ---- src/241tqb-plugin-snapshot-version-sheet.js ----
+// Read-only version sheet for every history the shared SnapshotService lists:
+// album, track, record, project, area, notebook, and ordinary notes (and a
+// prose note reached from a Ref Card). It is the Prose card's version sheet
+// with the same keys and layout, reading kept bytes through
+// `bob snapshots show` and comparing through `bob snapshots diff -f json`,
+// both only while the sheet is open. An album or track opens on its Contents;
+// a project or area on its frozen Outline; anything else on its full text.
+// Kept bytes always render inert (241tqa).
+const SNAPSHOT_VERSION_VIEWS = Object.freeze({
+  contents: ["Contents", "Contents of this version (Tab)"],
+  outline: ["Outline", "Frozen outline of this version (Tab)"],
+  full: ["Full text", "Full text (Tab)"],
+  since: ["Changes since", "Changes since this version (Tab)"],
+  in: ["Changes in", "Changes in this version (Tab)"],
+});
+const SNAPSHOT_VERSION_KIND_WORDS = Object.freeze({
+  prose: "Prose", album: "Album", project: "Project", area: "Area", notebook: "Notebook", note: "Note",
+});
+
+// A track page says `type: [[track]]`; any other page an album prints is a record.
+function snapshotVersionTargetIsTrack(plugin, target) {
+  try {
+    const file = plugin?.app?.vault?.getAbstractFileByPath?.(`${target}.md`);
+    const frontmatter = file ? plugin.app.metadataCache?.getFileCache?.(file)?.frontmatter : null;
+    return typeof noteCardIsTrackKind === "function" && noteCardIsTrackKind(frontmatter) === true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function snapshotVersionFirstView(plugin, data) {
+  if (data?.kind === "album") {
+    return data.target && !snapshotVersionTargetIsTrack(plugin, data.target) ? "full" : "contents";
+  }
+  if (data?.kind === "project" || data?.kind === "area") return "outline";
+  return "full";
+}
+
+// The page every command names: a track or record page scopes bob to its own
+// prints; any other sheet names the subject note.
+function snapshotVersionNotePath(data) {
+  const subject = data?.subject;
+  if (data?.target && subject && data.target !== subject.route) return `${data.target}.md`;
+  return cabinetSnapshotsPath(subject?.subject || data?.path || "");
+}
+
+// A note's own title for the sheet's kicker: its `title`, else its file name.
+function snapshotVersionNoteTitle(plugin, route) {
+  try {
+    const file = plugin?.app?.vault?.getAbstractFileByPath?.(`${route}.md`);
+    const title = file ? plugin.app.metadataCache?.getFileCache?.(file)?.frontmatter?.title : "";
+    if (typeof title === "string" && title.trim()) return title.trim();
+  } catch (_) {}
+  return String(route || "").split("/").pop() || "";
+}
+
+function snapshotVersionSheetAvailable(plugin) {
+  try {
+    return typeof plugin?.snapshotServiceShow === "function" && plugin.snapshotServiceAvailable?.() === true;
+  } catch (_) {
+    return false;
+  }
+}
+
+class NoteSnapshotVersionModal extends ProseSnapshotVersionModal {
+  constructor(app, settings = {}) {
+    super(app, { ...settings, path: snapshotVersionNotePath(settings.data) || settings.path });
+    this.snapshotFirstView = snapshotVersionFirstView(this.snapshotPlugin, this.snapshotData);
+    const views = this.snapshotAvailableViews();
+    const asked = String(settings.view || "");
+    this.snapshotView = views.includes(asked) ? asked : views[0];
+    this.snapshotContentsCache = new Map();
+    this.snapshotMemberCache = new Map();
+  }
+
+  onOpen() {
+    super.onOpen();
+    try {
+      this.contentEl?.classList?.add?.("bob-note-snapshot-sheet");
+      this.contentEl?.setAttribute?.("data-snapshot-kind", this.snapshotData?.kind || "");
+    } catch (_) {}
+  }
+
+  snapshotSubjectPath() {
+    return cabinetSnapshotsPath(this.snapshotData?.subject?.subject || this.snapshotPath);
+  }
+
+  snapshotIsCurrent(request) {
+    return request === this.snapshotRequest && this.snapshotPlugin?.proseSnapshotVersionModal === this;
+  }
+
+  snapshotSetStatus(text) {
+    if (this.snapshotStatusEl) this.snapshotStatusEl.textContent = text;
+  }
+
+  // The first view, then the comparisons once this bob can compare. Contents
+  // is itself a comparison, so without one an album shows its note's text.
+  snapshotAvailableViews() {
+    const first = this.snapshotFirstView || "full";
+    const compare = this.snapshotPlugin?.snapshotServiceCanCompare?.() === true;
+    if (!compare) return [first === "contents" ? "full" : first];
+    return [first, "since", "in"];
+  }
+
+  snapshotViewSpecs() {
+    return this.snapshotAvailableViews().map((name) => [name, ...SNAPSHOT_VERSION_VIEWS[name]]);
+  }
+
+  snapshotViewLabel(version) {
+    const ordinal = version?.ordinal ?? "";
+    if (this.snapshotView === "since") return `Changes since version ${ordinal}`;
+    if (this.snapshotView === "in") return `Changes in version ${ordinal}`;
+    if (this.snapshotView === "contents") return `Contents, version ${ordinal}`;
+    if (this.snapshotView === "outline") return `Outline, version ${ordinal}`;
+    return `Full text, version ${ordinal}`;
+  }
+
+  snapshotPageName() {
+    const data = this.snapshotData;
+    const subject = data?.subject;
+    if (data?.target && subject && data.target !== subject.route) {
+      return cabinetSnapshotsTargetName(this.snapshotPlugin, subject, data.target);
+    }
+    return snapshotVersionNoteTitle(this.snapshotPlugin, subject?.route || this.snapshotPath.replace(/\.md$/i, ""));
+  }
+
+  snapshotHeaderKicker(doc) {
+    const kind = SNAPSHOT_VERSION_KIND_WORDS[this.snapshotData?.kind] || "Note";
+    const name = this.snapshotPageName();
+    const subject = this.snapshotData?.subject;
+    const scoped = this.snapshotData?.target && subject && this.snapshotData.target !== subject.route;
+    const text = [kind, name, scoped ? "album history" : ""].filter(Boolean).join(" · ");
+    return cabinetSnapshotsSheetEl(doc, "p", "bob-note-snapshot-sheet-kicker", text);
+  }
+
+  // A page's own prints don't carry the album-wide count, so a track or
+  // record sheet leaves it out, as its card does.
+  snapshotHeaderMeta(doc, version) {
+    const metadata = cabinetSnapshotsSheetEl(doc, "div", "bob-prose-snapshot-sheet-meta");
+    metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", cabinetSnapshotsDateLabel(version.captured)));
+    if (version.text === "damaged") {
+      metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", "damaged"));
+    } else if (!this.snapshotData?.target) {
+      const measure = cabinetSnapshotsMeasureText(version.measure);
+      if (measure) metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", measure));
+      const change = cabinetSnapshotsRowChange(version);
+      if (change) metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "", change));
+    }
+    if (version.label) metadata.appendChild(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-label", version.label));
+    return metadata;
+  }
+
+  snapshotHeaderChips(doc, header, version) {
+    const holder = cabinetSnapshotsSheetEl(doc, "span", "bob-note-snapshot-sheet-chips");
+    for (const badge of cabinetSnapshotsVersionChips(this.snapshotPlugin, this.snapshotData, version)) {
+      const chip = cabinetSnapshotsSheetEl(doc, badge.path ? "button" : "span", "bob-prose-snapshot-sheet-chip", badge.label);
+      chip.title = badge.title;
+      if (badge.path) {
+        chip.type = "button";
+        chip.setAttribute("aria-label", `Open reading copy: ${badge.label}`);
+        chip.addEventListener("click", (event) => {
+          event?.preventDefault?.();
+          cabinetSnapshotsOpenReference(this.snapshotPlugin, badge.path, this.snapshotPath, event);
+          this.close();
+        });
+      }
+      holder.appendChild(chip);
+    }
+    header.appendChild(holder);
+  }
+
+  // Kept bytes wear no live note's reading look.
+  snapshotReadingClasses() {
+    return "";
+  }
+
+  // Every load supersedes any answer still on its way, even one that settles
+  // at once (a first version's Changes in, a cached view).
+  snapshotLoadCurrentView() {
+    this.snapshotRequest += 1;
+    if (this.snapshotView === "contents") return this.snapshotLoadContents();
+    if (this.snapshotView === "full" || this.snapshotView === "outline") return this.snapshotLoadText();
+    return this.snapshotLoadDiff(this.snapshotView);
+  }
+
+  snapshotClearBody() {
+    if (this.snapshotBodyEl) snapshotVersionClear(this.snapshotBodyEl);
+  }
+
+  async snapshotLoadText() {
+    const version = this.snapshotCurrentVersion();
+    if (!version || version.text === "damaged") {
+      this.snapshotSetStatus("Bob marked this kept text as damaged.");
+      this.snapshotClearBody();
+      return { ok: false, code: "damaged" };
+    }
+    if (typeof this.snapshotText === "string") {
+      this.snapshotSetStatus("");
+      await this.snapshotRenderMarkdown(this.snapshotText);
+      return { ok: true, text: this.snapshotText };
+    }
+    const request = ++this.snapshotRequest;
+    this.snapshotSetStatus("Loading kept text…");
+    let result = null;
+    try {
+      result = await this.snapshotPlugin.snapshotServiceShow(this.snapshotPath, version.id);
+    } catch (error) {
+      result = { ok: false, code: "show-failed", message: String(error?.message || "Bob could not read this kept version.") };
+    }
+    if (!this.snapshotIsCurrent(request)) return result;
+    if (!result || result.ok !== true || typeof result.text !== "string") {
+      this.snapshotSetStatus(result?.message || "Bob could not read this kept version.");
+      return result || { ok: false, code: "bad-result" };
+    }
+    this.snapshotText = result.text;
+    this.snapshotSetStatus("");
+    await this.snapshotRenderMarkdown(result.text);
+    return result;
+  }
+
+  // Inert: never Obsidian's renderer, so nothing in the kept text runs.
+  async snapshotRenderMarkdown(markdown) {
+    const body = this.snapshotBodyEl;
+    if (!body || !["full", "outline"].includes(this.snapshotView)) return false;
+    const page = snapshotInertRender(body.ownerDocument, markdown, { className: `bob-prose-snapshot-page is-${this.snapshotView}` });
+    snapshotVersionClear(body);
+    body.appendChild(page);
+    return true;
+  }
+
+  // The version before this one in the whole history, even on a track or
+  // record sheet that lists only its own prints.
+  snapshotPreviousInHistory(version) {
+    const all = this.snapshotData?.subject?.versions || this.snapshotData?.versions || [];
+    const index = all.findIndex((item) => item.id === version?.id);
+    return index > 0 ? all[index - 1] : null;
+  }
+
+  snapshotRenderComparison(view, diff) {
+    this.snapshotSetStatus("");
+    snapshotVersionRenderChanges(this.snapshotBodyEl?.ownerDocument, this.snapshotBodyEl, diff, cabinetSnapshotsDiffEmptyMessage(view));
+    return { ok: true, report: diff };
+  }
+
+  async snapshotLoadDiff(view) {
+    const version = this.snapshotCurrentVersion();
+    const previous = this.snapshotPreviousInHistory(version);
+    const blocked = cabinetSnapshotsDiffUnavailable(view, version, previous);
+    if (blocked) {
+      this.snapshotSetStatus(blocked);
+      this.snapshotClearBody();
+      return { ok: false, code: "unavailable" };
+    }
+    const cached = this.snapshotDiffCache[view];
+    if (view === "in" && cached?.diff) return this.snapshotRenderComparison(view, cached.diff);
+    const request = ++this.snapshotRequest;
+    this.snapshotSetStatus("Loading comparison…");
+    let options = { from: previous?.id || "", to: version.id };
+    let buffer = null;
+    if (view === "since") {
+      // A single-file note compares with its editor's unsaved text; an album
+      // compares with its saved files.
+      if (this.snapshotData?.kind !== "album") buffer = await cabinetSnapshotsLiveBuffer(this.snapshotPlugin, this.snapshotSubjectPath());
+      if (!this.snapshotIsCurrent(request)) return { ok: false, code: "stale" };
+      if (typeof buffer === "string" && cached?.buffer === buffer && cached.diff) return this.snapshotRenderComparison(view, cached.diff);
+      options = typeof buffer === "string" ? { from: version.id, stdin: buffer } : { from: version.id };
+    }
+    let result = null;
+    try {
+      result = await this.snapshotPlugin.snapshotServiceDiff(this.snapshotPath, options);
+    } catch (error) {
+      result = { ok: false, code: "diff-failed", message: String(error?.message || "Bob could not compare these versions.") };
+    }
+    if (!this.snapshotIsCurrent(request)) return result;
+    if (!result || result.ok !== true) {
+      this.snapshotSetStatus(result?.message || "Bob could not compare these versions.");
+      return result || { ok: false, code: "bad-result" };
+    }
+    const diff = snapshotVersionDecodeDiff(result.report);
+    if (!diff) {
+      this.snapshotSetStatus("Bob returned an incomplete comparison.");
+      return { ok: false, code: "bad-shape" };
+    }
+    this.snapshotDiffCache[view] = view === "since" ? { buffer, diff } : { diff };
+    return this.snapshotRenderComparison(view, diff);
+  }
+
+  // Contents is this version compared with itself: every record in edition
+  // order, with its title and groups, and no body until one is opened.
+  async snapshotLoadContents() {
+    const version = this.snapshotCurrentVersion();
+    if (!version || version.text === "damaged") {
+      this.snapshotSetStatus("Bob marked this kept text as damaged.");
+      this.snapshotClearBody();
+      return { ok: false, code: "damaged" };
+    }
+    const render = (diff) => {
+      this.snapshotSetStatus("");
+      const scoped = this.snapshotData?.target && this.snapshotData.target !== this.snapshotData.subject?.route;
+      snapshotVersionRenderContents(this.snapshotBodyEl?.ownerDocument, this.snapshotBodyEl, diff, {
+        title: scoped ? this.snapshotPageName() : "",
+        openMember: (path, body) => { void this.snapshotLoadMember(version, path, body); },
+      });
+      return { ok: true, report: diff };
+    };
+    const cached = this.snapshotContentsCache.get(version.id);
+    if (cached) return render(cached);
+    const request = ++this.snapshotRequest;
+    this.snapshotSetStatus("Loading contents…");
+    let result = null;
+    try {
+      result = await this.snapshotPlugin.snapshotServiceDiff(this.snapshotPath, { from: version.id, to: version.id });
+    } catch (error) {
+      result = { ok: false, code: "diff-failed", message: String(error?.message || "Bob could not list this version's records.") };
+    }
+    if (!this.snapshotIsCurrent(request)) return result;
+    if (!result || result.ok !== true) {
+      this.snapshotSetStatus(result?.message || "Bob could not list this version's records.");
+      return result || { ok: false, code: "bad-result" };
+    }
+    const diff = snapshotVersionDecodeDiff(result.report);
+    if (!diff || diff.engine !== "records") {
+      this.snapshotSetStatus("Bob returned no contents for this version.");
+      return { ok: false, code: "bad-shape" };
+    }
+    this.snapshotContentsCache.set(version.id, diff);
+    return render(diff);
+  }
+
+  // One record's (or the album note's) kept text, fetched the first time its
+  // row opens.
+  async snapshotLoadMember(version, path, body) {
+    if (!body?.ownerDocument) return { ok: false, code: "no-body" };
+    const doc = body.ownerDocument;
+    const key = `${version.id}\n${path}`;
+    const paint = (text) => {
+      snapshotVersionClear(body);
+      body.appendChild(snapshotInertRender(doc, text, { className: "bob-snapshot-member-page" }));
+    };
+    if (this.snapshotMemberCache.has(key)) {
+      paint(this.snapshotMemberCache.get(key));
+      return { ok: true };
+    }
+    snapshotVersionClear(body);
+    const status = cabinetSnapshotsSheetEl(doc, "p", "bob-prose-snapshot-sheet-status", "Loading kept text…");
+    status.setAttribute("role", "status");
+    body.appendChild(status);
+    let result = null;
+    try {
+      result = await this.snapshotPlugin.snapshotServiceShow(this.snapshotPath, version.id, { file: path });
+    } catch (error) {
+      result = { ok: false, message: String(error?.message || "Bob could not read this kept file.") };
+    }
+    if (this.snapshotPlugin?.proseSnapshotVersionModal !== this) return result;
+    if (!result || result.ok !== true || typeof result.text !== "string") {
+      status.textContent = result?.message || "Bob could not read this kept file.";
+      return result || { ok: false };
+    }
+    this.snapshotMemberCache.set(key, result.text);
+    paint(result.text);
+    return result;
+  }
+
+  async snapshotSourceText() {
+    if (typeof this.snapshotText === "string") return this.snapshotText;
+    const version = this.snapshotCurrentVersion();
+    if (version?.text !== "kept" || typeof this.snapshotPlugin?.snapshotServiceShow !== "function") return null;
+    const result = await this.snapshotPlugin.snapshotServiceShow(this.snapshotPath, version.id);
+    if (result?.ok !== true || typeof result.text !== "string") return null;
+    if (this.snapshotCurrentVersion() === version) this.snapshotText = result.text;
+    return result.text;
+  }
+}
+
+// Opens the version sheet on one kept version of a service history: `data`
+// as cabinetSnapshotsSubjectData shapes it, `options.view` a first view.
+function snapshotVersionOpen(plugin, data, version, options = {}) {
+  try {
+    if (!plugin || !data || !version || version.text === "not_kept") return false;
+    try { plugin.proseSnapshotVersionModal?.close?.(); } catch (_) {}
+    const modal = new NoteSnapshotVersionModal(plugin.app, { plugin, data, versionId: version.id, view: options.view || "" });
+    plugin.proseSnapshotVersionModal = modal;
+    if (typeof modal.open === "function") modal.open();
+    else modal.onOpen?.();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 // ---- src/241tr-plugin-cabinet-snapshot-changes.js ----
 // Changes since / Changes in: decode bob's prose_diff_v1 JSON, fold
 // unchanged sections, and mark inserts/deletes with more than color.
@@ -167282,14 +168262,13 @@ async function cabinetSnapshotsLiveBuffer(plugin, path) {
   return null;
 }
 
-function cabinetSnapshotsDecodeDiff(raw) {
+// bob's `prose_diff_v1` sections (also the shape of `snapshot_diff_v1`'s
+// prose and words engines), or null when any one is malformed.
+function cabinetSnapshotsDecodeSections(items) {
   try {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    if (raw.schema_version !== 1 || raw.command !== "prose.diff") return null;
-    if (!Array.isArray(raw.capabilities) || !raw.capabilities.includes("prose_diff_v1")) return null;
-    if (!Array.isArray(raw.sections) || !Array.isArray(raw.unchanged)) return null;
+    if (!Array.isArray(items)) return null;
     const sections = [];
-    for (const item of raw.sections) {
+    for (const item of items) {
       if (!item || typeof item !== "object" || Array.isArray(item)) return null;
       if (!CABINET_SNAPSHOTS_DIFF_STATES.includes(item.state) || typeof item.title !== "string") return null;
       const words = item.words && typeof item.words === "object" && !Array.isArray(item.words) ? item.words : {};
@@ -167316,13 +168295,27 @@ function cabinetSnapshotsDecodeDiff(raw) {
         runs: Object.freeze(runs),
       }));
     }
+    return Object.freeze(sections);
+  } catch (_) {
+    return null;
+  }
+}
+
+function cabinetSnapshotsDecodeDiff(raw) {
+  try {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.schema_version !== 1 || raw.command !== "prose.diff") return null;
+    if (!Array.isArray(raw.capabilities) || !raw.capabilities.includes("prose_diff_v1")) return null;
+    if (!Array.isArray(raw.sections) || !Array.isArray(raw.unchanged)) return null;
+    const sections = cabinetSnapshotsDecodeSections(raw.sections);
+    if (!sections) return null;
     const unchanged = [];
     for (const title of raw.unchanged) {
       if (typeof title !== "string") return null;
       unchanged.push(title);
     }
     return Object.freeze({
-      sections: Object.freeze(sections),
+      sections,
       unchanged: Object.freeze(unchanged),
     });
   } catch (_) {
@@ -167430,6 +168423,358 @@ function cabinetSnapshotsRenderDiff(doc, host, diff, emptyMessage) {
       doc, "p", "bob-prose-snapshot-diff-unchanged", `Unchanged: ${diff.unchanged.join(" · ")}`,
     ));
   }
+  host.appendChild(root);
+  return true;
+}
+// ---- src/241trb-plugin-snapshot-version-changes.js ----
+// Version sheet views for every kind but Prose's own sheet: bob's
+// `snapshot_diff_v1` decoded per engine, and the album family's Contents.
+// Words and prose engines reuse the prose section renderer; projects and areas
+// get bob's labelled line diff; the album family gets a record-level summary
+// whose edited records expand into their word diff. Every glyph also has a
+// word, so no change reads by color alone.
+const SNAPSHOT_VERSION_RECORD_STATES = Object.freeze(["added", "edited", "moved", "removed", "unchanged"]);
+const SNAPSHOT_VERSION_RECORD_MARKS = Object.freeze({
+  added: ["＋", "added"],
+  edited: ["✎", "edited"],
+  moved: ["⇄", "moved"],
+  removed: ["−", "removed"],
+  unchanged: ["=", "unchanged"],
+});
+const SNAPSHOT_VERSION_FILE_STATES = Object.freeze(["added", "edited", "removed", "unchanged"]);
+
+function snapshotVersionObject(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function snapshotVersionCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+// bob names a section `renamed` even when its title held; read that as changed.
+function snapshotVersionSections(items) {
+  const sections = cabinetSnapshotsDecodeSections(Array.isArray(items) ? items : []);
+  if (!sections) return null;
+  return Object.freeze(sections.map((section) => (section.state === "renamed" && section.from_title === section.title
+    ? Object.freeze({ ...section, state: "changed" }) : section)));
+}
+
+function snapshotVersionDecodeRecord(item) {
+  if (!snapshotVersionObject(item) || !SNAPSHOT_VERSION_RECORD_STATES.includes(item.state)) return null;
+  if (typeof item.path !== "string" || !item.path || typeof item.title !== "string") return null;
+  const sections = snapshotVersionSections(item.sections);
+  if (!sections) return null;
+  return Object.freeze({
+    state: item.state,
+    path: item.path,
+    fromPath: typeof item.from_path === "string" ? item.from_path : "",
+    title: item.title || item.path,
+    group: Object.freeze((Array.isArray(item.group) ? item.group : []).filter((label) => typeof label === "string" && label)),
+    words: snapshotVersionObject(item.words)
+      ? Object.freeze({ inserted: snapshotVersionCount(item.words.inserted), deleted: snapshotVersionCount(item.words.deleted) })
+      : null,
+    sections,
+  });
+}
+
+function snapshotVersionDecodeFiles(items) {
+  const files = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!snapshotVersionObject(item) || typeof item.path !== "string" || !SNAPSHOT_VERSION_FILE_STATES.includes(item.state)) return null;
+    const sections = snapshotVersionSections(item.sections);
+    if (!sections) return null;
+    files.push(Object.freeze({ path: item.path, role: typeof item.role === "string" ? item.role : "", state: item.state, sections }));
+  }
+  return Object.freeze(files);
+}
+
+// One `snapshot_diff_v1` report, decoded for the sheet, or null.
+function snapshotVersionDecodeDiff(raw) {
+  try {
+    if (!snapshotVersionObject(raw) || raw.command !== "snapshots.diff" || raw.schema_version !== 1) return null;
+    const files = snapshotVersionDecodeFiles(raw.files);
+    if (!files) return null;
+    const base = { engine: raw.engine, changed: raw.changed === true, files };
+    if (raw.engine === "prose" || raw.engine === "words") {
+      const sections = snapshotVersionSections(raw.sections);
+      if (!sections || !Array.isArray(raw.unchanged)) return null;
+      return Object.freeze({ ...base, sections, unchanged: Object.freeze(raw.unchanged.filter((title) => typeof title === "string")) });
+    }
+    if (raw.engine === "text") {
+      if (!Array.isArray(raw.hunks)) return null;
+      const hunks = [];
+      for (const hunk of raw.hunks) {
+        if (!snapshotVersionObject(hunk) || !Array.isArray(hunk.lines)) return null;
+        const lines = [];
+        for (const line of hunk.lines) {
+          if (!snapshotVersionObject(line) || !["equal", "insert", "delete"].includes(line.tag) || typeof line.text !== "string") return null;
+          lines.push(Object.freeze({ tag: line.tag, text: line.text }));
+        }
+        hunks.push(Object.freeze({
+          fromStart: snapshotVersionCount(hunk.from_start),
+          fromCount: snapshotVersionCount(hunk.from_count),
+          toStart: snapshotVersionCount(hunk.to_start),
+          toCount: snapshotVersionCount(hunk.to_count),
+          lines: Object.freeze(lines),
+        }));
+      }
+      const counts = snapshotVersionObject(raw.lines) ? raw.lines : {};
+      return Object.freeze({
+        ...base,
+        label: typeof raw.label === "string" && raw.label ? raw.label : "Text diff",
+        lines: Object.freeze({ inserted: snapshotVersionCount(counts.inserted), deleted: snapshotVersionCount(counts.deleted) }),
+        hunks: Object.freeze(hunks),
+      });
+    }
+    if (raw.engine === "records") {
+      if (!Array.isArray(raw.records) || !snapshotVersionObject(raw.album)) return null;
+      const records = [];
+      for (const item of raw.records) {
+        const record = snapshotVersionDecodeRecord(item);
+        if (!record) return null;
+        records.push(record);
+      }
+      const albumSections = snapshotVersionSections(raw.album.sections);
+      if (!albumSections) return null;
+      const summary = snapshotVersionObject(raw.summary) ? raw.summary : {};
+      return Object.freeze({
+        ...base,
+        scope: ["album", "track", "record"].includes(raw.scope) ? raw.scope : "album",
+        summary: Object.freeze(Object.fromEntries(["from", "to", "added", "edited", "moved", "removed", "unchanged"]
+          .map((key) => [key, snapshotVersionCount(summary[key])]))),
+        album: Object.freeze({
+          path: typeof raw.album.path === "string" ? raw.album.path : "",
+          title: typeof raw.album.title === "string" ? raw.album.title : "",
+          state: raw.album.state === "edited" ? "edited" : "unchanged",
+          sections: albumSections,
+        }),
+        records: Object.freeze(records),
+      });
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function snapshotVersionClear(host) {
+  host.empty?.();
+  while (!host.empty && host.firstChild) host.removeChild(host.firstChild);
+}
+
+function snapshotVersionPlural(count, singular, plural) {
+  return `${new Intl.NumberFormat().format(count)} ${count === 1 ? singular : plural}`;
+}
+
+function snapshotVersionWordCounts(words) {
+  if (!words) return "";
+  const format = (value) => new Intl.NumberFormat().format(value);
+  return `+${format(words.inserted)}  −${format(words.deleted)}`;
+}
+
+// The changed sections of one note, rendered like the prose sheet's.
+function snapshotVersionAppendSections(doc, parent, sections) {
+  const changed = (sections || []).filter((section) => section.state !== "unchanged");
+  for (const section of changed) parent.appendChild(cabinetSnapshotsRenderDiffSection(doc, section));
+  return changed.length;
+}
+
+function snapshotVersionRenderText(doc, host, diff) {
+  const root = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-text-diff");
+  const head = cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-diff-label");
+  head.appendChild(cabinetSnapshotsSheetEl(doc, "strong", "", diff.label));
+  head.appendChild(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-diff-counts",
+    `+${snapshotVersionPlural(diff.lines.inserted, "line", "lines")}  −${snapshotVersionPlural(diff.lines.deleted, "line", "lines")}`));
+  root.appendChild(head);
+  for (const hunk of diff.hunks) {
+    const block = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-text-hunk");
+    block.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-text-hunk-head",
+      `@@ −${hunk.fromStart},${hunk.fromCount} +${hunk.toStart},${hunk.toCount} @@`));
+    for (const line of hunk.lines) {
+      const tag = line.tag === "insert" ? "ins" : line.tag === "delete" ? "del" : "span";
+      const sign = line.tag === "insert" ? "+" : line.tag === "delete" ? "−" : " ";
+      const row = cabinetSnapshotsSheetEl(doc, tag, `bob-snapshot-text-line is-${line.tag}`, `${sign} ${line.text}`);
+      row.setAttribute("data-line-tag", line.tag);
+      block.appendChild(row);
+    }
+    root.appendChild(block);
+  }
+  host.appendChild(root);
+  return root;
+}
+
+function snapshotVersionCrumb(group) {
+  return (group || []).join(" › ");
+}
+
+// A disclosure row: a button that shows or hides its body. `onOpen` fills the
+// body the first time it opens (a lazy record body).
+function snapshotVersionDisclosure(doc, label, { open = false, onOpen = null, className = "" } = {}) {
+  const item = cabinetSnapshotsSheetEl(doc, "li", `bob-snapshot-record ${className}`.trim());
+  const toggle = cabinetSnapshotsSheetEl(doc, "button", "bob-snapshot-record-toggle");
+  toggle.type = "button";
+  const body = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-record-body");
+  let filled = false;
+  const set = (next) => {
+    toggle.setAttribute("aria-expanded", next ? "true" : "false");
+    if (next) body.removeAttribute?.("hidden");
+    else body.setAttribute("hidden", "hidden");
+    if (next && !filled && typeof onOpen === "function") {
+      filled = true;
+      try { onOpen(body); } catch (_) {}
+    }
+  };
+  for (const part of label) toggle.appendChild(part);
+  toggle.addEventListener("click", (event) => {
+    event?.preventDefault?.();
+    set(toggle.getAttribute("aria-expanded") !== "true");
+  });
+  item.appendChild(toggle);
+  item.appendChild(body);
+  set(open);
+  return { item, toggle, body };
+}
+
+function snapshotVersionRecordLabel(doc, record) {
+  const [glyph, word] = SNAPSHOT_VERSION_RECORD_MARKS[record.state];
+  const parts = [];
+  const mark = cabinetSnapshotsSheetEl(doc, "span", "bob-snapshot-record-mark", glyph);
+  mark.setAttribute("aria-label", word);
+  mark.title = word;
+  parts.push(mark);
+  parts.push(cabinetSnapshotsSheetEl(doc, "span", "bob-snapshot-record-title", record.title));
+  const crumb = snapshotVersionCrumb(record.group);
+  if (crumb) parts.push(cabinetSnapshotsSheetEl(doc, "span", "bob-snapshot-record-crumb", crumb));
+  if (record.state === "moved" && record.fromPath) parts.push(cabinetSnapshotsSheetEl(doc, "span", "bob-snapshot-record-crumb", `was ${record.fromPath}`));
+  const counts = snapshotVersionWordCounts(record.words);
+  if (counts) parts.push(cabinetSnapshotsSheetEl(doc, "span", "bob-prose-snapshot-diff-counts", counts));
+  return parts;
+}
+
+function snapshotVersionSummaryLine(diff) {
+  const summary = diff.summary;
+  const parts = [snapshotVersionPlural(summary.to, "record", "records")];
+  for (const key of ["added", "edited", "moved", "removed", "unchanged"]) {
+    if (summary[key] > 0) parts.push(`${SNAPSHOT_VERSION_RECORD_MARKS[key][0]} ${summary[key]} ${SNAPSHOT_VERSION_RECORD_MARKS[key][1]}`);
+  }
+  return parts.join(" · ");
+}
+
+// Changes since / in for the album family: the record-level summary in
+// edition order. Unchanged records fold into the summary's count.
+function snapshotVersionRenderRecords(doc, host, diff) {
+  const root = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-records");
+  root.setAttribute("data-scope", diff.scope);
+  root.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-records-summary", snapshotVersionSummaryLine(diff)));
+  if (diff.album.state === "edited") {
+    const note = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-album-note");
+    note.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-records-heading", `✎ Album note · ${diff.album.title || diff.album.path}`));
+    snapshotVersionAppendSections(doc, note, diff.album.sections);
+    root.appendChild(note);
+  }
+  const list = cabinetSnapshotsSheetEl(doc, "ol", "bob-snapshot-record-list");
+  const single = diff.scope === "record";
+  for (const record of diff.records) {
+    if (record.state === "unchanged") continue;
+    const expandable = record.state === "edited" && record.sections.some((section) => section.state !== "unchanged");
+    if (!expandable) {
+      const item = cabinetSnapshotsSheetEl(doc, "li", "bob-snapshot-record");
+      const line = cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-record-line");
+      for (const part of snapshotVersionRecordLabel(doc, record)) line.appendChild(part);
+      item.appendChild(line);
+      item.setAttribute("data-record-state", record.state);
+      item.setAttribute("data-record-path", record.path);
+      list.appendChild(item);
+      continue;
+    }
+    const { item, body } = snapshotVersionDisclosure(doc, snapshotVersionRecordLabel(doc, record), { open: single });
+    snapshotVersionAppendSections(doc, body, record.sections);
+    item.setAttribute("data-record-state", record.state);
+    item.setAttribute("data-record-path", record.path);
+    list.appendChild(item);
+  }
+  if (list.firstChild) root.appendChild(list);
+  host.appendChild(root);
+  return root;
+}
+
+function snapshotVersionRenderFiles(doc, host, files) {
+  const changed = (files || []).filter((file) => file.state !== "unchanged");
+  if (!changed.length) return null;
+  const root = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-other-files");
+  root.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-records-heading", "Other kept files"));
+  for (const file of changed) {
+    const block = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-other-file");
+    block.setAttribute("data-file-state", file.state);
+    block.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-record-line", `${file.path} · ${file.role || "file"} · ${file.state}`));
+    snapshotVersionAppendSections(doc, block, file.sections);
+    root.appendChild(block);
+  }
+  host.appendChild(root);
+  return root;
+}
+
+// Changes since / in, any engine.
+function snapshotVersionRenderChanges(doc, host, diff, emptyMessage) {
+  if (!host || !doc || !diff) return false;
+  snapshotVersionClear(host);
+  if (!diff.changed) {
+    host.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-prose-snapshot-diff-empty", emptyMessage));
+    return true;
+  }
+  if (diff.engine === "prose" || diff.engine === "words") {
+    const sections = cabinetSnapshotsSheetEl(doc, "div", "");
+    cabinetSnapshotsRenderDiff(doc, sections, diff, emptyMessage);
+    host.appendChild(sections);
+  } else if (diff.engine === "text") {
+    snapshotVersionRenderText(doc, host, diff);
+  } else if (diff.engine === "records") {
+    snapshotVersionRenderRecords(doc, host, diff);
+  }
+  snapshotVersionRenderFiles(doc, host, diff.files);
+  return true;
+}
+
+// Contents of one album-family version: its records' titles grouped as the
+// edition groups them, each body fetched only when opened. `openMember(path,
+// body)` fills one body.
+function snapshotVersionRenderContents(doc, host, diff, { openMember = null, title = "" } = {}) {
+  if (!host || !doc || !diff || diff.engine !== "records") return false;
+  snapshotVersionClear(host);
+  const root = cabinetSnapshotsSheetEl(doc, "div", "bob-snapshot-contents");
+  root.setAttribute("data-scope", diff.scope);
+  const count = snapshotVersionPlural(diff.records.length, "record", "records");
+  root.appendChild(cabinetSnapshotsSheetEl(doc, "p", "bob-snapshot-records-summary", title ? `${title} · ${count}` : count));
+  const list = cabinetSnapshotsSheetEl(doc, "ol", "bob-snapshot-record-list");
+  if (diff.album.path) {
+    const label = [cabinetSnapshotsSheetEl(doc, "span", "bob-snapshot-record-title", diff.album.title || diff.album.path),
+      cabinetSnapshotsSheetEl(doc, "span", "bob-snapshot-record-crumb", "album note")];
+    const { item } = snapshotVersionDisclosure(doc, label, {
+      className: "is-album-note",
+      onOpen: (body) => openMember?.(diff.album.path, body),
+    });
+    item.setAttribute("data-record-path", diff.album.path);
+    list.appendChild(item);
+  }
+  let previous = [];
+  for (const record of diff.records) {
+    const shared = previous.findIndex((label, index) => record.group[index] !== label);
+    const from = shared < 0 ? Math.min(previous.length, record.group.length) : shared;
+    for (let depth = from; depth < record.group.length; depth += 1) {
+      const group = cabinetSnapshotsSheetEl(doc, "li", "bob-snapshot-contents-group", record.group[depth]);
+      group.setAttribute("data-depth", String(depth));
+      group.setAttribute("style", `--bob-snapshot-inert-depth: ${depth}`);
+      group.setAttribute("role", "presentation");
+      list.appendChild(group);
+    }
+    previous = record.group;
+    const label = [cabinetSnapshotsSheetEl(doc, "span", "bob-snapshot-record-title", record.title)];
+    const { item } = snapshotVersionDisclosure(doc, label, { onOpen: (body) => openMember?.(record.path, body) });
+    item.setAttribute("data-record-path", record.path);
+    item.setAttribute("style", `--bob-snapshot-inert-depth: ${record.group.length}`);
+    list.appendChild(item);
+  }
+  root.appendChild(list);
   host.appendChild(root);
   return true;
 }
@@ -281613,6 +282958,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRefNoteCardMixin,
   BobLedgerToolsRefNoteCardFootMixin,
   BobLedgerToolsRefNoteCardReadoutsMixin,
+  BobLedgerToolsRefNoteCardPrintedFromMixin,
   BobLedgerToolsTrackCardMixin,
   BobLedgerToolsTrackCardBuildMixin,
   BobLedgerToolsTrackCardReadingMixin,
@@ -281632,6 +282978,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAlignSheetMixin,
   BobLedgerToolsSnapshotServiceMixin,
   BobLedgerToolsSnapshotWritesMixin,
+  BobLedgerToolsSnapshotReadsMixin,
   BobLedgerToolsSnapshotSheetMixin,
   BobLedgerToolsRecordCardMixin,
   BobLedgerToolsSubscriptionSurfacesMixin,
@@ -287906,6 +289253,42 @@ try {
       snapshotServiceRefusal,
       BobLedgerToolsSnapshotServiceMixin,
       BobLedgerToolsSnapshotWritesMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/374k-exports-snapshot-version-sheet.js ----
+// Public and test-facing exports for the note version sheet, its sheet reads,
+// inert kept-text rendering, and the Ref Card "Printed from" strip.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      SNAPSHOT_SERVICE_DIFF_CAPABILITY,
+      snapshotServiceShowArgs,
+      snapshotServiceDiffArgs,
+      snapshotServiceDecodeShow,
+      snapshotServiceDecodeDiff,
+      BobLedgerToolsSnapshotReadsMixin,
+      snapshotInertRender,
+      snapshotInertSplitFrontmatter,
+      snapshotInertAppendInline,
+      cabinetSnapshotsDecodeSections,
+      snapshotVersionDecodeDiff,
+      snapshotVersionRenderChanges,
+      snapshotVersionRenderContents,
+      snapshotVersionTargetIsTrack,
+      snapshotVersionFirstView,
+      snapshotVersionNotePath,
+      snapshotVersionSheetAvailable,
+      NoteSnapshotVersionModal,
+      snapshotVersionOpen,
+      cabinetSnapshotsSubjectOpensSheet,
+      refNoteCardPrintedFromModel,
+      refNoteCardPrintedFromStanding,
+      refNoteCardPrintedFromData,
+      refNoteCardPrintedFromDigest,
+      refNoteCardPrintedFromText,
+      refNoteCardPrintedFromEl,
+      BobLedgerToolsRefNoteCardPrintedFromMixin,
     });
   }
 } catch (_) {}

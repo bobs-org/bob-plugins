@@ -7,6 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { helpers } = require("./task-status-cycler-harness.cjs");
+const { helpers: ledger } = require("./ledger-tools-harness.cjs");
 const {
   CANONICAL_DIR,
   TASK_REQ_FIXTURE_FILES,
@@ -125,9 +126,13 @@ test("RW fixture ids are sequential and pin one vector date and stamp", () => {
   );
 });
 
+// The Ctrl+] translation resolves the owner's birth minute through
+// bob-ledger-tools, as the cycler's Ctrl+] does in Obsidian.
+const toggleOptions = { reqContext: ledger.createReqInstantsApi().context };
+
 for (const testCase of writes.cases) {
   test(`${testCase.id} ${testCase.op}: ${testCase.title}`, () => {
-    assert.deepEqual(runWrite(helpers, testCase, writes.date, writes.stamp), testCase.expect);
+    assert.deepEqual(runWrite(helpers, testCase, writes.date, writes.stamp, toggleOptions), testCase.expect);
   });
 }
 

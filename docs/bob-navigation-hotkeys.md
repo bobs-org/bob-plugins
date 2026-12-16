@@ -299,11 +299,11 @@ Each new task links back with a managed-zone 🪢 **LINKED FROM:** line. Split
 drops [note stamps](https://bobs-org.github.io/capture/#task-note-stamps)
 from title, alias, and minted ID.
 
-On a requirement row the chord carries its branch, preserving depth and notes;
-loose notes go in a new `NOTES` drawer, the row keeps a `[>]` stub, and the new
-task links back using any trailing anchor. On a requirement note it carries the
-innermost requirement; counts take siblings. Dropped, carried, excluded, or
-overlapping selections refuse with a teaching notice.
+A requirement row carries its branch, preserving depth and notes;
+loose notes go in a new `NOTES` drawer, the row keeps a `[>]` stub (and any
+valid `[created_at::]`), and the new task reuses any trailing anchor. A
+requirement note carries its innermost requirement; counts take siblings.
+Dropped, carried, excluded, or overlapping selections refuse with a notice.
 
 ## Task properties, dependencies, and moves
 
@@ -356,7 +356,8 @@ Bold drawers become matching headings and reverse to `- **Title**`; plain
 uppercase children stay ordinary notes/tasks, managed logs keep order, and
 lossy moves retain the source with a partial-result notice. Promoted
 requirement titles drop
-[note stamps](https://bobs-org.github.io/capture/#task-note-stamps). Failed
+[note stamps](https://bobs-org.github.io/capture/#task-note-stamps) and
+`[created_at::]`. Failed
 backlink rewrites retain the project note; generated project listings are never
 copied.
 Project schedules propagate to residents, `#prj_is_blocked` follows `^prj`,

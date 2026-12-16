@@ -521,9 +521,14 @@ function planSplitBullets(files, request, options) {
     const originalLine = String(transformedSource[candidate.line] || "");
     const [, ending] = taskSplitSplitEnding(originalLine);
     // A carried requirement keeps its place as a `[>]` stub; any other
-    // bullet keeps today's plain stub.
+    // bullet keeps today's plain stub. The stub is still a req row, so it
+    // keeps the req's valid birth minute (bob-cli decision
+    // `carry_stub_keeps_field = yes`).
     const marker = candidate.req ? "[>] " : "";
-    const stub = `${candidate.indent}- ${marker}${link}${ending}`;
+    let stub = `${candidate.indent}- ${marker}${link}${ending}`;
+    if (candidate.req && candidate.req.createdAt) {
+      stub = reqBirthPlace(stub, candidate.req.createdAt).line;
+    }
     transformedSource[candidate.line] = stub;
     for (let row = candidate.line + 1; row <= candidate.end; row += 1) {
       transformedSource[row] = "";
@@ -752,6 +757,8 @@ function listTaskSplitCandidates(files, request) {
               mark: item.req.mark,
               state: item.req.state,
               carriable: item.req.carriable,
+              // bob-cli `SplitCandidateReq.created_at`: only when valid.
+              ...(item.req.createdAt ? { created_at: item.req.createdAt } : {}),
             },
           }
         : {}),

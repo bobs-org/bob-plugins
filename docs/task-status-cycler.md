@@ -454,7 +454,10 @@ of the reqs zone, and removes the drawer's header when that entry was its
 last line. The first requirement a task gets also scoops its loose notes into
 `NOTES` in the same write, with the notice `◇ First requirement · filed N
 notes under NOTES` (just `◇ First requirement` when nothing moved). The cursor
-lands on the toggled item at the same offset into its text. Writer refusals
+lands on the toggled item at the same offset into its text. A plain timed
+note lead becomes the requirement's `[created_at::]` birth minute and back
+(signed, `00:00`, and date-colon leads stay; so does any lead without
+bob-ledger-tools). Writer refusals
 (note under a note, a dropped or carried requirement, a
 requirement with nested requirements, the 16-level depth bound) show the
 writer's message and write nothing. Everything else keeps the old checkbox
@@ -565,8 +568,8 @@ line's), as in
 [capture](https://bobs-org.github.io/capture/#task-note-stamps);
 any other minute, a task without a valid `created_at`, or a missing
 bob-ledger-tools keeps the stamp. A `YYYY-MM-DD:` backdate is still written
-as its stamp. `Ctrl+]` keeps the
-lead when it adds a checkbox; `Ctrl+Shift+]` strips it when the note becomes
+as its stamp. `Ctrl+]` moves the
+lead into the requirement's birth minute; `Ctrl+Shift+]` strips it when the note becomes
 a `#task` and leaves the cursor on the same character. Plain Enter, paste,
 mobile, and direct file edits are out of scope.
 

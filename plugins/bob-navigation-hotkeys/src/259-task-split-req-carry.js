@@ -279,6 +279,9 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
             ? null
             : node.parentIndex,
         excludedBecause: node.excludedBecause || null,
+        // The head line's valid req birth minute (`ReqCandidate::created_at`),
+        // which the `[>]` stub keeps.
+        createdAt: node.createdAt || null,
         // The text its close-card row key hashes (`taskReqKeyText`); the
         // title also drops inline fields, so the key keeps its own copy.
         keyText: taskReqKeyText(node.text),

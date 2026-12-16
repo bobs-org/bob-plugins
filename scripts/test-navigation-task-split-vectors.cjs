@@ -1,7 +1,8 @@
 // Task-split vectors: the copied `scripts/fixtures/task_split/vectors.json`
-// (SP1–SP74, bob-cli source of truth) drives `planSplitBullets`
-// byte-for-byte, including the requirement-carry cases (SP32–SP50) and the
-// birth-minute cases (SP70–SP74). Like the Rust conformance test, an
+// (SP1–SP77, bob-cli source of truth) drives `planSplitBullets`
+// byte-for-byte, including the requirement-carry cases (SP32–SP50), the
+// birth-minute cases (SP70–SP74), and the `[>]` stub keeping a carried
+// req's birth minute (SP75–SP77). Like the Rust conformance test, an
 // optional `input.now` is the gesture's witnessed minute (absent = date-only),
 // checked through the real bob-ledger-tools `taskInstants` resolver; optional
 // `stubs`, `placement`, `owner_minted_id`, and `clamped` expectations are only

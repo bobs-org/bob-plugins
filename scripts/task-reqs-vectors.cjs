@@ -124,7 +124,10 @@ function rejoined(testCase, updated) {
 }
 
 // One RW case in the fixture's `expect` shape (bob-cli `run_write`).
-function runWrite(helpers, testCase, date, stamp) {
+// `toggleOptions` reaches the toggle: the Ctrl+] birth-minute translation
+// (`RW70`–`RW85`) needs `reqContext`, bob-ledger-tools'
+// `api.reqInstants.context`, as Rust resolves the owner's minute itself.
+function runWrite(helpers, testCase, date, stamp, toggleOptions) {
   const contents = sourceOf(testCase);
   const physical = linesOf(contents);
   const target = (key) => {
@@ -137,7 +140,7 @@ function runWrite(helpers, testCase, date, stamp) {
   let write;
   if (testCase.op === "drop") write = helpers.taskReqDrop(contents, target("line"), date, stamp, testCase.reason || "");
   else if (testCase.op === "restore") write = helpers.taskReqRestore(contents, target("line"));
-  else if (testCase.op === "toggle") write = helpers.taskReqToggle(contents, target("line"));
+  else if (testCase.op === "toggle") write = helpers.taskReqToggle(contents, target("line"), toggleOptions);
   else if (testCase.op === "insert") write = helpers.taskReqInsert(contents, target("task"), testCase.blocks);
   else throw new Error(`unknown op ${testCase.op}`);
   if (!write.ok) {

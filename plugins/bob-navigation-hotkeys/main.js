@@ -23162,9 +23162,12 @@ function projectSeedReqIsNotesDrawerTitle(title) {
 // unknown marks normalize to open; dropped and legacy keep their mark;
 // subtasks keep their own status. Adds `#task` unless present and
 // `[created::DATE]` unless present, preserving trailing block IDs. A
-// requirement's note stamp is dropped so it never enters the title. A req
-// that becomes a task is born now and, given `instant` (`{minute, api}`),
-// gains the witnessed `[created_at::]` beside the `created` added here.
+// requirement's note stamp is dropped so it never enters the title, and so
+// is its own `[created_at::]` birth minute (`reqBirthRemove`, with or
+// without bob-ledger-tools; bob-cli-z1.7): it dated the req, not the task.
+// A req that becomes a task is born now and, given `instant`
+// (`{minute, api}`), gains the witnessed `[created_at::]` beside the
+// `created` added here. Nested reqs keep their own fields.
 function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark, instant) {
   if (!parsedChild) {
     return null;
@@ -23176,10 +23179,9 @@ function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark,
   let taskBody;
   if (parsedChild.hasTask) {
     taskBody = trimmedBody;
-  } else if (trimmedBody) {
-    taskBody = `#task ${stripNoteStamp(trimmedBody)}`;
   } else {
-    taskBody = "#task";
+    const title = stripNoteStamp(reqBirthRemove(trimmedBody));
+    taskBody = title ? `#task ${title}` : "#task";
   }
   if (!parsedChild.hasCreated && createdDateString) {
     const createdField = `[created::${createdDateString}]`;
@@ -65512,9 +65514,14 @@ function planSplitBullets(files, request, options) {
     const originalLine = String(transformedSource[candidate.line] || "");
     const [, ending] = taskSplitSplitEnding(originalLine);
     // A carried requirement keeps its place as a `[>]` stub; any other
-    // bullet keeps today's plain stub.
+    // bullet keeps today's plain stub. The stub is still a req row, so it
+    // keeps the req's valid birth minute (bob-cli decision
+    // `carry_stub_keeps_field = yes`).
     const marker = candidate.req ? "[>] " : "";
-    const stub = `${candidate.indent}- ${marker}${link}${ending}`;
+    let stub = `${candidate.indent}- ${marker}${link}${ending}`;
+    if (candidate.req && candidate.req.createdAt) {
+      stub = reqBirthPlace(stub, candidate.req.createdAt).line;
+    }
     transformedSource[candidate.line] = stub;
     for (let row = candidate.line + 1; row <= candidate.end; row += 1) {
       transformedSource[row] = "";
@@ -65743,6 +65750,8 @@ function listTaskSplitCandidates(files, request) {
               mark: item.req.mark,
               state: item.req.state,
               carriable: item.req.carriable,
+              // bob-cli `SplitCandidateReq.created_at`: only when valid.
+              ...(item.req.createdAt ? { created_at: item.req.createdAt } : {}),
             },
           }
         : {}),
@@ -66173,6 +66182,9 @@ function taskSplitCollectReqCandidates(source, ownerLine, ownerEnd) {
             ? null
             : node.parentIndex,
         excludedBecause: node.excludedBecause || null,
+        // The head line's valid req birth minute (`ReqCandidate::created_at`),
+        // which the `[>]` stub keeps.
+        createdAt: node.createdAt || null,
         // The text its close-card row key hashes (`taskReqKeyText`); the
         // title also drops inline fields, so the key keeps its own copy.
         keyText: taskReqKeyText(node.text),
@@ -163032,6 +163044,14 @@ function taskBlockPlanTidy(contents, task, options) {
 // edits are drop (`[ ]` to `[-]` plus a Cancel Log), restore (`[-]` to
 // `[ ]`), and the toggle between a note and a req. Every write keeps each
 // untouched line's own ending and the note's final-newline state.
+//
+// The toggle translates a dated note's lead into the req's birth minute and
+// back (bob-cli `req_instants::req_line_from_note` / `note_line_from_req`),
+// over the note-stamp and req-instants twins; it never mints a minute.
+// Note to req needs the owner's birth minute, which only bob-ledger-tools
+// resolves: `options.reqContext(contents, parentIndex)` is its
+// `api.reqInstants.context`. Without it (JS only) a lead stays verbatim on
+// the new req, so a client that cannot render the field never writes it.
 
 // Written when a req that already keeps a Cancel Log is dropped with no
 // reason: a kept history has no gaps.
@@ -163272,9 +163292,12 @@ function taskReqRestore(contents, target, options) {
 // toggled item's head line after the write; `depth` is the req depth (after
 // a note became a req, before a req became a note); `firstReq` (additive,
 // not in bob-cli) is true when a note became its owner's first req.
+// `options.reqContext` (JS only) is bob-ledger-tools'
+// `api.reqInstants.context`; see the header.
 function taskReqToggle(contents, target, options) {
   const text = String(contents == null ? "" : contents);
   const resolved = taskReqOptions(options);
+  resolved.reqContext = options && typeof options.reqContext === "function" ? options.reqContext : null;
   const stale = taskReqWriteStale(text, target);
   if (stale) return stale;
   const forest = taskReqForest(text, resolved);
@@ -163284,6 +163307,57 @@ function taskReqToggle(contents, target, options) {
     : taskReqWriteNoteToReq(text, target, forest, resolved);
 }
 
+// `req_instants::translatable_note_lead`: `{minute, rest}` for a plain,
+// unsigned canonical lead `*YYYY-MM-DD HH:MM* — rest` whose time is not
+// `00:00` (a date-only backdate), with `minute` as `YYYY-MM-DDTHH:MM`;
+// null for anything else.
+function taskReqWriteTranslatableLead(text) {
+  const value = String(text == null ? "" : text);
+  const lead = classifyNoteText(value);
+  if (!lead || lead.kind !== "canonical" || lead.signer !== null) return null;
+  if (value.slice(12, 17) === "00:00") return null;
+  const minute = reqInstantsParseMinute(`${value.slice(1, 11)}T${value.slice(12, 17)}`);
+  return minute === null ? null : { minute, rest: stripNoteStamp(value) };
+}
+
+// `req_instants::req_line_from_note`: the req line Ctrl+] writes for a note
+// whose list-item `body` follows `prefix`, under the line `parentIndex`. A
+// translatable lead goes and its minute passes the write gate
+// (`reqBirthStamp`) against the new req's reference: in the reference
+// minute the req stays plain, otherwise the minute becomes the trailing
+// field. When the gate does neither (a recurring owner, a `created_at`
+// already on the line, a refused placement), or without `reqContext`, the
+// lead stays verbatim.
+function taskReqWriteReqLineFromNote(contents, prefix, body, parentIndex, options) {
+  const plain = `${prefix}[ ] ${body}`;
+  const lead = taskReqWriteTranslatableLead(body);
+  if (!lead || typeof options.reqContext !== "function") return plain;
+  let context = null;
+  try {
+    context = options.reqContext(contents, parentIndex);
+  } catch (_error) {
+    context = null;
+  }
+  if (!context) return plain;
+  const unled = `${prefix}[ ] ${lead.rest}`;
+  const reference = context.reference === undefined ? null : context.reference;
+  const gated = reqBirthStamp(unled, lead.minute, reference, context.ownerRecurring === true, false);
+  return gated !== unled || reqBirthIsSameMinute(reference, lead.minute) ? gated : plain;
+}
+
+// `req_instants::note_line_from_req`: the note line for a req whose body
+// (checkbox removed) follows `prefix`, with its valid birth minute `birth`
+// written as the canonical lead `*YYYY-MM-DD HH:MM* — ` and the field
+// removed. No valid field, a body that already opens with a lead, or a
+// blank body keeps every byte.
+function taskReqWriteNoteLineFromReq(prefix, body, birth) {
+  const kept = `${prefix}${body}`;
+  if (reqInstantsParseMinute(birth) === null || classifyNoteText(body)) return kept;
+  const led = `*${birth.slice(0, 10)} ${birth.slice(11)}* — ${reqBirthRemove(body)}`;
+  const lead = classifyNoteText(led);
+  return lead && lead.kind === "canonical" && lead.signer === null ? `${prefix}${led}` : kept;
+}
+
 function taskReqWriteReqToNote(contents, node, forest, options) {
   if (node.mark === "dropped") return taskReqWriteRefusal("req_dropped", "Dropped — restore it first");
   if (node.mark === "carried") return taskReqWriteRefusal("req_carried", "Carried — open the linked task");
@@ -163291,13 +163365,17 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
   if (nested > 0) {
     return taskReqWriteRefusal(
       "req_has_nested",
-      `“${node.text}” has ${nested} nested requirement${nested === 1 ? "" : "s"} — carry it or toggle them first`,
+      `“${taskReqKeyText(node.text)}” has ${nested} nested requirement${nested === 1 ? "" : "s"} — carry it or toggle them first`,
     );
   }
   const doc = taskReqDocument(contents);
   const physical = taskBlockPhysicalLines(contents);
-  const note = taskReqWriteRewriteCheckbox(doc.texts[node.lineIndex], null);
-  if (note === null) return taskReqWriteRefusal("not_a_req", "Not a requirement");
+  const unboxed = taskReqWriteRewriteCheckbox(doc.texts[node.lineIndex], null);
+  if (unboxed === null) return taskReqWriteRefusal("not_a_req", "Not a requirement");
+  const noteItem = taskReqListItem(unboxed);
+  const note = noteItem
+    ? taskReqWriteNoteLineFromReq(unboxed.slice(0, noteItem.bodyFrom), noteItem.body, node.createdAt)
+    : unboxed;
   const result = (updated, lineIndex, notesCreated) => ({
     ok: true,
     updated: taskBlockRestoreFinalNewline(contents, updated),
@@ -163359,7 +163437,7 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
   }
   if (depth > TASK_REQ_MAX_DEPTH) return taskReqWriteDepthRefusal();
 
-  const converted = `${text.slice(0, item.bodyFrom)}[ ] ${item.body}`;
+  const converted = taskReqWriteReqLineFromNote(contents, text.slice(0, item.bodyFrom), item.body, parent, options);
   const physical = taskBlockPhysicalLines(contents);
   if (depth >= 2) {
     const out = physical.slice();
@@ -163442,7 +163520,13 @@ function taskReqWriteLiftDrawerNote(contents, target, task, drawer, sourceEmptyB
   const lineIndex = target.lineIndex;
   const item = taskReqListItem(doc.texts[lineIndex]);
   if (!item) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
-  const converted = `${doc.texts[lineIndex].slice(0, item.bodyFrom)}[ ] ${item.body}`;
+  const converted = taskReqWriteReqLineFromNote(
+    contents,
+    doc.texts[lineIndex].slice(0, item.bodyFrom),
+    item.body,
+    task.lineIndex,
+    options,
+  );
   const entryEnd = taskReqWriteDrawerEntryContentEnd(doc, lineIndex);
   const block = taskBlockReadIn(doc, task, resolved.globalFilter, resolved.gmailFolder);
   const hadReqs = taskBlockOwnsReqs(block);

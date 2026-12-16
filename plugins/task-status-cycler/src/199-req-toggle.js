@@ -4,7 +4,9 @@
 // task block, `#task` lines, pasted checklists) keeps today's
 // `getTaskCheckboxMarkerToggle` behavior. Each write is one
 // `applyDocumentLineReplacement` (one undo step); a refusal shows the
-// writer's message and writes nothing.
+// writer's message and writes nothing. With bob-ledger-tools loaded, its
+// `api.reqInstants.context` lets a note's timed lead become the new req's
+// birth minute (bob-cli-z1.7); without it the lead stays on the req.
 
 function cyclerReqToggleFirstReqNotice(scooped) {
   const count = Number(scooped) || 0;
@@ -134,7 +136,9 @@ class TaskStatusCyclerReqToggleMixin {
   cyclerReqToggleApply(editor, text, cursor) {
     const lineIndex = cursor.line;
     const preimage = text.split("\n")[lineIndex];
-    const result = taskReqToggle(text, { lineIndex, preimage });
+    const reqInstants = typeof this.getReqInstantsApi === "function" ? this.getReqInstantsApi() : null;
+    const reqContext = reqInstants && typeof reqInstants.context === "function" ? reqInstants.context : null;
+    const result = taskReqToggle(text, { lineIndex, preimage }, { reqContext });
     if (!result || result.ok === false) {
       new Notice(String((result && result.message) || CYCLER_REQ_LANE_COPY));
       return false;

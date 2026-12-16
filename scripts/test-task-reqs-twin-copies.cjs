@@ -12,6 +12,7 @@ const test = require("node:test");
 const { helpers: cyclerHelpers } = require("./task-status-cycler-harness.cjs");
 const { helpers: navHelpers } = require("./navigation-hotkeys-harness.cjs");
 const { helpers: blockIdHelpers } = require("./block-id-prompt-harness.cjs");
+const { helpers: ledgerHelpers } = require("./ledger-tools-harness.cjs");
 const {
   CANONICAL_DIR,
   TASK_REQ_FIXTURE_FILES,
@@ -128,7 +129,12 @@ test("nav bundle runs every RL and RW vector through its own twins", () => {
       assert.deepEqual(run(testCase), testCase.expect, `nav ${testCase.id} ${section}`);
     }
   }
+  const toggleOptions = { reqContext: ledgerHelpers.createReqInstantsApi().context };
   for (const testCase of writes.cases) {
-    assert.deepEqual(runWrite(navHelpers, testCase, writes.date, writes.stamp), testCase.expect, `nav ${testCase.id}`);
+    assert.deepEqual(
+      runWrite(navHelpers, testCase, writes.date, writes.stamp, toggleOptions),
+      testCase.expect,
+      `nav ${testCase.id}`,
+    );
   }
 });

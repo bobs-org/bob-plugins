@@ -472,6 +472,58 @@ test("project seed births converted bullets and reqs, never children already tas
   assert.deepEqual(seeded.sections, nav.buildProjectSeedFromChildBullets(lines, D).sections);
 });
 
+test("project seed strips a promoted req's own birth minute, with or without the resolver", () => {
+  const child = (line) => nav.parseProjectChildListItem(line, 0);
+  const later = child("\t- [ ] Added later [created_at:: 2026-12-14T09:30] ^later");
+  // The req's minute dated the req; the new task is born at the gesture.
+  assert.equal(
+    nav.buildProjectSeedReqTaskLine(later, D, " ", SEED_INSTANT),
+    `- [ ] #task Added later [created_at:: ${M}] [created::${D}] ^later`,
+  );
+  assertBorn(nav.buildProjectSeedReqTaskLine(later, D, " ", SEED_INSTANT));
+  // Without bob-ledger-tools the field still goes, so no stale minute sits
+  // beside the new created date.
+  for (const instant of [undefined, { minute: M }, { minute: YESTERDAY_M, api }]) {
+    assert.equal(
+      nav.buildProjectSeedReqTaskLine(later, D, " ", instant),
+      `- [ ] #task Added later [created::${D}] ^later`,
+      JSON.stringify(instant && instant.minute),
+    );
+  }
+  assert.equal(
+    nav.buildProjectSeedReqTaskLine(
+      child("\t- [ ] *2026-12-14 09:00* — Converted [created_at:: 2026-12-14T09:30]"),
+      D,
+      " ",
+    ),
+    `- [ ] #task Converted [created::${D}]`,
+  );
+  // A dropped root keeps its mark and loses the field the same way.
+  assert.equal(
+    nav.buildProjectSeedReqTaskLine(child("\t- [-] Dropped later [created_at:: 2026-12-14T09:30]"), D, "-"),
+    `- [-] #task Dropped later [created::${D}]`,
+  );
+  // A subtask's own companion is its task birth minute and stays.
+  assert.equal(
+    nav.buildProjectSeedReqTaskLine(
+      child("\t- [ ] #task Sub [created_at:: 2026-12-01T08:00] [created::2026-12-01]"),
+      D,
+      " ",
+    ),
+    "- [ ] #task Sub [created_at:: 2026-12-01T08:00] [created::2026-12-01]",
+  );
+  // Nested reqs stay reqs and keep their fields.
+  const seeded = nav.buildProjectSeedFromChildBullets(
+    ["\t- [ ] Design it [created_at:: 2026-12-14T09:30] ^design", "\t\t- [ ] Nested later [created_at:: 2026-12-14T10:00]"],
+    D,
+  );
+  assert.equal(seeded.lossless, true);
+  assert.deepEqual(seeded.taskLines, [
+    `- [ ] #task Design it [created::${D}] ^design`,
+    "\t- [ ] Nested later [created_at:: 2026-12-14T10:00]",
+  ]);
+});
+
 test("project seed stays date-only without the resolver, on another day, beside kept dates, or on recurring lines", () => {
   const child = (line) => nav.parseProjectChildListItem(line, 0);
   const lines = ["\t- [ ] Design it", "\t- [ ] Kept [created::2026-12-01]", "\t- [ ] Water [repeat:: every day]"];

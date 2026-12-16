@@ -13,14 +13,20 @@ const {
   helpers,
 } = require("./task-status-cycler-harness.cjs");
 
-const { cyclerReqToggleFirstReqNotice, cyclerReqToggleKind, taskReqToggle } = helpers;
+const { helpers: ledger } = require("./ledger-tools-harness.cjs");
 
-function makePlugin(path = "Daily.md") {
+const { cyclerReqToggleFirstReqNotice, cyclerReqToggleKind, taskReqToggle } = helpers;
+const reqInstants = ledger.createReqInstantsApi();
+
+function makePlugin(path = "Daily.md", { withLedger = false } = {}) {
   notices.length = 0;
   const { app } = createInMemoryObsidianApp({ [path]: "" });
   const plugin = new TaskStatusCyclerPlugin();
   plugin.app = {
     ...app,
+    ...(withLedger
+      ? { plugins: { plugins: { "bob-ledger-tools": { api: { version: 3, reqInstants } } } } }
+      : {}),
     workspace: {
       getActiveFile: () => ({ path }),
       getActiveViewOfType: () => null,
@@ -50,8 +56,8 @@ function countingEditor(text, cursor) {
   return editor;
 }
 
-function press(text, cursor) {
-  const plugin = makePlugin();
+function press(text, cursor, options) {
+  const plugin = makePlugin("Daily.md", options);
   const editor = countingEditor(text, cursor);
   const view = viewFor(plugin, editor);
   notices.length = 0;
@@ -268,4 +274,54 @@ test("CRLF notes keep the toggle byte-safe through the writer", () => {
   const exact = taskReqToggle(text, { lineIndex: 1, preimage: "\t- note" });
   assert.equal(exact.ok, true);
   assert.equal(exact.updated, "- [ ] #task Ship\r\n\t- [ ] note\r\n");
+});
+
+// --- Birth-minute translation (bob-cli-z1.7) ------------------------------
+
+const OWNER = "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner";
+
+test("with bob-ledger-tools, a timed note lead becomes the req's birth minute, or goes in the birth minute", () => {
+  const stamped = press([OWNER, "\t- [ ] Born", "\t- *2026-12-15 12:24* — foobar"].join("\n"), { line: 2, ch: 30 }, {
+    withLedger: true,
+  });
+  assert.equal(stamped.handled, true);
+  assert.equal(stamped.editor.getValue(), [OWNER, "\t- [ ] Born", "\t- [ ] foobar [created_at:: 2026-12-15T12:24]"].join("\n"));
+  const plain = press([OWNER, "\t- [ ] Born", "\t- *2026-12-15 12:12* — at birth"].join("\n"), { line: 2, ch: 30 }, {
+    withLedger: true,
+  });
+  assert.equal(plain.editor.getValue(), [OWNER, "\t- [ ] Born", "\t- [ ] at birth"].join("\n"));
+  assert.equal(plain.editor.replaceRangeCalls(), 1);
+});
+
+test("without bob-ledger-tools a note lead stays on the new req; req to note still translates", () => {
+  const kept = press([OWNER, "\t- [ ] Born", "\t- *2026-12-15 12:24* — foobar"].join("\n"), { line: 2, ch: 30 });
+  assert.equal(kept.editor.getValue(), [OWNER, "\t- [ ] Born", "\t- [ ] *2026-12-15 12:24* — foobar"].join("\n"));
+  const text = [OWNER, "\t- [ ] Born", "\t\t- [ ] nested [created_at:: 2026-12-15T12:30] ^n"].join("\n");
+  const back = press(text, { line: 2, ch: 10 });
+  assert.equal(back.editor.getValue(), [OWNER, "\t- [ ] Born", "\t\t- *2026-12-15 12:30* — nested ^n"].join("\n"));
+});
+
+test("the twin translates both ways and round-trips byte for byte", () => {
+  const options = { reqContext: reqInstants.context };
+  const note = [OWNER, "\t- [ ] Born", "\t\t- *2026-12-15 12:30* — nested ^n"].join("\n");
+  const toReq = taskReqToggle(note, { lineIndex: 2, preimage: "\t\t- *2026-12-15 12:30* — nested ^n" }, options);
+  assert.equal(toReq.ok, true);
+  assert.equal(toReq.updated, [OWNER, "\t- [ ] Born", "\t\t- [ ] nested [created_at:: 2026-12-15T12:30] ^n"].join("\n"));
+  const preimage = toReq.updated.split("\n")[2];
+  const toNote = taskReqToggle(toReq.updated, { lineIndex: 2, preimage }, options);
+  assert.equal(toNote.ok, true);
+  assert.equal(toNote.updated, note);
+  // A reqContext that throws or answers null keeps the lead, never a field.
+  for (const reqContext of [() => null, () => { throw new Error("boom"); }]) {
+    const result = taskReqToggle(note, { lineIndex: 2, preimage: "\t\t- *2026-12-15 12:30* — nested ^n" }, { reqContext });
+    assert.equal(result.updated, [OWNER, "\t- [ ] Born", "\t\t- [ ] *2026-12-15 12:30* — nested ^n"].join("\n"));
+  }
+});
+
+test("a nested-req refusal names the req by its semantic text", () => {
+  const text = [OWNER, "\t- [ ] Parent later [created_at:: 2026-12-15T12:24]", "\t\t- [ ] child"].join("\n");
+  const result = taskReqToggle(text, { lineIndex: 1, preimage: text.split("\n")[1] });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "req_has_nested");
+  assert.equal(result.message, "“Parent later” has 1 nested requirement — carry it or toggle them first");
 });

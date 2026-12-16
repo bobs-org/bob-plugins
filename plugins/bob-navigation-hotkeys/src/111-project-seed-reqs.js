@@ -51,9 +51,12 @@ function projectSeedReqIsNotesDrawerTitle(title) {
 // unknown marks normalize to open; dropped and legacy keep their mark;
 // subtasks keep their own status. Adds `#task` unless present and
 // `[created::DATE]` unless present, preserving trailing block IDs. A
-// requirement's note stamp is dropped so it never enters the title. A req
-// that becomes a task is born now and, given `instant` (`{minute, api}`),
-// gains the witnessed `[created_at::]` beside the `created` added here.
+// requirement's note stamp is dropped so it never enters the title, and so
+// is its own `[created_at::]` birth minute (`reqBirthRemove`, with or
+// without bob-ledger-tools; bob-cli-z1.7): it dated the req, not the task.
+// A req that becomes a task is born now and, given `instant`
+// (`{minute, api}`), gains the witnessed `[created_at::]` beside the
+// `created` added here. Nested reqs keep their own fields.
 function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark, instant) {
   if (!parsedChild) {
     return null;
@@ -65,10 +68,9 @@ function buildProjectSeedReqTaskLine(parsedChild, createdDateString, targetMark,
   let taskBody;
   if (parsedChild.hasTask) {
     taskBody = trimmedBody;
-  } else if (trimmedBody) {
-    taskBody = `#task ${stripNoteStamp(trimmedBody)}`;
   } else {
-    taskBody = "#task";
+    const title = stripNoteStamp(reqBirthRemove(trimmedBody));
+    taskBody = title ? `#task ${title}` : "#task";
   }
   if (!parsedChild.hasCreated && createdDateString) {
     const createdField = `[created::${createdDateString}]`;

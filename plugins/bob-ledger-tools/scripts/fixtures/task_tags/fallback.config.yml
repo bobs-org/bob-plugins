@@ -1,0 +1,7 @@
+capture:
+  tags:
+    - agent
+    - agent_plan
+    - agent_research
+    - "off"
+    - "on"

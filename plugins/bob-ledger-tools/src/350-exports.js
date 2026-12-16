@@ -935,6 +935,7 @@ module.exports.helpers = {
   pomodoroThemesDecodeReport,
   pomodoroThemesEmptyReport,
   pomodoroThemesDecodeWrite,
+  taskTagsDecodeReport, taskTagsFallbackReport, taskTagsMapClockResolution,
   pomodoroThemeNameOffsetInLine,
   pomodoroThemeCanonicalName,
   pomodoroThemeInlineFields,

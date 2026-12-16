@@ -326,6 +326,10 @@ class BobLedgerToolsPlugin extends Plugin {
       // Themes namespace v1: cached history, sync hue/history/near-duplicate
       // mirrors, journal writers. Unavailable on mobile. Additive: api stays v3.
       themes: this.pomodoroThemesApi(),
+      // Task tag catalog (taskTags namespace v1): cached `bob tags`
+      // report plus the effective-clock resolver for the Task Card Tags
+      // stage. Additive: the top-level api stays v3.
+      taskTags: this.taskTagsApi(),
       // Read-only phrase history from bob-cli plus a per-session write overlay.
       // Additive: the top-level api stays v3.
       logs: this.logHistoryApi(),

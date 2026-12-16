@@ -133,6 +133,7 @@ now Notice, with the destination-name segment omitted.
 | `periodNotes` | 2 | Open or create a canonical period note through `bob periods ensure`; v2 refuses pre-adoption past targets unless `allowPreAdoption`. |
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
 | `snapshots` | 1 | Serve the cached `bob snapshots list` history of every note, keep and print versions through `bob snapshots keep`, and run Bob Prose's `bob prose snapshot` writes: [`snapshots` v1](#snapshots-v1). |
+| `taskTags` | 1 | Serve the cached `bob tags` catalog and the effective-clock resolver: [`taskTags` v1](#tasktags-v1). |
 
 `api.gapNotes` (namespace version 2) never throws. `open({ offer } |
 { date, pin })` resolves `{ ok }`; `offerForLine(line)` resolves
@@ -475,6 +476,28 @@ Writers in other plugins stamp a req only while this namespace is loaded.
 `refresh()`, and `isEnabled()`; the
 `unblockedGlyph` namespace exposes `refresh()` and
 `isEnabled()`.
+
+### `taskTags` v1
+
+`taskTags` is the `%o:` tag catalog cache behind the Task Card Tags stage
+(bob-cli `docs/capture.md#tags`). `fetch()` resolves
+`{ report, stale, error }`: a live report returns immediately as stale while
+one background revalidation refreshes it; a miss spawns
+`bob tags -f json` on desktop. At most one spawn is in flight and the call
+never rejects. `snapshot()` is synchronous and never null: the live report,
+else the persisted last-good report (`persisted`), else the reserved-five
+fallback (`fallback`). `onChange(callback)` subscribes to catalog changes
+and returns an unsubscribe function. `available()` reports desktop
+readiness. The last-good report persists into plugin data and restores once
+per session; an unknown `schema_version` is ignored. An old bob without the
+`tags` subcommand resolves `unavailable` with the persisted or fallback
+catalog: nothing is persisted and no notices are shown. Every member is
+synchronous except `fetch`, and none throws. `effectiveClock(path, line)`
+wraps the `taskEffectiveOffClock` resolver and returns
+`{ clock: "on" | "off", source: "tag" | "note" | "default", sourceName }`,
+where `sourceName` names the declaring note when the clock is inherited.
+The vault never parses `capture.tags`: the plugin renders only what bob
+reports.
 
 ## Bob Navigation Hotkeys
 

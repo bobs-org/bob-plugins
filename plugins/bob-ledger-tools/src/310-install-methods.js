@@ -153,6 +153,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsPomodoroThemesMixin,
   BobLedgerToolsLogHistoryMixin,
   BobLedgerToolsTaskThemeApiMixin,
+  BobLedgerToolsTaskTagsMixin,
   BobLedgerToolsTaskThemeEditorMixin,
   BobLedgerToolsTaskRootMarksMixin,
   BobLedgerToolsTaskThemeReadingMixin,

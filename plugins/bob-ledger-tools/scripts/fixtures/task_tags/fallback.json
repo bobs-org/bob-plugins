@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "source": "config",
+  "tags": [
+    {
+      "name": "agent",
+      "tag": "#agent",
+      "description": "Ask Bob to hand this task to a SASE agent",
+      "accelerator": null,
+      "origin": "builtin",
+      "group": "agent",
+      "hue": "violet",
+      "listed": true,
+      "reserved": true
+    },
+    {
+      "name": "agent_plan",
+      "tag": "#agent_plan",
+      "description": "Ask Bob to hand this task to a SASE planning agent",
+      "accelerator": "p",
+      "origin": "builtin",
+      "group": "agent",
+      "hue": "violet",
+      "listed": true,
+      "reserved": true
+    },
+    {
+      "name": "agent_research",
+      "tag": "#agent_research",
+      "description": "Ask Bob to hand this task to a SASE research agent",
+      "accelerator": "r",
+      "origin": "builtin",
+      "group": "agent",
+      "hue": "violet",
+      "listed": true,
+      "reserved": true
+    },
+    {
+      "name": "off",
+      "tag": "#off",
+      "description": "Keep Pomodoros linked only to this task off the work clock",
+      "accelerator": "of",
+      "origin": "builtin",
+      "group": "clock",
+      "hue": null,
+      "listed": true,
+      "reserved": true
+    },
+    {
+      "name": "on",
+      "tag": "#on",
+      "description": "Keep this task on the work clock where its note or type defaults off",
+      "accelerator": null,
+      "origin": "builtin",
+      "group": "clock",
+      "hue": "green",
+      "listed": true,
+      "reserved": true
+    }
+  ],
+  "deprecated": [
+    {
+      "name": "offclock",
+      "tag": "#offclock",
+      "group": "clock",
+      "rewrite": "off"
+    },
+    {
+      "name": "off-clock",
+      "tag": "#off-clock",
+      "group": "clock",
+      "rewrite": "off"
+    },
+    {
+      "name": "untracked",
+      "tag": "#untracked",
+      "group": "clock",
+      "rewrite": "off"
+    }
+  ],
+  "bob_owned": [
+    {
+      "name": "task",
+      "tag": "#task",
+      "owner": "capture writes `#task` on every task"
+    },
+    {
+      "name": "prj",
+      "tag": "#prj",
+      "owner": "Bob writes `#prj` on each project note's `^prj` task"
+    },
+    {
+      "name": "prj_is_blocked",
+      "tag": "#prj_is_blocked",
+      "owner": "project dependencies write `#prj_is_blocked` on a blocked project's tasks"
+    },
+    {
+      "name": "ref",
+      "tag": "#ref",
+      "owner": "Bob writes `#ref` on reference tasks"
+    },
+    {
+      "name": "chapter",
+      "tag": "#chapter",
+      "owner": "book projects write `#chapter` on chapter tasks"
+    },
+    {
+      "name": "awaiting_reply",
+      "tag": "#awaiting_reply",
+      "owner": "Gmail reply holds write `#awaiting_reply`"
+    },
+    {
+      "name": "unacked",
+      "tag": "#unacked",
+      "owner": "calendar sync writes `#unacked` on unacknowledged event tasks"
+    },
+    {
+      "name": "now",
+      "tag": "#now",
+      "owner": "Bob retired the `#now` weekly-bet tag for the Next lane"
+    }
+  ],
+  "warnings": []
+}

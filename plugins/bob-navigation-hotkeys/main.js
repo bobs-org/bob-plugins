@@ -83156,6 +83156,996 @@ async function writeTaskCardTypeDailyContent(deps, snapshot, preimage, nextConte
     return false;
   }
 }
+// ---- src/317-task-card-tags-stage.js ----
+// Pure model for the Task Card Tags stage. The stage consumes Bob's `tags`
+// report and the byte-pinned line twin; it never reads the vault or touches
+// the DOM. Draft changes remain separate from the source lines until a later
+// commit phase applies the returned edit plan.
+
+const TASK_CARD_TAGS_PRE_POST_TIERS = new Set(["pre", "post"]);
+const TASK_CARD_TAGS_DEPRECATED_OFF = new Set([
+  "offclock",
+  "off-clock",
+  "untracked",
+]);
+
+function taskCardTagsKey(value) {
+  return String(value == null ? "" : value).replace(/[A-Z]/g, (letter) =>
+    letter.toLowerCase(),
+  );
+}
+
+function taskCardTagsCopyDraft(draft) {
+  return (Array.isArray(draft) ? draft : []).map((entry) => ({ ...entry }));
+}
+
+function taskCardTagsCopyState(state) {
+  const source = state && typeof state === "object" ? state : {};
+  const snapshots = {};
+  for (const [key, snapshot] of Object.entries(source.mixedSnapshots || {})) {
+    snapshots[key] = {
+      draft: taskCardTagsCopyDraft(snapshot.draft),
+      skips: (snapshot.skips || []).map((entry) => ({ ...entry })),
+      keys: (snapshot.keys || []).slice(),
+    };
+  }
+  return {
+    draft: taskCardTagsCopyDraft(source.draft),
+    mixedSteps: { ...(source.mixedSteps || {}) },
+    mixedSnapshots: snapshots,
+    skips: (source.skips || []).map((entry) => ({ ...entry })),
+    query: typeof source.query === "string" ? source.query : "",
+    overtype: source.overtype ? { ...source.overtype } : null,
+    lastAction: source.lastAction ? { ...source.lastAction } : null,
+  };
+}
+
+function taskCardTagsReport(input) {
+  const source = input && typeof input === "object" ? input : {};
+  return source.report || source.catalogReport || source.taskTags || source.catalog || {};
+}
+
+function taskCardTagsRows(report) {
+  const list = report && Array.isArray(report.tags) ? report.tags : [];
+  return list
+    .filter((entry) => entry && typeof entry.name === "string" && entry.name !== "")
+    .map((entry, index) => ({
+      name: entry.name,
+      tag: typeof entry.tag === "string" ? entry.tag : `#${entry.name}`,
+      accelerator: typeof entry.accelerator === "string" && entry.accelerator !== ""
+        ? entry.accelerator
+        : null,
+      description: typeof entry.description === "string" ? entry.description : "",
+      hue: entry.hue == null ? null : entry.hue,
+      group: typeof entry.group === "string" && entry.group !== "" ? entry.group : null,
+      listed: entry.listed !== false,
+      reserved: entry.reserved === true,
+      origin: typeof entry.origin === "string" ? entry.origin : null,
+      catalogIndex: index,
+    }));
+}
+
+function taskCardTagsTwinCatalog(rows) {
+  return { entries: rows.map(({ name, tag, group }) => ({ name, tag, group })) };
+}
+
+function taskCardTagsNormalizeTarget(target, index) {
+  const source = target && typeof target === "object" ? target : {};
+  const lineNumber = Number.isInteger(source.line)
+    ? source.line
+    : Number.isInteger(source.lineNumber)
+      ? source.lineNumber
+      : Number.isInteger(source.index)
+        ? source.index
+        : index;
+  const rawLine = typeof source.rawLine === "string"
+    ? source.rawLine
+    : typeof source.lineText === "string"
+      ? source.lineText
+      : typeof source.text === "string"
+        ? source.text
+        : "";
+  const noteText = typeof source.noteText === "string"
+    ? source.noteText
+    : typeof source.content === "string"
+      ? source.content
+      : "";
+  const lineTags = typeof taskLineTagsRead === "function"
+    ? taskLineTagsRead(rawLine, { entries: [] })
+    : { present: [], groupMembers: [], foreign: [], bobOwned: [], protected: [] };
+  return {
+    index,
+    path: typeof source.path === "string" ? source.path : "",
+    line: lineNumber,
+    rawLine,
+    noteText,
+    closed: source.closed === true,
+    landed: source.landed === true,
+    status: source.status || source.lane || source.taskStatus || null,
+    isEventTask: source.isEventTask === true || source.eventTask === true,
+    isRecurring: source.isRecurring === true || source.recurring === true,
+    hasAgentLink: source.hasAgentLink === true,
+    _source: source,
+    _initialTags: lineTags,
+  };
+}
+
+function taskCardTagsLineTags(target, catalog) {
+  if (typeof taskLineTagsRead !== "function") {
+    return { present: [], groupMembers: [], foreign: [], bobOwned: [], protected: [] };
+  }
+  return taskLineTagsRead(target.rawLine, catalog);
+}
+
+function taskCardTagsHasName(tags, name) {
+  const key = taskCardTagsKey(name);
+  return (tags && Array.isArray(tags.present) ? tags.present : []).some(
+    (entry) => taskCardTagsKey(entry.name) === key,
+  );
+}
+
+function taskCardTagsIsOffMember(name) {
+  const key = taskCardTagsKey(name);
+  return key === "off" || TASK_CARD_TAGS_DEPRECATED_OFF.has(key);
+}
+
+function taskCardTagsTargetHasRow(target, row, catalog) {
+  const tags = taskCardTagsLineTags(target, catalog);
+  if (row.group === "clock" && taskCardTagsKey(row.name) === "off") {
+    return (tags.groupMembers || []).some(
+      (entry) => entry.group === "clock" && taskCardTagsIsOffMember(entry.name),
+    );
+  }
+  return taskCardTagsHasName(tags, row.name);
+}
+
+function taskCardTagsDraftValue(state, targetIndex, name) {
+  const key = taskCardTagsKey(name);
+  const found = state.draft.find(
+    (entry) => entry.targetIndex === targetIndex && entry.key === key,
+  );
+  return found ? found.present : undefined;
+}
+
+function taskCardTagsWanted(state, target, row, catalog) {
+  const value = taskCardTagsDraftValue(state, target.index, row.name);
+  return value === undefined ? taskCardTagsTargetHasRow(target, row, catalog) : value;
+}
+
+function taskCardTagsSetWanted(state, target, row, catalog, wanted) {
+  const baseline = taskCardTagsTargetHasRow(target, row, catalog);
+  const key = taskCardTagsKey(row.name);
+  const existing = state.draft.findIndex(
+    (entry) => entry.targetIndex === target.index && entry.key === key,
+  );
+  if (wanted === baseline) {
+    if (existing >= 0) state.draft.splice(existing, 1);
+  } else if (existing >= 0) {
+    state.draft[existing].present = wanted;
+  } else {
+    state.draft.push({ targetIndex: target.index, key, name: row.name, present: wanted });
+  }
+}
+
+function taskCardTagsHideOwner(target) {
+  if (typeof taskLineTagsHideOwner !== "function") return null;
+  try {
+    return taskLineTagsHideOwner(target.noteText, target.line);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function taskCardTagsChangeRefusal(target, row, wanted) {
+  if (target.closed) return "Closed tasks keep their tag history";
+  if (!wanted) {
+    if (taskCardTagsKey(row.name) === "hide" && taskCardTagsHideOwner(target) === "Prj") {
+      return "bob projects sync owns #hide on ^prj";
+    }
+    return null;
+  }
+  if (!row.listed) return "This tag is not listed in the current catalog";
+  if (taskCardTagsKey(row.name) === "hide") {
+    const owner = taskCardTagsHideOwner(target);
+    if (owner === "Prj") return "bob projects sync owns #hide on ^prj";
+    if (owner === "DatedProject") return "bob projects sync strips #hide in dated projects";
+  }
+  return null;
+}
+
+function taskCardTagsTargetStatus(target) {
+  const explicit = taskCardTagsKey(target.status).replace(/[ _-]+/g, "");
+  if (explicit === "blocked") return "blocked";
+  if (explicit === "next") return "next";
+  if (explicit === "wip" || explicit === "inprogress") return "wip";
+  if (explicit === "ready" || explicit === "todo" || explicit === "open") return "ready";
+  const line = target.rawLine;
+  const match = /^\s*(?:[-+*]|\d+[.)])\s+\[([^\]])\]/.exec(line);
+  if (!match) return "unknown";
+  if (match[1] === "*") return "next";
+  if (match[1] === ">") return "next";
+  if (match[1] === "/") return "wip";
+  if (match[1] === "?") return "blocked";
+  if (match[1] === "x" || match[1] === "X" || match[1] === "-") return "closed";
+  return "ready";
+}
+
+function taskCardTagsInEventsSection(target) {
+  const lines = target.noteText.split("\n");
+  let line = target.line;
+  if (line < 0 || line >= lines.length) return false;
+  let currentHeading = "";
+  for (let index = 0; index <= line; index += 1) {
+    const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(lines[index]);
+    if (heading) currentHeading = taskCardTagsKey(heading[1]).replace(/\s+/g, " ");
+  }
+  return currentHeading === "events";
+}
+
+function taskCardTagsIsEventTask(target) {
+  return target.isEventTask || taskCardTagsInEventsSection(target);
+}
+
+function taskCardTagsIsRecurring(target) {
+  return target.isRecurring || /(?:🔁|\[(?:repeat|recurrence|rrule)::)/i.test(target.rawLine);
+}
+
+function taskCardTagsClockResolution(target, input) {
+  const resolver = input && typeof input.effectiveClock === "function"
+    ? input.effectiveClock
+    : null;
+  if (resolver) {
+    try {
+      const result = resolver(target.path, target.rawLine, target._source);
+      if (typeof result === "boolean") return { offClock: result, source: null, notePath: null };
+      if (result && typeof result.offClock === "boolean") {
+        return {
+          offClock: result.offClock,
+          source: result.source == null ? null : result.source,
+          notePath: result.notePath == null ? null : result.notePath,
+        };
+      }
+    } catch (_error) {
+      // An unavailable resolver leaves the physical line tags authoritative.
+    }
+  }
+  const tags = taskCardTagsLineTags(target, input._catalog);
+  const clock = (tags.groupMembers || []).find((entry) => entry.group === "clock");
+  if (!clock) return { offClock: null, source: null, notePath: null };
+  return {
+    offClock: !taskCardTagsKey(clock.name).startsWith("on"),
+    source: "tag",
+    notePath: null,
+  };
+}
+
+function taskCardTagsSourceLabel(resolution) {
+  const raw = resolution && (resolution.notePath || resolution.source);
+  if (typeof raw !== "string" || raw === "") return null;
+  const withoutExtension = raw.split("/").pop().replace(/\.md$/i, "");
+  return withoutExtension || raw;
+}
+
+function taskCardTagsBuildForeignStrip(targets, catalog) {
+  const rows = [];
+  const byName = new Map();
+  for (const target of targets) {
+    const tags = taskCardTagsLineTags(target, catalog);
+    for (const entry of tags.foreign || []) {
+      const key = taskCardTagsKey(entry.name);
+      let row = byName.get(key);
+      if (!row) {
+        row = { name: entry.name, tag: `#${entry.name}`, presentCount: 0, targets: [] };
+        byName.set(key, row);
+        rows.push(row);
+      }
+      if (!row.targets.includes(target.index)) {
+        row.presentCount += 1;
+        row.targets.push(target.index);
+      }
+    }
+  }
+  return rows;
+}
+
+function taskCardTagsResolveReview(input, editPlan) {
+  const review = input.review || input.reviewContext || {};
+  const hasLanding = review.hasLanding === true || review.landing === true ||
+    (review.landing && typeof review.landing === "object");
+  const tier = taskCardTagsKey(review.tier || review.landingTier).toUpperCase();
+  if (!hasLanding || TASK_CARD_TAGS_PRE_POST_TIERS.has(tier.toLowerCase())) return false;
+  const targets = input._targets || [];
+  const byIndex = new Map(editPlan.map((edit) => [edit.targetIndex, edit]));
+  return targets.some((target) => {
+    if (!target.landed || target.closed) return false;
+    const edit = byIndex.get(target.index);
+    if (!edit || edit.refusal || edit.before === edit.after) return false;
+    if ((edit.skippedChanges || []).some((entry) => taskCardTagsKey(entry.name) === "hide")) return false;
+    const beforeTags = taskCardTagsLineTags(target, input._catalog);
+    const afterTags = typeof taskLineTagsRead === "function"
+      ? taskLineTagsRead(edit.after, input._catalog)
+      : { present: [] };
+    return !taskCardTagsHasEffectiveHide(beforeTags) && taskCardTagsHasEffectiveHide(afterTags);
+  });
+}
+
+function taskCardTagsHasEffectiveHide(tags) {
+  const names = [];
+  for (const entry of [...(tags.present || []), ...(tags.foreign || [])]) names.push(entry.name);
+  return names.some((name) => {
+    const key = taskCardTagsKey(name);
+    return key === "hide" || key.startsWith("hide/");
+  });
+}
+
+function taskCardTagsChangedEntries(target, row, catalog, state) {
+  const before = taskCardTagsTargetHasRow(target, row, catalog);
+  const after = taskCardTagsWanted(state, target, row, catalog);
+  return before === after ? null : { before, after };
+}
+
+function taskCardTagsPlanEdits(input, rows, targets, catalog, state) {
+  const plan = [];
+  const refusals = [];
+  for (const target of targets) {
+    const before = target.rawLine;
+    const removals = [];
+    const additions = [];
+    const skipped = [];
+    for (const row of rows) {
+      const change = taskCardTagsChangedEntries(target, row, catalog, state);
+      if (!change) continue;
+      const refusal = taskCardTagsChangeRefusal(target, row, change.after);
+      if (refusal) {
+        skipped.push({ name: row.name, tag: row.tag, reason: refusal });
+        refusals.push({ path: target.path, line: target.line, tag: row.tag, reason: refusal });
+        continue;
+      }
+      if (change.after) additions.push({ add: row.name });
+      else removals.push({ remove: row.group === "clock" && taskCardTagsKey(row.name) === "off" ? "off" : row.name });
+    }
+    let after = before;
+    let refusal = null;
+    if (!target.closed && (removals.length || additions.length)) {
+      const uniqueRemovals = [];
+      const removedKeys = new Set();
+      for (const edit of removals) {
+        const key = taskCardTagsKey(edit.remove);
+        if (!removedKeys.has(key)) {
+          removedKeys.add(key);
+          uniqueRemovals.push(edit);
+        }
+      }
+      const result = taskLineTagsApply(before, catalog, [...uniqueRemovals, ...additions]);
+      if (result && result.ok) after = result.line;
+      else {
+        refusal = result && result.message ? result.message : "The line could not be edited";
+        refusals.push({ path: target.path, line: target.line, reason: refusal });
+      }
+    }
+    for (const request of state.skips.filter((entry) => entry.targetIndex === target.index)) {
+      if (!skipped.some((entry) => taskCardTagsKey(entry.name) === request.key)) {
+        skipped.push({ name: request.name, tag: request.tag, reason: request.reason });
+      }
+    }
+    const edit = {
+      targetIndex: target.index,
+      path: target.path,
+      line: target.line,
+      before,
+      after,
+    };
+    if (target.closed) {
+      edit.skipped = true;
+      edit.refusal = "Closed tasks keep their tag history";
+    } else if (skipped.length) {
+      edit.skipped = true;
+      edit.skippedChanges = skipped;
+    } else if (refusal) {
+      edit.refusal = refusal;
+    }
+    plan.push(edit);
+  }
+  return { plan, refusals };
+}
+
+function taskCardTagsDiffRanges(before, after) {
+  let start = 0;
+  const limit = Math.min(before.length, after.length);
+  while (start < limit && before[start] === after[start]) start += 1;
+  let beforeEnd = before.length;
+  let afterEnd = after.length;
+  while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] === after[afterEnd - 1]) {
+    beforeEnd -= 1;
+    afterEnd -= 1;
+  }
+  return {
+    inserted: afterEnd > start ? [{ start, end: afterEnd, text: after.slice(start, afterEnd) }] : [],
+    removed: beforeEnd > start ? [{ start, end: beforeEnd, text: before.slice(start, beforeEnd) }] : [],
+  };
+}
+
+function taskCardTagsBuildDiffChips(rows, targets, catalog, state) {
+  const chips = [];
+  const totals = new Map();
+  for (const target of targets) {
+    if (target.closed) continue;
+    for (const row of rows) {
+      const change = taskCardTagsChangedEntries(target, row, catalog, state);
+      if (!change) continue;
+      const action = change.after ? "add" : "remove";
+      const key = `${action}:${taskCardTagsKey(row.name)}`;
+      let item = totals.get(key);
+      if (!item) {
+        item = { kind: action, name: row.name, tag: row.tag, count: 0, targetCount: 0 };
+        totals.set(key, item);
+        chips.push(item);
+      }
+      item.targetCount += 1;
+      if (change.after) {
+        item.count += 1;
+      } else {
+        const tags = taskCardTagsLineTags(target, catalog);
+        const physical = row.group === "clock" && taskCardTagsKey(row.name) === "off"
+          ? (tags.groupMembers || []).filter((entry) => entry.group === "clock" && taskCardTagsIsOffMember(entry.name))
+          : (tags.present || []).filter((entry) => taskCardTagsKey(entry.name) === taskCardTagsKey(row.name));
+        item.count += Math.max(1, physical.length);
+        if (physical.length && !item.removedNames) item.removedNames = [];
+        for (const entry of physical) {
+          if (!item.removedNames.includes(entry.name)) item.removedNames.push(entry.name);
+        }
+      }
+    }
+  }
+  return chips.map((chip) => {
+    const tag = chip.removedNames && chip.removedNames.length === 1
+      ? `#${chip.removedNames[0]}`
+      : chip.tag;
+    return Object.freeze({
+      ...chip,
+      displayTag: tag,
+      label: `${chip.kind === "add" ? "+" : "−"} ${tag}`,
+    });
+  });
+}
+
+function taskCardTagsRowAnnotation(row, baseCount, draftCount, total, rows, targets, catalog, state) {
+  if (baseCount === draftCount) return "";
+  const replacement = row.group && draftCount > 0
+    ? rows.find((peer) => peer.group === row.group && taskCardTagsKey(peer.name) !== taskCardTagsKey(row.name) &&
+        targets.some((target) => !target.closed && taskCardTagsTargetHasRow(target, peer, catalog) &&
+          !taskCardTagsWanted(state, target, peer, catalog)))
+    : null;
+  if (replacement) return `↔ replaces ${replacement.tag}`;
+  if (draftCount > baseCount) {
+    return total > 1 ? `+ on ${draftCount} of ${total}` : "+ add";
+  }
+  return total > 1 ? `− on ${draftCount} of ${total}` : "− remove";
+}
+
+function taskCardTagsRowReason(row, targets, state, catalog) {
+  const reasons = [];
+  for (const target of targets) {
+    if (target.closed) continue;
+    const present = taskCardTagsWanted(state, target, row, catalog);
+    const refusal = taskCardTagsChangeRefusal(target, row, !present);
+    if (refusal && !reasons.includes(refusal)) reasons.push(refusal);
+  }
+  return reasons.join(" · ") || null;
+}
+
+function taskCardTagsGhostRows(rows, targets, input, catalog) {
+  const byTarget = new Map();
+  for (const target of targets) {
+    const tags = taskCardTagsLineTags(target, catalog);
+    const explicitClock = (tags.groupMembers || []).some((entry) => entry.group === "clock");
+    const resolution = taskCardTagsClockResolution(target, input);
+    byTarget.set(target.index, {
+      explicitClock,
+      resolution,
+      ghostOff: !explicitClock && resolution.offClock === true,
+    });
+  }
+  return rows.map((row) => {
+    const clockRow = row.group === "clock";
+    const ghostTargets = clockRow && taskCardTagsKey(row.name) === "off"
+      ? targets.filter((target) => byTarget.get(target.index).ghostOff)
+      : [];
+    const source = ghostTargets.map((target) => taskCardTagsSourceLabel(byTarget.get(target.index).resolution)).find(Boolean) || null;
+    return { ...row, ghost: ghostTargets.length > 0, ghostCount: ghostTargets.length, ghostSource: source };
+  });
+}
+
+function taskCardTagsConsequenceClauses(rows, targets, catalog, state, resolvesWalk, input) {
+  const clauses = [];
+  const push = (text) => {
+    if (text && !clauses.includes(text) && clauses.length < 3) clauses.push(text);
+  };
+  for (const row of rows) {
+    const changes = targets
+      .filter((target) => !target.closed)
+      .map((target) => ({ target, change: taskCardTagsChangedEntries(target, row, catalog, state) }))
+      .filter((entry) => entry.change);
+    if (!changes.length) continue;
+    const added = changes.some((entry) => entry.change.after);
+    const removed = changes.some((entry) => !entry.change.after);
+    const recurring = changes.some(({ target }) => taskCardTagsIsRecurring(target));
+    const name = taskCardTagsKey(row.name);
+    if (name === "hide") {
+      if (added) {
+        let clause = "leaves walks, plan counts, and pull-in offers";
+        if (resolvesWalk) clause += " · walk moves on";
+        const nextOrWip = changes.some(({ target, change }) => change.after && ["next", "wip"].includes(taskCardTagsTargetStatus(target)));
+        if (nextOrWip) clause += " · stays Next · skips its daily lane review";
+        push(clause);
+      }
+      if (removed) push("back in walks and plan counts");
+      if (recurring) push("carries to each next occurrence");
+      if (row.origin === "config" && row.description) push(row.description);
+      continue;
+    }
+    if (row.group === "agent") {
+      if (added) {
+        const blocked = changes.some(({ target, change }) => change.after && taskCardTagsTargetStatus(target) === "blocked");
+        push(blocked
+          ? "🤖 request waits · Blocked tasks are not dispatched"
+          : "🤖 shows in bob agents requests");
+      }
+      if (removed) {
+        const running = changes.some(({ target, change }) => !change.after && target.hasAgentLink);
+        push(running ? "withdraws the agent request · 🤖 keeps running" : "withdraws the agent request");
+      }
+      if (recurring) push("carries to each next occurrence");
+      if (row.origin === "config" && row.description) push(row.description);
+      continue;
+    }
+    if (row.group === "clock") {
+      for (const { target, change } of changes) {
+        if (!change.after) continue;
+        const resolution = taskCardTagsClockResolution(target, input);
+        let clause;
+        if (taskCardTagsIsEventTask(target)) {
+          clause = "your clock tag now wins over Google's";
+        } else if (taskCardTagsKey(row.name) === "off" && resolution.offClock === true && resolution.source !== "tag") {
+          const source = taskCardTagsSourceLabel(resolution);
+          clause = `already off via ${source || "the inherited clock"} · the tag pins it`;
+        } else if (taskCardTagsKey(row.name) === "off") {
+          clause = "clock on → off for future sessions · closed rows keep theirs";
+        } else {
+          clause = "clock off → on for future sessions · closed rows keep theirs";
+        }
+        if (taskCardTagsIsRecurring(target)) clause += " · carries to each next occurrence";
+        push(clause);
+      }
+      if (removed) push("clock follows the inherited default for future sessions · closed rows keep theirs");
+      if (recurring && removed) push("carries to each next occurrence");
+      if (row.origin === "config" && row.description) push(row.description);
+      continue;
+    }
+    if (row.description) push(row.description);
+    if (recurring) push("carries to each next occurrence");
+  }
+  return clauses;
+}
+// ---- src/318-task-card-tags-stage-model.js ----
+function taskCardTagsFilterRank(row, query) {
+  const q = taskCardTagsKey(query).trim();
+  if (!q) return 0;
+  if (row.accelerator && taskCardTagsKey(row.accelerator) === q) return 0;
+  const name = taskCardTagsKey(row.name);
+  if (name === q) return 1;
+  if (name.startsWith(q)) return 2;
+  const segments = name.split(/[_\-/]/);
+  if (segments.some((segment) => segment.startsWith(q))) return 3;
+  if (name.includes(q)) return 4;
+  return Infinity;
+}
+
+function taskCardTagsFilteredRows(rows, query) {
+  const q = String(query == null ? "" : query).trim();
+  if (!q) return rows.slice();
+  return rows
+    .map((row, index) => ({ row, index, rank: taskCardTagsFilterRank(row, q) }))
+    .filter((entry) => Number.isFinite(entry.rank))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map((entry) => entry.row);
+}
+
+function taskCardTagsBuildModel(input, state) {
+  const source = input && typeof input === "object" ? input : {};
+  const report = taskCardTagsReport(source);
+  const catalogRows = taskCardTagsRows(report);
+  const catalog = taskCardTagsTwinCatalog(catalogRows);
+  const targets = (Array.isArray(source.targets) ? source.targets : [])
+    .map(taskCardTagsNormalizeTarget);
+  const preparedInput = { ...source, _catalog: catalog, _targets: targets };
+  const closedTargets = targets.filter((target) => target.closed).map((target) => ({
+    path: target.path,
+    line: target.line,
+    reason: "Closed tasks keep their tag history",
+  }));
+  const available = targets.length > 0 && closedTargets.length === 0;
+  const unavailableReason = targets.length === 0
+    ? "No task targets"
+    : closedTargets.length > 0
+      ? "Closed tasks keep their tag history"
+      : null;
+  const foreignTags = taskCardTagsBuildForeignStrip(targets, catalog);
+  const listedOrPresent = catalogRows.filter((row) => row.listed || targets.some(
+    (target) => !target.closed && taskCardTagsTargetHasRow(target, row, catalog),
+  ));
+  const ghosted = taskCardTagsGhostRows(listedOrPresent, targets.filter((target) => !target.closed), preparedInput, catalog);
+  const liveTargets = targets.filter((target) => !target.closed);
+  const rows = ghosted.map((row) => {
+    const baseCount = liveTargets.filter((target) => taskCardTagsTargetHasRow(target, row, catalog)).length;
+    const draftCount = liveTargets.filter((target) => taskCardTagsWanted(state, target, row, catalog)).length;
+    const reason = !available
+      ? unavailableReason
+      : taskCardTagsRowReason(row, liveTargets, state, catalog);
+    const canAct = liveTargets.some((target) => {
+      const present = taskCardTagsWanted(state, target, row, catalog);
+      return !taskCardTagsChangeRefusal(target, row, !present);
+    });
+    const disabled = !available || !canAct;
+    const stateName = disabled ? "disabled" : draftCount === 0 ? "none" : draftCount === liveTargets.length ? "present" : "mixed";
+    const annotation = available
+      ? taskCardTagsRowAnnotation(row, baseCount, draftCount, liveTargets.length, ghosted, liveTargets, catalog, state)
+      : "";
+    return Object.freeze({
+      ...row,
+      state: stateName,
+      presentCount: baseCount,
+      draftPresentCount: draftCount,
+      targetCount: liveTargets.length,
+      disabledReason: reason,
+      annotation,
+    });
+  });
+  const { plan, refusals } = taskCardTagsPlanEdits(preparedInput, listedOrPresent, targets, catalog, state);
+  const diffChips = taskCardTagsBuildDiffChips(listedOrPresent, liveTargets, catalog, state);
+  const previewTarget = plan.find((entry) => !entry.refusal && entry.before !== entry.after) || plan[0] || null;
+  let linePreview = null;
+  if (previewTarget) {
+    const ranges = taskCardTagsDiffRanges(previewTarget.before, previewTarget.after);
+    linePreview = {
+      text: previewTarget.after,
+      inserted: ranges.inserted,
+      removed: ranges.removed,
+      targetCount: targets.length,
+      moreCount: Math.max(0, targets.length - 1),
+      moreLabel: targets.length > 1 ? `+${targets.length - 1} more` : null,
+    };
+  }
+  const resolvesWalk = available && taskCardTagsResolveReview(preparedInput, plan);
+  const consequences = available
+    ? taskCardTagsConsequenceClauses(listedOrPresent, liveTargets, catalog, state, resolvesWalk, preparedInput)
+    : [];
+  const addAgentTargets = new Set();
+  for (const edit of plan) {
+    if (edit.refusal || edit.before === edit.after) continue;
+    const before = taskCardTagsLineTags({ rawLine: edit.before }, catalog);
+    const after = taskCardTagsLineTags({ rawLine: edit.after }, catalog);
+    const beforeNames = new Set((before.present || [])
+      .filter((entry) => catalogRows.some((candidate) => candidate.group === "agent" && taskCardTagsKey(candidate.name) === taskCardTagsKey(entry.name)))
+      .map((entry) => taskCardTagsKey(entry.name)));
+    if ((after.present || []).some((entry) =>
+      catalogRows.some((candidate) => candidate.group === "agent" && taskCardTagsKey(candidate.name) === taskCardTagsKey(entry.name)) &&
+      !beforeNames.has(taskCardTagsKey(entry.name)),
+    )) addAgentTargets.add(edit.targetIndex);
+  }
+  const addAgentCount = addAgentTargets.size;
+  const confirmArmed = addAgentCount >= 2;
+  const requestedSkips = state.skips.map((entry) => {
+    const target = targets[entry.targetIndex];
+    return target ? { path: target.path, line: target.line, tag: entry.tag, reason: entry.reason } : null;
+  }).filter(Boolean);
+  const skipList = [
+    ...plan.flatMap((edit) => [
+      ...(edit.skippedChanges || []).map((entry) => ({ path: edit.path, line: edit.line, tag: entry.tag, reason: entry.reason })),
+      ...(edit.refusal ? [{ path: edit.path, line: edit.line, tag: null, reason: edit.refusal }] : []),
+    ]),
+    ...requestedSkips,
+  ].filter((entry, index, all) => all.findIndex((candidate) =>
+    candidate.path === entry.path && candidate.line === entry.line && candidate.tag === entry.tag && candidate.reason === entry.reason,
+  ) === index);
+  const changeCount = diffChips.reduce((total, chip) => total + Math.max(1, chip.targetCount), 0);
+  const modelState = taskCardTagsCopyState(state);
+  const previewDiffs = linePreview ? {
+    inserted: linePreview.inserted,
+    removed: linePreview.removed,
+  } : { inserted: [], removed: [] };
+  return Object.freeze({
+    available,
+    unavailableReason,
+    query: modelState.query,
+    targetCount: targets.length,
+    eligibleTargetCount: liveTargets.length,
+    skippedTargets: Object.freeze(closedTargets),
+    skipList: Object.freeze(skipList.map((entry) => Object.freeze(entry))),
+    rows: Object.freeze(rows),
+    filteredRows: Object.freeze(taskCardTagsFilteredRows(rows, modelState.query)),
+    foreignTags: Object.freeze(foreignTags.map((entry) => Object.freeze(entry))),
+    diffChips: Object.freeze(diffChips),
+    consequences: Object.freeze(consequences),
+    changeCount,
+    hint: changeCount ? `↵ apply ${changeCount} changes` : "nothing to apply",
+    linePreview: linePreview && Object.freeze(linePreview),
+    previewDiffs: Object.freeze(previewDiffs),
+    editPlan: Object.freeze(plan.map((entry) => Object.freeze(entry))),
+    refusals: Object.freeze(refusals.map((entry) => Object.freeze(entry))),
+    resolvesWalk,
+    confirmArmed,
+    lastAction: modelState.lastAction,
+    overtype: modelState.overtype,
+    _input: source,
+    _catalog: catalog,
+    _catalogRows: catalogRows,
+    _targets: targets,
+    _state: modelState,
+  });
+}
+
+function buildTaskCardTagsStageModel(input) {
+  return taskCardTagsBuildModel(input || {}, taskCardTagsCopyState(input && input.state));
+}
+
+function taskCardTagsRow(model, name) {
+  const key = taskCardTagsKey(name);
+  return model && Array.isArray(model._catalogRows)
+    ? model._catalogRows.find((row) => taskCardTagsKey(row.name) === key) || null
+    : null;
+}
+
+function taskCardTagsRestoreMixedSnapshot(state, snapshot) {
+  const changedKeys = new Set(snapshot.keys || []);
+  const snapshotByKey = new Map(snapshot.draft.map((entry) => [`${entry.targetIndex}:${entry.key}`, entry]));
+  for (const composite of changedKeys) {
+    const [indexText, tagKey] = composite.split(":");
+    const targetIndex = Number(indexText);
+    const previous = snapshotByKey.get(composite);
+    const currentIndex = state.draft.findIndex((entry) => entry.targetIndex === targetIndex && entry.key === tagKey);
+    if (previous) {
+      if (currentIndex >= 0) state.draft[currentIndex] = { ...previous };
+      else state.draft.push({ ...previous });
+    } else if (currentIndex >= 0) {
+      state.draft.splice(currentIndex, 1);
+    }
+  }
+  state.skips = state.skips.filter((entry) => !changedKeys.has(`${entry.targetIndex}:${entry.key}`));
+  state.skips.push(...snapshot.skips.map((entry) => ({ ...entry })));
+}
+
+function taskCardTagsClearCycleGroup(state, row, rows) {
+  for (const candidate of rows || []) {
+    if ((row.group && candidate.group === row.group) || (!row.group && taskCardTagsKey(candidate.name) === taskCardTagsKey(row.name))) {
+      if (taskCardTagsKey(candidate.name) !== taskCardTagsKey(row.name)) {
+        delete state.mixedSteps[taskCardTagsKey(candidate.name)];
+        delete state.mixedSnapshots[taskCardTagsKey(candidate.name)];
+      }
+    }
+  }
+}
+
+function taskCardTagsRecordSkip(state, target, row, desired, reason) {
+  const key = `${target.index}:${taskCardTagsKey(row.name)}`;
+  state.skips = state.skips.filter((entry) => `${entry.targetIndex}:${entry.key}` !== key);
+  state.skips.push({ targetIndex: target.index, key: taskCardTagsKey(row.name), name: row.name, tag: row.tag, desired, reason });
+}
+
+function taskCardTagsApplyDesired(model, row, desired, state) {
+  const targets = model._targets;
+  const catalog = model._catalog;
+  for (const target of targets) {
+    state.skips = state.skips.filter((entry) => !(entry.targetIndex === target.index && entry.key === taskCardTagsKey(row.name)));
+    if (target.closed) {
+      taskCardTagsRecordSkip(state, target, row, desired, "Closed tasks keep their tag history");
+      continue;
+    }
+    const current = taskCardTagsWanted(state, target, row, catalog);
+    if (current === desired) continue;
+    const refusal = taskCardTagsChangeRefusal(target, row, desired);
+    if (refusal) {
+      taskCardTagsRecordSkip(state, target, row, desired, refusal);
+      continue;
+    }
+    state.skips = state.skips.filter((entry) => !(entry.targetIndex === target.index && entry.key === taskCardTagsKey(row.name)));
+    taskCardTagsSetWanted(state, target, row, catalog, desired);
+    if (desired && row.group) {
+      for (const peer of model._catalogRows) {
+        if (peer.group !== row.group || taskCardTagsKey(peer.name) === taskCardTagsKey(row.name)) continue;
+        if (!taskCardTagsWanted(state, target, peer, catalog)) continue;
+        taskCardTagsSetWanted(state, target, peer, catalog, false);
+      }
+    }
+  }
+}
+
+function taskCardTagsToggleRow(model, name) {
+  const row = taskCardTagsRow(model, name);
+  if (!model || !row) return model;
+  const state = taskCardTagsCopyState(model._state);
+  state.overtype = null;
+  state.query = "";
+  state.lastAction = null;
+  if (!model.available) {
+    state.lastAction = { kind: "disabled", name: row.name, reason: model.unavailableReason };
+    return taskCardTagsBuildModel(model._input, state);
+  }
+  const liveTargets = model._targets.filter((target) => !target.closed);
+  const baselineCount = liveTargets.filter((target) => taskCardTagsTargetHasRow(target, row, model._catalog)).length;
+  const draftCount = liveTargets.filter((target) => taskCardTagsWanted(state, target, row, model._catalog)).length;
+  const key = taskCardTagsKey(row.name);
+  let desired;
+  const step = state.mixedSteps[key] || 0;
+  if (liveTargets.length > 1 && baselineCount > 0 && baselineCount < liveTargets.length) {
+    if (step === 0) {
+      const affectedRows = model._catalogRows.filter((candidate) =>
+        candidate.name === row.name || (row.group && candidate.group === row.group),
+      );
+      const keys = [];
+      for (const target of liveTargets) {
+        for (const affected of affectedRows) keys.push(`${target.index}:${taskCardTagsKey(affected.name)}`);
+      }
+      state.mixedSnapshots[key] = {
+        draft: taskCardTagsCopyDraft(state.draft),
+        skips: state.skips
+          .filter((entry) => keys.includes(`${entry.targetIndex}:${entry.key}`))
+          .map((entry) => ({ ...entry })),
+        keys,
+      };
+      desired = true;
+      state.mixedSteps[key] = 1;
+    } else if (step === 1) {
+      desired = false;
+      state.mixedSteps[key] = 2;
+    } else {
+      const snapshot = state.mixedSnapshots[key];
+      if (snapshot) taskCardTagsRestoreMixedSnapshot(state, snapshot);
+      delete state.mixedSteps[key];
+      delete state.mixedSnapshots[key];
+      state.lastAction = { kind: "leave-as-is", name: row.name };
+      return taskCardTagsBuildModel(model._input, state);
+    }
+  } else {
+    desired = draftCount === 0;
+  }
+  taskCardTagsClearCycleGroup(state, row, model._catalogRows);
+  taskCardTagsApplyDesired(model, row, desired, state);
+  state.lastAction = { kind: desired ? "add" : "remove", name: row.name };
+  return taskCardTagsBuildModel(model._input, state);
+}
+
+function taskCardTagsClearDraft(model) {
+  if (!model) return model;
+  const state = taskCardTagsCopyState(model._state);
+  state.draft = [];
+  state.skips = [];
+  state.mixedSteps = {};
+  state.mixedSnapshots = {};
+  state.overtype = null;
+  state.query = "";
+  state.lastAction = { kind: "clear" };
+  return taskCardTagsBuildModel(model._input, state);
+}
+
+function taskCardTagsClearAllPresent(model) {
+  if (!model || !model.available) return model;
+  const initial = taskCardTagsCopyState(model._state);
+  initial.mixedSteps = {};
+  initial.mixedSnapshots = {};
+  let current = taskCardTagsBuildModel(model._input, initial);
+  for (const row of model.rows) {
+    if (!row.listed && row.presentCount === 0) continue;
+    const hasAny = current._targets.some((target) => !target.closed && taskCardTagsWanted(current._state, target, row, current._catalog));
+    if (hasAny) {
+      const state = taskCardTagsCopyState(current._state);
+      taskCardTagsApplyDesired(current, row, false, state);
+      current = taskCardTagsBuildModel(current._input, state);
+    }
+  }
+  const state = taskCardTagsCopyState(current._state);
+  state.lastAction = { kind: "clear-present" };
+  return taskCardTagsBuildModel(current._input, state);
+}
+
+function taskCardTagsQuery(model, query) {
+  if (!model) return model;
+  const state = taskCardTagsCopyState(model._state);
+  state.query = String(query == null ? "" : query);
+  state.overtype = null;
+  state.lastAction = null;
+  return taskCardTagsBuildModel(model._input, state);
+}
+
+function taskCardTagsResolveTypedQuery(model, query) {
+  if (!model) return { model, kind: "filter", rows: [] };
+  const value = String(query == null ? "" : query);
+  const key = taskCardTagsKey(value.trim());
+  const row = model._catalogRows.find((candidate) => candidate.accelerator && taskCardTagsKey(candidate.accelerator) === key);
+  if (row) {
+    const currentRow = model.rows.find((candidate) => taskCardTagsKey(candidate.name) === taskCardTagsKey(row.name)) || taskCardTagsRow(model, row.name);
+    if (!model.available || currentRow.state === "disabled") {
+      const state = taskCardTagsCopyState(model._state);
+      state.query = "";
+      state.overtype = null;
+      state.lastAction = { kind: "disabled-accelerator", name: row.name, reason: currentRow.disabledReason || model.unavailableReason };
+      const next = taskCardTagsBuildModel(model._input, state);
+      return { model: next, kind: "disabled-accelerator", row: currentRow, reason: state.lastAction.reason, flash: row.name, absorbed: false };
+    }
+    const priorDraft = taskCardTagsCopyDraft(model._state.draft);
+    const next = taskCardTagsToggleRow(model, row.name);
+    const state = taskCardTagsCopyState(next._state);
+    const canOvertype = key.length > 0 && taskCardTagsKey(row.name).startsWith(key);
+    state.overtype = canOvertype
+      ? { typed: key, rootName: row.name, baseDraft: priorDraft }
+      : null;
+    const resolved = taskCardTagsBuildModel(model._input, state);
+    return { model: resolved, kind: "toggle", row: taskCardTagsRow(resolved, row.name), flash: row.name, clearQuery: true, absorbed: false };
+  }
+  const next = taskCardTagsQuery(model, value);
+  return { model: next, kind: "filter", rows: next.filteredRows, query: next.query };
+}
+
+function taskCardTagsTypeKey(model, key) {
+  if (!model || typeof key !== "string" || key.length !== 1 || !/^[A-Za-z0-9_\-/]$/.test(key)) {
+    return { model, kind: "ignored", absorbed: false };
+  }
+  const state = taskCardTagsCopyState(model._state);
+  const lower = taskCardTagsKey(key);
+  if (state.overtype) {
+    const typed = state.overtype.typed + lower;
+    const candidates = model._catalogRows.filter((row) => taskCardTagsKey(row.name).startsWith(typed));
+    if (candidates.length > 0) {
+      const exact = candidates.find((row) => taskCardTagsKey(row.name) === typed);
+      if (exact && taskCardTagsKey(exact.name) !== taskCardTagsKey(state.overtype.rootName)) {
+        state.draft = taskCardTagsCopyDraft(state.overtype.baseDraft);
+        state.skips = state.skips.filter((entry) => taskCardTagsKey(entry.name) !== taskCardTagsKey(state.overtype.rootName));
+        const base = taskCardTagsBuildModel(model._input, state);
+        const toggled = taskCardTagsToggleRow(base, exact.name);
+        const redirected = taskCardTagsCopyState(toggled._state);
+        redirected.overtype = { ...state.overtype, typed, rootName: exact.name };
+        return { model: taskCardTagsBuildModel(model._input, redirected), kind: "toggle", row: exact, flash: exact.name, clearQuery: true, absorbed: true };
+      }
+      state.overtype.typed = typed;
+      state.query = "";
+      state.lastAction = { kind: "overtype", name: state.overtype.rootName };
+      return { model: taskCardTagsBuildModel(model._input, state), kind: "overtype", absorbed: true };
+    }
+    state.overtype = null;
+  }
+  const query = state.query + key;
+  const exactAccelerator = model._catalogRows.find((row) => row.accelerator && taskCardTagsKey(row.accelerator) === taskCardTagsKey(query));
+  if (exactAccelerator) {
+    const resolved = taskCardTagsResolveTypedQuery(taskCardTagsBuildModel(model._input, state), query);
+    return { ...resolved, absorbed: false };
+  }
+  state.query = query;
+  state.lastAction = null;
+  const next = taskCardTagsBuildModel(model._input, state);
+  return { model: next, kind: "filter", rows: next.filteredRows, query, absorbed: false };
+}
+
+function taskCardTagsStageItem(row) {
+  return Object.freeze({
+    key: `tag-${taskCardTagsKey(row.name)}`,
+    tagName: row.name,
+    tag: row.tag,
+    title: row.tag,
+    detail: row.description,
+    searchText: `${row.tag} ${row.name} ${row.description}`,
+    accelerator: row.accelerator,
+    hue: row.hue,
+    group: row.group,
+    state: row.state,
+    ghost: row.ghost,
+    ghostSource: row.ghostSource,
+    presentCount: row.presentCount,
+    draftPresentCount: row.draftPresentCount,
+    disabledReason: row.disabledReason,
+    annotation: row.annotation,
+  });
+}
+
 // ---- src/320-task-card-header.js ----
 function buildTaskCardHeader(details = {}) {
   const session = details.session || {};
@@ -170698,4 +171688,12 @@ Object.assign(module.exports.helpers, {
   taskLineTagsRead,
   taskLineTagsApply,
   taskLineTagsHideOwner,
+  buildTaskCardTagsStageModel,
+  taskCardTagsToggleRow,
+  taskCardTagsClearDraft,
+  taskCardTagsClearAllPresent,
+  taskCardTagsQuery,
+  taskCardTagsResolveTypedQuery,
+  taskCardTagsTypeKey,
+  taskCardTagsStageItem,
 });

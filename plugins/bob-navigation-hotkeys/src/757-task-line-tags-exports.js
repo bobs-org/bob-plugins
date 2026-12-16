@@ -3,4 +3,12 @@ Object.assign(module.exports.helpers, {
   taskLineTagsRead,
   taskLineTagsApply,
   taskLineTagsHideOwner,
+  buildTaskCardTagsStageModel,
+  taskCardTagsToggleRow,
+  taskCardTagsClearDraft,
+  taskCardTagsClearAllPresent,
+  taskCardTagsQuery,
+  taskCardTagsResolveTypedQuery,
+  taskCardTagsTypeKey,
+  taskCardTagsStageItem,
 });

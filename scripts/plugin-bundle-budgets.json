@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha": "33490e2e64e2d69011af008809572895b8f1be5a",
+  "sha": "ccff8977da1e771daac43d8123b8e5ab932ce896",
   "policy": "ceil(current_bytes * 1.05) at the inspected tree; normal test/build runs never regenerate or raise ceilings",
   "bundles": {
     "block-id-prompt": {
@@ -59,9 +59,9 @@
       "sha": "212f9fae284434b2"
     },
     "task-status-cycler": {
-      "bytes": 1770835,
-      "ceiling": 1859377,
-      "sha": "6390f53b46590bc0"
+      "bytes": 1866650,
+      "ceiling": 1959983,
+      "sha": "de9e63493ecb5c32"
     }
   }
 }

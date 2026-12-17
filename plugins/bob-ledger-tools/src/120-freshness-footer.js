@@ -398,7 +398,7 @@ function freshnessReviewEntryView(entry, options = {}) {
           : "recurring · " + overdue + "d overdue";
       compact = detail;
       actionHint =
-        "Ctrl+Enter done · Ctrl+Shift+Enter today · Ctrl+Shift+P reschedule · ]s skip";
+        "Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · ]s skip";
     } else if (tier === "tickler") {
       const since =
         entry && typeof entry.dueOn === "string" && entry.dueOn

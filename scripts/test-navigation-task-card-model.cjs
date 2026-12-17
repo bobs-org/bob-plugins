@@ -1093,7 +1093,7 @@ const BLOCKED_MARKS_BY_FAMILY = Object.freeze({
     reasons: Object.freeze([
       Object.freeze({ kind: "date", key: "p2", text: "2026-11-20" }),
     ]),
-    tooltip: "Blocked · P2 deferral · until Fri, Nov 20 · in 19 days\nCtrl+Shift+P to reschedule or change priority",
+    tooltip: "Blocked · P2 deferral · until Fri, Nov 20 · in 19 days\nSpace to reschedule or change priority",
   }),
   repeat: Object.freeze({
     key: "repeat",
@@ -1113,7 +1113,7 @@ const BLOCKED_MARKS_BY_FAMILY = Object.freeze({
     reasons: Object.freeze([
       Object.freeze({ kind: "date", key: "date", text: "2026-11-04" }),
     ]),
-    tooltip: "Blocked · until Wed, Nov 4 · in 3 days\nCtrl+Shift+P to reschedule",
+    tooltip: "Blocked · until Wed, Nov 4 · in 3 days\nSpace to reschedule",
   }),
   stale: Object.freeze({
     key: "stale",

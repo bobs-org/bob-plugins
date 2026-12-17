@@ -323,7 +323,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
     };
   }
 
-  // Ctrl+D on the Depends on row in a counted (`N<Ctrl+Shift+P>`) session:
+  // Ctrl+D on the Depends on row in a counted (`N<Space>`) session:
   // clear every targeted task bottom-up so earlier line numbers stay valid,
   // planned against one working copy and committed in one editor transaction
   // (one Ctrl+Z) with one summary notice.

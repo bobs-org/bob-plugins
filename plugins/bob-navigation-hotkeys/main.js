@@ -7146,7 +7146,7 @@ function buildPriorityRollPreviewModel(recommendation, baseDate) {
       metaTone: "muted",
       footerLabel: "",
       ariaLabel:
-        "Ctrl+Enter unavailable: Cannot cancel a recurring task; skip or stop it from the Task Card (Ctrl+Shift+P x)",
+        "Ctrl+Enter unavailable: Cannot cancel a recurring task; skip or stop it from the Task Card (Space x)",
     });
   }
 
@@ -45804,7 +45804,7 @@ class BobNavigationHotkeysPomodoroThemesManagerMixin {
 }
 // ---- src/205-inbox-route-picker-modal.js ----
 // Inbox route picker modal (route-core): asks where an inbox task goes as
-// the last step before a Ctrl+Shift+P or Ctrl+Shift+Enter write. Built on
+// the last step before a Space or Ctrl+Shift+Enter write. Built on
 // `FilteredPickerModal` and reuses the Ctrl+Shift+M destination rows so the
 // two pickers look like siblings. Resolves a promise exactly once with
 // `{ kind: "move", file }`, `{ kind: "stay" }`, or `{ kind: "cancel" }`;
@@ -56312,7 +56312,7 @@ function applyProjectRecoveryEdges(args = {}) {
   return projectBlocked;
 }
 // ---- src/216-project-dependency-stage.js ----
-// Ctrl+Shift+P Depends on side effects for `^prj` (nav-deps-stage,
+// Space Depends on side effects for `^prj` (nav-deps-stage,
 // `docs/task-dependencies.md` §13.10): the ordinary Depends-On writer also
 // blocks, tags, and unlinks residents with commitment transfer, and removal
 // recovers them with `[unblocked::]`. Same-note and cycle guards, api routes,
@@ -59659,7 +59659,7 @@ function validateCountedTaskSession(content, session) {
 }
 
 // ---------------------------------------------------------------------------
-// link-picker: Ctrl+Shift+P edits the task behind a Task Link bullet.
+// link-picker: Space edits the task behind a Task Link bullet.
 //
 // A dedicated Task Link bullet is a bullet whose body, after an optional
 // checkbox, optional 🍅 markers, an optional wrapping ~~…~~, and an optional
@@ -59698,7 +59698,7 @@ function parseLinkPickerTaskLink(lineText) {
   });
 }
 
-// Discover the Task Links a counted Ctrl+Shift+P covers: the dedicated link
+// Discover the Task Links a counted N<Space> covers: the dedicated link
 // under the cursor plus the next N dedicated Task Link siblings — same indent
 // depth, same parent block (for ledger links, the same Pomodoro entry), in
 // document order, skipping non-link siblings. The scan stops when the parent
@@ -60996,7 +60996,7 @@ function getTaskCancelStatusLabel(symbol) {
 }
 
 const RECURRING_SKIP_STOP_NOTICE =
-  "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)";
+  "Repeats — skip or stop it from the Task Card (Space x)";
 const RECURRING_SKIP_STOP_DETAIL = "recurring · skip or stop from the Task Card";
 const RECURRING_SKIP_STOP_SINGLE_DETAIL =
   "Skip this occurrence · or stop repeating";
@@ -61006,7 +61006,7 @@ const RECURRING_LEDGER_TOOLS_NOTICE =
 function namedRecurringSkipStopNotice(text) {
   const name = String(text || "").trim();
   return name
-    ? `\u201c${name}\u201d repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)`
+    ? `\u201c${name}\u201d repeats — skip or stop it from the Task Card (Space x)`
     : RECURRING_SKIP_STOP_NOTICE;
 }
 
@@ -65257,7 +65257,7 @@ function formatInboxRouteTaskSubtitle(options = {}) {
 }
 
 // nav `inboxRoute` v1 (`docs/task-dependencies.md` §9, additive): the
-// inbox-routing contract for Ctrl+Shift+P and Ctrl+Shift+Enter gates.
+// inbox-routing contract for Space and Ctrl+Shift+Enter gates.
 // `api.version` stays 3; consumers feature-detect
 // `api.inboxRoute?.version >= 1`. `isInboxNote` is sync and never throws;
 // `prompt` and `commit` return Promises that never reject. With a null plugin
@@ -67181,7 +67181,7 @@ class BobNavigationHotkeysReqLineGuardMixin {
     }
   }
 
-  // Ctrl+Shift+P and the Task Card stage shortcuts: a req line (including a
+  // Space and the Task Card stage shortcuts: a req line (including a
   // carried stub) opens the owning task's card, like the managed-line redirect.
   openReqOwnerTaskCard(cm, content, cursor, options = {}) {
     try {
@@ -74998,7 +74998,7 @@ function planDependencyStageView(args = {}) {
   const dependentKey = dependent.key || null;
   const edges = args.edges || new Map();
   const linkedKeys = args.linkedKeys instanceof Set ? args.linkedKeys : new Set();
-  // Counted sessions (`N<Ctrl+Shift+P>`) match each candidate against every
+  // Counted sessions (`N<Space>`) match each candidate against every
   // source task's field set, so partially linked rows stay visible with a
   // `k/n depend` badge instead of being folded into CURRENT.
   const sourceValueSets =
@@ -75646,7 +75646,7 @@ function resolveDependencyStageEntry(content, line) {
     });
   }
   // Rule 8 (BK20): a BLOCKS line acts on its owner, never on the chip under
-  // the cursor. Ctrl+Shift+P opens that owner's reverse stage directly.
+  // the cursor. Space opens that owner's reverse stage directly.
   if (
     parseBlocksLine(String(lines[at] || ""), { isDirectChildOfTask: true })
       .verdict !== "not-a-line"
@@ -111154,7 +111154,7 @@ async function openWithLeafSwitchGuard(owner, targetFile, leaf, openAction) {
 // RECURRING landing refusal (Alt+F and Ctrl+Alt+F write nothing and stay).
 // Exact text from plan:202610/recurring_review_tier.md.
 const REVIEW_RECURRING_TIER_NOTICE =
-  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 Ctrl+Shift+P x skip/stop \u00b7 ]s skip";
+  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Space reschedule \u00b7 Space x skip/stop \u00b7 ]s skip";
 
 function reviewLineChecklistKind(line) {
   const tokens = String(line || "").toLowerCase().match(/#[^\s#]+/g) || [];
@@ -111567,7 +111567,7 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     } else if (options.omitActionHint !== true && tier === "next") {
       lines.push("Still next? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today");
     } else if (options.omitActionHint !== true && tier === "recurring") {
-      lines.push("Ctrl+Enter done · Ctrl+Shift+Enter today · Ctrl+Shift+P reschedule · ]s skip");
+      lines.push("Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · ]s skip");
     } else if (options.omitActionHint !== true && tier === "pre") {
       lines.push("Ctrl+Enter done · ]s skip");
     } else if (options.omitActionHint !== true && tier === "post") {
@@ -127670,15 +127670,18 @@ class BobNavigationHotkeysCancelPropertyMixin {
   }
 }
 // ---- src/551-plugin-album-schema-fallback.js ----
-// Task Card chord fallback (schema-entrypoints). Ctrl+Shift+P opens the
-// Schema Card on album notes and the Record Card on record notes where the
-// Task Card has no target, and the intention card editor on canonical daily
-// and period notes. Actual tasks and existing property routes retain
-// priority: this fallback never swallows a recognized Task Card target
-// merely because its own operation refuses. No second unconditional
-// Ctrl+Shift+P registration; the existing `set-bullet-property` command
-// calls here after Task Link and dependency/relation targeting have had
-// priority.
+// Task Card command fallback (schema-entrypoints). The palette
+// `set-bullet-property` command opens the Schema Card on album notes and
+// the Record Card on record notes where the Task Card has no target, and
+// the intention card editor on canonical daily and period notes. Vim
+// normal Space leaves those note editors to `=` and the palette. Actual
+// tasks and existing property routes retain priority: this fallback never
+// swallows a recognized Task Card target merely because its own operation
+// refuses. No second unconditional command registration; the existing
+// `set-bullet-property` command calls here after Task Link and
+// dependency/relation targeting have had priority. `{ probe: true }`
+// reports whether this fallback would open a note editor without opening
+// one, so Space can leave those presses to Vim.
 function albumSchemaFallbackScalar(value) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -127809,7 +127812,9 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
         if (typeof ledger.openIntentionCard === "function"
           && typeof ledger.intentionCardEditorMatch === "function"
           && ledger.intentionCardEditorMatch({ path: filePath }) === true) {
-          void ledger.openIntentionCard({ filePath });
+          if (options.probe !== true) {
+            void ledger.openIntentionCard({ filePath });
+          }
           return { handled: true, reason: "intention-fallback", albumPath: filePath };
         }
       } catch (_) {}
@@ -127819,9 +127824,11 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
       if (typeof ledger.openRecordCard !== "function") {
         return { handled: false, reason: "not-direct-album" };
       }
-      try {
-        void ledger.openRecordCard({ filePath });
-      } catch (_) {}
+      if (options.probe !== true) {
+        try {
+          void ledger.openRecordCard({ filePath });
+        } catch (_) {}
+      }
       return { handled: true, reason: "record-fallback", albumPath: target.albumPath };
     }
     if (target.kind === "track") {
@@ -127836,12 +127843,14 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
         frontmatter = null;
       }
       const meta = albumSchemaFallbackTrackMeta(frontmatter, filePath);
-      const options = { filePath };
-      if (meta.field) options.field = meta.field;
-      if (meta.value) options.value = meta.value;
-      try {
-        void ledger.openAlbumSchemaEntry(options);
-      } catch (_) {}
+      const entryOptions = { filePath };
+      if (meta.field) entryOptions.field = meta.field;
+      if (meta.value) entryOptions.value = meta.value;
+      if (options.probe !== true) {
+        try {
+          void ledger.openAlbumSchemaEntry(entryOptions);
+        } catch (_) {}
+      }
       return { handled: true, reason: "track-fallback", albumPath: target.albumPath };
     }
     if (target.kind !== "album") {
@@ -127849,15 +127858,19 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
         if (typeof ledger.openIntentionCard === "function"
           && typeof ledger.intentionCardEditorMatch === "function"
           && ledger.intentionCardEditorMatch({ path: filePath }) === true) {
-          void ledger.openIntentionCard({ filePath });
+          if (options.probe !== true) {
+            void ledger.openIntentionCard({ filePath });
+          }
           return { handled: true, reason: "intention-fallback", albumPath: filePath };
         }
       } catch (_) {}
       return { handled: false, reason: "not-direct-album" };
     }
-    try {
-      void ledger.openAlbumSchemaEntry({ filePath });
-    } catch (_) {}
+    if (options.probe !== true) {
+      try {
+        void ledger.openAlbumSchemaEntry({ filePath });
+      } catch (_) {}
+    }
     return { handled: true, reason: "album-fallback", albumPath: target.albumPath };
   }
 }
@@ -138286,7 +138299,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
     };
   }
 
-  // Ctrl+D on the Depends on row in a counted (`N<Ctrl+Shift+P>`) session:
+  // Ctrl+D on the Depends on row in a counted (`N<Space>`) session:
   // clear every targeted task bottom-up so earlier line numbers stay valid,
   // planned against one working copy and committed in one editor transaction
   // (one Ctrl+Z) with one summary notice.
@@ -139146,6 +139159,337 @@ async function navApplyDependencyHandEditClear(plugin, editor, parentPath, plan,
   }
   return Object.freeze({ mirrored: true });
 }
+// ---- src/609-plugin-space-task-card.js ----
+// Physical Space in Vim normal mode opens the Task Card. Eligibility is
+// decided before any cursor move, modal, or notice. Unclaimed presses leave
+// Vim motion, event propagation, and pending input untouched. Note-editor
+// fallbacks stay on the palette command and `=`; Space never opens them.
+
+function taskCardSpaceKeyBufferText(value) {
+  if (Array.isArray(value)) return value.join("");
+  return typeof value === "string" ? value : "";
+}
+
+function taskCardSpaceDigitsOnly(value) {
+  const text = taskCardSpaceKeyBufferText(value);
+  return text.length === 0 || /^[1-9]\d*$/.test(text);
+}
+
+function taskCardSpaceHasDigits(value) {
+  return /[1-9]/.test(taskCardSpaceKeyBufferText(value));
+}
+
+function taskCardSpaceVimSnapshot(cm) {
+  const vimState = cm && cm.state && cm.state.vim;
+  const inputState = vimState && vimState.inputState;
+  if (!vimState || !inputState) {
+    return {
+      readable: false,
+      insertMode: false,
+      visualMode: false,
+      replaceMode: false,
+      operator: null,
+      motion: null,
+      keyBufferDigitsOnly: false,
+      countPending: false,
+      motionRepeatPending: false,
+      registerPending: false,
+      selectedCharacter: null,
+    };
+  }
+  return {
+    readable: true,
+    insertMode: vimState.insertMode === true,
+    visualMode:
+      vimState.visualMode === true ||
+      vimState.visualBlock === true ||
+      vimState.visualLine === true ||
+      vimState.mode === "visual" ||
+      vimState.mode === "visual-block" ||
+      vimState.mode === "visual-line",
+    replaceMode: vimState.replaceMode === true || vimState.mode === "replace",
+    operator: inputState.operator == null ? null : inputState.operator,
+    motion: inputState.motion == null ? null : inputState.motion,
+    keyBufferDigitsOnly: taskCardSpaceDigitsOnly(inputState.keyBuffer),
+    countPending:
+      taskCardSpaceHasDigits(inputState.prefixRepeat) ||
+      taskCardSpaceHasDigits(inputState.keyBuffer),
+    motionRepeatPending: taskCardSpaceHasDigits(inputState.motionRepeat),
+    registerPending: Boolean(inputState.registerName),
+    selectedCharacter:
+      inputState.selectedCharacter == null ? null : inputState.selectedCharacter,
+  };
+}
+
+function taskCardSpaceVimClaimable(snap) {
+  if (!snap || !snap.readable) return { ok: false, reason: "no-vim" };
+  if (snap.insertMode || snap.visualMode || snap.replaceMode) {
+    return { ok: false, reason: "not-normal" };
+  }
+  if (snap.operator != null) return { ok: false, reason: "operator-pending" };
+  if (snap.motion != null) return { ok: false, reason: "motion-pending" };
+  if (snap.registerPending) return { ok: false, reason: "register" };
+  if (snap.selectedCharacter != null && snap.selectedCharacter !== "") {
+    return { ok: false, reason: "character-pending" };
+  }
+  if (!snap.keyBufferDigitsOnly) return { ok: false, reason: "key-buffer" };
+  if (snap.motionRepeatPending) return { ok: false, reason: "motion-repeat" };
+  return { ok: true, reason: snap.countPending ? "count" : "idle" };
+}
+
+function taskCardSpaceIsSpaceKey(event) {
+  if (!event) return false;
+  return event.key === " " || event.key === "Space" || event.code === "Space";
+}
+
+function taskCardSpaceChord(event) {
+  if (!taskCardSpaceIsSpaceKey(event)) return false;
+  if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
+    return false;
+  }
+  if (event.repeat) return false;
+  if (event.isComposing === true || event.keyCode === 229) return false;
+  if (event.defaultPrevented === true) return false;
+  return true;
+}
+
+function taskCardSpaceOpenPanel(documentObject) {
+  if (!documentObject || typeof documentObject.querySelector !== "function") {
+    return false;
+  }
+  try {
+    return Boolean(documentObject.querySelector(".modal, .prompt"));
+  } catch (_) {
+    return false;
+  }
+}
+
+function taskCardSpaceReadingView(view) {
+  try {
+    if (view && typeof view.getMode === "function" && view.getMode() === "preview") {
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const state = view && typeof view.getState === "function" ? view.getState() : null;
+    if (state && state.mode === "preview") return true;
+  } catch (_) {}
+  return false;
+}
+
+function taskCardSpaceContentDom(view, cm) {
+  try {
+    const fromEditor = view && view.editor && view.editor.cm && view.editor.cm.contentDOM;
+    if (fromEditor) return fromEditor;
+  } catch (_) {}
+  try {
+    if (cm && cm.cm6 && cm.cm6.contentDOM) return cm.cm6.contentDOM;
+  } catch (_) {}
+  return null;
+}
+
+function taskCardSpaceEventInContent(event, view, cm) {
+  const contentDOM = taskCardSpaceContentDom(view, cm);
+  const target = event && event.target;
+  if (!contentDOM || !target) return false;
+  if (target === contentDOM) return true;
+  const tag = String(target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") return false;
+  if (typeof target.closest !== "function") return false;
+  try {
+    return target.closest("[contenteditable]") === contentDOM;
+  } catch (_) {
+    return false;
+  }
+}
+
+function taskCardSpaceHasSelection(editor) {
+  try {
+    if (editor && typeof editor.getSelection === "function") {
+      return String(editor.getSelection() || "").length > 0;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function taskCardSpaceLineContextOk(content, line) {
+  if (typeof getMarkdownLineContext !== "function") return false;
+  try {
+    const context = getMarkdownLineContext(content, line);
+    return Boolean(context && context.valid && !context.inFrontmatter && !context.inFence);
+  } catch (_) {
+    return false;
+  }
+}
+
+function taskCardSpaceTargetKind(content, line, lineText) {
+  const text = String(content || "");
+  const raw = lineText == null ? "" : String(lineText);
+  if (!Number.isInteger(line) || line < 0) return null;
+  if (!taskCardSpaceLineContextOk(text, line)) return null;
+  try {
+    if (typeof isObsidianTaskAtLine === "function" && isObsidianTaskAtLine(text, line)) {
+      return "task";
+    }
+  } catch (_) {}
+  try {
+    const info = typeof navReqInfoAtLine === "function" ? navReqInfoAtLine(text, line) : null;
+    if (info) return "req";
+  } catch (_) {}
+  try {
+    const entry = typeof resolveDependencyStageEntry === "function"
+      ? resolveDependencyStageEntry(text, line)
+      : null;
+    if (entry && entry.ok) return entry.lineKind || "managed";
+  } catch (_) {}
+  try {
+    if (typeof parseLinkPickerTaskLink === "function" && parseLinkPickerTaskLink(raw)) {
+      return "task-link";
+    }
+  } catch (_) {}
+  try {
+    if (typeof isBulletLine === "function" && isBulletLine(raw)) {
+      const fields = typeof parseBulletPropertyFields === "function"
+        ? parseBulletPropertyFields(raw)
+        : [];
+      if (Array.isArray(fields) && fields.length > 0) return "property";
+    }
+  } catch (_) {}
+  return null;
+}
+
+class BobNavigationHotkeysSpaceTaskCardMixin {
+  isTaskCardSpaceKeydown(event) {
+    return taskCardSpaceChord(event);
+  }
+
+  taskCardSpaceConsumeEvent(event) {
+    if (
+      this.handledCountedBulletPropertyEvents &&
+      this.handledCountedBulletPropertyEvents.has(event)
+    ) {
+      return false;
+    }
+    if (this.handledCountedBulletPropertyEvents) {
+      this.handledCountedBulletPropertyEvents.add(event);
+    }
+    try { event.preventDefault(); } catch (_) {}
+    try { event.stopPropagation(); } catch (_) {}
+    try {
+      if (typeof event.stopImmediatePropagation === "function") {
+        event.stopImmediatePropagation();
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  handleTaskCardSpacePhysicalKeydown(event) {
+    if (!this.isTaskCardSpaceKeydown(event)) {
+      return false;
+    }
+    if (
+      this.handledCountedBulletPropertyEvents &&
+      this.handledCountedBulletPropertyEvents.has(event)
+    ) {
+      return false;
+    }
+
+    const documentObject = typeof document === "undefined" ? null : document;
+    if (taskCardSpaceOpenPanel(documentObject)) {
+      return false;
+    }
+
+    const view = this.getFocusedMarkdownEditorView(event);
+    if (!view || !view.editor) {
+      return false;
+    }
+    if (taskCardSpaceReadingView(view)) {
+      return false;
+    }
+    if (!this.isVimNormalModeEditor(view.editor, view)) {
+      return false;
+    }
+
+    const cm = this.resolveVimCodeMirror(view.editor, view);
+    if (!taskCardSpaceEventInContent(event, view, cm)) {
+      return false;
+    }
+
+    const vim = taskCardSpaceVimSnapshot(cm);
+    const claimable = taskCardSpaceVimClaimable(vim);
+    if (!claimable.ok) {
+      return false;
+    }
+
+    const editor = view.editor;
+    const cursor = typeof getEditorCursor === "function" ? getEditorCursor(editor) : null;
+    if (!cursor || !Number.isInteger(cursor.line)) {
+      return false;
+    }
+    const content = editor && typeof editor.getValue === "function"
+      ? String(editor.getValue() || "")
+      : "";
+    const lineText = typeof getEditorLine === "function"
+      ? getEditorLine(editor, cursor.line)
+      : null;
+    if (lineText === null) {
+      return false;
+    }
+    if (taskCardSpaceHasSelection(editor)) {
+      return false;
+    }
+    try {
+      if (
+        typeof editorSelectionSpansTasks === "function" &&
+        editorSelectionSpansTasks(editor, content)
+      ) {
+        return false;
+      }
+    } catch (_) {}
+
+    const kind = taskCardSpaceTargetKind(content, cursor.line, lineText);
+    if (!kind) {
+      return false;
+    }
+
+    try {
+      if (typeof this.albumSchemaFallbackForCursor === "function") {
+        const fallback = this.albumSchemaFallbackForCursor(
+          editor,
+          content,
+          cursor,
+          lineText,
+          { probe: true },
+        );
+        if (fallback && fallback.handled) {
+          return false;
+        }
+      }
+    } catch (_) {}
+
+    if (!this.taskCardSpaceConsumeEvent(event)) {
+      return false;
+    }
+
+    this.flushPendingNavSettles();
+    const pendingRepeat = typeof getPendingVimRepeat === "function"
+      ? getPendingVimRepeat(cm)
+      : { repeat: 1, explicit: false };
+    if (typeof resetPendingVimInputState === "function") {
+      resetPendingVimInputState(
+        cm,
+        pendingRepeat.explicit ? "counted-bullet-property" : "space-task-card",
+      );
+    }
+    const options = pendingRepeat.explicit
+      ? {
+          countExplicit: true,
+          additionalTaskCount: pendingRepeat.repeat,
+        }
+      : {};
+    return this.openBulletPropertyPicker(editor, options);
+  }
+}
 // ---- src/610-plugin-jumps-and-counted-keys.js ----
 class BobNavigationHotkeysJumpKeyMixin {
 
@@ -139609,6 +139953,9 @@ class BobNavigationHotkeysJumpKeyMixin {
     if (event && event.repeat) {
       return false;
     }
+    if (typeof this.isTaskCardSpaceKeydown === "function" && this.isTaskCardSpaceKeydown(event)) {
+      return this.handleTaskCardSpacePhysicalKeydown(event);
+    }
     const chord = this.countedBulletPropertyChord(event);
     if (!chord) {
       return false;
@@ -139671,9 +140018,6 @@ class BobNavigationHotkeysJumpKeyMixin {
       if (event.code === "KeyB") return "blocks";
       if (event.code === "KeyL") return "linked-from";
       return null;
-    }
-    if (event.code === "KeyP" || event.key === "p" || event.key === "P") {
-      return "property";
     }
     if (event.code === "KeyB" || event.key === "b" || event.key === "B") {
       return "depends-on";
@@ -166402,6 +166746,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysRelationStageMixin,
   BobNavigationHotkeysDependencyMirrorMixin,
   BobNavigationHotkeysDependencyMirrorGuardMixin,
+  BobNavigationHotkeysSpaceTaskCardMixin,
   BobNavigationHotkeysJumpKeyMixin,
   BobNavigationHotkeysSectionMapControllerMixin,
   BobNavigationHotkeysSectionJumpMixin,
@@ -171595,6 +171940,10 @@ Object.assign(module.exports.helpers, {
   albumSchemaFallbackGate,
   albumSchemaFallbackScalar,
   albumSchemaFallbackTrackMeta,
+  taskCardSpaceChord,
+  taskCardSpaceTargetKind,
+  taskCardSpaceVimClaimable,
+  taskCardSpaceVimSnapshot,
 });
 // ---- src/719-bank-walk-exports.js ----
 try {

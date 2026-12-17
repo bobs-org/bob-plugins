@@ -117,7 +117,7 @@ The owner rule runs first and stays unchanged. Only when there is no owning
 task does the card consider the cursor line, and exactly one selection must
 start and end on that same line. The line must be outside frontmatter and a
 fence, and it must match the dedicated Task Link bullet grammar used by
-Ctrl+Shift+P. Plain, 🍅, struck, embedded, aliased, and same-note
+the Task Card. Plain, 🍅, struck, embedded, aliased, and same-note
 `[[#^id]]` links count. The Pomodoro row, prose links, LINKS rows,
 Depends-On rows, and child bullets under a Task Link do not count.
 

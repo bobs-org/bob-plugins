@@ -306,7 +306,7 @@ test("a counted recurring batch keeps cancel disabled and names the Task Card", 
   assert.equal(row.enabled, false);
   assert.equal(
     row.unavailableReason,
-    "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
+    "Repeats — skip or stop it from the Task Card (Space x)",
   );
   picker.close();
   harness.plugin.activeBulletPropertyPicker = null;

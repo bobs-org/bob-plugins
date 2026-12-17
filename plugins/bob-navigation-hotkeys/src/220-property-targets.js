@@ -169,7 +169,7 @@ function validateCountedTaskSession(content, session) {
 }
 
 // ---------------------------------------------------------------------------
-// link-picker: Ctrl+Shift+P edits the task behind a Task Link bullet.
+// link-picker: Space edits the task behind a Task Link bullet.
 //
 // A dedicated Task Link bullet is a bullet whose body, after an optional
 // checkbox, optional 🍅 markers, an optional wrapping ~~…~~, and an optional
@@ -208,7 +208,7 @@ function parseLinkPickerTaskLink(lineText) {
   });
 }
 
-// Discover the Task Links a counted Ctrl+Shift+P covers: the dedicated link
+// Discover the Task Links a counted N<Space> covers: the dedicated link
 // under the cursor plus the next N dedicated Task Link siblings — same indent
 // depth, same parent block (for ledger links, the same Pomodoro entry), in
 // document order, skipping non-link siblings. The scan stops when the parent

@@ -1,12 +1,15 @@
-// Task Card chord fallback (schema-entrypoints). Ctrl+Shift+P opens the
-// Schema Card on album notes and the Record Card on record notes where the
-// Task Card has no target, and the intention card editor on canonical daily
-// and period notes. Actual tasks and existing property routes retain
-// priority: this fallback never swallows a recognized Task Card target
-// merely because its own operation refuses. No second unconditional
-// Ctrl+Shift+P registration; the existing `set-bullet-property` command
-// calls here after Task Link and dependency/relation targeting have had
-// priority.
+// Task Card command fallback (schema-entrypoints). The palette
+// `set-bullet-property` command opens the Schema Card on album notes and
+// the Record Card on record notes where the Task Card has no target, and
+// the intention card editor on canonical daily and period notes. Vim
+// normal Space leaves those note editors to `=` and the palette. Actual
+// tasks and existing property routes retain priority: this fallback never
+// swallows a recognized Task Card target merely because its own operation
+// refuses. No second unconditional command registration; the existing
+// `set-bullet-property` command calls here after Task Link and
+// dependency/relation targeting have had priority. `{ probe: true }`
+// reports whether this fallback would open a note editor without opening
+// one, so Space can leave those presses to Vim.
 function albumSchemaFallbackScalar(value) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -137,7 +140,9 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
         if (typeof ledger.openIntentionCard === "function"
           && typeof ledger.intentionCardEditorMatch === "function"
           && ledger.intentionCardEditorMatch({ path: filePath }) === true) {
-          void ledger.openIntentionCard({ filePath });
+          if (options.probe !== true) {
+            void ledger.openIntentionCard({ filePath });
+          }
           return { handled: true, reason: "intention-fallback", albumPath: filePath };
         }
       } catch (_) {}
@@ -147,9 +152,11 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
       if (typeof ledger.openRecordCard !== "function") {
         return { handled: false, reason: "not-direct-album" };
       }
-      try {
-        void ledger.openRecordCard({ filePath });
-      } catch (_) {}
+      if (options.probe !== true) {
+        try {
+          void ledger.openRecordCard({ filePath });
+        } catch (_) {}
+      }
       return { handled: true, reason: "record-fallback", albumPath: target.albumPath };
     }
     if (target.kind === "track") {
@@ -164,12 +171,14 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
         frontmatter = null;
       }
       const meta = albumSchemaFallbackTrackMeta(frontmatter, filePath);
-      const options = { filePath };
-      if (meta.field) options.field = meta.field;
-      if (meta.value) options.value = meta.value;
-      try {
-        void ledger.openAlbumSchemaEntry(options);
-      } catch (_) {}
+      const entryOptions = { filePath };
+      if (meta.field) entryOptions.field = meta.field;
+      if (meta.value) entryOptions.value = meta.value;
+      if (options.probe !== true) {
+        try {
+          void ledger.openAlbumSchemaEntry(entryOptions);
+        } catch (_) {}
+      }
       return { handled: true, reason: "track-fallback", albumPath: target.albumPath };
     }
     if (target.kind !== "album") {
@@ -177,15 +186,19 @@ class BobNavigationHotkeysAlbumSchemaFallbackMixin {
         if (typeof ledger.openIntentionCard === "function"
           && typeof ledger.intentionCardEditorMatch === "function"
           && ledger.intentionCardEditorMatch({ path: filePath }) === true) {
-          void ledger.openIntentionCard({ filePath });
+          if (options.probe !== true) {
+            void ledger.openIntentionCard({ filePath });
+          }
           return { handled: true, reason: "intention-fallback", albumPath: filePath };
         }
       } catch (_) {}
       return { handled: false, reason: "not-direct-album" };
     }
-    try {
-      void ledger.openAlbumSchemaEntry({ filePath });
-    } catch (_) {}
+    if (options.probe !== true) {
+      try {
+        void ledger.openAlbumSchemaEntry({ filePath });
+      } catch (_) {}
+    }
     return { handled: true, reason: "album-fallback", albumPath: target.albumPath };
   }
 }

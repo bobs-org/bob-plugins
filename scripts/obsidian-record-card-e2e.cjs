@@ -191,7 +191,6 @@ function copyPlugin(vaultDir, scope) {
       ids.push(id);
     }
     fs.writeFileSync(path.join(vaultDir, ".obsidian", "hotkeys.json"), JSON.stringify({
-      "bob-navigation-hotkeys:set-bullet-property": [{ modifiers: ["Ctrl", "Shift"], key: "P" }],
       "command-palette:open": [{ modifiers: ["Ctrl"], key: "P" }],
     }));
   }

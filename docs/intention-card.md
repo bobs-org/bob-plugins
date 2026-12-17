@@ -285,8 +285,8 @@ and a timed-out write is reconciled the same way, never blindly retried.
 **Reflect on yesterday** pins yesterday's daily note — resolved through the
 daily-notes folder and format with local calendar arithmetic — and opens its
 Reflection. Both commands appear in the palette, Command Mode, and the
-non-Vim Ctrl+Shift+P fallback after task, Task Link, relation, dependency,
-and direct-stage routes.
+Task card palette command after task, Task Link, relation, dependency,
+and direct-stage routes. `Space` leaves those notes to Vim.
 
 Two Vim compositions end with the caret in yesterday's reflection textarea
 and never insert a literal `r` or write the wrong note: `[n=r` (previous

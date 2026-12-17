@@ -95,8 +95,8 @@ the Notice names what was copied. **⊞ Schema** opens the album Schema Card at
 this track's own choice, with its field in view ("Album field settings — edits
 the album's schema, not this page"). The `=` key opens the same Schema Card at
 this track's own choice (its field in view).
-`Ctrl+Shift+P` on a track does the same, reading the track's field from cached
-frontmatter and never falling through to the bullet picker. Each record's meta
+The Task card palette command on a track does the same, reading the track's field from cached
+frontmatter and never falling through to the bullet picker. `Space` leaves those notes to Vim. Each record's meta
 line already carries its own `↗ <Noun>` link to the source record; the header
 no longer duplicates it.
 

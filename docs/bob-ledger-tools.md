@@ -385,7 +385,7 @@ Marks are display-only; session toggles restore source rendering:
   place. Touching the field in Live Preview reveals the source; clicking
   the pill puts the caret in the field. Hover or focus resolves the
   inherited reason lazily from the originating note
-  (`Task type FIX · sase_blog suggests WRITE · Ctrl+Shift+P t to change`;
+  (`Task type FIX · sase_blog suggests WRITE · Space t to change`;
   reading and no-default rows use their shared phrases). Source
   mode, fenced code, inline code, and prose stay raw. The **Toggle task
   type marks** session command (default on) restores raw fields without

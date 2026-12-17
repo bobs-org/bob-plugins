@@ -118,7 +118,7 @@ class BobNavigationHotkeysReqLineGuardMixin {
     }
   }
 
-  // Ctrl+Shift+P and the Task Card stage shortcuts: a req line (including a
+  // Space and the Task Card stage shortcuts: a req line (including a
   // carried stub) opens the owning task's card, like the managed-line redirect.
   openReqOwnerTaskCard(cm, content, cursor, options = {}) {
     try {

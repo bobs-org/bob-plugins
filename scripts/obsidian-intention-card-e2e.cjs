@@ -144,7 +144,6 @@ function installPlugins(vaultDir) {
   ], null, 2));
   fs.writeFileSync(path.join(obsidian, "daily-notes.json"), JSON.stringify({ folder: "", format: "YYYY/YYYYMMDD" }, null, 2));
   fs.writeFileSync(path.join(obsidian, "hotkeys.json"), JSON.stringify({
-    "bob-navigation-hotkeys:set-bullet-property": [{ modifiers: ["Ctrl", "Shift"], key: "P" }],
     "command-palette:open": [{ modifiers: ["Ctrl"], key: "P" }],
   }));
   fs.writeFileSync(path.join(obsidian, "app.json"), JSON.stringify({

@@ -2291,7 +2291,7 @@ test("RECURRING is a machine tier, a commitment, and a v9 capability", () => {
   assert.equal(helpers.reviewFreshnessSupportsRecurringTier(null), false);
   assert.equal(
     helpers.REVIEW_RECURRING_TIER_NOTICE,
-    "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 Ctrl+Shift+P x skip/stop \u00b7 ]s skip",
+    "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Space reschedule \u00b7 Space x skip/stop \u00b7 ]s skip",
   );
 });
 
@@ -2422,12 +2422,12 @@ test("fallback notices name RECURRING due detail with the reschedule hint", () =
   };
   assert.equal(
     helpers.buildReviewJumpNotice(today, 1, 2, { todayText: "2026-10-08" }),
-    "Review 1/2 \u00b7 RECURRING 1/2 \u00b7 due today\nCtrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 ]s skip",
+    "Review 1/2 \u00b7 RECURRING 1/2 \u00b7 due today\nCtrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Space reschedule \u00b7 ]s skip",
   );
   const overdue = { ...today, dueOn: "2026-10-01", daysOverdue: 7 };
   assert.equal(
     helpers.buildReviewJumpNotice(overdue, 1, 2, { todayText: "2026-10-08" }),
-    "Review 1/2 \u00b7 RECURRING 1/2 \u00b7 7d overdue\nCtrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 ]s skip",
+    "Review 1/2 \u00b7 RECURRING 1/2 \u00b7 7d overdue\nCtrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Space reschedule \u00b7 ]s skip",
   );
 });
 

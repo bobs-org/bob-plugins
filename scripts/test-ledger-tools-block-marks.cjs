@@ -168,11 +168,11 @@ test("BM tooltip wording and losing-reason order match the contract", () => {
   assert.equal(
     modelFor(BM_VECTORS[0].line).tooltip,
     "Blocked · P2 deferral · until Fri, Nov 20 · in 19 days\n" +
-      "Ctrl+Shift+P to reschedule or change priority",
+      "Space to reschedule or change priority",
   );
   assert.equal(
     modelFor(BM_VECTORS[1].line).tooltip,
-    "Blocked · until Wed, Nov 4 · in 3 days\nCtrl+Shift+P to reschedule",
+    "Blocked · until Wed, Nov 4 · in 3 days\nSpace to reschedule",
   );
   assert.equal(
     modelFor(BM_VECTORS[2].line).tooltip,
@@ -502,7 +502,7 @@ const AW_VECTORS = [
     family: "waiting",
     digit: null,
     more: null,
-    tooltip: "Blocked · until Tue, Nov 10 · in 3 days\nCtrl+Shift+P to reschedule",
+    tooltip: "Blocked · until Tue, Nov 10 · in 3 days\nSpace to reschedule",
     fold: null,
   },
 ];

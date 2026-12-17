@@ -125,7 +125,7 @@ test("commitClose maps planner refusals onto the contract codes", async () => {
   assert.equal(undated.ok, false);
   assert.equal(undated.code, "recurring_undated");
   assert.match(undated.message, /every day/);
-  assert.match(undated.message, /Task Card r \(Ctrl\+Shift\+P r\)/);
+  assert.match(undated.message, /Task Card r \(Space r\)/);
   const badRule = await api.commitClose({
     editor: new CommitEditor("- [ ] #task Water [repeat:: every foo] [due:: 2026-12-16]\n"),
     file: { path: PATH },
@@ -136,7 +136,7 @@ test("commitClose maps planner refusals onto the contract codes", async () => {
   assert.equal(badRule.ok, false);
   assert.equal(badRule.code, "recurring_rule_unsupported");
   assert.match(badRule.message, /every foo/);
-  assert.match(badRule.message, /fix the rule with Task Card r \(Ctrl\+Shift\+P r\)/);
+  assert.match(badRule.message, /fix the rule with Task Card r \(Space r\)/);
   const closed = await api.commitClose({
     editor: new CommitEditor("- [x] #task Water [repeat:: every day] [due:: 2026-12-16]\n"),
     file: { path: PATH },

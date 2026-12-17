@@ -351,7 +351,7 @@ test("Ctrl+Shift+Enter on a Depends-On link is refused without deleting anything
   const plugin = new Plugin();
   await plugin.startTaskLinkOpen(editor, { path: "Tasks.md" });
   assert.equal(editor.getValue(), content);
-  assert.equal(lastNotice(), "⛓ Dependency link — edit it with Ctrl+Shift+P");
+  assert.equal(lastNotice(), "⛓ Dependency link — edit it with Space");
 });
 
 test("malformed Depends-On lines refuse Ctrl+Shift+Enter instead of deleting the link token", () => {
@@ -394,7 +394,7 @@ test("Ctrl+Shift+Enter on a not-a-line Depends-On shape skips the dependency ref
   };
   await plugin.startTaskLinkOpen(editor, { path: "Tasks.md" });
   assert.equal(resolved, 1);
-  assert.notEqual(lastNotice(), "⛓ Dependency link — edit it with Ctrl+Shift+P");
+  assert.notEqual(lastNotice(), "⛓ Dependency link — edit it with Space");
 });
 
 test("Ctrl+Shift+Enter on a malformed Depends-On line is refused without deleting anything", async () => {
@@ -406,7 +406,7 @@ test("Ctrl+Shift+Enter on a malformed Depends-On line is refused without deletin
   const plugin = new Plugin();
   await plugin.startTaskLinkOpen(editor, { path: "Tasks.md" });
   assert.equal(editor.getValue(), content);
-  assert.equal(lastNotice(), "⛓ Dependency link — edit it with Ctrl+Shift+P");
+  assert.equal(lastNotice(), "⛓ Dependency link — edit it with Space");
 });
 
 test("readPlanBudgetMeter ignores stale theme meters and follows links only", () => {

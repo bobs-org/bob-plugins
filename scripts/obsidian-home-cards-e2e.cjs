@@ -32,7 +32,6 @@ const TASKS_DATA = {
   },
 };
 const HOTKEYS = {
-  "bob-navigation-hotkeys:set-bullet-property": [{ modifiers: ["Ctrl", "Shift"], key: "P" }],
   "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
   "workspace:undo-close-pane": [{ modifiers: ["Ctrl", "Shift"], key: "E" }],
   "switcher:open": [{ modifiers: ["Ctrl", "Shift"], key: "O" }],

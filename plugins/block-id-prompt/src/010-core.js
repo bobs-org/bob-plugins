@@ -67,7 +67,7 @@ const TASK_LINK_AMBIGUOUS_NOTICE =
 const TASK_LINK_DEPENDENCY_NOTICE =
   "Task link is a sub-task dependency; edit dependencies instead";
 const TASK_DEPENDENCY_LINE_NOTICE =
-  "⛓ Dependency link — edit it with Ctrl+Shift+P";
+  "⛓ Dependency link — edit it with Space";
 const TASK_BLOCKS_LINE_NOTICE =
   "🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B";
 const TASK_MOVED_LINE_NOTICE =

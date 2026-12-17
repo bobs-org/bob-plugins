@@ -337,7 +337,7 @@ function buildPriorityRollPreviewModel(recommendation, baseDate) {
       metaTone: "muted",
       footerLabel: "",
       ariaLabel:
-        "Ctrl+Enter unavailable: Cannot cancel a recurring task; skip or stop it from the Task Card (Ctrl+Shift+P x)",
+        "Ctrl+Enter unavailable: Cannot cancel a recurring task; skip or stop it from the Task Card (Space x)",
     });
   }
 

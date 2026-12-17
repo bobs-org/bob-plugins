@@ -272,6 +272,7 @@
   "600-plugin-dependency-mirror.js",
   "600a-dependency-mirror-guard.js",
   "600b-dependency-hand-edit-settle.js",
+  "609-plugin-space-task-card.js",
   "610-plugin-jumps-and-counted-keys.js",
   "611-section-map-lifecycle.js",
   "612-section-map-controller.js",

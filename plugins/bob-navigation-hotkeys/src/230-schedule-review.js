@@ -581,7 +581,7 @@ function getTaskCancelStatusLabel(symbol) {
 }
 
 const RECURRING_SKIP_STOP_NOTICE =
-  "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)";
+  "Repeats — skip or stop it from the Task Card (Space x)";
 const RECURRING_SKIP_STOP_DETAIL = "recurring · skip or stop from the Task Card";
 const RECURRING_SKIP_STOP_SINGLE_DETAIL =
   "Skip this occurrence · or stop repeating";
@@ -591,7 +591,7 @@ const RECURRING_LEDGER_TOOLS_NOTICE =
 function namedRecurringSkipStopNotice(text) {
   const name = String(text || "").trim();
   return name
-    ? `\u201c${name}\u201d repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)`
+    ? `\u201c${name}\u201d repeats — skip or stop it from the Task Card (Space x)`
     : RECURRING_SKIP_STOP_NOTICE;
 }
 

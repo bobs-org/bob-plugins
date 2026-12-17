@@ -1,7 +1,7 @@
 // RECURRING landing refusal (Alt+F and Ctrl+Alt+F write nothing and stay).
 // Exact text from plan:202610/recurring_review_tier.md.
 const REVIEW_RECURRING_TIER_NOTICE =
-  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 Ctrl+Shift+P x skip/stop \u00b7 ]s skip";
+  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Space reschedule \u00b7 Space x skip/stop \u00b7 ]s skip";
 
 function reviewLineChecklistKind(line) {
   const tokens = String(line || "").toLowerCase().match(/#[^\s#]+/g) || [];
@@ -414,7 +414,7 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     } else if (options.omitActionHint !== true && tier === "next") {
       lines.push("Still next? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today");
     } else if (options.omitActionHint !== true && tier === "recurring") {
-      lines.push("Ctrl+Enter done · Ctrl+Shift+Enter today · Ctrl+Shift+P reschedule · ]s skip");
+      lines.push("Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · ]s skip");
     } else if (options.omitActionHint !== true && tier === "pre") {
       lines.push("Ctrl+Enter done · ]s skip");
     } else if (options.omitActionHint !== true && tier === "post") {

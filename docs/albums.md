@@ -416,8 +416,8 @@ refusal paint in a live region with accessible names on every control.
 
 Open the album card editor from the album card's **⊞ Schema**, `=` in Vim normal mode in Live
 Preview on the album note, the **Edit album schema** palette command, Command
-Mode's Vault row, or `Ctrl+Shift+P` on an album note where the Task Card has
-no target, including its title or a blank row. A counted `N=`, Source mode,
+Mode's Vault row, or the Task card palette command on an album note where the Task Card has
+no target, including its title or a blank row. `Space` leaves those notes to Vim. A counted `N=`, Source mode,
 and other notes keep Vim's reindent. On a canonical record note, `=` opens
 its Record Card editor instead, and `=` inside the editor climbs to the parent
 album card editor. The chord fallback resolves direct album
@@ -518,7 +518,7 @@ of one choice value in walk order. The [Track Card](track-card.md) frames the
 page with a divider tile (the choice emoji, else the Lucide `tag` icon),
 data-driven dek chips (the stored tally plus the report's `of N`, `newest`,
 and group chips when current), one provenance slot, Records, Tracks, and
-read-only Properties cabinets, and the walk rail; `=` and `Ctrl+Shift+P` open
+read-only Properties cabinets, and the walk rail; `=` and the Task card command open
 the album Schema Card at this track's own choice (its field in view).
 
 The Schema cabinet is the album's data dictionary: each described field gains a muted one-line second

@@ -565,7 +565,7 @@ test("BLOCKS chip box covers prj, p2, stale miniatures and a throwing render", (
     const mark = Object.freeze({
       key: spec.key,
       family: spec.family,
-      tooltip: spec.key + " reason\nCtrl+Shift+P to reschedule",
+      tooltip: spec.key + " reason\nSpace to reschedule",
     });
     const model = blocksChipModel("- 🧱 **BLOCKS:** [[#^dep]]", "a.md", owner, { tasks: [owner, dep] }, lookupFor([owner, dep]), undefined, () => mark);
     assert.equal(blockMarkReasonLine(model.chips[0].blockMark), spec.key + " reason");

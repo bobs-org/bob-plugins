@@ -258,7 +258,7 @@ whose links now point at an ID that no longer exists.
 
 - A Depends-On ⛓️ **DEPENDS ON:** line, including a malformed one with trailing
   prose, a half-typed link, or a prose-only label. The notice points to
-  `Ctrl+Shift+P`, and no token is ever deleted there. A VS16 link-emoji shape
+  `Space`, and no token is ever deleted there. A VS16 link-emoji shape
   is not a dependency line and takes the normal path.
 - A 🧱 **BLOCKS:** mirror, including a malformed one, with the generated-line
   notice. Pomodoro scanners skip managed dependency lines.

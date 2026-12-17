@@ -26,7 +26,7 @@ function taskRecurMapPlanKindToCode(kind) {
 
 // The Task Card Repeat stage rewrites a rule and, on an undated task, writes
 // its first `[scheduled::]`, so both refusals name it as the fix.
-const TASK_RECUR_RULE_FIX = "fix the rule with Task Card r (Ctrl+Shift+P r)";
+const TASK_RECUR_RULE_FIX = "fix the rule with Task Card r (Space r)";
 
 function taskRecurCommitPlanMessage(plan) {
   const message = String(plan && plan.message || "");

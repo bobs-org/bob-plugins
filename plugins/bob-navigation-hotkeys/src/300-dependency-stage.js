@@ -8,7 +8,7 @@ function planDependencyStageView(args = {}) {
   const dependentKey = dependent.key || null;
   const edges = args.edges || new Map();
   const linkedKeys = args.linkedKeys instanceof Set ? args.linkedKeys : new Set();
-  // Counted sessions (`N<Ctrl+Shift+P>`) match each candidate against every
+  // Counted sessions (`N<Space>`) match each candidate against every
   // source task's field set, so partially linked rows stay visible with a
   // `k/n depend` badge instead of being folded into CURRENT.
   const sourceValueSets =
@@ -656,7 +656,7 @@ function resolveDependencyStageEntry(content, line) {
     });
   }
   // Rule 8 (BK20): a BLOCKS line acts on its owner, never on the chip under
-  // the cursor. Ctrl+Shift+P opens that owner's reverse stage directly.
+  // the cursor. Space opens that owner's reverse stage directly.
   if (
     parseBlocksLine(String(lines[at] || ""), { isDirectChildOfTask: true })
       .verdict !== "not-a-line"

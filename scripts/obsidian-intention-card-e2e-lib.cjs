@@ -419,6 +419,7 @@ const KEY_CODES = {
   Enter: [13, "Enter"], Escape: [27, "Escape"], Tab: [9, "Tab"], Backspace: [8, "Backspace"],
   ArrowDown: [40, "ArrowDown"], ArrowUp: [38, "ArrowUp"], End: [35, "End"], Home: [36, "Home"],
   "=": [187, "Equal"], "[": [219, "BracketLeft"], "]": [221, "BracketRight"],
+  " ": [32, "Space"],
 };
 
 // Modifiers bitmask: Alt=1, Ctrl=2, Meta=4, Shift=8.

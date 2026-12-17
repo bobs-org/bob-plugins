@@ -70,6 +70,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysRelationStageMixin,
   BobNavigationHotkeysDependencyMirrorMixin,
   BobNavigationHotkeysDependencyMirrorGuardMixin,
+  BobNavigationHotkeysSpaceTaskCardMixin,
   BobNavigationHotkeysJumpKeyMixin,
   BobNavigationHotkeysSectionMapControllerMixin,
   BobNavigationHotkeysSectionJumpMixin,

@@ -118,7 +118,7 @@ test("Depends-On refusals never open the picker", async () => {
   };
   await plugin.startTaskLinkOpen(editor, { path: "Tasks.md" });
   assert.equal(editor.getValue(), content);
-  assert.equal(lastNotice(), "⛓ Dependency link — edit it with Ctrl+Shift+P");
+  assert.equal(lastNotice(), "⛓ Dependency link — edit it with Space");
   assert.deepEqual(plugin.pickerRequests, []);
 });
 

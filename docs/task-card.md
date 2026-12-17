@@ -4,8 +4,8 @@ description: "Reference for the Task Card's property controls, previews, and sch
 ---
 
 The Task Card is the property-editing surface opened by
-`Ctrl+Shift+P` (command
-`bob-navigation-hotkeys:set-bullet-property`). It has no plugin
+`Space` in Vim normal mode (command
+`bob-navigation-hotkeys:set-bullet-property`, with no default hotkey). It has no plugin
 setting or activation date. It opens for the task under the cursor, a
 dedicated Task Link's target, or a counted batch. On a requirement line it
 opens the owning task's card, including a carried `[>]` stub.
@@ -22,7 +22,7 @@ stage. Both support counted targets. When either gesture would append a
 `^block-id` to an existing task, the New block ID stage opens pre-filled
 with that mint; ↵ writes it in the same transaction and Esc cancels
 with nothing written. On a Depends-On or BLOCKS line, these
-chords open the owning task's stage directly; `Ctrl+Shift+P` on a
+chords open the owning task's stage directly; `Space` on a
 BLOCKS line does the same. In the reverse stage, Enter toggles whether the
 selected dependent waits on the source task.
 
@@ -36,7 +36,7 @@ source so the LINKED FROM mirror can link back, the New block ID
 stage opens pre-filled with that mint; ↵ writes it in the same
 transaction and Esc cancels with nothing written. See
 [Task relations](task-relations.md). On either relation line,
-`Ctrl+Shift+P`, `Ctrl+Shift+L`, and `Ctrl+Shift+Alt+L` open that task's
+`Space`, `Ctrl+Shift+L`, and `Ctrl+Shift+Alt+L` open that task's
 matching stage directly. On a Depends-On or BLOCKS line, the L chords open
 the owning task's Links or Linked-from stage.
 
@@ -71,7 +71,7 @@ consequence copy.
 | `g` | Open Tags; `Enter` on the Tags row opens the same stage. The stage toggles the `%o:` catalog on the card's tasks with one `Enter` commit. See Tags. |
 | `z` | Open the Snooze Card for the card's task, or for every target of a counted or Task Link batch. Ineligible targets are skipped. Schedule stays the default selected row. |
 | `r` | Open Repeat for one open task: presets (daily, weekdays, weekly on today's weekday, monthly on today's date, yearly) plus free shorthand or full Tasks English with a live next-three preview. A `when done` row flips the toggle for preset rows; `Enter` writes `[repeat:: …]` (and `[scheduled::]` as the first run on an undated task). `Ctrl+D` stops repeating: the rule goes, the task stays a one-off, and a Schedule Log entry records it. An overdue fixed-cadence row offers Skip missed runs, which shifts the dates with `firstOnOrAfter(today)` and logs the skipped dates without cancelled rows. `q` types in the rule field; Escape and `Ctrl+[` keep the rule. Counted and Task Link batches stay disabled. |
-| `x` | Open the cancel-reason stage; the key alone never cancels. On a single open recurring task, `x` opens **Skip or stop**: Skip this occurrence is the default (Enter) and Stop repeating is an explicit choice; both take an optional reason and go through `commitClose`. `q` types in the reason field; Escape and `Ctrl+[` keep repeating. A counted or Task Link batch that includes a recurring row stays disabled and names `Ctrl+Shift+P x`. The written Cancel Log entry uses the local write stamp (`YYYY-MM-DD HH:MM`); `[cancelled::]` stays a date. On a lone `^prj`, the stage is **Cancel project**: it shows bob's cascade preview, needs a second ↵ when the cascade crosses sub-project notes or takes more than 15 open tasks, applies through `bob projects cancel`, and the notice offers guarded Undo. Other nav `^prj` cancels keep their JS write then settle; without bob, today's JS path runs and open tasks follow on the next projects sync. |
+| `x` | Open the cancel-reason stage; the key alone never cancels. On a single open recurring task, `x` opens **Skip or stop**: Skip this occurrence is the default (Enter) and Stop repeating is an explicit choice; both take an optional reason and go through `commitClose`. `q` types in the reason field; Escape and `Ctrl+[` keep repeating. A counted or Task Link batch that includes a recurring row stays disabled and names `Space x`. The written Cancel Log entry uses the local write stamp (`YYYY-MM-DD HH:MM`); `[cancelled::]` stays a date. On a lone `^prj`, the stage is **Cancel project**: it shows bob's cascade preview, needs a second ↵ when the cascade crosses sub-project notes or takes more than 15 open tasks, applies through `bob projects cancel`, and the notice offers guarded Undo. Other nav `^prj` cancels keep their JS write then settle; without bob, today's JS path runs and open tasks follow on the next projects sync. |
 | `Alt+N` | Commit to Next or release to Ready. |
 | `Ctrl+D` | Delete the selected property; Schedule is selected by default. On Type, clear to Use default through the same relocate path (field clearing only, never Recent hide; type need not be in the configured property list). On Tags, stage removal of every present editable tag. On Links to, clear all outgoing relations (a cleared source that still mentions the target keeps a `(💬 mentions)` entry); Linked from is generated and refuses clearing. In the relation-label stage, hide or unhide the selected label; row zero toggles one-off instead. |
 | `Ctrl+H` | In the relation-label stage, show or hide the Hidden section. |

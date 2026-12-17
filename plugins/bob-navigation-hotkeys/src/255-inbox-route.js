@@ -379,7 +379,7 @@ function formatInboxRouteTaskSubtitle(options = {}) {
 }
 
 // nav `inboxRoute` v1 (`docs/task-dependencies.md` §9, additive): the
-// inbox-routing contract for Ctrl+Shift+P and Ctrl+Shift+Enter gates.
+// inbox-routing contract for Space and Ctrl+Shift+Enter gates.
 // `api.version` stays 3; consumers feature-detect
 // `api.inboxRoute?.version >= 1`. `isInboxNote` is sync and never throws;
 // `prompt` and `commit` return Promises that never reject. With a null plugin

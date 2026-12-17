@@ -492,7 +492,7 @@ test("getPendingVimRepeat falls back to prefixRepeat and motionRepeat when getRe
   });
 });
 
-test("physical counted property chord consumes only explicit normal-mode Vim counts", () => {
+test("physical counted Ctrl+Shift+P is no longer a property chord", () => {
   const makeEvent = (overrides = {}) => {
     const calls = { prevent: 0, stop: 0, immediate: 0 };
     return {
@@ -535,64 +535,13 @@ test("physical counted property chord consumes only explicit normal-mode Vim cou
     return true;
   };
 
-  const repeated = makeEvent({ repeat: true });
-  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(repeated), false);
-  assert.deepEqual(repeated.calls, { prevent: 0, stop: 0, immediate: 0 });
+  const counted = makeEvent({ repeat: false });
+  assert.equal(plugin.isCountedBulletPropertyKeydown(counted), false);
+  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(counted), false);
   assert.deepEqual(opens, []);
+  assert.deepEqual(counted.calls, { prevent: 0, stop: 0, immediate: 0 });
   assert.deepEqual(inputState.keyBuffer, ["2"]);
   assert.equal(inputState.repeat, 2);
-
-  const counted = makeEvent({ repeat: false });
-  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(counted), true);
-  assert.deepEqual(opens, [
-    { countExplicit: true, additionalTaskCount: 2 },
-  ]);
-  assert.deepEqual(counted.calls, { prevent: 1, stop: 1, immediate: 1 });
-  assert.deepEqual(inputState.keyBuffer, []);
-  assert.equal(inputState.repeat, null);
-
-  // The same physical event delivered to both window and document is ignored.
-  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(counted), false);
-  assert.equal(opens.length, 1);
-
-  inputState.getRepeat = () => null;
-  const bare = makeEvent();
-  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(bare), false);
-  assert.deepEqual(bare.calls, { prevent: 0, stop: 0, immediate: 0 });
-
-  for (const mode of ["insert", "visual", "visual-line", "replace"]) {
-    cm.state.vim.mode = mode;
-    inputState.keyBuffer = ["3"];
-    inputState.getRepeat = () => 3;
-    const event = makeEvent();
-    assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(event), false);
-    assert.equal(event.calls.prevent, 0);
-  }
-
-  cm.state.vim.mode = "normal";
-  for (const overrides of [
-    { ctrlKey: false },
-    { shiftKey: false },
-    { altKey: true },
-    { metaKey: true },
-    { key: "O", code: "KeyO" },
-  ]) {
-    const event = makeEvent(overrides);
-    assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(event), false);
-    assert.equal(event.calls.prevent, 0);
-  }
-
-  delete cm.state.vim;
-  const disabled = makeEvent();
-  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(disabled), false);
-  assert.equal(disabled.calls.prevent, 0);
-
-  cm.state.vim = { mode: "normal", inputState };
-  plugin.getFocusedMarkdownEditorView = () => null;
-  const unfocused = makeEvent();
-  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(unfocused), false);
-  assert.equal(unfocused.calls.prevent, 0);
-  assert.equal(opens.length, 1);
 });
 
 test("counted Ctrl+Shift+L on a Task Link reaches the relation opener", () => {
@@ -697,7 +646,7 @@ test("physical counted relation and dependency chords route or refuse by directi
   assert.equal(plugin.isCountedBulletPropertyKeydown(makeEvent()), true);
   assert.equal(
     plugin.isCountedBulletPropertyKeydown(makeEvent({ key: "P", code: "KeyP" })),
-    true,
+    false,
   );
 
   const repeated = makeEvent({ repeat: true });
@@ -721,8 +670,8 @@ test("physical counted relation and dependency chords route or refuse by directi
   inputState.getRepeat = () => 2;
   plugin.handledCountedBulletPropertyEvents = new WeakSet();
   const countedP = makeEvent({ key: "P", code: "KeyP" });
-  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(countedP), true);
-  assert.deepEqual(opens[1], { countExplicit: true, additionalTaskCount: 2 });
+  assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(countedP), false);
+  assert.equal(opens.length, 1);
 
   inputState.keyBuffer = ["2"];
   inputState.repeat = 2;
@@ -731,7 +680,7 @@ test("physical counted relation and dependency chords route or refuse by directi
   const countedBlocks = makeEvent({ key: "ø", code: "KeyB", altKey: true });
   assert.equal(plugin.isCountedBulletPropertyKeydown(countedBlocks), true);
   assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(countedBlocks), true);
-  assert.deepEqual(opens[2], {
+  assert.deepEqual(opens[1], {
     countExplicit: true,
     additionalTaskCount: 2,
     initialTaskCardRow: "blocks",
@@ -744,7 +693,7 @@ test("physical counted relation and dependency chords route or refuse by directi
   plugin.handledCountedBulletPropertyEvents = new WeakSet();
   const countedLinks = makeEvent({ key: "L", code: "KeyL" });
   assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(countedLinks), true);
-  assert.deepEqual(opens[3], {
+  assert.deepEqual(opens[2], {
     countExplicit: true,
     additionalTaskCount: 2,
     initialTaskCardRow: "links-to",
@@ -760,7 +709,6 @@ test("physical counted relation and dependency chords route or refuse by directi
   assert.equal(plugin.handleCountedBulletPropertyPhysicalKeydown(countedLinkedFrom), false);
   assert.deepEqual(opens, [
     { countExplicit: true, additionalTaskCount: 2, initialTaskCardRow: "depends-on" },
-    { countExplicit: true, additionalTaskCount: 2 },
     { countExplicit: true, additionalTaskCount: 2, initialTaskCardRow: "blocks" },
     { countExplicit: true, additionalTaskCount: 2, initialTaskCardRow: "links-to" },
   ]);

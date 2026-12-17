@@ -105,7 +105,7 @@ actions work on open and closed tasks. `Ctrl+Shift+L` (command
 `bob-navigation-hotkeys:task-card-links`) opens Links to, and
 `Ctrl+Shift+Alt+L` (command
 `bob-navigation-hotkeys:task-card-linked-from`) opens Linked from. On
-either relation line, `Ctrl+Shift+P` opens the owner's matching stage.
+either relation line, `Space` opens the owner's matching stage.
 On a dedicated Task Link, the L chords open the linked task's matching stage
 after focusing its note; read-only linked tasks are refused before focus.
 `N<Ctrl+Shift+L>` on Task Links opens the first resolved linked task's Links
@@ -200,7 +200,7 @@ zero-use tier and carry `⊘ cancels`; hiding a suggestion does not disable its
 effect. Selecting one shows `⊘ {S} — {label} → {T}` with the source dimmed,
 names the cancelled source in the consequence strip, and changes Return to
 `↵ link & cancel`. A remote source includes its note stem. Recurring-source
-rows are disabled with `“{S}” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)`.
+rows are disabled with `“{S}” repeats — skip or stop it from the Task Card (Space x)`.
 Typing an inverse phrase shows that it never cancels and points to `⇧L` for
 the source direction that does. A counted label commit that cancels two or
 more tasks shows `⊘ Cancels {N} tasks — ↵ again to confirm` before writing.

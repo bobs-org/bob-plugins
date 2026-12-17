@@ -30,7 +30,7 @@
 // uses text content and ownerDocument so the same model survives Dataview
 // DOM cloning in the Reading-view phase.
 
-const TASK_THEME_MARK_HINT = "Ctrl+Shift+P t to change";
+const TASK_THEME_MARK_HINT = "Space t to change";
 
 // A Live Preview task line's explicit theme-field source, or null when the
 // line gets no mark. `fieldStart`/`fieldEnd` are UTF-16 offsets of the field

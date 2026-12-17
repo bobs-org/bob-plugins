@@ -349,7 +349,7 @@ test("footer groups, entry view, and legend cover RECURRING", () => {
   assert.equal(today.compact, "recurring · due today");
   assert.equal(
     today.actionHint,
-    "Ctrl+Enter done · Ctrl+Shift+Enter today · Ctrl+Shift+P reschedule · ]s skip",
+    "Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · ]s skip",
   );
   const overdue = freshnessReviewEntryView(
     {

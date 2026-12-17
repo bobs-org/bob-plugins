@@ -1705,7 +1705,7 @@ test("recurring cancel rows are disabled and a multi-source cancel needs a secon
   assert.equal(recurringItem.disabled, true);
   assert.equal(
     recurringItem.disabledReason,
-    "“Recurring 🔁” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
+    "“Recurring 🔁” repeats — skip or stop it from the Task Card (Space x)",
   );
   let recurringWrites = 0;
   recurring.plugin.applyRelationEdit = async () => {

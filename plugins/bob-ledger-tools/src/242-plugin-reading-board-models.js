@@ -305,7 +305,7 @@ function readingBoardPriorityMarkModel(value) {
   }
   const tooltip = String(mark.tooltip || "")
     .split("\n")
-    .filter((line) => !line.startsWith("Ctrl+Shift+P to"))
+    .filter((line) => !line.startsWith("Space to"))
     .join("\n");
   return Object.freeze({
     ...mark,

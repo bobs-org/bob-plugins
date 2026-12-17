@@ -185,7 +185,7 @@ const {
   buildPriorityMarkElement,
 } = helpers;
 
-const HINT = "Ctrl+Shift+P to change";
+const HINT = "Space to change";
 const LADDER = Object.freeze([
   Object.freeze({ label: "P1", value: "high", minDays: 2, maxDays: 7 }),
   Object.freeze({ label: "P2", value: "medium", minDays: 8, maxDays: 30 }),

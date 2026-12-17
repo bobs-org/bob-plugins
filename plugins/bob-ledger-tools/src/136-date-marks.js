@@ -463,7 +463,7 @@ function dateMarkModel(field, dateText, todayText, options) {
       (time !== null ? " at " + time : "") +
       " \u00b7 " +
       dateMarkRelativePhrase(delta) +
-      (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "") +
+      (field === "scheduled" ? "\nSpace to reschedule" : "") +
       (lead !== null
         ? "\n" + lead + (subject !== null ? " after the task" : " after it was created")
         : "");

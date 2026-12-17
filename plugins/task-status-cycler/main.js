@@ -23948,7 +23948,7 @@ class TaskStatusCyclerReferencesMixin {
   }
 
   // Versioned cross-plugin API for keymaps that close tasks through their own
-  // writes (e.g. the Ctrl+Shift+P cancel picker): recover Blocked dependents
+  // writes (e.g. the Space cancel picker): recover Blocked dependents
   // of `closedIdentities` without retiring references. Resolves to
   // `{ reopened, failures }` and never throws; failures are returned, not
   // raised. Each identity is `{ path, blockId, taskId }` with at least one

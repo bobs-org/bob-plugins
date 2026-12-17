@@ -460,6 +460,9 @@ class BobNavigationHotkeysJumpKeyMixin {
     if (event && event.repeat) {
       return false;
     }
+    if (typeof this.isTaskCardSpaceKeydown === "function" && this.isTaskCardSpaceKeydown(event)) {
+      return this.handleTaskCardSpacePhysicalKeydown(event);
+    }
     const chord = this.countedBulletPropertyChord(event);
     if (!chord) {
       return false;
@@ -522,9 +525,6 @@ class BobNavigationHotkeysJumpKeyMixin {
       if (event.code === "KeyB") return "blocks";
       if (event.code === "KeyL") return "linked-from";
       return null;
-    }
-    if (event.code === "KeyP" || event.key === "p" || event.key === "P") {
-      return "property";
     }
     if (event.code === "KeyB" || event.key === "b" || event.key === "B") {
       return "depends-on";

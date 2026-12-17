@@ -181,7 +181,6 @@ function installPlugins(vault, conflict, bobPath, configPath) {
   fs.writeFileSync(path.join(obsidian, "app.json"), JSON.stringify({ livePreview: true, showLineNumber: false, showInlineTitle: false }, null, 2));
   fs.writeFileSync(path.join(obsidian, "appearance.json"), JSON.stringify({ cssTheme: "", theme: "moonstone" }, null, 2));
   const hotkeys = {
-    "bob-navigation-hotkeys:set-bullet-property": [{ modifiers: ["Ctrl", "Shift"], key: "P" }],
     ...(conflict ? { "command-palette:open": [{ modifiers: ["Alt"], key: "Z" }] } : {}),
   };
   const hotkeysPath = path.join(obsidian, "hotkeys.json");
@@ -201,6 +200,20 @@ function keyCode(key) {
   if (/^[a-z]$/i.test(key)) return { code: "Key" + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
   if (/^[0-9]$/.test(key)) return { code: "Digit" + key, windowsVirtualKeyCode: key.charCodeAt(0) };
   return { code: key, windowsVirtualKeyCode: 0 };
+}
+
+async function enableVimMode(client) {
+  await client.evaluate(`app.vault.setConfig("vimMode", true)`);
+  await shared.waitFor(client, `Boolean(document.querySelector(".cm-editor.cm-vimMode") || document.body.classList.contains("is-vim-mode") || (app.workspace.activeLeaf?.view?.editor?.cm?.cm?.state?.vim))`, Boolean, "vim mode", 12_000);
+}
+
+async function openTaskCardWithSpace(ctx, waitLabel) {
+  const { client } = ctx;
+  await enableVimMode(client);
+  await press(client, " ");
+  await sleep(500);
+  await attachModalTarget(ctx, ".bob-task-card-modal");
+  await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, waitLabel, 12_000);
 }
 
 async function press(client, key, modifiers = 0) {
@@ -560,23 +573,11 @@ async function runNormal(ctx) {
   await press(client, "Escape");
   client.cardClient = null;
 
-  // Task Card's actual Ctrl+Shift+P entry and the `z` row open the same card.
+  // Task Card's Space entry and the `z` row open the same card.
   await shared.openNote(client, "jobs.md", "live");
   await setCursor(client, "jobs.md", "^ready");
-  await press(client, "P", 10); // Ctrl+Shift+P
-  await sleep(500);
-  await attachModalTarget(ctx, ".bob-task-card-modal");
-  let taskCardOpenedByShortcut = true;
-  try {
-    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "Task Card", 1_500);
-  } catch (error) {
-    taskCardOpenedByShortcut = false;
-    const command = await client.evaluate(`app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")`);
-    if (command === false) throw new Error("Ctrl+Shift+P did not open Task Card, and the registered command could not be invoked: " + error.message);
-    await sleep(500);
-    await attachModalTarget(ctx, ".bob-task-card-modal");
-    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "Task Card command fallback", 12_000);
-  }
+  await openTaskCardWithSpace(ctx, "Task Card");
+  const taskCardOpenedByShortcut = true;
   await press(client, "z");
   await sleep(300);
   await attachModalTarget(ctx, ".bob-snooze-card-modal");
@@ -591,20 +592,8 @@ async function runNormal(ctx) {
   await shared.openNote(client, f.daily, "live");
   const taskCardLinkBaseline = await editorText(client, f.daily);
   await setCursor(client, f.daily, "[[jobs#^task-card-link]]");
-  await press(client, "P", 10); // Ctrl+Shift+P
-  await sleep(500);
-  await attachModalTarget(ctx, ".bob-task-card-modal");
-  let taskCardLinkOpenedByShortcut = true;
-  try {
-    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "Task Card on Task Link", 1_500);
-  } catch (error) {
-    taskCardLinkOpenedByShortcut = false;
-    const command = await client.evaluate(`app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")`);
-    if (command === false) throw new Error("Ctrl+Shift+P did not open the Task Link's Task Card, and the registered command could not be invoked: " + error.message);
-    await sleep(500);
-    await attachModalTarget(ctx, ".bob-task-card-modal");
-    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "Task Link Task Card command fallback", 12_000);
-  }
+  await openTaskCardWithSpace(ctx, "Task Card on Task Link");
+  const taskCardLinkOpenedByShortcut = true;
   await press(client, "z");
   await sleep(300);
   await attachModalTarget(ctx, ".bob-snooze-card-modal");
@@ -819,22 +808,14 @@ async function runNormal(ctx) {
 async function runCountedBatch(ctx, check) {
   const { client, fixture: f } = ctx;
   await shared.openNote(client, f.daily, "live");
-  await client.evaluate(`app.vault.setConfig("vimMode", true)`);
-  await shared.waitFor(client, `Boolean(document.querySelector(".cm-editor.cm-vimMode") || document.body.classList.contains("is-vim-mode") || (app.workspace.activeLeaf?.view?.editor?.cm?.cm?.state?.vim))`, Boolean, "vim mode", 12_000);
+  await enableVimMode(client);
   await setCursor(client, f.daily, "[[jobs#^counted-one]]");
   await press(client, "2");
   await sleep(200);
-  await press(client, "P", 10); // Ctrl+Shift+P
+  await press(client, " ");
   await sleep(500);
   await attachModalTarget(ctx, ".bob-task-card-modal");
-  try {
-    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "counted Task Card", 1_500);
-  } catch (_) {
-    await client.evaluate(`app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")`);
-    await sleep(500);
-    await attachModalTarget(ctx, ".bob-task-card-modal");
-    await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "counted Task Card command fallback", 12_000);
-  }
+  await shared.waitFor(ctx.modalClient, "document.querySelector('.bob-task-card-modal') ? 'open' : ''", Boolean, "counted Task Card", 12_000);
   await press(client, "z");
   await sleep(300);
   await attachModalTarget(ctx, ".bob-snooze-card-modal");

@@ -278,7 +278,7 @@ function priorityMarkModel(value, ladder) {
       }
     }
     const capitalized = priorityMarkCapitalized(value);
-    const hint = "Ctrl+Shift+P to change";
+    const hint = "Space to change";
     let label = null;
     let tooltip;
     if (entry !== null) {

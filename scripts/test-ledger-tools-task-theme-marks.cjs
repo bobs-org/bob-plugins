@@ -189,7 +189,7 @@ const {
   pomodoroThemeCanonicalDailyPath,
 } = helpers;
 
-const HINT = "Ctrl+Shift+P t to change";
+const HINT = "Space t to change";
 
 function fakeElementDoc() {
   function el(tag) {

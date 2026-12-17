@@ -176,7 +176,7 @@ const {
 
 const GENERIC_TOOLTIP =
   "#task \u00b7 tracked task\nCtrl+Shift+] to demote to a bullet";
-const HINT = "Ctrl+Shift+P t to change";
+const HINT = "Space t to change";
 const SLOTS = [
   "blue",
   "orange",
@@ -456,7 +456,7 @@ test("ledger disagreement and composite quiet prefix", () => {
   assert.equal(ledgerTypeMarkKind("build", "BUILD", sources), null);
   assert.equal(
     ledgerTypeDisagreeTooltip("BUILD", "FIX"),
-    "BUILD task under FIX \u00b7 Ctrl+Shift+M to move \u00b7 Ctrl+Shift+P t to retype",
+    "BUILD task under FIX \u00b7 Ctrl+Shift+M to move \u00b7 Space t to retype",
   );
   assert.equal(ledgerTypeDisagreeTooltip("BUILD", "FIX").indexOf("::"), -1);
 });

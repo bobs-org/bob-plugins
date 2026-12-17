@@ -455,11 +455,11 @@ Done.
 
 | Gesture | Outcome |
 | --- | --- |
-| `⊞ Edit` in the card header | Open the Record Card editor (desktop plus capability; titled `Edit fields (=, Ctrl+Shift+P)`). |
+| `⊞ Edit` in the card header | Open the Record Card editor (desktop plus capability; titled `Edit fields (=)`). |
 | A card row | Open the editor on that field. |
 | A value chip, ghost chip, or missing pill | Open that field's stage directly. |
 | `=` in Vim normal mode in Live Preview on a record | Open the Record Card editor; counted `N=`, register prefixes, Source mode, insert and visual modes, and non-record notes keep Vim's `=`. |
-| `Ctrl+Shift+P` on a record where the Task Card has no target | Open the Record Card editor; tasks, links, and dependency rows keep priority. |
+| Task card palette command on a record where the Task Card has no target | Open the Record Card editor; tasks, links, and dependency rows keep priority. `Space` leaves those notes to Vim. |
 | **Edit record** palette command | Open the editor; non-records say `Open a record note to edit its fields.` |
 | Command Mode Vault row | Run **Edit record** through Obsidian's command route. |
 | Collapse control / `--` | Session-collapse or expand this record card. |

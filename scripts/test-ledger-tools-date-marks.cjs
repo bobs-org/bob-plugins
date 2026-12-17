@@ -191,7 +191,7 @@ const {
 
 // Conformance today: 2026-10-07 (Wednesday) unless noted.
 const TODAY = "2026-10-07";
-const RESCHEDULE = "Ctrl+Shift+P to reschedule";
+const RESCHEDULE = "Space to reschedule";
 
 test("DATE_MARK_FIELDS lists the four dates with verbs", () => {
   assert.ok(Object.isFrozen(DATE_MARK_FIELDS));

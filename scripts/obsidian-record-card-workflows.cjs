@@ -139,7 +139,7 @@ async function runWorkflows(ctx) {
     }
     await readyNote("zettels/bead_lifecycle.md");
     await client.evaluate(`(() => { const v=app.workspace.activeLeaf.view; v.editor.setCursor({line:v.editor.lineCount()-1,ch:0}); v.editor.focus(); })()`);
-    await key("P", 10);
+    await client.evaluate(`app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")`);
     let state = await card();
     verify("entry-control-shift-p", () => { assert.equal(state.path, "zettels/bead_lifecycle.md"); assert.equal(state.field, "status"); }, state);
     await close();

@@ -1,7 +1,7 @@
 "use strict";
 // Real-input intention card editor workflows for the isolated Obsidian proof:
 // entry gestures, close aliases, the yesterday compositions, guarded writes
-// with Undo, navigation, palette/Command Mode/Ctrl+Shift+P entries, the YAML
+// with Undo, navigation, palette/Command Mode/Task card command entries, the YAML
 // excursion, two-pane stale drafts, body-edit survival, and old-bob refusal.
 
 const assert = require("node:assert/strict");
@@ -506,7 +506,7 @@ async function runWorkflows(ctx) {
     return trail;
   });
 
-  // ---- Palette, Command Mode, and Ctrl+Shift+P entries ----
+  // ---- Palette, Command Mode, Task card command, and Space entries ----
   const palette = async (query) => {
     await key("p", 2);
     await waitFor(client, "Boolean(document.querySelector('.prompt-input'))", Boolean, "command palette");
@@ -573,7 +573,7 @@ async function runWorkflows(ctx) {
   await step("entry-ctrl-shift-p-fallback", async () => {
     await liveReady(plan.paths.today);
     await normal(plan.paths.today, "# " + plan.today);
-    await key("P", 10);
+    await palette("Task card (set properties)");
     const state = await ready();
     assert.equal(state.path, plan.paths.today);
     await closeAll();
@@ -582,12 +582,12 @@ async function runWorkflows(ctx) {
   await step("entry-ctrl-shift-p-task-priority", async () => {
     await liveReady(plan.paths.today);
     await normal(plan.paths.today, "GTD-ANCHOR");
-    await key("P", 10);
+    await key(" ");
     await sleep(900);
     const state = await modal();
     const modals = await client.evaluate("Array.from(document.querySelectorAll('.modal-container .modal')).map((el) => String(el.className))");
-    assert.equal(state, null, "Ctrl+Shift+P on a task opened the intention card editor");
-    assert.ok(modals.length >= 1, "Ctrl+Shift+P on a task opened no task route");
+    assert.equal(state, null, "Space on a task opened the intention card editor");
+    assert.ok(modals.length >= 1, "Space on a task opened no task route");
     await shot("intention-ctrl-shift-p-task-route", "Task route");
     await closeAll();
     return { modals };

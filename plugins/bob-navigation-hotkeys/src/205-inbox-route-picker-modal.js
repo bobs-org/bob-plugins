@@ -1,5 +1,5 @@
 // Inbox route picker modal (route-core): asks where an inbox task goes as
-// the last step before a Ctrl+Shift+P or Ctrl+Shift+Enter write. Built on
+// the last step before a Space or Ctrl+Shift+Enter write. Built on
 // `FilteredPickerModal` and reuses the Ctrl+Shift+M destination rows so the
 // two pickers look like siblings. Resolves a promise exactly once with
 // `{ kind: "move", file }`, `{ kind: "stay" }`, or `{ kind: "cancel" }`;

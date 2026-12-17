@@ -91,9 +91,9 @@
     { "name": "fenced_percent_state_does_not_leak", "doc": ["```js", "printf(\"100%%\")", "```", "- [ ] later ((x"], "line": 3, "ch": "end", "expected": { "allowed": true, "notice": null } },
     { "name": "fenced_html_state_does_not_leak", "doc": ["```html", "<!-- start", "```", "- [ ] later ((x"], "line": 3, "ch": "end", "expected": { "allowed": true, "notice": null } },
     { "name": "frontmatter_percent_state_does_not_leak", "doc": ["---", "comment: %%", "---", "- [ ] later ((x"], "line": 3, "ch": "end", "expected": { "allowed": true, "notice": null } },
-    { "name": "managed_depends_on", "doc": ["  - ⛓️ **DEPENDS ON:** [[#^a]]"], "line": 0, "ch": "end", "expected": { "allowed": false, "notice": "⛓ Dependency link — edit it with Ctrl+Shift+P" } },
+    { "name": "managed_depends_on", "doc": ["  - ⛓️ **DEPENDS ON:** [[#^a]]"], "line": 0, "ch": "end", "expected": { "allowed": false, "notice": "⛓ Dependency link — edit it with Space" } },
     { "name": "managed_blocks", "doc": ["  - 🧱 **BLOCKS:** [[#^a]]"], "line": 0, "ch": "end", "expected": { "allowed": false, "notice": "🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B" } },
-    { "name": "managed_depends_on_malformed", "doc": ["  - ⛓️ **DEPENDS ON:** trailing prose"], "line": 0, "ch": "end", "expected": { "allowed": false, "notice": "⛓ Dependency link — edit it with Ctrl+Shift+P" } },
+    { "name": "managed_depends_on_malformed", "doc": ["  - ⛓️ **DEPENDS ON:** trailing prose"], "line": 0, "ch": "end", "expected": { "allowed": false, "notice": "⛓ Dependency link — edit it with Space" } },
     { "name": "relation_links", "doc": ["  - 🪢 **LINKS:** [[#^a]]"], "line": 0, "ch": "end", "expected": { "allowed": false, "notice": "🪢 LINKS entries are relations, not Task Links · edit them with Ctrl+Shift+L" } },
     { "name": "relation_linked_from", "doc": ["  - 🪢 **LINKED FROM:** [[#^a]]"], "line": 0, "ch": "end", "expected": { "allowed": false, "notice": "🪢 LINKED FROM is generated from other tasks' LINKS lines and text · change it with Ctrl+Shift+Alt+L" } }
   ],

@@ -8,7 +8,7 @@
 // Every helper is synchronous and never throws. Never put `::` in
 // tooltip or aria text, because Dataview re-scans rendered text.
 
-const TASK_TYPE_IDENTITY_HINT = "Ctrl+Shift+P t to change";
+const TASK_TYPE_IDENTITY_HINT = "Space t to change";
 const TASK_TYPE_IDENTITY_STATES = Object.freeze([
   "explicit",
   "inherited",
@@ -316,7 +316,7 @@ function taskTagSuggestPhrase(identity) {
 
 // Hover tooltip. Never contains `::`. Inherited glyphs use
 // `BUILD · from dev`. Explicit fields use
-// `FIX · set on this task · dev suggests BUILD · Ctrl+Shift+P t to change`.
+// `FIX · set on this task · dev suggests BUILD · Space t to change`.
 function taskTagIdentityTooltip(identity) {
   try {
     if (!identity || typeof identity !== "object") {
@@ -395,7 +395,7 @@ function ledgerTypeDisagreeTooltip(taskType, entryName) {
       typeName +
       " task" +
       under +
-      " \u00b7 Ctrl+Shift+M to move \u00b7 Ctrl+Shift+P t to retype"
+      " \u00b7 Ctrl+Shift+M to move \u00b7 Space t to retype"
     );
   } catch (error) {
     return "";

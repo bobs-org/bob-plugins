@@ -14572,7 +14572,7 @@ function freshnessReviewEntryView(entry, options = {}) {
           : "recurring · " + overdue + "d overdue";
       compact = detail;
       actionHint =
-        "Ctrl+Enter done · Ctrl+Shift+Enter today · Ctrl+Shift+P reschedule · ]s skip";
+        "Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · ]s skip";
     } else if (tier === "tickler") {
       const since =
         entry && typeof entry.dueOn === "string" && entry.dueOn
@@ -20356,7 +20356,7 @@ function priorityMarkModel(value, ladder) {
       }
     }
     const capitalized = priorityMarkCapitalized(value);
-    const hint = "Ctrl+Shift+P to change";
+    const hint = "Space to change";
     let label = null;
     let tooltip;
     if (entry !== null) {
@@ -21006,7 +21006,7 @@ function dateMarkModel(field, dateText, todayText, options) {
       (time !== null ? " at " + time : "") +
       " \u00b7 " +
       dateMarkRelativePhrase(delta) +
-      (field === "scheduled" ? "\nCtrl+Shift+P to reschedule" : "") +
+      (field === "scheduled" ? "\nSpace to reschedule" : "") +
       (lead !== null
         ? "\n" + lead + (subject !== null ? " after the task" : " after it was created")
         : "");
@@ -27427,7 +27427,7 @@ if (WidgetType && typeof WidgetType === "function") {
 // Every helper is synchronous and never throws. Never put `::` in
 // tooltip or aria text, because Dataview re-scans rendered text.
 
-const TASK_TYPE_IDENTITY_HINT = "Ctrl+Shift+P t to change";
+const TASK_TYPE_IDENTITY_HINT = "Space t to change";
 const TASK_TYPE_IDENTITY_STATES = Object.freeze([
   "explicit",
   "inherited",
@@ -27735,7 +27735,7 @@ function taskTagSuggestPhrase(identity) {
 
 // Hover tooltip. Never contains `::`. Inherited glyphs use
 // `BUILD · from dev`. Explicit fields use
-// `FIX · set on this task · dev suggests BUILD · Ctrl+Shift+P t to change`.
+// `FIX · set on this task · dev suggests BUILD · Space t to change`.
 function taskTagIdentityTooltip(identity) {
   try {
     if (!identity || typeof identity !== "object") {
@@ -27814,7 +27814,7 @@ function ledgerTypeDisagreeTooltip(taskType, entryName) {
       typeName +
       " task" +
       under +
-      " \u00b7 Ctrl+Shift+M to move \u00b7 Ctrl+Shift+P t to retype"
+      " \u00b7 Ctrl+Shift+M to move \u00b7 Space t to retype"
     );
   } catch (error) {
     return "";
@@ -35898,9 +35898,9 @@ const BLOCK_MARK_DEFAULT_DIGITS = Object.freeze({
 
 const BLOCK_MARK_DEPENDENCY_HINT = "Ctrl+Shift+B to edit prerequisites";
 const BLOCK_MARK_AWAITING_TAG = "#awaiting_reply";
-const BLOCK_MARK_RESCHEDULE_HINT = "Ctrl+Shift+P to reschedule";
+const BLOCK_MARK_RESCHEDULE_HINT = "Space to reschedule";
 const BLOCK_MARK_PRIORITY_HINT =
-  "Ctrl+Shift+P to reschedule or change priority";
+  "Space to reschedule or change priority";
 
 // Replace inline code spans with spaces while preserving UTF-16 offsets. The
 // matching delimiter must have the same number of backticks, as in Markdown.
@@ -46356,7 +46356,7 @@ function taskRecurMapPlanKindToCode(kind) {
 
 // The Task Card Repeat stage rewrites a rule and, on an undated task, writes
 // its first `[scheduled::]`, so both refusals name it as the fix.
-const TASK_RECUR_RULE_FIX = "fix the rule with Task Card r (Ctrl+Shift+P r)";
+const TASK_RECUR_RULE_FIX = "fix the rule with Task Card r (Space r)";
 
 function taskRecurCommitPlanMessage(plan) {
   const message = String(plan && plan.message || "");
@@ -102626,7 +102626,7 @@ function albumSchemaEntryKindOf(frontmatter) {
     return "other";
   }
   if (names.includes("record")) return "record";
-  // Generated track projections are never records: Ctrl+Shift+P resolves
+  // Generated track projections are never records: the Task Card command resolves
   // them through their `album:` key instead of a parent link.
   if (names.includes("track")) return "track";
   if (names.some((name) => !ALBUM_SCHEMA_ENTRY_NON_RECORD_TYPES.has(name))) return "record";
@@ -190817,7 +190817,7 @@ function recordSheetRenderToolbar(slot, model, options, doc) {
       edit.setAttribute("type", "button");
       edit.setAttribute("data-record-sheet-focus", "edit");
       edit.setAttribute("aria-haspopup", "dialog");
-      edit.setAttribute("title", "Edit fields (=, Ctrl+Shift+P)");
+      edit.setAttribute("title", "Edit fields (=)");
       edit.setAttribute("aria-label", "Edit record fields");
       recordSheetText(edit, "⊞ Edit");
       edit.addEventListener?.("click", (event) => {
@@ -203862,7 +203862,7 @@ function readingBoardPriorityMarkModel(value) {
   }
   const tooltip = String(mark.tooltip || "")
     .split("\n")
-    .filter((line) => !line.startsWith("Ctrl+Shift+P to"))
+    .filter((line) => !line.startsWith("Space to"))
     .join("\n");
   return Object.freeze({
     ...mark,
@@ -228985,7 +228985,7 @@ function planSplit(input, sources) {
 // uses text content and ownerDocument so the same model survives Dataview
 // DOM cloning in the Reading-view phase.
 
-const TASK_THEME_MARK_HINT = "Ctrl+Shift+P t to change";
+const TASK_THEME_MARK_HINT = "Space t to change";
 
 // A Live Preview task line's explicit theme-field source, or null when the
 // line gets no mark. `fieldStart`/`fieldEnd` are UTF-16 offsets of the field

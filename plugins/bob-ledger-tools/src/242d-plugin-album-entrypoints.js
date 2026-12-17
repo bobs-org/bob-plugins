@@ -35,7 +35,7 @@ function albumSchemaEntryKindOf(frontmatter) {
     return "other";
   }
   if (names.includes("record")) return "record";
-  // Generated track projections are never records: Ctrl+Shift+P resolves
+  // Generated track projections are never records: the Task Card command resolves
   // them through their `album:` key instead of a parent link.
   if (names.includes("track")) return "track";
   if (names.some((name) => !ALBUM_SCHEMA_ENTRY_NON_RECORD_TYPES.has(name))) return "record";

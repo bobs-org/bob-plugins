@@ -1,4 +1,4 @@
-// Ctrl+Shift+P Depends on side effects for `^prj` (nav-deps-stage,
+// Space Depends on side effects for `^prj` (nav-deps-stage,
 // `docs/task-dependencies.md` §13.10): the ordinary Depends-On writer also
 // blocks, tags, and unlinks residents with commitment transfer, and removal
 // recovers them with `[unblocked::]`. Same-note and cycle guards, api routes,

@@ -13,9 +13,9 @@ const BLOCK_MARK_DEFAULT_DIGITS = Object.freeze({
 
 const BLOCK_MARK_DEPENDENCY_HINT = "Ctrl+Shift+B to edit prerequisites";
 const BLOCK_MARK_AWAITING_TAG = "#awaiting_reply";
-const BLOCK_MARK_RESCHEDULE_HINT = "Ctrl+Shift+P to reschedule";
+const BLOCK_MARK_RESCHEDULE_HINT = "Space to reschedule";
 const BLOCK_MARK_PRIORITY_HINT =
-  "Ctrl+Shift+P to reschedule or change priority";
+  "Space to reschedule or change priority";
 
 // Replace inline code spans with spaces while preserving UTF-16 offsets. The
 // matching delimiter must have the same number of backticks, as in Markdown.

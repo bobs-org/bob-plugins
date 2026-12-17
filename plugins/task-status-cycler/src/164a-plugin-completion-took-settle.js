@@ -32,7 +32,7 @@ function cyclerTookCaptureCommitReceipt(body, identity, answer, optionWindow) {
   } else {
     if (took.outcome !== "recorded" || took.disposition !== "moved" || !took.row || typeof took.row.window !== "string") return null;
     if (took.row.window !== String(optionWindow || "")) return null;
-    if (typeof took.row.name !== "string" || !took.row.name.trim()) return null;
+    if (typeof took.row.name !== "string") return null;
   }
   return { row, took };
 }

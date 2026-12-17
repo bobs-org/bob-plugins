@@ -872,6 +872,55 @@ test("AC-card-11d: action refusals become one sentence-case Notice with a fix", 
   }
 });
 
+test("AC-card-11e: Notices use the safe copy and never echo private markers", async () => {
+  const FEEDBACK = "ZX9Q_CARD_FEEDBACK_PRIV please retry the irrigation timer";
+  const DETAIL = "ZX9Q_CARD_RESPONSE_PRIV leaked detail from bob";
+  const notePath = "agents/2026/sase-1yx.9.md";
+
+  noticeCalls.length = 0;
+  const app = fakeApp({ [notePath]: { frontmatter: { ...DISPATCH, state: "review", size: "medium", visibility: "public" }, text: NOTE_TEXT } }, makeDom());
+  const plugin = cardPlugin(app);
+  plugin.agentCardActionsEnabled = () => true;
+  const calls = [];
+  plugin.agentCardSpawnJson = async (args, decode, options) => {
+    calls.push({ args, options, decode });
+    return { ok: true, report: { ok: true, changed: true, details: DETAIL, message: DETAIL } };
+  };
+  const card = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  await card.historyRead;
+  card.cardEl.dispatch("keydown", { key: "r" });
+  const feedback = card.feedbackModal;
+  const textarea = feedback.contentEl.querySelector("textarea");
+  textarea.value = FEEDBACK;
+  textarea.dispatch("input");
+  assert.equal(await feedback.feedbackSubmit(), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, ["agents", "redo", "-a", "sase-1yx.9", "--expect-state", "review", "--feedback-file", "-", "-f", "json"]);
+  assert.equal(calls[0].options.stdin, FEEDBACK, "feedback goes only on stdin");
+  assert.equal(JSON.stringify(calls[0].args).includes(FEEDBACK), false, "feedback is not command text");
+  assert.deepEqual(noticeCalls, ["Changes requested."]);
+  assert.equal(noticeCalls.some((text) => text.includes("ZX9Q_CARD_FEEDBACK_PRIV") || text.includes("ZX9Q_CARD_RESPONSE_PRIV")), false);
+  card.close();
+
+  noticeCalls.length = 0;
+  const refusedApp = fakeApp({ [notePath]: { frontmatter: { ...DISPATCH, state: "held" }, text: NOTE_TEXT } }, makeDom());
+  const refusedPlugin = cardPlugin(refusedApp);
+  refusedPlugin.agentCardActionsEnabled = () => true;
+  const refusedCalls = [];
+  refusedPlugin.agentCardSpawnJson = async (args, decode, options) => {
+    refusedCalls.push({ args, options });
+    return { ok: false, code: "agent_refused", message: DETAIL, details: DETAIL, error: { message: DETAIL } };
+  };
+  const refused = refusedPlugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  await refused.historyRead;
+  refused.agentCardAction("drop");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(noticeCalls, ["Ask Bryan to settle agent work."]);
+  assert.equal(noticeCalls[0].includes(DETAIL), false);
+  assert.equal(JSON.stringify(refusedCalls[0].args).includes(DETAIL), false);
+  refused.close();
+});
+
 test("AC-card-12: the command opens the card for the agent link under the caret", () => {
   const plugin = cardPlugin({});
   const commands = [];

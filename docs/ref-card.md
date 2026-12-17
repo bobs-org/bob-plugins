@@ -21,17 +21,28 @@ matches the card title; a different H1 remains in the note body. An optional one
 
 The byline shows each available fact independently: `author:`, a positive integer
 `duration_minutes:` as `6 h 13 min`, the host from `source_url:` (or legacy `url:`),
-the `published:` date at its written precision, and an `agent report` label when
-`agent:` is present. When `narrator:` is present, the author slot reads
+the `published:` date at its written precision, and the producing agent from
+`agent:` plus an optional `agent_url:`. When `narrator:` is present, the author slot reads
 `Oliver Burkeman (read by the author)` if the narrator equals the author, and otherwise
 `Oliver Burkeman (read by Jane Doe)`. Unsafe or non-HTTP source URLs are omitted.
 Missing facts do not leave placeholder labels or zeros.
 
+A valid agent name with a safe HTTPS agent URL paints a robot plus a real external
+link (`research.9n.final ↗`) with the accessible name `Open SASE agent <name> on <host>`
+and a `name · URL` tooltip. A valid name with a missing or unsafe URL paints a muted
+robot plus the name with no arrow, no link, and no tab stop. An invalid or missing
+name paints nothing, and source handling stays independent. Names are 1–64 ASCII
+characters (`[A-Za-z0-9][A-Za-z0-9._@+-]*` with at least one letter); URLs must be
+absolute HTTP(S) with a host, no credentials, no whitespace or bad escapes, and
+case-preserving paths. The byline wraps between facts; on narrow cards the agent
+fact ellipsizes while its full name stays in the accessible name and tooltip.
+
 The foot shows `created:` or, when that is absent, `captured:`. The Properties
 cabinet keeps every YAML key in source order. Reference identity and sync-owned values, such as
 `id`, `ref_type`, `source_pdf`, `source_pdf_sha256`, `highlights_*`, `pipeline_version`,
-`source_markdown`, and legacy provenance, are grouped under **Managed**. Citation
-fields remain ordinary note-local properties.
+`source_markdown`, `agent`, `agent_url`, and legacy provenance, are grouped under **Managed**
+with byline placement for the producer pair. Citation fields remain ordinary
+note-local properties.
 
 ## Access and reading state
 

@@ -15738,6 +15738,37 @@ button.bob-property-card-foot-lint-chip {
 .bob-ref-card-byline-source { color: inherit; text-decoration: none; }
 .bob-ref-card-byline-source:hover,
 .bob-ref-card-byline-source:focus-visible { color: var(--text-normal); text-decoration: underline; }
+/* Producer byline: readable agent credit independent of `body.bob-agent-chips`.
+   The glyph reuses the shared anatomy robot mask so the byline shows a robot
+   even with chips disabled; chip display gating stays in the agent-chips block. */
+.bob-ref-card-byline-agent {
+  --bob-anatomy-glyph-agent: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.8 5.4h6.4a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-2.2 2.2H4.8a2.2 2.2 0 0 1-2.2-2.2V7.6a2.2 2.2 0 0 1 2.2-2.2z M8 5.4V2.6 M6 8.6v1.4 M10 8.6v1.4'/%3E%3C/svg%3E");
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25em;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.bob-ref-card-byline-agent:hover,
+.bob-ref-card-byline-agent:focus-visible { color: var(--text-normal); text-decoration: underline; }
+.bob-ref-card-byline-agent-glyph {
+  --bob-anatomy-glyph-agent: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.8 5.4h6.4a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-2.2 2.2H4.8a2.2 2.2 0 0 1-2.2-2.2V7.6a2.2 2.2 0 0 1 2.2-2.2z M8 5.4V2.6 M6 8.6v1.4 M10 8.6v1.4'/%3E%3C/svg%3E");
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-indent: 2em;
+  vertical-align: -0.15em;
+  background-color: currentColor;
+  -webkit-mask: var(--bob-anatomy-glyph-agent) center / 0.92em 0.92em no-repeat;
+  mask: var(--bob-anatomy-glyph-agent) center / 0.92em 0.92em no-repeat;
+}
+.bob-ref-card-byline-agent--text { color: inherit; }
 .bob-ref-card-identifiers:not(:empty) { margin-inline-start: 0.35em; }
 .bob-ref-card-lane[data-state="waiting"],
 .bob-ref-card-version[data-state="waiting"],
@@ -15784,7 +15815,8 @@ button.bob-property-card-foot-lint-chip {
 .bob-ref-card-version { font-variant-numeric: tabular-nums; }
 .bob-ref-card-fold:focus-visible,
 .bob-ref-card-access:focus-visible,
-.bob-ref-card-byline-source:focus-visible {
+.bob-ref-card-byline-source:focus-visible,
+.bob-ref-card-byline-agent:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
 }
@@ -15796,11 +15828,24 @@ button.bob-property-card-foot-lint-chip {
 @container bob-property-card (max-width: 420px) {
   .bob-ref-card-byline { max-inline-size: 100%; }
   .bob-ref-card-access-row { align-items: flex-start; }
+  /* Narrow card: keep wrapping between facts; the agent name ellipsizes in
+     the middle region while the full name stays in the accessible name and
+     tooltip, so a long `research.9n.final` keeps its `.final ↗` tail. */
+  .bob-ref-card-byline-agent {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 @media (forced-colors: active) {
   .bob-ref-card { border-color: CanvasText; border-inline-start-color: CanvasText; }
   .bob-ref-card-access { border-color: ButtonText; color: ButtonText; }
   .bob-ref-card-byline-source { color: LinkText; }
+  .bob-ref-card-byline-agent { color: LinkText; }
+  .bob-ref-card-byline-agent--text { color: CanvasText; }
+  .bob-ref-card-byline-agent-glyph { background-color: currentColor; forced-color-adjust: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bob-ref-card .bob-home-card-collapsible { transition: none; }

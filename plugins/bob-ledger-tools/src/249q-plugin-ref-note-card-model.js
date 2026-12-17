@@ -12,6 +12,8 @@ const REF_NOTE_CARD_MANAGED_KEYS = Object.freeze({
   source_pdf_sha256: true,
   pipeline_version: true,
   audio: true,
+  agent: true,
+  agent_url: true,
   return_links: true,
   earlier: true,
   recaptured: true,
@@ -167,6 +169,89 @@ function refNoteCardSourceUrl(value) {
   }
 }
 
+function refNoteCardProducerTrimSpaces(value) {
+  return String(value).replace(/^ +/, "").replace(/ +$/, "");
+}
+
+function refNoteCardProducerName(raw) {
+  try {
+    if (raw === null || raw === undefined || Array.isArray(raw)) return "";
+    const name = refNoteCardProducerTrimSpaces(String(raw));
+    if (name.length < 1 || name.length > 64) return "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]*$/.test(name)) return "";
+    if (!/[A-Za-z]/.test(name)) return "";
+    return name;
+  } catch (_) {
+    return "";
+  }
+}
+
+function refNoteCardProducerHasUserinfo(value) {
+  try {
+    const authority = String(value).split("://").slice(1).join("://").split(/[/?#]/, 1)[0] || "";
+    return authority.includes("@");
+  } catch (_) {
+    return true;
+  }
+}
+
+function refNoteCardProducerIsBidi(code) {
+  return code === 0x061c || code === 0x200e || code === 0x200f
+    || (code >= 0x202a && code <= 0x202e)
+    || (code >= 0x2066 && code <= 0x2069);
+}
+
+function refNoteCardProducerUrl(raw) {
+  try {
+    if (raw === null || raw === undefined || Array.isArray(raw)) return null;
+    const value = refNoteCardProducerTrimSpaces(String(raw));
+    if (!value || value.includes("\\")) return null;
+    if (refNoteCardProducerHasUserinfo(value)) return null;
+    for (const char of value) {
+      const code = char.codePointAt(0);
+      if (/\s/.test(char) || (code !== undefined && code <= 0x1f)
+        || code === 0x7f || (code !== undefined && code >= 0x80 && code <= 0x9f)
+        || refNoteCardProducerIsBidi(code || 0)) return null;
+    }
+    for (let i = 0; i < value.length; i += 1) {
+      if (value[i] === "%") {
+        const hi = value[i + 1];
+        const lo = value[i + 2];
+        if (!hi || !lo || !/[0-9a-fA-F]/.test(hi) || !/[0-9a-fA-F]/.test(lo)) return null;
+        i += 2;
+      }
+    }
+    let parsed = null;
+    try {
+      parsed = new URL(value);
+    } catch (_) {
+      return null;
+    }
+    if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname) return null;
+    if (parsed.username || parsed.password) return null;
+    const host = String(parsed.hostname || "").replace(/^www\./i, "");
+    if (!host) return null;
+    return Object.freeze({ href: value, host });
+  } catch (_) {
+    return null;
+  }
+}
+
+function refNoteCardProducer(nameRaw, urlRaw) {
+  try {
+    const name = refNoteCardProducerName(nameRaw);
+    if (!name) return null;
+    if (urlRaw === null || urlRaw === undefined || String(urlRaw).trim() === "") {
+      return Object.freeze({ name, href: null, host: null });
+    }
+    const link = refNoteCardProducerUrl(urlRaw);
+    if (!link) return Object.freeze({ name, href: null, host: null });
+    return Object.freeze({ name, href: link.href, host: link.host });
+  } catch (_) {
+    return null;
+  }
+}
+
 function refNoteCardVaultPath(value, extension = "") {
   try {
     if (typeof value !== "string" || /[\r\n\0]/.test(value)) return "";
@@ -269,13 +354,15 @@ function refNoteCardModel(input = {}) {
     const source = refNoteCardSourceUrl(frontmatter.source_url) || refNoteCardSourceUrl(frontmatter.url);
     const author = refNoteCardAuthorByline(frontmatter.author, frontmatter.narrator);
     const duration = refNoteCardDurationLabel(refNoteCardDurationMinutes(frontmatter.duration_minutes));
-    const agent = refNoteCardOneLine(frontmatter.agent);
+    const producer = refNoteCardProducer(frontmatter.agent, frontmatter.agent_url);
     const byline = [];
     if (author) byline.push(Object.freeze({ kind: "author", text: author }));
     if (duration) byline.push(Object.freeze({ kind: "duration", text: duration }));
     if (source) byline.push(Object.freeze({ kind: "source", text: source.host, href: source.href }));
     if (published) byline.push(Object.freeze({ kind: "published", text: published.label, precision: published.precision }));
-    if (agent) byline.push(Object.freeze({ kind: "agent", text: `agent report · ${agent}` }));
+    if (producer) byline.push(Object.freeze({
+      kind: "agent", name: producer.name, href: producer.href, host: producer.host, text: producer.name,
+    }));
     const dek = refNoteCardOneLine(frontmatter.summary);
     const sourcePdf = refNoteCardVaultPath(frontmatter.source_pdf, ".pdf");
     const audio = refNoteCardVaultPath(frontmatter.audio);

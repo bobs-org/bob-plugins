@@ -236,7 +236,17 @@ test("titles adopt only a matching opening H1 and citation values keep written p
   assert.equal(paper.byline.find((part) => part.kind === "published").text, "Jun 2017");
   assert.equal(paper.byline.find((part) => part.kind === "published").precision, "month");
   const blocked = H.refNoteCardModel(fixtureNote("ref-blocked-chat.md"));
-  assert.ok(blocked.byline.some((part) => part.text === "agent report · research.5.final"));
+  assert.deepEqual(blocked.byline.find((part) => part.kind === "agent"), {
+    kind: "agent", name: "research.5.final", href: null, host: null, text: "research.5.final",
+  });
+  const linked = H.refNoteCardModel(fixtureNote("ref-linked-agent.md"));
+  assert.deepEqual(linked.byline.find((part) => part.kind === "agent"), {
+    kind: "agent",
+    name: "research.9n.final",
+    href: "https://agents.example.com/research.9n/final",
+    host: "agents.example.com",
+    text: "research.9n.final",
+  });
   assert.equal(H.refNoteCardPublished("2024-02-30"), null);
 });
 
@@ -295,12 +305,75 @@ test("Managed follows the sync-owned key set and leaves citation prose editable"
   const managed = H.refNoteCardManagedMap({
     id: "x", ref_type: "papers", source_pdf: "lib/x.pdf", source_pdf_sha256: "abc",
     highlights_count: 4, zorg_source: "old", source_block: "^id",
+    agent: "research.9n.final", agent_url: "https://agents.example.com/research.9n/final",
     title: "A title", author: "A Person", url: "https://example.com", summary: "Text", topics: ["x"],
   });
-  for (const key of ["id", "ref_type", "source_pdf", "source_pdf_sha256", "highlights_count", "zorg_source", "source_block"]) {
+  for (const key of ["id", "ref_type", "source_pdf", "source_pdf_sha256", "highlights_count", "zorg_source", "source_block", "agent", "agent_url"]) {
     assert.equal(managed[key], true, `${key} is Managed`);
   }
   for (const key of ["title", "author", "url", "summary", "topics"]) assert.equal(managed[key], undefined, `${key} stays editable`);
+});
+
+test("the producer byline validates raw values, degrades bad links, and keeps source independent", () => {
+  assert.equal(H.refNoteCardProducerName("  research.9n.final  "), "research.9n.final");
+  assert.equal(H.refNoteCardProducerName("true"), "true");
+  for (const name of ["", "123", "-lead", "bad/name", "<lead>", "a\nb", "a".repeat(65)]) {
+    assert.equal(H.refNoteCardProducerName(name), "", `rejects ${JSON.stringify(name)}`);
+  }
+  assert.deepEqual(H.refNoteCardProducerUrl(" https://Example.com/Case%2fPath?q=X#Part "), {
+    href: "https://Example.com/Case%2fPath?q=X#Part", host: "example.com",
+  });
+  for (const url of [
+    "javascript:alert(1)",
+    "https://user@example.com/",
+    "https://@example.com/",
+    "https://example.com/bad%2",
+    "https://example.com/a\\b",
+    "https://example.com/a b",
+    "https://example.com/‮txt",
+  ]) {
+    assert.equal(H.refNoteCardProducerUrl(url), null, `rejects ${url}`);
+  }
+  assert.deepEqual(H.refNoteCardProducer("lead", "https://example.com/%zz"), {
+    name: "lead", href: null, host: null,
+  });
+  assert.equal(H.refNoteCardProducer("<bad>", "https://example.com/lead"), null);
+  assert.equal(H.refNoteCardProducer("", null), null);
+  const unsafe = H.refNoteCardModel({
+    path: "ref/ref-unsafe-agent.md",
+    frontmatter: {
+      type: "[[ref]]", title: "Unsafe agent", ref_type: "chats",
+      agent: "research.9n.final", agent_url: "https://user@example.com/lead",
+      source_url: "https://user@example.com/source",
+    },
+  });
+  const byline = unsafe.byline.find((part) => part.kind === "agent");
+  assert.deepEqual([byline.name, byline.href, byline.host], ["research.9n.final", null, null]);
+  assert.equal(unsafe.byline.find((part) => part.kind === "source").text, "example.com");
+});
+
+test("the producer byline links safely with an accessible name and keeps name-only text", () => {
+  const doc = miniDocument();
+  const linked = H.refNoteCardBuildEl(doc, H.refNoteCardModel(fixtureNote("ref-linked-agent.md")), {});
+  const link = linked.querySelectorAll(".bob-ref-card-byline-agent")[0];
+  assert.ok(link);
+  assert.equal(link.tagName, "A");
+  assert.equal(link.getAttribute("href"), "https://agents.example.com/research.9n/final");
+  assert.equal(link.getAttribute("target"), "_blank");
+  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(link.getAttribute("aria-label"), "Open SASE agent research.9n.final on agents.example.com");
+  assert.equal(link.getAttribute("title"), "research.9n.final · https://agents.example.com/research.9n/final");
+  assert.equal(link.textContent, "research.9n.final ↗");
+  assert.equal(link.querySelectorAll(".bob-ref-card-byline-agent-glyph").length, 1);
+  const named = H.refNoteCardBuildEl(doc, H.refNoteCardModel(fixtureNote("ref-blocked-chat.md")), {});
+  const span = named.querySelectorAll(".bob-ref-card-byline-agent")[0];
+  assert.ok(span);
+  assert.equal(span.tagName, "SPAN");
+  assert.equal(span.textContent, "research.5.final");
+  assert.equal(span.querySelectorAll(".bob-ref-card-byline-agent-glyph").length, 1);
+  assert.ok(!span.textContent.includes("↗"));
+  const plain = H.refNoteCardBuildEl(doc, H.refNoteCardModel(fixtureNote("ref-finished-blog.md")), {});
+  assert.equal(plain.querySelectorAll(".bob-ref-card-byline-agent").length, 0);
 });
 
 test("the shell has accessible access, readout, fold, and narrow-state slots", () => {

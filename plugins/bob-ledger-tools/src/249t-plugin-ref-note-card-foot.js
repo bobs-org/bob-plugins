@@ -139,6 +139,8 @@ class BobLedgerToolsRefNoteCardFootMixin {
       published: "byline",
       source_url: "byline",
       url: "byline",
+      agent: "byline",
+      agent_url: "byline",
       source_pdf: "access",
       audio: "access",
       created: "foot",

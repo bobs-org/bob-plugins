@@ -61,6 +61,32 @@ function refNoteCardVersionSlot(doc, titleRow) {
   return slot;
 }
 
+function refNoteCardAgentGlyph(doc) {
+  const glyph = refNoteCardDomEl(doc, "span", "bob-ref-card-byline-agent-glyph");
+  glyph.setAttribute("aria-hidden", "true");
+  return glyph;
+}
+
+function refNoteCardAgentLink(doc, part) {
+  const link = refNoteCardDomEl(doc, "a", "bob-ref-card-byline-agent");
+  link.setAttribute("href", part.href);
+  link.setAttribute("target", "_blank");
+  link.setAttribute("rel", "noopener noreferrer");
+  link.setAttribute("aria-label", `Open SASE agent ${part.name} on ${part.host}`);
+  link.setAttribute("title", `${part.name} · ${part.href}`);
+  link.appendChild(refNoteCardAgentGlyph(doc));
+  refNoteCardDomText(doc, link, `${part.name} ↗`);
+  return link;
+}
+
+function refNoteCardAgentText(doc, part) {
+  const node = refNoteCardDomEl(doc, "span", "bob-ref-card-byline-agent bob-ref-card-byline-agent--text");
+  node.setAttribute("title", part.name);
+  node.appendChild(refNoteCardAgentGlyph(doc));
+  refNoteCardDomText(doc, node, part.name);
+  return node;
+}
+
 function refNoteCardByline(doc, model) {
   const row = refNoteCardDomEl(doc, "div", "bob-ref-card-byline");
   row.setAttribute("data-ref-byline", "true");
@@ -75,6 +101,9 @@ function refNoteCardByline(doc, model) {
       link.setAttribute("aria-label", `Open source at ${part.text}`);
       refNoteCardDomText(doc, link, `${part.text} ↗`);
       row.appendChild(link);
+    } else if (part.kind === "agent" && part.name) {
+      if (part.href && part.host) row.appendChild(refNoteCardAgentLink(doc, part));
+      else row.appendChild(refNoteCardAgentText(doc, part));
     } else {
       const node = refNoteCardDomEl(doc, "span", `bob-ref-card-byline-${part.kind || "detail"}`);
       refNoteCardDomText(doc, node, part.text);

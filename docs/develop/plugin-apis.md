@@ -124,6 +124,7 @@ now Notice, with the destination-name segment omitted.
 | `progressMarks` | 1 | Refresh the display-only In Progress Task Link mark. |
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
+| `took` | 1 | Open the Took answer card from a provisional Today/ribbon model and merge Bob's `past_record` offer. |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
@@ -144,6 +145,19 @@ A `reason` names failures and skips: `invalid-request`, `invalid-line`,
 `supported()` probes `bob gaps` once per session; dismissed keys re-prompt
 after a full threshold of growth. Saves validate with `bob gaps note -d`,
 write twin-guarded, and call `api.logs.noteUsed("gap", text)`.
+
+### Took card v1
+
+`api.took` exposes `open({ provisional, offer, validateRaw? })`. The caller
+opens it with `provisional: { task: { title, name, clock, hue } }`; it paints
+the shared `dayRibbonBuild` model from Ledger Tools' cached Stats report. A
+caller may supply `ribbon` or `todayReport` with `day` to seed that first frame.
+`offer` may be the pending dry-run promise or the resolved `past_record`; its
+arrival fills Bob's slots and per-digit verdicts. The returned promise resolves
+`{ answer }` or `{ cancel: true }`. Before the offer arrives, digit keys still
+return their raw digit to Bob for validation. `validateRaw(answer, { showError })`
+may return `{ ok: false, message }` to keep a `=` edit open and show Bob's
+teaching error inline. The card computes no windows and writes no files.
 
 ### `taskSettle` v1
 

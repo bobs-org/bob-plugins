@@ -337,6 +337,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // bob offer or an explicit date+pin, with once-per-session `bob gaps`
       // feature detection. Additive: the top-level api stays v3.
       gapNotes: this.gapNotesApi(),
+      // Took card v1 renders a provisional Today/ribbon snapshot and merges
+      // Bob's dry-run past_record offer when the caller receives it.
+      took: this.tookCardApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap
       // tone): shared count-to-limit colors for TODAY, PENDING, NEXT, and READY.

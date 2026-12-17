@@ -20177,6 +20177,86 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
   .bob-record-card-host-choice.is-selected { outline: 2px solid Highlight; }
 }
 
+/* Took answer card: the shared day ribbon remains the base renderer; the
+   proposed interval is an outlined overlay and never depends on hue alone. */
+.bob-took-card {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto auto minmax(48px, 1fr) auto auto minmax(1.4em, auto) auto;
+  gap: 0.45em;
+  width: min(760px, 78vw);
+  height: 340px;
+  min-height: 340px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.bob-took-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.55em;
+  min-width: 0;
+}
+.bob-took-done,
+.bob-took-type,
+.bob-took-footer,
+.bob-took-message {
+  color: var(--text-muted);
+  font-size: 0.78em;
+}
+.bob-took-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.bob-took-type { white-space: nowrap; }
+.bob-took-prompt { font-weight: 600; }
+.bob-took-ribbon { min-width: 0; align-self: center; }
+.bob-took-ribbon .bob-day-strip-ribbon { margin: 0; transition: opacity 120ms ease; }
+.bob-took-ribbon-ghost {
+  z-index: 3;
+  top: -1px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 2px solid var(--bob-day-strip-hue, var(--interactive-accent));
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--bob-day-strip-hue, var(--interactive-accent)) 18%, transparent);
+  transition: left 120ms ease, width 120ms ease;
+}
+.bob-took-ribbon-ghost-off-clock { border-style: dashed; background: transparent; }
+.bob-took-slots,
+.bob-took-keycaps { display: flex; gap: 0.4em; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.bob-took-slot,
+.bob-took-keycap {
+  flex: 0 0 auto;
+  min-height: 2.1em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 5px;
+  padding: 0.25em 0.5em;
+  background: transparent;
+  color: var(--text-normal);
+  font: inherit;
+  font-size: 0.82em;
+}
+.bob-took-slot.is-selected,
+.bob-took-keycap[aria-checked="true"] { border-color: var(--interactive-accent); outline: 1px solid var(--interactive-accent); outline-offset: 1px; }
+.bob-took-keycap { min-width: 4.6em; }
+.bob-took-token { color: var(--text-muted); font-family: var(--font-monospace); font-size: 0.82em; }
+.bob-took-keycap:focus-visible,
+.bob-took-slot:focus-visible,
+.bob-took-raw-input:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.bob-took-message { min-height: 1.4em; }
+.bob-took-raw { display: flex; align-items: center; gap: 0.35em; }
+.bob-took-raw-input { flex: 1 1 auto; min-width: 8em; }
+.bob-took-sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bob-took-card *, .bob-took-ribbon .bob-day-strip-ribbon { scroll-behavior: auto; transition: none; animation: none; }
+}
+@media (forced-colors: active) {
+  .bob-took-slot, .bob-took-keycap { border: 1px solid ButtonText; }
+  .bob-took-slot.is-selected, .bob-took-keycap[aria-checked="true"] { outline-color: Highlight; }
+  .bob-took-ribbon-ghost { border-color: Highlight; background: transparent; }
+}
+
 /* Chain display (recurring tasks): date-anchored chain chips, the repeat
    notch on traveling drawers, and the muted `once` pill. Calm and
    monochrome: everything reuses the existing mark ink, so light and dark

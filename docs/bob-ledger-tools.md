@@ -690,7 +690,10 @@ struck links, and unresolved hops stay quiet.
 
 ## Gap Note card
 
-`api.gapNotes` (v3) opens the card for an offer or pin. Resolves kicker, mini-ribbon, note text from `bob gaps list -D DATE -f json`; older bob keeps a bare kicker. Openers: row claim, Alt+G picker, Day Strip, Stats Dash Add/Edit, ghost rows. `Esc` back out, blank `Enter` skips. Rules: [Gap Notes](https://bobs-org.github.io/gap-notes/).
+`api.gapNotes` v3 opens an offered gap or explicit date and pin, filling the
+shared ribbon and prompt from bob. Entry points include daily-note rows, Alt+G,
+Day Strip, Stats Dash, and gap ghosts; Esc backs out. [Gap Notes](https://bobs-org.github.io/gap-notes/).
+Took card: [API](../../develop/plugins/plugin-apis.md#took-card-v1).
 
 `api.projectLifecycle` delegates to bob.
 

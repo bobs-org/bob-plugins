@@ -180,7 +180,7 @@ class TaskStatusCyclerCompletionMixin {
     if (this.cyclerReqGuardRefuse(editor, "ctrl-enter", checking)) return true;
     const taskStatus = this.getActiveTaskStatus(editor);
     if (!isCtrlEnterRootCloseStatus(taskStatus)) {
-      return false;
+      return this.handleCtrlEnterTaskLinkCommand(checking, editor, view);
     }
 
     if (checking) {
@@ -748,10 +748,9 @@ class TaskStatusCyclerCompletionMixin {
       { forcedStatusPredicate: isTranscludedReopenableStatus },
     );
     if (changed) {
-      await this.restoreReopenedTaskReferences(
-        [{ path: resolvedTarget.file.path, blockId: resolvedTarget.blockId }],
-        context,
-      );
+      const identity = { path: resolvedTarget.file.path, blockId: resolvedTarget.blockId };
+      if (context.ctrlEnterLink) await this.takeBackCtrlEnterTookReceipt(identity, identity.path);
+      await this.restoreReopenedTaskReferences([identity], context);
       await this.showMovedDependentsReopenNotice(resolvedTarget, context);
     }
     return { resolved: true, changed };

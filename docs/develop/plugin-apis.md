@@ -167,6 +167,24 @@ daily path, or stale after rollover). Eligibility scans this text. It does
 not use `todayKeys`, `todayLinkDetails`, or `todayRunningEntryLine`, which
 deduplicate repeated links and omit timers with no children.
 
+The cycler calls this API for a single eligible desktop `Ctrl+Enter` close
+after Mail confirmation. It resolves the task by vault path and block ID,
+including from a selected link, and checks for a unique direct live link under
+an untimed placeholder today and no open timer. It requires both v1 methods
+and a matching dry-run `past_record` with `supported` and `eligible` set.
+An unavailable API or unsupported executable leaves ordinary closing intact.
+A cancelled or busy resolved link returns `{ resolved: true, changed: false }`
+to its caller so the parent Pomodoro stays open.
+
+After the close and successor picker, the cycler saves agreed buffers and
+submits the answer with Bob's window guard to `bob capture -T`. Answer `0`
+omits the guard. Only an `already_done` receipt for that identity can arm
+same-day take-back. The cycler checks the daily postimage before restoring
+the preimage, ahead of ordinary reference and successor restoration.
+A failed recording keeps the close and offers Bob's `manual` draft if present.
+After navigation settles, only a returned `gap_note.offer` triggers
+`api.gapNotes.open({ offer })`.
+
 ### `taskSettle` v1
 
 See [Task settle v1](task-settle.md).

@@ -252,60 +252,48 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     return { ok: true };
   }
 
-  async strikeTookTaskInPlace(input, prepared, injected) {
-    const identity = cyclerTookCaptureIdentity(input.identity);
-    if (!identity) return { ok: false, reason: "bad-identity" };
-    const path = prepared.taskPath;
-    const text = await this.tookCaptureReadFile(path);
-    if (typeof text !== "string") return { ok: false, reason: "notes_unverifiable" };
-    const entries = prepared.files.get(cyclerTookCaptureNormalizePath(path)).entries;
-    if (entries.some((entry) => entry.editor.getValue() !== text)) return { ok: false, reason: "task_changed" };
-    const task = tookLookupTask(text, identity.blockId);
-    if (!task || !tookContainsTag(task.line, "#task") || isRecurringTaskLine(task.line)) return { ok: false, reason: "identity_changed" };
-    const taskType = tookStatusType(task.status.symbol, input.settings || {});
-    if (taskType === "done" && tookCompletionIsToday(task.line, input.day)) return { ok: true, changed: false };
-    if (!tookIsOpenType(taskType)) return { ok: false, reason: "identity_changed" };
-    const api = this.tookCaptureApi();
-    const snapshot = readTookTodaySnapshot(api);
-    const dayText = await this.tookCaptureReadFile(prepared.dayPath);
-    if (!snapshot || snapshot.day !== input.day || snapshot.path !== prepared.dayPath || typeof dayText !== "string") {
-      return { ok: false, reason: "stale-day" };
-    }
+  // On failure the only remaining edit is the link Bob was supposed to
+  // consume. Never issue another close if the user has since reopened it.
+  async strikeTookLinkInPlace(input, injected) {
+    const snapshot = readTookTodaySnapshot(this.tookCaptureApi());
+    if (!input.bulletText || !snapshot || snapshot.day !== input.day ||
+      snapshot.path !== input.dayPath || input.vaultPath !== cyclerVaultBasePath(this.app)) return false;
+    const fresh = await this.prepareTookCaptureSettle(input, snapshot, injected, false);
+    if (!fresh.ok) return false;
     const eligible = checkTookEligibility({
-      snapshot: { path: prepared.dayPath, day: input.day, text: dayText },
-      taskText: text,
-      settings: input.settings || {},
-      identity: {
-        path: String(input.identity.path || input.identity.note_path || path),
-        block_id: identity.blockId,
-      },
-      taskPath: path,
-      mode: "open",
+      ...input,
+      snapshot: { ...snapshot, text: fresh.dayText },
+      taskText: fresh.taskText,
+      mode: "already_done_today",
       today: input.day,
-      resolver: input.resolver,
     });
-    if (!eligible || eligible.ok !== true) return { ok: false, reason: "identity_changed" };
-    const pieces = splitTextByLineEndings(text);
-    const rewritten = rewriteTaskLineAsDone(task.line, input.day, {
-      closeMinute: input.closeMinute,
-      placeInstant: input.placeInstant,
-    });
-    if (!rewritten || rewritten === task.line) return { ok: false, reason: "rewrite_refused" };
-    pieces[task.lineIndex] = { ...pieces[task.lineIndex], text: rewritten };
-    const next = pieces.map((part) => part.text + part.ending).join("");
-    const written = await this.writeTookCaptureFileGuarded(path, text, next);
-    if (!written.ok) return written;
-    await this.refreshUnchangedTookViews(entries, text, next);
-    return { ok: true, changed: true };
+    if (!eligible.ok) return false;
+    const parts = splitTextByLineEndings(fresh.dayText);
+    const line = eligible.bullet_range[0];
+    if (parts[line]?.text !== input.bulletText) return false;
+    const selected = getTaskBlockLinkTargetFromLine(input.bulletText, input.dayPath, line);
+    if (!selected) return false;
+    const retired = strikeSelectedTaskBlockLinkInLine(input.bulletText, selected, { pomodoro: true });
+    if (!retired) return false;
+    parts[line].text = retired;
+    const next = parts.map((part) => part.text + part.ending).join("");
+    const day = fresh.files.get(cyclerTookCaptureNormalizePath(input.dayPath));
+    if (day.entries.some(({ editor }) => editor.getValue() !== fresh.dayText)) return false;
+    const written = await this.writeTookCaptureFileGuarded(day.path, fresh.dayText, next);
+    if (!written.ok) return false;
+    await this.refreshUnchangedTookViews(day.entries, fresh.dayText, next);
+    return true;
   }
 
   async settleTookCaptureAfterClose(input = {}, injected = {}) {
-    const fail = (message, code, keptDone = null) => ({
-      status: "failed",
-      error: { code: String(code || "took-settle-failed"), message: String(message || "Bob could not record the selected Took window.") },
-      ...(typeof input.manual === "string" && input.manual ? { manual: input.manual } : {}),
-      ...(keptDone ? { taskKeptDone: keptDone } : {}),
-    });
+    const fail = async (message, code) => {
+      await this.strikeTookLinkInPlace(input, injected).catch(() => false);
+      return {
+        status: "failed",
+        error: { code: String(code || "took-settle-failed"), message: String(message || "Bob could not record the selected Took window.") },
+        ...(typeof input.manual === "string" && input.manual ? { manual: input.manual } : {}),
+      };
+    };
     if (!input || input.status && input.status !== "accepted") return { status: "bypass", reason: "answer_not_accepted" };
     const identity = cyclerTookCaptureIdentity(input.identity);
     const answer = String(input.answer === undefined ? "" : input.answer).trim();
@@ -373,20 +361,17 @@ class TaskStatusCyclerTookCaptureSettleMixin {
 
     if (!receipt) {
       const detail = cyclerTookCaptureErrorDetails(result);
-      const kept = await this.strikeTookTaskInPlace({ ...input, identity: { ...(input.identity || {}), block_id: identity.blockId }, day, settings: input.settings || {} }, prepared || { taskPath: input.taskPath, files: new Map() }, injected).catch(() => ({ ok: false, reason: "fallback-failed" }));
-      return fail(detail.message, detail.code, kept ? { changed: kept.changed === true, ...(kept.reason ? { reason: kept.reason } : {}) } : null);
+      return fail(detail.message, detail.code);
     }
 
     const dayFile = prepared.files.get(cyclerTookCaptureNormalizePath(dayPath));
     const after = await this.tookCaptureReadFile(dayPath);
     if (typeof after !== "string" || after === prepared.dayText) {
-      const kept = await this.strikeTookTaskInPlace({ ...input, identity: { ...(input.identity || {}), block_id: identity.blockId }, day, settings: input.settings || {} }, prepared, injected).catch(() => ({ ok: false }));
-      return fail("Bob reported success but the daily ledger did not change.", "write-unverified", kept && kept.ok ? { changed: kept.changed === true } : null);
+      return fail("Bob reported success but the daily ledger did not change.", "write-unverified");
     }
     const latest = readTookTodaySnapshot(api);
     if (!latest || latest.day !== day || latest.path !== dayPath) {
-      const kept = await this.strikeTookTaskInPlace({ ...input, identity: { ...(input.identity || {}), block_id: identity.blockId }, day, settings: input.settings || {} }, prepared, injected).catch(() => ({ ok: false }));
-      return fail("Today changed while Bob was recording the selected window.", "stale-day", kept && kept.ok ? { changed: kept.changed === true } : null);
+      return fail("Today changed while Bob was recording the selected window.", "stale-day");
     }
     const newReceipt = {
       key,

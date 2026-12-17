@@ -167,10 +167,7 @@ class TaskStatusCyclerReferencesMixin {
       } catch (_error) {
         snoozed = { removedCount: 0 };
       }
-      const retirement = await this.retireClosedTaskReferencesNow(
-        this.closedTaskRetirementIdentities(closed, context),
-        context || {},
-      );
+      const retirement = await this.retireClosedTaskReferencesNow(closed, context || {});
       let successorNotice = null;
       try {
         successorNotice = this.presentSuccessorModel(successors, context || {});
@@ -565,7 +562,9 @@ class TaskStatusCyclerReferencesMixin {
       closedIdentities,
       context,
       {
-        transform: retireClosedTaskReferencesInText,
+        transform: (text, path, identities, resolve) => retireClosedTaskReferencesInText(
+          text, path, this.closedTaskRetirementIdentities(identities, context, path), resolve,
+        ),
         countField: "retired",
         candidateText: "![[",
         concurrentChangeMessage: "note changed while retirement was planned",

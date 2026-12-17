@@ -4,8 +4,7 @@ function isOpenDoneTaskStatus(taskStatus) {
 
 // A Task Link whose target is a Cancelled `[-]` task: Ctrl+Enter must consume
 // the key with a notice instead of falling back to completing the owning
-// Pomodoro. Checked only after the normal open/done resolution fails, so
-// links that resolve to no task keep their current fallback.
+// Pomodoro. Links that resolve to no task keep their current fallback.
 function isCancelledTaskStatus(taskStatus) {
   return !!taskStatus && taskStatus.symbol === "-";
 }

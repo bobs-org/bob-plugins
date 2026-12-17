@@ -1,4 +1,4 @@
-// The Ctrl+Enter task row owns one close/reopen lifecycle across Vim and the
+// Ctrl+Enter task rows and selected links share settlement across Vim and the
 // editor command. The Took prompt runs inside the established close pipeline
 // after the Mail guard; this coordinator settles Bob and navigation afterward.
 
@@ -7,6 +7,7 @@ function cyclerTookMetadataResolver(app) {
   return {
     resolve(sourcePath, linkPath) {
       try {
+        if (!linkPath) return sourcePath;
         const file = metadata && typeof metadata.getFirstLinkpathDest === "function"
           ? metadata.getFirstLinkpathDest(String(linkPath || ""), String(sourcePath || ""))
           : null;
@@ -35,6 +36,7 @@ function cyclerTookTaskSettings(app) {
 
 class TaskStatusCyclerTookLifecycleMixin {
   startCtrlEnterTaskGestureFromCommand(editor, view, activeFile, taskStatus) {
+    if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) return true;
     if (this.claimReviewWalkCtrlEnter(editor)) return true;
     const walk = this.getReviewWalkApi();
     let reviewOrigin = null;
@@ -70,6 +72,7 @@ class TaskStatusCyclerTookLifecycleMixin {
     context.successorJumpTarget = "return";
     context.successorJumpBox = options.successorJumpBox || {};
     if (localIdentity && localIdentity.blockId) {
+      context.tookDayPath = options.tookChoice.dayPath;
       context.tookRetirementIdentity = {
         path: localIdentity.path,
         blockId: localIdentity.blockId,
@@ -91,7 +94,8 @@ class TaskStatusCyclerTookLifecycleMixin {
     }
   }
 
-  closedTaskRetirementIdentities(closed, context) {
+  closedTaskRetirementIdentities(closed, context, originPath) {
+    if (originPath && originPath !== context?.tookDayPath) return closed;
     const skip = context && context.tookRetirementIdentity;
     const path = skip && String(skip.path || "");
     const blockId = skip && String(skip.blockId || skip.block_id || "");
@@ -205,7 +209,6 @@ class TaskStatusCyclerTookLifecycleMixin {
     const activeFile = input.activeFile;
     const view = input.view;
     const taskStatus = input.taskStatus;
-    const walk = input.walk || null;
     const reviewOrigin = input.reviewOrigin || null;
     const closing = isCtrlEnterRootClosingStatus(taskStatus);
     const successorNoticeBox = {};
@@ -223,7 +226,6 @@ class TaskStatusCyclerTookLifecycleMixin {
       } : {}),
     };
     let wrote = false;
-    let tookResult = null;
     try {
       try {
         wrote = await this.toggleActiveCheckboxOpenDoneAndPropagate(
@@ -235,56 +237,65 @@ class TaskStatusCyclerTookLifecycleMixin {
       } catch (_error) {
         wrote = false;
       }
-      if (wrote && closing && options.tookChoice && options.tookChoice.status === "accepted") {
-        const settle = () => this.settleTookCaptureAfterClose(options.tookChoice);
-        try {
-          tookResult = await this.enqueueTaskReferenceMutation(settle);
-        } catch (_error) {
-          tookResult = {
-            status: "failed",
-            error: { message: "The task closed, but Bob could not finish the Took write." },
-            ...(options.tookChoice.manual ? { manual: options.tookChoice.manual } : {}),
-          };
-        }
-        this.presentTookCaptureResult(tookResult, Boolean(reviewOrigin));
-      }
-
-      if (reviewOrigin && walk) {
-        const noticeParts = [];
-        if (successorNoticeBox.text) noticeParts.push(String(successorNoticeBox.text));
-        if (tookResult && tookResult.status === "recorded") {
-          noticeParts.push(`Took ${tookResult.window} recorded`);
-        } else if (tookResult && tookResult.status === "consumed") {
-          noticeParts.push("Took link consumed · no session recorded");
-        }
-        const outcome = wrote && closing
-          ? {
-            kind: "complete",
-            ...(noticeParts.length ? { notice: noticeParts.join("\n") } : {}),
-            ...(successorJumpBox.jump ? { follow: successorJumpBox.jump } : {}),
-            ...(Array.isArray(successorNoticeBox.excludeRefs) && successorNoticeBox.excludeRefs.length
-              ? { excludeRefs: successorNoticeBox.excludeRefs }
-              : {}),
-          }
-          : null;
-        try { await walk.continue(reviewOrigin, outcome); } catch (_error) {}
-      } else if (wrote && closing && options.tookChoice && options.tookChoice.status === "accepted") {
-        if (successorNoticeBox.text) {
-          try { new Notice(String(successorNoticeBox.text)); } catch (_error) {}
-        }
-        if (successorJumpBox.jump) {
-          try {
-            await this.landSuccessorJump({ jump: successorJumpBox.jump }, { editor, activePath: activeFile && activeFile.path });
-          } catch (_error) {}
-        }
-      }
-
-      const gapOffer = tookResult && tookResult.gap_note && tookResult.gap_note.offer;
-      if (gapOffer) await this.openCtrlEnterGapNoteOffer(gapOffer);
+      await this.finishCtrlEnterTaskGesture(input, options, wrote && closing);
       return wrote;
     } finally {
       this.endCtrlEnterTaskGesture();
     }
+  }
+
+  async finishCtrlEnterTaskGesture(input, options, completed) {
+    const { editor, activeFile, walk, reviewOrigin } = input;
+    const { successorNoticeBox, successorJumpBox } = options;
+    let tookResult = null;
+    if (completed && options.tookChoice?.status === "accepted") {
+      const settle = () => this.settleTookCaptureAfterClose(options.tookChoice);
+      try {
+        tookResult = await this.enqueueTaskReferenceMutation(settle);
+      } catch (_error) {
+        tookResult = {
+          status: "failed",
+          error: { message: "The task closed, but Bob could not finish the Took write." },
+          ...(options.tookChoice.manual ? { manual: options.tookChoice.manual } : {}),
+        };
+      }
+      this.presentTookCaptureResult(tookResult, Boolean(reviewOrigin));
+    }
+
+    if (reviewOrigin && walk) {
+      const noticeParts = [];
+      if (successorNoticeBox.text) noticeParts.push(String(successorNoticeBox.text));
+      if (tookResult && tookResult.status === "recorded") {
+        noticeParts.push(`Took ${tookResult.window} recorded`);
+      } else if (tookResult && tookResult.status === "consumed") {
+        noticeParts.push("Took link consumed · no session recorded");
+      }
+      const outcome = completed
+        ? {
+          kind: "complete",
+          ...(noticeParts.length ? { notice: noticeParts.join("\n") } : {}),
+          ...(successorJumpBox.jump ? { follow: successorJumpBox.jump } : {}),
+          ...(Array.isArray(successorNoticeBox.excludeRefs) && successorNoticeBox.excludeRefs.length
+            ? { excludeRefs: successorNoticeBox.excludeRefs }
+            : {}),
+        }
+        : null;
+      try { await walk.continue(reviewOrigin, outcome); } catch (_error) {}
+    } else if (options.linkOrder) {
+      await landTaskLinkCloseJump(this, options.linkOrder, { editor, activePath: activeFile?.path });
+    } else if (completed && options.tookChoice?.status === "accepted") {
+      if (successorNoticeBox.text) {
+        try { new Notice(String(successorNoticeBox.text)); } catch (_error) {}
+      }
+      if (successorJumpBox.jump) {
+        try {
+          await this.landSuccessorJump({ jump: successorJumpBox.jump }, { editor, activePath: activeFile && activeFile.path });
+        } catch (_error) {}
+      }
+    }
+
+    const gapOffer = tookResult && tookResult.gap_note && tookResult.gap_note.offer;
+    if (gapOffer) await this.openCtrlEnterGapNoteOffer(gapOffer);
   }
 
   presentTookCaptureResult(result, quietSuccess = false) {

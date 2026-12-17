@@ -110,40 +110,58 @@ note is today's note, otherwise the session's written end; an untimed `()`
 close, embedded links, authored `#` deferrals, and other-note links keep
 their existing behavior.
 
-`Ctrl+Enter` on a selected Task Link — embedded or plain, including inside an
-open Pomodoro — closes the linked task and strikes the link through as
-`~~[[…]]~~`; pressing it again reopens both. Plain links close root-only,
-while embedded links close their transcluded tree. Only links that do not
-resolve to a task fall back to completing the Pomodoro. `Ctrl+Enter` on a Task
-Link to a Cancelled task shows a notice instead and leaves the Pomodoro open.
+### Recording time with the Took card
 
-Under a closed Pomodoro (`- [x]` / `- [X]` at column 0 in `## Pomodoros`) the
-same gesture still closes or reopens the linked task and never changes the
-Pomodoro row: checkbox, span, `[t::]` / `[off::]`, and name stay put.
-`🍅 [[X]]` becomes `~~[[X]]~~` (the 🍅 is dropped); pressing again restores
-`🍅 [[X]]`, adding the marker when it was missing on a dedicated Task Link
-bullet. Mentions stay unmarked on both strike and restore. A live dedicated
-plain link whose task is already Done is retired in place as `🍅 ~~[[X]]~~`
-with no task write; the next press hits the struck form and reopens both.
+Desktop `Ctrl+Enter` on one task or its selected Task Link asks **How long
+did it take?** when exactly one live, dedicated link sits directly under
+today's open `()` placeholders. Aliases count. Any open timer suppresses
+the card, even overdue. Confirm Gmail with `y` first.
 
-```markdown
-- [x] (**0920-0950** [t:: 30m]) — DEEP
-	- 🍅 [[Tasks#^a|Alias]]
-```
+- `Enter` defaults to five minutes. `1`–`9` record five-minute units immediately.
+  Repeat the digit to confirm a trim or noted gap. `Tab` switches slots.
+  `=` edits the answer.
+- `0` consumes the link without recording time, preserving notes.
+- `Esc`, `q` or `Ctrl+[` cancels before any write. In text, `q` types.
 
-Ctrl+Enter writes `\t- ~~[[Tasks#^a|Alias]]~~`. Ctrl+Enter again writes
-`\t- 🍅 [[Tasks#^a|Alias]]`.
-Closing a Gmail Task through Ctrl+Enter, Alt+[ / Alt+], a counted range, a
-Task Link, a transclusion, a Pomodoro cascade, an offer-close, or a checkbox
-click opens the Mail Close Card first. Only `y` confirms; any other key keeps
-the task open. Without Bob Navigation Hotkeys the close is refused.
-Checkbox clicks resolve in Live Preview and Reading view including splits and popouts; the token covers subsets when lines shift.
-`Ctrl+Enter` on a task line wrapping an embedded block transclusion closes or
-reopens the transcluded source task too. When the transcluded target lives in
-a `done/` archive, reopening restores it to its bound source note with
-`bob task restore -r` instead of reopening it in place, so no open task is
-left inside `done/`; when the restore fails the archived task stays closed
-and a notice shows bob's message.
+After successor choices, Bob records only that link and its children,
+honoring off-clock settings. Siblings and picked successors stay planned.
+Closing at 14:53 with `1` records 14:50–14:55 and keeps the 14:53 close.
+On failure the task stays Done. The cycler strikes the unchanged bullet
+when safe and shows Bob's error and **Copy manual** when available.
+
+Same-day `Ctrl+Enter` reopen in this plugin session restores the plan before
+successor cleanup if disk and open copies still match the receipt. Edited
+ledgers keep their time with a notice. Later reopens leave time alone.
+
+Mobile, older Bob or Ledger Tools, divergent views, recurring tasks, Event
+Tasks, PRE/POST, bank, gap and requirement rows, other days' ledgers,
+Pomodoro and bulk closes keep their usual handling.
+
+### Selecting a Task Link
+
+Outside the Took card's planned bullet, `Ctrl+Enter` closes the selected task
+and strikes the occurrence as `~~[[…]]~~`. Plain links close only the target.
+An embed under a Pomodoro also closes its transcluded tree, with no extra
+cards for children. Reopening always affects only the root. A plain link to
+a Blocked task or a non-task block can still complete its open parent
+Pomodoro. An unresolved embed consumes the key. A cancelled task shows
+a notice and leaves the parent open.
+
+Under a closed Pomodoro (`[x]` or `[X]`), the session stays intact.
+Closing changes `🍅 [[X]]` to `~~[[X]]~~`. Reopening adds 🍅 even on
+previously unmarked dedicated links. Mentions stay unmarked. For a live
+plain link to an already Done task, the first press writes `🍅 ~~[[X]]~~`
+without touching the task. Press again to reopen.
+
+The Mail Close Card guards Gmail Tasks on Ctrl+Enter, cycles, ranges, links,
+transclusions, cascades, offer closes and checkbox clicks (Live Preview or
+Reading view, including splits and popouts). Only `y` confirms. Without Bob
+Navigation Hotkeys the task stays open. Confirmation covers subsets after
+line shifts.
+
+A task wrapping an embed also toggles its target. Reopening an archived
+target runs `bob task restore -r` to return it to its bound source note.
+Failure leaves it closed in `done/` and shows Bob's message.
 
 The empty-placeholder toggle `Ctrl+Alt+]` toggles empty Pomodoro
 placeholders and sub-bullets, including named empty placeholders. The Obsidian
@@ -176,26 +194,19 @@ minute, below), and writes no Schedule Log entry. `Ctrl+Enter` on a Blocked `[?]
 like capture `!`, recovering dependents and project residents without retiring
 the future `scheduled` date or writing a Schedule Log entry.
 
-When Bob writes a close date itself — the local write used when Obsidian
-Tasks cannot run its command, transcluded closes, `completeTaskLineText`
-(complete labels, successor offer closes), and Navigation Hotkeys' cancel
-batch — it also writes the gesture's local minute as
-`[closed_at:: YYYY-MM-DDTHH:MM]` beside `[completion::]` or `[cancelled::]`,
-placed by bob-ledger-tools' `taskInstants` resolver, so the date mark reads
-`✓ 19:42`. A minute on another day than the close date, or a missing
-bob-ledger-tools, writes the date alone; these writers refuse recurring
-closes. Every reopen and re-close strips the old minute. See
-[Task birth and close minutes](https://bobs-org.github.io/task-instants/#witness-rule).
+Bob pairs `[completion::]` or `[cancelled::]` with the witnessed local
+`[closed_at:: YYYY-MM-DDTHH:MM]` (displayed as `✓ 19:42`). Local Tasks
+fallback, transcluded closes, `completeTaskLineText` (complete labels and
+offer closes) and navigation cancel batches write both together through
+Ledger Tools `taskInstants`. Missing Ledger Tools or a different date leaves
+only the date. Reopening or closing again removes the old minute.
+See [Task birth and close minutes](https://bobs-org.github.io/task-instants/#witness-rule).
 
-When a gesture hands a **non-recurring** status write to an Obsidian Tasks
-set-status command — `Ctrl+Enter`, `Alt+]` / `Alt+[`, `completeTaskAtCursor`,
-Pomodoro reopen, and the `^prj` lifecycle fallback — Tasks writes the date,
-then one follow-up edit, its own undo step like the freshness stamp, adds the
-minute sampled just before the command as `[closed_at::]` on the one closed
-row. A Tasks reopen strips it. The follow-up writes nothing when Tasks wrote
-no close date, the date crossed midnight after the sample, an `onCompletion`
-delete removed the row, or bob-ledger-tools is missing. A raw checkbox click
-or the Tasks modal is not a Bob gesture and writes no minute.
+For non-recurring Tasks commands (`Ctrl+Enter`, cycles, `completeTaskAtCursor`,
+Pomodoro reopen or `^prj` fallback), Bob samples before dispatch. A separate
+undo step adds that minute to the closed row if Tasks wrote a matching date.
+Deletion by `onCompletion`, raw checkbox clicks and the Tasks modal add
+no minute.
 
 Recurring rows on those Done paths skip Tasks. `api.taskRecur.commitClose`
 writes the closed occurrence, next occurrence, `closed_at`, and settle as one
@@ -229,19 +240,12 @@ tasks are dropped without applying old note bytes. See the [task settle
 contract](https://bobs-org.github.io/develop/plugins/task-settle/) and
 [task-status-hooks](https://bobs-org.github.io/task-status-hooks/).
 
-Depends-On ⛓️ **DEPENDS ON:** lines are never struck, restored, reformatted,
-or tree-closed: `Ctrl+Enter` on one closes or reopens the linked prerequisite
-only, and `Alt+[` / `Alt+]` cycle the link under the cursor. The same guard
-covers malformed lines; VS16-emoji, lowercase, unmarked, and blockquoted
-shapes stay unguarded. 🧱 **BLOCKS:** lines are likewise never struck,
-restored, reformatted, or tree-closed; `Ctrl+Enter` closes the dependent
-root-only and `Alt+[/]` cycles it without reformatting. Pomodoro and successor
-scanners skip managed lines.
-
-`🪢 **LINKS:**` and `🪢 **LINKED FROM:**` are managed relation lines too.
-Their links never become Pomodoro Task Links or successor offers. `Ctrl+Enter`
-and `Alt+]` / `Alt+[` on one act on the selected task root-only; the line is
-never struck, restored, tree-closed, or reformatted.
+On ⛓️ **DEPENDS ON:**, 🧱 **BLOCKS:**, 🪢 **LINKS:** or 🪢 **LINKED FROM:**
+lines, `Ctrl+Enter` toggles only the selected target (prerequisite, dependent
+or relation). `Alt+[` / `Alt+]` cycle it. Neither gesture reformats the line,
+strikes or restores links, or closes a tree. Pomodoro and successor link
+scanners skip these lines. Malformed Depends-On lines stay guarded except
+VS16-emoji, lowercase, unmarked and blockquoted forms.
 
 Bank month-note rows are ordinary acknowledgment checkboxes, not tasks: cycle,
 complete, counted and Vim toggles, completion handlers, transclusion writers,
@@ -264,21 +268,16 @@ exactly once. Successor and recovery pools skip `_conflicts/`, `_generated/`,
 carrying a destination override insert at the verified existing entry or a
 created `- [ ] () — NAME` placeholder.
 
-With navigation `api.successors` v5 and `api.landOnTask`, the successor card can
-pin one offered task with Ctrl+J. The pin is independent of its Leave, Pull In,
-Done, or Cancel choice. After the managed Done writes, reference retirement, and
-notice finish, the cycler finds the task by its post-write identity and lands on
-it. A Task Link Ctrl+Enter close finalizes in return mode, strikes the link,
-then lands, so a cross-note jump never strands the strike. A stale Pull In pick
-is left open and still remains a valid jump target. The pin stays hidden from
-walk-composing callers until they opt in with `successorJumpTarget: "return"`
-and nav `reviewWalk` v2; those callers receive the jump for
-`reviewWalk.continue(..., { follow })` to park the walk and land, and the
-walk-return card omits the jump line so only the follow toast shows it. A Left
-pin resolves from the fresh plan row for its key, falling back to the card
-offer only when the fresh plan lacks the key. The parked-successor picker also
-lands on its pin after showing its notice, or returns it for the inbox-route
-move to land after.
+With navigation `api.successors` v5 and `api.landOnTask`, Ctrl+J pins one
+offer independently of Leave, Pull In, Done or Cancel. Landing uses the
+post-write identity after retirement, notices and the selected strike or
+Took receipt. A stale Pull In stays open and jumpable. Left pins use the
+fresh plan row by key, falling back to the card offer when absent.
+
+Walk callers opt in with `successorJumpTarget: "return"` and `reviewWalk` v2.
+`reviewWalk.continue(..., { follow })` parks the walk and lands. Only the
+follow toast shows the jump. The parked-successor picker lands after its
+notice or returns the pin for landing after the inbox move.
 
 With navigation `api.successors` v4, the picker can also close an eligible
 offered task as Done or Cancelled. Each choice is re-read and checked against

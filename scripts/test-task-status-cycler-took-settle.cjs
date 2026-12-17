@@ -311,20 +311,19 @@ test("dirty task buffers are saved before commit and a live edit during bob surv
   assert.equal(liveText, "User typed while bob ran");
 });
 
-test("a failed ledger commit safely re-strikes only the original task in place", async () => {
+test("a failed ledger commit never reverses a concurrent reopen", async () => {
   const fixture = setup({ execFile: (_exe, _args, _opts, callback, disk) => {
     const task = disk[vector.task_path];
     disk[vector.task_path] = task.replace("[x]", "[ ]").replace(/\s+\[completion:: [^\]]+\]/, "");
     callback(Object.assign(new Error("exit 1"), { code: 1 }), JSON.stringify({ ok: false, error: { code: "took_not_applicable", message: "task state changed" } }), "");
   } });
   fixture.disk[vector.task_path] += "- [ ] #task Sibling ^sibling\n";
-  fixture.request.closeMinute = "2026-12-16T14:53";
-  fixture.request.placeInstant = (line, key, minute) => line.replace(" ^target", ` [${key}:: ${minute}] ^target`);
+  const beforeDay = fixture.disk[vector.day_path];
+  fixture.request.bulletText = beforeDay.split("\n")[vector.expected.bullet_range[0]];
   const result = await fixture.plugin.settleTookCaptureAfterClose(fixture.request, fixture.injected);
   assert.equal(result.status, "failed");
   assert.equal(result.manual, "x=1");
-  assert.equal(result.taskKeptDone && result.taskKeptDone.changed, true, JSON.stringify(result));
-  assert.match(fixture.disk[vector.task_path], /\[x\] #task Work item/);
-  assert.match(fixture.disk[vector.task_path], /\[closed_at:: 2026-12-16T14:53\]/);
+  assert.equal(fixture.disk[vector.day_path], beforeDay);
+  assert.match(fixture.disk[vector.task_path], /\[ \] #task Work item/);
   assert.match(fixture.disk[vector.task_path], /\[ \] #task Sibling \^sibling/);
 });

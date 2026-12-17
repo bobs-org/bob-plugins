@@ -2544,8 +2544,7 @@ function isOpenDoneTaskStatus(taskStatus) {
 
 // A Task Link whose target is a Cancelled `[-]` task: Ctrl+Enter must consume
 // the key with a notice instead of falling back to completing the owning
-// Pomodoro. Checked only after the normal open/done resolution fails, so
-// links that resolve to no task keep their current fallback.
+// Pomodoro. Links that resolve to no task keep their current fallback.
 function isCancelledTaskStatus(taskStatus) {
   return !!taskStatus && taskStatus.symbol === "-";
 }
@@ -24107,10 +24106,7 @@ class TaskStatusCyclerReferencesMixin {
       } catch (_error) {
         snoozed = { removedCount: 0 };
       }
-      const retirement = await this.retireClosedTaskReferencesNow(
-        this.closedTaskRetirementIdentities(closed, context),
-        context || {},
-      );
+      const retirement = await this.retireClosedTaskReferencesNow(closed, context || {});
       let successorNotice = null;
       try {
         successorNotice = this.presentSuccessorModel(successors, context || {});
@@ -24505,7 +24501,9 @@ class TaskStatusCyclerReferencesMixin {
       closedIdentities,
       context,
       {
-        transform: retireClosedTaskReferencesInText,
+        transform: (text, path, identities, resolve) => retireClosedTaskReferencesInText(
+          text, path, this.closedTaskRetirementIdentities(identities, context, path), resolve,
+        ),
         countField: "retired",
         candidateText: "![[",
         concurrentChangeMessage: "note changed while retirement was planned",
@@ -29675,6 +29673,10 @@ class TaskStatusCyclerVimMixin {
       return;
     }
 
+    this.dispatchCtrlEnterAfterReq(view);
+  }
+
+  dispatchCtrlEnterAfterReq(view) {
     if (this.claimReviewWalkCtrlEnter(view.editor)) {
       return;
     }
@@ -29699,6 +29701,10 @@ class TaskStatusCyclerVimMixin {
       this.continueReviewWalkSilently(walk, reviewOrigin, outcome);
     };
 
+    if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) {
+      settleReviewOrigin(null);
+      return;
+    }
     const taskStatus = this.getActiveTaskStatus(view.editor);
     const activeFile = view.file || this.app.workspace.getActiveFile();
     const openPomodoroContext =
@@ -29748,8 +29754,7 @@ class TaskStatusCyclerVimMixin {
         // root-only, and Done targets reopen root-only. A plain link that does
         // not resolve to a task falls back to Pomodoro completion; an embedded
         // link that does not resolve keeps the keypress consumed as a no-op.
-        settleReviewOrigin(null);
-        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile)
+        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile, { view, walk, reviewOrigin })
           .then((result) => {
             if (result && result.resolved) return true;
             if (selectedBlockLink.embedded) return false;
@@ -29784,8 +29789,7 @@ class TaskStatusCyclerVimMixin {
         // Closed-entry Task Link: close or reopen the linked task and
         // retire or restore the selected occurrence. Never complete or
         // reopen the Pomodoro row, whether the link resolved or not.
-        settleReviewOrigin(null);
-        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile)
+        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile, { view, walk, reviewOrigin })
           .then(() => false)
           .catch(() => false);
         return;
@@ -29808,10 +29812,8 @@ class TaskStatusCyclerVimMixin {
 
     // Outside an open Pomodoro's child range, resolve a selected task block
     // link once and choose the established reopen or close path from its status.
-    settleReviewOrigin(null);
     void this.handleActiveTaskBlockLinkOpenDone(
-      view.editor,
-      activeFile,
+      view.editor, activeFile, { view, walk, reviewOrigin },
     ).then(() => false).catch(() => false);
   }
 
@@ -33317,7 +33319,7 @@ class TaskStatusCyclerCompletionMixin {
     if (this.cyclerReqGuardRefuse(editor, "ctrl-enter", checking)) return true;
     const taskStatus = this.getActiveTaskStatus(editor);
     if (!isCtrlEnterRootCloseStatus(taskStatus)) {
-      return false;
+      return this.handleCtrlEnterTaskLinkCommand(checking, editor, view);
     }
 
     if (checking) {
@@ -33885,10 +33887,9 @@ class TaskStatusCyclerCompletionMixin {
       { forcedStatusPredicate: isTranscludedReopenableStatus },
     );
     if (changed) {
-      await this.restoreReopenedTaskReferences(
-        [{ path: resolvedTarget.file.path, blockId: resolvedTarget.blockId }],
-        context,
-      );
+      const identity = { path: resolvedTarget.file.path, blockId: resolvedTarget.blockId };
+      if (context.ctrlEnterLink) await this.takeBackCtrlEnterTookReceipt(identity, identity.path);
+      await this.restoreReopenedTaskReferences([identity], context);
       await this.showMovedDependentsReopenNotice(resolvedTarget, context);
     }
     return { resolved: true, changed };
@@ -34204,7 +34205,76 @@ class TaskStatusCyclerMovedNoticeMixin {
 // ---- src/161-plugin-completion-links.js ----
 // Task Link Ctrl+Enter lives here so 160 stays under the 1000-line cap.
 class TaskStatusCyclerCompletionLinksMixin {
+  handleCtrlEnterTaskLinkCommand(checking, editor, view) {
+    const path = (view.file || this.app.workspace?.getActiveFile?.())?.path;
+    if (!this.getActiveLineTaskBlockLinkTarget(editor, path)) return false;
+    if (!checking) this.dispatchCtrlEnterAfterReq(view);
+    return true;
+  }
+
   async handleActiveTaskBlockLinkOpenDone(editor, activeFile, options = {}) {
+    // A repeated press must never signal "unresolved" to the Pomodoro caller.
+    if (!this.beginCtrlEnterTaskGesture()) return { resolved: true, changed: false };
+    const gesture = {
+      ...options,
+      successorNoticeBox: options.successorNoticeBox || {},
+      successorJumpBox: options.successorJumpBox || {},
+      ...(options.reviewOrigin ? {
+        successorNoticeTarget: "return",
+        successorJumpTarget: "return",
+      } : {}),
+    };
+    try {
+      let result;
+      try {
+        result = await this.toggleSelectedTaskLink(editor, activeFile, gesture);
+      } catch (_error) {
+        // A failed write or prompt cannot delegate to the owning Pomodoro.
+        result = { resolved: true, changed: false };
+      }
+      await this.finishCtrlEnterTaskGesture(
+        { editor, activeFile, walk: options.walk, reviewOrigin: options.reviewOrigin },
+        gesture, gesture.rootClosed === true,
+      );
+      return result;
+    } finally {
+      this.endCtrlEnterTaskGesture();
+    }
+  }
+
+  async prepareSelectedTaskLinkTook(candidate, target, context, targetContext, options) {
+    if (isRecurringTaskLine(target.taskStatus.lineText) ||
+      this.cyclerBankTransclusionIsBank(target) ||
+      this.cyclerReqTargetIsReq(target.sourceText, target.line)) return true;
+    const path = target.file.path;
+    const { editor, activePath } = context;
+    const result = await this.openTookCaptureBeforeClose({
+      identity: { path, block_id: target.blockId },
+      taskPath: path,
+      originPath: activePath,
+      editor,
+      view: options.view,
+      selectedLink: candidate,
+      settings: cyclerTookTaskSettings(this.app),
+      resolver: cyclerTookMetadataResolver(this.app),
+      isCurrent: async () => {
+        const file = this.resolveTranscludedTargetFile(candidate, activePath);
+        if (!file || file.path !== path) return false;
+        const views = cyclerTookCaptureViews(this.app, { taskPath: path, view: options.view });
+        if (!views.ok) return false;
+        const live = views.byPath.get(cyclerTookCaptureNormalizePath(path));
+        if (targetContext !== context && !live?.some(({ editor }) => editor === targetContext.editor)) return false;
+        if (targetContext === context && path !== activePath && live?.length) return false;
+        const text = await this.readTranscludedTargetSourceText(file, targetContext);
+        return text === target.sourceText;
+      },
+    });
+    if (result?.status === "cancelled") return false;
+    if (result?.status === "accepted") options.tookChoice = result;
+    return true;
+  }
+
+  async toggleSelectedTaskLink(editor, activeFile, options) {
     const activePath = activeFile && activeFile.path;
     const candidate = this.getActiveLineTaskBlockLinkTarget(editor, activePath);
     if (!candidate) {
@@ -34218,40 +34288,36 @@ class TaskStatusCyclerCompletionLinksMixin {
     // under the cursor (Rule 8).
     const onDependencyLine = isTaskLinkGestureLine(candidate.activeLineText);
 
+    const originDay = getDailyNoteDateFromPath(activePath);
     const context = {
       editor,
       activePath,
       originPath: activePath,
+      ctrlEnterLink: !originDay || originDay === readTookTodaySnapshot(this.tookCaptureApi())?.day,
     };
-    let resolvedTarget = null;
-    try {
-      resolvedTarget = await this.resolveTranscludedBlockTarget(
-        candidate,
-        context,
-        { taskStatusPredicate: isOpenDoneTaskStatus },
-      );
-    } catch (error) {
-      resolvedTarget = null;
+    // Resolve from the agreed live target when open in another pane.
+    // Saving an old buffer after a vault-only close could undo the close.
+    let targetContext = context;
+    if (context.ctrlEnterLink && this.tookCaptureApi() && candidate.pathPart) {
+      const target = this.resolveTranscludedTargetFile(candidate, activePath);
+      if (target && target.path !== activePath) {
+        const views = cyclerTookCaptureViews(this.app, { taskPath: target.path });
+        const entries = views.ok && views.byPath.get(cyclerTookCaptureNormalizePath(target.path));
+        if (entries?.length) {
+          targetContext = { ...context, activePath: target.path, editor: entries[0].editor };
+        }
+      }
     }
-    if (!resolvedTarget || !resolvedTarget.file) {
-      // A Task Link to a Cancelled task consumes the key with a notice: it
-      // must never fall back to completing the owning Pomodoro. Links that
-      // resolve to no task at all keep their current fallback.
-      let cancelledTarget = null;
-      try {
-        cancelledTarget = await this.resolveTranscludedBlockTarget(
-          candidate,
-          context,
-          { taskStatusPredicate: isCancelledTaskStatus },
-        );
-      } catch (error) {
-        cancelledTarget = null;
-      }
-      if (cancelledTarget && cancelledTarget.file) {
-        new Notice("Task is cancelled; reopen it with ⌥] first");
-        return { resolved: true, changed: false };
-      }
-      return { resolved: false, changed: false };
+    // Resolve once. Plain links to Blocked or non-task blocks retain
+    // the existing Pomodoro fallback. Cancelled tasks consume the key.
+    const resolvedTarget = await this.resolveTranscludedBlockTarget(
+      candidate, targetContext,
+      { taskStatusPredicate: (status) => isOpenDoneTaskStatus(status) || isCancelledTaskStatus(status) },
+    );
+    if (!resolvedTarget?.file) return { resolved: false, changed: false };
+    if (isCancelledTaskStatus(resolvedTarget.taskStatus)) {
+      new Notice("Task is cancelled; reopen it with ⌥] first");
+      return { resolved: true, changed: false };
     }
 
     // A live plain link under a closed Pomodoro whose target is already Done
@@ -34279,7 +34345,7 @@ class TaskStatusCyclerCompletionLinksMixin {
     if (isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
       const reopenResult = await this.reopenResolvedTranscludedTaskTarget(
         resolvedTarget,
-        context,
+        targetContext,
       );
       if (reopenResult.changed && !onDependencyLine) {
         try {
@@ -34313,76 +34379,53 @@ class TaskStatusCyclerCompletionLinksMixin {
     const pomodoroTransclusion = candidate.embedded && !onDependencyLine
       ? this.getActivePomodoroTranscludedTaskLineTarget(editor, activePath)
       : null;
-    if (pomodoroTransclusion) {
-      try {
-        const mail = await this.confirmCyclerMailCloseForResolvedTree(resolvedTarget, context);
-        if (!mail || mail.confirmed !== true) {
-          return { resolved: true, changed: false };
-        }
-        const result = await this.completeResolvedTranscludedTaskTargetTree(
-          resolvedTarget,
-          context,
-          new Set(),
-        );
-        const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
-          ...context,
-          reqCloseOwners: result.reqCloseOwners || [],
-        }, options);
-        const rootKey = `${resolvedTarget.file.path}#^${resolvedTarget.blockId}`;
-        const rootClosed = Array.isArray(result.closed) && result.closed.some(
-          (identity) =>
-            identity &&
-            `${identity.path}#^${identity.blockId}` === rootKey,
-        );
-        if (rootClosed && !candidate.snoozedRow) {
-          try {
-            await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
-          } catch (error) {
-            // Best effort: the close already landed; a missed strike is cosmetic.
-          }
-        }
-        await landTaskLinkCloseJump(this, order, context);
-        return taskLinkCloseJumpResult(order, result.changed);
-      } catch (error) {
-        // Once the eligible root resolved, a partial recursive close remains a
-        // handled best-effort action.
-        return { resolved: true, changed: false };
-      }
+    const mail = pomodoroTransclusion
+      ? await this.confirmCyclerMailCloseForResolvedTree(resolvedTarget, targetContext)
+      : await this.confirmCyclerMailCloseForResolvedClose(resolvedTarget, targetContext, "x");
+    if (!mail || mail.confirmed !== true ||
+      !(await this.prepareSelectedTaskLinkTook(candidate, resolvedTarget, context, targetContext, options))) {
+      return { resolved: true, changed: false };
     }
 
-    const closing = isTranscludedCompletionClosableStatus(
-      resolvedTarget.taskStatus,
+    const identity = this.reqCloseIdentityForResolvedTarget(resolvedTarget);
+    let result;
+    if (pomodoroTransclusion) {
+      result = await this.completeResolvedTranscludedTaskTargetTree(
+        resolvedTarget, targetContext, new Set(),
+      );
+    } else {
+      const reqCloseOwners = this.captureReqCloseOwnersForResolvedTarget(resolvedTarget, targetContext);
+      const wrote = await this.replaceResolvedTranscludedTaskLine(
+        resolvedTarget, targetContext, options.tookChoice ? "x" : null,
+      );
+      if (!wrote) return { resolved: true, changed: false };
+      result = { changed: true, closed: [identity], reqCloseOwners };
+    }
+
+    // Children can succeed even when the explicit root refused its write.
+    // They still get ordinary recovery and retirement, never a Took record.
+    options.rootClosed = result.closed.some((item) =>
+      item && item.path === resolvedTarget.file.path && item.blockId === resolvedTarget.blockId,
     );
-    if (closing) {
-      const mail = await this.confirmCyclerMailCloseForResolvedClose(resolvedTarget, context, "x");
-      if (!mail || mail.confirmed !== true) {
-        return { resolved: true, changed: false };
+    const choice = options.rootClosed && options.tookChoice;
+    const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
+      ...context,
+      reqCloseOwners: result.reqCloseOwners || [],
+      ...(choice ? { tookDayPath: choice.dayPath, tookRetirementIdentity: identity } : {}),
+    }, options);
+    options.linkOrder = order;
+    if (order.finalized?.successorNotice) options.successorNoticeBox.text = order.finalized.successorNotice;
+    if (order.finalized?.successors?.resolved) options.successorNoticeBox.excludeRefs = order.finalized.successors.resolved;
+
+    const handedBullet = choice && choice.dayPath === activePath && choice.bulletLine === candidate.activeLine;
+    if (options.rootClosed && !handedBullet && !onDependencyLine && !candidate.snoozedRow) {
+      try {
+        await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
+      } catch (_error) {
+        // Best effort: the close already landed; a missed strike is cosmetic.
       }
     }
-    const reqCloseOwners = closing
-      ? this.captureReqCloseOwnersForResolvedTarget(resolvedTarget, context)
-      : [];
-    const wrote = await this.replaceResolvedTranscludedTaskLine(
-      resolvedTarget,
-      context,
-    );
-    if (wrote && closing) {
-      const identity = this.reqCloseIdentityForResolvedTarget(resolvedTarget);
-      const order = await finalizeTaskLinkCloseForJump(this, [identity], {
-        ...context,
-        reqCloseOwners,
-      }, options);
-      if (!onDependencyLine && !candidate.snoozedRow) {
-        try {
-          await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
-        } catch (error) {
-          // Best effort: the close already landed; a missed strike is cosmetic.
-        }
-      }
-      await landTaskLinkCloseJump(this, order, context);
-      return taskLinkCloseJumpResult(order, wrote);
-    }
-    return { resolved: true, changed: !!wrote };
+    return taskLinkCloseJumpResult(order, result.changed);
   }
 }
 // ---- src/162-plugin-completion-restore.js ----
@@ -34888,7 +34931,7 @@ function cyclerTookCaptureViews(app, input, injected = {}) {
   };
   if (Array.isArray(injected.views)) injected.views.forEach(add);
   add(input && input.view);
-  if (input && input.editor && input.originPath) {
+  if (input && input.editor && input.originPath && input.view?.editor !== input.editor) {
     add({ file: { path: input.originPath }, editor: input.editor, save: input.saveView });
   }
   if (workspace && typeof workspace.getActiveViewOfType === "function") {
@@ -35068,6 +35111,8 @@ class TaskStatusCyclerTookCaptureMixin {
     if (!snapshot || typeof snapshot.path !== "string" || typeof snapshot.day !== "string" || typeof snapshot.text !== "string") {
       return bypass("today-unavailable");
     }
+    const originDay = getDailyNoteDateFromPath(input.originPath);
+    if (originDay && originDay !== snapshot.day) return bypass("other-day");
     const identity = cyclerTookCaptureIdentity(input.identity);
     const taskPath = String(input.taskPath || (input.identity && input.identity.path) || "");
     if (!identity || !taskPath) return bypass("bad-identity");
@@ -35179,7 +35224,12 @@ class TaskStatusCyclerTookCaptureMixin {
           const cursor = originEditor.getCursor();
           if (!cursor || cursor.line !== originCursor.line || cursor.ch !== originCursor.ch) return false;
           const line = typeof originEditor.getLine === "function" ? originEditor.getLine(cursor.line) : "";
-          if (!lineContainsStandaloneBlockId(line, identity.blockId)) return false;
+          if (input.selectedLink) {
+            const selected = getTaskBlockLinkTargetFromLine(line, originPath, cursor.line, cursor.ch);
+            if (!selected || selected.activeLine !== input.selectedLink.activeLine ||
+              selected.activeLineText !== input.selectedLink.activeLineText ||
+              selected.startIndex !== input.selectedLink.startIndex || selected.blockId !== identity.blockId) return false;
+          } else if (!lineContainsStandaloneBlockId(line, identity.blockId)) return false;
         }
         const currentVault = String(cyclerVaultBasePath(this.app) || input.vaultPath || "");
         if (currentVault !== vaultPath) return false;
@@ -35217,7 +35267,7 @@ class TaskStatusCyclerTookCaptureMixin {
       probePromise = Promise.resolve(first);
     }
 
-    if (!(await stillCurrent())) return bypass("stale_before_open");
+    if (!(await stillCurrent())) return cancelled("stale_before_open");
     const validateResults = new Map();
     let offerLoaded = false;
     const awaitEligibleOffer = async () => {
@@ -35262,9 +35312,11 @@ class TaskStatusCyclerTookCaptureMixin {
       return { ok: true, ...validation };
     };
 
+    const taskLine = tookLogicalLines(taskText)[eligibility.source_line - 1];
     const provisional = input.provisional || {
       task: {
-        title: String(input.title || eligibility.title || "Completed task"),
+        title: String(input.title || eligibility.title ||
+          cleanDescription(successorBodyAfterStatusBox(taskLine), "#task", identity.blockId) || "Completed task"),
         name: String(eligibility.effective_type || eligibility.name || ""),
         clock: eligibility.clock && eligibility.clock.off_clock ? "off" : "on",
         hue: input.hue || null,
@@ -35288,7 +35340,7 @@ class TaskStatusCyclerTookCaptureMixin {
     if (!chosen || chosen.cancel === true || chosen.answer === undefined || chosen.answer === null) return cancelled("user_cancelled");
 
     const offer = await awaitEligibleOffer();
-    if (!offer.ok) return bypass("offer_ineligible");
+    if (!offer.ok) return cancelled("offer_ineligible");
     if (!(await stillCurrent())) return cancelled("stale_after_open");
     // A digit typed while the provisional card is waiting is accepted without
     // another press only when Bob says it is clean. Dirty, missing, or refused
@@ -35312,7 +35364,7 @@ class TaskStatusCyclerTookCaptureMixin {
     let validation = validateResults.get(answer) || null;
     if (!validation) {
       const checked = await validateRaw(answer);
-      if (!checked || checked.ok !== true) return bypass("answer_refused");
+      if (!checked || checked.ok !== true) return cancelled("answer_refused");
       validation = checked;
     }
     if (!(await stillCurrent())) return cancelled("stale_before_handoff");
@@ -35324,6 +35376,10 @@ class TaskStatusCyclerTookCaptureMixin {
       manual: validation.manual,
       offer: offer.found.past,
       identity: eligibility.identity || eligibilityIdentity,
+      resolver: input.resolver,
+      settings: input.settings,
+      bulletLine: eligibility.bullet_range[0],
+      bulletText: tookLogicalLines(dayText)[eligibility.bullet_range[0]],
       day: snapshot.day,
       dayPath: snapshot.path,
       taskPath,
@@ -35603,60 +35659,48 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     return { ok: true };
   }
 
-  async strikeTookTaskInPlace(input, prepared, injected) {
-    const identity = cyclerTookCaptureIdentity(input.identity);
-    if (!identity) return { ok: false, reason: "bad-identity" };
-    const path = prepared.taskPath;
-    const text = await this.tookCaptureReadFile(path);
-    if (typeof text !== "string") return { ok: false, reason: "notes_unverifiable" };
-    const entries = prepared.files.get(cyclerTookCaptureNormalizePath(path)).entries;
-    if (entries.some((entry) => entry.editor.getValue() !== text)) return { ok: false, reason: "task_changed" };
-    const task = tookLookupTask(text, identity.blockId);
-    if (!task || !tookContainsTag(task.line, "#task") || isRecurringTaskLine(task.line)) return { ok: false, reason: "identity_changed" };
-    const taskType = tookStatusType(task.status.symbol, input.settings || {});
-    if (taskType === "done" && tookCompletionIsToday(task.line, input.day)) return { ok: true, changed: false };
-    if (!tookIsOpenType(taskType)) return { ok: false, reason: "identity_changed" };
-    const api = this.tookCaptureApi();
-    const snapshot = readTookTodaySnapshot(api);
-    const dayText = await this.tookCaptureReadFile(prepared.dayPath);
-    if (!snapshot || snapshot.day !== input.day || snapshot.path !== prepared.dayPath || typeof dayText !== "string") {
-      return { ok: false, reason: "stale-day" };
-    }
+  // On failure the only remaining edit is the link Bob was supposed to
+  // consume. Never issue another close if the user has since reopened it.
+  async strikeTookLinkInPlace(input, injected) {
+    const snapshot = readTookTodaySnapshot(this.tookCaptureApi());
+    if (!input.bulletText || !snapshot || snapshot.day !== input.day ||
+      snapshot.path !== input.dayPath || input.vaultPath !== cyclerVaultBasePath(this.app)) return false;
+    const fresh = await this.prepareTookCaptureSettle(input, snapshot, injected, false);
+    if (!fresh.ok) return false;
     const eligible = checkTookEligibility({
-      snapshot: { path: prepared.dayPath, day: input.day, text: dayText },
-      taskText: text,
-      settings: input.settings || {},
-      identity: {
-        path: String(input.identity.path || input.identity.note_path || path),
-        block_id: identity.blockId,
-      },
-      taskPath: path,
-      mode: "open",
+      ...input,
+      snapshot: { ...snapshot, text: fresh.dayText },
+      taskText: fresh.taskText,
+      mode: "already_done_today",
       today: input.day,
-      resolver: input.resolver,
     });
-    if (!eligible || eligible.ok !== true) return { ok: false, reason: "identity_changed" };
-    const pieces = splitTextByLineEndings(text);
-    const rewritten = rewriteTaskLineAsDone(task.line, input.day, {
-      closeMinute: input.closeMinute,
-      placeInstant: input.placeInstant,
-    });
-    if (!rewritten || rewritten === task.line) return { ok: false, reason: "rewrite_refused" };
-    pieces[task.lineIndex] = { ...pieces[task.lineIndex], text: rewritten };
-    const next = pieces.map((part) => part.text + part.ending).join("");
-    const written = await this.writeTookCaptureFileGuarded(path, text, next);
-    if (!written.ok) return written;
-    await this.refreshUnchangedTookViews(entries, text, next);
-    return { ok: true, changed: true };
+    if (!eligible.ok) return false;
+    const parts = splitTextByLineEndings(fresh.dayText);
+    const line = eligible.bullet_range[0];
+    if (parts[line]?.text !== input.bulletText) return false;
+    const selected = getTaskBlockLinkTargetFromLine(input.bulletText, input.dayPath, line);
+    if (!selected) return false;
+    const retired = strikeSelectedTaskBlockLinkInLine(input.bulletText, selected, { pomodoro: true });
+    if (!retired) return false;
+    parts[line].text = retired;
+    const next = parts.map((part) => part.text + part.ending).join("");
+    const day = fresh.files.get(cyclerTookCaptureNormalizePath(input.dayPath));
+    if (day.entries.some(({ editor }) => editor.getValue() !== fresh.dayText)) return false;
+    const written = await this.writeTookCaptureFileGuarded(day.path, fresh.dayText, next);
+    if (!written.ok) return false;
+    await this.refreshUnchangedTookViews(day.entries, fresh.dayText, next);
+    return true;
   }
 
   async settleTookCaptureAfterClose(input = {}, injected = {}) {
-    const fail = (message, code, keptDone = null) => ({
-      status: "failed",
-      error: { code: String(code || "took-settle-failed"), message: String(message || "Bob could not record the selected Took window.") },
-      ...(typeof input.manual === "string" && input.manual ? { manual: input.manual } : {}),
-      ...(keptDone ? { taskKeptDone: keptDone } : {}),
-    });
+    const fail = async (message, code) => {
+      await this.strikeTookLinkInPlace(input, injected).catch(() => false);
+      return {
+        status: "failed",
+        error: { code: String(code || "took-settle-failed"), message: String(message || "Bob could not record the selected Took window.") },
+        ...(typeof input.manual === "string" && input.manual ? { manual: input.manual } : {}),
+      };
+    };
     if (!input || input.status && input.status !== "accepted") return { status: "bypass", reason: "answer_not_accepted" };
     const identity = cyclerTookCaptureIdentity(input.identity);
     const answer = String(input.answer === undefined ? "" : input.answer).trim();
@@ -35724,20 +35768,17 @@ class TaskStatusCyclerTookCaptureSettleMixin {
 
     if (!receipt) {
       const detail = cyclerTookCaptureErrorDetails(result);
-      const kept = await this.strikeTookTaskInPlace({ ...input, identity: { ...(input.identity || {}), block_id: identity.blockId }, day, settings: input.settings || {} }, prepared || { taskPath: input.taskPath, files: new Map() }, injected).catch(() => ({ ok: false, reason: "fallback-failed" }));
-      return fail(detail.message, detail.code, kept ? { changed: kept.changed === true, ...(kept.reason ? { reason: kept.reason } : {}) } : null);
+      return fail(detail.message, detail.code);
     }
 
     const dayFile = prepared.files.get(cyclerTookCaptureNormalizePath(dayPath));
     const after = await this.tookCaptureReadFile(dayPath);
     if (typeof after !== "string" || after === prepared.dayText) {
-      const kept = await this.strikeTookTaskInPlace({ ...input, identity: { ...(input.identity || {}), block_id: identity.blockId }, day, settings: input.settings || {} }, prepared, injected).catch(() => ({ ok: false }));
-      return fail("Bob reported success but the daily ledger did not change.", "write-unverified", kept && kept.ok ? { changed: kept.changed === true } : null);
+      return fail("Bob reported success but the daily ledger did not change.", "write-unverified");
     }
     const latest = readTookTodaySnapshot(api);
     if (!latest || latest.day !== day || latest.path !== dayPath) {
-      const kept = await this.strikeTookTaskInPlace({ ...input, identity: { ...(input.identity || {}), block_id: identity.blockId }, day, settings: input.settings || {} }, prepared, injected).catch(() => ({ ok: false }));
-      return fail("Today changed while Bob was recording the selected window.", "stale-day", kept && kept.ok ? { changed: kept.changed === true } : null);
+      return fail("Today changed while Bob was recording the selected window.", "stale-day");
     }
     const newReceipt = {
       key,
@@ -35860,7 +35901,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
   }
 }
 // ---- src/164b-plugin-completion-took-lifecycle.js ----
-// The Ctrl+Enter task row owns one close/reopen lifecycle across Vim and the
+// Ctrl+Enter task rows and selected links share settlement across Vim and the
 // editor command. The Took prompt runs inside the established close pipeline
 // after the Mail guard; this coordinator settles Bob and navigation afterward.
 
@@ -35869,6 +35910,7 @@ function cyclerTookMetadataResolver(app) {
   return {
     resolve(sourcePath, linkPath) {
       try {
+        if (!linkPath) return sourcePath;
         const file = metadata && typeof metadata.getFirstLinkpathDest === "function"
           ? metadata.getFirstLinkpathDest(String(linkPath || ""), String(sourcePath || ""))
           : null;
@@ -35897,6 +35939,7 @@ function cyclerTookTaskSettings(app) {
 
 class TaskStatusCyclerTookLifecycleMixin {
   startCtrlEnterTaskGestureFromCommand(editor, view, activeFile, taskStatus) {
+    if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) return true;
     if (this.claimReviewWalkCtrlEnter(editor)) return true;
     const walk = this.getReviewWalkApi();
     let reviewOrigin = null;
@@ -35932,6 +35975,7 @@ class TaskStatusCyclerTookLifecycleMixin {
     context.successorJumpTarget = "return";
     context.successorJumpBox = options.successorJumpBox || {};
     if (localIdentity && localIdentity.blockId) {
+      context.tookDayPath = options.tookChoice.dayPath;
       context.tookRetirementIdentity = {
         path: localIdentity.path,
         blockId: localIdentity.blockId,
@@ -35953,7 +35997,8 @@ class TaskStatusCyclerTookLifecycleMixin {
     }
   }
 
-  closedTaskRetirementIdentities(closed, context) {
+  closedTaskRetirementIdentities(closed, context, originPath) {
+    if (originPath && originPath !== context?.tookDayPath) return closed;
     const skip = context && context.tookRetirementIdentity;
     const path = skip && String(skip.path || "");
     const blockId = skip && String(skip.blockId || skip.block_id || "");
@@ -36067,7 +36112,6 @@ class TaskStatusCyclerTookLifecycleMixin {
     const activeFile = input.activeFile;
     const view = input.view;
     const taskStatus = input.taskStatus;
-    const walk = input.walk || null;
     const reviewOrigin = input.reviewOrigin || null;
     const closing = isCtrlEnterRootClosingStatus(taskStatus);
     const successorNoticeBox = {};
@@ -36085,7 +36129,6 @@ class TaskStatusCyclerTookLifecycleMixin {
       } : {}),
     };
     let wrote = false;
-    let tookResult = null;
     try {
       try {
         wrote = await this.toggleActiveCheckboxOpenDoneAndPropagate(
@@ -36097,56 +36140,65 @@ class TaskStatusCyclerTookLifecycleMixin {
       } catch (_error) {
         wrote = false;
       }
-      if (wrote && closing && options.tookChoice && options.tookChoice.status === "accepted") {
-        const settle = () => this.settleTookCaptureAfterClose(options.tookChoice);
-        try {
-          tookResult = await this.enqueueTaskReferenceMutation(settle);
-        } catch (_error) {
-          tookResult = {
-            status: "failed",
-            error: { message: "The task closed, but Bob could not finish the Took write." },
-            ...(options.tookChoice.manual ? { manual: options.tookChoice.manual } : {}),
-          };
-        }
-        this.presentTookCaptureResult(tookResult, Boolean(reviewOrigin));
-      }
-
-      if (reviewOrigin && walk) {
-        const noticeParts = [];
-        if (successorNoticeBox.text) noticeParts.push(String(successorNoticeBox.text));
-        if (tookResult && tookResult.status === "recorded") {
-          noticeParts.push(`Took ${tookResult.window} recorded`);
-        } else if (tookResult && tookResult.status === "consumed") {
-          noticeParts.push("Took link consumed · no session recorded");
-        }
-        const outcome = wrote && closing
-          ? {
-            kind: "complete",
-            ...(noticeParts.length ? { notice: noticeParts.join("\n") } : {}),
-            ...(successorJumpBox.jump ? { follow: successorJumpBox.jump } : {}),
-            ...(Array.isArray(successorNoticeBox.excludeRefs) && successorNoticeBox.excludeRefs.length
-              ? { excludeRefs: successorNoticeBox.excludeRefs }
-              : {}),
-          }
-          : null;
-        try { await walk.continue(reviewOrigin, outcome); } catch (_error) {}
-      } else if (wrote && closing && options.tookChoice && options.tookChoice.status === "accepted") {
-        if (successorNoticeBox.text) {
-          try { new Notice(String(successorNoticeBox.text)); } catch (_error) {}
-        }
-        if (successorJumpBox.jump) {
-          try {
-            await this.landSuccessorJump({ jump: successorJumpBox.jump }, { editor, activePath: activeFile && activeFile.path });
-          } catch (_error) {}
-        }
-      }
-
-      const gapOffer = tookResult && tookResult.gap_note && tookResult.gap_note.offer;
-      if (gapOffer) await this.openCtrlEnterGapNoteOffer(gapOffer);
+      await this.finishCtrlEnterTaskGesture(input, options, wrote && closing);
       return wrote;
     } finally {
       this.endCtrlEnterTaskGesture();
     }
+  }
+
+  async finishCtrlEnterTaskGesture(input, options, completed) {
+    const { editor, activeFile, walk, reviewOrigin } = input;
+    const { successorNoticeBox, successorJumpBox } = options;
+    let tookResult = null;
+    if (completed && options.tookChoice?.status === "accepted") {
+      const settle = () => this.settleTookCaptureAfterClose(options.tookChoice);
+      try {
+        tookResult = await this.enqueueTaskReferenceMutation(settle);
+      } catch (_error) {
+        tookResult = {
+          status: "failed",
+          error: { message: "The task closed, but Bob could not finish the Took write." },
+          ...(options.tookChoice.manual ? { manual: options.tookChoice.manual } : {}),
+        };
+      }
+      this.presentTookCaptureResult(tookResult, Boolean(reviewOrigin));
+    }
+
+    if (reviewOrigin && walk) {
+      const noticeParts = [];
+      if (successorNoticeBox.text) noticeParts.push(String(successorNoticeBox.text));
+      if (tookResult && tookResult.status === "recorded") {
+        noticeParts.push(`Took ${tookResult.window} recorded`);
+      } else if (tookResult && tookResult.status === "consumed") {
+        noticeParts.push("Took link consumed · no session recorded");
+      }
+      const outcome = completed
+        ? {
+          kind: "complete",
+          ...(noticeParts.length ? { notice: noticeParts.join("\n") } : {}),
+          ...(successorJumpBox.jump ? { follow: successorJumpBox.jump } : {}),
+          ...(Array.isArray(successorNoticeBox.excludeRefs) && successorNoticeBox.excludeRefs.length
+            ? { excludeRefs: successorNoticeBox.excludeRefs }
+            : {}),
+        }
+        : null;
+      try { await walk.continue(reviewOrigin, outcome); } catch (_error) {}
+    } else if (options.linkOrder) {
+      await landTaskLinkCloseJump(this, options.linkOrder, { editor, activePath: activeFile?.path });
+    } else if (completed && options.tookChoice?.status === "accepted") {
+      if (successorNoticeBox.text) {
+        try { new Notice(String(successorNoticeBox.text)); } catch (_error) {}
+      }
+      if (successorJumpBox.jump) {
+        try {
+          await this.landSuccessorJump({ jump: successorJumpBox.jump }, { editor, activePath: activeFile && activeFile.path });
+        } catch (_error) {}
+      }
+    }
+
+    const gapOffer = tookResult && tookResult.gap_note && tookResult.gap_note.offer;
+    if (gapOffer) await this.openCtrlEnterGapNoteOffer(gapOffer);
   }
 
   presentTookCaptureResult(result, quietSuccess = false) {

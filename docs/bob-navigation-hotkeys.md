@@ -418,14 +418,12 @@ origin, `]S` enters the first nonempty group and `[S` enters the last.
 ends. Group jumps never return to the current review task. Vault mappings
 bind `[S` / `]S` to the legacy command IDs `jump-to-first-due-task` /
 `jump-to-last-due-task`.
-Before a same-pane note switch, the plugin saves the active note and checks its
-disk text against the editor. A failed save or mismatch keeps the current note
-open. The landing warning fires only when the pane switched to the new note but
-shows the previous note's text. It stops the walk and disappears after eight
-seconds. The plugin checks the target's disk text again after Obsidian's
-save debounce. A switch Obsidian opens in another tab is not checked on landing,
-for example following a link from a pinned tab. See the Bob CLI vault-git-sync
-docs under “Clobbered notes” for recovery steps.
+Before switching notes in one pane, the plugin saves and verifies the
+editor against disk. Failure keeps the note open. If the new note displays
+the previous text, the walk stops with an eight-second warning. Bob rechecks
+disk after Obsidian's save debounce. Other-tab landings (including links
+from pinned tabs) skip this check. See “Clobbered notes” in the Bob CLI
+vault-git-sync docs.
 
 `Alt+F` and `Ctrl+Alt+F` stamp the cursor task, or the target of a dedicated
 Task Link, through Ledger Tools' `keepLine`; a count also includes the next N
@@ -471,17 +469,22 @@ entry per counted target. Ready at-limit targets still skip unstamped and
 unlogged with `N needs a decision`; duplicate Task Links to the same source
 are handled once.
 
-On the landed PRE/POST row, `Ctrl+Enter` completes and advances within the
-group. From the last PRE row it lands where `]s` would. A 1.5 s guard
-swallows a repeat; a wrap to a skipped PRE chore stays. `Alt+F` completes
-a checklist row in place; `Ctrl+Alt+F` completes and advances. On a landed RECURRING row both write nothing, show the recurring-tier
-notice, and stay; `Ctrl+Enter` completes and `Ctrl+Shift+Enter` links to
-Today, each advancing once. POST never wraps and closes on the last row.
-Finishing a stage adds `· STAGE ✓` after the task (for example,
-`✓ Done · Read email · BROWSER ✓ · Ctrl+Enter → next PRE`); the walk never
-pauses at a stage. A resolving commit on a landed review row advances once
-to the next item. `Alt+N` also answers any due walk row, advances once to its successor, and
-keeps PRE/POST and RECURRING in place; other answers remain landing-gated.
+Desktop `Ctrl+Enter` on a planned task or link may offer
+[Took](task-status-cycler.md#recording-time-with-the-took-card) after Mail
+confirmation. `Enter` records five minutes, `0` skips time, `Esc` cancels.
+A landed close advances once after successors and recording, even on
+recording failure. A `Ctrl+J` pin parks the walk instead. Cancellation and
+off-landing closes stay put. Bob's optional Gap Note offer follows navigation.
+
+On PRE/POST landings, `Ctrl+Enter` completes and advances within the group.
+Last PRE follows `]s`, staying on wrap to a skipped chore. A 1.5 s guard
+swallows repeats. POST ends without wrapping. `Alt+F` completes in place,
+`Ctrl+Alt+F` completes and advances. Both refuse RECURRING with a notice.
+There, `Ctrl+Enter` completes and `Ctrl+Shift+Enter` links Today, advancing once.
+Stage finishes add `· STAGE ✓` without pausing. Resolving a landing advances
+once. Only `Alt+N` also advances from any due row, excluding PRE/POST and
+RECURRING.
+
 An unprioritized row previews `Alt+P set P1 · 2–7d`. `↑`/`↓` and
 `Ctrl+N`/`Ctrl+P` move the successor picker's highlight without marking. In the successor picker,
 `Tab` toggles and advances; empty-filter `Space` toggles in place; filtered

@@ -167,6 +167,10 @@ class TaskStatusCyclerVimMixin {
       return;
     }
 
+    this.dispatchCtrlEnterAfterReq(view);
+  }
+
+  dispatchCtrlEnterAfterReq(view) {
     if (this.claimReviewWalkCtrlEnter(view.editor)) {
       return;
     }
@@ -191,6 +195,10 @@ class TaskStatusCyclerVimMixin {
       this.continueReviewWalkSilently(walk, reviewOrigin, outcome);
     };
 
+    if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) {
+      settleReviewOrigin(null);
+      return;
+    }
     const taskStatus = this.getActiveTaskStatus(view.editor);
     const activeFile = view.file || this.app.workspace.getActiveFile();
     const openPomodoroContext =
@@ -240,8 +248,7 @@ class TaskStatusCyclerVimMixin {
         // root-only, and Done targets reopen root-only. A plain link that does
         // not resolve to a task falls back to Pomodoro completion; an embedded
         // link that does not resolve keeps the keypress consumed as a no-op.
-        settleReviewOrigin(null);
-        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile)
+        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile, { view, walk, reviewOrigin })
           .then((result) => {
             if (result && result.resolved) return true;
             if (selectedBlockLink.embedded) return false;
@@ -276,8 +283,7 @@ class TaskStatusCyclerVimMixin {
         // Closed-entry Task Link: close or reopen the linked task and
         // retire or restore the selected occurrence. Never complete or
         // reopen the Pomodoro row, whether the link resolved or not.
-        settleReviewOrigin(null);
-        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile)
+        void this.handleActiveTaskBlockLinkOpenDone(view.editor, activeFile, { view, walk, reviewOrigin })
           .then(() => false)
           .catch(() => false);
         return;
@@ -300,10 +306,8 @@ class TaskStatusCyclerVimMixin {
 
     // Outside an open Pomodoro's child range, resolve a selected task block
     // link once and choose the established reopen or close path from its status.
-    settleReviewOrigin(null);
     void this.handleActiveTaskBlockLinkOpenDone(
-      view.editor,
-      activeFile,
+      view.editor, activeFile, { view, walk, reviewOrigin },
     ).then(() => false).catch(() => false);
   }
 

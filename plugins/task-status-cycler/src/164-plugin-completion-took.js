@@ -116,7 +116,7 @@ function cyclerTookCaptureViews(app, input, injected = {}) {
   };
   if (Array.isArray(injected.views)) injected.views.forEach(add);
   add(input && input.view);
-  if (input && input.editor && input.originPath) {
+  if (input && input.editor && input.originPath && input.view?.editor !== input.editor) {
     add({ file: { path: input.originPath }, editor: input.editor, save: input.saveView });
   }
   if (workspace && typeof workspace.getActiveViewOfType === "function") {
@@ -296,6 +296,8 @@ class TaskStatusCyclerTookCaptureMixin {
     if (!snapshot || typeof snapshot.path !== "string" || typeof snapshot.day !== "string" || typeof snapshot.text !== "string") {
       return bypass("today-unavailable");
     }
+    const originDay = getDailyNoteDateFromPath(input.originPath);
+    if (originDay && originDay !== snapshot.day) return bypass("other-day");
     const identity = cyclerTookCaptureIdentity(input.identity);
     const taskPath = String(input.taskPath || (input.identity && input.identity.path) || "");
     if (!identity || !taskPath) return bypass("bad-identity");
@@ -407,7 +409,12 @@ class TaskStatusCyclerTookCaptureMixin {
           const cursor = originEditor.getCursor();
           if (!cursor || cursor.line !== originCursor.line || cursor.ch !== originCursor.ch) return false;
           const line = typeof originEditor.getLine === "function" ? originEditor.getLine(cursor.line) : "";
-          if (!lineContainsStandaloneBlockId(line, identity.blockId)) return false;
+          if (input.selectedLink) {
+            const selected = getTaskBlockLinkTargetFromLine(line, originPath, cursor.line, cursor.ch);
+            if (!selected || selected.activeLine !== input.selectedLink.activeLine ||
+              selected.activeLineText !== input.selectedLink.activeLineText ||
+              selected.startIndex !== input.selectedLink.startIndex || selected.blockId !== identity.blockId) return false;
+          } else if (!lineContainsStandaloneBlockId(line, identity.blockId)) return false;
         }
         const currentVault = String(cyclerVaultBasePath(this.app) || input.vaultPath || "");
         if (currentVault !== vaultPath) return false;
@@ -445,7 +452,7 @@ class TaskStatusCyclerTookCaptureMixin {
       probePromise = Promise.resolve(first);
     }
 
-    if (!(await stillCurrent())) return bypass("stale_before_open");
+    if (!(await stillCurrent())) return cancelled("stale_before_open");
     const validateResults = new Map();
     let offerLoaded = false;
     const awaitEligibleOffer = async () => {
@@ -490,9 +497,11 @@ class TaskStatusCyclerTookCaptureMixin {
       return { ok: true, ...validation };
     };
 
+    const taskLine = tookLogicalLines(taskText)[eligibility.source_line - 1];
     const provisional = input.provisional || {
       task: {
-        title: String(input.title || eligibility.title || "Completed task"),
+        title: String(input.title || eligibility.title ||
+          cleanDescription(successorBodyAfterStatusBox(taskLine), "#task", identity.blockId) || "Completed task"),
         name: String(eligibility.effective_type || eligibility.name || ""),
         clock: eligibility.clock && eligibility.clock.off_clock ? "off" : "on",
         hue: input.hue || null,
@@ -516,7 +525,7 @@ class TaskStatusCyclerTookCaptureMixin {
     if (!chosen || chosen.cancel === true || chosen.answer === undefined || chosen.answer === null) return cancelled("user_cancelled");
 
     const offer = await awaitEligibleOffer();
-    if (!offer.ok) return bypass("offer_ineligible");
+    if (!offer.ok) return cancelled("offer_ineligible");
     if (!(await stillCurrent())) return cancelled("stale_after_open");
     // A digit typed while the provisional card is waiting is accepted without
     // another press only when Bob says it is clean. Dirty, missing, or refused
@@ -540,7 +549,7 @@ class TaskStatusCyclerTookCaptureMixin {
     let validation = validateResults.get(answer) || null;
     if (!validation) {
       const checked = await validateRaw(answer);
-      if (!checked || checked.ok !== true) return bypass("answer_refused");
+      if (!checked || checked.ok !== true) return cancelled("answer_refused");
       validation = checked;
     }
     if (!(await stillCurrent())) return cancelled("stale_before_handoff");
@@ -552,6 +561,10 @@ class TaskStatusCyclerTookCaptureMixin {
       manual: validation.manual,
       offer: offer.found.past,
       identity: eligibility.identity || eligibilityIdentity,
+      resolver: input.resolver,
+      settings: input.settings,
+      bulletLine: eligibility.bullet_range[0],
+      bulletText: tookLogicalLines(dayText)[eligibility.bullet_range[0]],
       day: snapshot.day,
       dayPath: snapshot.path,
       taskPath,

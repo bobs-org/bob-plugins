@@ -1,6 +1,75 @@
 // Task Link Ctrl+Enter lives here so 160 stays under the 1000-line cap.
 class TaskStatusCyclerCompletionLinksMixin {
+  handleCtrlEnterTaskLinkCommand(checking, editor, view) {
+    const path = (view.file || this.app.workspace?.getActiveFile?.())?.path;
+    if (!this.getActiveLineTaskBlockLinkTarget(editor, path)) return false;
+    if (!checking) this.dispatchCtrlEnterAfterReq(view);
+    return true;
+  }
+
   async handleActiveTaskBlockLinkOpenDone(editor, activeFile, options = {}) {
+    // A repeated press must never signal "unresolved" to the Pomodoro caller.
+    if (!this.beginCtrlEnterTaskGesture()) return { resolved: true, changed: false };
+    const gesture = {
+      ...options,
+      successorNoticeBox: options.successorNoticeBox || {},
+      successorJumpBox: options.successorJumpBox || {},
+      ...(options.reviewOrigin ? {
+        successorNoticeTarget: "return",
+        successorJumpTarget: "return",
+      } : {}),
+    };
+    try {
+      let result;
+      try {
+        result = await this.toggleSelectedTaskLink(editor, activeFile, gesture);
+      } catch (_error) {
+        // A failed write or prompt cannot delegate to the owning Pomodoro.
+        result = { resolved: true, changed: false };
+      }
+      await this.finishCtrlEnterTaskGesture(
+        { editor, activeFile, walk: options.walk, reviewOrigin: options.reviewOrigin },
+        gesture, gesture.rootClosed === true,
+      );
+      return result;
+    } finally {
+      this.endCtrlEnterTaskGesture();
+    }
+  }
+
+  async prepareSelectedTaskLinkTook(candidate, target, context, targetContext, options) {
+    if (isRecurringTaskLine(target.taskStatus.lineText) ||
+      this.cyclerBankTransclusionIsBank(target) ||
+      this.cyclerReqTargetIsReq(target.sourceText, target.line)) return true;
+    const path = target.file.path;
+    const { editor, activePath } = context;
+    const result = await this.openTookCaptureBeforeClose({
+      identity: { path, block_id: target.blockId },
+      taskPath: path,
+      originPath: activePath,
+      editor,
+      view: options.view,
+      selectedLink: candidate,
+      settings: cyclerTookTaskSettings(this.app),
+      resolver: cyclerTookMetadataResolver(this.app),
+      isCurrent: async () => {
+        const file = this.resolveTranscludedTargetFile(candidate, activePath);
+        if (!file || file.path !== path) return false;
+        const views = cyclerTookCaptureViews(this.app, { taskPath: path, view: options.view });
+        if (!views.ok) return false;
+        const live = views.byPath.get(cyclerTookCaptureNormalizePath(path));
+        if (targetContext !== context && !live?.some(({ editor }) => editor === targetContext.editor)) return false;
+        if (targetContext === context && path !== activePath && live?.length) return false;
+        const text = await this.readTranscludedTargetSourceText(file, targetContext);
+        return text === target.sourceText;
+      },
+    });
+    if (result?.status === "cancelled") return false;
+    if (result?.status === "accepted") options.tookChoice = result;
+    return true;
+  }
+
+  async toggleSelectedTaskLink(editor, activeFile, options) {
     const activePath = activeFile && activeFile.path;
     const candidate = this.getActiveLineTaskBlockLinkTarget(editor, activePath);
     if (!candidate) {
@@ -14,40 +83,36 @@ class TaskStatusCyclerCompletionLinksMixin {
     // under the cursor (Rule 8).
     const onDependencyLine = isTaskLinkGestureLine(candidate.activeLineText);
 
+    const originDay = getDailyNoteDateFromPath(activePath);
     const context = {
       editor,
       activePath,
       originPath: activePath,
+      ctrlEnterLink: !originDay || originDay === readTookTodaySnapshot(this.tookCaptureApi())?.day,
     };
-    let resolvedTarget = null;
-    try {
-      resolvedTarget = await this.resolveTranscludedBlockTarget(
-        candidate,
-        context,
-        { taskStatusPredicate: isOpenDoneTaskStatus },
-      );
-    } catch (error) {
-      resolvedTarget = null;
+    // Resolve from the agreed live target when open in another pane.
+    // Saving an old buffer after a vault-only close could undo the close.
+    let targetContext = context;
+    if (context.ctrlEnterLink && this.tookCaptureApi() && candidate.pathPart) {
+      const target = this.resolveTranscludedTargetFile(candidate, activePath);
+      if (target && target.path !== activePath) {
+        const views = cyclerTookCaptureViews(this.app, { taskPath: target.path });
+        const entries = views.ok && views.byPath.get(cyclerTookCaptureNormalizePath(target.path));
+        if (entries?.length) {
+          targetContext = { ...context, activePath: target.path, editor: entries[0].editor };
+        }
+      }
     }
-    if (!resolvedTarget || !resolvedTarget.file) {
-      // A Task Link to a Cancelled task consumes the key with a notice: it
-      // must never fall back to completing the owning Pomodoro. Links that
-      // resolve to no task at all keep their current fallback.
-      let cancelledTarget = null;
-      try {
-        cancelledTarget = await this.resolveTranscludedBlockTarget(
-          candidate,
-          context,
-          { taskStatusPredicate: isCancelledTaskStatus },
-        );
-      } catch (error) {
-        cancelledTarget = null;
-      }
-      if (cancelledTarget && cancelledTarget.file) {
-        new Notice("Task is cancelled; reopen it with ⌥] first");
-        return { resolved: true, changed: false };
-      }
-      return { resolved: false, changed: false };
+    // Resolve once. Plain links to Blocked or non-task blocks retain
+    // the existing Pomodoro fallback. Cancelled tasks consume the key.
+    const resolvedTarget = await this.resolveTranscludedBlockTarget(
+      candidate, targetContext,
+      { taskStatusPredicate: (status) => isOpenDoneTaskStatus(status) || isCancelledTaskStatus(status) },
+    );
+    if (!resolvedTarget?.file) return { resolved: false, changed: false };
+    if (isCancelledTaskStatus(resolvedTarget.taskStatus)) {
+      new Notice("Task is cancelled; reopen it with ⌥] first");
+      return { resolved: true, changed: false };
     }
 
     // A live plain link under a closed Pomodoro whose target is already Done
@@ -75,7 +140,7 @@ class TaskStatusCyclerCompletionLinksMixin {
     if (isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
       const reopenResult = await this.reopenResolvedTranscludedTaskTarget(
         resolvedTarget,
-        context,
+        targetContext,
       );
       if (reopenResult.changed && !onDependencyLine) {
         try {
@@ -109,75 +174,52 @@ class TaskStatusCyclerCompletionLinksMixin {
     const pomodoroTransclusion = candidate.embedded && !onDependencyLine
       ? this.getActivePomodoroTranscludedTaskLineTarget(editor, activePath)
       : null;
-    if (pomodoroTransclusion) {
-      try {
-        const mail = await this.confirmCyclerMailCloseForResolvedTree(resolvedTarget, context);
-        if (!mail || mail.confirmed !== true) {
-          return { resolved: true, changed: false };
-        }
-        const result = await this.completeResolvedTranscludedTaskTargetTree(
-          resolvedTarget,
-          context,
-          new Set(),
-        );
-        const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
-          ...context,
-          reqCloseOwners: result.reqCloseOwners || [],
-        }, options);
-        const rootKey = `${resolvedTarget.file.path}#^${resolvedTarget.blockId}`;
-        const rootClosed = Array.isArray(result.closed) && result.closed.some(
-          (identity) =>
-            identity &&
-            `${identity.path}#^${identity.blockId}` === rootKey,
-        );
-        if (rootClosed && !candidate.snoozedRow) {
-          try {
-            await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
-          } catch (error) {
-            // Best effort: the close already landed; a missed strike is cosmetic.
-          }
-        }
-        await landTaskLinkCloseJump(this, order, context);
-        return taskLinkCloseJumpResult(order, result.changed);
-      } catch (error) {
-        // Once the eligible root resolved, a partial recursive close remains a
-        // handled best-effort action.
-        return { resolved: true, changed: false };
-      }
+    const mail = pomodoroTransclusion
+      ? await this.confirmCyclerMailCloseForResolvedTree(resolvedTarget, targetContext)
+      : await this.confirmCyclerMailCloseForResolvedClose(resolvedTarget, targetContext, "x");
+    if (!mail || mail.confirmed !== true ||
+      !(await this.prepareSelectedTaskLinkTook(candidate, resolvedTarget, context, targetContext, options))) {
+      return { resolved: true, changed: false };
     }
 
-    const closing = isTranscludedCompletionClosableStatus(
-      resolvedTarget.taskStatus,
+    const identity = this.reqCloseIdentityForResolvedTarget(resolvedTarget);
+    let result;
+    if (pomodoroTransclusion) {
+      result = await this.completeResolvedTranscludedTaskTargetTree(
+        resolvedTarget, targetContext, new Set(),
+      );
+    } else {
+      const reqCloseOwners = this.captureReqCloseOwnersForResolvedTarget(resolvedTarget, targetContext);
+      const wrote = await this.replaceResolvedTranscludedTaskLine(
+        resolvedTarget, targetContext, options.tookChoice ? "x" : null,
+      );
+      if (!wrote) return { resolved: true, changed: false };
+      result = { changed: true, closed: [identity], reqCloseOwners };
+    }
+
+    // Children can succeed even when the explicit root refused its write.
+    // They still get ordinary recovery and retirement, never a Took record.
+    options.rootClosed = result.closed.some((item) =>
+      item && item.path === resolvedTarget.file.path && item.blockId === resolvedTarget.blockId,
     );
-    if (closing) {
-      const mail = await this.confirmCyclerMailCloseForResolvedClose(resolvedTarget, context, "x");
-      if (!mail || mail.confirmed !== true) {
-        return { resolved: true, changed: false };
+    const choice = options.rootClosed && options.tookChoice;
+    const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
+      ...context,
+      reqCloseOwners: result.reqCloseOwners || [],
+      ...(choice ? { tookDayPath: choice.dayPath, tookRetirementIdentity: identity } : {}),
+    }, options);
+    options.linkOrder = order;
+    if (order.finalized?.successorNotice) options.successorNoticeBox.text = order.finalized.successorNotice;
+    if (order.finalized?.successors?.resolved) options.successorNoticeBox.excludeRefs = order.finalized.successors.resolved;
+
+    const handedBullet = choice && choice.dayPath === activePath && choice.bulletLine === candidate.activeLine;
+    if (options.rootClosed && !handedBullet && !onDependencyLine && !candidate.snoozedRow) {
+      try {
+        await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
+      } catch (_error) {
+        // Best effort: the close already landed; a missed strike is cosmetic.
       }
     }
-    const reqCloseOwners = closing
-      ? this.captureReqCloseOwnersForResolvedTarget(resolvedTarget, context)
-      : [];
-    const wrote = await this.replaceResolvedTranscludedTaskLine(
-      resolvedTarget,
-      context,
-    );
-    if (wrote && closing) {
-      const identity = this.reqCloseIdentityForResolvedTarget(resolvedTarget);
-      const order = await finalizeTaskLinkCloseForJump(this, [identity], {
-        ...context,
-        reqCloseOwners,
-      }, options);
-      if (!onDependencyLine && !candidate.snoozedRow) {
-        try {
-          await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
-        } catch (error) {
-          // Best effort: the close already landed; a missed strike is cosmetic.
-        }
-      }
-      await landTaskLinkCloseJump(this, order, context);
-      return taskLinkCloseJumpResult(order, wrote);
-    }
-    return { resolved: true, changed: !!wrote };
+    return taskLinkCloseJumpResult(order, result.changed);
   }
 }

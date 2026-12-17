@@ -257,6 +257,7 @@ class TookCardModal extends tookCardModalBase() {
     const current = option && option.answer ? option.answer : this.offer && this.offer.default ? this.offer.default.answer : "";
     const wrap = this.rawHost.createDiv({ cls: "bob-took-raw" });
     wrap.createSpan({ cls: "bob-took-raw-label", text: "x=" });
+    // bob-text: literal Took duration token
     this.rawInput = wrap.createEl("input", {
       cls: "bob-took-raw-input",
       attr: { type: "text", "aria-label": "Raw Took answer token", autocomplete: "off", spellcheck: "false" },

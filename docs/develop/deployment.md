@@ -186,6 +186,22 @@ The check launches an owned scratch vault and profile, installs all repo
 plugins, and never opens the live vault. Review the report's per-case verdicts
 and screenshots; a skipped pop-out case remains explicitly skipped.
 
+### Same-note Task Split check
+
+Same-note Task Split used to roll back on LF notes that end with a newline.
+Confirm it in real Obsidian after a related nav-hotkeys change:
+
+```bash
+xvfb-run -a node scripts/obsidian-task-split-e2e.cjs \
+  -e /snap/bin/obsidian \
+  -r /tmp/bob-task-split-e2e.json
+```
+
+The check launches an owned scratch vault and profile, never opens the live
+vault, and drives `split-bullets-into-tasks` through CDP.
+`node scripts/obsidian-task-split-e2e.cjs --self-test` is an offline check
+only, never an Obsidian pass.
+
 ## Distribution scope
 
 This monorepo is a development source and vault sync target, not a package

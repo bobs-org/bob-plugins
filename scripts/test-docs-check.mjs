@@ -53,9 +53,14 @@ function stubJust(bin, logDir, { exitCode = 0 } = {}) {
       `printf '%s\\n' "\${BOB_DOCS_BOB_PLUGINS_DIR-}" > ${JSON.stringify(path.join(logDir, "plugins_dir"))}`,
       `printf '%s\\n' "$*" > ${JSON.stringify(path.join(logDir, "args"))}`,
       `printf '%s\\n' "\${CARGO_TARGET_DIR-}" > ${JSON.stringify(path.join(logDir, "cargo_target_dir"))}`,
+      `printf '%s\\n' "\${CARGO_BUILD_BUILD_DIR-}" > ${JSON.stringify(path.join(logDir, "cargo_build_build_dir"))}`,
       'if [[ -n "${CARGO_TARGET_DIR-}" ]]; then',
       '  mkdir -p "$CARGO_TARGET_DIR"',
       '  printf ok > "$CARGO_TARGET_DIR/just-probe"',
+      "fi",
+      'if [[ -n "${CARGO_BUILD_BUILD_DIR-}" ]]; then',
+      '  mkdir -p "$CARGO_BUILD_BUILD_DIR"',
+      '  printf ok > "$CARGO_BUILD_BUILD_DIR/build-probe"',
       "fi",
       `exit ${exitCode}`,
       "",
@@ -334,7 +339,9 @@ test("cache clone build ignores the caller's CARGO_TARGET_DIR", () => {
   stubJust(bin, logDir);
   stubGit(bin, logDir);
   const sentinel = path.join(root, "caller-target");
+  const sentinelBuild = path.join(root, "caller-build");
   fs.mkdirSync(sentinel, { recursive: true });
+  fs.mkdirSync(sentinelBuild, { recursive: true });
 
   const result = runScript(pluginRoot, {
     bin,
@@ -342,15 +349,20 @@ test("cache clone build ignores the caller's CARGO_TARGET_DIR", () => {
       HOME: root,
       XDG_CACHE_HOME: path.join(root, "cache home"),
       CARGO_TARGET_DIR: sentinel,
+      CARGO_BUILD_BUILD_DIR: sentinelBuild,
     },
   });
 
   assert.equal(result.status, 0, result.stderr);
   const expectedTarget = path.join(root, "cache home", "bob-plugins-docs", "target");
   assert.equal(fs.readFileSync(path.join(logDir, "cargo_target_dir"), "utf8").trim(), expectedTarget);
+  assert.equal(fs.readFileSync(path.join(logDir, "cargo_build_build_dir"), "utf8").trim(), expectedTarget);
   assert.equal(fs.readFileSync(path.join(expectedTarget, "just-probe"), "utf8"), "ok");
+  assert.equal(fs.readFileSync(path.join(expectedTarget, "build-probe"), "utf8"), "ok");
   assert.equal(fs.existsSync(path.join(sentinel, "just-probe")), false);
+  assert.equal(fs.existsSync(path.join(sentinelBuild, "build-probe")), false);
   assert.deepEqual(fs.readdirSync(sentinel), []);
+  assert.deepEqual(fs.readdirSync(sentinelBuild), []);
 });
 
 test("user-owned checkouts keep the caller's CARGO_TARGET_DIR", () => {
@@ -362,6 +374,7 @@ test("user-owned checkouts keep the caller's CARGO_TARGET_DIR", () => {
   const bin = makeDir(root, "bin");
   stubJust(bin, logDir);
   const callerTarget = makeDir(root, "caller-target");
+  const callerBuild = makeDir(root, "caller-build");
 
   const result = runScript(pluginRoot, {
     bin,
@@ -370,11 +383,13 @@ test("user-owned checkouts keep the caller's CARGO_TARGET_DIR", () => {
       HOME: root,
       XDG_CACHE_HOME: path.join(root, "unused-cache"),
       CARGO_TARGET_DIR: callerTarget,
+      CARGO_BUILD_BUILD_DIR: callerBuild,
     },
   });
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(logDir, "cargo_target_dir"), "utf8").trim(), callerTarget);
+  assert.equal(fs.readFileSync(path.join(logDir, "cargo_build_build_dir"), "utf8").trim(), callerBuild);
 });
 
 test("concurrent cache runs serialize and both succeed", async () => {

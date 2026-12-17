@@ -19,9 +19,9 @@ bob-cli resolution order:
 
 User-owned checkouts ($BOB_CLI_DIR and the sibling) are never fetched or reset.
 just docs-check runs with BOB_DOCS_BOB_PLUGINS_DIR set to this repository.
-The managed cache clone builds with CARGO_TARGET_DIR under the cache root and
-holds a lock under the cache root across refresh and build, so concurrent runs
-serialize instead of racing on one target/docs tree.
+The managed cache clone builds with CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR
+under the cache root and holds a lock under the cache root across refresh and
+build, so concurrent runs serialize instead of racing on one target/docs tree.
 EOF
 }
 
@@ -152,6 +152,7 @@ run_just_in_cache() {
     CDPATH= cd -- "$cache_cli"
     export BOB_DOCS_BOB_PLUGINS_DIR="$plugin_root"
     export CARGO_TARGET_DIR="$cache_target"
+    export CARGO_BUILD_BUILD_DIR="$cache_target"
     mkdir -p "$CARGO_TARGET_DIR"
     just docs-check
   )

@@ -646,11 +646,13 @@ test("Vim Ctrl+Enter dispatches task transitions and restores a reopened identit
     }
 
     actions.get("taskStatusCyclerToggleTaskOpenDone")({});
+    await flushAsyncActions();
     lineText = "- [*] #task Preserve the existing Next behavior";
     actions.get("taskStatusCyclerToggleTaskOpenDone")({});
+    await flushAsyncActions();
     lineText = "- [x] #task Reopen through the Tasks command ^reopen";
     actions.get("taskStatusCyclerToggleTaskOpenDone")({});
-    await Promise.resolve();
+    await flushAsyncActions();
     assert.deepEqual(executedCommands, [
       doneCommand,
       doneCommand,
@@ -1681,4 +1683,176 @@ test("Ctrl+Enter on a Task Link still refuses a Blocked target", async () => {
 
   assert.equal(editor.getValue(), daily);
   assert.equal(harness.getSource("Tasks.md"), "- [?] #task Blocked ^blocked");
+});
+
+test("the explicit Ctrl+Enter row lifecycle asks after Mail and waits for Took, walk, and Gap Note ordering", async () => {
+  const source = "- [ ] #task Close [[Mail#^mail]] ^close";
+  const harness = createInMemoryObsidianApp({
+    "Tasks.md": source,
+    "Mail.md": "---\ntype: mail\n---\n",
+  });
+  const editor = createTextEditor(source, { line: 0, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  const { file, view } = attachActiveMarkdownView(plugin, harness, editor, "Tasks.md");
+  const order = [];
+  harness.app.metadataCache = {
+    getFirstLinkpathDest: (path) => path === "Mail" ? { path: "Mail.md" } : null,
+    getFileCache: () => ({ frontmatter: { type: "[[mail]]" } }),
+  };
+  harness.app.plugins.plugins["bob-navigation-hotkeys"] = {
+    api: {
+      version: 3,
+      mailCloseGuard: {
+        version: 1,
+        confirm: async () => { order.push("mail"); return { confirmed: true, token: "mail-ok" }; },
+      },
+    },
+  };
+  plugin.cyclerBankInfoAtCursor = () => null;
+  plugin.getActiveLineTranscludedTaskTarget = () => null;
+  plugin.openTookCaptureBeforeClose = async (input) => {
+    assert.deepEqual(input.identity, { path: "Tasks.md", block_id: "close" });
+    order.push("took-open");
+    return {
+      status: "accepted", answer: "1", window: "14:50–14:55",
+      optionWindow: "1450-1455", identity: input.identity,
+      day: "2026-12-17", dayPath: "2026/20261217.md", taskPath: "Tasks.md",
+      executable: { path: "/bin/bob", identity: "bob-1" }, vaultPath: "/vault",
+    };
+  };
+  plugin.toggleActiveCheckboxOpenDone = () => { order.push("write"); return true; };
+  plugin.closeSettleSnapshotForTaskStatus = () => null;
+  plugin.closeOrReopenTranscludedTaskLine = async () => null;
+  plugin.finalizeClosedTasks = async (_identities, context) => {
+    order.push("successors");
+    assert.deepEqual(context.tookRetirementIdentity, { path: "Tasks.md", blockId: "close" });
+    assert.equal(context.successorNoticeTarget, "return");
+    context.successorNoticeBox.text = "Successor picked";
+    context.successorNoticeBox.excludeRefs = ["Tasks.md#^next"];
+    context.successorJumpBox.jump = { path: "Next.md", blockId: "next" };
+    return { successorNotice: "Successor picked" };
+  };
+  plugin.settleTookCaptureAfterClose = async () => {
+    order.push("took-settle");
+    return { status: "recorded", window: "14:50–14:55", gap_note: { offer: { pin: "1450" } } };
+  };
+  plugin.presentTookCaptureResult = () => order.push("receipt");
+  plugin.landSuccessorJump = async () => { order.push("jump"); };
+  plugin.openCtrlEnterGapNoteOffer = async (offer) => { assert.deepEqual(offer, { pin: "1450" }); order.push("gap"); };
+  plugin.referenceMutationQueue = Promise.resolve();
+  const walkOrigin = { id: 1 };
+  const walk = {
+    continue: async (origin, outcome) => {
+      assert.equal(origin, walkOrigin);
+      assert.deepEqual(outcome, {
+        kind: "complete",
+        notice: "Successor picked\nTook 14:50–14:55 recorded",
+        follow: { path: "Next.md", blockId: "next" },
+        excludeRefs: ["Tasks.md#^next"],
+      });
+      order.push("walk-start");
+      await Promise.resolve();
+      order.push("walk-done");
+    },
+  };
+
+  const wrote = await plugin.runCtrlEnterTaskRowGesture({
+    editor, activeFile: file, view, taskStatus: plugin.getActiveTaskStatus(editor),
+    walk, reviewOrigin: walkOrigin,
+  });
+
+  assert.equal(wrote, true);
+  assert.deepEqual(order, ["mail", "took-open", "write", "successors", "took-settle", "receipt", "walk-start", "walk-done", "gap"]);
+  assert.equal(plugin.ctrlEnterGestureBusy, false);
+});
+
+test("a cancelled Took card consumes the Ctrl+Enter close without writing", async () => {
+  const source = "- [ ] #task Leave open ^task";
+  const harness = createInMemoryObsidianApp({ "Tasks.md": source });
+  const editor = createTextEditor(source, { line: 0, ch: 4 });
+  const plugin = new TaskStatusCyclerPlugin();
+  const { file, view } = attachActiveMarkdownView(plugin, harness, editor, "Tasks.md");
+  plugin.cyclerBankInfoAtCursor = () => null;
+  plugin.getActiveLineTranscludedTaskTarget = () => null;
+  plugin.openTookCaptureBeforeClose = async () => ({ status: "cancelled", reason: "user_cancelled" });
+  let writes = 0;
+  plugin.toggleActiveCheckboxOpenDone = () => { writes += 1; return true; };
+  const origin = { id: 2 };
+  const continued = [];
+  const walk = { continue: async (_origin, outcome) => continued.push(outcome) };
+  await plugin.runCtrlEnterTaskRowGesture({
+    editor, activeFile: file, view, taskStatus: plugin.getActiveTaskStatus(editor),
+    walk, reviewOrigin: origin,
+  });
+  assert.equal(writes, 0);
+  assert.deepEqual(continued, [null]);
+  assert.equal(plugin.ctrlEnterGestureBusy, false);
+});
+
+test("the command check stays synchronous and only the command run captures the walk once", () => {
+  const plugin = new TaskStatusCyclerPlugin();
+  const editor = createTextEditor("- [ ] #task Close ^task", { line: 0, ch: 4 });
+  const view = Object.assign(new MarkdownView(), { editor, file: { path: "Tasks.md" } });
+  const status = plugin.getActiveTaskStatus(editor);
+  let captures = 0;
+  let starts = 0;
+  plugin.cyclerReqGuardRefuse = () => false;
+  plugin.getActiveTaskStatus = () => status;
+  plugin.claimReviewWalkCtrlEnter = () => false;
+  plugin.getReviewWalkApi = () => ({ capture: () => { captures += 1; return { id: 3 }; } });
+  plugin.runCtrlEnterTaskRowGesture = (input) => { starts += 1; assert.equal(input.walkCaptured, true); return Promise.resolve(true); };
+  assert.equal(plugin.handleToggleOpenDoneAfterBank(true, editor, view), true);
+  assert.equal(captures, 0);
+  assert.equal(starts, 0);
+  assert.equal(plugin.handleToggleOpenDoneAfterBank(false, editor, view), true);
+  assert.equal(captures, 1);
+  assert.equal(starts, 1);
+});
+
+test("Took retirement removes only the handed path and block identity", () => {
+  const plugin = new TaskStatusCyclerPlugin();
+  const identities = [
+    { path: "Tasks.md", blockId: "took" },
+    { path: "Tasks.md", blockId: "other" },
+    { path: "Other.md", blockId: "took" },
+  ];
+  assert.deepEqual(
+    plugin.closedTaskRetirementIdentities(identities, {
+      tookRetirementIdentity: { path: "Tasks.md", blockId: "took" },
+    }),
+    identities.slice(1),
+  );
+});
+
+test("a busy Ctrl+Enter gesture swallows repeats and both key-up events", () => {
+  const originalWindow = global.window;
+  const handlers = {};
+  global.window = {
+    addEventListener: (type, listener) => { handlers[type] = listener; },
+    removeEventListener: () => {},
+  };
+  const plugin = new TaskStatusCyclerPlugin();
+  const stopped = [];
+  const event = (type, key, ctrlKey = true) => ({
+    type, key, ctrlKey,
+    preventDefault: () => stopped.push(`${type}:${key}:prevent`),
+    stopPropagation: () => stopped.push(`${type}:${key}:stop`),
+    stopImmediatePropagation: () => stopped.push(`${type}:${key}:immediate`),
+  });
+  try {
+    plugin.registerCtrlEnterGestureGuard();
+    handlers.keydown(event("keydown", "Enter"));
+    assert.equal(plugin.beginCtrlEnterTaskGesture(), true);
+    assert.equal(plugin.beginCtrlEnterTaskGesture(), false);
+    handlers.keydown(event("keydown", "Enter"));
+    handlers.keyup(event("keyup", "Enter"));
+    handlers.keyup(event("keyup", "Control", false));
+    assert.equal(stopped.filter((entry) => entry.endsWith(":prevent")).length, 3);
+    plugin.endCtrlEnterTaskGesture();
+    assert.equal(plugin.ctrlEnterGestureBusy, false);
+    assert.equal(plugin.ctrlEnterGesturePendingKeyup, false);
+  } finally {
+    if (originalWindow === undefined) delete global.window;
+    else global.window = originalWindow;
+  }
 });

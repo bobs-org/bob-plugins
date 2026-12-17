@@ -168,7 +168,7 @@ class TaskStatusCyclerReferencesMixin {
         snoozed = { removedCount: 0 };
       }
       const retirement = await this.retireClosedTaskReferencesNow(
-        normalizeTaskReferenceIdentities(closed),
+        this.closedTaskRetirementIdentities(closed, context),
         context || {},
       );
       let successorNotice = null;

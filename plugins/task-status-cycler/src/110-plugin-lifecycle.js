@@ -81,6 +81,7 @@ class TaskStatusCyclerPlugin extends Plugin {
     this.registerPomodoroBulletToggleInputListeners();
     this.registerCountedTaskCycleInputListeners();
     this.registerCyclerMailCloseClickGuard();
+    this.registerCtrlEnterGestureGuard();
 
     this.addCommand({
       id: "toggle-task-open-done",

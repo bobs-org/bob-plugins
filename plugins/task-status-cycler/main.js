@@ -22819,6 +22819,7 @@ class TaskStatusCyclerPlugin extends Plugin {
     this.registerPomodoroBulletToggleInputListeners();
     this.registerCountedTaskCycleInputListeners();
     this.registerCyclerMailCloseClickGuard();
+    this.registerCtrlEnterGestureGuard();
 
     this.addCommand({
       id: "toggle-task-open-done",
@@ -24107,7 +24108,7 @@ class TaskStatusCyclerReferencesMixin {
         snoozed = { removedCount: 0 };
       }
       const retirement = await this.retireClosedTaskReferencesNow(
-        normalizeTaskReferenceIdentities(closed),
+        this.closedTaskRetirementIdentities(closed, context),
         context || {},
       );
       let successorNotice = null;
@@ -29792,56 +29793,16 @@ class TaskStatusCyclerVimMixin {
     }
 
     if (isCtrlEnterRootCloseStatus(taskStatus)) {
-      if (reviewOrigin) {
-        // `closing` is read before the write; the chained toggle already
-        // awaits transclusion propagation and finalizeClosedTasks, so the
-        // walk continues only after both ran. A rejected toggle settles
-        // with null so the gesture lock is always released. The successor
-        // text composes into `outcome.notice` after the Done line and no
-        // card is shown, keeping the gesture's single walk toast.
-        const closing = isCtrlEnterRootClosingStatus(taskStatus);
-        const successorNoticeBox = {};
-        const successorJumpBox = {};
-        void this.toggleActiveCheckboxOpenDoneAndPropagate(
-          view.editor,
-          activeFile,
-          taskStatus,
-          {
-            successorNoticeTarget: "return",
-            successorNoticeBox,
-            successorJumpTarget: "return",
-            successorJumpBox,
-            openingKeys: ["Control", "Enter"],
-            blockedRoot: true,
-          },
-        ).then(
-          (wrote) =>
-            settleReviewOrigin(
-              wrote === true && closing
-                ? {
-                  kind: "complete",
-                  ...(successorNoticeBox.text
-                    ? { notice: successorNoticeBox.text }
-                    : {}),
-                  ...(successorJumpBox.jump
-                    ? { follow: successorJumpBox.jump }
-                    : {}),
-                  ...(Array.isArray(successorNoticeBox.excludeRefs) && successorNoticeBox.excludeRefs.length > 0
-                    ? { excludeRefs: successorNoticeBox.excludeRefs }
-                    : {}),
-                }
-                : null,
-            ),
-          () => settleReviewOrigin(null),
-        );
-        return;
-      }
-      void this.toggleActiveCheckboxOpenDoneAndPropagate(
-        view.editor,
+      void this.runCtrlEnterTaskRowGesture({
+        editor: view.editor,
         activeFile,
+        view,
         taskStatus,
-        { openingKeys: ["Control", "Enter"], blockedRoot: true },
-      ).catch(() => false);
+        walk,
+        reviewOrigin,
+        walkCaptured: true,
+        settleReviewOrigin,
+      }).catch(() => false);
       return;
     }
 
@@ -33364,12 +33325,7 @@ class TaskStatusCyclerCompletionMixin {
     }
 
     const activeFile = view.file || this.app.workspace.getActiveFile();
-    void this.toggleActiveCheckboxOpenDoneAndPropagate(
-      editor,
-      activeFile,
-      taskStatus,
-      { openingKeys: ["Control", "Enter"], blockedRoot: true },
-    ).catch(() => false);
+    this.startCtrlEnterTaskGestureFromCommand(editor, view, activeFile, taskStatus);
     return true;
   }
 
@@ -33746,6 +33702,8 @@ class TaskStatusCyclerCompletionMixin {
       }
     }
 
+    if (!(await this.prepareCtrlEnterTookClose(editor, activeFile, taskStatus, transclusionCandidate, options, closing))) return false;
+
     const propagateSettleIdentity = closing
       ? this.closeSettleSnapshotForTaskStatus(taskStatus)
       : null;
@@ -33788,6 +33746,7 @@ class TaskStatusCyclerCompletionMixin {
           context.successorJumpBox = options.successorJumpBox;
         }
       }
+      this.addTookFinalizationContext(context, options, localIdentity, closing);
       if (closing) {
         const finalized = await this.finalizeClosedTasks(identities, context);
         if (
@@ -33805,6 +33764,9 @@ class TaskStatusCyclerCompletionMixin {
           options.successorNoticeBox.text = String(finalized.successorNotice);
         }
       } else {
+        if (options && options.ctrlEnterGesture === true && localIdentity) {
+          await this.takeBackCtrlEnterTookReceipt(localIdentity, activePath);
+        }
         await this.restoreReopenedTaskReferences(identities, context);
         // `cycler_polish`: `[x]` → open on the task line takes back this
         // pass's untouched successor links the same day.
@@ -34172,7 +34134,6 @@ class TaskStatusCyclerCompletionMixin {
       return false;
     }
   }
-
 }
 // ---- src/160a-plugin-moved-notice.js ----
 function taskMovedDisplayName(lineText, fallbackId) {
@@ -35841,10 +35802,45 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     const pathKey = cyclerTookCaptureNormalizePath(receipt.dayPath);
     const entries = views.byPath.get(pathKey) || [];
     const currentText = await this.tookCaptureReadFile(receipt.dayPath);
-    if (typeof currentText !== "string" || entries.some((entry) => entry.text !== currentText || entry.editor.getValue() !== currentText)) return stays("edited-since");
+    if (typeof currentText !== "string") return stays("edited-since");
+    const sameNote = cyclerTookCaptureNormalizePath(receipt.taskPath) === pathKey;
+    const liveTexts = entries.map((entry) => {
+      try { return String(entry.editor.getValue()); } catch (_error) { return null; }
+    });
+    const divergent = entries.some((entry, index) => entry.text !== currentText || liveTexts[index] !== currentText);
+    if (divergent) {
+      // The active daily note can also hold the task. Its Ctrl+Enter reopen
+      // is an expected one-line edit that may still be unsaved. Preserve that
+      // live reopen while removing only the untouched Took ledger change.
+      const liveText = liveTexts[0];
+      if (
+        !sameNote || currentText !== receipt.after || liveTexts.some((text) => text !== liveText)
+      ) return stays("edited-since");
+      const sameNoteRestore = cyclerTookCaptureRestoreAfterSameNoteReopen(receipt, liveText);
+      if (typeof sameNoteRestore !== "string") return stays("edited-since");
+      const latest = readTookTodaySnapshot(api);
+      if (!latest || latest.day !== receipt.day || latest.path !== receipt.dayPath) return stays("day-changed");
+      if (await this.tookCaptureReadFile(receipt.dayPath) !== currentText ||
+        entries.some((entry, index) => entry.editor.getValue() !== liveTexts[index])) return stays("edited-since");
+      const writtenSameNote = await this.writeTookCaptureFileGuarded(receipt.dayPath, currentText, sameNoteRestore);
+      if (!writtenSameNote.ok) return stays(writtenSameNote.reason || "write-failed");
+      for (let index = 0; index < entries.length; index += 1) {
+        try {
+          if (entries[index].editor.getValue() === liveTexts[index] && typeof entries[index].editor.setValue === "function") {
+            entries[index].editor.setValue(sameNoteRestore);
+          }
+        } catch (_error) {}
+      }
+      return {
+        status: "restored",
+        answer: receipt.answer,
+        window: receipt.answer === "0" ? null : receipt.window,
+        message: receipt.answer === "0" ? "The consumed task link was restored." : `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`,
+      };
+    }
     let restored = null;
     if (currentText === receipt.after) restored = receipt.before;
-    else if (cyclerTookCaptureNormalizePath(receipt.taskPath) === pathKey) {
+    else if (sameNote) {
       restored = cyclerTookCaptureRestoreAfterSameNoteReopen(receipt, currentText);
     }
     if (typeof restored !== "string") return stays("edited-since");
@@ -35861,6 +35857,338 @@ class TaskStatusCyclerTookCaptureSettleMixin {
       window: receipt.answer === "0" ? null : receipt.window,
       message: receipt.answer === "0" ? "The consumed task link was restored." : `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`,
     };
+  }
+}
+// ---- src/164b-plugin-completion-took-lifecycle.js ----
+// The Ctrl+Enter task row owns one close/reopen lifecycle across Vim and the
+// editor command. The Took prompt runs inside the established close pipeline
+// after the Mail guard; this coordinator settles Bob and navigation afterward.
+
+function cyclerTookMetadataResolver(app) {
+  const metadata = app && app.metadataCache;
+  return {
+    resolve(sourcePath, linkPath) {
+      try {
+        const file = metadata && typeof metadata.getFirstLinkpathDest === "function"
+          ? metadata.getFirstLinkpathDest(String(linkPath || ""), String(sourcePath || ""))
+          : null;
+        return file && typeof file.path === "string" ? file.path : null;
+      } catch (_error) {
+        return null;
+      }
+    },
+  };
+}
+
+function cyclerTookTaskSettings(app) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const tasks = plugins && plugins["obsidian-tasks-plugin"];
+    const source = tasks && tasks.settings && typeof tasks.settings === "object"
+      ? tasks.settings
+      : {};
+    return {
+      statusTypes: source.statusTypes || source.status_types || {},
+    };
+  } catch (_error) {
+    return {};
+  }
+}
+
+class TaskStatusCyclerTookLifecycleMixin {
+  startCtrlEnterTaskGestureFromCommand(editor, view, activeFile, taskStatus) {
+    if (this.claimReviewWalkCtrlEnter(editor)) return true;
+    const walk = this.getReviewWalkApi();
+    let reviewOrigin = null;
+    if (walk) {
+      try { reviewOrigin = walk.capture(editor); } catch (_error) { reviewOrigin = null; }
+      if (reviewOrigin && reviewOrigin.busy) return true;
+    }
+    void this.runCtrlEnterTaskRowGesture({
+      editor, activeFile, view, taskStatus, walk, reviewOrigin, walkCaptured: true,
+    }).catch(() => false);
+    return true;
+  }
+
+  async openCtrlEnterTookBeforeWrite(editor, activeFile, taskStatus, transclusionCandidate, options) {
+    if (isRecurringTaskLine(taskStatus && taskStatus.lineText) || transclusionCandidate) return true;
+    const input = this.ctrlEnterTookInput(editor, activeFile, taskStatus, options);
+    const result = await this.openTookCaptureBeforeClose(input);
+    if (result && result.status === "cancelled") return false;
+    if (result && result.status === "accepted") options.tookChoice = result;
+    return true;
+  }
+
+  async prepareCtrlEnterTookClose(editor, activeFile, taskStatus, candidate, options, closing) {
+    if (!closing || !options || options.ctrlEnterGesture !== true) return true;
+    return this.openCtrlEnterTookBeforeWrite(editor, activeFile, taskStatus, candidate, options);
+  }
+
+  addTookFinalizationContext(context, options, localIdentity, closing) {
+    if (!closing || !options || options.ctrlEnterGesture !== true ||
+      !options.tookChoice || options.tookChoice.status !== "accepted") return;
+    context.successorNoticeTarget = "return";
+    context.successorNoticeBox = options.successorNoticeBox || {};
+    context.successorJumpTarget = "return";
+    context.successorJumpBox = options.successorJumpBox || {};
+    if (localIdentity && localIdentity.blockId) {
+      context.tookRetirementIdentity = {
+        path: localIdentity.path,
+        blockId: localIdentity.blockId,
+      };
+    }
+  }
+
+  async takeBackCtrlEnterTookReceipt(identity, taskPath) {
+    try {
+      const run = () => this.takeBackTookCaptureOnReopen({
+        identity,
+        taskPath,
+        vaultPath: cyclerVaultBasePath(this.app),
+      });
+      const result = await this.enqueueTaskReferenceMutation(run);
+      if (result && result.status === "kept-recorded" && result.message) new Notice(result.message);
+    } catch (_error) {
+      // The task reopen is already committed; take-back stays best-effort.
+    }
+  }
+
+  closedTaskRetirementIdentities(closed, context) {
+    const skip = context && context.tookRetirementIdentity;
+    const path = skip && String(skip.path || "");
+    const blockId = skip && String(skip.blockId || skip.block_id || "");
+    return normalizeTaskReferenceIdentities(closed).filter((identity) =>
+      !(path && blockId && identity.path === path && identity.blockId === blockId),
+    );
+  }
+
+  registerCtrlEnterGestureGuard() {
+    if (this.ctrlEnterGestureGuardRegistered) return true;
+    const target = typeof window !== "undefined" ? window : null;
+    if (!target || typeof target.addEventListener !== "function") return false;
+    const suppress = (event) => {
+      const key = String(event && event.key || "");
+      if (event && event.type === "keydown") {
+        if (key === "Enter" && event.ctrlKey) {
+          this.ctrlEnterGestureHeld = new Set(["Control", "Enter"]);
+          if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) {
+            this.ctrlEnterStopKeyEvent(event);
+          }
+        } else if (key === "Control" && this.ctrlEnterGestureHeld && this.ctrlEnterGestureHeld.has("Enter")) {
+          if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) {
+            this.ctrlEnterStopKeyEvent(event);
+          }
+        }
+        return;
+      }
+      if (event && event.type === "keyup" && this.ctrlEnterGestureHeld instanceof Set) {
+        if ((key === "Enter" || key === "Control") &&
+          (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup)) {
+          this.ctrlEnterStopKeyEvent(event);
+        }
+        this.ctrlEnterGestureHeld.delete(key);
+        if (this.ctrlEnterGestureHeld.size === 0) {
+          this.ctrlEnterGesturePendingKeyup = false;
+          this.ctrlEnterGestureHeld = null;
+        }
+      }
+    };
+    const clearHeldChord = () => {
+      this.ctrlEnterGestureHeld = null;
+      this.ctrlEnterGesturePendingKeyup = false;
+    };
+    target.addEventListener("keydown", suppress, true);
+    target.addEventListener("keyup", suppress, true);
+    target.addEventListener("blur", clearHeldChord, true);
+    this.ctrlEnterGestureGuardCleanup = () => {
+      target.removeEventListener("keydown", suppress, true);
+      target.removeEventListener("keyup", suppress, true);
+      target.removeEventListener("blur", clearHeldChord, true);
+    };
+    if (typeof this.register === "function") this.register(this.ctrlEnterGestureGuardCleanup);
+    this.ctrlEnterGestureGuardRegistered = true;
+    return true;
+  }
+
+  ctrlEnterStopKeyEvent(event) {
+    try {
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+    } catch (_error) {}
+  }
+
+  beginCtrlEnterTaskGesture() {
+    this.registerCtrlEnterGestureGuard();
+    if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) return false;
+    this.ctrlEnterGestureBusy = true;
+    return true;
+  }
+
+  endCtrlEnterTaskGesture() {
+    this.ctrlEnterGestureBusy = false;
+    this.ctrlEnterGesturePendingKeyup = this.ctrlEnterGestureHeld instanceof Set && this.ctrlEnterGestureHeld.size > 0;
+  }
+
+  ctrlEnterTookInput(editor, activeFile, taskStatus, options = {}) {
+    const path = String(activeFile && activeFile.path || "");
+    const identity = closedTaskIdentity(path, taskStatus && taskStatus.lineText);
+    if (!identity || !identity.blockId) return { identity: null };
+    const lineText = String(taskStatus.lineText || "");
+    return {
+      identity: { path, block_id: identity.blockId },
+      taskPath: path,
+      originPath: path,
+      editor,
+      view: options.ctrlEnterView || null,
+      settings: cyclerTookTaskSettings(this.app),
+      resolver: cyclerTookMetadataResolver(this.app),
+      isCurrent: () => {
+        try {
+          const file = this.app && this.app.workspace && this.app.workspace.getActiveFile
+            ? this.app.workspace.getActiveFile()
+            : activeFile;
+          const live = this.getActiveTaskStatus(editor);
+          return Boolean(
+            file && file.path === path && live && live.line === taskStatus.line &&
+            live.lineText === lineText && live.symbol === taskStatus.symbol &&
+            lineContainsStandaloneBlockId(live.lineText, identity.blockId)
+          );
+        } catch (_error) {
+          return false;
+        }
+      },
+    };
+  }
+
+  async runCtrlEnterTaskRowGesture(input = {}) {
+    if (!this.beginCtrlEnterTaskGesture()) return false;
+    const editor = input.editor;
+    const activeFile = input.activeFile;
+    const view = input.view;
+    const taskStatus = input.taskStatus;
+    const walk = input.walk || null;
+    const reviewOrigin = input.reviewOrigin || null;
+    const closing = isCtrlEnterRootClosingStatus(taskStatus);
+    const successorNoticeBox = {};
+    const successorJumpBox = {};
+    const options = {
+      ctrlEnterGesture: true,
+      ctrlEnterView: view,
+      openingKeys: ["Control", "Enter"],
+      blockedRoot: true,
+      successorNoticeBox,
+      successorJumpBox,
+      ...(reviewOrigin ? {
+        successorNoticeTarget: "return",
+        successorJumpTarget: "return",
+      } : {}),
+    };
+    let wrote = false;
+    let tookResult = null;
+    try {
+      try {
+        wrote = await this.toggleActiveCheckboxOpenDoneAndPropagate(
+          editor,
+          activeFile,
+          taskStatus,
+          options,
+        ) === true;
+      } catch (_error) {
+        wrote = false;
+      }
+      if (wrote && closing && options.tookChoice && options.tookChoice.status === "accepted") {
+        const settle = () => this.settleTookCaptureAfterClose(options.tookChoice);
+        try {
+          tookResult = await this.enqueueTaskReferenceMutation(settle);
+        } catch (_error) {
+          tookResult = {
+            status: "failed",
+            error: { message: "The task closed, but Bob could not finish the Took write." },
+            ...(options.tookChoice.manual ? { manual: options.tookChoice.manual } : {}),
+          };
+        }
+        this.presentTookCaptureResult(tookResult, Boolean(reviewOrigin));
+      }
+
+      if (reviewOrigin && walk) {
+        const noticeParts = [];
+        if (successorNoticeBox.text) noticeParts.push(String(successorNoticeBox.text));
+        if (tookResult && tookResult.status === "recorded") {
+          noticeParts.push(`Took ${tookResult.window} recorded`);
+        } else if (tookResult && tookResult.status === "consumed") {
+          noticeParts.push("Took link consumed · no session recorded");
+        }
+        const outcome = wrote && closing
+          ? {
+            kind: "complete",
+            ...(noticeParts.length ? { notice: noticeParts.join("\n") } : {}),
+            ...(successorJumpBox.jump ? { follow: successorJumpBox.jump } : {}),
+            ...(Array.isArray(successorNoticeBox.excludeRefs) && successorNoticeBox.excludeRefs.length
+              ? { excludeRefs: successorNoticeBox.excludeRefs }
+              : {}),
+          }
+          : null;
+        try { await walk.continue(reviewOrigin, outcome); } catch (_error) {}
+      } else if (wrote && closing && options.tookChoice && options.tookChoice.status === "accepted") {
+        if (successorNoticeBox.text) {
+          try { new Notice(String(successorNoticeBox.text)); } catch (_error) {}
+        }
+        if (successorJumpBox.jump) {
+          try {
+            await this.landSuccessorJump({ jump: successorJumpBox.jump }, { editor, activePath: activeFile && activeFile.path });
+          } catch (_error) {}
+        }
+      }
+
+      const gapOffer = tookResult && tookResult.gap_note && tookResult.gap_note.offer;
+      if (gapOffer) await this.openCtrlEnterGapNoteOffer(gapOffer);
+      return wrote;
+    } finally {
+      this.endCtrlEnterTaskGesture();
+    }
+  }
+
+  presentTookCaptureResult(result, quietSuccess = false) {
+    if (!result || result.status === "bypass") return;
+    if (result.status === "failed") {
+      const message = result.error && result.error.message || "Bob could not record the selected Took window.";
+      let notice = null;
+      try { notice = new Notice(message, 0); } catch (_error) {}
+      if (typeof result.manual !== "string" || !result.manual || !notice || !notice.noticeEl) return;
+      try {
+        const button = notice.noticeEl.createEl("button", { text: "Copy manual", cls: "bob-copy-chip" });
+        button.type = "button";
+        button.addEventListener("click", async () => {
+          try {
+            const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+            const chips = plugins && plugins["bob-chips"] && plugins["bob-chips"].api && plugins["bob-chips"].api.copyChips;
+            if (chips && Number(chips.version) >= 1 && typeof chips.copy === "function") await chips.copy(result.manual);
+            else if (typeof navigator !== "undefined" && navigator.clipboard) await navigator.clipboard.writeText(result.manual);
+          } catch (_error) {}
+        });
+      } catch (_error) {}
+      return;
+    }
+    if (quietSuccess) return;
+    if (result.status === "recorded") {
+      try { new Notice(`Took ${result.window} recorded`); } catch (_error) {}
+    } else if (result.status === "consumed") {
+      try { new Notice("Took link consumed · no session recorded"); } catch (_error) {}
+    }
+  }
+
+  async openCtrlEnterGapNoteOffer(offer) {
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const holder = plugins && plugins["bob-ledger-tools"];
+      const api = holder && holder.api && holder.api.gapNotes;
+      if (!api || typeof api.open !== "function") return false;
+      await api.open({ offer });
+      return true;
+    } catch (_error) {
+      return false;
+    }
   }
 }
 // ---- src/170-plugin-pomodoro.js ----
@@ -50676,6 +51004,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerCompletionRestoreMixin,
   TaskStatusCyclerTookCaptureMixin,
   TaskStatusCyclerTookCaptureSettleMixin,
+  TaskStatusCyclerTookLifecycleMixin,
   TaskStatusCyclerSnoozedCompletionMixin,
   TaskStatusCyclerEventTaskClockMixin,
   TaskStatusCyclerPomodoroClockMixin,

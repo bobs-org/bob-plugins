@@ -451,10 +451,45 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     const pathKey = cyclerTookCaptureNormalizePath(receipt.dayPath);
     const entries = views.byPath.get(pathKey) || [];
     const currentText = await this.tookCaptureReadFile(receipt.dayPath);
-    if (typeof currentText !== "string" || entries.some((entry) => entry.text !== currentText || entry.editor.getValue() !== currentText)) return stays("edited-since");
+    if (typeof currentText !== "string") return stays("edited-since");
+    const sameNote = cyclerTookCaptureNormalizePath(receipt.taskPath) === pathKey;
+    const liveTexts = entries.map((entry) => {
+      try { return String(entry.editor.getValue()); } catch (_error) { return null; }
+    });
+    const divergent = entries.some((entry, index) => entry.text !== currentText || liveTexts[index] !== currentText);
+    if (divergent) {
+      // The active daily note can also hold the task. Its Ctrl+Enter reopen
+      // is an expected one-line edit that may still be unsaved. Preserve that
+      // live reopen while removing only the untouched Took ledger change.
+      const liveText = liveTexts[0];
+      if (
+        !sameNote || currentText !== receipt.after || liveTexts.some((text) => text !== liveText)
+      ) return stays("edited-since");
+      const sameNoteRestore = cyclerTookCaptureRestoreAfterSameNoteReopen(receipt, liveText);
+      if (typeof sameNoteRestore !== "string") return stays("edited-since");
+      const latest = readTookTodaySnapshot(api);
+      if (!latest || latest.day !== receipt.day || latest.path !== receipt.dayPath) return stays("day-changed");
+      if (await this.tookCaptureReadFile(receipt.dayPath) !== currentText ||
+        entries.some((entry, index) => entry.editor.getValue() !== liveTexts[index])) return stays("edited-since");
+      const writtenSameNote = await this.writeTookCaptureFileGuarded(receipt.dayPath, currentText, sameNoteRestore);
+      if (!writtenSameNote.ok) return stays(writtenSameNote.reason || "write-failed");
+      for (let index = 0; index < entries.length; index += 1) {
+        try {
+          if (entries[index].editor.getValue() === liveTexts[index] && typeof entries[index].editor.setValue === "function") {
+            entries[index].editor.setValue(sameNoteRestore);
+          }
+        } catch (_error) {}
+      }
+      return {
+        status: "restored",
+        answer: receipt.answer,
+        window: receipt.answer === "0" ? null : receipt.window,
+        message: receipt.answer === "0" ? "The consumed task link was restored." : `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`,
+      };
+    }
     let restored = null;
     if (currentText === receipt.after) restored = receipt.before;
-    else if (cyclerTookCaptureNormalizePath(receipt.taskPath) === pathKey) {
+    else if (sameNote) {
       restored = cyclerTookCaptureRestoreAfterSameNoteReopen(receipt, currentText);
     }
     if (typeof restored !== "string") return stays("edited-since");

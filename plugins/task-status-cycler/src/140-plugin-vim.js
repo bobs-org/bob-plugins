@@ -285,56 +285,16 @@ class TaskStatusCyclerVimMixin {
     }
 
     if (isCtrlEnterRootCloseStatus(taskStatus)) {
-      if (reviewOrigin) {
-        // `closing` is read before the write; the chained toggle already
-        // awaits transclusion propagation and finalizeClosedTasks, so the
-        // walk continues only after both ran. A rejected toggle settles
-        // with null so the gesture lock is always released. The successor
-        // text composes into `outcome.notice` after the Done line and no
-        // card is shown, keeping the gesture's single walk toast.
-        const closing = isCtrlEnterRootClosingStatus(taskStatus);
-        const successorNoticeBox = {};
-        const successorJumpBox = {};
-        void this.toggleActiveCheckboxOpenDoneAndPropagate(
-          view.editor,
-          activeFile,
-          taskStatus,
-          {
-            successorNoticeTarget: "return",
-            successorNoticeBox,
-            successorJumpTarget: "return",
-            successorJumpBox,
-            openingKeys: ["Control", "Enter"],
-            blockedRoot: true,
-          },
-        ).then(
-          (wrote) =>
-            settleReviewOrigin(
-              wrote === true && closing
-                ? {
-                  kind: "complete",
-                  ...(successorNoticeBox.text
-                    ? { notice: successorNoticeBox.text }
-                    : {}),
-                  ...(successorJumpBox.jump
-                    ? { follow: successorJumpBox.jump }
-                    : {}),
-                  ...(Array.isArray(successorNoticeBox.excludeRefs) && successorNoticeBox.excludeRefs.length > 0
-                    ? { excludeRefs: successorNoticeBox.excludeRefs }
-                    : {}),
-                }
-                : null,
-            ),
-          () => settleReviewOrigin(null),
-        );
-        return;
-      }
-      void this.toggleActiveCheckboxOpenDoneAndPropagate(
-        view.editor,
+      void this.runCtrlEnterTaskRowGesture({
+        editor: view.editor,
         activeFile,
+        view,
         taskStatus,
-        { openingKeys: ["Control", "Enter"], blockedRoot: true },
-      ).catch(() => false);
+        walk,
+        reviewOrigin,
+        walkCaptured: true,
+        settleReviewOrigin,
+      }).catch(() => false);
       return;
     }
 

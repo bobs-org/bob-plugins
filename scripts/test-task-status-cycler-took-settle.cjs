@@ -264,10 +264,15 @@ test("same-note reopen preserves the reopened task line while removing only the 
   assert.equal(closed.status, "recorded");
   const current = fixture.disk[day].replace(/- \[x\] #task Work item(?:\s+\[completion:: [^\]]+\])? \^same/, "- [ ] #task Work item ^same");
   assert.notEqual(current, fixture.disk[day]);
-  fixture.disk[day] = current;
+  let liveText = current;
+  fixture.injected.views.push({
+    file: { path: day },
+    editor: { getValue: () => liveText, setValue: (value) => { liveText = value; } },
+  });
   const reopened = await fixture.plugin.takeBackTookCaptureOnReopen({ identity: id, vaultPath: "/vault" }, fixture.injected);
   assert.equal(reopened.status, "restored");
   assert.match(fixture.disk[day], /- \[ \] #task Work item \^same/);
+  assert.equal(liveText, fixture.disk[day]);
   assert.doesNotMatch(fixture.disk[day], /14:50–14:55/);
   assert.match(fixture.disk[day], /\[\[20261216#\^same\]\]/);
 });

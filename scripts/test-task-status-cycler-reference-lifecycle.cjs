@@ -9,6 +9,7 @@ const {
   getEmbeddedTarget,
   createTextEditor,
   attachActiveMarkdownView,
+  flushAsyncActions,
 } = require("./task-status-cycler-harness.cjs");
 
 test("direct Done Tasks task reopens through the metadata-aware fallback", () => {
@@ -649,7 +650,8 @@ test("non-Vim open/done command finalizes the closed task identity", async () =>
   plugin.finalizeClosedTasks = async (identities) => { finalized = identities; };
 
   assert.equal(plugin.handleToggleOpenDoneCommand(false, editor, view), true);
-  await Promise.resolve();
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
   assert.deepEqual(finalized, [{ path: "Tasks.md", blockId: "close" }]);
 });
 
@@ -672,7 +674,8 @@ test("non-Vim open/done command restores the reopened task identity", async () =
   };
 
   assert.equal(plugin.handleToggleOpenDoneCommand(false, editor, view), true);
-  await Promise.resolve();
+  await flushAsyncActions();
+  await plugin.referenceMutationQueue;
   assert.deepEqual(restored, [{ path: "Tasks.md", blockId: "reopen" }]);
 });
 

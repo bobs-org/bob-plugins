@@ -43,6 +43,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerCompletionRestoreMixin,
   TaskStatusCyclerTookCaptureMixin,
   TaskStatusCyclerTookCaptureSettleMixin,
+  TaskStatusCyclerTookLifecycleMixin,
   TaskStatusCyclerSnoozedCompletionMixin,
   TaskStatusCyclerEventTaskClockMixin,
   TaskStatusCyclerPomodoroClockMixin,

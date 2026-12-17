@@ -188,12 +188,7 @@ class TaskStatusCyclerCompletionMixin {
     }
 
     const activeFile = view.file || this.app.workspace.getActiveFile();
-    void this.toggleActiveCheckboxOpenDoneAndPropagate(
-      editor,
-      activeFile,
-      taskStatus,
-      { openingKeys: ["Control", "Enter"], blockedRoot: true },
-    ).catch(() => false);
+    this.startCtrlEnterTaskGestureFromCommand(editor, view, activeFile, taskStatus);
     return true;
   }
 
@@ -570,6 +565,8 @@ class TaskStatusCyclerCompletionMixin {
       }
     }
 
+    if (!(await this.prepareCtrlEnterTookClose(editor, activeFile, taskStatus, transclusionCandidate, options, closing))) return false;
+
     const propagateSettleIdentity = closing
       ? this.closeSettleSnapshotForTaskStatus(taskStatus)
       : null;
@@ -612,6 +609,7 @@ class TaskStatusCyclerCompletionMixin {
           context.successorJumpBox = options.successorJumpBox;
         }
       }
+      this.addTookFinalizationContext(context, options, localIdentity, closing);
       if (closing) {
         const finalized = await this.finalizeClosedTasks(identities, context);
         if (
@@ -629,6 +627,9 @@ class TaskStatusCyclerCompletionMixin {
           options.successorNoticeBox.text = String(finalized.successorNotice);
         }
       } else {
+        if (options && options.ctrlEnterGesture === true && localIdentity) {
+          await this.takeBackCtrlEnterTookReceipt(localIdentity, activePath);
+        }
         await this.restoreReopenedTaskReferences(identities, context);
         // `cycler_polish`: `[x]` → open on the task line takes back this
         // pass's untouched successor links the same day.
@@ -996,5 +997,4 @@ class TaskStatusCyclerCompletionMixin {
       return false;
     }
   }
-
 }

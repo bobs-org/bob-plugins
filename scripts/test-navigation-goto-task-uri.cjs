@@ -828,7 +828,7 @@ test("focusTaskMoveDestination still lands without switching Reading view", asyn
   assert.deepEqual(setViewStateCalls, []);
 });
 
-test("onload registers both read-only navigation protocols when available", () => {
+test("onload registers all three read-only navigation protocols when available", () => {
   const registrations = [];
   const plugin = stubOnloadPlugin({
     registerObsidianProtocolHandler: (name, handler) => {
@@ -838,7 +838,7 @@ test("onload registers both read-only navigation protocols when available", () =
   plugin.onload();
   assert.deepEqual(
     registrations.map((registration) => registration.name),
-    ["bob-goto-task", "bob-open-notes"],
+    ["bob-goto-task", "bob-open-notes", "bob-ref"],
   );
   assert.ok(registrations.every((registration) => typeof registration.handler === "function"));
 });

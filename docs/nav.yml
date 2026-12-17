@@ -72,6 +72,8 @@
   path: goto-task-uri.md
 - title: Open notes URI
   path: open-notes-uri.md
+- title: Open a reference URI
+  path: bob-ref-uri.md
 - title: Open reference PDF in Highlights
   path: highlights.md
 - title: View an image or video on the cursor line

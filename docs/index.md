@@ -39,6 +39,6 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 - [BLOCKS dependency mirrors](blocks-mirrors.md) — when Navigation Hotkeys writes the reverse dependency line.
 - [Decay ladder live verification](decay-ladder.md) — real-Obsidian verification of decay cards and their task writes.
 - [Task Card](task-card.md) — property editing, previews, scheduling input, and key behavior.
-- [Go to task URI](goto-task-uri.md) and [Open notes URI](open-notes-uri.md) — read-only links for opening notes and landing the caret.
+- [Go to task URI](goto-task-uri.md), [Open notes URI](open-notes-uri.md), and [Open a reference URI](bob-ref-uri.md) — read-only links for opening notes and reference PDFs.
 - [Open a reference PDF in Highlights](highlights.md) — reading-task PDF handoff.
 - [Templater new-note trigger](templater-trigger.md) — how new notes receive the folder template.

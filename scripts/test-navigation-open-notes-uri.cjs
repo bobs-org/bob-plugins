@@ -688,7 +688,7 @@ test("primary landing flashes briefly, secondary landings do not, and the handle
   assert.deepEqual(notices, []);
 });
 
-test("onload registers bob-open-notes beside bob-goto-task", () => {
+test("onload registers bob-open-notes and bob-ref beside bob-goto-task", async () => {
   const plugin = new NavigationHotkeysPlugin();
   plugin.app = {
     workspace: {
@@ -712,13 +712,20 @@ test("onload registers bob-open-notes beside bob-goto-task", () => {
   const protocols = [];
   plugin.registerObsidianProtocolHandler = (name, handler) => protocols.push({ name, handler });
   plugin.onload();
-  assert.deepEqual(protocols.map((protocol) => protocol.name), ["bob-goto-task", "bob-open-notes"]);
+  assert.deepEqual(protocols.map((protocol) => protocol.name), ["bob-goto-task", "bob-open-notes", "bob-ref"]);
 
   let received = null;
   plugin.enqueueBobOpenNotesUri = async (value) => { received = value; };
   const raw = { count: "1", path1: "/Users/me/bob/a.md" };
   protocols[1].handler(raw);
   assert.equal(received, raw);
+
+  let receivedRef = null;
+  plugin.openBobRefUri = async (value) => { receivedRef = value; };
+  const refParams = { src: "5d3be944e47e", id: "sample" };
+  protocols[2].handler(refParams);
+  await Promise.resolve();
+  assert.equal(receivedRef, refParams);
 });
 
 test("a non-file sidebar view is not reused as an empty tab", async () => {

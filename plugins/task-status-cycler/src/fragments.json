@@ -18,6 +18,7 @@
   "060b-pomodoro-continuation-identity.js",
   "061-event-task-clock.js",
   "062-pomodoro-clock.js",
+  "063-took-eligibility.js",
   "070-block-links.js",
   "080-dependencies.js",
   "084-project-parent.js",

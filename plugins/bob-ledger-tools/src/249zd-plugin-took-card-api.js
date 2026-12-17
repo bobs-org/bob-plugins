@@ -6,7 +6,58 @@ class BobLedgerToolsTookCardMixin {
     return Object.freeze({
       version: 1,
       open: (args) => this.tookCardOpen(args),
+      snapshot: (now) => this.tookTodaySnapshot(now),
     });
+  }
+
+  // Synchronous lossless Today snapshot: the current daily path, local day,
+  // and cached ledger text. Null when the Today cache is unready or stale
+  // after rollover. Eligibility must scan this text; todayKeys /
+  // todayLinkDetails / todayRunningEntryLine omit duplicates and childless
+  // timers.
+  tookTodaySnapshot(now = new Date()) {
+    try {
+      const clock = now instanceof Date ? now : new Date();
+      if (
+        typeof this.isTodayCacheReady === "function" &&
+        !this.isTodayCacheReady(clock)
+      ) {
+        return null;
+      }
+      const dailyPath =
+        typeof this.currentTodayDailyPath === "function"
+          ? this.currentTodayDailyPath(clock)
+          : null;
+      if (!dailyPath) {
+        return null;
+      }
+      const cache = this.todayCache;
+      if (!cache || !sameVaultPath(cache.dailyPath || "", dailyPath)) {
+        return null;
+      }
+      const day =
+        typeof this.todayLocalDate === "function"
+          ? this.todayLocalDate(clock)
+          : null;
+      if (!day || cache.date !== day) {
+        return null;
+      }
+      const saved = this.pomodoroTaskThemeTodayLedger;
+      if (
+        !saved ||
+        !sameVaultPath(saved.path || "", dailyPath) ||
+        typeof saved.content !== "string"
+      ) {
+        return null;
+      }
+      return Object.freeze({
+        path: dailyPath,
+        day,
+        text: saved.content,
+      });
+    } catch (_error) {
+      return null;
+    }
   }
 
   tookCardProvisional(args) {

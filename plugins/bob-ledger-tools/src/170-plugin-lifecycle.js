@@ -338,7 +338,8 @@ class BobLedgerToolsPlugin extends Plugin {
       // feature detection. Additive: the top-level api stays v3.
       gapNotes: this.gapNotesApi(),
       // Took card v1 renders a provisional Today/ribbon snapshot and merges
-      // Bob's dry-run past_record offer when the caller receives it.
+      // Bob's dry-run past_record offer when the caller receives it. Additive
+      // `snapshot()` is the lossless daily path/day/text used for eligibility.
       took: this.tookCardApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap

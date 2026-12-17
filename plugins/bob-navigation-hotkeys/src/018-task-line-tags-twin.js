@@ -61,6 +61,18 @@ const TASK_LINE_TAGS_INSERT_MARKERS = Object.freeze([
   "🏁",
 ]);
 
+// Complete run-extending set from bob-cli `src/native/freshness/placement.rs`:
+// the freshness group plus the minute companions. These extend the trailing
+// run without starting the Tasks suffix, so new tags land after them.
+const TASK_LINE_TAGS_RUN_EXTENDING_KEYS = Object.freeze([
+  "fresh",
+  "refresh",
+  "keeps",
+  "unblocked",
+  "closed_at",
+  "created_at",
+]);
+
 // Rust `char::is_whitespace` (Unicode White_Space), as a code point test.
 // JS `\s` differs on U+0085 and U+FEFF, so the twin tests the set itself.
 function taskTagsIsWhitespace(code) {
@@ -532,18 +544,23 @@ function taskTagsInlineFieldKey(field) {
   return taskTagsTrim(inner.slice(0, sep));
 }
 
-// Byte-preserving insert slot: after the task text, any leading
-// `[fresh::]` / `[created_at::]` stamp run, and any catalog tags already
+// Byte-preserving insert slot: after the task text, the intact
+// `[fresh::] [refresh::] [keeps::] [unblocked::] [closed_at::]`
+// `[created_at::]` run (absent fields omitted), and any catalog tags already
 // clustered there; before every other field, emoji stamp, and the block id.
+function taskTagsIsRunExtendingKey(key) {
+  const trimmed = taskTagsTrim(key == null ? "" : String(key));
+  return TASK_LINE_TAGS_RUN_EXTENDING_KEYS.some((name) =>
+    taskTagsEqualsAsciiCaseInsensitive(trimmed, name),
+  );
+}
+
 function taskTagsInsertionSlot(line) {
   let boundary = line.length;
   for (const field of taskTagsInlineFields(line)) {
     const key = taskTagsInlineFieldKey(line.slice(field.start, field.end));
     if (key == null) continue;
-    if (
-      taskTagsEqualsAsciiCaseInsensitive(key, "fresh") ||
-      taskTagsEqualsAsciiCaseInsensitive(key, "created_at")
-    ) {
+    if (taskTagsIsRunExtendingKey(key)) {
       continue;
     }
     boundary = Math.min(boundary, field.start);

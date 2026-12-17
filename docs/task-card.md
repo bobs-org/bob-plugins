@@ -284,6 +284,13 @@ everything else stays, and freshness is never stamped. Without bob, the
 footer reads `bob unavailable · showing built-in tags`, and writes still
 work because the twin is pure JS.
 
+Added tags land after the intact freshness and minute run
+(`fresh`, `refresh`, `keeps`, `unblocked`, `closed_at`, `created_at`, absent
+fields omitted) and any tags already clustered there, before the Tasks
+suffix. That keeps the compact freshness mark with its keep dots and the
+`created_at` minute beside `created`, instead of splitting them into repair
+pills.
+
 ## Undo and direct stages
 
 One local or counted edit is undoable as a unit. A cross-note Task Link edit

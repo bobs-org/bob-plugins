@@ -276,6 +276,10 @@ class TaskStatusCyclerTargetsMixin {
       resolvedTarget, context, forcedNextSymbol,
     );
     if (!mail || mail.confirmed !== true) return false;
+    const recurring = await this.cyclerRunRecurringTranscludedWrite(
+      resolvedTarget, context, forcedNextSymbol, options,
+    );
+    if (recurring.handled) return recurring.wrote;
     // Write through the editor only when the resolved task lives in the active
     // note; all other source notes are written through the vault.
     if (this.fileMatchesPath(resolvedTarget.file, context && context.activePath)) {

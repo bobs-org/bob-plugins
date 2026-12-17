@@ -3,6 +3,8 @@
 // Tasks command or a local `[x]` rewrite.
 const CYCLER_RECURRING_UNAVAILABLE =
   "Repeating tasks need Bob Ledger Tools to close — edit the [repeat::] field";
+const CYCLER_RECURRING_CANCEL_REFUSAL =
+  "Cycling a repeating task to Cancelled would end its series — complete the occurrence from the task row instead";
 const CYCLER_RECURRING_OPEN_SYMBOLS = new Set([" ", "*", "/", "?"]);
 
 class TaskStatusCyclerTaskRecurCloseMixin {
@@ -90,6 +92,74 @@ class TaskStatusCyclerTaskRecurCloseMixin {
     }
     if (result.notice && !result.swallowed) this.cyclerShowRecurringNotice(result.notice, options);
     return result;
+  }
+
+  cyclerRecurringCycleAction(taskStatus, nextSymbol) {
+    if (!taskStatus || !isRecurringTaskLine(taskStatus.lineText)) return null;
+    if (this.cyclerIsRecurringManagedClose(taskStatus, nextSymbol)) return "done";
+    if (this.cyclerIsRecurringManagedReopen(taskStatus, nextSymbol)) return "reopen";
+    if (nextSymbol === "-" && CYCLER_RECURRING_OPEN_SYMBOLS.has(taskStatus.symbol)) {
+      return "refuse_cancel";
+    }
+    return null;
+  }
+
+  async cyclerRunRecurringCycle(editor, file, taskStatus, nextSymbol, options = {}) {
+    const action = this.cyclerRecurringCycleAction(taskStatus, nextSymbol);
+    if (!action) return { handled: false, wrote: false };
+    if (action === "refuse_cancel") {
+      this.cyclerShowRecurringNotice(CYCLER_RECURRING_CANCEL_REFUSAL, options);
+      return { handled: true, wrote: false, reason: "recurring_cancel_refused" };
+    }
+
+    const result = action === "done"
+      ? await this.cyclerRunRecurringCommitClose(editor, file, taskStatus, "done", options)
+      : await this.cyclerRunRecurringReopen(editor, file, taskStatus, options);
+    if (!result || result.ok !== true) {
+      return { handled: true, wrote: false, result };
+    }
+
+    if (action === "done" && options.deferFinalize !== true) {
+      await this.cyclerFinalizeRecurringClose(
+        editor,
+        file && file.path,
+        taskStatus,
+        options,
+      );
+    }
+    return { handled: true, wrote: true, action, result };
+  }
+
+  async cyclerRunRecurringRangeCycle(
+    editor, file, taskStatus, nextSymbol, snapshotLine, insertionPositions,
+  ) {
+    const beforeLineCount = this.getEditorLineCount(editor);
+    const cycle = await this.cyclerRunRecurringCycle(
+      editor, file, taskStatus, nextSymbol, { deferFinalize: true },
+    );
+    if (!cycle || !cycle.handled) return { handled: false, wrote: false };
+    if (cycle.wrote && cycle.action === "done") {
+      // Recipe and chain rows can also move or be inserted; map by the full
+      // document delta, not only the closed row's new index.
+      const addedLines = Math.max(0, this.getEditorLineCount(editor) - beforeLineCount);
+      for (let extra = 0; extra < addedLines; extra += 1) {
+        insertionPositions.push(snapshotLine + 1);
+      }
+    }
+    return { handled: true, wrote: cycle.wrote === true };
+  }
+
+  async cyclerRunRecurringTranscludedWrite(target, context, forcedNextSymbol, options = {}) {
+    const status = target && target.taskStatus;
+    if (!status || !isRecurringTaskLine(status.lineText)) return { handled: false, wrote: false };
+    const nextSymbol = forcedNextSymbol || getNextOpenDoneSymbol(status);
+    const editor = this.fileMatchesPath(target.file, context && context.activePath)
+      ? context && context.editor
+      : null;
+    const cycle = await this.cyclerRunRecurringCycle(
+      editor, target.file, status, nextSymbol, { ...options, deferFinalize: true },
+    );
+    return { handled: cycle.handled === true, wrote: cycle.wrote === true };
   }
 
   async cyclerFinalizeRecurringClose(editor, activePath, taskStatus, options = {}) {
@@ -199,27 +269,14 @@ class TaskStatusCyclerTaskRecurCloseMixin {
   }
 
   cyclerMaybeCommitRecurringCycle(editor, view, taskStatus, nextSymbol) {
-    if (this.cyclerIsRecurringManagedClose(taskStatus, nextSymbol)) {
-      const file = view && view.file ||
-        (this.app.workspace && typeof this.app.workspace.getActiveFile === "function"
-          ? this.app.workspace.getActiveFile()
-          : null);
-      void this.cyclerRunRecurringCommitClose(editor, file, taskStatus, "done", {}).then((result) => {
-        if (result && result.ok === true) {
-          const path = file && file.path;
-          void this.cyclerFinalizeRecurringClose(editor, path, taskStatus, {});
-        }
-      });
-      return true;
-    }
-    if (this.cyclerIsRecurringManagedReopen(taskStatus, nextSymbol)) {
-      const file = view && view.file ||
-        (this.app.workspace && typeof this.app.workspace.getActiveFile === "function"
-          ? this.app.workspace.getActiveFile()
-          : null);
-      void this.cyclerRunRecurringReopen(editor, file, taskStatus, {});
-      return true;
-    }
-    return false;
+    const action = this.cyclerRecurringCycleAction(taskStatus, nextSymbol);
+    if (!action) return false;
+    const workspace = this.app && this.app.workspace;
+    const file = view && view.file ||
+      (workspace && typeof workspace.getActiveFile === "function"
+        ? workspace.getActiveFile()
+        : null);
+    void this.cyclerRunRecurringCycle(editor, file, taskStatus, nextSymbol);
+    return true;
   }
 }

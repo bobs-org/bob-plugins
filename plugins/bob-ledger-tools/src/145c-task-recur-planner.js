@@ -9,11 +9,11 @@ function taskRecurListItem(line) {
 }
 function taskRecurCheckbox(line) {
   const item = taskRecurListItem(line); if (!item) return null;
-  const match = item.body.match(/^\[([ xX>?-])\][ \t]*(.*)$/u);
+  const match = item.body.match(/^\[([ xX>?*/-])\][ \t]*(.*)$/u);
   return match ? { indent: item.indent, mark: match[1], body: match[2], prefix: String(line).slice(0, String(line).indexOf("[")) + "[" } : null;
 }
 function taskRecurSetCheckbox(line, mark) {
-  return String(line || "").replace(/^(\s*(?:[-*+]|\d+[.)])\s+\[)[ xX>?-](\])/u, `$1${mark}$2`);
+  return String(line || "").replace(/^(\s*(?:[-*+]|\d+[.)])\s+\[)[ xX>?*/-](\])/u, `$1${mark}$2`);
 }
 function taskRecurInlineFields(line) {
   const fields = {};

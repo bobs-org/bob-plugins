@@ -89,6 +89,18 @@ test("commitClose writes spawn, closed_at, and a one-step CM6 undo", async () =>
   assert.equal(result.via, "cm.dispatch");
 });
 
+test("commitClose accepts every open Tasks mark, including Next and In Progress", async () => {
+  const { api } = makeApi(makeVault());
+  for (const mark of ["/", "*", "?"]) {
+    const source = BARE.replace("- [ ]", `- [${mark}]`);
+    const editor = new CommitEditor(source, { line: 0, ch: 4 });
+    const result = await api.commitClose({ editor, file: { path: PATH }, line: 0, kind: "done", clock: CLOCK });
+    assert.equal(result.ok, true, `${mark}: ${JSON.stringify(result)}`);
+    assert.match(editor.getValue(), /^- \[[ ?]\] #task Brush teeth.*\[due:: 2026-12-17\]/m, mark);
+    assert.match(editor.getValue(), /^- \[x\] #task Brush teeth.*\[closed_at:: 2026-12-16T10:35\]/m, mark);
+  }
+});
+
 test("commitClose swallows a repeat of the same block preimage", async () => {
   const editor = new CommitEditor(BARE, { line: 0, ch: 4 });
   const { api } = makeApi(makeVault({ [PATH]: BARE }));

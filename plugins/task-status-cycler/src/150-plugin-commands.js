@@ -640,15 +640,8 @@ class TaskStatusCyclerCommandsMixin {
       }
     }
 
-    const editorLineFor = (snapshotLine) => {
-      let offset = 0;
-      for (const position of insertionPositions) {
-        if (position <= snapshotLine) {
-          offset += 1;
-        }
-      }
-      return snapshotLine + offset;
-    };
+    const editorLineFor = (snapshotLine) => snapshotLine +
+      insertionPositions.filter((position) => position <= snapshotLine).length;
 
     const mail = await this.confirmCyclerMailCloseRange(
       editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
@@ -694,8 +687,21 @@ class TaskStatusCyclerCommandsMixin {
           continue;
         }
 
+        const mappedTaskStatus = line === startLine ? taskStatus : { ...taskStatus, line: editorLineFor(line) };
         let wrote;
-        if (line === startLine) {
+        const recurringCycle = isRecurringTaskLine(taskStatus.lineText)
+          ? await this.cyclerRunRecurringRangeCycle(
+            editor,
+            activeFile,
+            mappedTaskStatus,
+            nextSymbol,
+            line,
+            insertionPositions,
+          )
+          : null;
+        if (recurringCycle && recurringCycle.handled) {
+          wrote = recurringCycle.wrote === true;
+        } else if (line === startLine) {
           const lineCountBeforeWrite = this.getEditorLineCount(editor);
           wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
             settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
@@ -708,7 +714,6 @@ class TaskStatusCyclerCommandsMixin {
             insertionPositions.push(startLine + 1);
           }
         } else {
-          const mappedTaskStatus = { ...taskStatus, line: editorLineFor(line) };
           wrote = this.setCheckboxStatusLocalForLine(
             editor,
             mappedTaskStatus,
@@ -740,11 +745,13 @@ class TaskStatusCyclerCommandsMixin {
           // Retiring a Blocked schedule rewrites this row (and may insert a
           // Schedule Log line). Snapshot the identity from that post-retire
           // text so an idless row is not armed with stale source bytes.
-          const settleIdentity = this.taskSettleIdentityAtEditorLine(
-            editor,
-            changedLine,
-          );
-          if (settleIdentity) cycleSettleIdentities.push(settleIdentity);
+          if (!(recurringCycle && recurringCycle.handled)) {
+            const settleIdentity = this.taskSettleIdentityAtEditorLine(
+              editor,
+              changedLine,
+            );
+            if (settleIdentity) cycleSettleIdentities.push(settleIdentity);
+          }
           if (activePath && (nextSymbol === "x" || nextSymbol === "-")) {
             const identity = closedTaskIdentity(activePath, lineText);
             if (identity) {

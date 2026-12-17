@@ -4497,6 +4497,14 @@ function rewriteTaskLineForLocalFallback(
   completionDateString,
   options = {},
 ) {
+  // A recurring Done or Cancelled byte must come from taskRecur's planner.
+  // Its callers route those transitions before reaching this local writer.
+  if (
+    isRecurringTaskLine(lineText) &&
+    (nextSymbol === "x" || nextSymbol === "-")
+  ) {
+    return null;
+  }
   const lineWithNextSymbol = replaceTaskStatusSymbol(lineText, nextSymbol);
 
   // Close dates go through the shared close-field twin
@@ -4538,6 +4546,12 @@ function rewriteTaskLineForTranscludedSource(
   completionDateString,
   options = {},
 ) {
+  if (
+    isRecurringTaskLine(lineText) &&
+    (nextSymbol === "x" || nextSymbol === "-")
+  ) {
+    return null;
+  }
   if (lineMatchesTasksGlobalFilterText(lineText)) {
     return rewriteTaskLineForLocalFallback(
       lineText,
@@ -17875,7 +17889,7 @@ function successorOfferCloseRefusalDescriptor(reason, text, status) {
   if (reason === "new_task") {
     why = `“${subject}” is new in this capture — drop it from the draft instead`;
   } else if (reason === "recurring") {
-    why = `“${subject}” repeats — close it in Obsidian so Tasks writes the next one`;
+    why = `“${subject}” repeats — close it with \`!\` so Bob writes the next occurrence`;
   } else if (reason === "status") {
     why = `“${subject}” is ${successorOfferCloseStatusName(status)} — only open tasks close here`;
   }
@@ -32100,15 +32114,8 @@ class TaskStatusCyclerCommandsMixin {
       }
     }
 
-    const editorLineFor = (snapshotLine) => {
-      let offset = 0;
-      for (const position of insertionPositions) {
-        if (position <= snapshotLine) {
-          offset += 1;
-        }
-      }
-      return snapshotLine + offset;
-    };
+    const editorLineFor = (snapshotLine) => snapshotLine +
+      insertionPositions.filter((position) => position <= snapshotLine).length;
 
     const mail = await this.confirmCyclerMailCloseRange(
       editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
@@ -32154,8 +32161,21 @@ class TaskStatusCyclerCommandsMixin {
           continue;
         }
 
+        const mappedTaskStatus = line === startLine ? taskStatus : { ...taskStatus, line: editorLineFor(line) };
         let wrote;
-        if (line === startLine) {
+        const recurringCycle = isRecurringTaskLine(taskStatus.lineText)
+          ? await this.cyclerRunRecurringRangeCycle(
+            editor,
+            activeFile,
+            mappedTaskStatus,
+            nextSymbol,
+            line,
+            insertionPositions,
+          )
+          : null;
+        if (recurringCycle && recurringCycle.handled) {
+          wrote = recurringCycle.wrote === true;
+        } else if (line === startLine) {
           const lineCountBeforeWrite = this.getEditorLineCount(editor);
           wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
             settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
@@ -32168,7 +32188,6 @@ class TaskStatusCyclerCommandsMixin {
             insertionPositions.push(startLine + 1);
           }
         } else {
-          const mappedTaskStatus = { ...taskStatus, line: editorLineFor(line) };
           wrote = this.setCheckboxStatusLocalForLine(
             editor,
             mappedTaskStatus,
@@ -32200,11 +32219,13 @@ class TaskStatusCyclerCommandsMixin {
           // Retiring a Blocked schedule rewrites this row (and may insert a
           // Schedule Log line). Snapshot the identity from that post-retire
           // text so an idless row is not armed with stale source bytes.
-          const settleIdentity = this.taskSettleIdentityAtEditorLine(
-            editor,
-            changedLine,
-          );
-          if (settleIdentity) cycleSettleIdentities.push(settleIdentity);
+          if (!(recurringCycle && recurringCycle.handled)) {
+            const settleIdentity = this.taskSettleIdentityAtEditorLine(
+              editor,
+              changedLine,
+            );
+            if (settleIdentity) cycleSettleIdentities.push(settleIdentity);
+          }
           if (activePath && (nextSymbol === "x" || nextSymbol === "-")) {
             const identity = closedTaskIdentity(activePath, lineText);
             if (identity) {
@@ -35308,6 +35329,11 @@ class TaskStatusCyclerPomodoroNamesMixin {
   }
 }
 // ---- src/180-plugin-editor-edits.js ----
+function cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol) {
+  return Boolean(taskStatus && isRecurringTaskLine(taskStatus.lineText) &&
+    (nextSymbol === "x" || nextSymbol === "-"));
+}
+
 class TaskStatusCyclerEditorEditsMixin {
   toggleActiveCheckboxMarker(
     editor,
@@ -35631,6 +35657,7 @@ class TaskStatusCyclerEditorEditsMixin {
     if (!taskStatus || !FIXED_SYMBOLS.includes(nextSymbol)) {
       return false;
     }
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
 
     editor.replaceRange(
       nextSymbol,
@@ -35645,6 +35672,7 @@ class TaskStatusCyclerEditorEditsMixin {
   // follow-up (199f) before any freshness stamp. Returns whether the
   // command ran.
   applyTasksCommandAndMaybeStamp(editor, taskStatus, nextSymbol, options = {}) {
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
     const stamp = options.stamp !== false;
     // Close-settle policy: deferred (cycling) never settles per-row here;
     // the close caller settles once after all writes. None is the default.
@@ -35717,6 +35745,12 @@ class TaskStatusCyclerEditorEditsMixin {
       return true;
     }
     if (this.cyclerReqRefuseLine(editor, taskStatus.line)) return false;
+    if (
+      isRecurringTaskLine(taskStatus.lineText) &&
+      this.cyclerMaybeCommitRecurringCycle(null, null, taskStatus, nextSymbol)
+    ) {
+      return true;
+    }
     if (this.applyTasksCommandAndMaybeStamp(editor, taskStatus, nextSymbol, {
       settlePolicy: options && options.settlePolicy,
     })) {
@@ -35768,6 +35802,7 @@ class TaskStatusCyclerEditorEditsMixin {
       return true;
     }
     if (this.cyclerReqRefuseLine(editor, taskStatus.line)) return false;
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
     if (this.lineMatchesTasksGlobalFilter(taskStatus.lineText)) {
       return this.setActiveCheckboxStatusLocalWithTaskMetadata(
         editor,
@@ -35791,6 +35826,7 @@ class TaskStatusCyclerEditorEditsMixin {
     if (!taskStatus || !FIXED_SYMBOLS.includes(nextSymbol)) {
       return false;
     }
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
 
     // Done shares the same local-fallback rewrite so Ctrl+Enter and
     // complete-label commits close from one byte source. The freshness
@@ -36286,6 +36322,8 @@ class TaskStatusCyclerEditorEditsMixin {
 // Tasks command or a local `[x]` rewrite.
 const CYCLER_RECURRING_UNAVAILABLE =
   "Repeating tasks need Bob Ledger Tools to close — edit the [repeat::] field";
+const CYCLER_RECURRING_CANCEL_REFUSAL =
+  "Cycling a repeating task to Cancelled would end its series — complete the occurrence from the task row instead";
 const CYCLER_RECURRING_OPEN_SYMBOLS = new Set([" ", "*", "/", "?"]);
 
 class TaskStatusCyclerTaskRecurCloseMixin {
@@ -36373,6 +36411,74 @@ class TaskStatusCyclerTaskRecurCloseMixin {
     }
     if (result.notice && !result.swallowed) this.cyclerShowRecurringNotice(result.notice, options);
     return result;
+  }
+
+  cyclerRecurringCycleAction(taskStatus, nextSymbol) {
+    if (!taskStatus || !isRecurringTaskLine(taskStatus.lineText)) return null;
+    if (this.cyclerIsRecurringManagedClose(taskStatus, nextSymbol)) return "done";
+    if (this.cyclerIsRecurringManagedReopen(taskStatus, nextSymbol)) return "reopen";
+    if (nextSymbol === "-" && CYCLER_RECURRING_OPEN_SYMBOLS.has(taskStatus.symbol)) {
+      return "refuse_cancel";
+    }
+    return null;
+  }
+
+  async cyclerRunRecurringCycle(editor, file, taskStatus, nextSymbol, options = {}) {
+    const action = this.cyclerRecurringCycleAction(taskStatus, nextSymbol);
+    if (!action) return { handled: false, wrote: false };
+    if (action === "refuse_cancel") {
+      this.cyclerShowRecurringNotice(CYCLER_RECURRING_CANCEL_REFUSAL, options);
+      return { handled: true, wrote: false, reason: "recurring_cancel_refused" };
+    }
+
+    const result = action === "done"
+      ? await this.cyclerRunRecurringCommitClose(editor, file, taskStatus, "done", options)
+      : await this.cyclerRunRecurringReopen(editor, file, taskStatus, options);
+    if (!result || result.ok !== true) {
+      return { handled: true, wrote: false, result };
+    }
+
+    if (action === "done" && options.deferFinalize !== true) {
+      await this.cyclerFinalizeRecurringClose(
+        editor,
+        file && file.path,
+        taskStatus,
+        options,
+      );
+    }
+    return { handled: true, wrote: true, action, result };
+  }
+
+  async cyclerRunRecurringRangeCycle(
+    editor, file, taskStatus, nextSymbol, snapshotLine, insertionPositions,
+  ) {
+    const beforeLineCount = this.getEditorLineCount(editor);
+    const cycle = await this.cyclerRunRecurringCycle(
+      editor, file, taskStatus, nextSymbol, { deferFinalize: true },
+    );
+    if (!cycle || !cycle.handled) return { handled: false, wrote: false };
+    if (cycle.wrote && cycle.action === "done") {
+      // Recipe and chain rows can also move or be inserted; map by the full
+      // document delta, not only the closed row's new index.
+      const addedLines = Math.max(0, this.getEditorLineCount(editor) - beforeLineCount);
+      for (let extra = 0; extra < addedLines; extra += 1) {
+        insertionPositions.push(snapshotLine + 1);
+      }
+    }
+    return { handled: true, wrote: cycle.wrote === true };
+  }
+
+  async cyclerRunRecurringTranscludedWrite(target, context, forcedNextSymbol, options = {}) {
+    const status = target && target.taskStatus;
+    if (!status || !isRecurringTaskLine(status.lineText)) return { handled: false, wrote: false };
+    const nextSymbol = forcedNextSymbol || getNextOpenDoneSymbol(status);
+    const editor = this.fileMatchesPath(target.file, context && context.activePath)
+      ? context && context.editor
+      : null;
+    const cycle = await this.cyclerRunRecurringCycle(
+      editor, target.file, status, nextSymbol, { ...options, deferFinalize: true },
+    );
+    return { handled: cycle.handled === true, wrote: cycle.wrote === true };
   }
 
   async cyclerFinalizeRecurringClose(editor, activePath, taskStatus, options = {}) {
@@ -36482,28 +36588,15 @@ class TaskStatusCyclerTaskRecurCloseMixin {
   }
 
   cyclerMaybeCommitRecurringCycle(editor, view, taskStatus, nextSymbol) {
-    if (this.cyclerIsRecurringManagedClose(taskStatus, nextSymbol)) {
-      const file = view && view.file ||
-        (this.app.workspace && typeof this.app.workspace.getActiveFile === "function"
-          ? this.app.workspace.getActiveFile()
-          : null);
-      void this.cyclerRunRecurringCommitClose(editor, file, taskStatus, "done", {}).then((result) => {
-        if (result && result.ok === true) {
-          const path = file && file.path;
-          void this.cyclerFinalizeRecurringClose(editor, path, taskStatus, {});
-        }
-      });
-      return true;
-    }
-    if (this.cyclerIsRecurringManagedReopen(taskStatus, nextSymbol)) {
-      const file = view && view.file ||
-        (this.app.workspace && typeof this.app.workspace.getActiveFile === "function"
-          ? this.app.workspace.getActiveFile()
-          : null);
-      void this.cyclerRunRecurringReopen(editor, file, taskStatus, {});
-      return true;
-    }
-    return false;
+    const action = this.cyclerRecurringCycleAction(taskStatus, nextSymbol);
+    if (!action) return false;
+    const workspace = this.app && this.app.workspace;
+    const file = view && view.file ||
+      (workspace && typeof workspace.getActiveFile === "function"
+        ? workspace.getActiveFile()
+        : null);
+    void this.cyclerRunRecurringCycle(editor, file, taskStatus, nextSymbol);
+    return true;
   }
 }
 // ---- src/185-gmail-archive-close-notice.js ----
@@ -38170,6 +38263,10 @@ class TaskStatusCyclerTargetsMixin {
       resolvedTarget, context, forcedNextSymbol,
     );
     if (!mail || mail.confirmed !== true) return false;
+    const recurring = await this.cyclerRunRecurringTranscludedWrite(
+      resolvedTarget, context, forcedNextSymbol, options,
+    );
+    if (recurring.handled) return recurring.wrote;
     // Write through the editor only when the resolved task lives in the active
     // note; all other source notes are written through the vault.
     if (this.fileMatchesPath(resolvedTarget.file, context && context.activePath)) {

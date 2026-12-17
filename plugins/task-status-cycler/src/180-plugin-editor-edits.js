@@ -1,3 +1,8 @@
+function cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol) {
+  return Boolean(taskStatus && isRecurringTaskLine(taskStatus.lineText) &&
+    (nextSymbol === "x" || nextSymbol === "-"));
+}
+
 class TaskStatusCyclerEditorEditsMixin {
   toggleActiveCheckboxMarker(
     editor,
@@ -321,6 +326,7 @@ class TaskStatusCyclerEditorEditsMixin {
     if (!taskStatus || !FIXED_SYMBOLS.includes(nextSymbol)) {
       return false;
     }
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
 
     editor.replaceRange(
       nextSymbol,
@@ -335,6 +341,7 @@ class TaskStatusCyclerEditorEditsMixin {
   // follow-up (199f) before any freshness stamp. Returns whether the
   // command ran.
   applyTasksCommandAndMaybeStamp(editor, taskStatus, nextSymbol, options = {}) {
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
     const stamp = options.stamp !== false;
     // Close-settle policy: deferred (cycling) never settles per-row here;
     // the close caller settles once after all writes. None is the default.
@@ -407,6 +414,12 @@ class TaskStatusCyclerEditorEditsMixin {
       return true;
     }
     if (this.cyclerReqRefuseLine(editor, taskStatus.line)) return false;
+    if (
+      isRecurringTaskLine(taskStatus.lineText) &&
+      this.cyclerMaybeCommitRecurringCycle(null, null, taskStatus, nextSymbol)
+    ) {
+      return true;
+    }
     if (this.applyTasksCommandAndMaybeStamp(editor, taskStatus, nextSymbol, {
       settlePolicy: options && options.settlePolicy,
     })) {
@@ -458,6 +471,7 @@ class TaskStatusCyclerEditorEditsMixin {
       return true;
     }
     if (this.cyclerReqRefuseLine(editor, taskStatus.line)) return false;
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
     if (this.lineMatchesTasksGlobalFilter(taskStatus.lineText)) {
       return this.setActiveCheckboxStatusLocalWithTaskMetadata(
         editor,
@@ -481,6 +495,7 @@ class TaskStatusCyclerEditorEditsMixin {
     if (!taskStatus || !FIXED_SYMBOLS.includes(nextSymbol)) {
       return false;
     }
+    if (cyclerLocalRecurringCloseRefused(taskStatus, nextSymbol)) return false;
 
     // Done shares the same local-fallback rewrite so Ctrl+Enter and
     // complete-label commits close from one byte source. The freshness

@@ -68,6 +68,16 @@ test("a missing taskRecur API refuses without falling through to Tasks", async (
   assert.equal(editor.getValue(), source);
 });
 
+test("a missing Tasks command still closes recurring rows through taskRecur", async () => {
+  const source = "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16]";
+  const { editor, plugin } = setup(source);
+  const result = await plugin.completeTaskAtCursor(editor);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.match(editor.getValue(), /\[x\].*Brush teeth/);
+  assert.match(editor.getValue(), /\[due:: 2026-12-17\]/);
+  assert.match(editor.getValue(), /\[closed_at:: 2026-12-16T10:35\]/);
+});
+
 test("walk identity still finds the closed row after a multi-row recipe spawn above PRE", async () => {
   const source = [
     "- [ ] #task Daily inbox review [repeat:: every day] [due:: 2026-12-16] ^daily-review",
@@ -139,13 +149,57 @@ test("completeTaskLineText still refuses a line-only recurring rewrite", () => {
   assert.equal(result.reason, "recurring");
 });
 
-test("counted-range first-line writes still run Tasks on a recurring Done", () => {
-  const source = "- [*] #task Recurring 🔁 every week ^recurring\n- [ ] #task Second ^second";
-  const editor = createTextEditor(source, { line: 0, ch: 0 });
-  const plugin = new TaskStatusCyclerPlugin();
-  plugin.app = { commands: {}, workspace: { getActiveFile: () => null } };
-  const tasks = installTasksCloseCommand(plugin, editor, { insertAbove: true });
-  const wrote = plugin.setActiveCheckboxStatus(editor, plugin.getActiveTaskStatus(editor), "x");
+test("counted ranges commit recurring Done and keep later snapshot rows mapped", async () => {
+  const source = [
+    "- [*] #task Recurring [repeat:: every week] [due:: 2026-12-16] ^recurring",
+    "- [ ] #task Second ^second",
+  ].join("\n");
+  const { editor, plugin } = setup(source, { line: 0, ch: 0 });
+  const tasks = installTasksCloseCommand(plugin, editor);
+  plugin.finalizeCycledClosedTasks = async () => {};
+  plugin.flushPendingTaskSettleBeforeCommand = () => {};
+  const changed = await plugin.cycleTaskStatusRange(editor, { path: PATH }, 1, 1);
+  assert.equal(changed, true);
+  assert.equal(tasks.executed.length, 0);
+  const lines = editor.getValue().split("\n");
+  assert.ok(lines.some((line) => /^- \[[ ?]\] #task Recurring .*\[due:: 2026-12-23\]/.test(line)));
+  assert.ok(lines.some((line) => /^- \[x\] #task Recurring .*\[closed_at:: 2026-12-16T10:35\]/.test(line)));
+  assert.ok(lines.some((line) => /^- \[\/\] #task Second \^second$/.test(line)), JSON.stringify(lines));
+});
+
+test("local and transcluded byte writers refuse recurring close bytes", () => {
+  const line = "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16]";
+  assert.equal(cycler.rewriteTaskLineForLocalFallback(line, "x", "2026-12-16"), null);
+  assert.equal(cycler.rewriteTaskLineForLocalFallback(line, "-", "2026-12-16"), null);
+  assert.equal(cycler.rewriteTaskLineForTranscludedSource(line, "x", "2026-12-16"), null);
+  assert.equal(cycler.rewriteTaskLineForTranscludedSource(line, "-", "2026-12-16"), null);
+});
+
+test("cycling an open recurring row to Cancelled refuses without writing", () => {
+  const source = "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16]";
+  const { editor, plugin } = setup(source);
+  assert.equal(plugin.setActiveCheckboxStatus(editor, plugin.getActiveTaskStatus(editor), "-"), true);
+  assert.equal(editor.getValue(), source);
+});
+
+test("transcluded recurring Done uses taskRecur instead of a local line rewrite", async () => {
+  const source = "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16] ^teeth";
+  const { harness, editor, plugin } = setup(source);
+  const file = harness.app.vault.getAbstractFileByPath(PATH);
+  const target = {
+    file,
+    line: 0,
+    blockId: "teeth",
+    taskStatus: plugin.getActiveTaskStatus(editor),
+    sourceText: source,
+  };
+  const wrote = await plugin.replaceResolvedTranscludedTaskLine(
+    target,
+    { editor, activePath: PATH, originPath: PATH },
+    "x",
+    { settlePolicy: "immediate" },
+  );
   assert.equal(wrote, true);
-  assert.equal(tasks.executed.length, 1);
+  assert.match(editor.getValue(), /\[x\].*Brush teeth/);
+  assert.match(editor.getValue(), /\[due:: 2026-12-17\]/);
 });

@@ -569,6 +569,14 @@ function rewriteTaskLineForLocalFallback(
   completionDateString,
   options = {},
 ) {
+  // A recurring Done or Cancelled byte must come from taskRecur's planner.
+  // Its callers route those transitions before reaching this local writer.
+  if (
+    isRecurringTaskLine(lineText) &&
+    (nextSymbol === "x" || nextSymbol === "-")
+  ) {
+    return null;
+  }
   const lineWithNextSymbol = replaceTaskStatusSymbol(lineText, nextSymbol);
 
   // Close dates go through the shared close-field twin
@@ -610,6 +618,12 @@ function rewriteTaskLineForTranscludedSource(
   completionDateString,
   options = {},
 ) {
+  if (
+    isRecurringTaskLine(lineText) &&
+    (nextSymbol === "x" || nextSymbol === "-")
+  ) {
+    return null;
+  }
   if (lineMatchesTasksGlobalFilterText(lineText)) {
     return rewriteTaskLineForLocalFallback(
       lineText,

@@ -31,7 +31,7 @@ function successorOfferCloseRefusalDescriptor(reason, text, status) {
   if (reason === "new_task") {
     why = `“${subject}” is new in this capture — drop it from the draft instead`;
   } else if (reason === "recurring") {
-    why = `“${subject}” repeats — close it in Obsidian so Tasks writes the next one`;
+    why = `“${subject}” repeats — close it with \`!\` so Bob writes the next occurrence`;
   } else if (reason === "status") {
     why = `“${subject}” is ${successorOfferCloseStatusName(status)} — only open tasks close here`;
   }

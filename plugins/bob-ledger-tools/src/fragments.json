@@ -97,6 +97,7 @@
   "145b-task-recur.js",
   "145c-task-recur-planner.js",
   "145d-task-recur-api.js",
+  "145e-task-recur-commit.js",
   "146-relation-chip-model.js",
   "146a-relation-chain-model.js",
   "147-relation-label-model.js",

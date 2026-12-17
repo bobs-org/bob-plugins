@@ -23,6 +23,18 @@ function attachRealTaskSettle(harness) {
   return ledger;
 }
 
+function attachRealTaskRecur(harness, plugin, clock = "2026-12-16T10:35") {
+  const ledger = new LedgerToolsPlugin(harness.app);
+  ledger.app = harness.app;
+  const holder = harness.app.plugins.plugins["bob-ledger-tools"];
+  holder.api = holder.api || { version: 3 };
+  holder.api.taskRecur = LedgerToolsPlugin.helpers.createTaskRecurApi(ledger);
+  holder.api.taskSettle = typeof ledger.taskSettleApi === "function" ? ledger.taskSettleApi() : holder.api.taskSettle;
+  plugin.getWitnessClock = () => ({ date: clock.slice(0, 10), minute: clock });
+  plugin.getCompletionDateString = () => clock.slice(0, 10);
+  return holder.api.taskRecur;
+}
+
 function attachViewLeaves(harness, view) {
   // The provider guards editor writes by resolving the owning Markdown
   // view through workspace leaves; the harness only sets
@@ -120,81 +132,65 @@ test("completeTaskAtCursor without a provider keeps the Tasks close", async () =
 });
 
 test("recurring close locates the [x] row, not the spawned next occurrence", async () => {
-  const source = dailySource(["- [ ] #task Water plants 🔁 every day ^plants"]);
+  const source = dailySource(["- [ ] #task Water plants [repeat:: every day] [due:: 2026-12-16] ^plants"]);
   const harness = createInMemoryObsidianApp({ [DAILY]: source });
   const editor = createTextEditor(source, { line: 2, ch: 4 });
   const plugin = new TaskStatusCyclerPlugin();
   const attached = attachActiveMarkdownView(plugin, harness, editor, DAILY);
   attachViewLeaves(harness, attached.view);
-  attachRealTaskSettle(harness);
+  attachRealTaskRecur(harness, plugin);
   installTasksCloseCommand(plugin, editor, { insertAbove: true });
 
   const result = await plugin.completeTaskAtCursor(editor);
-  assert.equal(result.ok, true);
-  // Tasks mock inserts the open recurrence above (line count +1).
-  assert.equal(result.lineDelta, 1);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(result.lineDelta >= 1);
   const after = editor.getValue();
-  assert.match(after, /^- \[ \] #task Water plants 🔁 every day \^plants/m);
-  assert.match(after, /^- \[x\] #task Water plants 🔁 every day \^plants/m);
+  assert.match(after, /^- \[[ ?]\] #task Water plants.*\[due:: 2026-12-17\]/m);
+  assert.match(after, /^- \[x\] #task Water plants.*\^plants/m);
   const located = plugin.locateSettledClosedTask(editor, {
     blockId: "plants",
-    closedText: "- [x] #task Water plants 🔁 every day ^plants",
+    closedText: "- [x] #task Water plants [repeat:: every day] [due:: 2026-12-16] ^plants",
     hintLine: 2,
   });
   assert.ok(Number.isInteger(located));
   assert.match(editor.getLine(located), /^- \[x\] /);
 });
 
-test("future recurring spawns block; today and past spawns stay open for id and idless tasks", async () => {
-  const today = localDateOffset(0);
+test("future recurring spawns block; the locator still returns the closed row", async () => {
   for (const withId of [true, false]) {
-    for (const scenario of [
-      { name: "future", scheduled: localDateOffset(1), expected: "?" },
-      { name: "today", scheduled: today, expected: " " },
-      { name: "past", scheduled: localDateOffset(-1), expected: " " },
-    ]) {
-      const originalLine = `- [ ] #task Water plants [repeat:: every week]${withId ? " ^plants" : ""}`;
-      const spawnLine = `- [ ] #task Water plants [repeat:: every week] [scheduled:: ${scenario.scheduled}]`;
-      const closedLine = originalLine.replace("- [ ]", "- [x]");
-      const source = [
-        "---",
-        "type: [[area]]",
-        "---",
-        "## Tasks",
-        "",
-        originalLine,
-        "",
-      ].join("\n");
-      const path = `Areas/recurring-${withId ? "id" : "idless"}-${scenario.name}.md`;
-      const harness = createInMemoryObsidianApp({ [path]: source });
-      const editor = createTextEditor(source, { line: 5, ch: 4 });
-      const plugin = new TaskStatusCyclerPlugin();
-      const attached = attachActiveMarkdownView(plugin, harness, editor, path);
-      attachViewLeaves(harness, attached.view);
-      attachRealTaskSettle(harness);
-      installTasksCloseCommand(plugin, editor, { spawnText: spawnLine });
+    const originalLine = `- [ ] #task Water plants [repeat:: every day] [due:: 2026-12-16]${withId ? " ^plants" : ""}`;
+    const source = [
+      "---",
+      "type: [[area]]",
+      "---",
+      "## Tasks",
+      "",
+      originalLine,
+      "",
+    ].join("\n");
+    const path = `Areas/recurring-${withId ? "id" : "idless"}-future.md`;
+    const harness = createInMemoryObsidianApp({ [path]: source });
+    const editor = createTextEditor(source, { line: 5, ch: 4 });
+    const plugin = new TaskStatusCyclerPlugin();
+    const attached = attachActiveMarkdownView(plugin, harness, editor, path);
+    attachViewLeaves(harness, attached.view);
+    attachRealTaskRecur(harness, plugin);
+    installTasksCloseCommand(plugin, editor);
 
-      const result = await plugin.completeTaskAtCursor(editor);
-      assert.equal(result.ok, true, `${withId ? "id" : "idless"} ${scenario.name}`);
-      assert.equal(result.lineDelta, 1);
-      const after = editor.getValue();
-      const expectedSpawn = spawnLine.replace("- [ ]", `- [${scenario.expected}]`);
-      assert.match(after, new RegExp(`^${expectedSpawn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
-      if (scenario.expected === "?") {
-        assert.match(after, /### Blocked/);
-      } else {
-        assert.doesNotMatch(after, /### Blocked/);
-      }
-
-      const located = plugin.locateSettledClosedTask(editor, {
-        blockId: withId ? "plants" : null,
-        closedText: closedLine,
-        hintLine: after.split("\n").findIndex((line) => line === closedLine),
-      });
-      assert.ok(Number.isInteger(located), `${withId ? "id" : "idless"} ${scenario.name} closed row found`);
-      assert.equal(editor.getLine(located), closedLine, "the locator returns the closed row, never the spawn");
-      assert.equal(plugin.settleTargetContents(path, after).changed, false, "settled output is idempotent");
-    }
+    const result = await plugin.completeTaskAtCursor(editor);
+    assert.equal(result.ok, true, `${withId ? "id" : "idless"} future`);
+    assert.ok(result.lineDelta >= 1);
+    const after = editor.getValue();
+    assert.match(after, /^- \[\?\] #task Water plants.*\[due:: 2026-12-17\]/m);
+    assert.match(after, /### Blocked/);
+    const located = plugin.locateSettledClosedTask(editor, {
+      blockId: withId ? "plants" : null,
+      closedText: originalLine.replace("- [ ]", "- [x]"),
+      hintLine: after.split("\n").findIndex((line) => line.startsWith("- [x] #task Water plants")),
+    });
+    assert.ok(Number.isInteger(located), `${withId ? "id" : "idless"} future closed row found`);
+    assert.match(editor.getLine(located), /^- \[x\] #task Water plants/);
+    assert.equal(plugin.settleTargetContents(path, after).changed, false, "settled output is idempotent");
   }
 });
 

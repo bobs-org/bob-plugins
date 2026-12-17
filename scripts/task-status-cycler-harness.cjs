@@ -295,7 +295,11 @@ function createTextEditor(initialText, initialCursor = { line: 0, ch: 0 }) {
   return {
     getValue: () => text,
     getCursor: () => ({ ...cursor }),
-    setCursor: (next) => { cursor = { ...next }; },
+    setCursor: (lineOrPosition, ch) => {
+      cursor = typeof lineOrPosition === "object" && lineOrPosition
+        ? { line: lineOrPosition.line, ch: lineOrPosition.ch }
+        : { line: lineOrPosition, ch: ch ?? 0 };
+    },
     getLine: (line) => splitLines()[line] || "",
     lineCount: () => splitLines().length,
     lastLine: () => splitLines().length - 1,

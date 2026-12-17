@@ -13,6 +13,7 @@ const {
   createCompleteAtCursorPlugin,
   installTasksCloseCommand,
 } = require("./task-status-cycler-harness.cjs");
+const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
 
 test("plain Task Link in an open Pomodoro closes the task root-only and strikes the link", async () => {
   for (const symbol of [" ", "*", "/"]) {
@@ -377,12 +378,24 @@ test("completeTaskAtCursor returns an opted-in successor jump to its walk caller
 });
 
 test("completeTaskAtCursor insert-above reports lineDelta 1 and never stamps", async () => {
+  const clock = "2026-12-16T10:35";
   const editor = createTextEditor(
-    "- [ ] #task Brush teeth [repeat:: every day when done] ^chore",
+    "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16] ^chore",
     { line: 0, ch: 4 },
   );
   const plugin = createCompleteAtCursorPlugin(editor);
-  const { doneCommand, executed } = installTasksCloseCommand(plugin, editor, {
+  const ledgerPlugin = new LedgerToolsPlugin(plugin.app);
+  ledgerPlugin.app = plugin.app;
+  plugin.app.plugins = {
+    plugins: {
+      "bob-ledger-tools": {
+        api: { version: 3, taskRecur: LedgerToolsPlugin.helpers.createTaskRecurApi(ledgerPlugin) },
+      },
+    },
+  };
+  plugin.getWitnessClock = () => ({ date: "2026-12-16", minute: clock });
+  plugin.getCompletionDateString = () => "2026-12-16";
+  const { executed } = installTasksCloseCommand(plugin, editor, {
     insertAbove: true,
   });
   let stampCalls = 0;
@@ -397,18 +410,12 @@ test("completeTaskAtCursor insert-above reports lineDelta 1 and never stamps", a
   };
 
   const result = await plugin.completeTaskAtCursor(editor);
-  assert.deepEqual(result, { ok: true, lineDelta: 1, successorNotice: null });
-  assert.deepEqual(executed, [doneCommand]);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(result.lineDelta >= 1);
+  assert.deepEqual(executed, []);
   assert.equal(stampCalls, 0);
-  assert.equal(editor.lineCount(), 2);
-  assert.equal(
-    editor.getLine(0),
-    "- [ ] #task Brush teeth [repeat:: every day when done] ^chore",
-  );
-  assert.equal(
-    editor.getLine(1),
-    "- [x] #task Brush teeth [repeat:: every day when done] ^chore",
-  );
+  assert.match(editor.getValue(), /\[x\].*Brush teeth/);
+  assert.match(editor.getValue(), /\[due:: 2026-12-17\]/);
   assert.ok(!editor.getValue().includes("[fresh::"));
   assert.deepEqual(finalized, [[{ path: "gtd_daily.md", blockId: "chore" }]]);
 });

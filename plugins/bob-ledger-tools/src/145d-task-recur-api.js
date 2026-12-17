@@ -76,5 +76,8 @@ function createTaskRecurApi(plugin) {
       }
     },
   };
+  api.commitClose = (request) => taskRecurCommitClose(plugin, api, request);
+  api.commitReopenReversal = (request) => taskRecurCommitReopenReversal(plugin, api, request);
+  api.formatCloseNotice = (summary, kind, clock) => taskRecurFormatCloseNotice(summary, kind, clock);
   return Object.freeze(api);
 }

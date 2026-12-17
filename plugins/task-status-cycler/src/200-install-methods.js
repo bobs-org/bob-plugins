@@ -48,6 +48,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerGapNotePromptsMixin,
   TaskStatusCyclerPomodoroNamesMixin,
   TaskStatusCyclerEditorEditsMixin,
+  TaskStatusCyclerTaskRecurCloseMixin,
   TaskStatusCyclerMailCloseMixin,
   TaskStatusCyclerTargetsMixin,
   TaskStatusCyclerBankGuardMixin,

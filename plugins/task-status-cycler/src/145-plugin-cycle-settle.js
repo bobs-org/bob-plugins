@@ -3,6 +3,9 @@
 // note settle follows the completed gesture, including counted ranges.
 class TaskStatusCyclerCycleSettleMixin {
   writeCycledLocalTask(editor, view, taskStatus, nextSymbol) {
+    if (this.cyclerMaybeCommitRecurringCycle(editor, view, taskStatus, nextSymbol)) {
+      return true;
+    }
     const cycleFile = view && view.file ||
       (this.app.workspace && typeof this.app.workspace.getActiveFile === "function"
         ? this.app.workspace.getActiveFile()

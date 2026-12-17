@@ -242,38 +242,50 @@ test("without bob-ledger-tools, on another day, or with no Tasks date the Tasks 
 
 // --- completeTaskAtCursor: recurrence, delete, verify, settle, finalize ------
 
-const RECURRING = "- [ ] #task Water plants [repeat:: every day] [created:: 2026-12-14] [due:: 2026-12-15]";
-const SPAWN = "- [ ] #task Water plants [repeat:: every day] [created:: 2026-12-15] [due:: 2026-12-16]";
+const RECURRING = "- [ ] #task Water plants [repeat:: every day] [created:: 2026-12-14] [due:: 2026-12-16]";
 
-for (const recurrence of ["above", "below"]) {
-  test(`a recurring Done stamps only the closed occurrence (next one ${recurrence})`, async () => {
-    const source = ["## Tasks", "", RECURRING].join("\n");
-    const { editor, plugin } = setup(source, { line: 2, ch: 4 });
-    installTasks(plugin, editor, { recurrence, spawn: SPAWN });
-    const result = await plugin.completeTaskAtCursor(editor);
-    assert.equal(result.ok, true);
-    assert.equal(result.lineDelta, 1);
-    const [closedAt, spawnAt] = recurrence === "above" ? [3, 2] : [2, 3];
-    const closed = editor.getLine(closedAt);
-    assert.match(closed, /^- \[x\] /);
-    assertClosed(closed, "done");
-    const next = editor.getLine(spawnAt);
-    assert.equal(next, SPAWN);
-    assertNoCompanion(next);
-    assert.equal(next.match(/\[created::/g).length, 1, "exactly one created");
-    assert.deepEqual(api.resolve(next).created, { date: "2026-12-15", minute: null });
-  });
+function attachRealTaskRecur(harness, plugin, minute = "2026-12-16T10:35") {
+  const ledgerPlugin = new LedgerToolsPlugin(harness.app);
+  ledgerPlugin.app = harness.app;
+  const holder = harness.app.plugins.plugins["bob-ledger-tools"];
+  holder.api = holder.api || { version: 3 };
+  holder.api.taskInstants = api;
+  holder.api.taskRecur = LedgerToolsPlugin.helpers.createTaskRecurApi(ledgerPlugin);
+  plugin.getWitnessClock = () => ({ date: minute.slice(0, 10), minute });
+  plugin.getCompletionDateString = () => minute.slice(0, 10);
 }
 
-test("a spawn that cloned a stale closed_at loses it; the closed occurrence gets the new minute", async () => {
-  const stale = RECURRING.replace(" [repeat", " [closed_at:: 2026-12-14T08:00] [repeat");
-  const spawn = SPAWN.replace(" [repeat", " [closed_at:: 2026-12-14T08:00] [repeat");
-  const { editor, plugin } = setup(stale, { line: 0, ch: 4 });
-  installTasks(plugin, editor, { recurrence: "above", spawn });
+test("a recurring Done writes Bob's spawn above the closed occurrence and never runs Tasks", async () => {
+  const source = ["## Tasks", "", RECURRING].join("\n");
+  const { harness, editor, plugin } = setup(source, { line: 2, ch: 4 }, { minute: "2026-12-16T10:35" });
+  attachRealTaskRecur(harness, plugin);
+  const tasks = installTasks(plugin, editor);
   const result = await plugin.completeTaskAtCursor(editor);
-  assert.equal(result.ok, true);
-  assert.equal(editor.getLine(0), SPAWN);
-  assertClosed(editor.getLine(1), "done");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(tasks.executed.length, 0);
+  const lines = editor.getValue().split(/\n/u);
+  const closedAt = lines.findIndex((line) => /^- \[x\] #task Water plants/.test(line));
+  const spawnAt = lines.findIndex((line) => /^- \[[ ?]\] #task Water plants/.test(line) && line.includes("[due:: 2026-12-17]"));
+  assert.ok(closedAt >= 0);
+  assert.ok(spawnAt >= 0 && spawnAt < closedAt, "spawn lands above the closed row");
+  assertClosed(lines[closedAt], "done", "2026-12-16T10:35", "2026-12-16");
+  assertNoCompanion(lines[spawnAt]);
+  assert.equal(lines[spawnAt].match(/\[created::/g).length, 1, "exactly one created");
+});
+
+test("a spawn never inherits a stale closed_at; the closed occurrence gets the new minute", async () => {
+  const stale = RECURRING.replace(" [repeat", " [closed_at:: 2026-12-14T08:00] [repeat");
+  const { harness, editor, plugin } = setup(stale, { line: 0, ch: 4 }, { minute: "2026-12-16T10:35" });
+  attachRealTaskRecur(harness, plugin);
+  installTasks(plugin, editor);
+  const result = await plugin.completeTaskAtCursor(editor);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const lines = editor.getValue().split(/\n/u);
+  const spawn = lines.find((line) => /^- \[[ ?]\] #task Water plants/.test(line) && line.includes("[due:: 2026-12-17]"));
+  const closed = lines.find((line) => /^- \[x\] #task Water plants/.test(line));
+  assert.ok(spawn);
+  assertNoCompanion(spawn);
+  assertClosed(closed, "done", "2026-12-16T10:35", "2026-12-16");
 });
 
 test("an onCompletion delete writes nothing", async () => {

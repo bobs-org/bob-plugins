@@ -163,5 +163,5 @@ test("archive and config readers follow the shared v1 contract", async () => {
   } } });
   assert.equal(api.version, 1);
   assert.deepEqual(await api.archiveUsedIds({ path: "Areas/Org.md", contents: "# Org\n" }), ["more", "past"]);
-  for (const name of ["parseRule", "normalizeShorthand", "describe", "nextDates", "upcoming", "firstOnOrAfter", "planClose", "planReopenReversal", "mintOccurrenceId", "archiveUsedIds", "autoLinkScope"]) assert.equal(typeof api[name], "function", `${name} is public`);
+  for (const name of ["parseRule", "normalizeShorthand", "describe", "nextDates", "upcoming", "firstOnOrAfter", "planClose", "planReopenReversal", "mintOccurrenceId", "archiveUsedIds", "autoLinkScope", "commitClose", "commitReopenReversal", "formatCloseNotice"]) assert.equal(typeof api[name], "function", `${name} is public`);
 });

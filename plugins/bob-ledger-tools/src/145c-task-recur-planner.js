@@ -172,7 +172,12 @@ function taskRecurCloseKind(input) {
   return { type: "done", reason: input.reason || null };
 }
 function taskRecurClock(input) {
-  const value = input.clock && input.clock.at ? input.clock.at : input.clock || input.at || "";
+  const nested = input && input.clock && typeof input.clock === "object" ? input.clock : null;
+  const value = (nested && typeof nested.at === "string" && nested.at)
+    || (nested && typeof nested.minute === "string" && nested.minute)
+    || (typeof (input && input.clock) === "string" && input.clock)
+    || (typeof (input && input.at) === "string" && input.at)
+    || "";
   const text = String(value);
   const match = text.match(/^(\d{4}-\d\d-\d\d)T(\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?/u);
   return match ? { day: match[1], minute: `${match[1]}T${match[2]}:${match[3]}`, stamp: `${match[1]} ${match[2]}:${match[3]}` } : null;
@@ -181,8 +186,14 @@ function taskRecurSetCloseFields(line, type, clock) {
   const id = taskRecurBlockId(line);
   let result = taskRecurRemoveFields(taskRecurStripTrailingId(line), ["completion", "cancelled", "closed_at"]);
   result += type === "done" ? ` [completion:: ${clock.day}]` : ` [cancelled:: ${clock.day}]`;
-  result += ` [closed_at:: ${clock.minute}]`;
-  return id ? `${result} ^${id}` : result;
+  if (id) result = `${result} ^${id}`;
+  const placed = typeof taskInstantsPlace === "function"
+    ? taskInstantsPlace(result, "closed_at", clock.minute)
+    : null;
+  if (placed && !placed.refused && placed.line) return placed.line;
+  const field = ` [closed_at:: ${clock.minute}]`;
+  if (/\s\[repeat::/u.test(result)) return result.replace(/(\s\[repeat::)/u, `${field}$1`);
+  return id ? result.replace(/(\s\^[A-Za-z0-9-]+\s*$)/u, `${field}$1`) : `${result}${field}`;
 }
 function taskRecurMakeSpawnLine(original, dates, today, status, id) {
   let line = taskRecurStripTrailingId(original);
@@ -372,11 +383,11 @@ function taskRecurPlanClose(input = {}) {
   const zoneOrder = ["reqs", "drawers", "authored", "managed"];
   const spawnRows = [];
   for (const zone of zoneOrder) for (const chunk of moved.get(zone) || []) spawnRows.push(...chunk);
-  const eol = raw[taskLine] && raw[taskLine].endsWith("\r\n") ? "\r\n" : raw[taskLine] && raw[taskLine].endsWith("\n") ? "\n" : "";
+  const eol = contents.includes("\r\n") ? "\r\n" : "\n";
   const insertion = [`${spawnLine}${eol}`, ...spawnRows];
   const output = raw.slice();
   for (const [start, end] of removeRanges) for (let i = start; i <= Math.min(end, output.length - 1); i += 1) output[i] = "";
-  output[taskLine] = `${closedLine}${taskRecurEol(raw[taskLine])}`;
+  output[taskLine] = `${closedLine}${taskRecurEol(raw[taskLine]) || eol}`;
   if (mirror && mirror.replacements) for (const [index, replacement] of mirror.replacements) output[index] = replacement ? `${replacement}${raw[index].endsWith("\r\n") ? "\r\n" : raw[index].endsWith("\n") ? "\n" : ""}` : "";
   if (mirror && mirror.insertion) {
     const [at, line] = mirror.insertion; output.splice(at, 0, `${line}${eol}`);

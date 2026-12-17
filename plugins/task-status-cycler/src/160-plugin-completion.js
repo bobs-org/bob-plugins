@@ -315,8 +315,10 @@ class TaskStatusCyclerCompletionMixin {
     );
   }
 
-  // Cross-plugin close for checklist rows always goes through Tasks so recurrence fires.
+  // Recurring rows close through ledger-tools commitClose; others still use Tasks.
   async completeTaskAtCursor(editor, options = {}) {
+    const recurring = await this.cyclerCompleteRecurringTaskAtCursor(editor, options);
+    if (recurring) return recurring;
     const taskStatus =
       editor && typeof editor.getCursor === "function"
         ? this.getActiveTaskStatus(editor)
@@ -525,6 +527,12 @@ class TaskStatusCyclerCompletionMixin {
       return this.cyclerBankLocalFlip(editor, propagateBank);
     }
     if (this.cyclerReqInfoAtCursor(editor)) return false;
+    if (taskStatus && isRecurringTaskLine(taskStatus.lineText)) {
+      const recurringToggle = await this.cyclerToggleRecurringOpenDone(
+        editor, activeFile, taskStatus, options,
+      );
+      if (recurringToggle !== null) return recurringToggle;
+    }
     const cursor =
       typeof editor.getCursor === "function" ? editor.getCursor() : null;
     const isFenced =

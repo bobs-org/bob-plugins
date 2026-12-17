@@ -79,6 +79,7 @@
   "171-plugin-gap-note-prompts.js",
   "175-plugin-pomodoro-names.js",
   "180-plugin-editor-edits.js",
+  "181-plugin-task-recur-close.js",
   "185-gmail-archive-close-notice.js",
   "186-mail-close-model-twin.js",
   "187-mail-close-guard.js",

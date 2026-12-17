@@ -126,7 +126,7 @@ now Notice, with the destination-name segment omitted.
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
-| `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, archive-ID reader, and `recur.auto_link` reader. |
+| `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
 | `refReparent` | 1 | Reparent references: [Reference reparent v1](ref-reparent.md). |
 | `bank` | 2 | Fetch cached `bob bank list` / `report` JSON, subscribe mounts, and run guarded acknowledgment and Category card actions. |
@@ -269,12 +269,15 @@ using it. Rule and planner methods are pure and do not write notes:
 | `planClose(input)` | `{ ok: true, postimage, summary }` or `{ ok: false, kind, message }`. It accepts `contents`, zero-based `taskLine`, `kind` (`done`, `skip`, or `stop` with an optional reason), a gesture `at` or `clock`, `autoLink`, and `usedIds`. |
 | `planReopenReversal(input)` | `{ state: "pristine", postimage }`, `{ state: "spawn_edited" }`, or `{ state: "no_spawn" }`; accepts `contents`, zero-based `closedLine`, and a gesture `at` or `clock`. |
 | `mintOccurrenceId(description, existingId, date, usedIds)` | A stable occurrence block ID, or `null` for an invalid date. |
+| `commitClose({ editor \| file, line, kind, reason, clock })` | Plans, settles, and writes one recurring close as one CM6 transaction (one undo) or a preimage-checked `vault.process`. Returns `{ ok: true, summary, notice }` or a handled `{ ok: false, code, message }`. Callers must not fall through to Tasks or a local `[x]` rewrite. Codes: `recurring_rule_unsupported`, `recurring_undated`, `recurring_not_open`, `recurring_block_changed`. A per-gesture guard keyed on the block preimage swallows repeats. A refusal that quotes an unsupported rule names the `[repeat::]` field. |
+| `commitReopenReversal({ editor \| file, line, clock })` | Reverses a pristine next occurrence in one write. An edited spawn reopens the closed row only and returns `code: "recurring_spawn_edited"` with a notice that the next occurrence was left alone. |
+| `formatCloseNotice(summary, kind, clock)` | The one-line close notice (`Done · next tomorrow`, recipe and record suffixes, Skip/Stop variants). |
 
-`planClose` returns a complete note postimage without applying it. Callers
-combine that postimage with their guarded editor or vault write so the spawn,
-carried recipe, record, and relation chain land atomically. `planReopenReversal`
-returns a postimage only when the next occurrence still matches the pristine
-carry; callers leave an edited spawn intact.
+`planClose` returns a complete note postimage without applying it. Managed
+editor closes call `commitClose` so the spawn, carried recipe, record, chain,
+`closed_at`, and settle land atomically. `planReopenReversal` returns a
+postimage only when the next occurrence still matches the pristine carry;
+`commitReopenReversal` leaves an edited spawn intact.
 
 The two readers are the only methods that access the vault or shared config:
 
@@ -677,16 +680,20 @@ before using each family.
   Each identity has `path` and at least one of
   `blockId` or `taskId`. The method never throws; failures are returned in
   the result.
-- `completeTaskAtCursor(editor, options?)` completes the cursor task through
-  Tasks' `set-status-symbol-to-x` command so recurrence can run; it never
-  writes `[x]` directly. It returns
-  `{ ok: true, lineDelta, successorNotice }` or
+- `completeTaskAtCursor(editor, options?)` completes the cursor task. Recurring
+  rows go through ledger-tools `api.taskRecur.commitClose` so Bob writes the
+  next occurrence, recipe, chain, `closed_at`, and settle as one undo step;
+  they never run Tasks' `set-status-symbol-to-x`. Other rows still complete
+  through that Tasks command and never write `[x]` directly. It returns
+  `{ ok: true, lineDelta, successorNotice, notice? }` or
   `{ ok: false, reason }` and does not stamp the task. An unconfirmed Gmail
   Task close returns `{ ok: false, reason: "mail-close-kept" }` after the
   Mail Close Card (nav `api.mailCloseGuard` v1); pass
   `options.context.mailCloseConfirmed` to skip a second prompt in the same
   gesture. With `options.successorJumpTarget === "return"`, a compatible
   pinned successor is returned as `jump` for the walk owner to follow.
+  `completeTaskLineText` still refuses recurring lines (`reason: "recurring"`);
+  the write path for those rows is `commitClose` or `completeTaskAtCursor`.
 - `completeTaskLineText(lineText, { date, minute }?)` returns a frozen result.
   Completable open tasks return `{ ok: true, unchanged: false, lineText }`
   with the exact local-fallback bytes (`[x]` plus `[completion:: date]`,

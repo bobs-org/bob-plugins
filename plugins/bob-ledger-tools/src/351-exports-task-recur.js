@@ -21,6 +21,11 @@ try {
       taskRecurParseRelationId,
       taskRecurBlockEnd,
       createTaskRecurApi,
+      taskRecurCommitClose,
+      taskRecurCommitReopenReversal,
+      taskRecurFormatCloseNotice,
+      taskRecurFormatReopenNotice,
+      taskRecurMapPlanKindToCode,
     });
   }
 } catch (_error) {

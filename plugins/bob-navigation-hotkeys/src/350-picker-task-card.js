@@ -516,6 +516,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     }
     if (rowId === "cancel" || action === "cancel") {
       const item = findItem((candidate) => candidate.kind === "cancel-task");
+      if (item && item.skipStop === true) {
+        this.openTaskCardStage(() => this.showSkipStopStage(item));
+        return false;
+      }
       if (item) this.openTaskCardStage(() => this.showCancelReasonStage(item));
       return false;
     }

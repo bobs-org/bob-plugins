@@ -92,6 +92,24 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       ];
     }
 
+    if (this.stage === "skip-stop") {
+      const normalized = normalizeScheduleReasonText(this.getRawQuery());
+      return [
+        Object.freeze({
+          kind: "skip-stop-preview",
+          closeKind: "skip",
+          ...normalized,
+          searchText: `skip this occurrence ${normalized.reason}`,
+        }),
+        Object.freeze({
+          kind: "skip-stop-preview",
+          closeKind: "stop",
+          ...normalized,
+          searchText: `stop repeating ${normalized.reason}`,
+        }),
+      ];
+    }
+
     if (this.stage === "relation-label") {
       return this.getRelationLabelPreviewItems();
     }
@@ -188,6 +206,15 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         ),
         arming: Boolean(pending && pending.needsArming && pending.armed !== true),
         armingLabel: pending ? pending.armingHint : "",
+      });
+      this.renderFooter();
+    }
+    if (this.stage === "skip-stop") {
+      const items = this.visibleItems || [];
+      const item = items[this.selectedIndex] || items[0];
+      this.footerHints = getSkipStopHints({
+        kind: item && item.closeKind === "stop" ? "stop" : "skip",
+        empty: Boolean(!item || item.empty),
       });
       this.renderFooter();
     }

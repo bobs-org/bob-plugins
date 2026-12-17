@@ -7,7 +7,7 @@
 // `[[` completes in Cancel, Release, Work, and Schedule Log text.
 function pickerLogRecallKindForStage(stage) {
   if (stage === "schedule-work-log" || stage === "lane-release-reason") return "work";
-  if (stage === "cancel-reason") return "cancel";
+  if (stage === "cancel-reason" || stage === "skip-stop") return "cancel";
   return null;
 }
 
@@ -15,7 +15,8 @@ function isPickerLogRecallStage(stage) {
   return stage === "schedule-review"
     || stage === "schedule-work-log"
     || stage === "lane-release-reason"
-    || stage === "cancel-reason";
+    || stage === "cancel-reason"
+    || stage === "skip-stop";
 }
 
 function getPickerLogHistorySnapshot(picker) {

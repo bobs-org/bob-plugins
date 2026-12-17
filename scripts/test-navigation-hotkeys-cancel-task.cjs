@@ -60,6 +60,10 @@ test("getCancelTaskRowTitle names single, counted, and link sessions", () => {
     helpers.getCancelTaskRowTitle({ kind: "link", openCount: 2, count: 2 }),
     "Cancel 2 linked tasks",
   );
+  assert.equal(
+    helpers.getCancelTaskRowTitle({ skipStop: true, kind: "task", openCount: 1 }),
+    "Skip or stop",
+  );
 });
 
 test("getCancelReasonHints labels Enter per state and Esc as Keep open", () => {
@@ -157,7 +161,7 @@ test("Cancel row reports skipped closed targets in a counted session", () => {
   harness.plugin.activeBulletPropertyPicker = null;
 });
 
-test("the card refuses the cancel row on a recurring task and stays on the card", async () => {
+test("the card opens Skip or stop on a single recurring task", async () => {
   notices.length = 0;
   const harness = openCancelReasonStage({
     content: "- [ ] #task Ship it 🔁 ^ship",
@@ -165,21 +169,144 @@ test("the card refuses the cancel row on a recurring task and stays on the card"
   const picker = harness.plugin.activeBulletPropertyPicker;
   const index = cancelRowIndex(picker);
   assert.notEqual(index, -1);
+  assert.equal(picker.propertyItems[index].title, "Skip or stop");
   assert.equal(
     picker.propertyItems[index].detail,
-    "recurring · use Obsidian Tasks",
+    "Skip this occurrence · or stop repeating",
   );
+  assert.equal(picker.propertyItems[index].skipStop, true);
   const row = picker.taskCardModel.rows.find((entry) => entry.id === "cancel");
-  assert.equal(row.enabled, false);
+  assert.equal(row.enabled, true);
   const handled = await picker.dispatchTaskCardIntent(
     helpers.resolveTaskCardKey(picker.taskCardModel, { key: "x" }),
   );
   assert.equal(handled, false);
-  assert.equal(picker.stage, "task-card");
-  assert.ok(notices.length > 0);
+  assert.equal(picker.stage, "skip-stop");
+  picker.inputEl = { value: "" };
+  picker.visibleItems = picker.getFilteredItems();
+  assert.equal(picker.visibleItems.length, 2);
+  assert.equal(picker.visibleItems[0].closeKind, "skip");
+  assert.equal(picker.visibleItems[1].closeKind, "stop");
+  assert.deepEqual(helpers.getSkipStopHints({ kind: "skip", empty: true }), [
+    { keys: ["↵"], label: "Skip this occurrence" },
+    { keys: ["esc"], label: "Keep repeating" },
+  ]);
+  assert.deepEqual(helpers.getSkipStopHints({ kind: "stop", empty: false }), [
+    { keys: ["↵"], label: "Stop & log reason" },
+    { keys: ["esc"], label: "Keep repeating" },
+  ]);
   assert.equal(
     harness.editor.content,
     "- [ ] #task Ship it 🔁 ^ship",
+  );
+  picker.close();
+  harness.plugin.activeBulletPropertyPicker = null;
+});
+
+test("Skip this occurrence commits through taskRecur.commitClose", async () => {
+  notices.length = 0;
+  const commits = [];
+  const harness = openCancelReasonStage({
+    content: "- [ ] #task Ship it [repeat:: every week] ^ship",
+  });
+  const picker = harness.plugin.activeBulletPropertyPicker;
+  const taskRecur = {
+    version: 1,
+    planClose: () => ({ ok: true, postimage: "" }),
+    commitClose: async (request) => {
+      commits.push(request);
+      return { ok: true, notice: "Skipped Dec 17 · next Dec 24", swallowed: false };
+    },
+  };
+  harness.plugin.app = {
+    vault: {
+      getAbstractFileByPath: (path) => ({ path }),
+    },
+    plugins: {
+      plugins: {
+        "bob-ledger-tools": { api: { taskRecur } },
+        "task-status-cycler": {
+          api: {
+            version: 3,
+            completeTaskLineText: () => ({ ok: true, unchanged: false, lineText: "" }),
+            finalizeClosedTasks: async () => ({}),
+          },
+        },
+      },
+    },
+  };
+  picker.showSkipStopStage(picker.propertyItems[cancelRowIndex(picker)]);
+  picker.inputEl = { value: "on vacation" };
+  picker.visibleItems = picker.getFilteredItems();
+  await picker.openItemAtIndex(0);
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0].kind.type, "skip");
+  assert.equal(commits[0].kind.reason, "on vacation");
+  assert.ok(notices.some((entry) => /Skipped/.test(entry)));
+});
+
+test("Stop repeating commits through taskRecur.commitClose", async () => {
+  notices.length = 0;
+  const commits = [];
+  const harness = openCancelReasonStage({
+    content: "- [ ] #task Ship it [repeat:: every week] ^ship",
+  });
+  const picker = harness.plugin.activeBulletPropertyPicker;
+  const taskRecur = {
+    version: 1,
+    planClose: () => ({ ok: true, postimage: "" }),
+    commitClose: async (request) => {
+      commits.push(request);
+      return { ok: true, notice: "Stopped repeating · Dec 17 was the last", swallowed: false };
+    },
+  };
+  harness.plugin.app = {
+    vault: {
+      getAbstractFileByPath: (path) => ({ path }),
+    },
+    plugins: {
+      plugins: {
+        "bob-ledger-tools": { api: { taskRecur } },
+        "task-status-cycler": {
+          api: {
+            version: 3,
+            completeTaskLineText: () => ({ ok: true, unchanged: false, lineText: "" }),
+            finalizeClosedTasks: async () => ({}),
+          },
+        },
+      },
+    },
+  };
+  picker.showSkipStopStage(picker.propertyItems[cancelRowIndex(picker)]);
+  picker.inputEl = { value: "" };
+  picker.visibleItems = picker.getFilteredItems();
+  await picker.openItemAtIndex(1);
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0].kind, "stop");
+  assert.ok(notices.some((entry) => /Stopped repeating/.test(entry)));
+});
+
+test("a counted recurring batch keeps cancel disabled and names the Task Card", () => {
+  const harness = openCancelReasonStage(
+    {
+      content:
+        "- [ ] #task One [repeat:: every week] ^one\n- [ ] #task Two ^two",
+    },
+    { countExplicit: true, additionalTaskCount: 1 },
+  );
+  const picker = harness.plugin.activeBulletPropertyPicker;
+  const index = cancelRowIndex(picker);
+  assert.notEqual(index, -1);
+  assert.equal(picker.propertyItems[index].skipStop, false);
+  assert.equal(
+    picker.propertyItems[index].detail,
+    "recurring · skip or stop from the Task Card",
+  );
+  const row = picker.taskCardModel.rows.find((entry) => entry.id === "cancel");
+  assert.equal(row.enabled, false);
+  assert.equal(
+    row.unavailableReason,
+    "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
   );
   picker.close();
   harness.plugin.activeBulletPropertyPicker = null;

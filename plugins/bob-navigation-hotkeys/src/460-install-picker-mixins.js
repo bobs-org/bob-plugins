@@ -26,6 +26,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,
   BulletPropertyPickerCancelLaneMixin,
+  BulletPropertyPickerSkipStopMixin,
   BulletPropertyPickerProjectCancelMixin,
   BulletPropertyPickerRollWriteMixin,
   BulletPropertyPickerLocalTaskMixin,

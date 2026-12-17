@@ -44,6 +44,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysReviewReturnMixin,
   BobNavigationHotkeysReviewJournalMixin,
   BobNavigationHotkeysDecayCancelMixin,
+  BobNavigationHotkeysSkipStopMixin,
   BobNavigationHotkeysDecayCardWriterMixin,
   BobNavigationHotkeysPostCancelEffectsMixin,
   BobNavigationHotkeysProjectCancelMixin,

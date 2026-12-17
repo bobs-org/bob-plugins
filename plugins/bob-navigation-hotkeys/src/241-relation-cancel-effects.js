@@ -114,7 +114,7 @@ function verdictRelationCancelSource(source, configuredKeys, trigger) {
     refusal = Object.freeze({
       code: "relation_cancels_recurring_task",
       message:
-        "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+        RECURRING_SKIP_STOP_NOTICE,
     });
   } else if (isNew) {
     verdict = "new_task";

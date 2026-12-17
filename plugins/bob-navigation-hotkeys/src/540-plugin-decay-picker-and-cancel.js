@@ -814,7 +814,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       }
       if (isRecurringTaskLine(liveLine)) {
         new Notice(
-          "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+          RECURRING_SKIP_STOP_NOTICE,
         );
         return false;
       }

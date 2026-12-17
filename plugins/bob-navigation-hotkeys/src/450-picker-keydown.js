@@ -91,6 +91,7 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       || this.stage === "schedule-work-log"
       || this.stage === "lane-release-reason"
       || this.stage === "cancel-reason"
+      || this.stage === "skip-stop"
     ) {
       if (
         event

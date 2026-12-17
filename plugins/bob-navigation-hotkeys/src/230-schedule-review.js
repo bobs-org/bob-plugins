@@ -580,12 +580,38 @@ function getTaskCancelStatusLabel(symbol) {
   }
 }
 
+const RECURRING_SKIP_STOP_NOTICE =
+  "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)";
+const RECURRING_SKIP_STOP_DETAIL = "recurring · skip or stop from the Task Card";
+const RECURRING_SKIP_STOP_SINGLE_DETAIL =
+  "Skip this occurrence · or stop repeating";
+const RECURRING_LEDGER_TOOLS_NOTICE =
+  "Repeating tasks need Bob Ledger Tools to close — edit the [repeat::] field";
+
+function namedRecurringSkipStopNotice(text) {
+  const name = String(text || "").trim();
+  return name
+    ? `\u201c${name}\u201d repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)`
+    : RECURRING_SKIP_STOP_NOTICE;
+}
+
+function describeRecurringCancelRow(base) {
+  const skipStop = Number(base && base.openCount) === 1;
+  return Object.freeze({
+    ...base,
+    recurring: true,
+    skipStop,
+    detail: skipStop
+      ? RECURRING_SKIP_STOP_SINGLE_DETAIL
+      : RECURRING_SKIP_STOP_DETAIL,
+  });
+}
+
 // Describe the pinned Cancel picker row: null when no open `#task` target
 // exists (closed tasks, plain bullets, or no task under the cursor), otherwise
 // the counts, recurring flag, and detail line the picker renders. `^prj`
-// lifecycle tasks are allowed. In counted and link sessions a single recurring
-// open target refuses the whole batch, so the detail reports the recurring
-// refusal.
+// lifecycle tasks are allowed. A single open recurring target is Skip/Stop;
+// any recurring row in a multi-target session refuses the whole batch.
 function describeCancelTaskRow(content, options = {}) {
   const text = String(content || "");
   const cursorLine = Math.floor(numericOrDefault(options.cursorLine, NaN));
@@ -621,14 +647,12 @@ function describeCancelTaskRow(content, options = {}) {
       return null;
     }
     if (recurring) {
-      return Object.freeze({
+      return describeRecurringCancelRow({
         kind: "link",
         count: linkResolved.length,
         openCount,
         closedCount,
-        recurring: true,
         fromStatus: null,
-        detail: "recurring · use Obsidian Tasks",
       });
     }
     const sessionLike = {
@@ -700,14 +724,12 @@ function describeCancelTaskRow(content, options = {}) {
       return null;
     }
     if (recurring) {
-      return Object.freeze({
+      return describeRecurringCancelRow({
         kind: "task",
         count: taskSession.targets.length,
         openCount,
         closedCount,
-        recurring: true,
         fromStatus: null,
-        detail: "recurring · use Obsidian Tasks",
       });
     }
     const openTargets = taskSession.targets.filter((target) => {
@@ -760,14 +782,12 @@ function describeCancelTaskRow(content, options = {}) {
     }
     const fromStatus = getTaskCancelStatusLabel(status);
     if (isRecurringTaskLine(line)) {
-      return Object.freeze({
+      return describeRecurringCancelRow({
         kind: "task",
         count: 1,
         openCount: 1,
         closedCount: 0,
-        recurring: true,
         fromStatus,
-        detail: "recurring · use Obsidian Tasks",
       });
     }
     const kind = isProjectLifecycleTaskLine(line) ? "project" : "task";

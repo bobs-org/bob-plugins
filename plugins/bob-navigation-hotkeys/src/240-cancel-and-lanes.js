@@ -108,7 +108,7 @@ function planTaskCancelBatch(content, session, details = {}) {
   for (const target of openTargets) {
     if (isRecurringTaskLine(target.rawLine || "")) {
       return invalid(
-        "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+        RECURRING_SKIP_STOP_NOTICE,
         { recurring: true },
       );
     }

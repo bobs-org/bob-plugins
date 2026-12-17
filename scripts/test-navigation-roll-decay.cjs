@@ -759,7 +759,7 @@ test("buildPriorityRollPreviewModel carries the row copy for every kind", () => 
     { icon: blocked.icon, tone: blocked.tone, action: blocked.action },
     { icon: "circle-slash", tone: "muted", action: "Cannot cancel" },
   );
-  assert.equal(blocked.meta, "recurring · use Obsidian Tasks");
+  assert.equal(blocked.meta, "recurring · skip or stop from the Task Card");
   assert.equal(blocked.footerLabel, "");
 
   assert.equal(helpers.buildPriorityRollPreviewModel(null, baseDate), null);
@@ -2533,7 +2533,7 @@ test("picker-single recurring P4 past the limit refuses and keeps the picker ope
   const before = notices.length;
   picker.handleKeydown(rollCtrlEnter());
   await flushRollWrites(harness.plugin, before);
-  assert.match(notices.at(-1), /Recurring tasks are cancelled/);
+  assert.match(notices.at(-1), /skip or stop it from the Task Card/);
   assert.equal(harness.editor.content, content);
   assert.equal(harness.plugin.activeBulletPropertyPicker, picker);
   assert.equal(harness.editor.undoGroups, 0);
@@ -2771,7 +2771,7 @@ test("picker-counted Ctrl+Enter refuses a recurring cancel batch", async () => {
   const before = notices.length;
   picker.handleKeydown(rollCtrlEnter());
   await flushRollWrites(harness.plugin, before);
-  assert.match(notices.at(-1), /Recurring tasks are cancelled/);
+  assert.match(notices.at(-1), /skip or stop it from the Task Card/);
   assert.equal(harness.editor.content, content);
   assert.equal(harness.plugin.activeBulletPropertyPicker, picker);
   assert.equal(harness.editor.undoGroups, 0);

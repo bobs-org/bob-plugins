@@ -33,6 +33,7 @@ class BulletPropertyPickerRelationClosePreviewMixin {
         ? this.plugin.dependencyLinkpathResolver()
         : null;
     const api = relationTaskStatusCyclerApi(this.plugin && this.plugin.app);
+    const taskRecur = relationTaskRecurApi(this.plugin && this.plugin.app);
     const plans = [];
     for (const sourceRef of sources) {
       const path = normalizeVaultRelativePath(sourceRef && sourceRef.path);
@@ -115,6 +116,7 @@ class BulletPropertyPickerRelationClosePreviewMixin {
           completeLabels,
           trigger,
           cyclerApiAvailable: relationCompleteCyclerApiAvailable(api),
+          taskRecurApiAvailable: relationTaskRecurApiAvailable(taskRecur),
           source: policySource,
         }),
       );

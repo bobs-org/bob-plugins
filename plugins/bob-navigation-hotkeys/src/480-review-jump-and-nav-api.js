@@ -1,7 +1,7 @@
 // RECURRING landing refusal (Alt+F and Ctrl+Alt+F write nothing and stay).
 // Exact text from plan:202610/recurring_review_tier.md.
 const REVIEW_RECURRING_TIER_NOTICE =
-  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 ]s skip";
+  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 Ctrl+Shift+P x skip/stop \u00b7 ]s skip";
 
 function reviewLineChecklistKind(line) {
   const tokens = String(line || "").toLowerCase().match(/#[^\s#]+/g) || [];

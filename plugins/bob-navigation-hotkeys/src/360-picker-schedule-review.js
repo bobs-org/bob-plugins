@@ -155,17 +155,21 @@ class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
           });
     if (cancelDescription) {
       const cancelTitle = getCancelTaskRowTitle(cancelDescription);
+      const skipStop = cancelDescription.skipStop === true;
       const cancelItem = Object.freeze({
         kind: "cancel-task",
         property: Object.freeze({ name: "cancel" }),
         title: cancelTitle,
         detail: cancelDescription.detail,
         recurring: cancelDescription.recurring === true,
+        skipStop,
         cancelKind: cancelDescription.kind,
         openCount: cancelDescription.openCount,
         closedCount: cancelDescription.closedCount,
         fromStatus: cancelDescription.fromStatus,
-        searchText: `cancel cancelled canceled abandon drop obsolete wontfix won't do close ❌ ${cancelTitle} ${cancelDescription.detail || ""}`,
+        searchText: skipStop
+          ? `skip stop repeating occurrence ${cancelTitle} ${cancelDescription.detail || ""}`
+          : `cancel cancelled canceled abandon drop obsolete wontfix won't do close ❌ ${cancelTitle} ${cancelDescription.detail || ""}`,
       });
       propertyItems = [...propertyItems, cancelItem];
     }
@@ -184,10 +188,12 @@ class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
       return;
     }
     if (propertyItem && propertyItem.kind === "cancel-task") {
+      if (propertyItem.skipStop === true) {
+        this.showSkipStopStage(propertyItem);
+        return;
+      }
       if (propertyItem.recurring) {
-        new Notice(
-          "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
-        );
+        new Notice(RECURRING_SKIP_STOP_NOTICE);
         return;
       }
       this.showCancelReasonStage(propertyItem);

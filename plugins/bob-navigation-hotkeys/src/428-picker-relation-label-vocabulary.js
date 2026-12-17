@@ -431,12 +431,14 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     }
 
     const api = relationTaskStatusCyclerApi(this.plugin && this.plugin.app);
+    const taskRecur = relationTaskRecurApi(this.plugin && this.plugin.app);
     const closingPlans = policySources.map((source) =>
       planRelationClosingSource({
         cancelLabels: config,
         completeLabels: closeConfig.complete,
         trigger: RELATION_CANCEL_EXPLICIT_TRIGGER,
         cyclerApiAvailable: relationCompleteCyclerApiAvailable(api),
+        taskRecurApiAvailable: relationTaskRecurApiAvailable(taskRecur),
         source,
       }),
     );
@@ -464,14 +466,14 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     if (plan.refusals.length > 0) {
       const refused = sources.find((source) => source.refusal);
       refusal = refused && refused.verdict === "recurring"
-        ? `“${refused.text}” repeats — cancel it with Obsidian Tasks first`
+        ? namedRecurringSkipStopNotice(refused.text)
         : (refused && refused.refusal && refused.refusal.message) || "This relation cannot be committed";
     }
     let completeRefusal = null;
     if (completePlan.refusals.length > 0) {
       const refused = completeSources.find((source) => source.refusal);
       if (refused && refused.verdict === "recurring") {
-        completeRefusal = `“${refused.text}” repeats — complete it in Obsidian so Tasks writes the next one`;
+        completeRefusal = `\u201c${refused.text}\u201d repeats — Bob Ledger Tools must be enabled to complete it`;
       } else if (refused && refused.verdict === "cycler_api") {
         completeRefusal = "Update Task Status Cycler to complete from a link";
       } else {

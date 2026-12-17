@@ -1704,7 +1704,7 @@ test("recurring cancel rows are disabled and a multi-source cancel needs a secon
   assert.equal(recurringItem.disabled, true);
   assert.equal(
     recurringItem.disabledReason,
-    "“Recurring 🔁” repeats — cancel it with Obsidian Tasks first",
+    "“Recurring 🔁” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
   );
   let recurringWrites = 0;
   recurring.plugin.applyRelationEdit = async () => {
@@ -1940,7 +1940,7 @@ test("recurring complete rows are disabled and a multi-source complete needs a s
   assert.equal(recurringItem.disabled, true);
   assert.equal(
     recurringItem.disabledReason,
-    "“Recurring 🔁” repeats — complete it in Obsidian so Tasks writes the next one",
+    "“Recurring 🔁” repeats — Bob Ledger Tools must be enabled to complete it",
   );
 
   const notes = {

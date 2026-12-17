@@ -536,8 +536,11 @@ function planTaskCard(context = {}) {
     : "";
   const blocksAvailable = !blocksUnavailableReason;
   const refreshAvailable = Boolean(refreshDescription && session.valid);
+  const skipStop = Boolean(cancelDescription && cancelDescription.skipStop);
   const cancelAvailable = Boolean(
-    cancelDescription && !cancelDescription.recurring && session.valid,
+    cancelDescription &&
+      session.valid &&
+      (!cancelDescription.recurring || skipStop),
   );
   const snoozeAvailable = Boolean(session.valid && session.targetCount >= 1);
   const snoozeUnavailableReason = session.valid
@@ -656,7 +659,7 @@ function planTaskCard(context = {}) {
       unavailableReason: cancelAvailable
         ? null
         : cancelDescription && cancelDescription.recurring
-          ? "Recurring tasks are cancelled with Obsidian Tasks"
+          ? RECURRING_SKIP_STOP_NOTICE
           : taskCardAvailabilityReason(session, "cancel"),
       detail: cancelDescription && cancelDescription.detail,
       targetCount: cancelDescription ? cancelDescription.openCount : session.targetCount,

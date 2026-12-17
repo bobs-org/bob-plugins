@@ -2291,7 +2291,7 @@ test("RECURRING is a machine tier, a commitment, and a v9 capability", () => {
   assert.equal(helpers.reviewFreshnessSupportsRecurringTier(null), false);
   assert.equal(
     helpers.REVIEW_RECURRING_TIER_NOTICE,
-    "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 ]s skip",
+    "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 Ctrl+Shift+P x skip/stop \u00b7 ]s skip",
   );
 });
 

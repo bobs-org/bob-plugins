@@ -200,7 +200,7 @@ zero-use tier and carry `⊘ cancels`; hiding a suggestion does not disable its
 effect. Selecting one shows `⊘ {S} — {label} → {T}` with the source dimmed,
 names the cancelled source in the consequence strip, and changes Return to
 `↵ link & cancel`. A remote source includes its note stem. Recurring-source
-rows are disabled with `“{S}” repeats — cancel it with Obsidian Tasks first`.
+rows are disabled with `“{S}” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)`.
 Typing an inverse phrase shows that it never cancels and points to `⇧L` for
 the source direction that does. A counted label commit that cancels two or
 more tasks shows `⊘ Cancels {N} tasks — ↵ again to confirm` before writing.
@@ -211,8 +211,9 @@ already has uses). Selecting one shows `✓ {S} — {label} → {T}` with the so
 dimmed, names the completed source in the consequence strip
 (`✓ Completes “{S}” · unblocks dependents · offers successors`), and changes
 Return to `↵ link & complete`. A Cancelled target adds the amber caveat
-`“{T}” is Cancelled`. Recurring-source rows are disabled with
-`“{S}” repeats — complete it in Obsidian so Tasks writes the next one`; an old
+`“{T}” is Cancelled`. Recurring-source rows complete through Bob Ledger Tools
+(Done; Bob writes the next occurrence). Without Ledger Tools they are disabled
+with `“{S}” repeats — Bob Ledger Tools must be enabled to complete it`; an old
 Task Status Cycler disables them with
 `Update Task Status Cycler to complete from a link`. Already-closed sources
 link only (`Already Done · link only`). Typing `implements` or `verifies`

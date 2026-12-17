@@ -6,6 +6,27 @@ function relationTaskStatusCyclerApi(app) {
     app.plugins.plugins["task-status-cycler"].api || null;
 }
 
+function relationTaskRecurApi(app) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const holder = plugins && plugins["bob-ledger-tools"];
+    const api = holder && holder.api && holder.api.taskRecur;
+    if (!api || Number(api.version) !== 1) return null;
+    if (typeof api.planClose !== "function") return null;
+    return api;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function relationTaskRecurApiAvailable(api) {
+  return Boolean(
+    api &&
+      Number(api.version) === 1 &&
+      typeof api.planClose === "function",
+  );
+}
+
 function planRelationClosingSource(details = {}) {
   const cancelPlan = planRelationCancelEffects({
     cancelLabels: details.cancelLabels,
@@ -21,6 +42,7 @@ function planRelationClosingSource(details = {}) {
     completeLabels: details.completeLabels,
     trigger: details.trigger || RELATION_CANCEL_EXPLICIT_TRIGGER,
     cyclerApiAvailable: details.cyclerApiAvailable === true,
+    taskRecurApiAvailable: details.taskRecurApiAvailable === true,
     sources: [source],
   });
   return Object.freeze({
@@ -326,7 +348,15 @@ function completeTaskLineForRelation(api, rawLine, date, expectedBlockId, stamp 
   return Object.freeze({ ok: true, lineText: after });
 }
 
-function foldRelationCompleteLine(content, planned, api, date, sourceLine, stamp = null) {
+function foldRelationCompleteLine(
+  content,
+  planned,
+  api,
+  date,
+  sourceLine,
+  stamp = null,
+  taskRecurApi = null,
+) {
   const lines = String(content || "").split(/\r?\n/);
   const blockId = normalizeBulletPropertyValue((planned && planned.blockId) || "");
   let line = Math.floor(numericOrDefault(sourceLine, NaN));
@@ -336,6 +366,40 @@ function foldRelationCompleteLine(content, planned, api, date, sourceLine, stamp
   }
   if (!Number.isInteger(line) || line < 0 || line >= lines.length) {
     return Object.freeze({ ok: false, reason: "source-not-found" });
+  }
+  if (isRecurringTaskLine(lines[line])) {
+    if (!relationTaskRecurApiAvailable(taskRecurApi)) {
+      return Object.freeze({ ok: false, reason: "task-recur-api" });
+    }
+    const clock = isTaskLogStamp(stamp)
+      ? String(stamp).replace(" ", "T")
+      : `${date}T00:00`;
+    let plan;
+    try {
+      plan = taskRecurApi.planClose({
+        contents: content,
+        taskLine: line,
+        kind: "done",
+        clock,
+      });
+    } catch (_error) {
+      return Object.freeze({ ok: false, reason: "task-recur-plan" });
+    }
+    if (!plan || plan.ok !== true || typeof plan.postimage !== "string") {
+      return Object.freeze({ ok: false, reason: "task-recur-plan" });
+    }
+    const postLines = String(plan.postimage).split(/\r?\n/);
+    let closedLine = line;
+    if (blockId) {
+      const found = findTaskLineByTrailingBlockId(postLines, blockId);
+      if (found !== null) closedLine = found;
+    }
+    return Object.freeze({
+      ok: true,
+      content: plan.postimage,
+      line: closedLine,
+      rawLine: String(postLines[closedLine] || ""),
+    });
   }
   const result = completeTaskLineForRelation(api, lines[line], date, blockId, stamp);
   if (!result.ok) return result;

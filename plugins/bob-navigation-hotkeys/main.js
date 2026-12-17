@@ -6939,8 +6939,7 @@ function planPriorityRollRecommendation(options = {}) {
       limit,
       date: "",
       offset: null,
-      reason:
-        "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+      reason: RECURRING_SKIP_STOP_NOTICE,
     });
   }
   return Object.freeze({
@@ -7126,11 +7125,11 @@ function buildPriorityRollPreviewModel(recommendation, baseDate) {
       action: "Cannot cancel",
       dateText: "",
       dateValue: "",
-      meta: "recurring · use Obsidian Tasks",
+      meta: RECURRING_SKIP_STOP_DETAIL,
       metaTone: "muted",
       footerLabel: "",
       ariaLabel:
-        "Ctrl+Enter unavailable: Cannot cancel a recurring task, use Obsidian Tasks",
+        "Ctrl+Enter unavailable: Cannot cancel a recurring task; skip or stop it from the Task Card (Ctrl+Shift+P x)",
     });
   }
 
@@ -10310,8 +10309,7 @@ function planRecommendedRollBatch(
   for (const [, recommendation] of byLine) {
     if (recommendation && recommendation.kind === "unavailable") {
       return invalid(
-        recommendation.reason ||
-          "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+        recommendation.reason || RECURRING_SKIP_STOP_NOTICE,
         { recurring: true },
       );
     }
@@ -35551,7 +35549,7 @@ function attachLogRecall(options = {}) {
 // `[[` completes in Cancel, Release, Work, and Schedule Log text.
 function pickerLogRecallKindForStage(stage) {
   if (stage === "schedule-work-log" || stage === "lane-release-reason") return "work";
-  if (stage === "cancel-reason") return "cancel";
+  if (stage === "cancel-reason" || stage === "skip-stop") return "cancel";
   return null;
 }
 
@@ -35559,7 +35557,8 @@ function isPickerLogRecallStage(stage) {
   return stage === "schedule-review"
     || stage === "schedule-work-log"
     || stage === "lane-release-reason"
-    || stage === "cancel-reason";
+    || stage === "cancel-reason"
+    || stage === "skip-stop";
 }
 
 function getPickerLogHistorySnapshot(picker) {
@@ -40898,6 +40897,9 @@ function getCancelTaskRowTitle(description) {
       ),
     ),
   );
+  if (description && description.skipStop === true) {
+    return "Skip or stop";
+  }
   if (description && description.kind === "project") {
     return "Cancel project";
   }
@@ -60976,12 +60978,38 @@ function getTaskCancelStatusLabel(symbol) {
   }
 }
 
+const RECURRING_SKIP_STOP_NOTICE =
+  "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)";
+const RECURRING_SKIP_STOP_DETAIL = "recurring · skip or stop from the Task Card";
+const RECURRING_SKIP_STOP_SINGLE_DETAIL =
+  "Skip this occurrence · or stop repeating";
+const RECURRING_LEDGER_TOOLS_NOTICE =
+  "Repeating tasks need Bob Ledger Tools to close — edit the [repeat::] field";
+
+function namedRecurringSkipStopNotice(text) {
+  const name = String(text || "").trim();
+  return name
+    ? `\u201c${name}\u201d repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)`
+    : RECURRING_SKIP_STOP_NOTICE;
+}
+
+function describeRecurringCancelRow(base) {
+  const skipStop = Number(base && base.openCount) === 1;
+  return Object.freeze({
+    ...base,
+    recurring: true,
+    skipStop,
+    detail: skipStop
+      ? RECURRING_SKIP_STOP_SINGLE_DETAIL
+      : RECURRING_SKIP_STOP_DETAIL,
+  });
+}
+
 // Describe the pinned Cancel picker row: null when no open `#task` target
 // exists (closed tasks, plain bullets, or no task under the cursor), otherwise
 // the counts, recurring flag, and detail line the picker renders. `^prj`
-// lifecycle tasks are allowed. In counted and link sessions a single recurring
-// open target refuses the whole batch, so the detail reports the recurring
-// refusal.
+// lifecycle tasks are allowed. A single open recurring target is Skip/Stop;
+// any recurring row in a multi-target session refuses the whole batch.
 function describeCancelTaskRow(content, options = {}) {
   const text = String(content || "");
   const cursorLine = Math.floor(numericOrDefault(options.cursorLine, NaN));
@@ -61017,14 +61045,12 @@ function describeCancelTaskRow(content, options = {}) {
       return null;
     }
     if (recurring) {
-      return Object.freeze({
+      return describeRecurringCancelRow({
         kind: "link",
         count: linkResolved.length,
         openCount,
         closedCount,
-        recurring: true,
         fromStatus: null,
-        detail: "recurring · use Obsidian Tasks",
       });
     }
     const sessionLike = {
@@ -61096,14 +61122,12 @@ function describeCancelTaskRow(content, options = {}) {
       return null;
     }
     if (recurring) {
-      return Object.freeze({
+      return describeRecurringCancelRow({
         kind: "task",
         count: taskSession.targets.length,
         openCount,
         closedCount,
-        recurring: true,
         fromStatus: null,
-        detail: "recurring · use Obsidian Tasks",
       });
     }
     const openTargets = taskSession.targets.filter((target) => {
@@ -61156,14 +61180,12 @@ function describeCancelTaskRow(content, options = {}) {
     }
     const fromStatus = getTaskCancelStatusLabel(status);
     if (isRecurringTaskLine(line)) {
-      return Object.freeze({
+      return describeRecurringCancelRow({
         kind: "task",
         count: 1,
         openCount: 1,
         closedCount: 0,
-        recurring: true,
         fromStatus,
-        detail: "recurring · use Obsidian Tasks",
       });
     }
     const kind = isProjectLifecycleTaskLine(line) ? "project" : "task";
@@ -61302,7 +61324,7 @@ function planTaskCancelBatch(content, session, details = {}) {
   for (const target of openTargets) {
     if (isRecurringTaskLine(target.rawLine || "")) {
       return invalid(
-        "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+        RECURRING_SKIP_STOP_NOTICE,
         { recurring: true },
       );
     }
@@ -62250,7 +62272,7 @@ function verdictRelationCancelSource(source, configuredKeys, trigger) {
     refusal = Object.freeze({
       code: "relation_cancels_recurring_task",
       message:
-        "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+        RECURRING_SKIP_STOP_NOTICE,
     });
   } else if (isNew) {
     verdict = "new_task";
@@ -62912,7 +62934,13 @@ function relationCompleteCyclerApiAvailable(api) {
   );
 }
 
-function verdictRelationCompleteSource(source, configuredKeys, trigger, apiAvailable) {
+function verdictRelationCompleteSource(
+  source,
+  configuredKeys,
+  trigger,
+  apiAvailable,
+  taskRecurApiAvailable,
+) {
   const edges = Array.isArray(source && source.edges) ? source.edges : [];
   const triggering = [];
   if (trigger === RELATION_CANCEL_EXPLICIT_TRIGGER) {
@@ -62959,12 +62987,16 @@ function verdictRelationCompleteSource(source, configuredKeys, trigger, apiAvail
       message: "A task cannot be cancelled and completed in one relation commit",
     });
   } else if (source && source.isRecurring === true) {
-    verdict = "recurring";
-    refusal = Object.freeze({
-      code: "relation_completes_recurring_task",
-      message:
-        "Recurring tasks are completed with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
-    });
+    if (taskRecurApiAvailable === true) {
+      verdict = "completes";
+      completes = true;
+    } else {
+      verdict = "recurring";
+      refusal = Object.freeze({
+        code: "relation_completes_recurring_task",
+        message: RECURRING_LEDGER_TOOLS_NOTICE,
+      });
+    }
   } else if (source && source.isNew === true) {
     verdict = "new_task";
     refusal = Object.freeze({
@@ -63008,6 +63040,7 @@ function planRelationCompleteEffects(args = {}) {
   const configuredKeys = relationCompleteLabelsSet(args.completeLabels);
   const trigger = args.trigger || RELATION_CANCEL_EXPLICIT_TRIGGER;
   const apiAvailable = args.cyclerApiAvailable !== false;
+  const taskRecurApiAvailable = args.taskRecurApiAvailable === true;
   const rawSources = Array.isArray(args.sources)
     ? args.sources
     : args.source
@@ -63023,6 +63056,7 @@ function planRelationCompleteEffects(args = {}) {
       configuredKeys,
       trigger,
       apiAvailable,
+      taskRecurApiAvailable,
     );
     const identity = planned.identity || `anon:${sources.length}`;
     if (seen.has(identity)) continue;
@@ -80649,8 +80683,11 @@ function planTaskCard(context = {}) {
     : "";
   const blocksAvailable = !blocksUnavailableReason;
   const refreshAvailable = Boolean(refreshDescription && session.valid);
+  const skipStop = Boolean(cancelDescription && cancelDescription.skipStop);
   const cancelAvailable = Boolean(
-    cancelDescription && !cancelDescription.recurring && session.valid,
+    cancelDescription &&
+      session.valid &&
+      (!cancelDescription.recurring || skipStop),
   );
   const snoozeAvailable = Boolean(session.valid && session.targetCount >= 1);
   const snoozeUnavailableReason = session.valid
@@ -80769,7 +80806,7 @@ function planTaskCard(context = {}) {
       unavailableReason: cancelAvailable
         ? null
         : cancelDescription && cancelDescription.recurring
-          ? "Recurring tasks are cancelled with Obsidian Tasks"
+          ? RECURRING_SKIP_STOP_NOTICE
           : taskCardAvailabilityReason(session, "cancel"),
       detail: cancelDescription && cancelDescription.detail,
       targetCount: cancelDescription ? cancelDescription.openCount : session.targetCount,
@@ -86646,6 +86683,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     }
     if (rowId === "cancel" || action === "cancel") {
       const item = findItem((candidate) => candidate.kind === "cancel-task");
+      if (item && item.skipStop === true) {
+        this.openTaskCardStage(() => this.showSkipStopStage(item));
+        return false;
+      }
       if (item) this.openTaskCardStage(() => this.showCancelReasonStage(item));
       return false;
     }
@@ -89522,17 +89563,21 @@ class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
           });
     if (cancelDescription) {
       const cancelTitle = getCancelTaskRowTitle(cancelDescription);
+      const skipStop = cancelDescription.skipStop === true;
       const cancelItem = Object.freeze({
         kind: "cancel-task",
         property: Object.freeze({ name: "cancel" }),
         title: cancelTitle,
         detail: cancelDescription.detail,
         recurring: cancelDescription.recurring === true,
+        skipStop,
         cancelKind: cancelDescription.kind,
         openCount: cancelDescription.openCount,
         closedCount: cancelDescription.closedCount,
         fromStatus: cancelDescription.fromStatus,
-        searchText: `cancel cancelled canceled abandon drop obsolete wontfix won't do close ❌ ${cancelTitle} ${cancelDescription.detail || ""}`,
+        searchText: skipStop
+          ? `skip stop repeating occurrence ${cancelTitle} ${cancelDescription.detail || ""}`
+          : `cancel cancelled canceled abandon drop obsolete wontfix won't do close ❌ ${cancelTitle} ${cancelDescription.detail || ""}`,
       });
       propertyItems = [...propertyItems, cancelItem];
     }
@@ -89551,10 +89596,12 @@ class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
       return;
     }
     if (propertyItem && propertyItem.kind === "cancel-task") {
+      if (propertyItem.skipStop === true) {
+        this.showSkipStopStage(propertyItem);
+        return;
+      }
       if (propertyItem.recurring) {
-        new Notice(
-          "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
-        );
+        new Notice(RECURRING_SKIP_STOP_NOTICE);
         return;
       }
       this.showCancelReasonStage(propertyItem);
@@ -91163,6 +91210,222 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
   // phases own those), and whenever there is no recommendation: a closed or
   // non-task line, no priority property naming a date property, or a current
   // value outside the configured levels.
+}
+// ---- src/381-picker-skip-stop.js ----
+// Task Card Skip / Stop stage (bob-cli-105.10). A single recurring target
+// offers two preview rows: Skip this occurrence (default Enter) and Stop
+// repeating (explicit). Both commit through api.taskRecur.commitClose.
+const SKIP_STOP_STAGE = "skip-stop";
+
+function getSkipStopHints(options = {}) {
+  const kind = options.kind === "stop" ? "stop" : "skip";
+  const empty = options.empty !== false;
+  const enter =
+    kind === "stop"
+      ? empty
+        ? "Stop repeating"
+        : "Stop & log reason"
+      : empty
+        ? "Skip this occurrence"
+        : "Skip & log reason";
+  return [
+    { keys: ["↵"], label: enter },
+    { keys: ["esc"], label: "Keep repeating" },
+  ];
+}
+
+function skipStopCommitClock(picker, options = {}) {
+  if (typeof options.clock === "string" && options.clock) {
+    return options.clock;
+  }
+  const stamp =
+    typeof options.stampText === "string" && options.stampText
+      ? options.stampText
+      : formatTaskLogStamp(
+          picker && picker.fixedWorkLogNow instanceof Date
+            ? picker.fixedWorkLogNow
+            : options.now instanceof Date
+              ? options.now
+              : new Date(),
+        );
+  return isTaskLogStamp(stamp) ? String(stamp).replace(" ", "T") : stamp;
+}
+
+function skipStopOpenRecurringTargets(picker) {
+  const isOpenRecurring = (rawLine) => {
+    const raw = String(rawLine || "");
+    const status = getObsidianTaskCheckboxStatus(raw);
+    return (
+      isObsidianTaskLine(raw) &&
+      OPEN_OBSIDIAN_TASK_STATUSES.has(status) &&
+      isRecurringTaskLine(raw)
+    );
+  };
+  if (picker && typeof picker.isLinkSession === "function" && picker.isLinkSession()) {
+    const resolved = Array.isArray(picker.linkSession && picker.linkSession.resolved)
+      ? picker.linkSession.resolved
+      : Array.isArray(picker.linkSession && picker.linkSession.targets)
+        ? picker.linkSession.targets
+        : [];
+    return resolved.filter((target) => isOpenRecurring(target && target.rawLine));
+  }
+  if (picker && typeof picker.isCountedSession === "function" && picker.isCountedSession()) {
+    const targets =
+      picker.taskSession && Array.isArray(picker.taskSession.targets)
+        ? picker.taskSession.targets
+        : [];
+    return targets.filter((target) => isOpenRecurring(target && target.rawLine));
+  }
+  const line = picker && picker.cursor ? picker.cursor.line : NaN;
+  const raw =
+    picker && picker.editor
+      ? getEditorLine(picker.editor, line)
+      : picker && picker.lineText;
+  if (!isOpenRecurring(raw)) {
+    return [];
+  }
+  return [
+    Object.freeze({
+      path: picker.filePath,
+      line,
+      rawLine: raw,
+    }),
+  ];
+}
+
+class BulletPropertyPickerSkipStopMixin extends FilteredPickerModal {
+  showSkipStopStage(cancelItem) {
+    try {
+      detachPickerLogRecall(this, { removeHost: true });
+    } catch (_error) {}
+    this.stage = SKIP_STOP_STAGE;
+    this.valueBaseDate =
+      this.fixedValueBaseDate || getLocalDateStart(new Date());
+    const openCount = Math.max(
+      1,
+      Math.floor(numericOrDefault(cancelItem && cancelItem.openCount, 1)),
+    );
+    this.pendingSkipStop = Object.freeze({
+      title:
+        (cancelItem && cancelItem.title) ||
+        getCancelTaskRowTitle({ skipStop: true, openCount }),
+      openCount,
+      fromStatus: (cancelItem && cancelItem.fromStatus) || null,
+      dateText: formatBulletPropertyDate(this.valueBaseDate),
+      stampText: null,
+    });
+    this.pendingCancel = null;
+    this.clearLocalTaskMarks();
+    this.selectedIndex = 0;
+    this.applyOptions({
+      items: [],
+      title: this.pendingSkipStop.title,
+      headerIcon: "repeat",
+      inputLabel: "Reason",
+      placeholder: "Why? (optional · ↵ skips this occurrence)",
+      resultsLabel: "Skip or stop",
+      emptyText: "Skip this occurrence or stop repeating",
+      footerHints: getSkipStopHints({ kind: "skip", empty: true }),
+      getSubtitle: () => this.getSkipStopSubtitle(),
+      filterItem: () => true,
+      renderItem: (item, rowEl, query) =>
+        this.renderSkipStopPreviewItem(item, rowEl, query),
+      openItem: (item) => this.confirmSkipStop(item),
+    });
+    if (this.resultsEl) {
+      this.renderAll({ clearQuery: true });
+      try {
+        setupSingleFieldPickerLogRecall(this, "cancel");
+      } catch (_error) {}
+    }
+  }
+
+  getSkipStopSubtitle() {
+    const pending = this.pendingSkipStop;
+    if (!pending) {
+      return "";
+    }
+    const selected = (this.visibleItems || [])[this.selectedIndex] || null;
+    const kind = selected && selected.closeKind === "stop" ? "stop" : "skip";
+    const summary =
+      kind === "stop"
+        ? `${pending.fromStatus || "Task"} → Stop repeating`
+        : `${pending.fromStatus || "Task"} → Skip this occurrence`;
+    return [
+      summary,
+      `${getBulletPropertyDateWeekday(this.valueBaseDate)} ${pending.dateText}`,
+      "nothing written yet",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  renderSkipStopPreviewItem(item, rowEl, query) {
+    const pending = this.pendingSkipStop;
+    const dateText = pending ? pending.dateText : "";
+    const stampText =
+      pending && typeof pending.stampText === "string" && pending.stampText
+        ? pending.stampText
+        : formatTaskLogStamp(this.workLogClockNow());
+    const stop = item && item.closeKind === "stop";
+    const state = item && item.hasInlineField ? "warning" : "valid";
+    addElementClasses(rowEl, "bob-cnp-skip-stop-row", `is-${state}`);
+    const rowIcon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
+    applyIcon(rowIcon, stop ? "octagon-x" : "skip-forward");
+    const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
+    const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
+    appendHighlighted(
+      titleEl,
+      stop ? "Stop repeating" : "Skip this occurrence",
+      query,
+    );
+    textEl.createDiv({
+      cls: "bob-cnp-row-meta",
+      text: stop
+        ? "Explicit · no next occurrence"
+        : "Default · writes the next occurrence",
+    });
+    const reason = item && !item.empty ? item.reason : "";
+    const logText = stop
+      ? reason
+        ? `🛑 series ended · ${reason}`
+        : "🛑 series ended"
+      : reason || "skipped this occurrence";
+    textEl.createDiv({
+      cls: "bob-cnp-cancel-reason-preview",
+      text: formatCancelLogEntryText({ stamp: stampText, reason: logText }),
+    });
+    if (item && item.hasInlineField) {
+      textEl.createDiv({
+        cls: "bob-cnp-row-meta",
+        text: '"::" creates a Dataview inline field on this bullet',
+      });
+    }
+    textEl.createDiv({
+      cls: "bob-cnp-cancel-reason-effects",
+      text: stop
+        ? `[-] + [cancelled:: ${dateText}] · series ends`
+        : `[-] + [cancelled:: ${dateText}] · next occurrence spawned`,
+    });
+  }
+
+  confirmSkipStop(item) {
+    const pending = this.pendingSkipStop;
+    if (!pending || !item) {
+      return false;
+    }
+    const payload = {
+      kind: item.closeKind === "stop" ? "stop" : "skip",
+      reason: item.empty ? "" : item.reason,
+    };
+    if (this.fixedWorkLogNow instanceof Date) {
+      payload.now = this.fixedWorkLogNow;
+    }
+    if (typeof pending.stampText === "string" && pending.stampText) {
+      payload.stampText = pending.stampText;
+    }
+    return this.plugin.applySkipStopFromPicker(this, payload);
+  }
 }
 // ---- src/380a-picker-project-cancel.js ----
 class BulletPropertyPickerProjectCancelMixin extends FilteredPickerModal {
@@ -93732,6 +93995,24 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       ];
     }
 
+    if (this.stage === "skip-stop") {
+      const normalized = normalizeScheduleReasonText(this.getRawQuery());
+      return [
+        Object.freeze({
+          kind: "skip-stop-preview",
+          closeKind: "skip",
+          ...normalized,
+          searchText: `skip this occurrence ${normalized.reason}`,
+        }),
+        Object.freeze({
+          kind: "skip-stop-preview",
+          closeKind: "stop",
+          ...normalized,
+          searchText: `stop repeating ${normalized.reason}`,
+        }),
+      ];
+    }
+
     if (this.stage === "relation-label") {
       return this.getRelationLabelPreviewItems();
     }
@@ -93828,6 +94109,15 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         ),
         arming: Boolean(pending && pending.needsArming && pending.armed !== true),
         armingLabel: pending ? pending.armingHint : "",
+      });
+      this.renderFooter();
+    }
+    if (this.stage === "skip-stop") {
+      const items = this.visibleItems || [];
+      const item = items[this.selectedIndex] || items[0];
+      this.footerHints = getSkipStopHints({
+        kind: item && item.closeKind === "stop" ? "stop" : "skip",
+        empty: Boolean(!item || item.empty),
       });
       this.renderFooter();
     }
@@ -98651,12 +98941,14 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     }
 
     const api = relationTaskStatusCyclerApi(this.plugin && this.plugin.app);
+    const taskRecur = relationTaskRecurApi(this.plugin && this.plugin.app);
     const closingPlans = policySources.map((source) =>
       planRelationClosingSource({
         cancelLabels: config,
         completeLabels: closeConfig.complete,
         trigger: RELATION_CANCEL_EXPLICIT_TRIGGER,
         cyclerApiAvailable: relationCompleteCyclerApiAvailable(api),
+        taskRecurApiAvailable: relationTaskRecurApiAvailable(taskRecur),
         source,
       }),
     );
@@ -98684,14 +98976,14 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     if (plan.refusals.length > 0) {
       const refused = sources.find((source) => source.refusal);
       refusal = refused && refused.verdict === "recurring"
-        ? `“${refused.text}” repeats — cancel it with Obsidian Tasks first`
+        ? namedRecurringSkipStopNotice(refused.text)
         : (refused && refused.refusal && refused.refusal.message) || "This relation cannot be committed";
     }
     let completeRefusal = null;
     if (completePlan.refusals.length > 0) {
       const refused = completeSources.find((source) => source.refusal);
       if (refused && refused.verdict === "recurring") {
-        completeRefusal = `“${refused.text}” repeats — complete it in Obsidian so Tasks writes the next one`;
+        completeRefusal = `\u201c${refused.text}\u201d repeats — Bob Ledger Tools must be enabled to complete it`;
       } else if (refused && refused.verdict === "cycler_api") {
         completeRefusal = "Update Task Status Cycler to complete from a link";
       } else {
@@ -99224,6 +99516,7 @@ class BulletPropertyPickerRelationClosePreviewMixin {
         ? this.plugin.dependencyLinkpathResolver()
         : null;
     const api = relationTaskStatusCyclerApi(this.plugin && this.plugin.app);
+    const taskRecur = relationTaskRecurApi(this.plugin && this.plugin.app);
     const plans = [];
     for (const sourceRef of sources) {
       const path = normalizeVaultRelativePath(sourceRef && sourceRef.path);
@@ -99306,6 +99599,7 @@ class BulletPropertyPickerRelationClosePreviewMixin {
           completeLabels,
           trigger,
           cyclerApiAvailable: relationCompleteCyclerApiAvailable(api),
+          taskRecurApiAvailable: relationTaskRecurApiAvailable(taskRecur),
           source: policySource,
         }),
       );
@@ -104531,6 +104825,7 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       || this.stage === "schedule-work-log"
       || this.stage === "lane-release-reason"
       || this.stage === "cancel-reason"
+      || this.stage === "skip-stop"
     ) {
       if (
         event
@@ -106785,6 +107080,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,
   BulletPropertyPickerCancelLaneMixin,
+  BulletPropertyPickerSkipStopMixin,
   BulletPropertyPickerProjectCancelMixin,
   BulletPropertyPickerRollWriteMixin,
   BulletPropertyPickerLocalTaskMixin,
@@ -109732,7 +110028,7 @@ async function openWithLeafSwitchGuard(owner, targetFile, leaf, openAction) {
 // RECURRING landing refusal (Alt+F and Ctrl+Alt+F write nothing and stay).
 // Exact text from plan:202610/recurring_review_tier.md.
 const REVIEW_RECURRING_TIER_NOTICE =
-  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 ]s skip";
+  "RECURRING \u00b7 never stamped \u2014 Ctrl+Enter done \u00b7 Ctrl+Shift+Enter today \u00b7 Ctrl+Shift+P reschedule \u00b7 Ctrl+Shift+P x skip/stop \u00b7 ]s skip";
 
 function reviewLineChecklistKind(line) {
   const tokens = String(line || "").toLowerCase().match(/#[^\s#]+/g) || [];
@@ -122760,7 +123056,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       }
       if (isRecurringTaskLine(liveLine)) {
         new Notice(
-          "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+          RECURRING_SKIP_STOP_NOTICE,
         );
         return false;
       }
@@ -122941,6 +123237,81 @@ class BobNavigationHotkeysDecayCancelMixin {
           ? dailyCleanupPlan.removedLinkCount
           : 0,
     });
+  }
+}
+// ---- src/540a-plugin-skip-stop.js ----
+// Task Card Skip / Stop write (bob-cli-105.10). One recurring target goes
+// through api.taskRecur.commitClose so Skip and Stop share Done's one-write
+// undo. Batch and roll paths never reach this method.
+class BobNavigationHotkeysSkipStopMixin {
+  async applySkipStopFromPicker(picker, options = {}) {
+    if (!picker) {
+      new Notice("Could not update task; no tasks were updated");
+      return false;
+    }
+    const kind = options.kind === "stop" ? "stop" : "skip";
+    const reason = String(options.reason || "").trim();
+    const api = relationTaskRecurApi(this.app);
+    if (!relationTaskRecurApiAvailable(api) || typeof api.commitClose !== "function") {
+      new Notice(RECURRING_LEDGER_TOOLS_NOTICE);
+      return false;
+    }
+    const targets = skipStopOpenRecurringTargets(picker);
+    if (targets.length !== 1) {
+      new Notice(RECURRING_SKIP_STOP_NOTICE);
+      return false;
+    }
+    const target = targets[0];
+    const path = normalizeVaultRelativePath(target.path || picker.filePath || "");
+    if (!path || !Number.isInteger(target.line)) {
+      new Notice("Could not update task; no tasks were updated");
+      return false;
+    }
+    const file =
+      this.app && this.app.vault && typeof this.app.vault.getAbstractFileByPath === "function"
+        ? this.app.vault.getAbstractFileByPath(path)
+        : { path };
+    const sameEditor =
+      picker.editor &&
+      normalizeVaultRelativePath(picker.filePath || "") === path;
+    const clock = skipStopCommitClock(picker, options);
+    const result = await api.commitClose({
+      editor: sameEditor ? picker.editor : null,
+      file: file || { path },
+      line: target.line,
+      kind: reason ? { type: kind, reason } : kind,
+      clock,
+    });
+    if (!result || result.ok !== true) {
+      new Notice(
+        (result && result.message) || RECURRING_LEDGER_TOOLS_NOTICE,
+      );
+      return false;
+    }
+    if (result.notice && result.swallowed !== true) {
+      new Notice(result.notice);
+    }
+    const cycler = relationTaskStatusCyclerApi(this.app);
+    if (relationCompleteCyclerApiAvailable(cycler)) {
+      const identity = Object.freeze({
+        path,
+        blockId: getTrailingBlockId(String(target.rawLine || "")) || null,
+        line: Number.isInteger(result.closedLine) ? result.closedLine : target.line,
+      });
+      try {
+        await cycler.finalizeClosedTasks([identity], {
+          editor: sameEditor ? picker.editor : null,
+          activePath: path,
+        });
+      } catch (_error) {
+        // The skip/stop write already landed; recovery is best-effort.
+      }
+    }
+    try {
+      const recall = getNavigationLogRecallApi(this.app);
+      if (reason && recall) recall.noteUsed("cancel", reason);
+    } catch (_error) {}
+    return true;
   }
 }
 // ---- src/548-decay-card-writers.js ----
@@ -132312,7 +132683,7 @@ class BobNavigationHotkeysRelationEditMixin {
       const completeLabels =
         args.completeLabels !== undefined ? args.completeLabels : closeLabels.complete;
       const cyclerApi = relationTaskStatusCyclerApi(this.app);
-      const cyclerApiAvailable = relationCompleteCyclerApiAvailable(cyclerApi);
+      const taskRecurApi = relationTaskRecurApi(this.app);
       const cancelDate =
         typeof args.cancelDate === "string" && args.cancelDate
           ? String(args.cancelDate)
@@ -132630,7 +133001,8 @@ class BobNavigationHotkeysRelationEditMixin {
           cancelLabels,
           completeLabels,
           trigger: cancelTrigger,
-          cyclerApiAvailable,
+          cyclerApiAvailable: relationCompleteCyclerApiAvailable(cyclerApi),
+          taskRecurApiAvailable: relationTaskRecurApiAvailable(taskRecurApi),
           source: relationCancelPolicySourceFromLine(
             {
               path: liveSource.path,
@@ -132864,7 +133236,7 @@ class BobNavigationHotkeysRelationEditMixin {
           // One gesture stamp: the complete shares the cancel's minute.
           const completeFold = foldRelationCompleteLine(
             contentOf(source.path), foldCompleteSource, cyclerApi,
-            completeDate, resolvedLine, cancelStamp,
+            completeDate, resolvedLine, cancelStamp, taskRecurApi,
           );
           if (!completeFold.ok) {
             return refuse("relation_complete_write_failed", null, {
@@ -135860,6 +136232,27 @@ function relationTaskStatusCyclerApi(app) {
     app.plugins.plugins["task-status-cycler"].api || null;
 }
 
+function relationTaskRecurApi(app) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const holder = plugins && plugins["bob-ledger-tools"];
+    const api = holder && holder.api && holder.api.taskRecur;
+    if (!api || Number(api.version) !== 1) return null;
+    if (typeof api.planClose !== "function") return null;
+    return api;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function relationTaskRecurApiAvailable(api) {
+  return Boolean(
+    api &&
+      Number(api.version) === 1 &&
+      typeof api.planClose === "function",
+  );
+}
+
 function planRelationClosingSource(details = {}) {
   const cancelPlan = planRelationCancelEffects({
     cancelLabels: details.cancelLabels,
@@ -135875,6 +136268,7 @@ function planRelationClosingSource(details = {}) {
     completeLabels: details.completeLabels,
     trigger: details.trigger || RELATION_CANCEL_EXPLICIT_TRIGGER,
     cyclerApiAvailable: details.cyclerApiAvailable === true,
+    taskRecurApiAvailable: details.taskRecurApiAvailable === true,
     sources: [source],
   });
   return Object.freeze({
@@ -136180,7 +136574,15 @@ function completeTaskLineForRelation(api, rawLine, date, expectedBlockId, stamp 
   return Object.freeze({ ok: true, lineText: after });
 }
 
-function foldRelationCompleteLine(content, planned, api, date, sourceLine, stamp = null) {
+function foldRelationCompleteLine(
+  content,
+  planned,
+  api,
+  date,
+  sourceLine,
+  stamp = null,
+  taskRecurApi = null,
+) {
   const lines = String(content || "").split(/\r?\n/);
   const blockId = normalizeBulletPropertyValue((planned && planned.blockId) || "");
   let line = Math.floor(numericOrDefault(sourceLine, NaN));
@@ -136190,6 +136592,40 @@ function foldRelationCompleteLine(content, planned, api, date, sourceLine, stamp
   }
   if (!Number.isInteger(line) || line < 0 || line >= lines.length) {
     return Object.freeze({ ok: false, reason: "source-not-found" });
+  }
+  if (isRecurringTaskLine(lines[line])) {
+    if (!relationTaskRecurApiAvailable(taskRecurApi)) {
+      return Object.freeze({ ok: false, reason: "task-recur-api" });
+    }
+    const clock = isTaskLogStamp(stamp)
+      ? String(stamp).replace(" ", "T")
+      : `${date}T00:00`;
+    let plan;
+    try {
+      plan = taskRecurApi.planClose({
+        contents: content,
+        taskLine: line,
+        kind: "done",
+        clock,
+      });
+    } catch (_error) {
+      return Object.freeze({ ok: false, reason: "task-recur-plan" });
+    }
+    if (!plan || plan.ok !== true || typeof plan.postimage !== "string") {
+      return Object.freeze({ ok: false, reason: "task-recur-plan" });
+    }
+    const postLines = String(plan.postimage).split(/\r?\n/);
+    let closedLine = line;
+    if (blockId) {
+      const found = findTaskLineByTrailingBlockId(postLines, blockId);
+      if (found !== null) closedLine = found;
+    }
+    return Object.freeze({
+      ok: true,
+      content: plan.postimage,
+      line: closedLine,
+      rawLine: String(postLines[closedLine] || ""),
+    });
   }
   const result = completeTaskLineForRelation(api, lines[line], date, blockId, stamp);
   if (!result.ok) return result;
@@ -164760,6 +165196,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysReviewReturnMixin,
   BobNavigationHotkeysReviewJournalMixin,
   BobNavigationHotkeysDecayCancelMixin,
+  BobNavigationHotkeysSkipStopMixin,
   BobNavigationHotkeysDecayCardWriterMixin,
   BobNavigationHotkeysPostCancelEffectsMixin,
   BobNavigationHotkeysProjectCancelMixin,
@@ -168582,7 +169019,7 @@ module.exports.helpers = {
   planRelationCompleteEffects,
   planRelationCompleteEffectsFromVector,
   relationCompleteLabelsSet,
-  planRelationClosingSource,
+  planRelationClosingSource, relationTaskRecurApi, relationTaskRecurApiAvailable,
   summarizeRelationCancelEffects,
   summarizeRelationCompleteEffects,
   summarizeRelationCloseEffects,
@@ -169149,7 +169586,7 @@ module.exports.helpers = {
   planCancelLogEntry,
   isRecurringTaskLine,
   getTaskCancelStatusLabel,
-  describeCancelTaskRow,
+  describeCancelTaskRow, RECURRING_SKIP_STOP_NOTICE, RECURRING_SKIP_STOP_DETAIL, namedRecurringSkipStopNotice, getSkipStopHints,
   planTaskCancelBatch,
   taskCloseClear, taskCloseDateKey, taskCloseSet,
   RELATION_CANCEL_EXPLICIT_TRIGGER,

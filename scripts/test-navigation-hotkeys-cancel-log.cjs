@@ -293,7 +293,11 @@ test("describeCancelTaskRow covers single, counted, link, recurring, and hidden"
     { cursorLine: 0 },
   );
   assert.equal(recurringSingle.recurring, true);
-  assert.equal(recurringSingle.detail, "recurring · use Obsidian Tasks");
+  assert.equal(recurringSingle.skipStop, true);
+  assert.equal(
+    recurringSingle.detail,
+    "Skip this occurrence · or stop repeating",
+  );
 
   const content = "- [ ] #task One ^a1\n- [x] #task Done ^b1\n- [*] #task Two ^c1";
   const session = helpers.discoverCountedObsidianTaskTargets(content, 0, 2);
@@ -434,7 +438,7 @@ test("planTaskCancelBatch refuses recurring targets in all three syntaxes", () =
     });
     assert.equal(result.valid, false);
     assert.equal(result.recurring, true);
-    assert.match(result.error, /Recurring tasks are cancelled/);
+    assert.match(result.error, /skip or stop it from the Task Card/);
     assert.equal(result.content, content);
   }
 });

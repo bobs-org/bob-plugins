@@ -157,6 +157,9 @@ function getCancelTaskRowTitle(description) {
       ),
     ),
   );
+  if (description && description.skipStop === true) {
+    return "Skip or stop";
+  }
   if (description && description.kind === "project") {
     return "Cancel project";
   }

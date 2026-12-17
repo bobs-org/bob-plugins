@@ -185,7 +185,7 @@ class BobNavigationHotkeysRelationEditMixin {
       const completeLabels =
         args.completeLabels !== undefined ? args.completeLabels : closeLabels.complete;
       const cyclerApi = relationTaskStatusCyclerApi(this.app);
-      const cyclerApiAvailable = relationCompleteCyclerApiAvailable(cyclerApi);
+      const taskRecurApi = relationTaskRecurApi(this.app);
       const cancelDate =
         typeof args.cancelDate === "string" && args.cancelDate
           ? String(args.cancelDate)
@@ -503,7 +503,8 @@ class BobNavigationHotkeysRelationEditMixin {
           cancelLabels,
           completeLabels,
           trigger: cancelTrigger,
-          cyclerApiAvailable,
+          cyclerApiAvailable: relationCompleteCyclerApiAvailable(cyclerApi),
+          taskRecurApiAvailable: relationTaskRecurApiAvailable(taskRecurApi),
           source: relationCancelPolicySourceFromLine(
             {
               path: liveSource.path,
@@ -737,7 +738,7 @@ class BobNavigationHotkeysRelationEditMixin {
           // One gesture stamp: the complete shares the cancel's minute.
           const completeFold = foldRelationCompleteLine(
             contentOf(source.path), foldCompleteSource, cyclerApi,
-            completeDate, resolvedLine, cancelStamp,
+            completeDate, resolvedLine, cancelStamp, taskRecurApi,
           );
           if (!completeFold.ok) {
             return refuse("relation_complete_write_failed", null, {

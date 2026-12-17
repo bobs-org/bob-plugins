@@ -21,7 +21,13 @@ function relationCompleteCyclerApiAvailable(api) {
   );
 }
 
-function verdictRelationCompleteSource(source, configuredKeys, trigger, apiAvailable) {
+function verdictRelationCompleteSource(
+  source,
+  configuredKeys,
+  trigger,
+  apiAvailable,
+  taskRecurApiAvailable,
+) {
   const edges = Array.isArray(source && source.edges) ? source.edges : [];
   const triggering = [];
   if (trigger === RELATION_CANCEL_EXPLICIT_TRIGGER) {
@@ -68,12 +74,16 @@ function verdictRelationCompleteSource(source, configuredKeys, trigger, apiAvail
       message: "A task cannot be cancelled and completed in one relation commit",
     });
   } else if (source && source.isRecurring === true) {
-    verdict = "recurring";
-    refusal = Object.freeze({
-      code: "relation_completes_recurring_task",
-      message:
-        "Recurring tasks are completed with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
-    });
+    if (taskRecurApiAvailable === true) {
+      verdict = "completes";
+      completes = true;
+    } else {
+      verdict = "recurring";
+      refusal = Object.freeze({
+        code: "relation_completes_recurring_task",
+        message: RECURRING_LEDGER_TOOLS_NOTICE,
+      });
+    }
   } else if (source && source.isNew === true) {
     verdict = "new_task";
     refusal = Object.freeze({
@@ -117,6 +127,7 @@ function planRelationCompleteEffects(args = {}) {
   const configuredKeys = relationCompleteLabelsSet(args.completeLabels);
   const trigger = args.trigger || RELATION_CANCEL_EXPLICIT_TRIGGER;
   const apiAvailable = args.cyclerApiAvailable !== false;
+  const taskRecurApiAvailable = args.taskRecurApiAvailable === true;
   const rawSources = Array.isArray(args.sources)
     ? args.sources
     : args.source
@@ -132,6 +143,7 @@ function planRelationCompleteEffects(args = {}) {
       configuredKeys,
       trigger,
       apiAvailable,
+      taskRecurApiAvailable,
     );
     const identity = planned.identity || `anon:${sources.length}`;
     if (seen.has(identity)) continue;

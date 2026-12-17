@@ -282,6 +282,52 @@ test("recurring sources and old cycler APIs refuse before any write", async () =
   }
 });
 
+test("a recurring complete source closes through taskRecur.planClose", async () => {
+  const initial =
+    "- [ ] #task Repeat [repeat:: every week] ^source\n- [ ] #task Target ^target";
+  const harness = makePlugin({ "Tasks.md": initial });
+  harness.plugin.app.plugins.plugins["bob-ledger-tools"] = {
+    api: {
+      taskRecur: {
+        version: 1,
+        planClose: ({ contents, taskLine, kind }) => {
+          assert.equal(kind, "done");
+          assert.equal(taskLine, 0);
+          const lines = String(contents).split("\n");
+          assert.match(lines[0], /#task Repeat \[repeat:: every week\] \^source/);
+          lines[0] =
+            "- [x] #task Repeat [repeat:: every week] [completion:: 2026-10-29] ^source";
+          lines.splice(
+            1,
+            0,
+            "- [ ] #task Repeat [repeat:: every week] [scheduled:: 2026-11-05]",
+          );
+          return {
+            ok: true,
+            postimage: lines.join("\n"),
+            summary: { skipped: false, stopped: false },
+          };
+        },
+      },
+    },
+  };
+  const outcome = await harness.plugin.applyRelationEdit(writerArgs(
+    [{ path: "Tasks.md", line: 0, blockId: "source" }],
+    [{ path: "Tasks.md", blockId: "target", label: "implemented by" }],
+  ));
+  assert.equal(outcome.ok, true);
+  assert.match(
+    harness.store.get("Tasks.md"),
+    /^- \[x\] #task Repeat \[repeat:: every week\] \[completion:: 2026-10-29\] \^source/m,
+  );
+  assert.match(
+    harness.store.get("Tasks.md"),
+    /^- \[ \] #task Repeat \[repeat:: every week\] \[scheduled:: 2026-11-05\]/m,
+  );
+  assert.match(harness.store.get("Tasks.md"), /implemented by \[\[#\^target\]\]/);
+  assert.equal(harness.finalizations.length, 1);
+});
+
 test("refused and legacy cycler results write nothing", async () => {
   const line = "- [ ] #task Source ^source";
   const initial = `${line}\n- [ ] #task Target ^target`;

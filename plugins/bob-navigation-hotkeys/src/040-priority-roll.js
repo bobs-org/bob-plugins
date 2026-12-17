@@ -147,8 +147,7 @@ function planPriorityRollRecommendation(options = {}) {
       limit,
       date: "",
       offset: null,
-      reason:
-        "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+      reason: RECURRING_SKIP_STOP_NOTICE,
     });
   }
   return Object.freeze({
@@ -334,11 +333,11 @@ function buildPriorityRollPreviewModel(recommendation, baseDate) {
       action: "Cannot cancel",
       dateText: "",
       dateValue: "",
-      meta: "recurring · use Obsidian Tasks",
+      meta: RECURRING_SKIP_STOP_DETAIL,
       metaTone: "muted",
       footerLabel: "",
       ariaLabel:
-        "Ctrl+Enter unavailable: Cannot cancel a recurring task, use Obsidian Tasks",
+        "Ctrl+Enter unavailable: Cannot cancel a recurring task; skip or stop it from the Task Card (Ctrl+Shift+P x)",
     });
   }
 

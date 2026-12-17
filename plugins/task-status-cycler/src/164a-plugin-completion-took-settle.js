@@ -113,12 +113,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
       execFile = childProcess && typeof childProcess.execFile === "function" ? childProcess.execFile : null;
     }
     if (!execFile) return { ok: false, code: "desktop-only", message: "Spawning bob needs the desktop app." };
-    let env = {};
-    try {
-      env = { ...((typeof process !== "undefined" && process.env) || {}) };
-    } catch (_error) {}
-    env.NO_COLOR = "1";
-    if (vaultPath) env.BOB_DIR = vaultPath;
+    const env = cyclerTookCaptureChildEnv(vaultPath, injected);
     return new Promise((resolve) => {
       let settled = false;
       const finish = (value) => {
@@ -312,7 +307,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     if (!vaultPath || !executable.path || !executable.identity || injected.bobExecFile === null) {
       return fail("The pinned bob executable is unavailable.", "bob-unavailable");
     }
-    const currentExecutable = await cyclerTookCaptureExecutableInfo(injected);
+    const currentExecutable = await cyclerTookCaptureExecutableInfo(injected, this.app);
     if (!currentExecutable || currentExecutable.path !== executable.path || currentExecutable.identity !== executable.identity) {
       return fail("bob changed after the Took preview. Reopen the task to try again.", "bob-replaced");
     }

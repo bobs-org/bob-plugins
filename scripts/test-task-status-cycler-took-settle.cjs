@@ -190,6 +190,19 @@ test("a replaced pinned bob binary is refused before commit", async () => {
   assert.equal(fixture.calls.length, 0);
 });
 
+test("settlement rechecks the configured executable even when it is absent from PATH", async () => {
+  const fixture = setup();
+  delete fixture.injected.resolveBobExecutable;
+  fixture.injected.env = { PATH: "" };
+  fixture.app.plugins.plugins["bob-ledger-tools"].api.stats = {
+    bobPath: () => ({ source: "config", path: process.execPath }),
+  };
+  fixture.request.executable = helpers.cyclerTookCaptureExecutableInfo(fixture.injected, fixture.app);
+  const result = await fixture.plugin.settleTookCaptureAfterClose(fixture.request, fixture.injected);
+  assert.equal(result.status, "recorded");
+  assert.equal(fixture.calls[0].exe, fs.realpathSync(process.execPath));
+});
+
 test("zero consumes the link without a window guard and a same-day reopen restores the exact ledger preimage", async () => {
   const fixture = setup({ request: { answer: "0", window: null, optionWindow: null, manual: null } });
   const before = fixture.disk[vector.day_path];
@@ -225,6 +238,41 @@ test("an untouched recorded close restores the exact saved ledger bytes", async 
   const restored = await fixture.plugin.takeBackTookCaptureOnReopen({ identity: vector.identity, vaultPath: "/vault" }, fixture.injected);
   assert.equal(restored.status, "restored");
   assert.equal(fixture.disk[vector.day_path], before);
+});
+
+test("an unnamed record refreshes open views and reopens only while untouched", async () => {
+  const before = "## Pomodoros\n- [ ] ()\n  - [[tasks#^target]]\n";
+  const after = "## Pomodoros\n- [x] (**1450-1455** [t:: 5m])\n  - 🍅 ~~[[tasks#^target]]~~\n";
+  for (const edited of [false, true]) {
+    const texts = [before, before];
+    const views = texts.map((_, i) => ({
+      file: { path: vector.day_path },
+      editor: { getValue: () => texts[i], setValue: (value) => { texts[i] = value; } },
+    }));
+    const fixture = setup({ views, execFile: (_exe, _args, _opts, callback, disk) => {
+      disk[vector.day_path] = after;
+      const body = report();
+      body.took.row.name = "";
+      callback(null, JSON.stringify(body), "");
+    } });
+    fixture.disk[vector.day_path] = before;
+    const result = await fixture.plugin.settleTookCaptureAfterClose(fixture.request, fixture.injected);
+    assert.equal(result.status, "recorded");
+    assert.deepEqual(texts, [after, after]);
+    if (edited) {
+      fixture.disk[vector.day_path] += "User edit\n";
+      texts.fill(fixture.disk[vector.day_path]);
+    }
+    const reopen = await fixture.plugin.takeBackTookCaptureOnReopen({
+      identity: vector.identity, vaultPath: "/vault",
+    }, fixture.injected);
+    assert.equal(reopen.status, edited ? "kept-recorded" : "restored");
+    if (edited) assert.equal(reopen.message, "Pomodoro 14:50–14:55 stays recorded (edited since).");
+    const expected = edited ? after + "User edit\n" : before;
+    assert.equal(fixture.disk[vector.day_path], expected);
+    assert.deepEqual(texts, [expected, expected]);
+    assert.equal(fixture.plugin._tookCaptureReceipts.size, 0);
+  }
 });
 
 test("a final concurrent daily edit defeats the atomic receipt restore", async () => {

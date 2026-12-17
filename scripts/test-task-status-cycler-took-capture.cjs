@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { helpers, TaskStatusCyclerPlugin } = require("./task-status-cycler-harness.cjs");
@@ -92,6 +93,85 @@ function setup(options = {}) {
 async function ask(fixture) {
   return fixture.plugin.openTookCaptureBeforeClose(fixture.request, fixture.injected);
 }
+
+function desktopFixture(t) {
+  const fixture = setup();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "took-bob-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const install = (dir) => {
+    const file = path.join(home, dir, "bob");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "test binary", { mode: 0o755 });
+    return fs.realpathSync(file);
+  };
+  delete fixture.injected.resolveBobExecutable;
+  fixture.injected.home = home;
+  fixture.injected.env = { PATH: path.join(home, "bin") };
+  return { ...fixture, install, api: fixture.app.plugins.plugins["bob-ledger-tools"].api };
+}
+
+test("a stripped desktop PATH falls back to Cargo then local bin and fingerprints the file", (t) => {
+  const { injected, install } = desktopFixture(t);
+  const local = install(".local/bin");
+  const cargo = install(".cargo/bin");
+  const first = helpers.cyclerTookCaptureExecutableInfo(injected);
+  assert.equal(first.path, cargo);
+  fs.appendFileSync(cargo, " replacement");
+  assert.notEqual(helpers.cyclerTookCaptureExecutableInfo(injected).identity, first.identity);
+  fs.unlinkSync(cargo);
+  assert.equal(helpers.cyclerTookCaptureExecutableInfo(injected).path, local);
+});
+
+test("without a home directory only absolute system fallbacks are probed", (t) => {
+  const tried = [];
+  t.mock.method(fs, "statSync", (candidate) => {
+    tried.push(candidate);
+    return { isFile: () => false };
+  });
+  assert.equal(helpers.cyclerTookCaptureExecutableInfo({ home: "", env: { PATH: "" } }), null);
+  assert.deepEqual(tried, ["/opt/homebrew/bin/bob", "/usr/local/bin/bob"]);
+});
+
+test("PATH beats automatic ledger discovery and an unavailable stats API", (t) => {
+  const { injected, install, api, app } = desktopFixture(t);
+  const fallback = install(".cargo/bin");
+  const shell = install("bin");
+  api.stats = { bobPath: () => ({ path: fallback, source: "candidate" }) };
+  assert.equal(helpers.cyclerTookCaptureExecutableInfo(injected, app).path, shell);
+  api.stats.bobPath = () => { throw new Error("stats unavailable"); };
+  assert.equal(helpers.cyclerTookCaptureExecutableInfo(injected, app).path, shell);
+});
+
+test("configured bob wins for the offer and validation until the file becomes unavailable", async (t) => {
+  const fixture = desktopFixture(t);
+  fixture.install(".cargo/bin");
+  const shell = fixture.install("bin");
+  const configured = fixture.install("custom");
+  fixture.api.stats = { bobPath: () => ({ path: configured, source: "config" }) };
+  const result = await ask(fixture);
+  assert.equal(result.status, "accepted");
+  assert.equal(result.executable.path, configured);
+  assert.deepEqual(fixture.calls.map(({ file }) => file), [configured, configured]);
+  fs.unlinkSync(configured);
+  assert.equal((await ask(fixture)).executable.path, shell);
+});
+
+test("Took previews and commits drop bare date commands and preserve explicit clock overrides", async () => {
+  for (const date of ["date", "gdate", "date -d 2026-12-16", "2026-12-16 14:53:00"]) {
+    const fixture = setup();
+    fixture.injected.env = { DATE: date, BOB_NOW: "2026-12-16 14:53:00" };
+    const result = await ask(fixture);
+    assert.equal(result.status, "accepted");
+    await fixture.plugin.runTookCaptureCommit(result.executable.path, result.identity, result.answer,
+      result.optionWindow, result.vaultPath, fixture.injected);
+    assert.equal(fixture.calls.length, 3);
+    for (const { commandOptions: { env } } of fixture.calls) {
+      assert.equal(env.DATE, date === "date" || date === "gdate" ? undefined : date);
+      assert.equal(env.BOB_NOW, fixture.injected.env.BOB_NOW);
+    }
+    assert.equal(fixture.injected.env.DATE, date);
+  }
+});
 
 test("formats nested task locators with capture quoting and omits .md", () => {
   assert.equal(helpers.cyclerTookCaptureToken({ path: "projects/Task List.md", block_id: "done-1" }), '!"projects/Task List":done-1');

@@ -156,6 +156,22 @@ if (process.env.BOB_TOOK_TEST_BIN) {
     assert.equal(f.plugin._tookCaptureReceipts.size, 0);
   });
 
+  test("local bob records an untyped task under an unnamed placeholder and takes it back on reopen", async (t) => {
+    const day = FIX + "- [ ] ()\n" + SELECTED;
+    const f = diskFixture(t, { day }, "1");
+    assert.equal((await f.press()).changed, true, JSON.stringify(f.calls));
+    const after = FIX + "- [x] (**1450-1455** [t:: 5m])\n  - 🍅 ~~[[dev#^read]]~~\n    - Keep this note\n";
+    assert.equal(f.read(DAILY).split("\n## Gaps\n")[0], after, JSON.stringify(f.calls));
+    assert.equal(f.editor.getValue(), f.read(DAILY));
+    assert.equal(f.plugin._tookCaptureReceipts.size, 1);
+    f.editor.setCursor(5, 8);
+    assert.equal((await f.press(true)).changed, true);
+    assert.equal(f.read(DAILY), day);
+    assert.equal(f.editor.getValue(), day);
+    assert.equal(f.read("dev.md"), TASK);
+    assert.equal(f.plugin._tookCaptureReceipts.size, 0);
+  });
+
   test("local bob records the aliased embed once while the cycler closes its child", async (t) => {
     const f = diskFixture(t, {
       day: LEDGER.replace("[[dev#^read]]", "![[dev#^read|Report]]"),

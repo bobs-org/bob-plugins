@@ -34973,7 +34973,58 @@ function cyclerTookCaptureViews(app, input, injected = {}) {
   return { ok: true, byPath };
 }
 
-function cyclerTookCaptureExecutableInfo(injected = {}) {
+function cyclerTookLedgerApi(app) {
+  const plugins = app?.plugins;
+  const holder = plugins?.plugins?.["bob-ledger-tools"] || plugins?.getPlugin?.("bob-ledger-tools");
+  return holder?.api;
+}
+
+function cyclerTookCaptureEnv(injected) {
+  return injected.env ?? (typeof process !== "undefined" && process.env || {});
+}
+
+function cyclerTookCaptureChildEnv(vaultPath, injected) {
+  let env = {};
+  try {
+    env = { ...cyclerTookCaptureEnv(injected) };
+  } catch (_error) {}
+  // A bare date command means the live clock. Preserve explicit clock overrides.
+  if (typeof env.DATE === "string" && ["date", "gdate"].includes(env.DATE.trim())) delete env.DATE;
+  if (vaultPath) env.BOB_DIR = vaultPath;
+  env.NO_COLOR = "1";
+  return env;
+}
+
+function* cyclerTookCaptureCandidates(injected, app, path) {
+  try {
+    const configured = cyclerTookLedgerApi(app)?.stats?.bobPath?.();
+    if (configured?.source === "config" && typeof configured.path === "string") {
+      yield configured.path.trim();
+    }
+  } catch (_error) {
+    // The optional stats API may be unavailable even when the Took card works.
+  }
+  const env = cyclerTookCaptureEnv(injected);
+  const names = process.platform === "win32" ? ["bob.exe", "bob.cmd", "bob"] : ["bob"];
+  for (const dir of String(env.PATH || "").split(path.delimiter)) {
+    if (dir) for (const name of names) yield path.join(dir, name);
+  }
+
+  // GUI Obsidian on macOS may have only the system directories on PATH.
+  let home = injected.home;
+  if (home === undefined) {
+    try { home = cyclerTookCaptureOptionalNodeModule("os")?.homedir?.(); } catch (_error) {}
+    home ||= env.HOME;
+  }
+  if (home) {
+    yield path.join(home, ".cargo", "bin", "bob");
+    yield path.join(home, ".local", "bin", "bob");
+  }
+  yield "/opt/homebrew/bin/bob";
+  yield "/usr/local/bin/bob";
+}
+
+function cyclerTookCaptureExecutableInfo(injected = {}, app = null) {
   try {
     if (typeof injected.resolveBobExecutable === "function") {
       const resolved = injected.resolveBobExecutable();
@@ -34989,27 +35040,22 @@ function cyclerTookCaptureExecutableInfo(injected = {}) {
     const fs = cyclerTookCaptureOptionalNodeModule("fs");
     const path = cyclerTookCaptureOptionalNodeModule("path");
     if (!fs || !path || typeof fs.statSync !== "function") return null;
-    const env = typeof process !== "undefined" && process.env ? process.env : {};
-    const names = process.platform === "win32" ? ["bob.exe", "bob.cmd", "bob"] : ["bob"];
-    for (const dir of String(env.PATH || "").split(path.delimiter)) {
-      if (!dir) continue;
-      for (const name of names) {
-        const candidate = path.join(dir, name);
-        try {
-          const stat = fs.statSync(candidate);
-          if (!stat.isFile()) continue;
-          if (process.platform !== "win32" && typeof fs.accessSync === "function") {
-            fs.accessSync(candidate, fs.constants.X_OK);
-          }
-          const real = typeof fs.realpathSync === "function" ? fs.realpathSync(candidate) : candidate;
-          const actual = fs.statSync(real);
-          return {
-            path: real,
-            identity: [real, actual.dev, actual.ino, actual.size, actual.mtimeMs, actual.ctimeMs].join("|"),
-          };
-        } catch (_error) {
-          // Continue through PATH; a missing or inaccessible candidate is not bob.
+    for (const candidate of cyclerTookCaptureCandidates(injected, app, path)) {
+      if (!path.isAbsolute(candidate)) continue;
+      try {
+        const stat = fs.statSync(candidate);
+        if (!stat.isFile()) continue;
+        if (process.platform !== "win32" && typeof fs.accessSync === "function") {
+          fs.accessSync(candidate, fs.constants.X_OK);
         }
+        const real = typeof fs.realpathSync === "function" ? fs.realpathSync(candidate) : candidate;
+        const actual = fs.statSync(real);
+        return {
+          path: real,
+          identity: [real, actual.dev, actual.ino, actual.size, actual.mtimeMs, actual.ctimeMs].join("|"),
+        };
+      } catch (_error) {
+        // Try the next candidate when this one is missing or inaccessible.
       }
     }
   } catch (_error) {
@@ -35021,10 +35067,7 @@ function cyclerTookCaptureExecutableInfo(injected = {}) {
 class TaskStatusCyclerTookCaptureMixin {
   tookCaptureApi() {
     try {
-      const plugins = this.app && this.app.plugins;
-      const holder = (plugins && plugins.plugins && plugins.plugins["bob-ledger-tools"]) ||
-        (plugins && typeof plugins.getPlugin === "function" ? plugins.getPlugin("bob-ledger-tools") : null);
-      const took = holder && holder.api && holder.api.took;
+      const took = cyclerTookLedgerApi(this.app)?.took;
       return took && took.version === 1 && typeof took.snapshot === "function" && typeof took.open === "function"
         ? took
         : null;
@@ -35042,14 +35085,7 @@ class TaskStatusCyclerTookCaptureMixin {
       execFile = childProcess && typeof childProcess.execFile === "function" ? childProcess.execFile : null;
     }
     if (!execFile) return { ok: false, code: "desktop-only", message: "Spawning bob needs the desktop app." };
-    let env = {};
-    try {
-      env = { ...((typeof process !== "undefined" && process.env) || {}) };
-      if (vaultPath) env.BOB_DIR = vaultPath;
-      env.NO_COLOR = "1";
-    } catch (_error) {
-      env = { NO_COLOR: "1", ...(vaultPath ? { BOB_DIR: vaultPath } : {}) };
-    }
+    const env = cyclerTookCaptureChildEnv(vaultPath, injected);
     return new Promise((resolve) => {
       let settled = false;
       const finish = (result) => {
@@ -35175,7 +35211,7 @@ class TaskStatusCyclerTookCaptureMixin {
     }
     if (!eligibility || eligibility.ok !== true) return bypass(eligibility && eligibility.reason || "ineligible");
 
-    const executable = await cyclerTookCaptureExecutableInfo(injected);
+    const executable = await cyclerTookCaptureExecutableInfo(injected, this.app);
     if (!executable || !executable.path || !executable.identity) return bypass("bob_unavailable");
     const vaultPath = String(input.vaultPath || cyclerVaultBasePath(this.app) || "");
     if (!vaultPath) return bypass("vault_unavailable");
@@ -35235,7 +35271,7 @@ class TaskStatusCyclerTookCaptureMixin {
         if (currentVault !== vaultPath) return false;
         const currentSnapshot = readTookTodaySnapshot(api);
         if (!currentSnapshot || currentSnapshot.path !== snapshot.path || currentSnapshot.day !== snapshot.day) return false;
-        const currentExecutable = await cyclerTookCaptureExecutableInfo(injected);
+        const currentExecutable = await cyclerTookCaptureExecutableInfo(injected, this.app);
         return Boolean(currentExecutable && currentExecutable.path === executable.path && currentExecutable.identity === executable.identity);
       } catch (_error) {
         return false;
@@ -35439,7 +35475,7 @@ function cyclerTookCaptureCommitReceipt(body, identity, answer, optionWindow) {
   } else {
     if (took.outcome !== "recorded" || took.disposition !== "moved" || !took.row || typeof took.row.window !== "string") return null;
     if (took.row.window !== String(optionWindow || "")) return null;
-    if (typeof took.row.name !== "string" || !took.row.name.trim()) return null;
+    if (typeof took.row.name !== "string") return null;
   }
   return { row, took };
 }
@@ -35520,12 +35556,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
       execFile = childProcess && typeof childProcess.execFile === "function" ? childProcess.execFile : null;
     }
     if (!execFile) return { ok: false, code: "desktop-only", message: "Spawning bob needs the desktop app." };
-    let env = {};
-    try {
-      env = { ...((typeof process !== "undefined" && process.env) || {}) };
-    } catch (_error) {}
-    env.NO_COLOR = "1";
-    if (vaultPath) env.BOB_DIR = vaultPath;
+    const env = cyclerTookCaptureChildEnv(vaultPath, injected);
     return new Promise((resolve) => {
       let settled = false;
       const finish = (value) => {
@@ -35719,7 +35750,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     if (!vaultPath || !executable.path || !executable.identity || injected.bobExecFile === null) {
       return fail("The pinned bob executable is unavailable.", "bob-unavailable");
     }
-    const currentExecutable = await cyclerTookCaptureExecutableInfo(injected);
+    const currentExecutable = await cyclerTookCaptureExecutableInfo(injected, this.app);
     if (!currentExecutable || currentExecutable.path !== executable.path || currentExecutable.identity !== executable.identity) {
       return fail("bob changed after the Took preview. Reopen the task to try again.", "bob-replaced");
     }

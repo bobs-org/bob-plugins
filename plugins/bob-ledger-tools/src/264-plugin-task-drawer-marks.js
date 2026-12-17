@@ -8,6 +8,7 @@ const TASK_DRAWER_MARK_ATTRS = Object.freeze([
   "data-bob-drawer-key",
   "data-bob-drawer-count",
   "data-bob-drawer-empty",
+  "data-bob-drawer-repeat",
   "data-bob-drawer-owner-state",
   "data-bob-type",
   "data-bob-type-hue",
@@ -15,7 +16,14 @@ const TASK_DRAWER_MARK_ATTRS = Object.freeze([
   "title",
   "aria-label",
 ]);
-const TASK_DRAWER_DATA_ATTRS = Object.freeze(TASK_DRAWER_MARK_ATTRS.slice(0, 5));
+const TASK_DRAWER_DATA_ATTRS = Object.freeze([
+  "data-bob-drawer",
+  "data-bob-drawer-key",
+  "data-bob-drawer-count",
+  "data-bob-drawer-empty",
+  "data-bob-drawer-repeat",
+  "data-bob-drawer-owner-state",
+]);
 
 class BobLedgerToolsTaskDrawerMarksMixin {
   async loadLedgerToolsPluginData() {
@@ -237,7 +245,8 @@ class BobLedgerToolsTaskDrawerMarksMixin {
   taskDrawerLabel(row) {
     try {
       const noun = row.count === 1 ? "note" : "notes";
-      return `Drawer · ${row.title} · ${row.count} ${noun} · in ${row.ownerName || "Task"}`;
+      const repeat = row && row.repeat === true ? " · ↻ travels" : "";
+      return `Drawer · ${row.title} · ${row.count} ${noun} · in ${row.ownerName || "Task"}${repeat}`;
     } catch (error) {
       return "Task drawer";
     }
@@ -277,11 +286,13 @@ class BobLedgerToolsTaskDrawerMarksMixin {
           if (!row || seen.has(row.lineIndex)) continue;
           seen.add(row.lineIndex);
           const label = this.taskDrawerLabel(row);
+          const repeat = row && row.repeat === true;
           const decoration = Decoration.line({ attributes: {
             "data-bob-drawer": "true",
             "data-bob-drawer-key": row.key,
             "data-bob-drawer-count": String(row.count),
             "data-bob-drawer-empty": String(row.empty),
+            "data-bob-drawer-repeat": repeat ? "true" : "false",
             "data-bob-drawer-owner-state": row.ownerState,
             title: label,
             "aria-label": label,
@@ -372,6 +383,7 @@ class BobLedgerToolsTaskDrawerMarksMixin {
     this.taskDrawerSetAttr(li, "data-bob-drawer-key", row.key);
     this.taskDrawerSetAttr(li, "data-bob-drawer-count", row.count);
     this.taskDrawerSetAttr(li, "data-bob-drawer-empty", row.empty);
+    this.taskDrawerSetAttr(li, "data-bob-drawer-repeat", row && row.repeat === true ? "true" : "false");
     this.taskDrawerSetAttr(li, "data-bob-drawer-owner-state", row.ownerState);
     this.taskDrawerSetAttr(li, "title", label);
     this.taskDrawerSetAttr(li, "aria-label", label);

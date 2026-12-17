@@ -5,6 +5,18 @@
 const TASK_REQ_TOOLTIP_PREFIX = "Requirement";
 const TASK_REQ_DOC_FORESTS = new WeakMap();
 
+// A `#once` req stays on the closed row while the rest of the recipe
+// travels: the mark is a muted `once` pill, display-only, with the
+// source revealed on caret. Never throws.
+function taskReqHasOnceTag(row) {
+  try {
+    const text = String((row && row.text) || "");
+    return /(?:^|\s)#once(?![A-Za-z0-9_/-])/.test(text);
+  } catch (error) {
+    return false;
+  }
+}
+
 function taskReqLineGrammarClass(line) {
   try {
     const text = String(line || "");
@@ -392,11 +404,13 @@ class BobLedgerToolsTaskReqMarksMixin {
           if (this.taskReqSelectionTouchesMarker(selections, line.from, row)) continue;
           const tooltip = this.taskReqTooltip(row, rows);
           const identity = this.taskReqOwnerIdentity(row, path);
+          const once = taskReqHasOnceTag(row);
           const attributes = {
             "data-bob-req": "true",
             "data-bob-req-depth": String(row.depth),
             "data-bob-req-state": row.state,
-            "data-bob-req-label": tooltip,
+            "data-bob-req-once": once ? "true" : "false",
+            "data-bob-req-label": once ? tooltip + " · once — stays on the closed row" : tooltip,
             "data-bob-req-notice": this.taskReqClickNotice(row, rows),
             ...this.taskReqTypeAttrs(identity),
           };
@@ -550,6 +564,7 @@ class BobLedgerToolsTaskReqMarksMixin {
         "data-bob-req",
         "data-bob-req-depth",
         "data-bob-req-state",
+        "data-bob-req-once",
         "data-bob-req-label",
         "data-bob-req-notice",
       ]) {
@@ -618,8 +633,11 @@ class BobLedgerToolsTaskReqMarksMixin {
   taskReqApplyRenderedRow(li, row, rows, path) {
     const tooltip = this.taskReqTooltip(row, rows);
     const identity = this.taskReqOwnerIdentity(row, path);
+    const once = taskReqHasOnceTag(row);
+    const label = once ? tooltip + " · once — stays on the closed row" : tooltip;
     this.taskReqRenderedOriginals.set(li, {
       title: this.taskReqReadAttr(li, "title"),
+      "data-bob-req-once": this.taskReqReadAttr(li, "data-bob-req-once"),
       "data-bob-type": this.taskReqReadAttr(li, "data-bob-type"),
       "data-bob-type-hue": this.taskReqReadAttr(li, "data-bob-type-hue"),
       "data-bob-type-state": this.taskReqReadAttr(li, "data-bob-type-state"),
@@ -627,7 +645,8 @@ class BobLedgerToolsTaskReqMarksMixin {
     this.taskReqSetAttr(li, "data-bob-req", "true");
     this.taskReqSetAttr(li, "data-bob-req-depth", String(row.depth));
     this.taskReqSetAttr(li, "data-bob-req-state", row.state);
-    this.taskReqSetAttr(li, "data-bob-req-label", tooltip);
+    this.taskReqSetAttr(li, "data-bob-req-once", once ? "true" : "false");
+    this.taskReqSetAttr(li, "data-bob-req-label", label);
     li.removeAttribute("title");
     this.taskReqSetAttr(li, "data-bob-req-notice", this.taskReqClickNotice(row, rows));
     if (typeof applyTaskTagTypeAttrs === "function") {

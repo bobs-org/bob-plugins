@@ -98,6 +98,7 @@
   "145c-task-recur-planner.js",
   "145d-task-recur-api.js",
   "146-relation-chip-model.js",
+  "146a-relation-chain-model.js",
   "147-relation-label-model.js",
   "148-task-link-marks.js",
   "149-task-link-mark-live-model.js",
@@ -728,5 +729,6 @@
   "392-burst-refresh-exports.js",
   "393-gap-notes-exports.js",
   "394-gap-section-exports.js",
-  "395-agent-links-exports.js"
+  "395-agent-links-exports.js",
+  "396-chain-display-exports.js"
 ]

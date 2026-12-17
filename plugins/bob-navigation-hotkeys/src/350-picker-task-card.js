@@ -47,6 +47,16 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       taskCache = null;
       vaultFiles = [];
     }
+    let chainLast = null;
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const ledgerApi = plugins &&
+        plugins["bob-ledger-tools"] &&
+        plugins["bob-ledger-tools"].api;
+      chainLast = taskCardChainLastForLine(this.lineText, this.filePath, ledgerApi);
+    } catch (_error) {
+      chainLast = null;
+    }
     return {
       config: this.config,
       ...buildTaskCardThemeRuntimeContext(this),
@@ -57,6 +67,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
       filePath: this.filePath,
+      chainLast,
       inboxRoute: this.inboxRoute || null,
       propertyContext: this.propertyContext,
       taskSession: this.taskSession,

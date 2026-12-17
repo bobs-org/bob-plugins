@@ -393,5 +393,6 @@
   "754-project-promotion-relations-exports.js",
   "755-task-instants-exports.js",
   "756-agent-links-exports.js",
-  "757-task-line-tags-exports.js"
+  "757-task-line-tags-exports.js",
+  "758-task-card-chain-exports.js"
 ]

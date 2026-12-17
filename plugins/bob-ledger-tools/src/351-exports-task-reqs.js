@@ -16,6 +16,7 @@ try {
       taskReqCarriesGlobalFilter,
       taskReqForest,
       taskReqInfoAtLine,
+      taskReqHasOnceTag,
       parseMovedLine,
       isManagedMovedLine,
     });

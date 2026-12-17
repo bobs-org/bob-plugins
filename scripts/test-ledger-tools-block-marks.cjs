@@ -176,7 +176,7 @@ test("BM tooltip wording and losing-reason order match the contract", () => {
   );
   assert.equal(
     modelFor(BM_VECTORS[2].line).tooltip,
-    "Recurring · next run Mon, Nov 2 · tomorrow",
+    "↻ daily · when done · next Mon, Nov 2 · tomorrow",
   );
   assert.equal(
     modelFor(BM_VECTORS[3].line).tooltip,

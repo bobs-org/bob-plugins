@@ -36181,6 +36181,53 @@ function blockMarkAwaitingPhrase(dateText, todayText, who) {
   }
 }
 
+// `↻ <describe> · next <date> · last ✓ <date>` for a recurring task,
+// built from the recurrence rule (describe) and the scheduled date (next);
+// the trailing `last` names the previous occurrence and is omitted with
+// no chain. The copy deliberately avoids inline-field syntax (`::`).
+// `chainLast` is `{ iso, state }` or null. Never throws.
+function blockMarkRecurrenceHeader(lineText, todayText, chainLast, datePhrase) {
+  try {
+    let describe = null;
+    try {
+      const field = typeof recurrenceMarkCanonicalField === "function"
+        ? recurrenceMarkCanonicalField(lineText)
+        : null;
+      const rule = field && field.rule;
+      describe = rule && typeof taskRecurDescribe === "function"
+        ? taskRecurDescribe(rule)
+        : null;
+    } catch (error) {
+      describe = null;
+    }
+    const head = `↻ ${describe || "recurring"} · next ${datePhrase || "soon"}`;
+    let last = null;
+    try {
+      last = chainLast && typeof chainLast === "object" ? chainLast : null;
+    } catch (error) {
+      last = null;
+    }
+    const iso = last && typeof last.iso === "string" ? last.iso : null;
+    if (!iso) return head;
+    let short = null;
+    try {
+      short = (typeof freshnessShortDate === "function" && freshnessShortDate(iso, todayText)) || null;
+    } catch (error) {
+      short = null;
+    }
+    if (!short) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+      const months = { "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr", "05": "May", "06": "Jun", "07": "Jul", "08": "Aug", "09": "Sep", 10: "Oct", 11: "Nov", 12: "Dec" };
+      short = match ? `${months[match[2]] || match[2]} ${Number(match[3])}` : iso;
+    }
+    const state = String((last && last.state) || "");
+    const symbol = state === "done" ? "✓" : state === "cancelled" ? "⊘" : "?";
+    return `${head} · last ${symbol} ${short}`;
+  } catch (error) {
+    return "↻ recurring";
+  }
+}
+
 // Build tooltip copy from the classifier result and the line-local facts.
 // The copy deliberately avoids inline-field syntax (`::`). Never throws.
 function blockMarkTooltip(model, facts) {
@@ -36233,7 +36280,7 @@ function blockMarkTooltip(model, facts) {
       lines.push("Blocked · until " + datePhrase);
       lines.push(BLOCK_MARK_RESCHEDULE_HINT);
     } else if (model.key === "repeat") {
-      lines.push("Recurring · next run " + datePhrase);
+      lines.push(blockMarkRecurrenceHeader(value.lineText, value.today, value.chainLast, datePhrase));
     } else {
       lines.push("Blocked, but no reason is left");
       lines.push("Clears on the next reconcile");
@@ -36422,11 +36469,15 @@ function blockMarkModel(lineText, ctx) {
     let tooltip = "";
     try {
       tooltip = blockMarkTooltip(result, {
+        lineText,
         today: context.today,
         projectStem,
         projectReason,
         awaitingWho,
         mailTurn: mailFacts.turn,
+        chainLast: context.chainLast && typeof context.chainLast === "object"
+          ? context.chainLast
+          : null,
       });
     } catch (error) {
       tooltip = "";
@@ -46483,6 +46534,9 @@ function relationCompareLinktext(left, right) {
   return relationCodepointCompare(String(left || ""), String(right || ""));
 }
 
+// Chain helpers live in `146a-relation-chain-model.js`: the pill keeps
+// the relation label while the chip carries the target's status glyph
+// plus its reference date. `relationBuildChip` consults them below.
 function relationBuildChip({ direction, linkpath, blockId, label, task, otherPath, live, stale, resolved, sourcePath, alsoMentioned }) {
   try {
     const id = String(blockId || "");
@@ -46511,14 +46565,40 @@ function relationBuildChip({ direction, linkpath, blockId, label, task, otherPat
       ? storedLinkpath.replace(/\.md$/i, "") + "#^" + id
       : relationEdgeLinktext(resolvedPath, id, sourcePath);
     const inverse = direction === "from" ? relationInversePhrase(label) : null;
+    const displayed = direction === "from" && inverse ? inverse : label;
+    const chainKind = relationChainCanonicalLabel(displayed)
+      || relationChainCanonicalLabel(label);
+    const isChain = Boolean(chainKind) && !broken;
+    let chainIso = null;
+    let chainShort = null;
+    let chainText = null;
+    let chainArrow = null;
+    let chainMinute = null;
+    let chainNote = null;
+    if (isChain) {
+      chainIso = relationChainReferenceIso(known);
+      chainShort = chainIso ? relationChainShortDate(chainIso) : null;
+      chainText = relationChainChipText(state, chainShort, known);
+      chainArrow = chainKind === "recurred from" ? "↗" : "↙";
+      chainMinute = relationChainCloseMinute(known);
+      chainNote = relationChainLatestNote(known);
+    }
     const tooltipParts = broken
       ? ["⚠ ^" + id + " not found"]
       : [fullText, resolvedPath || String(sourcePath || ""), dependencyStatusName(state)];
+    if (isChain && chainMinute) tooltipParts.push("closed " + chainMinute);
+    if (isChain && chainNote) tooltipParts.push("↩ " + relationShortText(chainNote));
     if (stale && !broken) tooltipParts.push(RELATION_STALE_TOOLTIP);
     const tooltip = tooltipParts.filter(Boolean).join(" — ");
     let removeLabel = null;
     if (direction === "to") removeLabel = "Unlink " + fullText;
     else removeLabel = "Remove the link from " + fullText;
+    const text = broken
+      ? "^" + id + " not found"
+      : (chainText || relationShortText(fullText));
+    const ariaLabel = stale && !broken
+      ? text + " · " + fullText + " · stale"
+      : (isChain ? text + " · " + fullText : fullText);
     return {
       direction,
       blockId: id,
@@ -46532,12 +46612,12 @@ function relationBuildChip({ direction, linkpath, blockId, label, task, otherPat
       // Stale chips keep their underlying state; the `is-stale` class
       // (dashed, muted) carries the staleness. Colour carries status.
       state,
-      symbol,
-      text: broken ? "^" + id + " not found" : relationShortText(fullText),
+      symbol: isChain && state === "cancelled" ? "⊘" : symbol,
+      text,
       fullText,
       noteLabel,
       tooltip,
-      ariaLabel: stale && !broken ? fullText + " · stale" : fullText,
+      ariaLabel,
       removeLabel,
       live: Boolean(live),
       stale: Boolean(stale),
@@ -46545,6 +46625,16 @@ function relationBuildChip({ direction, linkpath, blockId, label, task, otherPat
       archived,
       hidden,
       collapsed: false,
+      chain: isChain
+        ? Object.freeze({
+          kind: chainKind,
+          arrow: chainArrow,
+          iso: chainIso,
+          short: chainShort,
+          minute: chainMinute,
+          note: chainNote,
+        })
+        : null,
     };
   } catch (error) {
     return null;
@@ -46854,6 +46944,7 @@ function relationAttachAddControl(row, doc, model, onAdd) {
 function relationChipAriaLabel(chip) {
   try {
     if (!chip || typeof chip !== "object") return "relation";
+    if (typeof chip.ariaLabel === "string" && chip.ariaLabel) return chip.ariaLabel;
     if (chip.kind === "mention") return String(chip.fullText || chip.text || "Task") + " · " + (chip.display === "embed" ? "embedded in" : "mentioned in") + " its text" + (chip.stale ? " · stale" : "");
     const parts = [String(chip.fullText || chip.text || "relation")];
     if (chip.direction === "from" && chip.inverse) parts.push("· " + chip.inverse);
@@ -46892,6 +46983,16 @@ function buildRelationChipElement(doc, model, options) {
     label.setAttribute("aria-hidden", "true");
     dependencyChipLabelFill(doc, label, String(model.label || "🪢 relations"));
     row.appendChild(label);
+    const buildPillText = (chip, text) => {
+      try {
+        if (chip && chip.chain && chip.chain.arrow && relationIsChainLabel(text)) {
+          return chip.chain.arrow + " " + String(text || "");
+        }
+      } catch (error) {
+        // Plain label on any failure.
+      }
+      return String(text || "");
+    };
     const buildChipEl = (chip) => {
       const el = doc.createElement("span");
       const classes = ["bob-dep-chip", "bob-relation-chip", "is-" + String(chip.state || "todo")];
@@ -46900,6 +47001,7 @@ function buildRelationChipElement(doc, model, options) {
       if (chip.broken) classes.push("is-broken");
       if (chip.archived) classes.push("is-archived");
       if (chip.hidden) classes.push("is-muted");
+      if (chip && chip.chain) classes.push("is-chain");
       el.setAttribute("class", classes.join(" "));
       el.setAttribute("data-state", String(chip.state || "todo"));
       el.setAttribute("role", "link");
@@ -46982,12 +47084,12 @@ function buildRelationChipElement(doc, model, options) {
         } else {
           if (model.direction === "to") {
             if (chip.label) {
-              entry.appendChild(buildPill(chip.label));
+              entry.appendChild(buildPill(buildPillText(chip, chip.label)));
               entry.appendChild(buildArrow());
             }
             entry.appendChild(chipEl);
           } else if (chip.inverse) {
-            entry.appendChild(buildPill(chip.inverse));
+            entry.appendChild(buildPill(buildPillText(chip, chip.inverse)));
             entry.appendChild(chipEl);
           } else if (chip.label) {
             entry.appendChild(chipEl);
@@ -47083,6 +47185,196 @@ function buildRelationChipElement(doc, model, options) {
     return null;
   }
 }
+// ---- src/146a-relation-chain-model.js ----
+// Chain (recurrence) chips: date-anchored helpers shared by the relation
+// chip model (`146`). Every occurrence shares one title, so the chip
+// carries the target's status glyph plus its reference date (due, then
+// scheduled, then start): `recurred from [✓ Dec 1]`,
+// `[⊘ Dec 1 · skipped]`, and the mirror `recurred to [? Jan 1]`.
+// Hover names the close minute and the newest Notes entry when the
+// record carries them. Clicking resolves through the stored linktext,
+// which the archive repair keeps in its `done/` form, so archived
+// targets still open. Every helper is synchronous and never throws.
+const RELATION_CHAIN_LABELS = Object.freeze({
+  "recurred from": "recurred to",
+  "recurred to": "recurred from",
+});
+
+function relationIsChainLabel(label) {
+  try {
+    return Object.prototype.hasOwnProperty.call(
+      RELATION_CHAIN_LABELS,
+      String(label || "").trim().toLowerCase(),
+    );
+  } catch (error) {
+    return false;
+  }
+}
+
+function relationChainCanonicalLabel(label) {
+  try {
+    const key = String(label || "").trim().toLowerCase();
+    if (key === "recurred from") return "recurred from";
+    if (key === "recurred to") return "recurred to";
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function relationChainCoerceIso(value) {
+  try {
+    if (value === null || value === undefined) return null;
+    if (typeof planCoerceDate === "function") {
+      const date = planCoerceDate(value);
+      if (date) {
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, "0");
+        const d = String(date.getDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+      }
+    }
+    const text = String(value).trim();
+    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Reference date for a chain target: due, then scheduled, then start.
+// Reads Tasks-plugin task objects first, then inline `[<field>:: …]`
+// fields on the description text. Never throws.
+function relationChainReferenceIso(task) {
+  try {
+    if (task && typeof task === "object") {
+      const fields = [
+        task.dueDate !== undefined ? task.dueDate : task.due,
+        task.scheduledDate !== undefined ? task.scheduledDate : task.scheduled,
+        task.startDate !== undefined ? task.startDate : task.start,
+      ];
+      for (const field of fields) {
+        const iso = relationChainCoerceIso(field);
+        if (iso) return iso;
+      }
+    }
+    let raw = "";
+    try {
+      raw = String(planTaskDescription(task) || "");
+    } catch (error) {
+      raw = "";
+    }
+    if (!raw && task && typeof task === "object") {
+      if (typeof task.text === "string") raw = task.text;
+      else if (typeof task.originalMarkdown === "string") raw = task.originalMarkdown;
+    }
+    if (!raw) return null;
+    for (const field of ["due", "scheduled", "start"]) {
+      const match = new RegExp(
+        "\\[\\s*" + field + "\\s*::\\s*(\\d{4}-\\d{2}-\\d{2})",
+        "i",
+      ).exec(raw);
+      if (match) return match[1];
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+const RELATION_CHAIN_MONTHS = Object.freeze([
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+]);
+
+function relationChainShortDate(iso) {
+  try {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+    if (!match) return null;
+    const month = RELATION_CHAIN_MONTHS[Number(match[2]) - 1];
+    if (!month) return null;
+    return `${month} ${Number(match[3])}`;
+  } catch (error) {
+    return null;
+  }
+}
+
+function relationChainCloseMinute(task) {
+  try {
+    if (task && typeof task === "object") {
+      for (const key of ["closedAt", "closed_at", "completion", "completedAt"]) {
+        const value = task[key];
+        if (value === null || value === undefined || value === "") continue;
+        const text = String(value instanceof Date ? value.toISOString() : value);
+        const clock = /(\d{1,2}:\d{2})/.exec(text);
+        if (clock) return clock[1];
+        if (/^\d{4}-\d{2}-\d{2}$/.test(text.trim())) return text.trim();
+      }
+    }
+    let raw = "";
+    try {
+      raw = String(planTaskDescription(task) || "");
+    } catch (error) {
+      raw = "";
+    }
+    if (task && typeof task === "object" && !raw) {
+      if (typeof task.text === "string") raw = task.text;
+      else if (typeof task.originalMarkdown === "string") raw = task.originalMarkdown;
+    }
+    const match = /\[\s*(?:closed_at|completion)\s*::\s*([^\]\r\n]+?)\s*\]/i.exec(raw || "");
+    if (!match) return null;
+    const clock = /(\d{1,2}:\d{2})/.exec(match[1]);
+    return (clock && clock[1]) || match[1].trim() || null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function relationChainLatestNote(task) {
+  try {
+    if (task && typeof task === "object") {
+      for (const key of ["latestNote", "newestNote", "lastNote"]) {
+        const value = task[key];
+        if (typeof value === "string" && value.trim()) return value.trim();
+      }
+      if (Array.isArray(task.notes)) {
+        for (let index = task.notes.length - 1; index >= 0; index -= 1) {
+          const entry = task.notes[index];
+          const text = typeof entry === "string" ? entry : (entry && entry.text) || "";
+          if (String(text).trim()) return String(text).trim();
+        }
+      }
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function relationChainChipText(state, short, task) {
+  try {
+    if (state === "cancelled") {
+      let stopped = false;
+      try {
+        const raw = String(planTaskDescription(task) || "");
+        stopped = /series ended/i.test(raw);
+      } catch (error) {
+        stopped = false;
+      }
+      const suffix = stopped ? "stopped" : "skipped";
+      return short ? `[⊘ ${short} · ${suffix}]` : `[⊘ · ${suffix}]`;
+    }
+    const symbol = dependencySymbolForState(state);
+    return short ? `[${symbol} ${short}]` : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Test helpers are exported from `396-chain-display-exports.js` (which
+// loads after the central `350-exports.js` replacement) so the names
+// survive on `helpers`.
 // ---- src/147-relation-label-model.js ----
 // Pure mirror of bob-cli `src/native/relation_labels/`: relation-label
 // keys, catalog spelling/order, preference journal fold, and query rank.
@@ -206124,6 +206416,18 @@ class BobLedgerToolsTaskTagMarksMixin {
 const TASK_REQ_TOOLTIP_PREFIX = "Requirement";
 const TASK_REQ_DOC_FORESTS = new WeakMap();
 
+// A `#once` req stays on the closed row while the rest of the recipe
+// travels: the mark is a muted `once` pill, display-only, with the
+// source revealed on caret. Never throws.
+function taskReqHasOnceTag(row) {
+  try {
+    const text = String((row && row.text) || "");
+    return /(?:^|\s)#once(?![A-Za-z0-9_/-])/.test(text);
+  } catch (error) {
+    return false;
+  }
+}
+
 function taskReqLineGrammarClass(line) {
   try {
     const text = String(line || "");
@@ -206511,11 +206815,13 @@ class BobLedgerToolsTaskReqMarksMixin {
           if (this.taskReqSelectionTouchesMarker(selections, line.from, row)) continue;
           const tooltip = this.taskReqTooltip(row, rows);
           const identity = this.taskReqOwnerIdentity(row, path);
+          const once = taskReqHasOnceTag(row);
           const attributes = {
             "data-bob-req": "true",
             "data-bob-req-depth": String(row.depth),
             "data-bob-req-state": row.state,
-            "data-bob-req-label": tooltip,
+            "data-bob-req-once": once ? "true" : "false",
+            "data-bob-req-label": once ? tooltip + " · once — stays on the closed row" : tooltip,
             "data-bob-req-notice": this.taskReqClickNotice(row, rows),
             ...this.taskReqTypeAttrs(identity),
           };
@@ -206669,6 +206975,7 @@ class BobLedgerToolsTaskReqMarksMixin {
         "data-bob-req",
         "data-bob-req-depth",
         "data-bob-req-state",
+        "data-bob-req-once",
         "data-bob-req-label",
         "data-bob-req-notice",
       ]) {
@@ -206737,8 +207044,11 @@ class BobLedgerToolsTaskReqMarksMixin {
   taskReqApplyRenderedRow(li, row, rows, path) {
     const tooltip = this.taskReqTooltip(row, rows);
     const identity = this.taskReqOwnerIdentity(row, path);
+    const once = taskReqHasOnceTag(row);
+    const label = once ? tooltip + " · once — stays on the closed row" : tooltip;
     this.taskReqRenderedOriginals.set(li, {
       title: this.taskReqReadAttr(li, "title"),
+      "data-bob-req-once": this.taskReqReadAttr(li, "data-bob-req-once"),
       "data-bob-type": this.taskReqReadAttr(li, "data-bob-type"),
       "data-bob-type-hue": this.taskReqReadAttr(li, "data-bob-type-hue"),
       "data-bob-type-state": this.taskReqReadAttr(li, "data-bob-type-state"),
@@ -206746,7 +207056,8 @@ class BobLedgerToolsTaskReqMarksMixin {
     this.taskReqSetAttr(li, "data-bob-req", "true");
     this.taskReqSetAttr(li, "data-bob-req-depth", String(row.depth));
     this.taskReqSetAttr(li, "data-bob-req-state", row.state);
-    this.taskReqSetAttr(li, "data-bob-req-label", tooltip);
+    this.taskReqSetAttr(li, "data-bob-req-once", once ? "true" : "false");
+    this.taskReqSetAttr(li, "data-bob-req-label", label);
     li.removeAttribute("title");
     this.taskReqSetAttr(li, "data-bob-req-notice", this.taskReqClickNotice(row, rows));
     if (typeof applyTaskTagTypeAttrs === "function") {
@@ -206956,6 +207267,34 @@ function taskDrawerDirectNoteCount(contents, headerIndex, fenced, preparedSpans)
   }
 }
 
+// A drawer travels to the next occurrence when its owner is a recurring
+// task and the drawer is a named (non-Notes) drawer: the recipe moves,
+// the record stays. Display-only; the planner owns the move. Never throws.
+function taskDrawerOwnerIsRecurring(ownerText) {
+  try {
+    if (typeof recurrenceMarkCanonicalField === "function") {
+      return recurrenceMarkCanonicalField(ownerText) !== null;
+    }
+  } catch (error) {
+    // Fall through to the syntactic check.
+  }
+  try {
+    return /[\[(]\s*repeat\s*::/i.test(String(ownerText || ""));
+  } catch (error) {
+    return false;
+  }
+}
+
+function taskDrawerIsTraveling(row) {
+  try {
+    if (!row || typeof row !== "object") return false;
+    if (String(row.key || "").toLowerCase() === "notes") return false;
+    return taskDrawerOwnerIsRecurring(row.ownerText);
+  } catch (error) {
+    return false;
+  }
+}
+
 function taskDrawerForest(contents) {
   try {
     const text = String(contents == null ? "" : contents).replace(/\r\n?/g, "\n");
@@ -206984,6 +207323,10 @@ function taskDrawerForest(contents) {
         const header = recognize_drawer_header(text, owner, headerIndex);
         if (!header) continue;
         const count = taskDrawerDirectNoteCount(text, headerIndex, fenced, spans);
+        const probe = {
+          ...header,
+          ownerText,
+        };
         rows.push({
           ...header,
           lineIndex: headerIndex,
@@ -206994,6 +207337,7 @@ function taskDrawerForest(contents) {
           ownerState: owner.ownerState,
           count,
           empty: count === 0,
+          repeat: taskDrawerIsTraveling(probe),
         });
       }
     }
@@ -207987,6 +208331,7 @@ const TASK_DRAWER_MARK_ATTRS = Object.freeze([
   "data-bob-drawer-key",
   "data-bob-drawer-count",
   "data-bob-drawer-empty",
+  "data-bob-drawer-repeat",
   "data-bob-drawer-owner-state",
   "data-bob-type",
   "data-bob-type-hue",
@@ -207994,7 +208339,14 @@ const TASK_DRAWER_MARK_ATTRS = Object.freeze([
   "title",
   "aria-label",
 ]);
-const TASK_DRAWER_DATA_ATTRS = Object.freeze(TASK_DRAWER_MARK_ATTRS.slice(0, 5));
+const TASK_DRAWER_DATA_ATTRS = Object.freeze([
+  "data-bob-drawer",
+  "data-bob-drawer-key",
+  "data-bob-drawer-count",
+  "data-bob-drawer-empty",
+  "data-bob-drawer-repeat",
+  "data-bob-drawer-owner-state",
+]);
 
 class BobLedgerToolsTaskDrawerMarksMixin {
   async loadLedgerToolsPluginData() {
@@ -208216,7 +208568,8 @@ class BobLedgerToolsTaskDrawerMarksMixin {
   taskDrawerLabel(row) {
     try {
       const noun = row.count === 1 ? "note" : "notes";
-      return `Drawer · ${row.title} · ${row.count} ${noun} · in ${row.ownerName || "Task"}`;
+      const repeat = row && row.repeat === true ? " · ↻ travels" : "";
+      return `Drawer · ${row.title} · ${row.count} ${noun} · in ${row.ownerName || "Task"}${repeat}`;
     } catch (error) {
       return "Task drawer";
     }
@@ -208256,11 +208609,13 @@ class BobLedgerToolsTaskDrawerMarksMixin {
           if (!row || seen.has(row.lineIndex)) continue;
           seen.add(row.lineIndex);
           const label = this.taskDrawerLabel(row);
+          const repeat = row && row.repeat === true;
           const decoration = Decoration.line({ attributes: {
             "data-bob-drawer": "true",
             "data-bob-drawer-key": row.key,
             "data-bob-drawer-count": String(row.count),
             "data-bob-drawer-empty": String(row.empty),
+            "data-bob-drawer-repeat": repeat ? "true" : "false",
             "data-bob-drawer-owner-state": row.ownerState,
             title: label,
             "aria-label": label,
@@ -208351,6 +208706,7 @@ class BobLedgerToolsTaskDrawerMarksMixin {
     this.taskDrawerSetAttr(li, "data-bob-drawer-key", row.key);
     this.taskDrawerSetAttr(li, "data-bob-drawer-count", row.count);
     this.taskDrawerSetAttr(li, "data-bob-drawer-empty", row.empty);
+    this.taskDrawerSetAttr(li, "data-bob-drawer-repeat", row && row.repeat === true ? "true" : "false");
     this.taskDrawerSetAttr(li, "data-bob-drawer-owner-state", row.ownerState);
     this.taskDrawerSetAttr(li, "title", label);
     this.taskDrawerSetAttr(li, "aria-label", label);
@@ -288841,6 +289197,7 @@ try {
       taskReqCarriesGlobalFilter,
       taskReqForest,
       taskReqInfoAtLine,
+      taskReqHasOnceTag,
       parseMovedLine,
       isManagedMovedLine,
     });
@@ -292785,4 +293142,28 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     stripAgentLinks,
     pomodoroClockTaskLabel,
   });
+}
+// ---- src/396-chain-display-exports.js ----
+// Chain-display test helpers. Sibling fragment so the central
+// `350-exports.js` replacement (which rebuilds `helpers`) does not wipe
+// these names: this file loads after it. Never throws.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      RELATION_CHAIN_LABELS,
+      relationIsChainLabel,
+      relationChainCanonicalLabel,
+      relationChainReferenceIso,
+      relationChainShortDate,
+      relationChainCoerceIso,
+      relationChainCloseMinute,
+      relationChainLatestNote,
+      relationChainChipText,
+      taskDrawerOwnerIsRecurring,
+      taskDrawerIsTraveling,
+      blockMarkRecurrenceHeader,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
 }

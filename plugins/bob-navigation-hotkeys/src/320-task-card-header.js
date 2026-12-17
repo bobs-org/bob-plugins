@@ -53,6 +53,7 @@ function buildTaskCardHeader(details = {}) {
     session,
     filePath,
     details.blockMarks || null,
+    details.chainLast || null,
   );
   const scheduleProjection = details.schedule || null;
   let schedule = Object.freeze({ available: false, label: "unavailable" });

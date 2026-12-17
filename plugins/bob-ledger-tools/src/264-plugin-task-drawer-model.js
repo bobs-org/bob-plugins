@@ -133,6 +133,34 @@ function taskDrawerDirectNoteCount(contents, headerIndex, fenced, preparedSpans)
   }
 }
 
+// A drawer travels to the next occurrence when its owner is a recurring
+// task and the drawer is a named (non-Notes) drawer: the recipe moves,
+// the record stays. Display-only; the planner owns the move. Never throws.
+function taskDrawerOwnerIsRecurring(ownerText) {
+  try {
+    if (typeof recurrenceMarkCanonicalField === "function") {
+      return recurrenceMarkCanonicalField(ownerText) !== null;
+    }
+  } catch (error) {
+    // Fall through to the syntactic check.
+  }
+  try {
+    return /[\[(]\s*repeat\s*::/i.test(String(ownerText || ""));
+  } catch (error) {
+    return false;
+  }
+}
+
+function taskDrawerIsTraveling(row) {
+  try {
+    if (!row || typeof row !== "object") return false;
+    if (String(row.key || "").toLowerCase() === "notes") return false;
+    return taskDrawerOwnerIsRecurring(row.ownerText);
+  } catch (error) {
+    return false;
+  }
+}
+
 function taskDrawerForest(contents) {
   try {
     const text = String(contents == null ? "" : contents).replace(/\r\n?/g, "\n");
@@ -161,6 +189,10 @@ function taskDrawerForest(contents) {
         const header = recognize_drawer_header(text, owner, headerIndex);
         if (!header) continue;
         const count = taskDrawerDirectNoteCount(text, headerIndex, fenced, spans);
+        const probe = {
+          ...header,
+          ownerText,
+        };
         rows.push({
           ...header,
           lineIndex: headerIndex,
@@ -171,6 +203,7 @@ function taskDrawerForest(contents) {
           ownerState: owner.ownerState,
           count,
           empty: count === 0,
+          repeat: taskDrawerIsTraveling(probe),
         });
       }
     }

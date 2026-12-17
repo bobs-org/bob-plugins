@@ -80855,6 +80855,7 @@ function planTaskCard(context = {}) {
     lineText: session.lineText,
     filePath: context.filePath || "",
     blockMarks: context.blockMarks || null,
+    chainLast: context.chainLast || null,
     schedule: scheduleProjection,
     priorityStrip,
     mixedMetadata: frozenMixedMetadata,
@@ -84384,6 +84385,7 @@ function buildTaskCardHeader(details = {}) {
     session,
     filePath,
     details.blockMarks || null,
+    details.chainLast || null,
   );
   const scheduleProjection = details.schedule || null;
   let schedule = Object.freeze({ available: false, label: "unavailable" });
@@ -84835,11 +84837,94 @@ function taskCardBlockUntilWords(tooltip) {
       if (match) {
         return String(match[1] || "").trim();
       }
+      match = /^↻ .* · next (.+)$/.exec(text);
+      if (match) {
+        const words = String(match[1] || "").trim();
+        return words.replace(/ · last [✓⊘?] .*$/, "").trim() || words;
+      }
     }
   } catch (error) {
     // No date words; the caller falls back to the raw date text.
   }
   return "";
+}
+
+// The recurrence header line (`↻ <describe> · next …`) from the tooltip,
+// or "" when the card shows no recurring header. Never throws.
+function taskCardRecurrenceHeaderLine(tooltip) {
+  try {
+    for (const line of String(tooltip || "").split("\n")) {
+      const text = String(line || "").trim();
+      if (text.startsWith("↻ ")) return text;
+    }
+  } catch (error) {
+    // No header; the caller falls back to the reason words.
+  }
+  return "";
+}
+
+// Reference date plus status for the previous occurrence, from the
+// relation index: the `recurred from` edge target's line text carries
+// its `[due::]/[scheduled::]/[start::]` date and checkbox. Due wins,
+// then scheduled, then start. Returns `{ iso, state }` or null. Never throws.
+function taskCardChainLastFromEdges(edges) {
+  try {
+    const rows = Array.isArray(edges) ? edges : [];
+    for (const edge of rows) {
+      if (!edge || typeof edge !== "object") continue;
+      if (String(edge.label || "").trim().toLowerCase() !== "recurred from") continue;
+      const target = edge.target && typeof edge.target === "object" ? edge.target : null;
+      const text = target && typeof target.text === "string" ? target.text : "";
+      if (!text) continue;
+      let iso = null;
+      for (const field of ["due", "scheduled", "start"]) {
+        const found = new RegExp(
+          "[\\[(]\\s*" + field + "\\s*::\\s*(\\d{4}-\\d{2}-\\d{2})",
+          "i",
+        ).exec(text);
+        if (found) {
+          iso = found[1];
+          break;
+        }
+      }
+      if (!iso) continue;
+      const box = /^\s*(?:[-*+]|\d+[.)])\s+\[([^\]\r\n])\]/.exec(text);
+      const mark = box ? box[1] : " ";
+      const state = mark === "x" || mark === "X"
+        ? "done"
+        : mark === "-"
+          ? "cancelled"
+          : mark === "/"
+            ? "in-progress"
+            : mark === "?"
+              ? "blocked"
+              : mark === "*"
+                ? "next"
+                : "todo";
+      return Object.freeze({ iso, state });
+    }
+  } catch (error) {
+    // No chain; the header omits "last".
+  }
+  return null;
+}
+
+// Resolve `{ iso, state }` for the card's previous occurrence through the
+// ledger relation index, or null with no chain or no index. Never throws.
+function taskCardChainLastForLine(rawLine, path, ledgerApi) {
+  try {
+    const api = ledgerApi && typeof ledgerApi === "object" ? ledgerApi : null;
+    const index = api && api.relationIndex && typeof api.relationIndex === "object"
+      ? api.relationIndex
+      : null;
+    if (!index || typeof index.outgoing !== "function") return null;
+    const line = String(rawLine || "");
+    if (!line) return null;
+    const edges = index.outgoing(String(path || ""), line);
+    return taskCardChainLastFromEdges(edges);
+  } catch (error) {
+    return null;
+  }
 }
 
 // The awaiting-reply tooltip line (`Awaiting reply from Ada · nudge …`,
@@ -84895,8 +84980,15 @@ function taskCardBlockReasonLines(mark) {
           words || `awaiting reply · nudge ${String(reason.text || "").trim()}`,
         );
       } else if (reason.kind === "date" && !dateShown) {
-        const words = taskCardBlockUntilWords(model.tooltip);
-        lines.push(`until ${words || String(reason.text || "").trim()}`);
+        const header = String(reason.key || "") === "repeat"
+          ? taskCardRecurrenceHeaderLine(model.tooltip)
+          : "";
+        if (header) {
+          lines.push(header);
+        } else {
+          const words = taskCardBlockUntilWords(model.tooltip);
+          lines.push(`until ${words || String(reason.text || "").trim()}`);
+        }
         dateShown = true;
       }
     }
@@ -84912,8 +85004,10 @@ function taskCardBlockReasonLines(mark) {
 // Header-model half of the Task Card block mark. Returns a frozen
 // `{ key, family, digit, more, reasons, tooltip, reasonLines }` for a
 // single Blocked target, or null for batches, other lanes, and every
-// fallback case (no api, neutral model). Never throws.
-function buildTaskCardBlockedHeader(session, filePath, blockMarks) {
+// fallback case (no api, neutral model). `chainLast` is `{ iso, state }`
+// for the previous occurrence; the recurrence header omits "last" without
+// it. Never throws.
+function buildTaskCardBlockedHeader(session, filePath, blockMarks, chainLast) {
   try {
     if (!blockMarks || typeof blockMarks.model !== "function") {
       return null;
@@ -84936,9 +85030,12 @@ function buildTaskCardBlockedHeader(session, filePath, blockMarks) {
       return null;
     }
     const path = String(target.path || filePath || "");
+    const chain = chainLast && typeof chainLast === "object" ? chainLast : null;
     let mark = null;
     try {
-      mark = blockMarks.model(rawLine, { path });
+      mark = chain
+        ? blockMarks.model(rawLine, { path, chainLast: chain })
+        : blockMarks.model(rawLine, { path });
     } catch (error) {
       mark = null;
     }
@@ -86080,6 +86177,16 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       taskCache = null;
       vaultFiles = [];
     }
+    let chainLast = null;
+    try {
+      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+      const ledgerApi = plugins &&
+        plugins["bob-ledger-tools"] &&
+        plugins["bob-ledger-tools"].api;
+      chainLast = taskCardChainLastForLine(this.lineText, this.filePath, ledgerApi);
+    } catch (_error) {
+      chainLast = null;
+    }
     return {
       config: this.config,
       ...buildTaskCardThemeRuntimeContext(this),
@@ -86090,6 +86197,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
       filePath: this.filePath,
+      chainLast,
       inboxRoute: this.inboxRoute || null,
       propertyContext: this.propertyContext,
       taskSession: this.taskSession,
@@ -173238,4 +173346,13 @@ Object.assign(module.exports.helpers, {
   taskCardTagsCommitNotice,
   taskCardTagsLocateLine,
   taskCardTagsLineGainedHide,
+});
+// ---- src/758-task-card-chain-exports.js ----
+// Task Card chain-display exports. Sibling fragment so
+// src/700-exports.js stays under the 1000-line cap.
+Object.assign(module.exports.helpers, {
+  taskCardBlockUntilWords,
+  taskCardRecurrenceHeaderLine,
+  taskCardChainLastFromEdges,
+  taskCardChainLastForLine,
 });

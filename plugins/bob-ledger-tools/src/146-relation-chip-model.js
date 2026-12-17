@@ -219,6 +219,9 @@ function relationCompareLinktext(left, right) {
   return relationCodepointCompare(String(left || ""), String(right || ""));
 }
 
+// Chain helpers live in `146a-relation-chain-model.js`: the pill keeps
+// the relation label while the chip carries the target's status glyph
+// plus its reference date. `relationBuildChip` consults them below.
 function relationBuildChip({ direction, linkpath, blockId, label, task, otherPath, live, stale, resolved, sourcePath, alsoMentioned }) {
   try {
     const id = String(blockId || "");
@@ -247,14 +250,40 @@ function relationBuildChip({ direction, linkpath, blockId, label, task, otherPat
       ? storedLinkpath.replace(/\.md$/i, "") + "#^" + id
       : relationEdgeLinktext(resolvedPath, id, sourcePath);
     const inverse = direction === "from" ? relationInversePhrase(label) : null;
+    const displayed = direction === "from" && inverse ? inverse : label;
+    const chainKind = relationChainCanonicalLabel(displayed)
+      || relationChainCanonicalLabel(label);
+    const isChain = Boolean(chainKind) && !broken;
+    let chainIso = null;
+    let chainShort = null;
+    let chainText = null;
+    let chainArrow = null;
+    let chainMinute = null;
+    let chainNote = null;
+    if (isChain) {
+      chainIso = relationChainReferenceIso(known);
+      chainShort = chainIso ? relationChainShortDate(chainIso) : null;
+      chainText = relationChainChipText(state, chainShort, known);
+      chainArrow = chainKind === "recurred from" ? "↗" : "↙";
+      chainMinute = relationChainCloseMinute(known);
+      chainNote = relationChainLatestNote(known);
+    }
     const tooltipParts = broken
       ? ["⚠ ^" + id + " not found"]
       : [fullText, resolvedPath || String(sourcePath || ""), dependencyStatusName(state)];
+    if (isChain && chainMinute) tooltipParts.push("closed " + chainMinute);
+    if (isChain && chainNote) tooltipParts.push("↩ " + relationShortText(chainNote));
     if (stale && !broken) tooltipParts.push(RELATION_STALE_TOOLTIP);
     const tooltip = tooltipParts.filter(Boolean).join(" — ");
     let removeLabel = null;
     if (direction === "to") removeLabel = "Unlink " + fullText;
     else removeLabel = "Remove the link from " + fullText;
+    const text = broken
+      ? "^" + id + " not found"
+      : (chainText || relationShortText(fullText));
+    const ariaLabel = stale && !broken
+      ? text + " · " + fullText + " · stale"
+      : (isChain ? text + " · " + fullText : fullText);
     return {
       direction,
       blockId: id,
@@ -268,12 +297,12 @@ function relationBuildChip({ direction, linkpath, blockId, label, task, otherPat
       // Stale chips keep their underlying state; the `is-stale` class
       // (dashed, muted) carries the staleness. Colour carries status.
       state,
-      symbol,
-      text: broken ? "^" + id + " not found" : relationShortText(fullText),
+      symbol: isChain && state === "cancelled" ? "⊘" : symbol,
+      text,
       fullText,
       noteLabel,
       tooltip,
-      ariaLabel: stale && !broken ? fullText + " · stale" : fullText,
+      ariaLabel,
       removeLabel,
       live: Boolean(live),
       stale: Boolean(stale),
@@ -281,6 +310,16 @@ function relationBuildChip({ direction, linkpath, blockId, label, task, otherPat
       archived,
       hidden,
       collapsed: false,
+      chain: isChain
+        ? Object.freeze({
+          kind: chainKind,
+          arrow: chainArrow,
+          iso: chainIso,
+          short: chainShort,
+          minute: chainMinute,
+          note: chainNote,
+        })
+        : null,
     };
   } catch (error) {
     return null;
@@ -590,6 +629,7 @@ function relationAttachAddControl(row, doc, model, onAdd) {
 function relationChipAriaLabel(chip) {
   try {
     if (!chip || typeof chip !== "object") return "relation";
+    if (typeof chip.ariaLabel === "string" && chip.ariaLabel) return chip.ariaLabel;
     if (chip.kind === "mention") return String(chip.fullText || chip.text || "Task") + " · " + (chip.display === "embed" ? "embedded in" : "mentioned in") + " its text" + (chip.stale ? " · stale" : "");
     const parts = [String(chip.fullText || chip.text || "relation")];
     if (chip.direction === "from" && chip.inverse) parts.push("· " + chip.inverse);
@@ -628,6 +668,16 @@ function buildRelationChipElement(doc, model, options) {
     label.setAttribute("aria-hidden", "true");
     dependencyChipLabelFill(doc, label, String(model.label || "🪢 relations"));
     row.appendChild(label);
+    const buildPillText = (chip, text) => {
+      try {
+        if (chip && chip.chain && chip.chain.arrow && relationIsChainLabel(text)) {
+          return chip.chain.arrow + " " + String(text || "");
+        }
+      } catch (error) {
+        // Plain label on any failure.
+      }
+      return String(text || "");
+    };
     const buildChipEl = (chip) => {
       const el = doc.createElement("span");
       const classes = ["bob-dep-chip", "bob-relation-chip", "is-" + String(chip.state || "todo")];
@@ -636,6 +686,7 @@ function buildRelationChipElement(doc, model, options) {
       if (chip.broken) classes.push("is-broken");
       if (chip.archived) classes.push("is-archived");
       if (chip.hidden) classes.push("is-muted");
+      if (chip && chip.chain) classes.push("is-chain");
       el.setAttribute("class", classes.join(" "));
       el.setAttribute("data-state", String(chip.state || "todo"));
       el.setAttribute("role", "link");
@@ -718,12 +769,12 @@ function buildRelationChipElement(doc, model, options) {
         } else {
           if (model.direction === "to") {
             if (chip.label) {
-              entry.appendChild(buildPill(chip.label));
+              entry.appendChild(buildPill(buildPillText(chip, chip.label)));
               entry.appendChild(buildArrow());
             }
             entry.appendChild(chipEl);
           } else if (chip.inverse) {
-            entry.appendChild(buildPill(chip.inverse));
+            entry.appendChild(buildPill(buildPillText(chip, chip.inverse)));
             entry.appendChild(chipEl);
           } else if (chip.label) {
             entry.appendChild(chipEl);

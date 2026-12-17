@@ -296,6 +296,53 @@ function blockMarkAwaitingPhrase(dateText, todayText, who) {
   }
 }
 
+// `↻ <describe> · next <date> · last ✓ <date>` for a recurring task,
+// built from the recurrence rule (describe) and the scheduled date (next);
+// the trailing `last` names the previous occurrence and is omitted with
+// no chain. The copy deliberately avoids inline-field syntax (`::`).
+// `chainLast` is `{ iso, state }` or null. Never throws.
+function blockMarkRecurrenceHeader(lineText, todayText, chainLast, datePhrase) {
+  try {
+    let describe = null;
+    try {
+      const field = typeof recurrenceMarkCanonicalField === "function"
+        ? recurrenceMarkCanonicalField(lineText)
+        : null;
+      const rule = field && field.rule;
+      describe = rule && typeof taskRecurDescribe === "function"
+        ? taskRecurDescribe(rule)
+        : null;
+    } catch (error) {
+      describe = null;
+    }
+    const head = `↻ ${describe || "recurring"} · next ${datePhrase || "soon"}`;
+    let last = null;
+    try {
+      last = chainLast && typeof chainLast === "object" ? chainLast : null;
+    } catch (error) {
+      last = null;
+    }
+    const iso = last && typeof last.iso === "string" ? last.iso : null;
+    if (!iso) return head;
+    let short = null;
+    try {
+      short = (typeof freshnessShortDate === "function" && freshnessShortDate(iso, todayText)) || null;
+    } catch (error) {
+      short = null;
+    }
+    if (!short) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+      const months = { "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr", "05": "May", "06": "Jun", "07": "Jul", "08": "Aug", "09": "Sep", 10: "Oct", 11: "Nov", 12: "Dec" };
+      short = match ? `${months[match[2]] || match[2]} ${Number(match[3])}` : iso;
+    }
+    const state = String((last && last.state) || "");
+    const symbol = state === "done" ? "✓" : state === "cancelled" ? "⊘" : "?";
+    return `${head} · last ${symbol} ${short}`;
+  } catch (error) {
+    return "↻ recurring";
+  }
+}
+
 // Build tooltip copy from the classifier result and the line-local facts.
 // The copy deliberately avoids inline-field syntax (`::`). Never throws.
 function blockMarkTooltip(model, facts) {
@@ -348,7 +395,7 @@ function blockMarkTooltip(model, facts) {
       lines.push("Blocked · until " + datePhrase);
       lines.push(BLOCK_MARK_RESCHEDULE_HINT);
     } else if (model.key === "repeat") {
-      lines.push("Recurring · next run " + datePhrase);
+      lines.push(blockMarkRecurrenceHeader(value.lineText, value.today, value.chainLast, datePhrase));
     } else {
       lines.push("Blocked, but no reason is left");
       lines.push("Clears on the next reconcile");
@@ -537,11 +584,15 @@ function blockMarkModel(lineText, ctx) {
     let tooltip = "";
     try {
       tooltip = blockMarkTooltip(result, {
+        lineText,
         today: context.today,
         projectStem,
         projectReason,
         awaitingWho,
         mailTurn: mailFacts.turn,
+        chainLast: context.chainLast && typeof context.chainLast === "object"
+          ? context.chainLast
+          : null,
       });
     } catch (error) {
       tooltip = "";

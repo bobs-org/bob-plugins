@@ -3221,7 +3221,7 @@ test("task card BLOCKED chip renders the miniature mark with a reason list", () 
       content: "- [?] #task C [repeat:: every day when done] [scheduled:: 2026-11-02]",
       key: "repeat",
       family: "waiting",
-      reasons: ["until Mon, Nov 2 · tomorrow"],
+      reasons: ["↻ daily · when done · next Mon, Nov 2 · tomorrow"],
     },
     {
       content: "- [?] #task B [scheduled:: 2026-11-04]",

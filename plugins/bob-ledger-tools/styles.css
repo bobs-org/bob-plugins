@@ -20176,3 +20176,53 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
   .bob-stranded-fold-resolution { border: 1px solid ButtonText; }
   .bob-record-card-host-choice.is-selected { outline: 2px solid Highlight; }
 }
+
+/* Chain display (recurring tasks): date-anchored chain chips, the repeat
+   notch on traveling drawers, and the muted `once` pill. Calm and
+   monochrome: everything reuses the existing mark ink, so light and dark
+   follow the theme with no new palette. Display-only; the source text
+   is the caret-revealed Markdown. */
+.bob-relation-chip.is-chain .bob-dep-chip-text {
+  font-variant-numeric: tabular-nums;
+}
+body.bob-task-drawer-marks .cm-line[data-bob-drawer="true"][data-bob-drawer-repeat="true"] .cm-formatting-list::after {
+  content: "↻";
+  position: absolute;
+  inset-inline-end: -0.15em;
+  top: -0.55em;
+  font-size: 0.58em;
+  line-height: 1;
+  color: var(--bob-drawer-ink);
+  opacity: 0.85;
+}
+body.bob-task-drawer-marks .cm-line[data-bob-drawer="true"][data-bob-drawer-repeat="true"]:is(.cm-active, .cm-activeLine) .cm-formatting-list::after {
+  display: none;
+}
+body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"][data-bob-drawer-repeat="true"]::after {
+  content: "↻";
+  position: absolute;
+  inset-inline-start: -0.28em;
+  top: 0.02em;
+  font-size: 0.62em;
+  line-height: 1;
+  color: var(--bob-drawer-ink);
+  opacity: 0.85;
+}
+body.bob-task-tag-marks .HyperMD-task-line[data-bob-req="true"][data-bob-req-once="true"] input.task-list-item-checkbox::after,
+body.bob-task-tag-marks li.task-list-item[data-bob-req="true"][data-bob-req-once="true"] > input.task-list-item-checkbox::after,
+body.bob-task-tag-marks li.task-list-item[data-bob-req="true"][data-bob-req-once="true"] > p > input.task-list-item-checkbox::after {
+  content: "once";
+  position: absolute;
+  left: 1.25em;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.62em;
+  line-height: 1.4;
+  padding: 0 0.45em;
+  border: 1px solid var(--text-muted);
+  border-radius: 999px;
+  color: var(--text-muted);
+  opacity: 0.8;
+  white-space: nowrap;
+  pointer-events: none;
+}

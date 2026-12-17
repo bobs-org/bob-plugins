@@ -742,6 +742,7 @@ function planTaskCard(context = {}) {
     lineText: session.lineText,
     filePath: context.filePath || "",
     blockMarks: context.blockMarks || null,
+    chainLast: context.chainLast || null,
     schedule: scheduleProjection,
     priorityStrip,
     mixedMetadata: frozenMixedMetadata,

@@ -510,26 +510,24 @@ test("counted range cycling maps editor coordinates through Schedule Log inserti
   );
 });
 
-test("counted range accounts for a cursor-line Tasks-command insertion when targeting later lines", async () => {
+// A counted range never hands a recurring row to the Tasks command
+// (bob-cli-105.9). Without taskRecur the recurring row is left alone and the
+// later row still cycles; the spawn-insertion line mapping with taskRecur is
+// pinned in test-task-status-cycler-task-recur-close.cjs.
+test("counted range leaves a recurring row to taskRecur and still cycles later lines", async () => {
   const doneCommand = "obsidian-tasks-plugin:set-status-symbol-to-x";
-  const editor = createTextEditor(
-    [
-      "- [*] #task Recurring 🔁 every week ^recurring",
-      "- [ ] #task Second ^second",
-    ].join("\n"),
-    { line: 0, ch: 0 },
-  );
+  const source = [
+    "- [*] #task Recurring 🔁 every week ^recurring",
+    "- [ ] #task Second ^second",
+  ].join("\n");
+  const editor = createTextEditor(source, { line: 0, ch: 0 });
   const plugin = new TaskStatusCyclerPlugin();
+  const executed = [];
   plugin.app = {
     commands: {
       commands: { [doneCommand]: {} },
       executeCommandById: (commandId) => {
-        assert.equal(commandId, doneCommand);
-        editor.replaceRange(
-          "- [ ] #task Recurring 🔁 every week ^recurring-next\n- [x] #task Recurring 🔁 every week ^recurring",
-          { line: 0, ch: 0 },
-          { line: 0, ch: editor.getLine(0).length },
-        );
+        executed.push(commandId);
         return true;
       },
     },
@@ -537,11 +535,11 @@ test("counted range accounts for a cursor-line Tasks-command insertion when targ
 
   const changed = await plugin.cycleTaskStatusRange(editor, { path: "Tasks.md" }, 1, 1);
   assert.equal(changed, true);
+  assert.deepEqual(executed, []);
   assert.equal(
     editor.getValue(),
     [
-      "- [ ] #task Recurring 🔁 every week ^recurring-next",
-      "- [x] #task Recurring 🔁 every week ^recurring",
+      "- [*] #task Recurring 🔁 every week ^recurring",
       "- [/] #task Second ^second",
     ].join("\n"),
   );

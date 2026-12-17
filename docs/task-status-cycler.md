@@ -182,9 +182,9 @@ Tasks cannot run its command, transcluded closes, `completeTaskLineText`
 batch — it also writes the gesture's local minute as
 `[closed_at:: YYYY-MM-DDTHH:MM]` beside `[completion::]` or `[cancelled::]`,
 placed by bob-ledger-tools' `taskInstants` resolver, so the date mark reads
-`✓ 19:42`. A minute that falls on another day than the close date, a
-recurring line, or a missing bob-ledger-tools writes the date alone; every
-reopen and re-close strips the old minute. See
+`✓ 19:42`. A minute on another day than the close date, or a missing
+bob-ledger-tools, writes the date alone; these writers refuse recurring
+closes. Every reopen and re-close strips the old minute. See
 [Task birth and close minutes](https://bobs-org.github.io/task-instants/#witness-rule).
 
 When a gesture hands a **non-recurring** status write to an Obsidian Tasks
@@ -199,7 +199,7 @@ or the Tasks modal is not a Bob gesture and writes no minute.
 
 Recurring rows on those Done paths skip Tasks. `api.taskRecur.commitClose`
 writes the closed occurrence, next occurrence, `closed_at`, and settle as one
-undo. The notice names the next date; an unsupported rule names `[repeat::]`.
+undo. The notice names the next date; an unsupported or undated rule names Task Card `r`.
 Reopen reverses a pristine spawn in one write; an edited spawn reopens only
 the closed row.
 
@@ -220,16 +220,10 @@ advancement after a multi-row recipe spawn keys on row identity.
 The pending settle runs early when the cursor leaves the cycled task, the active
 note changes, the editor blurs, or another Bob command runs. When the settled task
 moves away from the cursor's line, the cursor stays on its physical line and the
-recorded jump makes the first Ctrl+O return to the moved task. The real-Obsidian
-cycle fixture moved the task from line 13 to line 5 while the cursor stayed at
-line 5; nav's jump-history check confirmed line 13 as the first Ctrl+O target.
-The cycle settled after the 500 ms idle delay (the fixture checked at 650 ms),
-and one undo/redo restored the original/settled buffers. Promotion measured
-one undo/redo; a recurring `commitClose` already includes settle. The recurring
-fixture's 2026-12-02 spawn landed as `[?]` under `### Blocked`, while its closed
-2026-11-25 row remained the close target. For nonempty `O`, two undo/redo steps
-covered the typed title and the scaffold: the second step removed/restored the
-scaffold and its settle together. Missing or older Bob Ledger Tools APIs leave
+recorded jump makes the first Ctrl+O return to the moved task.
+One undo/redo restores a cycle or a promotion together with its settle; a
+recurring `commitClose` already includes settle. For nonempty `O`, the second of
+two undo/redo steps removes or restores the scaffold and its settle together. Missing or older Bob Ledger Tools APIs leave
 the gesture in place for later reconcile; stale editor paths and unresolved
 tasks are dropped without applying old note bytes. See the [task settle
 contract](https://bobs-org.github.io/develop/plugins/task-settle/) and
@@ -387,7 +381,7 @@ plugins do (plugins never import one another's `main.js`):
 `recoverBlockedDependents` runs the same Blocked-dependent recovery
 `Ctrl+Enter` uses — including the strictly-future-`scheduled` guard — without
 retiring references, and `completeTaskAtCursor` closes the cursor `#task`
-through the Tasks command so recurrence fires, appending its additive
+(a recurring row through `commitClose`), appending its additive
 `successorNotice` line to the walk toast on review landings. The api is
 version 4: `completeTaskLineText(lineText, { date, minute }?)` returns a frozen
 result with the exact local-fallback Done bytes (no freshness stamp; a

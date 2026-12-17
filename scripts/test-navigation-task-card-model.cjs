@@ -955,14 +955,36 @@ test("key resolver table covers lane state, API availability, and modifier guard
 });
 
 test("recurring cancellation and blocked lanes expose reasons instead of writes", () => {
-  const recurring = makeModel({
-    content: "- [ ] #task Repeat [repeat:: weekly] ^repeat",
-    lineText: "- [ ] #task Repeat [repeat:: weekly] ^repeat",
-  });
+  // One open recurring row: `x` opens Skip or stop (bob-cli-105.10).
+  const recurringLine = "- [ ] #task Repeat [repeat:: weekly] ^repeat";
+  const recurring = makeModel({ content: recurringLine, lineText: recurringLine });
   const cancel = recurring.rows.find((row) => row.id === "cancel");
-  assert.equal(cancel.enabled, false);
-  assert.match(cancel.unavailableReason, /Recurring/);
-  assert.equal(key(recurring, "x").type, "unavailable");
+  assert.equal(cancel.enabled, true);
+  assert.equal(cancel.label, "Skip or stop");
+  assert.equal(cancel.detail, "Skip this occurrence · or stop repeating");
+  assert.equal(cancel.unavailableReason, null);
+  assert.equal(key(recurring, "x").type, "open-action");
+  assert.equal(key(recurring, "x").action, "cancel");
+
+  // A batch holding a recurring row refuses: it never ends a series.
+  const plainLine = "- [ ] #task Plain ^plain";
+  const batch = makeModel({
+    content: `${recurringLine}\n${plainLine}`,
+    lineText: recurringLine,
+    taskSession: {
+      valid: true,
+      explicit: true,
+      targets: [
+        { line: 0, rawLine: recurringLine },
+        { line: 1, rawLine: plainLine },
+      ],
+    },
+  });
+  assert.equal(batch.session.type, "counted");
+  const batchCancel = batch.rows.find((row) => row.id === "cancel");
+  assert.equal(batchCancel.enabled, false);
+  assert.match(batchCancel.unavailableReason, /^Repeats — skip or stop it from the Task Card/);
+  assert.equal(key(batch, "x").type, "unavailable");
 
   const blocked = makeModel({
     content: "- [?] #task Waiting ^waiting",

@@ -77,18 +77,26 @@ test("the local fallback Done and Cancel write the witnessed closed_at; the curs
   }
 });
 
-test("the local fallback stays date-only on another day and on recurring lines", () => {
+test("the local fallback stays date-only on another day and refuses recurring closes", () => {
   const backdated = localClose(cyclerPlugin({ date: YESTERDAY }), LINE, "x");
   assert.equal(backdated.line, cycler.rewriteTaskLineForLocalFallback(LINE, "x", YESTERDAY));
+  // A recurring Done or Cancel byte comes only from taskRecur's planner
+  // (bob-cli-105.9): the local writers refuse and leave the line alone.
   for (const recurring of [
     "- [ ] #task Water [repeat:: every day] ^w",
     "- [ ] #task Water (repeat:: every day) ^w",
     "- [ ] #task Water 🔁 every day ^w",
   ]) {
     for (const symbol of ["x", "-"]) {
-      const closed = localClose(cyclerPlugin(), recurring, symbol);
-      assert.equal(closed.line, cycler.rewriteTaskLineForLocalFallback(recurring, symbol, D), recurring);
-      assertDateOnly(closed.line);
+      const editor = createTextEditor(recurring, { line: 0, ch: 7 });
+      const status = cycler.getTaskStatusForLine(recurring, 0);
+      assert.equal(
+        cyclerPlugin().setActiveCheckboxStatusLocalWithTaskMetadata(editor, status, symbol),
+        false,
+        `${recurring} ${symbol}`,
+      );
+      assert.equal(editor.getLine(0), recurring);
+      assert.equal(cycler.rewriteTaskLineForLocalFallback(recurring, symbol, D), null);
     }
   }
 });

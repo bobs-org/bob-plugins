@@ -24,12 +24,17 @@ function taskRecurMapPlanKindToCode(kind) {
   }
 }
 
+// The Task Card Repeat stage rewrites a rule and, on an undated task, writes
+// its first `[scheduled::]`, so both refusals name it as the fix.
+const TASK_RECUR_RULE_FIX = "fix the rule with Task Card r (Ctrl+Shift+P r)";
+
 function taskRecurCommitPlanMessage(plan) {
   const message = String(plan && plan.message || "");
-  if (plan && plan.kind === "invalid_rule") {
-    return message.includes("edit the [repeat::] field")
+  if (plan && (plan.kind === "invalid_rule" || plan.kind === "undated")) {
+    const fallback = plan.kind === "undated" ? "recurring task has no date" : "unsupported recurrence rule";
+    return message.includes(TASK_RECUR_RULE_FIX)
       ? message
-      : `${message || "unsupported recurrence rule"} — edit the [repeat::] field`;
+      : `${message || fallback} — ${TASK_RECUR_RULE_FIX}`;
   }
   return message || "recurring close refused";
 }

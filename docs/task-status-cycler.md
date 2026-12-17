@@ -448,8 +448,12 @@ as Alt+[ and Alt+]. On a plain list item whose structural parent chain reaches
 a real `#task` line it makes a requirement; on a requirement it makes a note.
 Depth-1 moves follow the contract: a new requirement lands at the end of the
 reqs zone, and a depth-1 requirement turned into a note files into `NOTES`
-(created only when a note lands there). A requirement nested deeper converts in
-place. On an entry of a task drawer Ctrl+] makes it a requirement at the end
+(created only when a note lands there), except the last direct requirement
+converts in place when the task keeps no recognized `NOTES` drawer. A
+`^prj` owner still files even its last requirement into `## Notes`, an
+existing `NOTES` drawer (any spelling) still receives the note, and a
+translated head that would be a drawer or Gmail wire refuses. A requirement
+nested deeper converts in place. On an entry of a task drawer Ctrl+] makes it a requirement at the end
 of the reqs zone, and removes the drawer's header when that entry was its
 last line. The first requirement a task gets also scoops its loose notes into
 `NOTES` in the same write, with the notice `◇ First requirement · filed N

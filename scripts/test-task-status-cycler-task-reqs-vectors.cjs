@@ -419,7 +419,7 @@ test("writers keep a missing final newline and every untouched line ending", () 
   const bare = "- [ ] #task A ^a\n\t- [ ] req";
   assert.equal(taskReqDrop(bare, at(bare, 1), "2026-11-21", "2026-11-21 14:32", "why").updated,
     "- [ ] #task A ^a\n\t- [-] req\n\t\t- ❌ **CANCEL LOG**\n\t\t\t- *2026-11-21 14:32* — why");
-  assert.equal(taskReqToggle(bare, at(bare, 1)).updated, "- [ ] #task A ^a\n\t- **Notes**\n\t\t- req");
+  assert.equal(taskReqToggle(bare, at(bare, 1)).updated, "- [ ] #task A ^a\n\t- req");
   assert.equal(taskReqInsert(bare, at(bare, 0), ["- [ ] two"]).updated, "- [ ] #task A ^a\n\t- [ ] req\n\t- [ ] two");
   const mixed = "- [ ] #task A ^a\r\n\t- [ ] req\n\t- note\r\n";
   const dropped = taskReqDrop(mixed, at(mixed, 1), "2026-11-21", "2026-11-21 14:32", "why");

@@ -325,3 +325,49 @@ test("a nested-req refusal names the req by its semantic text", () => {
   assert.equal(result.code, "req_has_nested");
   assert.equal(result.message, "“Parent later” has 1 nested requirement — carry it or toggle them first");
 });
+
+test("the recording shape converts the last req in place, and a second press restores it", () => {
+  const before = [
+    "- [ ] #task Add a record ^add",
+    "\t- 🪢 **LINKED FROM:** [[#^src|Source]]",
+    "\t- [ ] Explain the difference",
+    "\t\t- A supporting detail",
+  ].join("\n");
+  const after = [
+    "- [ ] #task Add a record ^add",
+    "\t- 🪢 **LINKED FROM:** [[#^src|Source]]",
+    "\t- Explain the difference",
+    "\t\t- A supporting detail",
+  ].join("\n");
+  const first = press(before, { line: 2, ch: 10 });
+  assert.equal(first.handled, true);
+  assert.equal(first.editor.getValue(), after);
+  assert.equal(first.editor.replaceRangeCalls(), 1);
+  assert.deepEqual(first.editor.getCursor(), { line: 2, ch: 6 });
+  assert.deepEqual(notices, []);
+
+  const second = press(after, { line: 2, ch: 6 });
+  assert.equal(second.handled, true);
+  assert.equal(second.editor.getValue(), before);
+  assert.equal(second.editor.replaceRangeCalls(), 1);
+  assert.deepEqual(notices, ["◇ First requirement"]);
+
+  const vimPlugin = makePlugin();
+  const vimEditor = countingEditor(before, { line: 2, ch: 10 });
+  viewFor(vimPlugin, vimEditor);
+  notices.length = 0;
+  vimPlugin.handleVimToggleCheckboxMarker();
+  assert.equal(vimEditor.getValue(), after);
+  assert.equal(vimEditor.replaceRangeCalls(), 1);
+  assert.deepEqual(notices, []);
+});
+
+test("a last req that would become a drawer refuses with a notice and no replacements", () => {
+  const text = ["- [ ] #task Ship", "\t- [ ] **Important**"].join("\n");
+  const { editor, handled } = press(text, { line: 1, ch: 8 });
+  assert.equal(handled, true);
+  assert.equal(editor.getValue(), text);
+  assert.equal(editor.replaceRangeCalls(), 0);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /would be a drawer as a note/);
+});

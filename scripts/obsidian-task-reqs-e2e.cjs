@@ -135,11 +135,11 @@ const VIM_CASES = [
   {
     name: "vim o on a headline with children opens a req after the last req",
     autopair: true,
-    doc: "- [ ] #task Ship\n\t- [ ] req\n\t- NOTES\n\t\t- filed",
+    doc: "- [ ] #task Ship\n\t- [ ] req\n\t- **Notes**\n\t\t- filed",
     caret: [0, 8],
     keys: ["Escape", "o"],
     expect: {
-      doc: "- [ ] #task Ship\n\t- [ ] req\n\t- [ ] \n\t- NOTES\n\t\t- filed",
+      doc: "- [ ] #task Ship\n\t- [ ] req\n\t- [ ] \n\t- **Notes**\n\t\t- filed",
       caret: [2, 7],
     },
   },
@@ -168,10 +168,10 @@ const VIM_CASES = [
   {
     name: "vim o on a drawer header opens a sibling after the drawer",
     autopair: true,
-    doc: "- [ ] #task Ship\n\t- NOTES\n\t\t- filed",
+    doc: "- [ ] #task Ship\n\t- **Notes**\n\t\t- filed",
     caret: [1, 4],
     keys: ["Escape", "o"],
-    expect: { doc: "- [ ] #task Ship\n\t- NOTES\n\t\t- filed\n\t- ", caret: [3, 3] },
+    expect: { doc: "- [ ] #task Ship\n\t- **Notes**\n\t\t- filed\n\t- ", caret: [3, 3] },
   },
   {
     name: "vim o empty scaffold prunes on Escape",
@@ -316,7 +316,7 @@ const VIM_CASES = [
   },
 ];
 const TOGGLE_START = "- [ ] #task Ship\n\t- loose a\n\t- note to req";
-const TOGGLE_DONE = "- [ ] #task Ship\n\t- [ ] note to req\n\t- NOTES\n\t\t- loose a";
+const TOGGLE_DONE = "- [ ] #task Ship\n\t- [ ] note to req\n\t- **Notes**\n\t\t- loose a";
 const TOGGLE_CASES = [
   {
     name: "Ctrl+] files the first req and scoops notes, one Undo",
@@ -331,8 +331,16 @@ const TOGGLE_CASES = [
     doc: "- [ ] #task Ship\n\t- [ ] req one\n\t- [ ] req two",
     caret: [1, 8],
     keys: [{ key: "]", modifiers: CTRL }],
-    expect: { doc: "- [ ] #task Ship\n\t- [ ] req two\n\t- NOTES\n\t\t- req one", caret: [3, 5] },
+    expect: { doc: "- [ ] #task Ship\n\t- [ ] req two\n\t- **Notes**\n\t\t- req one", caret: [3, 5] },
     thenUndo: "- [ ] #task Ship\n\t- [ ] req one\n\t- [ ] req two",
+  },
+  {
+    name: "Ctrl+] on the last req converts it in place, one Undo",
+    doc: "- [ ] #task Add a record ^add\n\t- 🪢 **LINKED FROM:** [[#^src|Source]]\n\t- [ ] Explain the difference\n\t\t- A supporting detail",
+    caret: [2, 10],
+    keys: [{ key: "]", modifiers: CTRL }],
+    expect: { doc: "- [ ] #task Add a record ^add\n\t- 🪢 **LINKED FROM:** [[#^src|Source]]\n\t- Explain the difference\n\t\t- A supporting detail", caret: [2, 6] },
+    thenUndo: "- [ ] #task Add a record ^add\n\t- 🪢 **LINKED FROM:** [[#^src|Source]]\n\t- [ ] Explain the difference\n\t\t- A supporting detail",
   },
   {
     name: "Ctrl+] on a note under a note refuses",
@@ -368,7 +376,7 @@ const GESTURE_DOC = [
   "\t\t- [ ] mid req",
   "\t\t\t- [ ] deep req",
   "\t- [ ] second req",
-  "\t- NOTES",
+  "\t- **Notes**",
   "\t\t- filed note",
 ].join("\n");
 const OWNER_COPY = "Requirements are met when “Ship the exporter” closes — Ctrl+Enter on the task";
@@ -391,7 +399,7 @@ function gestureDropExpected(date) {
     "\t\t\t\t- *" + date + "* — out of scope",
     "\t\t\t- [ ] deep req",
     "\t- [ ] second req",
-    "\t- NOTES",
+    "\t- **Notes**",
     "\t\t- filed note",
   ].join("\n");
 }

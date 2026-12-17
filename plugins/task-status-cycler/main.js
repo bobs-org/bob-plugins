@@ -41966,6 +41966,24 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
     out[node.lineIndex] = taskReqWriteReplaceLineText(physical[node.lineIndex], note);
     return result(out.join(""), node.lineIndex, false);
   }
+  if (!forest.some((other) => other.ownerIndex === node.ownerIndex && other.lineIndex !== node.lineIndex)) {
+    const owner = taskBlockFindTask(contents, node.ownerIndex, options);
+    if (!owner) return taskReqWriteRefusal("not_a_task", "No task owns this requirement");
+    if (!taskBlockIsPrjParent(contents, owner) && !taskBlockNotesDrawer(contents, owner)) {
+      const kind = taskBlockClassifyChild(note, true, options.globalFilter, options.gmailFolder);
+      if (kind.type !== "authored") {
+        const label = kind.type === "drawer" ? "drawer"
+          : kind.type === "wire" ? "Gmail wire"
+          : kind.type === "nested-task" ? "nested task"
+          : kind.type === "requirement" ? "requirement"
+          : "managed line";
+        return taskReqWriteRefusal("not_a_note", `“${taskReqKeyText(node.text)}” would be a ${label} as a note — leaving it as a requirement`);
+      }
+      const out = physical.slice();
+      out[node.lineIndex] = taskReqWriteReplaceLineText(physical[node.lineIndex], note);
+      return result(out.join(""), node.lineIndex, false);
+    }
+  }
   const { remaining, pulled } = taskBlockPullRanges(contents, [[node.lineIndex, node.subtreeEndIndex]]);
   pulled[0].lines[0] = taskReqWriteReplaceLineText(pulled[0].lines[0], note);
   const filed = taskBlockFileIntoNotes(remaining, node.ownerIndex, pulled, options);

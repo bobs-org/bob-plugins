@@ -146039,6 +146039,33 @@ function refNoteCardAgentGlyph(doc) {
   return glyph;
 }
 
+function refNoteCardSplitAgentName(name) {
+  const value = String(name || "");
+  const lastDot = value.lastIndexOf(".");
+  if (lastDot > 0 && lastDot < value.length - 1) {
+    return { head: value.slice(0, lastDot), tail: value.slice(lastDot) };
+  }
+  if (lastDot === -1 && value.length > 10) {
+    return { head: value.slice(0, -6), tail: value.slice(-6) };
+  }
+  return { head: value, tail: "" };
+}
+
+function refNoteCardAgentLabel(doc, name, suffix) {
+  const { head, tail } = refNoteCardSplitAgentName(name);
+  const label = refNoteCardDomEl(doc, "span", "bob-ref-card-byline-agent-label");
+  const headEl = refNoteCardDomEl(doc, "span", "bob-ref-card-byline-agent-head");
+  refNoteCardDomText(doc, headEl, head);
+  label.appendChild(headEl);
+  const tailText = `${tail}${suffix || ""}`;
+  if (tailText) {
+    const tailEl = refNoteCardDomEl(doc, "span", "bob-ref-card-byline-agent-tail");
+    refNoteCardDomText(doc, tailEl, tailText);
+    label.appendChild(tailEl);
+  }
+  return label;
+}
+
 function refNoteCardAgentLink(doc, part) {
   const link = refNoteCardDomEl(doc, "a", "bob-ref-card-byline-agent");
   link.setAttribute("href", part.href);
@@ -146047,7 +146074,7 @@ function refNoteCardAgentLink(doc, part) {
   link.setAttribute("aria-label", `Open SASE agent ${part.name} on ${part.host}`);
   link.setAttribute("title", `${part.name} · ${part.href}`);
   link.appendChild(refNoteCardAgentGlyph(doc));
-  refNoteCardDomText(doc, link, `${part.name} ↗`);
+  link.appendChild(refNoteCardAgentLabel(doc, part.name, " ↗"));
   return link;
 }
 
@@ -146055,7 +146082,7 @@ function refNoteCardAgentText(doc, part) {
   const node = refNoteCardDomEl(doc, "span", "bob-ref-card-byline-agent bob-ref-card-byline-agent--text");
   node.setAttribute("title", part.name);
   node.appendChild(refNoteCardAgentGlyph(doc));
-  refNoteCardDomText(doc, node, part.name);
+  node.appendChild(refNoteCardAgentLabel(doc, part.name, ""));
   return node;
 }
 

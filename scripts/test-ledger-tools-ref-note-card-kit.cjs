@@ -365,15 +365,61 @@ test("the producer byline links safely with an accessible name and keeps name-on
   assert.equal(link.getAttribute("title"), "research.9n.final · https://agents.example.com/research.9n/final");
   assert.equal(link.textContent, "research.9n.final ↗");
   assert.equal(link.querySelectorAll(".bob-ref-card-byline-agent-glyph").length, 1);
+  assert.equal(link.querySelectorAll(".bob-ref-card-byline-agent-label").length, 1);
+  assert.equal(link.querySelectorAll(".bob-ref-card-byline-agent-head")[0].textContent, "research.9n");
+  assert.equal(link.querySelectorAll(".bob-ref-card-byline-agent-tail")[0].textContent, ".final ↗");
+
+  const longUndotted = H.refNoteCardBuildEl(doc, H.refNoteCardModel({
+    path: "ref/ref-long-undotted.md",
+    frontmatter: {
+      type: "[[ref]]", title: "Long undotted agent", ref_type: "chats",
+      agent: "longagentname", agent_url: "https://agents.example.com/longagentname",
+    },
+  }), {});
+  const longLink = longUndotted.querySelectorAll(".bob-ref-card-byline-agent")[0];
+  assert.equal(longLink.textContent, "longagentname ↗");
+  assert.equal(longLink.querySelectorAll(".bob-ref-card-byline-agent-head")[0].textContent, "longage");
+  assert.equal(longLink.querySelectorAll(".bob-ref-card-byline-agent-tail")[0].textContent, "ntname ↗");
+
+  const shortUndotted = H.refNoteCardBuildEl(doc, H.refNoteCardModel({
+    path: "ref/ref-short-undotted.md",
+    frontmatter: {
+      type: "[[ref]]", title: "Short undotted agent", ref_type: "chats",
+      agent: "lead",
+    },
+  }), {});
+  const shortSpan = shortUndotted.querySelectorAll(".bob-ref-card-byline-agent")[0];
+  assert.equal(shortSpan.tagName, "SPAN");
+  assert.equal(shortSpan.textContent, "lead");
+  assert.equal(shortSpan.querySelectorAll(".bob-ref-card-byline-agent-head")[0].textContent, "lead");
+  assert.equal(shortSpan.querySelectorAll(".bob-ref-card-byline-agent-tail").length, 0);
+
   const named = H.refNoteCardBuildEl(doc, H.refNoteCardModel(fixtureNote("ref-blocked-chat.md")), {});
   const span = named.querySelectorAll(".bob-ref-card-byline-agent")[0];
   assert.ok(span);
   assert.equal(span.tagName, "SPAN");
   assert.equal(span.textContent, "research.5.final");
   assert.equal(span.querySelectorAll(".bob-ref-card-byline-agent-glyph").length, 1);
+  assert.equal(span.querySelectorAll(".bob-ref-card-byline-agent-head")[0].textContent, "research.5");
+  assert.equal(span.querySelectorAll(".bob-ref-card-byline-agent-tail")[0].textContent, ".final");
   assert.ok(!span.textContent.includes("↗"));
   const plain = H.refNoteCardBuildEl(doc, H.refNoteCardModel(fixtureNote("ref-finished-blog.md")), {});
   assert.equal(plain.querySelectorAll(".bob-ref-card-byline-agent").length, 0);
+
+  const css = fs.readFileSync(
+    path.join(__dirname, "..", "plugins", "bob-ledger-tools", "styles.css"), "utf8",
+  );
+  assert.ok(css.includes("a.bob-ref-card-byline-agent:hover,\na.bob-ref-card-byline-agent:focus-visible"));
+  assert.ok(!css.includes("\n.bob-ref-card-byline-agent:hover"));
+  assert.ok(!css.includes("\n.bob-ref-card-byline-agent:focus-visible"));
+  const refRegion = /\/\* Ref Card \(bob-cli-qp ref-card\): start\.[\s\S]*?\/\* Ref Card \(bob-cli-qp ref-card\): end\. \*\//.exec(css)?.[0] || "";
+  const narrowMatch = /@container bob-property-card \(max-width: 420px\)\s*\{([\s\S]*?)\n\}/.exec(refRegion);
+  assert.ok(narrowMatch, "narrow container query present in styles.css");
+  const narrowCss = narrowMatch[1];
+  assert.ok(narrowCss.includes(".bob-ref-card-byline-agent-head"));
+  assert.ok(/\.bob-ref-card-byline-agent-head\s*\{[^}]*text-overflow:\s*ellipsis/.test(narrowCss));
+  assert.ok(/\.bob-ref-card-byline-agent-tail\s*\{[^}]*flex:\s*none/.test(narrowCss));
+  assert.ok(!/\.bob-ref-card-byline-agent\s*\{[^}]*text-overflow:\s*ellipsis/.test(narrowCss));
 });
 
 test("the shell has accessible access, readout, fold, and narrow-state slots", () => {

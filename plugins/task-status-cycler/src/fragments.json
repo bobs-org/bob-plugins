@@ -76,6 +76,7 @@
   "161-plugin-completion-links.js",
   "162-plugin-completion-restore.js",
   "163-plugin-snoozed-completion.js",
+  "164-plugin-completion-took.js",
   "170-plugin-pomodoro.js",
   "171-plugin-gap-note-prompts.js",
   "175-plugin-pomodoro-names.js",

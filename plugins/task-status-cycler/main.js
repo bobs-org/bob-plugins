@@ -34808,6 +34808,582 @@ class TaskStatusCyclerSnoozedCompletionMixin {
     }
   }
 }
+// ---- src/164-plugin-completion-took.js ----
+// Capability-checked bridge from a selected planned task to the ledger-tools
+// Took card. This fragment only asks and validates; task settlement owns writes.
+const CYCLER_TOOK_CAPTURE_TIMEOUT_MS = 12000;
+const CYCLER_TOOK_CAPTURE_MAX_BUFFER = 2 * 1024 * 1024;
+
+function cyclerTookCaptureOptionalNodeModule(name) {
+  try {
+    return typeof require === "function" ? require(name) : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function cyclerTookCaptureNormalizePath(value) {
+  let path = String(value || "").replace(/\\/g, "/");
+  if (path.startsWith("/")) return "";
+  while (path.startsWith("./")) path = path.slice(2);
+  path = path.replace(/\.md$/i, "");
+  const parts = [];
+  for (const part of path.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") return "";
+    parts.push(part);
+  }
+  return parts.join("/");
+}
+
+function cyclerTookCaptureIdentity(identity) {
+  const source = identity && typeof identity === "object" ? identity : {};
+  const path = cyclerTookCaptureNormalizePath(source.path || source.note_path);
+  const blockId = String(source.block_id || source.blockId || "").replace(/^\^/, "");
+  if (!path || path.startsWith("/") || !/^[A-Za-z0-9-]+$/.test(blockId)) return null;
+  if (path.split("/").some((part) => part === ".." || part === ".")) return null;
+  return { path, blockId };
+}
+
+function cyclerTookCaptureNeedsQuote(note) {
+  return !note || /[\s":\[\]|`\\]/u.test(note);
+}
+
+function cyclerTookCaptureToken(identity) {
+  const normalized = cyclerTookCaptureIdentity(identity);
+  if (!normalized) return null;
+  const note = normalized.path;
+  const locator = cyclerTookCaptureNeedsQuote(note)
+    ? `"${note.replace(/(["\\])/g, "\\$1")}"`
+    : note;
+  return `!${locator}:${normalized.blockId}`;
+}
+
+function cyclerTookCaptureFindRows(body) {
+  const root = body && typeof body === "object" ? body : {};
+  const rows = [root];
+  if (Array.isArray(root.captures)) rows.push(...root.captures);
+  return rows.filter((row) => row && typeof row === "object");
+}
+
+function cyclerTookCapturePastRecord(body) {
+  for (const row of cyclerTookCaptureFindRows(body)) {
+    if (row.past_record && typeof row.past_record === "object") {
+      return { row, past: row.past_record };
+    }
+  }
+  return null;
+}
+
+function cyclerTookCaptureRecordMatches(past, identity) {
+  const task = past && past.task && typeof past.task === "object" ? past.task : {};
+  const wanted = cyclerTookCaptureIdentity(identity);
+  const got = cyclerTookCaptureIdentity({ path: task.path, block_id: task.block_id });
+  return Boolean(wanted && got && wanted.path === got.path && wanted.blockId === got.blockId);
+}
+
+function cyclerTookCaptureReportMatches(row, identity) {
+  const complete = row && row.task_complete && typeof row.task_complete === "object"
+    ? row.task_complete
+    : null;
+  if (!complete) return false;
+  const wanted = cyclerTookCaptureIdentity(identity);
+  const got = cyclerTookCaptureIdentity({ path: complete.note_path, block_id: complete.block_id });
+  return Boolean(wanted && got && wanted.path === got.path && wanted.blockId === got.blockId);
+}
+
+function cyclerTookCaptureArgs(identity, answer) {
+  const token = cyclerTookCaptureToken(identity);
+  if (!token) return null;
+  const args = ["capture", "--dry-run"];
+  if (answer !== undefined && answer !== null) args.push("-T", String(answer));
+  args.push("-f", "json", "--", token);
+  return args;
+}
+
+function cyclerTookCaptureErrorMessage(body, stderr, fallback) {
+  const rows = cyclerTookCaptureFindRows(body);
+  for (const row of rows) {
+    const candidates = [row.error, row.task_complete && row.task_complete.error];
+    for (const error of candidates) {
+      if (error && typeof error.message === "string" && error.message.trim()) {
+        return error.message.trim();
+      }
+    }
+    if (typeof row.message === "string" && row.message.trim()) return row.message.trim();
+    const issues = Array.isArray(row.errors) ? row.errors : [];
+    const issue = issues.find((entry) => entry && typeof entry.message === "string");
+    if (issue) return issue.message;
+  }
+  const detail = String(stderr || "").split(/\r?\n/).find((line) => line.trim());
+  return detail ? detail.trim() : fallback;
+}
+
+function cyclerTookCaptureViews(app, input, injected = {}) {
+  const workspace = app && app.workspace;
+  const candidates = [];
+  const add = (view) => {
+    if (view && view.file && typeof view.file.path === "string") candidates.push(view);
+  };
+  if (Array.isArray(injected.views)) injected.views.forEach(add);
+  add(input && input.view);
+  if (input && input.editor && input.originPath) {
+    add({ file: { path: input.originPath }, editor: input.editor, save: input.saveView });
+  }
+  if (workspace && typeof workspace.getActiveViewOfType === "function") {
+    try { add(workspace.getActiveViewOfType(MarkdownView)); } catch (_error) { return { ok: false, reason: "views_unreadable" }; }
+  }
+  if (workspace && typeof workspace.getLeavesOfType === "function") {
+    try {
+      for (const leaf of workspace.getLeavesOfType("markdown") || []) add(leaf && leaf.view);
+    } catch (_error) {
+      return { ok: false, reason: "views_unreadable" };
+    }
+  } else if (!Array.isArray(injected.views) && !(input && input.view)) {
+    return { ok: false, reason: "views_unverifiable" };
+  }
+
+  const wanted = new Set(
+    [input && input.taskPath, input && input.snapshot && input.snapshot.path]
+      .map(cyclerTookCaptureNormalizePath)
+      .filter(Boolean),
+  );
+  const byPath = new Map();
+  for (const view of candidates) {
+    const key = cyclerTookCaptureNormalizePath(view.file.path);
+    if (!wanted.has(key)) continue;
+    const editor = view.editor;
+    if (!editor || typeof editor.getValue !== "function") return { ok: false, reason: "view_unreadable" };
+    let text;
+    try { text = editor.getValue(); } catch (_error) { return { ok: false, reason: "view_unreadable" }; }
+    if (typeof text !== "string") return { ok: false, reason: "view_unreadable" };
+    const entries = byPath.get(key) || [];
+    entries.push({ view, editor, text });
+    byPath.set(key, entries);
+  }
+  for (const entries of byPath.values()) {
+    if (entries.some((entry) => entry.text !== entries[0].text)) {
+      return { ok: false, reason: "divergent_views" };
+    }
+  }
+  return { ok: true, byPath };
+}
+
+function cyclerTookCaptureExecutableInfo(injected = {}) {
+  try {
+    if (typeof injected.resolveBobExecutable === "function") {
+      const resolved = injected.resolveBobExecutable();
+      if (resolved && typeof resolved.then === "function") return resolved;
+      if (resolved && typeof resolved.path === "string" && resolved.path) {
+        return {
+          path: resolved.path,
+          identity: String(resolved.identity || resolved.path),
+        };
+      }
+      return null;
+    }
+    const fs = cyclerTookCaptureOptionalNodeModule("fs");
+    const path = cyclerTookCaptureOptionalNodeModule("path");
+    if (!fs || !path || typeof fs.statSync !== "function") return null;
+    const env = typeof process !== "undefined" && process.env ? process.env : {};
+    const names = process.platform === "win32" ? ["bob.exe", "bob.cmd", "bob"] : ["bob"];
+    for (const dir of String(env.PATH || "").split(path.delimiter)) {
+      if (!dir) continue;
+      for (const name of names) {
+        const candidate = path.join(dir, name);
+        try {
+          const stat = fs.statSync(candidate);
+          if (!stat.isFile()) continue;
+          if (process.platform !== "win32" && typeof fs.accessSync === "function") {
+            fs.accessSync(candidate, fs.constants.X_OK);
+          }
+          const real = typeof fs.realpathSync === "function" ? fs.realpathSync(candidate) : candidate;
+          const actual = fs.statSync(real);
+          return {
+            path: real,
+            identity: [real, actual.dev, actual.ino, actual.size, actual.mtimeMs, actual.ctimeMs].join("|"),
+          };
+        } catch (_error) {
+          // Continue through PATH; a missing or inaccessible candidate is not bob.
+        }
+      }
+    }
+  } catch (_error) {
+    return null;
+  }
+  return null;
+}
+
+class TaskStatusCyclerTookCaptureMixin {
+  tookCaptureApi() {
+    try {
+      const plugins = this.app && this.app.plugins;
+      const holder = (plugins && plugins.plugins && plugins.plugins["bob-ledger-tools"]) ||
+        (plugins && typeof plugins.getPlugin === "function" ? plugins.getPlugin("bob-ledger-tools") : null);
+      const took = holder && holder.api && holder.api.took;
+      return took && took.version === 1 && typeof took.snapshot === "function" && typeof took.open === "function"
+        ? took
+        : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async runTookCaptureProcess(executable, identity, answer, vaultPath, injected = {}) {
+    const args = cyclerTookCaptureArgs(identity, answer);
+    if (!args) return { ok: false, code: "bad-identity", message: "The selected task identity is invalid." };
+    let execFile = typeof injected.bobExecFile === "function" ? injected.bobExecFile : null;
+    if (!execFile) {
+      const childProcess = cyclerTookCaptureOptionalNodeModule("child_process");
+      execFile = childProcess && typeof childProcess.execFile === "function" ? childProcess.execFile : null;
+    }
+    if (!execFile) return { ok: false, code: "desktop-only", message: "Spawning bob needs the desktop app." };
+    let env = {};
+    try {
+      env = { ...((typeof process !== "undefined" && process.env) || {}) };
+      if (vaultPath) env.BOB_DIR = vaultPath;
+      env.NO_COLOR = "1";
+    } catch (_error) {
+      env = { NO_COLOR: "1", ...(vaultPath ? { BOB_DIR: vaultPath } : {}) };
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      try {
+        execFile(
+          executable,
+          args,
+          {
+            env,
+            timeout: CYCLER_TOOK_CAPTURE_TIMEOUT_MS,
+            maxBuffer: CYCLER_TOOK_CAPTURE_MAX_BUFFER,
+            encoding: "utf8",
+            windowsHide: true,
+          },
+          (error, stdout, stderr) => {
+            if (error && error.code === "ENOENT") {
+              finish({ ok: false, code: "bob-not-found", message: "bob was not found on PATH.", stderr: "" });
+              return;
+            }
+            if (error && error.killed) {
+              finish({ ok: false, code: "timeout", message: "bob capture timed out.", stderr: String(stderr || "") });
+              return;
+            }
+            let body = null;
+            try { body = JSON.parse(String(stdout || "")); } catch (_error) {}
+            finish({
+              ok: !error && Boolean(body && body.ok === true),
+              code: error ? String(error.code || "process-error") : body ? "" : "bad-json",
+              processError: error || null,
+              body,
+              stdout: String(stdout || ""),
+              stderr: String(stderr || ""),
+            });
+          },
+        );
+      } catch (error) {
+        finish({ ok: false, code: "spawn-error", message: String(error && error.message || error), stderr: "" });
+      }
+    });
+  }
+
+  async openTookCaptureBeforeClose(input = {}, injected = {}) {
+    const bypass = (reason) => ({ status: "bypass", reason });
+    const cancelled = (reason) => ({ status: "cancelled", reason });
+    let mobile = injected.mobile;
+    if (mobile === undefined) {
+      try { mobile = Boolean(this.app && this.app.isMobile) || Boolean(typeof Platform !== "undefined" && Platform && Platform.isMobile); }
+      catch (_error) { mobile = Boolean(this.app && this.app.isMobile); }
+    }
+    if (mobile) return bypass("mobile");
+
+    const api = this.tookCaptureApi();
+    if (!api) return bypass("plugin-unavailable");
+    const snapshot = input.snapshot || readTookTodaySnapshot(api, input.now);
+    if (!snapshot || typeof snapshot.path !== "string" || typeof snapshot.day !== "string" || typeof snapshot.text !== "string") {
+      return bypass("today-unavailable");
+    }
+    const identity = cyclerTookCaptureIdentity(input.identity);
+    const taskPath = String(input.taskPath || (input.identity && input.identity.path) || "");
+    if (!identity || !taskPath) return bypass("bad-identity");
+
+    const viewState = cyclerTookCaptureViews(this.app, { ...input, snapshot }, injected);
+    if (!viewState.ok) return bypass(viewState.reason);
+    const taskKey = cyclerTookCaptureNormalizePath(taskPath);
+    const dayKey = cyclerTookCaptureNormalizePath(snapshot.path);
+    const taskViews = viewState.byPath.get(taskKey) || [];
+    const dayViews = viewState.byPath.get(dayKey) || [];
+    let taskText = taskViews.length ? taskViews[0].text : null;
+    let dayText = dayViews.length ? dayViews[0].text : snapshot.text;
+    const vault = this.app && this.app.vault;
+    const cachedDisk = async (path) => {
+      try {
+        const file = vault && typeof vault.getAbstractFileByPath === "function"
+          ? vault.getAbstractFileByPath(path)
+          : null;
+        if (!file || !vault || typeof vault.cachedRead !== "function") return null;
+        const text = await vault.cachedRead(file);
+        return typeof text === "string" ? text : null;
+      } catch (_error) {
+        return null;
+      }
+    };
+    const taskDisk = await cachedDisk(taskPath);
+    const dayDisk = await cachedDisk(snapshot.path);
+    if (taskText === null) taskText = taskDisk;
+    if (dayText === null) dayText = dayDisk;
+    if (typeof taskText !== "string" || typeof dayText !== "string") return bypass("notes_unverifiable");
+    for (const entries of [taskViews, dayViews]) {
+      if (!entries.length) continue;
+      const pathDisk = entries === taskViews ? taskDisk : dayDisk;
+      if (pathDisk === null) return bypass("notes_unverifiable");
+      if (entries[0].text !== pathDisk && entries.some((entry) => !entry.view || typeof entry.view.save !== "function")) {
+        return bypass("unsafe_to_save");
+      }
+    }
+
+    const daySnapshot = { path: snapshot.path, day: snapshot.day, text: dayText };
+    const eligibilityIdentity = {
+      path: String(input.identity.path || input.identity.note_path || taskPath),
+      block_id: String(input.identity.block_id || input.identity.blockId || "").replace(/^\^/, ""),
+    };
+    const eligibilityInput = {
+      snapshot: daySnapshot,
+      taskText,
+      settings: input.settings || {},
+      identity: eligibilityIdentity,
+      taskPath,
+      mode: input.mode || "open",
+      today: snapshot.day,
+      resolver: input.resolver,
+    };
+    let eligibility;
+    try {
+      eligibility = (typeof injected.checkEligibility === "function" ? injected.checkEligibility : checkTookEligibility)(eligibilityInput);
+    } catch (_error) {
+      return bypass("eligibility_unavailable");
+    }
+    if (!eligibility || eligibility.ok !== true) return bypass(eligibility && eligibility.reason || "ineligible");
+
+    const executable = await cyclerTookCaptureExecutableInfo(injected);
+    if (!executable || !executable.path || !executable.identity) return bypass("bob_unavailable");
+    const vaultPath = String(input.vaultPath || cyclerVaultBasePath(this.app) || "");
+    if (!vaultPath) return bypass("vault_unavailable");
+    if (injected.bobExecFile === null) return bypass("desktop-only");
+
+    const sequence = (this._tookCaptureSequence || 0) + 1;
+    this._tookCaptureSequence = sequence;
+    let originPath = String(input.originPath || (input.view && input.view.file && input.view.file.path) || "");
+    let originEditor = input.editor || (input.view && input.view.editor) || null;
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (!originPath && workspace && typeof workspace.getActiveFile === "function") {
+        const activeFile = workspace.getActiveFile();
+        originPath = activeFile && activeFile.path || "";
+      }
+      if (!originEditor && workspace && typeof workspace.getActiveViewOfType === "function") {
+        const activeView = workspace.getActiveViewOfType(MarkdownView);
+        originEditor = activeView && activeView.editor || null;
+      }
+    } catch (_error) {
+      originPath = "";
+      originEditor = null;
+    }
+    let originCursor = null;
+    try {
+      if (originEditor && typeof originEditor.getCursor === "function") {
+        const cursor = originEditor.getCursor();
+        if (cursor && Number.isInteger(cursor.line) && Number.isInteger(cursor.ch)) {
+          originCursor = { line: cursor.line, ch: cursor.ch };
+        }
+      }
+    } catch (_error) {
+      return bypass("selection_unverifiable");
+    }
+    const stillCurrent = async () => {
+      try {
+        if (this._tookCaptureSequence !== sequence) return false;
+        if (typeof input.isCurrent === "function" && !(await input.isCurrent())) return false;
+        if (typeof injected.isCurrent === "function" && !(await injected.isCurrent(input))) return false;
+        const workspace = this.app && this.app.workspace;
+        if (originPath && workspace && typeof workspace.getActiveFile === "function") {
+          const activeFile = workspace.getActiveFile();
+          if (activeFile && cyclerTookCaptureNormalizePath(activeFile.path) !== cyclerTookCaptureNormalizePath(originPath)) return false;
+        }
+        if (originCursor && originEditor) {
+          const cursor = originEditor.getCursor();
+          if (!cursor || cursor.line !== originCursor.line || cursor.ch !== originCursor.ch) return false;
+          const line = typeof originEditor.getLine === "function" ? originEditor.getLine(cursor.line) : "";
+          if (!lineContainsStandaloneBlockId(line, identity.blockId)) return false;
+        }
+        const currentVault = String(cyclerVaultBasePath(this.app) || input.vaultPath || "");
+        if (currentVault !== vaultPath) return false;
+        const currentSnapshot = readTookTodaySnapshot(api);
+        if (!currentSnapshot || currentSnapshot.path !== snapshot.path || currentSnapshot.day !== snapshot.day) return false;
+        const currentExecutable = await cyclerTookCaptureExecutableInfo(injected);
+        return Boolean(currentExecutable && currentExecutable.path === executable.path && currentExecutable.identity === executable.identity);
+      } catch (_error) {
+        return false;
+      }
+    };
+
+    const previous = this._tookCaptureCapability;
+    if (previous && previous.identity !== executable.identity) this._tookCaptureCapability = null;
+    const capability = this._tookCaptureCapability && this._tookCaptureCapability.identity === executable.identity
+      ? this._tookCaptureCapability.supported
+      : null;
+    if (capability === false) return bypass("unsupported-bob");
+
+    const getProbe = () => this.runTookCaptureProcess(executable.path, identity, null, vaultPath, injected);
+    let probePromise;
+    if (capability === true) {
+      probePromise = getProbe();
+    } else {
+      const first = await getProbe();
+      const found = first.body ? cyclerTookCapturePastRecord(first.body) : null;
+      if (found && found.past.supported === true) {
+        this._tookCaptureCapability = { identity: executable.identity, supported: found.past.supported };
+      } else if (found && found.past.supported === false && first.ok && !first.processError) {
+        this._tookCaptureCapability = { identity: executable.identity, supported: false };
+      }
+      if (!found || found.past.supported !== true || found.past.eligible !== true || !cyclerTookCaptureRecordMatches(found.past, identity) || !first.ok) {
+        return bypass(found && found.past.eligible === false ? "bob_ineligible" : "unsupported_or_inconclusive");
+      }
+      probePromise = Promise.resolve(first);
+    }
+
+    if (!(await stillCurrent())) return bypass("stale_before_open");
+    const validateResults = new Map();
+    let offerLoaded = false;
+    const awaitEligibleOffer = async () => {
+      const result = await probePromise;
+      const found = result && result.body ? cyclerTookCapturePastRecord(result.body) : null;
+      if (!result || !result.ok || !found || found.past.supported !== true || found.past.eligible !== true || !cyclerTookCaptureRecordMatches(found.past, identity)) {
+        return { ok: false, result, found };
+      }
+      return { ok: true, result, found };
+    };
+    const offerForCard = probePromise.then(async (result) => {
+      const found = result && result.body ? cyclerTookCapturePastRecord(result.body) : null;
+      if (!result || !result.ok || !found || found.past.supported !== true || found.past.eligible !== true || !cyclerTookCaptureRecordMatches(found.past, identity)) {
+        throw new Error("Bob did not return an eligible Took offer.");
+      }
+      offerLoaded = true;
+      return result.body;
+    });
+    const validateRaw = async (answer) => {
+      const offer = await awaitEligibleOffer();
+      if (!offer.ok) return { ok: false, message: "Bob could not confirm an eligible Took offer." };
+      if (!(await stillCurrent())) return { ok: false, message: "The task or day changed; reopen the Took card." };
+      const checked = await this.runTookCaptureProcess(executable.path, identity, answer, vaultPath, injected);
+      const row = checked.body && cyclerTookCaptureFindRows(checked.body).find((item) => item.took || item.task_complete);
+      const took = row && row.took;
+      const matching = row && cyclerTookCaptureReportMatches(row, identity);
+      if (!checked.ok || !took || !matching || String(took.answer) !== String(answer) || (String(answer) !== "0" && !(took.row && typeof took.row.window === "string" && took.row.window))) {
+        return {
+          ok: false,
+          message: cyclerTookCaptureErrorMessage(checked.body, checked.stderr, "Bob could not record that Took answer."),
+        };
+      }
+      const option = cyclerTookCaptureFindOption(offer.found.past, answer);
+      const validation = {
+        answer: String(answer),
+        window: String(answer) === "0" ? null : took.row.window,
+        optionWindow: option && typeof option.window === "string" ? option.window : null,
+        manual: option && typeof option.manual === "string" ? option.manual : null,
+        report: checked.body,
+      };
+      validateResults.set(String(answer), validation);
+      return { ok: true, ...validation };
+    };
+
+    const provisional = input.provisional || {
+      task: {
+        title: String(input.title || eligibility.title || "Completed task"),
+        name: String(eligibility.effective_type || eligibility.name || ""),
+        clock: eligibility.clock && eligibility.clock.off_clock ? "off" : "on",
+        hue: input.hue || null,
+      },
+      day: snapshot.day,
+      asOf: String(input.asOf || ""),
+    };
+    let cardPromise;
+    try {
+      cardPromise = Promise.resolve(api.open({ provisional, offer: offerForCard, validateRaw }));
+    } catch (_error) {
+      return bypass("card_unavailable");
+    }
+    let chosen;
+    let chosenBeforeOffer = false;
+    try {
+      chosen = await cardPromise;
+      chosenBeforeOffer = !offerLoaded;
+    }
+    catch (_error) { return cancelled("card_failed"); }
+    if (!chosen || chosen.cancel === true || chosen.answer === undefined || chosen.answer === null) return cancelled("user_cancelled");
+
+    const offer = await awaitEligibleOffer();
+    if (!offer.ok) return bypass("offer_ineligible");
+    if (!(await stillCurrent())) return cancelled("stale_after_open");
+    // A digit typed while the provisional card is waiting is accepted without
+    // another press only when Bob says it is clean. Dirty, missing, or refused
+    // choices reopen against the loaded offer so the card can enforce its
+    // confirmation guard.
+    const earlyAnswer = chosenBeforeOffer && /^[1-9]$/.test(String(chosen.answer));
+    if (earlyAnswer) {
+      const choice = cyclerTookCaptureFindOptionDetails(offer.found.past, String(chosen.answer));
+      if (!choice || choice.option.verdict !== "ok" || !choice.option.answer || (choice.slot.gap && choice.slot.gap.note)) {
+        try {
+          chosen = await api.open({ provisional, offer: offer.result.body, validateRaw });
+        } catch (_error) {
+          return cancelled("confirmation_card_failed");
+        }
+        if (!chosen || chosen.cancel === true || chosen.answer === undefined || chosen.answer === null) return cancelled("user_cancelled");
+        if (!(await stillCurrent())) return cancelled("stale_after_confirmation");
+      }
+    }
+    const answer = String(chosen.answer).trim();
+    if (!answer) return bypass("empty_answer");
+    let validation = validateResults.get(answer) || null;
+    if (!validation) {
+      const checked = await validateRaw(answer);
+      if (!checked || checked.ok !== true) return bypass("answer_refused");
+      validation = checked;
+    }
+    if (!(await stillCurrent())) return cancelled("stale_before_handoff");
+    return {
+      status: "accepted",
+      answer,
+      window: validation.window,
+      optionWindow: validation.optionWindow,
+      manual: validation.manual,
+      offer: offer.found.past,
+      identity: eligibility.identity || eligibilityIdentity,
+      executable: { path: executable.path, identity: executable.identity },
+      vaultPath,
+      report: validation.report,
+    };
+  }
+}
+
+function cyclerTookCaptureFindOption(past, answer) {
+  const match = cyclerTookCaptureFindOptionDetails(past, answer);
+  return match ? match.option : null;
+}
+
+function cyclerTookCaptureFindOptionDetails(past, answer) {
+  const slots = past && Array.isArray(past.slots) ? past.slots : [];
+  for (const slot of slots) {
+    const options = slot && Array.isArray(slot.options) ? slot.options : [];
+    const found = options.find((option) => option && String(option.answer) === String(answer));
+    if (found) return { option: found, slot };
+  }
+  return null;
+}
 // ---- src/170-plugin-pomodoro.js ----
 class TaskStatusCyclerPomodoroMixin {
   // Resolves and writes every collected Task Link note group from a Pomodoro
@@ -49619,6 +50195,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerMovedNoticeMixin,
   TaskStatusCyclerCompletionLinksMixin,
   TaskStatusCyclerCompletionRestoreMixin,
+  TaskStatusCyclerTookCaptureMixin,
   TaskStatusCyclerSnoozedCompletionMixin,
   TaskStatusCyclerEventTaskClockMixin,
   TaskStatusCyclerPomodoroClockMixin,
@@ -50049,6 +50626,17 @@ module.exports.helpers = {
   restoreReopenedTaskReferencesInText,
   parseTranscludedBlockTarget,
   readTookTodaySnapshot,
+  cyclerTookCaptureNormalizePath,
+  cyclerTookCaptureIdentity,
+  cyclerTookCaptureToken,
+  cyclerTookCaptureArgs,
+  cyclerTookCapturePastRecord,
+  cyclerTookCaptureRecordMatches,
+  cyclerTookCaptureReportMatches,
+  cyclerTookCaptureFindOption,
+  cyclerTookCaptureFindOptionDetails,
+  cyclerTookCaptureExecutableInfo,
+  cyclerTookCaptureViews,
   normalizeVimRepeat,
   gapNoteCloseLedgerApi,
   getPromoteLineToObsidianTaskRewrite,

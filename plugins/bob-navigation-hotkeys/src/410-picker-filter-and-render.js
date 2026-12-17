@@ -110,6 +110,10 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       ];
     }
 
+    if (this.stage === "repeat") {
+      return this.getRepeatFilteredItems();
+    }
+
     if (this.stage === "relation-label") {
       return this.getRelationLabelPreviewItems();
     }
@@ -216,6 +220,20 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         kind: item && item.closeKind === "stop" ? "stop" : "skip",
         empty: Boolean(!item || item.empty),
       });
+      this.renderFooter();
+    }
+    if (this.stage === "repeat") {
+      const items = this.visibleItems || [];
+      const item = items[this.selectedIndex] || items[0];
+      const selected =
+        item && item.kind === "repeat-fast-forward"
+          ? "fast-forward"
+          : item && item.kind === "repeat-when-done"
+            ? "when-done"
+            : item && item.kind === "repeat-invalid"
+              ? "invalid"
+              : "rule";
+      this.footerHints = getRepeatHints({ selected });
       this.renderFooter();
     }
     if (this.stage === "lane-release-reason") {

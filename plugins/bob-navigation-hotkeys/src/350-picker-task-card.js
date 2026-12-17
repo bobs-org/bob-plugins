@@ -299,6 +299,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
     this.pendingCancel = null;
+    this.pendingRepeat = null;
     this.pendingLaneRelease = null;
     this.pendingScheduleWorkLog = null;
     this.pendingTask = null;
@@ -512,6 +513,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (rowId === "review-every" || action === "refresh") {
       const item = findItem((candidate) => candidate.kind === "refresh-interval");
       if (item) this.openTaskCardStage(() => this.showRefreshValueStage(item));
+      return false;
+    }
+    if (rowId === "repeat" || action === "repeat") {
+      this.openTaskCardStage(() => this.showRepeatStage());
       return false;
     }
     if (rowId === "cancel" || action === "cancel") {

@@ -3,6 +3,7 @@ try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
       taskRecurParseRule,
+      taskRecurRuleFromLine,
       taskRecurNormalizeShorthand,
       taskRecurDescribe,
       taskRecurNextDates,

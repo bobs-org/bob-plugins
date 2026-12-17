@@ -80693,6 +80693,32 @@ function planTaskCard(context = {}) {
   const snoozeUnavailableReason = session.valid
     ? (session.targetCount >= 1 ? null : "No task targets are available")
     : taskCardAvailabilityReason(session, "snooze");
+  const repeatTargetLine =
+    session.type === "single" && session.valid && session.targets.length === 1
+      ? String((session.targets[0] && session.targets[0].rawLine) || "")
+      : "";
+  const repeatTargetStatus = repeatTargetLine
+    ? getObsidianTaskCheckboxStatus(repeatTargetLine)
+    : null;
+  const repeatTargetIsTask =
+    Boolean(repeatTargetLine) &&
+    isObsidianTaskLine(repeatTargetLine) &&
+    OPEN_OBSIDIAN_TASK_STATUSES.has(repeatTargetStatus);
+  const repeatCurrentRule = repeatTargetIsTask
+    ? normalizeBulletPropertyValue(
+        (findBulletPropertyField(repeatTargetLine, "repeat") || {}).value,
+      )
+    : "";
+  const repeatUnavailableReason = session.valid
+    ? session.type !== "single"
+      ? "Repeat edits one open task — open the card on a single task"
+      : repeatTargetIsTask
+        ? null
+        : repeatTargetLine && isObsidianTaskLine(repeatTargetLine)
+          ? "Repeat needs an open task"
+          : "Repeat needs a task"
+    : session.error || "Task context is unavailable";
+  const repeatAvailable = repeatUnavailableReason === null;
   const rows = Object.freeze([
     row({
       id: "schedule",
@@ -80726,6 +80752,19 @@ function planTaskCard(context = {}) {
           ? "Snooze " + session.targetCount + " tasks for later today"
           : "Snooze for later today")
         : snoozeUnavailableReason,
+      targetCount: session.targetCount,
+      deletable: false,
+    }),
+    row({
+      id: "repeat",
+      kind: "action",
+      action: "repeat",
+      label: "Repeat",
+      enabled: repeatAvailable,
+      unavailableReason: repeatAvailable ? null : repeatUnavailableReason,
+      detail: repeatAvailable
+        ? repeatCurrentRule || "Not repeating"
+        : repeatUnavailableReason,
       targetCount: session.targetCount,
       deletable: false,
     }),
@@ -82024,7 +82063,7 @@ function resolveTaskCardKey(model, event) {
   const movement = (direction) =>
     Object.freeze({ type: "move-selection", direction, fromRowId: model.selectedRowId });
   const actionKey =
-    (!modified && /^[0-9bflxtzg]$/i.test(key)) ||
+    (!modified && /^[0-9bflxtzgr]$/i.test(key)) ||
     (shift && !ctrl && !meta && !alt && (event.code === "KeyB" || event.code === "KeyL" || key === "B" || key === "L")) ||
     (ctrl && !meta && !shift && !alt && ["Enter", "r", "d"].includes(key)) ||
     (meta && !ctrl && !shift && !alt && key === "Enter") ||
@@ -82203,6 +82242,9 @@ function resolveTaskCardKey(model, event) {
   if (!modified && lower === "z") {
     return taskCardIntentForRow(rowById("snooze"));
   }
+  if (!modified && lower === "r") {
+    return taskCardIntentForRow(rowById("repeat"));
+  }
   if (!modified && key === "Enter") {
     return taskCardIntentForRow(selected);
   }
@@ -82218,6 +82260,7 @@ function resolveTaskCardKey(model, event) {
 const TASK_CARD_ROW_ORDER = Object.freeze([
   "schedule",
   "snooze",
+  "repeat",
   "depends-on",
   "blocks",
   "links-to",
@@ -82232,6 +82275,7 @@ const TASK_CARD_ROW_ORDER = Object.freeze([
 const TASK_CARD_ROW_SHORTCUTS = Object.freeze({
   schedule: "Enter",
   snooze: "z",
+  repeat: "r",
   theme: "t",
   tags: "g",
   "depends-on": "b",
@@ -84627,6 +84671,8 @@ function presentTaskCardRow(row) {
     label = "Linked from…";
   } else if (row.id === "review-every") {
     label = "Review every…";
+  } else if (row.id === "repeat") {
+    label = "Repeat…";
   } else if (row.id === "cancel" && label && !label.endsWith("…")) {
     label = `${label}…`;
   }
@@ -86466,6 +86512,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
     this.pendingCancel = null;
+    this.pendingRepeat = null;
     this.pendingLaneRelease = null;
     this.pendingScheduleWorkLog = null;
     this.pendingTask = null;
@@ -86679,6 +86726,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (rowId === "review-every" || action === "refresh") {
       const item = findItem((candidate) => candidate.kind === "refresh-interval");
       if (item) this.openTaskCardStage(() => this.showRefreshValueStage(item));
+      return false;
+    }
+    if (rowId === "repeat" || action === "repeat") {
+      this.openTaskCardStage(() => this.showRepeatStage());
       return false;
     }
     if (rowId === "cancel" || action === "cancel") {
@@ -91427,6 +91478,1038 @@ class BulletPropertyPickerSkipStopMixin extends FilteredPickerModal {
     return this.plugin.applySkipStopFromPicker(this, payload);
   }
 }
+// ---- src/382-picker-repeat.js ----
+// Task Card Repeat stage (bob-cli-105.12). Plain `r` on the Task Card opens
+// this stage for one open task: presets plus free shorthand or full Tasks
+// English input with a live next-three preview, a `when done` toggle that
+// applies to preset rows, Ctrl+D to stop repeating, and a fast-forward
+// offer for overdue fixed-cadence rows. Commits go through the Task Card's
+// settled write path as one undo step.
+const REPEAT_STAGE = "repeat";
+
+// The stage's one open task, or null. Repeat edits a single task line:
+// counted and Task Link batches stay on the card with `r` disabled.
+function repeatStageSingleTarget(picker) {
+  try {
+    if (
+      picker &&
+      typeof picker.isCountedSession === "function" &&
+      picker.isCountedSession()
+    ) {
+      return null;
+    }
+    if (
+      picker &&
+      typeof picker.isLinkSession === "function" &&
+      picker.isLinkSession()
+    ) {
+      return null;
+    }
+    const line =
+      picker && picker.cursor ? Math.floor(picker.cursor.line) : NaN;
+    if (!Number.isInteger(line) || line < 0) {
+      return null;
+    }
+    const raw =
+      picker && picker.editor && typeof picker.editor.getLine === "function"
+        ? picker.editor.getLine(line)
+        : picker && picker.lineText;
+    const rawLine = raw === null || raw === undefined ? "" : String(raw);
+    const status = getObsidianTaskCheckboxStatus(rawLine);
+    if (
+      !isObsidianTaskLine(rawLine) ||
+      !OPEN_OBSIDIAN_TASK_STATUSES.has(status)
+    ) {
+      return null;
+    }
+    return Object.freeze({
+      path: (picker && picker.filePath) || "",
+      line,
+      rawLine,
+    });
+  } catch (_error) {
+    return null;
+  }
+}
+
+function repeatStageTodayIso(picker) {
+  try {
+    const base =
+      picker && picker.valueBaseDate instanceof Date
+        ? picker.valueBaseDate
+        : getLocalDateStart(new Date());
+    return formatBulletPropertyDate(getLocalDateStart(base));
+  } catch (_error) {
+    return "";
+  }
+}
+
+function repeatStageDescribe(api, canonical) {
+  try {
+    if (!repeatStageEngineAvailable(api)) {
+      return "";
+    }
+    const rule = api.parseRule(canonical);
+    if (!rule) {
+      return "";
+    }
+    return String(api.describe(rule) || "");
+  } catch (_error) {
+    return "";
+  }
+}
+
+// `next <d1>, <d2>, <d3>` for `canonical` from `dates`, or "" when the
+// engine cannot preview it. Never throws.
+function repeatStageNextThree(api, canonical, dates, todayIso) {
+  try {
+    if (!repeatStageEngineAvailable(api)) {
+      return "";
+    }
+    let runs = null;
+    try {
+      runs = api.upcoming(canonical, dates, todayIso, 3);
+    } catch (_error) {
+      runs = null;
+    }
+    if (!runs || runs.ok !== true || !Array.isArray(runs.runs)) {
+      return "";
+    }
+    const refs = runs.runs
+      .map((run) => repeatTaskReference(run))
+      .filter(Boolean);
+    if (refs.length === 0) {
+      return "";
+    }
+    return `next ${refs.join(", ")}`;
+  } catch (_error) {
+    return "";
+  }
+}
+
+class BulletPropertyPickerRepeatMixin extends FilteredPickerModal {
+  showRepeatStage() {
+    try {
+      detachPickerLogRecall(this, { removeHost: true });
+    } catch (_error) {}
+    this.stage = REPEAT_STAGE;
+    this.valueBaseDate =
+      this.fixedValueBaseDate || getLocalDateStart(new Date());
+    const api = repeatStageTaskRecur(this);
+    const target = repeatStageSingleTarget(this);
+    let whenDone = false;
+    if (target && repeatStageEngineAvailable(api)) {
+      const parsed = parseRepeatRuleText(
+        api,
+        repeatRuleTextFromLine(api, target.rawLine) || "",
+      );
+      whenDone = parsed.ok === true && parsed.whenDone === true;
+    }
+    this.pendingRepeat = Object.freeze({
+      whenDone,
+      todayIso: repeatStageTodayIso(this),
+      target,
+    });
+    this.pendingCancel = null;
+    this.clearLocalTaskMarks();
+    this.selectedIndex = 0;
+    this.applyOptions({
+      items: [],
+      title: "Repeat",
+      headerIcon: "repeat",
+      inputLabel: "Repeat rule",
+      placeholder: "every week · 1w · weekdays · when done…",
+      resultsLabel: "Repeat",
+      emptyText: "Choose a preset or type a repeat rule",
+      footerHints: getRepeatHints({}),
+      getSubtitle: () => this.getRepeatSubtitle(),
+      filterItem: () => true,
+      renderItem: (item, rowEl, query) =>
+        this.renderRepeatItem(item, rowEl, query),
+      openItem: (item) => this.confirmRepeat(item),
+    });
+    if (this.resultsEl) {
+      this.renderAll({ clearQuery: true });
+    }
+  }
+
+  getRepeatEffectiveRule(item) {
+    if (!item || typeof item !== "object") {
+      return null;
+    }
+    if (item.kind === "repeat-preset") {
+      const whenDone =
+        this.pendingRepeat && this.pendingRepeat.whenDone === true;
+      return whenDone && !/ when done$/i.test(item.canonical)
+        ? `${item.canonical} when done`
+        : item.canonical;
+    }
+    if (item.kind === "repeat-typed") {
+      return item.canonical;
+    }
+    return null;
+  }
+
+  getRepeatFilteredItems() {
+    const query = this.getRawQuery();
+    const api = repeatStageTaskRecur(this);
+    const target = repeatStageSingleTarget(this);
+    const items = [];
+    if (target && repeatStageEngineAvailable(api)) {
+      const plan = planRepeatFastForward(
+        api,
+        target.rawLine,
+        repeatStageTodayIso(this),
+      );
+      if (plan.ok === true) {
+        items.push(
+          Object.freeze({
+            kind: "repeat-fast-forward",
+            plan,
+            searchText: "skip missed runs fast forward catch up overdue",
+          }),
+        );
+      }
+    }
+    const whenDone =
+      this.pendingRepeat && this.pendingRepeat.whenDone === true;
+    items.push(
+      Object.freeze({
+        kind: "repeat-when-done",
+        on: whenDone,
+        searchText: "when done toggle preset",
+      }),
+    );
+    const baseDate =
+      this.valueBaseDate instanceof Date
+        ? this.valueBaseDate
+        : getLocalDateStart(new Date());
+    for (const preset of repeatStagePresets(baseDate)) {
+      if (
+        query &&
+        typeof fuzzyMatchesText === "function" &&
+        !fuzzyMatchesText(preset.searchText || "", query)
+      ) {
+        continue;
+      }
+      items.push(preset);
+    }
+    if (query) {
+      const parsed = parseRepeatRuleText(api, query);
+      if (parsed.ok === true) {
+        items.push(
+          Object.freeze({
+            kind: "repeat-typed",
+            canonical: parsed.canonical,
+            whenDone: parsed.whenDone,
+            searchText: query,
+          }),
+        );
+      } else {
+        items.push(
+          Object.freeze({
+            kind: "repeat-invalid",
+            error: parsed.error,
+            searchText: query,
+          }),
+        );
+      }
+    }
+    return items;
+  }
+
+  getRepeatSubtitle() {
+    const selected = (this.visibleItems || [])[this.selectedIndex] || null;
+    const api = repeatStageTaskRecur(this);
+    const target = repeatStageSingleTarget(this);
+    const todayIso = repeatStageTodayIso(this);
+    const dates = target
+      ? readRepeatTaskDates(target.rawLine)
+      : Object.freeze({ start: null, scheduled: null, due: null });
+    const dated = repeatTaskReference(dates) ? dates : { ...dates, scheduled: todayIso };
+    if (selected && selected.kind === "repeat-fast-forward" && selected.plan) {
+      const plan = selected.plan;
+      return `Skip ${formatRepeatMissedNames(plan.missed)} → ${plan.to} · creates no cancelled rows`;
+    }
+    if (selected && selected.kind === "repeat-when-done") {
+      return `when done ${selected.on ? "on" : "off"} · presets ${selected.on ? "finish a run when it is done" : "stay fixed-cadence"} · nothing written yet`;
+    }
+    if (selected && selected.kind === "repeat-invalid") {
+      return String(selected.error || "Invalid repeat rule");
+    }
+    const effective = this.getRepeatEffectiveRule(selected);
+    if (selected && effective) {
+      const label = repeatStageDescribe(api, effective);
+      const preview = repeatStageNextThree(api, effective, dated, todayIso);
+      return [label, preview, "nothing written yet"].filter(Boolean).join(" · ");
+    }
+    if (target && repeatStageEngineAvailable(api)) {
+      const current = repeatRuleTextFromLine(api, target.rawLine);
+      if (current) {
+        const parsed = parseRepeatRuleText(api, current);
+        if (parsed.ok === true) {
+          const label = repeatStageDescribe(api, parsed.canonical);
+          const preview = repeatStageNextThree(
+            api,
+            parsed.canonical,
+            readRepeatTaskDates(target.rawLine),
+            todayIso,
+          );
+          return [label, preview, "choose a preset or type a rule"]
+            .filter(Boolean)
+            .join(" · ");
+        }
+      }
+      return "Not repeating · choose a preset or type a rule";
+    }
+    return "Repeats need one open task and Bob Ledger Tools";
+  }
+
+  renderRepeatItem(item, rowEl, query) {
+    const api = repeatStageTaskRecur(this);
+    const target = repeatStageSingleTarget(this);
+    const todayIso = repeatStageTodayIso(this);
+    const dates = target
+      ? readRepeatTaskDates(target.rawLine)
+      : Object.freeze({ start: null, scheduled: null, due: null });
+    const dated = repeatTaskReference(dates) ? dates : { ...dates, scheduled: todayIso };
+    const state =
+      item && item.kind === "repeat-invalid" ? "warning" : "valid";
+    addElementClasses(rowEl, "bob-cnp-repeat-row", `is-${state}`);
+    const rowIcon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
+    const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
+    const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
+    if (!item) {
+      return;
+    }
+    if (item.kind === "repeat-fast-forward" && item.plan) {
+      const plan = item.plan;
+      applyIcon(rowIcon, "fast-forward");
+      appendHighlighted(
+        titleEl,
+        `Skip missed runs → ${plan.to} (skips ${plan.missed.length})`,
+        query,
+      );
+      textEl.createDiv({
+        cls: "bob-cnp-row-meta",
+        text: formatRepeatMissedNames(plan.missed) || "Already caught up",
+      });
+      return;
+    }
+    if (item.kind === "repeat-when-done") {
+      applyIcon(rowIcon, "check");
+      appendHighlighted(
+        titleEl,
+        `when done: ${item.on ? "on" : "off"}`,
+        query,
+      );
+      textEl.createDiv({
+        cls: "bob-cnp-row-meta",
+        text: "Applies to presets · Enter flips without writing",
+      });
+      return;
+    }
+    if (item.kind === "repeat-invalid") {
+      applyIcon(rowIcon, "alert-triangle");
+      appendHighlighted(titleEl, "Invalid repeat rule", query);
+      textEl.createDiv({
+        cls: "bob-cnp-row-meta",
+        text: String(item.error || "Invalid repeat rule"),
+      });
+      return;
+    }
+    const effective = this.getRepeatEffectiveRule(item) || item.canonical;
+    applyIcon(rowIcon, "repeat");
+    appendHighlighted(
+      titleEl,
+      item.kind === "repeat-preset" ? item.label : String(effective || ""),
+      query,
+    );
+    const label = repeatStageDescribe(api, effective);
+    const preview = repeatStageNextThree(api, effective, dated, todayIso);
+    textEl.createDiv({
+      cls: "bob-cnp-row-meta",
+      text: [String(effective || ""), label, preview]
+        .filter(Boolean)
+        .join(" · "),
+    });
+  }
+
+  confirmRepeat(item) {
+    if (!item) {
+      return false;
+    }
+    if (item.kind === "repeat-when-done") {
+      const next = !(this.pendingRepeat && this.pendingRepeat.whenDone === true);
+      this.pendingRepeat = Object.freeze({
+        ...(this.pendingRepeat || {}),
+        whenDone: next,
+      });
+      try {
+        this.renderResults();
+      } catch (_error) {}
+      return false;
+    }
+    if (item.kind === "repeat-invalid") {
+      new Notice(String(item.error || "Invalid repeat rule"));
+      return false;
+    }
+    if (item.kind === "repeat-fast-forward" && item.plan) {
+      return this.commitRepeatFastForward(item.plan);
+    }
+    const effective = this.getRepeatEffectiveRule(item);
+    if (effective) {
+      return this.commitRepeatRule(effective);
+    }
+    return false;
+  }
+
+  repeatCommitClock() {
+    try {
+      if (this.fixedWorkLogNow instanceof Date) {
+        return formatTaskLogStamp(this.fixedWorkLogNow);
+      }
+      return formatTaskLogStamp(new Date());
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  // Write one settled postimage: the line edit plus any Schedule Log rows
+  // in a single transaction, so the whole gesture is one undo step.
+  applyRepeatPostimage(target, nextLine, logPlan) {
+    const content = String(this.getEditorContent());
+    const lines = content.split(/\r?\n/);
+    const pinned =
+      this.pendingRepeat && this.pendingRepeat.target
+        ? this.pendingRepeat.target
+        : null;
+    const expectedLine =
+      pinned && Number.isInteger(pinned.line) ? pinned.rawLine : target.rawLine;
+    if (
+      !Number.isInteger(target.line) ||
+      target.line < 0 ||
+      target.line >= lines.length ||
+      lines[target.line] !== expectedLine
+    ) {
+      new Notice("Task changed; reopen the card");
+      return false;
+    }
+    const nextLines = lines.slice();
+    nextLines[target.line] = nextLine;
+    if (logPlan && logPlan.valid === true) {
+      const insertAt = Math.max(
+        0,
+        Math.min(Math.floor(logPlan.insertLine), nextLines.length),
+      );
+      nextLines.splice(insertAt, 0, ...logPlan.lineTexts);
+    }
+    const nextContent = nextLines.join(repeatStageLineEnding(content));
+    const liveCursor =
+      this.cursor && Number.isInteger(this.cursor.line) ? this.cursor : null;
+    const cursor = {
+      line: target.line,
+      ch:
+        liveCursor && liveCursor.line === target.line && Number.isInteger(liveCursor.ch)
+          ? Math.min(liveCursor.ch, nextLine.length)
+          : nextLine.length,
+    };
+    const applied = applyNavGesturePostimage(
+      this.plugin,
+      this.editor,
+      this.filePath,
+      content,
+      nextContent,
+      cursor,
+      { settleNav: true },
+    );
+    if (!applied) {
+      new Notice("Could not write the repeat rule; nothing was written");
+      return false;
+    }
+    try {
+      this.lineText = nextLine;
+    } catch (_error) {}
+    return true;
+  }
+
+  commitRepeatRule(canonical) {
+    const api = repeatStageTaskRecur(this);
+    if (!repeatStageEngineAvailable(api)) {
+      new Notice(RECURRING_LEDGER_TOOLS_NOTICE);
+      return false;
+    }
+    const target = repeatStageSingleTarget(this);
+    if (!target) {
+      new Notice("Repeat edits one open task — open the card on a single task");
+      return false;
+    }
+    const rule = String(canonical || "").trim();
+    if (!rule) {
+      new Notice("Type a repeat rule first");
+      return false;
+    }
+    const todayIso = repeatStageTodayIso(this);
+    const plan = planRepeatLineEdit(target.rawLine, rule, todayIso);
+    if (!plan.ok) {
+      new Notice("Could not write the repeat rule; nothing was written");
+      return false;
+    }
+    if (!plan.changed) {
+      new Notice(`Already repeats ${rule}`);
+      return true;
+    }
+    const applied = this.applyRepeatPostimage(target, plan.line, null);
+    if (!applied) {
+      return false;
+    }
+    const label = repeatStageDescribe(api, rule) || rule;
+    new Notice(
+      `Repeats ${label}${plan.scheduledAdded ? ` · first run ${todayIso}` : ""}`,
+    );
+    return true;
+  }
+
+  commitRepeatFastForward(plan) {
+    const api = repeatStageTaskRecur(this);
+    if (!repeatStageEngineAvailable(api)) {
+      new Notice(RECURRING_LEDGER_TOOLS_NOTICE);
+      return false;
+    }
+    const target = repeatStageSingleTarget(this);
+    if (!target) {
+      new Notice("Repeat edits one open task — open the card on a single task");
+      return false;
+    }
+    if (!plan || plan.ok !== true || !plan.dates) {
+      new Notice("Nothing is overdue — no runs to skip");
+      return false;
+    }
+    const content = String(this.getEditorContent());
+    const lines = content.split(/\r?\n/);
+    if (
+      !Number.isInteger(target.line) ||
+      target.line < 0 ||
+      target.line >= lines.length ||
+      lines[target.line] !== target.rawLine
+    ) {
+      new Notice("Task changed; reopen the card");
+      return false;
+    }
+    let nextLine = target.rawLine;
+    for (const name of ["due", "scheduled", "start"]) {
+      const current = readRepeatTaskDates(nextLine)[name];
+      const shifted = plan.dates[name] || null;
+      if (current && shifted && shifted !== current) {
+        const upserted = upsertBulletProperty(nextLine, name, shifted);
+        if (!upserted || upserted.reason) {
+          new Notice("Could not write the repeat rule; nothing was written");
+          return false;
+        }
+        nextLine = upserted.line;
+      }
+    }
+    if (nextLine === target.rawLine) {
+      new Notice("Nothing is overdue — no runs to skip");
+      return false;
+    }
+    const stamp = this.repeatCommitClock();
+    const logPlan = planScheduleLogEntry(content, target.line, {
+      stamp,
+      from: plan.from,
+      to: plan.to,
+      reason: formatRepeatMissedNames(plan.missed) || "skipped missed runs",
+    });
+    if (!logPlan || logPlan.valid !== true) {
+      new Notice("Could not write the schedule log; nothing was written");
+      return false;
+    }
+    const applied = this.applyRepeatPostimage(target, nextLine, logPlan);
+    if (!applied) {
+      return false;
+    }
+    new Notice(
+      `Skipped ${plan.missed.length} missed ${plan.missed.length === 1 ? "run" : "runs"} → ${plan.to}`,
+    );
+    return true;
+  }
+
+  stopRepeatingFromCard() {
+    const target = repeatStageSingleTarget(this);
+    if (!target) {
+      new Notice("Repeat edits one open task — open the card on a single task");
+      return false;
+    }
+    const content = String(this.getEditorContent());
+    const lines = content.split(/\r?\n/);
+    if (
+      !Number.isInteger(target.line) ||
+      target.line < 0 ||
+      target.line >= lines.length ||
+      lines[target.line] !== target.rawLine
+    ) {
+      new Notice("Task changed; reopen the card");
+      return false;
+    }
+    const bracket = findBulletPropertyField(target.rawLine, "repeat");
+    const wasRule = normalizeBulletPropertyValue(bracket && bracket.value);
+    let nextLine = target.rawLine;
+    let removed = false;
+    if (bracket) {
+      const deleted = deleteBulletProperty(nextLine, "repeat");
+      if (!deleted || deleted.reason) {
+        new Notice("Could not write the repeat rule; nothing was written");
+        return false;
+      }
+      nextLine = deleted.line;
+      removed = true;
+    }
+    const withoutParen = stripParenRepeatField(nextLine);
+    if (withoutParen !== nextLine) {
+      nextLine = withoutParen;
+      removed = true;
+    }
+    const withoutEmoji = stripTasksEmojiRule(nextLine);
+    if (withoutEmoji !== nextLine) {
+      nextLine = withoutEmoji;
+      removed = true;
+    }
+    if (!removed) {
+      new Notice("Not repeating — nothing to stop");
+      return false;
+    }
+    const stamp = this.repeatCommitClock();
+    const logPlan = planScheduleLogEntry(content, target.line, {
+      stamp,
+      from: "",
+      to: "",
+      reason: wasRule ? `stopped repeating ${wasRule}` : "stopped repeating",
+    });
+    if (!logPlan || logPlan.valid !== true) {
+      new Notice("Could not write the schedule log; nothing was written");
+      return false;
+    }
+    const applied = this.applyRepeatPostimage(target, nextLine, logPlan);
+    if (!applied) {
+      return false;
+    }
+    new Notice("Stopped repeating · kept as a one-off");
+    return true;
+  }
+
+  // Ctrl+D stops repeating from the Repeat stage: the rule goes, the task
+  // stays a one-off, and the gesture is logged. All other keys fall
+  // through to the generic stage handling. Returns true when handled.
+  handleRepeatStageKeydown(event) {
+    if (!event || this.stage !== REPEAT_STAGE) {
+      return false;
+    }
+    if (!isCtrlKey(event, "d")) {
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.opening) {
+      return true;
+    }
+    void runPickerLatchedGesture(
+      this,
+      () => this.stopRepeatingFromCard(),
+      { onError: () => new Notice("Could not stop repeating — see the console") },
+    );
+    return true;
+  }
+}
+// ---- src/382a-picker-repeat-plan.js ----
+// Pure Repeat-stage planners (bob-cli-105.12): preset cadences, rule
+// parsing, line edits, and the fast-forward plan. The stage mixin lives
+// in `382-picker-repeat.js`; both fragments share one script scope.
+const REPEAT_PRESET_WEEKDAYS = Object.freeze([
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+]);
+
+function repeatOrdinal(day) {
+  const number = Math.floor(Number(day));
+  if (!Number.isInteger(number) || number < 1 || number > 31) {
+    return "";
+  }
+  const teen = number % 100 >= 11 && number % 100 <= 13;
+  const suffix = teen
+    ? "th"
+    : number % 10 === 1
+      ? "st"
+      : number % 10 === 2
+        ? "nd"
+        : number % 10 === 3
+          ? "rd"
+          : "th";
+  return `${number}${suffix}`;
+}
+
+// The five preset cadences for `baseDate` (a local-midnight Date). Weekly
+// pins today's weekday; monthly pins today's month-day. Frozen, in stage
+// order. Never throws.
+function repeatStagePresets(baseDate) {
+  try {
+    const base = baseDate instanceof Date && !Number.isNaN(baseDate.getTime())
+      ? baseDate
+      : getLocalDateStart(new Date());
+    const weekday = REPEAT_PRESET_WEEKDAYS[base.getDay()] || "Monday";
+    const monthDay = repeatOrdinal(base.getDate()) || "1st";
+    const make = (id, label, canonical) =>
+      Object.freeze({
+        kind: "repeat-preset",
+        id,
+        label,
+        canonical,
+        searchText: `${label} ${canonical} repeat preset`,
+      });
+    return Object.freeze([
+      make("daily", "Daily", "every day"),
+      make("weekdays", "Weekdays", "every weekday"),
+      make("weekly", `Weekly · ${weekday}`, `every week on ${weekday}`),
+      make("monthly", `Monthly · ${monthDay}`, `every month on the ${monthDay}`),
+      make("yearly", "Yearly", "every year"),
+    ]);
+  } catch (_error) {
+    return Object.freeze([]);
+  }
+}
+
+function repeatStageTaskRecur(picker) {
+  try {
+    return relationTaskRecurApi(picker && picker.app);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function repeatStageEngineAvailable(api) {
+  return Boolean(
+    api &&
+      Number(api.version) === 1 &&
+      typeof api.parseRule === "function" &&
+      typeof api.normalizeShorthand === "function" &&
+      typeof api.describe === "function" &&
+      typeof api.upcoming === "function" &&
+      typeof api.firstOnOrAfter === "function" &&
+      typeof api.nextDates === "function",
+  );
+}
+
+// Parse free input through the twin: shorthand first, then full Tasks
+// English. Returns `{ ok, canonical, whenDone }` or `{ ok: false, error }`.
+// Never throws.
+function parseRepeatRuleText(api, text) {
+  const input = String(text || "").trim();
+  if (!input) {
+    return Object.freeze({ ok: false, error: "Type a repeat rule first" });
+  }
+  if (!repeatStageEngineAvailable(api)) {
+    return Object.freeze({
+      ok: false,
+      error: "Repeats need Bob Ledger Tools — edit the [repeat::] field",
+    });
+  }
+  let canonical = null;
+  try {
+    canonical = api.normalizeShorthand(input);
+  } catch (_error) {
+    canonical = null;
+  }
+  let rule = null;
+  try {
+    rule = api.parseRule(
+      typeof canonical === "string" && canonical ? canonical : input,
+    );
+  } catch (_error) {
+    rule = null;
+  }
+  if (!rule || typeof rule.canonical !== "string" || !rule.canonical) {
+    return Object.freeze({
+      ok: false,
+      error: `'${input}' is not a Tasks repeat rule (try 'every week', '1w', 'weekdays')`,
+    });
+  }
+  return Object.freeze({
+    ok: true,
+    canonical: rule.canonical,
+    whenDone: rule.whenDone === true,
+  });
+}
+
+// The rule text on `rawLine`: the `[repeat::]` field, else the Tasks emoji
+// rule via the planner's own reader when the engine offers it. Null when
+// neither is present. Never throws.
+function repeatRuleTextFromLine(api, rawLine) {
+  try {
+    const line = String(rawLine || "");
+    const field = findBulletPropertyField(line, "repeat");
+    const value = normalizeBulletPropertyValue(field && field.value);
+    if (value) {
+      return value;
+    }
+    if (api && typeof api.ruleFromLine === "function") {
+      const rule = api.ruleFromLine(line);
+      if (typeof rule === "string" && rule.trim()) {
+        return rule.trim();
+      }
+    } else {
+      const emoji = line.match(/🔁\s*([^\[]*?)(?=\s+\[|\s+\^|$)/u);
+      if (emoji && emoji[1].trim()) {
+        return emoji[1].trim();
+      }
+    }
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Date-only `[start::]/[scheduled::]/[due::]` values on `rawLine`. Never throws.
+function readRepeatTaskDates(rawLine) {
+  const read = (name) => {
+    try {
+      const field = findBulletPropertyField(String(rawLine || ""), name);
+      const match = /^(\d{4}-\d{2}-\d{2})/.exec(
+        normalizeBulletPropertyValue(field && field.value),
+      );
+      return match ? match[1] : null;
+    } catch (_error) {
+      return null;
+    }
+  };
+  return Object.freeze({
+    start: read("start"),
+    scheduled: read("scheduled"),
+    due: read("due"),
+  });
+}
+
+function repeatTaskReference(dates) {
+  const timeline = dates && typeof dates === "object" ? dates : {};
+  return timeline.due || timeline.scheduled || timeline.start || null;
+}
+
+// Strip one parenthesized `(repeat:: …)` field, if present. The Tasks
+// contract's canonical form is the bracket field; a stale paren copy next
+// to a new bracket rule would read as a second rule source.
+function stripParenRepeatField(line) {
+  try {
+    const text = String(line || "");
+    const match = /\(\s*repeat\s*::[^()\n]*\)/i.exec(text);
+    if (!match) {
+      return text;
+    }
+    const before = text.slice(0, match.index).replace(/[ \t]+$/, "");
+    const after = text
+      .slice(match.index + match[0].length)
+      .replace(/^[ \t]+/, " ");
+    if (!before) {
+      return after;
+    }
+    if (!after) {
+      return before;
+    }
+    return `${before} ${after}`;
+  } catch (_error) {
+    return String(line || "");
+  }
+}
+
+// Strip the Tasks `🔁 <rule>` source, if present, using the same boundary
+// the planner reads (rule text runs to ` [`, ` ^`, or end of line). One
+// committed `[repeat::]` rule must remain: a leftover emoji rule would
+// hand Tasks a second spawn alongside Bob's planner.
+function stripTasksEmojiRule(line) {
+  try {
+    const text = String(line || "");
+    const match = /\s*🔁[^\[]*?(?=\s+\[|\s+\^|$)/u.exec(text);
+    if (!match) {
+      return text;
+    }
+    const before = text.slice(0, match.index).replace(/[ \t]+$/, "");
+    const after = text.slice(match.index + match[0].length);
+    if (!before) {
+      return after.replace(/^[ \t]+/, "");
+    }
+    if (!after) {
+      return before;
+    }
+    return `${before}${after}`;
+  } catch (_error) {
+    return String(line || "");
+  }
+}
+
+function repeatStageLineEnding(content) {
+  return String(content || "").includes("\r\n") ? "\r\n" : "\n";
+}
+
+// The next task line after setting `canonical`: emoji and paren rule
+// sources go, the bracket field is upserted, and an undated task gains
+// `[scheduled:: <firstRunDate>]` as its first run. Returns `{ ok, line,
+// changed, scheduledAdded }` or `{ ok: false, reason }`. Never throws.
+function planRepeatLineEdit(rawLine, canonical, firstRunDate) {
+  try {
+    const rule = String(canonical || "").trim();
+    if (!rule) {
+      return Object.freeze({ ok: false, reason: "empty-rule" });
+    }
+    const original = String(rawLine || "");
+    let next = stripTasksEmojiRule(stripParenRepeatField(original));
+    const upserted = upsertBulletProperty(next, "repeat", rule);
+    if (!upserted || upserted.reason) {
+      return Object.freeze({
+        ok: false,
+        reason: (upserted && upserted.reason) || "not-bullet",
+      });
+    }
+    next = upserted.line;
+    let scheduledAdded = false;
+    const dates = readRepeatTaskDates(next);
+    if (
+      !dates.start &&
+      !dates.scheduled &&
+      !dates.due &&
+      /^\d{4}-\d{2}-\d{2}$/.test(String(firstRunDate || ""))
+    ) {
+      const inserted = upsertBulletProperty(next, "scheduled", firstRunDate);
+      if (inserted && !inserted.reason) {
+        next = inserted.line;
+        scheduledAdded = true;
+      }
+    }
+    return Object.freeze({
+      ok: true,
+      line: next,
+      changed: next !== original,
+      scheduledAdded,
+    });
+  } catch (_error) {
+    return Object.freeze({ ok: false, reason: "plan-failed" });
+  }
+}
+
+// Fast-forward plan for an overdue fixed-cadence row: shift the dates with
+// `firstOnOrAfter(today)` and name the skipped runs. Returns `{ ok, rule,
+// from, to, missed, dates }` or `{ ok: false, reason }`. Creates no
+// cancelled rows. Never throws.
+function planRepeatFastForward(api, rawLine, todayIso) {
+  const fail = (reason) => Object.freeze({ ok: false, reason });
+  try {
+    const day = String(todayIso || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      return fail("today-unavailable");
+    }
+    if (!repeatStageEngineAvailable(api)) {
+      return fail("engine-unavailable");
+    }
+    const ruleText = repeatRuleTextFromLine(api, rawLine);
+    if (!ruleText) {
+      return fail("not-recurring");
+    }
+    let rule = null;
+    try {
+      rule = api.parseRule(ruleText);
+    } catch (_error) {
+      rule = null;
+    }
+    if (!rule || !rule.canonical) {
+      return fail("unparseable-rule");
+    }
+    if (rule.whenDone === true) {
+      return fail("when-done");
+    }
+    const dates = readRepeatTaskDates(rawLine);
+    const from = repeatTaskReference(dates);
+    if (!from) {
+      return fail("undated");
+    }
+    if (!(from < day)) {
+      return fail("not-overdue");
+    }
+    const referenceOf = (result) =>
+      result && result.dates
+        ? result.dates.due || result.dates.scheduled || result.dates.start
+        : null;
+    const missed = [];
+    let cursor = dates;
+    for (let step = 0; step < 5000; step += 1) {
+      let next = null;
+      try {
+        next = api.nextDates(rule, cursor, day);
+      } catch (_error) {
+        return fail("unsupported");
+      }
+      if (!next || next.ok !== true) {
+        return fail("unsupported");
+      }
+      const reference = referenceOf(next);
+      if (!reference || reference > day) {
+        break;
+      }
+      missed.push(reference);
+      cursor = next.dates;
+    }
+    let jumped = null;
+    try {
+      jumped = api.firstOnOrAfter(rule, dates, day);
+    } catch (_error) {
+      return fail("unsupported");
+    }
+    if (!jumped || jumped.ok !== true || !jumped.dates) {
+      return fail("unsupported");
+    }
+    const to = referenceOf(jumped);
+    if (!to || !(to > day)) {
+      return fail("unsupported");
+    }
+    return Object.freeze({
+      ok: true,
+      rule,
+      from,
+      to,
+      missed: Object.freeze(missed),
+      dates: Object.freeze({ ...jumped.dates }),
+    });
+  } catch (_error) {
+    return fail("plan-failed");
+  }
+}
+
+function formatRepeatMissedNames(missed) {
+  const runs = Array.isArray(missed) ? missed : [];
+  if (runs.length === 0) {
+    return "";
+  }
+  const named = runs.slice(0, 10).join(", ");
+  const more = runs.length > 10 ? ` +${runs.length - 10} more` : "";
+  return `${runs.length} missed ${runs.length === 1 ? "run" : "runs"}: ${named}${more}`;
+}
+
+function getRepeatHints(options = {}) {
+  const selected = options.selected || null;
+  const enter =
+    selected === "fast-forward"
+      ? "Skip missed runs"
+      : selected === "when-done"
+        ? "Flip when done"
+        : selected === "invalid"
+          ? "Fix the rule"
+          : "Repeat with this rule";
+  return [
+    { keys: ["↵"], label: enter },
+    { keys: ["ctrl+d"], label: "Stop repeating" },
+    { keys: ["esc"], label: "Keep as-is" },
+  ];
+}
 // ---- src/380a-picker-project-cancel.js ----
 class BulletPropertyPickerProjectCancelMixin extends FilteredPickerModal {
   patchPendingCancel(fields) {
@@ -94013,6 +95096,10 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       ];
     }
 
+    if (this.stage === "repeat") {
+      return this.getRepeatFilteredItems();
+    }
+
     if (this.stage === "relation-label") {
       return this.getRelationLabelPreviewItems();
     }
@@ -94119,6 +95206,20 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         kind: item && item.closeKind === "stop" ? "stop" : "skip",
         empty: Boolean(!item || item.empty),
       });
+      this.renderFooter();
+    }
+    if (this.stage === "repeat") {
+      const items = this.visibleItems || [];
+      const item = items[this.selectedIndex] || items[0];
+      const selected =
+        item && item.kind === "repeat-fast-forward"
+          ? "fast-forward"
+          : item && item.kind === "repeat-when-done"
+            ? "when-done"
+            : item && item.kind === "repeat-invalid"
+              ? "invalid"
+              : "rule";
+      this.footerHints = getRepeatHints({ selected });
       this.renderFooter();
     }
     if (this.stage === "lane-release-reason") {
@@ -104779,6 +105880,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       this.handleTaskCardKeydown(event);
       return;
     }
+    // Ctrl+D stops repeating from the Repeat stage; every other key keeps
+    // the generic stage handling (Enter commits, Esc / Ctrl+[ close).
+    if (this.stage === "repeat" && typeof this.handleRepeatStageKeydown === "function") {
+      if (this.handleRepeatStageKeydown(event) === true) {
+        return;
+      }
+    }
     if (this.stage === "value" && this.taskCardThemeStageRows && typeof this.handleTaskCardThemeKeydown === "function") {
       if (this.handleTaskCardThemeKeydown(event) === true) {
         return;
@@ -107081,6 +108189,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerScheduleWorkLogMixin,
   BulletPropertyPickerCancelLaneMixin,
   BulletPropertyPickerSkipStopMixin,
+  BulletPropertyPickerRepeatMixin,
   BulletPropertyPickerProjectCancelMixin,
   BulletPropertyPickerRollWriteMixin,
   BulletPropertyPickerLocalTaskMixin,
@@ -173792,4 +174901,23 @@ Object.assign(module.exports.helpers, {
   taskCardRecurrenceHeaderLine,
   taskCardChainLastFromEdges,
   taskCardChainLastForLine,
+});
+// ---- src/759-task-card-repeat-exports.js ----
+// Task Card Repeat stage exports. Sibling fragment so
+// src/700-exports.js stays under the 1000-line cap.
+Object.assign(module.exports.helpers, {
+  REPEAT_STAGE,
+  repeatOrdinal,
+  repeatStagePresets,
+  repeatStageEngineAvailable,
+  parseRepeatRuleText,
+  repeatRuleTextFromLine,
+  readRepeatTaskDates,
+  stripParenRepeatField,
+  stripTasksEmojiRule,
+  planRepeatLineEdit,
+  planRepeatFastForward,
+  formatRepeatMissedNames,
+  getRepeatHints,
+  repeatStageSingleTarget,
 });

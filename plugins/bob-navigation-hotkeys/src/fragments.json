@@ -175,6 +175,8 @@
   "370-picker-schedule-work-log.js",
   "380-picker-cancel-and-lane.js",
   "381-picker-skip-stop.js",
+  "382-picker-repeat.js",
+  "382a-picker-repeat-plan.js",
   "380a-picker-project-cancel.js",
   "390-picker-roll-write.js",
   "396-quick-roll-preview.js",
@@ -396,5 +398,6 @@
   "755-task-instants-exports.js",
   "756-agent-links-exports.js",
   "757-task-line-tags-exports.js",
-  "758-task-card-chain-exports.js"
+  "758-task-card-chain-exports.js",
+  "759-task-card-repeat-exports.js"
 ]

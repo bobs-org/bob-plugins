@@ -544,6 +544,7 @@ test("card renderer paints header, banner, strip, stable rows, more, and footer 
   assert.deepEqual(rows, [
     "schedule",
     "snooze",
+    "repeat",
     "depends-on",
     "blocks",
     "links-to",
@@ -2188,6 +2189,8 @@ test("selected-property deletion uses the existing writer; other card rows stay 
   const next = openPropertyPicker({ content });
   dispatchCardKey(next.modal, "ArrowDown");
   assert.equal(next.modal.taskCardSelectedRowId, "snooze");
+  dispatchCardKey(next.modal, "ArrowDown");
+  assert.equal(next.modal.taskCardSelectedRowId, "repeat");
   dispatchCardKey(next.modal, "ArrowDown");
   assert.equal(next.modal.taskCardSelectedRowId, "depends-on");
   dispatchCardKey(next.modal, "d", { ctrlKey: true });

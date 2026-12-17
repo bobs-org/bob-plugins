@@ -546,6 +546,32 @@ function planTaskCard(context = {}) {
   const snoozeUnavailableReason = session.valid
     ? (session.targetCount >= 1 ? null : "No task targets are available")
     : taskCardAvailabilityReason(session, "snooze");
+  const repeatTargetLine =
+    session.type === "single" && session.valid && session.targets.length === 1
+      ? String((session.targets[0] && session.targets[0].rawLine) || "")
+      : "";
+  const repeatTargetStatus = repeatTargetLine
+    ? getObsidianTaskCheckboxStatus(repeatTargetLine)
+    : null;
+  const repeatTargetIsTask =
+    Boolean(repeatTargetLine) &&
+    isObsidianTaskLine(repeatTargetLine) &&
+    OPEN_OBSIDIAN_TASK_STATUSES.has(repeatTargetStatus);
+  const repeatCurrentRule = repeatTargetIsTask
+    ? normalizeBulletPropertyValue(
+        (findBulletPropertyField(repeatTargetLine, "repeat") || {}).value,
+      )
+    : "";
+  const repeatUnavailableReason = session.valid
+    ? session.type !== "single"
+      ? "Repeat edits one open task — open the card on a single task"
+      : repeatTargetIsTask
+        ? null
+        : repeatTargetLine && isObsidianTaskLine(repeatTargetLine)
+          ? "Repeat needs an open task"
+          : "Repeat needs a task"
+    : session.error || "Task context is unavailable";
+  const repeatAvailable = repeatUnavailableReason === null;
   const rows = Object.freeze([
     row({
       id: "schedule",
@@ -579,6 +605,19 @@ function planTaskCard(context = {}) {
           ? "Snooze " + session.targetCount + " tasks for later today"
           : "Snooze for later today")
         : snoozeUnavailableReason,
+      targetCount: session.targetCount,
+      deletable: false,
+    }),
+    row({
+      id: "repeat",
+      kind: "action",
+      action: "repeat",
+      label: "Repeat",
+      enabled: repeatAvailable,
+      unavailableReason: repeatAvailable ? null : repeatUnavailableReason,
+      detail: repeatAvailable
+        ? repeatCurrentRule || "Not repeating"
+        : repeatUnavailableReason,
       targetCount: session.targetCount,
       deletable: false,
     }),

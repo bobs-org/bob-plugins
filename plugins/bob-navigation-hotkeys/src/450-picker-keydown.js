@@ -45,6 +45,13 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       this.handleTaskCardKeydown(event);
       return;
     }
+    // Ctrl+D stops repeating from the Repeat stage; every other key keeps
+    // the generic stage handling (Enter commits, Esc / Ctrl+[ close).
+    if (this.stage === "repeat" && typeof this.handleRepeatStageKeydown === "function") {
+      if (this.handleRepeatStageKeydown(event) === true) {
+        return;
+      }
+    }
     if (this.stage === "value" && this.taskCardThemeStageRows && typeof this.handleTaskCardThemeKeydown === "function") {
       if (this.handleTaskCardThemeKeydown(event) === true) {
         return;

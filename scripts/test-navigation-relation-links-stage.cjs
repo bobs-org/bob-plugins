@@ -864,6 +864,7 @@ test("links-to row follows blocks with N, first label, cut target, and +K", () =
   assert.deepEqual(ids, [
     "schedule",
     "snooze",
+    "repeat",
     "depends-on",
     "blocks",
     "links-to",

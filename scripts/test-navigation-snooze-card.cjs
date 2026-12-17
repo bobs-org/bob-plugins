@@ -274,7 +274,7 @@ test("in-text helper formats relative durations", () => {
 });
 
 test("Task Card exposes snooze after Schedule with the z shortcut", () => {
-  assert.deepEqual(TASK_CARD_ROW_ORDER.slice(0, 3), ["schedule", "snooze", "depends-on"]);
+  assert.deepEqual(TASK_CARD_ROW_ORDER.slice(0, 3), ["schedule", "snooze", "repeat"]);
   assert.equal(TASK_CARD_ROW_SHORTCUTS.snooze, "z");
   const minimal = planTaskCard({
     config: { properties: [] },

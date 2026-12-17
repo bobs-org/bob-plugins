@@ -46276,6 +46276,7 @@ function createTaskRecurApi(plugin) {
   const api = {
     version: 1,
     parseRule: (text) => taskRecurParseRule(text),
+    ruleFromLine: (line) => taskRecurRuleFromLine(line),
     normalizeShorthand: (text) => taskRecurNormalizeShorthand(text),
     describe: (rule) => taskRecurDescribe(rule),
     nextDates: (rule, dates, gestureDay) => taskRecurNextDates(rule, dates, gestureDay),
@@ -289391,6 +289392,7 @@ try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
       taskRecurParseRule,
+      taskRecurRuleFromLine,
       taskRecurNormalizeShorthand,
       taskRecurDescribe,
       taskRecurNextDates,

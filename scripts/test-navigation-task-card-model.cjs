@@ -186,7 +186,7 @@ test("card model builds stable rows, scope metadata, and an existing recommendat
   assert.equal(model.selectedRowId, "schedule");
   assert.deepEqual(
     model.rows.map((row) => row.id),
-    ["schedule", "snooze", "depends-on", "blocks", "links-to", "linked-from", "review-every", "cancel", "lane", "theme", "tags"],
+    ["schedule", "snooze", "repeat", "depends-on", "blocks", "links-to", "linked-from", "review-every", "cancel", "lane", "theme", "tags"],
   );
   assert.ok(model.rows.find((row) => row.id === "schedule").enabled);
   assert.ok(model.rows.find((row) => row.id === "depends-on").enabled);
@@ -1279,7 +1279,7 @@ test("Tags row sits after Type, opens with g, and reports its detail", () => {
   const ordered = helpers.orderedTaskCardRows(model);
   assert.deepEqual(
     ordered.map((row) => row.id),
-    ["schedule", "snooze", "depends-on", "blocks", "links-to", "linked-from", "review-every", "lane", "theme", "tags", "cancel"],
+    ["schedule", "snooze", "repeat", "depends-on", "blocks", "links-to", "linked-from", "review-every", "lane", "theme", "tags", "cancel"],
   );
   const presented = ordered.find((row) => row.id === "tags");
   assert.equal(presented.shortcut, "g");

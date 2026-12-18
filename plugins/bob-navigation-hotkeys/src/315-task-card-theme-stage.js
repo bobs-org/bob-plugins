@@ -462,7 +462,7 @@ function buildTaskCardThemeStageModel(projection, api, options = {}) {
     );
   }
   const exclusions = new Set();
-  const recent = taskCardThemeStageRecentRows(api, trimmedQuery, exclusions);
+  const recent = taskCardThemeStageRecentRows(api, "", exclusions);
   for (const entry of recent) {
     if (!entry || typeof entry.key !== "string" || !entry.key) {
       continue;
@@ -483,9 +483,14 @@ function buildTaskCardThemeStageModel(projection, api, options = {}) {
       }),
     );
   }
-  if (trimmedQuery) {
-    const validated = taskCardThemeValidateNewName(trimmedQuery, api);
-    if (validated.valid && remember(validated.key)) {
+  const newNameSource = trimmedQuery.replace(/^#/, "");
+  if (newNameSource) {
+    const validated = taskCardThemeValidateNewName(newNameSource, api);
+    if (
+      validated.valid &&
+      navigationPomodoroMintableName(api, validated.name) &&
+      remember(validated.key)
+    ) {
       rows.push(
         Object.freeze({
           kind: "new",

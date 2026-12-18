@@ -146,6 +146,15 @@ function makeThemeApi(options = {}) {
       });
     },
   };
+  if (typeof options.isVocabularyName === "function") {
+    api.isVocabularyName = options.isVocabularyName;
+  }
+  if (typeof options.typeAccelerators === "function") {
+    api.typeAccelerators = options.typeAccelerators;
+  }
+  if (typeof options.resolveTypeExpansion === "function") {
+    api.resolveTypeExpansion = options.resolveTypeExpansion;
+  }
   return api;
 }
 function makeModel(overrides = {}) {
@@ -816,3 +825,153 @@ test("task-card-relocate: daily write is one undo with preimage guard", async ()
   const stale = await helpers.writeTaskCardTypeDailyContent(deps, snapshot, "stale preimage", planned.content);
   assert.equal(stale, false);
 });
+
+function expansionItems() {
+  return [
+    helpers.taskCardThemeStageItem({ kind: "default", key: "__default", name: null, title: "Use default", detail: "none" }),
+    helpers.taskCardThemeStageItem({ kind: "inherited-unknown", key: "old", name: "OLD", title: "OLD", detail: "not in catalog" }),
+    helpers.taskCardThemeStageItem({ kind: "today", key: "clean", name: "CLEAN", title: "CLEAN", detail: "Today" }),
+    helpers.taskCardThemeStageItem({ kind: "recent", key: "chore", name: "CHORE", title: "CHORE", detail: "Recent" }),
+    helpers.taskCardThemeStageItem({ kind: "recent", key: "build", name: "BUILD", title: "BUILD", detail: "Recent" }),
+    helpers.taskCardThemeStageItem({ kind: "recent", key: "chat", name: "CHAT", title: "CHAT", detail: "Recent" }),
+    helpers.taskCardThemeStageItem({ kind: "new", key: "snack", name: "SNACK", title: "SNACK", detail: "New type" }),
+  ];
+}
+
+const expansionAccMap = {
+  chore: { key: "chore", name: "CHORE", accelerator: "c", claimed: true },
+  clean: { key: "clean", name: "CLEAN", accelerator: "l", claimed: true },
+  build: { key: "build", name: "BUILD", accelerator: "b", claimed: false },
+  chat: { key: "chat", name: "CHAT", accelerator: "ch", claimed: false },
+};
+
+test("identity ranker preserves empty-query order and ranks claimed before prefix", () => {
+  const items = expansionItems();
+  assert.deepEqual(
+    helpers.rankTaskCardThemeItems(items, "", { accMap: expansionAccMap }).map((row) => row.themeKey),
+    items.map((row) => row.themeKey),
+  );
+  assert.deepEqual(
+    helpers.rankTaskCardThemeItems(items, "l", { accMap: expansionAccMap }).map((row) => row.themeKey),
+    ["clean", "old", "build", "snack"],
+  );
+  assert.deepEqual(
+    helpers.rankTaskCardThemeItems(items, "#l", { accMap: expansionAccMap }).map((row) => row.themeKey),
+    ["clean", "old", "build", "snack"],
+  );
+  assert.deepEqual(
+    helpers.rankTaskCardThemeItems(items, "c", { accMap: expansionAccMap }).map((row) => row.themeKey),
+    ["chore", "clean", "chat", "snack"],
+  );
+  assert.equal(helpers.rankTaskCardThemeItems(items, "default", { accMap: expansionAccMap })[0].themeKind, "default");
+  assert.equal(helpers.rankTaskCardThemeItems(items, "use", { accMap: expansionAccMap })[0].themeKind, "default");
+  const hashedNew = helpers.rankTaskCardThemeItems(items, "#snack", { accMap: expansionAccMap });
+  assert.equal(hashedNew.at(-1).themeKind, "new");
+});
+
+test("shadow-literal expansion arms, absorbs, redirects, peels, and disarms", () => {
+  const items = expansionItems();
+  const visibleKeys = helpers.taskCardThemeVisibleKeySet(items);
+  const resolve = (query) => {
+    const map = { l: { key: "clean", name: "CLEAN", accelerator: "l" }, c: { key: "chore", name: "CHORE", accelerator: "c" }, cl: { key: "clean", name: "CLEAN", accelerator: "l" }, clean: { key: "clean", name: "CLEAN", accelerator: "l" }, chore: { key: "chore", name: "CHORE", accelerator: "c" }, b: { key: "build", name: "BUILD", accelerator: "b" }, bu: { key: "build", name: "BUILD", accelerator: "b" }, bui: { key: "build", name: "BUILD", accelerator: "b" }, buil: { key: "build", name: "BUILD", accelerator: "b" }, build: { key: "build", name: "BUILD", accelerator: "b" } };
+    return map[String(query || "").replace(/^#/, "")] || null;
+  };
+  let state = helpers.createTaskCardThemeExpansionState();
+  let result = helpers.taskCardThemeExpansionLiveKey(state, { ch: "l", currentValue: "", items, visibleKeys, resolve });
+  assert.equal(result.action, "arm");
+  assert.equal(result.inputValue, "CLEAN");
+  assert.equal(result.state.armed.targetKey, "clean");
+  result = helpers.taskCardThemeExpansionLiveKey(result.state, { ch: "e", currentValue: "CLEAN", items, visibleKeys, resolve });
+  assert.equal(result.action, "disarm");
+  state = helpers.createTaskCardThemeExpansionState();
+  result = helpers.taskCardThemeExpansionLiveKey(state, { ch: "c", currentValue: "", items, visibleKeys, resolve });
+  assert.equal(result.action, "arm");
+  assert.equal(result.inputValue, "CHORE");
+  result = helpers.taskCardThemeExpansionLiveKey(result.state, { ch: "l", currentValue: "CHORE", items, visibleKeys, resolve });
+  assert.equal(result.action, "redirect");
+  assert.equal(result.inputValue, "CLEAN");
+  assert.equal(result.state.armed.peelLiteral, "c");
+  const peeled = helpers.taskCardThemeExpansionPeel(result.state);
+  assert.equal(peeled.action, "peel");
+  assert.equal(peeled.inputValue, "c");
+  assert.equal(peeled.state.armed, null);
+  result = helpers.taskCardThemeExpansionLiveKey(peeled.state, { ch: "l", currentValue: "c", items, visibleKeys, resolve });
+  assert.equal(result.action, "arm");
+  assert.equal(result.inputValue, "CLEAN");
+  state = helpers.createTaskCardThemeExpansionState();
+  result = helpers.taskCardThemeExpansionLiveKey(state, { ch: "b", currentValue: "", items, visibleKeys, resolve });
+  result = helpers.taskCardThemeExpansionLiveKey(result.state, { ch: "u", currentValue: "BUILD", items, visibleKeys, resolve });
+  result = helpers.taskCardThemeExpansionLiveKey(result.state, { ch: "i", currentValue: "BUILD", items, visibleKeys, resolve });
+  result = helpers.taskCardThemeExpansionLiveKey(result.state, { ch: "l", currentValue: "BUILD", items, visibleKeys, resolve });
+  result = helpers.taskCardThemeExpansionLiveKey(result.state, { ch: "d", currentValue: "BUILD", items, visibleKeys, resolve });
+  assert.equal(result.action, "absorb");
+  assert.equal(result.state.armed.literal, "build");
+  const typo = helpers.taskCardThemeExpansionLiveKey(
+    helpers.taskCardThemeExpansionLiveKey(helpers.createTaskCardThemeExpansionState(), { ch: "l", currentValue: "", items, visibleKeys, resolve }).state,
+    { ch: "x", currentValue: "CLEAN", items, visibleKeys, resolve },
+  );
+  assert.equal(typo.action, "disarm");
+  assert.equal(typo.inputValue, "lx");
+  const hashed = helpers.taskCardThemeExpansionLiveKey(helpers.createTaskCardThemeExpansionState(), {
+    ch: "l", currentValue: "#", items, visibleKeys, resolve,
+  });
+  assert.equal(hashed.action, "arm");
+  const pasted = helpers.taskCardThemeExpansionOnInput(hashed.state, "clean");
+  assert.equal(pasted.action, "disarm");
+  assert.equal(pasted.state.armed, null);
+  const keep = helpers.taskCardThemeExpansionRevalidate(
+    helpers.taskCardThemeExpansionLiveKey(helpers.createTaskCardThemeExpansionState(), { ch: "l", currentValue: "", items, visibleKeys, resolve }).state,
+    resolve,
+    visibleKeys,
+  );
+  assert.equal(keep.action, "keep");
+  const dropped = helpers.taskCardThemeExpansionRevalidate(keep.state, () => null, visibleKeys);
+  assert.equal(dropped.action, "disarm");
+  assert.equal(dropped.inputValue, "l");
+});
+
+test("stage model sources the full catalog and gates New type on mintable names", () => {
+  const recent = [{ key: "write", name: "WRITE" }, { key: "build", name: "BUILD" }];
+  const queries = [];
+  const api = makeThemeApi({
+    catalog: recent,
+    recent,
+    historyRows(queryOptions) {
+      queries.push(String((queryOptions && queryOptions.query) || ""));
+      const q = String((queryOptions && queryOptions.query) || "").trim().toLowerCase();
+      return recent.filter((entry) => !q || String(entry.key).includes(q) || String(entry.name).toLowerCase().includes(q));
+    },
+    isVocabularyName: (name) => ["WRITE", "BUILD"].includes(String(name || "").toUpperCase()),
+  });
+  const projection = { mixed: false, targets: [{ available: true, inherited: noteSuggestion("WRITE", "job") }] };
+  const filtered = helpers.buildTaskCardThemeStageModel(projection, api, { query: "wri" });
+  assert.deepEqual(queries, [""]);
+  assert.ok(filtered.rows.some((row) => row.key === "build"));
+  assert.equal(filtered.rows.some((row) => row.kind === "new"), false);
+  const hashed = helpers.buildTaskCardThemeStageModel(projection, api, { query: "#snack" });
+  assert.equal(hashed.rows.some((row) => row.kind === "new"), false);
+  const open = makeThemeApi({ catalog: recent, recent });
+  const typed = helpers.buildTaskCardThemeStageModel(projection, open, { query: "#Brand New" });
+  assert.ok(typed.rows.some((row) => row.kind === "new" && row.key === "brand new"));
+});
+
+test("batch live-link consequence names relocate counts and all-match", () => {
+  assert.equal(helpers.taskCardTypeBatchConsequence([
+    { hasLiveLink: true, relocates: true },
+    { hasLiveLink: true, relocates: true },
+  ]), "2 live links relocate");
+  assert.equal(helpers.taskCardTypeBatchConsequence([
+    { hasLiveLink: true, relocates: true },
+    { hasLiveLink: false, relocates: false },
+  ]), "1 live link relocates");
+  assert.equal(helpers.taskCardTypeBatchConsequence([
+    { hasLiveLink: true, relocates: false },
+    { hasLiveLink: true, relocates: false },
+  ]), "all live links already match");
+  assert.equal(helpers.taskCardTypeBatchConsequence([
+    { hasLiveLink: true, relocates: false },
+    { hasLiveLink: false, relocates: false },
+  ]), "no live links · ledger unchanged");
+  assert.equal(helpers.taskCardTypeBatchConsequence([]), "no live links · ledger unchanged");
+});
+

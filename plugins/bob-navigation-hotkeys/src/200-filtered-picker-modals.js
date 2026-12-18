@@ -108,10 +108,13 @@ class FilteredPickerModal extends Modal {
         type: "text",
       },
     });
-    this.inputEl.addEventListener("input", () => {
+    this.inputEl.addEventListener("input", (event) => {
       try {
         if (typeof tieDisarm === "function") tieDisarm(this);
       } catch (_tieInputDisarmError) {}
+      if (typeof this.handlePickerInput === "function" && this.handlePickerInput(event) === true) {
+        return;
+      }
       this.selectedIndex = 0;
       this.renderResults();
     });

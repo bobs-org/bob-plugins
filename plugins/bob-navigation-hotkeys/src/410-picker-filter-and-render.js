@@ -194,6 +194,9 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       if (selected && selected.key) {
         this.taskCardThemeSelectedKey = selected.key;
       }
+      if (typeof this.syncTaskCardThemeStageResults === "function") {
+        this.syncTaskCardThemeStageResults();
+      }
     }
     if (this.stage === "cancel-reason") {
       const items = this.visibleItems || [];

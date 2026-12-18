@@ -43037,10 +43037,13 @@ class FilteredPickerModal extends Modal {
         type: "text",
       },
     });
-    this.inputEl.addEventListener("input", () => {
+    this.inputEl.addEventListener("input", (event) => {
       try {
         if (typeof tieDisarm === "function") tieDisarm(this);
       } catch (_tieInputDisarmError) {}
+      if (typeof this.handlePickerInput === "function" && this.handlePickerInput(event) === true) {
+        return;
+      }
       this.selectedIndex = 0;
       this.renderResults();
     });
@@ -82805,7 +82808,7 @@ function buildTaskCardThemeStageModel(projection, api, options = {}) {
     );
   }
   const exclusions = new Set();
-  const recent = taskCardThemeStageRecentRows(api, trimmedQuery, exclusions);
+  const recent = taskCardThemeStageRecentRows(api, "", exclusions);
   for (const entry of recent) {
     if (!entry || typeof entry.key !== "string" || !entry.key) {
       continue;
@@ -82826,9 +82829,14 @@ function buildTaskCardThemeStageModel(projection, api, options = {}) {
       }),
     );
   }
-  if (trimmedQuery) {
-    const validated = taskCardThemeValidateNewName(trimmedQuery, api);
-    if (validated.valid && remember(validated.key)) {
+  const newNameSource = trimmedQuery.replace(/^#/, "");
+  if (newNameSource) {
+    const validated = taskCardThemeValidateNewName(newNameSource, api);
+    if (
+      validated.valid &&
+      navigationPomodoroMintableName(api, validated.name) &&
+      remember(validated.key)
+    ) {
       rows.push(
         Object.freeze({
           kind: "new",
@@ -83004,6 +83012,446 @@ function taskCardThemeRevalidateEdit(edit, freshProjection) {
     return { ok: false, reason: "Task changed; reopen the card" };
   }
   return { ok: true, fresh, reason: null };
+}
+// ---- src/315a-task-card-theme-expansion.js ----
+// Pure Task Card Type-stage expansion helpers: identity ranker, shadow-literal
+// state machine, accelerator/query highlight composition, and batch live-link
+// consequence copy. Never writes, never spawns, never touches the DOM except
+// through the caller's element helpers in appendHighlightedWithAccelerator.
+
+function taskCardThemeStripLeadingHash(value) {
+  const text = String(value == null ? "" : value);
+  return text.startsWith("#") ? text.slice(1) : text;
+}
+
+function taskCardThemeEffectiveQuery(rawQuery) {
+  return taskCardThemeStripLeadingHash(String(rawQuery || "").trim()).toLowerCase();
+}
+
+function createTaskCardThemeExpansionState() {
+  return { armed: null, suppressedLiteral: null };
+}
+
+function taskCardThemeAccEntry(accMap, themeKey) {
+  if (!accMap || typeof accMap !== "object" || themeKey == null) {
+    return null;
+  }
+  const direct = accMap[themeKey];
+  if (direct && typeof direct === "object") {
+    return direct;
+  }
+  const normalized = taskCardThemeNormalizeKey(themeKey);
+  if (!normalized || normalized === String(themeKey)) {
+    return null;
+  }
+  const fallback = accMap[normalized];
+  return fallback && typeof fallback === "object" ? fallback : null;
+}
+
+function rankTaskCardThemeItems(items, rawQuery, options = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const trimmed = String(rawQuery == null ? "" : rawQuery).trim();
+  if (!trimmed) {
+    return list.slice();
+  }
+  const q = taskCardThemeEffectiveQuery(trimmed);
+  if (!q) {
+    return list.slice();
+  }
+  const accMap = options && typeof options.accMap === "object" && options.accMap
+    ? options.accMap
+    : {};
+  const ranked = [];
+  for (let index = 0; index < list.length; index += 1) {
+    const item = list[index];
+    if (!item) {
+      continue;
+    }
+    const themeKey = String(item.themeKey || "");
+    const key = taskCardThemeNormalizeKey(themeKey);
+    const slug = navigationPomodoroThemeSlug(item.themeName || item.title || "");
+    const acc = taskCardThemeAccEntry(accMap, themeKey) || taskCardThemeAccEntry(accMap, key);
+    let tier = -1;
+    if (item.themeKind === "new") {
+      // Mint rows stay last even when their key equals the typed query, so
+      // "bui" still ranks BUILD (prefix) above a New type named BUI.
+      tier = 5;
+    } else if (acc && acc.claimed === true && String(acc.accelerator || "") === q) {
+      tier = 0;
+    } else if (key === q || slug === q) {
+      tier = 1;
+    } else if ((key && key.startsWith(q)) || (slug && slug.startsWith(q))) {
+      tier = 2;
+    } else if (item.themeKind === "default") {
+      if ("default".startsWith(q) || "use default".startsWith(q)) {
+        tier = 3;
+      }
+    } else if ((key && key.includes(q)) || (slug && slug.includes(q))) {
+      tier = 4;
+    }
+    if (tier < 0) {
+      continue;
+    }
+    ranked.push({ item, tier, index });
+  }
+  ranked.sort((left, right) => left.tier - right.tier || left.index - right.index);
+  return ranked.map((entry) => entry.item);
+}
+
+function taskCardThemeLivePrintableKey(event, inputEl) {
+  if (!event || !inputEl) {
+    return null;
+  }
+  if (event.ctrlKey === true || event.metaKey === true || event.altKey === true) {
+    return null;
+  }
+  if (event.isComposing === true || event.keyCode === 229 || event.repeat === true) {
+    return null;
+  }
+  if (event.target !== inputEl) {
+    return null;
+  }
+  if (typeof event.key !== "string" || event.key.length !== 1) {
+    return null;
+  }
+  const value = String(inputEl.value || "");
+  const start = inputEl.selectionStart;
+  const end = inputEl.selectionEnd;
+  if (typeof start === "number" && typeof end === "number") {
+    if (start !== end || start !== value.length) {
+      return null;
+    }
+  }
+  return event.key;
+}
+
+function taskCardThemeVisibleKeySet(items) {
+  const keys = new Set();
+  if (!Array.isArray(items)) {
+    return keys;
+  }
+  for (const item of items) {
+    if (item && item.themeKey) {
+      keys.add(item.themeKey);
+    }
+  }
+  return keys;
+}
+
+function taskCardThemeArmedRecord(target, literal, peelLiteral) {
+  return {
+    targetKey: target.key,
+    targetName: target.name,
+    literal,
+    peelLiteral,
+    accelerator: target.accelerator || null,
+  };
+}
+
+function taskCardThemeExpansionLiveKey(state, params) {
+  const current = state && typeof state === "object"
+    ? { armed: state.armed || null, suppressedLiteral: state.suppressedLiteral == null ? null : state.suppressedLiteral }
+    : createTaskCardThemeExpansionState();
+  const ch = params && typeof params.ch === "string" ? params.ch : "";
+  const resolve = params && typeof params.resolve === "function" ? params.resolve : () => null;
+  const visibleKeys = params && params.visibleKeys instanceof Set
+    ? params.visibleKeys
+    : taskCardThemeVisibleKeySet(params && params.items);
+  if (!ch) {
+    return { state: current, action: "none", inputValue: null, target: null };
+  }
+  if (current.armed) {
+    const nextLiteral = String(current.armed.literal || "") + ch;
+    let target = null;
+    try {
+      target = resolve(nextLiteral);
+    } catch (_error) {
+      target = null;
+    }
+    if (target && target.key === current.armed.targetKey) {
+      current.armed = {
+        ...current.armed,
+        literal: nextLiteral,
+      };
+      return {
+        state: current,
+        action: "absorb",
+        inputValue: current.armed.targetName,
+        target,
+      };
+    }
+    if (target && visibleKeys.has(target.key)) {
+      current.armed = taskCardThemeArmedRecord(target, nextLiteral, current.armed.literal);
+      current.suppressedLiteral = null;
+      return { state: current, action: "redirect", inputValue: target.name, target };
+    }
+    current.armed = null;
+    current.suppressedLiteral = nextLiteral;
+    return { state: current, action: "disarm", inputValue: nextLiteral, target: null };
+  }
+  const currentValue = params && params.currentValue != null ? String(params.currentValue) : "";
+  const nextLiteral = currentValue + ch;
+  const cleanLiteral = taskCardThemeStripLeadingHash(nextLiteral);
+  if (current.suppressedLiteral !== null && current.suppressedLiteral !== nextLiteral) {
+    current.suppressedLiteral = null;
+  }
+  let target = null;
+  try {
+    target = resolve(cleanLiteral);
+  } catch (_error) {
+    target = null;
+  }
+  if (target && visibleKeys.has(target.key)) {
+    current.armed = taskCardThemeArmedRecord(
+      target,
+      cleanLiteral,
+      cleanLiteral.slice(0, Math.max(0, cleanLiteral.length - 1)),
+    );
+    current.suppressedLiteral = null;
+    return { state: current, action: "arm", inputValue: target.name, target };
+  }
+  return { state: current, action: "none", inputValue: null, target: null };
+}
+
+function taskCardThemeExpansionPeel(state) {
+  const current = state && typeof state === "object"
+    ? { armed: state.armed || null, suppressedLiteral: state.suppressedLiteral == null ? null : state.suppressedLiteral }
+    : createTaskCardThemeExpansionState();
+  if (!current.armed) {
+    return { state: current, action: "none", inputValue: null };
+  }
+  const peel = current.armed.peelLiteral == null ? "" : String(current.armed.peelLiteral);
+  current.armed = null;
+  current.suppressedLiteral = peel;
+  return { state: current, action: "peel", inputValue: peel };
+}
+
+function taskCardThemeExpansionOnInput(state, value) {
+  const current = state && typeof state === "object"
+    ? { armed: state.armed || null, suppressedLiteral: state.suppressedLiteral == null ? null : state.suppressedLiteral }
+    : createTaskCardThemeExpansionState();
+  const nextValue = value == null ? "" : String(value);
+  current.armed = null;
+  if (current.suppressedLiteral !== null && current.suppressedLiteral !== nextValue) {
+    current.suppressedLiteral = null;
+  }
+  return { state: current, action: "disarm", inputValue: nextValue };
+}
+
+function taskCardThemeExpansionRevalidate(state, resolve, visibleKeys) {
+  const current = state && typeof state === "object"
+    ? { armed: state.armed || null, suppressedLiteral: state.suppressedLiteral == null ? null : state.suppressedLiteral }
+    : createTaskCardThemeExpansionState();
+  if (!current.armed) {
+    return { state: current, action: "none", target: null };
+  }
+  const keys = visibleKeys instanceof Set ? visibleKeys : new Set();
+  let target = null;
+  try {
+    target = typeof resolve === "function" ? resolve(current.armed.literal) : null;
+  } catch (_error) {
+    target = null;
+  }
+  if (target && target.key === current.armed.targetKey && keys.has(target.key)) {
+    current.armed = {
+      ...current.armed,
+      targetName: target.name || current.armed.targetName,
+      accelerator: target.accelerator || current.armed.accelerator,
+    };
+    return { state: current, action: "keep", target };
+  }
+  const literal = current.armed.literal;
+  current.armed = null;
+  current.suppressedLiteral = literal;
+  return { state: current, action: "disarm", target: null, inputValue: literal };
+}
+
+function appendHighlightedWithAccelerator(el, text, query, acceleratorRange) {
+  if (!el) {
+    return;
+  }
+  const source = String(text == null ? "" : text);
+  if (!source) {
+    return;
+  }
+  const q = String(query == null ? "" : query);
+  const flags = [];
+  for (let index = 0; index < source.length; index += 1) {
+    flags.push({ hl: false, acc: false });
+  }
+  const accStart = acceleratorRange && Number.isInteger(acceleratorRange.start)
+    ? acceleratorRange.start
+    : -1;
+  const accEnd = acceleratorRange && Number.isInteger(acceleratorRange.end)
+    ? acceleratorRange.end
+    : -1;
+  if (accStart >= 0 && accEnd > accStart) {
+    for (let index = accStart; index < accEnd && index < flags.length; index += 1) {
+      flags[index].acc = true;
+    }
+  }
+  if (q) {
+    const lowerSource = source.toLowerCase();
+    const lowerQuery = q.toLowerCase();
+    if (lowerQuery) {
+      let matchIndex = lowerSource.indexOf(lowerQuery);
+      while (matchIndex !== -1) {
+        for (let offset = 0; offset < lowerQuery.length; offset += 1) {
+          const at = matchIndex + offset;
+          if (at < flags.length) {
+            flags[at].hl = true;
+          }
+        }
+        matchIndex = lowerSource.indexOf(lowerQuery, matchIndex + lowerQuery.length);
+      }
+    }
+  }
+  if (!flags.some((flag) => flag.hl || flag.acc)) {
+    el.appendText(source);
+    return;
+  }
+  let index = 0;
+  while (index < source.length) {
+    if (!flags[index].hl) {
+      const acc = flags[index].acc;
+      let end = index + 1;
+      while (end < source.length && !flags[end].hl && flags[end].acc === acc) {
+        end += 1;
+      }
+      const chunk = source.slice(index, end);
+      if (acc) {
+        el.createSpan({ cls: "bob-cnp-acc", text: chunk });
+      } else {
+        el.appendText(chunk);
+      }
+      index = end;
+      continue;
+    }
+    let end = index + 1;
+    while (end < source.length && flags[end].hl) {
+      end += 1;
+    }
+    const hlEl = el.createSpan({ cls: "bob-cnp-hl" });
+    let inner = index;
+    while (inner < end) {
+      const acc = flags[inner].acc;
+      let innerEnd = inner + 1;
+      while (innerEnd < end && flags[innerEnd].acc === acc) {
+        innerEnd += 1;
+      }
+      const chunk = source.slice(inner, innerEnd);
+      if (acc) {
+        hlEl.createSpan({ cls: "bob-cnp-acc", text: chunk });
+      } else {
+        hlEl.appendText(chunk);
+      }
+      inner = innerEnd;
+    }
+    index = end;
+  }
+}
+
+function taskCardTypeInspectLiveLink(edit, built, api, preview, resolveTargetPath) {
+  if (!edit || !built) {
+    return { hasLiveLink: false, relocates: false };
+  }
+  const newType = taskCardTypeNewTypeForEdit(edit);
+  let found = null;
+  try {
+    found = taskCardTypeFindLiveLink(
+      built.details,
+      edit.target && edit.target.identity,
+      preview && preview.snapshot && preview.snapshot.dailyPath,
+      resolveTargetPath,
+    );
+  } catch (_error) {
+    found = null;
+  }
+  if (!found || found.multiple === true) {
+    return { hasLiveLink: false, relocates: false };
+  }
+  if (!newType) {
+    return { hasLiveLink: true, relocates: false };
+  }
+  let relocation = null;
+  try {
+    relocation = api && typeof api.planRelocation === "function"
+      ? api.planRelocation({
+        entries: built.entries,
+        liveLink: found.entryIndex,
+        typeKey: newType.key,
+        typeName: newType.name,
+      })
+      : null;
+  } catch (_error) {
+    relocation = null;
+  }
+  if (!relocation || relocation.kind === "unchanged") {
+    return { hasLiveLink: true, relocates: false };
+  }
+  return { hasLiveLink: true, relocates: true };
+}
+
+function taskCardTypeBatchConsequence(inspections) {
+  const list = Array.isArray(inspections) ? inspections : [];
+  let relocate = 0;
+  let match = 0;
+  for (const item of list) {
+    if (!item || item.hasLiveLink !== true) {
+      continue;
+    }
+    if (item.relocates === true) {
+      relocate += 1;
+    } else {
+      match += 1;
+    }
+  }
+  if (relocate > 0) {
+    return relocate === 1 ? "1 live link relocates" : `${relocate} live links relocate`;
+  }
+  if (match > 0 && match === list.length) {
+    return "all live links already match";
+  }
+  return "no live links · ledger unchanged";
+}
+
+function taskCardThemeRowAriaLabel(item, accMap) {
+  if (!item) {
+    return "";
+  }
+  const name = item.themeKind === "default"
+    ? "Use default"
+    : String(item.themeName || item.title || item.themeKey || "");
+  const acc = taskCardThemeAccEntry(accMap, item.themeKey);
+  const shortcut = acc && acc.accelerator
+    ? `, shortcut ${String(acc.accelerator).toUpperCase()}`
+    : "";
+  const badge = {
+    today: "Today",
+    recent: "Recent",
+    new: "New type",
+    "inherited-unknown": "Not in catalog",
+  }[item.themeKind];
+  const extra = badge ? `, ${badge}` : "";
+  return `${name}${shortcut}${extra}`;
+}
+
+function taskCardThemeArmedFooterHints(targetName) {
+  const apply = targetName ? `Apply ${targetName}` : "Apply";
+  return [
+    { keys: ["↵"], label: apply },
+    { keys: ["⌫"], label: "Undo expansion" },
+    { keys: ["^D"], label: "Use default" },
+    { keys: ["esc"], label: "Close without writing" },
+  ];
+}
+
+function taskCardThemeDefaultFooterHints() {
+  return [
+    { keys: ["↵"], label: "Apply" },
+    { keys: ["^D"], label: "Use default" },
+    { keys: ["esc"], label: "Close without writing" },
+  ];
 }
 // ---- src/316-task-card-type-relocation.js ----
 // Pure Task Card type relocation helpers (D8). They never write.
@@ -87980,6 +88428,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (this.modalEl) {
       this.modalEl.removeClass("bob-task-card-modal");
       this.modalEl.removeClass("bob-task-card-wide");
+      this.modalEl.removeClass("bob-task-card-theme-stage");
+    }
+    if (this.containerEl && typeof this.containerEl.removeClass === "function") {
+      this.containerEl.removeClass("bob-task-card-theme-stage");
     }
     this.linkResolving = false;
     this.taskCardDispatching = false;
@@ -88281,56 +88733,6 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     return `type:${String(selection.key || selection.name || "").toLowerCase()}`;
   }
 
-  taskCardTypeConsequenceForSelection(selection) {
-    try {
-      const projection = this.taskCardThemeStageProjection;
-      const api = this.getTaskCardThemeApi();
-      if (!projection || !api) return "Checking live link…";
-      const plan = planTaskCardThemeEdits(projection, selection, api, { ledgerApi: this.getTaskCardLedgerApi() });
-      if (!plan.valid) return plan.error || "That type cannot be set on a task";
-      const edits = Array.isArray(plan.edits) ? plan.edits : [];
-      const actionable = edits.filter((edit) => edit && (edit.action === "set" || edit.action === "clear"));
-      if (actionable.length === 0) return "No type change · ledger unchanged";
-      const preview = this.taskCardTypeLedgerPreview;
-      if (!preview || preview.loading === true) return "Checking live link…";
-      if (!preview || typeof preview.content !== "string") return "no live link · ledger unchanged";
-      const built = taskCardTypeLedgerEntries(preview.content);
-      const first = actionable[0];
-      const newType = taskCardTypeNewTypeForEdit(first);
-      const found = taskCardTypeFindLiveLink(
-        built.details,
-        first.target && first.target.identity,
-        preview.snapshot && preview.snapshot.dailyPath,
-        taskCardTypeLinkTargetPathResolver(this.plugin),
-      );
-      if (!found || found.multiple === true) return "no live link · ledger unchanged";
-      if (!newType) {
-        const sourceName = built.entries[found.entryIndex] && built.entries[found.entryIndex].name;
-        return `already under ${sourceName || "ledger"}`;
-      }
-      let relocation = null;
-      try {
-        relocation = api.planRelocation({
-          entries: built.entries,
-          liveLink: found.entryIndex,
-          typeKey: newType.key,
-          typeName: newType.name,
-        });
-      } catch (_error) {
-        relocation = null;
-      }
-      const sourceName = built.entries[found.entryIndex] && built.entries[found.entryIndex].name;
-      return taskCardTypeConsequence(first, {
-        relocation,
-        hasLiveLink: true,
-        sourceEntryName: sourceName,
-        newType,
-      });
-    } catch (_error) {
-      return "no live link · ledger unchanged";
-    }
-  }
-
   taskCardTypeRefreshLedgerPreview() {
     const generation = this.taskCardThemeStageGeneration;
     this.taskCardTypeLedgerPreview = Object.freeze({ loading: true });
@@ -88396,10 +88798,13 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     const items = stage.rows.map(taskCardThemeStageItem);
     this.taskCardThemeStageRows = items;
     this.items = items;
-    const normalizedQuery = rawQuery.trim().toLowerCase();
-    return normalizedQuery
-      ? items.filter((item) => fuzzyMatchesText(item.searchText, normalizedQuery))
-      : items;
+    if (typeof this.visibleTaskCardThemeItems === "function") {
+      return this.visibleTaskCardThemeItems(items, rawQuery);
+    }
+    if (typeof this.rankedTaskCardThemeItems === "function") {
+      return this.rankedTaskCardThemeItems(items, rawQuery);
+    }
+    return items;
   }
 
   openTaskCardThemeStage() {
@@ -88481,6 +88886,9 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
 
   clearTaskCardThemeStage() {
     this.clearTaskCardThemeSubscription();
+    if (typeof this.clearTaskCardThemeStageChrome === "function") {
+      this.clearTaskCardThemeStageChrome();
+    }
     this.taskCardThemeStageGeneration = (this.taskCardThemeStageGeneration || 0) + 1;
     this.taskCardThemeCommitGeneration = (this.taskCardThemeCommitGeneration || 0) + 1;
     this.taskCardThemeCommitInFlight = false;
@@ -88510,7 +88918,13 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       return;
     }
     this.taskCardThemeStageProjection = projection;
+    if (typeof this.applyTaskCardThemeStageChrome === "function") {
+      this.applyTaskCardThemeStageChrome(true);
+    }
     const keepQuery = options.keepQuery === true;
+    if (!keepQuery) {
+      this.taskCardThemeExpansion = createTaskCardThemeExpansionState();
+    }
     const query = keepQuery
       ? (this.inputEl && typeof this.inputEl.value === "string" ? this.inputEl.value : this.taskCardThemeQuery || "")
       : "";
@@ -88518,6 +88932,11 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     const ledgerApi = this.getTaskCardLedgerApi();
     const stage = buildTaskCardThemeStageModel(projection, api, { query, ledgerApi });
     const items = stage.rows.map(taskCardThemeStageItem);
+    this.taskCardThemeStageRows = items;
+    this.items = items;
+    if (keepQuery && typeof this.revalidateTaskCardThemeExpansion === "function") {
+      this.revalidateTaskCardThemeExpansion();
+    }
     this.stage = "value";
     this.selectedPropertyItem = null;
     this.pendingTask = null;
@@ -88525,18 +88944,20 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     const selectedKey = activeItem && activeItem.key
       ? activeItem.key
       : this.taskCardThemeSelectedKey;
-    const visibleItems = query.trim()
-      ? items.filter((item) => fuzzyMatchesText(item.searchText, query.trim().toLowerCase()))
+    const visibleItems = typeof this.visibleTaskCardThemeItems === "function"
+      ? this.visibleTaskCardThemeItems(items, query)
       : items;
+    const armed = typeof this.taskCardThemeExpansionState === "function"
+      ? this.taskCardThemeExpansionState().armed
+      : null;
     let selectedIndex = 0;
-    if (selectedKey) {
+    if (keepQuery && !armed && selectedKey) {
       const found = visibleItems.findIndex((item) => item.key === selectedKey || item.themeKey === selectedKey);
       if (found >= 0) {
         selectedIndex = found;
       }
     }
     this.selectedIndex = selectedIndex;
-    this.taskCardThemeStageRows = items;
     const baseSubtitle = stage.mixed
       ? `${formatCountLabel(stage.targetCount, "task")} · Use default clears each task to its own default`
       : stage.defaultDetail
@@ -88551,11 +88972,7 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       placeholder: "Type a type name or filter",
       resultsLabel: "types",
       emptyText: "No matching types",
-      footerHints: [
-        { keys: ["↵"], label: "Apply" },
-        { keys: ["^D"], label: "Use default" },
-        { keys: ["esc"], label: "Close without writing" },
-      ],
+      footerHints: taskCardThemeDefaultFooterHints(),
       getSubtitle: () => {
         try {
           const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
@@ -88571,7 +88988,7 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
           return baseSubtitle;
         }
       },
-      filterItem: (item, nextQuery) => fuzzyMatchesText(item.searchText, nextQuery),
+      filterItem: () => true,
       renderItem: (item, rowEl, query) => this.renderTaskCardThemeStageItem(item, rowEl, query),
       openItem: (item) => this.commitTaskCardThemeStageItem(item),
     });
@@ -88582,54 +88999,6 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       }
     }
     this.taskCardTypeRefreshLedgerPreview();
-  }
-
-  renderTaskCardThemeStageItem(item, rowEl, query) {
-    if (!rowEl || typeof rowEl.createDiv !== "function") {
-      return;
-    }
-    rowEl.empty();
-    addElementClasses(rowEl, "bob-task-card-theme-option", `is-${item.themeKind}`);
-    const text = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-    const title = text.createDiv({ cls: "bob-cnp-row-title" });
-    if (item.themeKind === "default") {
-      title.textContent = "Use default";
-    } else {
-      let hue = null;
-      try {
-        hue = navigationPomodoroThemeHue(this.getTaskCardThemeApi(), item.themeKey, item.themeName);
-      } catch (_error) {
-        // Color is decorative; an unavailable hue stays grey.
-      }
-      const hueClass = hue ? `is-${hue}` : "is-muted";
-      const pill = title.createSpan({
-        cls: `bob-task-card-theme-option-pill ${hueClass}`,
-        attr: { "data-theme-hue": hue || "none" },
-      });
-      pill.createSpan({
-        cls: `bob-cnp-theme-swatch ${hueClass}`,
-        attr: { "aria-hidden": "true", title: hue ? `Type hue: ${hue}` : "No type color" },
-      });
-      const name = pill.createSpan({ cls: "bob-task-card-theme-option-name" });
-      appendHighlighted(name, item.title || item.themeName || item.themeKey, query);
-    }
-    const detail = item.themeKind === "default" ? item.detail
-      : item.themeKind === "new" ? "New type"
-        : item.themeKind === "inherited-unknown" ? "current default · not in catalog"
-          : item.inheritedDefault && item.inheritedFrom
-            ? item.inheritedFrom === "reading tasks" ? "default for reading tasks" : `inherited from ${item.inheritedFrom}`
-            : null;
-    if (detail) text.createDiv({ cls: "bob-cnp-row-path", text: detail });
-    const label = { today: "Today", recent: "Recent", new: "New", "inherited-unknown": "Not in catalog" }[item.themeKind];
-    if (label || item.inheritedDefault) {
-      const badges = rowEl.createDiv({ cls: "bob-cnp-row-badges" });
-      if (label) badges.createSpan({ cls: "bob-cnp-row-status", text: label });
-      if (item.inheritedDefault) badges.createSpan({
-        cls: "bob-cnp-row-status",
-        text: "Default",
-        attr: { title: "Inherited default; choosing it removes this task's override" },
-      });
-    }
   }
 
   async commitTaskCardThemeStageItem(item) {
@@ -89117,13 +89486,414 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     }
     return true;
   }
+}
+// ---- src/352a-picker-task-card-theme-expansion.js ----
+// Task Card Type-stage expansion controller: shadow-literal rewrite, identity
+// ranking, ARIA combobox, hue-tinted search chrome, and batch consequences.
+// Sibling of 352 so that fragment stays under the 1000-line cap.
+const TASK_CARD_THEME_LISTBOX_ID = "bob-task-card-theme-listbox";
+const TASK_CARD_THEME_PULSE_MS = 160;
+
+function setTaskCardThemeStageClass(picker, active) {
+  const elements = picker
+    ? [...new Set([picker.containerEl, picker.modalEl].filter(Boolean))]
+    : [];
+  for (const element of elements) {
+    try {
+      if (active && typeof element.addClass === "function") {
+        element.addClass("bob-task-card-theme-stage");
+      } else if (!active && typeof element.removeClass === "function") {
+        element.removeClass("bob-task-card-theme-stage");
+      } else if (element.classList) {
+        if (active) element.classList.add("bob-task-card-theme-stage");
+        else element.classList.remove("bob-task-card-theme-stage");
+      }
+    } catch (_error) {
+      // Visibility is best-effort for older modal hosts.
+    }
+  }
+}
+
+class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModal {
+  taskCardThemeExpansionState() {
+    if (!this.taskCardThemeExpansion || typeof this.taskCardThemeExpansion !== "object") {
+      this.taskCardThemeExpansion = createTaskCardThemeExpansionState();
+    }
+    return this.taskCardThemeExpansion;
+  }
+
+  getTaskCardThemeAccMap() {
+    try {
+      const api = this.getTaskCardThemeApi();
+      if (api && typeof api.typeAccelerators === "function") {
+        const map = api.typeAccelerators();
+        return map && typeof map === "object" ? map : {};
+      }
+    } catch (_error) {
+      // Older ledger-tools builds omit typeAccelerators.
+    }
+    return {};
+  }
+
+  resolveTaskCardThemeExpansion(query) {
+    try {
+      const api = this.getTaskCardThemeApi();
+      if (api && typeof api.resolveTypeExpansion === "function") {
+        return api.resolveTypeExpansion(query);
+      }
+    } catch (_error) {
+      // Expansion is additive; missing helpers fall back to ranked filtering.
+    }
+    return null;
+  }
+
+  rankedTaskCardThemeItems(items, query) {
+    return rankTaskCardThemeItems(items, query, { accMap: this.getTaskCardThemeAccMap() });
+  }
+
+  visibleTaskCardThemeItems(items, query) {
+    const ranked = this.rankedTaskCardThemeItems(items, query);
+    const armed = this.taskCardThemeExpansionState().armed;
+    if (armed && armed.targetKey) {
+      const confirmed = ranked.filter((item) => item && item.themeKey === armed.targetKey);
+      if (confirmed.length > 0) {
+        return confirmed.slice(0, 1);
+      }
+    }
+    return ranked;
+  }
+
+  setTaskCardThemeInputValue(value) {
+    if (!this.inputEl) {
+      return;
+    }
+    const text = value == null ? "" : String(value);
+    this.inputEl.value = text;
+    try {
+      this.inputEl.selectionStart = text.length;
+      this.inputEl.selectionEnd = text.length;
+    } catch (_error) {
+      // Caret restore is best-effort on host inputs.
+    }
+    this.taskCardThemeQuery = text;
+  }
+
+  applyTaskCardThemeStageChrome(active) {
+    setTaskCardThemeStageClass(this, active === true);
+    if (active !== true) {
+      this.clearTaskCardThemeArmedChrome();
+      this.clearTaskCardThemeCombobox();
+    }
+  }
+
+  clearTaskCardThemeStageChrome() {
+    this.applyTaskCardThemeStageChrome(false);
+    this.taskCardThemeExpansion = createTaskCardThemeExpansionState();
+    if (this.taskCardThemePulseTimer) {
+      try {
+        window.clearTimeout(this.taskCardThemePulseTimer);
+      } catch (_error) {
+        // Timer cleanup is best-effort.
+      }
+      this.taskCardThemePulseTimer = null;
+    }
+  }
+
+  clearTaskCardThemeCombobox() {
+    if (this.inputEl) {
+      try {
+        this.inputEl.removeAttribute("role");
+        this.inputEl.removeAttribute("aria-expanded");
+        this.inputEl.removeAttribute("aria-controls");
+        this.inputEl.removeAttribute("aria-activedescendant");
+      } catch (_error) {
+        // Attribute cleanup is best-effort.
+      }
+    }
+    if (this.resultsEl) {
+      try {
+        this.resultsEl.removeAttribute("id");
+      } catch (_error) {
+        // Attribute cleanup is best-effort.
+      }
+    }
+  }
+
+  clearTaskCardThemeArmedChrome() {
+    const searchEl = this.searchEl;
+    if (searchEl) {
+      try {
+        if (typeof searchEl.removeClass === "function") searchEl.removeClass("is-type-expanded");
+        else if (searchEl.classList) searchEl.classList.remove("is-type-expanded");
+        searchEl.removeAttribute("data-type-hue");
+        if (typeof searchEl.removeClass === "function") searchEl.removeClass("is-type-pulse");
+        else if (searchEl.classList) searchEl.classList.remove("is-type-pulse");
+      } catch (_error) {
+        // Chrome cleanup is best-effort.
+      }
+    }
+    if (this.taskCardThemePeelBadgeEl && this.taskCardThemePeelBadgeEl.parent) {
+      try {
+        const parent = this.taskCardThemePeelBadgeEl.parent;
+        parent.children = parent.children.filter((child) => child !== this.taskCardThemePeelBadgeEl);
+        this.taskCardThemePeelBadgeEl.parent = null;
+      } catch (_error) {
+        // Badge detach is best-effort.
+      }
+    } else if (this.taskCardThemePeelBadgeEl && this.taskCardThemePeelBadgeEl.parentNode) {
+      try {
+        this.taskCardThemePeelBadgeEl.parentNode.removeChild(this.taskCardThemePeelBadgeEl);
+      } catch (_error) {
+        // Badge detach is best-effort.
+      }
+    }
+    this.taskCardThemePeelBadgeEl = null;
+  }
+
+  pulseTaskCardThemeArmedChrome() {
+    const searchEl = this.searchEl;
+    if (!searchEl) {
+      return;
+    }
+    try {
+      if (typeof searchEl.addClass === "function") searchEl.addClass("is-type-pulse");
+      else if (searchEl.classList) searchEl.classList.add("is-type-pulse");
+    } catch (_error) {
+      return;
+    }
+    if (this.taskCardThemePulseTimer) {
+      try {
+        window.clearTimeout(this.taskCardThemePulseTimer);
+      } catch (_error) {
+        // Replace the outstanding pulse timer.
+      }
+    }
+    this.taskCardThemePulseTimer = window.setTimeout(() => {
+      this.taskCardThemePulseTimer = null;
+      try {
+        if (typeof searchEl.removeClass === "function") searchEl.removeClass("is-type-pulse");
+        else if (searchEl.classList) searchEl.classList.remove("is-type-pulse");
+      } catch (_error) {
+        // Pulse removal is best-effort.
+      }
+    }, TASK_CARD_THEME_PULSE_MS);
+  }
+
+  syncTaskCardThemeArmedChrome() {
+    const armed = this.taskCardThemeExpansionState().armed;
+    const searchEl = this.searchEl;
+    if (!searchEl) {
+      return;
+    }
+    if (!armed) {
+      this.clearTaskCardThemeArmedChrome();
+      return;
+    }
+    let hue = null;
+    try {
+      hue = navigationPomodoroThemeHue(this.getTaskCardThemeApi(), armed.targetKey, armed.targetName);
+    } catch (_error) {
+      hue = null;
+    }
+    try {
+      if (typeof searchEl.addClass === "function") searchEl.addClass("is-type-expanded");
+      else if (searchEl.classList) searchEl.classList.add("is-type-expanded");
+      searchEl.setAttribute("data-type-hue", hue || "none");
+    } catch (_error) {
+      // Hue tint is decorative.
+    }
+    const badgeText = `${armed.literal} → ⌫`;
+    if (!this.taskCardThemePeelBadgeEl && typeof searchEl.createSpan === "function") {
+      this.taskCardThemePeelBadgeEl = searchEl.createSpan({
+        cls: "bob-task-card-type-peel-badge",
+        attr: { "aria-hidden": "true" },
+      });
+    }
+    if (this.taskCardThemePeelBadgeEl) {
+      this.taskCardThemePeelBadgeEl.textContent = badgeText;
+      try {
+        this.taskCardThemePeelBadgeEl.setAttribute("aria-hidden", "true");
+      } catch (_error) {
+        // Badge is decorative.
+      }
+    }
+  }
+
+  syncTaskCardThemeFooter() {
+    const armed = this.taskCardThemeExpansionState().armed;
+    this.footerHints = armed
+      ? taskCardThemeArmedFooterHints(armed.targetName)
+      : taskCardThemeDefaultFooterHints();
+    if (typeof this.renderFooter === "function") {
+      this.renderFooter();
+    }
+  }
+
+  syncTaskCardThemeStageResults() {
+    const input = this.inputEl;
+    const results = this.resultsEl;
+    if (!input || !results) {
+      return;
+    }
+    try {
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-controls", TASK_CARD_THEME_LISTBOX_ID);
+      results.setAttribute("id", TASK_CARD_THEME_LISTBOX_ID);
+      results.id = TASK_CARD_THEME_LISTBOX_ID;
+    } catch (_error) {
+      // Combobox attributes are best-effort.
+    }
+    const accMap = this.getTaskCardThemeAccMap();
+    const rows = Array.isArray(results.children) ? results.children : [];
+    const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
+    for (let index = 0; index < visible.length; index += 1) {
+      const rowEl = rows[index];
+      if (!rowEl) {
+        continue;
+      }
+      const optionId = `bob-task-card-theme-opt-${index}`;
+      try {
+        rowEl.id = optionId;
+        rowEl.setAttribute("id", optionId);
+        const label = taskCardThemeRowAriaLabel(visible[index], accMap);
+        if (label) {
+          rowEl.setAttribute("aria-label", label);
+        }
+      } catch (_error) {
+        // Option attributes are best-effort.
+      }
+    }
+    try {
+      if (visible.length > 0 && this.selectedIndex >= 0 && this.selectedIndex < visible.length) {
+        input.setAttribute("aria-activedescendant", `bob-task-card-theme-opt-${this.selectedIndex}`);
+      } else {
+        input.removeAttribute("aria-activedescendant");
+      }
+    } catch (_error) {
+      // Active descendant is best-effort.
+    }
+    this.syncTaskCardThemeArmedChrome();
+    this.syncTaskCardThemeFooter();
+  }
+
+  revalidateTaskCardThemeExpansion() {
+    const items = Array.isArray(this.taskCardThemeStageRows) ? this.taskCardThemeStageRows : [];
+    const result = taskCardThemeExpansionRevalidate(
+      this.taskCardThemeExpansionState(),
+      (query) => this.resolveTaskCardThemeExpansion(query),
+      taskCardThemeVisibleKeySet(items),
+    );
+    this.taskCardThemeExpansion = result.state;
+    if (result.action === "keep" && result.target) {
+      this.setTaskCardThemeInputValue(result.state.armed.targetName);
+      return;
+    }
+    if (result.action === "disarm") {
+      this.setTaskCardThemeInputValue(result.inputValue == null ? "" : result.inputValue);
+      this.clearTaskCardThemeArmedChrome();
+    }
+  }
+
+  refreshTaskCardThemeExpansionView() {
+    if (typeof this.renderResults === "function") {
+      this.renderResults();
+    }
+    this.syncTaskCardThemeStageResults();
+    if (typeof this.updateSubtitle === "function") {
+      this.updateSubtitle();
+    }
+  }
+
+  commitTaskCardThemeEnter() {
+    if (this.opening || this.taskCardThemeCommitInFlight) {
+      return true;
+    }
+    if (typeof this.openSelectedItem === "function") {
+      this.openSelectedItem();
+    }
+    return true;
+  }
+
+  handlePickerInput(event) {
+    if (!(this.stage === "value" && this.taskCardThemeStageRows)) {
+      return false;
+    }
+    const value = this.inputEl && typeof this.inputEl.value === "string" ? this.inputEl.value : "";
+    const result = taskCardThemeExpansionOnInput(this.taskCardThemeExpansionState(), value);
+    this.taskCardThemeExpansion = result.state;
+    this.taskCardThemeQuery = value;
+    this.selectedIndex = 0;
+    this.clearTaskCardThemeArmedChrome();
+    if (typeof this.renderResults === "function") {
+      this.renderResults();
+    }
+    this.syncTaskCardThemeStageResults();
+    return true;
+  }
 
   handleTaskCardThemeKeydown(event) {
     if (!event) {
       return false;
     }
-    if (event.isComposing === true || event.keyCode === 229) {
-      return this.stage === "value" && this.taskCardThemeStageRows && event.key === "Enter";
+    const composing = event.isComposing === true || event.keyCode === 229;
+    if (composing) {
+      const consume = event.key === "Enter" || isCtrlKey(event, "d");
+      if (consume) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return consume;
+    }
+    if (this.stage === "value" && this.taskCardThemeStageRows) {
+      const ch = taskCardThemeLivePrintableKey(event, this.inputEl);
+      if (ch !== null) {
+        const items = Array.isArray(this.taskCardThemeStageRows) ? this.taskCardThemeStageRows : [];
+        const currentValue = this.inputEl && typeof this.inputEl.value === "string" ? this.inputEl.value : "";
+        const result = taskCardThemeExpansionLiveKey(this.taskCardThemeExpansionState(), {
+          ch,
+          currentValue,
+          items,
+          visibleKeys: taskCardThemeVisibleKeySet(items),
+          resolve: (query) => this.resolveTaskCardThemeExpansion(query),
+        });
+        this.taskCardThemeExpansion = result.state;
+        if (result.action !== "none") {
+          event.preventDefault();
+          event.stopPropagation();
+          this.setTaskCardThemeInputValue(result.inputValue == null ? "" : result.inputValue);
+          this.selectedIndex = 0;
+          if (result.action === "arm" || result.action === "redirect") {
+            this.syncTaskCardThemeArmedChrome();
+            this.pulseTaskCardThemeArmedChrome();
+          } else if (result.action === "absorb") {
+            this.syncTaskCardThemeArmedChrome();
+          } else {
+            this.clearTaskCardThemeArmedChrome();
+          }
+          this.refreshTaskCardThemeExpansionView();
+          return true;
+        }
+      }
+      if (event.key === "Backspace" && this.taskCardThemeExpansionState().armed) {
+        event.preventDefault();
+        event.stopPropagation();
+        const peeled = taskCardThemeExpansionPeel(this.taskCardThemeExpansionState());
+        this.taskCardThemeExpansion = peeled.state;
+        this.setTaskCardThemeInputValue(peeled.inputValue == null ? "" : peeled.inputValue);
+        this.selectedIndex = 0;
+        this.clearTaskCardThemeArmedChrome();
+        this.refreshTaskCardThemeExpansionView();
+        return true;
+      }
+      if (event.key === "Enter" && event.altKey !== true && event.shiftKey !== true) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat === true) {
+          return true;
+        }
+        return this.commitTaskCardThemeEnter();
+      }
     }
     if (this.stage === "value" && this.taskCardThemeStageRows && isCtrlKey(event, "d")) {
       event.preventDefault();
@@ -89144,11 +89914,137 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       return true;
     }
     if (this.stage === "value" && this.taskCardThemeStageRows && event.key === "Escape") {
-      // Cancellation writes nothing and clears the stage subscription.
       this.clearTaskCardThemeStage();
       return false;
     }
     return false;
+  }
+
+  taskCardTypeConsequenceForSelection(selection) {
+    try {
+      const projection = this.taskCardThemeStageProjection;
+      const api = this.getTaskCardThemeApi();
+      if (!projection || !api) return "Checking live link…";
+      const plan = planTaskCardThemeEdits(projection, selection, api, { ledgerApi: this.getTaskCardLedgerApi() });
+      if (!plan.valid) return plan.error || "That type cannot be set on a task";
+      const edits = Array.isArray(plan.edits) ? plan.edits : [];
+      const actionable = edits.filter((edit) => edit && (edit.action === "set" || edit.action === "clear"));
+      if (actionable.length === 0) return "No type change · ledger unchanged";
+      const preview = this.taskCardTypeLedgerPreview;
+      if (!preview || preview.loading === true) return "Checking live link…";
+      if (!preview || typeof preview.content !== "string") return "no live link · ledger unchanged";
+      const built = taskCardTypeLedgerEntries(preview.content);
+      if (actionable.length > 1) {
+        const inspections = actionable.map((edit) => taskCardTypeInspectLiveLink(
+          edit,
+          built,
+          api,
+          preview,
+          taskCardTypeLinkTargetPathResolver(this.plugin),
+        ));
+        return taskCardTypeBatchConsequence(inspections);
+      }
+      const first = actionable[0];
+      const newType = taskCardTypeNewTypeForEdit(first);
+      const found = taskCardTypeFindLiveLink(
+        built.details,
+        first.target && first.target.identity,
+        preview.snapshot && preview.snapshot.dailyPath,
+        taskCardTypeLinkTargetPathResolver(this.plugin),
+      );
+      if (!found || found.multiple === true) return "no live link · ledger unchanged";
+      if (!newType) {
+        const sourceName = built.entries[found.entryIndex] && built.entries[found.entryIndex].name;
+        return `already under ${sourceName || "ledger"}`;
+      }
+      let relocation = null;
+      try {
+        relocation = api.planRelocation({
+          entries: built.entries,
+          liveLink: found.entryIndex,
+          typeKey: newType.key,
+          typeName: newType.name,
+        });
+      } catch (_error) {
+        relocation = null;
+      }
+      const sourceName = built.entries[found.entryIndex] && built.entries[found.entryIndex].name;
+      return taskCardTypeConsequence(first, {
+        relocation,
+        hasLiveLink: true,
+        sourceEntryName: sourceName,
+        newType,
+      });
+    } catch (_error) {
+      return "no live link · ledger unchanged";
+    }
+  }
+
+  renderTaskCardThemeStageItem(item, rowEl, query) {
+    if (!rowEl || typeof rowEl.createDiv !== "function") {
+      return;
+    }
+    rowEl.empty();
+    addElementClasses(rowEl, "bob-task-card-theme-option", `is-${item.themeKind}`);
+    const text = rowEl.createDiv({ cls: "bob-cnp-row-text" });
+    const title = text.createDiv({ cls: "bob-cnp-row-title" });
+    const accMap = this.getTaskCardThemeAccMap();
+    if (item.themeKind === "default") {
+      title.textContent = "Use default";
+    } else {
+      let hue = null;
+      try {
+        hue = navigationPomodoroThemeHue(this.getTaskCardThemeApi(), item.themeKey, item.themeName);
+      } catch (_error) {
+        // Color is decorative; an unavailable hue stays grey.
+      }
+      const hueClass = hue ? `is-${hue}` : "is-muted";
+      const pill = title.createSpan({
+        cls: `bob-task-card-theme-option-pill ${hueClass}`,
+        attr: { "data-theme-hue": hue || "none" },
+      });
+      pill.createSpan({
+        cls: `bob-cnp-theme-swatch ${hueClass}`,
+        attr: { "aria-hidden": "true", title: hue ? `Type hue: ${hue}` : "No type color" },
+      });
+      const name = pill.createSpan({ cls: "bob-task-card-theme-option-name" });
+      let acceleratorRange = null;
+      const configured = item.themeKind === "today" || item.themeKind === "recent";
+      const acc = configured ? taskCardThemeAccEntry(accMap, item.themeKey) : null;
+      if (acc && acc.accelerator && Object.keys(accMap).length > 0) {
+        try {
+          const api = this.getTaskCardThemeApi();
+          if (api && typeof api.acceleratorRange === "function") {
+            acceleratorRange = api.acceleratorRange(item.title || item.themeName || item.themeKey, acc.accelerator);
+          }
+        } catch (_error) {
+          acceleratorRange = null;
+        }
+      }
+      appendHighlightedWithAccelerator(
+        name,
+        item.title || item.themeName || item.themeKey,
+        query,
+        acceleratorRange,
+      );
+    }
+    const detail = item.themeKind === "default" ? item.detail
+      : item.themeKind === "new" ? "New type"
+        : item.themeKind === "inherited-unknown" ? "current default · not in catalog"
+          : item.inheritedDefault && item.inheritedFrom
+            ? item.inheritedFrom === "reading tasks" ? "default for reading tasks" : `inherited from ${item.inheritedFrom}`
+            : null;
+    if (detail) text.createDiv({ cls: "bob-cnp-row-path", text: detail });
+    const label = { today: "Today", recent: "Recent", new: "New", "inherited-unknown": "Not in catalog" }[item.themeKind];
+    if (label || item.inheritedDefault) {
+      const badges = rowEl.createDiv({ cls: "bob-cnp-row-badges" });
+      if (label) badges.createSpan({ cls: "bob-cnp-row-status", text: label });
+      if (item.inheritedDefault) badges.createSpan({
+        cls: "bob-cnp-row-status",
+        text: "Default",
+        attr: { title: "Inherited default; choosing it removes this task's override" },
+      });
+    }
   }
 }
 // ---- src/353-picker-task-card-tags-commit.js ----
@@ -96715,6 +97611,9 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       const selected = this.visibleItems && this.visibleItems[this.selectedIndex];
       if (selected && selected.key) {
         this.taskCardThemeSelectedKey = selected.key;
+      }
+      if (typeof this.syncTaskCardThemeStageResults === "function") {
+        this.syncTaskCardThemeStageResults();
       }
     }
     if (this.stage === "cancel-reason") {
@@ -109723,6 +110622,7 @@ function installBulletPropertyPickerMixins(pluginClass, mixins) {
 installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardMixin,
   BulletPropertyPickerTaskCardThemeStageMixin,
+  BulletPropertyPickerTaskCardThemeExpansionMixin,
   BulletPropertyPickerTaskCardTagsCommitMixin,
   BulletPropertyPickerTaskCardTagsStageMixin,
   BulletPropertyPickerTaskCardDelegateStageMixin,
@@ -176901,6 +177801,35 @@ try {
       taskCardDelegatePlanTagEdit,
       runTaskCardDelegatePreview,
       BulletPropertyPickerTaskCardDelegateStageMixin,
+    });
+  }
+} catch (_error) {}
+// ---- src/761-task-card-theme-expansion-exports.js ----
+// Task Card Type-stage expansion exports for unit and stage-UI tests.
+// Sibling fragment so src/700-exports.js stays under the 1000-line cap.
+try {
+  if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      taskCardThemeStripLeadingHash,
+      taskCardThemeEffectiveQuery,
+      createTaskCardThemeExpansionState,
+      taskCardThemeAccEntry,
+      rankTaskCardThemeItems,
+      taskCardThemeLivePrintableKey,
+      taskCardThemeVisibleKeySet,
+      taskCardThemeArmedRecord,
+      taskCardThemeExpansionLiveKey,
+      taskCardThemeExpansionPeel,
+      taskCardThemeExpansionOnInput,
+      taskCardThemeExpansionRevalidate,
+      appendHighlightedWithAccelerator,
+      taskCardTypeInspectLiveLink,
+      taskCardTypeBatchConsequence,
+      taskCardThemeRowAriaLabel,
+      taskCardThemeArmedFooterHints,
+      taskCardThemeDefaultFooterHints,
+      setTaskCardThemeStageClass,
+      BulletPropertyPickerTaskCardThemeExpansionMixin,
     });
   }
 } catch (_error) {}

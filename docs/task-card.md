@@ -67,7 +67,7 @@ consequence copy.
 | `⇧L` | Open Linked from (task relations); in its filter, `~` flips direction. |
 | `⌃B` / `⌃⇧B` / `⌃L` / `⌃⇧L` | In any of the four relationship stages, set the highlighted pair's tie: wait on it, make it wait, plain link out, or plain link in. Chords are desired-state commands through `applyTieChange`; a second press never flips the state back. Ctrl only, never Meta; repeat and IME events are ignored. |
 | `f` | Open Review every (Refresh). |
-| `t` | Open Type; `Enter` on the Type row opens the same stage. The stage offers Use default first with its inherited reason (`Use default · BUILD from dev`, `Use default · CHORE default type`), then Today, Recent, and a validated typed new name. Any type is choosable, including PLAN and other exempt types. Type rows use Bob's reported hue in a tinted pill with a swatch; uncolored types (exempt or unconfigured), such as PLAN, are grey. The inherited type's row is marked Default. A consequence line under the selected row states the live-link outcome before Enter (`link moves FIX → BUILD`, `running FIX becomes BUILD`, `FIX placeholder becomes BUILD`, `new BUILD Pomodoro below FIX`, `no live link · ledger unchanged`, or `already under BUILD`). |
+| `t` | Open Type; `Enter` on the Type row opens the same stage. Live typing expands claimed accelerators (`c` → CHORE, `l` → CLEAN) and unique configured-type prefixes, rewriting the filter to the canonical name with a one-key Backspace peel. `#l` is the same as `l`. Underlined pill letters mark shortcuts. Use default stays first on an empty filter (`Use default · BUILD from dev`, `Use default · CHORE default type`), then Today, Recent, and a validated New type when the vault has no configured `types:` vocabulary. Configured vaults never offer an unconfigured New type. Any configured type is choosable, including PLAN and other exempt types. Type rows use Bob's reported hue in a tinted pill with a swatch; uncolored types (exempt or unconfigured), such as PLAN, are grey. The inherited type's row is marked Default. Paste and mid-caret edits rank literally without expanding. A consequence line under the selected row states the live-link outcome before Enter (`link moves FIX → BUILD`, `running FIX becomes BUILD`, `FIX placeholder becomes BUILD`, `new BUILD Pomodoro below FIX`, `no live link · ledger unchanged`, `already under BUILD`, or, for a counted/Task Link batch, `2 live links relocate` / `all live links already match`). Enter, Ctrl+Enter, and Cmd+Enter commit; typing never writes. `q` types in the Type filter; Escape and `Ctrl+[` close without writing. |
 | `g` | Open Tags; `Enter` on the Tags row opens the same stage. The stage toggles the `%o:` catalog on the card's tasks with one `Enter` commit. See Tags. |
 | `d` | When `agent_card.delegate: true` is set in `~/.config/bob/config.yml`, open Delegate for one open task without a bound agent (`[[agents/…]]`), preview its destination via desktop `sase bob preview`, and apply **Do** (`#agent`, `1`), **Plan** (`#agent_plan`, `2`), or **Research** (`#agent_research`, `3`). Off by default (the row is omitted and `d` stays unbound). See Delegate. |
 | `z` | Open the Snooze Card for the card's task, or for every target of a counted or Task Link batch. Ineligible targets are skipped. Schedule stays the default selected row. |
@@ -132,21 +132,23 @@ A type edit writes the `[type:: ...]` field through the Ledger Tools setters
 with guarded identity and a revalidated default, then relocates the task's
 live Task Link (D8, `running_retype = absorb`) as a checked ledger step that
 reuses the Pomodoro bullet-move subtree primitive and the existing
-placeholder-cleanup rule. Selecting Use default always clears (including
-invalid, duplicate, and none defaults), selecting the inherited type also
-clears, and any single type — including PLAN and other exempt types — is
-choosable with catalog spelling. On a task with no override, choosing its
-inherited type writes nothing; the notice names the type and its declaring area
-or project note, for example, `WRITE is already inherited from area note job;
-nothing was written`. Closed tasks keep their history. No status, ID, route,
-freshness, stamp, schedule, Work Log, or review-walk change is caused by a
-type edit; the edit never advances the walk and never stamps freshness. A
-backlog task without a live link gains none, so no new Today membership is
-created. Types are never capped, so adding a type does not block the field or
-link update. A partial ledger failure after a durable field write shows
+placeholder-cleanup rule. Live filter expansion is a preview: the vault and
+editor stay unchanged until Enter (or Ctrl+D to Use default). Selecting Use
+default always clears (including invalid, duplicate, and none defaults),
+selecting the inherited type also clears, and any single configured type —
+including PLAN and other exempt types — is choosable with catalog spelling.
+On a task with no override, choosing its inherited type writes nothing; the
+notice names the type and its declaring area or project note, for example,
+`WRITE is already inherited from area note job; nothing was written`. Closed
+tasks keep their history. No status, ID, route, freshness, stamp, schedule,
+Work Log, or review-walk change is caused by a type edit; the edit never
+advances the walk and never stamps freshness. A backlog task without a live
+link gains none, so no new Today membership is created. Types are never
+capped, so adding a type does not block the field or link update. A partial
+ledger failure after a durable field write shows
 `Type BUILD set · link not moved — Ctrl+Shift+M to move it` and leaves the
 `type_mismatch` lint and ledger mark to show the drift.
-`Back`, `Escape`, and `Ctrl+[` write nothing.
+`Back`, `Escape`, and `Ctrl+[` write nothing. `q` types in the Type filter.
 
 Choosing the same priority level again is deliberate: selecting `2`
 on a P2 task resets its roll streak. Unbound letters, `/`, and

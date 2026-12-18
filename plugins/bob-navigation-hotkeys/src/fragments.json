@@ -159,6 +159,7 @@
   "313-task-card-theme-projection.js",
   "314-task-card-key-model.js",
   "315-task-card-theme-stage.js",
+  "315a-task-card-theme-expansion.js",
   "316-task-card-type-relocation.js",
   "317-task-card-tags-stage.js",
   "318-task-card-tags-stage-model.js",
@@ -170,6 +171,7 @@
   "350-picker-task-card.js",
   "351-picker-task-card-theme-context.js",
   "352-picker-task-card-theme-stage.js",
+  "352a-picker-task-card-theme-expansion.js",
   "353-picker-task-card-tags-commit.js",
   "354-picker-task-card-tags-stage.js",
   "355-picker-task-card-delegate-stage.js",
@@ -403,5 +405,6 @@
   "757-task-line-tags-exports.js",
   "758-task-card-chain-exports.js",
   "759-task-card-repeat-exports.js",
-  "760-task-card-delegate-exports.js"
+  "760-task-card-delegate-exports.js",
+  "761-task-card-theme-expansion-exports.js"
 ]

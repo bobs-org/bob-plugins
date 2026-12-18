@@ -20,6 +20,7 @@ function installBulletPropertyPickerMixins(pluginClass, mixins) {
 installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardMixin,
   BulletPropertyPickerTaskCardThemeStageMixin,
+  BulletPropertyPickerTaskCardThemeExpansionMixin,
   BulletPropertyPickerTaskCardTagsCommitMixin,
   BulletPropertyPickerTaskCardTagsStageMixin,
   BulletPropertyPickerTaskCardDelegateStageMixin,

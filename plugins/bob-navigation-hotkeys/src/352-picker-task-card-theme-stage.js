@@ -102,56 +102,6 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     return `type:${String(selection.key || selection.name || "").toLowerCase()}`;
   }
 
-  taskCardTypeConsequenceForSelection(selection) {
-    try {
-      const projection = this.taskCardThemeStageProjection;
-      const api = this.getTaskCardThemeApi();
-      if (!projection || !api) return "Checking live link…";
-      const plan = planTaskCardThemeEdits(projection, selection, api, { ledgerApi: this.getTaskCardLedgerApi() });
-      if (!plan.valid) return plan.error || "That type cannot be set on a task";
-      const edits = Array.isArray(plan.edits) ? plan.edits : [];
-      const actionable = edits.filter((edit) => edit && (edit.action === "set" || edit.action === "clear"));
-      if (actionable.length === 0) return "No type change · ledger unchanged";
-      const preview = this.taskCardTypeLedgerPreview;
-      if (!preview || preview.loading === true) return "Checking live link…";
-      if (!preview || typeof preview.content !== "string") return "no live link · ledger unchanged";
-      const built = taskCardTypeLedgerEntries(preview.content);
-      const first = actionable[0];
-      const newType = taskCardTypeNewTypeForEdit(first);
-      const found = taskCardTypeFindLiveLink(
-        built.details,
-        first.target && first.target.identity,
-        preview.snapshot && preview.snapshot.dailyPath,
-        taskCardTypeLinkTargetPathResolver(this.plugin),
-      );
-      if (!found || found.multiple === true) return "no live link · ledger unchanged";
-      if (!newType) {
-        const sourceName = built.entries[found.entryIndex] && built.entries[found.entryIndex].name;
-        return `already under ${sourceName || "ledger"}`;
-      }
-      let relocation = null;
-      try {
-        relocation = api.planRelocation({
-          entries: built.entries,
-          liveLink: found.entryIndex,
-          typeKey: newType.key,
-          typeName: newType.name,
-        });
-      } catch (_error) {
-        relocation = null;
-      }
-      const sourceName = built.entries[found.entryIndex] && built.entries[found.entryIndex].name;
-      return taskCardTypeConsequence(first, {
-        relocation,
-        hasLiveLink: true,
-        sourceEntryName: sourceName,
-        newType,
-      });
-    } catch (_error) {
-      return "no live link · ledger unchanged";
-    }
-  }
-
   taskCardTypeRefreshLedgerPreview() {
     const generation = this.taskCardThemeStageGeneration;
     this.taskCardTypeLedgerPreview = Object.freeze({ loading: true });
@@ -217,10 +167,13 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     const items = stage.rows.map(taskCardThemeStageItem);
     this.taskCardThemeStageRows = items;
     this.items = items;
-    const normalizedQuery = rawQuery.trim().toLowerCase();
-    return normalizedQuery
-      ? items.filter((item) => fuzzyMatchesText(item.searchText, normalizedQuery))
-      : items;
+    if (typeof this.visibleTaskCardThemeItems === "function") {
+      return this.visibleTaskCardThemeItems(items, rawQuery);
+    }
+    if (typeof this.rankedTaskCardThemeItems === "function") {
+      return this.rankedTaskCardThemeItems(items, rawQuery);
+    }
+    return items;
   }
 
   openTaskCardThemeStage() {
@@ -302,6 +255,9 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
 
   clearTaskCardThemeStage() {
     this.clearTaskCardThemeSubscription();
+    if (typeof this.clearTaskCardThemeStageChrome === "function") {
+      this.clearTaskCardThemeStageChrome();
+    }
     this.taskCardThemeStageGeneration = (this.taskCardThemeStageGeneration || 0) + 1;
     this.taskCardThemeCommitGeneration = (this.taskCardThemeCommitGeneration || 0) + 1;
     this.taskCardThemeCommitInFlight = false;
@@ -331,7 +287,13 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       return;
     }
     this.taskCardThemeStageProjection = projection;
+    if (typeof this.applyTaskCardThemeStageChrome === "function") {
+      this.applyTaskCardThemeStageChrome(true);
+    }
     const keepQuery = options.keepQuery === true;
+    if (!keepQuery) {
+      this.taskCardThemeExpansion = createTaskCardThemeExpansionState();
+    }
     const query = keepQuery
       ? (this.inputEl && typeof this.inputEl.value === "string" ? this.inputEl.value : this.taskCardThemeQuery || "")
       : "";
@@ -339,6 +301,11 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     const ledgerApi = this.getTaskCardLedgerApi();
     const stage = buildTaskCardThemeStageModel(projection, api, { query, ledgerApi });
     const items = stage.rows.map(taskCardThemeStageItem);
+    this.taskCardThemeStageRows = items;
+    this.items = items;
+    if (keepQuery && typeof this.revalidateTaskCardThemeExpansion === "function") {
+      this.revalidateTaskCardThemeExpansion();
+    }
     this.stage = "value";
     this.selectedPropertyItem = null;
     this.pendingTask = null;
@@ -346,18 +313,20 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     const selectedKey = activeItem && activeItem.key
       ? activeItem.key
       : this.taskCardThemeSelectedKey;
-    const visibleItems = query.trim()
-      ? items.filter((item) => fuzzyMatchesText(item.searchText, query.trim().toLowerCase()))
+    const visibleItems = typeof this.visibleTaskCardThemeItems === "function"
+      ? this.visibleTaskCardThemeItems(items, query)
       : items;
+    const armed = typeof this.taskCardThemeExpansionState === "function"
+      ? this.taskCardThemeExpansionState().armed
+      : null;
     let selectedIndex = 0;
-    if (selectedKey) {
+    if (keepQuery && !armed && selectedKey) {
       const found = visibleItems.findIndex((item) => item.key === selectedKey || item.themeKey === selectedKey);
       if (found >= 0) {
         selectedIndex = found;
       }
     }
     this.selectedIndex = selectedIndex;
-    this.taskCardThemeStageRows = items;
     const baseSubtitle = stage.mixed
       ? `${formatCountLabel(stage.targetCount, "task")} · Use default clears each task to its own default`
       : stage.defaultDetail
@@ -372,11 +341,7 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       placeholder: "Type a type name or filter",
       resultsLabel: "types",
       emptyText: "No matching types",
-      footerHints: [
-        { keys: ["↵"], label: "Apply" },
-        { keys: ["^D"], label: "Use default" },
-        { keys: ["esc"], label: "Close without writing" },
-      ],
+      footerHints: taskCardThemeDefaultFooterHints(),
       getSubtitle: () => {
         try {
           const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
@@ -392,7 +357,7 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
           return baseSubtitle;
         }
       },
-      filterItem: (item, nextQuery) => fuzzyMatchesText(item.searchText, nextQuery),
+      filterItem: () => true,
       renderItem: (item, rowEl, query) => this.renderTaskCardThemeStageItem(item, rowEl, query),
       openItem: (item) => this.commitTaskCardThemeStageItem(item),
     });
@@ -403,54 +368,6 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       }
     }
     this.taskCardTypeRefreshLedgerPreview();
-  }
-
-  renderTaskCardThemeStageItem(item, rowEl, query) {
-    if (!rowEl || typeof rowEl.createDiv !== "function") {
-      return;
-    }
-    rowEl.empty();
-    addElementClasses(rowEl, "bob-task-card-theme-option", `is-${item.themeKind}`);
-    const text = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-    const title = text.createDiv({ cls: "bob-cnp-row-title" });
-    if (item.themeKind === "default") {
-      title.textContent = "Use default";
-    } else {
-      let hue = null;
-      try {
-        hue = navigationPomodoroThemeHue(this.getTaskCardThemeApi(), item.themeKey, item.themeName);
-      } catch (_error) {
-        // Color is decorative; an unavailable hue stays grey.
-      }
-      const hueClass = hue ? `is-${hue}` : "is-muted";
-      const pill = title.createSpan({
-        cls: `bob-task-card-theme-option-pill ${hueClass}`,
-        attr: { "data-theme-hue": hue || "none" },
-      });
-      pill.createSpan({
-        cls: `bob-cnp-theme-swatch ${hueClass}`,
-        attr: { "aria-hidden": "true", title: hue ? `Type hue: ${hue}` : "No type color" },
-      });
-      const name = pill.createSpan({ cls: "bob-task-card-theme-option-name" });
-      appendHighlighted(name, item.title || item.themeName || item.themeKey, query);
-    }
-    const detail = item.themeKind === "default" ? item.detail
-      : item.themeKind === "new" ? "New type"
-        : item.themeKind === "inherited-unknown" ? "current default · not in catalog"
-          : item.inheritedDefault && item.inheritedFrom
-            ? item.inheritedFrom === "reading tasks" ? "default for reading tasks" : `inherited from ${item.inheritedFrom}`
-            : null;
-    if (detail) text.createDiv({ cls: "bob-cnp-row-path", text: detail });
-    const label = { today: "Today", recent: "Recent", new: "New", "inherited-unknown": "Not in catalog" }[item.themeKind];
-    if (label || item.inheritedDefault) {
-      const badges = rowEl.createDiv({ cls: "bob-cnp-row-badges" });
-      if (label) badges.createSpan({ cls: "bob-cnp-row-status", text: label });
-      if (item.inheritedDefault) badges.createSpan({
-        cls: "bob-cnp-row-status",
-        text: "Default",
-        attr: { title: "Inherited default; choosing it removes this task's override" },
-      });
-    }
   }
 
   async commitTaskCardThemeStageItem(item) {
@@ -937,38 +854,5 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       );
     }
     return true;
-  }
-
-  handleTaskCardThemeKeydown(event) {
-    if (!event) {
-      return false;
-    }
-    if (event.isComposing === true || event.keyCode === 229) {
-      return this.stage === "value" && this.taskCardThemeStageRows && event.key === "Enter";
-    }
-    if (this.stage === "value" && this.taskCardThemeStageRows && isCtrlKey(event, "d")) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat === true || this.opening || this.taskCardThemeCommitInFlight) {
-        return true;
-      }
-      this.opening = true;
-      void this.applyTaskCardThemeDefault().then((applied) => {
-        if (applied === true && this.pickerOpen) {
-          this.close();
-        }
-      }).catch(() => {
-        new Notice("Could not clear the type");
-      }).finally(() => {
-        this.opening = false;
-      });
-      return true;
-    }
-    if (this.stage === "value" && this.taskCardThemeStageRows && event.key === "Escape") {
-      // Cancellation writes nothing and clears the stage subscription.
-      this.clearTaskCardThemeStage();
-      return false;
-    }
-    return false;
   }
 }

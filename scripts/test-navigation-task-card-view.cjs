@@ -80,10 +80,21 @@ const STYLES = fs.readFileSync(
   "utf8",
 );
 
+function flattenTextGlue(element) {
+  const classes = element && Array.isArray(element.classes) ? element.classes : [];
+  return classes.some((cls) =>
+    cls === "bob-cnp-hl" ||
+    cls === "bob-cnp-acc" ||
+    cls === "bob-task-card-theme-option-pill" ||
+    cls === "bob-task-card-theme-option-name"
+  ) ? "" : " ";
+}
+
 function flattenText(element) {
-  return [element.textContent, ...element.children.map(flattenText)]
+  if (!element) return "";
+  return [element.textContent, ...(element.children || []).map(flattenText)]
     .filter(Boolean)
-    .join(" ");
+    .join(flattenTextGlue(element));
 }
 
 function descendants(element) {
@@ -283,11 +294,52 @@ function makeTaskThemeHarness(options = {}) {
         .find((entry) => String(entry.key).toLowerCase() === String(key).toLowerCase());
       return { hue: found && found.hue ? found.hue : null };
     },
+    typeAccelerators() {
+      if (typeof options.typeAccelerators === "function") return options.typeAccelerators();
+      try {
+        const source = (options.configured && options.configured.length
+          ? options.configured
+          : options.catalog) || [];
+        return ledgerHelpers.pomodoroThemeTypeAccelerators(source);
+      } catch (_error) {
+        return {};
+      }
+    },
+    resolveTypeExpansion(query) {
+      if (typeof options.resolveTypeExpansion === "function") return options.resolveTypeExpansion(query);
+      try {
+        const source = (options.configured && options.configured.length
+          ? options.configured
+          : options.catalog) || [];
+        return ledgerHelpers.pomodoroThemeResolveExpansion(source, query);
+      } catch (_error) {
+        return null;
+      }
+    },
+    acceleratorRange(text, accelerator) {
+      if (typeof options.acceleratorRange === "function") return options.acceleratorRange(text, accelerator);
+      try {
+        return ledgerHelpers.pomodoroThemeAcceleratorRange(text, accelerator);
+      } catch (_error) {
+        return null;
+      }
+    },
     isKnownTheme(key) {
       if (typeof options.isKnownTheme === "function") return options.isKnownTheme(key);
       const known = [...(options.catalog || []), ...(options.configured || [])]
         .some((entry) => String(entry.key).toLowerCase() === String(key).toLowerCase());
       return known;
+    },
+    isVocabularyName(name) {
+      if (typeof options.isVocabularyName === "function") return options.isVocabularyName(name);
+      if (options.closedVocab !== true) return true;
+      const vocab = new Set(
+        [...(options.catalog || []), ...(options.configured || [])]
+          .flatMap((entry) => String(entry.name || "").split("+").map((part) => part.trim().toUpperCase()))
+          .filter(Boolean),
+      );
+      const parts = String(name || "").split("+").map((part) => part.trim().toUpperCase()).filter(Boolean);
+      return parts.length > 0 && parts.every((part) => vocab.has(part));
     },
     suggestFor(request) {
       apiCalls.push({ ...request });
@@ -2897,6 +2949,100 @@ function jobThemeHarness() {
   });
 }
 
+const DEFAULT_TYPE_CATALOG = [
+  { key: "build", name: "BUILD", hue: "yellow" },
+  { key: "chore", name: "CHORE", hue: "blue", accelerator: "c" },
+  { key: "clean", name: "CLEAN", hue: "orange", accelerator: "l", today: true },
+  { key: "fix", name: "FIX", hue: "red" },
+  { key: "meet", name: "MEET", hue: "green" },
+  { key: "plan", name: "PLAN", hue: null },
+  { key: "read", name: "READ", hue: "violet" },
+  { key: "test", name: "TEST", hue: "aqua" },
+  { key: "write", name: "WRITE", hue: "magenta" },
+];
+
+function expansionThemeHarness(overrides = {}) {
+  const catalog = overrides.catalog || DEFAULT_TYPE_CATALOG;
+  return makeTaskThemeHarness({
+    catalog,
+    configured: overrides.configured || catalog,
+    recent: overrides.recent || catalog,
+    closedVocab: overrides.closedVocab !== false,
+    suggestFor: overrides.suggestFor || jobThemeSuggestion,
+    ...overrides,
+  });
+}
+
+function resetThemeFilter(modal) {
+  const input = modal.inputEl;
+  input.value = "";
+  input.selectionStart = 0;
+  input.selectionEnd = 0;
+  modal.taskCardThemeExpansion = helpers.createTaskCardThemeExpansionState();
+  if (typeof input.listeners.input === "function") {
+    input.listeners.input({ target: input });
+  }
+}
+
+function typeThemeChar(modal, key, modifiers = {}) {
+  const input = modal.inputEl;
+  input.focus();
+  const value = String(input.value || "");
+  let start = input.selectionStart;
+  let end = input.selectionEnd;
+  if (typeof start !== "number" || start < 0 || start > value.length) {
+    start = value.length;
+  }
+  if (typeof end !== "number" || end < 0 || end > value.length) {
+    end = start;
+  }
+  input.selectionStart = start;
+  input.selectionEnd = end;
+  const event = pressKey(modal, key, modifiers);
+  if (event.defaultPrevented) {
+    return event;
+  }
+  if (
+    key === "Backspace" &&
+    modifiers.ctrlKey !== true &&
+    modifiers.metaKey !== true &&
+    modifiers.altKey !== true
+  ) {
+    if (start !== end) {
+      input.value = value.slice(0, start) + value.slice(end);
+      input.selectionStart = start;
+      input.selectionEnd = start;
+    } else if (start > 0) {
+      input.value = value.slice(0, start - 1) + value.slice(end);
+      input.selectionStart = start - 1;
+      input.selectionEnd = start - 1;
+    }
+    if (typeof input.listeners.input === "function") {
+      input.listeners.input({ target: input });
+    }
+    return event;
+  }
+  if (
+    typeof key === "string" &&
+    key.length === 1 &&
+    modifiers.ctrlKey !== true &&
+    modifiers.metaKey !== true &&
+    modifiers.altKey !== true
+  ) {
+    input.value = value.slice(0, start) + key + value.slice(end);
+    input.selectionStart = start + 1;
+    input.selectionEnd = start + 1;
+    if (typeof input.listeners.input === "function") {
+      input.listeners.input({ target: input });
+    }
+  }
+  return event;
+}
+
+function visibleThemeKeys(modal) {
+  return (modal.visibleItems || []).map((item) => item.themeKey);
+}
+
 function clickTheme(modal, key) {
   const index = modal.visibleItems.findIndex((item) => item.themeKey === key);
   assert.ok(index >= 0, `theme ${key} is visible`);
@@ -3504,3 +3650,193 @@ test("Tags header shows none and mixed states without pills implying color alone
   assert.equal(mixedRow.detail, "mixed · 2 tasks");
   assert.equal(multi.header.tags.mixed, true);
 });
+
+test("type-stage live typing expands all nine shortcuts with CLEAN today and CHORE recent", () => {
+  const { modal } = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  const expected = {
+    b: "BUILD", c: "CHORE", l: "CLEAN", f: "FIX", m: "MEET", p: "PLAN", r: "READ", t: "TEST", w: "WRITE",
+  };
+  for (const [letter, name] of Object.entries(expected)) {
+    resetThemeFilter(modal);
+    typeThemeChar(modal, letter);
+    assert.equal(modal.inputEl.value, name, `${letter} expands to ${name}`);
+    assert.equal(modal.taskCardThemeExpansion.armed.targetKey, name.toLowerCase());
+    assert.deepEqual(visibleThemeKeys(modal), [name.toLowerCase()]);
+    assert.equal(modal.selectedIndex, 0);
+    assert.ok(modal.searchEl.classes.includes("is-type-expanded"));
+  }
+  const chore = (modal.visibleItems || []).find((item) => item.themeKey === "chore");
+  assert.equal(chore, undefined);
+  resetThemeFilter(modal);
+  const emptyKeys = visibleThemeKeys(modal);
+  assert.ok(emptyKeys.includes("clean"));
+  assert.ok(emptyKeys.includes("chore"));
+  const cleanRow = (modal.visibleItems || []).find((item) => item.themeKey === "clean");
+  const choreRow = (modal.visibleItems || []).find((item) => item.themeKey === "chore");
+  assert.equal(cleanRow.themeKind, "today");
+  assert.equal(choreRow.themeKind, "recent");
+  modal.close();
+});
+
+test("type-stage absorbs full words, redirects cl, peels, and ranks paste literally", async () => {
+  const { modal, editor } = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  for (const letter of ["b", "u", "i", "l", "d"]) typeThemeChar(modal, letter);
+  assert.equal(modal.inputEl.value, "BUILD");
+  assert.equal(modal.taskCardThemeExpansion.armed.literal, "build");
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  resetThemeFilter(modal);
+  typeThemeChar(modal, "c");
+  assert.equal(modal.inputEl.value, "CHORE");
+  typeThemeChar(modal, "l");
+  assert.equal(modal.inputEl.value, "CLEAN");
+  assert.equal(modal.taskCardThemeExpansion.armed.peelLiteral, "c");
+  typeThemeChar(modal, "Backspace");
+  assert.equal(modal.inputEl.value, "c");
+  assert.equal(modal.taskCardThemeExpansion.armed, null);
+  assert.ok(visibleThemeKeys(modal).includes("chore"));
+  assert.ok(visibleThemeKeys(modal).includes("clean"));
+  resetThemeFilter(modal);
+  typeThemeChar(modal, "l");
+  typeThemeChar(modal, "Backspace");
+  assert.equal(modal.inputEl.value, "");
+  assert.equal(modal.stage, "value");
+  typeThemeChar(modal, "Backspace");
+  assert.equal(modal.stage, "task-card");
+  modal.close();
+  const pasted = openTaskThemeStage({ themeHarness: expansionThemeHarness(), editor });
+  pasted.modal.inputEl.value = "clean";
+  pasted.modal.inputEl.listeners.input({});
+  assert.equal(pasted.modal.inputEl.value, "clean");
+  assert.equal(pasted.modal.taskCardThemeExpansion.armed, null);
+  assert.equal(visibleThemeKeys(pasted.modal)[0], "clean");
+  assert.equal(pasted.modal.selectedIndex, 0);
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  pasted.modal.close();
+});
+
+test("type-stage drops ambiguous prefixes, closed-vocab typos, and hash-strips #l", () => {
+  const catalog = [
+    ...DEFAULT_TYPE_CATALOG,
+    { key: "chat", name: "CHAT", hue: "aqua" },
+  ];
+  const { modal, editor } = openTaskThemeStage({ themeHarness: expansionThemeHarness({ catalog, recent: catalog, configured: catalog }) });
+  typeThemeChar(modal, "c");
+  typeThemeChar(modal, "h");
+  assert.equal(modal.inputEl.value, "ch");
+  assert.equal(modal.taskCardThemeExpansion.armed, null);
+  assert.ok(visibleThemeKeys(modal).includes("chore"));
+  assert.ok(visibleThemeKeys(modal).includes("chat"));
+  resetThemeFilter(modal);
+  typeThemeChar(modal, "l");
+  typeThemeChar(modal, "x");
+  assert.equal(modal.inputEl.value, "lx");
+  assert.equal((modal.visibleItems || []).length, 0);
+  pressKey(modal, "Enter");
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  resetThemeFilter(modal);
+  typeThemeChar(modal, "#");
+  typeThemeChar(modal, "l");
+  assert.equal(modal.inputEl.value, "CLEAN");
+  assert.equal(modal.taskCardThemeExpansion.armed.targetKey, "clean");
+  modal.close();
+});
+
+test("type-stage IME, Escape, Ctrl+[, and q preserve the explicit commit gate", async () => {
+  const { modal, editor } = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  typeThemeChar(modal, "l");
+  pressKey(modal, "Enter", { isComposing: true });
+  pressKey(modal, "d", { ctrlKey: true, isComposing: true, keyCode: 229 });
+  assert.equal(modal.inputEl.value, "CLEAN");
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  typeThemeChar(modal, "q");
+  assert.equal(modal.inputEl.value, "lq");
+  assert.equal(modal.stage, "value");
+  resetThemeFilter(modal);
+  typeThemeChar(modal, "q");
+  assert.equal(modal.inputEl.value, "q");
+  assert.equal(modal.stage, "value");
+  pressKey(modal, "Escape");
+  assert.equal(modal.isOpen, false);
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  const again = openTaskThemeStage({ themeHarness: expansionThemeHarness(), editor });
+  typeThemeChar(again.modal, "b");
+  pressKey(again.modal, "[", { ctrlKey: true });
+  assert.equal(again.modal.isOpen, false);
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+});
+
+test("type-stage Enter commits once, Ctrl+D clears, and ARIA plus top-anchor follow the armed row", async () => {
+  const content = "- [ ] #task Theme task ^theme-task";
+  const { modal, editor } = openTaskThemeStage({ content, themeHarness: expansionThemeHarness() });
+  assert.ok(modal.containerEl.classes.includes("bob-task-card-theme-stage"));
+  assert.ok(modal.modalEl.classes.includes("bob-task-card-theme-stage"));
+  assert.equal(modal.inputEl.attributes.role, "combobox");
+  assert.equal(modal.resultsEl.id, "bob-task-card-theme-listbox");
+  typeThemeChar(modal, "l");
+  assert.match(modal.searchEl.attributes["data-type-hue"] || "", /orange|none/);
+  assert.equal(modal.resultsEl.children[0].attributes["aria-label"], "CLEAN, shortcut L, Today");
+  assert.equal(modal.inputEl.attributes["aria-activedescendant"], "bob-task-card-theme-opt-0");
+  const firstEnter = pressKey(modal, "Enter");
+  assert.equal(firstEnter.defaultPrevented, true);
+  pressKey(modal, "Enter");
+  await nextTurn();
+  assert.match(editor.getValue(), /\[type:: CLEAN\]/);
+  assert.equal(editor.writeCounts().replacements, 1);
+  const cleared = openTaskThemeStage({ content: editor.getValue(), editor, themeHarness: expansionThemeHarness() });
+  pressKey(cleared.modal, "d", { ctrlKey: true });
+  await nextTurn();
+  assert.equal(cleared.modal.isOpen, false);
+});
+
+test("type-stage paste highlight nests accelerator underlines and Brand New stays open-vocab", () => {
+  const { modal } = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  modal.inputEl.value = "bui";
+  modal.inputEl.listeners.input({});
+  const row = byClass(modal.resultsEl, "bob-cnp-row")[modal.visibleItems.findIndex((item) => item.themeKey === "build")];
+  assert.equal(flattenText(byClass(row, "bob-cnp-hl")[0]), "BUI");
+  assert.ok(byClass(row, "bob-cnp-acc").length > 0);
+  assert.match(STYLES, /\.bob-cnp-acc\s*\{[^}]*text-decoration: underline/s);
+  assert.match(STYLES, /\.modal-container\.bob-task-card-theme-stage/);
+  modal.close();
+  const openVocab = openTaskThemeStage({
+    themeHarness: makeTaskThemeHarness({
+      catalog: [{ key: "write", name: "WRITE" }],
+      recent: [{ key: "write", name: "WRITE" }],
+      closedVocab: false,
+    }),
+  });
+  openVocab.modal.inputEl.value = "Brand New";
+  openVocab.modal.inputEl.listeners.input({});
+  assert.ok((openVocab.modal.visibleItems || []).some((item) => item.themeKind === "new" && item.themeKey === "brand new"));
+  openVocab.modal.close();
+  const closed = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  closed.modal.inputEl.value = "Brand New";
+  closed.modal.inputEl.listeners.input({});
+  assert.equal((closed.modal.visibleItems || []).some((item) => item.themeKind === "new"), false);
+  closed.modal.close();
+});
+
+test("type-stage fetch revalidation keeps an armed row promoted from Recent to Today", async () => {
+  let resolveFetch;
+  const catalog = DEFAULT_TYPE_CATALOG.map((entry) => ({ ...entry, today: false }));
+  const themeHarness = expansionThemeHarness({
+    catalog,
+    recent: catalog,
+    configured: catalog,
+    fetch: () => new Promise((resolve) => { resolveFetch = resolve; }),
+  });
+  const { modal } = openTaskThemeStage({ themeHarness });
+  typeThemeChar(modal, "c");
+  assert.equal(modal.inputEl.value, "CHORE");
+  themeHarness.api.snapshot = () => ({
+    themes: catalog.map((entry) => entry.key === "chore" ? { ...entry, today: true } : entry),
+    configured_themes: catalog,
+  });
+  resolveFetch();
+  await nextTurn();
+  assert.equal(modal.inputEl.value, "CHORE");
+  assert.equal(modal.taskCardThemeExpansion.armed.targetKey, "chore");
+  assert.equal((modal.visibleItems || [])[0].themeKind, "today");
+  modal.close();
+});
+

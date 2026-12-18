@@ -845,6 +845,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (this.modalEl) {
       this.modalEl.removeClass("bob-task-card-modal");
       this.modalEl.removeClass("bob-task-card-wide");
+      this.modalEl.removeClass("bob-task-card-theme-stage");
+    }
+    if (this.containerEl && typeof this.containerEl.removeClass === "function") {
+      this.containerEl.removeClass("bob-task-card-theme-stage");
     }
     this.linkResolving = false;
     this.taskCardDispatching = false;

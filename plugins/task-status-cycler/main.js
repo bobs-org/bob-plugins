@@ -44588,16 +44588,17 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
 }
 
 // `writers::drawer_entry_content_end`: the last nonblank line of a drawer
-// entry's subtree, trailing blank lines excluded the way the depth-1 path
-// uses `contentEnd`.
-function taskReqWriteDrawerEntryContentEnd(doc, start) {
+// entry's subtree, bounded by `drawerBlockEnd` and excluding trailing blank
+// lines the way the depth-1 path uses `contentEnd`.
+function taskReqWriteDrawerEntryContentEnd(doc, start, drawerBlockEnd) {
   const indent = doc.indents[start];
   let end = start;
   for (let index = start + 1; index < doc.texts.length; index += 1) {
-    if (doc.bodies[index] !== null && doc.indents[index] <= indent) break;
+    if (doc.spans[index - 1].end >= drawerBlockEnd) break;
+    if (doc.blank[index]) continue;
+    if (doc.indents[index] <= indent) break;
     end = index;
   }
-  while (end > start && doc.blank[end]) end -= 1;
   return end;
 }
 
@@ -44624,7 +44625,7 @@ function taskReqWriteLiftDrawerNote(contents, target, task, drawer, sourceEmptyB
     task.lineIndex,
     options,
   );
-  const entryEnd = taskReqWriteDrawerEntryContentEnd(doc, lineIndex);
+  const entryEnd = taskReqWriteDrawerEntryContentEnd(doc, lineIndex, drawer.blockEnd);
   const block = taskBlockReadIn(doc, task, resolved.globalFilter, resolved.gmailFolder);
   const hadReqs = taskBlockOwnsReqs(block);
   const ownerLine = task.lineIndex;

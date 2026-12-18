@@ -371,3 +371,65 @@ test("a last req that would become a drawer refuses with a notice and no replace
   assert.equal(notices.length, 1);
   assert.match(notices[0], /would be a drawer as a note/);
 });
+
+test("lifting the last Notes bullet before a heading keeps Notes intact under the task", () => {
+  const before = [
+    "- [ ] #task Choice-Field Rules ^choice-field-rules",
+    "\t- [ ] first req",
+    "\t- **Notes**",
+    "\t\t- keep me",
+    "\t\t- lift me",
+    "",
+    "### Next & In Progress",
+    "- [ ] #task Next task ^next",
+  ].join("\n");
+  const after = [
+    "- [ ] #task Choice-Field Rules ^choice-field-rules",
+    "\t- [ ] first req",
+    "\t- [ ] lift me",
+    "\t- **Notes**",
+    "\t\t- keep me",
+    "",
+    "### Next & In Progress",
+    "- [ ] #task Next task ^next",
+  ].join("\n");
+
+  const first = press(before, { line: 4, ch: 4 });
+  assert.equal(first.handled, true);
+  assert.equal(first.editor.getValue(), after);
+  assert.equal(first.editor.replaceRangeCalls(), 1);
+  assert.deepEqual(first.editor.getCursor(), { line: 2, ch: 7 });
+  assert.deepEqual(notices, []);
+
+  const vimPlugin = makePlugin();
+  const vimEditor = countingEditor(before, { line: 4, ch: 4 });
+  viewFor(vimPlugin, vimEditor);
+  notices.length = 0;
+  vimPlugin.handleVimToggleCheckboxMarker();
+  assert.equal(vimEditor.getValue(), after);
+  assert.equal(vimEditor.replaceRangeCalls(), 1);
+  assert.deepEqual(vimEditor.getCursor(), { line: 2, ch: 7 });
+  assert.deepEqual(notices, []);
+
+  const soleBefore = [
+    "- [ ] #task Choice-Field Rules ^choice-field-rules",
+    "\t- **Notes**",
+    "\t\t- only entry",
+    "",
+    "### Next & In Progress",
+    "- [ ] #task Next task ^next",
+  ].join("\n");
+  const soleAfter = [
+    "- [ ] #task Choice-Field Rules ^choice-field-rules",
+    "\t- [ ] only entry",
+    "",
+    "### Next & In Progress",
+    "- [ ] #task Next task ^next",
+  ].join("\n");
+  const sole = press(soleBefore, { line: 2, ch: 4 });
+  assert.equal(sole.handled, true);
+  assert.equal(sole.editor.getValue(), soleAfter);
+  assert.equal(sole.editor.replaceRangeCalls(), 1);
+  assert.deepEqual(sole.editor.getCursor(), { line: 1, ch: 7 });
+  assert.deepEqual(notices, ["◇ First requirement"]);
+});

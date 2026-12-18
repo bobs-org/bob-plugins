@@ -57,12 +57,14 @@ function resolveTaskCardKey(model, event) {
   const rows = Array.isArray(model.rows) ? model.rows : [];
   const selected = rows.find((row) => row.id === model.selectedRowId) || null;
   const rowById = (id) => rows.find((row) => row.id === id) || null;
+  const delegateRow = rowById("delegate");
   const unavailable = (action, reason) =>
     Object.freeze({ type: "unavailable", action, reason });
   const movement = (direction) =>
     Object.freeze({ type: "move-selection", direction, fromRowId: model.selectedRowId });
   const actionKey =
     (!modified && /^[0-9bflxtzgr]$/i.test(key)) ||
+    (!modified && Boolean(delegateRow) && lower === "d") ||
     (shift && !ctrl && !meta && !alt && (event.code === "KeyB" || event.code === "KeyL" || key === "B" || key === "L")) ||
     (ctrl && !meta && !shift && !alt && ["Enter", "r", "d"].includes(key)) ||
     (meta && !ctrl && !shift && !alt && key === "Enter") ||
@@ -235,6 +237,9 @@ function resolveTaskCardKey(model, event) {
   if (!modified && lower === "g") {
     return taskCardIntentForRow(rowById("tags"));
   }
+  if (!modified && lower === "d" && delegateRow) {
+    return taskCardIntentForRow(delegateRow);
+  }
   if (!modified && lower === "x") {
     return taskCardIntentForRow(rowById("cancel"));
   }
@@ -268,6 +273,7 @@ const TASK_CARD_ROW_ORDER = Object.freeze([
   "lane",
   "theme",
   "tags",
+  "delegate",
   "cancel",
 ]);
 
@@ -277,6 +283,7 @@ const TASK_CARD_ROW_SHORTCUTS = Object.freeze({
   repeat: "r",
   theme: "t",
   tags: "g",
+  delegate: "d",
   "depends-on": "b",
   blocks: "⇧B",
   "links-to": "l",

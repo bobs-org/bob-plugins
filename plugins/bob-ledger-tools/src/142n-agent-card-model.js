@@ -13,6 +13,7 @@ const AGENT_CARD_SOURCE_ATTR = "data-bob-agent-card-source";
 const AGENT_CARD_OUTCOME_MAX = 160;
 const AGENT_CARD_CHECK_MAX = 240;
 const AGENT_CARD_TASK_MAX = 160;
+const AGENT_CARD_REPORT_ARTIFACT_MAX = 160;
 const AGENT_CARD_HISTORY_MAX = 30;
 const AGENT_CARD_HISTORY_TEXT_MAX = 160;
 const AGENT_CARD_FEEDBACK_MAX = 2000;
@@ -24,8 +25,12 @@ const AGENT_CARD_TIMELINE_RE = /^\s*[-*+]\s+\*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\*\
 
 // Host-attested facts (bob-cli `docs/agents.md`: what the host's own records
 // say) and the agent's claims. A card section only ever reads its own list.
-const AGENT_CARD_HOST_KEYS = Object.freeze(["hostOutcome", "hostCommits", "hostArtifacts", "endedAt"]);
+const AGENT_CARD_HOST_KEYS = Object.freeze(["hostOutcome", "hostCommits", "hostArtifacts", "reportArtifact", "endedAt"]);
 const AGENT_CARD_AGENT_KEYS = Object.freeze(["summary", "verify", "outcome", "evidence"]);
+const AGENT_CARD_MODE_LABELS = Object.freeze({
+  plan: "Plan",
+  research: "Research",
+});
 
 const AGENT_CARD_HOST_OUTCOMES = Object.freeze({
   completed: Object.freeze({ shape: "✓", word: "completed" }),
@@ -55,6 +60,7 @@ function agentCardFactsFromFrontmatter(frontmatter) {
     if (!base) return null;
     return Object.freeze({
       ...base,
+      mode: agentChipString(frontmatter.mode).toLowerCase(),
       project: agentChipString(frontmatter.project),
       size: agentChipString(frontmatter.size),
       visibility: agentChipString(frontmatter.visibility),
@@ -101,6 +107,11 @@ function agentCardVisibility(value) {
 function agentCardSize(value) {
   const size = String(value || "").trim().toLowerCase();
   return ["xsmall", "small", "medium", "large", "xlarge"].includes(size) ? size : "";
+}
+
+function agentCardModeLabel(mode) {
+  const key = String(mode || "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(AGENT_CARD_MODE_LABELS, key) ? AGENT_CARD_MODE_LABELS[key] : "";
 }
 
 function agentCardActionHint(actions) {
@@ -156,6 +167,7 @@ function agentCardStatusLine(facts, chip, now) {
     }
     const parts = [];
     if (facts.reason) parts.push(facts.reason);
+    if (facts.progress && facts.progress !== facts.reason) parts.push(facts.progress);
     if (facts.state === "running" && facts.observedAt) {
       const seenMs = agentChipAgeMs(facts.observedAt, now);
       const seen = seenMs === null ? "" : agentChipElapsed(facts.observedAt, now);
@@ -182,6 +194,8 @@ function agentCardHostFacts(facts) {
       if (facts.hostArtifacts !== null && facts.hostArtifacts !== undefined) {
         items.push(Object.freeze({ key: "hostArtifacts", text: agentCardPlural(facts.hostArtifacts, "artifact", "artifacts") }));
       }
+      const reportArtifact = agentChipTrim(facts.reportArtifact, AGENT_CARD_REPORT_ARTIFACT_MAX);
+      if (reportArtifact) items.push(Object.freeze({ key: "reportArtifact", text: "report " + reportArtifact }));
       const ended = facts.origin === "dispatch" ? agentCardStamp(facts.endedAt) : "";
       if (ended) items.push(Object.freeze({ key: "endedAt", text: "ended " + ended }));
     }
@@ -236,9 +250,11 @@ function agentCardModel(facts, context) {
     const strip = [];
     const project = readable ? agentCardProjectLabel(facts.project) : "";
     const visibility = readable ? agentCardVisibility(facts.visibility) : "";
+    const modeLabel = readable ? agentCardModeLabel(facts.mode) : "";
     const size = readable ? agentCardSize(facts.size) : "";
     if (readable) {
       if (project) strip.push(project + (visibility === "private" ? " 🔒" : visibility === "public" ? " 🌐" : ""));
+      if (modeLabel) strip.push(modeLabel);
       if (size) strip.push(size);
       if (facts.host) strip.push(agentChipTrim(facts.host, 40));
       const duration = agentCardDuration(facts, now);
@@ -273,6 +289,10 @@ function agentCardModel(facts, context) {
       contextText: strip.join(" · "),
       project,
       visibility,
+      mode: readable ? facts.mode : "",
+      modeLabel,
+      progress: readable ? facts.progress : "",
+      reportArtifact: readable ? facts.reportArtifact : "",
       size,
       agentStem: readable ? agentChipString(facts.agent) : "",
       feedbackDestination: project && visibility

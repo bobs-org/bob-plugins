@@ -40,12 +40,15 @@ the shape or the `·`; a longer reason ends in `…`. The tooltip and the
 `aria-label` always carry the whole reason, for every state (`Needs you ·
 launch`, for one).
 
-**Checking.** A `running` note that carries `observed_at`, the instant a host
-last saw the run alive, reads `● Running · 12m` while that sighting is at most
-3 minutes old. After that it reads `◌ Checking · seen 4m ago`, dashed, until
-the next sighting lands. An unreadable or far-future `observed_at` reads
-`◌ Checking` with no time. A `running` note without `observed_at` (every
-manual bind) shows `● 12m` as before.
+**Checking and progress.** A `running` note that carries `observed_at`, the
+instant a host last saw the run alive, reads `● Running · 12m` while that
+sighting is at most 3 minutes old, or `● <progress>` (capped cleanly at six
+words) when sparse `progress` is present; the tooltip keeps the elapsed duration
+and the full `progress`. After 3 minutes it reads `◌ Checking · seen 4m ago`,
+dashed (keeping elapsed time and `progress` in the tooltip), until the next
+sighting lands. An unreadable or far-future `observed_at` reads `◌ Checking`
+with no time. A `running` note without `observed_at` (every manual bind) shows
+`● 12m` as before.
 
 A missing or not-yet-indexed note, a note without `agent`, `run`, `state`, or
 `evidence`, or a state this release does not know shows a faint outlined
@@ -87,19 +90,21 @@ stays a plain label, exactly as before.
 The card is a 20-second read of one run, top to bottom:
 
 1. The bead ID (the agent name for a manual bind) and a state pill in the
-   chip's words. Under it is what the pill cuts short: the whole reason, when
-   a running run was last seen, or why there is no status.
+   chip's words. Under it is what the pill cuts short: the whole reason, full
+   `progress`, when a running run was last seen, or why there is no status.
 2. The task title, with agent links, tags, fields, and the block ID dropped.
    Then the project display name (never a `gh_*` key), visibility (`🔒` or
-   `🌐`), size, host, and duration: launch to end, or launch to now while it
-   runs. Missing values are omitted.
+   `🌐`), non-direct `mode` (`Plan` or `Research`, omitting `direct` and
+   manual binds), size, host, and duration: launch to end, or launch to now
+   while it runs. Missing values are omitted.
 3. The outcome, the agent's one-line `summary` (at most 160 characters), and
    one **Check it** line from `verify` (at most 240).
 4. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
-   `host_artifacts`, and, on a dispatch note, `ended_at`. **Agent says**, the
-   agent's `outcome` and evidence count, sits apart in a dashed box. The two
-   never mix: an agent that writes "completed" in its summary still shows
-   only as its own words.
+   `host_artifacts`, immutable `report_artifact` (`report file:explicit:…` as
+   inert plain text, never a link), and, on a dispatch note, `ended_at`.
+   **Agent says**, the agent's `outcome` and evidence count, sits apart in a
+   dashed box. The two never mix: an agent that writes "completed" in its
+   summary still shows only as its own words.
 5. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
    Ctrl+[) closes the card. Dispatch actions are off by default; set
    `agent_card.actions: true` in `~/.config/bob/config.yml` to enable them.

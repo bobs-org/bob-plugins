@@ -37725,6 +37725,7 @@ const AGENT_CHIP_CHECKING_AFTER_MS = 3 * 60 * 1000;
 // `·` separators; a reason gets what the state word leaves and ends in `…`.
 const AGENT_CHIP_MAX_WORDS = 6;
 const AGENT_CHIP_REASON_MAX = 32;
+const AGENT_CHIP_PROGRESS_MAX = 40;
 
 // State → shape, word, and tone. `tone` only tints; the shape and the word
 // always carry the state. `claimed`, `queued`, `held`, `needs_you`, and
@@ -37872,6 +37873,8 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       bead: agentChipString(frontmatter.bead),
       reason: agentChipString(frontmatter.reason).replace(/\s+/g, " "),
       observedAt: agentChipString(frontmatter.observed_at),
+      progress: agentChipString(frontmatter.progress).replace(/\s+/g, " "),
+      reportArtifact: agentChipString(frontmatter.report_artifact),
       hostOutcome: agentChipString(frontmatter.host_outcome).toLowerCase(),
       hostCommits: agentChipCount(frontmatter.host_commits),
       hostArtifacts: agentChipCount(frontmatter.host_artifacts),
@@ -37967,22 +37970,53 @@ function agentChipTitleWord(word) {
   return value ? value[0].toUpperCase() + value.slice(1) : value;
 }
 
-// A running dispatch note with `observed_at`: Running while the host saw it
-// within AGENT_CHIP_CHECKING_AFTER_MS, else Checking with the time since it
-// was last seen. An unreadable or far-future `observed_at` proves nothing,
-// so it reads as Checking without a time.
+// Compact live progress for a fresh Running chip: at most `maxWords` non-`·`
+// words and AGENT_CHIP_PROGRESS_MAX characters, cut cleanly with `…`.
+function agentChipProgressText(progress, maxWords) {
+  try {
+    const value = String(progress || "").replace(/\s+/g, " ").trim();
+    if (!value || !(maxWords > 0)) return "";
+    const tokens = value.split(" ");
+    const wordTokens = tokens.filter((part) => part !== "·");
+    if (wordTokens.length <= maxWords && value.length <= AGENT_CHIP_PROGRESS_MAX) return value;
+    const kept = [];
+    let words = 0;
+    let firstWord = "";
+    for (const token of tokens) {
+      if (token !== "·") {
+        if (!firstWord) firstWord = token;
+        if (words + 1 > maxWords) break;
+      }
+      const next = kept.length ? kept.join(" ") + " " + token : token;
+      if (next.length + 1 > AGENT_CHIP_PROGRESS_MAX) break;
+      kept.push(token);
+      if (token !== "·") words += 1;
+    }
+    while (kept.length && kept[kept.length - 1] === "·") kept.pop();
+    return kept.length ? kept.join(" ") + "…" : agentChipTrim(firstWord || value, AGENT_CHIP_PROGRESS_MAX);
+  } catch (error) {
+    return "";
+  }
+}
+
+// A running dispatch note with `observed_at`: Running (or compact progress)
+// while the host saw it within AGENT_CHIP_CHECKING_AFTER_MS, else Checking
+// with the time since it was last seen. An unreadable or far-future
+// `observed_at` proves nothing, so it reads as Checking without a time.
 function agentChipRunningDispatch(facts, now) {
   const elapsed = agentChipElapsed(facts.stateSince, now);
   const seenMs = agentChipAgeMs(facts.observedAt, now);
   const seen = seenMs === null ? "" : agentChipElapsed(facts.observedAt, now);
+  const progress = facts.progress || "";
   if (seenMs !== null && seenMs <= AGENT_CHIP_CHECKING_AFTER_MS) {
     const spec = AGENT_CHIP_STATES.running;
+    const shown = progress ? agentChipProgressText(progress, AGENT_CHIP_MAX_WORDS) : "";
     return {
       shape: spec.shape,
       tone: spec.tone,
-      text: spec.shape + " Running" + (elapsed ? " · " + elapsed : ""),
+      text: shown ? spec.shape + " " + shown : spec.shape + " Running" + (elapsed ? " · " + elapsed : ""),
       headline: "Running" + (elapsed ? " for " + elapsed : ""),
-      detail: "seen " + seen + " ago",
+      detail: [progress, "seen " + seen + " ago"].filter(Boolean).join(" · "),
       checking: false,
     };
   }
@@ -37991,7 +38025,13 @@ function agentChipRunningDispatch(facts, now) {
     tone: AGENT_CHIP_CHECKING.tone,
     text: AGENT_CHIP_CHECKING.shape + " " + AGENT_CHIP_CHECKING.word + (seen ? " · seen " + seen + " ago" : ""),
     headline: AGENT_CHIP_CHECKING.word,
-    detail: seen ? "last seen running " + seen + " ago" : "last seen time unreadable",
+    detail: progress
+      ? [
+        elapsed ? "running for " + elapsed : "",
+        progress,
+        seen ? "last seen running " + seen + " ago" : "last seen time unreadable",
+      ].filter(Boolean).join(" · ")
+      : seen ? "last seen running " + seen + " ago" : "last seen time unreadable",
     checking: true,
   };
 }
@@ -38069,6 +38109,7 @@ function agentChipModel(facts, now, name) {
     if (label) parts.push(label);
     parts.push(headline);
     if (reason) parts.push(reason);
+    if (facts.progress && !(facts.state === "running" && facts.observedAt)) parts.push(facts.progress);
     if (detail) parts.push(detail);
     const summary = agentChipTrim(facts.summary, AGENT_CHIP_SUMMARY_MAX);
     if (summary && facts.state !== "running") parts.push(summary);
@@ -38172,6 +38213,7 @@ const AGENT_CARD_SOURCE_ATTR = "data-bob-agent-card-source";
 const AGENT_CARD_OUTCOME_MAX = 160;
 const AGENT_CARD_CHECK_MAX = 240;
 const AGENT_CARD_TASK_MAX = 160;
+const AGENT_CARD_REPORT_ARTIFACT_MAX = 160;
 const AGENT_CARD_HISTORY_MAX = 30;
 const AGENT_CARD_HISTORY_TEXT_MAX = 160;
 const AGENT_CARD_FEEDBACK_MAX = 2000;
@@ -38183,8 +38225,12 @@ const AGENT_CARD_TIMELINE_RE = /^\s*[-*+]\s+\*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\*\
 
 // Host-attested facts (bob-cli `docs/agents.md`: what the host's own records
 // say) and the agent's claims. A card section only ever reads its own list.
-const AGENT_CARD_HOST_KEYS = Object.freeze(["hostOutcome", "hostCommits", "hostArtifacts", "endedAt"]);
+const AGENT_CARD_HOST_KEYS = Object.freeze(["hostOutcome", "hostCommits", "hostArtifacts", "reportArtifact", "endedAt"]);
 const AGENT_CARD_AGENT_KEYS = Object.freeze(["summary", "verify", "outcome", "evidence"]);
+const AGENT_CARD_MODE_LABELS = Object.freeze({
+  plan: "Plan",
+  research: "Research",
+});
 
 const AGENT_CARD_HOST_OUTCOMES = Object.freeze({
   completed: Object.freeze({ shape: "✓", word: "completed" }),
@@ -38214,6 +38260,7 @@ function agentCardFactsFromFrontmatter(frontmatter) {
     if (!base) return null;
     return Object.freeze({
       ...base,
+      mode: agentChipString(frontmatter.mode).toLowerCase(),
       project: agentChipString(frontmatter.project),
       size: agentChipString(frontmatter.size),
       visibility: agentChipString(frontmatter.visibility),
@@ -38260,6 +38307,11 @@ function agentCardVisibility(value) {
 function agentCardSize(value) {
   const size = String(value || "").trim().toLowerCase();
   return ["xsmall", "small", "medium", "large", "xlarge"].includes(size) ? size : "";
+}
+
+function agentCardModeLabel(mode) {
+  const key = String(mode || "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(AGENT_CARD_MODE_LABELS, key) ? AGENT_CARD_MODE_LABELS[key] : "";
 }
 
 function agentCardActionHint(actions) {
@@ -38315,6 +38367,7 @@ function agentCardStatusLine(facts, chip, now) {
     }
     const parts = [];
     if (facts.reason) parts.push(facts.reason);
+    if (facts.progress && facts.progress !== facts.reason) parts.push(facts.progress);
     if (facts.state === "running" && facts.observedAt) {
       const seenMs = agentChipAgeMs(facts.observedAt, now);
       const seen = seenMs === null ? "" : agentChipElapsed(facts.observedAt, now);
@@ -38341,6 +38394,8 @@ function agentCardHostFacts(facts) {
       if (facts.hostArtifacts !== null && facts.hostArtifacts !== undefined) {
         items.push(Object.freeze({ key: "hostArtifacts", text: agentCardPlural(facts.hostArtifacts, "artifact", "artifacts") }));
       }
+      const reportArtifact = agentChipTrim(facts.reportArtifact, AGENT_CARD_REPORT_ARTIFACT_MAX);
+      if (reportArtifact) items.push(Object.freeze({ key: "reportArtifact", text: "report " + reportArtifact }));
       const ended = facts.origin === "dispatch" ? agentCardStamp(facts.endedAt) : "";
       if (ended) items.push(Object.freeze({ key: "endedAt", text: "ended " + ended }));
     }
@@ -38395,9 +38450,11 @@ function agentCardModel(facts, context) {
     const strip = [];
     const project = readable ? agentCardProjectLabel(facts.project) : "";
     const visibility = readable ? agentCardVisibility(facts.visibility) : "";
+    const modeLabel = readable ? agentCardModeLabel(facts.mode) : "";
     const size = readable ? agentCardSize(facts.size) : "";
     if (readable) {
       if (project) strip.push(project + (visibility === "private" ? " 🔒" : visibility === "public" ? " 🌐" : ""));
+      if (modeLabel) strip.push(modeLabel);
       if (size) strip.push(size);
       if (facts.host) strip.push(agentChipTrim(facts.host, 40));
       const duration = agentCardDuration(facts, now);
@@ -38432,6 +38489,10 @@ function agentCardModel(facts, context) {
       contextText: strip.join(" · "),
       project,
       visibility,
+      mode: readable ? facts.mode : "",
+      modeLabel,
+      progress: readable ? facts.progress : "",
+      reportArtifact: readable ? facts.reportArtifact : "",
       size,
       agentStem: readable ? agentChipString(facts.agent) : "",
       feedbackDestination: project && visibility
@@ -291344,6 +291405,7 @@ try {
       AGENT_CHIP_CHECKING_AFTER_MS,
       AGENT_CHIP_MAX_WORDS,
       AGENT_CHIP_REASON_MAX,
+      AGENT_CHIP_PROGRESS_MAX,
       AGENT_CHIP_REASON_STATES,
       AGENT_CHIPS_LIVE_WINDOW_MS,
       AGENT_CHIPS_TICK_NAME,
@@ -291353,6 +291415,7 @@ try {
       agentChipAgeMs,
       agentChipElapsed,
       agentChipReasonText,
+      agentChipProgressText,
       agentChipWordCount,
       agentChipModel,
       buildAgentChipElement,
@@ -291373,11 +291436,13 @@ try {
       AGENT_CARD_HISTORY_MAX,
       AGENT_CARD_HOST_KEYS,
       AGENT_CARD_AGENT_KEYS,
+      AGENT_CARD_MODE_LABELS,
       agentCardFactsFromFrontmatter,
       agentCardTaskTitle,
       agentCardProjectLabel,
       agentCardVisibility,
       agentCardSize,
+      agentCardModeLabel,
       agentCardStamp,
       agentCardDuration,
       agentCardStatusLine,

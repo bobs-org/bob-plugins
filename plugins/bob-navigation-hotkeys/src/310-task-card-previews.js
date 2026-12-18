@@ -572,7 +572,17 @@ function planTaskCard(context = {}) {
           : "Repeat needs a task"
     : session.error || "Task context is unavailable";
   const repeatAvailable = repeatUnavailableReason === null;
-  const rows = Object.freeze([
+  const delegateEnabled =
+    typeof context.delegateEnabled === "boolean"
+      ? context.delegateEnabled
+      : typeof taskCardDelegateEnabled === "function"
+        ? taskCardDelegateEnabled(context.delegateConfigOptions)
+        : false;
+  const delegateInfo =
+    delegateEnabled && typeof taskCardDelegateAvailability === "function"
+      ? taskCardDelegateAvailability(session)
+      : null;
+  const baseRows = [
     row({
       id: "schedule",
       kind: "property",
@@ -760,7 +770,25 @@ function planTaskCard(context = {}) {
       deletable: tagsProjection.deletable,
       targetCount: session.targetCount,
     }),
-  ]);
+  ];
+  if (delegateEnabled && delegateInfo) {
+    baseRows.push(
+      row({
+        id: "delegate",
+        kind: "action",
+        action: "delegate",
+        label: "Delegate",
+        enabled: Boolean(delegateInfo.available),
+        unavailableReason: delegateInfo.available
+          ? null
+          : delegateInfo.unavailableReason || "Delegate is unavailable",
+        detail: delegateInfo.detail || "",
+        targetCount: session.targetCount,
+        deletable: false,
+      }),
+    );
+  }
+  const rows = Object.freeze(baseRows);
   const selectedRowId = rows.some((item) => item.id === context.selectedRowId)
     ? context.selectedRowId
     : "schedule";
@@ -850,6 +878,7 @@ function planTaskCard(context = {}) {
       cancel: cancelAvailable,
       lane: laneAvailable,
       tags: tagsProjection.available,
+      ...(delegateEnabled ? { delegate: Boolean(delegateInfo && delegateInfo.available) } : {}),
     }),
   });
 }

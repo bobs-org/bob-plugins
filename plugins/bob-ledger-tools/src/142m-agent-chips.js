@@ -34,6 +34,7 @@ const AGENT_CHIP_CHECKING_AFTER_MS = 3 * 60 * 1000;
 // `·` separators; a reason gets what the state word leaves and ends in `…`.
 const AGENT_CHIP_MAX_WORDS = 6;
 const AGENT_CHIP_REASON_MAX = 32;
+const AGENT_CHIP_PROGRESS_MAX = 40;
 
 // State → shape, word, and tone. `tone` only tints; the shape and the word
 // always carry the state. `claimed`, `queued`, `held`, `needs_you`, and
@@ -181,6 +182,8 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       bead: agentChipString(frontmatter.bead),
       reason: agentChipString(frontmatter.reason).replace(/\s+/g, " "),
       observedAt: agentChipString(frontmatter.observed_at),
+      progress: agentChipString(frontmatter.progress).replace(/\s+/g, " "),
+      reportArtifact: agentChipString(frontmatter.report_artifact),
       hostOutcome: agentChipString(frontmatter.host_outcome).toLowerCase(),
       hostCommits: agentChipCount(frontmatter.host_commits),
       hostArtifacts: agentChipCount(frontmatter.host_artifacts),
@@ -276,22 +279,53 @@ function agentChipTitleWord(word) {
   return value ? value[0].toUpperCase() + value.slice(1) : value;
 }
 
-// A running dispatch note with `observed_at`: Running while the host saw it
-// within AGENT_CHIP_CHECKING_AFTER_MS, else Checking with the time since it
-// was last seen. An unreadable or far-future `observed_at` proves nothing,
-// so it reads as Checking without a time.
+// Compact live progress for a fresh Running chip: at most `maxWords` non-`·`
+// words and AGENT_CHIP_PROGRESS_MAX characters, cut cleanly with `…`.
+function agentChipProgressText(progress, maxWords) {
+  try {
+    const value = String(progress || "").replace(/\s+/g, " ").trim();
+    if (!value || !(maxWords > 0)) return "";
+    const tokens = value.split(" ");
+    const wordTokens = tokens.filter((part) => part !== "·");
+    if (wordTokens.length <= maxWords && value.length <= AGENT_CHIP_PROGRESS_MAX) return value;
+    const kept = [];
+    let words = 0;
+    let firstWord = "";
+    for (const token of tokens) {
+      if (token !== "·") {
+        if (!firstWord) firstWord = token;
+        if (words + 1 > maxWords) break;
+      }
+      const next = kept.length ? kept.join(" ") + " " + token : token;
+      if (next.length + 1 > AGENT_CHIP_PROGRESS_MAX) break;
+      kept.push(token);
+      if (token !== "·") words += 1;
+    }
+    while (kept.length && kept[kept.length - 1] === "·") kept.pop();
+    return kept.length ? kept.join(" ") + "…" : agentChipTrim(firstWord || value, AGENT_CHIP_PROGRESS_MAX);
+  } catch (error) {
+    return "";
+  }
+}
+
+// A running dispatch note with `observed_at`: Running (or compact progress)
+// while the host saw it within AGENT_CHIP_CHECKING_AFTER_MS, else Checking
+// with the time since it was last seen. An unreadable or far-future
+// `observed_at` proves nothing, so it reads as Checking without a time.
 function agentChipRunningDispatch(facts, now) {
   const elapsed = agentChipElapsed(facts.stateSince, now);
   const seenMs = agentChipAgeMs(facts.observedAt, now);
   const seen = seenMs === null ? "" : agentChipElapsed(facts.observedAt, now);
+  const progress = facts.progress || "";
   if (seenMs !== null && seenMs <= AGENT_CHIP_CHECKING_AFTER_MS) {
     const spec = AGENT_CHIP_STATES.running;
+    const shown = progress ? agentChipProgressText(progress, AGENT_CHIP_MAX_WORDS) : "";
     return {
       shape: spec.shape,
       tone: spec.tone,
-      text: spec.shape + " Running" + (elapsed ? " · " + elapsed : ""),
+      text: shown ? spec.shape + " " + shown : spec.shape + " Running" + (elapsed ? " · " + elapsed : ""),
       headline: "Running" + (elapsed ? " for " + elapsed : ""),
-      detail: "seen " + seen + " ago",
+      detail: [progress, "seen " + seen + " ago"].filter(Boolean).join(" · "),
       checking: false,
     };
   }
@@ -300,7 +334,13 @@ function agentChipRunningDispatch(facts, now) {
     tone: AGENT_CHIP_CHECKING.tone,
     text: AGENT_CHIP_CHECKING.shape + " " + AGENT_CHIP_CHECKING.word + (seen ? " · seen " + seen + " ago" : ""),
     headline: AGENT_CHIP_CHECKING.word,
-    detail: seen ? "last seen running " + seen + " ago" : "last seen time unreadable",
+    detail: progress
+      ? [
+        elapsed ? "running for " + elapsed : "",
+        progress,
+        seen ? "last seen running " + seen + " ago" : "last seen time unreadable",
+      ].filter(Boolean).join(" · ")
+      : seen ? "last seen running " + seen + " ago" : "last seen time unreadable",
     checking: true,
   };
 }
@@ -378,6 +418,7 @@ function agentChipModel(facts, now, name) {
     if (label) parts.push(label);
     parts.push(headline);
     if (reason) parts.push(reason);
+    if (facts.progress && !(facts.state === "running" && facts.observedAt)) parts.push(facts.progress);
     if (detail) parts.push(detail);
     const summary = agentChipTrim(facts.summary, AGENT_CHIP_SUMMARY_MAX);
     if (summary && facts.state !== "running") parts.push(summary);

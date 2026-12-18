@@ -69,6 +69,7 @@ consequence copy.
 | `f` | Open Review every (Refresh). |
 | `t` | Open Type; `Enter` on the Type row opens the same stage. The stage offers Use default first with its inherited reason (`Use default · BUILD from dev`, `Use default · CHORE default type`), then Today, Recent, and a validated typed new name. Any type is choosable, including PLAN and other exempt types. Type rows use Bob's reported hue in a tinted pill with a swatch; uncolored types (exempt or unconfigured), such as PLAN, are grey. The inherited type's row is marked Default. A consequence line under the selected row states the live-link outcome before Enter (`link moves FIX → BUILD`, `running FIX becomes BUILD`, `FIX placeholder becomes BUILD`, `new BUILD Pomodoro below FIX`, `no live link · ledger unchanged`, or `already under BUILD`). |
 | `g` | Open Tags; `Enter` on the Tags row opens the same stage. The stage toggles the `%o:` catalog on the card's tasks with one `Enter` commit. See Tags. |
+| `d` | When `agent_card.delegate: true` is set in `~/.config/bob/config.yml`, open Delegate for one open task without a bound agent (`[[agents/…]]`), preview its destination via desktop `sase bob preview`, and apply **Do** (`#agent`, `1`), **Plan** (`#agent_plan`, `2`), or **Research** (`#agent_research`, `3`). Off by default (the row is omitted and `d` stays unbound). See Delegate. |
 | `z` | Open the Snooze Card for the card's task, or for every target of a counted or Task Link batch. Ineligible targets are skipped. Schedule stays the default selected row. |
 | `r` | Open Repeat for one open task: presets (daily, weekdays, weekly on today's weekday, monthly on today's date, yearly) plus free shorthand or full Tasks English with a live next-three preview. A `when done` row flips the toggle for preset rows; `Enter` writes `[repeat:: …]` (and `[scheduled::]` as the first run on an undated task). `Ctrl+D` stops repeating: the rule goes, the task stays a one-off, and a Schedule Log entry records it. An overdue fixed-cadence row offers Skip missed runs, which shifts the dates with `firstOnOrAfter(today)` and logs the skipped dates without cancelled rows. `q` types in the rule field; Escape and `Ctrl+[` keep the rule. Counted and Task Link batches stay disabled. |
 | `x` | Open the cancel-reason stage; the key alone never cancels. On a single open recurring task, `x` opens **Skip or stop**: Skip this occurrence is the default (Enter) and Stop repeating is an explicit choice; both take an optional reason and go through `commitClose`. `q` types in the reason field; Escape and `Ctrl+[` keep repeating. A counted or Task Link batch that includes a recurring row stays disabled and names `Space x`. The written Cancel Log entry uses the local write stamp (`YYYY-MM-DD HH:MM`); `[cancelled::]` stays a date. On a lone `^prj`, the stage is **Cancel project**: it shows bob's cascade preview, needs a second ↵ when the cascade crosses sub-project notes or takes more than 15 open tasks, applies through `bob projects cancel`, and the notice offers guarded Undo. Other nav `^prj` cancels keep their JS write then settle; without bob, today's JS path runs and open tasks follow on the next projects sync. |
@@ -290,6 +291,31 @@ fields omitted) and any tags already clustered there, before the Tasks
 suffix. That keeps the compact freshness mark with its keep dots and the
 `created_at` minute beside `created`, instead of splitting them into repair
 pills.
+
+## Delegate
+
+Delegate is gated behind `agent_card.delegate: true` in
+`~/.config/bob/config.yml` (default `false`). When off, the Task Card omits the
+Delegate row and `d` stays unbound. When on, Delegate is enabled for a single
+open task without a bound agent link (`[[agents/…]]`) and disabled with its
+reason on closed tasks, counted or Task Link batches, non-task lines, and
+tasks that already carry an agent link.
+
+Opening Delegate runs desktop `sase bob preview --note <path> --line <line1> -f
+json` (or `--task <path>#^<id>` when the line has a trailing block ID) and shows
+`Checking destination…` with confirmation disabled until the preview resolves.
+Once ready, a banner shows the destination and store visibility (`→ <project> 🔒
+· Private stores` or `→ <project> 🌐 · Public bead store`, never exposing `gh_*`
+keys) above three selectable mode rows: **Do** (`#agent`, key `1`), **Plan**
+(`#agent_plan`, key `2`), and **Research** (`#agent_research`, key `3`).
+
+Any mode refused by preview stays disabled with its refusal reason; preview
+errors, unavailable desktop `sase`, and unknown store visibility fail closed
+with confirmation disabled. `↑`/`↓` (`Ctrl+N`/`Ctrl+P`) move between modes,
+`1`/`2`/`3` or `Enter` commits an allowed mode through the guarded Task Card tag
+writer in one undoable edit (cleanly replacing any conflicting `#agent*` tag),
+and `Esc`, `q`, `Ctrl+[`, `Backspace` on an empty filter, or **Back** returns
+to the card with zero writes.
 
 ## Undo and direct stages
 

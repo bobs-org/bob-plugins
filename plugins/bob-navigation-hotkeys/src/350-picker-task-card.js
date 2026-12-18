@@ -63,6 +63,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       taskTagsReport: typeof this.taskCardTagsCommitReport === "function"
         ? this.taskCardTagsCommitReport()
         : null,
+      delegateConfigOptions:
+        this.taskCardDelegateTestOptions ||
+        (this.plugin && this.plugin.taskCardDelegateTestOptions) ||
+        undefined,
       content: this.getEditorContent(),
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
@@ -295,6 +299,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   returnToTaskCard(options = {}) {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
+    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
     this.revealQuickRollCard();
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
@@ -444,6 +449,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     }
     if (action === "tags" || rowId === "tags") {
       this.openTaskCardStage(() => this.openTaskCardTagsStage());
+      return false;
+    }
+    if (action === "delegate" || rowId === "delegate") {
+      this.openTaskCardStage(() => this.openTaskCardDelegateStage());
       return false;
     }
     if (action === "schedule" || rowId === "schedule") {
@@ -788,6 +797,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   onClose() {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
+    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
     this.clearRelationLabelSubscriptions();
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;

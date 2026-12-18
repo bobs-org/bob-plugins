@@ -990,3 +990,42 @@ test("AC-card-15: docs describe the card actions and default-off switch", () => 
     assert.ok(doc.indexOf(phrase) !== -1, `docs mention ${phrase}`);
   }
 });
+
+test("AC-card-16: card shows non-direct mode, progress, and inert report_artifact in Host-attested", () => {
+  const planFacts = h.agentCardFactsFromFrontmatter({
+    ...DISPATCH,
+    mode: "plan",
+    size: "large",
+    visibility: "private",
+    progress: "Drafting plan · 2/4",
+    report_artifact: "file:explicit:plan-42",
+  });
+  const planCard = h.agentCardModel(planFacts, { stem: "sase-1yx.9", lineText: LINE, now: NOW });
+  assert.equal(planCard.contextText, "Bob CLI 🔒 · Plan · large · athena · 14m");
+  assert.equal(planCard.status, "Drafting plan · 2/4");
+  assert.equal(planCard.host.items.some((item) => item.key === "reportArtifact"), true);
+  assert.equal(
+    planCard.host.text,
+    "✓ completed · 2 commits · 1 artifact · report file:explicit:plan-42 · ended 2026-12-14 19:05",
+  );
+  assert.equal(planCard.agent.text.indexOf("file:explicit:plan-42"), -1);
+
+  const researchCard = cardFor({ ...DISPATCH, mode: "research", size: "medium", visibility: "public" });
+  assert.equal(researchCard.contextText, "Bob CLI 🌐 · Research · medium · athena · 14m");
+
+  const directCard = cardFor({ ...DISPATCH, mode: "direct", size: "small", visibility: "private" });
+  assert.equal(directCard.contextText, "Bob CLI 🔒 · small · athena · 14m", "direct omits mode badge");
+
+  const doc = makeDom();
+  const hostileFacts = h.agentCardFactsFromFrontmatter({
+    ...DISPATCH,
+    report_artifact: "file:explicit:plan-<img onerror=alert(1)> [[other]]",
+  });
+  const hostileCard = h.agentCardModel(hostileFacts, { stem: "sase-1yx.9", lineText: LINE, now: NOW });
+  const el = h.buildAgentCardElement(doc, hostileCard);
+  const hostBox = el.querySelector(`[${h.AGENT_CARD_SOURCE_ATTR}="host"]`);
+  assert.ok(hostBox);
+  assert.equal(hostBox.querySelector("a"), null, "report_artifact never renders an executable link");
+  assert.equal(hostBox.querySelector("img"), null, "report_artifact renders strictly as text");
+  assert.ok(hostBox.textContent.includes("report file:explicit:plan-<img onerror=alert(1)> [[other]]"));
+});

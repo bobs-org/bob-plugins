@@ -940,3 +940,60 @@ test("AC26: styles.css contract: gate, glyph family, caret reveal, amber, a11y m
   assert.match(forced, /\[data-bob-agent-tone="checking"\] \{[^}]*outline: 1px dashed CanvasText/, "forced colors keep Checking dashed");
   assert.match(forced, /\[data-bob-agent-tone="pending"\], \[data-bob-agent-tone="asks"\]\) \{[^}]*CanvasText/, "forced colors redraw the dispatch tints");
 });
+
+test("AC32: live dispatch progress overrides fresh Running text within the word budget", () => {
+  const fresh = modelFor({
+    ...DISPATCH,
+    state: "running",
+    observed_at: OBSERVED(1),
+    progress: "Epic · 2/5",
+    report_artifact: "file:explicit:plan-7",
+  });
+  assert.equal(fresh.text, "● Epic · 2/5");
+  assert.equal(fresh.tone, "live");
+  assert.equal(fresh.checking, false);
+  assert.ok(h.agentChipWordCount(fresh.text) <= h.AGENT_CHIP_MAX_WORDS);
+  assert.equal(fresh.tooltip, "sase-1yx.9 · Running for 12m · Epic · 2/5 · seen 1m ago");
+
+  const long = modelFor({
+    ...DISPATCH,
+    state: "running",
+    observed_at: OBSERVED(1),
+    progress: "Investigating one two three four five six seven eight",
+  });
+  assert.ok(long.text.startsWith("● "));
+  assert.ok(long.text.endsWith("…"));
+  assert.ok(h.agentChipWordCount(long.text) <= h.AGENT_CHIP_MAX_WORDS, long.text);
+  assert.ok(long.tooltip.includes("Running for 12m"));
+  assert.ok(long.tooltip.includes("Investigating one two three four five six seven eight"));
+
+  const stale = modelFor({
+    ...DISPATCH,
+    state: "running",
+    observed_at: OBSERVED(5),
+    progress: "Epic · 2/5",
+  });
+  assert.equal(stale.text, "◌ Checking · seen 5m ago");
+  assert.equal(stale.tone, "checking");
+  assert.equal(stale.checking, true);
+  assert.ok(stale.tooltip.includes("running for 12m"));
+  assert.ok(stale.tooltip.includes("Epic · 2/5"));
+  assert.ok(stale.tooltip.includes("last seen running 5m ago"));
+
+  const unreadable = modelFor({
+    ...DISPATCH,
+    state: "running",
+    observed_at: "later",
+    progress: "Epic · 2/5",
+  });
+  assert.equal(unreadable.text, "◌ Checking");
+  assert.ok(unreadable.tooltip.includes("Epic · 2/5"));
+
+  const facts = factsFor({
+    ...DISPATCH,
+    progress: "  Epic  ·  2/5  ",
+    report_artifact: "file:explicit:report-1",
+  });
+  assert.equal(facts.progress, "Epic · 2/5");
+  assert.equal(facts.reportArtifact, "file:explicit:report-1");
+});

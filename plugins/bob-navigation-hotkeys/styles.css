@@ -3088,6 +3088,92 @@
   font-family: var(--font-ui);
 }
 
+.bob-task-card-delegate-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+}
+
+.bob-task-card-delegate-banner.is-private {
+  border-color: color-mix(in srgb, var(--color-green) 42%, var(--background-modifier-border));
+}
+
+.bob-task-card-delegate-banner.is-public {
+  border-color: color-mix(in srgb, var(--color-orange) 48%, var(--background-modifier-border));
+}
+
+.bob-task-card-delegate-banner.is-error,
+.bob-task-card-delegate-banner.is-refused,
+.bob-task-card-delegate-banner.is-unknown {
+  border-color: color-mix(in srgb, var(--text-error) 42%, var(--background-modifier-border));
+}
+
+.bob-task-card-delegate-destination {
+  font-weight: 600;
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+}
+
+.bob-task-card-delegate-detail {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.bob-task-card-delegate-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bob-task-card-delegate-option.is-disabled {
+  opacity: 0.65;
+}
+
+.bob-task-card-delegate-option.is-flash {
+  outline: 2px solid var(--text-accent);
+  outline-offset: -2px;
+}
+
+.bob-task-card-delegate-label {
+  font-weight: 600;
+}
+
+.bob-task-card-delegate-tag {
+  font-family: var(--font-monospace);
+}
+
+.bob-task-card-delegate-size,
+.bob-task-card-delegate-current {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.bob-task-card-delegate-meta {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.bob-task-card-delegate-meta.is-refusal {
+  color: var(--text-warning, var(--color-orange));
+}
+
+@media (forced-colors: active) {
+  .bob-task-card-delegate-banner {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}
+
 .bob-task-card-chip {
   display: inline-flex;
   align-items: center;

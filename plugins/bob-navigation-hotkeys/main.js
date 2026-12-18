@@ -80736,7 +80736,17 @@ function planTaskCard(context = {}) {
           : "Repeat needs a task"
     : session.error || "Task context is unavailable";
   const repeatAvailable = repeatUnavailableReason === null;
-  const rows = Object.freeze([
+  const delegateEnabled =
+    typeof context.delegateEnabled === "boolean"
+      ? context.delegateEnabled
+      : typeof taskCardDelegateEnabled === "function"
+        ? taskCardDelegateEnabled(context.delegateConfigOptions)
+        : false;
+  const delegateInfo =
+    delegateEnabled && typeof taskCardDelegateAvailability === "function"
+      ? taskCardDelegateAvailability(session)
+      : null;
+  const baseRows = [
     row({
       id: "schedule",
       kind: "property",
@@ -80924,7 +80934,25 @@ function planTaskCard(context = {}) {
       deletable: tagsProjection.deletable,
       targetCount: session.targetCount,
     }),
-  ]);
+  ];
+  if (delegateEnabled && delegateInfo) {
+    baseRows.push(
+      row({
+        id: "delegate",
+        kind: "action",
+        action: "delegate",
+        label: "Delegate",
+        enabled: Boolean(delegateInfo.available),
+        unavailableReason: delegateInfo.available
+          ? null
+          : delegateInfo.unavailableReason || "Delegate is unavailable",
+        detail: delegateInfo.detail || "",
+        targetCount: session.targetCount,
+        deletable: false,
+      }),
+    );
+  }
+  const rows = Object.freeze(baseRows);
   const selectedRowId = rows.some((item) => item.id === context.selectedRowId)
     ? context.selectedRowId
     : "schedule";
@@ -81014,6 +81042,7 @@ function planTaskCard(context = {}) {
       cancel: cancelAvailable,
       lane: laneAvailable,
       tags: tagsProjection.available,
+      ...(delegateEnabled ? { delegate: Boolean(delegateInfo && delegateInfo.available) } : {}),
     }),
   });
 }
@@ -82075,12 +82104,14 @@ function resolveTaskCardKey(model, event) {
   const rows = Array.isArray(model.rows) ? model.rows : [];
   const selected = rows.find((row) => row.id === model.selectedRowId) || null;
   const rowById = (id) => rows.find((row) => row.id === id) || null;
+  const delegateRow = rowById("delegate");
   const unavailable = (action, reason) =>
     Object.freeze({ type: "unavailable", action, reason });
   const movement = (direction) =>
     Object.freeze({ type: "move-selection", direction, fromRowId: model.selectedRowId });
   const actionKey =
     (!modified && /^[0-9bflxtzgr]$/i.test(key)) ||
+    (!modified && Boolean(delegateRow) && lower === "d") ||
     (shift && !ctrl && !meta && !alt && (event.code === "KeyB" || event.code === "KeyL" || key === "B" || key === "L")) ||
     (ctrl && !meta && !shift && !alt && ["Enter", "r", "d"].includes(key)) ||
     (meta && !ctrl && !shift && !alt && key === "Enter") ||
@@ -82253,6 +82284,9 @@ function resolveTaskCardKey(model, event) {
   if (!modified && lower === "g") {
     return taskCardIntentForRow(rowById("tags"));
   }
+  if (!modified && lower === "d" && delegateRow) {
+    return taskCardIntentForRow(delegateRow);
+  }
   if (!modified && lower === "x") {
     return taskCardIntentForRow(rowById("cancel"));
   }
@@ -82286,6 +82320,7 @@ const TASK_CARD_ROW_ORDER = Object.freeze([
   "lane",
   "theme",
   "tags",
+  "delegate",
   "cancel",
 ]);
 
@@ -82295,6 +82330,7 @@ const TASK_CARD_ROW_SHORTCUTS = Object.freeze({
   repeat: "r",
   theme: "t",
   tags: "g",
+  delegate: "d",
   "depends-on": "b",
   blocks: "⇧B",
   "links-to": "l",
@@ -84427,6 +84463,865 @@ function taskCardTagsStageItem(row) {
   });
 }
 
+// ---- src/319-task-card-delegate-model.js ----
+// Pure model, config gate, eligibility, preview CLI runner, and tag commit
+// planner for Task Card Delegate (bob-navigation-hotkeys). Kept separate from
+// Obsidian modal/DOM state so every rule runs under plain Node unit tests.
+
+const TASK_CARD_DELEGATE_CONFIG_SECTION = "agent_card";
+const TASK_CARD_DELEGATE_CONFIG_KEY = "delegate";
+const TASK_CARD_DELEGATE_PREVIEW_TIMEOUT_MS = 15000;
+const TASK_CARD_DELEGATE_PREVIEW_MAX_BUFFER = 1024 * 1024;
+const TASK_CARD_DELEGATE_SASE_CANDIDATES = Object.freeze([
+  ".local/bin/sase",
+  ".cargo/bin/sase",
+  "/opt/homebrew/bin/sase",
+  "/usr/local/bin/sase",
+]);
+
+const TASK_CARD_DELEGATE_MODE_SPECS = Object.freeze([
+  Object.freeze({
+    mode: "direct",
+    shortcut: "1",
+    label: "Do",
+    tagName: "agent",
+    tag: "#agent",
+    description: "Run directly on one task",
+  }),
+  Object.freeze({
+    mode: "plan",
+    shortcut: "2",
+    label: "Plan",
+    tagName: "agent_plan",
+    tag: "#agent_plan",
+    description: "Plan steps before coding",
+  }),
+  Object.freeze({
+    mode: "research",
+    shortcut: "3",
+    label: "Research",
+    tagName: "agent_research",
+    tag: "#agent_research",
+    description: "Investigate and write a report",
+  }),
+]);
+
+// Read shared Bob config `agent_card.delegate` via the shared-config snapshot
+// twin. Defaults false so existing Task Card layout/shortcuts are unchanged
+// unless explicitly enabled. Never throws.
+function taskCardDelegateEnabled(options = {}) {
+  try {
+    const opts = options && typeof options === "object" ? options : {};
+    const fsModule =
+      opts.fsModule === undefined
+        ? requireOptionalNodeModule("fs")
+        : opts.fsModule;
+    if (!fsModule) {
+      return false;
+    }
+    const parser = opts.parseYaml === undefined ? parseYaml : opts.parseYaml;
+    if (
+      typeof parser !== "function" ||
+      typeof sharedConfigBooleanViaSnapshot !== "function"
+    ) {
+      return false;
+    }
+    const configPath =
+      opts.configPath ||
+      (typeof sharedConfigPath === "function" ? sharedConfigPath(opts) : "");
+    const result = sharedConfigBooleanViaSnapshot(
+      {
+        configPath,
+        env: opts.env,
+        osModule: opts.osModule,
+        fsModule,
+        parseYaml: parser,
+      },
+      (parsed) =>
+        parsed &&
+        parsed[TASK_CARD_DELEGATE_CONFIG_SECTION] &&
+        parsed[TASK_CARD_DELEGATE_CONFIG_SECTION][TASK_CARD_DELEGATE_CONFIG_KEY],
+      false,
+    );
+    return Boolean(result && result.handled && result.value === true);
+  } catch (_error) {
+    return false;
+  }
+}
+
+function taskCardDelegateHasAgentLink(line) {
+  const raw = String(line || "");
+  if (!raw) {
+    return false;
+  }
+  if (typeof stripAgentLinks === "function") {
+    return stripAgentLinks(raw) !== raw;
+  }
+  return /\[\[agents\//i.test(raw);
+}
+
+function taskCardDelegateCurrentTag(line) {
+  const raw = String(line || "");
+  if (!raw || typeof taskLineTagsRead !== "function") {
+    return "";
+  }
+  const catalog =
+    typeof taskLineTagsBuiltinCatalog === "function"
+      ? taskLineTagsBuiltinCatalog()
+      : { entries: [] };
+  const read = taskLineTagsRead(raw, catalog);
+  const agentNames = new Set(["agent", "agent_plan", "agent_research"]);
+  for (const entry of (read && read.present) || []) {
+    const name = String((entry && entry.name) || "").toLowerCase();
+    if (agentNames.has(name)) {
+      return `#${name}`;
+    }
+  }
+  return "";
+}
+
+function taskCardDelegateAvailability(session) {
+  if (!session || !session.valid) {
+    return Object.freeze({
+      available: false,
+      unavailableReason:
+        (session && session.error) || "Task context is unavailable",
+      detail: "",
+      target: null,
+    });
+  }
+  if (
+    session.type !== "single" ||
+    !Array.isArray(session.targets) ||
+    session.targets.length !== 1
+  ) {
+    return Object.freeze({
+      available: false,
+      unavailableReason:
+        "Delegate edits one open task — open the card on a single task",
+      detail: "",
+      target: null,
+    });
+  }
+  const target = session.targets[0];
+  const rawLine = String((target && target.rawLine) || "");
+  if (!rawLine || !isObsidianTaskLine(rawLine)) {
+    return Object.freeze({
+      available: false,
+      unavailableReason: "Delegate needs a task",
+      detail: "",
+      target: null,
+    });
+  }
+  const status = getObsidianTaskCheckboxStatus(rawLine);
+  if (!OPEN_OBSIDIAN_TASK_STATUSES.has(status)) {
+    return Object.freeze({
+      available: false,
+      unavailableReason: "Delegate needs an open task",
+      detail: "",
+      target: null,
+    });
+  }
+  if (taskCardDelegateHasAgentLink(rawLine)) {
+    return Object.freeze({
+      available: false,
+      unavailableReason: "Task already has a bound agent",
+      detail: "",
+      target: null,
+    });
+  }
+  const currentTag = taskCardDelegateCurrentTag(rawLine);
+  return Object.freeze({
+    available: true,
+    unavailableReason: null,
+    detail: currentTag || "Run with agent",
+    target,
+  });
+}
+
+function taskCardDelegateTargetFromSession(session, fallback = {}) {
+  const availability = taskCardDelegateAvailability(session);
+  if (!availability.available || !availability.target) {
+    return Object.freeze({
+      ok: false,
+      reason: availability.unavailableReason || "Delegate is unavailable",
+      target: null,
+    });
+  }
+  const source = availability.target;
+  const rawLine = String(source.rawLine || fallback.lineText || "");
+  const rawPath = String(source.path || fallback.filePath || "").trim();
+  const path =
+    typeof normalizeVaultRelativePath === "function"
+      ? normalizeVaultRelativePath(rawPath)
+      : rawPath;
+  const line = Number.isInteger(source.line)
+    ? source.line
+    : Number.isInteger(fallback.cursorLine)
+      ? fallback.cursorLine
+      : 0;
+  const blockId =
+    typeof getTrailingBlockId === "function" ? getTrailingBlockId(rawLine) : null;
+  if (!path) {
+    return Object.freeze({
+      ok: false,
+      reason: "Could not resolve note path for delegate preview",
+      target: null,
+    });
+  }
+  return Object.freeze({
+    ok: true,
+    reason: null,
+    target: Object.freeze({
+      path,
+      line,
+      rawLine,
+      blockId: blockId || null,
+      currentTag: taskCardDelegateCurrentTag(rawLine),
+    }),
+  });
+}
+
+function taskCardDelegatePreviewArgs(target) {
+  const info = target && typeof target === "object" ? target : {};
+  const path = String(info.path || "").trim();
+  if (!path) {
+    return null;
+  }
+  const blockId = info.blockId
+    ? String(info.blockId).trim()
+    : typeof getTrailingBlockId === "function" && info.rawLine
+      ? getTrailingBlockId(info.rawLine)
+      : "";
+  if (blockId) {
+    return ["bob", "preview", "--task", `${path}#^${blockId}`, "-f", "json"];
+  }
+  const lineNumber = Number.isInteger(info.line) && info.line >= 0 ? info.line + 1 : 1;
+  return ["bob", "preview", "--note", path, "--line", String(lineNumber), "-f", "json"];
+}
+
+function taskCardDelegateSafeProject(project) {
+  const value = String(project || "").trim().slice(0, 80);
+  if (!value) {
+    return "";
+  }
+  if (/^gh_[A-Za-z0-9_.-]+$/i.test(value) || /^gh:/i.test(value)) {
+    return "";
+  }
+  return value;
+}
+
+function taskCardDelegateIsMobile(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  if (typeof opts.isMobile === "boolean") {
+    return opts.isMobile;
+  }
+  try {
+    return Boolean(
+      typeof globalThis !== "undefined" &&
+        globalThis.Platform &&
+        globalThis.Platform.isMobile === true,
+    );
+  } catch (_error) {
+    return false;
+  }
+}
+
+function taskCardDelegateFindSaseExecutable(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  if (typeof opts.saseBin === "string" && opts.saseBin.trim()) {
+    return opts.saseBin.trim();
+  }
+  try {
+    const fsModule =
+      opts.fsModule === undefined
+        ? requireOptionalNodeModule("fs")
+        : opts.fsModule;
+    const pathModule =
+      opts.pathModule === undefined
+        ? requireOptionalNodeModule("path")
+        : opts.pathModule;
+    const osModule =
+      opts.osModule === undefined
+        ? requireOptionalNodeModule("os")
+        : opts.osModule;
+    const env =
+      opts.env !== undefined
+        ? opts.env
+        : typeof process !== "undefined" && process && process.env
+          ? process.env
+          : {};
+    if (!fsModule || typeof fsModule.statSync !== "function" || !pathModule) {
+      return null;
+    }
+    const platform =
+      opts.platform ||
+      (typeof process !== "undefined" && process.platform ? process.platform : "");
+    const names =
+      platform === "win32" ? ["sase.exe", "sase.cmd", "sase"] : ["sase"];
+    const delimiter = pathModule.delimiter || (platform === "win32" ? ";" : ":");
+    const candidates = [];
+    for (const dir of String((env && env.PATH) || "").split(delimiter)) {
+      if (!dir) continue;
+      for (const name of names) {
+        candidates.push(pathModule.join(dir, name));
+      }
+    }
+    let home = typeof opts.home === "string" ? opts.home : "";
+    if (!home) {
+      try {
+        home =
+          osModule && typeof osModule.homedir === "function"
+            ? String(osModule.homedir() || "")
+            : "";
+      } catch (_homeError) {
+        home = "";
+      }
+    }
+    if (!home && env && typeof env.HOME === "string") {
+      home = env.HOME;
+    }
+    for (const entry of TASK_CARD_DELEGATE_SASE_CANDIDATES) {
+      if (entry.startsWith("/")) {
+        candidates.push(entry);
+      } else if (home) {
+        candidates.push(pathModule.join(home, entry));
+      }
+    }
+    const xOk = fsModule.constants && fsModule.constants.X_OK;
+    for (const candidate of candidates) {
+      if (typeof pathModule.isAbsolute === "function" && !pathModule.isAbsolute(candidate)) {
+        continue;
+      }
+      try {
+        const stat = fsModule.statSync(candidate);
+        if (!stat || (typeof stat.isFile === "function" && !stat.isFile())) {
+          continue;
+        }
+        if (
+          platform !== "win32" &&
+          typeof fsModule.accessSync === "function" &&
+          xOk !== undefined
+        ) {
+          fsModule.accessSync(candidate, xOk);
+        }
+        return typeof fsModule.realpathSync === "function"
+          ? fsModule.realpathSync(candidate)
+          : candidate;
+      } catch (_statError) {
+        // Probe next candidate.
+      }
+    }
+  } catch (_error) {
+    return null;
+  }
+  return null;
+}
+
+function taskCardDelegateSpawnEnv(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const baseEnv =
+    opts.env !== undefined
+      ? opts.env
+      : typeof process !== "undefined" && process && process.env
+        ? process.env
+        : {};
+  const env = { ...(baseEnv || {}) };
+  if (typeof env.DATE === "string" && (env.DATE.trim() === "date" || env.DATE.trim() === "gdate")) {
+    delete env.DATE;
+  }
+  env.NO_COLOR = "1";
+  const vaultBasePath = String(opts.vaultBasePath || "").trim();
+  if (vaultBasePath) {
+    env.BOB_DIR = vaultBasePath;
+  }
+  return env;
+}
+
+function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, currentTag = "") {
+  let payload = null;
+  if (typeof rawOutput === "string") {
+    const trimmed = rawOutput.trim();
+    if (trimmed) {
+      try {
+        payload = JSON.parse(trimmed);
+      } catch (_parseError) {
+        payload = null;
+      }
+    }
+  } else if (rawOutput && typeof rawOutput === "object") {
+    payload = rawOutput;
+  }
+
+  if (!payload || typeof payload !== "object" || payload.schema_version !== 1) {
+    return Object.freeze({
+      ok: false,
+      code: (fallbackError && fallbackError.code) || "preview_unavailable",
+      message:
+        (fallbackError && fallbackError.message) ||
+        "Could not preview delegate destination.",
+      project: "",
+      rawKeyRejected: false,
+      routeDetail: "",
+      topVisibility: "",
+      rows: Object.freeze([]),
+    });
+  }
+
+  if (payload.ok !== true || !payload.modes || typeof payload.modes !== "object") {
+    const err = payload.error && typeof payload.error === "object" ? payload.error : {};
+    return Object.freeze({
+      ok: false,
+      code: String(err.code || (fallbackError && fallbackError.code) || "preview_unavailable"),
+      message: String(
+        err.message ||
+          (fallbackError && fallbackError.message) ||
+          "Could not preview delegate destination.",
+      ),
+      project: "",
+      rawKeyRejected: false,
+      routeDetail: "",
+      topVisibility: "",
+      rows: Object.freeze([]),
+    });
+  }
+
+  const route = payload.route && typeof payload.route === "object" ? payload.route : null;
+  const rawProject = route ? route.project : "";
+  const project = taskCardDelegateSafeProject(rawProject);
+  const rawKeyRejected = Boolean(rawProject && !project);
+  const via = route && typeof route.via === "string" ? route.via.trim() : "";
+  const note = route && typeof route.note === "string" ? route.note.trim() : "";
+  const routeDetail = via && note ? `via ${via} from ${note}` : note || via || "";
+  const topVisibility = String(payload.visibility || "").trim().toLowerCase();
+
+  const rows = TASK_CARD_DELEGATE_MODE_SPECS.map((spec) => {
+    const rawMode =
+      payload.modes &&
+      Object.prototype.hasOwnProperty.call(payload.modes, spec.mode) &&
+      payload.modes[spec.mode] &&
+      typeof payload.modes[spec.mode] === "object"
+        ? payload.modes[spec.mode]
+        : null;
+    const rawVisibility = rawMode
+      ? String(rawMode.visibility || topVisibility || "").trim().toLowerCase()
+      : "";
+    const visibilityKnown =
+      rawVisibility === "private" || rawVisibility === "public";
+    const refusalObj =
+      rawMode && rawMode.refusal && typeof rawMode.refusal === "object"
+        ? rawMode.refusal
+        : null;
+    let refusalCode = refusalObj && refusalObj.code ? String(refusalObj.code) : "";
+    let refusalMessage =
+      refusalObj && refusalObj.message ? String(refusalObj.message) : "";
+    if (!rawMode) {
+      refusalCode = "mode_unavailable";
+      refusalMessage = "Mode unavailable in preview";
+    } else if (!project) {
+      refusalCode = refusalCode || (rawKeyRejected ? "project_label_unavailable" : "no_route");
+      refusalMessage =
+        refusalMessage ||
+        (rawKeyRejected ? "Project display label unavailable" : "Task does not route to a project");
+    } else if (!visibilityKnown) {
+      refusalCode = refusalCode || "visibility_unknown";
+      refusalMessage = refusalMessage || "Store visibility unknown";
+    }
+    const allowed = Boolean(
+      rawMode &&
+        rawMode.allowed === true &&
+        project &&
+        visibilityKnown &&
+        !refusalMessage,
+    );
+    const size =
+      rawMode && typeof rawMode.size === "string" ? rawMode.size.trim().toLowerCase() : "";
+    return Object.freeze({
+      key: spec.mode,
+      mode: spec.mode,
+      shortcut: spec.shortcut,
+      label: spec.label,
+      tagName: spec.tagName,
+      tag: spec.tag,
+      size,
+      visibility: visibilityKnown ? rawVisibility : rawVisibility || "",
+      allowed,
+      refusalCode,
+      refusalMessage,
+      description: spec.description,
+      isCurrentTag: currentTag === spec.tag,
+    });
+  });
+
+  return Object.freeze({
+    ok: true,
+    code: "",
+    message: "",
+    project,
+    rawKeyRejected,
+    routeDetail,
+    topVisibility,
+    rows: Object.freeze(rows),
+  });
+}
+
+function taskCardDelegateLoadingRows(currentTag = "", disabledReason = "Checking destination…") {
+  return Object.freeze(
+    TASK_CARD_DELEGATE_MODE_SPECS.map((spec) =>
+      Object.freeze({
+        key: spec.mode,
+        mode: spec.mode,
+        shortcut: spec.shortcut,
+        label: spec.label,
+        tagName: spec.tagName,
+        tag: spec.tag,
+        size: "",
+        visibility: "",
+        allowed: false,
+        refusalCode: "pending",
+        refusalMessage: disabledReason,
+        description: spec.description,
+        isCurrentTag: currentTag === spec.tag,
+      }),
+    ),
+  );
+}
+
+function buildTaskCardDelegateLoadingState(target) {
+  const currentTag = (target && target.currentTag) || "";
+  return Object.freeze({
+    status: "loading",
+    target: target || null,
+    currentTag,
+    errorCode: "",
+    errorMessage: "",
+    project: "",
+    rawKeyRejected: false,
+    routeDetail: "",
+    topVisibility: "",
+    rows: taskCardDelegateLoadingRows(currentTag, "Checking destination…"),
+  });
+}
+
+function buildTaskCardDelegateErrorState(target, errorCode, errorMessage) {
+  const currentTag = (target && target.currentTag) || "";
+  const message =
+    String(errorMessage || "").trim() || "Could not preview delegate destination.";
+  return Object.freeze({
+    status: "error",
+    target: target || null,
+    currentTag,
+    errorCode: String(errorCode || "preview_unavailable"),
+    errorMessage: message,
+    project: "",
+    rawKeyRejected: false,
+    routeDetail: "",
+    topVisibility: "",
+    rows: taskCardDelegateLoadingRows(currentTag, message),
+  });
+}
+
+function buildTaskCardDelegateReadyState(target, parsed) {
+  const currentTag = (target && target.currentTag) || "";
+  if (!parsed || parsed.ok !== true) {
+    return buildTaskCardDelegateErrorState(
+      target,
+      parsed && parsed.code,
+      parsed && parsed.message,
+    );
+  }
+  return Object.freeze({
+    status: "ready",
+    target: target || null,
+    currentTag,
+    errorCode: "",
+    errorMessage: "",
+    project: parsed.project,
+    rawKeyRejected: parsed.rawKeyRejected === true,
+    routeDetail: parsed.routeDetail || "",
+    topVisibility: parsed.topVisibility || "",
+    rows: parsed.rows,
+  });
+}
+
+function taskCardDelegateBanner(state, highlightedMode = "") {
+  if (!state || state.status === "loading") {
+    return Object.freeze({
+      text: "Checking destination…",
+      detail: "",
+      tone: "loading",
+      known: false,
+    });
+  }
+  if (state.status === "error") {
+    return Object.freeze({
+      text: "Delegate preview unavailable",
+      detail: state.errorMessage || "Could not preview delegate destination.",
+      tone: "error",
+      known: false,
+    });
+  }
+  const rows = Array.isArray(state.rows) ? state.rows : [];
+  const active =
+    rows.find((row) => row.mode === highlightedMode) ||
+    rows.find((row) => row.allowed) ||
+    rows[0] ||
+    null;
+  if (!state.project) {
+    return Object.freeze({
+      text: state.rawKeyRejected ? "Destination unavailable" : "No route",
+      detail:
+        (active && active.refusalMessage) ||
+        "Task does not route to a project",
+      tone: "refused",
+      known: false,
+    });
+  }
+  const visibility = (active && active.visibility) || state.topVisibility || "";
+  if (visibility === "private") {
+    return Object.freeze({
+      text: `→ ${state.project} 🔒 · Private stores`,
+      detail: state.routeDetail || "",
+      tone: "private",
+      known: true,
+    });
+  }
+  if (visibility === "public") {
+    return Object.freeze({
+      text: `→ ${state.project} 🌐 · Public bead store`,
+      detail: state.routeDetail || "",
+      tone: "public",
+      known: true,
+    });
+  }
+  return Object.freeze({
+    text: `→ ${state.project} ? · Visibility unknown`,
+    detail: "Confirm disabled until store visibility is known",
+    tone: "unknown",
+    known: false,
+  });
+}
+
+function taskCardDelegateFilterRows(rows, query) {
+  const list = Array.isArray(rows) ? rows : [];
+  const q = String(query == null ? "" : query).trim().toLowerCase();
+  if (!q) {
+    return list;
+  }
+  return list.filter((row) => {
+    if (!row) return false;
+    const haystack = [row.shortcut, row.label, row.tag, row.mode, row.description]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
+function taskCardDelegateMergeAgentReport(baseReport) {
+  const base =
+    baseReport && typeof baseReport === "object" && Array.isArray(baseReport.tags)
+      ? baseReport.tags.map((entry) => ({ ...entry }))
+      : [];
+  const seen = new Set(base.map((entry) => String((entry && entry.name) || "").toLowerCase()));
+  const builtin =
+    typeof taskCardTagsBuiltinReport === "function"
+      ? taskCardTagsBuiltinReport()
+      : { tags: [] };
+  for (const entry of (builtin && builtin.tags) || []) {
+    const key = String((entry && entry.name) || "").toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    base.push({ ...entry });
+  }
+  return {
+    ...(baseReport && typeof baseReport === "object" ? baseReport : {}),
+    tags: base,
+  };
+}
+
+function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effectiveClock } = {}) {
+  const spec = TASK_CARD_DELEGATE_MODE_SPECS.find((item) => item.mode === mode);
+  if (!spec) {
+    return Object.freeze({
+      ok: false,
+      alreadyPresent: false,
+      reason: "Unknown delegate mode",
+      model: null,
+      plan: Object.freeze([]),
+    });
+  }
+  if (!target || typeof buildTaskCardTagsStageModel !== "function") {
+    return Object.freeze({
+      ok: false,
+      alreadyPresent: false,
+      reason: "Task tag writer is unavailable",
+      model: null,
+      plan: Object.freeze([]),
+    });
+  }
+  const mergedReport = taskCardDelegateMergeAgentReport(report);
+  const baseModel = buildTaskCardTagsStageModel({
+    report: mergedReport,
+    targets: [target],
+    review,
+    effectiveClock,
+  });
+  if (!baseModel || baseModel.available !== true) {
+    return Object.freeze({
+      ok: false,
+      alreadyPresent: false,
+      reason:
+        (baseModel && baseModel.unavailableReason) || "Delegate is unavailable",
+      model: baseModel || null,
+      plan: Object.freeze([]),
+    });
+  }
+  const row = (baseModel.rows || []).find(
+    (candidate) => String(candidate.name || "").toLowerCase() === spec.tagName,
+  );
+  if (!row || row.state === "disabled") {
+    return Object.freeze({
+      ok: false,
+      alreadyPresent: false,
+      reason:
+        (row && row.disabledReason) || `Cannot apply ${spec.tag} to this task`,
+      model: baseModel,
+      plan: Object.freeze([]),
+    });
+  }
+  if (row.state === "present") {
+    return Object.freeze({
+      ok: true,
+      alreadyPresent: true,
+      reason: null,
+      model: baseModel,
+      plan: Object.freeze([]),
+    });
+  }
+  const nextModel =
+    typeof taskCardTagsToggleRow === "function"
+      ? taskCardTagsToggleRow(baseModel, spec.tagName)
+      : baseModel;
+  return Object.freeze({
+    ok: true,
+    alreadyPresent: false,
+    reason: null,
+    model: nextModel,
+    plan: (nextModel && nextModel.editPlan) || Object.freeze([]),
+  });
+}
+
+function runTaskCardDelegatePreview(target, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  if (taskCardDelegateIsMobile(opts)) {
+    return Promise.resolve(
+      buildTaskCardDelegateErrorState(
+        target,
+        "desktop_required",
+        "Delegate preview requires the desktop app.",
+      ),
+    );
+  }
+  const args = taskCardDelegatePreviewArgs(target);
+  if (!args) {
+    return Promise.resolve(
+      buildTaskCardDelegateErrorState(
+        target,
+        "invalid_target",
+        "Could not resolve task for delegate preview.",
+      ),
+    );
+  }
+  let execFile = opts.execFile;
+  if (execFile === undefined) {
+    try {
+      const childProcess = requireOptionalNodeModule("child_process");
+      execFile =
+        childProcess && typeof childProcess.execFile === "function"
+          ? childProcess.execFile
+          : null;
+    } catch (_error) {
+      execFile = null;
+    }
+  }
+  if (typeof execFile !== "function") {
+    return Promise.resolve(
+      buildTaskCardDelegateErrorState(
+        target,
+        "desktop_required",
+        "Delegate preview requires the desktop app.",
+      ),
+    );
+  }
+  const command =
+    taskCardDelegateFindSaseExecutable(opts) ||
+    (typeof opts.saseBin === "string" && opts.saseBin.trim()) ||
+    "sase";
+  const env = taskCardDelegateSpawnEnv(opts);
+  const timeout =
+    Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+      ? opts.timeoutMs
+      : TASK_CARD_DELEGATE_PREVIEW_TIMEOUT_MS;
+  const maxBuffer =
+    Number.isFinite(opts.maxBuffer) && opts.maxBuffer > 0
+      ? opts.maxBuffer
+      : TASK_CARD_DELEGATE_PREVIEW_MAX_BUFFER;
+  const cwd = String(opts.vaultBasePath || "").trim() || undefined;
+  const currentTag = (target && target.currentTag) || "";
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (state) => {
+      if (settled) return;
+      settled = true;
+      resolve(state);
+    };
+    try {
+      execFile(
+        command,
+        args,
+        { env, cwd, timeout, maxBuffer },
+        (error, stdout, stderr) => {
+          const text = typeof stdout === "string" ? stdout : String(stdout || "");
+          let fallbackError = null;
+          if (error) {
+            if (error.killed || error.signal === "SIGTERM" || error.code === "ETIMEDOUT") {
+              fallbackError = {
+                code: "preview_timeout",
+                message: "Timed out checking delegate destination.",
+              };
+            } else if (error.code === "ENOENT") {
+              fallbackError = {
+                code: "sase_not_found",
+                message: "Desktop `sase` CLI was not found.",
+              };
+            } else {
+              const errText = typeof stderr === "string" ? stderr.trim() : "";
+              fallbackError = {
+                code: "preview_unavailable",
+                message: errText || "Could not preview delegate destination.",
+              };
+            }
+          }
+          const parsed = parseTaskCardDelegatePreviewResponse(
+            text,
+            fallbackError,
+            currentTag,
+          );
+          finish(buildTaskCardDelegateReadyState(target, parsed));
+        },
+      );
+    } catch (_spawnError) {
+      finish(
+        buildTaskCardDelegateErrorState(
+          target,
+          "preview_unavailable",
+          "Could not start delegate preview.",
+        ),
+      );
+    }
+  });
+}
 // ---- src/320-task-card-header.js ----
 function buildTaskCardHeader(details = {}) {
   const session = details.session || {};
@@ -84690,6 +85585,8 @@ function presentTaskCardRow(row) {
     label = "Review every…";
   } else if (row.id === "repeat") {
     label = "Repeat…";
+  } else if (row.id === "delegate") {
+    label = "Delegate…";
   } else if (row.id === "cancel" && label && !label.endsWith("…")) {
     label = `${label}…`;
   }
@@ -86215,6 +87112,14 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
   // or USED BEFORE band backs out first, one layer per press; otherwise the
   // card closes exactly as Modal does.
   onEscapeKey(event) {
+    if (
+      this.stage === "value" &&
+      this.taskCardDelegateStageState &&
+      typeof this.handleTaskCardDelegateEscape === "function" &&
+      this.handleTaskCardDelegateEscape(event)
+    ) {
+      return false;
+    }
     if (typeof pickerProseEscapeBackOut === "function" && pickerProseEscapeBackOut(this, event)) {
       try {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
@@ -86293,6 +87198,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       taskTagsReport: typeof this.taskCardTagsCommitReport === "function"
         ? this.taskCardTagsCommitReport()
         : null,
+      delegateConfigOptions:
+        this.taskCardDelegateTestOptions ||
+        (this.plugin && this.plugin.taskCardDelegateTestOptions) ||
+        undefined,
       content: this.getEditorContent(),
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
@@ -86525,6 +87434,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   returnToTaskCard(options = {}) {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
+    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
     this.revealQuickRollCard();
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
@@ -86674,6 +87584,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     }
     if (action === "tags" || rowId === "tags") {
       this.openTaskCardStage(() => this.openTaskCardTagsStage());
+      return false;
+    }
+    if (action === "delegate" || rowId === "delegate") {
+      this.openTaskCardStage(() => this.openTaskCardDelegateStage());
       return false;
     }
     if (action === "schedule" || rowId === "schedule") {
@@ -87018,6 +87932,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   onClose() {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
+    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
     this.clearRelationLabelSubscriptions();
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;
@@ -89469,6 +90384,610 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
         return true;
       }
       return false;
+    }
+    return false;
+  }
+}
+// ---- src/355-picker-task-card-delegate-stage.js ----
+// Task Card Delegate stage: `d`/Enter on the Delegate row opens a 3-mode
+// chooser (`Do`, `Plan`, `Research`) backed by `sase bob preview`. Confirming
+// applies `#agent`, `#agent_plan`, or `#agent_research` through the guarded
+// Task Card tag commit path (`applyTaskCardTagsDraft`); Esc, q, Ctrl+[, empty
+// Backspace, or Back returns to the Task Card with zero writes.
+
+class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal {
+  taskCardDelegateStageIsActive(
+    generation = this.taskCardDelegateStageGeneration,
+  ) {
+    return Boolean(
+      this.pickerOpen &&
+        this.stage === "value" &&
+        this.taskCardDelegateStageState &&
+        generation === this.taskCardDelegateStageGeneration,
+    );
+  }
+
+  openTaskCardDelegateStage() {
+    const context = this.buildTaskCardContext();
+    const card =
+      this.taskCardModel ||
+      (typeof planTaskCard === "function" ? planTaskCard(context) : null);
+    const delegateRow =
+      card && Array.isArray(card.rows)
+        ? card.rows.find((row) => row && row.id === "delegate")
+        : null;
+    if (delegateRow && !delegateRow.enabled) {
+      new Notice(
+        delegateRow.unavailableReason || "Delegate is unavailable here",
+      );
+      return false;
+    }
+
+    const session =
+      card && card.session && card.session.targets
+        ? card.session
+        : typeof taskCardSessionContext === "function"
+          ? taskCardSessionContext(context)
+          : null;
+    const resolved = taskCardDelegateTargetFromSession(session, {
+      filePath: this.filePath,
+      lineText: this.lineText,
+      cursorLine: this.cursor ? this.cursor.line : 0,
+    });
+    if (!resolved.ok || !resolved.target) {
+      new Notice(resolved.reason || "Delegate is unavailable here");
+      return false;
+    }
+
+    const generation = (this.taskCardDelegateStageGeneration || 0) + 1;
+    this.taskCardDelegateStageGeneration = generation;
+    this.taskCardDelegateFlashKey = null;
+    this.taskCardDelegateSelectionTouched = false;
+    this.taskCardDelegateStageState = buildTaskCardDelegateLoadingState(
+      resolved.target,
+    );
+    const initialIndex = TASK_CARD_DELEGATE_MODE_SPECS.findIndex(
+      (spec) => spec.tag === resolved.target.currentTag,
+    );
+    this.selectedIndex = initialIndex >= 0 ? initialIndex : 0;
+    this.showTaskCardDelegateStage();
+
+    const plugin = this.plugin;
+    const vaultBasePath =
+      plugin && typeof plugin.getVaultBasePath === "function"
+        ? plugin.getVaultBasePath()
+        : "";
+    const runner =
+      this.taskCardDelegatePreviewRunner || runTaskCardDelegatePreview;
+    const runnerOptions = {
+      vaultBasePath,
+      ...(plugin && plugin.taskCardDelegateTestOptions
+        ? plugin.taskCardDelegateTestOptions
+        : {}),
+      ...(this.taskCardDelegateTestOptions || {}),
+    };
+    void Promise.resolve(runner(resolved.target, runnerOptions))
+      .then((nextState) => {
+        if (!this.taskCardDelegateStageIsActive(generation)) {
+          return;
+        }
+        this.refreshTaskCardDelegateState(
+          nextState ||
+            buildTaskCardDelegateErrorState(
+              resolved.target,
+              "preview_unavailable",
+              "Could not preview delegate destination.",
+            ),
+        );
+      })
+      .catch(() => {
+        if (!this.taskCardDelegateStageIsActive(generation)) {
+          return;
+        }
+        this.refreshTaskCardDelegateState(
+          buildTaskCardDelegateErrorState(
+            resolved.target,
+            "preview_unavailable",
+            "Could not preview delegate destination.",
+          ),
+        );
+      });
+    return false;
+  }
+
+  taskCardDelegateHighlightedMode() {
+    const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
+    const highlighted = visible[this.selectedIndex] || null;
+    return highlighted ? highlighted.mode : "";
+  }
+
+  taskCardDelegateFooterHints(state = this.taskCardDelegateStageState) {
+    if (!state || state.status === "loading") {
+      return [
+        { keys: ["1–3"], label: "wait for preview" },
+        { keys: ["Esc"], label: "back" },
+      ];
+    }
+    const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
+    const selected = visible[this.selectedIndex] || null;
+    const hints = [];
+    if (state.status === "ready" && selected && selected.allowed === true) {
+      hints.push({
+        keys: ["↵"],
+        label: `delegate (${selected.label})`,
+      });
+    }
+    hints.push({ keys: ["1–3"], label: "choose mode" });
+    hints.push({ keys: ["↑↓"], label: "navigate" });
+    hints.push({ keys: ["Esc"], label: "back" });
+    return hints;
+  }
+
+  showTaskCardDelegateStage() {
+    const state = this.taskCardDelegateStageState;
+    if (!state) {
+      return;
+    }
+    this.items = state.rows;
+    this.stage = "value";
+    this.selectedPropertyItem = null;
+    this.pendingTask = null;
+    const proto = FilteredPickerModal.prototype;
+    this.renderResults = () => {
+      proto.renderResults.call(this);
+      this.refreshTaskCardDelegateBanner();
+      this.footerHints = this.taskCardDelegateFooterHints();
+      this.renderFooter();
+    };
+    this.applyOptions({
+      items: this.items,
+      title: "Delegate",
+      headerIcon: "send",
+      inputLabel: "Filter delegate modes",
+      placeholder: "Filter Do, Plan, or Research — or press 1, 2, 3",
+      resultsLabel: "delegate modes",
+      emptyText: "No matching delegate mode",
+      footerHints: this.taskCardDelegateFooterHints(state),
+      getSubtitle: () =>
+        state.status === "loading" ? "Checking destination…" : "",
+      filterItem: (item, query) =>
+        taskCardDelegateFilterRows([item], query).length > 0,
+      renderItem: (item, rowEl, query) =>
+        this.renderTaskCardDelegateStageItem(item, rowEl, query),
+      openItem: (item) => this.confirmTaskCardDelegateItem(item),
+    });
+    if (this.resultsEl) {
+      this.renderAll({ clearQuery: true });
+    }
+    this.ensureTaskCardDelegateBanner();
+    this.refreshTaskCardDelegateBanner();
+  }
+
+  refreshTaskCardDelegateState(nextState) {
+    this.taskCardDelegateStageState = nextState;
+    this.items = nextState ? nextState.rows : [];
+    const currentMode = this.taskCardDelegateHighlightedMode();
+    if (this.resultsEl) {
+      this.applyOptions({
+        items: this.items,
+        footerHints: this.taskCardDelegateFooterHints(nextState),
+        getSubtitle: () => "",
+      });
+      const visible = taskCardDelegateFilterRows(
+        this.items,
+        typeof this.getQuery === "function" ? this.getQuery() : "",
+      );
+      if (visible.length > 0) {
+        const keep = currentMode
+          ? visible.findIndex((item) => item && item.mode === currentMode)
+          : -1;
+        const keepRow = keep >= 0 ? visible[keep] : null;
+        const firstAllowed = visible.findIndex((item) => item && item.allowed);
+        if (
+          this.taskCardDelegateSelectionTouched &&
+          keep >= 0
+        ) {
+          this.selectedIndex = keep;
+        } else if (keepRow && (keepRow.isCurrentTag || keepRow.allowed)) {
+          this.selectedIndex = keep;
+        } else if (firstAllowed >= 0) {
+          this.selectedIndex = firstAllowed;
+        } else if (keep >= 0) {
+          this.selectedIndex = keep;
+        } else {
+          this.selectedIndex = 0;
+        }
+      }
+      this.renderResults();
+    } else {
+      this.applyOptions({
+        items: this.items,
+        footerHints: this.taskCardDelegateFooterHints(nextState),
+        getSubtitle: () => "",
+      });
+    }
+  }
+
+  clearTaskCardDelegateStage() {
+    this.taskCardDelegateStageGeneration =
+      (this.taskCardDelegateStageGeneration || 0) + 1;
+    this.taskCardDelegateStageState = null;
+    this.taskCardDelegateFlashKey = null;
+    this.taskCardDelegateSelectionTouched = false;
+    delete this.renderResults;
+    const bannerEl = this.taskCardDelegateBannerEl;
+    if (bannerEl) {
+      try {
+        const parent = bannerEl.parentElement || bannerEl.parent;
+        if (parent && typeof parent.removeChild === "function") {
+          parent.removeChild(bannerEl);
+        } else if (parent && Array.isArray(parent.children)) {
+          parent.children = parent.children.filter(
+            (child) => child !== bannerEl,
+          );
+          bannerEl.parent = null;
+        }
+      } catch (_error) {
+        // Banner cleanup never blocks stage teardown.
+      }
+    }
+    this.taskCardDelegateBannerEl = null;
+  }
+
+  ensureTaskCardDelegateBanner() {
+    if (!this.contentEl) {
+      return null;
+    }
+    if (
+      this.taskCardDelegateBannerEl &&
+      (this.taskCardDelegateBannerEl.parentElement === this.contentEl ||
+        this.taskCardDelegateBannerEl.parent === this.contentEl)
+    ) {
+      return this.taskCardDelegateBannerEl;
+    }
+    const bannerEl = this.contentEl.createDiv({
+      cls: "bob-task-card-delegate-banner",
+      attr: { role: "status", "aria-live": "polite" },
+    });
+    bannerEl.setAttribute("role", "status");
+    bannerEl.setAttribute("aria-live", "polite");
+    try {
+      const resultsParent =
+        this.resultsEl &&
+        (this.resultsEl.parentElement || this.resultsEl.parent);
+      if (
+        resultsParent === this.contentEl &&
+        typeof this.contentEl.insertBefore === "function"
+      ) {
+        this.contentEl.insertBefore(bannerEl, this.resultsEl);
+      }
+    } catch (_error) {
+      // Fallback leaves banner appended in contentEl.
+    }
+    this.taskCardDelegateBannerEl = bannerEl;
+    return bannerEl;
+  }
+
+  refreshTaskCardDelegateBanner() {
+    const bannerEl = this.ensureTaskCardDelegateBanner();
+    const state = this.taskCardDelegateStageState;
+    if (!bannerEl || !state) {
+      return;
+    }
+    const banner = taskCardDelegateBanner(
+      state,
+      this.taskCardDelegateHighlightedMode(),
+    );
+    bannerEl.empty();
+    bannerEl.className = `bob-task-card-delegate-banner is-${banner.tone || "loading"}`;
+    bannerEl.setAttribute("data-bob-delegate-tone", banner.tone || "loading");
+    bannerEl.createDiv({
+      cls: "bob-task-card-delegate-destination",
+      text: banner.text,
+    });
+    if (banner.detail) {
+      bannerEl.createDiv({
+        cls: "bob-task-card-delegate-detail",
+        text: banner.detail,
+      });
+    }
+  }
+
+  renderTaskCardDelegateStageItem(item, rowEl, _query) {
+    if (!item || !rowEl || typeof rowEl.createDiv !== "function") {
+      return;
+    }
+    rowEl.empty();
+    const state = this.taskCardDelegateStageState;
+    const isReady = Boolean(state && state.status === "ready");
+    const enabled = isReady && item.allowed === true;
+    addElementClasses(
+      rowEl,
+      "bob-cnp-row",
+      "bob-task-card-delegate-option",
+      enabled ? "is-allowed" : "is-disabled",
+    );
+    if (item.isCurrentTag) {
+      addElementClasses(rowEl, "is-current");
+    }
+    if (
+      this.taskCardDelegateFlashKey &&
+      item.key === this.taskCardDelegateFlashKey
+    ) {
+      addElementClasses(rowEl, "is-flash");
+    }
+    rowEl.setAttribute("id", `bob-task-card-delegate-row-${item.key}`);
+    rowEl.setAttribute("aria-disabled", enabled ? "false" : "true");
+
+    const titleEl = rowEl.createDiv({ cls: "bob-cnp-row-title" });
+    titleEl.createEl("kbd", {
+      cls: "bob-cnp-kbd bob-task-card-delegate-shortcut",
+      text: item.shortcut,
+    });
+    titleEl.createSpan({
+      cls: "bob-task-card-delegate-label",
+      text: item.label,
+    });
+    titleEl.createSpan({
+      cls: "bob-cnp-pill bob-task-card-delegate-tag",
+      text: item.tag,
+    });
+    if (item.size) {
+      titleEl.createSpan({
+        cls: "bob-task-card-delegate-size",
+        text: item.size,
+      });
+    }
+    if (item.isCurrentTag) {
+      titleEl.createSpan({
+        cls: "bob-task-card-delegate-current",
+        text: "current",
+      });
+    }
+
+    const metaText = !isReady
+      ? state && state.status === "loading"
+        ? "Checking destination…"
+        : item.refusalMessage || state?.errorMessage || "Preview unavailable"
+      : enabled
+        ? item.description
+        : item.refusalMessage || "Unavailable";
+    rowEl.createDiv({
+      cls: `bob-task-card-delegate-meta${enabled ? "" : " is-refusal"}`,
+      text: metaText,
+    });
+  }
+
+  confirmTaskCardDelegateItem(item) {
+    return runPickerLatchedGesture(
+      this,
+      () => this.commitTaskCardDelegateSelection(item),
+      {
+        onError: () =>
+          new Notice("Could not apply the delegate tag — see the console"),
+      },
+    );
+  }
+
+  async commitTaskCardDelegateSelection(item) {
+    const state = this.taskCardDelegateStageState;
+    if (!state || this.stage !== "value") {
+      return false;
+    }
+    if (state.status !== "ready") {
+      const reason =
+        state.status === "loading"
+          ? "Checking destination…"
+          : state.errorMessage || "Delegate preview is unavailable";
+      new Notice(reason);
+      return false;
+    }
+    const targetItem =
+      item && typeof item === "object"
+        ? (state.rows || []).find((row) => row.mode === item.mode) || item
+        : null;
+    if (!targetItem) {
+      new Notice("Choose Do, Plan, or Research");
+      return false;
+    }
+    if (targetItem.allowed !== true) {
+      this.taskCardDelegateFlashKey = targetItem.key;
+      new Notice(
+        targetItem.refusalMessage || "That delegate mode is unavailable here",
+      );
+      if (typeof this.renderResults === "function" && this.resultsEl) {
+        this.renderResults();
+      }
+      return false;
+    }
+    const report =
+      typeof this.taskCardTagsCommitReport === "function"
+        ? this.taskCardTagsCommitReport()
+        : null;
+    const content =
+      typeof this.getEditorContent === "function"
+        ? String(this.getEditorContent() || "")
+        : "";
+    const origin = this.reviewOrigin;
+    const review = origin
+      ? { hasLanding: true, tier: origin.tier || origin.landingTier || "" }
+      : {};
+    const effectiveClock =
+      typeof this.taskCardTagsClockResolver === "function"
+        ? (path, rawLine) => this.taskCardTagsClockResolver(path, rawLine)
+        : undefined;
+    const planResult = taskCardDelegatePlanTagEdit({
+      report,
+      target: {
+        path: state.target.path,
+        line: state.target.line,
+        rawLine: state.target.rawLine,
+        noteText: content,
+        closed: false,
+        landed:
+          Number.isInteger(this.reviewLineIndex) &&
+          state.target.line === this.reviewLineIndex,
+      },
+      mode: targetItem.mode,
+      review,
+      effectiveClock,
+    });
+    if (!planResult || planResult.ok !== true) {
+      new Notice(
+        (planResult && planResult.reason) ||
+          `Could not apply ${targetItem.tag}`,
+      );
+      return false;
+    }
+    if (planResult.alreadyPresent) {
+      new Notice(`🏷 ${targetItem.tag} already set`);
+      if (this.reviewOrigin && typeof this.settleReviewOrigin === "function") {
+        await this.settleReviewOrigin("tags", { hideAdded: false });
+      }
+      if (this.pickerOpen && typeof this.close === "function") {
+        this.close();
+      }
+      return true;
+    }
+    if (typeof this.applyTaskCardTagsDraft !== "function") {
+      new Notice("Tags commit is unavailable");
+      return false;
+    }
+    return await this.applyTaskCardTagsDraft(planResult.plan, {
+      model: planResult.model,
+    });
+  }
+
+  handleTaskCardDelegateEscape(event) {
+    if (
+      this.stage !== "value" ||
+      !this.taskCardDelegateStageState
+    ) {
+      return false;
+    }
+    if (event) {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      if (event.repeat === true) return true;
+    }
+    const query =
+      this.inputEl && typeof this.inputEl.value === "string"
+        ? this.inputEl.value
+        : "";
+    if (query) {
+      this.taskCardDelegateFlashKey = null;
+      this.inputEl.value = "";
+      this.selectedIndex = 0;
+      if (typeof this.renderResults === "function" && this.resultsEl) {
+        this.renderResults();
+      }
+      return true;
+    }
+    this.clearTaskCardDelegateStage();
+    this.returnToTaskCard();
+    return true;
+  }
+
+  handleTaskCardDelegateKeydown(event) {
+    if (
+      !event ||
+      this.stage !== "value" ||
+      !this.taskCardDelegateStageState ||
+      event.isComposing === true ||
+      event.keyCode === 229
+    ) {
+      return false;
+    }
+    const key = String(event.key || "");
+    const stop = () => {
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+    };
+    if (
+      key === "Escape" ||
+      (typeof isTaskCardCloseKeydown === "function" &&
+        isTaskCardCloseKeydown(event))
+    ) {
+      return this.handleTaskCardDelegateEscape(event);
+    }
+    if (key === "Backspace" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const query =
+        this.inputEl && typeof this.inputEl.value === "string"
+          ? this.inputEl.value
+          : "";
+      if (!query) {
+        stop();
+        if (event.repeat === true) return true;
+        this.clearTaskCardDelegateStage();
+        this.returnToTaskCard();
+        return true;
+      }
+      return false;
+    }
+    if (
+      key === "ArrowDown" ||
+      key === "ArrowUp" ||
+      isCtrlKey(event, "n") ||
+      isCtrlKey(event, "p")
+    ) {
+      stop();
+      const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
+      if (visible.length === 0) {
+        return true;
+      }
+      const delta = key === "ArrowDown" || isCtrlKey(event, "n") ? 1 : -1;
+      this.taskCardDelegateSelectionTouched = true;
+      this.selectedIndex =
+        this.selectedIndex < 0
+          ? delta > 0
+            ? 0
+            : visible.length - 1
+          : (this.selectedIndex + delta + visible.length) % visible.length;
+      if (typeof this.renderResults === "function") {
+        this.renderResults();
+      }
+      return true;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && key === "Enter") {
+      stop();
+      if (event.repeat === true || this.opening) {
+        return true;
+      }
+      const selected =
+        (this.visibleItems && this.visibleItems[this.selectedIndex]) || null;
+      void this.confirmTaskCardDelegateItem(selected);
+      return true;
+    }
+    if (
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (key === "1" || key === "2" || key === "3")
+    ) {
+      stop();
+      if (event.repeat === true || this.opening) {
+        return true;
+      }
+      const state = this.taskCardDelegateStageState;
+      const modeRow =
+        state && Array.isArray(state.rows)
+          ? state.rows.find((row) => row.shortcut === key)
+          : null;
+      if (modeRow) {
+        const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
+        const visibleIndex = visible.findIndex(
+          (row) => row && row.mode === modeRow.mode,
+        );
+        if (visibleIndex >= 0) {
+          this.selectedIndex = visibleIndex;
+          if (typeof this.renderResults === "function" && this.resultsEl) {
+            this.renderResults();
+          }
+        }
+        void this.confirmTaskCardDelegateItem(modeRow);
+      }
+      return true;
     }
     return false;
   }
@@ -105914,6 +107433,11 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         return;
       }
     }
+    if (this.stage === "value" && this.taskCardDelegateStageState && typeof this.handleTaskCardDelegateKeydown === "function") {
+      if (this.handleTaskCardDelegateKeydown(event) === true) {
+        return;
+      }
+    }
     if (this.stage === "relation-label" && this.handleRelationLabelKeydown(event)) {
       return;
     }
@@ -108201,6 +109725,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardThemeStageMixin,
   BulletPropertyPickerTaskCardTagsCommitMixin,
   BulletPropertyPickerTaskCardTagsStageMixin,
+  BulletPropertyPickerTaskCardDelegateStageMixin,
   BulletPropertyPickerQuickRollMixin,
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,
@@ -175341,3 +176866,38 @@ Object.assign(module.exports.helpers, {
   getRepeatHints,
   repeatStageSingleTarget,
 });
+// ---- src/760-task-card-delegate-exports.js ----
+// Task Card Delegate exports for unit and stage-UI tests. Sibling fragment so
+// src/700-exports.js stays under the 1000-line cap.
+try {
+  if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      TASK_CARD_DELEGATE_CONFIG_SECTION,
+      TASK_CARD_DELEGATE_CONFIG_KEY,
+      TASK_CARD_DELEGATE_PREVIEW_TIMEOUT_MS,
+      TASK_CARD_DELEGATE_MODE_SPECS,
+      TASK_CARD_DELEGATE_SASE_CANDIDATES,
+      taskCardDelegateEnabled,
+      taskCardDelegateHasAgentLink,
+      taskCardDelegateCurrentTag,
+      taskCardDelegateAvailability,
+      taskCardDelegateTargetFromSession,
+      taskCardDelegatePreviewArgs,
+      taskCardDelegateSafeProject,
+      taskCardDelegateIsMobile,
+      taskCardDelegateFindSaseExecutable,
+      taskCardDelegateSpawnEnv,
+      parseTaskCardDelegatePreviewResponse,
+      taskCardDelegateLoadingRows,
+      buildTaskCardDelegateLoadingState,
+      buildTaskCardDelegateErrorState,
+      buildTaskCardDelegateReadyState,
+      taskCardDelegateBanner,
+      taskCardDelegateFilterRows,
+      taskCardDelegateMergeAgentReport,
+      taskCardDelegatePlanTagEdit,
+      runTaskCardDelegatePreview,
+      BulletPropertyPickerTaskCardDelegateStageMixin,
+    });
+  }
+} catch (_error) {}

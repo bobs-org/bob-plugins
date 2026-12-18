@@ -181,7 +181,7 @@ function taskCardThemeExpansionLiveKey(state, params) {
   }
   let target = null;
   try {
-    target = resolve(cleanLiteral);
+    target = resolve(nextLiteral);
   } catch (_error) {
     target = null;
   }
@@ -393,7 +393,7 @@ function taskCardTypeBatchConsequence(inspections) {
   if (relocate > 0) {
     return relocate === 1 ? "1 live link relocates" : `${relocate} live links relocate`;
   }
-  if (match > 0 && match === list.length) {
+  if (match > 0) {
     return "all live links already match";
   }
   return "no live links · ledger unchanged";

@@ -303,9 +303,14 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     const items = stage.rows.map(taskCardThemeStageItem);
     this.taskCardThemeStageRows = items;
     this.items = items;
+    let revalidated = null;
     if (keepQuery && typeof this.revalidateTaskCardThemeExpansion === "function") {
-      this.revalidateTaskCardThemeExpansion();
+      revalidated = this.revalidateTaskCardThemeExpansion();
     }
+    const effectiveQuery = keepQuery
+      ? (this.inputEl && typeof this.inputEl.value === "string" ? this.inputEl.value : this.taskCardThemeQuery || "")
+      : "";
+    this.taskCardThemeQuery = effectiveQuery;
     this.stage = "value";
     this.selectedPropertyItem = null;
     this.pendingTask = null;
@@ -314,12 +319,26 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       ? activeItem.key
       : this.taskCardThemeSelectedKey;
     const visibleItems = typeof this.visibleTaskCardThemeItems === "function"
-      ? this.visibleTaskCardThemeItems(items, query)
+      ? this.visibleTaskCardThemeItems(items, effectiveQuery)
       : items;
     const armed = typeof this.taskCardThemeExpansionState === "function"
       ? this.taskCardThemeExpansionState().armed
       : null;
+    const suppressed = typeof this.taskCardThemeExpansionState === "function"
+      ? this.taskCardThemeExpansionState().suppressedLiteral
+      : null;
     let selectedIndex = 0;
+    const invalidated = Boolean(
+      keepQuery &&
+      !armed &&
+      (
+        (revalidated && revalidated.action === "disarm") ||
+        (suppressed != null &&
+          suppressed === effectiveQuery &&
+          this.taskCardThemeCommitBlocked === true)
+      ),
+    );
+    this.taskCardThemeCommitBlocked = invalidated === true;
     if (keepQuery && !armed && selectedKey) {
       const found = visibleItems.findIndex((item) => item.key === selectedKey || item.themeKey === selectedKey);
       if (found >= 0) {
@@ -344,6 +363,9 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
       footerHints: taskCardThemeDefaultFooterHints(),
       getSubtitle: () => {
         try {
+          if (this.taskCardThemeCommitBlocked === true) {
+            return this.taskCardTypeBaseSubtitle || baseSubtitle;
+          }
           const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
           const selected = visible[this.selectedIndex] || visible[0] || null;
           if (!selected) return this.taskCardTypeBaseSubtitle || baseSubtitle;
@@ -363,9 +385,6 @@ class BulletPropertyPickerTaskCardThemeStageMixin extends FilteredPickerModal {
     });
     if (this.resultsEl) {
       this.renderAll({ clearQuery: !keepQuery });
-      if (keepQuery && this.inputEl && typeof this.inputEl.value === "string") {
-        this.inputEl.value = query;
-      }
     }
     this.taskCardTypeRefreshLedgerPreview();
   }

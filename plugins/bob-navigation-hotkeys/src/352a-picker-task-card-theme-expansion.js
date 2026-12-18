@@ -255,7 +255,12 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
       // Combobox attributes are best-effort.
     }
     const accMap = this.getTaskCardThemeAccMap();
-    const rows = Array.isArray(results.children) ? results.children : [];
+    const rawChildren = results.children;
+    const rows = Array.isArray(rawChildren)
+      ? rawChildren
+      : (rawChildren && typeof rawChildren.length === "number"
+        ? Array.prototype.slice.call(rawChildren)
+        : []);
     const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
     for (let index = 0; index < visible.length; index += 1) {
       const rowEl = rows[index];
@@ -297,12 +302,14 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
     this.taskCardThemeExpansion = result.state;
     if (result.action === "keep" && result.target) {
       this.setTaskCardThemeInputValue(result.state.armed.targetName);
-      return;
+      return result;
     }
     if (result.action === "disarm") {
       this.setTaskCardThemeInputValue(result.inputValue == null ? "" : result.inputValue);
       this.clearTaskCardThemeArmedChrome();
+      return result;
     }
+    return result;
   }
 
   refreshTaskCardThemeExpansionView() {
@@ -317,6 +324,9 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
 
   commitTaskCardThemeEnter() {
     if (this.opening || this.taskCardThemeCommitInFlight) {
+      return true;
+    }
+    if (this.taskCardThemeCommitBlocked === true) {
       return true;
     }
     if (typeof this.openSelectedItem === "function") {
@@ -334,6 +344,7 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
     this.taskCardThemeExpansion = result.state;
     this.taskCardThemeQuery = value;
     this.selectedIndex = 0;
+    this.taskCardThemeCommitBlocked = false;
     this.clearTaskCardThemeArmedChrome();
     if (typeof this.renderResults === "function") {
       this.renderResults();
@@ -356,6 +367,10 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
       return consume;
     }
     if (this.stage === "value" && this.taskCardThemeStageRows) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp" || isCtrlKey(event, "n") || isCtrlKey(event, "p")) {
+        this.taskCardThemeCommitBlocked = false;
+        return false;
+      }
       const ch = taskCardThemeLivePrintableKey(event, this.inputEl);
       if (ch !== null) {
         const items = Array.isArray(this.taskCardThemeStageRows) ? this.taskCardThemeStageRows : [];
@@ -373,6 +388,7 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
           event.stopPropagation();
           this.setTaskCardThemeInputValue(result.inputValue == null ? "" : result.inputValue);
           this.selectedIndex = 0;
+          this.taskCardThemeCommitBlocked = false;
           if (result.action === "arm" || result.action === "redirect") {
             this.syncTaskCardThemeArmedChrome();
             this.pulseTaskCardThemeArmedChrome();
@@ -392,6 +408,7 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
         this.taskCardThemeExpansion = peeled.state;
         this.setTaskCardThemeInputValue(peeled.inputValue == null ? "" : peeled.inputValue);
         this.selectedIndex = 0;
+        this.taskCardThemeCommitBlocked = false;
         this.clearTaskCardThemeArmedChrome();
         this.refreshTaskCardThemeExpansionView();
         return true;

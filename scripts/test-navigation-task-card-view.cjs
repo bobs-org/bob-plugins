@@ -3840,3 +3840,143 @@ test("type-stage fetch revalidation keeps an armed row promoted from Recent to T
   modal.close();
 });
 
+test("type-stage invalidation returns to literal and blocks implicit Enter", async () => {
+  const mutable = DEFAULT_TYPE_CATALOG.map((entry) => ({ ...entry }));
+  const themeHarness = expansionThemeHarness({
+    catalog: mutable,
+    configured: mutable,
+    recent: mutable,
+    fetch: () => new Promise(() => {}),
+  });
+  const { modal, editor } = openTaskThemeStage({ themeHarness });
+  typeThemeChar(modal, "c");
+  assert.equal(modal.inputEl.value, "CHORE");
+  assert.equal(modal.taskCardThemeExpansion.armed.targetKey, "chore");
+  const index = mutable.findIndex((entry) => entry.key === "chore");
+  mutable.splice(index, 1);
+  themeHarness.notify();
+  await nextTurn();
+  assert.equal(modal.inputEl.value, "c");
+  assert.equal(modal.taskCardThemeExpansion.armed, null);
+  assert.equal(modal.taskCardThemeCommitBlocked, true);
+  assert.ok((modal.visibleItems || []).some((item) => item.themeKey === "clean"));
+  for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }]) {
+    pressKey(modal, "Enter", modifiers);
+    await nextTurn();
+  }
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  assert.equal(modal.isOpen, true);
+  themeHarness.notify();
+  await nextTurn();
+  assert.equal(modal.taskCardThemeCommitBlocked, true);
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  pressKey(modal, "ArrowDown");
+  await nextTurn();
+  assert.equal(modal.taskCardThemeCommitBlocked, false);
+  pressKey(modal, "Enter");
+  await nextTurn();
+  assert.match(editor.getValue(), /\[type:: CLEAN\]/);
+  modal.close();
+});
+
+test("type-stage hiding and reassignment invalidate the armed row", async () => {
+  const mutable = DEFAULT_TYPE_CATALOG.map((entry) => ({ ...entry }));
+  const themeHarness = expansionThemeHarness({
+    catalog: mutable,
+    configured: mutable,
+    recent: mutable,
+    fetch: () => new Promise(() => {}),
+  });
+  const first = openTaskThemeStage({ themeHarness });
+  typeThemeChar(first.modal, "c");
+  assert.equal(first.modal.inputEl.value, "CHORE");
+  mutable.find((entry) => entry.key === "chore").hidden = true;
+  themeHarness.notify();
+  await nextTurn();
+  assert.equal(first.modal.inputEl.value, "c");
+  assert.equal(first.modal.taskCardThemeExpansion.armed, null);
+  assert.equal(first.modal.taskCardThemeCommitBlocked, true);
+  pressKey(first.modal, "Enter");
+  await nextTurn();
+  assert.deepEqual(first.editor.writeCounts(), { transactions: 0, replacements: 0 });
+  first.modal.close();
+  const fresh = DEFAULT_TYPE_CATALOG.map((entry) => ({ ...entry }));
+  let resolveFetch;
+  const fetchHarness = expansionThemeHarness({
+    catalog: fresh,
+    configured: fresh,
+    recent: fresh,
+    fetch: () => new Promise((resolve) => { resolveFetch = resolve; }),
+  });
+  const second = openTaskThemeStage({ themeHarness: fetchHarness });
+  typeThemeChar(second.modal, "c");
+  assert.equal(second.modal.inputEl.value, "CHORE");
+  const at = fresh.findIndex((entry) => entry.key === "chore");
+  fresh.splice(at, 1, { key: "chat", name: "CHAT", hue: "blue" });
+  resolveFetch();
+  await nextTurn();
+  assert.equal(second.modal.inputEl.value, "c");
+  assert.equal(second.modal.taskCardThemeExpansion.armed, null);
+  assert.equal(second.modal.taskCardThemeCommitBlocked, true);
+  pressKey(second.modal, "d", { ctrlKey: true });
+  await nextTurn();
+  assert.equal(second.modal.isOpen, false);
+});
+
+test("type-stage live double-hash stays literal", () => {
+  const { modal, editor } = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  typeThemeChar(modal, "#");
+  typeThemeChar(modal, "#");
+  typeThemeChar(modal, "l");
+  assert.equal(modal.inputEl.value, "##l");
+  assert.equal(modal.taskCardThemeExpansion.armed, null);
+  assert.equal((modal.visibleItems || []).some((item) => item.themeKey === "clean"), false);
+  pressKey(modal, "Enter");
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  modal.close();
+  const single = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  typeThemeChar(single.modal, "#");
+  typeThemeChar(single.modal, "l");
+  assert.equal(single.modal.inputEl.value, "CLEAN");
+  assert.equal(single.modal.taskCardThemeExpansion.armed.targetKey, "clean");
+  single.modal.close();
+});
+
+test("type-stage ARIA survives array-like children", () => {
+  const { modal } = openTaskThemeStage({ themeHarness: expansionThemeHarness() });
+  typeThemeChar(modal, "l");
+  const rows = modal.resultsEl.children;
+  assert.ok(Array.isArray(rows));
+  const arrayLike = { 0: rows[0], length: 1, [Symbol.iterator]: function* () { yield rows[0]; } };
+  assert.equal(Array.isArray(arrayLike), false);
+  modal.resultsEl.children = arrayLike;
+  modal.syncTaskCardThemeStageResults();
+  assert.equal(modal.resultsEl.children[0].id, "bob-task-card-theme-opt-0");
+  assert.match(modal.resultsEl.children[0].attributes["aria-label"] || "", /CLEAN, shortcut L/);
+  assert.equal(modal.inputEl.attributes["aria-activedescendant"], "bob-task-card-theme-opt-0");
+  modal.resultsEl.children = rows;
+  pressKey(modal, "ArrowDown");
+  modal.syncTaskCardThemeStageResults();
+  assert.equal(modal.inputEl.attributes["aria-activedescendant"], "bob-task-card-theme-opt-0");
+  resetThemeFilter(modal);
+  modal.inputEl.value = "zzz-no-match";
+  modal.inputEl.listeners.input({});
+  modal.syncTaskCardThemeStageResults();
+  assert.equal(modal.inputEl.attributes["aria-activedescendant"], undefined);
+  modal.close();
+  assert.equal(modal.inputEl.attributes["aria-activedescendant"], undefined);
+});
+
+test("type-stage mixed batch preview names live links without writes", async () => {
+  const lines = ["- [ ] #task Alpha ^alpha", "- [ ] #task Beta ^beta"];
+  const content = lines.join("\n");
+  const themeHarness = expansionThemeHarness();
+  const targets = lines.map((rawLine, line) => ({ path: "job.md", content, line, rawLine, blockId: ["alpha", "beta"][line] }));
+  const vault = installThemeVault(themeHarness, { "job.md": content });
+  const context = { taskSession: { valid: true, explicit: true, requestedCount: 2, actualCount: 2, targets } };
+  const { modal, editor } = openTaskThemeStage({ content, themeHarness, context });
+  assert.deepEqual(editor.writeCounts(), { transactions: 0, replacements: 0 });
+  assert.ok((modal.visibleItems || []).length > 0);
+  modal.close();
+});
+

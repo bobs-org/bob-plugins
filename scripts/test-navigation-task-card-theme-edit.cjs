@@ -930,6 +930,31 @@ test("shadow-literal expansion arms, absorbs, redirects, peels, and disarms", ()
   assert.equal(dropped.inputValue, "l");
 });
 
+test("double-hash live typing stays literal and revalidation returns the literal", () => {
+  const items = expansionItems();
+  const visibleKeys = helpers.taskCardThemeVisibleKeySet(items);
+  const resolve = (query) => {
+    const raw = String(query || "");
+    const stripped = raw.startsWith("#") ? raw.slice(1) : raw;
+    const map = { l: { key: "clean", name: "CLEAN", accelerator: "l" } };
+    return map[stripped] || null;
+  };
+  const doubleHash = helpers.taskCardThemeExpansionLiveKey(
+    helpers.createTaskCardThemeExpansionState(),
+    { ch: "l", currentValue: "##", items, visibleKeys, resolve },
+  );
+  assert.equal(doubleHash.action, "none");
+  assert.equal(doubleHash.state.armed, null);
+  const armed = helpers.taskCardThemeExpansionLiveKey(
+    helpers.createTaskCardThemeExpansionState(),
+    { ch: "l", currentValue: "", items, visibleKeys, resolve },
+  );
+  assert.equal(armed.action, "arm");
+  const dropped = helpers.taskCardThemeExpansionRevalidate(armed.state, () => null, visibleKeys);
+  assert.equal(dropped.action, "disarm");
+  assert.equal(dropped.inputValue, "l");
+});
+
 test("stage model sources the full catalog and gates New type on mintable names", () => {
   const recent = [{ key: "write", name: "WRITE" }, { key: "build", name: "BUILD" }];
   const queries = [];
@@ -970,6 +995,10 @@ test("batch live-link consequence names relocate counts and all-match", () => {
   ]), "all live links already match");
   assert.equal(helpers.taskCardTypeBatchConsequence([
     { hasLiveLink: true, relocates: false },
+    { hasLiveLink: false, relocates: false },
+  ]), "all live links already match");
+  assert.equal(helpers.taskCardTypeBatchConsequence([
+    { hasLiveLink: false, relocates: false },
     { hasLiveLink: false, relocates: false },
   ]), "no live links · ledger unchanged");
   assert.equal(helpers.taskCardTypeBatchConsequence([]), "no live links · ledger unchanged");

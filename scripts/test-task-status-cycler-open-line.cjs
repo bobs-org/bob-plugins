@@ -973,15 +973,32 @@ test("note-home matrix covers drawers, spelling, logs, ^prj, CRLF, and two-space
   const otherDrawers = [
     "- [ ] #task Ship",
     "\t- 🧱 **BLOCKS:** [[#^blk|Blk]]",
+    "\t- a loose note",
+    "\t\t- its nested child",
     "\t- **The Goal**",
     "\t\t- a goal",
     "\t- 🛠️ **WORK LOG**",
   ].join("\n");
-  const tail = planOpenNoteKey(otherDrawers, 0);
-  assertInsert(tail, {
-    insertBeforeLine: lineIndex(otherDrawers, "WORK LOG"),
+  const headlineNote = planOpenNoteKey(otherDrawers, 0);
+  assertInsert(headlineNote, {
+    insertBeforeLine: lineIndex(otherDrawers, "The Goal"),
     lines: ["\t- "],
   });
+  const managedLine = lineIndex(otherDrawers, "BLOCKS");
+  assertInsert(planOpenNoteKey(otherDrawers, managedLine), {
+    insertBeforeLine: lineIndex(otherDrawers, "The Goal"),
+    lines: ["\t- "],
+  });
+  const logLine = lineIndex(otherDrawers, "WORK LOG");
+  for (const direction of ["below", "above"]) {
+    const logNote = planOpenLine(otherDrawers, logLine, direction, TODAY);
+    assert.equal(logNote.originLine, logLine + 1, direction);
+    assertInsert(logNote, {
+      insertBeforeLine: lineIndex(otherDrawers, "The Goal"),
+      lines: ["\t- "],
+      scaffoldKind: "note",
+    });
+  }
 
   const bare = "- [ ] #task Ship";
   assertInsert(planOpenNoteKey(bare, 0), {

@@ -605,8 +605,11 @@ existing vault bindings of `Ctrl+Shift+O` land at the task's note home.
    before the drawer's own managed logs.
 3. A req-owning task without a Notes drawer creates `**Notes**` with the first
    note.
-4. A zero-req task without a Notes drawer uses the loose tail slot before the
-   first managed log.
+4. A zero-req task without a Notes drawer uses the loose authored slot. It
+   follows the leading Cancel Log, managed links, requirements, and authored
+   children, then stops before the first drawer or trailing log. When that
+   prefix is empty, the note goes before the first child or at the end of the
+   block.
 
 On a req, drawer header, or note bullet it opens a child of that line: a
 nested note at the end of a req's subtree, a new last entry of a drawer

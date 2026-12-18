@@ -43534,9 +43534,14 @@ function taskBlockSlotLine(doc, block, kind) {
     const last = lastIn((rank) => rank === taskBlockZoneRank("reqs"));
     return last ? after(last) : managedEnd();
   }
-  if (kind === "authored" && taskBlockOwnsReqs(block)) {
-    const last = lastIn((rank) => rank <= taskBlockZoneRank("authored"));
-    return last ? after(last) : managedEnd();
+  if (kind === "authored") {
+    const authoredRank = taskBlockZoneRank("authored");
+    let last = null;
+    for (const child of children) {
+      if (taskBlockZoneRank(child.zone) > authoredRank) break;
+      last = child;
+    }
+    return last ? after(last) : children.length ? children[0].lineIndex : block.lastLineIndex + 1;
   }
   if (kind === "authored" || kind === "drawer") return tail();
   if (kind === "notes-drawer") {
@@ -43821,12 +43826,11 @@ function taskBlockNoteHome(contents, task, options) {
 }
 
 // Sort key of a child: zone rank plus a sub-rank that puts `NOTES` first
-// among a req owner's drawers. Without reqs, authored and drawers share a
-// rank (authored notes may follow drawers).
-function taskBlockSortKey(child, ownsReqs) {
-  const ranks = { "cancel-log": 0, "managed-links": 1, reqs: 2, authored: 3, drawers: ownsReqs ? 4 : 3, logs: 5 };
-  const sub = ownsReqs && child.zone === "drawers" && !taskBlockIsNotesDrawer(child) ? 1 : 0;
-  return [ranks[child.zone], sub];
+// among the drawers.
+function taskBlockSortKey(child) {
+  const rank = taskBlockZoneRank(child.zone);
+  const sub = child.zone === "drawers" && !taskBlockIsNotesDrawer(child) ? 1 : 0;
+  return [rank, sub];
 }
 
 function taskBlockCompareKeys(left, right) {
@@ -43837,13 +43841,12 @@ function taskBlockCompareKeys(left, right) {
 // survives inside each zone. Gmail wires keep their existing direct-child
 // slot and do not participate in zone order.
 function taskBlockDesiredOrder(block) {
-  const ownsReqs = taskBlockOwnsReqs(block);
   const movable = block.children
     .map((_, index) => index)
     .filter((index) => block.children[index].kind.type !== "wire")
     .sort((left, right) => taskBlockCompareKeys(
-      taskBlockSortKey(block.children[left], ownsReqs),
-      taskBlockSortKey(block.children[right], ownsReqs),
+      taskBlockSortKey(block.children[left]),
+      taskBlockSortKey(block.children[right]),
     ));
   let next = 0;
   return block.children.map((child, index) => (child.kind.type === "wire" ? index : movable[next++]));
@@ -43861,7 +43864,7 @@ function taskBlockLayoutViolations(contents, task, options) {
     // A wire's authored slot is pinned; it neither violates nor raises the
     // bar for the children around it.
     if (child.kind.type === "wire") continue;
-    const key = taskBlockSortKey(child, ownsReqs);
+    const key = taskBlockSortKey(child);
     if (highest !== null && taskBlockCompareKeys(key, highest) < 0) {
       const notesNotFirst = child.zone === "drawers" && taskBlockIsNotesDrawer(child);
       violations.push({

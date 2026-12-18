@@ -20368,3 +20368,122 @@ body.bob-task-tag-marks li.task-list-item[data-bob-req="true"][data-bob-req-once
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* Agents Dash (`bob-agents` block, dash_agents). Quiet monochrome-first list:
+   shape plus state words carry every section; color only tints. */
+.bob-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75em;
+  max-width: 44em;
+  font-variant-numeric: tabular-nums;
+}
+.bob-agents-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6em;
+}
+.bob-agents-title {
+  font-weight: 600;
+  font-size: var(--font-ui-larger);
+}
+.bob-agents-count {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.bob-agents-hint,
+.bob-agents-zero,
+.bob-agents-disabled {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.bob-agents-disabled {
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  padding: 0.6em 0.8em;
+}
+.bob-agents-section-name {
+  font-weight: 600;
+  color: var(--text-normal);
+  margin: 0.2em 0 0.4em;
+}
+.bob-agents-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+}
+.bob-agents-row {
+  display: flex;
+  gap: 0.6em;
+  align-items: baseline;
+  padding: 0.35em 0.5em;
+  border-radius: var(--radius-s);
+  outline: none;
+}
+.bob-agents-row:focus-visible {
+  box-shadow: 0 0 0 2px var(--text-accent);
+}
+.bob-agents-pill {
+  flex: none;
+  padding: 0.1em 0.6em;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  white-space: nowrap;
+}
+.bob-agents-pill[data-bob-agent-tone="thin"] {
+  background: color-mix(in srgb, var(--text-warning) 14%, transparent);
+  color: var(--text-warning);
+}
+.bob-agents-pill[data-bob-agent-tone="asks"],
+.bob-agents-pill[data-bob-agent-tone="failed"] {
+  color: var(--text-normal);
+}
+.bob-agents-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+  min-width: 0;
+}
+.bob-agents-row-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.bob-agents-row-meta {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.bob-agents-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+@media (max-width: 480px) {
+  .bob-agents-row {
+    flex-direction: column;
+    gap: 0.2em;
+  }
+}
+@media (forced-colors: active) {
+  .bob-agents-pill,
+  .bob-agents-row:focus-visible {
+    forced-color-adjust: auto;
+  }
+  .bob-agents-pill {
+    border: 1px solid CanvasText;
+  }
+  .bob-agents-disabled {
+    border-style: solid;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bob-agents-row,
+  .bob-agents-pill {
+    animation: none;
+    transition: none;
+  }
+}

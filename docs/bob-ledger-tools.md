@@ -48,6 +48,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Go to the Snoozed row | `go-to-snoozed-row` | — |
 | Go to today's Task Link | `go-to-today-task-link` | — |
 | Jump to current Pomodoro line | `jump-to-current-pomodoro` | Ctrl+9 |
+| Open Agents Dash | `open-agents-dash` | — |
 | Open Reading Board | `open-reading-board` | — |
 | Open Stats | `open-stats` | — |
 | Open agent card | `open-agent-card` | — |

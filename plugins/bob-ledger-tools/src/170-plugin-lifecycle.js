@@ -775,6 +775,9 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupRefNoteCard?.();
     this.setupTrackCard?.();
     this.setupReadingBoardBlock();
+    try {
+      if (typeof this.setupAgentsDashBlock === "function") this.setupAgentsDashBlock();
+    } catch (_error) {}
     this.taskSettleWrapRegisteredCommands();
   }
 

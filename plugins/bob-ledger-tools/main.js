@@ -52304,6 +52304,9 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupRefNoteCard?.();
     this.setupTrackCard?.();
     this.setupReadingBoardBlock();
+    try {
+      if (typeof this.setupAgentsDashBlock === "function") this.setupAgentsDashBlock();
+    } catch (_error) {}
     this.taskSettleWrapRegisteredCommands();
   }
 
@@ -52515,6 +52518,11 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       this.teardownReadingBoardBlock();
     } catch (error) {
       // Reading Board block teardown is best-effort.
+    }
+    try {
+      if (typeof this.teardownAgentsDashBlock === "function") this.teardownAgentsDashBlock();
+    } catch (error) {
+      // Agents Dash teardown is best-effort.
     }
     try {
       this.teardownReadingBoardData(); this.teardownBankCards(); this.teardownBankBadge(); this.teardownBankMarks(); this.teardownBankSetupCard(); this.teardownSchemaDoubleEquals?.(); this.teardownBankSetup(); this.teardownBankData(); this.teardownBankActions(); this.teardownBankWalk();
@@ -205739,6 +205747,876 @@ class BobLedgerToolsReadingBoardBlockMixin {
     }
   }
 }
+// ---- src/244a-plugin-agents-dash-model.js ----
+// --- Agents dash: pure delegation model (bob-plugins-dash) ------------------
+// Pure, never-throwing grouping and attention sorting for the `bob-agents`
+// Markdown block. Reads cached Agent Note frontmatter only (bob-cli
+// `docs/agents.md` v1): zero polling, zero subprocesses. Grouped by
+// delegation (folding superseded `next:` redo chains), ordered Needs you /
+// Failed / Ready to review / Held / Running, calm zero state with no badge,
+// and keyboard-first Agent Card openers. Display names only, never `gh_*`.
+
+const AGENTS_DASH_PROCESSOR = "bob-agents";
+const AGENTS_DASH_PAGE = "dash_agents";
+const AGENTS_DASH_CONFIG_SECTION = "agents_dash";
+const AGENTS_DASH_CONFIG_KEY = "enabled";
+const AGENTS_DASH_ZERO_TEXT = "No active delegations";
+const AGENTS_DASH_DISABLED_TEXT = "Agents Dash is off. Set agents_dash.enabled: true in bob/config.yml to enable it.";
+
+const AGENTS_DASH_SECTIONS = Object.freeze([
+  Object.freeze({ id: "needs_you", name: "Needs you", states: Object.freeze(["needs_you"]) }),
+  Object.freeze({ id: "failed", name: "Failed", states: Object.freeze(["failed"]) }),
+  Object.freeze({ id: "review", name: "Ready to review", states: Object.freeze(["review", "review_thin"]) }),
+  Object.freeze({ id: "held", name: "Held", states: Object.freeze(["held"]) }),
+  Object.freeze({ id: "running", name: "Running", states: Object.freeze(["running", "claimed", "queued"]) }),
+]);
+
+const AGENTS_DASH_TERMINAL_STATES = Object.freeze(["accepted", "dropped", "declined", "unknown"]);
+
+// Gate behind shared Bob config `agents_dash.enabled`. Defaults false so the
+// dash stays inert even after a `bob plugins sync`. Never throws.
+function agentsDashEnabled(options) {
+  try {
+    const opts = options && typeof options === "object" ? options : {};
+    const fsModule = opts.fsModule === undefined
+      ? (typeof requireOptionalNodeModule === "function" ? requireOptionalNodeModule("fs") : null)
+      : opts.fsModule;
+    if (!fsModule) return false;
+    const parser = opts.parseYaml === undefined
+      ? (typeof parseYaml !== "undefined" ? parseYaml : null)
+      : opts.parseYaml;
+    if (typeof parser !== "function" || typeof sharedConfigBooleanViaSnapshot !== "function") return false;
+    const configPath = opts.configPath || (typeof sharedConfigPath === "function" ? sharedConfigPath(opts) : "");
+    const result = sharedConfigBooleanViaSnapshot(
+      { configPath, env: opts.env, osModule: opts.osModule, fsModule, parseYaml: parser },
+      (parsed) => parsed && parsed[AGENTS_DASH_CONFIG_SECTION] && parsed[AGENTS_DASH_CONFIG_SECTION][AGENTS_DASH_CONFIG_KEY],
+      false,
+    );
+    return Boolean(result && result.handled && result.value === true);
+  } catch (_error) {
+    return false;
+  }
+}
+
+// True for a vault path (or file) inside the agents folder.
+function agentsDashRelevantPath(file, folder) {
+  try {
+    const raw = typeof file === "string" ? file : String((file && file.path) || "");
+    const root = typeof folder === "string" && folder ? folder.replace(/\/+$/, "") : "agents";
+    return raw.toLowerCase().startsWith(root.toLowerCase() + "/");
+  } catch (_error) {
+    return false;
+  }
+}
+
+// Normalize one `next:` pointer to a bare stem. Accepts `stem`,
+// `agents/<YYYY>/<stem>`, `agents/<YYYY>/<stem>.md`, and `[[...]]` spellings.
+function agentsDashStemFromNext(value) {
+  try {
+    let text = String(value == null ? "" : value).trim();
+    if (!text) return "";
+    if (text.startsWith("[[") && text.endsWith("]]")) text = text.slice(2, -2).trim();
+    const pipe = text.indexOf("|");
+    if (pipe !== -1) text = text.slice(0, pipe).trim();
+    const hash = text.search(/[#^]/);
+    if (hash !== -1) text = text.slice(0, hash).trim();
+    if (/\.md$/i.test(text)) text = text.slice(0, -3);
+    text = text.replace(/^\/+/, "");
+    const parts = text.split("/").filter(Boolean);
+    if (parts.length === 0) return "";
+    if (parts.length >= 3 && /^agents$/i.test(parts[0])) return parts[parts.length - 1];
+    if (parts.length === 1) return parts[0];
+    if (parts.length === 2 && /^\d{4}$/.test(parts[0])) return parts[1];
+    if (parts.length >= 2 && /^agents$/i.test(parts[0])) return parts[parts.length - 1];
+    return parts[parts.length - 1];
+  } catch (_error) {
+    return "";
+  }
+}
+
+// Every `next:` successor stem named by one frontmatter, in order.
+function agentsDashParseNext(frontmatter) {
+  try {
+    if (!frontmatter || typeof frontmatter !== "object" || Array.isArray(frontmatter)) return Object.freeze([]);
+    const raw = frontmatter.next;
+    const list = Array.isArray(raw) ? raw : [raw];
+    const out = [];
+    for (const entry of list) {
+      const stem = agentsDashStemFromNext(entry);
+      if (stem && !out.includes(stem)) out.push(stem);
+    }
+    return Object.freeze(out);
+  } catch (_error) {
+    return Object.freeze([]);
+  }
+}
+
+function agentsDashFactsState(facts) {
+  try {
+    return String((facts && facts.state) || "").trim().toLowerCase();
+  } catch (_error) {
+    return "";
+  }
+}
+
+// The bucket id for one lowercase state, or null when the dash never shows it.
+function agentsDashBucketState(state) {
+  try {
+    const key = String(state || "").trim().toLowerCase();
+    for (const section of AGENTS_DASH_SECTIONS) {
+      if (section.states.indexOf(key) !== -1) return section.id;
+    }
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function agentsDashStateSinceMs(facts) {
+  try {
+    const text = facts ? String(facts.stateSince || facts.state_since || "") : "";
+    const ms = Date.parse(text);
+    return Number.isFinite(ms) ? ms : 0;
+  } catch (_error) {
+    return 0;
+  }
+}
+
+// Group raw note entries by delegation: follow `next:` pointers so
+// superseded generations fold into their head generation. `entries` items are
+// `{ stem, frontmatter, facts, taskClosed, taskLine }`; `facts` may be omitted
+// and is derived from frontmatter when possible. Never throws.
+function agentsDashGroupDelegations(entries) {
+  try {
+    const list = Array.isArray(entries) ? entries : [];
+    const byStem = new Map();
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue;
+      const stem = String(entry.stem || "").trim();
+      if (!stem || byStem.has(stem)) continue;
+      let facts = entry.facts !== undefined ? entry.facts : null;
+      if (facts === undefined || facts === null) {
+        try {
+          if (entry.frontmatter && typeof agentNoteFactsFromFrontmatter === "function") {
+            facts = agentNoteFactsFromFrontmatter(entry.frontmatter);
+          } else {
+            facts = null;
+          }
+        } catch (_error) {
+          facts = null;
+        }
+      }
+      byStem.set(stem, { stem, path: String(entry.path || ""), frontmatter: entry.frontmatter || null, facts, taskClosed: entry.taskClosed === true, taskLine: String(entry.taskLine || "") });
+    }
+    const headOf = (stem) => {
+      try {
+        let current = stem;
+        const seen = new Set([stem]);
+        for (let hops = 0; hops < 50; hops += 1) {
+          const node = byStem.get(current);
+          if (!node) return current;
+          const successors = agentsDashParseNext(node.frontmatter);
+          const target = successors.length > 0 ? successors[0] : "";
+          if (!target || !byStem.has(target) || seen.has(target)) return current;
+          seen.add(target);
+          current = target;
+        }
+        return current;
+      } catch (_error) {
+        return stem;
+      }
+    };
+    const groups = new Map();
+    for (const stem of byStem.keys()) {
+      const head = headOf(stem);
+      if (!groups.has(head)) groups.set(head, []);
+      groups.get(head).push(stem);
+    }
+    const out = [];
+    for (const [headStem, members] of groups) {
+      const head = byStem.get(headStem);
+      if (!head) continue;
+      const facts = head.facts;
+      if (!facts || facts.damaged || facts.unindexed) continue;
+      if (String(facts.origin || "").toLowerCase() !== "dispatch") continue;
+      if (!String(facts.bead || facts.request || "").trim()) continue;
+      const state = agentsDashFactsState(facts);
+      if (!state || AGENTS_DASH_TERMINAL_STATES.indexOf(state) !== -1) continue;
+      if (!agentsDashBucketState(state)) continue;
+      if (head.taskClosed === true) continue;
+      out.push(Object.freeze({
+        stem: headStem,
+        path: head.path || "",
+        facts,
+        taskLine: head.taskLine,
+        taskClosed: false,
+        generations: members.length,
+        members: Object.freeze(members.slice().sort()),
+      }));
+    }
+    return Object.freeze(out);
+  } catch (_error) {
+    return Object.freeze([]);
+  }
+}
+
+function agentsDashRowLabel(state, chipText) {
+  try {
+    const key = String(state || "").trim().toLowerCase();
+    if (key === "review_thin") return "✓ Review · thin";
+    if (key === "review") return String(chipText || "✓ review");
+    if (key === "claimed" || key === "queued") return "◌ Queued";
+    return String(chipText || "");
+  } catch (_error) {
+    return String(chipText || "");
+  }
+}
+
+// One display row from a grouped delegation. Never throws.
+function agentsDashRowFor(delegation, now) {
+  try {
+    if (!delegation || typeof delegation !== "object") return null;
+    const facts = delegation.facts;
+    if (!facts) return null;
+    const stem = String(delegation.stem || facts.agent || "");
+    let chip = null;
+    try {
+      chip = typeof agentChipModel === "function" ? agentChipModel(facts, now, stem) : null;
+    } catch (_error) {
+      chip = null;
+    }
+    const state = agentsDashFactsState(facts);
+    const sectionId = agentsDashBucketState(state);
+    if (!sectionId) return null;
+    let project = "";
+    let projectLabel = "";
+    try {
+      project = typeof agentChipString === "function" ? agentChipString(facts.project) : String(facts.project || "");
+      projectLabel = typeof agentCardProjectLabel === "function" ? agentCardProjectLabel(facts.project) : project;
+    } catch (_error) {
+      project = "";
+      projectLabel = "";
+    }
+    let visibility = "";
+    try {
+      visibility = typeof agentCardVisibility === "function" ? agentCardVisibility(facts.visibility) : String(facts.visibility || "").toLowerCase();
+    } catch (_error) {
+      visibility = "";
+    }
+    const visibilityGlyph = visibility === "private" ? "🔒" : visibility === "public" ? "🌐" : "";
+    let modeLabel = "";
+    try {
+      modeLabel = typeof agentCardModeLabel === "function" ? agentCardModeLabel(facts.mode) : "";
+    } catch (_error) {
+      modeLabel = "";
+    }
+    let taskTitle = "";
+    try {
+      taskTitle = typeof agentCardTaskTitle === "function" ? agentCardTaskTitle(delegation.taskLine) : String(delegation.taskLine || "").trim();
+    } catch (_error) {
+      taskTitle = "";
+    }
+    let elapsed = "";
+    try {
+      elapsed = typeof agentChipElapsed === "function" ? agentChipElapsed(facts.stateSince || facts.launchedAt, now) : "";
+    } catch (_error) {
+      elapsed = "";
+    }
+    let seen = "";
+    try {
+      seen = typeof agentChipElapsed === "function" ? agentChipElapsed(facts.observedAt, now) : "";
+    } catch (_error) {
+      seen = "";
+    }
+    const pillText = agentsDashRowLabel(state, chip ? chip.text : "");
+    const pillTone = chip ? String(chip.tone || "neutral") : "neutral";
+    const progress = String(facts.progress || "");
+    return Object.freeze({
+      stem,
+      path: String(delegation.path || ""),
+      bead: String(facts.bead || ""),
+      project,
+      projectLabel,
+      visibility,
+      visibilityGlyph,
+      mode: String(facts.mode || ""),
+      modeLabel,
+      taskTitle,
+      state,
+      sectionId,
+      pillText,
+      pillTone,
+      elapsed,
+      seen,
+      progress,
+      generations: Number(delegation.generations) || 1,
+      stateSinceMs: agentsDashStateSinceMs(facts),
+    });
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Full dash model from raw note entries. Exact five-section order, newest
+// `state_since` first with stem tie-break, empty sections omitted, real zero
+// state when nothing is active. Never throws.
+function agentsDashModelFromEntries(entries, now) {
+  try {
+    const clock = now === undefined ? new Date() : now;
+    const grouped = agentsDashGroupDelegations(entries);
+    const rows = [];
+    for (const delegation of grouped) {
+      const row = agentsDashRowFor(delegation, clock);
+      if (row) rows.push(row);
+    }
+    const bySection = new Map();
+    for (const section of AGENTS_DASH_SECTIONS) bySection.set(section.id, []);
+    for (const row of rows) {
+      const bucket = bySection.get(row.sectionId);
+      if (bucket) bucket.push(row);
+    }
+    const sections = [];
+    for (const section of AGENTS_DASH_SECTIONS) {
+      const list = (bySection.get(section.id) || []).slice().sort((a, b) => {
+        const time = (Number(b.stateSinceMs) || 0) - (Number(a.stateSinceMs) || 0);
+        if (time !== 0) return time;
+        return String(a.stem).localeCompare(String(b.stem));
+      });
+      if (list.length === 0) continue;
+      sections.push(Object.freeze({ id: section.id, name: section.name, rows: Object.freeze(list) }));
+    }
+    const count = sections.reduce((total, section) => total + section.rows.length, 0);
+    if (count === 0) return Object.freeze({ empty: true, count: 0, sections: Object.freeze([]) });
+    return Object.freeze({ empty: false, count, sections: Object.freeze(sections) });
+  } catch (_error) {
+    return Object.freeze({ empty: true, count: 0, sections: Object.freeze([]) });
+  }
+}
+// ---- src/244b-plugin-agents-dash-block.js ----
+// --- Agents dash block (plugins-dash) ---------------------------------------
+// The `bob-agents` code block: one quiet page (`dash_agents`, opened via
+// **Open Agents Dash**) reading cached Agent Note frontmatter only — zero
+// polling, zero subprocesses — showing active delegations in exact attention
+// order: **Needs you**, **Failed**, **Ready to review**, **Held**,
+// **Running**. Grouped by delegation (folding superseded `next:` redo
+// chains; never listing individual turns or swarm workers), with a calm real
+// zero state and no badge when empty. Gated behind
+// `agents_dash.enabled: true` in shared Bob config.
+
+class BobLedgerToolsAgentsDashMixin {
+  agentsDashViewsStore() {
+    try {
+      if (!(this.agentsDashViews instanceof Set)) this.agentsDashViews = new Set();
+      return this.agentsDashViews;
+    } catch (_error) {
+      return new Set();
+    }
+  }
+
+  agentsDashNow() {
+    try {
+      if (typeof this.minuteTickerClockNow === "function") return this.minuteTickerClockNow();
+    } catch (_error) {}
+    return new Date();
+  }
+
+  setupAgentsDashBlock() {
+    try {
+      if (typeof this.registerMarkdownCodeBlockProcessor === "function") {
+        this.registerMarkdownCodeBlockProcessor(AGENTS_DASH_PROCESSOR, (source, el, ctx) =>
+          this.renderAgentsDashBlock(el, ctx, source),
+        );
+      }
+    } catch (_error) {}
+    try {
+      if (typeof this.addCommand === "function") {
+        this.addCommand({
+          id: "open-agents-dash",
+          name: "Open Agents Dash",
+          callback: () => {
+            try {
+              const workspace = this.app && this.app.workspace;
+              if (workspace && typeof workspace.openLinkText === "function") {
+                void workspace.openLinkText(AGENTS_DASH_PAGE, "", false);
+                return;
+              }
+            } catch (_error) {}
+            try {
+              new Notice("Could not open Agents Dash");
+            } catch (_error) {}
+          },
+        });
+      }
+    } catch (_error) {}
+    try {
+      const metadataCache = this.app && this.app.metadataCache;
+      if (metadataCache && typeof metadataCache.on === "function" && typeof this.registerEvent === "function") {
+        this.registerEvent(metadataCache.on("changed", (file) => {
+          try {
+            if (agentsDashRelevantPath(file)) this.agentsDashScheduleRefresh(file);
+          } catch (_error) {}
+        }));
+      }
+    } catch (_error) {}
+    try {
+      const vault = this.app && this.app.vault;
+      if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function") {
+        for (const event of ["create", "delete", "rename"]) {
+          this.registerEvent(vault.on(event, (file) => {
+            try {
+              if (agentsDashRelevantPath(file)) this.agentsDashScheduleRefresh(file);
+            } catch (_error) {}
+          }));
+        }
+      }
+    } catch (_error) {}
+    try {
+      if (typeof this.subscribeMinuteTick === "function") {
+        this.subscribeMinuteTick("agents-dash", (now) => {
+          try {
+            this.agentsDashTick(now instanceof Date ? now : new Date());
+          } catch (_error) {}
+        }, { eligible: () => this.agentsDashTickEligible() });
+      }
+    } catch (_error) {}
+  }
+
+  teardownAgentsDashBlock() {
+    try {
+      if (this.agentsDashViews instanceof Set) this.agentsDashViews.clear();
+    } catch (_error) {}
+  }
+
+  agentsDashTickEligible() {
+    try {
+      if (!(this.agentsDashViews instanceof Set)) return false;
+      for (const view of this.agentsDashViews) {
+        if (view && view.hasRunning && !view.unloaded) return true;
+      }
+      return false;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  agentsDashTick(now) {
+    try {
+      if (!(this.agentsDashViews instanceof Set)) return;
+      for (const view of Array.from(this.agentsDashViews)) {
+        try {
+          if (view && !view.unloaded && view.hasRunning) this.paintAgentsDashBlock(view, now);
+        } catch (_error) {}
+      }
+    } catch (_error) {}
+  }
+
+  agentsDashScheduleRefresh() {
+    try {
+      if (!(this.agentsDashViews instanceof Set)) return;
+      for (const view of Array.from(this.agentsDashViews)) {
+        try {
+          if (view && !view.unloaded) this.paintAgentsDashBlock(view);
+        } catch (_error) {}
+      }
+    } catch (_error) {}
+  }
+
+  agentsDashScanEntriesSync() {
+    try {
+      const vault = this.app && this.app.vault;
+      const metadataCache = this.app && this.app.metadataCache;
+      if (!vault || typeof vault.getMarkdownFiles !== "function" || !metadataCache || typeof metadataCache.getFileCache !== "function") return Object.freeze([]);
+      const files = vault.getMarkdownFiles() || [];
+      const out = [];
+      for (const file of files) {
+        try {
+          const path = file && typeof file.path === "string" ? file.path : "";
+          if (!agentsDashRelevantPath(path)) continue;
+          if (!/^agents\/\d{4}\//i.test(path)) continue;
+          const cache = metadataCache.getFileCache(file);
+          if (!cache) continue;
+          const frontmatter = cache.frontmatter || null;
+          if (!frontmatter) continue;
+          const base = path.split("/").pop() || "";
+          const stem = base.replace(/\.md$/i, "");
+          if (!stem) continue;
+          let facts = null;
+          try {
+            facts = typeof agentNoteFactsFromFrontmatter === "function" ? agentNoteFactsFromFrontmatter(frontmatter) : null;
+          } catch (_error) {
+            facts = null;
+          }
+          out.push({ stem, path, frontmatter, facts, taskClosed: false, taskLine: "" });
+        } catch (_error) {}
+      }
+      return Object.freeze(out);
+    } catch (_error) {
+      return Object.freeze([]);
+    }
+  }
+
+  renderAgentsDashBlock(el, ctx, source) {
+    if (!el) return;
+    const view = {
+      el,
+      sourcePath: (ctx && ctx.sourcePath) || "",
+      model: null,
+      renderKey: null,
+      board: null,
+      anchorNode: null,
+      anchor: null,
+      hasRunning: false,
+      unloaded: false,
+    };
+    try {
+      this.agentsDashViewsStore().add(view);
+    } catch (_error) {}
+    const release = () => {
+      view.unloaded = true;
+      try {
+        this.agentsDashViewsStore().delete(view);
+      } catch (_error) {}
+    };
+    if (ctx && typeof ctx.addChild === "function") {
+      let child = null;
+      try {
+        if (typeof MarkdownRenderChild === "function") {
+          child = new MarkdownRenderChild(el);
+          child.onunload = release;
+        }
+      } catch (_error) {
+        child = null;
+      }
+      if (!child) child = { unload: release };
+      try {
+        ctx.addChild(child);
+      } catch (_error) {}
+    }
+    this.paintAgentsDashBlock(view);
+  }
+
+  agentsDashClear(view) {
+    try {
+      if (typeof view.el.empty === "function") view.el.empty();
+      else view.el.textContent = "";
+    } catch (_error) {}
+  }
+
+  paintAgentsDashBlock(view, nowOverride) {
+    try {
+      if (!view || !view.el) return;
+      const doc = (view.el.ownerDocument) || (typeof document !== "undefined" ? document : null);
+      if (!doc || typeof doc.createElement !== "function") return;
+      let enabled = false;
+      try {
+        enabled = typeof agentsDashEnabled === "function" ? agentsDashEnabled() : false;
+      } catch (_error) {
+        enabled = false;
+      }
+      if (!enabled) {
+        view.model = Object.freeze({ empty: true, count: 0, sections: Object.freeze([]), disabled: true });
+        view.hasRunning = false;
+        this.agentsDashClear(view);
+        const root = doc.createElement("div");
+        root.setAttribute("class", "bob-agents bob-agents-disabled");
+        root.textContent = AGENTS_DASH_DISABLED_TEXT;
+        view.el.appendChild(root);
+        view.board = { root };
+        view.renderKey = "disabled";
+        return;
+      }
+      const now = nowOverride instanceof Date ? nowOverride : this.agentsDashNow();
+      const entries = this.agentsDashScanEntriesSync();
+      const model = typeof agentsDashModelFromEntries === "function" ? agentsDashModelFromEntries(entries, now) : { empty: true, count: 0, sections: [] };
+      const key = this.agentsDashRenderKey(model);
+      view.model = model;
+      view.hasRunning = Boolean(model.sections && model.sections.some((section) => section.id === "running" && section.rows.length > 0));
+      if (view.board && view.renderKey === key && view.el.querySelector && view.el.querySelector(".bob-agents")) {
+        this.agentsDashRefreshTimes(view, now);
+        return;
+      }
+      this.agentsDashClear(view);
+      const board = this.agentsDashBuildBoard(doc, model, now);
+      view.el.appendChild(board.root);
+      view.board = board;
+      view.renderKey = key;
+      view.anchorNode = null;
+      try {
+        board.root.addEventListener("keydown", (event) => this.agentsDashKeydown(view, event));
+      } catch (_error) {}
+      const first = board.root.querySelector ? board.root.querySelector("[data-bob-agents-row]") : null;
+      if (first) {
+        try {
+          board.root.setAttribute("tabindex", "0");
+        } catch (_error) {}
+      } else {
+        try {
+          board.root.setAttribute("tabindex", "0");
+        } catch (_error) {}
+      }
+    } catch (_error) {
+      try {
+        view.el.textContent = "Agents Dash unavailable.";
+      } catch (_inner) {}
+    }
+  }
+
+  agentsDashRenderKey(model) {
+    try {
+      if (!model || !Array.isArray(model.sections)) return "empty";
+      const parts = [];
+      for (const section of model.sections) {
+        parts.push(section.id + ":" + section.rows.map((row) => row.stem + "@" + row.state + "#" + row.generations).join(","));
+      }
+      return parts.join("|") || "empty";
+    } catch (_error) {
+      return "empty";
+    }
+  }
+
+  agentsDashRefreshTimes(view, now) {
+    try {
+      if (!view || !view.board || !view.board.root) return;
+      const model = view.model;
+      if (!model || !model.sections) return;
+      const clock = now instanceof Date ? now : this.agentsDashNow();
+      const nodes = view.board.root.querySelectorAll ? view.board.root.querySelectorAll("[data-bob-agents-row]") : [];
+      const byStem = new Map();
+      for (const section of model.sections) {
+        for (const row of section.rows) byStem.set(row.stem, row);
+      }
+      for (const node of Array.from(nodes || [])) {
+        try {
+          const stem = node.getAttribute("data-bob-agents-row");
+          const row = byStem.get(stem);
+          if (!row) continue;
+          const meta = node.querySelector ? node.querySelector(".bob-agents-row-meta") : null;
+          if (meta) meta.textContent = this.agentsDashRowMetaText(row, clock);
+        } catch (_error) {}
+      }
+    } catch (_error) {}
+  }
+
+  agentsDashRowMetaText(row, now) {
+    try {
+      const parts = [];
+      if (row.taskTitle) parts.push(row.taskTitle);
+      const bits = [];
+      if (row.projectLabel) bits.push(row.projectLabel + (row.visibilityGlyph ? " " + row.visibilityGlyph : ""));
+      if (row.modeLabel) bits.push(row.modeLabel);
+      if (row.progress && row.state === "running") bits.push(row.progress);
+      if (row.elapsed) bits.push(row.state === "running" ? "for " + row.elapsed : row.elapsed);
+      else if (row.seen) bits.push("seen " + row.seen + " ago");
+      if (row.generations > 1) bits.push("×" + String(row.generations));
+      if (bits.length) parts.push(bits.join(" · "));
+      return parts.join(" — ");
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  agentsDashBuildBoard(doc, model, now) {
+    const root = doc.createElement("div");
+    root.setAttribute("class", "bob-agents");
+    root.setAttribute("role", "list");
+    root.setAttribute("aria-label", "Agents Dash");
+    const head = doc.createElement("div");
+    head.setAttribute("class", "bob-agents-head");
+    const title = doc.createElement("span");
+    title.setAttribute("class", "bob-agents-title");
+    title.textContent = "Agents";
+    head.appendChild(title);
+    if (model && !model.empty) {
+      const count = doc.createElement("span");
+      count.setAttribute("class", "bob-agents-count");
+      count.textContent = String(model.count);
+      head.appendChild(count);
+    }
+    root.appendChild(head);
+    const hint = doc.createElement("div");
+    hint.setAttribute("class", "bob-agents-hint");
+    hint.textContent = "↑↓ or j/k move · Enter opens the Agent Card · t opens the task · o opens the note";
+    root.appendChild(hint);
+    if (!model || model.empty) {
+      const zero = doc.createElement("div");
+      zero.setAttribute("class", "bob-agents-zero");
+      zero.textContent = AGENTS_DASH_ZERO_TEXT;
+      root.appendChild(zero);
+      return { root, rows: [] };
+    }
+    const rows = [];
+    for (const section of model.sections) {
+      const sectionEl = doc.createElement("div");
+      sectionEl.setAttribute("class", "bob-agents-section");
+      sectionEl.setAttribute("data-bob-agents-section", section.id);
+      const name = doc.createElement("div");
+      name.setAttribute("class", "bob-agents-section-name");
+      name.textContent = section.name + " · " + String(section.rows.length);
+      sectionEl.appendChild(name);
+      const list = doc.createElement("div");
+      list.setAttribute("class", "bob-agents-rows");
+      list.setAttribute("role", "list");
+      for (const row of section.rows) {
+        const node = this.agentsDashBuildRow(doc, row, now);
+        list.appendChild(node);
+        rows.push(node);
+      }
+      sectionEl.appendChild(list);
+      root.appendChild(sectionEl);
+    }
+    return { root, rows };
+  }
+
+  agentsDashBuildRow(doc, row, now) {
+    const node = doc.createElement("div");
+    node.setAttribute("class", "bob-agents-row");
+    node.setAttribute("role", "listitem");
+    node.setAttribute("tabindex", "-1");
+    node.setAttribute("data-bob-agents-row", row.stem);
+    node.setAttribute("data-bob-agent-state", row.state);
+    node.setAttribute("data-bob-agent-tone", row.pillTone);
+    const pill = doc.createElement("span");
+    pill.setAttribute("class", "bob-agents-pill");
+    pill.setAttribute("data-bob-agent-tone", row.pillTone);
+    pill.textContent = row.pillText;
+    node.appendChild(pill);
+    const main = doc.createElement("span");
+    main.setAttribute("class", "bob-agents-row-main");
+    const name = doc.createElement("span");
+    name.setAttribute("class", "bob-agents-row-name");
+    name.textContent = row.stem + (row.generations > 1 ? " ×" + String(row.generations) : "");
+    main.appendChild(name);
+    const meta = doc.createElement("span");
+    meta.setAttribute("class", "bob-agents-row-meta");
+    meta.textContent = this.agentsDashRowMetaText(row, now);
+    main.appendChild(meta);
+    node.appendChild(main);
+    try {
+      node.addEventListener("click", (event) => {
+        try {
+          if (event && typeof event.preventDefault === "function") event.preventDefault();
+        } catch (_error) {}
+        this.agentsDashFocusRow(node);
+        this.agentsDashOpenCard(row);
+      });
+    } catch (_error) {}
+    return node;
+  }
+
+  agentsDashFocusRow(node) {
+    try {
+      if (!node) return;
+      if (typeof node.focus === "function") node.focus({ preventScroll: true });
+      if (typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (node.setAttribute) node.setAttribute("tabindex", "0");
+    } catch (_error) {}
+  }
+
+  agentsDashRowNodes(view) {
+    try {
+      if (!view || !view.board || !view.board.root || !view.board.root.querySelectorAll) return [];
+      return Array.from(view.board.root.querySelectorAll("[data-bob-agents-row]"));
+    } catch (_error) {
+      return [];
+    }
+  }
+
+  agentsDashKeydown(view, event) {
+    try {
+      if (!event || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const key = String(event.key || "").toLowerCase();
+      const nodes = this.agentsDashRowNodes(view);
+      if (!nodes.length) return;
+      const active = (typeof document !== "undefined" && document && document.activeElement) || null;
+      let index = nodes.indexOf(active);
+      if (key === "arrowdown" || key === "j") {
+        if (event.preventDefault) event.preventDefault();
+        const next = index < 0 ? 0 : Math.min(nodes.length - 1, index + 1);
+        this.agentsDashFocusRow(nodes[next]);
+        return;
+      }
+      if (key === "arrowup" || key === "k") {
+        if (event.preventDefault) event.preventDefault();
+        const prev = index < 0 ? nodes.length - 1 : Math.max(0, index - 1);
+        this.agentsDashFocusRow(nodes[prev]);
+        return;
+      }
+      if (key === "enter") {
+        if (event.preventDefault) event.preventDefault();
+        const row = this.agentsDashRowForNode(view, index >= 0 ? nodes[index] : nodes[0]);
+        if (row) this.agentsDashOpenCard(row);
+        return;
+      }
+      if (key === "t") {
+        if (event.preventDefault) event.preventDefault();
+        const row = this.agentsDashRowForNode(view, index >= 0 ? nodes[index] : nodes[0]);
+        if (row) this.agentsDashOpenTask(row);
+        return;
+      }
+      if (key === "o") {
+        if (event.preventDefault) event.preventDefault();
+        const row = this.agentsDashRowForNode(view, index >= 0 ? nodes[index] : nodes[0]);
+        if (row) this.agentsDashOpenNote(row);
+        return;
+      }
+    } catch (_error) {}
+  }
+
+  agentsDashRowForNode(view, node) {
+    try {
+      if (!node || !view || !view.model || !view.model.sections) return null;
+      const stem = node.getAttribute ? node.getAttribute("data-bob-agents-row") : "";
+      for (const section of view.model.sections) {
+        for (const row of section.rows) {
+          if (row.stem === stem) return row;
+        }
+      }
+      return null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  agentsDashOpenCard(row) {
+    try {
+      if (!row) return null;
+      if (typeof this.openAgentCard === "function") {
+        return this.openAgentCard({ pathPart: row.path || ("agents/" + row.stem), stem: row.stem, sourcePath: "", lineText: row.taskTitle || "" });
+      }
+      return null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  agentsDashOpenNote(row) {
+    try {
+      const workspace = this.app && this.app.workspace;
+      const target = row && row.path ? row.path : (row ? "agents/" + row.stem : "");
+      if (workspace && typeof workspace.openLinkText === "function" && target) {
+        void workspace.openLinkText(target.replace(/\.md$/i, ""), "", false);
+        return true;
+      }
+    } catch (_error) {}
+    try {
+      new Notice("Could not open agent note");
+    } catch (_error) {}
+    return false;
+  }
+
+  agentsDashOpenTask(row) {
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.openLinkText === "function" && row && row.taskTitle) {
+        void workspace.openLinkText(row.taskTitle, "", false);
+        return true;
+      }
+      return this.agentsDashOpenNote(row);
+    } catch (_error) {
+      return false;
+    }
+  }
+}
 // ---- src/250-plugin-freshness-mark-model.js ----
 class BobLedgerToolsFreshnessMarkModelMixin {
   setupFreshnessMarks() {
@@ -287048,6 +287926,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsNotebookHeaderMixin,
   BobLedgerToolsNotebookHeaderLiveMixin,
   BobLedgerToolsReadingBoardBlockMixin,
+  BobLedgerToolsAgentsDashMixin,
   BobLedgerToolsStatsBlockMixin,
   BobLedgerToolsStatsChartMixin,
   BobLedgerToolsStatsHomesMixin,
@@ -291462,6 +292341,33 @@ try {
       AgentCardModal,
       AgentCardFeedbackModal,
       BobLedgerToolsAgentCardMixin,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/356c-exports-agents-dash.js ----
+// Test exports for the Agents dash (plugins-dash).
+try {
+  if (typeof module !== "undefined" && module.exports && module.exports.helpers && typeof module.exports === "function") {
+    Object.assign(module.exports.helpers, {
+      AGENTS_DASH_PROCESSOR,
+      AGENTS_DASH_PAGE,
+      AGENTS_DASH_CONFIG_SECTION,
+      AGENTS_DASH_CONFIG_KEY,
+      AGENTS_DASH_ZERO_TEXT,
+      AGENTS_DASH_DISABLED_TEXT,
+      AGENTS_DASH_SECTIONS,
+      AGENTS_DASH_TERMINAL_STATES,
+      agentsDashEnabled,
+      agentsDashRelevantPath,
+      agentsDashStemFromNext,
+      agentsDashParseNext,
+      agentsDashBucketState,
+      agentsDashGroupDelegations,
+      agentsDashRowFor,
+      agentsDashModelFromEntries,
+      BobLedgerToolsAgentsDashMixin,
     });
   }
 } catch (error) {

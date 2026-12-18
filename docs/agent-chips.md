@@ -123,3 +123,22 @@ waits for the metadata cache before repainting, with no polling. A missing
 or damaged note opens a card that says so instead of guessing. Forced colors
 keep the pill outlined and Agent says dashed, reduced motion stays off, and
 actions stack on narrow screens.
+
+## Agents Dash {#agents-dash}
+
+One quiet `bob-agents` page (`dash_agents`, opened via **Open Agents Dash**)
+reads cached Agent Note frontmatter only — zero polling, zero subprocesses —
+showing active delegations in exact attention order: **Needs you**,
+**Failed**, **Ready to review**, **Held**, **Running**. Grouped by delegation
+(folding superseded `next:` redo chains; never listing individual turns or swarm
+workers), with a calm real zero state (`No active delegations`) and no badge
+when empty.
+
+Gated behind `agents_dash.enabled: true` in `~/.config/bob/config.yml`
+(default `false`). When off, `bob-agents` renders a quiet disabled placeholder
+and exposes no badge.
+
+Keyboard-first: `↑`/`↓` or `j`/`k` move focus across rows, `Enter` opens the
+Agent Card, `t` opens the bound task note, `o` opens the Agent Note. Display
+names only, never `gh_*` keys; monochrome-first with shape plus words, forced
+colors and reduced motion safe, stacks cleanly on narrow screens.

@@ -40,6 +40,10 @@ class BobLedgerToolsTaskThemeApiMixin {
       planPlacement: (options) => this.taskTypePlanPlacement(options),
       planRelocation: (options) => this.taskTypePlanRelocation(options),
       isKnownTheme: (key) => this.pomodoroThemeIsKnown(key),
+      typeAccelerators: () => this.apiThemesTypeAccelerators(),
+      resolveTypeExpansion: (query) => this.apiThemesResolveTypeExpansion(query),
+      acceleratorRange: (text, accelerator) =>
+        pomodoroThemeAcceleratorRange(text, accelerator),
     });
   }
 

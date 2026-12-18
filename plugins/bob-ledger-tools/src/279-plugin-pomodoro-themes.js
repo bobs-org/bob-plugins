@@ -48,6 +48,19 @@ class BobLedgerToolsPomodoroThemesMixin {
       if (cached && cached.report) {
         return cached.report;
       }
+      const persisted =
+        typeof this.themesPersistedStore === "function"
+          ? this.themesPersistedStore()
+          : null;
+      if (persisted && persisted.report) {
+        return persisted.report;
+      }
+      if (
+        !this.pomodoroThemesRestoreAttempted &&
+        typeof this.pomodoroThemesWarmPersisted === "function"
+      ) {
+        void this.pomodoroThemesWarmPersisted();
+      }
       return pomodoroThemesEmptyReport();
     } catch (error) {
       return pomodoroThemesEmptyReport();
@@ -157,39 +170,62 @@ class BobLedgerToolsPomodoroThemesMixin {
   // flight. Never rejects.
   apiThemesFetch() {
     try {
+      const fallbackSnapshot = async (error) => {
+        const cached = this.themesCacheStore();
+        if (cached && cached.report) {
+          return { report: cached.report, stale: true, error };
+        }
+        const existingPersisted =
+          typeof this.themesPersistedStore === "function"
+            ? this.themesPersistedStore()
+            : null;
+        let restored = existingPersisted;
+        if (!restored) {
+          const pending =
+            this.pomodoroThemesRestoreFlight ||
+            (typeof this.pomodoroThemesRestorePersisted === "function"
+              ? this.pomodoroThemesRestorePersisted()
+              : null);
+          restored = pending ? await pending : null;
+          if (restored && restored.report) {
+            this.pomodoroThemesPersisted = restored;
+          }
+        }
+        if (restored && restored.report) {
+          return { report: restored.report, stale: false, error };
+        }
+        return { report: pomodoroThemesEmptyReport(), stale: false, error };
+      };
       if (!this.pomodoroThemesIsDesktop()) {
-        return Promise.resolve({
-          report: pomodoroThemesEmptyReport(),
-          stale: false,
-          error: {
-            ok: false,
-            code: "unavailable",
-            message: "Task type history needs the desktop app.",
-            detail: "",
-          },
+        return fallbackSnapshot({
+          ok: false,
+          code: "unavailable",
+          message: "Task type history needs the desktop app.",
+          detail: "",
         });
       }
       const cached = this.themesCacheStore();
       if (this.pomodoroThemesFlight) {
         return this.pomodoroThemesFlight;
       }
-      const run = async (hadCached) => {
+      const run = async (hadAnySnapshot) => {
         try {
           const result = await this.themesSpawnFetch();
           if (result && result.ok) {
+            const fetchedAt = Date.now();
             this.pomodoroThemesCache = {
               report: result.report,
-              fetchedAt: Date.now(),
+              fetchedAt,
             };
-            if (hadCached) {
+            if (typeof this.pomodoroThemesPersistReport === "function") {
+              void this.pomodoroThemesPersistReport(result.report, fetchedAt);
+            }
+            if (hadAnySnapshot) {
               this.themesNotifyChanged("fetch");
             }
             return { report: result.report, stale: false, error: null };
           }
-          if (hadCached && cached && cached.report) {
-            return { report: cached.report, stale: true, error: result };
-          }
-          return { report: pomodoroThemesEmptyReport(), stale: false, error: result };
+          return await fallbackSnapshot(result);
         } catch (error) {
           const failure = {
             ok: false,
@@ -200,19 +236,21 @@ class BobLedgerToolsPomodoroThemesMixin {
                 : "bob themes failed.",
             detail: "",
           };
-          if (hadCached && cached && cached.report) {
-            return { report: cached.report, stale: true, error: failure };
-          }
-          return { report: pomodoroThemesEmptyReport(), stale: false, error: failure };
+          return await fallbackSnapshot(failure);
         }
       };
-      const flight = run(Boolean(cached && cached.report)).finally(() => {
+      const hadLive = Boolean(cached && cached.report);
+      const hadPersisted = Boolean(
+        typeof this.themesPersistedStore === "function" &&
+          this.themesPersistedStore(),
+      );
+      const flight = run(hadLive || hadPersisted).finally(() => {
         if (this.pomodoroThemesFlight === flight) {
           this.pomodoroThemesFlight = null;
         }
       });
       this.pomodoroThemesFlight = flight;
-      if (cached && cached.report) {
+      if (hadLive) {
         return Promise.resolve({ report: cached.report, stale: true, error: null });
       }
       return flight;

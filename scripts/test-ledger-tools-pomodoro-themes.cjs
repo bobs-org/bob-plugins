@@ -3,9 +3,11 @@
 // source of truth. Cases marked `rust_only` are skipped (none exist yet).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
 const test = require("node:test");
+const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
 
 class TestMarkdownView {}
 class TestPlugin {
@@ -85,6 +87,15 @@ const {
   pomodoroThemePillModels,
   pomodoroThemesDecodeReport,
   pomodoroThemesDecodeWrite,
+  POMODORO_THEMES_PLUGIN_DATA_KEY,
+  pomodoroThemesSanitizeReport,
+  pomodoroThemeIsReservedClockPrefix,
+  pomodoroThemeIsReservedAgentTypeName,
+  pomodoroThemeSanitizeConfiguredEntries,
+  pomodoroThemeResolveExpansion,
+  pomodoroThemeRowAccelerator,
+  pomodoroThemeTypeAccelerators,
+  pomodoroThemeAcceleratorRange,
   pomodoroThemeNameOffsetInLine,
   pomodoroThemeNormalizeKey,
   pomodoroThemeCanonicalName,
@@ -119,6 +130,12 @@ const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
 
 test("root and Ledger Tools vector copies stay byte-identical", () => {
   assert.equal(fs.readFileSync(rootFixturePath, "utf8"), fs.readFileSync(fixturePath, "utf8"));
+});
+
+test("vector copies stay byte-identical with bob-cli", { skip: BOB_CLI_SKIP }, () => {
+  const canonical = fs.readFileSync(bobCliFixturePath("pomodoro_themes", "vectors.json"), "utf8");
+  assert.equal(fs.readFileSync(fixturePath, "utf8"), canonical);
+  assert.equal(fs.readFileSync(rootFixturePath, "utf8"), canonical);
 });
 
 test("theme vectors: components split and key like bob", () => {
@@ -1440,4 +1457,494 @@ test("muted exempt pill is gray while unconfigured stays transparent", () => {
     unconfiguredBlock.includes("background-color: transparent"),
     "unconfigured combination stays transparent",
   );
+});
+
+const FAKE_BOB = path.join(__dirname, "fixtures/fake-bob.cjs");
+
+async function flushThemesMicrotasks() {
+  for (let index = 0; index < 16; index += 1) await Promise.resolve();
+}
+
+async function withThemesFakeBob(env, run) {
+  const keys = ["FAKE_BOB_STDOUT", "FAKE_BOB_STDERR", "FAKE_BOB_EXIT", "FAKE_BOB_LOG_FILE"];
+  const prior = {};
+  for (const key of keys) prior[key] = process.env[key];
+  for (const key of keys) {
+    if (env[key] === undefined) delete process.env[key];
+    else process.env[key] = env[key];
+  }
+  try {
+    return await run();
+  } finally {
+    for (const key of keys) {
+      if (prior[key] === undefined) delete process.env[key];
+      else process.env[key] = prior[key];
+    }
+  }
+}
+
+function readThemesSpawnLog(logPath) {
+  try {
+    const text = fs.readFileSync(logPath, "utf8").trim();
+    return text ? text.split("\n").map((line) => JSON.parse(line)) : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function makeThemesPersistencePlugin({ desktop = true } = {}) {
+  const store = {};
+  const plugin = new LedgerToolsPlugin({});
+  plugin.pomodoroThemesIsDesktop = () => desktop;
+  plugin.apiStatsBobPath = () => ({ path: FAKE_BOB, source: "test" });
+  plugin.statsVaultBasePath = () => "/fixture-vault";
+  plugin.loadLedgerToolsPluginData = async () => ({ ...store });
+  plugin.saveLedgerToolsPluginDataPatch = async (patch) => {
+    Object.assign(store, patch);
+    return { ...store };
+  };
+  return { plugin, store };
+}
+
+test("type expansion vectors match bob-cli shared fixture", () => {
+  if (Array.isArray(fixture.type_expansion)) {
+    assert.ok(fixture.type_expansion.length > 0);
+    for (const item of fixture.type_expansion) {
+      const got = pomodoroThemeResolveExpansion(item.types, item.query);
+      assert.equal(got ? got.name : null, item.expected, `type_expansion: ${item.name}`);
+    }
+  }
+  if (Array.isArray(fixture.type_expand)) {
+    assert.ok(fixture.type_expand.length > 0);
+    for (const item of fixture.type_expand) {
+      const configured = pomodoroThemeSanitizeConfiguredEntries(item.configured);
+      const got = pomodoroThemeResolveExpansion(configured, item.query);
+      assert.deepEqual(got, item.expected ?? null, `type_expand: ${item.name}`);
+      if (item.accelerators && configured) {
+        for (const [key, expectedAcc] of Object.entries(item.accelerators)) {
+          assert.equal(
+            pomodoroThemeRowAccelerator({ key }, configured),
+            expectedAcc,
+            `type_expand accelerator ${item.name}:${key}`,
+          );
+        }
+      }
+      if (item.ranges && configured) {
+        for (const [key, expectedRange] of Object.entries(item.ranges)) {
+          const entry = configured.find((candidate) => candidate.key === key);
+          const acc = pomodoroThemeRowAccelerator(entry, configured);
+          const range = pomodoroThemeAcceleratorRange(entry ? entry.name : "", acc);
+          const tuple = range ? [range.start, range.end] : null;
+          assert.deepEqual(tuple, expectedRange, `type_expand range ${item.name}:${key}`);
+        }
+      }
+      if (Array.isArray(item.range_checks)) {
+        for (const check of item.range_checks) {
+          const range = pomodoroThemeAcceleratorRange(check.text, check.accelerator);
+          const tuple = range ? [range.start, range.end] : null;
+          assert.deepEqual(tuple, check.expected, `type_expand range_check ${item.name}:${check.text}`);
+        }
+      }
+    }
+  }
+});
+
+test("type expansion handles 9 live types, claimed letters, redirects, hidden competitors, and reserved tags", () => {
+  const liveNine = [
+    { name: "BUILD", key: "build", hidden: false, accelerator: null },
+    { name: "CHORE", key: "chore", hidden: false, accelerator: "c" },
+    { name: "CLEAN", key: "clean", hidden: false, accelerator: "l" },
+    { name: "FIX", key: "fix", hidden: false, accelerator: null },
+    { name: "MEET", key: "meet", hidden: false, accelerator: null },
+    { name: "PLAN", key: "plan", hidden: false, accelerator: null },
+    { name: "READ", key: "read", hidden: false, accelerator: null },
+    { name: "TEST", key: "test", hidden: false, accelerator: null },
+    { name: "WRITE", key: "write", hidden: false, accelerator: null },
+  ];
+  const expectedSingle = [
+    ["b", "build", "BUILD", "prefix", "b", [0, 1]],
+    ["c", "chore", "CHORE", "claimed", "c", [0, 1]],
+    ["l", "clean", "CLEAN", "claimed", "l", [1, 2]],
+    ["f", "fix", "FIX", "prefix", "f", [0, 1]],
+    ["m", "meet", "MEET", "prefix", "m", [0, 1]],
+    ["p", "plan", "PLAN", "prefix", "p", [0, 1]],
+    ["r", "read", "READ", "prefix", "r", [0, 1]],
+    ["t", "test", "TEST", "prefix", "t", [0, 1]],
+    ["w", "write", "WRITE", "prefix", "w", [0, 1]],
+  ];
+  for (const [query, key, name, kind, accelerator, expectedTuple] of expectedSingle) {
+    assert.deepEqual(
+      pomodoroThemeResolveExpansion(liveNine, query),
+      { key, name, kind, accelerator },
+      `single-letter ${query}`,
+    );
+    assert.equal(pomodoroThemeRowAccelerator({ key, name }, liveNine), accelerator);
+    const range = pomodoroThemeAcceleratorRange(name, accelerator);
+    assert.deepEqual([range.start, range.end], expectedTuple);
+  }
+  for (const [query, key, name, accelerator] of [
+    ["cl", "clean", "CLEAN", "l"],
+    ["cle", "clean", "CLEAN", "l"],
+    ["clean", "clean", "CLEAN", "l"],
+    ["ch", "chore", "CHORE", "c"],
+    ["cho", "chore", "CHORE", "c"],
+  ]) {
+    assert.deepEqual(
+      pomodoroThemeResolveExpansion(liveNine, query),
+      { key, name, kind: "prefix", accelerator },
+      `redirect ${query}`,
+    );
+  }
+  // Claimed letter blocks another type from claiming it as shortest prefix.
+  const withLearn = [
+    ...liveNine,
+    { name: "LEARN", key: "learn", hidden: false, accelerator: null },
+  ];
+  assert.deepEqual(pomodoroThemeResolveExpansion(withLearn, "l"), {
+    key: "clean",
+    name: "CLEAN",
+    kind: "claimed",
+    accelerator: "l",
+  });
+  assert.equal(pomodoroThemeRowAccelerator({ key: "learn" }, withLearn), "le");
+  assert.deepEqual(pomodoroThemeResolveExpansion(withLearn, "le"), {
+    key: "learn",
+    name: "LEARN",
+    kind: "prefix",
+    accelerator: "le",
+  });
+
+  // Hidden competitor blocks sibling prefix uniqueness, never expands, never claims, no accelerator.
+  const withHidden = [
+    { name: "BOOKS", key: "books", hidden: false, accelerator: null },
+    { name: "BOB", key: "bob", hidden: true, accelerator: "b" },
+  ];
+  assert.equal(pomodoroThemeResolveExpansion(withHidden, "b"), null);
+  assert.equal(pomodoroThemeResolveExpansion(withHidden, "bo"), null);
+  assert.equal(pomodoroThemeResolveExpansion(withHidden, "bob"), null);
+  assert.deepEqual(pomodoroThemeResolveExpansion(withHidden, "boo"), {
+    key: "books",
+    name: "BOOKS",
+    kind: "prefix",
+    accelerator: "boo",
+  });
+  assert.equal(pomodoroThemeRowAccelerator({ key: "books" }, withHidden), "boo");
+  assert.equal(pomodoroThemeRowAccelerator({ key: "bob" }, withHidden), null);
+
+  // Duplicate, invalid, and reserved-clock claims fail closed.
+  const invalidClaims = [
+    { name: "CHORE", key: "chore", hidden: false, accelerator: "c" },
+    { name: "CHAT", key: "chat", hidden: false, accelerator: "c" },
+    { name: "FIX", key: "fix", hidden: false, accelerator: "z" },
+    { name: "WRITE", key: "write", hidden: false, accelerator: "wr" },
+    { name: "OPS", key: "ops", hidden: false, accelerator: "o" },
+    { name: "UNTIL", key: "until", hidden: false, accelerator: "u" },
+  ];
+  assert.equal(pomodoroThemeResolveExpansion(invalidClaims, "c"), null);
+  assert.equal(pomodoroThemeResolveExpansion(invalidClaims, "ch"), null);
+  assert.deepEqual(pomodoroThemeResolveExpansion(invalidClaims, "cho"), {
+    key: "chore",
+    name: "CHORE",
+    kind: "prefix",
+    accelerator: "cho",
+  });
+  assert.deepEqual(pomodoroThemeResolveExpansion(invalidClaims, "cha"), {
+    key: "chat",
+    name: "CHAT",
+    kind: "prefix",
+    accelerator: "cha",
+  });
+  assert.equal(pomodoroThemeRowAccelerator({ key: "fix" }, invalidClaims), "f");
+  assert.equal(pomodoroThemeRowAccelerator({ key: "write" }, invalidClaims), "w");
+  assert.equal(pomodoroThemeRowAccelerator({ key: "ops" }, invalidClaims), "op");
+  assert.equal(pomodoroThemeRowAccelerator({ key: "until" }, invalidClaims), "unti");
+
+  // Reserved clock_tags prefixes and exact agent_tags names.
+  for (const prefix of ["o", "of", "off", "on", "offclock", "off-clock", "u", "un", "unt", "untracked"]) {
+    assert.equal(pomodoroThemeIsReservedClockPrefix(prefix), true, prefix);
+    assert.equal(pomodoroThemeResolveExpansion(invalidClaims, prefix), null, prefix);
+  }
+  assert.deepEqual(pomodoroThemeResolveExpansion(invalidClaims, "unti"), {
+    key: "until",
+    name: "UNTIL",
+    kind: "prefix",
+    accelerator: "unti",
+  });
+  const withAgents = [
+    { name: "AGENT", key: "agent", hidden: false, accelerator: null },
+    { name: "AGENT_PLAN", key: "agent_plan", hidden: false, accelerator: null },
+    { name: "AGENT_RESEARCH", key: "agent_research", hidden: false, accelerator: null },
+    { name: "AGENTS", key: "agents", hidden: false, accelerator: null },
+  ];
+  for (const name of ["agent", "AGENT", "agent_plan", "agent_research"]) {
+    assert.equal(pomodoroThemeIsReservedAgentTypeName(name), true, name);
+    assert.equal(pomodoroThemeResolveExpansion(withAgents, name), null, name);
+  }
+  const agentsOnly = [{ name: "AGENTS", key: "agents", hidden: false, accelerator: null }];
+  assert.deepEqual(pomodoroThemeResolveExpansion(agentsOnly, "a"), {
+    key: "agents",
+    name: "AGENTS",
+    kind: "prefix",
+    accelerator: "a",
+  });
+  assert.equal(pomodoroThemeResolveExpansion(agentsOnly, "agent"), null);
+  assert.deepEqual(pomodoroThemeResolveExpansion(agentsOnly, "agents"), {
+    key: "agents",
+    name: "AGENTS",
+    kind: "prefix",
+    accelerator: "a",
+  });
+
+  // Leading # tolerance and invalid query rejections.
+  assert.deepEqual(pomodoroThemeResolveExpansion(liveNine, "#l"), {
+    key: "clean",
+    name: "CLEAN",
+    kind: "claimed",
+    accelerator: "l",
+  });
+  assert.deepEqual(pomodoroThemeResolveExpansion(liveNine, "#b"), {
+    key: "build",
+    name: "BUILD",
+    kind: "prefix",
+    accelerator: "b",
+  });
+  for (const rejected of ["", "#", "##l", " l", "l ", "b+f", '"b', "“b", "”b", "b\\"]) {
+    assert.equal(pomodoroThemeResolveExpansion(liveNine, rejected), null, `reject ${JSON.stringify(rejected)}`);
+  }
+
+  // Empty configured catalog and prefix ambiguity (FIX vs FIXUP).
+  assert.equal(pomodoroThemeSanitizeConfiguredEntries([]), null);
+  assert.equal(pomodoroThemeResolveExpansion([], "b"), null);
+  assert.deepEqual(pomodoroThemeTypeAccelerators([]), {});
+  const fixPair = [
+    { name: "FIX", key: "fix", hidden: false, accelerator: null },
+    { name: "FIXUP", key: "fixup", hidden: false, accelerator: null },
+  ];
+  assert.equal(pomodoroThemeResolveExpansion(fixPair, "f"), null);
+  assert.equal(pomodoroThemeResolveExpansion(fixPair, "fi"), null);
+  assert.equal(pomodoroThemeResolveExpansion(fixPair, "fix"), null);
+  assert.deepEqual(pomodoroThemeResolveExpansion(fixPair, "fixu"), {
+    key: "fixup",
+    name: "FIXUP",
+    kind: "prefix",
+    accelerator: "fixu",
+  });
+  assert.equal(pomodoroThemeRowAccelerator({ key: "fix" }, fixPair), null);
+  assert.equal(pomodoroThemeRowAccelerator({ key: "fixup" }, fixPair), "fixu");
+});
+
+test("accelerator range mirrors Swift completionAcceleratorRange", () => {
+  assert.deepEqual(pomodoroThemeAcceleratorRange("FIXUP", "fixu"), { start: 0, end: 4 });
+  assert.deepEqual(pomodoroThemeAcceleratorRange("CLEAN", "l"), { start: 1, end: 2 });
+  assert.deepEqual(pomodoroThemeAcceleratorRange("CLEAN", "L"), { start: 1, end: 2 });
+  assert.deepEqual(pomodoroThemeAcceleratorRange("CHORE", "c"), { start: 0, end: 1 });
+  assert.deepEqual(pomodoroThemeAcceleratorRange("LEVEL", "l"), { start: 0, end: 1 });
+  assert.equal(pomodoroThemeAcceleratorRange("FIX", null), null);
+  assert.equal(pomodoroThemeAcceleratorRange("BUILD", "x"), null);
+  assert.equal(pomodoroThemeAcceleratorRange("FIXUP", "ixup"), null);
+  assert.equal(pomodoroThemeAcceleratorRange("DEEP WORK", "deep-"), null);
+  assert.deepEqual(pomodoroThemeAcceleratorRange("DEEP-WORK", "deep-"), { start: 0, end: 5 });
+  assert.deepEqual(pomodoroThemeAcceleratorRange("CAFÉ", "café"), { start: 0, end: 4 });
+  assert.deepEqual(pomodoroThemeAcceleratorRange("🚀 BUILD", "b"), { start: 2, end: 3 });
+});
+
+test("theme decode preserves valid lowercase accelerator and ignores malformed or missing ones", () => {
+  const decoded = pomodoroThemesDecodeReport(
+    JSON.stringify({
+      schema_version: 1,
+      configured_themes: [
+        { key: "chore", name: "CHORE", color: "blue" },
+        { key: "clean", name: "CLEAN", color: "orange" },
+        { key: "fix", name: "FIX", color: "red" },
+        { key: "build", name: "BUILD", color: "yellow" },
+      ],
+      themes: [
+        { key: "chore", name: "CHORE", configured: true, accelerator: "C" },
+        { key: "clean", name: "CLEAN", configured: true, accelerator: "l" },
+        { key: "fix", name: "FIX", configured: true, accelerator: "bad" },
+        { key: "build", name: "BUILD", configured: true, accelerator: 7 },
+        { key: "read", name: "READ", configured: false },
+      ],
+    }),
+    "",
+  );
+  assert.equal(decoded.ok, true);
+  assert.equal(decoded.report.themes[0].accelerator, "c");
+  assert.equal(decoded.report.themes[1].accelerator, "l");
+  assert.equal(Object.hasOwn(decoded.report.themes[2], "accelerator"), false);
+  assert.equal(Object.hasOwn(decoded.report.themes[3], "accelerator"), false);
+  assert.equal(Object.hasOwn(decoded.report.themes[4], "accelerator"), false);
+});
+
+test("themes persistence saves on fetch, warms cold start before bob spawns, and ignores unknown schema", async () => {
+  const sampleReport = {
+    schema_version: 1,
+    today: "2026-12-18",
+    window_days: 90,
+    counts: { configured: 3, known: 3, listed: 3, today: 0, hidden: 0 },
+    configured_themes: [
+      { key: "build", name: "BUILD", color: "yellow" },
+      { key: "chore", name: "CHORE", color: "blue" },
+      { key: "clean", name: "CLEAN", color: "orange" },
+    ],
+    themes: [
+      { key: "build", name: "BUILD", hue: "yellow", hue_source: "config", configured: true, hidden: false },
+      { key: "chore", name: "CHORE", hue: "blue", hue_source: "config", configured: true, hidden: false, accelerator: "c" },
+      { key: "clean", name: "CLEAN", hue: "orange", hue_source: "config", configured: true, hidden: false, accelerator: "l" },
+    ],
+    hints: [],
+    renamed_reappeared: [],
+    warnings: [],
+  };
+
+  // Live fetch persists under `pomodoroThemes`, and snapshot returns ListReport directly.
+  const { plugin, store } = makeThemesPersistencePlugin({ desktop: true });
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "themes-persist-"));
+  const logPath = path.join(tempDir, "fake-bob.jsonl");
+  try {
+    await withThemesFakeBob({ FAKE_BOB_STDOUT: JSON.stringify(sampleReport), FAKE_BOB_LOG_FILE: logPath }, async () => {
+      const result = await plugin.apiThemesFetch();
+      assert.equal(result.error, null);
+      assert.equal(result.stale, false);
+      assert.equal(result.report.themes[1].accelerator, "c");
+      await flushThemesMicrotasks();
+    });
+    assert.equal(readThemesSpawnLog(logPath).length, 1);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+  assert.equal(store[POMODORO_THEMES_PLUGIN_DATA_KEY].report.themes[2].accelerator, "l");
+  assert.ok(Number.isFinite(store[POMODORO_THEMES_PLUGIN_DATA_KEY].fetchedAt));
+  assert.equal(plugin.apiThemesSnapshot().schema_version, 1);
+  assert.equal(Array.isArray(plugin.apiThemesSnapshot().configured_themes), true);
+  assert.equal(Object.hasOwn(plugin.apiThemesSnapshot(), "source"), false);
+
+  // Cold start restores persisted snapshot before bob spawns and notifies `persisted`.
+  const cold = makeThemesPersistencePlugin({ desktop: true });
+  cold.store[POMODORO_THEMES_PLUGIN_DATA_KEY] = store[POMODORO_THEMES_PLUGIN_DATA_KEY];
+  const seen = [];
+  const unsubscribe = cold.plugin.onThemesChange((report, reason) => {
+    seen.push({ reason, count: report.configured_themes ? report.configured_themes.length : 0 });
+  });
+  try {
+    assert.deepEqual(cold.plugin.apiThemesSnapshot().themes, []);
+    await flushThemesMicrotasks();
+    assert.deepEqual(seen, [{ reason: "persisted", count: 3 }]);
+    const restored = cold.plugin.apiThemesSnapshot();
+    assert.equal(restored.themes[1].accelerator, "c");
+    const api = cold.plugin.pomodoroThemesApi();
+    assert.deepEqual(api.resolveTypeExpansion("l"), {
+      key: "clean",
+      name: "CLEAN",
+      kind: "claimed",
+      accelerator: "l",
+    });
+  } finally {
+    unsubscribe();
+  }
+
+  // Mobile and fetch failures fall back to persisted snapshot when no live cache exists.
+  const mobile = makeThemesPersistencePlugin({ desktop: false });
+  mobile.store[POMODORO_THEMES_PLUGIN_DATA_KEY] = store[POMODORO_THEMES_PLUGIN_DATA_KEY];
+  const mobileFetch = await mobile.plugin.apiThemesFetch();
+  assert.equal(mobileFetch.error.code, "unavailable");
+  assert.equal(mobileFetch.report.themes[2].accelerator, "l");
+
+  const failedDesktop = makeThemesPersistencePlugin({ desktop: true });
+  failedDesktop.store[POMODORO_THEMES_PLUGIN_DATA_KEY] = store[POMODORO_THEMES_PLUGIN_DATA_KEY];
+  await withThemesFakeBob({ FAKE_BOB_STDOUT: "not-json", FAKE_BOB_EXIT: 1 }, async () => {
+    const failed = await failedDesktop.plugin.apiThemesFetch();
+    assert.equal(failed.error.code, "bad-json");
+    assert.equal(failed.report.themes[1].accelerator, "c");
+  });
+
+  // Unknown persisted schema_version is ignored safely without poisoning restore.
+  const badSchema = makeThemesPersistencePlugin({ desktop: true });
+  badSchema.store[POMODORO_THEMES_PLUGIN_DATA_KEY] = {
+    report: { schema_version: 999, themes: [{ key: "bad", name: "BAD" }] },
+    fetchedAt: 1,
+  };
+  assert.equal(await badSchema.plugin.pomodoroThemesRestorePersisted(), null);
+  assert.deepEqual(badSchema.plugin.apiThemesSnapshot().themes, []);
+
+  // Late background restore never overwrites an already-populated live cache.
+  const race = makeThemesPersistencePlugin({ desktop: true });
+  let resolveSlowLoad = null;
+  race.plugin.loadLedgerToolsPluginData = () =>
+    new Promise((resolve) => {
+      resolveSlowLoad = resolve;
+    });
+  const liveReport = {
+    ...sampleReport,
+    today: "2026-12-19",
+  };
+  assert.deepEqual(race.plugin.apiThemesSnapshot().themes, []);
+  race.plugin.pomodoroThemesCache = { report: liveReport, fetchedAt: Date.now() };
+  const raceNotifications = [];
+  race.plugin.onThemesChange((_report, reason) => raceNotifications.push(reason));
+  resolveSlowLoad({ [POMODORO_THEMES_PLUGIN_DATA_KEY]: store[POMODORO_THEMES_PLUGIN_DATA_KEY] });
+  await flushThemesMicrotasks();
+  assert.equal(race.plugin.apiThemesSnapshot().today, "2026-12-19");
+  assert.deepEqual(raceNotifications, []);
+});
+
+test("api.themes expansion helpers handle journal hidden overrides and unconfigured vaults", () => {
+  const { plugin } = makeThemesPersistencePlugin({ desktop: true });
+  const api = plugin.pomodoroThemesApi();
+  for (const member of ["typeAccelerators", "resolveTypeExpansion", "acceleratorRange"]) {
+    assert.equal(typeof api[member], "function", `themes.${member} is exposed`);
+  }
+
+  // Unconfigured vault returns empty map / null safely.
+  assert.deepEqual(api.typeAccelerators(), {});
+  assert.equal(api.resolveTypeExpansion("b"), null);
+  assert.deepEqual(api.acceleratorRange("CLEAN", "l"), { start: 1, end: 2 });
+
+  // Configured vault with journal hidden override suppresses hidden type's claim and competes on prefixes.
+  plugin.pomodoroThemesCache = {
+    report: {
+      ...LedgerToolsPlugin.helpers.pomodoroThemesEmptyReport(),
+      configured_themes: [
+        { key: "build", name: "BUILD", color: "yellow" },
+        { key: "books", name: "BOOKS", color: "aqua" },
+        { key: "bob", name: "BOB", color: "magenta" },
+        { key: "chore", name: "CHORE", color: "blue" },
+        { key: "clean", name: "CLEAN", color: "orange" },
+      ],
+      themes: [
+        { key: "build", name: "BUILD", configured: true, hidden: false },
+        { key: "books", name: "BOOKS", configured: true, hidden: false },
+        { key: "bob", name: "BOB", configured: true, hidden: false, accelerator: "b" },
+        { key: "chore", name: "CHORE", configured: true, hidden: false, accelerator: "c" },
+        { key: "clean", name: "CLEAN", configured: true, hidden: false, accelerator: "l" },
+      ],
+    },
+    fetchedAt: Date.now(),
+  };
+  plugin.pomodoroThemesJournalFold = {
+    byKey: {
+      bob: { hidden: true, pin: null },
+    },
+  };
+  const accMap = api.typeAccelerators();
+  assert.equal(accMap.bob, undefined);
+  assert.deepEqual(accMap.chore, { key: "chore", name: "CHORE", accelerator: "c", claimed: true });
+  assert.deepEqual(accMap.clean, { key: "clean", name: "CLEAN", accelerator: "l", claimed: true });
+  assert.deepEqual(accMap.build, { key: "build", name: "BUILD", accelerator: "bu", claimed: false });
+  assert.deepEqual(accMap.books, { key: "books", name: "BOOKS", accelerator: "boo", claimed: false });
+  assert.equal(api.resolveTypeExpansion("b"), null);
+  assert.equal(api.resolveTypeExpansion("bo"), null);
+  assert.equal(api.resolveTypeExpansion("bob"), null);
+  assert.deepEqual(api.resolveTypeExpansion("boo"), {
+    key: "books",
+    name: "BOOKS",
+    kind: "prefix",
+    accelerator: "boo",
+  });
+  assert.deepEqual(api.resolveTypeExpansion("#l"), {
+    key: "clean",
+    name: "CLEAN",
+    kind: "claimed",
+    accelerator: "l",
+  });
 });

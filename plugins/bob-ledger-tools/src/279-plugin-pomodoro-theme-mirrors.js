@@ -538,20 +538,7 @@ function pomodoroThemePillModels(name, hueFor) {
   return pills;
 }
 
-// Defensive decode of `bob themes list -a -f json`: accept schema 1
-// reports, reject everything else with a named error. Never throws.
-function pomodoroThemesDecodeReport(stdout, stderr) {
-  let body = null;
-  try {
-    body = JSON.parse(String(stdout === undefined ? "" : stdout));
-  } catch (error) {
-    return {
-      ok: false,
-      code: "bad-json",
-      message: "bob themes returned output that is not JSON.",
-      detail: statsFirstLine(stderr),
-    };
-  }
+function pomodoroThemesSanitizeReport(body, stderr = "") {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return {
       ok: false,
@@ -596,6 +583,11 @@ function pomodoroThemesDecodeReport(stdout, stderr) {
       typeof entry.hue_source === "string" && entry.hue_source
         ? entry.hue_source
         : "hash";
+    const accelerator =
+      typeof entry.accelerator === "string" &&
+      /^[a-zA-Z]$/.test(entry.accelerator)
+        ? pomodoroThemeAsciiLower(entry.accelerator)
+        : null;
     return {
       key,
       name,
@@ -607,6 +599,7 @@ function pomodoroThemesDecodeReport(stdout, stderr) {
       ...(typeof entry.configured === "boolean"
         ? { configured: entry.configured }
         : {}),
+      ...(accelerator ? { accelerator } : {}),
       first_used: typeof entry.first_used === "string" ? entry.first_used : "",
       last_used: typeof entry.last_used === "string" ? entry.last_used : "",
       days_used: Number.isFinite(Number(entry.days_used))
@@ -661,6 +654,23 @@ function pomodoroThemesDecodeReport(stdout, stderr) {
       warnings: Array.isArray(body.warnings) ? body.warnings : [],
     },
   };
+}
+
+// Defensive decode of `bob themes list -a -f json`: accept schema 1
+// reports, reject everything else with a named error. Never throws.
+function pomodoroThemesDecodeReport(stdout, stderr) {
+  let body = null;
+  try {
+    body = JSON.parse(String(stdout === undefined ? "" : stdout));
+  } catch (error) {
+    return {
+      ok: false,
+      code: "bad-json",
+      message: "bob themes returned output that is not JSON.",
+      detail: statsFirstLine(stderr),
+    };
+  }
+  return pomodoroThemesSanitizeReport(body, stderr);
 }
 
 function pomodoroThemesEmptyReport() {

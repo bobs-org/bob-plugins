@@ -152,6 +152,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsPomodoroHomeChipsMixin,
   BobLedgerToolsPomodoroHomeChipsReadingMixin,
   BobLedgerToolsPomodoroThemesMixin,
+  BobLedgerToolsPomodoroThemeExpansionMixin,
   BobLedgerToolsLogHistoryMixin,
   BobLedgerToolsTaskThemeApiMixin,
   BobLedgerToolsTaskTagsMixin,

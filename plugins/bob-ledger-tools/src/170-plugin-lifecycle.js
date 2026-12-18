@@ -715,6 +715,11 @@ class BobLedgerToolsPlugin extends Plugin {
       this.refreshTodayCacheFromDaily();
       void this.refreshSnoozedCacheFromDaily();
       try {
+        if (typeof this.pomodoroThemesWarmPersisted === "function") {
+          void this.pomodoroThemesWarmPersisted();
+        }
+      } catch (error) {}
+      try {
         void this.refreshPomodoroThemesJournal("startup");
       } catch (error) {}
       this.schedulePomodoroThemesFetch("startup");

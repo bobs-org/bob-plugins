@@ -281,16 +281,102 @@ function openGateModal(app, plugin, frontmatter) {
 }
 
 const READY_BODY = {
-  gate_id: "notif-abc123",
-  gate_version: "v6:reqhash1",
-  kind: "gate",
-  header: "Approve plan?",
-  action: { state: "available" },
-  options: [
-    { id: "approve", label: "Approve" },
-    { id: "deny", label: "Deny", feedback: "optional" },
-  ],
+  schema_version: 6,
+  notification: {
+    id: "notif-abc123",
+    timestamp: "2026-12-14T19:05:00Z",
+    sender: "planner",
+    priority: true,
+    actionable: true,
+    read: false,
+    dismissed: false,
+    silent: false,
+    muted: false,
+    notes_summary: "Approve plan?",
+    file_count: 1,
+    action_summary: { kind: "plan_approval", state: "available", label: "Plan approval" },
+  },
+  notes: ["Approve plan?"],
+  attachments: [],
+  action: {
+    kind: "plan_approval",
+    identity: {
+      notification_id: "notif-abc123",
+      prefix: "notif-ab",
+      prefix_len: 8,
+      resolution: "unique_prefix",
+    },
+    state: "available",
+    response_dir: "/tmp/agent",
+    plan_file: "/tmp/plan.md",
+    gate_id: "req-plan-99",
+    gate_version: "v6:reqhash1",
+    branches: [
+      {
+        options: [
+          { id: "approve", label: "Approve", feedback: "disabled", inputs: [], requires_tty: false },
+          { id: "commit", label: "Commit plan file", feedback: "disabled", inputs: [], requires_tty: false },
+        ],
+        submit: { label: "Approve", icon: "✅" },
+      },
+      {
+        options: [
+          { id: "deny", label: "Deny", feedback: "optional", inputs: [], requires_tty: false },
+        ],
+        submit: null,
+      },
+    ],
+  },
 };
+
+function makeDetailWire({
+  notificationId = "notif-1",
+  gateId = "req-gate-1",
+  gateVersion = "v3:reqhash1",
+  kind = "plan_approval",
+  state = "available",
+  dismissed = false,
+  notesSummary = "Plan ready for review",
+  notes = null,
+  actionLabel = "Plan approval",
+  branches = undefined,
+  questions = undefined,
+} = {}) {
+  const action = {
+    kind,
+    identity: {
+      notification_id: notificationId,
+      prefix: String(notificationId).slice(0, 8),
+      prefix_len: Math.min(8, String(notificationId).length),
+      resolution: "unique_prefix",
+    },
+    state,
+  };
+  if (gateId !== undefined && gateId !== null) action.gate_id = gateId;
+  if (gateVersion !== undefined && gateVersion !== null) action.gate_version = gateVersion;
+  if (branches !== undefined) action.branches = branches;
+  if (questions !== undefined) action.questions = questions;
+  return {
+    schema_version: 6,
+    notification: {
+      id: notificationId,
+      timestamp: "2026-12-14T19:05:00Z",
+      sender: "planner",
+      priority: true,
+      actionable: state === "available",
+      read: false,
+      dismissed,
+      silent: false,
+      muted: false,
+      notes_summary: notesSummary,
+      file_count: 0,
+      action_summary: kind === "non_action" ? null : { kind, state, label: actionLabel },
+    },
+    notes: notes !== null ? notes : (notesSummary ? [notesSummary] : []),
+    attachments: [],
+    action,
+  };
+}
 
 // --- Sparse gate_id ----------------------------------------------------------
 
@@ -344,6 +430,25 @@ test("GW-config-2: gateway answers default off with a validated URL", () => {
   assert.equal(h.agentGatewayNormalizeUrl("http://localhost:7629/"), "http://localhost:7629");
   assert.equal(h.agentGatewayIsMobile({ platform: { isMobile: true } }), true);
   assert.equal(h.agentGatewayIsMobile({ platform: {} }), false);
+
+  // Default fsModule resolution (no fsModule injection) reads $XDG_CONFIG_HOME/bob/config.yml.
+  const os = require("node:os");
+  const cfgRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gw-cfg-real-fs-"));
+  try {
+    fs.mkdirSync(path.join(cfgRoot, "bob"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfgRoot, "bob", "config.yml"),
+      JSON.stringify({ agent_card: { gateway_answers: true, gateway_url: "http://127.0.0.1:7629/" } }),
+    );
+    h.resetSharedConfigSnapshotCache();
+    const realFsCfg = h.agentCardGatewayConfig({
+      env: { XDG_CONFIG_HOME: cfgRoot },
+      parseYaml: JSON.parse,
+    });
+    assert.deepEqual([realFsCfg.answers, realFsCfg.url], [true, "http://127.0.0.1:7629"]);
+  } finally {
+    fs.rmSync(cfgRoot, { recursive: true, force: true });
+  }
 });
 
 // --- Credentials ---------------------------------------------------------------
@@ -387,32 +492,168 @@ test("GW-view-4: every safety case classifies before any button enables", () => 
   assert.equal(h.agentGatewayViewFromResponse(404, {}, paired).state, "stale");
   assert.equal(h.agentGatewayViewFromResponse(410, {}, paired).state, "stale");
   assert.equal(h.agentGatewayViewFromResponse(409, { code: "conflict_already_handled" }, paired).state, "already_answered");
-  assert.equal(h.agentGatewayViewFromResponse(200, { gate_id: "notif-1", gate_version: "v1", action: { state: "already_handled" } }, paired).state, "already_answered");
-  assert.equal(h.agentGatewayViewFromResponse(200, { gate_id: "notif-1", gate_version: "v1", action: { state: "available" }, notification: { dismissed: true } }, paired).state, "already_answered");
-  assert.equal(h.agentGatewayViewFromResponse(200, { gate_id: "notif-1", gate_version: "v1", action: { state: "stale" } }, paired).state, "stale");
-  assert.equal(h.agentGatewayViewFromResponse(200, { gate_id: "notif-1", gate_version: "v1", action: { state: "available" } }, { gateId: "other", paired: true }).state, "stale", "gate identity must match");
-  assert.equal(h.agentGatewayViewFromResponse(200, { action: { state: "available" } }, paired).state, "stale", "missing ID/version is stale");
+  assert.equal(h.agentGatewayViewFromResponse(409, { code: "invalid_request" }, paired).state, "stale");
+  assert.equal(
+    h.agentGatewayViewFromResponse(200, makeDetailWire({ state: "already_handled" }), paired).state,
+    "already_answered",
+  );
+  assert.equal(
+    h.agentGatewayViewFromResponse(200, makeDetailWire({ state: "available", dismissed: true }), paired).state,
+    "already_answered",
+  );
+  assert.equal(h.agentGatewayViewFromResponse(200, makeDetailWire({ state: "stale" }), paired).state, "stale");
+  assert.equal(h.agentGatewayViewFromResponse(200, makeDetailWire({ state: "missing_request" }), paired).state, "stale");
+  assert.equal(h.agentGatewayViewFromResponse(200, makeDetailWire({ state: "missing_target" }), paired).state, "stale");
+  assert.equal(
+    h.agentGatewayViewFromResponse(200, makeDetailWire({ notificationId: "notif-1" }), { gateId: "other", paired: true }).state,
+    "stale",
+    "notification identity must match",
+  );
+  assert.equal(
+    h.agentGatewayViewFromResponse(200, makeDetailWire({ gateId: null, gateVersion: null }), paired).state,
+    "stale",
+    "missing gate_id/gate_version is stale",
+  );
 
-  const tty = { gate_id: "notif-1", gate_version: "v", kind: "gate", action: { state: "available" }, options: [{ id: "sudo", label: "Sudo", requires_tty: true }] };
-  const ttyView = h.agentGatewayViewFromResponse(200, tty, paired);
-  assert.equal(ttyView.state, "fallback");
-  assert.equal(ttyView.options.length, 0, "requires_tty never enables a button");
-  const structured = { gate_id: "notif-1", gate_version: "v", kind: "gate", action: { state: "available" }, options: [{ id: "x", label: "X", inputs: [{ name: "y" }] }] };
-  assert.equal(h.agentGatewayViewFromResponse(200, structured, paired).state, "fallback");
-  const multi = { gate_id: "notif-1", gate_version: "v", kind: "question", action: { state: "available" }, questions: [{}, {}], options: [{ id: "a", label: "A" }] };
-  assert.equal(h.agentGatewayViewFromResponse(200, multi, paired).state, "fallback", "multi-question fails closed");
+  // Snake-case gate kinds normalize to kind="gate", distinct notification_id vs gate_id passes.
+  for (const kind of ["plan_approval", "epic_approval", "hitl", "launch_approval", "custom_gate"]) {
+    const view = h.agentGatewayViewFromResponse(200, makeDetailWire({
+      notificationId: "notif-1",
+      gateId: "req-42",
+      gateVersion: "v3:h1",
+      kind,
+      branches: [{ options: [{ id: "ok", label: "Proceed", feedback: "disabled", inputs: [], requires_tty: false }], submit: null }],
+    }), paired);
+    assert.equal(view.state, "ready", `${kind} should be ready`);
+    assert.equal(view.kind, "gate");
+    assert.equal(view.notificationId, "notif-1");
+    assert.equal(view.gateId, "req-42");
+    assert.equal(view.gateVersion, "v3:h1");
+  }
 
+  // Non-gate kinds and legacy flat kinds fail closed to fallback.
+  for (const kind of ["non_action", "unsupported", "sudo_request", "gate", "question"]) {
+    const wire = makeDetailWire({
+      notificationId: "notif-1",
+      kind,
+      state: kind === "non_action" || kind === "unsupported" ? "unsupported" : "available",
+      branches: [{ options: [{ id: "ok", label: "Ok", feedback: "disabled" }], submit: null }],
+    });
+    assert.equal(h.agentGatewayViewFromResponse(200, wire, paired).state, "fallback", `${kind} falls back`);
+  }
+
+  // Multi-option branch, mixed feedback, requires_tty, and structured inputs.
   const ready = h.agentGatewayViewFromResponse(200, READY_BODY, { gateId: "notif-abc123", paired: true });
   assert.equal(ready.state, "ready");
-  assert.deepEqual(ready.options.map((option) => [option.id, option.kind]), [["approve", "gate"], ["deny", "gate"]]);
+  assert.equal(ready.notificationId, "notif-abc123");
+  assert.equal(ready.gateId, "req-plan-99");
   assert.equal(ready.gateVersion, "v6:reqhash1");
+  assert.deepEqual(ready.options.map((option) => [option.id, option.label, option.kind, [...option.selectedOptionIds]]), [
+    ["approve+commit", "Approve", "gate", ["approve", "commit"]],
+    ["deny", "Deny", "gate", ["deny"]],
+  ]);
 
-  const question = h.agentGatewayViewFromResponse(200, {
-    gate_id: "q-9", gate_version: "q1:abc", kind: "question", header: "Pick one",
-    action: { state: "available" }, questions: [{ header: "Pick one" }], options: [{ id: "a", label: "A" }],
-  }, { gateId: "q-9", paired: true });
-  assert.equal(question.state, "ready");
-  assert.equal(question.options[0].kind, "question");
+  const mixedFeedback = h.agentGatewayViewFromResponse(200, makeDetailWire({
+    branches: [{
+      options: [
+        { id: "a", label: "A", feedback: "optional", inputs: [], requires_tty: false },
+        { id: "b", label: "B", feedback: "required", inputs: [], requires_tty: false },
+      ],
+      submit: { label: "Submit AB" },
+    }],
+  }), paired);
+  assert.equal(mixedFeedback.state, "ready");
+  assert.equal(mixedFeedback.options[0].feedbackMode, "required");
+  assert.equal(mixedFeedback.options[0].label, "Submit AB");
+
+  const tty = makeDetailWire({
+    kind: "custom_gate",
+    branches: [{ options: [{ id: "sudo", label: "Sudo", requires_tty: true, inputs: [] }], submit: null }],
+  });
+  const ttyView = h.agentGatewayViewFromResponse(200, tty, paired);
+  assert.equal(ttyView.state, "fallback");
+  assert.equal(ttyView.reason, "requires_tty");
+  assert.equal(ttyView.options.length, 0, "requires_tty never enables a button");
+
+  const structured = makeDetailWire({
+    kind: "custom_gate",
+    branches: [{ options: [{ id: "x", label: "X", requires_tty: false, inputs: [{ id: "y", label: "Y", type: "line" }] }], submit: null }],
+  });
+  const structuredView = h.agentGatewayViewFromResponse(200, structured, paired);
+  assert.equal(structuredView.state, "fallback");
+  assert.equal(structuredView.reason, "structured_inputs");
+
+  // Multi-option branch with requires_tty in second option fails closed.
+  const mixedTty = makeDetailWire({
+    kind: "custom_gate",
+    branches: [{
+      options: [
+        { id: "ok", label: "Ok", requires_tty: false, inputs: [] },
+        { id: "term", label: "Term", requires_tty: true, inputs: [] },
+      ],
+      submit: { label: "Run" },
+    }],
+  });
+  assert.equal(h.agentGatewayViewFromResponse(200, mixedTty, paired).state, "fallback");
+
+  // gh_* project keys never leak into headline/detail.
+  const noLeak = h.agentGatewayViewFromResponse(200, makeDetailWire({
+    notesSummary: "Plan ready for gh_bobs-org__bob-cli",
+    notes: ["Review gh_sase-org__sase diff"],
+    branches: [{ options: [{ id: "approve", label: "Approve", requires_tty: false, inputs: [] }], submit: null }],
+  }), paired);
+  assert.equal(noLeak.state, "ready");
+  assert.ok(!/gh_/i.test(noLeak.headline) && !/gh_/i.test(noLeak.detail), "no gh_* keys rendered");
+
+  // UserQuestion: multi-question and multi_select fail closed; single-select with id:null and explicit id work.
+  const multiQ = makeDetailWire({
+    kind: "user_question",
+    questions: [
+      { index: 0, header: "Q1", question: "First?", multi_select: false, options: [{ id: "a", label: "A" }] },
+      { index: 1, header: "Q2", question: "Second?", multi_select: false, options: [{ id: "b", label: "B" }] },
+    ],
+  });
+  assert.equal(h.agentGatewayViewFromResponse(200, multiQ, paired).state, "fallback", "multi-question fails closed");
+
+  const multiSelect = makeDetailWire({
+    kind: "user_question",
+    questions: [
+      { index: 0, header: "Pick many", question: "Which?", multi_select: true, options: [{ id: "a", label: "A" }] },
+    ],
+  });
+  assert.equal(h.agentGatewayViewFromResponse(200, multiSelect, paired).state, "fallback", "multi_select fails closed");
+
+  const questionExplicit = h.agentGatewayViewFromResponse(200, makeDetailWire({
+    notificationId: "q-9",
+    gateId: "req-q-9",
+    gateVersion: "v3:qhash1",
+    kind: "user_question",
+    actionLabel: "Question",
+    questions: [{
+      index: 0,
+      header: "Pick one",
+      question: "Which target?",
+      multi_select: false,
+      options: [
+        { id: "opt-a", label: "Alpha", description: "First" },
+        { id: null, label: "Beta", description: null },
+      ],
+    }],
+  }), { gateId: "q-9", paired: true });
+  assert.equal(questionExplicit.state, "ready");
+  assert.equal(questionExplicit.kind, "question");
+  assert.equal(questionExplicit.notificationId, "q-9");
+  assert.equal(questionExplicit.gateId, "req-q-9");
+  assert.equal(questionExplicit.gateVersion, "v3:qhash1");
+  assert.equal(questionExplicit.headline, "Pick one");
+  assert.equal(questionExplicit.detail, "Which target?");
+  assert.deepEqual(
+    questionExplicit.options.map((opt) => [opt.id, opt.optionId, opt.optionLabel, opt.optionIndex, opt.questionIndex, opt.kind]),
+    [
+      ["opt-a", "opt-a", "Alpha", 0, 0, "question"],
+      ["Beta", null, "Beta", 1, 0, "question"],
+    ],
+  );
 
   const fallback = h.agentGatewayMobileFallback({ reason: "plan approval", gateId: "notif-abc123" });
   assert.deepEqual([fallback.state, fallback.direction], ["fallback", "Answer in Telegram or SASE on desktop"]);
@@ -421,18 +662,51 @@ test("GW-view-4: every safety case classifies before any button enables", () => 
 
 // --- Request builders --------------------------------------------------------------
 
-test("GW-body-5: action bodies pin gate identity with capped feedback", () => {
-  const detail = { gateId: "notif-1", gateVersion: "v6:h", idempotencyKey: "card-k1" };
-  const gate = h.agentGatewayGateActionBody(detail, { id: "approve", label: "Approve", feedbackMode: "none" }, "");
-  assert.equal(gate.schema_version, h.AGENT_GATEWAY_SCHEMA_VERSION);
-  assert.equal(gate.expected_gate_id, "notif-1");
-  assert.equal(gate.expected_version, "v6:h");
-  assert.equal(gate.idempotency_key, "card-k1");
-  assert.deepEqual(gate.selectedOptionIds, ["approve"]);
+test("GW-body-5: action bodies pin gate identity and match sase_gateway snake_case wire contracts", () => {
+  const detail = { notificationId: "notif-1", gateId: "req-1", gateVersion: "v6:h", idempotencyKey: "card-k1" };
+  const gate = h.agentGatewayGateActionBody(
+    detail,
+    { id: "approve+commit", selectedOptionIds: ["approve", "commit"], label: "Approve", feedbackMode: "none" },
+    "",
+  );
+  assert.deepEqual({ ...gate, selected_option_ids: [...gate.selected_option_ids] }, {
+    schema_version: h.AGENT_GATEWAY_SCHEMA_VERSION,
+    selected_option_ids: ["approve", "commit"],
+    feedback: null,
+    expected_gate_id: "req-1",
+    expected_version: "v6:h",
+    idempotency_key: "card-k1",
+  });
   assert.equal(h.agentGatewayGateActionBody(detail, { id: "x", label: "X", feedbackMode: "required" }, "  "), null, "required feedback is enforced");
   assert.equal(h.agentGatewayGateActionBody(detail, { id: "x", label: "X", feedbackMode: "optional" }, "y".repeat(2001)), null, "feedback caps at 2000");
-  const question = h.agentGatewayQuestionActionBody(detail, { questionIndex: 0, optionId: "a" }, "why");
-  assert.deepEqual([question.question_index, question.feedback], [0, "why"]);
+
+  const questionWithId = h.agentGatewayQuestionActionBody(
+    detail,
+    { questionIndex: 0, optionId: "opt-a", optionLabel: "Alpha", optionIndex: 0 },
+    "why",
+  );
+  assert.deepEqual({ ...questionWithId }, {
+    schema_version: h.AGENT_GATEWAY_SCHEMA_VERSION,
+    question_index: 0,
+    selected_option_id: "opt-a",
+    selected_option_label: "Alpha",
+    selected_option_index: 0,
+    global_note: "why",
+    expected_gate_id: "req-1",
+    expected_version: "v6:h",
+    idempotency_key: "card-k1",
+  });
+
+  const questionNullId = h.agentGatewayQuestionActionBody(
+    detail,
+    { questionIndex: 0, optionId: null, optionLabel: "Beta", optionIndex: 1 },
+    "",
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(questionNullId, "selected_option_id"), false);
+  assert.equal(questionNullId.selected_option_label, "Beta");
+  assert.equal(questionNullId.selected_option_index, 1);
+  assert.equal(questionNullId.global_note, null);
+
   assert.equal(h.agentGatewayQuestionActionBody({ gateId: "", gateVersion: "v" }, { questionIndex: 0, optionId: "a" }, ""), null);
   const keyA = h.agentGatewayNewIdempotencyKey(() => "card-fixed-1");
   assert.equal(keyA, "card-fixed-1");
@@ -440,14 +714,17 @@ test("GW-body-5: action bodies pin gate identity with capped feedback", () => {
   assert.match(keyB, /^card-[A-Za-z0-9.]+-[0-9a-f]{32}$/);
   assert.equal(h.agentGatewayDetailPath("notif-1"), "/api/v1/notifications/notif-1");
   assert.equal(h.agentGatewayDetailPath("https://evil"), null, "fail closed on unsafe IDs");
-  const ready = { state: "ready", kind: "gate", gateId: "notif-1" };
-  assert.equal(h.agentGatewayAnswerPath(ready, { id: "x" }), "/api/v1/actions/gate/notif-1");
+
+  const readyGate = { state: "ready", kind: "gate", notificationId: "notif-1", gateId: "req-1" };
+  assert.equal(h.agentGatewayAnswerPath(readyGate, { id: "approve" }), "/api/v1/actions/gate/notif-1");
+  const readyQuestion = { state: "ready", kind: "question", notificationId: "notif-q1", gateId: "req-q1" };
+  assert.equal(h.agentGatewayAnswerPath(readyQuestion, { questionIndex: 0 }), "/api/v1/actions/question/notif-q1/answer");
   assert.equal(h.agentGatewayAnswerPath({ state: "loading" }, { id: "x" }), null);
 });
 
 // --- Pairing ------------------------------------------------------------------
 
-test("GW-pair-6: pairing stores the token device-locally and never leaks it", async () => {
+test("GW-pair-6: pairing sends PairFinishRequestWire with throw:false, parses PairFinishResponseWire, and stores device-locally", async () => {
   noticeCalls.length = 0;
   const doc = makeDom();
   const app = fakeApp(doc);
@@ -456,8 +733,36 @@ test("GW-pair-6: pairing stores the token device-locally and never leaks it", as
   const seen = [];
   const transport = async (request) => {
     seen.push(request);
+    assert.equal(request.throw, false, "requestUrl receives throw:false");
     assert.equal(request.headers.Authorization, undefined, "pairing sends no bearer token");
-    return { status: 200, json: { token: "live-token-abcdef", device_id: "dev-9", display_name: "Mac" } };
+    assert.deepEqual(JSON.parse(request.body), {
+      schema_version: 1,
+      pairing_id: "pair-1",
+      code: "code-2",
+      device: {
+        display_name: "Obsidian (bob-ledger-tools)",
+        platform: "desktop",
+        app_version: null,
+      },
+    });
+    return {
+      status: 200,
+      json: {
+        schema_version: 1,
+        device: {
+          schema_version: 1,
+          device_id: "dev-9",
+          display_name: "Obsidian (bob-ledger-tools)",
+          platform: "desktop",
+          app_version: null,
+          paired_at: "2026-12-19T00:00:00Z",
+          last_seen_at: null,
+          revoked_at: null,
+        },
+        token_type: "bearer",
+        token: "live-token-abcdef",
+      },
+    };
   };
   const ok = await plugin.agentGatewayPairFinish(
     { url: "https://athena.tail297af1.ts.net/", pairingId: "pair-1", code: "code-2" },
@@ -468,13 +773,46 @@ test("GW-pair-6: pairing stores the token device-locally and never leaks it", as
   assert.equal(seen[0].url, "https://athena.tail297af1.ts.net/api/v1/session/pair/finish");
   const stored = app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY);
   assert.equal(stored.token, "live-token-abcdef");
+  assert.equal(stored.deviceId, "dev-9");
+  assert.equal(stored.displayName, "Obsidian (bob-ledger-tools)");
   for (const notice of noticeCalls) assert.ok(!notice.includes("live-token-abcdef") && !notice.includes("code-2"), `redacted: ${notice}`);
   const vaultKinds = app.calls.map((call) => call[0]).filter((kind) => kind === "saveData" || kind.startsWith("vault."));
   assert.deepEqual(vaultKinds, [], "pairing never touches vault or saveData");
 
-  const badTransport = async () => ({ status: 401, json: { code: "unauthorized" } });
+  // Mobile platform flag propagates into PairFinishRequestWire.
+  mockPlatform.isMobile = true;
+  try {
+    const mobileSeen = [];
+    const mobileTransport = async (request) => {
+      mobileSeen.push(JSON.parse(request.body));
+      return { status: 200, json: { token: "live-token-mobile", device: { device_id: "dev-m", display_name: "Obsidian" } } };
+    };
+    assert.equal(
+      await plugin.agentGatewayPairFinish(
+        { url: "https://athena.tail297af1.ts.net", pairingId: "pair-m", code: "code-m" },
+        { requestUrl: mobileTransport },
+      ),
+      true,
+    );
+    assert.equal(mobileSeen[0].device.platform, "mobile");
+  } finally {
+    mockPlatform.isMobile = false;
+  }
+
+  const badTransport = async () => ({ status: 400, json: { code: "pairing_rejected" } });
   assert.equal(await plugin.agentGatewayPairFinish({ url: "https://athena.tail297af1.ts.net", pairingId: "p", code: "c" }, { requestUrl: badTransport }), false);
   assert.equal(await plugin.agentGatewayPairFinish({ url: "https://athena.tail297af1.ts.net", pairingId: "p", code: "" }, { requestUrl: badTransport }), false, "empty code never sends");
+
+  // Redacts secret if transport throws with pairing code in error message.
+  const leakyTransport = async () => { throw new Error("failed for code-secret-999"); };
+  assert.equal(
+    await plugin.agentGatewayPairFinish(
+      { url: "https://athena.tail297af1.ts.net", pairingId: "p", code: "code-secret-999" },
+      { requestUrl: leakyTransport },
+    ),
+    false,
+  );
+  for (const notice of noticeCalls) assert.ok(!notice.includes("code-secret-999"), "pairing code never leaks in notices");
 
   plugin.agentGatewayClearPairing();
   assert.equal(app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY), null);
@@ -483,17 +821,27 @@ test("GW-pair-6: pairing stores the token device-locally and never leaks it", as
 
 // --- Submit ------------------------------------------------------------------
 
-test("GW-submit-7: submit pins identity and maps every safety outcome", async () => {
+test("GW-submit-7: submit uses notificationId route prefix, expected_gate_id body, and throw:false", async () => {
   const doc = makeDom();
-  const view = { state: "ready", kind: "gate", gateId: "notif-1", gateVersion: "v6:h", options: [{ id: "approve", label: "Approve", feedbackMode: "none", kind: "gate" }] };
+  const view = {
+    state: "ready",
+    kind: "gate",
+    notificationId: "notif-1",
+    gateId: "req-1",
+    gateVersion: "v6:h",
+    options: [{ id: "approve+commit", selectedOptionIds: ["approve", "commit"], label: "Approve", feedbackMode: "none", kind: "gate" }],
+  };
   const posts = [];
   const app = fakeApp(doc);
   const okTransport = async (request) => {
     posts.push(request);
+    assert.equal(request.throw, false, "POST passes throw:false");
     assert.match(request.url, /\/api\/v1\/actions\/gate\/notif-1$/);
     const body = JSON.parse(request.body);
+    assert.deepEqual(body.selected_option_ids, ["approve", "commit"]);
+    assert.equal(body.feedback, null);
     assert.equal(body.schema_version, h.AGENT_GATEWAY_SCHEMA_VERSION);
-    assert.equal(body.expected_gate_id, "notif-1");
+    assert.equal(body.expected_gate_id, "req-1");
     assert.equal(body.expected_version, "v6:h");
     assert.match(body.idempotency_key, /^card-/);
     return { status: 200, json: { ok: true } };
@@ -505,15 +853,44 @@ test("GW-submit-7: submit pins identity and maps every safety outcome", async ()
   assert.equal(posts.length, 1);
   assert.equal(posts[0].headers.Authorization, "Bearer token-abc");
 
+  // UserQuestion submit: notificationId URL + QuestionActionBody with id:null.
+  const qView = {
+    state: "ready",
+    kind: "question",
+    notificationId: "notif-q1",
+    gateId: "req-q1",
+    gateVersion: "v3:qh",
+    options: [{ id: "Beta", optionId: null, optionLabel: "Beta", optionIndex: 1, label: "Beta", feedbackMode: "none", kind: "question", questionIndex: 0 }],
+  };
+  const qPosts = [];
+  const qTransport = async (request) => {
+    qPosts.push(request);
+    assert.equal(request.throw, false);
+    assert.match(request.url, /\/api\/v1\/actions\/question\/notif-q1\/answer$/);
+    const body = JSON.parse(request.body);
+    assert.equal(body.question_index, 0);
+    assert.equal(Object.prototype.hasOwnProperty.call(body, "selected_option_id"), false);
+    assert.equal(body.selected_option_label, "Beta");
+    assert.equal(body.selected_option_index, 1);
+    assert.equal(body.global_note, "note text");
+    assert.equal(body.expected_gate_id, "req-q1");
+    assert.equal(body.expected_version, "v3:qh");
+    return { status: 200, json: { schema_version: 6, state: "available" } };
+  };
+  const qRes = await pluginOk.agentGatewaySubmitAnswer(qView, qView.options[0], "note text", { requestUrl: qTransport });
+  assert.equal(qRes.ok, true);
+  assert.equal(qPosts.length, 1);
+
   const conflict = async () => ({ status: 409, json: { code: "conflict_already_handled" } });
   const handled = await pluginOk.agentGatewaySubmitAnswer(view, view.options[0], "", { requestUrl: conflict });
   assert.equal(handled.ok, false);
   assert.equal(handled.view.state, "already_answered");
 
-  const failing = async () => { throw new Error("down"); };
+  const failing = async () => { throw new Error("down token-abc"); };
   const down = await pluginOk.agentGatewaySubmitAnswer(view, view.options[0], "", { requestUrl: failing });
   assert.equal(down.ok, false);
   assert.equal(down.view.state, "disconnected");
+  assert.ok(!JSON.stringify(down).includes("token-abc"), "token never leaks in error view");
 });
 
 // --- Modal -------------------------------------------------------------------
@@ -535,7 +912,7 @@ test("GW-modal-8: inert by default, live when enabled, locked on double-tap", as
   const plugin = gatewayPlugin(app, {
     agentGatewayFetchDetail: async () => { fetchCalls += 1; await gate; return { status: 200, body: READY_BODY }; },
   });
-  const modal = openGateModal(app, plugin, { ...DISPATCH, gate_id: READY_BODY.gate_id });
+  const modal = openGateModal(app, plugin, { ...DISPATCH, gate_id: READY_BODY.notification.id });
   assert.equal(fetchCalls, 1, "one single-flight GET");
   const loading = modal.cardEl.querySelector("section.bob-agent-gateway");
   assert.ok(loading, "the gate section mounts");
@@ -568,7 +945,7 @@ test("GW-modal-8: inert by default, live when enabled, locked on double-tap", as
   const latePlugin = gatewayPlugin(lateApp, {
     agentGatewayFetchDetail: async () => { await lateGate; return { status: 200, body: READY_BODY }; },
   });
-  const late = openGateModal(lateApp, latePlugin, { ...DISPATCH, gate_id: READY_BODY.gate_id });
+  const late = openGateModal(lateApp, latePlugin, { ...DISPATCH, gate_id: READY_BODY.notification.id });
   late.close();
   lateRelease();
   await new Promise((resolve) => setImmediate(resolve));
@@ -584,12 +961,13 @@ test("GW-modal-9: mobile fallback is calm with zero requests", async () => {
     const plugin = gatewayPlugin(app, {
       agentGatewayFetchDetail: async () => { fetchCalls += 1; return { status: 200, body: READY_BODY }; },
     });
-    const modal = openGateModal(app, plugin, { ...DISPATCH, gate_id: READY_BODY.gate_id });
+    const modal = openGateModal(app, plugin, { ...DISPATCH, gate_id: READY_BODY.notification.id });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(fetchCalls, 0, "mobile fallback makes zero network requests");
     const section = modal.cardEl.querySelector("section.bob-agent-gateway");
     assert.ok(section, "mobile still explains where to answer");
     assert.match(section.textContent, /Answer in Telegram or SASE on desktop/);
+    assert.match(section.textContent, /notif-abc123/);
     assert.equal(section.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-option"]`).length, 0, "mobile never offers buttons");
     modal.close();
   } finally {

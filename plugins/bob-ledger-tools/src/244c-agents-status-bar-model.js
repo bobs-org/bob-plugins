@@ -51,7 +51,9 @@ function agentsStatusBarEnabled(options) {
   try {
     const opts = options && typeof options === "object" ? options : {};
     const fsModule = opts.fsModule === undefined
-      ? (typeof requireOptionalNodeModule === "function" ? requireOptionalNodeModule("fs") : null)
+      ? (typeof sharedConfigRequireOptionalNodeModule === "function"
+        ? sharedConfigRequireOptionalNodeModule("fs")
+        : (typeof planRequireOptionalNodeModule === "function" ? planRequireOptionalNodeModule("fs") : null))
       : opts.fsModule;
     if (!fsModule) return false;
     const parser = opts.parseYaml === undefined

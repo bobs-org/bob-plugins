@@ -91,6 +91,7 @@ function agentGatewayRequestJson(transport, request) {
         headers,
         contentType: request.body !== undefined ? "application/json" : undefined,
         body: request.body !== undefined ? JSON.stringify(request.body) : undefined,
+        throw: false,
       };
     } catch (_error) {
       if (timer) clearTimeout(timer);
@@ -122,7 +123,16 @@ function agentGatewayRequestJson(transport, request) {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error("gateway request failed"));
+        const secrets = [];
+        if (request && typeof request.token === "string") secrets.push(request.token);
+        if (request && request.body && typeof request.body === "object" && typeof request.body.code === "string") {
+          secrets.push(request.body.code);
+        }
+        const rawMessage = error instanceof Error ? error.message : String(error || "gateway request failed");
+        const safeMessage = typeof agentGatewayRedact === "function"
+          ? agentGatewayRedact(rawMessage, secrets)
+          : "gateway request failed";
+        reject(new Error(safeMessage));
       });
   });
   return attempt;
@@ -328,20 +338,45 @@ class BobLedgerToolsAgentGatewayMixin {
         try { new Notice("Gateway transport is unavailable here."); } catch (_error) {}
         return false;
       }
+      const platform = typeof agentGatewayIsMobile === "function" && agentGatewayIsMobile(options)
+        ? "mobile"
+        : "desktop";
+      const displayName = request && typeof request.displayName === "string" && request.displayName.trim()
+        ? request.displayName.trim().slice(0, 160)
+        : "Obsidian (bob-ledger-tools)";
       let response;
       try {
         response = await agentGatewayRequestJson(transport, {
           url: url + "/api/v1/session/pair/finish",
           method: "POST",
-          body: { pairing_id: pairingId, pairing_code: code },
+          body: {
+            schema_version: AGENT_GATEWAY_PAIR_SCHEMA_VERSION,
+            pairing_id: pairingId,
+            code,
+            device: {
+              display_name: displayName,
+              platform,
+              app_version: null,
+            },
+          },
           timeoutMs: AGENT_GATEWAY_POST_TIMEOUT_MS,
         });
-      } catch (_error) {
-        try { new Notice("Gateway disconnected. Check the URL and try again."); } catch (_error2) {}
+      } catch (error) {
+        const detail = typeof agentGatewayRedact === "function"
+          ? agentGatewayRedact(error && error.message ? error.message : "", [code])
+          : "";
+        try {
+          new Notice(detail ? "Gateway disconnected. Check the URL and try again." : "Gateway disconnected. Check the URL and try again.");
+        } catch (_error2) {}
         return false;
       }
       const body = response && typeof response.body === "object" && response.body ? response.body : {};
-      if (response.status === 401 || response.status === 403) {
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        body.code === "pairing_rejected" ||
+        body.code === "pairing_expired"
+      ) {
         try { new Notice("Pairing refused. Check the pairing ID and code."); } catch (_error) {}
         return false;
       }
@@ -352,14 +387,22 @@ class BobLedgerToolsAgentGatewayMixin {
         try { new Notice("Pairing failed. Try a fresh pairing code."); } catch (_error) {}
         return false;
       }
-      const deviceId = typeof body.device_id === "string" && body.device_id
-        ? body.device_id
-        : (typeof body.deviceId === "string" ? body.deviceId : pairingId);
+      const device = body.device && typeof body.device === "object" ? body.device : null;
+      const deviceId = (device && typeof device.device_id === "string" && device.device_id)
+        ? device.device_id
+        : (typeof body.device_id === "string" && body.device_id
+          ? body.device_id
+          : (typeof body.deviceId === "string" && body.deviceId ? body.deviceId : pairingId));
+      const deviceDisplayName = (device && typeof device.display_name === "string" && device.display_name)
+        ? device.display_name
+        : (typeof body.display_name === "string" && body.display_name
+          ? body.display_name
+          : (typeof body.displayName === "string" ? body.displayName : ""));
       const record = agentGatewayValidateCredential({
         version: 1,
         url,
         deviceId,
-        displayName: typeof body.display_name === "string" ? body.display_name : (typeof body.displayName === "string" ? body.displayName : ""),
+        displayName: deviceDisplayName,
         token,
         mobileOptIn: false,
       });
@@ -416,7 +459,7 @@ class BobLedgerToolsAgentGatewayMixin {
       const body = view.kind === "question"
         ? agentGatewayQuestionActionBody(
           { gateId: view.gateId, gateVersion: view.gateVersion, idempotencyKey: agentGatewayNewIdempotencyKey() },
-          { questionIndex: option.questionIndex || 0, optionId: option.id, feedbackMode: option.feedbackMode },
+          option,
           feedback,
         )
         : agentGatewayGateActionBody(
@@ -425,6 +468,7 @@ class BobLedgerToolsAgentGatewayMixin {
           feedback,
         );
       if (!body) return { ok: false, view };
+      const contextGateId = view.notificationId || view.gateId;
       let response = null;
       try {
         response = await agentGatewayRequestJson(transport, {
@@ -434,8 +478,14 @@ class BobLedgerToolsAgentGatewayMixin {
           body,
           timeoutMs: options.timeoutMs || AGENT_GATEWAY_POST_TIMEOUT_MS,
         });
-      } catch (_error) {
-        return { ok: false, view: agentGatewayViewFromResponse(0, null, { gateId: view.gateId, paired: true }) };
+      } catch (error) {
+        const redacted = typeof agentGatewayRedact === "function"
+          ? agentGatewayRedact(error && error.message ? error.message : "", [credential.token])
+          : "";
+        return {
+          ok: false,
+          view: agentGatewayViewFromResponse(0, redacted ? { detail: redacted } : null, { gateId: contextGateId, paired: true }),
+        };
       }
       const status = response ? response.status : 0;
       if (status >= 200 && status < 300) {
@@ -444,7 +494,10 @@ class BobLedgerToolsAgentGatewayMixin {
           view: Object.freeze({ state: "answered", headline: "Answered", detail: "Waiting for harvest.", options: Object.freeze([]), retry: false }),
         };
       }
-      return { ok: Boolean(status >= 200 && status < 300), view: agentGatewayViewFromResponse(status, response ? response.body : null, { gateId: view.gateId, paired: true }) };
+      return {
+        ok: false,
+        view: agentGatewayViewFromResponse(status, response ? response.body : null, { gateId: contextGateId, paired: true }),
+      };
     } catch (_error) {
       return { ok: false, view };
     }
@@ -607,9 +660,10 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    
       } else {
         if (this.gateView && this.gateView.retry) addButton("gateway-retry", state === "stale" ? "Refresh to check" : "Retry", true);
       }
-      if (this.gateView && this.gateView.gateId) {
+      const refId = this.gateView && (this.gateView.notificationId || this.gateView.gateId || this.gateView.gatePrefix);
+      if (refId) {
         const meta = body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-meta",
-          "gate " + String(this.gateView.gateId).slice(0, 12) + "…" + (this.gateView.gateVersion ? " · " + String(this.gateView.gateVersion).slice(0, 24) : "")));
+          "gate " + String(refId).slice(0, 12) + "…" + (this.gateView.gateVersion ? " · " + String(this.gateView.gateVersion).slice(0, 24) : "")));
         meta.setAttribute("aria-label", "Gate reference");
       }
       return true;

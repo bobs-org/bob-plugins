@@ -262,6 +262,24 @@ test("DASH6: dash stays inert until agents_dash.enabled is true", () => {
   assert.equal(enabled, true);
   const disabled = h.agentsDashEnabled({ fsModule, parseYaml: () => ({}), configPath: "/tmp/bob/config.yml" });
   assert.equal(disabled, false);
+
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const cfgRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dash-cfg-real-fs-"));
+  try {
+    fs.mkdirSync(path.join(cfgRoot, "bob"), { recursive: true });
+    fs.writeFileSync(
+      path.join(cfgRoot, "bob", "config.yml"),
+      JSON.stringify({ agents: { folder: "delegations" }, agents_dash: { enabled: true, status_bar: true } }),
+    );
+    h.resetSharedConfigSnapshotCache();
+    const env = { XDG_CONFIG_HOME: cfgRoot };
+    assert.equal(h.agentsDashEnabled({ env, parseYaml: JSON.parse }), true);
+    assert.equal(h.agentsDashConfiguredFolder({ env, parseYaml: JSON.parse }), "delegations");
+    assert.equal(h.agentsStatusBarEnabled({ env, parseYaml: JSON.parse }), true);
+  } finally {
+    fs.rmSync(cfgRoot, { recursive: true, force: true });
+  }
 });
 
 test("DASH7: scanner resolves task path and block separately in a configured folder", () => {

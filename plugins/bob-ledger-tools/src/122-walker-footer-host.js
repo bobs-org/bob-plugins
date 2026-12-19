@@ -392,7 +392,7 @@ function walkerFooterPushReviewAttention(plugin, route, memo) {
 // Resolve which panel the host should paint. `legacy: true` means nav
 // is missing or predates `api.walkMode` v1, so the caller paints the
 // ungated review footer. Otherwise `mode` is the persisted family
-// ("s", "w", "n", "b", or null for unset).
+// ("s", "t", "w", "n", "b", or null for unset).
 function walkerFooterWalkMode(plugin) {
   try {
     const api =
@@ -418,7 +418,7 @@ function walkerFooterWalkMode(plugin) {
       // s": fall back to today's ungated footer rather than hiding.
       return { legacy: true, mode: null };
     }
-    if (mode !== "s" && mode !== "w" && mode !== "n" && mode !== "b") {
+    if (mode !== "s" && mode !== "t" && mode !== "w" && mode !== "n" && mode !== "b") {
       mode = null;
     }
     return { legacy: false, mode };

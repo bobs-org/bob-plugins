@@ -124,6 +124,9 @@ const {
   bankWalkLocate,
   bankWalkPlan,
   bankWalkerFooterView,
+  todayWalkerFooterView,
+  todayWalkerFooterRequest,
+  todayWalkerFooterSubscribeThemes,
   bankWalkerFooterMeterFromReport,
   bankWalkerFooterArm,
   bankWalkerFooterActivate,
@@ -2594,4 +2597,133 @@ test("projected memo keeps the s mark and s panel in agreement; older nav falls 
   assert.equal(panel.dueText, "Review 1 due");
   assert.equal(freshnessProjectAnswered(memo, []), memo, "older nav without refs falls back cleanly");
   assert.equal(freshnessProjectAnswered(memo, [{ key: "a.md:1", text: "", at }]), memo);
+});
+
+function todayFooterSnapshot(overrides = {}) {
+  const entries = [
+    { key: "tasks/a.md#one", path: "tasks/a.md", lineNumber: 4, text: "Write a draft", rank: 1, total: 2, groupIndex: 0, groupRank: 1, groupTotal: 1, groupLabel: "Focus", groupHue: "blue" },
+    { key: "tasks/b.md#two", path: "tasks/b.md", lineNumber: 8, text: "Review notes", rank: 2, total: 2, groupIndex: 1, groupRank: 1, groupTotal: 1, groupLabel: "Reading", groupHue: "green" },
+  ];
+  const groups = [
+    { first: entries[0], displayLabel: "Focus", count: 1 },
+    { first: entries[1], displayLabel: "Reading", count: 1 },
+  ];
+  return {
+    available: true,
+    dailyPath: "Daily/2026-12-19.md",
+    entries,
+    groups,
+    ledgerMap: {
+      linksByLine: { 11: { entryIndex: 1, groupIndex: 1 } },
+      entrySpanByLine: { 10: { groupIndex: 0 }, 12: { groupIndex: 1 } },
+    },
+    counts: {
+      total: 2,
+      groups: 2,
+      runningGroupIndex: 1,
+      linksCount: 8,
+      linksCap: 6,
+      linksOver: true,
+      snoozed: 3,
+      nextWakeAt: "2026-12-19T14:35:00.000Z",
+      ...overrides,
+    },
+  };
+}
+
+test("today footer follows task and ledger locations and keeps the running cold start", () => {
+  const snapshot = todayFooterSnapshot();
+  const direct = todayWalkerFooterView(snapshot, {
+    navVersion: 8,
+    cursor: { path: "tasks/a.md", line0: 4 },
+  });
+  assert.equal(direct.dueText, "Today 1/2");
+  assert.equal(direct.contextText, "Focus 1/1");
+  assert.equal(direct.hue, "blue");
+
+  const ledgerLink = todayWalkerFooterView(snapshot, {
+    navVersion: 8,
+    cursor: { path: snapshot.dailyPath, line0: 10 },
+  });
+  assert.equal(ledgerLink.dueText, "Today 2/2");
+  assert.equal(ledgerLink.contextText, "Reading 1/1");
+
+  const coldStart = todayWalkerFooterView(snapshot, { navVersion: 8 });
+  assert.equal(coldStart.current.key, "tasks/b.md#two");
+});
+
+test("today footer prioritizes link overage, then snoozes, then session count", () => {
+  const over = todayWalkerFooterView(todayFooterSnapshot(), { navVersion: 8 });
+  assert.equal(over.meterText, "8/6 links");
+  assert.equal(over.meterTone, "warn");
+  assert.equal(over.hintText, "next 14:35");
+
+  const snoozed = todayWalkerFooterView(
+    todayFooterSnapshot({ linksOver: false, snoozed: 3 }),
+    { navVersion: 8 },
+  );
+  assert.equal(snoozed.meterText, "⏰ 3 snoozed");
+  assert.equal(snoozed.hintText, "next 14:35");
+
+  const sessions = todayWalkerFooterView(
+    todayFooterSnapshot({ linksOver: false, snoozed: 0, nextWakeAt: null }),
+    { navVersion: 8 },
+  );
+  assert.equal(sessions.meterText, "2 sessions");
+});
+
+test("today footer hides during cache warming and before walkMode v8", () => {
+  assert.equal(todayWalkerFooterView({ available: false }, { navVersion: 8 }).visible, false);
+  assert.equal(todayWalkerFooterView(todayFooterSnapshot(), { navVersion: 7 }).visible, false);
+  assert.equal(walkerFooterWalkMode({
+    dependencyNavApi: () => ({ walkMode: { version: 8, current: () => "t" } }),
+  }).mode, "t");
+});
+
+test("today request paints Pomodoro hue and over-budget meter through the shared host", () => {
+  const host = new TestElement("div");
+  const plugin = {
+    freshnessStatusEl: host,
+    dependencyNavApi: () => ({ walkMode: { version: 8, current: () => "t" } }),
+    todayWalkApi: () => ({ version: 1, queue: () => todayFooterSnapshot() }),
+    freshnessFooterCursor: () => ({ path: "tasks/a.md", line0: 4 }),
+  };
+  assert.equal(todayWalkerFooterRequest(plugin), true);
+  assert.equal(plugin.freshnessFooterLastView.panel, "today");
+  assert.equal(host.attrs["data-walker-panel"], "t");
+  assert.equal(host.attrs["data-today-hue"], "blue");
+  assert.ok(host._bobFreshnessParts.meter.classes.has("bob-freshness-meter-warn"));
+});
+
+test("today footer theme changes request a repaint and detach on unload", () => {
+  let listener = null;
+  let removed = false;
+  let paints = 0;
+  let cleanup = null;
+  const plugin = {
+    onThemesChange: (callback) => {
+      listener = callback;
+      return () => { removed = true; };
+    },
+    scheduleFreshnessStatusBar: () => { paints += 1; },
+    register: (callback) => { cleanup = callback; },
+  };
+  todayWalkerFooterSubscribeThemes(plugin);
+  listener();
+  assert.equal(paints, 1);
+  cleanup();
+  assert.equal(removed, true);
+});
+
+test("today footer CSS keeps Pomodoro hue and link overage readable", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const css = fs.readFileSync(
+    path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"),
+    "utf8",
+  );
+  assert.match(css, /data-walker-panel="t"/);
+  assert.match(css, /data-today-hue="magenta"/);
+  assert.match(css, /oklch\(\s*from var\(--bob-today-footer-hue\)/);
+  assert.match(css, /bob-freshness-meter\.bob-freshness-meter-warn/);
 });

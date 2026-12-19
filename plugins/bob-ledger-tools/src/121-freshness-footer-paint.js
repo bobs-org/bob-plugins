@@ -708,6 +708,7 @@ function freshnessFooterPaint(el, view) {
     "bob-freshness-lanes",
     "bob-freshness-links",
     "bob-freshness-bank",
+    "bob-freshness-today",
     "bob-freshness-hidden",
   ];
   const wanted = visible
@@ -742,6 +743,8 @@ function freshnessFooterPaint(el, view) {
         ? "n"
         : view && view.panel === "bank"
           ? "b"
+          : view && view.panel === "today"
+            ? "t"
           : "s";
   freshnessFooterSetAttr(el, "data-walker-panel", walkerPanel);
   if (visible && view && view.panel === "bank") {
@@ -750,6 +753,11 @@ function freshnessFooterPaint(el, view) {
   } else {
     freshnessFooterRemoveAttr(el, "data-bank-hue");
     freshnessFooterRemoveAttr(el, "data-bank-scope");
+  }
+  if (visible && view && view.panel === "today" && view.hue) {
+    freshnessFooterSetAttr(el, "data-today-hue", view.hue);
+  } else {
+    freshnessFooterRemoveAttr(el, "data-today-hue");
   }
   if (parts.button) {
     try {
@@ -800,7 +808,7 @@ function freshnessFooterPaint(el, view) {
   freshnessFooterToggleClass(
     parts.meter,
     "bob-freshness-meter-warn",
-    Boolean(view.panel === "bank" && view.meterTone === "warn"),
+    Boolean((view.panel === "bank" || view.panel === "today") && view.meterTone === "warn"),
   );
   freshnessFooterToggleClass(
     parts.meter,

@@ -945,6 +945,10 @@ a.bob-plan-ready:hover {
   from { opacity: 0.35; }
   to { opacity: 1; }
 }
+@keyframes bob-walker-panel-in-t {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .bob-freshness[data-walker-panel="s"] .bob-freshness-main {
     animation: bob-walker-panel-in-s 120ms ease-out;
@@ -957,6 +961,9 @@ a.bob-plan-ready:hover {
   }
   .bob-freshness[data-walker-panel="b"] .bob-freshness-main {
     animation: bob-walker-panel-in-b 120ms ease-out;
+  }
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-main {
+    animation: bob-walker-panel-in-t 120ms ease-out;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1018,6 +1025,84 @@ a.bob-plan-ready:hover {
 .bob-freshness-bank .bob-freshness-meter,
 .bob-freshness-bank .bob-freshness-group-count,
 .bob-freshness-bank .bob-freshness-link-arm {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Today Walk carries the current Pomodoro hue at readable ink contrast.
+   Relative OKLCH keeps the theme hue while tuning lightness and chroma for
+   the active Obsidian theme; older Electron keeps the color-mix fallback. */
+.bob-freshness[data-walker-panel="t"] {
+  --bob-today-footer-hue: var(--interactive-accent);
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="aqua"] {
+  --bob-today-footer-hue: var(--bob-area-aqua, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="blue"] {
+  --bob-today-footer-hue: var(--bob-area-blue, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="green"] {
+  --bob-today-footer-hue: var(--bob-area-green, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="magenta"] {
+  --bob-today-footer-hue: var(--bob-area-magenta, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="orange"] {
+  --bob-today-footer-hue: var(--bob-area-orange, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="red"] {
+  --bob-today-footer-hue: var(--bob-area-red, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="violet"] {
+  --bob-today-footer-hue: var(--bob-area-violet, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"][data-today-hue="yellow"] {
+  --bob-today-footer-hue: var(--bob-area-yellow, var(--interactive-accent));
+}
+.bob-freshness[data-walker-panel="t"] .bob-freshness-icon,
+.bob-freshness[data-walker-panel="t"] .bob-freshness-due,
+.bob-freshness[data-walker-panel="t"] .bob-freshness-context {
+  --bob-today-footer-ink: color-mix(
+    in srgb,
+    var(--bob-today-footer-hue) 60%,
+    var(--text-normal)
+  );
+  color: var(--bob-today-footer-ink, var(--text-normal));
+}
+@supports (color: oklch(from red l c h)) {
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-icon,
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-due,
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-context {
+    --bob-today-footer-ink: oklch(
+      from var(--bob-today-footer-hue)
+      var(--bob-review-ink-l)
+      min(c, 0.16)
+      h
+    );
+  }
+}
+.bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-warn {
+  --bob-today-footer-hue: var(--color-red, #c65367);
+  --bob-today-footer-ink: color-mix(
+    in srgb,
+    var(--bob-today-footer-hue) 60%,
+    var(--text-normal)
+  );
+  color: var(--bob-today-footer-ink);
+}
+@supports (color: oklch(from red l c h)) {
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-warn {
+    --bob-today-footer-ink: oklch(
+      from var(--bob-today-footer-hue)
+      var(--bob-review-ink-l)
+      min(c, 0.16)
+      h
+    );
+  }
+}
+.bob-freshness[data-walker-panel="t"] .bob-freshness-due,
+.bob-freshness[data-walker-panel="t"] .bob-freshness-context,
+.bob-freshness[data-walker-panel="t"] .bob-freshness-detail,
+.bob-freshness[data-walker-panel="t"] .bob-freshness-meter {
   font-variant-numeric: tabular-nums;
 }
 

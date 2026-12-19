@@ -151,6 +151,7 @@ class BobLedgerToolsFreshnessStatusMixin {
       this.observeFreshnessFooterWidth(el);
       this.subscribeWalkerFooterDoorbell();
       this.subscribeBankWalkerFooter();
+      todayWalkerFooterSubscribeThemes(this);
       this.linkWalkerFooterAlbumUnsubscribe = linksWalkerFooterSubscribeAlbum(this);
       if (typeof this.register === "function") {
         this.register(() => {
@@ -600,6 +601,10 @@ class BobLedgerToolsFreshnessStatusMixin {
         bankWalkerFooterRequest(this);
         return;
       }
+      if (!route.legacy && route.mode === "t") {
+        todayWalkerFooterRequest(this);
+        return;
+      }
       if (!route.legacy && route.mode !== "s") {
         const key = "walker:" + String(route.mode) + ":hidden";
         if (key === this.freshnessFooterPaintKey && this.freshnessFooterParts) {
@@ -750,7 +755,7 @@ class BobLedgerToolsFreshnessStatusMixin {
     try {
       const commands = this.app && this.app.commands;
       const route = walkerFooterWalkMode(this);
-      if (!route.legacy && (route.mode === "n" || route.mode === "w" || route.mode === "b")) {
+      if (!route.legacy && (route.mode === "n" || route.mode === "t" || route.mode === "w" || route.mode === "b")) {
         const repeatId = "bob-navigation-hotkeys:repeat-next-bracket-walk";
         const repeatExists = Boolean(
           commands &&

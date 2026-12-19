@@ -207,6 +207,7 @@ async function editorSnapshot(client) {
     const view = app.workspace.activeLeaf.view;
     const editor = view?.editor;
     const selections = editor?.listSelections?.() || [];
+    const pill = document.querySelector(".bob-snippets-status-pill");
     return {
       path: view?.file?.path || null,
       mode: view?.getMode?.() || null,
@@ -214,7 +215,11 @@ async function editorSnapshot(client) {
       text: editor?.getValue?.() ?? null,
       selection: selections[0] ? { anchor: selections[0].anchor, head: selections[0].head } : null,
       selected: editor?.getSelection?.() ?? null,
-      pill: document.querySelector(".bob-snippets-status-pill")?.textContent?.trim() || "",
+      pill: pill ? {
+        visible: pill.style.display !== "none",
+        state: pill.getAttribute("data-state") || "",
+        text: pill.textContent?.trim() || "",
+      } : null,
     };
   })()`);
 }
@@ -271,7 +276,7 @@ async function runMode(client, report, viewMode, vim) {
   await typeText(client, "beta");
   await press(client, "Tab");
   snap = await editorSnapshot(client);
-  assertCase("nested stop 2 exits", snap.text === "alpha / beta" && !snap.pill, snap);
+  assertCase("nested stop 2 exits", snap.text === "alpha / beta" && snap.pill?.visible === false, snap);
 
   // Multiline fenced expansion, stop traversal and continuation indentation.
   await setEditor(client, "cb");
@@ -286,7 +291,7 @@ async function runMode(client, report, viewMode, vim) {
   await typeText(client, "const x = 1;");
   await press(client, "Tab");
   snap = await editorSnapshot(client);
-  assertCase("cb exits after closing fence", snap.text === "```js\nconst x = 1;\n```" && !snap.pill, snap);
+  assertCase("cb exits after closing fence", snap.text === "```js\nconst x = 1;\n```" && snap.pill?.visible === false, snap);
 
   await setEditor(client, "    cb");
   await enterInsert(client, vim);

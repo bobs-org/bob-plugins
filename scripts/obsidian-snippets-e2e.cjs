@@ -334,8 +334,11 @@ async function runMode(client, report, viewMode, vim) {
   }
 
   // bob-emoji's live suggest popup owns Tab over snippet expansion.
-  await setEditor(client, ":smile");
+  // Obsidian EditorSuggest reacts to user input; editor.setValue() alone can
+  // bypass that path, so type the trigger through CDP like a user would.
+  await setEditor(client, "");
   await enterInsert(client, vim);
+  await typeText(client, ":smile");
   const emoji = await shared.waitFor(client,
     `Boolean(document.querySelector(".bob-emoji-suggestion"))`, Boolean, "bob-emoji suggestion popup", 8_000);
   assertCase("emoji popup opens", emoji, null);

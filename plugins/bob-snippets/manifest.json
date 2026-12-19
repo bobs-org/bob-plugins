@@ -1,0 +1,9 @@
+{
+  "id": "bob-snippets",
+  "name": "Bob Snippets",
+  "version": "0.1.0",
+  "minAppVersion": "1.8.7",
+  "description": "Expand Snipstop text snippets with nested tabstops and a searchable picker in Obsidian.",
+  "author": "Bryan",
+  "isDesktopOnly": true
+}

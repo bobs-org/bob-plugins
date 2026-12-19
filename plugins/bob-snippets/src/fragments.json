@@ -1,0 +1,9 @@
+[
+  "010-load.js",
+  "020-catalog-model.js",
+  "030-session.js",
+  "040-prose-guard.js",
+  "050-store.js",
+  "100-plugin.js",
+  "110-exports.js"
+]

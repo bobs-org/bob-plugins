@@ -1133,11 +1133,45 @@ Bob Chips fragments share this runtime; it is not part of
   `onNodeInserted`. Section info yields `snapshot`; otherwise `checkSource()`
   needs the span somewhere in the note.
 
+## Bob Snippets
+
+`app.plugins.plugins["bob-snippets"]?.api?.snippets` is namespace version 1
+and frozen. Feature-detect the plugin and `snippets.version >= 1` before
+calling it. Every method is total: failures return `null` or `[]` and never
+throw or reject, and listener errors never break the API. The plugin
+triggers the workspace event `bob-snippets:api-changed` on load, on catalog
+refresh, and on unload.
+
+```js
+const snippets = app.plugins.plugins["bob-snippets"]?.api?.snippets;
+if (snippets?.version >= 1) {
+  const hit = snippets.resolveAt(lineText, caretCh);
+  const rows = snippets.rankPicker("fe");
+  const stop = snippets.onChange(() => render(snippets.snapshot));
+}
+```
+
+- `snapshot` reads the warm catalog (`wordMap`, longest-first
+  `suffixEntries`, `canonicalRows`, `revision`, `tabMode`, `source`).
+- `status` reads catalog health (`ready`, `stale` after a failed reload,
+  `fallback` when only the built-in `word--` entry is live).
+- `resolveAt(lineText, caretCh, context = {})` returns the prose-safe
+  trigger at a UTF-16 caret or `null`; the plugin merges its live settings.
+- `rankPicker(query)` ranks `canonicalRows` (exact trigger, trigger prefix,
+  case-insensitive body/description substring) and returns `[]` on failure.
+- `openPicker(options = {})` opens the Snippet Picker, or `null` when it
+  cannot open.
+- `reload()` refreshes the snapshot from `snipstop` and resolves the store
+  result.
+- `onChange(fn)` subscribes to snapshot changes and returns an unsubscribe
+  function; a non-function subscribes nothing and returns a no-op.
+
 ## Related
 
 - [Block ID Prompt](https://bobs-org.github.io/reference/plugins/block-id-prompt/)
 - [Bob Ledger Tools](https://bobs-org.github.io/reference/plugins/bob-ledger-tools/)
 - [Bob Navigation Hotkeys](https://bobs-org.github.io/reference/plugins/bob-navigation-hotkeys/)
 - [Task Status Cycler](https://bobs-org.github.io/reference/plugins/task-status-cycler/)
+- [Bob Snippets](https://bobs-org.github.io/reference/plugins/bob-snippets/)
 - [Plugin architecture](architecture.md) — generated sources and module boundaries.
 - [Bob Command Mode](https://bobs-org.github.io/reference/plugins/bob-command-mode/)

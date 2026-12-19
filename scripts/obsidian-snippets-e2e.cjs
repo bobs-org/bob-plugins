@@ -293,11 +293,22 @@ async function runMode(client, report, viewMode, vim) {
   snap = await editorSnapshot(client);
   assertCase("cb exits after closing fence", snap.text === "```js\nconst x = 1;\n```" && snap.pill?.visible === false, snap);
 
-  await setEditor(client, "    cb");
+  // Keep four continuation spaces inside a list item so Markdown parses this as
+  // prose rather than an indented code block (where direct Tab is intentionally vetoed).
+  const indentedSetup = await setEditor(client, "- item\n    cb");
+  assert.equal(indentedSetup.text, "- item\n    cb", "indented trigger fixture should preserve its source text");
   await enterInsert(client, vim);
   await press(client, "Tab");
   snap = await editorSnapshot(client);
-  assertCase("indented cb keeps continuation indent", snap.text === "    ```text\n    body\n    ```" && snap.selected === "text", snap);
+  assertCase("indented cb keeps continuation indent", snap.text === "- item\n    ```text\n    body\n    ```" && snap.selected === "text", snap);
+  await typeText(client, "js");
+  await press(client, "Tab");
+  snap = await editorSnapshot(client);
+  assertCase("indented cb selects body", snap.text === "- item\n    ```js\n    body\n    ```" && snap.selected === "body", snap);
+  await typeText(client, "const y = 1;");
+  await press(client, "Tab");
+  snap = await editorSnapshot(client);
+  assertCase("indented cb exits after closing fence", snap.text === "- item\n    ```js\n    const y = 1;\n    ```" && snap.pill?.visible === false, snap);
 
   // Picker filtering, capitalized row choice, insertion and close parity.
   await setEditor(client, "");

@@ -4615,9 +4615,10 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       reloadCatalog: () => this.reloadCatalog(),
     });
 
-    if (typeof this.registerDomEvent === "function" && typeof document !== "undefined") {
+    const ctrlGTarget = typeof window !== "undefined" ? window : (typeof document !== "undefined" ? document : null);
+    if (typeof this.registerDomEvent === "function" && ctrlGTarget) {
       try {
-        this.registerDomEvent(document, "keydown", (event) => this.snippetsHandleCtrlGKeydown(event), true);
+        this.registerDomEvent(ctrlGTarget, "keydown", (event) => this.snippetsHandleCtrlGKeydown(event), true);
       } catch (error) {
         // Ctrl+G leader is best-effort.
       }

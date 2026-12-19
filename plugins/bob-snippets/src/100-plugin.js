@@ -437,11 +437,14 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       getSettings: () => this.settings,
       openPicker: () => this.openSnippetPicker(),
       reloadCatalog: () => this.reloadCatalog(),
+      onCtrlG: (event) => this.snippetsHandleCtrlGKeydown(event),
     });
 
-    if (typeof this.registerDomEvent === "function" && typeof document !== "undefined") {
+    const keymapLeaderInstalled = this.snippetsCtrlGLeader.install();
+    const ctrlGTarget = typeof window !== "undefined" ? window : (typeof document !== "undefined" ? document : null);
+    if (!keymapLeaderInstalled && typeof this.registerDomEvent === "function" && ctrlGTarget) {
       try {
-        this.registerDomEvent(document, "keydown", (event) => this.snippetsHandleCtrlGKeydown(event), true);
+        this.registerDomEvent(ctrlGTarget, "keydown", (event) => this.snippetsHandleCtrlGKeydown(event), true);
       } catch (error) {
         // Ctrl+G leader is best-effort.
       }

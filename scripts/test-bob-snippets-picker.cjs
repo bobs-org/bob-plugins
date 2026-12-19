@@ -372,6 +372,47 @@ test("Ctrl+G leader dispatches S and R and cleans up timers", () => {
   assert.equal(timers.size, 0);
 });
 
+test("Ctrl+G leader claims the host keymap before root shortcuts and releases it", () => {
+  class FakeScope {
+    constructor(parent) {
+      this.parent = parent || null;
+      this.handlers = [];
+    }
+    register(modifiers, key, callback) {
+      const handler = { modifiers, key, callback };
+      this.handlers.push(handler);
+      return handler;
+    }
+  }
+  const baseScope = new FakeScope();
+  const pushed = [];
+  const popped = [];
+  const app = {
+    scope: baseScope,
+    keymap: {
+      pushScope(scope) { pushed.push(scope); },
+      popScope(scope) { popped.push(scope); },
+    },
+  };
+  let handled = 0;
+  const leader = helpers.snippetsCreateCtrlGLeader({
+    app,
+    getSettings: () => ({ enableCtrlGLeader: true }),
+    onCtrlG: () => { handled += 1; return true; },
+  });
+
+  assert.equal(leader.install(), true);
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0].parent, baseScope);
+  assert.deepEqual(pushed[0].handlers[0].modifiers, ["Ctrl"]);
+  assert.equal(pushed[0].handlers[0].key, "g");
+  assert.equal(pushed[0].handlers[0].callback({ key: "g", ctrlKey: true }), false);
+  assert.equal(handled, 1);
+
+  leader.dispose();
+  assert.deepEqual(popped, [pushed[0]]);
+});
+
 test("leader hint delay exceeds 250 ms", () => {
   assert.ok(helpers.SNIPPETS_CTRL_G_HINT_DELAY_MS > 250);
   assert.equal(helpers.SNIPPETS_PICKER_VISIBLE_ROWS, 5);

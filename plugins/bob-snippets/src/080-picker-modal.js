@@ -314,10 +314,12 @@ function snippetsCreateCtrlGLeader(options = {}) {
   const getSettings = typeof options.getSettings === "function" ? options.getSettings : () => (options.settings || {});
   const openPicker = typeof options.openPicker === "function" ? options.openPicker : () => {};
   const reloadCatalog = typeof options.reloadCatalog === "function" ? options.reloadCatalog : () => {};
+  const onCtrlG = typeof options.onCtrlG === "function" ? options.onCtrlG : null;
   const startTimer = options.setTimeout || (typeof setTimeout === "function" ? setTimeout : null);
   const cancelTimer = options.clearTimeout || (typeof clearTimeout === "function" ? clearTimeout : null);
   const state = {
     scope: null,
+    rootScope: null,
     hintEl: null,
     hintTimer: null,
     keymap: null,
@@ -379,7 +381,7 @@ function snippetsCreateCtrlGLeader(options = {}) {
     if (typeof ScopeCtor !== "function") return null;
     let scope = null;
     try {
-      scope = new ScopeCtor();
+      scope = new ScopeCtor(app.scope || undefined);
     } catch (error) {
       return null;
     }
@@ -395,6 +397,60 @@ function snippetsCreateCtrlGLeader(options = {}) {
       return null;
     }
     return scope;
+  }
+
+  function install() {
+    if (state.disposed || state.rootScope) return Boolean(state.rootScope);
+    if (!onCtrlG) return false;
+    const app = typeof state.app === "function" ? state.app() : state.app;
+    const keymap = app && app.keymap;
+    if (!keymap || typeof keymap.pushScope !== "function") return false;
+    let ScopeCtor = null;
+    if (typeof Scope === "function") {
+      ScopeCtor = Scope;
+    } else {
+      try {
+        ScopeCtor = app && app.scope && app.scope.constructor;
+      } catch (error) {
+        ScopeCtor = null;
+      }
+    }
+    if (typeof ScopeCtor !== "function") return false;
+    let rootScope = null;
+    try {
+      rootScope = new ScopeCtor(app.scope || undefined);
+      if (!rootScope || typeof rootScope.register !== "function") return false;
+      rootScope.register(["Ctrl"], "g", (event) => {
+        let handled = false;
+        try {
+          handled = onCtrlG(event) === true;
+        } catch (error) {
+          handled = false;
+        }
+        return handled ? false : true;
+      });
+      keymap.pushScope(rootScope);
+    } catch (error) {
+      if (rootScope && typeof keymap.popScope === "function") {
+        try { keymap.popScope(rootScope); } catch (_) { /* Best-effort rollback. */ }
+      }
+      return false;
+    }
+    state.rootScope = rootScope;
+    state.keymap = keymap;
+    return true;
+  }
+
+  function popRootScope() {
+    const scope = state.rootScope;
+    const keymap = state.keymap;
+    state.rootScope = null;
+    if (!scope || !keymap || typeof keymap.popScope !== "function") return;
+    try {
+      keymap.popScope(scope);
+    } catch (error) {
+      // Teardown is best-effort.
+    }
   }
 
   function popScope() {
@@ -468,10 +524,12 @@ function snippetsCreateCtrlGLeader(options = {}) {
   function dispose() {
     state.disposed = true;
     cancel();
+    popRootScope();
   }
 
   return {
     state,
+    install,
     arm,
     cancel,
     dispose,

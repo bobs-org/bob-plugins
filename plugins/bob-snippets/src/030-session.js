@@ -421,8 +421,18 @@ function snippetsFieldIndicator(session) {
 function snippetsSessionBreadcrumb(session) {
   if (!snippetsSessionIsActive(session)) return [];
   const current = snippetsSessionCurrentStop(session);
+  const currentIdx = current
+    ? session.sessions.findIndex((span) => span.id === current.session)
+    : -1;
   const segments = [];
-  for (const span of session.sessions) {
+  for (let i = 0; i < session.sessions.length; i += 1) {
+    const span = session.sessions[i];
+    if (current && currentIdx >= 0) {
+      if (i > currentIdx) break;
+      if (span.id !== current.session && (current.offset < span.start || current.offset > span.end)) {
+        continue;
+      }
+    }
     const numbered = session.stops.filter((stop) => stop.session === span.id && stop.stopIndex >= 1);
     if (numbered.length === 0) continue;
     const total = Math.max(...numbered.map((stop) => stop.stopIndex));

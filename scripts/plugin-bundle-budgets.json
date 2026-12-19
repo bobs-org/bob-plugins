@@ -49,9 +49,9 @@
       "sha": "a297ed48d80d4d83"
     },
     "bob-snippets": {
-      "bytes": 64317,
-      "ceiling": 67533,
-      "sha": "c19c573aff74813c"
+      "bytes": 111652,
+      "ceiling": 117235,
+      "sha": "d96483668edb8bef"
     },
     "bob-vim-surround": {
       "bytes": 32666,

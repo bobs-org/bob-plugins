@@ -4,6 +4,8 @@
   "030-session.js",
   "040-prose-guard.js",
   "050-store.js",
+  "060-cm6-extension.js",
+  "070-status-pill.js",
   "100-plugin.js",
   "110-exports.js"
 ]

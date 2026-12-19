@@ -146,11 +146,16 @@ class BobLedgerToolsBankMarksReadingMixin {
         if (!token) continue;
         const model = bankRowPresentation(token, catalogs);
         if (!model) continue;
+        const staged = typeof this.bankFlagEntryForRow === "function"
+          ? this.bankFlagEntryForRow(token, token.path)
+          : null;
         if (rowEl.classList && typeof rowEl.classList.add === "function") {
           rowEl.classList.add(token.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting");
+          if (staged) rowEl.classList.add("bob-bank-mark-staged");
         } else if (typeof rowEl.setAttribute === "function") {
           const prev = rowEl.getAttribute("class") || "";
-          rowEl.setAttribute("class", `${prev} ${token.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting"}`.trim());
+          const extra = staged ? " bob-bank-mark-staged" : "";
+          rowEl.setAttribute("class", `${prev} ${token.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting"}${extra}`.trim());
         }
         this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.amount, (doc) => buildBankAmountElement(doc, model));
         if (token.category && token.category.span) {
@@ -160,7 +165,15 @@ class BobLedgerToolsBankMarksReadingMixin {
           this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.account.span, (doc) => buildBankChipElement(doc, "acct", model.accountLabel));
         }
         if (token.flagSpan) {
-          this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.flagSpan, (doc) => buildBankChipElement(doc, "flag", "⚑"));
+          this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.flagSpan, (doc) =>
+            buildBankChipElement(doc, "flag", "⚑", { title: BANK_BARE_FLAG_TOOLTIP }));
+        }
+        if (typeof this.bankMarkFlagChips === "function") {
+          for (const flagChip of this.bankMarkFlagChips(token, catalogs, report)) {
+            if (!bankFlagWrapReadingAnchor(rowEl, flagChip, this)) {
+              bankFlagAppendReadingChip(rowEl, flagChip, this);
+            }
+          }
         }
         if (token.bankIdSpan) {
           this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.bankIdSpan, (doc) => buildBankIdElement(doc));

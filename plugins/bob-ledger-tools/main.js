@@ -52296,7 +52296,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.setupReadingBoardData();
     this.setupWorkspaceScrollGuard();
     this.setupNotebookData(); this.setupAlbumData(); this.setupSnapshotService(); this.setupProjectsData(); this.setupAreasData(); this.setupBankData(); this.setupBankActions(); this.setupBankWalk();
-    this.setupBankCards(); this.setupBankBadge(); this.setupBankMarks(); this.setupBankSetup(); this.setupBankSetupCard(); this.setupSchemaDoubleEquals?.();
+    this.setupBankCards(); this.setupBankBadge(); this.setupBankMarks(); this.setupBankFlagging(); this.setupBankSetup(); this.setupBankSetupCard(); this.setupSchemaDoubleEquals?.();
     this.setupNotebookCatalog(); this.setupAlbumCatalog(); this.setupProjectsCatalog(); this.setupAreasCatalog(); this.setupAlbumRecords(); this.setupNotebookHeader(); this.setupAlbumHeader(); this.setupHomeCard(); this.setupProseNoteCard?.(); this.setupRecordSheet?.(); this.setupIntentionCard?.(); this.setupIntentionUpdate?.(); this.setupIntentionCardEditor?.(); this.setupIntentionCardNavigation?.(); this.setupRecordUpdate?.(); this.setupPropertyUpdate?.(); this.setupRecordCard?.(); this.setupBeatsSheet?.(); this.setupAlignSheet?.(); this.setupSnapshotSheet?.(); this.setupPropertyEditorEntrypoints?.(); this.setupPropertyEditorSettingsEntrypoints?.(); this.setupPropertyCapabilityRouting?.(); this.setupSubscriptionSurfaces(); this.setupAlbumSchemaEntrypoints?.(); this.setupAlbumYamlExcursion?.(); this.setupRefYamlReparentOffer?.();
     this.setupCabinetHostCatalogs?.();
     this.setupCabinetProse?.();
@@ -52536,7 +52536,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
       // Agents status bar teardown is best-effort.
     }
     try {
-      this.teardownReadingBoardData(); this.teardownBankCards(); this.teardownBankBadge(); this.teardownBankMarks(); this.teardownBankSetupCard(); this.teardownSchemaDoubleEquals?.(); this.teardownBankSetup(); this.teardownBankData(); this.teardownBankActions(); this.teardownBankWalk();
+      this.teardownReadingBoardData(); this.teardownBankCards(); this.teardownBankBadge(); this.teardownBankFlagging(); this.teardownBankMarks(); this.teardownBankSetupCard(); this.teardownSchemaDoubleEquals?.(); this.teardownBankSetup(); this.teardownBankData(); this.teardownBankActions(); this.teardownBankWalk();
     } catch (error) {
       // Reading Board data teardown is best-effort.
     }
@@ -103756,10 +103756,24 @@ function bankNormalizeNavigation(value) {
   if (!bankJsonObject(value) || !Array.isArray(value.months)) return { ok: false };
   const waiting = bankNormalizeNavigationLocation(value.waiting);
   const first = bankNormalizeNavigationLocation(value.first);
-  if (!waiting.ok || !first.ok || value.months.some((month) => bankString(month) === null)) return { ok: false };
+  const hasFlagged = Object.prototype.hasOwnProperty.call(value, "flagged");
+  const flagged = hasFlagged
+    ? bankNormalizeNavigationLocation(value.flagged)
+    : { ok: true, value: null };
+  if (!waiting.ok || !first.ok || !flagged.ok || value.months.some((month) => bankString(month) === null)) {
+    return { ok: false };
+  }
+  const out = {
+    waiting: waiting.value,
+    first: first.value,
+    months: value.months.slice(),
+  };
+  if (hasFlagged) {
+    out.flagged = flagged.value;
+  }
   return {
     ok: true,
-    value: { waiting: waiting.value, first: first.value, months: value.months.slice() },
+    value: out,
   };
 }
 
@@ -103824,6 +103838,9 @@ function bankBuildArgs(options = {}) {
   const args = ["bank", command];
   if ((command === "list" || command === "subscriptions") && opts.all === true) {
     args.push("-a");
+  }
+  if (command === "list" && opts.flagged === true) {
+    args.push("-F");
   }
   if (command === "report") {
     if (bankString(opts.day) || bankString(opts.date)) {
@@ -104061,6 +104078,33 @@ function bankNormalizeLinks(value) {
   return value.filter((link) => typeof link === "string");
 }
 
+function bankNormalizeFlagTask(value) {
+  if (!bankJsonObject(value)) {
+    return null;
+  }
+  const target = bankString(value.target);
+  const path = bankString(value.path);
+  const id = bankString(value.id);
+  const status = bankString(value.status);
+  if (!target || !path || !id || !["open", "done", "cancelled", "missing"].includes(status)) {
+    return null;
+  }
+  return {
+    target,
+    path,
+    id,
+    status,
+    title: bankText(value.title) || "",
+  };
+}
+
+function bankNormalizeFlagTasks(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.map(bankNormalizeFlagTask).filter(Boolean);
+}
+
 function bankNormalizeRow(value) {
   if (!bankJsonObject(value)) {
     return null;
@@ -104084,6 +104128,7 @@ function bankNormalizeRow(value) {
     links: bankNormalizeLinks(value.links),
     note: value.note === null || value.note === undefined ? null : bankText(value.note),
     flagged: value.flagged === true,
+    flag_tasks: bankNormalizeFlagTasks(value.flag_tasks),
     acknowledged: value.acknowledged === true,
     id: value.id === null || value.id === undefined ? null : bankString(value.id),
     origin: bankString(value.origin),
@@ -104200,7 +104245,7 @@ function bankDecodeList(stdout, stderr) {
       ...shared,
       command: "list",
       teaching_empty: false,
-      filter: body.filter === "all" ? "all" : "waiting",
+      filter: body.filter === "all" ? "all" : body.filter === "flagged" ? "flagged" : "waiting",
       month: body.month === null || body.month === undefined ? null : bankString(body.month),
       days,
       counts: { rows: rowsCount, waiting, flagged },
@@ -104640,6 +104685,10 @@ function bankSubscriptionInsertOffset(token, lineLength) {
   const candidates = [end];
   if (token.flagSpan && Number.isInteger(token.flagSpan.start)) {
     candidates.push(token.flagSpan.start);
+  }
+  if (Array.isArray(token.flagLinks) && token.flagLinks[0] && token.flagLinks[0].span &&
+      Number.isInteger(token.flagLinks[0].span.start)) {
+    candidates.push(token.flagLinks[0].span.start);
   }
   if (token.noteMarkerSpan && Number.isInteger(token.noteMarkerSpan.start)) {
     candidates.push(token.noteMarkerSpan.start);
@@ -106953,7 +107002,12 @@ class BobLedgerToolsBankDataMixin {
       return fetches;
     }
     if (opts.list === true || opts.command === "list") {
-      fetches.push({ command: "list", all: opts.all === true, month: opts.month });
+      fetches.push({
+        command: "list",
+        all: opts.all === true,
+        flagged: opts.flagged === true,
+        month: opts.month,
+      });
     }
     if (
       opts.command === "report" || opts.report === true ||
@@ -107295,18 +107349,24 @@ class BobLedgerToolsBankDataMixin {
   }
 
   bankHandleFileEvent(file, oldPath) {
+    const path = bankNormalizePath(file);
+    const prev = oldPath ? bankNormalizePath(oldPath) : "";
     const current = bankRelevantPath(file);
     const previous = oldPath ? bankRelevantPath(oldPath) : false;
-    if (!current && !previous) {
+    const targets = this.bankMarkFlagTargets instanceof Set ? this.bankMarkFlagTargets : null;
+    const hitsFlagTarget = Boolean(targets && ((path && targets.has(path)) || (prev && targets.has(prev))));
+    if (!current && !previous && !hitsFlagTarget) {
       return;
     }
     const own = this.bankConfigUpdateOwnPaths instanceof Set ? this.bankConfigUpdateOwnPaths : null;
     if (own) {
-      const path = bankNormalizePath(file);
-      const prev = oldPath ? bankNormalizePath(oldPath) : "";
       if ((path && own.has(path)) || (prev && own.has(prev))) {
         return;
       }
+    }
+    if (hitsFlagTarget && !current && !previous) {
+      this.apiBankInvalidate("flag-target");
+      return;
     }
     this.apiBankInvalidate("vault");
   }
@@ -107930,6 +107990,7 @@ class BobLedgerToolsBankActionsMixin {
       execFile: injected.execFile,
       resolved: injected.resolved,
       tried: injected.tried,
+      stdin: injected.stdin,
       commandLabel: label,
       resolveBobPath: () =>
         typeof this.apiStatsBobPath === "function"
@@ -112720,6 +112781,48 @@ function bankParseInlineField(text) {
   };
 }
 
+const BANK_BARE_FLAG_TOOLTIP = "Manual flag — press Alt+F to create a follow-up task";
+
+function bankParseFlagLink(spanOrRaw) {
+  const isSpan = spanOrRaw && typeof spanOrRaw === "object" && typeof spanOrRaw.text === "string";
+  const raw = isSpan ? spanOrRaw.text : String(spanOrRaw || "");
+  if (!raw.startsWith("[[") || !raw.endsWith("]]")) {
+    return null;
+  }
+  const inner = raw.slice(2, -2);
+  const pipe = inner.indexOf("|");
+  if (pipe < 0) {
+    return null;
+  }
+  const beforeAlias = inner.slice(0, pipe);
+  const alias = inner.slice(pipe + 1);
+  if (alias.trim() !== "⚑") {
+    return null;
+  }
+  const hash = beforeAlias.indexOf("#");
+  if (hash < 0) {
+    return null;
+  }
+  const target = beforeAlias.slice(0, hash).trim();
+  const afterHash = beforeAlias.slice(hash + 1);
+  if (!afterHash.startsWith("^")) {
+    return null;
+  }
+  const blockId = afterHash.slice(1).trim();
+  if (!target || !blockId) {
+    return null;
+  }
+  if (/[\s\[\]]/.test(target) || /[\s|\[\]#^]/.test(blockId)) {
+    return null;
+  }
+  return {
+    raw,
+    target,
+    blockId,
+    span: isSpan ? spanOrRaw : null,
+  };
+}
+
 function bankParseRowTail(tail, base) {
   const raw = String(tail || "");
   const origin = Number.isInteger(base) ? base : 0;
@@ -112727,6 +112830,7 @@ function bankParseRowTail(tail, base) {
   let account = null;
   const extraFields = [];
   const links = [];
+  const flagLinks = [];
   let flagged = false;
   let flagSpan = null;
   let noteStart = null;
@@ -112736,7 +112840,12 @@ function bankParseRowTail(tail, base) {
       const close = raw.indexOf("]]", index + 2);
       if (close >= 0) {
         const end = close + 2;
-        links.push(bankSpan(origin + index, origin + end, raw.slice(index, end)));
+        const linkSpan = bankSpan(origin + index, origin + end, raw.slice(index, end));
+        links.push(linkSpan);
+        const flagLink = bankParseFlagLink(linkSpan);
+        if (flagLink) {
+          flagLinks.push(flagLink);
+        }
         index = end;
         continue;
       }
@@ -112807,8 +112916,11 @@ function bankParseRowTail(tail, base) {
     account,
     extraFields,
     links,
+    flagLinks,
     flagged,
+    bareFlagged: flagged,
     flagSpan,
+    bareFlagSpan: flagSpan,
     note: noteText,
     noteSpan: first ? first.span : null,
     noteMarkerSpan: first ? first.marker : null,
@@ -113027,8 +113139,11 @@ function bankTokenizeLine(line) {
     account: tail.account,
     extraFields: tail.extraFields,
     links: tail.links,
+    flagLinks: tail.flagLinks,
     flagged: tail.flagged,
+    bareFlagged: tail.bareFlagged,
     flagSpan: tail.flagSpan,
+    bareFlagSpan: tail.bareFlagSpan,
     note: tail.note,
     noteSpan: tail.noteSpan,
     noteMarkerSpan: tail.noteMarkerSpan || null,
@@ -113297,8 +113412,15 @@ function buildBankAmountElement(doc, model) {
   return amount;
 }
 
-function buildBankChipElement(doc, kind, text) {
-  return bankMarkEl(doc, "span", { class: `bob-bank-mark-chip bob-bank-mark-${kind}` }, text);
+function buildBankChipElement(doc, kind, text, options = {}) {
+  const attrs = { class: `bob-bank-mark-chip bob-bank-mark-${kind}` };
+  if (options && typeof options.title === "string" && options.title) {
+    attrs.title = options.title;
+  }
+  if (options && typeof options.ariaLabel === "string" && options.ariaLabel) {
+    attrs["aria-label"] = options.ariaLabel;
+  }
+  return bankMarkEl(doc, "span", attrs, text);
 }
 
 function buildBankIdElement(doc) {
@@ -113506,7 +113628,7 @@ function bankRestoreMarkHosts(root) {
       parent.removeChild(host);
     } catch (error) {}
   }
-  for (const extra of Array.from(root.querySelectorAll(".bob-bank-mark-sub.is-appended"))) {
+  for (const extra of Array.from(root.querySelectorAll(".bob-bank-mark-sub.is-appended, .bob-bank-mark-flag-chip.is-appended"))) {
     try {
       if (extra.parentNode) {
         extra.parentNode.removeChild(extra);
@@ -113521,15 +113643,2820 @@ function bankRestoreMarkHosts(root) {
     } catch (error) {}
   }
   try {
-    for (const marked of Array.from(root.querySelectorAll(".bob-bank-mark-waiting, .bob-bank-mark-acked"))) {
+    for (const marked of Array.from(root.querySelectorAll(".bob-bank-mark-waiting, .bob-bank-mark-acked, .bob-bank-mark-staged"))) {
       try {
         if (marked.classList && typeof marked.classList.remove === "function") {
           marked.classList.remove("bob-bank-mark-waiting");
           marked.classList.remove("bob-bank-mark-acked");
+          marked.classList.remove("bob-bank-mark-staged");
         }
       } catch (error) {}
     }
   } catch (error) {}
+}
+// ---- src/241oa-plugin-bank-flag-model.js ----
+// Pure models for bank-row flagging: session mark basket, non-netted
+// subtotals, smart task title synthesis, `bob bank flag` JSON envelope
+// & guarded undo planning, destination home helpers, and live flag chips.
+// No Obsidian/DOM globals required at module load so Node tests run cleanly.
+
+const BANK_FLAG_COMMAND_LABEL = "bob bank flag";
+const BANK_FLAG_SCHEMA_VERSION = 1;
+const BANK_FLAG_TITLE_CHIP_CHARS = 18;
+const BANK_FLAG_MAX_RECENT_HOMES = 3;
+
+function bankFlagText(value) {
+  return typeof value === "string" ? value : "";
+}
+
+function bankFlagNormalizeHexId(raw) {
+  const trimmed = bankFlagText(raw).trim();
+  if (!trimmed) return "";
+  const noCaret = trimmed.startsWith("^") ? trimmed.slice(1) : trimmed;
+  const noPrefix = noCaret.toLowerCase().startsWith("bank-")
+    ? noCaret.slice(5)
+    : noCaret;
+  const hex = noPrefix.trim().toLowerCase();
+  return /^[0-9a-f]+$/.test(hex) ? hex : "";
+}
+
+function bankFlagPath(value) {
+  const raw = typeof bankNormalizePath === "function"
+    ? bankNormalizePath(value)
+    : bankFlagText(value && typeof value === "object" ? value.path : value);
+  return raw.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function bankFlagRouteFromPath(path) {
+  return bankFlagPath(path).replace(/\.md$/i, "");
+}
+
+function bankFlagRowKey(row) {
+  if (!row || typeof row !== "object") return "";
+  const hex = bankFlagNormalizeHexId(row.bankId || row.ackId || row.id || "");
+  if (hex) return `id:${hex}`;
+  const path = bankFlagPath(row.path);
+  const lineText = typeof row.lineText === "string" ? row.lineText : "";
+  if (!path || !lineText) return "";
+  return `typed:${path}\u0000${lineText}`;
+}
+
+function bankFlagShortDate(dateIso) {
+  const match = typeof dateIso === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso.trim()) : null;
+  if (!match) return "";
+  const months = typeof BANK_MONTHS_ABBR !== "undefined"
+    ? BANK_MONTHS_ABBR
+    : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const abbr = months[Number(match[2]) - 1];
+  return abbr ? `${abbr} ${Number(match[3])}` : dateIso;
+}
+
+function bankFlagSafeComponent(text) {
+  return String(text || "")
+    .replace(/[\u0000-\u001f\u007f\[\]|]/g, "")
+    .replace(/#/g, "＃")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function bankFlagDisplayAmount(cents) {
+  if (!Number.isSafeInteger(cents)) return "$0.00";
+  if (cents < 0) {
+    const formatted = bankFormatCents(-cents);
+    return formatted ? formatted.replace(/^\+/, "") : "$0.00";
+  }
+  return bankFormatCents(cents) || "$0.00";
+}
+
+function bankFlagFormatTotals(rows, separator = " · ") {
+  let outCents = 0;
+  let inCents = 0;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || !Number.isSafeInteger(row.cents)) continue;
+    if (row.cents < 0) outCents += Math.abs(row.cents);
+    else if (row.cents > 0) inCents += row.cents;
+  }
+  const parts = [];
+  if (outCents > 0) parts.push(`${bankFlagDisplayAmount(-outCents)} out`);
+  if (inCents > 0) parts.push(`${bankFlagDisplayAmount(inCents)} in`);
+  return parts.length > 0 ? parts.join(separator) : "$0.00";
+}
+
+function bankFlagSortRowsChronologically(rows) {
+  return (Array.isArray(rows) ? rows.slice() : []).sort((a, b) => {
+    const ad = String(a?.date || "");
+    const bd = String(b?.date || "");
+    if (ad !== bd) return ad < bd ? -1 : 1;
+    const ap = bankFlagPath(a?.path);
+    const bp = bankFlagPath(b?.path);
+    if (ap !== bp) return ap < bp ? -1 : 1;
+    return (Number(a?.line) || 0) - (Number(b?.line) || 0);
+  });
+}
+
+function bankFlagSmartTitle(rows, note = null) {
+  const sorted = bankFlagSortRowsChronologically(rows);
+  if (sorted.length === 0) return "";
+  let body = "";
+  if (sorted.length === 1) {
+    const row = sorted[0];
+    body = `${bankFlagSafeComponent(row.payee)} · ${bankFlagShortDate(row.date)} · ${bankFlagDisplayAmount(row.cents)}`;
+  } else {
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const payees = sorted
+      .map((row) => bankFlagSafeComponent(row.payee))
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(" + ");
+    const amounts = bankFlagFormatTotals(sorted, ", ");
+    body = `${payees} · ${bankFlagShortDate(first.date)}–${bankFlagShortDate(last.date)} · ${sorted.length} bank rows · ${amounts}`;
+  }
+  const cleanNote = typeof note === "string" ? note.trim() : "";
+  return cleanNote ? `${body} · ${cleanNote}` : body;
+}
+
+function bankFlagValidateSingleLineProse(text, options = {}) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) {
+    if (options.allowEmpty === true) return { ok: true, value: null };
+    return { ok: false, message: options.emptyMessage || "Enter a non-empty value." };
+  }
+  if (/[\r\n]/.test(trimmed)) {
+    return { ok: false, message: "Must be a single line (no newlines)." };
+  }
+  if (trimmed.includes("#hide")) {
+    return { ok: false, message: "Cannot contain #hide." };
+  }
+  if (/\[[A-Za-z][A-Za-z0-9_-]*\s*::[^\]]*\]/.test(trimmed)) {
+    return { ok: false, message: "Cannot contain [field:: value] metadata." };
+  }
+  if (/\s\^[A-Za-z0-9-]+$/.test(trimmed) || /^\^[A-Za-z0-9-]+$/.test(trimmed)) {
+    return { ok: false, message: "Cannot end with a block ID (^id)." };
+  }
+  if (options.forbidTaskTag === true && /(?:^|\s)#task(?=$|\s)/.test(trimmed)) {
+    return { ok: false, message: "Title cannot contain #task." };
+  }
+  return { ok: true, value: trimmed };
+}
+
+function bankFlagEntryFromToken(token, extra = {}) {
+  if (!token || token.kind !== "row") return null;
+  const path = bankFlagPath(extra.path || token.path);
+  const line = Number.isInteger(extra.line) ? extra.line : token.line;
+  const lineText = typeof extra.lineText === "string"
+    ? extra.lineText
+    : (typeof token.lineText === "string" ? token.lineText : "");
+  const bankId = bankFlagNormalizeHexId(token.bankId || extra.bankId || "") || null;
+  const entry = {
+    path,
+    line,
+    lineText,
+    date: extra.date || token.date || "",
+    heading: extra.heading || token.heading || "",
+    cents: Number.isSafeInteger(token.cents) ? token.cents : 0,
+    payee: bankFlagText(token.payee),
+    category: token.category && token.category.key ? token.category.key : null,
+    account: token.account && token.account.alias ? token.account.alias : null,
+    note: typeof token.note === "string" && token.note ? token.note : null,
+    acknowledged: token.acknowledged === true,
+    bankId,
+    flagLinks: Array.isArray(token.flagLinks) ? token.flagLinks.slice() : [],
+    bareFlagged: token.bareFlagged === true || token.flagged === true,
+    flagTasks: Array.isArray(extra.flagTasks) ? extra.flagTasks.slice() : [],
+  };
+  const key = bankFlagRowKey(entry);
+  if (!key) return null;
+  return { ...entry, key };
+}
+
+function bankFlagStagingPillModel(entries) {
+  const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  const monthsSet = new Set();
+  let outCents = 0;
+  let inCents = 0;
+  for (const row of list) {
+    const path = bankFlagPath(row.path);
+    if (path) monthsSet.add(path);
+    if (Number.isSafeInteger(row.cents)) {
+      if (row.cents < 0) outCents += Math.abs(row.cents);
+      else if (row.cents > 0) inCents += row.cents;
+    }
+  }
+  const monthCount = monthsSet.size || 1;
+  const formattedTotals = bankFlagFormatTotals(list, " · ");
+  const monthLabel = monthCount === 1 ? "month" : "months";
+  return {
+    count: list.length,
+    monthCount,
+    months: Array.from(monthsSet).sort(),
+    outCents,
+    inCents,
+    formattedTotals,
+    summaryText: `⚑ ${list.length} marked · ${formattedTotals} (${monthCount} ${monthLabel})`,
+    rows: list,
+  };
+}
+
+class BankFlagBasket {
+  constructor() {
+    this.items = new Map();
+  }
+
+  count() {
+    return this.items.size;
+  }
+
+  isEmpty() {
+    return this.items.size === 0;
+  }
+
+  clear() {
+    const had = this.items.size;
+    this.items.clear();
+    return had;
+  }
+
+  has(rowOrKey) {
+    const key = typeof rowOrKey === "string" ? rowOrKey : bankFlagRowKey(rowOrKey);
+    return key ? this.items.has(key) : false;
+  }
+
+  get(rowOrKey) {
+    const key = typeof rowOrKey === "string" ? rowOrKey : bankFlagRowKey(rowOrKey);
+    return key ? (this.items.get(key) || null) : null;
+  }
+
+  list() {
+    const total = this.items.size;
+    const out = [];
+    let ordinal = 1;
+    for (const item of this.items.values()) {
+      out.push({ ...item, ordinal, total });
+      ordinal += 1;
+    }
+    return out;
+  }
+
+  entryForRow(row) {
+    const key = bankFlagRowKey(row);
+    if (!key || !this.items.has(key)) return null;
+    const total = this.items.size;
+    let ordinal = 1;
+    for (const entryKey of this.items.keys()) {
+      if (entryKey === key) {
+        return { ...this.items.get(key), ordinal, total };
+      }
+      ordinal += 1;
+    }
+    return null;
+  }
+
+  add(entry) {
+    const normalized = entry && entry.key ? entry : bankFlagEntryFromToken(entry, entry);
+    if (!normalized || !normalized.key) return null;
+    if (!this.items.has(normalized.key)) {
+      this.items.set(normalized.key, normalized);
+    } else {
+      this.items.set(normalized.key, { ...this.items.get(normalized.key), ...normalized });
+    }
+    return this.entryForRow(normalized);
+  }
+
+  removeByKey(key) {
+    return typeof key === "string" && this.items.delete(key);
+  }
+
+  toggle(entry) {
+    const normalized = entry && entry.key ? entry : bankFlagEntryFromToken(entry, entry);
+    if (!normalized || !normalized.key) return null;
+    if (this.items.has(normalized.key)) {
+      this.items.delete(normalized.key);
+      return { marked: false, key: normalized.key, total: this.items.size };
+    }
+    this.items.set(normalized.key, normalized);
+    const info = this.entryForRow(normalized);
+    return { marked: true, key: normalized.key, ordinal: info.ordinal, total: info.total };
+  }
+
+  toggleRange(entries) {
+    const normalized = (Array.isArray(entries) ? entries : [])
+      .map((entry) => (entry && entry.key ? entry : bankFlagEntryFromToken(entry, entry)))
+      .filter((entry) => entry && entry.key);
+    if (normalized.length === 0) return { changed: 0, marked: false, total: this.items.size };
+    const allMarked = normalized.every((entry) => this.items.has(entry.key));
+    let changed = 0;
+    if (allMarked) {
+      for (const entry of normalized) {
+        if (this.items.delete(entry.key)) changed += 1;
+      }
+      return { changed, marked: false, total: this.items.size };
+    }
+    for (const entry of normalized) {
+      if (!this.items.has(entry.key)) {
+        this.items.set(entry.key, entry);
+        changed += 1;
+      }
+    }
+    return { changed, marked: true, total: this.items.size };
+  }
+
+  syncFromSource(path, source, report = null) {
+    const normPath = bankFlagPath(path);
+    if (!normPath || typeof source !== "string" || this.items.size === 0) return false;
+    const tokens = bankTokenizeSource(normPath, source);
+    if (!tokens || !tokens.month) return false;
+    const byId = new Map();
+    const byLineText = new Map();
+    for (const row of tokens.rows || []) {
+      if (row.bankId) byId.set(row.bankId, row);
+      if (!row.bankId && row.lineText) byLineText.set(row.lineText, row);
+    }
+    let changed = false;
+    for (const [key, item] of Array.from(this.items.entries())) {
+      let matched = null;
+      if (item.bankId && byId.has(item.bankId)) {
+        matched = byId.get(item.bankId);
+      } else if (!item.bankId && item.path === normPath && item.lineText && byLineText.has(item.lineText)) {
+        matched = byLineText.get(item.lineText);
+      }
+      if (!matched) continue;
+      const jsonRow = report ? bankJsonRowForToken(matched, report) : null;
+      const updated = bankFlagEntryFromToken(matched, {
+        path: normPath,
+        flagTasks: jsonRow && Array.isArray(jsonRow.flag_tasks) ? jsonRow.flag_tasks : item.flagTasks,
+      });
+      if (updated && (
+        updated.path !== item.path ||
+        updated.line !== item.line ||
+        updated.lineText !== item.lineText ||
+        updated.category !== item.category ||
+        updated.note !== item.note ||
+        updated.acknowledged !== item.acknowledged ||
+        JSON.stringify(updated.flagLinks) !== JSON.stringify(item.flagLinks) ||
+        JSON.stringify(updated.flagTasks) !== JSON.stringify(item.flagTasks)
+      )) {
+        this.items.set(key, { ...item, ...updated, key });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  summary() {
+    return bankFlagStagingPillModel(this.list());
+  }
+}
+
+// Compute 1-based line range from an editor selection or cursor.
+function bankFlagSelectionLines(editor, source, path) {
+  const tokens = bankTokenizeSource(path, source);
+  const rowsByLine = new Map((tokens.rows || []).map((row) => [row.line, row]));
+  if (!editor || typeof editor.getCursor !== "function") {
+    return { kind: "none", rows: [], cursorLine: null };
+  }
+  const cursor = editor.getCursor();
+  const cursorLine1 = cursor && Number.isInteger(cursor.line) ? cursor.line + 1 : null;
+  let selections = [];
+  try {
+    if (typeof editor.listSelections === "function") {
+      selections = editor.listSelections() || [];
+    }
+  } catch (_) {
+    selections = [];
+  }
+  const selectedLines = [];
+  let hasRange = false;
+  for (const sel of Array.isArray(selections) ? selections : []) {
+    if (!sel || !sel.anchor || !sel.head) continue;
+    const anchor = sel.anchor;
+    const head = sel.head;
+    if (anchor.line === head.line && anchor.ch === head.ch) continue;
+    hasRange = true;
+    const forward = anchor.line < head.line || (anchor.line === head.line && anchor.ch <= head.ch);
+    const start = forward ? anchor : head;
+    const end = forward ? head : anchor;
+    let endLine0 = end.line;
+    if (end.ch === 0 && end.line > start.line) {
+      endLine0 -= 1;
+    }
+    for (let line0 = start.line; line0 <= endLine0; line0 += 1) {
+      const line1 = line0 + 1;
+      if (!selectedLines.includes(line1)) selectedLines.push(line1);
+    }
+  }
+  if (hasRange) {
+    selectedLines.sort((a, b) => a - b);
+    const rows = selectedLines
+      .map((line) => rowsByLine.get(line))
+      .filter(Boolean)
+      .map((token) => bankFlagEntryFromToken(token, { path }))
+      .filter(Boolean);
+    return { kind: "selection", rows, cursorLine: cursorLine1 };
+  }
+  const row = cursorLine1 ? rowsByLine.get(cursorLine1) : null;
+  return {
+    kind: "cursor",
+    rows: row ? [bankFlagEntryFromToken(row, { path })].filter(Boolean) : [],
+    cursorLine: cursorLine1,
+  };
+}
+
+function bankFlagCountedRows(path, source, cursorLine1Based, count) {
+  const n = Number.isInteger(count) && count > 0 ? count : 1;
+  const tokens = bankTokenizeSource(path, source);
+  const rows = (tokens.rows || []).filter((row) => row.line >= cursorLine1Based);
+  if (rows.length === 0 || rows[0].line !== cursorLine1Based) {
+    return [];
+  }
+  return rows
+    .slice(0, n)
+    .map((token) => bankFlagEntryFromToken(token, { path }))
+    .filter(Boolean);
+}
+
+function bankFlagBuildEnvelope(options = {}) {
+  const rows = (Array.isArray(options.rows) ? options.rows : []).map((row) => ({
+    path: bankFlagPath(row.path),
+    line: Number(row.line),
+    line_text: String(row.lineText ?? row.line_text ?? ""),
+    bank_id: row.bankId ? bankFlagNormalizeHexId(row.bankId) : (row.bank_id || null),
+  }));
+  const envelope = {
+    schema_version: BANK_FLAG_SCHEMA_VERSION,
+    rows,
+  };
+  if (typeof options.note === "string" && options.note.trim()) {
+    envelope.note = options.note.trim();
+  }
+  if (options.mode === "append" && typeof options.append === "string" && options.append.trim()) {
+    envelope.append = options.append.trim();
+  } else {
+    if (typeof options.route === "string" && options.route.trim()) {
+      envelope.route = options.route.trim();
+    }
+    if (typeof options.title === "string" && options.title.trim()) {
+      envelope.title = options.title.trim();
+    }
+  }
+  if (typeof options.expect === "string" && options.expect.trim()) {
+    envelope.expect = options.expect.trim();
+  }
+  return envelope;
+}
+
+function bankFlagDecodeResponse(stdout, stderr) {
+  let body = null;
+  try {
+    body = JSON.parse(String(stdout === undefined ? "" : stdout));
+  } catch (_) {
+    return {
+      ok: false,
+      code: "bad-json",
+      message: `${BANK_FLAG_COMMAND_LABEL} returned output that is not JSON.`,
+      detail: typeof statsFirstLine === "function" ? statsFirstLine(stderr) : "",
+    };
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return {
+      ok: false,
+      code: "bad-shape",
+      message: `${BANK_FLAG_COMMAND_LABEL} returned an unexpected JSON shape.`,
+      detail: typeof statsFirstLine === "function" ? statsFirstLine(stderr) : "",
+    };
+  }
+  if (body.schema_version !== BANK_FLAG_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      code: "schema-mismatch",
+      message: `${BANK_FLAG_COMMAND_LABEL} returned schema ${String(body.schema_version)}, expected ${BANK_FLAG_SCHEMA_VERSION}.`,
+      detail: typeof statsFirstLine === "function" ? statsFirstLine(stderr) : "",
+    };
+  }
+  if (body.ok === false) {
+    const inner = body.error && typeof body.error === "object" && !Array.isArray(body.error)
+      ? body.error
+      : {};
+    return {
+      ok: false,
+      code: typeof inner.code === "string" && inner.code ? inner.code : "bob-error",
+      message: (typeof inner.message === "string" && inner.message) ||
+        (typeof body.error === "string" && body.error) ||
+        `${BANK_FLAG_COMMAND_LABEL} failed.`,
+      detail: typeof statsFirstLine === "function" ? statsFirstLine(stderr) : "",
+    };
+  }
+  if (body.ok !== true || !body.task || typeof body.task !== "object") {
+    return {
+      ok: false,
+      code: "bad-shape",
+      message: `${BANK_FLAG_COMMAND_LABEL} returned an incomplete response.`,
+      detail: typeof statsFirstLine === "function" ? statsFirstLine(stderr) : "",
+    };
+  }
+  return {
+    ok: true,
+    report: {
+      schema_version: BANK_FLAG_SCHEMA_VERSION,
+      dry_run: body.dry_run === true,
+      changed: body.changed === true,
+      task: {
+        path: String(body.task.path || ""),
+        line: Number.isInteger(body.task.line) ? body.task.line : 1,
+        id: String(body.task.id || ""),
+        title: String(body.task.title || ""),
+        target: String(body.task.target || ""),
+        created: body.task.created === true,
+        appended: body.task.appended === true,
+        created_at: String(body.task.created_at || ""),
+      },
+      rows: Array.isArray(body.rows) ? body.rows : [],
+      changes: Array.isArray(body.changes) ? body.changes : [],
+      write_images: Array.isArray(body.write_images) ? body.write_images : [],
+    },
+  };
+}
+
+function bankFlagSha256Hex(value) {
+  if (typeof snapshotServiceSha256Hex === "function") {
+    return snapshotServiceSha256Hex(value);
+  }
+  try {
+    const crypto = require("crypto");
+    if (crypto && typeof crypto.createHash === "function") {
+      const hash = crypto.createHash("sha256");
+      if (value && typeof value === "object") hash.update(Buffer.from(value));
+      else hash.update(String(value ?? ""), "utf8");
+      return hash.digest("hex");
+    }
+  } catch (_) {}
+  return "";
+}
+
+function bankFlagIsSha256Hex(value) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
+}
+
+function bankFlagBuildUndoPlan(writeImages, preimagesByPath) {
+  if (!Array.isArray(writeImages) || writeImages.length === 0) {
+    return { ok: false, reason: "no-write-images" };
+  }
+  const restores = [];
+  const map = preimagesByPath instanceof Map ? preimagesByPath : new Map();
+  for (const image of writeImages) {
+    if (!image || typeof image.path !== "string" || !image.path) {
+      return { ok: false, reason: "bad-image" };
+    }
+    if (!bankFlagIsSha256Hex(image.before_sha256) || !bankFlagIsSha256Hex(image.after_sha256)) {
+      return { ok: false, reason: "bad-hash" };
+    }
+    const path = bankFlagPath(image.path);
+    const captured = map.get(path);
+    if (!captured || typeof captured.text !== "string") {
+      return { ok: false, reason: "missing-preimage", path };
+    }
+    const beforeHash = String(captured.sha256 || bankFlagSha256Hex(captured.bytes ?? captured.text)).toLowerCase();
+    if (beforeHash !== image.before_sha256.toLowerCase()) {
+      return { ok: false, reason: "preimage-mismatch", path };
+    }
+    restores.push({
+      path,
+      beforeText: captured.text,
+      beforeSha256: image.before_sha256.toLowerCase(),
+      afterSha256: image.after_sha256.toLowerCase(),
+    });
+  }
+  return { ok: true, restores };
+}
+
+function bankFlagDefaultHomeFromFrontmatter(frontmatter) {
+  const raw = frontmatter && typeof frontmatter.parent === "string" ? frontmatter.parent.trim() : "";
+  if (!raw) return "cash";
+  let cleaned = raw;
+  if (cleaned.startsWith("[[") && cleaned.endsWith("]]")) {
+    cleaned = cleaned.slice(2, -2);
+  }
+  const pipe = cleaned.indexOf("|");
+  if (pipe >= 0) cleaned = cleaned.slice(0, pipe);
+  const hash = cleaned.indexOf("#");
+  if (hash >= 0) cleaned = cleaned.slice(0, hash);
+  cleaned = cleaned.trim().replace(/\.md$/i, "");
+  if (!cleaned || /^bank$/i.test(cleaned) || /^root$/i.test(cleaned)) return "cash";
+  return cleaned;
+}
+
+function bankFlagDestinationPills(options = {}) {
+  const defaultHome = bankFlagRouteFromPath(options.defaultHome || "cash") || "cash";
+  const pills = [];
+  const seen = new Set();
+  const pushRoute = (route, extras = {}) => {
+    const clean = bankFlagRouteFromPath(route);
+    if (!clean || seen.has(clean.toLowerCase())) return;
+    if (/^(?:bank|root)$/i.test(clean)) return;
+    seen.add(clean.toLowerCase());
+    pills.push({ route: clean, label: clean.split("/").pop() || clean, ...extras });
+  };
+  pushRoute(defaultHome, { isDefault: true });
+  if (options.hasKelly === true) {
+    pushRoute("kelly", { isKelly: true });
+  }
+  for (const recent of Array.isArray(options.recentHomes) ? options.recentHomes : []) {
+    if (pills.length >= 1 + BANK_FLAG_MAX_RECENT_HOMES + (options.hasKelly ? 1 : 0)) break;
+    pushRoute(recent, { isRecent: true });
+  }
+  if (typeof options.selectedHome === "string" && options.selectedHome.trim()) {
+    pushRoute(options.selectedHome, { isCustom: true });
+  }
+  return pills;
+}
+
+function bankFlagIsValidHomePath(path, frontmatter = null) {
+  const norm = bankFlagPath(path);
+  if (!norm || !/\.md$/i.test(norm)) return false;
+  if (/^(?:bank|root)\.md$/i.test(norm)) return false;
+  if (/^(?:bank|done|ref|archive)\//i.test(norm)) return false;
+  const stem = (norm.split("/").pop() || "").replace(/\.md$/i, "");
+  if (/^\d{8}$/.test(stem) || /^\d{4}-\d{2}-\d{2}$/.test(stem)) return false;
+  if (frontmatter && typeof frontmatter === "object") {
+    const rawType = typeof frontmatter.type === "string" ? frontmatter.type : JSON.stringify(frontmatter.type || "");
+    if (/\b(?:prose|notebook|album|ref)\b/i.test(rawType)) return false;
+  }
+  return true;
+}
+
+function bankFlagDestinationCandidates(options = {}) {
+  const seen = new Map();
+  const add = (path, label, kind, hue = "") => {
+    const norm = bankFlagPath(path);
+    if (!norm || !bankFlagIsValidHomePath(norm)) return;
+    const route = bankFlagRouteFromPath(norm);
+    const key = route.toLowerCase();
+    if (seen.has(key)) return;
+    seen.set(key, { path: norm, route, label: label || route, kind, hue: hue || "" });
+  };
+  for (const area of Array.isArray(options.areas) ? options.areas : []) {
+    if (!area || !area.path) continue;
+    add(area.path, area.title || area.stem || bankFlagRouteFromPath(area.path), "area", area.hue || "");
+  }
+  for (const prj of Array.isArray(options.projects) ? options.projects : []) {
+    if (!prj || !prj.path) continue;
+    if (prj.state === "done" || prj.state === "canceled" || prj.status === "done" || prj.status === "canceled") continue;
+    add(prj.path, prj.title || prj.stem || bankFlagRouteFromPath(prj.path), "project", "");
+  }
+  for (const fallback of Array.isArray(options.fallback) ? options.fallback : []) {
+    if (!fallback || !fallback.path) continue;
+    add(fallback.path, fallback.label || fallback.basename || bankFlagRouteFromPath(fallback.path), fallback.kind || "note", fallback.hue || "");
+  }
+  const query = String(options.query || "").trim().toLowerCase();
+  const list = Array.from(seen.values());
+  const filtered = query
+    ? list.filter((item) => `${item.route} ${item.label} ${item.kind}`.toLowerCase().includes(query))
+    : list;
+  return filtered.sort((a, b) => a.route.localeCompare(b.route));
+}
+// ---- src/241od-plugin-bank-flag-chips.js ----
+function bankFlagCleanTaskTitle(raw) {
+  let text = String(raw || "");
+  text = text.replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[[^\]\n]\][ \t]*/u, "");
+  text = text.replace(/\s+\^[A-Za-z0-9-]+$/u, "");
+  text = text.replace(/\[[A-Za-z][A-Za-z0-9_-]*\s*::[^\]]*\]/g, "");
+  text = text.replace(/(?:^|\s)#task(?=$|\s)/gu, " ");
+  if (typeof dependencyCleanTaskText === "function") {
+    try { text = dependencyCleanTaskText(text); } catch (_) {}
+  }
+  return text.replace(/\s+/gu, " ").trim();
+}
+
+function bankFlagTruncateTitle(title, maxChars = BANK_FLAG_TITLE_CHIP_CHARS) {
+  const clean = bankFlagCleanTaskTitle(title);
+  if (!clean) return "";
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function bankFlagStatusFromSymbol(symbol) {
+  if (symbol === "x" || symbol === "X") return "done";
+  if (symbol === "-") return "cancelled";
+  return "open";
+}
+
+function bankFlagResolveLinkFallback(flagLink, sourcePath, app, memoIndex = null) {
+  if (!flagLink || !flagLink.target || !flagLink.blockId) return null;
+  const cacheApi = app && app.metadataCache;
+  if (!cacheApi || typeof cacheApi.getFirstLinkpathDest !== "function") {
+    return {
+      target: flagLink.target,
+      path: `${flagLink.target.replace(/\.md$/i, "")}.md`,
+      id: flagLink.blockId,
+      status: "missing",
+      title: "",
+    };
+  }
+  const dest = cacheApi.getFirstLinkpathDest(flagLink.target, sourcePath || "");
+  if (!dest || typeof dest.path !== "string") {
+    return {
+      target: flagLink.target,
+      path: `${flagLink.target.replace(/\.md$/i, "")}.md`,
+      id: flagLink.blockId,
+      status: "missing",
+      title: "",
+    };
+  }
+  const path = bankFlagPath(dest.path);
+  let title = "";
+  let status = null;
+  if (memoIndex instanceof Map) {
+    const memoTask = memoIndex.get(`${path}\u0000${flagLink.blockId}`);
+    if (memoTask) {
+      const sym = typeof planTaskStatusSymbol === "function" ? planTaskStatusSymbol(memoTask) : " ";
+      status = bankFlagStatusFromSymbol(sym);
+      const rawDesc = typeof memoTask.originalMarkdown === "string"
+        ? memoTask.originalMarkdown
+        : (typeof memoTask.description === "string" ? memoTask.description : "");
+      title = bankFlagCleanTaskTitle(rawDesc);
+    }
+  }
+  const fileCache = typeof cacheApi.getFileCache === "function"
+    ? cacheApi.getFileCache(dest)
+    : (typeof cacheApi.getCache === "function" ? cacheApi.getCache(path) : null);
+  const blockLine = typeof taskLinkMarkCachedBlockLine === "function"
+    ? taskLinkMarkCachedBlockLine(fileCache, flagLink.blockId)
+    : null;
+  if (blockLine === null && !status) {
+    return {
+      target: flagLink.target,
+      path,
+      id: flagLink.blockId,
+      status: "missing",
+      title: "",
+    };
+  }
+  if (!status && fileCache && Array.isArray(fileCache.listItems)) {
+    const item = fileCache.listItems.find((entry) => entry?.position?.start?.line === blockLine);
+    const sym = item && typeof item.task === "string" && item.task ? item.task[0] : null;
+    if (sym === null) {
+      status = "missing";
+    } else {
+      status = bankFlagStatusFromSymbol(sym);
+    }
+  }
+  return {
+    target: flagLink.target,
+    path,
+    id: flagLink.blockId,
+    status: status || "open",
+    title,
+  };
+}
+
+function bankFlagChipModelForLink(token, flagLink, jsonRow, resolveFallback) {
+  if (!flagLink) return null;
+  const tasks = jsonRow && Array.isArray(jsonRow.flag_tasks) ? jsonRow.flag_tasks : [];
+  let matched = tasks.find((entry) => entry && entry.id === flagLink.blockId &&
+    (entry.target === flagLink.target || bankFlagRouteFromPath(entry.path) === bankFlagRouteFromPath(flagLink.target)));
+  if (!matched) {
+    matched = tasks.find((entry) => entry && entry.id === flagLink.blockId) || null;
+  }
+  if (!matched && typeof resolveFallback === "function") {
+    matched = resolveFallback(flagLink, token && token.path ? token.path : "");
+  }
+  const status = matched && ["open", "done", "cancelled", "missing"].includes(matched.status)
+    ? matched.status
+    : "missing";
+  const path = (matched && matched.path) || `${flagLink.target.replace(/\.md$/i, "")}.md`;
+  const cleanTitle = bankFlagCleanTaskTitle(matched && matched.title ? matched.title : "");
+  let label = "";
+  let tone = "muted";
+  let tooltip = "";
+  if (status === "open") {
+    const shortTitle = bankFlagTruncateTitle(cleanTitle);
+    label = shortTitle ? `⚑ ${shortTitle}` : "⚑ open";
+    tone = "amber";
+    tooltip = cleanTitle ? `${cleanTitle} · Open flag task — click to open` : `${flagLink.target}#^${flagLink.blockId} · Open flag task — click to open`;
+  } else if (status === "done") {
+    label = "⚑ ✓";
+    tone = "done";
+    tooltip = cleanTitle ? `${cleanTitle} · Done` : `${flagLink.target}#^${flagLink.blockId} · Done`;
+  } else if (status === "cancelled") {
+    label = "⚑ ✕";
+    tone = "cancelled";
+    tooltip = cleanTitle ? `${cleanTitle} · Cancelled` : `${flagLink.target}#^${flagLink.blockId} · Cancelled`;
+  } else {
+    label = "⚑ missing?";
+    tone = "missing";
+    tooltip = `Flag task missing: ${flagLink.target}#^${flagLink.blockId}`;
+  }
+  return {
+    target: flagLink.target,
+    path,
+    blockId: flagLink.blockId,
+    status,
+    title: cleanTitle,
+    label,
+    tone,
+    tooltip,
+    ariaLabel: tooltip,
+    span: flagLink.span || null,
+    rowPath: token && token.path ? token.path : "",
+  };
+}
+
+function bankFlagChipModelsForRow(token, jsonRow, resolveFallback) {
+  const links = token && Array.isArray(token.flagLinks) ? token.flagLinks : [];
+  if (links.length === 0) return [];
+  return links
+    .map((link) => bankFlagChipModelForLink(token, link, jsonRow, resolveFallback))
+    .filter(Boolean);
+}
+
+function bankFlagChipKey(model) {
+  if (!model) return "";
+  return [model.path, model.blockId, model.status, model.label, model.rowPath].join("|");
+}
+
+function bankFlagChipClass(model, options = {}) {
+  const parts = ["bob-bank-mark-chip", "bob-bank-mark-flag-chip"];
+  if (model && model.tone === "amber") parts.push("is-amber");
+  if (model && model.tone === "done") parts.push("is-done");
+  if (model && model.tone === "cancelled") parts.push("is-cancelled");
+  if (model && model.tone === "missing") parts.push("is-missing");
+  if (options && options.appended === true) parts.push("is-appended");
+  return parts.join(" ");
+}
+
+function buildBankFlagChipElement(doc, model, options = {}) {
+  if (!model || !doc || typeof doc.createElement !== "function") return null;
+  return bankMarkEl(doc, "button", {
+    type: "button",
+    class: bankFlagChipClass(model, options),
+    title: model.tooltip || "",
+    "aria-label": model.ariaLabel || model.label,
+    "data-flag-status": model.status,
+    "data-flag-target": `${bankFlagRouteFromPath(model.path)}#^${model.blockId}`,
+  }, model.label);
+}
+
+function bankFlagBindChip(node, model, plugin) {
+  if (!node || !model) return node;
+  if (typeof node.addEventListener === "function") {
+    node.addEventListener("click", (event) => {
+      try {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        if (plugin && typeof plugin.bankFlagChipActivate === "function") {
+          void plugin.bankFlagChipActivate(model, event);
+        }
+      } catch (_) {}
+    });
+  }
+  return node;
+}
+
+function bankFlagFindReadingAnchor(rowEl, model) {
+  if (!rowEl || !model || typeof rowEl.querySelectorAll !== "function") return null;
+  let anchors = [];
+  try {
+    anchors = Array.from(rowEl.querySelectorAll("a.internal-link"));
+  } catch (_) {
+    return null;
+  }
+  const wantId = `#^${model.blockId}`.toLowerCase();
+  const wantTarget = bankFlagRouteFromPath(model.target).toLowerCase();
+  const wantPath = bankFlagRouteFromPath(model.path).toLowerCase();
+  for (const anchor of anchors) {
+    if (!anchor) continue;
+    const parent = anchor.parentNode;
+    if (bankNodeHasClass(parent, "bob-bank-mark-native") || bankNodeHasClass(parent, "bob-bank-mark-host")) {
+      continue;
+    }
+    const rawHref = String(
+      (typeof anchor.getAttribute === "function" && (anchor.getAttribute("data-href") || anchor.getAttribute("href"))) || "",
+    ).trim();
+    const pipe = rawHref.indexOf("|");
+    const dest = (pipe >= 0 ? rawHref.slice(0, pipe) : rawHref).toLowerCase();
+    if (!dest.endsWith(wantId)) continue;
+    const destTarget = dest.slice(0, dest.length - wantId.length).replace(/\.md$/i, "").replace(/^\.\//, "");
+    if (!destTarget || destTarget === wantTarget || destTarget === wantPath || destTarget.endsWith(`/${wantTarget}`)) {
+      return anchor;
+    }
+  }
+  return null;
+}
+
+function bankFlagWrapReadingAnchor(rowEl, model, plugin) {
+  try {
+    const anchor = bankFlagFindReadingAnchor(rowEl, model);
+    if (!anchor || !anchor.parentNode) return false;
+    const parent = anchor.parentNode;
+    const doc = rowEl.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const host = bankMarkEl(doc, "span", { class: "bob-bank-mark-host" });
+    const native = bankMarkEl(doc, "span", { class: "bob-bank-mark-native" });
+    const chip = buildBankFlagChipElement(doc, model);
+    if (!host || !native || !chip) return false;
+    bankFlagBindChip(chip, model, plugin);
+    if (typeof parent.insertBefore !== "function" || typeof native.appendChild !== "function") return false;
+    parent.insertBefore(host, anchor);
+    native.appendChild(anchor);
+    host.appendChild(native);
+    host.appendChild(chip);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function bankFlagAppendReadingChip(rowEl, model, plugin) {
+  try {
+    if (!rowEl || !model) return false;
+    const doc = rowEl.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const chip = buildBankFlagChipElement(doc, model, { appended: true });
+    if (!chip || typeof rowEl.appendChild !== "function") return false;
+    bankFlagBindChip(chip, model, plugin);
+    rowEl.appendChild(chip);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function bankFlagRowOverlapWarnings(row) {
+  const tasks = row && Array.isArray(row.flagTasks) ? row.flagTasks : [];
+  return tasks.filter((task) => task && task.status === "open");
+}
+
+function bankFlagCollectExistingTasks(options = {}) {
+  const byKey = new Map();
+  const selectedRows = Array.isArray(options.selectedRows) ? options.selectedRows : [];
+  const selectedIdsByKey = new Map();
+  for (const row of selectedRows) {
+    for (const task of Array.isArray(row?.flagTasks) ? row.flagTasks : []) {
+      if (task && task.path && task.id) {
+        const key = `${bankFlagPath(task.path)}#${task.id}`;
+        const set = selectedIdsByKey.get(key) || new Set();
+        set.add(bankFlagRowKey(row));
+        selectedIdsByKey.set(key, set);
+      }
+    }
+    for (const link of Array.isArray(row?.flagLinks) ? row.flagLinks : []) {
+      if (link && link.target && link.blockId) {
+        const path = `${bankFlagRouteFromPath(link.target)}.md`;
+        const key = `${path}#${link.blockId}`;
+        const set = selectedIdsByKey.get(key) || new Set();
+        set.add(bankFlagRowKey(row));
+        selectedIdsByKey.set(key, set);
+      }
+    }
+  }
+  const absorbReportRows = (report) => {
+    for (const day of Array.isArray(report?.days) ? report.days : []) {
+      for (const row of Array.isArray(day?.rows) ? day.rows : []) {
+        const rowId = bankFlagRowKey({ ...row, path: row.path || day.path, lineText: "" }) || `${row.path || day.path}:${row.line}`;
+        for (const task of Array.isArray(row?.flag_tasks) ? row.flag_tasks : []) {
+          if (!task || task.status !== "open" || !task.path || !task.id) continue;
+          const path = bankFlagPath(task.path);
+          const key = `${path}#${task.id}`;
+          let item = byKey.get(key);
+          if (!item) {
+            item = {
+              key,
+              path,
+              route: bankFlagRouteFromPath(path),
+              id: task.id,
+              targetSpec: `${bankFlagRouteFromPath(path)}#^${task.id}`,
+              title: bankFlagCleanTaskTitle(task.title || "") || `${bankFlagRouteFromPath(path)}#^${task.id}`,
+              rowKeys: new Set(),
+            };
+            byKey.set(key, item);
+          }
+          item.rowKeys.add(rowId);
+        }
+      }
+    }
+  };
+  absorbReportRows(options.flaggedListReport);
+  absorbReportRows(options.monthReport);
+  for (const report of Array.isArray(options.reports) ? options.reports : []) {
+    absorbReportRows(report);
+  }
+  for (const task of Array.isArray(options.memoTasks) ? options.memoTasks : []) {
+    if (!task || typeof task !== "object") continue;
+    const rawPath = (typeof planTaskPath === "function" ? planTaskPath(task) : "") || task.path || "";
+    const id = (typeof planTaskBlockId === "function" ? planTaskBlockId(task) : null) || task.id || task.blockId || "";
+    if (!rawPath || !id || !String(id).startsWith("flag-")) continue;
+    const sym = typeof planTaskStatusSymbol === "function" ? planTaskStatusSymbol(task) : " ";
+    if (sym === "x" || sym === "X" || sym === "-") continue;
+    const path = bankFlagPath(rawPath);
+    const key = `${path}#${id}`;
+    if (!byKey.has(key)) {
+      const rawDesc = typeof task.originalMarkdown === "string"
+        ? task.originalMarkdown
+        : (typeof task.description === "string" ? task.description : "");
+      byKey.set(key, {
+        key,
+        path,
+        route: bankFlagRouteFromPath(path),
+        id,
+        targetSpec: `${bankFlagRouteFromPath(path)}#^${id}`,
+        title: bankFlagCleanTaskTitle(rawDesc) || `${bankFlagRouteFromPath(path)}#^${id}`,
+        rowKeys: new Set(),
+      });
+    }
+  }
+  const out = [];
+  for (const item of byKey.values()) {
+    const linked = selectedIdsByKey.get(item.key);
+    const alreadyLinkedToSelected = Boolean(
+      linked && selectedRows.length > 0 && selectedRows.some((row) => linked.has(bankFlagRowKey(row))),
+    );
+    out.push({
+      key: item.key,
+      path: item.path,
+      route: item.route,
+      id: item.id,
+      targetSpec: item.targetSpec,
+      title: item.title,
+      rowCount: item.rowKeys.size,
+      alreadyLinkedToSelected,
+    });
+  }
+  out.sort((a, b) => Number(a.alreadyLinkedToSelected) - Number(b.alreadyLinkedToSelected) ||
+    a.route.localeCompare(b.route) ||
+    a.title.localeCompare(b.title));
+  return out;
+}
+// ---- src/241ob-plugin-bank-flag-modal.js ----
+// Keyboard-first Bank Flag Card modal (`bob-key-card` shell).
+// Supports removable marked rows, overlap warnings (`warn_allow_second`),
+// `+ New task` / `↳ Add to existing · N` (`Ctrl+Tab`), destination home
+// pills (`fixed_cash` default + `kelly`/recent + `Other…` area/project
+// picker), `nav.api.proseField` note completion, `bobCardWireCloseKeys`
+// (`Esc` / `Ctrl+[` / `q`), and `Enter` (stay) / `Shift+Enter` (jump).
+
+function bankFlagModalBase() {
+  if (typeof Modal === "function") return Modal;
+  return class BankFlagModalFallback {
+    constructor(app) {
+      this.app = app || null;
+      this.contentEl = null;
+      this.modalEl = null;
+    }
+    open() { this.onOpen?.(); }
+    close() { this.onClose?.(); }
+  };
+}
+
+function bankFlagEl(doc, tag, className, text = null, attrs = {}) {
+  if (!doc || typeof doc.createElement !== "function") return null;
+  const node = doc.createElement(tag);
+  if (!node) return null;
+  if (className) node.className = className;
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "disabled") node.disabled = value === true;
+    else if (typeof node.setAttribute === "function") node.setAttribute(key, String(value));
+  }
+  if (text !== null && text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function bankFlagAppend(parent, tag, className, text = null, attrs = {}) {
+  const doc = parent && parent.ownerDocument;
+  const node = bankFlagEl(doc, tag, className, text, attrs);
+  if (node && parent && typeof parent.appendChild === "function") parent.appendChild(node);
+  return node;
+}
+
+function bankFlagProseFieldApi(app) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const nav = plugins ? plugins["bob-navigation-hotkeys"] : null;
+    const prose = nav && nav.api && nav.api.proseField;
+    if (!prose || Number(prose.version) < 1 || typeof prose.attach !== "function") return null;
+    return prose;
+  } catch (_) {
+    return null;
+  }
+}
+
+class BankFlagCardModal extends bankFlagModalBase() {
+  constructor(app, options = {}) {
+    super(app);
+    this.plugin = options.plugin || null;
+    this.rows = Array.isArray(options.rows) ? options.rows.slice() : [];
+    this.fromBasket = options.fromBasket === true;
+    this.defaultHome = bankFlagRouteFromPath(options.defaultHome || "cash") || "cash";
+    this.selectedHome = this.defaultHome;
+    this.hasKelly = options.hasKelly === true;
+    this.recentHomes = Array.isArray(options.recentHomes) ? options.recentHomes.slice() : [];
+    this.existingTasks = Array.isArray(options.existingTasks) ? options.existingTasks.slice() : [];
+    this.areas = Array.isArray(options.areas) ? options.areas : [];
+    this.projects = Array.isArray(options.projects) ? options.projects : [];
+    this.fallbackHomes = Array.isArray(options.fallbackHomes) ? options.fallbackHomes : [];
+    this.originLocation = options.originLocation || null;
+    this.onSubmit = typeof options.onSubmit === "function" ? options.onSubmit : null;
+    this.onCancel = typeof options.onCancel === "function" ? options.onCancel : null;
+    this.onOpenTask = typeof options.onOpenTask === "function" ? options.onOpenTask : null;
+
+    const draft = options.draft && typeof options.draft === "object" ? options.draft : null;
+    // Always default to `+ New task` mode and `cash` home on open.
+    this.mode = "new";
+    this.titleEdited = Boolean(draft && draft.titleEdited === true);
+    this.titleValue = this.titleEdited && typeof draft.title === "string"
+      ? draft.title
+      : bankFlagSmartTitle(this.rows);
+    this.noteValue = draft && typeof draft.note === "string" ? draft.note : "";
+    const firstEligible = this.existingTasks.find((task) => !task.alreadyLinkedToSelected) || this.existingTasks[0] || null;
+    this.selectedExistingTarget = firstEligible ? firstEligible.targetSpec : "";
+
+    this.homePickerOpen = false;
+    this.homePickerQuery = "";
+    this.homePickerSelected = 0;
+    this.busy = false;
+    this.closed = false;
+    this.committed = false;
+    this.errorMessage = "";
+
+    this.titleInputEl = null;
+    this.noteInputEl = null;
+    this.noteBandEl = null;
+    this.homePickerInputEl = null;
+    this.submitBtnEl = null;
+    this.submitJumpBtnEl = null;
+    this.proseBinding = null;
+    this.escapeScopeRef = null;
+    this.keyDownListener = (event) => this.handleKeyDown(event);
+  }
+
+  canSubmit() {
+    if (this.busy || this.closed || this.rows.length === 0) return false;
+    if (this.mode === "append") {
+      if (!this.selectedExistingTarget) return false;
+      const selected = this.existingTasks.find((task) => task.targetSpec === this.selectedExistingTarget);
+      if (selected && selected.alreadyLinkedToSelected) return false;
+      return true;
+    }
+    return Boolean(String(this.titleValue || "").trim()) && Boolean(this.selectedHome);
+  }
+
+  destinationFilePath() {
+    if (this.mode === "append" && this.selectedExistingTarget) {
+      const selected = this.existingTasks.find((task) => task.targetSpec === this.selectedExistingTarget);
+      if (selected && selected.path) return selected.path;
+    }
+    const route = bankFlagRouteFromPath(this.selectedHome || this.defaultHome);
+    return route ? `${route}.md` : "cash.md";
+  }
+
+  persistDraft() {
+    if (this.committed || !this.plugin) return;
+    if (typeof this.plugin.bankFlagSaveDraft === "function") {
+      this.plugin.bankFlagSaveDraft({
+        title: this.titleValue,
+        titleEdited: this.titleEdited,
+        note: this.noteValue,
+      });
+    }
+    if (this.onCancel) {
+      try {
+        this.onCancel({
+          title: this.titleValue,
+          titleEdited: this.titleEdited,
+          note: this.noteValue,
+        });
+      } catch (_) {}
+    }
+  }
+
+  onOpen() {
+    try {
+      this.modalEl?.addClass?.("bob-bank-flag-modal");
+      this.modalEl?.setAttribute?.("role", "dialog");
+      this.modalEl?.setAttribute?.("aria-modal", "true");
+      this.modalEl?.setAttribute?.("aria-label", "Flag bank rows");
+      this.contentEl?.addClass?.("bob-bank-flag-card");
+      this.contentEl?.addClass?.("bob-key-card");
+      if (this.scope && typeof this.scope.register === "function") {
+        try {
+          this.escapeScopeRef = this.scope.register([], "Escape", (event) => {
+            bobCardConsume(event);
+            this.handleBackOut(event);
+            return false;
+          });
+        } catch (_) {
+          this.escapeScopeRef = null;
+        }
+        if (typeof bobCardWireCloseKeys === "function") {
+          bobCardWireCloseKeys(this, {
+            backOut: (event) => this.handleBackOut(event),
+          });
+        }
+      }
+      this.contentEl?.addEventListener?.("keydown", this.keyDownListener, true);
+    } catch (_) {}
+    this.paint();
+    this.focusPrimaryControl(true);
+  }
+
+  onClose() {
+    if (!this.closed) {
+      this.closed = true;
+      if (!this.committed) this.persistDraft();
+    }
+    this.detachProseField();
+    try {
+      if (this.escapeScopeRef && this.scope && typeof this.scope.unregister === "function") {
+        this.scope.unregister(this.escapeScopeRef);
+      }
+    } catch (_) {}
+    this.escapeScopeRef = null;
+    try {
+      if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this);
+    } catch (_) {}
+    try {
+      this.contentEl?.removeEventListener?.("keydown", this.keyDownListener, true);
+    } catch (_) {}
+    try {
+      this.plugin?.bankFlagModalClosed?.(this);
+    } catch (_) {}
+  }
+
+  focusPrimaryControl(selectText = false) {
+    try {
+      if (this.homePickerOpen && this.homePickerInputEl && typeof this.homePickerInputEl.focus === "function") {
+        this.homePickerInputEl.focus();
+        return;
+      }
+      if (this.mode === "new" && this.titleInputEl && typeof this.titleInputEl.focus === "function") {
+        this.titleInputEl.focus();
+        if (selectText && typeof this.titleInputEl.select === "function") {
+          this.titleInputEl.select();
+        }
+        return;
+      }
+      if (this.noteInputEl && typeof this.noteInputEl.focus === "function") {
+        this.noteInputEl.focus();
+      }
+    } catch (_) {}
+  }
+
+  handleBackOut(event) {
+    if (this.proseBinding?.handle) {
+      try {
+        if (this.proseBinding.handle.backOut?.(event) === true) return true;
+      } catch (_) {}
+    }
+    if (this.homePickerOpen) {
+      this.homePickerOpen = false;
+      this.errorMessage = "";
+      this.paint();
+      this.focusPrimaryControl(false);
+      return true;
+    }
+    if (!this.busy) {
+      this.persistDraft();
+      this.close();
+    }
+    return true;
+  }
+
+  setExistingTasks(tasks) {
+    if (this.closed || !Array.isArray(tasks)) return;
+    this.existingTasks = tasks.slice();
+    const stillExists = this.existingTasks.some((task) => task.targetSpec === this.selectedExistingTarget);
+    if (!stillExists) {
+      const firstEligible = this.existingTasks.find((task) => !task.alreadyLinkedToSelected) || this.existingTasks[0] || null;
+      this.selectedExistingTarget = firstEligible ? firstEligible.targetSpec : "";
+    }
+    if (!this.homePickerOpen) this.paint();
+  }
+
+  removeRow(rowKey) {
+    const index = this.rows.findIndex((row) => bankFlagRowKey(row) === rowKey);
+    if (index < 0) return false;
+    this.rows.splice(index, 1);
+    if (this.fromBasket && this.plugin && this.plugin.bankFlagBasket) {
+      this.plugin.bankFlagBasket.removeByKey(rowKey);
+      this.plugin.refreshBankMarks?.();
+      this.plugin.refreshBankStagingBars?.();
+    }
+    if (!this.titleEdited) {
+      this.titleValue = bankFlagSmartTitle(this.rows);
+    }
+    this.errorMessage = "";
+    this.paint();
+    return true;
+  }
+
+  selectHome(route) {
+    const clean = bankFlagRouteFromPath(route);
+    if (!clean) return;
+    this.selectedHome = clean;
+    this.errorMessage = "";
+    this.paint();
+  }
+
+  toggleMode(nextMode = null) {
+    const target = nextMode || (this.mode === "new" ? "append" : "new");
+    if (target === "append" && this.existingTasks.length === 0) {
+      this.mode = "append";
+    } else {
+      this.mode = target === "append" ? "append" : "new";
+    }
+    this.homePickerOpen = false;
+    this.errorMessage = "";
+    this.paint();
+    this.focusPrimaryControl(this.mode === "new");
+  }
+
+  syncSubmitDisabled() {
+    const ok = this.canSubmit();
+    if (this.submitBtnEl) this.submitBtnEl.disabled = !ok;
+    if (this.submitJumpBtnEl) this.submitJumpBtnEl.disabled = !ok;
+  }
+
+  detachProseField() {
+    const binding = this.proseBinding;
+    this.proseBinding = null;
+    try { binding?.handle?.detach?.(); } catch (_) {}
+  }
+
+  syncProseField() {
+    if (this.closed || this.homePickerOpen || !this.noteInputEl || !this.noteBandEl) {
+      this.detachProseField();
+      return;
+    }
+    const api = bankFlagProseFieldApi(this.app);
+    if (!api) return;
+    if (this.proseBinding && this.proseBinding.handle) {
+      if (this.proseBinding.inputEl !== this.noteInputEl || this.proseBinding.bandHost !== this.noteBandEl) {
+        try {
+          this.proseBinding.handle.rebind?.({ inputEl: this.noteInputEl, bandHost: this.noteBandEl });
+        } catch (_) {}
+        this.proseBinding.inputEl = this.noteInputEl;
+        this.proseBinding.bandHost = this.noteBandEl;
+      }
+      return;
+    }
+    let handle = null;
+    try {
+      handle = api.attach({
+        inputEl: this.noteInputEl,
+        bandHost: this.noteBandEl,
+        sourcePath: () => this.destinationFilePath(),
+        links: true,
+        tasks: true,
+        mode: "inline",
+        density: "roomy",
+        ownKeys: false,
+        arrowKeys: true,
+      });
+    } catch (_) {
+      handle = null;
+    }
+    if (handle && typeof handle.handleKeydown === "function") {
+      this.proseBinding = {
+        handle,
+        inputEl: this.noteInputEl,
+        bandHost: this.noteBandEl,
+      };
+    }
+  }
+
+  handleProseKeyDown(event) {
+    const binding = this.proseBinding;
+    if (!binding || !binding.handle || !event || event.target !== binding.inputEl) return false;
+    let wasOpen = false;
+    try { wasOpen = binding.handle.isLinkOpen?.() === true; } catch (_) {}
+    let consumed = false;
+    try { consumed = binding.handle.handleKeydown(event) === true; } catch (_) {}
+    if (!consumed && wasOpen && event.key === "Enter") consumed = true;
+    if (!consumed) return false;
+    bobCardConsume(event);
+    this.noteValue = String(binding.inputEl.value ?? "");
+    return true;
+  }
+
+  pickerCandidates() {
+    return bankFlagDestinationCandidates({
+      areas: this.areas,
+      projects: this.projects,
+      fallback: this.fallbackHomes,
+      query: this.homePickerQuery,
+    });
+  }
+
+  handleHomePickerKey(event) {
+    const closeKind = typeof bobCardCloseKey === "function" ? bobCardCloseKey(event) : null;
+    if (closeKind === "escape" || closeKind === "ctrl-bracket") {
+      bobCardConsume(event);
+      this.handleBackOut(event);
+      return true;
+    }
+    if (closeKind === "q" && event.target !== this.homePickerInputEl) {
+      bobCardConsume(event);
+      this.handleBackOut(event);
+      return true;
+    }
+    const items = this.pickerCandidates();
+    if (event.key === "ArrowDown" || (event.ctrlKey && (event.key === "n" || event.key === "N"))) {
+      bobCardConsume(event);
+      if (items.length > 0) {
+        this.homePickerSelected = (this.homePickerSelected + 1) % items.length;
+        this.paintHomePickerList();
+      }
+      return true;
+    }
+    if (event.key === "ArrowUp" || (event.ctrlKey && (event.key === "p" || event.key === "P"))) {
+      bobCardConsume(event);
+      if (items.length > 0) {
+        this.homePickerSelected = (this.homePickerSelected - 1 + items.length) % items.length;
+        this.paintHomePickerList();
+      }
+      return true;
+    }
+    if (event.key === "Enter") {
+      bobCardConsume(event);
+      const picked = items[this.homePickerSelected] || null;
+      if (picked) {
+        this.selectedHome = picked.route;
+        this.homePickerOpen = false;
+        this.paint();
+        this.focusPrimaryControl(false);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  handleKeyDown(event) {
+    if (!event || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    if (this.homePickerOpen) {
+      this.handleHomePickerKey(event);
+      return;
+    }
+    if (this.handleProseKeyDown(event)) return;
+
+    if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === "Tab") {
+      bobCardConsume(event);
+      this.toggleMode();
+      return;
+    }
+
+    const closeKind = typeof bobCardCloseKey === "function" ? bobCardCloseKey(event) : null;
+    if (closeKind === "escape" || closeKind === "ctrl-bracket") {
+      bobCardConsume(event);
+      this.handleBackOut(event);
+      return;
+    }
+    if (closeKind === "q") {
+      const panel = this.modalEl || this.contentEl || null;
+      const typing = typeof bobCardTypesText === "function" ? bobCardTypesText(event, panel) : false;
+      if (!typing) {
+        bobCardConsume(event);
+        this.handleBackOut(event);
+      }
+      return;
+    }
+
+    if (this.mode === "append" && (event.key === "ArrowDown" || event.key === "ArrowUp" ||
+        (event.ctrlKey && ["n", "N", "p", "P"].includes(event.key)))) {
+      if (this.existingTasks.length > 0) {
+        bobCardConsume(event);
+        const dir = (event.key === "ArrowUp" || (event.ctrlKey && (event.key === "p" || event.key === "P"))) ? -1 : 1;
+        const idx = this.existingTasks.findIndex((t) => t.targetSpec === this.selectedExistingTarget);
+        const nextIdx = idx < 0 ? 0 : (idx + dir + this.existingTasks.length) % this.existingTasks.length;
+        this.selectedExistingTarget = this.existingTasks[nextIdx].targetSpec;
+        this.paint();
+      }
+      return;
+    }
+
+    const target = event.target;
+    if (target && typeof target.getAttribute === "function") {
+      const homeRoute = target.getAttribute("data-flag-home");
+      if (homeRoute && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        bobCardConsume(event);
+        const pills = bankFlagDestinationPills({
+          defaultHome: this.defaultHome,
+          hasKelly: this.hasKelly,
+          recentHomes: this.recentHomes,
+          selectedHome: this.selectedHome,
+        });
+        const idx = pills.findIndex((p) => p.route === homeRoute);
+        if (idx >= 0 && pills.length > 0) {
+          const delta = event.key === "ArrowLeft" ? -1 : 1;
+          const next = pills[(idx + delta + pills.length) % pills.length];
+          this.selectHome(next.route);
+          const nextBtn = this.contentEl?.querySelector?.(`[data-flag-home="${next.route}"]`);
+          nextBtn?.focus?.();
+        }
+        return;
+      }
+      if (event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        if (target.getAttribute("data-flag-home-other") === "true") {
+          bobCardConsume(event);
+          this.homePickerOpen = true;
+          this.homePickerQuery = "";
+          this.homePickerSelected = 0;
+          this.paint();
+          this.focusPrimaryControl(false);
+          return;
+        }
+        if (homeRoute && homeRoute !== this.selectedHome) {
+          bobCardConsume(event);
+          this.selectHome(homeRoute);
+          const sameBtn = this.contentEl?.querySelector?.(`[data-flag-home="${homeRoute}"]`);
+          sameBtn?.focus?.();
+          return;
+        }
+        if (target.getAttribute("data-flag-action-button") === "true") {
+          return;
+        }
+      }
+    }
+
+    if (event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      bobCardConsume(event);
+      void this.submit(event.shiftKey === true);
+    }
+  }
+
+  async submit(jumpToTask = false) {
+    if (!this.canSubmit()) return false;
+    if (this.mode === "new") {
+      const checkTitle = bankFlagValidateSingleLineProse(this.titleValue, {
+        allowEmpty: false,
+        forbidTaskTag: true,
+        emptyMessage: "Enter a task title.",
+      });
+      if (!checkTitle.ok) {
+        this.errorMessage = checkTitle.message;
+        this.paint();
+        return false;
+      }
+    }
+    const checkNote = bankFlagValidateSingleLineProse(this.noteValue, {
+      allowEmpty: true,
+      forbidTaskTag: false,
+    });
+    if (!checkNote.ok) {
+      this.errorMessage = checkNote.message;
+      this.paint();
+      return false;
+    }
+    this.busy = true;
+    this.errorMessage = "";
+    this.syncSubmitDisabled();
+    try {
+      const result = this.onSubmit
+        ? await this.onSubmit({
+            mode: this.mode,
+            rows: this.rows.slice(),
+            fromBasket: this.fromBasket,
+            title: this.mode === "new" && this.titleEdited ? this.titleValue.trim() : null,
+            titleEdited: this.titleEdited,
+            note: checkNote.value,
+            route: this.mode === "new" ? this.selectedHome : null,
+            append: this.mode === "append" ? this.selectedExistingTarget : null,
+            jumpToTask: jumpToTask === true,
+            originLocation: this.originLocation,
+          })
+        : { ok: true };
+      if (!result || result.ok !== true) {
+        this.busy = false;
+        this.errorMessage = (result && result.message) || "Could not flag bank rows.";
+        this.paint();
+        return false;
+      }
+      this.committed = true;
+      this.busy = false;
+      this.close();
+      return true;
+    } catch (error) {
+      this.busy = false;
+      this.errorMessage = (error && error.message) || "Could not flag bank rows.";
+      this.paint();
+      return false;
+    }
+  }
+
+  paintHomePicker(root, doc) {
+    bankFlagAppend(root, "h2", "bob-bank-flag-title bob-key-card-title", "Choose destination home");
+    // bob-text: literal destination home picker filter
+    this.homePickerInputEl = bankFlagAppend(root, "input", "bob-bank-flag-picker-input", null, {
+      type: "text",
+      placeholder: "Filter areas and open projects…",
+      "aria-label": "Filter destination homes",
+      autocomplete: "off",
+      spellcheck: "false",
+    });
+    if (this.homePickerInputEl) {
+      this.homePickerInputEl.value = this.homePickerQuery;
+      this.homePickerInputEl.addEventListener?.("input", () => {
+        this.homePickerQuery = String(this.homePickerInputEl.value ?? "");
+        this.homePickerSelected = 0;
+        this.paintHomePickerList();
+      });
+    }
+    this.homePickerListEl = bankFlagAppend(root, "div", "bob-bank-flag-picker-list", null, { role: "listbox" });
+    this.paintHomePickerList();
+    const footer = bankFlagAppend(root, "p", "bob-bank-flag-footer bob-key-card-footer",
+      "↵ select · ↑↓ navigate · Esc back", { doc: doc ? "1" : null });
+    void footer;
+  }
+
+  paintHomePickerList() {
+    if (!this.homePickerListEl) return;
+    if (typeof this.homePickerListEl.empty === "function") this.homePickerListEl.empty();
+    else if (typeof this.homePickerListEl.replaceChildren === "function") this.homePickerListEl.replaceChildren();
+    else this.homePickerListEl.textContent = "";
+
+    const items = this.pickerCandidates();
+    if (this.homePickerSelected >= items.length) {
+      this.homePickerSelected = Math.max(0, items.length - 1);
+    }
+    if (items.length === 0) {
+      bankFlagAppend(this.homePickerListEl, "p", "bob-bank-flag-empty", "No matching areas or projects.");
+      return;
+    }
+    items.forEach((item, index) => {
+      const btn = bankFlagAppend(
+        this.homePickerListEl,
+        "button",
+        `bob-bank-flag-picker-item bob-key-card-row${index === this.homePickerSelected ? " is-selected" : ""}`,
+        null,
+        { type: "button", "data-flag-picker-route": item.route },
+      );
+      if (!btn) return;
+      bankFlagAppend(btn, "span", "bob-bank-flag-picker-label", item.label);
+      bankFlagAppend(btn, "span", "bob-bank-flag-picker-meta", `${item.kind} · ${item.route}`);
+      btn.addEventListener?.("click", () => {
+        this.selectedHome = item.route;
+        this.homePickerOpen = false;
+        this.paint();
+        this.focusPrimaryControl(false);
+      });
+    });
+  }
+
+  paintRows(root) {
+    const list = bankFlagAppend(root, "div", "bob-bank-flag-rows", null, {
+      "aria-label": "Selected bank rows",
+    });
+    if (this.rows.length === 0) {
+      bankFlagAppend(list, "p", "bob-bank-flag-empty", "No rows selected — close to mark rows.");
+      return;
+    }
+    for (const row of this.rows) {
+      const rowKey = bankFlagRowKey(row);
+      const wrap = bankFlagAppend(list, "div", "bob-bank-flag-row-wrap");
+      const item = bankFlagAppend(wrap, "div", "bob-bank-flag-row");
+      bankFlagAppend(item, "span", "bob-bank-flag-row-date", bankFlagShortDate(row.date) || row.date || "");
+      const amtClass = row.cents > 0 ? "bob-bank-flag-row-amount is-in" : "bob-bank-flag-row-amount";
+      bankFlagAppend(item, "span", amtClass, bankFlagDisplayAmount(row.cents));
+      bankFlagAppend(item, "span", "bob-bank-flag-row-payee", row.payee || "");
+      if (row.note) {
+        bankFlagAppend(item, "span", "bob-bank-flag-row-note", `— ${row.note}`);
+      }
+      const removeBtn = bankFlagAppend(item, "button", "bob-bank-flag-row-remove", "×", {
+        type: "button",
+        "aria-label": `Remove ${row.payee || "row"}`,
+        "data-flag-remove": rowKey,
+        "data-flag-action-button": "true",
+      });
+      removeBtn?.addEventListener?.("click", () => this.removeRow(rowKey));
+
+      const openWarnings = bankFlagRowOverlapWarnings(row);
+      for (const warn of openWarnings) {
+        const badge = bankFlagAppend(wrap, "div", "bob-bank-flag-overlap-warning", null, {
+          role: "status",
+        });
+        const label = bankFlagCleanTaskTitle(warn.title || "") || warn.target || "open inquiry";
+        bankFlagAppend(badge, "span", "bob-bank-flag-overlap-text", `⚠ Already flagged: ${label}`);
+        const openBtn = bankFlagAppend(badge, "button", "bob-bank-flag-overlap-btn", "Open existing", {
+          type: "button",
+          "data-flag-open-existing": `${bankFlagRouteFromPath(warn.path)}#^${warn.id}`,
+          "data-flag-action-button": "true",
+        });
+        openBtn?.addEventListener?.("click", () => {
+          this.committed = true;
+          this.close();
+          if (this.onOpenTask) {
+            void this.onOpenTask({ path: warn.path, id: warn.id, target: warn.target, rowPath: row.path });
+          }
+        });
+        const dropBtn = bankFlagAppend(badge, "button", "bob-bank-flag-overlap-btn", "Remove from basket", {
+          type: "button",
+          "data-flag-drop-overlap": rowKey,
+          "data-flag-action-button": "true",
+        });
+        dropBtn?.addEventListener?.("click", () => this.removeRow(rowKey));
+      }
+    }
+  }
+
+  paint() {
+    const content = this.contentEl;
+    if (!content) return;
+    this.detachProseField();
+    try {
+      if (typeof content.empty === "function") content.empty();
+      else if (typeof content.replaceChildren === "function") content.replaceChildren();
+      else content.textContent = "";
+    } catch (_) {}
+
+    const doc = content.ownerDocument || this.app?.document ||
+      (typeof document !== "undefined" ? document : null);
+    const root = bankFlagEl(doc, "section", "bob-bank-flag-card-body");
+    if (!root) return;
+    content.appendChild?.(root);
+
+    if (this.homePickerOpen) {
+      this.paintHomePicker(root, doc);
+      return;
+    }
+
+    const header = bankFlagAppend(root, "div", "bob-bank-flag-header");
+    const countLabel = this.rows.length === 1 ? "1 bank row" : `${this.rows.length} bank rows`;
+    bankFlagAppend(header, "h2", "bob-bank-flag-title bob-key-card-title", `Flag ${countLabel}`);
+    bankFlagAppend(header, "span", "bob-bank-flag-subtotals", bankFlagFormatTotals(this.rows, " · "));
+
+    this.paintRows(root);
+
+    const tabs = bankFlagAppend(root, "div", "bob-bank-flag-tabs", null, { role: "tablist" });
+    const newTab = bankFlagAppend(
+      tabs,
+      "button",
+      `bob-bank-flag-tab${this.mode === "new" ? " is-active" : ""}`,
+      "+ New task",
+      {
+        type: "button",
+        role: "tab",
+        "aria-selected": this.mode === "new" ? "true" : "false",
+        "data-flag-tab": "new",
+        "data-flag-action-button": "true",
+      },
+    );
+    newTab?.addEventListener?.("click", () => this.toggleMode("new"));
+    const appendTab = bankFlagAppend(
+      tabs,
+      "button",
+      `bob-bank-flag-tab${this.mode === "append" ? " is-active" : ""}`,
+      `↳ Add to existing · ${this.existingTasks.length}`,
+      {
+        type: "button",
+        role: "tab",
+        "aria-selected": this.mode === "append" ? "true" : "false",
+        "data-flag-tab": "append",
+        "data-flag-action-button": "true",
+      },
+    );
+    appendTab?.addEventListener?.("click", () => this.toggleMode("append"));
+
+    if (this.mode === "new") {
+      const titleGroup = bankFlagAppend(root, "div", "bob-bank-flag-field");
+      bankFlagAppend(titleGroup, "label", "bob-bank-flag-label", "Title");
+      // bob-text: literal bank flag task title; single line without [[ or (( completion
+      this.titleInputEl = bankFlagAppend(titleGroup, "input", "bob-bank-flag-input", null, {
+        type: "text",
+        "aria-label": "Flag task title",
+        "data-flag-title-input": "true",
+        autocomplete: "off",
+      });
+      if (this.titleInputEl) {
+        this.titleInputEl.value = this.titleValue;
+        this.titleInputEl.addEventListener?.("input", () => {
+          this.titleValue = String(this.titleInputEl.value ?? "");
+          this.titleEdited = this.titleValue !== bankFlagSmartTitle(this.rows);
+          this.errorMessage = "";
+          this.syncSubmitDisabled();
+        });
+      }
+
+      const destGroup = bankFlagAppend(root, "div", "bob-bank-flag-field");
+      bankFlagAppend(destGroup, "label", "bob-bank-flag-label", "Destination");
+      const pillsHost = bankFlagAppend(destGroup, "div", "bob-bank-flag-pills", null, { role: "radiogroup" });
+      const pills = bankFlagDestinationPills({
+        defaultHome: this.defaultHome,
+        hasKelly: this.hasKelly,
+        recentHomes: this.recentHomes,
+        selectedHome: this.selectedHome,
+      });
+      for (const pill of pills) {
+        const selected = pill.route === this.selectedHome;
+        const pillBtn = bankFlagAppend(
+          pillsHost,
+          "button",
+          `bob-bank-flag-pill${selected ? " is-selected" : ""}`,
+          pill.label,
+          {
+            type: "button",
+            role: "radio",
+            "aria-checked": selected ? "true" : "false",
+            "data-flag-home": pill.route,
+          },
+        );
+        pillBtn?.addEventListener?.("click", () => this.selectHome(pill.route));
+      }
+      const otherBtn = bankFlagAppend(pillsHost, "button", "bob-bank-flag-pill is-other", "Other…", {
+        type: "button",
+        "data-flag-home-other": "true",
+      });
+      otherBtn?.addEventListener?.("click", () => {
+        this.homePickerOpen = true;
+        this.homePickerQuery = "";
+        this.homePickerSelected = 0;
+        this.paint();
+        this.focusPrimaryControl(false);
+      });
+    } else {
+      const existingHost = bankFlagAppend(root, "div", "bob-bank-flag-existing", null, { role: "listbox" });
+      if (this.existingTasks.length === 0) {
+        bankFlagAppend(existingHost, "p", "bob-bank-flag-empty", "No open flag tasks yet — press Ctrl+Tab to create a new one.");
+      } else {
+        for (const task of this.existingTasks) {
+          const selected = task.targetSpec === this.selectedExistingTarget;
+          const item = bankFlagAppend(
+            existingHost,
+            "button",
+            `bob-bank-flag-existing-item bob-key-card-row${selected ? " is-selected" : ""}${task.alreadyLinkedToSelected ? " is-linked" : ""}`,
+            null,
+            {
+              type: "button",
+              "data-flag-existing-target": task.targetSpec,
+              disabled: task.alreadyLinkedToSelected,
+            },
+          );
+          if (!item) continue;
+          bankFlagAppend(item, "span", "bob-bank-flag-existing-title", task.title);
+          const countBit = task.rowCount > 0 ? ` · ${task.rowCount} rows` : "";
+          const suffix = task.alreadyLinkedToSelected ? " · already linked" : "";
+          bankFlagAppend(item, "span", "bob-bank-flag-existing-meta", `${task.route}.md${countBit}${suffix}`);
+          item.addEventListener?.("click", () => {
+            if (task.alreadyLinkedToSelected) return;
+            this.selectedExistingTarget = task.targetSpec;
+            this.paint();
+          });
+        }
+      }
+    }
+
+    const noteGroup = bankFlagAppend(root, "div", "bob-bank-flag-field");
+    bankFlagAppend(noteGroup, "label", "bob-bank-flag-label", "Note (optional)");
+    // bob-text: prose S19 optional bank flag task note uses nav proseField
+    this.noteInputEl = bankFlagAppend(noteGroup, "input", "bob-bank-flag-input", null, {
+      type: "text",
+      placeholder: "Why is this flagged? (supports [[ links)",
+      "aria-label": "Flag task note",
+      "data-flag-note-input": "true",
+      autocomplete: "off",
+    });
+    if (this.noteInputEl) {
+      this.noteInputEl.value = this.noteValue;
+      this.noteInputEl.addEventListener?.("input", () => {
+        this.noteValue = String(this.noteInputEl.value ?? "");
+        this.errorMessage = "";
+      });
+    }
+    this.noteBandEl = bankFlagAppend(noteGroup, "div", "bob-bank-flag-note-band");
+    this.syncProseField();
+
+    if (this.errorMessage) {
+      bankFlagAppend(root, "p", "bob-bank-flag-error", this.errorMessage, { role: "alert" });
+    }
+
+    const actions = bankFlagAppend(root, "div", "bob-bank-flag-actions");
+    const submitLabel = this.mode === "append" ? "↵ Append rows" : "↵ Flag rows";
+    this.submitBtnEl = bankFlagAppend(actions, "button", "mod-cta bob-bank-flag-submit", submitLabel, {
+      type: "button",
+      disabled: !this.canSubmit(),
+      "data-flag-submit": "stay",
+      "data-flag-action-button": "true",
+    });
+    this.submitBtnEl?.addEventListener?.("click", () => { void this.submit(false); });
+
+    this.submitJumpBtnEl = bankFlagAppend(actions, "button", "mod-ghost bob-bank-flag-submit-jump", "⇧↵ Flag & open", {
+      type: "button",
+      disabled: !this.canSubmit(),
+      "data-flag-submit": "jump",
+      "data-flag-action-button": "true",
+    });
+    this.submitJumpBtnEl?.addEventListener?.("click", () => { void this.submit(true); });
+
+    bankFlagAppend(
+      root,
+      "p",
+      "bob-bank-flag-footer bob-key-card-footer",
+      "↵ flag & stay · ⇧↵ flag & open · Ctrl+Tab switch mode · Esc / q / Ctrl+[ cancel",
+    );
+  }
+}
+// ---- src/241oc-plugin-bank-flag-mixin.js ----
+// Session mark basket, Alt+M / Alt+Shift+M editor capture, floating
+// staging pill, save-flush + `bob bank flag` spawn boundary, guarded
+// [Undo], and live flag chip click navigation.
+
+function bankFlagPendingVimRepeat(cm) {
+  const inputState = cm && cm.state && cm.state.vim && cm.state.vim.inputState;
+  if (!inputState) return { repeat: 1, explicit: false };
+  const rawKeyBuffer = inputState.keyBuffer;
+  const keyBufferText = Array.isArray(rawKeyBuffer)
+    ? rawKeyBuffer.join("")
+    : (typeof rawKeyBuffer === "string" ? rawKeyBuffer : "");
+  const match = keyBufferText.match(/^([1-9]\d*)/);
+  if (match) {
+    const repeat = Math.floor(Number(match[1]));
+    if (Number.isFinite(repeat) && repeat > 0) return { repeat, explicit: true };
+  }
+  const digits = (value) => (Array.isArray(value) ? value.join("") : (typeof value === "string" ? value : ""));
+  const prefixText = digits(inputState.prefixRepeat);
+  const motionText = digits(inputState.motionRepeat);
+  const prefixOk = /^[1-9]\d*$/.test(prefixText);
+  const motionOk = /^[1-9]\d*$/.test(motionText);
+  if (prefixOk || motionOk) {
+    const repeat = (prefixOk ? Math.floor(Number(prefixText)) : 1) * (motionOk ? Math.floor(Number(motionText)) : 1);
+    if (Number.isFinite(repeat) && repeat > 0) return { repeat, explicit: true };
+  }
+  const raw = typeof inputState.getRepeat === "function" ? inputState.getRepeat() : null;
+  const repeat = Math.floor(Number(raw));
+  return Number.isFinite(repeat) && repeat > 0
+    ? { repeat, explicit: true }
+    : { repeat: 1, explicit: false };
+}
+
+function bankFlagResetVimInputState(cm) {
+  const inputState = cm && cm.state && cm.state.vim && cm.state.vim.inputState;
+  if (!inputState) return;
+  try {
+    inputState.prefixRepeat = [];
+    inputState.motionRepeat = [];
+    inputState.keyBuffer = [];
+  } catch (_) {}
+}
+
+class BobLedgerToolsBankFlagMixin {
+  setupBankFlagging() {
+    this.bankFlagBasket = new BankFlagBasket();
+    this.bankFlagModal = null;
+    this.bankFlagDraft = null;
+    this.bankFlagRecentHomes = [];
+    this.bankFlagStagingExpanded = false;
+    this.bankFlagKeyUnbinders = [];
+    this.bankFlagHandledEvents = new WeakSet();
+
+    if (typeof this.addCommand === "function") {
+      this.addCommand({
+        id: "bank-mark-row-for-flagging",
+        name: "Bank: mark row for flagging",
+        editorCallback: (editor, view) => {
+          this.bankFlagToggleAtEditor(editor, view);
+        },
+      });
+      this.addCommand({
+        id: "bank-flag-rows",
+        name: "Bank: flag rows",
+        callback: () => {
+          void this.bankFlagOpenModal();
+        },
+      });
+      this.addCommand({
+        id: "bank-clear-marked-rows",
+        name: "Bank: clear marked rows",
+        callback: () => {
+          this.bankFlagClearMarks();
+        },
+      });
+    }
+
+    const boundTargets = new Set();
+    const bindDocKeys = (target) => {
+      if (!target || typeof target.addEventListener !== "function" || boundTargets.has(target)) return;
+      boundTargets.add(target);
+      const listener = (event) => this.bankFlagHandlePhysicalKeydown(event);
+      target.addEventListener("keydown", listener, true);
+      this.bankFlagKeyUnbinders.push(() => {
+        try { target.removeEventListener("keydown", listener, true); } catch (_) {}
+      });
+    };
+    if (typeof window !== "undefined") bindDocKeys(window);
+    if (typeof document !== "undefined") bindDocKeys(document);
+    if (this.app && this.app.document) bindDocKeys(this.app.document);
+
+    const workspace = this.app && this.app.workspace;
+    if (workspace && typeof workspace.on === "function" && typeof this.registerEvent === "function") {
+      this.registerEvent(workspace.on("active-leaf-change", () => this.refreshBankStagingBars()));
+      this.registerEvent(workspace.on("file-open", () => this.refreshBankStagingBars()));
+      this.registerEvent(workspace.on("layout-change", () => this.refreshBankStagingBars()));
+      this.registerEvent(workspace.on("window-open", (win) => {
+        try {
+          if (win && win.document) bindDocKeys(win.document);
+          if (win) bindDocKeys(win);
+        } catch (_) {}
+      }));
+    }
+  }
+
+  teardownBankFlagging() {
+    try { this.bankFlagModal?.close?.(); } catch (_) {}
+    this.bankFlagModal = null;
+    for (const unbind of Array.isArray(this.bankFlagKeyUnbinders) ? this.bankFlagKeyUnbinders : []) {
+      try { unbind(); } catch (_) {}
+    }
+    this.bankFlagKeyUnbinders = [];
+    this.bankFlagRemoveAllStagingBars();
+    if (this.bankFlagBasket) this.bankFlagBasket.clear();
+    this.bankFlagDraft = null;
+    this.bankFlagStagingExpanded = false;
+  }
+
+  bankFlagModalClosed(modal) {
+    if (this.bankFlagModal === modal) this.bankFlagModal = null;
+  }
+
+  bankFlagSaveDraft(draft) {
+    this.bankFlagDraft = draft ? { ...draft } : null;
+  }
+
+  bankFlagRecordRecentHome(pathOrRoute) {
+    const route = bankFlagRouteFromPath(pathOrRoute);
+    if (!route || /^(?:bank|root)$/i.test(route)) return;
+    const prev = Array.isArray(this.bankFlagRecentHomes) ? this.bankFlagRecentHomes : [];
+    this.bankFlagRecentHomes = [route, ...prev.filter((item) => item.toLowerCase() !== route.toLowerCase())].slice(0, 5);
+  }
+
+  bankFlagFocusedBankView(event) {
+    try {
+      const target = event && event.target;
+      if (target && typeof target.closest === "function") {
+        if (target.closest(".modal, .modal-container")) return null;
+      }
+      const view = typeof schemaDoubleEqualsActiveView === "function"
+        ? schemaDoubleEqualsActiveView(this)
+        : (this.app?.workspace?.getActiveViewOfType?.(MarkdownView) || null);
+      if (!view || !view.file || !view.editor) return null;
+      if (bankMonthFromPath(view.file.path) === null) return null;
+      if (target && typeof target.closest === "function") {
+        const inEditor = schemaDoubleEqualsEventInEditor(event, view);
+        if (!inEditor) return null;
+        const tag = String(target.tagName || "").toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select") return null;
+      }
+      return view;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bankFlagHandlePhysicalKeydown(event) {
+    if (!event || event.isComposing || event.keyCode === 229 || event.repeat) return false;
+    if (event.defaultPrevented === true) return false;
+    if (this.bankFlagHandledEvents && this.bankFlagHandledEvents.has(event)) return false;
+    if (event.code !== "KeyM" || event.altKey !== true || event.ctrlKey === true || event.metaKey === true) {
+      return false;
+    }
+    const view = this.bankFlagFocusedBankView(event);
+    if (!view) return false;
+    this.bankFlagHandledEvents?.add?.(event);
+    event.preventDefault();
+    event.stopPropagation();
+    if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+    if (event.shiftKey === true) {
+      this.bankFlagClearMarks();
+      return true;
+    }
+    this.bankFlagToggleAtEditor(view.editor, view);
+    return true;
+  }
+
+  bankFlagEntryForRow(row, path = "") {
+    if (!this.bankFlagBasket || this.bankFlagBasket.isEmpty()) return null;
+    const candidate = path && !row.path ? { ...row, path } : row;
+    return this.bankFlagBasket.entryForRow(candidate);
+  }
+
+  bankFlagSyncEditorBuffer(path, source) {
+    if (!this.bankFlagBasket || this.bankFlagBasket.isEmpty()) return false;
+    const month = bankMonthFromPath(path);
+    const report = month && typeof this.bankMarkReportForMonth === "function"
+      ? this.bankMarkReportForMonth(month.key)
+      : null;
+    return this.bankFlagBasket.syncFromSource(path, source, report);
+  }
+
+  bankFlagToggleAtEditor(editor, view = null) {
+    if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
+    const activeEditor = editor || this.bankActiveEditor(view);
+    const path = this.bankActiveFilePath(view);
+    if (!activeEditor || typeof activeEditor.getValue !== "function" || bankMonthFromPath(path) === null) {
+      return { ok: false, reason: "not-bank-note" };
+    }
+    const source = String(activeEditor.getValue());
+    this.bankFlagSyncEditorBuffer(path, source);
+
+    const cm = typeof schemaDoubleEqualsResolveCm === "function"
+      ? schemaDoubleEqualsResolveCm(view || { editor: activeEditor })
+      : (activeEditor.cm && activeEditor.cm.cm ? activeEditor.cm.cm : null);
+    const vimSnap = cm && typeof schemaDoubleEqualsVimSnapshot === "function"
+      ? schemaDoubleEqualsVimSnapshot(cm)
+      : null;
+
+    const sel = bankFlagSelectionLines(activeEditor, source, path);
+    if (sel.kind === "selection") {
+      if (sel.rows.length === 0) {
+        new Notice("Bank: no bank rows in selection");
+        return { ok: false, reason: "no-rows" };
+      }
+      const enriched = this.bankFlagEnrichRows(sel.rows);
+      const outcome = this.bankFlagBasket.toggleRange(enriched);
+      if (vimSnap && vimSnap.visualMode && cm && cm.state && cm.state.vim) {
+        try {
+          cm.state.vim.visualMode = false;
+          cm.state.vim.visualLine = false;
+          cm.state.vim.visualBlock = false;
+        } catch (_) {}
+        try {
+          if (typeof activeEditor.setCursor === "function" && typeof activeEditor.getCursor === "function") {
+            activeEditor.setCursor(activeEditor.getCursor("head"));
+          }
+        } catch (_) {}
+      }
+      this.refreshBankMarks();
+      this.refreshBankStagingBars();
+      return { ok: true, ...outcome };
+    }
+
+    const pending = (!vimSnap || (!vimSnap.insertMode && !vimSnap.visualMode && !vimSnap.replaceMode))
+      ? bankFlagPendingVimRepeat(cm)
+      : { repeat: 1, explicit: false };
+    if (pending.explicit) bankFlagResetVimInputState(cm);
+
+    if (pending.explicit && pending.repeat > 1) {
+      const rows = bankFlagCountedRows(path, source, sel.cursorLine, pending.repeat);
+      if (rows.length === 0) {
+        new Notice("Bank: put the cursor on a bank row first");
+        return { ok: false, reason: "no-row" };
+      }
+      const outcome = this.bankFlagBasket.toggleRange(this.bankFlagEnrichRows(rows));
+      this.refreshBankMarks();
+      this.refreshBankStagingBars();
+      return { ok: true, ...outcome };
+    }
+
+    if (sel.rows.length === 0) {
+      new Notice("Bank: put the cursor on a bank row first");
+      return { ok: false, reason: "no-row" };
+    }
+    const enriched = this.bankFlagEnrichRows(sel.rows)[0];
+    const outcome = this.bankFlagBasket.toggle(enriched);
+    this.refreshBankMarks();
+    this.refreshBankStagingBars();
+    return { ok: true, ...outcome };
+  }
+
+  bankFlagClearMarks() {
+    if (!this.bankFlagBasket) return 0;
+    const count = this.bankFlagBasket.clear();
+    this.bankFlagDraft = null;
+    this.bankFlagStagingExpanded = false;
+    this.refreshBankMarks();
+    this.refreshBankStagingBars();
+    if (count > 0) {
+      new Notice(`Cleared ${count} marked bank ${count === 1 ? "row" : "rows"}`);
+    }
+    return count;
+  }
+
+  bankFlagStagedSummary() {
+    if (!this.bankFlagBasket) return { count: 0, text: "" };
+    const pill = this.bankFlagBasket.summary();
+    return pill
+      ? { count: pill.count, monthCount: pill.monthCount, formattedTotals: pill.formattedTotals, text: pill.summaryText }
+      : { count: 0, text: "" };
+  }
+
+  bankFlagMemoTasksIndex() {
+    try {
+      return typeof this.dependencyTasksIndex === "function" ? this.dependencyTasksIndex() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bankFlagMemoTasksList() {
+    try {
+      const memo = typeof this.freshnessEnsureMemo === "function" ? this.freshnessEnsureMemo() : null;
+      return memo && Array.isArray(memo.tasks) ? memo.tasks : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  bankFlagResolveLink(flagLink, sourcePath) {
+    return bankFlagResolveLinkFallback(flagLink, sourcePath, this.app, this.bankFlagMemoTasksIndex());
+  }
+
+  bankFlagEnrichRows(rows) {
+    return (Array.isArray(rows) ? rows : []).map((row) => {
+      const month = bankMonthFromPath(row.path);
+      const report = month && typeof this.bankMarkReportForMonth === "function"
+        ? this.bankMarkReportForMonth(month.key)
+        : null;
+      const jsonRow = report ? bankJsonRowForToken(row, report) : null;
+      let flagTasks = jsonRow && Array.isArray(jsonRow.flag_tasks) ? jsonRow.flag_tasks : null;
+      if (!flagTasks || flagTasks.length === 0) {
+        const links = Array.isArray(row.flagLinks) ? row.flagLinks : [];
+        flagTasks = links
+          .map((link) => this.bankFlagResolveLink(link, row.path))
+          .filter(Boolean);
+      }
+      return { ...row, flagTasks };
+    });
+  }
+
+  bankFlagDefaultHome() {
+    try {
+      const file = this.app?.vault?.getAbstractFileByPath?.("bank.md");
+      const fm = file ? this.app?.metadataCache?.getFileCache?.(file)?.frontmatter : null;
+      return bankFlagDefaultHomeFromFrontmatter(fm);
+    } catch (_) {
+      return "cash";
+    }
+  }
+
+  bankFlagFallbackHomes() {
+    const out = [];
+    try {
+      const files = this.app?.vault?.getMarkdownFiles?.() || [];
+      for (const file of files) {
+        const path = bankFlagPath(file.path);
+        const fm = this.app?.metadataCache?.getFileCache?.(file)?.frontmatter || null;
+        if (!bankFlagIsValidHomePath(path, fm)) continue;
+        const typeStr = typeof fm?.type === "string" ? fm.type : JSON.stringify(fm?.type || "");
+        if (!/\b(?:area|project)\b/i.test(typeStr)) continue;
+        out.push({
+          path,
+          label: file.basename || bankFlagRouteFromPath(path),
+          kind: /\bproject\b/i.test(typeStr) ? "project" : "area",
+        });
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  bankFlagCachedReports() {
+    const list = [];
+    try {
+      if (this.bankMarkReports instanceof Map) {
+        for (const r of this.bankMarkReports.values()) {
+          if (r) list.push(r);
+        }
+      }
+      const flaggedKey = bankCacheKey(bankBuildArgs({ command: "list", flagged: true }));
+      const flaggedList = typeof this.bankLastGoodReport === "function" ? this.bankLastGoodReport(flaggedKey) : null;
+      if (flaggedList) list.push(flaggedList);
+    } catch (_) {}
+    return list;
+  }
+
+  bankFlagOpenModal(editor = null, view = null) {
+    if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
+    const activeView = view || (typeof schemaDoubleEqualsActiveView === "function"
+      ? schemaDoubleEqualsActiveView(this)
+      : (this.app?.workspace?.getActiveViewOfType?.(MarkdownView) || null));
+    const activeEditor = editor || this.bankActiveEditor(activeView);
+    const activePath = this.bankActiveFilePath(activeView);
+    if (activeEditor && typeof activeEditor.getValue === "function" && bankMonthFromPath(activePath) !== null) {
+      this.bankFlagSyncEditorBuffer(activePath, String(activeEditor.getValue()));
+    }
+
+    let rows = [];
+    let fromBasket = false;
+    if (this.bankFlagBasket.count() > 0) {
+      rows = this.bankFlagEnrichRows(this.bankFlagBasket.list());
+      fromBasket = true;
+    } else if (activeEditor && typeof activeEditor.getValue === "function" && bankMonthFromPath(activePath) !== null) {
+      const sel = bankFlagSelectionLines(activeEditor, String(activeEditor.getValue()), activePath);
+      if (sel.rows.length === 0) {
+        new Notice("Bank: put the cursor on a bank row first");
+        return false;
+      }
+      rows = this.bankFlagEnrichRows(sel.rows);
+    } else {
+      new Notice("Bank: mark a bank row or put the cursor on one first");
+      return false;
+    }
+
+    let originLocation = null;
+    if (activeEditor && activePath && typeof activeEditor.getCursor === "function") {
+      const cur = activeEditor.getCursor();
+      if (cur && Number.isInteger(cur.line)) {
+        originLocation = { path: activePath, line: cur.line, ch: Number.isInteger(cur.ch) ? cur.ch : 0 };
+      }
+    }
+
+    const defaultHome = this.bankFlagDefaultHome();
+    const hasKelly = Boolean(this.app?.vault?.getAbstractFileByPath?.("kelly.md"));
+    const areas = typeof this.areasReportState === "function" ? (this.areasReportState()?.report?.areas || []) : [];
+    const projects = typeof this.projectsReportState === "function" ? (this.projectsReportState()?.report?.projects || []) : [];
+    const fallbackHomes = this.bankFlagFallbackHomes();
+    const existingTasks = bankFlagCollectExistingTasks({
+      reports: this.bankFlagCachedReports(),
+      memoTasks: this.bankFlagMemoTasksList(),
+      selectedRows: rows,
+    });
+
+    try { this.bankFlagModal?.close?.(); } catch (_) {}
+    const modal = new BankFlagCardModal(this.app, {
+      plugin: this,
+      rows,
+      fromBasket,
+      defaultHome,
+      hasKelly,
+      recentHomes: this.bankFlagRecentHomes,
+      existingTasks,
+      areas,
+      projects,
+      fallbackHomes,
+      draft: this.bankFlagDraft,
+      originLocation,
+      onSubmit: (payload) => this.bankFlagCommit(payload),
+      onOpenTask: (task) => this.bankFlagOpenTaskLocation(task, originLocation),
+    });
+    this.bankFlagModal = modal;
+    modal.open();
+
+    // Refresh flagged task list & area/project catalogs asynchronously without blocking modal open.
+    if (typeof this.apiBankFetch === "function") {
+      void Promise.resolve(this.apiBankFetch({ command: "list", flagged: true, force: true }))
+        .then((res) => {
+          if (this.bankFlagModal !== modal || modal.closed) return;
+          const updated = bankFlagCollectExistingTasks({
+            flaggedListReport: res && res.report ? res.report : null,
+            reports: this.bankFlagCachedReports(),
+            memoTasks: this.bankFlagMemoTasksList(),
+            selectedRows: modal.rows,
+          });
+          modal.setExistingTasks(updated);
+        })
+        .catch(() => {});
+    }
+    if (typeof this.apiAreasReport === "function" && areas.length === 0) {
+      void Promise.resolve(this.apiAreasReport()).then((st) => {
+        if (this.bankFlagModal === modal && !modal.closed && st?.report?.areas) {
+          modal.areas = st.report.areas;
+        }
+      }).catch(() => {});
+    }
+    if (typeof this.apiProjectsReport === "function" && projects.length === 0) {
+      void Promise.resolve(this.apiProjectsReport()).then((st) => {
+        if (this.bankFlagModal === modal && !modal.closed && st?.report?.projects) {
+          modal.projects = st.report.projects;
+        }
+      }).catch(() => {});
+    }
+    return true;
+  }
+
+  async bankFlagOpenTaskLocation(task, originLocation = null, newLeaf = false) {
+    if (!task || !task.path) return false;
+    const targetPath = bankFlagPath(task.path);
+    const targetLine = Number.isInteger(task.line) && task.line > 0 ? task.line : 1;
+    let resolvedLine = targetLine;
+    if (task.id && resolvedLine === 1) {
+      try {
+        const file = this.app?.vault?.getAbstractFileByPath?.(targetPath);
+        const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+        const cachedLine = typeof taskLinkMarkCachedBlockLine === "function"
+          ? taskLinkMarkCachedBlockLine(cache, task.id)
+          : null;
+        if (Number.isInteger(cachedLine)) resolvedLine = cachedLine + 1;
+      } catch (_) {}
+    }
+    const opened = await this.bankOpenMonthPathAtLine(targetPath, resolvedLine, 0, { newLeaf });
+    if (opened && !newLeaf && originLocation && typeof this.bankCategoryRecordJump === "function") {
+      this.bankCategoryRecordJump(originLocation, {
+        path: targetPath,
+        line: Math.max(0, resolvedLine - 1),
+        ch: 0,
+      });
+    }
+    return opened;
+  }
+
+  async bankFlagReadBytes(filePath) {
+    const adapter = this.app?.vault?.adapter;
+    if (adapter && typeof adapter.readBinary === "function") {
+      const buf = await adapter.readBinary(filePath);
+      const bytes = Buffer.from(buf);
+      return { bytes, text: bytes.toString("utf8").replace(/^\uFEFF/, "") };
+    }
+    const file = this.app?.vault?.getAbstractFileByPath?.(filePath);
+    if (file && this.app?.vault && typeof this.app.vault.read === "function") {
+      const text = String(await this.app.vault.read(file));
+      return { bytes: Buffer.from(text, "utf8"), text };
+    }
+    return null;
+  }
+
+  async bankFlagFlushAndCapturePreimages(paths) {
+    const preimages = new Map();
+    const viewsByPath = new Map();
+    try {
+      const leaves = this.app?.workspace?.getLeavesOfType?.("markdown") || [];
+      for (const leaf of Array.isArray(leaves) ? leaves : []) {
+        const view = leaf && leaf.view;
+        const vPath = view && view.file ? bankFlagPath(view.file.path) : "";
+        if (vPath) {
+          const list = viewsByPath.get(vPath) || [];
+          list.push(view);
+          viewsByPath.set(vPath, list);
+        }
+      }
+    } catch (_) {}
+
+    for (const rawPath of paths) {
+      const filePath = bankFlagPath(rawPath);
+      if (!filePath || preimages.has(filePath)) continue;
+      const views = viewsByPath.get(filePath) || [];
+      for (const view of views) {
+        if (typeof view.save === "function") {
+          try {
+            await view.save();
+          } catch (_) {
+            return {
+              ok: false,
+              message: `Could not save ${filePath} before flagging — nothing was written.`,
+            };
+          }
+        }
+      }
+      const disk = await this.bankFlagReadBytes(filePath);
+      if (!disk) {
+        return {
+          ok: false,
+          message: `Could not read ${filePath} — nothing was written.`,
+        };
+      }
+      for (const view of views) {
+        const editorText = view.editor && typeof view.editor.getValue === "function"
+          ? view.editor.getValue()
+          : null;
+        if (typeof editorText === "string") {
+          const same = typeof snapshotServiceSameText === "function"
+            ? snapshotServiceSameText(disk.bytes, editorText)
+            : disk.text.replace(/\r\n?/g, "\n") === editorText.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+          if (!same) {
+            return {
+              ok: false,
+              message: `${filePath} has unsaved or divergent editor contents — save or reload first. Nothing was written.`,
+            };
+          }
+        }
+      }
+      const sha256 = bankFlagSha256Hex(disk.bytes);
+      preimages.set(filePath, { text: disk.text, bytes: disk.bytes, sha256 });
+    }
+    return { ok: true, preimages };
+  }
+
+  async bankFlagCommit(payload, options = {}) {
+    if (typeof Platform !== "undefined" && Platform && Platform.isMobile === true && options.ignoreMobile !== true) {
+      return { ok: false, code: "mobile-unsupported", message: "Bank flagging requires the desktop app." };
+    }
+    const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+    if (rows.length === 0) {
+      return { ok: false, code: "empty-selection", message: "Select at least one bank row." };
+    }
+
+    const destPath = payload.mode === "append" && payload.append
+      ? `${bankFlagRouteFromPath(String(payload.append).split("#^")[0])}.md`
+      : `${bankFlagRouteFromPath(payload.route || this.bankFlagDefaultHome())}.md`;
+    const touched = [destPath, ...rows.map((row) => bankFlagPath(row.path))];
+    const flushed = await this.bankFlagFlushAndCapturePreimages(touched);
+    if (!flushed.ok) return flushed;
+
+    const destImage = flushed.preimages.get(destPath);
+    const envelope = bankFlagBuildEnvelope({
+      mode: payload.mode,
+      rows,
+      title: payload.title,
+      note: payload.note,
+      route: payload.route,
+      append: payload.append,
+      expect: destImage && destImage.sha256 ? `sha256:${destImage.sha256}` : null,
+    });
+    const decoded = await this.bankSpawnBankCommand(
+      ["bank", "flag", "-i", "-", "-f", "json"],
+      bankFlagDecodeResponse,
+      BANK_FLAG_COMMAND_LABEL,
+      { ...(options.spawnOptions || {}), stdin: JSON.stringify(envelope) },
+    );
+    if (!decoded || decoded.ok !== true || !decoded.report) {
+      return {
+        ok: false,
+        code: (decoded && decoded.code) || "bob-error",
+        message: (decoded && decoded.message) || "Could not flag bank rows.",
+      };
+    }
+    const report = decoded.report;
+    const undoPlan = bankFlagBuildUndoPlan(report.write_images, flushed.preimages);
+
+    if (payload.fromBasket && this.bankFlagBasket) {
+      for (const row of rows) {
+        this.bankFlagBasket.removeByKey(bankFlagRowKey(row));
+      }
+    }
+    this.bankFlagDraft = null;
+    this.bankFlagStagingExpanded = false;
+    this.bankFlagRecordRecentHome(report.task.path);
+    this.refreshBankMarks();
+    this.refreshBankStagingBars();
+    if (typeof this.apiBankInvalidate === "function") {
+      try { this.apiBankInvalidate("flag"); } catch (_) {}
+    }
+
+    if (payload.jumpToTask === true) {
+      void this.bankFlagOpenTaskLocation(report.task, payload.originLocation, false);
+    }
+
+    const totalsText = bankFlagFormatTotals(rows, " · ");
+    const message = `⚑ Flagged ${rows.length} ${rows.length === 1 ? "row" : "rows"} (${totalsText}) → ${report.task.path}`;
+    this.bankFlagShowSuccessNotice(message, report.task, undoPlan, payload.originLocation);
+    return { ok: true, report, undoPlan };
+  }
+
+  bankFlagShowSuccessNotice(message, task, undoPlan, originLocation = null) {
+    const notice = new Notice(message, 15000);
+    try {
+      const container = notice && notice.noticeEl;
+      if (!container) return notice;
+      const makeBtn = (label, onClick) => {
+        const btn = typeof container.createEl === "function"
+          ? container.createEl("button", { cls: "bob-bank-flag-notice-btn", text: label })
+          : (() => {
+              const doc = container.ownerDocument || (typeof document !== "undefined" ? document : null);
+              const el = doc ? doc.createElement("button") : null;
+              if (el) {
+                el.className = "bob-bank-flag-notice-btn";
+                el.textContent = label;
+                container.appendChild?.(el);
+              }
+              return el;
+            })();
+        btn?.addEventListener?.("click", onClick);
+      };
+      if (task && task.path) {
+        makeBtn("Open task", () => {
+          void this.bankFlagOpenTaskLocation(task, originLocation, false);
+        });
+      }
+      if (undoPlan && undoPlan.ok) {
+        makeBtn("Undo", () => {
+          void this.bankFlagExecuteUndo(undoPlan, notice);
+        });
+      }
+    } catch (_) {}
+    return notice;
+  }
+
+  async bankFlagExecuteUndo(undoPlan, notice = null) {
+    if (!undoPlan || undoPlan.ok !== true || !Array.isArray(undoPlan.restores)) {
+      new Notice("Cannot undo bank flag — no preimages recorded.");
+      return false;
+    }
+    const vault = this.app && this.app.vault;
+    if (!vault) {
+      new Notice("Cannot undo bank flag — vault is unavailable.");
+      return false;
+    }
+
+    const openEditors = new Map();
+    try {
+      for (const leaf of this.app?.workspace?.getLeavesOfType?.("markdown") || []) {
+        const view = leaf && leaf.view;
+        const vPath = view && view.file ? bankFlagPath(view.file.path) : "";
+        if (vPath && view.editor) openEditors.set(vPath, view.editor);
+      }
+    } catch (_) {}
+
+    const verified = [];
+    for (const restore of undoPlan.restores) {
+      const disk = await this.bankFlagReadBytes(restore.path);
+      if (!disk) {
+        new Notice(`Cannot undo — ${restore.path} could not be read.`);
+        return false;
+      }
+      const currentHash = bankFlagSha256Hex(disk.bytes).toLowerCase();
+      if (currentHash !== String(restore.afterSha256 || "").toLowerCase()) {
+        new Notice(`Cannot undo — ${restore.path} changed after flagging.`);
+        return false;
+      }
+      const editor = openEditors.get(restore.path);
+      if (editor && typeof editor.getValue === "function") {
+        const editorText = editor.getValue();
+        const same = typeof snapshotServiceSameText === "function"
+          ? snapshotServiceSameText(disk.bytes, editorText)
+          : disk.text.replace(/\r\n?/g, "\n") === editorText.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+        if (!same) {
+          new Notice(`Cannot undo — ${restore.path} has unsaved edits.`);
+          return false;
+        }
+      }
+      const file = typeof vault.getAbstractFileByPath === "function"
+        ? vault.getAbstractFileByPath(restore.path)
+        : null;
+      verified.push({ ...restore, file, afterText: disk.text });
+    }
+
+    const applied = [];
+    try {
+      for (const entry of verified) {
+        if (entry.file && typeof vault.modify === "function") {
+          await vault.modify(entry.file, entry.beforeText);
+        } else if (vault.adapter && typeof vault.adapter.write === "function") {
+          await vault.adapter.write(entry.path, entry.beforeText);
+        } else {
+          throw new Error(`No writer for ${entry.path}`);
+        }
+        applied.push(entry);
+      }
+    } catch (error) {
+      for (const entry of applied.reverse()) {
+        try {
+          if (entry.file && typeof vault.modify === "function") {
+            await vault.modify(entry.file, entry.afterText);
+          } else if (vault.adapter && typeof vault.adapter.write === "function") {
+            await vault.adapter.write(entry.path, entry.afterText);
+          }
+        } catch (_) {}
+      }
+      new Notice(`Undo failed: ${(error && error.message) || error}`);
+      return false;
+    }
+
+    try { notice?.hide?.(); } catch (_) {}
+    if (typeof this.apiBankInvalidate === "function") {
+      try { this.apiBankInvalidate("flag-undo"); } catch (_) {}
+    }
+    this.refreshBankMarks();
+    new Notice(`Undid bank flag — restored ${verified.length} ${verified.length === 1 ? "file" : "files"}`);
+    return true;
+  }
+
+  bankFlagChipActivate(model, event) {
+    if (!model) return false;
+    const newLeaf = typeof bankSubscriptionModifierClick === "function"
+      ? bankSubscriptionModifierClick(event)
+      : Boolean(event && (event.metaKey || event.ctrlKey || event.shiftKey));
+    let originLocation = null;
+    try {
+      const activeView = this.app?.workspace?.getActiveViewOfType?.(MarkdownView) || null;
+      const activePath = this.bankActiveFilePath?.(activeView) || "";
+      const activeCur = activeView?.editor?.getCursor?.();
+      if (activePath && activeCur && Number.isInteger(activeCur.line)) {
+        originLocation = { path: activePath, line: activeCur.line, ch: Number.isInteger(activeCur.ch) ? activeCur.ch : 0 };
+      } else if (model.rowPath) {
+        originLocation = { path: model.rowPath, line: Number.isInteger(model.rowLine) ? Math.max(0, model.rowLine) : 0, ch: 0 };
+      }
+    } catch (_) {}
+    if (model.status === "missing") {
+      const target = `${bankFlagRouteFromPath(model.target)}.md`;
+      const exists = Boolean(this.app?.vault?.getAbstractFileByPath?.(target));
+      if (!exists) {
+        new Notice(`Flag task not found: ${model.target}#^${model.blockId}`);
+        return false;
+      }
+      return this.bankFlagOpenTaskLocation({ path: target, line: 1 }, originLocation, newLeaf);
+    }
+    const workspace = this.app && this.app.workspace;
+    if (workspace && typeof workspace.openLinkText === "function") {
+      const linktext = `${bankFlagRouteFromPath(model.path)}#^${model.blockId}`;
+      void workspace.openLinkText(linktext, model.rowPath || "", newLeaf ? "tab" : false);
+      if (!newLeaf && originLocation && typeof this.bankCategoryRecordJump === "function") {
+        let targetLine = 0;
+        try {
+          const targetFile = this.app?.vault?.getAbstractFileByPath?.(model.path);
+          const cache = targetFile ? this.app?.metadataCache?.getFileCache?.(targetFile) : null;
+          const cachedLine = typeof taskLinkMarkCachedBlockLine === "function"
+            ? taskLinkMarkCachedBlockLine(cache, model.blockId)
+            : null;
+          if (Number.isInteger(cachedLine)) targetLine = cachedLine;
+        } catch (_) {}
+        this.bankCategoryRecordJump(originLocation, { path: model.path, line: Math.max(0, targetLine), ch: 0 });
+      }
+      return true;
+    }
+    return this.bankFlagOpenTaskLocation({ path: model.path, id: model.blockId }, originLocation, newLeaf);
+  }
+
+  bankFlagRemoveAllStagingBars() {
+    try {
+      const leaves = this.app?.workspace?.getLeavesOfType?.("markdown") || [];
+      for (const leaf of Array.isArray(leaves) ? leaves : []) {
+        const container = leaf?.view?.containerEl;
+        for (const bar of Array.from(container?.querySelectorAll?.(".bob-bank-staging-bar") || [])) {
+          bar.parentNode?.removeChild?.(bar);
+        }
+      }
+    } catch (_) {}
+  }
+
+  refreshBankStagingBars() {
+    try {
+      const workspace = this.app && this.app.workspace;
+      const leaves = workspace && typeof workspace.getLeavesOfType === "function"
+        ? workspace.getLeavesOfType("markdown") || []
+        : [];
+      const model = this.bankFlagBasket ? this.bankFlagBasket.summary() : null;
+      for (const leaf of Array.isArray(leaves) ? leaves : []) {
+        const view = leaf && leaf.view;
+        const container = view && view.containerEl;
+        if (!container) continue;
+        const path = view.file && view.file.path ? view.file.path : "";
+        const isBankLeaf = bankMonthFromPath(path) !== null || bankIsHubPath(path);
+        const host = container.querySelector?.(".view-content") || container;
+        const existing = container.querySelector?.(".bob-bank-staging-bar") || null;
+        if (!model || !isBankLeaf) {
+          existing?.parentNode?.removeChild?.(existing);
+          continue;
+        }
+        const doc = container.ownerDocument || (typeof document !== "undefined" ? document : null);
+        if (!doc || typeof doc.createElement !== "function") continue;
+        const bar = existing || bankFlagEl(doc, "aside", "bob-bank-staging-bar", null, {
+          role: "region",
+          "aria-label": "Marked bank rows",
+        });
+        if (!bar) continue;
+        if (!existing) host.appendChild?.(bar);
+        this.paintBankStagingBar(bar, doc, model);
+      }
+    } catch (_) {}
+  }
+
+  paintBankStagingBar(bar, doc, model) {
+    try {
+      if (typeof bar.empty === "function") bar.empty();
+      else if (typeof bar.replaceChildren === "function") bar.replaceChildren();
+      else bar.textContent = "";
+
+      if (this.bankFlagStagingExpanded) {
+        const preview = bankFlagAppend(bar, "div", "bob-bank-staging-preview");
+        for (const row of model.rows) {
+          const item = bankFlagAppend(preview, "div", "bob-bank-staging-preview-row");
+          bankFlagAppend(item, "span", "bob-bank-staging-preview-ord", `${row.ordinal}/${row.total}`);
+          bankFlagAppend(item, "span", "bob-bank-staging-preview-amt", bankFlagDisplayAmount(row.cents));
+          bankFlagAppend(item, "span", "bob-bank-staging-preview-payee", row.payee || "");
+          const rm = bankFlagAppend(item, "button", "bob-bank-staging-preview-rm", "×", {
+            type: "button",
+            tabindex: "-1",
+            "aria-label": `Unmark ${row.payee || "row"}`,
+          });
+          rm?.addEventListener?.("click", (event) => {
+            event?.preventDefault?.();
+            event?.stopPropagation?.();
+            this.bankFlagBasket?.removeByKey(bankFlagRowKey(row));
+            this.refreshBankMarks();
+            this.refreshBankStagingBars();
+          });
+        }
+      }
+
+      const main = bankFlagAppend(bar, "div", "bob-bank-staging-main");
+      const toggleBtn = bankFlagAppend(main, "button", "bob-bank-staging-summary", model.summaryText, {
+        type: "button",
+        tabindex: "-1",
+        "aria-expanded": this.bankFlagStagingExpanded ? "true" : "false",
+      });
+      toggleBtn?.addEventListener?.("click", (event) => {
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        this.bankFlagStagingExpanded = !this.bankFlagStagingExpanded;
+        this.refreshBankStagingBars();
+      });
+
+      const flagBtn = bankFlagAppend(main, "button", "bob-bank-staging-flag", "Alt+F Flag", {
+        type: "button",
+        tabindex: "-1",
+      });
+      flagBtn?.addEventListener?.("click", (event) => {
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        void this.bankFlagOpenModal();
+      });
+
+      const clearBtn = bankFlagAppend(main, "button", "bob-bank-staging-clear", "×", {
+        type: "button",
+        tabindex: "-1",
+        "aria-label": "Clear marked bank rows",
+      });
+      clearBtn?.addEventListener?.("click", (event) => {
+        event?.preventDefault?.();
+        event?.stopPropagation?.();
+        this.bankFlagClearMarks();
+      });
+    } catch (_) {}
+  }
 }
 // ---- src/241p-plugin-bank-marks.js ----
 // Live Preview bank-row marks, math-dollar protection, the session
@@ -113556,6 +116483,8 @@ let BankIdWidget = null;
 let BankHeadingWidget = null;
 let BankDollarWidget = null;
 let BankSubscriptionChipWidget = null;
+let BankFlagChipWidget = null;
+let BankStagedPillWidget = null;
 let BankNoteWidget = null;
 if (WidgetType && typeof WidgetType === "function") {
   BankAmountWidget = class extends WidgetType {
@@ -113574,18 +116503,20 @@ if (WidgetType && typeof WidgetType === "function") {
     ignoreEvent() { return false; }
   };
   BankChipWidget = class extends WidgetType {
-    constructor(kind, text) {
+    constructor(kind, text, tooltip = "") {
       super();
       this.kind = kind;
       this.text = text;
-      this.key = `${kind}:${text}`;
+      this.tooltip = typeof tooltip === "string" ? tooltip : "";
+      this.key = `${kind}:${text}:${this.tooltip}`;
     }
     eq(other) {
       return Boolean(other) && other instanceof BankChipWidget && other.key === this.key;
     }
     toDOM() {
-      return buildBankChipElement(typeof document !== "undefined" ? document : null, this.kind, this.text)
-        || (typeof document !== "undefined" && document ? document.createElement("span") : null);
+      return buildBankChipElement(typeof document !== "undefined" ? document : null, this.kind, this.text, {
+        title: this.tooltip || undefined,
+      }) || (typeof document !== "undefined" && document ? document.createElement("span") : null);
     }
     ignoreEvent() { return true; }
   };
@@ -113652,6 +116583,44 @@ if (WidgetType && typeof WidgetType === "function") {
         this.model,
       ) || (typeof document !== "undefined" && document ? document.createElement("span") : null);
       return bankSubscriptionBindChip(el, this.model, this.plugin) || el;
+    }
+    ignoreEvent() { return true; }
+  };
+  BankFlagChipWidget = class extends WidgetType {
+    constructor(model, plugin) {
+      super();
+      this.model = model;
+      this.plugin = plugin;
+      this.key = bankFlagChipKey(model);
+    }
+    eq(other) {
+      return Boolean(other) && other instanceof BankFlagChipWidget && other.key === this.key;
+    }
+    toDOM() {
+      const el = buildBankFlagChipElement(
+        typeof document !== "undefined" ? document : null,
+        this.model,
+      ) || (typeof document !== "undefined" && document ? document.createElement("span") : null);
+      return bankFlagBindChip(el, this.model, this.plugin) || el;
+    }
+    ignoreEvent() { return true; }
+  };
+  BankStagedPillWidget = class extends WidgetType {
+    constructor(entry) {
+      super();
+      this.ordinal = Number(entry && entry.ordinal) || 1;
+      this.total = Number(entry && entry.total) || 1;
+      this.label = this.total > 1 ? `⚑ ${this.ordinal}/${this.total}` : "⚑ staged";
+    }
+    eq(other) {
+      return Boolean(other) && other instanceof BankStagedPillWidget && other.label === this.label;
+    }
+    toDOM() {
+      const doc = typeof document !== "undefined" ? document : null;
+      return bankMarkEl(doc, "span", {
+        class: "bob-bank-mark-chip bob-bank-mark-staged-pill",
+        title: "Staged for flagging — press Alt+F to flag",
+      }, this.label) || (doc ? doc.createElement("span") : null);
     }
     ignoreEvent() { return true; }
   };
@@ -113862,6 +116831,12 @@ class BobLedgerToolsBankMarksMixin {
       const decorate = this.bankMarksEnabled();
       const catalogs = this.bankMarkCatalogs();
       const report = this.bankMarkReportForMonth(month.key);
+      if (typeof this.bankFlagSyncEditorBuffer === "function") {
+        this.bankFlagSyncEditorBuffer(
+          path,
+          typeof doc.sliceString === "function" ? doc.sliceString(0) : String(doc),
+        );
+      }
       const adds = [];
       const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const inCode = (pos) => {
@@ -113885,6 +116860,10 @@ class BobLedgerToolsBankMarksMixin {
           }
         };
         const cursor = bankLineHasCursor(line.from, line.to, selection);
+        const staged = typeof this.bankFlagEntryForRow === "function"
+          ? this.bankFlagEntryForRow(row, path)
+          : null;
+        let lineStyled = false;
         if (decorate && !cursor && BankAmountWidget) {
           const model = bankRowPresentation(row, catalogs);
           if (model) {
@@ -113911,8 +116890,19 @@ class BobLedgerToolsBankMarksMixin {
               pushRowReplace(
                 line.from + row.flagSpan.start,
                 line.from + row.flagSpan.end,
-                Decoration.replace({ widget: new BankChipWidget("flag", "⚑") }),
+                Decoration.replace({ widget: new BankChipWidget("flag", "⚑", BANK_BARE_FLAG_TOOLTIP) }),
               );
+            }
+            if (BankFlagChipWidget) {
+              for (const flagChip of this.bankMarkFlagChips(row, catalogs, report)) {
+                if (flagChip && flagChip.span && Number.isInteger(flagChip.span.start) && Number.isInteger(flagChip.span.end)) {
+                  pushRowReplace(
+                    line.from + flagChip.span.start,
+                    line.from + flagChip.span.end,
+                    Decoration.replace({ widget: new BankFlagChipWidget(flagChip, this) }),
+                  );
+                }
+              }
             }
             if (row.bankIdSpan && BankIdWidget) {
               pushRowReplace(
@@ -113952,14 +116942,32 @@ class BobLedgerToolsBankMarksMixin {
             }
             if (Decoration.line) {
               const hue = typeof this.bankCardRootHue === "function" ? this.bankCardRootHue(path) : "magenta";
-              const classes = row.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting";
+              const classes = [
+                row.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting",
+                staged ? "bob-bank-mark-staged" : "",
+              ].filter(Boolean).join(" ");
               adds.push({
                 from: line.from,
                 to: line.from,
                 spec: Decoration.line({ class: classes, attributes: { "data-root-hue": hue } }),
               });
+              lineStyled = true;
             }
           }
+        }
+        if (staged && !lineStyled && Decoration.line) {
+          adds.push({
+            from: line.from,
+            to: line.from,
+            spec: Decoration.line({ class: "bob-bank-mark-staged" }),
+          });
+        }
+        if (staged && !cursor && BankStagedPillWidget) {
+          adds.push({
+            from: line.to,
+            to: line.to,
+            spec: Decoration.widget({ widget: new BankStagedPillWidget(staged), side: 1 }),
+          });
         }
         if (BankDollarWidget) {
           for (const offset of row.dollars) {
@@ -114016,6 +117024,20 @@ class BobLedgerToolsBankMarksMixin {
         }));
         this.registerEvent(workspace.on("file-open", () => {
           this.bankMarkWatchActiveMonth();
+        }));
+        this.registerEvent(workspace.on("obsidian-tasks-plugin:cache-update", () => {
+          if (this.bankMarkFlagTargets instanceof Set && this.bankMarkFlagTargets.size > 0) {
+            this.refreshBankMarks();
+          }
+        }));
+      }
+      const metadataCache = this.app && this.app.metadataCache;
+      if (metadataCache && typeof metadataCache.on === "function" && typeof this.registerEvent === "function") {
+        this.registerEvent(metadataCache.on("changed", (file) => {
+          const changedPath = typeof bankNormalizePath === "function" ? bankNormalizePath(file) : "";
+          if (changedPath && this.bankMarkFlagTargets instanceof Set && this.bankMarkFlagTargets.has(changedPath)) {
+            this.refreshBankMarks();
+          }
         }));
       }
       // Bank config checks ride the shared minute ticker: without a
@@ -114120,10 +117142,35 @@ class BobLedgerToolsBankMarksMixin {
       this.bankMarksSessionEnabled = !this.bankMarksEnabled();
       this.applyMarkGateClass("bob-bank-marks", this.bankMarksEnabled());
       this.refreshBankMarks();
+      if (typeof this.runTaskLinkMarksRefresh === "function") {
+        this.runTaskLinkMarksRefresh(false);
+      }
       try { new Notice(this.bankMarksEnabled() ? "Bank marks on" : "Bank marks off"); } catch (error) {}
       return this.bankMarksEnabled();
     } catch (error) {
       return Boolean(this.bankMarksEnabled());
+    }
+  }
+
+  bankMarkFlagChips(token, catalogs, report) {
+    try {
+      const jsonRow = bankJsonRowForToken(token, report) || bankJsonRowForToken(token, catalogs);
+      const chips = bankFlagChipModelsForRow(
+        token,
+        jsonRow,
+        typeof this.bankFlagResolveLink === "function"
+          ? (link, src) => this.bankFlagResolveLink(link, src)
+          : null,
+      );
+      if (chips.length > 0) {
+        if (!(this.bankMarkFlagTargets instanceof Set)) this.bankMarkFlagTargets = new Set();
+        for (const chip of chips) {
+          if (chip && chip.path) this.bankMarkFlagTargets.add(chip.path);
+        }
+      }
+      return chips;
+    } catch (error) {
+      return [];
     }
   }
 
@@ -114282,6 +117329,7 @@ class BobLedgerToolsBankMarksMixin {
       this.bankMarkMonthUnsubscribe = null;
       this.bankMarkReport = null;
       if (this.bankMarkReports instanceof Map) this.bankMarkReports.clear();
+      if (this.bankMarkFlagTargets instanceof Set) this.bankMarkFlagTargets.clear();
       const docs = typeof this.markGateDocuments === "function" ? this.markGateDocuments() : [];
       for (const doc of Array.isArray(docs) ? docs : []) {
         try {
@@ -114442,11 +117490,16 @@ class BobLedgerToolsBankMarksReadingMixin {
         if (!token) continue;
         const model = bankRowPresentation(token, catalogs);
         if (!model) continue;
+        const staged = typeof this.bankFlagEntryForRow === "function"
+          ? this.bankFlagEntryForRow(token, token.path)
+          : null;
         if (rowEl.classList && typeof rowEl.classList.add === "function") {
           rowEl.classList.add(token.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting");
+          if (staged) rowEl.classList.add("bob-bank-mark-staged");
         } else if (typeof rowEl.setAttribute === "function") {
           const prev = rowEl.getAttribute("class") || "";
-          rowEl.setAttribute("class", `${prev} ${token.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting"}`.trim());
+          const extra = staged ? " bob-bank-mark-staged" : "";
+          rowEl.setAttribute("class", `${prev} ${token.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting"}${extra}`.trim());
         }
         this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.amount, (doc) => buildBankAmountElement(doc, model));
         if (token.category && token.category.span) {
@@ -114456,7 +117509,15 @@ class BobLedgerToolsBankMarksReadingMixin {
           this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.account.span, (doc) => buildBankChipElement(doc, "acct", model.accountLabel));
         }
         if (token.flagSpan) {
-          this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.flagSpan, (doc) => buildBankChipElement(doc, "flag", "⚑"));
+          this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.flagSpan, (doc) =>
+            buildBankChipElement(doc, "flag", "⚑", { title: BANK_BARE_FLAG_TOOLTIP }));
+        }
+        if (typeof this.bankMarkFlagChips === "function") {
+          for (const flagChip of this.bankMarkFlagChips(token, catalogs, report)) {
+            if (!bankFlagWrapReadingAnchor(rowEl, flagChip, this)) {
+              bankFlagAppendReadingChip(rowEl, flagChip, this);
+            }
+          }
         }
         if (token.bankIdSpan) {
           this.bankMarkWrapReadingSpan(rowEl, token.lineText, token.bankIdSpan, (doc) => buildBankIdElement(doc));
@@ -252829,6 +255890,9 @@ class BobLedgerToolsTaskLinkMarksMixin {
           }
           for (const span of spans) {
             try {
+              if (this.taskLinkMarkShouldSkipBankFlag(filePath, span, text)) {
+                continue;
+              }
               const entry = entryFor(span);
               if (!entry) {
                 continue;
@@ -252870,6 +255934,23 @@ class BobLedgerToolsTaskLinkMarksMixin {
       } catch (inner) {
         return null;
       }
+    }
+  }
+
+  taskLinkMarkShouldSkipBankFlag(sourcePath, span, lineText) {
+    try {
+      if (typeof this.bankMarksEnabled !== "function" || this.bankMarksEnabled() !== true) {
+        return false;
+      }
+      if (typeof bankMonthFromPath !== "function" || bankMonthFromPath(sourcePath) === null) {
+        return false;
+      }
+      if (!span || span.kind !== "wiki" || typeof span.alias !== "string" || span.alias.trim() !== "⚑") {
+        return false;
+      }
+      return typeof bankTokenizeLine === "function" && bankTokenizeLine(lineText) !== null;
+    } catch (error) {
+      return false;
     }
   }
 
@@ -253682,9 +256763,45 @@ class BobLedgerToolsTaskLinkMarksReadingMixin {
     }
   }
 
+  taskLinkMarkReadingIsBankFlagLink(anchor, sourcePath) {
+    try {
+      if (typeof this.bankMarksEnabled !== "function" || this.bankMarksEnabled() !== true) {
+        return false;
+      }
+      if (typeof bankMonthFromPath !== "function" || bankMonthFromPath(sourcePath) === null) {
+        return false;
+      }
+      if (String((anchor && anchor.textContent) || "").trim() !== "⚑") {
+        return false;
+      }
+      const li = this.taskLinkMarkReadingClosestListItem(anchor);
+      if (!li) return false;
+      if (
+        this.taskLinkMarkReadingHasClass(li, "bob-bank-mark-waiting") ||
+        this.taskLinkMarkReadingHasClass(li, "bob-bank-mark-acked") ||
+        Boolean(typeof li.querySelector === "function" && li.querySelector(".bob-bank-mark-amount"))
+      ) {
+        return true;
+      }
+      const ownText = typeof dependencyReadingOwnText === "function"
+        ? dependencyReadingOwnText(li)
+        : String(li.textContent || "");
+      const body = String(ownText || "")
+        .replace(/^\s*(?:[-*+]\s*)?(?:\[[^\]\n]\]\s*)?/u, "");
+      if (typeof bankParseAmountLead === "function") {
+        const lead = bankParseAmountLead(body);
+        return Boolean(lead && (lead.kind === "amount" || lead.kind === "stub" || lead.kind === "unparsed"));
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
   taskLinkMarkReadingIsExcluded(anchor, sourcePath) {
     try {
       if (this.taskLinkMarkReadingIsLedgerRow(anchor, sourcePath)) return true;
+      if (this.taskLinkMarkReadingIsBankFlagLink(anchor, sourcePath)) return true;
       let current = anchor || null;
       let guard = 0;
       while (current && guard < 100) {
@@ -289492,6 +292609,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsBankPeriodHostsMixin,
   BobLedgerToolsBankMarksMixin,
   BobLedgerToolsBankMarksReadingMixin,
+  BobLedgerToolsBankFlagMixin,
   BobLedgerToolsBankSetupMixin,
   BobLedgerToolsBankSetupFootMixin,
   BobLedgerToolsBankSetupTitleMixin,
@@ -294165,6 +297283,66 @@ try {
       bankWalkerFooterCachedList,
       bankWalkerFooterListCacheKey,
       walkerFooterPushBankAttention,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/361a-exports-bank-flag.js ----
+// Test exports for bank-row flagging: session basket, smart title &
+// subtotal formatting, CLI envelope/decoder, guarded undo, BankFlagCardModal,
+// and live flag chips.
+try {
+  if (
+    typeof module !== "undefined" &&
+    module.exports &&
+    typeof module.exports === "function"
+  ) {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      BANK_BARE_FLAG_TOOLTIP,
+      BANK_FLAG_TITLE_CHIP_CHARS,
+      bankParseFlagLink,
+      bankSubscriptionInsertOffset,
+      bankFlagNormalizeHexId,
+      bankFlagRowKey,
+      bankFlagShortDate,
+      bankFlagSafeComponent,
+      bankFlagDisplayAmount,
+      bankFlagFormatTotals,
+      bankFlagSmartTitle,
+      bankFlagValidateSingleLineProse,
+      bankFlagEntryFromToken,
+      bankFlagStagingPillModel,
+      BankFlagBasket,
+      bankFlagSelectionLines,
+      bankFlagCountedRows,
+      bankFlagBuildEnvelope,
+      bankFlagDecodeResponse,
+      bankFlagSha256Hex,
+      bankFlagBuildUndoPlan,
+      bankFlagDefaultHomeFromFrontmatter,
+      bankFlagDestinationPills,
+      bankFlagDestinationCandidates,
+      bankFlagIsValidHomePath,
+      bankFlagCleanTaskTitle,
+      bankFlagTruncateTitle,
+      bankFlagResolveLinkFallback,
+      bankFlagChipModelForLink,
+      bankFlagChipModelsForRow,
+      bankFlagChipKey,
+      bankFlagChipClass,
+      buildBankFlagChipElement,
+      bankFlagBindChip,
+      bankFlagFindReadingAnchor,
+      bankFlagWrapReadingAnchor,
+      bankFlagAppendReadingChip,
+      bankFlagRowOverlapWarnings,
+      bankFlagCollectExistingTasks,
+      bankFlagPendingVimRepeat,
+      bankFlagResetVimInputState,
+      BankFlagCardModal,
+      BankFlagChipWidget,
+      BankStagedPillWidget,
     });
   }
 } catch (error) {

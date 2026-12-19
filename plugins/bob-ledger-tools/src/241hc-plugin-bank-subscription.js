@@ -161,6 +161,10 @@ function bankSubscriptionInsertOffset(token, lineLength) {
   if (token.flagSpan && Number.isInteger(token.flagSpan.start)) {
     candidates.push(token.flagSpan.start);
   }
+  if (Array.isArray(token.flagLinks) && token.flagLinks[0] && token.flagLinks[0].span &&
+      Number.isInteger(token.flagLinks[0].span.start)) {
+    candidates.push(token.flagLinks[0].span.start);
+  }
   if (token.noteMarkerSpan && Number.isInteger(token.noteMarkerSpan.start)) {
     candidates.push(token.noteMarkerSpan.start);
   }

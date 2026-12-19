@@ -81,6 +81,48 @@ function bankParseInlineField(text) {
   };
 }
 
+const BANK_BARE_FLAG_TOOLTIP = "Manual flag — press Alt+F to create a follow-up task";
+
+function bankParseFlagLink(spanOrRaw) {
+  const isSpan = spanOrRaw && typeof spanOrRaw === "object" && typeof spanOrRaw.text === "string";
+  const raw = isSpan ? spanOrRaw.text : String(spanOrRaw || "");
+  if (!raw.startsWith("[[") || !raw.endsWith("]]")) {
+    return null;
+  }
+  const inner = raw.slice(2, -2);
+  const pipe = inner.indexOf("|");
+  if (pipe < 0) {
+    return null;
+  }
+  const beforeAlias = inner.slice(0, pipe);
+  const alias = inner.slice(pipe + 1);
+  if (alias.trim() !== "⚑") {
+    return null;
+  }
+  const hash = beforeAlias.indexOf("#");
+  if (hash < 0) {
+    return null;
+  }
+  const target = beforeAlias.slice(0, hash).trim();
+  const afterHash = beforeAlias.slice(hash + 1);
+  if (!afterHash.startsWith("^")) {
+    return null;
+  }
+  const blockId = afterHash.slice(1).trim();
+  if (!target || !blockId) {
+    return null;
+  }
+  if (/[\s\[\]]/.test(target) || /[\s|\[\]#^]/.test(blockId)) {
+    return null;
+  }
+  return {
+    raw,
+    target,
+    blockId,
+    span: isSpan ? spanOrRaw : null,
+  };
+}
+
 function bankParseRowTail(tail, base) {
   const raw = String(tail || "");
   const origin = Number.isInteger(base) ? base : 0;
@@ -88,6 +130,7 @@ function bankParseRowTail(tail, base) {
   let account = null;
   const extraFields = [];
   const links = [];
+  const flagLinks = [];
   let flagged = false;
   let flagSpan = null;
   let noteStart = null;
@@ -97,7 +140,12 @@ function bankParseRowTail(tail, base) {
       const close = raw.indexOf("]]", index + 2);
       if (close >= 0) {
         const end = close + 2;
-        links.push(bankSpan(origin + index, origin + end, raw.slice(index, end)));
+        const linkSpan = bankSpan(origin + index, origin + end, raw.slice(index, end));
+        links.push(linkSpan);
+        const flagLink = bankParseFlagLink(linkSpan);
+        if (flagLink) {
+          flagLinks.push(flagLink);
+        }
         index = end;
         continue;
       }
@@ -168,8 +216,11 @@ function bankParseRowTail(tail, base) {
     account,
     extraFields,
     links,
+    flagLinks,
     flagged,
+    bareFlagged: flagged,
     flagSpan,
+    bareFlagSpan: flagSpan,
     note: noteText,
     noteSpan: first ? first.span : null,
     noteMarkerSpan: first ? first.marker : null,
@@ -388,8 +439,11 @@ function bankTokenizeLine(line) {
     account: tail.account,
     extraFields: tail.extraFields,
     links: tail.links,
+    flagLinks: tail.flagLinks,
     flagged: tail.flagged,
+    bareFlagged: tail.bareFlagged,
     flagSpan: tail.flagSpan,
+    bareFlagSpan: tail.bareFlagSpan,
     note: tail.note,
     noteSpan: tail.noteSpan,
     noteMarkerSpan: tail.noteMarkerSpan || null,
@@ -658,8 +712,15 @@ function buildBankAmountElement(doc, model) {
   return amount;
 }
 
-function buildBankChipElement(doc, kind, text) {
-  return bankMarkEl(doc, "span", { class: `bob-bank-mark-chip bob-bank-mark-${kind}` }, text);
+function buildBankChipElement(doc, kind, text, options = {}) {
+  const attrs = { class: `bob-bank-mark-chip bob-bank-mark-${kind}` };
+  if (options && typeof options.title === "string" && options.title) {
+    attrs.title = options.title;
+  }
+  if (options && typeof options.ariaLabel === "string" && options.ariaLabel) {
+    attrs["aria-label"] = options.ariaLabel;
+  }
+  return bankMarkEl(doc, "span", attrs, text);
 }
 
 function buildBankIdElement(doc) {
@@ -867,7 +928,7 @@ function bankRestoreMarkHosts(root) {
       parent.removeChild(host);
     } catch (error) {}
   }
-  for (const extra of Array.from(root.querySelectorAll(".bob-bank-mark-sub.is-appended"))) {
+  for (const extra of Array.from(root.querySelectorAll(".bob-bank-mark-sub.is-appended, .bob-bank-mark-flag-chip.is-appended"))) {
     try {
       if (extra.parentNode) {
         extra.parentNode.removeChild(extra);
@@ -882,11 +943,12 @@ function bankRestoreMarkHosts(root) {
     } catch (error) {}
   }
   try {
-    for (const marked of Array.from(root.querySelectorAll(".bob-bank-mark-waiting, .bob-bank-mark-acked"))) {
+    for (const marked of Array.from(root.querySelectorAll(".bob-bank-mark-waiting, .bob-bank-mark-acked, .bob-bank-mark-staged"))) {
       try {
         if (marked.classList && typeof marked.classList.remove === "function") {
           marked.classList.remove("bob-bank-mark-waiting");
           marked.classList.remove("bob-bank-mark-acked");
+          marked.classList.remove("bob-bank-mark-staged");
         }
       } catch (error) {}
     }

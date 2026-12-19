@@ -52,6 +52,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsBankPeriodHostsMixin,
   BobLedgerToolsBankMarksMixin,
   BobLedgerToolsBankMarksReadingMixin,
+  BobLedgerToolsBankFlagMixin,
   BobLedgerToolsBankSetupMixin,
   BobLedgerToolsBankSetupFootMixin,
   BobLedgerToolsBankSetupTitleMixin,

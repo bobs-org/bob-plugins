@@ -32,6 +32,9 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- | --- |
 | Align outline | `align-outline` | — |
 | Bank: acknowledge this day | `bank-ack-day` | — |
+| Bank: clear marked rows | `bank-clear-marked-rows` | — |
+| Bank: flag rows | `bank-flag-rows` | — |
+| Bank: mark row for flagging | `bank-mark-row-for-flagging` | — |
 | Bank: note this row | `bank-note-row` | — |
 | Bank: open today | `bank-open-today` | — |
 | Bank: set category | `bank-set-category` | — |

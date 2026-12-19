@@ -462,6 +462,7 @@ class BobLedgerToolsBankActionsMixin {
       execFile: injected.execFile,
       resolved: injected.resolved,
       tried: injected.tried,
+      stdin: injected.stdin,
       commandLabel: label,
       resolveBobPath: () =>
         typeof this.apiStatsBobPath === "function"

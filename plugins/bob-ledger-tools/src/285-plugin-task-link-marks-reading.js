@@ -408,9 +408,45 @@ class BobLedgerToolsTaskLinkMarksReadingMixin {
     }
   }
 
+  taskLinkMarkReadingIsBankFlagLink(anchor, sourcePath) {
+    try {
+      if (typeof this.bankMarksEnabled !== "function" || this.bankMarksEnabled() !== true) {
+        return false;
+      }
+      if (typeof bankMonthFromPath !== "function" || bankMonthFromPath(sourcePath) === null) {
+        return false;
+      }
+      if (String((anchor && anchor.textContent) || "").trim() !== "⚑") {
+        return false;
+      }
+      const li = this.taskLinkMarkReadingClosestListItem(anchor);
+      if (!li) return false;
+      if (
+        this.taskLinkMarkReadingHasClass(li, "bob-bank-mark-waiting") ||
+        this.taskLinkMarkReadingHasClass(li, "bob-bank-mark-acked") ||
+        Boolean(typeof li.querySelector === "function" && li.querySelector(".bob-bank-mark-amount"))
+      ) {
+        return true;
+      }
+      const ownText = typeof dependencyReadingOwnText === "function"
+        ? dependencyReadingOwnText(li)
+        : String(li.textContent || "");
+      const body = String(ownText || "")
+        .replace(/^\s*(?:[-*+]\s*)?(?:\[[^\]\n]\]\s*)?/u, "");
+      if (typeof bankParseAmountLead === "function") {
+        const lead = bankParseAmountLead(body);
+        return Boolean(lead && (lead.kind === "amount" || lead.kind === "stub" || lead.kind === "unparsed"));
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
   taskLinkMarkReadingIsExcluded(anchor, sourcePath) {
     try {
       if (this.taskLinkMarkReadingIsLedgerRow(anchor, sourcePath)) return true;
+      if (this.taskLinkMarkReadingIsBankFlagLink(anchor, sourcePath)) return true;
       let current = anchor || null;
       let guard = 0;
       while (current && guard < 100) {

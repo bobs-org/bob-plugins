@@ -168,7 +168,12 @@ class BobLedgerToolsBankDataMixin {
       return fetches;
     }
     if (opts.list === true || opts.command === "list") {
-      fetches.push({ command: "list", all: opts.all === true, month: opts.month });
+      fetches.push({
+        command: "list",
+        all: opts.all === true,
+        flagged: opts.flagged === true,
+        month: opts.month,
+      });
     }
     if (
       opts.command === "report" || opts.report === true ||
@@ -510,18 +515,24 @@ class BobLedgerToolsBankDataMixin {
   }
 
   bankHandleFileEvent(file, oldPath) {
+    const path = bankNormalizePath(file);
+    const prev = oldPath ? bankNormalizePath(oldPath) : "";
     const current = bankRelevantPath(file);
     const previous = oldPath ? bankRelevantPath(oldPath) : false;
-    if (!current && !previous) {
+    const targets = this.bankMarkFlagTargets instanceof Set ? this.bankMarkFlagTargets : null;
+    const hitsFlagTarget = Boolean(targets && ((path && targets.has(path)) || (prev && targets.has(prev))));
+    if (!current && !previous && !hitsFlagTarget) {
       return;
     }
     const own = this.bankConfigUpdateOwnPaths instanceof Set ? this.bankConfigUpdateOwnPaths : null;
     if (own) {
-      const path = bankNormalizePath(file);
-      const prev = oldPath ? bankNormalizePath(oldPath) : "";
       if ((path && own.has(path)) || (prev && own.has(prev))) {
         return;
       }
+    }
+    if (hitsFlagTarget && !current && !previous) {
+      this.apiBankInvalidate("flag-target");
+      return;
     }
     this.apiBankInvalidate("vault");
   }

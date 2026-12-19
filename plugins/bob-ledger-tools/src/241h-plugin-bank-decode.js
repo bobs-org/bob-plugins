@@ -68,10 +68,24 @@ function bankNormalizeNavigation(value) {
   if (!bankJsonObject(value) || !Array.isArray(value.months)) return { ok: false };
   const waiting = bankNormalizeNavigationLocation(value.waiting);
   const first = bankNormalizeNavigationLocation(value.first);
-  if (!waiting.ok || !first.ok || value.months.some((month) => bankString(month) === null)) return { ok: false };
+  const hasFlagged = Object.prototype.hasOwnProperty.call(value, "flagged");
+  const flagged = hasFlagged
+    ? bankNormalizeNavigationLocation(value.flagged)
+    : { ok: true, value: null };
+  if (!waiting.ok || !first.ok || !flagged.ok || value.months.some((month) => bankString(month) === null)) {
+    return { ok: false };
+  }
+  const out = {
+    waiting: waiting.value,
+    first: first.value,
+    months: value.months.slice(),
+  };
+  if (hasFlagged) {
+    out.flagged = flagged.value;
+  }
   return {
     ok: true,
-    value: { waiting: waiting.value, first: first.value, months: value.months.slice() },
+    value: out,
   };
 }
 
@@ -136,6 +150,9 @@ function bankBuildArgs(options = {}) {
   const args = ["bank", command];
   if ((command === "list" || command === "subscriptions") && opts.all === true) {
     args.push("-a");
+  }
+  if (command === "list" && opts.flagged === true) {
+    args.push("-F");
   }
   if (command === "report") {
     if (bankString(opts.day) || bankString(opts.date)) {
@@ -373,6 +390,33 @@ function bankNormalizeLinks(value) {
   return value.filter((link) => typeof link === "string");
 }
 
+function bankNormalizeFlagTask(value) {
+  if (!bankJsonObject(value)) {
+    return null;
+  }
+  const target = bankString(value.target);
+  const path = bankString(value.path);
+  const id = bankString(value.id);
+  const status = bankString(value.status);
+  if (!target || !path || !id || !["open", "done", "cancelled", "missing"].includes(status)) {
+    return null;
+  }
+  return {
+    target,
+    path,
+    id,
+    status,
+    title: bankText(value.title) || "",
+  };
+}
+
+function bankNormalizeFlagTasks(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.map(bankNormalizeFlagTask).filter(Boolean);
+}
+
 function bankNormalizeRow(value) {
   if (!bankJsonObject(value)) {
     return null;
@@ -396,6 +440,7 @@ function bankNormalizeRow(value) {
     links: bankNormalizeLinks(value.links),
     note: value.note === null || value.note === undefined ? null : bankText(value.note),
     flagged: value.flagged === true,
+    flag_tasks: bankNormalizeFlagTasks(value.flag_tasks),
     acknowledged: value.acknowledged === true,
     id: value.id === null || value.id === undefined ? null : bankString(value.id),
     origin: bankString(value.origin),
@@ -512,7 +557,7 @@ function bankDecodeList(stdout, stderr) {
       ...shared,
       command: "list",
       teaching_empty: false,
-      filter: body.filter === "all" ? "all" : "waiting",
+      filter: body.filter === "all" ? "all" : body.filter === "flagged" ? "flagged" : "waiting",
       month: body.month === null || body.month === undefined ? null : bankString(body.month),
       days,
       counts: { rows: rowsCount, waiting, flagged },

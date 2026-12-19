@@ -504,6 +504,9 @@ class BobLedgerToolsTaskLinkMarksMixin {
           }
           for (const span of spans) {
             try {
+              if (this.taskLinkMarkShouldSkipBankFlag(filePath, span, text)) {
+                continue;
+              }
               const entry = entryFor(span);
               if (!entry) {
                 continue;
@@ -545,6 +548,23 @@ class BobLedgerToolsTaskLinkMarksMixin {
       } catch (inner) {
         return null;
       }
+    }
+  }
+
+  taskLinkMarkShouldSkipBankFlag(sourcePath, span, lineText) {
+    try {
+      if (typeof this.bankMarksEnabled !== "function" || this.bankMarksEnabled() !== true) {
+        return false;
+      }
+      if (typeof bankMonthFromPath !== "function" || bankMonthFromPath(sourcePath) === null) {
+        return false;
+      }
+      if (!span || span.kind !== "wiki" || typeof span.alias !== "string" || span.alias.trim() !== "⚑") {
+        return false;
+      }
+      return typeof bankTokenizeLine === "function" && bankTokenizeLine(lineText) !== null;
+    } catch (error) {
+      return false;
     }
   }
 

@@ -22,6 +22,8 @@ let BankIdWidget = null;
 let BankHeadingWidget = null;
 let BankDollarWidget = null;
 let BankSubscriptionChipWidget = null;
+let BankFlagChipWidget = null;
+let BankStagedPillWidget = null;
 let BankNoteWidget = null;
 if (WidgetType && typeof WidgetType === "function") {
   BankAmountWidget = class extends WidgetType {
@@ -40,18 +42,20 @@ if (WidgetType && typeof WidgetType === "function") {
     ignoreEvent() { return false; }
   };
   BankChipWidget = class extends WidgetType {
-    constructor(kind, text) {
+    constructor(kind, text, tooltip = "") {
       super();
       this.kind = kind;
       this.text = text;
-      this.key = `${kind}:${text}`;
+      this.tooltip = typeof tooltip === "string" ? tooltip : "";
+      this.key = `${kind}:${text}:${this.tooltip}`;
     }
     eq(other) {
       return Boolean(other) && other instanceof BankChipWidget && other.key === this.key;
     }
     toDOM() {
-      return buildBankChipElement(typeof document !== "undefined" ? document : null, this.kind, this.text)
-        || (typeof document !== "undefined" && document ? document.createElement("span") : null);
+      return buildBankChipElement(typeof document !== "undefined" ? document : null, this.kind, this.text, {
+        title: this.tooltip || undefined,
+      }) || (typeof document !== "undefined" && document ? document.createElement("span") : null);
     }
     ignoreEvent() { return true; }
   };
@@ -118,6 +122,44 @@ if (WidgetType && typeof WidgetType === "function") {
         this.model,
       ) || (typeof document !== "undefined" && document ? document.createElement("span") : null);
       return bankSubscriptionBindChip(el, this.model, this.plugin) || el;
+    }
+    ignoreEvent() { return true; }
+  };
+  BankFlagChipWidget = class extends WidgetType {
+    constructor(model, plugin) {
+      super();
+      this.model = model;
+      this.plugin = plugin;
+      this.key = bankFlagChipKey(model);
+    }
+    eq(other) {
+      return Boolean(other) && other instanceof BankFlagChipWidget && other.key === this.key;
+    }
+    toDOM() {
+      const el = buildBankFlagChipElement(
+        typeof document !== "undefined" ? document : null,
+        this.model,
+      ) || (typeof document !== "undefined" && document ? document.createElement("span") : null);
+      return bankFlagBindChip(el, this.model, this.plugin) || el;
+    }
+    ignoreEvent() { return true; }
+  };
+  BankStagedPillWidget = class extends WidgetType {
+    constructor(entry) {
+      super();
+      this.ordinal = Number(entry && entry.ordinal) || 1;
+      this.total = Number(entry && entry.total) || 1;
+      this.label = this.total > 1 ? `⚑ ${this.ordinal}/${this.total}` : "⚑ staged";
+    }
+    eq(other) {
+      return Boolean(other) && other instanceof BankStagedPillWidget && other.label === this.label;
+    }
+    toDOM() {
+      const doc = typeof document !== "undefined" ? document : null;
+      return bankMarkEl(doc, "span", {
+        class: "bob-bank-mark-chip bob-bank-mark-staged-pill",
+        title: "Staged for flagging — press Alt+F to flag",
+      }, this.label) || (doc ? doc.createElement("span") : null);
     }
     ignoreEvent() { return true; }
   };
@@ -328,6 +370,12 @@ class BobLedgerToolsBankMarksMixin {
       const decorate = this.bankMarksEnabled();
       const catalogs = this.bankMarkCatalogs();
       const report = this.bankMarkReportForMonth(month.key);
+      if (typeof this.bankFlagSyncEditorBuffer === "function") {
+        this.bankFlagSyncEditorBuffer(
+          path,
+          typeof doc.sliceString === "function" ? doc.sliceString(0) : String(doc),
+        );
+      }
       const adds = [];
       const additions = options && Array.isArray(options.additions) ? options.additions : null;
       const inCode = (pos) => {
@@ -351,6 +399,10 @@ class BobLedgerToolsBankMarksMixin {
           }
         };
         const cursor = bankLineHasCursor(line.from, line.to, selection);
+        const staged = typeof this.bankFlagEntryForRow === "function"
+          ? this.bankFlagEntryForRow(row, path)
+          : null;
+        let lineStyled = false;
         if (decorate && !cursor && BankAmountWidget) {
           const model = bankRowPresentation(row, catalogs);
           if (model) {
@@ -377,8 +429,19 @@ class BobLedgerToolsBankMarksMixin {
               pushRowReplace(
                 line.from + row.flagSpan.start,
                 line.from + row.flagSpan.end,
-                Decoration.replace({ widget: new BankChipWidget("flag", "⚑") }),
+                Decoration.replace({ widget: new BankChipWidget("flag", "⚑", BANK_BARE_FLAG_TOOLTIP) }),
               );
+            }
+            if (BankFlagChipWidget) {
+              for (const flagChip of this.bankMarkFlagChips(row, catalogs, report)) {
+                if (flagChip && flagChip.span && Number.isInteger(flagChip.span.start) && Number.isInteger(flagChip.span.end)) {
+                  pushRowReplace(
+                    line.from + flagChip.span.start,
+                    line.from + flagChip.span.end,
+                    Decoration.replace({ widget: new BankFlagChipWidget(flagChip, this) }),
+                  );
+                }
+              }
             }
             if (row.bankIdSpan && BankIdWidget) {
               pushRowReplace(
@@ -418,14 +481,32 @@ class BobLedgerToolsBankMarksMixin {
             }
             if (Decoration.line) {
               const hue = typeof this.bankCardRootHue === "function" ? this.bankCardRootHue(path) : "magenta";
-              const classes = row.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting";
+              const classes = [
+                row.acknowledged ? "bob-bank-mark-acked" : "bob-bank-mark-waiting",
+                staged ? "bob-bank-mark-staged" : "",
+              ].filter(Boolean).join(" ");
               adds.push({
                 from: line.from,
                 to: line.from,
                 spec: Decoration.line({ class: classes, attributes: { "data-root-hue": hue } }),
               });
+              lineStyled = true;
             }
           }
+        }
+        if (staged && !lineStyled && Decoration.line) {
+          adds.push({
+            from: line.from,
+            to: line.from,
+            spec: Decoration.line({ class: "bob-bank-mark-staged" }),
+          });
+        }
+        if (staged && !cursor && BankStagedPillWidget) {
+          adds.push({
+            from: line.to,
+            to: line.to,
+            spec: Decoration.widget({ widget: new BankStagedPillWidget(staged), side: 1 }),
+          });
         }
         if (BankDollarWidget) {
           for (const offset of row.dollars) {
@@ -482,6 +563,20 @@ class BobLedgerToolsBankMarksMixin {
         }));
         this.registerEvent(workspace.on("file-open", () => {
           this.bankMarkWatchActiveMonth();
+        }));
+        this.registerEvent(workspace.on("obsidian-tasks-plugin:cache-update", () => {
+          if (this.bankMarkFlagTargets instanceof Set && this.bankMarkFlagTargets.size > 0) {
+            this.refreshBankMarks();
+          }
+        }));
+      }
+      const metadataCache = this.app && this.app.metadataCache;
+      if (metadataCache && typeof metadataCache.on === "function" && typeof this.registerEvent === "function") {
+        this.registerEvent(metadataCache.on("changed", (file) => {
+          const changedPath = typeof bankNormalizePath === "function" ? bankNormalizePath(file) : "";
+          if (changedPath && this.bankMarkFlagTargets instanceof Set && this.bankMarkFlagTargets.has(changedPath)) {
+            this.refreshBankMarks();
+          }
         }));
       }
       // Bank config checks ride the shared minute ticker: without a
@@ -586,10 +681,35 @@ class BobLedgerToolsBankMarksMixin {
       this.bankMarksSessionEnabled = !this.bankMarksEnabled();
       this.applyMarkGateClass("bob-bank-marks", this.bankMarksEnabled());
       this.refreshBankMarks();
+      if (typeof this.runTaskLinkMarksRefresh === "function") {
+        this.runTaskLinkMarksRefresh(false);
+      }
       try { new Notice(this.bankMarksEnabled() ? "Bank marks on" : "Bank marks off"); } catch (error) {}
       return this.bankMarksEnabled();
     } catch (error) {
       return Boolean(this.bankMarksEnabled());
+    }
+  }
+
+  bankMarkFlagChips(token, catalogs, report) {
+    try {
+      const jsonRow = bankJsonRowForToken(token, report) || bankJsonRowForToken(token, catalogs);
+      const chips = bankFlagChipModelsForRow(
+        token,
+        jsonRow,
+        typeof this.bankFlagResolveLink === "function"
+          ? (link, src) => this.bankFlagResolveLink(link, src)
+          : null,
+      );
+      if (chips.length > 0) {
+        if (!(this.bankMarkFlagTargets instanceof Set)) this.bankMarkFlagTargets = new Set();
+        for (const chip of chips) {
+          if (chip && chip.path) this.bankMarkFlagTargets.add(chip.path);
+        }
+      }
+      return chips;
+    } catch (error) {
+      return [];
     }
   }
 
@@ -748,6 +868,7 @@ class BobLedgerToolsBankMarksMixin {
       this.bankMarkMonthUnsubscribe = null;
       this.bankMarkReport = null;
       if (this.bankMarkReports instanceof Map) this.bankMarkReports.clear();
+      if (this.bankMarkFlagTargets instanceof Set) this.bankMarkFlagTargets.clear();
       const docs = typeof this.markGateDocuments === "function" ? this.markGateDocuments() : [];
       for (const doc of Array.isArray(docs) ? docs : []) {
         try {

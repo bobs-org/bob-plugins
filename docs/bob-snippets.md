@@ -21,5 +21,10 @@ Bob Snippets adds features to Obsidian.
 <!-- BEGIN GENERATED: commands -->
 ## Registered commands
 
-This plugin registers no command palette commands.
+| Command | Command ID | Default hotkey |
+| --- | --- | --- |
+| Expand snippet at cursor | `expand-at-cursor` | — |
+| Insert snippet… | `insert-snippet` | — |
+| Open snippets.yml | `open-config` | — |
+| Reload snippet catalog | `reload-catalog` | — |
 <!-- END GENERATED: commands -->

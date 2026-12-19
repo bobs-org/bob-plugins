@@ -3115,6 +3115,1064 @@ function snippetsCreateStatusPill(plugin, options = {}) {
     destroy,
   };
 }
+// ---- src/080-picker-modal.js ----
+// Snippet Picker modal, plain-DOM preview well, and toggleable Ctrl+G Scope leader.
+// Plain-DOM only: the preview well never touches MarkdownRenderer or embeds.
+const SNIPPETS_PICKER_VISIBLE_ROWS = 5;
+const SNIPPETS_CTRL_G_HINT_DELAY_MS = 260;
+const SNIPPETS_PICKER_LEADER_OVERLAY_SELECTORS = ".modal, .prompt, .menu, .suggestion-container, .suggestion, .cm-tooltip-autocomplete, .hover-popover, .popover.hover-popover, .bob-copy-card, .bob-copy-card-modal, .bob-task-card, .bob-decay-card, .bob-key-card-modal, .bob-cm-sheet, [data-bob-command-mode], .bob-command-mode";
+
+function snippetsPickerComposeSummary(entry) {
+  const text = entry && typeof entry.text === "string" ? entry.text : "";
+  return text.split("\n").join(" \u21b5 ");
+}
+
+function snippetsPickerStopCount(entry) {
+  const stops = entry && Array.isArray(entry.stops_utf16) ? entry.stops_utf16 : [];
+  let count = 0;
+  for (const stop of stops) {
+    if (stop && Number.isInteger(stop.index) && stop.index >= 1) count += 1;
+  }
+  return count;
+}
+
+function snippetsPickerIsTextControl(el) {
+  if (!el) return false;
+  try {
+    const tag = String(el.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return true;
+    if (el.isContentEditable === true) return true;
+    if (typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']")) {
+      return true;
+    }
+  } catch (error) {
+    return false;
+  }
+  return false;
+}
+
+function snippetsPickerIsCtrlBracket(event) {
+  if (!event) return false;
+  if (event.ctrlKey === true && (event.key === "[" || event.key === "\u001b")) return true;
+  if (event.key === "Ctrl-[" || event.key === "ctrl-[") return true;
+  return false;
+}
+
+// Classify a picker key event. Returns one of:
+// "close" | "insert" | "insert-capitalized" | "up" | "down" | "open-config" | "type" | "ignore"
+function snippetsPickerClassifyKey(event, isTextControl) {
+  if (!event) return "ignore";
+  const key = event.key;
+  if (key === "Escape" || snippetsPickerIsCtrlBracket(event)) return "close";
+  if (event.ctrlKey === true && (key === "e" || key === "E")) return "open-config";
+  if (event.ctrlKey === true && (key === "n" || key === "N")) return "down";
+  if (event.ctrlKey === true && (key === "p" || key === "P")) return "up";
+  if (key === "ArrowDown") return "down";
+  if (key === "ArrowUp") return "up";
+  if (key === "Enter") {
+    if (event.shiftKey === true) return "insert-capitalized";
+    return "insert";
+  }
+  if (key === "Tab") return "insert";
+  if (key === "q" || key === "Q") {
+    if (isTextControl) return "type";
+    return "close";
+  }
+  return "ignore";
+}
+
+function snippetsPickerDisplayRow(row, query, options = {}) {
+  if (!row) return null;
+  const entry = snippetsDisplayEntry(row, query, options);
+  if (!entry) return null;
+  return {
+    entry,
+    trigger: entry.trigger,
+    canonical: entry.canonical,
+    summary: snippetsPickerComposeSummary(entry),
+    stopCount: snippetsPickerStopCount(entry),
+    pickerOnly: entry.direct_tab !== true,
+    capitalized: Boolean(options && options.forceCapitalized),
+  };
+}
+
+function snippetsPickerRankSnapshot(snapshot, query) {
+  const rows = snapshot && Array.isArray(snapshot.canonicalRows) ? snapshot.canonicalRows : [];
+  return snippetsRankPickerRows(rows, query);
+}
+
+function snippetsPickerCaptureOrigin(options = {}) {
+  const docText = typeof options.docText === "string" ? options.docText : "";
+  const from = Number.isInteger(options.selectionFrom) ? options.selectionFrom : docText.length;
+  const to = Number.isInteger(options.selectionTo) ? options.selectionTo : from;
+  const start = Math.max(0, Math.min(from, to, docText.length));
+  const end = Math.max(0, Math.min(Math.max(from, to), docText.length));
+  return Object.freeze({
+    view: options.view || null,
+    filePath: typeof options.filePath === "string" ? options.filePath : "",
+    docLength: docText.length,
+    selectionFrom: start,
+    selectionTo: end,
+    docSlicePreimage: docText.slice(start, end),
+    sessionSnapshot: options.sessionSnapshot || null,
+    catalogRevision: typeof options.catalogRevision === "string" ? options.catalogRevision : "",
+  });
+}
+
+function snippetsPickerValidateOrigin(origin, current = {}) {
+  if (!origin) return { ok: false, reason: "no-origin" };
+  if (origin.view && current.view && origin.view !== current.view) {
+    return { ok: false, reason: "view-changed" };
+  }
+  const filePath = typeof current.filePath === "string" ? current.filePath : "";
+  if (origin.filePath !== filePath) return { ok: false, reason: "file-changed" };
+  const docText = typeof current.docText === "string" ? current.docText : null;
+  if (docText == null) return { ok: false, reason: "no-doc" };
+  if (docText.length !== origin.docLength) return { ok: false, reason: "length-changed" };
+  const slice = docText.slice(origin.selectionFrom, origin.selectionTo);
+  if (slice !== origin.docSlicePreimage) return { ok: false, reason: "preimage-mismatch" };
+  return { ok: true };
+}
+
+function snippetsPickerLineIndentFor(docText, offset) {
+  const text = typeof docText === "string" ? docText : "";
+  const safe = Math.max(0, Math.min(Number.isInteger(offset) ? offset : 0, text.length));
+  const lineStart = text.lastIndexOf("\n", safe - 1) + 1;
+  const lineEnd = text.indexOf("\n", safe);
+  const line = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd);
+  const match = line.match(/^[ \t]*/);
+  return { lineText: line, indent: match ? match[0] : "", lineStart };
+}
+
+function snippetsPickerInsertPositionAllowed(entry, context = {}) {
+  if (context.isFrontmatter === true) return { ok: false, reason: "frontmatter" };
+  const lineText = typeof context.lineText === "string" ? context.lineText : "";
+  const trimmed = lineText.trim();
+  if (trimmed === "---" || trimmed === "+++") return { ok: false, reason: "frontmatter-delimiter" };
+  const text = entry && typeof entry.text === "string" ? entry.text : "";
+  if (text.includes("\n") && /^\s*```/.test(lineText)) {
+    return { ok: false, reason: "fence-line" };
+  }
+  return { ok: true };
+}
+
+// Pure headless insert planner used by unit tests and the Obsidian fallback path.
+// Returns { text, selectionFrom, selectionTo } against the origin document.
+function snippetsPickerPlanInsert(entry, origin, docText, options = {}) {
+  const text = typeof docText === "string" ? docText : "";
+  const indentInfo = snippetsPickerLineIndentFor(text, origin.selectionFrom);
+  const indented = snippetsApplyContinuationIndent(entry, indentInfo.indent);
+  const rendered = indented && typeof indented.text === "string" ? indented.text : "";
+  const before = text.slice(0, origin.selectionFrom);
+  const after = text.slice(origin.selectionTo);
+  const next = before + rendered + after;
+  const stops = Array.isArray(indented.stops_utf16) ? indented.stops_utf16 : [];
+  const numbered = stops.filter((stop) => Number.isInteger(stop.index) && stop.index >= 1);
+  let selectionFrom = origin.selectionFrom + rendered.length;
+  let selectionTo = selectionFrom;
+  if (numbered.length > 0) {
+    const first = numbered.slice().sort((a, b) => a.index - b.index)[0];
+    selectionFrom = origin.selectionFrom + first.location;
+    selectionTo = selectionFrom + first.length;
+  } else if (Number.isInteger(indented.exit_utf16)) {
+    selectionFrom = origin.selectionFrom + indented.exit_utf16;
+    selectionTo = selectionFrom;
+  }
+  return { text: next, selectionFrom, selectionTo, rendered };
+}
+
+function snippetsPickerSetText(node, value) {
+  if (!node) return;
+  const text = value == null ? "" : String(value);
+  if (typeof node.setText === "function") {
+    node.setText(text);
+    return;
+  }
+  node.textContent = text;
+}
+
+function snippetsPickerAppendText(parent, doc, value) {
+  const text = value == null ? "" : String(value);
+  if (!parent) return null;
+  if (typeof parent.createSpan === "function") {
+    const el = parent.createSpan({});
+    snippetsPickerSetText(el, text);
+    return el;
+  }
+  const ownerDoc = doc || (parent && parent.ownerDocument) || (typeof document !== "undefined" ? document : null);
+  if (ownerDoc && typeof ownerDoc.createTextNode === "function" && typeof parent.appendChild === "function") {
+    const node = ownerDoc.createTextNode(text);
+    parent.appendChild(node);
+    return node;
+  }
+  if (typeof parent.appendChild === "function" && typeof document === "undefined") {
+    parent.appendChild({ nodeType: 3, textContent: text });
+    return parent;
+  }
+  return null;
+}
+
+function snippetsPickerAppendBadge(parent, doc, label, className) {
+  if (!parent) return null;
+  let badge = null;
+  if (typeof parent.createSpan === "function") {
+    badge = parent.createSpan({ cls: className });
+  } else {
+    const ownerDoc = doc || (parent && parent.ownerDocument) || (typeof document !== "undefined" ? document : null);
+    if (!ownerDoc || typeof ownerDoc.createElement !== "function") return null;
+    badge = ownerDoc.createElement("span");
+    badge.className = className;
+    if (typeof parent.appendChild === "function") parent.appendChild(badge);
+  }
+  snippetsPickerSetText(badge, label);
+  return badge;
+}
+
+function snippetsPickerClearChildren(node) {
+  if (!node) return;
+  if (typeof node.empty === "function") {
+    node.empty();
+    return;
+  }
+  while (node.firstChild && typeof node.removeChild === "function") {
+    node.removeChild(node.firstChild);
+  }
+  if (Array.isArray(node.children)) node.children.length = 0;
+  try {
+    node.textContent = "";
+  } catch (error) {
+    // Fake DOM nodes without a setter are cleared above.
+  }
+}
+
+// Render the full untruncated body with tabstop badges using text nodes only.
+function snippetsPickerRenderPreview(container, entry, doc) {
+  snippetsPickerClearChildren(container);
+  if (!container || !entry) return;
+  const text = typeof entry.text === "string" ? entry.text : "";
+  const stops = (Array.isArray(entry.stops_utf16) ? entry.stops_utf16 : []).slice()
+    .filter((stop) => stop && Number.isInteger(stop.location) && Number.isInteger(stop.length) && Number.isInteger(stop.index))
+    .sort((a, b) => a.location - b.location || a.index - b.index);
+  const ownerDoc = doc || (container && container.ownerDocument) || (typeof document !== "undefined" ? document : null);
+  let cursor = 0;
+  const emitText = (value) => {
+    if (!value) return;
+    snippetsPickerAppendText(container, ownerDoc, value);
+  };
+  for (const stop of stops) {
+    const start = Math.max(0, Math.min(stop.location, text.length));
+    const end = Math.max(start, Math.min(stop.location + stop.length, text.length));
+    if (start > cursor) emitText(text.slice(cursor, start));
+    if (stop.index === 0) {
+      snippetsPickerAppendBadge(container, ownerDoc, "$0", "bob-snippets-preview-exit");
+    } else if (stop.length > 0) {
+      emitText(text.slice(start, end));
+      snippetsPickerAppendBadge(container, ownerDoc, "$" + stop.index, "bob-snippets-preview-stop");
+    } else {
+      snippetsPickerAppendBadge(container, ownerDoc, "$" + stop.index, "bob-snippets-preview-stop");
+    }
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < text.length) emitText(text.slice(cursor));
+  if (stops.length === 0) {
+    // Plain entries with no stops render as literal text only.
+  }
+}
+
+function snippetsPickerStatusLabel(status) {
+  if (!status || typeof status !== "object") return "";
+  if (status.kind === "stale") return "Stale \u00b7 reload failed";
+  if (status.kind === "fallback") return "Fallback (-- only)";
+  if (status.kind === "error") return "Catalog error";
+  return "";
+}
+
+function snippetsCtrlGClassifyKey(event) {
+  if (!event) return "ignore";
+  if (event.key === "Escape" || snippetsPickerIsCtrlBracket(event)) return "cancel";
+  if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (event.key === "s" || event.key === "S") return "insert";
+    if (event.key === "r" || event.key === "R") return "reload";
+    if (event.key === "q" || event.key === "Q") return "cancel";
+  }
+  return "cancel-unbound";
+}
+
+function snippetsCtrlGOverlayOpen(doc) {
+  if (!doc || typeof doc.querySelector !== "function") return false;
+  try {
+    const found = doc.querySelector(SNIPPETS_PICKER_LEADER_OVERLAY_SELECTORS);
+    if (!found) return false;
+    if (found.hidden === true) return false;
+    if (found.isConnected === false) return false;
+    if (found.style && found.style.display === "none") return false;
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function snippetsShouldArmCtrlGLeader(options = {}) {
+  const settings = options.settings || {};
+  if (settings.enableCtrlGLeader === false) return { ok: false, reason: "disabled" };
+  const vimState = options.vimState === undefined ? null : options.vimState;
+  if (vimState) {
+    const insertOnly = snippetsIsVimInsertOnly(vimState);
+    const normal = snippetsIsVimNormal(vimState);
+    if (!insertOnly && !normal) return { ok: false, reason: "vim-visual" };
+    if (snippetsHasPendingVimInput(vimState)) return { ok: false, reason: "vim-pending" };
+  }
+  const doc = options.doc || (typeof document !== "undefined" ? document : null);
+  if (doc && snippetsCtrlGOverlayOpen(doc)) return { ok: false, reason: "overlay" };
+  if (options.overlayOpen === true) return { ok: false, reason: "overlay" };
+  return { ok: true };
+}
+
+function snippetsCreateCtrlGLeader(options = {}) {
+  const getSettings = typeof options.getSettings === "function" ? options.getSettings : () => (options.settings || {});
+  const openPicker = typeof options.openPicker === "function" ? options.openPicker : () => {};
+  const reloadCatalog = typeof options.reloadCatalog === "function" ? options.reloadCatalog : () => {};
+  const startTimer = options.setTimeout || (typeof setTimeout === "function" ? setTimeout : null);
+  const cancelTimer = options.clearTimeout || (typeof clearTimeout === "function" ? clearTimeout : null);
+  const state = {
+    scope: null,
+    hintEl: null,
+    hintTimer: null,
+    keymap: null,
+    app: options.app || null,
+    disposed: false,
+  };
+
+  function clearHintTimer() {
+    if (state.hintTimer != null && cancelTimer) {
+      try {
+        cancelTimer(state.hintTimer);
+      } catch (error) {
+        // Best-effort timer teardown.
+      }
+    }
+    state.hintTimer = null;
+  }
+
+  function hideHint() {
+    clearHintTimer();
+    if (state.hintEl && typeof state.hintEl.remove === "function") {
+      try {
+        state.hintEl.remove();
+      } catch (error) {
+        // Hint teardown is best-effort.
+      }
+    }
+    state.hintEl = null;
+  }
+
+  function showHint(doc) {
+    if (state.hintEl || !doc || typeof doc.createElement !== "function") return;
+    try {
+      const host = doc.body || doc;
+      const el = doc.createElement("div");
+      el.className = "bob-snippets-ctrlg-hint";
+      el.textContent = "\u2303G \u00b7 S insert snippet \u00b7 R reload catalog";
+      if (typeof host.appendChild === "function") host.appendChild(el);
+      state.hintEl = el;
+    } catch (error) {
+      state.hintEl = null;
+    }
+  }
+
+  function pushScope() {
+    const app = typeof state.app === "function" ? state.app() : state.app;
+    const keymap = app && app.keymap;
+    if (!keymap || typeof keymap.pushScope !== "function") return null;
+    let ScopeCtor = null;
+    if (typeof Scope === "function") {
+      ScopeCtor = Scope;
+    } else {
+      try {
+        ScopeCtor = app && app.scope && app.scope.constructor;
+      } catch (error) {
+        ScopeCtor = null;
+      }
+    }
+    if (typeof ScopeCtor !== "function") return null;
+    let scope = null;
+    try {
+      scope = new ScopeCtor();
+    } catch (error) {
+      return null;
+    }
+    try {
+      if (scope && typeof scope.register === "function") {
+        scope.register(null, null, (event) => {
+          handleLeaderKey(event);
+          return false;
+        });
+      }
+      keymap.pushScope(scope);
+    } catch (error) {
+      return null;
+    }
+    return scope;
+  }
+
+  function popScope() {
+    const app = typeof state.app === "function" ? state.app() : state.app;
+    const keymap = app && app.keymap;
+    const scope = state.scope;
+    state.scope = null;
+    if (!scope || !keymap || typeof keymap.popScope !== "function") return;
+    try {
+      keymap.popScope(scope);
+    } catch (error) {
+      // Scope teardown is best-effort.
+    }
+  }
+
+  function cancel() {
+    hideHint();
+    popScope();
+  }
+
+  function handleLeaderKey(event) {
+    const action = snippetsCtrlGClassifyKey(event);
+    if (action === "insert") {
+      cancel();
+      try {
+        openPicker();
+      } catch (error) {
+        // Picker open is best-effort.
+      }
+      return true;
+    }
+    if (action === "reload") {
+      cancel();
+      try {
+        reloadCatalog();
+      } catch (error) {
+        // Reload is best-effort.
+      }
+      return true;
+    }
+    cancel();
+    return true;
+  }
+
+  function arm(doc) {
+    if (state.disposed) return false;
+    const settings = getSettings() || {};
+    const gate = snippetsShouldArmCtrlGLeader({ settings, doc });
+    if (!gate.ok) return false;
+    cancel();
+    state.scope = pushScope();
+    if (!state.scope) return false;
+    if (startTimer && doc) {
+      state.hintTimer = startTimer(() => {
+        state.hintTimer = null;
+        if (!state.scope) return;
+        const targetDoc = doc.ownerDocument || doc;
+        showHint(targetDoc && typeof targetDoc.createElement === "function" ? targetDoc : doc);
+      }, SNIPPETS_CTRL_G_HINT_DELAY_MS);
+      if (state.hintTimer && typeof state.hintTimer.unref === "function") {
+        try {
+          state.hintTimer.unref();
+        } catch (error) {
+          // Timer unref is best-effort.
+        }
+      }
+    }
+    return true;
+  }
+
+  function dispose() {
+    state.disposed = true;
+    cancel();
+  }
+
+  return {
+    state,
+    arm,
+    cancel,
+    dispose,
+    handleLeaderKey,
+    showHint,
+    hideHint,
+  };
+}
+
+class SnippetsPickerModal extends SnippetsModal {
+  constructor(app, plugin, options = {}) {
+    super(app);
+    this.plugin = plugin || null;
+    this.options = options || {};
+    this.snapshot = options.snapshot || null;
+    this.status = options.status || null;
+    this.settings = options.settings || snippetsDefaultSettings();
+    this.origin = options.origin || null;
+    this.onInsert = typeof options.onInsert === "function" ? options.onInsert : null;
+    this.openConfig = typeof options.openConfig === "function" ? options.openConfig : null;
+    this.rows = [];
+    this.selectedIndex = 0;
+    this.query = "";
+    this.searchInput = null;
+    this.rowsEl = null;
+    this.previewEl = null;
+    this.bannerEl = null;
+    this.statusEl = null;
+    this.settled = false;
+  }
+
+  onOpen() {
+    const contentEl = this.contentEl;
+    if (!contentEl) return;
+    if (typeof contentEl.empty === "function") contentEl.empty();
+    if (this.modalEl && typeof this.modalEl.addClass === "function") {
+      this.modalEl.addClass("bob-snippets-picker-modal");
+    }
+    const doc = (contentEl && contentEl.ownerDocument) || (typeof document !== "undefined" ? document : null);
+    const wrap = (typeof contentEl.createDiv === "function")
+      ? contentEl.createDiv({ cls: "bob-snippets-picker" })
+      : contentEl;
+    const header = wrap && typeof wrap.createDiv === "function"
+      ? wrap.createDiv({ cls: "bob-snippets-picker-header" })
+      : null;
+    if (header) {
+      const title = (typeof header.createDiv === "function")
+        ? header.createDiv({ cls: "bob-snippets-picker-title" })
+        : null;
+      if (title) snippetsPickerSetText(title, "Insert snippet");
+      this.statusEl = (typeof header.createDiv === "function")
+        ? header.createDiv({ cls: "bob-snippets-picker-status" })
+        : null;
+      this.renderStatus();
+    }
+    if (wrap && typeof wrap.createEl === "function") {
+      // bob-text: literal snippet picker filter
+      this.searchInput = wrap.createEl("input", { cls: "bob-snippets-picker-search", attr: { type: "text", placeholder: "Type to filter snippets\u2026" } });
+    } else if (doc && typeof doc.createElement === "function") {
+      // bob-text: literal snippet picker filter
+      this.searchInput = doc.createElement("input");
+      this.searchInput.className = "bob-snippets-picker-search";
+      if (typeof wrap.appendChild === "function") wrap.appendChild(this.searchInput);
+    }
+    if (this.searchInput) {
+      if (typeof this.searchInput.addEventListener === "function") {
+        this.searchInput.addEventListener("input", () => {
+          this.query = typeof this.searchInput.value === "string" ? this.searchInput.value : "";
+          this.selectedIndex = 0;
+          this.renderRows();
+        });
+        this.searchInput.addEventListener("keydown", (event) => this.handleContentKey(event));
+      }
+      const focusTarget = this.searchInput;
+      const focusFn = () => {
+        try {
+          if (typeof focusTarget.focus === "function") focusTarget.focus();
+        } catch (error) {
+          // Focus is best-effort in tests.
+        }
+      };
+      if (typeof queueMicrotask === "function") queueMicrotask(focusFn);
+      else if (typeof setTimeout === "function") setTimeout(focusFn, 0);
+    }
+    this.rowsEl = (wrap && typeof wrap.createDiv === "function")
+      ? wrap.createDiv({ cls: "bob-snippets-picker-rows" })
+      : null;
+    this.previewEl = (wrap && typeof wrap.createDiv === "function")
+      ? wrap.createDiv({ cls: "bob-snippets-picker-preview" })
+      : null;
+    this.bannerEl = (wrap && typeof wrap.createDiv === "function")
+      ? wrap.createDiv({ cls: "bob-snippets-picker-banner" })
+      : null;
+    if (this.bannerEl) {
+      if (this.bannerEl.style) this.bannerEl.style.display = "none";
+      snippetsPickerSetText(this.bannerEl, "");
+    }
+    const footer = (wrap && typeof wrap.createDiv === "function")
+      ? wrap.createDiv({ cls: "bob-snippets-picker-footer" })
+      : null;
+    if (footer) {
+      snippetsPickerSetText(footer, "\u2191\u2193 navigate \u00b7 Enter insert \u00b7 ⇧Enter capitalized \u00b7 ^E config \u00b7 Esc close");
+    }
+    if (typeof this.scope === "object" && this.scope && typeof this.scope.register === "function") {
+      try {
+        this.scope.register(null, null, (event) => {
+          this.handleScopeKey(event);
+          return false;
+        });
+      } catch (error) {
+        // Scope registration is best-effort; content keydown still works.
+      }
+    }
+    if (wrap && typeof wrap.addEventListener === "function") {
+      wrap.addEventListener("keydown", (event) => this.handleContentKey(event));
+    }
+    if (wrap && typeof wrap.addEventListener === "function") {
+      wrap.addEventListener("click", (event) => {
+        const target = event && event.target;
+        const rowEl = target && typeof target.closest === "function"
+          ? target.closest("[data-snippets-row]")
+          : null;
+        if (rowEl && typeof rowEl.getAttribute === "function") {
+          const index = Number(rowEl.getAttribute("data-snippets-row"));
+          if (Number.isInteger(index)) {
+            this.choose(index, { capitalized: false });
+          }
+        }
+      });
+    }
+    this.renderRows();
+  }
+
+  onClose() {
+    this.settled = true;
+    this.rows = [];
+    this.searchInput = null;
+    this.rowsEl = null;
+    this.previewEl = null;
+    this.bannerEl = null;
+    this.statusEl = null;
+  }
+
+  renderStatus() {
+    if (!this.statusEl) return;
+    const label = snippetsPickerStatusLabel(this.status);
+    snippetsPickerSetText(this.statusEl, label);
+    if (this.statusEl.style) {
+      this.statusEl.style.display = label ? "" : "none";
+    }
+  }
+
+  currentRanked() {
+    return snippetsPickerRankSnapshot(this.snapshot, this.query);
+  }
+
+  renderRows() {
+    const ranked = this.currentRanked().slice(0, 64);
+    this.rows = ranked.map((row) => snippetsPickerDisplayRow(row, this.query));
+    if (this.selectedIndex >= Math.min(SNIPPETS_PICKER_VISIBLE_ROWS, this.rows.length)) {
+      this.selectedIndex = 0;
+    }
+    if (!this.rowsEl) {
+      this.renderPreview();
+      return;
+    }
+    snippetsPickerClearChildren(this.rowsEl);
+    const visible = this.rows.slice(0, SNIPPETS_PICKER_VISIBLE_ROWS);
+    for (let i = 0; i < visible.length; i += 1) {
+      const display = visible[i];
+      if (!display) continue;
+      let rowEl = null;
+      if (typeof this.rowsEl.createDiv === "function") {
+        rowEl = this.rowsEl.createDiv({
+          cls: "bob-snippets-picker-row" + (i === this.selectedIndex ? " is-selected" : ""),
+        });
+      } else {
+        const doc = this.rowsEl.ownerDocument || (typeof document !== "undefined" ? document : null);
+        if (!doc || typeof doc.createElement !== "function") continue;
+        rowEl = doc.createElement("div");
+        rowEl.className = "bob-snippets-picker-row" + (i === this.selectedIndex ? " is-selected" : "");
+        this.rowsEl.appendChild(rowEl);
+      }
+      if (rowEl && typeof rowEl.setAttribute === "function") {
+        rowEl.setAttribute("data-snippets-row", String(i));
+        rowEl.setAttribute("role", "option");
+        rowEl.setAttribute("aria-selected", i === this.selectedIndex ? "true" : "false");
+      }
+      const triggerEl = rowEl && typeof rowEl.createSpan === "function"
+        ? rowEl.createSpan({ cls: "bob-snippets-picker-trigger" })
+        : null;
+      if (triggerEl) snippetsPickerSetText(triggerEl, display.trigger);
+      else if (rowEl) snippetsPickerAppendText(rowEl, rowEl.ownerDocument, display.trigger + " ");
+      const summaryEl = rowEl && typeof rowEl.createSpan === "function"
+        ? rowEl.createSpan({ cls: "bob-snippets-picker-summary" })
+        : null;
+      if (summaryEl) snippetsPickerSetText(summaryEl, display.summary);
+      if (display.pickerOnly) {
+        const pill = rowEl && typeof rowEl.createSpan === "function"
+          ? rowEl.createSpan({ cls: "bob-snippets-picker-only" })
+          : null;
+        if (pill) snippetsPickerSetText(pill, "picker only");
+      }
+      const countEl = rowEl && typeof rowEl.createSpan === "function"
+        ? rowEl.createSpan({ cls: "bob-snippets-picker-count" })
+        : null;
+      if (countEl) snippetsPickerSetText(countEl, "\u21e5 " + display.stopCount);
+    }
+    this.renderPreview();
+  }
+
+  renderPreview() {
+    if (!this.previewEl) return;
+    const active = this.rows[this.selectedIndex] || this.rows[0] || null;
+    if (!active) {
+      snippetsPickerSetText(this.previewEl, "No matching snippets.");
+      return;
+    }
+    snippetsPickerRenderPreview(this.previewEl, active.entry, this.previewEl.ownerDocument);
+  }
+
+  showBanner(message) {
+    if (!this.bannerEl) return;
+    snippetsPickerSetText(this.bannerEl, message || "");
+    if (this.bannerEl.style) {
+      this.bannerEl.style.display = message ? "" : "none";
+    }
+  }
+
+  moveSelection(delta) {
+    const count = Math.min(SNIPPETS_PICKER_VISIBLE_ROWS, this.rows.length);
+    if (count <= 0) return;
+    this.selectedIndex = (this.selectedIndex + delta + count) % count;
+    this.renderRows();
+  }
+
+  handleScopeKey(event) {
+    if (!event) return;
+    const inText = snippetsPickerIsTextControl(event.target);
+    const action = snippetsPickerClassifyKey(event, inText);
+    if (action === "ignore" || action === "type") return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+    this.dispatchPickerAction(action, event);
+  }
+
+  handleContentKey(event) {
+    if (!event) return;
+    const inText = event.target === this.searchInput
+      ? true
+      : snippetsPickerIsTextControl(event.target);
+    const action = snippetsPickerClassifyKey(event, inText);
+    if (action === "ignore" || action === "type") return;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+    this.dispatchPickerAction(action, event);
+  }
+
+  dispatchPickerAction(action, event) {
+    if (action === "close") {
+      this.close();
+      return;
+    }
+    if (action === "up") {
+      this.moveSelection(-1);
+      return;
+    }
+    if (action === "down") {
+      this.moveSelection(1);
+      return;
+    }
+    if (action === "open-config") {
+      if (this.openConfig) {
+        try {
+          this.openConfig();
+        } catch (error) {
+          // Config open is best-effort.
+        }
+      }
+      return;
+    }
+    if (action === "insert" || action === "insert-capitalized") {
+      const shiftCap = action === "insert-capitalized" ||
+        (event && event.shiftKey === true && event.key === "Enter");
+      this.choose(this.selectedIndex, { capitalized: shiftCap });
+    }
+  }
+
+  choose(index, options = {}) {
+    const ranked = this.currentRanked();
+    const row = ranked[index] || ranked[0] || null;
+    if (!row) {
+      this.showBanner("No matching snippet.");
+      return;
+    }
+    const display = snippetsPickerDisplayRow(row, this.query, { forceCapitalized: Boolean(options.capitalized) });
+    if (!display || !display.entry) {
+      this.showBanner("No matching snippet.");
+      return;
+    }
+    if (!this.origin) {
+      this.showBanner("The note changed while the picker was open.");
+      return;
+    }
+    if (this.onInsert) {
+      try {
+        const outcome = this.onInsert(display.entry, { display, origin: this.origin, capitalized: Boolean(options.capitalized) });
+        if (outcome && outcome.ok === false) {
+          this.showBanner(outcome.message || "The note changed while the picker was open.");
+          return;
+        }
+      } catch (error) {
+        this.showBanner("The note changed while the picker was open.");
+        return;
+      }
+      this.close();
+      return;
+    }
+    this.close();
+  }
+
+  close() {
+    this.settled = true;
+    try {
+      if (typeof super.close === "function" && super.close !== SnippetsPickerModal.prototype.close) {
+        super.close();
+        return;
+      }
+    } catch (error) {
+      // Fall through to manual teardown in headless stubs.
+    }
+    try {
+      this.onClose();
+    } catch (error) {
+      // Teardown is best-effort.
+    }
+  }
+}
+// ---- src/090-settings.js ----
+// Bob Snippets Settings tab: read-only health banner plus Direct Tab and leader controls.
+const SNIPPETS_DIRECT_TAB_MODES = ["follow", "suffix-and-allowlist", "picker-only", "off"];
+const SNIPPETS_DIRECT_TAB_MODE_LABELS = {
+  follow: "Follow snipstop config",
+  "suffix-and-allowlist": "Suffix & allowlist only",
+  "picker-only": "Picker only",
+  off: "Off",
+};
+
+function snippetsParseTriggerList(text) {
+  return String(text == null ? "" : text)
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+function snippetsFormatTriggerList(list) {
+  if (!Array.isArray(list)) return "";
+  return list.filter((item) => typeof item === "string" && item.trim().length > 0).join(", ");
+}
+
+function snippetsSettingsStatusText(snapshot, status) {
+  const entries = snapshot && Array.isArray(snapshot.entries) ? snapshot.entries.length : 0;
+  const profile = snapshot && typeof snapshot.profile === "string" && snapshot.profile ? snapshot.profile : "obsidian";
+  const revision = snapshot && typeof snapshot.revision === "string" && snapshot.revision ? snapshot.revision : "";
+  const shortRevision = revision.length > 8 ? revision.slice(0, 8) : revision;
+  const skipped = snapshot && Number.isInteger(snapshot.skippedCount) ? snapshot.skippedCount : 0;
+  const kind = status && typeof status.kind === "string" ? status.kind : "ok";
+  if (kind === "stale") {
+    return "Stale \u00b7 reload failed (" + entries + " snippets \u00b7 " + profile + (shortRevision ? " \u00b7 " + shortRevision : "") + ")";
+  }
+  if (kind === "fallback") {
+    return "Fallback (-- only)";
+  }
+  if (kind === "error") {
+    return "Catalog error";
+  }
+  const base = entries + " snippets \u00b7 " + profile + (shortRevision ? " \u00b7 " + shortRevision : "");
+  if (skipped > 0) return base + " \u00b7 " + skipped + " quarantined";
+  return base;
+}
+
+function snippetsNormalizeDirectTabMode(mode) {
+  if (SNIPPETS_DIRECT_TAB_MODES.includes(mode)) return mode;
+  return "follow";
+}
+
+function snippetsSettingsDirectTabModeLabel(mode) {
+  return SNIPPETS_DIRECT_TAB_MODE_LABELS[mode] || SNIPPETS_DIRECT_TAB_MODE_LABELS.follow;
+}
+
+function snippetsSanitizeSettings(stored) {
+  const defaults = snippetsDefaultSettings();
+  const next = Object.assign({}, defaults, stored && typeof stored === "object" ? stored : {});
+  next.directTabMode = snippetsNormalizeDirectTabMode(next.directTabMode);
+  if (!Array.isArray(next.directTabDenylist)) next.directTabDenylist = [];
+  if (!Array.isArray(next.directTabAllowlist)) next.directTabAllowlist = [];
+  next.directTabDenylist = next.directTabDenylist.filter((item) => typeof item === "string" && item.length > 0);
+  next.directTabAllowlist = next.directTabAllowlist.filter((item) => typeof item === "string" && item.length > 0);
+  next.enableCtrlGLeader = next.enableCtrlGLeader !== false;
+  next.skipTables = next.skipTables !== false;
+  next.showTabstopHints = next.showTabstopHints !== false;
+  next.showExpansionShimmer = next.showExpansionShimmer !== false;
+  next.executablePath = typeof next.executablePath === "string" ? next.executablePath : "";
+  next.configPath = typeof next.configPath === "string" ? next.configPath : "";
+  return next;
+}
+
+class SnippetsSettingTab extends SnippetsPluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const containerEl = this.containerEl;
+    if (!containerEl) return;
+    if (typeof containerEl.empty === "function") {
+      containerEl.empty();
+    } else {
+      try {
+        containerEl.innerHTML = "";
+      } catch (error) {
+        // Clearing is best-effort in headless stubs.
+      }
+    }
+    if (typeof SnippetsSetting !== "function") return;
+    const plugin = this.plugin;
+    if (!plugin) return;
+
+    const statusText = snippetsSettingsStatusText(plugin.snapshot, plugin.status);
+    const statusSetting = new SnippetsSetting(containerEl)
+      .setName("Snippet catalog")
+      .setDesc(statusText);
+    if (statusSetting && typeof statusSetting.addButton === "function") {
+      statusSetting.addButton((button) => {
+        try {
+          if (button && typeof button.setButtonText === "function") button.setButtonText("Reload");
+          if (button && typeof button.onClick === "function") {
+            button.onClick(async () => {
+              if (typeof plugin.reloadCatalog === "function") await plugin.reloadCatalog();
+            });
+          }
+        } catch (error) {
+          // Banner actions are best-effort.
+        }
+        return button;
+      });
+      statusSetting.addButton((button) => {
+        try {
+          if (button && typeof button.setButtonText === "function") button.setButtonText("Open snippets.yml");
+          if (button && typeof button.onClick === "function") {
+            button.onClick(async () => {
+              if (typeof plugin.openSnippetsConfig === "function") await plugin.openSnippetsConfig();
+            });
+          }
+        } catch (error) {
+          // Banner actions are best-effort.
+        }
+        return button;
+      });
+    }
+
+    const addTextControl = (name, desc, getValue, setValue) => {
+      const setting = new SnippetsSetting(containerEl).setName(name).setDesc(desc);
+      if (setting && typeof setting.addText === "function") {
+        // bob-text: literal snippet path and trigger-list setting
+        setting.addText((text) => {
+          try {
+            if (text && typeof text.setValue === "function") text.setValue(getValue());
+            if (text && typeof text.setPlaceholder === "function") text.setPlaceholder("");
+            if (text && typeof text.onChange === "function") {
+              text.onChange(async (value) => {
+                await setValue(value);
+              });
+            }
+          } catch (error) {
+            // Control wiring is best-effort.
+          }
+          return text;
+        });
+      }
+    };
+
+    const addToggleControl = (name, desc, getValue, setValue) => {
+      const setting = new SnippetsSetting(containerEl).setName(name).setDesc(desc);
+      if (setting && typeof setting.addToggle === "function") {
+        setting.addToggle((toggle) => {
+          try {
+            if (toggle && typeof toggle.setValue === "function") toggle.setValue(getValue() !== false);
+            if (toggle && typeof toggle.onChange === "function") {
+              toggle.onChange(async (value) => {
+                await setValue(value === true);
+              });
+            }
+          } catch (error) {
+            // Control wiring is best-effort.
+          }
+          return toggle;
+        });
+      }
+    };
+
+    addTextControl(
+      "Snipstop executable path",
+      "Absolute override for the snipstop CLI. Empty resolves ~/.cargo/bin/snipstop, ~/.local/bin/snipstop, ~/bin/snipstop, Homebrew paths, then PATH.",
+      () => String(plugin.settings.executablePath || ""),
+      async (value) => plugin.updateSnippetSettings({ executablePath: String(value || "").trim() }),
+    );
+
+    addTextControl(
+      "snippets.yml config path",
+      "Override for snippets.yml. Empty uses $SNIPSTOP_CONFIG or ${XDG_CONFIG_HOME:-~/.config}/snipstop/snippets.yml.",
+      () => String(plugin.settings.configPath || ""),
+      async (value) => plugin.updateSnippetSettings({ configPath: String(value || "").trim() }),
+    );
+
+    const modeSetting = new SnippetsSetting(containerEl)
+      .setName("Direct Tab mode")
+      .setDesc("Follow snipstop config, suffix and allowlist only, Picker only, or Off.");
+    if (modeSetting && typeof modeSetting.addDropdown === "function") {
+      modeSetting.addDropdown((dropdown) => {
+        try {
+          if (dropdown && typeof dropdown.addOptions === "function") {
+            dropdown.addOptions(Object.assign({}, SNIPPETS_DIRECT_TAB_MODE_LABELS));
+          }
+          if (dropdown && typeof dropdown.setValue === "function") {
+            dropdown.setValue(snippetsNormalizeDirectTabMode(plugin.settings.directTabMode));
+          }
+          if (dropdown && typeof dropdown.onChange === "function") {
+            dropdown.onChange(async (value) => {
+              await plugin.updateSnippetSettings({ directTabMode: snippetsNormalizeDirectTabMode(value) });
+            });
+          }
+        } catch (error) {
+          // Dropdown wiring is best-effort.
+        }
+        return dropdown;
+      });
+    }
+
+    addTextControl(
+      "Local direct-Tab denylist",
+      "Comma-separated triggers that never expand on direct Tab. They stay available in the Picker.",
+      () => snippetsFormatTriggerList(plugin.settings.directTabDenylist),
+      async (value) => plugin.updateSnippetSettings({ directTabDenylist: snippetsParseTriggerList(value) }),
+    );
+
+    addTextControl(
+      "Local direct-Tab allowlist",
+      "Shown and active for suffix-and-allowlist mode: word triggers that may expand on direct Tab.",
+      () => snippetsFormatTriggerList(plugin.settings.directTabAllowlist),
+      async (value) => plugin.updateSnippetSettings({ directTabAllowlist: snippetsParseTriggerList(value) }),
+    );
+
+    addToggleControl(
+      "Enable Ctrl+G S leader",
+      "Arm Ctrl+G then S for the Picker and R for reload in Markdown Insert and Normal modes.",
+      () => plugin.settings.enableCtrlGLeader !== false,
+      async (value) => plugin.updateSnippetSettings({ enableCtrlGLeader: value === true }),
+    );
+
+    addToggleControl(
+      "Skip direct Tab in Markdown tables",
+      "Veto direct Tab inside Markdown table AST nodes.",
+      () => plugin.settings.skipTables !== false,
+      async (value) => plugin.updateSnippetSettings({ skipTables: value === true }),
+    );
+
+    addToggleControl(
+      "Show tabstop hints",
+      "Paint tabstop decorations and the idle-hidden status capsule.",
+      () => plugin.settings.showTabstopHints !== false,
+      async (value) => plugin.updateSnippetSettings({ showTabstopHints: value === true }),
+    );
+
+    addToggleControl(
+      "Show expansion shimmer",
+      "Flash the inserted range for 180 ms after expansion.",
+      () => plugin.settings.showExpansionShimmer !== false,
+      async (value) => plugin.updateSnippetSettings({ showExpansionShimmer: value === true }),
+    );
+  }
+}
 // ---- src/100-plugin.js ----
 class BobSnippetsPlugin extends SnippetsPluginBase {
   syncStatusPillFromActiveView() {
@@ -3136,14 +4194,391 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     this.statusPill.syncFromView(cmView, undefined, { vimState });
   }
 
+  snippetsActiveMarkdownView() {
+    const workspace = this.app && this.app.workspace;
+    if (!workspace || typeof workspace.getActiveViewOfType !== "function" || !SnippetsMarkdownView) {
+      return null;
+    }
+    try {
+      const view = workspace.getActiveViewOfType(SnippetsMarkdownView);
+      if (view && typeof view.getMode === "function" && view.getMode() === "preview") return null;
+      return view || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  snippetsEditorText(editor) {
+    if (!editor) return null;
+    try {
+      if (typeof editor.getValue === "function") return editor.getValue();
+    } catch (error) {
+      return null;
+    }
+    return null;
+  }
+
+  snippetsEditorSelectionOffsets(editor, docText) {
+    const text = typeof docText === "string" ? docText : "";
+    try {
+      if (typeof editor.listSelections === "function") {
+        const selections = editor.listSelections();
+        if (Array.isArray(selections) && selections.length > 0) {
+          const sel = selections[0];
+          const anchor = sel && sel.anchor;
+          const head = sel && sel.head;
+          if (anchor && head && typeof editor.posToOffset === "function") {
+            return {
+              from: editor.posToOffset(anchor),
+              to: editor.posToOffset(head),
+            };
+          }
+        }
+      }
+      if (typeof editor.getCursor === "function" && typeof editor.posToOffset === "function") {
+        const cursor = editor.getCursor();
+        const offset = editor.posToOffset(cursor);
+        return { from: offset, to: offset };
+      }
+    } catch (error) {
+      // Fall through to caret-at-end.
+    }
+    return { from: text.length, to: text.length };
+  }
+
+  async updateSnippetSettings(patch) {
+    if (!patch || typeof patch !== "object") return;
+    this.settings = snippetsSanitizeSettings(Object.assign({}, this.settings, patch));
+    if (this.store && typeof this.store.updateSettings === "function") {
+      this.store.updateSettings(this.settings);
+    }
+    try {
+      if (typeof this.saveData === "function") await this.saveData(this.settings);
+    } catch (error) {
+      // Settings persistence is best-effort.
+    }
+  }
+
+  async reloadCatalog() {
+    if (!this.store || typeof this.store.reload !== "function") return this.store;
+    const result = await this.store.reload();
+    this.snapshot = this.store.snapshot;
+    this.status = this.store.status;
+    return result;
+  }
+
+  async openSnippetsConfig() {
+    let configPath = "";
+    try {
+      if (this.store && typeof this.store.resolveConfigPath === "function") {
+        configPath = this.store.resolveConfigPath();
+      } else {
+        configPath = snippetsResolveConfigPath(this.settings && this.settings.configPath, {});
+      }
+    } catch (error) {
+      configPath = "";
+    }
+    if (!configPath) {
+      if (SnippetsNotice) {
+        try {
+          new SnippetsNotice("Snippets config path is unavailable.");
+        } catch (error) {
+          // Notice is best-effort.
+        }
+      }
+      return null;
+    }
+    try {
+      const electron = snippetsOptionalNodeModule("electron");
+      const shell = electron && electron.shell;
+      if (shell && typeof shell.openPath === "function") {
+        await shell.openPath(configPath);
+        return configPath;
+      }
+    } catch (error) {
+      // Fall through to the vault-relative open attempt.
+    }
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.openLinkText === "function") {
+        await workspace.openLinkText(configPath, "", false);
+        return configPath;
+      }
+    } catch (error) {
+      // Opening is best-effort.
+    }
+    if (SnippetsNotice) {
+      try {
+        new SnippetsNotice(configPath);
+      } catch (error) {
+        // Notice is best-effort.
+      }
+    }
+    return configPath;
+  }
+
+  snippetsCapturePickerOrigin() {
+    const view = this.snippetsActiveMarkdownView();
+    if (!view) return null;
+    const editor = view.editor || null;
+    const docText = this.snippetsEditorText(editor);
+    if (typeof docText !== "string") return null;
+    let filePath = "";
+    try {
+      if (view.file && typeof view.file.path === "string") filePath = view.file.path;
+    } catch (error) {
+      filePath = "";
+    }
+    const offsets = this.snippetsEditorSelectionOffsets(editor, docText);
+    let sessionSnapshot = null;
+    try {
+      const cmView = editor && editor.cm ? editor.cm : null;
+      if (cmView && cmView.state && this.cm6Extension && this.cm6Extension.snippetSessionField) {
+        sessionSnapshot = cmView.state.field(this.cm6Extension.snippetSessionField, false) || null;
+      }
+    } catch (error) {
+      sessionSnapshot = null;
+    }
+    return snippetsPickerCaptureOrigin({
+      view,
+      filePath,
+      docText,
+      selectionFrom: offsets.from,
+      selectionTo: offsets.to,
+      sessionSnapshot,
+      catalogRevision: this.snapshot && this.snapshot.revision,
+    });
+  }
+
+  snippetsInsertEntryAtOrigin(entry, origin, options = {}) {
+    if (!entry) return { ok: false, reason: "no-entry", message: "No snippet selected." };
+    if (!origin) return { ok: false, reason: "no-origin", message: "The note changed while the picker was open." };
+    const view = this.snippetsActiveMarkdownView();
+    if (!view) return { ok: false, reason: "no-view", message: "No active Markdown editor." };
+    if (origin.view && origin.view !== view) {
+      return { ok: false, reason: "view-changed", message: "The note changed while the picker was open." };
+    }
+    const editor = view.editor || null;
+    const docText = this.snippetsEditorText(editor);
+    if (typeof docText !== "string") {
+      return { ok: false, reason: "no-doc", message: "The note changed while the picker was open." };
+    }
+    let filePath = "";
+    try {
+      if (view.file && typeof view.file.path === "string") filePath = view.file.path;
+    } catch (error) {
+      filePath = "";
+    }
+    const check = snippetsPickerValidateOrigin(origin, { view: origin.view || view, filePath, docText });
+    if (!check.ok) {
+      return { ok: false, reason: check.reason, message: "The note changed while the picker was open." };
+    }
+    const displayEntry = options.displayEntry || entry;
+    const lineInfo = snippetsPickerLineIndentFor(docText, origin.selectionFrom);
+    const gate = snippetsPickerInsertPositionAllowed(displayEntry, {
+      lineText: lineInfo.lineText,
+      isFrontmatter: Boolean(options.isFrontmatter),
+    });
+    if (!gate.ok) {
+      return { ok: false, reason: gate.reason, message: "Snippets cannot expand there." };
+    }
+    const cmView = editor && editor.cm ? editor.cm : null;
+    if (cmView && this.cm6Extension && typeof this.cm6Extension.dispatchExpand === "function") {
+      try {
+        const snapshot = this.store ? this.store.snapshot : this.snapshot;
+        const rangeStart = origin.selectionFrom;
+        const rangeEnd = origin.selectionTo;
+        this.cm6Extension.dispatchExpand(cmView, displayEntry, rangeStart, rangeEnd, lineInfo.lineText, snapshot, displayEntry.trigger);
+        if (typeof cmView.focus === "function") cmView.focus();
+        else if (typeof view.editor.focus === "function") view.editor.focus();
+        return { ok: true, via: "cm6" };
+      } catch (error) {
+        return { ok: false, reason: "cm6-failed", message: "The note changed while the picker was open." };
+      }
+    }
+    try {
+      const planned = snippetsPickerPlanInsert(displayEntry, origin, docText);
+      if (editor && typeof editor.setValue === "function") {
+        editor.setValue(planned.text);
+      } else if (editor && typeof editor.replaceRange === "function" && typeof editor.offsetToPos === "function") {
+        editor.replaceRange(
+          planned.rendered,
+          editor.offsetToPos(origin.selectionFrom),
+          editor.offsetToPos(origin.selectionTo),
+        );
+      } else if (editor && typeof editor.replaceSelection === "function") {
+        editor.replaceSelection(planned.rendered);
+      } else {
+        return { ok: false, reason: "no-editor", message: "The note changed while the picker was open." };
+      }
+      try {
+        if (editor && typeof editor.setCursor === "function" && typeof editor.offsetToPos === "function") {
+          editor.setCursor(editor.offsetToPos(planned.selectionFrom));
+        }
+      } catch (error) {
+        // Caret restore is best-effort on the fallback path.
+      }
+      return { ok: true, via: "editor" };
+    } catch (error) {
+      return { ok: false, reason: "insert-failed", message: "The note changed while the picker was open." };
+    }
+  }
+
+  openSnippetPicker(options = {}) {
+    const origin = this.snippetsCapturePickerOrigin();
+    if (!origin) {
+      if (SnippetsNotice) {
+        try {
+          new SnippetsNotice("Open a Markdown note to insert a snippet.");
+        } catch (error) {
+          // Notice is best-effort.
+        }
+      }
+      return null;
+    }
+    const snapshot = this.store ? this.store.snapshot : this.snapshot;
+    const status = this.store ? this.store.status : this.status;
+    const modal = new SnippetsPickerModal(this.app, this, {
+      snapshot,
+      status,
+      settings: this.settings,
+      origin,
+      openConfig: () => this.openSnippetsConfig(),
+      onInsert: (entry, meta) => this.snippetsInsertEntryAtOrigin(
+        meta && meta.capitalized && meta.display && meta.display.entry ? meta.display.entry : entry,
+        origin,
+        { displayEntry: meta && meta.display && meta.display.entry ? meta.display.entry : entry },
+      ),
+    });
+    try {
+      modal.open();
+    } catch (error) {
+      return null;
+    }
+    return modal;
+  }
+
+  expandSnippetAtCursor() {
+    const view = this.snippetsActiveMarkdownView();
+    if (!view || !view.editor || !view.editor.cm) {
+      if (SnippetsNotice) {
+        try {
+          new SnippetsNotice("Open a Markdown note to expand a snippet.");
+        } catch (error) {
+          // Notice is best-effort.
+        }
+      }
+      return false;
+    }
+    const cmView = view.editor.cm;
+    if (!this.cm6Extension || typeof this.cm6Extension.handleTab !== "function") return false;
+    return this.cm6Extension.handleTab(cmView) === true;
+  }
+
+  snippetsBuildApi() {
+    const plugin = this;
+    const listeners = this.snippetsApiListeners || (this.snippetsApiListeners = new Set());
+    const notify = (fn) => {
+      try {
+        fn(plugin.api);
+      } catch (error) {
+        // Listener errors never break the API.
+      }
+    };
+    this.snippetsNotifyApiListeners = () => {
+      for (const fn of Array.from(listeners)) notify(fn);
+    };
+    const api = {
+      version: 1,
+      get snapshot() {
+        return plugin.store ? plugin.store.snapshot : plugin.snapshot;
+      },
+      get status() {
+        return plugin.store ? plugin.store.status : plugin.status;
+      },
+      resolveAt(lineText, caretCh, context = {}) {
+        try {
+          const snapshot = plugin.store ? plugin.store.snapshot : plugin.snapshot;
+          return snippetsResolveTriggerAt(snapshot, lineText, caretCh, Object.assign({}, context, {
+            settings: plugin.settings,
+          }));
+        } catch (error) {
+          return null;
+        }
+      },
+      rankPicker(query) {
+        try {
+          const snapshot = plugin.store ? plugin.store.snapshot : plugin.snapshot;
+          return snippetsPickerRankSnapshot(snapshot, query);
+        } catch (error) {
+          return [];
+        }
+      },
+      openPicker(pickerOptions = {}) {
+        try {
+          return plugin.openSnippetPicker(pickerOptions);
+        } catch (error) {
+          return null;
+        }
+      },
+      reload() {
+        return plugin.reloadCatalog();
+      },
+      onChange(fn) {
+        if (typeof fn !== "function") return () => {};
+        listeners.add(fn);
+        return () => {
+          listeners.delete(fn);
+        };
+      },
+    };
+    return Object.freeze({ snippets: Object.freeze(api) });
+  }
+
+  snippetsEmitApiChanged() {
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.trigger === "function") {
+        workspace.trigger("bob-snippets:api-changed");
+      }
+    } catch (error) {
+      // Event emission is best-effort.
+    }
+  }
+
+  snippetsHandleCtrlGKeydown(event) {
+    if (!event || event.ctrlKey !== true || event.metaKey === true || event.altKey === true) return false;
+    if (event.key !== "g" && event.key !== "G") return false;
+    const view = this.snippetsActiveMarkdownView();
+    if (!view) return false;
+    const cmView = view.editor && view.editor.cm ? view.editor.cm : null;
+    const vimState = cmView ? snippetsResolveVimState(cmView, this.app) : null;
+    if (vimState && !snippetsIsVimInsertOnly(vimState) && !snippetsIsVimNormal(vimState)) return false;
+    if (cmView && (snippetsHasBlockingPopupOrIme(cmView, this.app) || snippetsHasOpenModalOrMenu(cmView))) {
+      return false;
+    }
+    const doc = (typeof document !== "undefined" ? document : null);
+    if (doc && snippetsCtrlGOverlayOpen(doc)) return false;
+    if (!this.snippetsCtrlGLeader) return false;
+    const armed = this.snippetsCtrlGLeader.arm(doc || (cmView && cmView.dom && cmView.dom.ownerDocument) || null);
+    if (!armed) return false;
+    if (typeof event.preventDefault === "function") event.preventDefault();
+    if (typeof event.stopPropagation === "function") event.stopPropagation();
+    return true;
+  }
+
   async onload() {
     this._unloaded = false;
-    this.settings = Object.assign({}, snippetsDefaultSettings());
+    this.settings = snippetsSanitizeSettings(Object.assign({}, snippetsDefaultSettings()));
+    this.snippetsApiListeners = new Set();
     this.store = snippetsCreateStore({
       settings: this.settings,
       onChange: () => {
         this.snapshot = this.store.snapshot;
         this.status = this.store.status;
+        if (typeof this.snippetsNotifyApiListeners === "function") {
+          this.snippetsNotifyApiListeners();
+        }
       },
     });
     this.snapshot = this.store.snapshot;
@@ -3171,6 +4606,58 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       this.registerEditorExtension(this.cm6Extension.extensions);
     }
 
+    this.api = this.snippetsBuildApi();
+
+    this.snippetsCtrlGLeader = snippetsCreateCtrlGLeader({
+      app: () => this.app,
+      getSettings: () => this.settings,
+      openPicker: () => this.openSnippetPicker(),
+      reloadCatalog: () => this.reloadCatalog(),
+    });
+
+    if (typeof this.registerDomEvent === "function" && typeof document !== "undefined") {
+      try {
+        this.registerDomEvent(document, "keydown", (event) => this.snippetsHandleCtrlGKeydown(event), true);
+      } catch (error) {
+        // Ctrl+G leader is best-effort.
+      }
+    }
+
+    try {
+      if (typeof this.addCommand === "function") {
+        this.addCommand({
+          id: "insert-snippet",
+          name: "Insert snippet\u2026",
+          callback: () => this.openSnippetPicker(),
+        });
+        this.addCommand({
+          id: "expand-at-cursor",
+          name: "Expand snippet at cursor",
+          callback: () => this.expandSnippetAtCursor(),
+        });
+        this.addCommand({
+          id: "reload-catalog",
+          name: "Reload snippet catalog",
+          callback: () => this.reloadCatalog(),
+        });
+        this.addCommand({
+          id: "open-config",
+          name: "Open snippets.yml",
+          callback: () => this.openSnippetsConfig(),
+        });
+      }
+    } catch (error) {
+      // Command registration is best-effort in headless stubs.
+    }
+
+    try {
+      if (typeof SnippetsPluginSettingTab === "function" && typeof this.addSettingTab === "function") {
+        this.addSettingTab(new SnippetsSettingTab(this.app, this));
+      }
+    } catch (error) {
+      // Settings tab is best-effort.
+    }
+
     const workspace = this.app && this.app.workspace;
     if (workspace && typeof workspace.on === "function" && typeof this.registerEvent === "function") {
       this.registerEvent(workspace.on("active-leaf-change", () => this.syncStatusPillFromActiveView()));
@@ -3192,11 +4679,13 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     }
     if (this._unloaded) return;
     if (stored && typeof stored === "object") {
-      this.settings = Object.assign({}, snippetsDefaultSettings(), stored);
+      this.settings = snippetsSanitizeSettings(Object.assign({}, snippetsDefaultSettings(), stored));
       if (this.store && typeof this.store.updateSettings === "function") {
         this.store.updateSettings(this.settings);
       }
     }
+
+    this.snippetsEmitApiChanged();
 
     const startRefresh = () => {
       if (this._unloaded || !this.store) return Promise.resolve();
@@ -3221,6 +4710,14 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
   onunload() {
     this._unloaded = true;
     try {
+      if (this.snippetsCtrlGLeader && typeof this.snippetsCtrlGLeader.dispose === "function") {
+        this.snippetsCtrlGLeader.dispose();
+      }
+    } catch (error) {
+      // Teardown is best-effort.
+    }
+    this.snippetsCtrlGLeader = null;
+    try {
       if (this.store && typeof this.store.dispose === "function") this.store.dispose();
     } catch (error) {
       // Teardown is best-effort.
@@ -3235,6 +4732,7 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     } catch (error) {
       // Teardown is best-effort.
     }
+    this.snippetsEmitApiChanged();
   }
 }
 // ---- src/110-exports.js ----
@@ -3249,6 +4747,11 @@ module.exports.helpers = {
   SNIPPETS_SHIMMER_DURATION_MS,
   SNIPPETS_QUARANTINE_RE,
   SNIPPETS_EXECUTABLE_CANDIDATES,
+  SNIPPETS_PICKER_VISIBLE_ROWS,
+  SNIPPETS_CTRL_G_HINT_DELAY_MS,
+  SNIPPETS_PICKER_LEADER_OVERLAY_SELECTORS,
+  SNIPPETS_DIRECT_TAB_MODES,
+  SNIPPETS_DIRECT_TAB_MODE_LABELS,
   snippetsDefaultSettings,
   snippetsParseExportDocument,
   snippetsBuildSnapshot,
@@ -3299,5 +4802,29 @@ module.exports.helpers = {
   snippetsCreateCm6Extension,
   snippetsFormatPillModel,
   snippetsCreateStatusPill,
+  snippetsPickerComposeSummary,
+  snippetsPickerStopCount,
+  snippetsPickerIsTextControl,
+  snippetsPickerClassifyKey,
+  snippetsPickerDisplayRow,
+  snippetsPickerRankSnapshot,
+  snippetsPickerCaptureOrigin,
+  snippetsPickerValidateOrigin,
+  snippetsPickerLineIndentFor,
+  snippetsPickerInsertPositionAllowed,
+  snippetsPickerPlanInsert,
+  snippetsPickerRenderPreview,
+  snippetsPickerStatusLabel,
+  snippetsCtrlGClassifyKey,
+  snippetsShouldArmCtrlGLeader,
+  snippetsCreateCtrlGLeader,
+  SnippetsPickerModal,
+  snippetsParseTriggerList,
+  snippetsFormatTriggerList,
+  snippetsSettingsStatusText,
+  snippetsNormalizeDirectTabMode,
+  snippetsSettingsDirectTabModeLabel,
+  snippetsSanitizeSettings,
+  SnippetsSettingTab,
   BobSnippetsPlugin,
 };

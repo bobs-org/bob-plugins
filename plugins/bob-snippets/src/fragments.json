@@ -6,6 +6,8 @@
   "050-store.js",
   "060-cm6-extension.js",
   "070-status-pill.js",
+  "080-picker-modal.js",
+  "090-settings.js",
   "100-plugin.js",
   "110-exports.js"
 ]

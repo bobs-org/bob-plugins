@@ -239,6 +239,10 @@ class AgentCardModal extends AgentCardModalBase {
     this.gateSubmitInFlight = false;
     this.gateView = null;
     this.gatePendingOption = null;
+    this.gateFeedbackEl = null;
+    this.gateFeedbackOption = null;
+    this.gateFeedbackView = null;
+    this.gateRenderedSelections = new WeakMap();
     this.gateClickListener = null;
   }
 
@@ -510,6 +514,12 @@ class AgentCardModal extends AgentCardModalBase {
     this.closed = true;
     this.gateRequestSeq = (this.gateRequestSeq || 0) + 1;
     this.gateSubmitInFlight = false;
+    try { if (this.gateFeedbackEl) this.gateFeedbackEl.value = ""; } catch (_error) {}
+    this.gateFeedbackEl = null;
+    this.gateFeedbackOption = null;
+    this.gateFeedbackView = null;
+    this.gatePendingOption = null;
+    this.gateRenderedSelections = new WeakMap();
     try { if (this.feedbackModal) this.feedbackModal.close(); } catch (_error) {}
     this.agentCardRemoveMetadataListener();
     try { if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this); } catch (error) {}

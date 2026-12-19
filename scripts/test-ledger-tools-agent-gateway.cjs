@@ -280,6 +280,29 @@ function openGateModal(app, plugin, frontmatter) {
   return modal;
 }
 
+async function openCapturedGatewayModal(body) {
+  const app = fakeApp(makeDom());
+  const posts = [];
+  const plugin = gatewayPlugin(app, {
+    agentGatewayFetchDetail: async () => ({ status: 200, body }),
+  });
+  const submit = plugin.agentGatewaySubmitAnswer.bind(plugin);
+  plugin.agentGatewaySubmitAnswer = (view, option, feedback) => submit(view, option, feedback, {
+    requestUrl: async (request) => {
+      posts.push({ url: request.url, body: JSON.parse(request.body) });
+      return { status: 200, json: { ok: true } };
+    },
+  });
+  const modal = openGateModal(app, plugin, { ...DISPATCH, gate_id: body.notification.id });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  return { app, modal, posts };
+}
+
+function gatewayActionButtons(modal, action) {
+  return modal.cardEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-${action}"]`);
+}
+
 const READY_BODY = {
   schema_version: 6,
   notification: {
@@ -951,6 +974,164 @@ test("GW-modal-8: inert by default, live when enabled, locked on double-tap", as
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(late.cardEl, null, "closed cards stay closed");
+});
+
+test("GW-modal-8a: question button identity preserves the exact selected wire option", async () => {
+  const cases = [
+    {
+      name: "explicit ID collides with another option label",
+      options: [{ id: "green", label: "Blue" }, { id: null, label: "green" }],
+      expectedLabel: "green",
+      expectedOptionId: undefined,
+    },
+    {
+      name: "labels share a 128-character prefix",
+      options: [{ id: null, label: "x".repeat(128) + "Blue" }, { id: null, label: "x".repeat(128) + "Green" }],
+      expectedLabel: "x".repeat(128) + "Green",
+      expectedOptionId: undefined,
+    },
+  ];
+  for (const sample of cases) {
+    const body = makeDetailWire({
+      notificationId: "notif-question-identity",
+      gateId: "req-question-identity",
+      gateVersion: "v3:question-identity-hash",
+      kind: "user_question",
+      questions: [{ index: 2, header: "Pick a color", question: "Which one?", multi_select: false, options: sample.options }],
+    });
+    const { modal, posts } = await openCapturedGatewayModal(body);
+    const buttons = gatewayActionButtons(modal, "option");
+    assert.equal(buttons.length, 2, sample.name);
+    assert.equal(buttons[1].textContent, sample.expectedLabel, sample.name);
+    assert.equal(buttons[1].getAttribute("data-bob-gateway-option"), "1", "DOM selector is a per-render index");
+    const attrs = [buttons[0]._attrs, buttons[1]._attrs];
+    assert.ok(attrs.every((values) => !JSON.stringify(values).includes("green")));
+    assert.equal(await modal.agentGatewayAnswer(buttons[1], "gateway-option"), true, sample.name);
+    assert.equal(posts.length, 1, sample.name);
+    const sent = posts[0].body;
+    assert.equal(posts[0].url, "https://athena.tail297af1.ts.net/api/v1/actions/question/notif-question-identity/answer");
+    assert.equal(sent.schema_version, h.AGENT_GATEWAY_SCHEMA_VERSION);
+    assert.equal(sent.question_index, 2);
+    assert.equal(sent.selected_option_index, 1);
+    assert.equal(sent.selected_option_label, sample.expectedLabel);
+    assert.equal(sent.expected_gate_id, "req-question-identity");
+    assert.equal(sent.expected_version, "v3:question-identity-hash");
+    assert.equal(sent.global_note, null);
+    assert.equal(Object.prototype.hasOwnProperty.call(sent, "selected_option_id"), false);
+    assert.match(sent.idempotency_key, /^card-/);
+    modal.close();
+  }
+});
+
+test("GW-modal-8b: feedback stays with its live branch through cancel, switch, and confirmation", async () => {
+  const body = makeDetailWire({
+    notificationId: "notif-feedback-identity",
+    gateId: "req-feedback-identity",
+    gateVersion: "v6:feedback-identity-hash",
+    kind: "custom_gate",
+    branches: [
+      { options: [{ id: "reject", label: "Reject", feedback: "required" }] },
+      { options: [{ id: "keep", label: "Keep", feedback: "optional" }] },
+    ],
+  });
+
+  // Cancel a required-feedback branch, then choose another branch.
+  const cancelled = await openCapturedGatewayModal(body);
+  assert.equal(await cancelled.modal.agentGatewayAnswer(gatewayActionButtons(cancelled.modal, "option")[0], "gateway-option"), true);
+  const canceledArea = cancelled.modal.gateFeedbackEl;
+  canceledArea.value = "discarded after cancel";
+  const oldConfirm = gatewayActionButtons(cancelled.modal, "confirm")[0];
+  assert.equal(cancelled.modal.agentGatewayOnClick({ target: gatewayActionButtons(cancelled.modal, "cancel")[0] }), true);
+  assert.equal(canceledArea.value, "", "cancel erases the old textarea draft");
+  assert.equal(cancelled.modal.gateFeedbackEl, null);
+  assert.equal(await cancelled.modal.agentGatewayAnswer(oldConfirm, "gateway-confirm"), false, "stale confirmation has no pending selection");
+  assert.equal(await cancelled.modal.agentGatewayAnswer(gatewayActionButtons(cancelled.modal, "option")[1], "gateway-option"), true);
+  assert.equal(cancelled.posts.length, 1);
+  assert.deepEqual(cancelled.posts[0].body.selected_option_ids, ["keep"]);
+  assert.equal(cancelled.posts[0].body.feedback, null);
+  cancelled.modal.close();
+
+  // Switching directly from required to optional feedback also clears the draft.
+  const switched = await openCapturedGatewayModal(body);
+  await switched.modal.agentGatewayAnswer(gatewayActionButtons(switched.modal, "option")[0], "gateway-option");
+  const switchedArea = switched.modal.gateFeedbackEl;
+  switchedArea.value = "discarded on branch change";
+  assert.equal(await switched.modal.agentGatewayAnswer(gatewayActionButtons(switched.modal, "option")[1], "gateway-option"), true);
+  assert.equal(switchedArea.value, "", "branch change erases the previous textarea draft");
+  assert.equal(switched.posts.length, 1);
+  assert.deepEqual(switched.posts[0].body.selected_option_ids, ["keep"]);
+  assert.equal(switched.posts[0].body.feedback, null);
+  assert.equal(JSON.stringify(switched.posts[0].body).includes("discarded on branch change"), false);
+  switched.modal.close();
+
+  // Confirming the required branch sends only its live feedback, once.
+  const confirmed = await openCapturedGatewayModal(body);
+  await confirmed.modal.agentGatewayAnswer(gatewayActionButtons(confirmed.modal, "option")[0], "gateway-option");
+  const requiredArea = confirmed.modal.gateFeedbackEl;
+  requiredArea.value = "exact required explanation";
+  const confirmButton = gatewayActionButtons(confirmed.modal, "confirm")[0];
+  assert.equal(await confirmed.modal.agentGatewayAnswer(confirmButton, "gateway-confirm"), true);
+  assert.equal(await confirmed.modal.agentGatewayAnswer(confirmButton, "gateway-confirm"), false, "stale confirm cannot submit twice");
+  assert.equal(confirmed.posts.length, 1);
+  assert.deepEqual(confirmed.posts[0].body.selected_option_ids, ["reject"]);
+  assert.equal(confirmed.posts[0].body.feedback, "exact required explanation");
+  confirmed.modal.close();
+
+  const refreshed = await openCapturedGatewayModal(body);
+  await refreshed.modal.agentGatewayAnswer(gatewayActionButtons(refreshed.modal, "option")[0], "gateway-option");
+  const refreshArea = refreshed.modal.gateFeedbackEl;
+  refreshArea.value = "discarded on refresh";
+  await refreshed.modal.agentGatewayRefresh();
+  assert.equal(refreshArea.value, "", "refresh erases the old textarea draft");
+  assert.equal(refreshed.modal.gateFeedbackEl, null);
+  assert.equal(refreshed.modal.gatePendingOption, null);
+  assert.equal(refreshed.posts.length, 0);
+  refreshed.modal.close();
+
+  const closed = await openCapturedGatewayModal(body);
+  await closed.modal.agentGatewayAnswer(gatewayActionButtons(closed.modal, "option")[0], "gateway-option");
+  const closeArea = closed.modal.gateFeedbackEl;
+  closeArea.value = "discarded on close";
+  closed.modal.close();
+  assert.equal(closeArea.value, "", "close erases the textarea draft");
+  assert.equal(closed.modal.gateFeedbackEl, null);
+  assert.equal(closed.modal.gatePendingOption, null);
+});
+
+test("GW-modal-8c: stale rendered selections and project keys fail closed", async () => {
+  const body = makeDetailWire({
+    notificationId: "notif-stale-selection",
+    gateId: "req-stale-selection",
+    kind: "user_question",
+    questions: [{ index: 0, question: "Choose", multi_select: false, options: [{ label: "First" }, { label: "Second" }] }],
+  });
+  const stale = await openCapturedGatewayModal(body);
+  const staleButton = gatewayActionButtons(stale.modal, "option")[1];
+  await stale.modal.agentGatewayRefresh();
+  assert.equal(await stale.modal.agentGatewayAnswer(staleButton, "gateway-option"), false);
+  assert.equal(stale.posts.length, 0, "old render produces no request");
+  stale.modal.close();
+
+  const unsafeBody = makeDetailWire({
+    notificationId: "notif-project-key",
+    gateId: "req-project-key",
+    kind: "user_question",
+    questions: [{ index: 0, question: "Choose", multi_select: false, options: [{ label: "Use gh_org__repo" }, { label: "Neither" }] }],
+  });
+  const unsafe = await openCapturedGatewayModal(unsafeBody);
+  const section = unsafe.modal.cardEl.querySelector("section.bob-agent-gateway");
+  const values = [];
+  const collect = (node) => {
+    if (!node || node.nodeType !== 1) return;
+    values.push(node.textContent, JSON.stringify(node._attrs || {}));
+    for (const child of node.childNodes || []) collect(child);
+  };
+  collect(section);
+  assert.equal(unsafe.modal.gateView.state, "fallback");
+  assert.equal(gatewayActionButtons(unsafe.modal, "option").length, 0);
+  assert.equal(values.join("\n").includes("gh_org__repo"), false, "project key is absent from rendered text and attributes");
+  assert.equal(unsafe.posts.length, 0);
+  unsafe.modal.close();
 });
 
 test("GW-modal-9: mobile fallback is calm with zero requests", async () => {

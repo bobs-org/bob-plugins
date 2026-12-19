@@ -906,11 +906,16 @@ async function runCardAnswer(harness, input) {
   const optionButtons = modal.cardEl
     ? modal.cardEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-option"]`)
     : [];
-  const renderedOptions = optionButtons.map((btn) => ({
-    id: btn.getAttribute("data-bob-gateway-option"),
-    label: btn.textContent,
-    disabled: btn.disabled,
-  }));
+  const renderedOptions = optionButtons.map((btn) => {
+    const index = Number(btn.getAttribute("data-bob-gateway-option"));
+    const option = modal.gateView && modal.gateView.options ? modal.gateView.options[index] : null;
+    return {
+      id: option ? option.id : null,
+      index,
+      label: btn.textContent,
+      disabled: btn.disabled,
+    };
+  });
 
   if (!modal.gateView || modal.gateView.state !== "ready") {
     const domHtml = nodeToHtml(modal.cardEl);
@@ -933,22 +938,36 @@ async function runCardAnswer(harness, input) {
     };
   }
 
-  let chosenBtn = null;
-  if (input.optionId) {
-    chosenBtn = optionButtons.find((b) => b.getAttribute("data-bob-gateway-option") === input.optionId) || null;
+  let chosenIndex = -1;
+  const options = modal.gateView.options || [];
+  if (Number.isInteger(input.optionIndex)) {
+    chosenIndex = input.optionIndex;
+  } else if (input.optionId) {
+    const matches = [];
+    for (let index = 0; index < options.length; index += 1) {
+      const option = options[index];
+      if (option.id === input.optionId || option.optionId === input.optionId ||
+          option.optionLabel === input.optionId ||
+          (Array.isArray(option.selectedOptionIds) && option.selectedOptionIds.join("+") === input.optionId)) {
+        matches.push(index);
+      }
+    }
+    if (matches.length === 1) chosenIndex = matches[0];
   } else if (input.optionLabel) {
-    chosenBtn = optionButtons.find((b) => b.textContent.trim() === String(input.optionLabel).trim()) || null;
-  } else if (Number.isInteger(input.optionIndex)) {
-    chosenBtn = optionButtons[input.optionIndex] || null;
+    const matches = [];
+    for (let index = 0; index < options.length; index += 1) {
+      if (options[index].label === String(input.optionLabel)) matches.push(index);
+    }
+    if (matches.length === 1) chosenIndex = matches[0];
   } else {
-    chosenBtn = optionButtons[0] || null;
+    chosenIndex = 0;
   }
+  const chosenBtn = optionButtons.find((button) => Number(button.getAttribute("data-bob-gateway-option")) === chosenIndex) || null;
   if (!chosenBtn) {
     modal.close();
     throw new Error("requested option button not rendered");
   }
-  const chosenId = chosenBtn.getAttribute("data-bob-gateway-option");
-  const modelOpt = (modal.gateView.options || []).find((o) => o.id === chosenId) || null;
+  const modelOpt = options[chosenIndex] || null;
   let doubleTapIgnored = null;
 
   if (modelOpt && modelOpt.feedbackMode === "required") {

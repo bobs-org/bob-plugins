@@ -233,10 +233,8 @@ function agentGatewayGateActionBody(detail, option, feedback) {
     const rawIds = option && Array.isArray(option.selectedOptionIds) && option.selectedOptionIds.length
       ? option.selectedOptionIds
       : (option && typeof option.id === "string" && option.id ? [option.id] : []);
-    const selectedOptionIds = rawIds
-      .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
-      .filter(Boolean);
-    if (!selectedOptionIds.length || selectedOptionIds.length !== rawIds.length) return null;
+    const selectedOptionIds = rawIds.slice();
+    if (selectedOptionIds.some((entry) => typeof entry !== "string" || !entry.trim())) return null;
     return Object.freeze({
       schema_version: AGENT_GATEWAY_SCHEMA_VERSION,
       selected_option_ids: Object.freeze(selectedOptionIds),
@@ -259,11 +257,11 @@ function agentGatewayQuestionActionBody(detail, choice, feedback) {
     if (agentGatewayFeedbackRequired(choice) && !clean.trim()) return null;
     if (!choice || !Number.isInteger(choice.questionIndex) || choice.questionIndex < 0) return null;
     const optionId = typeof choice.optionId === "string" && choice.optionId.trim()
-      ? choice.optionId.trim()
+      ? choice.optionId
       : "";
     const optionLabel = typeof choice.optionLabel === "string" && choice.optionLabel.trim()
-      ? choice.optionLabel.trim()
-      : (typeof choice.label === "string" && choice.label.trim() ? choice.label.trim() : "");
+      ? choice.optionLabel
+      : "";
     const optionIndex = Number.isInteger(choice.optionIndex) && choice.optionIndex >= 0
       ? choice.optionIndex
       : null;
@@ -302,6 +300,10 @@ function agentGatewaySafeText(value, maxLen) {
   } catch (_error) {
     return "";
   }
+}
+
+function agentGatewayContainsProjectKey(value) {
+  return typeof value === "string" && /\bgh_[A-Za-z0-9_.-]+\b/i.test(value);
 }
 
 // Normalize one gate option into an answerable button model, or null when
@@ -346,8 +348,8 @@ function agentGatewayAnswerableBranch(rawBranch) {
       if (!rawOpt || typeof rawOpt !== "object") return { button: null, requiresTty: false };
       if (rawOpt.requires_tty === true || rawOpt.requiresTty === true) requiresTty = true;
       if (agentGatewayOptionHasInputs(rawOpt)) hasStructured = true;
-      const optId = typeof rawOpt.id === "string" ? rawOpt.id.trim() : "";
-      if (!optId || optId.length > AGENT_GATEWAY_ID_MAX) return { button: null, requiresTty };
+      const optId = typeof rawOpt.id === "string" ? rawOpt.id : "";
+      if (!optId.trim() || optId.length > AGENT_GATEWAY_ID_MAX) return { button: null, requiresTty };
       optionIds.push(optId);
       if (rawOpt.feedback === "required") feedbackMode = "required";
       else if (rawOpt.feedback === "optional" && feedbackMode !== "required") feedbackMode = "optional";
@@ -356,12 +358,16 @@ function agentGatewayAnswerableBranch(rawBranch) {
       return { button: null, requiresTty };
     }
     const submitLabel = rawBranch.submit && typeof rawBranch.submit.label === "string"
-      ? rawBranch.submit.label.trim()
+      ? rawBranch.submit.label
       : "";
     const firstLabel = typeof branchOptions[0].label === "string"
-      ? branchOptions[0].label.trim()
+      ? branchOptions[0].label
       : "";
-    const label = (submitLabel || firstLabel || optionIds[0]).slice(0, 160);
+    const label = submitLabel || firstLabel || optionIds[0];
+    if (agentGatewayContainsProjectKey(label)) {
+      return { button: null, requiresTty: false, unsafeLabel: true };
+    }
+    if (!label.trim()) return { button: null, requiresTty: false };
     return {
       button: Object.freeze({
         id: optionIds.join("+"),
@@ -386,20 +392,22 @@ function agentGatewayAnswerableQuestionOption(raw, questionIndex, optionIndex) {
     if (raw.requires_tty === true || raw.requiresTty === true) return null;
     if (agentGatewayOptionHasInputs(raw)) return null;
     const rawId = typeof raw.id === "string"
-      ? raw.id.trim()
-      : (typeof raw.optionId === "string" ? raw.optionId.trim() : "");
-    const rawLabel = typeof raw.label === "string" ? raw.label.trim() : "";
-    if (!rawLabel && !rawId) return null;
+      ? raw.id
+      : (typeof raw.optionId === "string" ? raw.optionId : "");
+    const rawLabel = typeof raw.label === "string" ? raw.label : "";
+    if (!rawLabel.trim() && !rawId.trim()) return null;
     if (rawId && rawId.length > AGENT_GATEWAY_ID_MAX) return null;
-    const optionLabel = (rawLabel || rawId).slice(0, 200);
-    const id = (rawId || optionLabel).slice(0, AGENT_GATEWAY_ID_MAX);
+    const displayLabel = rawLabel || rawId;
+    if (!displayLabel.trim() || agentGatewayContainsProjectKey(displayLabel)) return null;
+    const optionLabel = rawLabel;
+    const id = rawId || optionLabel;
     const idx = Number.isInteger(optionIndex) && optionIndex >= 0 ? optionIndex : 0;
     return Object.freeze({
       id,
       optionId: rawId || null,
       optionLabel,
       optionIndex: idx,
-      label: optionLabel.slice(0, 160),
+      label: displayLabel,
       feedbackMode: "none",
       kind: "question",
       questionIndex,
@@ -506,13 +514,17 @@ function agentGatewayViewFromResponse(status, body, context) {
       if (!q0 || typeof q0 !== "object" || q0.multi_select === true || q0.multiSelect === true) {
         return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "multi_select" });
       }
+      if (agentGatewayContainsProjectKey(q0.header) || agentGatewayContainsProjectKey(q0.question)) {
+        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_label" });
+      }
       const qIndex = Number.isInteger(q0.index) && q0.index >= 0 ? q0.index : 0;
       const rawOptions = Array.isArray(q0.options) ? q0.options : [];
-      const options = rawOptions
-        .map((raw, idx) => agentGatewayAnswerableQuestionOption(raw, qIndex, idx))
-        .filter(Boolean);
-      if (!options.length) {
+      const options = rawOptions.map((raw, idx) => agentGatewayAnswerableQuestionOption(raw, qIndex, idx));
+      if (!options.length || options.some((option) => !option)) {
         return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "structured_inputs" });
+      }
+      if (new Set(options.map((option) => option.label)).size !== options.length) {
+        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "ambiguous_options" });
       }
       const qHeader = agentGatewaySafeText(q0.header, 160);
       const qText = agentGatewaySafeText(q0.question, 240);
@@ -533,10 +545,15 @@ function agentGatewayViewFromResponse(status, body, context) {
     const rawBranches = Array.isArray(action.branches) ? action.branches : [];
     const options = [];
     let sawRequiresTty = false;
+    let sawUnsafeLabel = false;
     for (const rawBranch of rawBranches) {
       const parsed = agentGatewayAnswerableBranch(rawBranch);
       if (parsed && parsed.requiresTty) sawRequiresTty = true;
+      if (parsed && parsed.unsafeLabel) sawUnsafeLabel = true;
       if (parsed && parsed.button) options.push(parsed.button);
+    }
+    if (sawUnsafeLabel || new Set(options.map((option) => option.label)).size !== options.length) {
+      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_or_ambiguous_options" });
     }
     if (!options.length) {
       const reason = sawRequiresTty ? "requires_tty" : "structured_inputs";

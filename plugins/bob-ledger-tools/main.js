@@ -39692,10 +39692,8 @@ function agentGatewayGateActionBody(detail, option, feedback) {
     const rawIds = option && Array.isArray(option.selectedOptionIds) && option.selectedOptionIds.length
       ? option.selectedOptionIds
       : (option && typeof option.id === "string" && option.id ? [option.id] : []);
-    const selectedOptionIds = rawIds
-      .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
-      .filter(Boolean);
-    if (!selectedOptionIds.length || selectedOptionIds.length !== rawIds.length) return null;
+    const selectedOptionIds = rawIds.slice();
+    if (selectedOptionIds.some((entry) => typeof entry !== "string" || !entry.trim())) return null;
     return Object.freeze({
       schema_version: AGENT_GATEWAY_SCHEMA_VERSION,
       selected_option_ids: Object.freeze(selectedOptionIds),
@@ -39718,11 +39716,11 @@ function agentGatewayQuestionActionBody(detail, choice, feedback) {
     if (agentGatewayFeedbackRequired(choice) && !clean.trim()) return null;
     if (!choice || !Number.isInteger(choice.questionIndex) || choice.questionIndex < 0) return null;
     const optionId = typeof choice.optionId === "string" && choice.optionId.trim()
-      ? choice.optionId.trim()
+      ? choice.optionId
       : "";
     const optionLabel = typeof choice.optionLabel === "string" && choice.optionLabel.trim()
-      ? choice.optionLabel.trim()
-      : (typeof choice.label === "string" && choice.label.trim() ? choice.label.trim() : "");
+      ? choice.optionLabel
+      : "";
     const optionIndex = Number.isInteger(choice.optionIndex) && choice.optionIndex >= 0
       ? choice.optionIndex
       : null;
@@ -39761,6 +39759,10 @@ function agentGatewaySafeText(value, maxLen) {
   } catch (_error) {
     return "";
   }
+}
+
+function agentGatewayContainsProjectKey(value) {
+  return typeof value === "string" && /\bgh_[A-Za-z0-9_.-]+\b/i.test(value);
 }
 
 // Normalize one gate option into an answerable button model, or null when
@@ -39805,8 +39807,8 @@ function agentGatewayAnswerableBranch(rawBranch) {
       if (!rawOpt || typeof rawOpt !== "object") return { button: null, requiresTty: false };
       if (rawOpt.requires_tty === true || rawOpt.requiresTty === true) requiresTty = true;
       if (agentGatewayOptionHasInputs(rawOpt)) hasStructured = true;
-      const optId = typeof rawOpt.id === "string" ? rawOpt.id.trim() : "";
-      if (!optId || optId.length > AGENT_GATEWAY_ID_MAX) return { button: null, requiresTty };
+      const optId = typeof rawOpt.id === "string" ? rawOpt.id : "";
+      if (!optId.trim() || optId.length > AGENT_GATEWAY_ID_MAX) return { button: null, requiresTty };
       optionIds.push(optId);
       if (rawOpt.feedback === "required") feedbackMode = "required";
       else if (rawOpt.feedback === "optional" && feedbackMode !== "required") feedbackMode = "optional";
@@ -39815,12 +39817,16 @@ function agentGatewayAnswerableBranch(rawBranch) {
       return { button: null, requiresTty };
     }
     const submitLabel = rawBranch.submit && typeof rawBranch.submit.label === "string"
-      ? rawBranch.submit.label.trim()
+      ? rawBranch.submit.label
       : "";
     const firstLabel = typeof branchOptions[0].label === "string"
-      ? branchOptions[0].label.trim()
+      ? branchOptions[0].label
       : "";
-    const label = (submitLabel || firstLabel || optionIds[0]).slice(0, 160);
+    const label = submitLabel || firstLabel || optionIds[0];
+    if (agentGatewayContainsProjectKey(label)) {
+      return { button: null, requiresTty: false, unsafeLabel: true };
+    }
+    if (!label.trim()) return { button: null, requiresTty: false };
     return {
       button: Object.freeze({
         id: optionIds.join("+"),
@@ -39845,20 +39851,22 @@ function agentGatewayAnswerableQuestionOption(raw, questionIndex, optionIndex) {
     if (raw.requires_tty === true || raw.requiresTty === true) return null;
     if (agentGatewayOptionHasInputs(raw)) return null;
     const rawId = typeof raw.id === "string"
-      ? raw.id.trim()
-      : (typeof raw.optionId === "string" ? raw.optionId.trim() : "");
-    const rawLabel = typeof raw.label === "string" ? raw.label.trim() : "";
-    if (!rawLabel && !rawId) return null;
+      ? raw.id
+      : (typeof raw.optionId === "string" ? raw.optionId : "");
+    const rawLabel = typeof raw.label === "string" ? raw.label : "";
+    if (!rawLabel.trim() && !rawId.trim()) return null;
     if (rawId && rawId.length > AGENT_GATEWAY_ID_MAX) return null;
-    const optionLabel = (rawLabel || rawId).slice(0, 200);
-    const id = (rawId || optionLabel).slice(0, AGENT_GATEWAY_ID_MAX);
+    const displayLabel = rawLabel || rawId;
+    if (!displayLabel.trim() || agentGatewayContainsProjectKey(displayLabel)) return null;
+    const optionLabel = rawLabel;
+    const id = rawId || optionLabel;
     const idx = Number.isInteger(optionIndex) && optionIndex >= 0 ? optionIndex : 0;
     return Object.freeze({
       id,
       optionId: rawId || null,
       optionLabel,
       optionIndex: idx,
-      label: optionLabel.slice(0, 160),
+      label: displayLabel,
       feedbackMode: "none",
       kind: "question",
       questionIndex,
@@ -39965,13 +39973,17 @@ function agentGatewayViewFromResponse(status, body, context) {
       if (!q0 || typeof q0 !== "object" || q0.multi_select === true || q0.multiSelect === true) {
         return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "multi_select" });
       }
+      if (agentGatewayContainsProjectKey(q0.header) || agentGatewayContainsProjectKey(q0.question)) {
+        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_label" });
+      }
       const qIndex = Number.isInteger(q0.index) && q0.index >= 0 ? q0.index : 0;
       const rawOptions = Array.isArray(q0.options) ? q0.options : [];
-      const options = rawOptions
-        .map((raw, idx) => agentGatewayAnswerableQuestionOption(raw, qIndex, idx))
-        .filter(Boolean);
-      if (!options.length) {
+      const options = rawOptions.map((raw, idx) => agentGatewayAnswerableQuestionOption(raw, qIndex, idx));
+      if (!options.length || options.some((option) => !option)) {
         return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "structured_inputs" });
+      }
+      if (new Set(options.map((option) => option.label)).size !== options.length) {
+        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "ambiguous_options" });
       }
       const qHeader = agentGatewaySafeText(q0.header, 160);
       const qText = agentGatewaySafeText(q0.question, 240);
@@ -39992,10 +40004,15 @@ function agentGatewayViewFromResponse(status, body, context) {
     const rawBranches = Array.isArray(action.branches) ? action.branches : [];
     const options = [];
     let sawRequiresTty = false;
+    let sawUnsafeLabel = false;
     for (const rawBranch of rawBranches) {
       const parsed = agentGatewayAnswerableBranch(rawBranch);
       if (parsed && parsed.requiresTty) sawRequiresTty = true;
+      if (parsed && parsed.unsafeLabel) sawUnsafeLabel = true;
       if (parsed && parsed.button) options.push(parsed.button);
+    }
+    if (sawUnsafeLabel || new Set(options.map((option) => option.label)).size !== options.length) {
+      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_or_ambiguous_options" });
     }
     if (!options.length) {
       const reason = sawRequiresTty ? "requires_tty" : "structured_inputs";
@@ -231957,6 +231974,10 @@ class AgentCardModal extends AgentCardModalBase {
     this.gateSubmitInFlight = false;
     this.gateView = null;
     this.gatePendingOption = null;
+    this.gateFeedbackEl = null;
+    this.gateFeedbackOption = null;
+    this.gateFeedbackView = null;
+    this.gateRenderedSelections = new WeakMap();
     this.gateClickListener = null;
   }
 
@@ -232228,6 +232249,12 @@ class AgentCardModal extends AgentCardModalBase {
     this.closed = true;
     this.gateRequestSeq = (this.gateRequestSeq || 0) + 1;
     this.gateSubmitInFlight = false;
+    try { if (this.gateFeedbackEl) this.gateFeedbackEl.value = ""; } catch (_error) {}
+    this.gateFeedbackEl = null;
+    this.gateFeedbackOption = null;
+    this.gateFeedbackView = null;
+    this.gatePendingOption = null;
+    this.gateRenderedSelections = new WeakMap();
     try { if (this.feedbackModal) this.feedbackModal.close(); } catch (_error) {}
     this.agentCardRemoveMetadataListener();
     try { if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this); } catch (error) {}
@@ -232529,6 +232556,23 @@ class BobLedgerToolsAgentCardMixin {
 const AGENT_GATEWAY_PAIR_MODAL_CLASS = "bob-agent-gateway-pair-modal";
 const AGENT_GATEWAY_SECTION_CLASS = "bob-agent-gateway";
 const AGENT_GATEWAY_ACTION_ATTR = "data-bob-gateway-action";
+const AGENT_GATEWAY_OPTION_ATTR = "data-bob-gateway-option";
+
+function agentGatewayClearFeedbackInput(modal) {
+  try {
+    if (modal.gateFeedbackEl && typeof modal.gateFeedbackEl.value === "string") {
+      modal.gateFeedbackEl.value = "";
+    }
+  } catch (_error) {}
+  modal.gateFeedbackEl = null;
+  modal.gateFeedbackOption = null;
+  modal.gateFeedbackView = null;
+}
+
+function agentGatewayDiscardPendingFeedback(modal) {
+  agentGatewayClearFeedbackInput(modal);
+  modal.gatePendingOption = null;
+}
 
 // Resolve the Obsidian `requestUrl` transport defensively: the real one in
 // Obsidian, an injected stub in Node tests, else null (fail closed).
@@ -233089,7 +233133,9 @@ AgentCardModal.prototype.agentGatewaySectionEl = function () {    try {
   // ignored via `gateRequestSeq`. Never throws.
 AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plugin = this.agentCardPlugin;
     const model = this.model;
-    if (!plugin || !model || !model.gateId) return false;
+    if (this.closed || !plugin || !model || !model.gateId) return false;
+    agentGatewayDiscardPendingFeedback(this);
+    this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
     const seq = (this.gateRequestSeq || 0) + 1;
     this.gateRequestSeq = seq;
     let response = null;
@@ -233122,7 +233168,18 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
 AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    try {
       const section = this.agentGatewaySectionEl();
       if (!section) return false;
-      this.gateView = view && typeof view === "object" ? view : null;
+      const nextView = view && typeof view === "object" ? view : null;
+      const previousView = this.gateView;
+      const pending = this.gatePendingOption;
+      const preservePending = Boolean(
+        nextView && nextView === previousView && nextView.state === "ready" &&
+        pending && pending.view === nextView && Array.isArray(nextView.options) &&
+        nextView.options.includes(pending.option)
+      );
+      if (!preservePending) agentGatewayDiscardPendingFeedback(this);
+      else agentGatewayClearFeedbackInput(this);
+      this.gateView = nextView;
+      this.gateRenderedSelections = new WeakMap();
       const doc = this.agentCardDoc();
       while (section.firstChild) section.removeChild(section.firstChild);
       section.appendChild(agentCardEl(doc, "h3", "bob-agent-gateway-title", "Gate"));
@@ -233136,36 +233193,42 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    
         body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-detail", this.gateView.detail));
       }
       const buttons = body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-actions"));
-      const addButton = (action, label, cta, optionId) => {
+      const addButton = (action, label, cta, option, optionIndex) => {
         const button = buttons.appendChild(agentCardEl(doc, "button", "bob-agent-gateway-button" + (cta ? " mod-cta" : ""), label));
         button.setAttribute("type", "button");
         button.setAttribute(AGENT_GATEWAY_ACTION_ATTR, action);
-        if (optionId) button.setAttribute("data-bob-gateway-option", optionId);
+        if (Number.isInteger(optionIndex) && optionIndex >= 0) {
+          // This is a per-render selector only. Wire IDs and labels stay off the DOM.
+          button.setAttribute(AGENT_GATEWAY_OPTION_ATTR, String(optionIndex));
+        }
+        if (option) this.gateRenderedSelections.set(button, { view: this.gateView, option });
         if (this.gateSubmitInFlight) button.setAttribute("disabled", "true");
         return button;
       };
       if (state === "loading") {
         body.setAttribute("aria-busy", "true");
       } else if (state === "ready" && this.gateView.options && this.gateView.options.length) {
-        for (const option of this.gateView.options) {
-          addButton("gateway-option", option.label, true, option.id);
+        for (let optionIndex = 0; optionIndex < this.gateView.options.length; optionIndex += 1) {
+          const option = this.gateView.options[optionIndex];
+          addButton("gateway-option", option.label, true, option, optionIndex);
         }
-        if (this.gatePendingOption) {
-          const pending = this.gateView.options.find((entry) => entry.id === this.gatePendingOption);
-          if (pending && pending.feedbackMode === "required") {
+        if (preservePending) {
+          const pendingOption = this.gatePendingOption.option;
+          const pendingIndex = this.gateView.options.indexOf(pendingOption);
+          if (pendingOption.feedbackMode === "required") {
             const label = body.appendChild(agentCardEl(doc, "label", "bob-agent-gateway-feedback-label", "Feedback (required)"));
             // bob-text: literal gate answer feedback; never parsed as a Bob link.
             const area = doc.createElement("textarea");
             area.setAttribute("rows", "3");
             area.setAttribute("maxlength", String(AGENT_GATEWAY_FEEDBACK_MAX));
-            area.setAttribute("aria-label", "Feedback for " + pending.label);
+            area.setAttribute("aria-label", "Feedback for selected answer");
             if (typeof feedback === "string" && feedback) area.value = feedback;
             label.appendChild(area);
             this.gateFeedbackEl = area;
-            addButton("gateway-confirm", "Send answer", true);
+            this.gateFeedbackOption = pendingOption;
+            this.gateFeedbackView = this.gateView;
+            addButton("gateway-confirm", "Send answer", true, pendingOption, pendingIndex);
             addButton("gateway-cancel", "Cancel", false);
-          } else {
-            this.gatePendingOption = null;
           }
         }
       } else if (state === "submitting") {
@@ -233205,6 +233268,7 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       if (action === "gateway-retry") {
         if (this.gateSubmitInFlight) return true;
+        agentGatewayDiscardPendingFeedback(this);
         this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
         void this.agentGatewayRefresh();
         return true;
@@ -233217,7 +233281,7 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
         return true;
       }
       if (action === "gateway-cancel") {
-        this.gatePendingOption = null;
+        agentGatewayDiscardPendingFeedback(this);
         if (this.gateView) this.agentGatewayPaintView(this.gateView, "");
         return true;
       }
@@ -233236,38 +233300,38 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
 AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) {    const plugin = this.agentCardPlugin;
     const view = this.gateView;
     if (!plugin || !view || view.state !== "ready" || this.gateSubmitInFlight || this.closed) return false;
-    let option = null;
+    const rendered = this.gateRenderedSelections && button ? this.gateRenderedSelections.get(button) : null;
+    if (!rendered || rendered.view !== view || !Array.isArray(view.options) || !view.options.includes(rendered.option)) return false;
+    const option = rendered.option;
+    let feedback = "";
     if (action === "gateway-option") {
-      const optionId = button && typeof button.getAttribute === "function" ? button.getAttribute("data-bob-gateway-option") : "";
-      option = (view.options || []).find((entry) => entry.id === optionId) || null;
-      if (!option) return false;
-      if (option.feedbackMode === "required" && this.gatePendingOption !== option.id) {
-        this.gatePendingOption = option.id;
+      if (option.feedbackMode === "required") {
+        const current = this.gatePendingOption;
+        if (!current || current.view !== view || current.option !== option) {
+          agentGatewayDiscardPendingFeedback(this);
+          this.gatePendingOption = { view, option };
+        }
         this.agentGatewayPaintView(view, "");
         try { this.gateFeedbackEl && this.gateFeedbackEl.focus && this.gateFeedbackEl.focus(); } catch (_error) {}
         return true;
       }
+      // A direct choice switches away from any pending feedback branch.
+      agentGatewayDiscardPendingFeedback(this);
+    } else if (action === "gateway-confirm") {
+      const pending = this.gatePendingOption;
+      if (!pending || pending.view !== view || pending.option !== option ||
+          this.gateFeedbackView !== view || this.gateFeedbackOption !== option ||
+          !this.gateFeedbackEl || typeof this.gateFeedbackEl.value !== "string") return false;
+      feedback = this.gateFeedbackEl.value;
     } else {
-      option = (view.options || []).find((entry) => entry.id === this.gatePendingOption)
-        || (view.options || [])[0]
-        || null;
-      if (!option) return false;
+      return false;
     }
-    let feedback = "";
-    try {
-      if (this.gateFeedbackEl && typeof this.gateFeedbackEl.value === "string") feedback = this.gateFeedbackEl.value;
-      else {
-        const section = this.agentGatewaySectionEl();
-        const area = section && typeof section.querySelector === "function" ? section.querySelector("textarea") : null;
-        if (area && typeof area.value === "string") feedback = area.value;
-      }
-    } catch (_error) {}
     if (option.feedbackMode === "required" && !String(feedback).trim()) {
       try { new Notice("Feedback is required for this option."); } catch (_error) {}
       return false;
     }
     this.gateSubmitInFlight = true;
-    this.agentGatewayPaintView({ state: "submitting", headline: "Answering…", detail: "", options: [], retry: false }, feedback);
+    this.agentGatewayPaintView({ state: "submitting", headline: "Answering…", detail: "", options: [], retry: false }, "");
     let result = null;
     try {
       result = await plugin.agentGatewaySubmitAnswer(view, option, feedback);
@@ -233276,17 +233340,17 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
     }
     if (this.closed) return false;
     this.gateSubmitInFlight = false;
-    this.gatePendingOption = null;
+    agentGatewayDiscardPendingFeedback(this);
     if (result && result.ok) {
       this.agentGatewayPaintView(result.view, "");
       try { new Notice("Answered. Waiting for harvest."); } catch (_error) {}
       return true;
     }
     if (result && result.view) {
-      this.agentGatewayPaintView(result.view, feedback);
+      this.agentGatewayPaintView(result.view, "");
       return false;
     }
-    this.agentGatewayPaintView({ state: "disconnected", headline: "Gateway disconnected", detail: "Answer in SASE or Telegram.", options: [], retry: true }, feedback);
+    this.agentGatewayPaintView({ state: "disconnected", headline: "Gateway disconnected", detail: "Answer in SASE or Telegram.", options: [], retry: true }, "");
     return false;
 };
 // ---- src/271g-plugin-keep-moving-marks.js ----

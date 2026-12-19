@@ -391,7 +391,16 @@ async function run(args) {
     ], {
       cwd: vault,
       detached: process.platform !== "win32",
-      env: { ...process.env, HOME: fixture.home, XDG_CONFIG_HOME: path.join(fixture.home, ".config"), SNIPSTOP_CONFIG: fixture.config, BOB_DIR: vault },
+      env: {
+        ...process.env,
+        HOME: fixture.home,
+        XDG_CONFIG_HOME: path.join(fixture.home, ".config"),
+        // Keep Electron's singleton socket below the Unix socket path limit;
+        // the SASE-owned scratch directory can be deeply nested.
+        TMPDIR: "/tmp",
+        SNIPSTOP_CONFIG: fixture.config,
+        BOB_DIR: vault,
+      },
       stdio: "ignore",
     });
     client = (await shared.selectTarget(port, vault, () => child && child.exitCode == null)).client;

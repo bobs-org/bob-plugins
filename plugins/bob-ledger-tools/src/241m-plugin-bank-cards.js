@@ -472,7 +472,9 @@ class BobLedgerToolsBankCardsMixin {
     this.bankCardButton(counts, `Jump to first waiting bank row (${model.waiting})`, waitingText, () =>
       model.firstWaiting ? this.bankCardNavigateRow(model.firstWaiting) : false,
     { class: "bob-bank-pill bob-bank-waiting", disabled: !model.firstWaiting || model.waiting === 0 });
-    bankCardAppend(counts, "span", { class: "bob-bank-pill bob-bank-flagged" }, `${model.flagged} flagged`);
+    this.bankCardButton(counts, `Jump to first flagged bank row (${model.flagged})`, `${model.flagged} flagged`, () =>
+      model.firstFlagged ? this.bankCardNavigateFlagged(model.firstFlagged) : false,
+    { class: "bob-bank-pill bob-bank-flagged", disabled: !model.firstFlagged || model.flagged === 0 });
     const categories = bankCardAppend(root, "section", { class: "bob-bank-breakdown", "aria-label": "Out by category" });
     bankCardAppend(categories, "h3", {}, "Out by category");
     for (const entry of model.breakdown) {
@@ -588,6 +590,18 @@ class BobLedgerToolsBankCardsMixin {
       const chipEl = buildBankSubscriptionChipElement(label.ownerDocument || statsDocFor(label), subChip);
       if (chipEl) {
         bankSubscriptionBindChip(chipEl, subChip, this);
+        if (typeof label.appendChild === "function") label.appendChild(chipEl);
+      }
+    }
+    const flagModels = typeof bankFlagChipModelsFromJsonRow === "function"
+      ? bankFlagChipModelsFromJsonRow(row)
+      : [];
+    for (const flagModel of flagModels) {
+      const chipEl = typeof buildBankFlagChipElement === "function"
+        ? buildBankFlagChipElement(label.ownerDocument || statsDocFor(label), flagModel)
+        : null;
+      if (chipEl) {
+        if (typeof bankFlagBindChip === "function") bankFlagBindChip(chipEl, flagModel, this);
         if (typeof label.appendChild === "function") label.appendChild(chipEl);
       }
     }
@@ -720,6 +734,13 @@ class BobLedgerToolsBankCardsMixin {
         ? token.token.payeeSpan.start
         : 0,
     };
+  }
+
+  async bankCardNavigateFlagged(target) {
+    if (!target || typeof target.path !== "string" || !Number.isInteger(target.line) || target.line < 1) {
+      return false;
+    }
+    return this.bankOpenMonthPathAtLine(target.path, target.line);
   }
 
   async bankCardNavigateRow(row) {

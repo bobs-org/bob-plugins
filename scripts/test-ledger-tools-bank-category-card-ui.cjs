@@ -171,12 +171,15 @@ test("hidden categories are absent from completions and one line edit combines t
   assert.equal(edited, "- [x] $1.00 Corner Cafe [cat:: coffee]");
 });
 
-test("api.bank v2 exposes guarded close and set-category actions plus the command", () => {
+test("api.bank v3 exposes guarded close, set-category, and flag actions plus the command", () => {
   const plugin = new LedgerToolsPlugin({});
   const api = plugin.bankApi();
-  assert.equal(api.version, 2);
+  assert.equal(api.version, 3);
   assert.equal(typeof api.claimRowClose, "function");
   assert.equal(typeof api.setCategory, "function");
+  assert.equal(typeof api.claimRowFlag, "function");
+  assert.equal(typeof api.toggleRowFlagMark, "function");
+  assert.equal(typeof api.stagedFlagSummary, "function");
   plugin.setupBankActions();
   assert.ok(plugin.commands.some((command) => command.id === "bank-set-category" && command.name === "Bank: set category"));
   const note = plugin.commands.find((command) => command.id === "bank-note-row");
@@ -555,11 +558,13 @@ test("restricted mode shows only acknowledge keys and the loading reason", () =>
     row: { payee: "Corner Cafe", cents: -645, date: "2026-11-12" },
   });
   assert.equal(loading.modal.loading, true);
-  assert.equal(loading.content.querySelector(".bob-bank-category-keys").textContent, "loading… · ␣ note · esc cancel");
+  assert.equal(loading.content.querySelector(".bob-bank-category-keys").textContent,
+    "loading… · ␣ note · ! mark · Alt+F flag · esc cancel");
   assert.equal(loading.content.querySelector(".bob-bank-category-footer"), null);
   assert.equal(loading.content.querySelector(".bob-bank-category-hint").textContent, "loading…");
   loading.modal.settleLoading();
-  assert.equal(loading.content.querySelector(".bob-bank-category-keys").textContent, "↵ acknowledge · ␣ note · esc cancel");
+  assert.equal(loading.content.querySelector(".bob-bank-category-keys").textContent,
+    "↵ acknowledge · ␣ note · ! mark · Alt+F flag · esc cancel");
 
   const failed = paintModal("close", {
     categories: null,

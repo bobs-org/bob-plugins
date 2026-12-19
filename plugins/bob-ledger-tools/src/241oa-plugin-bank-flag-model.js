@@ -658,3 +658,22 @@ function bankFlagDestinationCandidates(options = {}) {
     : list;
   return filtered.sort((a, b) => a.route.localeCompare(b.route));
 }
+
+function bankFlagEditorIsVimNormal(view) {
+  try {
+    const cm = typeof schemaDoubleEqualsResolveCm === "function"
+      ? schemaDoubleEqualsResolveCm(view)
+      : (view && view.editor && view.editor.cm && view.editor.cm.cm ? view.editor.cm.cm : null);
+    if (!cm || typeof schemaDoubleEqualsVimSnapshot !== "function") return false;
+    const snap = schemaDoubleEqualsVimSnapshot(cm);
+    return Boolean(
+      snap &&
+      snap.readable === true &&
+      snap.insertMode !== true &&
+      snap.visualMode !== true &&
+      snap.replaceMode !== true,
+    );
+  } catch (_) {
+    return false;
+  }
+}

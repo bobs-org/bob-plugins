@@ -121,13 +121,14 @@ function bankCategoryNewAddedKey(report) {
 // marks a restricted card whose report request has not settled yet.
 function bankCategoryCardKeysText(mode, kind, options = {}) {
   const note = options && options.hasNote === true ? "␣ edit note" : "␣ note";
+  const flag = "! mark · Alt+F flag";
   if (kind === "restricted") {
     return options && options.loading === true
-      ? `loading… · ${note} · esc cancel`
-      : `↵ acknowledge · ${note} · esc cancel`;
+      ? `loading… · ${note} · ${flag} · esc cancel`
+      : `↵ acknowledge · ${note} · ${flag} · esc cancel`;
   }
   const dash = mode === "set" ? "- remove category" : "- no category";
-  return `↵ accept · letter choose · ${note} · ${dash} · + new category · esc cancel`;
+  return `↵ accept · letter choose · ${note} · ${dash} · ${flag} · + new category · esc cancel`;
 }
 
 function bankCategoryNewStageKeysText(stage) {

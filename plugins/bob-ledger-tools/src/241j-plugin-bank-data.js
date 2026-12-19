@@ -463,7 +463,7 @@ class BobLedgerToolsBankDataMixin {
 
   bankApi() {
     return Object.freeze({
-      version: 2,
+      version: 3,
       fetch: (options) => this.apiBankFetch(options),
       refresh: (options) => this.apiBankRefresh(options),
       subscribe: (spec, subscriber) => this.apiBankSubscribe(spec, subscriber),

@@ -266,6 +266,7 @@ test("month card model keeps Bob totals, ordered category shares, account caveat
   assert.deepEqual(model.breakdown.map((entry) => entry.key), ["groceries", "cash", "unclassified"]);
   assert.equal(model.accounts[0].status, "unverified");
   assert.equal(model.firstWaiting.date, "2026-11-12");
+  assert.equal(model.firstFlagged, null);
   assert.equal(model.days.length, 30);
   assert.equal(model.days.find((day) => day.date === "2026-11-01").hasHeading, false);
   assert.equal(model.days.find((day) => day.date === "2026-11-12").hasHeading, true);
@@ -594,7 +595,93 @@ test("month card renders report data and disables days without real headings", a
     await drain();
     assert.equal(opened.at(-1)[0], "bank/2026-11.md");
     assert.equal(opened.at(-1)[1], helpers.bankLocateDayHeading(monthSource, "2026-11", "2026-11-12").line);
+    const flagged = card.querySelector(".bob-bank-flagged");
+    assert.ok(flagged);
+    assert.equal(flagged.tagName, "BUTTON");
+    assert.equal(flagged.disabled, true);
+    assert.match(textOf(flagged), /flagged/);
     assert.equal(children.length, 1);
+    unloadChild(children[0]);
+    plugin.teardownBankCards();
+    plugin.teardownBankData();
+  });
+});
+
+test("month flagged button jumps to navigation.flagged and stays disabled at zero", async () => {
+  await withMissingConfig(async () => {
+    const report = structuredClone(reportDecoded.report);
+    report.flagged = 1;
+    report.navigation = {
+      ...(report.navigation || {}),
+      flagged: { path: "bank/2026-11.md", line: 12, date: "2026-11-12" },
+    };
+    const { plugin, opened } = makeHarness();
+    plugin.bankSpawnFetch = async (args) => {
+      if (args[1] === "list") return { ok: true, report: listDecoded.report };
+      return { ok: true, report };
+    };
+    plugin.setupBankCards();
+    const { el } = fakeDom();
+    const children = [];
+    plugin.renderBankCard(el, { sourcePath: "bank/2026-11.md", addChild: (child) => children.push(child) }, "view: month");
+    await drain();
+    const flagged = el.querySelector(".bob-bank-flagged");
+    assert.ok(flagged);
+    assert.equal(flagged.tagName, "BUTTON");
+    assert.equal(flagged.disabled, false);
+    assert.match(textOf(flagged), /1 flagged/);
+    await Promise.all(flagged.fire("click"));
+    await drain();
+    assert.deepEqual(opened.at(-1), ["bank/2026-11.md", 12]);
+    unloadChild(children[0]);
+    plugin.teardownBankCards();
+    plugin.teardownBankData();
+  });
+
+  await withMissingConfig(async () => {
+    const report = structuredClone(reportDecoded.report);
+    report.flagged = 0;
+    report.navigation = {
+      ...(report.navigation || {}),
+      flagged: { path: "bank/2026-11.md", line: 12, date: "2026-11-12" },
+    };
+    const { plugin } = makeHarness();
+    plugin.bankSpawnFetch = async () => ({ ok: true, report });
+    plugin.setupBankCards();
+    const { el } = fakeDom();
+    const children = [];
+    plugin.renderBankCard(el, { sourcePath: "bank/2026-11.md", addChild: (child) => children.push(child) }, "view: month");
+    await drain();
+    const flagged = el.querySelector(".bob-bank-flagged");
+    assert.ok(flagged);
+    assert.equal(flagged.disabled, true);
+    unloadChild(children[0]);
+    plugin.teardownBankCards();
+    plugin.teardownBankData();
+  });
+});
+
+test("queue card paints live flag chips beside waiting rows from flag_tasks[]", async () => {
+  await withMissingConfig(async () => {
+    const listReport = structuredClone(listDecoded.report);
+    listReport.days[0].rows[0].flag_tasks = [{
+      target: "kelly",
+      path: "kelly.md",
+      id: "flag-a8c31f20",
+      status: "open",
+      title: "Verify charge",
+    }];
+    const { plugin } = makeHarness({ listReport });
+    plugin.setupBankCards();
+    const { el } = fakeDom();
+    const children = [];
+    plugin.renderBankCard(el, { sourcePath: "bank.md", addChild: (child) => children.push(child) }, "view: queue");
+    await drain();
+    const chip = el.querySelector(".bob-bank-mark-flag-chip");
+    assert.ok(chip);
+    assert.equal(chip.tagName, "BUTTON");
+    assert.match(textOf(chip), /⚑ Verify charge/);
+    assert.match(chip.getAttribute("class") || "", /is-amber/);
     unloadChild(children[0]);
     plugin.teardownBankCards();
     plugin.teardownBankData();

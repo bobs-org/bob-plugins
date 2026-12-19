@@ -300,6 +300,12 @@ function bankCategoryResolveCardKey(input = {}) {
   if (key === "Escape" || key === "q" || key === "Q" || key === "Ctrl+[") {
     return { action: "cancel" };
   }
+  if (key === "!" || key === "Alt+M") {
+    return { action: "mark" };
+  }
+  if (key === "Alt+F") {
+    return { action: "flag" };
+  }
   if (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown" ||
     key === "Ctrl+N" || key === "Ctrl+P") {
     return { action: "move", key };

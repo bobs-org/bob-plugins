@@ -640,9 +640,9 @@ test("the restricted card writes notes offline and its Enter waits for the repor
   await card.modal.onKeyDown(keyEvent("Enter"));
   card.modal.onKeyUp(keyEvent("Enter"));
   assert.equal(card.editor.getLine(2), "- [ ] $5.00 Corner Cafe — cash tip");
-  assert.equal(card.content.querySelector(".bob-bank-category-keys").textContent, "loading… · ␣ edit note · esc cancel");
+  assert.equal(card.content.querySelector(".bob-bank-category-keys").textContent, "loading… · ␣ edit note · ! mark · Alt+F flag · esc cancel");
   card.modal.setReason("bob bank failed.");
-  assert.equal(card.content.querySelector(".bob-bank-category-keys").textContent, "↵ acknowledge · ␣ edit note · esc cancel");
+  assert.equal(card.content.querySelector(".bob-bank-category-keys").textContent, "↵ acknowledge · ␣ edit note · ! mark · Alt+F flag · esc cancel");
   await card.modal.onKeyDown(keyEvent("Enter"));
   assert.equal(card.editor.getLine(2), "- [x] $5.00 Corner Cafe — cash tip");
 });

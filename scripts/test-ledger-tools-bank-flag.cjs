@@ -730,6 +730,150 @@ test("Alt+M marks cursor row, Visual selection, and Vim counted range; Alt+Shift
   plugin.teardownBankFlagging();
 });
 
+function monthFlagFixture(options = {}) {
+  const monthText = options.text || [
+    "---",
+    "month: 2026-12",
+    "---",
+    "",
+    "## Wed Dec 16",
+    "- [ ] $4.79 Row One ^bank-11111111",
+    "- [ ] $8.00 Row Two ^bank-22222222",
+  ].join("\n");
+  const path = options.path || "bank/2026-12.md";
+  const editor = makeEditor(monthText, options.cursor || { line: 5, ch: 2 });
+  if (options.vim === false) {
+    editor.cmStub.state.vim = null;
+  } else if (options.vim) {
+    Object.assign(editor.cmStub.state.vim, options.vim);
+  }
+  const doc = new StubDocument();
+  const container = doc.createElement("div");
+  const viewContent = doc.createElement("div");
+  viewContent.addClass("view-content");
+  const cmEditorEl = doc.createElement("div");
+  cmEditorEl.addClass("cm-editor");
+  viewContent.appendChild(cmEditorEl);
+  container.appendChild(viewContent);
+  const view = { file: { path }, editor, containerEl: container };
+  const files = { [path]: monthText };
+  if (options.extraFiles) Object.assign(files, options.extraFiles);
+  const { app, leaves } = makeAppAndFiles(files, { doc, activeView: view });
+  leaves.push({ view });
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.applyMarkGateClass = () => {};
+  plugin.registerMarkGatePopoutSync = () => {};
+  plugin.setupBankMarks();
+  plugin.setupBankFlagging();
+  let opened = 0;
+  plugin.bankFlagOpenModal = () => {
+    opened += 1;
+    return true;
+  };
+  return {
+    plugin,
+    editor,
+    doc,
+    view,
+    cmEditorEl,
+    opened: () => opened,
+    reset() { opened = 0; },
+  };
+}
+
+test("non-Normal bank-note Alt+F opens the Flag Card; Normal, modal, and defaultPrevented skip", () => {
+  const normal = monthFlagFixture();
+  const skip = keyEvent("ƒ", "KeyF", { altKey: true, target: normal.cmEditorEl });
+  normal.doc.dispatchKey(skip);
+  assert.equal(normal.opened(), 0);
+  assert.equal(skip.defaultPrevented, false);
+  normal.plugin.teardownBankFlagging();
+
+  const insert = monthFlagFixture({ vim: { insertMode: true } });
+  const optF = keyEvent("ƒ", "KeyF", { altKey: true, target: insert.cmEditorEl });
+  insert.doc.dispatchKey(optF);
+  assert.equal(insert.opened(), 1);
+  assert.equal(optF.defaultPrevented, true);
+  insert.reset();
+  const ctrlAlt = keyEvent("ƒ", "KeyF", { altKey: true, ctrlKey: true, target: insert.cmEditorEl });
+  insert.doc.dispatchKey(ctrlAlt);
+  assert.equal(insert.opened(), 0);
+  const shiftF = keyEvent("ƒ", "KeyF", { altKey: true, shiftKey: true, target: insert.cmEditorEl });
+  insert.doc.dispatchKey(shiftF);
+  assert.equal(insert.opened(), 0);
+  insert.plugin.teardownBankFlagging();
+
+  const visual = monthFlagFixture({ vim: { visualMode: true } });
+  const visF = keyEvent("f", "KeyF", { altKey: true, target: visual.cmEditorEl });
+  visual.doc.dispatchKey(visF);
+  assert.equal(visual.opened(), 1);
+  visual.plugin.teardownBankFlagging();
+
+  const noVim = monthFlagFixture({ vim: false });
+  const plainF = keyEvent("ƒ", "KeyF", { altKey: true, target: noVim.cmEditorEl });
+  noVim.doc.dispatchKey(plainF);
+  assert.equal(noVim.opened(), 1);
+  noVim.plugin.teardownBankFlagging();
+
+  const prevented = monthFlagFixture({ vim: { insertMode: true } });
+  const already = keyEvent("ƒ", "KeyF", { altKey: true, target: prevented.cmEditorEl });
+  already.defaultPrevented = true;
+  prevented.doc.dispatchKey(already);
+  assert.equal(prevented.opened(), 0);
+  prevented.plugin.teardownBankFlagging();
+
+  const modal = monthFlagFixture({ vim: { insertMode: true } });
+  const modalEl = modal.doc.createElement("div");
+  modalEl.addClass("modal");
+  const fromCard = keyEvent("ƒ", "KeyF", { altKey: true, target: modalEl });
+  modal.doc.dispatchKey(fromCard);
+  assert.equal(modal.opened(), 0);
+  modal.plugin.teardownBankFlagging();
+});
+
+test("Insert-mode bank.md Alt+F opens the Flag Card when marks are staged", () => {
+  const hub = monthFlagFixture({
+    path: "bank.md",
+    text: "# Bank\n",
+    cursor: { line: 0, ch: 0 },
+    vim: { insertMode: true },
+  });
+  const empty = keyEvent("ƒ", "KeyF", { altKey: true, target: hub.cmEditorEl });
+  hub.doc.dispatchKey(empty);
+  assert.equal(hub.opened(), 0);
+
+  const token = H.bankTokenizeLine("- [ ] $4.79 Row One ^bank-11111111");
+  hub.plugin.bankFlagBasket.toggle(H.bankFlagEntryFromToken(token, {
+    path: "bank/2026-12.md",
+    line: 6,
+    date: "2026-12-16",
+    lineText: "- [ ] $4.79 Row One ^bank-11111111",
+  }));
+  assert.equal(hub.plugin.bankFlagBasket.count(), 1);
+  const staged = keyEvent("ƒ", "KeyF", { altKey: true, target: hub.cmEditorEl });
+  hub.doc.dispatchKey(staged);
+  assert.equal(hub.opened(), 1);
+  assert.equal(staged.defaultPrevented, true);
+  hub.plugin.teardownBankFlagging();
+
+  const hubNormal = monthFlagFixture({
+    path: "bank.md",
+    text: "# Bank\n",
+    cursor: { line: 0, ch: 0 },
+  });
+  const token2 = H.bankTokenizeLine("- [ ] $4.79 Row One ^bank-11111111");
+  hubNormal.plugin.bankFlagBasket.toggle(H.bankFlagEntryFromToken(token2, {
+    path: "bank/2026-12.md",
+    line: 6,
+    date: "2026-12-16",
+    lineText: "- [ ] $4.79 Row One ^bank-11111111",
+  }));
+  const skip = keyEvent("ƒ", "KeyF", { altKey: true, target: hubNormal.cmEditorEl });
+  hubNormal.doc.dispatchKey(skip);
+  assert.equal(hubNormal.opened(), 0);
+  hubNormal.plugin.teardownBankFlagging();
+});
+
 // ---------------------------------------------------------------------------
 // 5. Cursor-persistent amber gutter rail, ordinal pill, and live/reading chips
 // ---------------------------------------------------------------------------

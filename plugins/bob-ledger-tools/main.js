@@ -18130,6 +18130,14 @@ function bankWalkerFooterView(snapshot, options = {}) {
       }
     }
 
+    const staged = options.stagedMarks && typeof options.stagedMarks === "object"
+      ? options.stagedMarks
+      : null;
+    const stagedCount = staged && Number.isInteger(staged.count) ? staged.count : 0;
+    if (stagedCount > 0) {
+      hintText = `⚑ ${stagedCount} marked · Alt+F flag`;
+    }
+
     const groupsText = groups
       .map((group) => `${group.label} ${group.count}`)
       .join(" · ");
@@ -18542,6 +18550,14 @@ function bankWalkerFooterRequest(plugin) {
     } catch (error) {
       dailyEntry = null;
     }
+    let stagedMarks = null;
+    try {
+      if (plugin && typeof plugin.bankFlagStagedSummary === "function") {
+        stagedMarks = plugin.bankFlagStagedSummary();
+      }
+    } catch (error) {
+      stagedMarks = null;
+    }
     const view = bankWalkerFooterView(snapshot, {
       located,
       arms,
@@ -18549,6 +18565,7 @@ function bankWalkerFooterRequest(plugin) {
       hue,
       dailyEntry,
       navVersion,
+      stagedMarks,
     });
     bankWalkerFooterPaint(plugin, view, snapshot.generation);
   } catch (error) {
@@ -107794,7 +107811,7 @@ class BobLedgerToolsBankDataMixin {
 
   bankApi() {
     return Object.freeze({
-      version: 2,
+      version: 3,
       fetch: (options) => this.apiBankFetch(options),
       refresh: (options) => this.apiBankRefresh(options),
       subscribe: (spec, subscriber) => this.apiBankSubscribe(spec, subscriber),
@@ -108569,7 +108586,7 @@ class BobLedgerToolsBankActionsMixin {
 
   apiBankActions() {
     return Object.freeze({
-      version: 2,
+      version: 3,
       ensureOpenDay: (day, options) => this.bankEnsureOpenDay(day, options),
       ackDayAtCursor: (editor, view) => this.bankAckDayAtCursor(editor, view),
       ackIds: (ids, options) => this.bankAckIds(ids, options),
@@ -108577,6 +108594,16 @@ class BobLedgerToolsBankActionsMixin {
         this.bankToggleIdLessRowAtCursor(editor, expectedLineText),
       claimRowClose: (editor, view) => this.bankCategoryClaimRowClose(editor, view),
       setCategory: (editor, view) => this.bankCategorySetCategory(editor, view),
+      claimRowFlag: (editor, view) => this.bankFlagOpenModal(editor, view) === true,
+      toggleRowFlagMark: (editor, view) => {
+        try {
+          const result = this.bankFlagToggleAtEditor(editor, view);
+          return Boolean(result && result.ok === true);
+        } catch (_) {
+          return false;
+        }
+      },
+      stagedFlagSummary: () => this.bankFlagStagedSummary(),
     });
   }
 
@@ -109168,6 +109195,12 @@ function bankCardMonthModel(report, month, options = {}) {
     String(left.date || "").localeCompare(String(right.date || "")) ||
     Number(left.line || 0) - Number(right.line || 0),
   );
+  const flaggedNav = report.navigation && typeof report.navigation === "object"
+    ? report.navigation.flagged
+    : null;
+  const firstFlagged = flaggedNav && typeof flaggedNav.path === "string" && Number.isInteger(flaggedNav.line)
+    ? { path: flaggedNav.path, line: flaggedNav.line, date: flaggedNav.date || "" }
+    : null;
   return {
     kind: "month",
     month,
@@ -109184,6 +109217,7 @@ function bankCardMonthModel(report, month, options = {}) {
     days: heat.cells,
     heat,
     firstWaiting: waitingRows[0] || null,
+    firstFlagged,
     empty: waitingRows.length === 0 && report.days.every((day) => !day.rows || day.rows.length === 0),
     monthPaths: Array.isArray(options.monthPaths) ? options.monthPaths : [],
   };
@@ -109751,7 +109785,9 @@ class BobLedgerToolsBankCardsMixin {
     this.bankCardButton(counts, `Jump to first waiting bank row (${model.waiting})`, waitingText, () =>
       model.firstWaiting ? this.bankCardNavigateRow(model.firstWaiting) : false,
     { class: "bob-bank-pill bob-bank-waiting", disabled: !model.firstWaiting || model.waiting === 0 });
-    bankCardAppend(counts, "span", { class: "bob-bank-pill bob-bank-flagged" }, `${model.flagged} flagged`);
+    this.bankCardButton(counts, `Jump to first flagged bank row (${model.flagged})`, `${model.flagged} flagged`, () =>
+      model.firstFlagged ? this.bankCardNavigateFlagged(model.firstFlagged) : false,
+    { class: "bob-bank-pill bob-bank-flagged", disabled: !model.firstFlagged || model.flagged === 0 });
     const categories = bankCardAppend(root, "section", { class: "bob-bank-breakdown", "aria-label": "Out by category" });
     bankCardAppend(categories, "h3", {}, "Out by category");
     for (const entry of model.breakdown) {
@@ -109867,6 +109903,18 @@ class BobLedgerToolsBankCardsMixin {
       const chipEl = buildBankSubscriptionChipElement(label.ownerDocument || statsDocFor(label), subChip);
       if (chipEl) {
         bankSubscriptionBindChip(chipEl, subChip, this);
+        if (typeof label.appendChild === "function") label.appendChild(chipEl);
+      }
+    }
+    const flagModels = typeof bankFlagChipModelsFromJsonRow === "function"
+      ? bankFlagChipModelsFromJsonRow(row)
+      : [];
+    for (const flagModel of flagModels) {
+      const chipEl = typeof buildBankFlagChipElement === "function"
+        ? buildBankFlagChipElement(label.ownerDocument || statsDocFor(label), flagModel)
+        : null;
+      if (chipEl) {
+        if (typeof bankFlagBindChip === "function") bankFlagBindChip(chipEl, flagModel, this);
         if (typeof label.appendChild === "function") label.appendChild(chipEl);
       }
     }
@@ -109999,6 +110047,13 @@ class BobLedgerToolsBankCardsMixin {
         ? token.token.payeeSpan.start
         : 0,
     };
+  }
+
+  async bankCardNavigateFlagged(target) {
+    if (!target || typeof target.path !== "string" || !Number.isInteger(target.line) || target.line < 1) {
+      return false;
+    }
+    return this.bankOpenMonthPathAtLine(target.path, target.line);
   }
 
   async bankCardNavigateRow(row) {
@@ -114812,6 +114867,25 @@ function bankFlagDestinationCandidates(options = {}) {
     : list;
   return filtered.sort((a, b) => a.route.localeCompare(b.route));
 }
+
+function bankFlagEditorIsVimNormal(view) {
+  try {
+    const cm = typeof schemaDoubleEqualsResolveCm === "function"
+      ? schemaDoubleEqualsResolveCm(view)
+      : (view && view.editor && view.editor.cm && view.editor.cm.cm ? view.editor.cm.cm : null);
+    if (!cm || typeof schemaDoubleEqualsVimSnapshot !== "function") return false;
+    const snap = schemaDoubleEqualsVimSnapshot(cm);
+    return Boolean(
+      snap &&
+      snap.readable === true &&
+      snap.insertMode !== true &&
+      snap.visualMode !== true &&
+      snap.replaceMode !== true,
+    );
+  } catch (_) {
+    return false;
+  }
+}
 // ---- src/241od-plugin-bank-flag-chips.js ----
 function bankFlagCleanTaskTitle(raw) {
   let text = String(raw || "");
@@ -114965,6 +115039,20 @@ function bankFlagChipModelsForRow(token, jsonRow, resolveFallback) {
   return links
     .map((link) => bankFlagChipModelForLink(token, link, jsonRow, resolveFallback))
     .filter(Boolean);
+}
+
+function bankFlagChipModelsFromJsonRow(row) {
+  if (!row || !Array.isArray(row.flag_tasks) || row.flag_tasks.length === 0) return [];
+  const token = {
+    path: row.path || "",
+    flagLinks: row.flag_tasks
+      .map((task) => ({
+        target: task && task.target ? String(task.target) : "",
+        blockId: task && task.id ? String(task.id) : "",
+      }))
+      .filter((link) => link.target && link.blockId),
+  };
+  return bankFlagChipModelsForRow(token, row);
 }
 
 function bankFlagChipKey(model) {
@@ -116209,21 +116297,95 @@ class BobLedgerToolsBankFlagMixin {
     if (!event || event.isComposing || event.keyCode === 229 || event.repeat) return false;
     if (event.defaultPrevented === true) return false;
     if (this.bankFlagHandledEvents && this.bankFlagHandledEvents.has(event)) return false;
-    if (event.code !== "KeyM" || event.altKey !== true || event.ctrlKey === true || event.metaKey === true) {
-      return false;
+    if (event.altKey !== true || event.ctrlKey === true || event.metaKey === true) return false;
+    if (event.code === "KeyM") {
+      const view = this.bankFlagFocusedBankView(event);
+      if (!view) return false;
+      this.bankFlagHandledEvents?.add?.(event);
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+      if (event.shiftKey === true) {
+        this.bankFlagClearMarks();
+        return true;
+      }
+      this.bankFlagToggleAtEditor(view.editor, view);
+      return true;
     }
-    const view = this.bankFlagFocusedBankView(event);
-    if (!view) return false;
+    if (event.code === "KeyF" && event.shiftKey !== true) {
+      return this.bankFlagHandleAltF(event);
+    }
+    return false;
+  }
+
+  bankFlagHandleAltF(event) {
+    try {
+      const target = event && event.target;
+      if (target && typeof target.closest === "function" && target.closest(".modal, .modal-container")) {
+        return false;
+      }
+    } catch (_) {}
+    const monthView = this.bankFlagFocusedBankView(event);
+    if (monthView) {
+      if (typeof bankFlagEditorIsVimNormal === "function" && bankFlagEditorIsVimNormal(monthView)) {
+        return false;
+      }
+      this.bankFlagHandledEvents?.add?.(event);
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+      return this.bankFlagOpenModal(monthView.editor, monthView) === true;
+    }
+    const view = typeof schemaDoubleEqualsActiveView === "function"
+      ? schemaDoubleEqualsActiveView(this)
+      : (this.app?.workspace?.getActiveViewOfType?.(MarkdownView) || null);
+    const path = view && view.file && typeof view.file.path === "string" ? view.file.path : "";
+    if (!/(^|\/)bank\.md$/i.test(path)) return false;
+    if (typeof bankFlagEditorIsVimNormal === "function" && bankFlagEditorIsVimNormal(view)) return false;
+    if (this.bankFlagStagedSummary().count <= 0) return false;
     this.bankFlagHandledEvents?.add?.(event);
     event.preventDefault();
     event.stopPropagation();
     if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
-    if (event.shiftKey === true) {
-      this.bankFlagClearMarks();
-      return true;
-    }
-    this.bankFlagToggleAtEditor(view.editor, view);
-    return true;
+    return this.bankFlagOpenModal(view && view.editor, view) === true;
+  }
+
+  bankFlagToggleFromContext(context) {
+    if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
+    if (!context || typeof context !== "object") return { ok: false, reason: "no-row" };
+    const row = context.cardRow && typeof context.cardRow === "object"
+      ? context.cardRow
+      : (context.row && typeof context.row === "object" ? context.row : {});
+    const capture = context.capture && typeof context.capture === "object" ? context.capture : {};
+    const extra = {
+      path: context.path || row.path || "",
+      line: Number.isInteger(row.line) ? row.line : capture.line,
+      date: row.date || "",
+      lineText: typeof capture.lineText === "string" ? capture.lineText : "",
+      bankId: row.id || capture.bankId || "",
+    };
+    const token = context.token && context.token.kind === "row"
+      ? context.token
+      : {
+          kind: "row",
+          path: extra.path,
+          line: extra.line,
+          lineText: extra.lineText,
+          cents: Number.isSafeInteger(row.cents) ? row.cents : 0,
+          payee: row.payee || "",
+          bankId: extra.bankId,
+          flagged: row.flagged === true,
+          acknowledged: row.acknowledged === true,
+        };
+    const entry = typeof bankFlagEntryFromToken === "function"
+      ? bankFlagEntryFromToken(token, extra)
+      : null;
+    if (!entry) return { ok: false, reason: "no-row" };
+    const outcome = this.bankFlagBasket.toggle(entry);
+    this.refreshBankMarks();
+    this.refreshBankStagingBars();
+    try { this.updateFreshnessStatusBar?.(); } catch (_) {}
+    return { ok: true, ...(outcome || {}) };
   }
 
   bankFlagEntryForRow(row, path = "") {
@@ -128237,6 +128399,12 @@ function bankCategoryResolveCardKey(input = {}) {
   if (key === "Escape" || key === "q" || key === "Q" || key === "Ctrl+[") {
     return { action: "cancel" };
   }
+  if (key === "!" || key === "Alt+M") {
+    return { action: "mark" };
+  }
+  if (key === "Alt+F") {
+    return { action: "flag" };
+  }
   if (key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown" ||
     key === "Ctrl+N" || key === "Ctrl+P") {
     return { action: "move", key };
@@ -129174,6 +129342,12 @@ function bankCategoryUiEventKey(event) {
   if (event.ctrlKey && event.key === "Enter") return "Ctrl+Enter";
   if (event.ctrlKey && (event.key === "n" || event.key === "N")) return "Ctrl+N";
   if (event.ctrlKey && (event.key === "p" || event.key === "P")) return "Ctrl+P";
+  // Physical KeyF/KeyM first so macOS Option+F/Option+M (event.key ƒ/µ)
+  // never collide with category hotkeys f/m via the Mod+ fallback.
+  if (event.altKey === true && event.ctrlKey !== true && event.metaKey !== true) {
+    if (event.code === "KeyF") return "Alt+F";
+    if (event.code === "KeyM") return event.shiftKey === true ? "Alt+Shift+M" : "Alt+M";
+  }
   if (event.key.length === 1 && (event.ctrlKey || event.metaKey || event.altKey)) {
     return `Mod+${event.key}`;
   }
@@ -129556,8 +129730,26 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
       loading: this.loading === true,
     });
     if (action.action === "ignore") return;
+    if (this.summary) {
+      bankCategoryUiConsume(event);
+      if (this.cardFlagStagedCount() > 0 &&
+          (action.action === "flag" || key === "Enter" || key === "Ctrl+Enter")) {
+        this.openCardFlagModal();
+      }
+      return;
+    }
+    if (action.action === "mark") {
+      bankCategoryUiConsume(event);
+      if (!this.busy) this.toggleCardFlagMark();
+      return;
+    }
+    if (action.action === "flag") {
+      bankCategoryUiConsume(event);
+      if (!this.busy) this.openCardFlagModal();
+      return;
+    }
     bankCategoryUiConsume(event);
-    if (this.busy || this.waitingRefresh || this.summary) return;
+    if (this.busy || this.waitingRefresh) return;
     if (action.action === "note") {
       // Space never types, never ticks, and never counts as an interaction.
       if (event.repeat !== true && typeof this.openNoteStage === "function") this.openNoteStage();
@@ -129625,6 +129817,41 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
     }
   }
 
+  cardFlagStagedCount() {
+    try {
+      const summary = this.pluginRef && typeof this.pluginRef.bankFlagStagedSummary === "function"
+        ? this.pluginRef.bankFlagStagedSummary()
+        : null;
+      const count = summary && Number.isInteger(summary.count) ? summary.count : 0;
+      return count > 0 ? count : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  toggleCardFlagMark() {
+    if (!this.pluginRef || typeof this.pluginRef.bankFlagToggleFromContext !== "function") {
+      return false;
+    }
+    try {
+      const result = this.pluginRef.bankFlagToggleFromContext(this.context);
+      try { this.paint(); } catch (_) {}
+      try { this.pluginRef.updateFreshnessStatusBar?.(); } catch (_) {}
+      return Boolean(result && result.ok === true);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  openCardFlagModal() {
+    if (!this.pluginRef || typeof this.pluginRef.bankFlagOpenModal !== "function") return false;
+    try {
+      return this.pluginRef.bankFlagOpenModal(this.editor, this.view) === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   paintSummary(root, doc) {
     const summary = this.summary || {};
     bankCategoryUiAppend(root, "h2", "bob-bank-category-title bob-key-card-title", "Bank filing complete");
@@ -129644,6 +129871,19 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
           `${entry.month} · ${entry.waiting} waiting →`, { type: "button", "data-bank-month-path": entry.path });
         if (button) button.disabled = this.busy;
       }
+    }
+    const staged = this.cardFlagStagedCount();
+    if (staged > 0) {
+      let stagedText = staged === 1 ? "⚑ staged" : `⚑ ${staged} marked`;
+      try {
+        const summaryText = this.pluginRef && typeof this.pluginRef.bankFlagStagedSummary === "function"
+          ? this.pluginRef.bankFlagStagedSummary().text
+          : "";
+        if (summaryText) stagedText = `${stagedText} · ${summaryText}`;
+      } catch (_) {}
+      bankCategoryUiAppend(root, "p", "bob-bank-category-summary-detail bob-bank-category-flag-staged",
+        stagedText);
+      bankCategoryUiAppend(root, "p", "bob-bank-category-keys", "↵ flag · esc close");
     }
     const close = bankCategoryUiAppend(root, "button", "bob-bank-category-close", "Close", { type: "button" });
     if (close) close.addEventListener?.("click", () => this.close());
@@ -129687,6 +129927,9 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
     paintNote();
     const chips = [];
     if (header.flagged) chips.push("⚑ flagged");
+    const staged = this.cardFlagStagedCount();
+    if (staged === 1) chips.push("⚑ staged");
+    else if (staged > 1) chips.push(`⚑ ${staged} marked`);
     if (header.account) chips.push(header.account);
     if (chips.length) {
       const chipRow = bankCategoryUiAppend(root, "div", "bob-bank-category-chips");
@@ -133872,13 +134115,14 @@ function bankCategoryNewAddedKey(report) {
 // marks a restricted card whose report request has not settled yet.
 function bankCategoryCardKeysText(mode, kind, options = {}) {
   const note = options && options.hasNote === true ? "␣ edit note" : "␣ note";
+  const flag = "! mark · Alt+F flag";
   if (kind === "restricted") {
     return options && options.loading === true
-      ? `loading… · ${note} · esc cancel`
-      : `↵ acknowledge · ${note} · esc cancel`;
+      ? `loading… · ${note} · ${flag} · esc cancel`
+      : `↵ acknowledge · ${note} · ${flag} · esc cancel`;
   }
   const dash = mode === "set" ? "- remove category" : "- no category";
-  return `↵ accept · letter choose · ${note} · ${dash} · + new category · esc cancel`;
+  return `↵ accept · letter choose · ${note} · ${dash} · ${flag} · + new category · esc cancel`;
 }
 
 function bankCategoryNewStageKeysText(stage) {
@@ -298612,12 +298856,14 @@ try {
       bankFlagDefaultHomeFromFrontmatter,
       bankFlagDestinationPills,
       bankFlagDestinationCandidates,
+      bankFlagEditorIsVimNormal,
       bankFlagIsValidHomePath,
       bankFlagCleanTaskTitle,
       bankFlagTruncateTitle,
       bankFlagResolveLinkFallback,
       bankFlagChipModelForLink,
       bankFlagChipModelsForRow,
+      bankFlagChipModelsFromJsonRow,
       bankFlagChipKey,
       bankFlagChipClass,
       buildBankFlagChipElement,

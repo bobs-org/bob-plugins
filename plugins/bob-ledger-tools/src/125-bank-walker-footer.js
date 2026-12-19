@@ -299,6 +299,14 @@ function bankWalkerFooterView(snapshot, options = {}) {
       }
     }
 
+    const staged = options.stagedMarks && typeof options.stagedMarks === "object"
+      ? options.stagedMarks
+      : null;
+    const stagedCount = staged && Number.isInteger(staged.count) ? staged.count : 0;
+    if (stagedCount > 0) {
+      hintText = `⚑ ${stagedCount} marked · Alt+F flag`;
+    }
+
     const groupsText = groups
       .map((group) => `${group.label} ${group.count}`)
       .join(" · ");
@@ -711,6 +719,14 @@ function bankWalkerFooterRequest(plugin) {
     } catch (error) {
       dailyEntry = null;
     }
+    let stagedMarks = null;
+    try {
+      if (plugin && typeof plugin.bankFlagStagedSummary === "function") {
+        stagedMarks = plugin.bankFlagStagedSummary();
+      }
+    } catch (error) {
+      stagedMarks = null;
+    }
     const view = bankWalkerFooterView(snapshot, {
       located,
       arms,
@@ -718,6 +734,7 @@ function bankWalkerFooterRequest(plugin) {
       hue,
       dailyEntry,
       navVersion,
+      stagedMarks,
     });
     bankWalkerFooterPaint(plugin, view, snapshot.generation);
   } catch (error) {

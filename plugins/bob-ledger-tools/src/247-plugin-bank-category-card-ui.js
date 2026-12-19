@@ -61,6 +61,12 @@ function bankCategoryUiEventKey(event) {
   if (event.ctrlKey && event.key === "Enter") return "Ctrl+Enter";
   if (event.ctrlKey && (event.key === "n" || event.key === "N")) return "Ctrl+N";
   if (event.ctrlKey && (event.key === "p" || event.key === "P")) return "Ctrl+P";
+  // Physical KeyF/KeyM first so macOS Option+F/Option+M (event.key ƒ/µ)
+  // never collide with category hotkeys f/m via the Mod+ fallback.
+  if (event.altKey === true && event.ctrlKey !== true && event.metaKey !== true) {
+    if (event.code === "KeyF") return "Alt+F";
+    if (event.code === "KeyM") return event.shiftKey === true ? "Alt+Shift+M" : "Alt+M";
+  }
   if (event.key.length === 1 && (event.ctrlKey || event.metaKey || event.altKey)) {
     return `Mod+${event.key}`;
   }
@@ -443,8 +449,26 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
       loading: this.loading === true,
     });
     if (action.action === "ignore") return;
+    if (this.summary) {
+      bankCategoryUiConsume(event);
+      if (this.cardFlagStagedCount() > 0 &&
+          (action.action === "flag" || key === "Enter" || key === "Ctrl+Enter")) {
+        this.openCardFlagModal();
+      }
+      return;
+    }
+    if (action.action === "mark") {
+      bankCategoryUiConsume(event);
+      if (!this.busy) this.toggleCardFlagMark();
+      return;
+    }
+    if (action.action === "flag") {
+      bankCategoryUiConsume(event);
+      if (!this.busy) this.openCardFlagModal();
+      return;
+    }
     bankCategoryUiConsume(event);
-    if (this.busy || this.waitingRefresh || this.summary) return;
+    if (this.busy || this.waitingRefresh) return;
     if (action.action === "note") {
       // Space never types, never ticks, and never counts as an interaction.
       if (event.repeat !== true && typeof this.openNoteStage === "function") this.openNoteStage();
@@ -512,6 +536,41 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
     }
   }
 
+  cardFlagStagedCount() {
+    try {
+      const summary = this.pluginRef && typeof this.pluginRef.bankFlagStagedSummary === "function"
+        ? this.pluginRef.bankFlagStagedSummary()
+        : null;
+      const count = summary && Number.isInteger(summary.count) ? summary.count : 0;
+      return count > 0 ? count : 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  toggleCardFlagMark() {
+    if (!this.pluginRef || typeof this.pluginRef.bankFlagToggleFromContext !== "function") {
+      return false;
+    }
+    try {
+      const result = this.pluginRef.bankFlagToggleFromContext(this.context);
+      try { this.paint(); } catch (_) {}
+      try { this.pluginRef.updateFreshnessStatusBar?.(); } catch (_) {}
+      return Boolean(result && result.ok === true);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  openCardFlagModal() {
+    if (!this.pluginRef || typeof this.pluginRef.bankFlagOpenModal !== "function") return false;
+    try {
+      return this.pluginRef.bankFlagOpenModal(this.editor, this.view) === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   paintSummary(root, doc) {
     const summary = this.summary || {};
     bankCategoryUiAppend(root, "h2", "bob-bank-category-title bob-key-card-title", "Bank filing complete");
@@ -531,6 +590,19 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
           `${entry.month} · ${entry.waiting} waiting →`, { type: "button", "data-bank-month-path": entry.path });
         if (button) button.disabled = this.busy;
       }
+    }
+    const staged = this.cardFlagStagedCount();
+    if (staged > 0) {
+      let stagedText = staged === 1 ? "⚑ staged" : `⚑ ${staged} marked`;
+      try {
+        const summaryText = this.pluginRef && typeof this.pluginRef.bankFlagStagedSummary === "function"
+          ? this.pluginRef.bankFlagStagedSummary().text
+          : "";
+        if (summaryText) stagedText = `${stagedText} · ${summaryText}`;
+      } catch (_) {}
+      bankCategoryUiAppend(root, "p", "bob-bank-category-summary-detail bob-bank-category-flag-staged",
+        stagedText);
+      bankCategoryUiAppend(root, "p", "bob-bank-category-keys", "↵ flag · esc close");
     }
     const close = bankCategoryUiAppend(root, "button", "bob-bank-category-close", "Close", { type: "button" });
     if (close) close.addEventListener?.("click", () => this.close());
@@ -574,6 +646,9 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
     paintNote();
     const chips = [];
     if (header.flagged) chips.push("⚑ flagged");
+    const staged = this.cardFlagStagedCount();
+    if (staged === 1) chips.push("⚑ staged");
+    else if (staged > 1) chips.push(`⚑ ${staged} marked`);
     if (header.account) chips.push(header.account);
     if (chips.length) {
       const chipRow = bankCategoryUiAppend(root, "div", "bob-bank-category-chips");

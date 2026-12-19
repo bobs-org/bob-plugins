@@ -8,6 +8,30 @@ const BANK_WALK_EMPTY_NOTICE = "No bank rows yet — bob bank import adds them";
 const BANK_WALK_STALE_NOTICE = "Bank rows changed — try again";
 const BANK_WALK_JUMP_FAILURE_NOTICE = "Could not jump to bank row";
 
+const BANK_FLAG_REQUIRED_API_VERSION = 3;
+
+function getBankFlagApi(app) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const owner = plugins && plugins["bob-ledger-tools"];
+    const api = owner && owner.api;
+    const bank = api && api.bank;
+    if (!bank || typeof bank !== "object") {
+      return null;
+    }
+    if (
+      !Number.isInteger(bank.version) ||
+      bank.version < BANK_FLAG_REQUIRED_API_VERSION ||
+      typeof bank.claimRowFlag !== "function"
+    ) {
+      return null;
+    }
+    return bank;
+  } catch (_error) {
+    return null;
+  }
+}
+
 function getBankWalkApi(app) {
   try {
     const plugins = app && app.plugins && app.plugins.plugins;

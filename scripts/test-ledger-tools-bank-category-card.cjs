@@ -374,19 +374,23 @@ test("Space, -, Delete, and restricted Enter follow the note-stage key matrix", 
   assert.equal(resolve("+", { mode: "set" }), "new-category");
   assert.equal(resolve("ArrowLeft", { mode: "set" }), "move");
   assert.equal(resolve("Ctrl+P", { mode: "close" }), "move");
+  assert.equal(resolve("!", { mode: "close" }), "mark");
+  assert.equal(resolve("Alt+M", { mode: "close" }), "mark");
+  assert.equal(resolve("Alt+F", { mode: "close" }), "flag");
 });
 
 test("footers name the note key and switch to edit when the row has a note", () => {
   assert.equal(h.bankCategoryCardKeysText("close", "card"),
-    "↵ accept · letter choose · ␣ note · - no category · + new category · esc cancel");
+    "↵ accept · letter choose · ␣ note · - no category · ! mark · Alt+F flag · + new category · esc cancel");
   assert.equal(h.bankCategoryCardKeysText("set", "card"),
-    "↵ accept · letter choose · ␣ note · - remove category · + new category · esc cancel");
-  assert.equal(h.bankCategoryCardKeysText("close", "restricted"), "↵ acknowledge · ␣ note · esc cancel");
-  assert.equal(h.bankCategoryCardKeysText("close", "restricted", { loading: true }), "loading… · ␣ note · esc cancel");
+    "↵ accept · letter choose · ␣ note · - remove category · ! mark · Alt+F flag · + new category · esc cancel");
+  assert.equal(h.bankCategoryCardKeysText("close", "restricted"), "↵ acknowledge · ␣ note · ! mark · Alt+F flag · esc cancel");
+  assert.equal(h.bankCategoryCardKeysText("close", "restricted", { loading: true }),
+    "loading… · ␣ note · ! mark · Alt+F flag · esc cancel");
   assert.equal(h.bankCategoryCardKeysText("close", "card", { hasNote: true }),
-    "↵ accept · letter choose · ␣ edit note · - no category · + new category · esc cancel");
+    "↵ accept · letter choose · ␣ edit note · - no category · ! mark · Alt+F flag · + new category · esc cancel");
   assert.equal(h.bankCategoryCardKeysText("close", "restricted", { hasNote: true, loading: true }),
-    "loading… · ␣ edit note · esc cancel");
+    "loading… · ␣ edit note · ! mark · Alt+F flag · esc cancel");
 });
 
 test("the card header carries the row note and whether the stage may edit it", () => {

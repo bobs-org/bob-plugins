@@ -152,6 +152,20 @@ function bankFlagChipModelsForRow(token, jsonRow, resolveFallback) {
     .filter(Boolean);
 }
 
+function bankFlagChipModelsFromJsonRow(row) {
+  if (!row || !Array.isArray(row.flag_tasks) || row.flag_tasks.length === 0) return [];
+  const token = {
+    path: row.path || "",
+    flagLinks: row.flag_tasks
+      .map((task) => ({
+        target: task && task.target ? String(task.target) : "",
+        blockId: task && task.id ? String(task.id) : "",
+      }))
+      .filter((link) => link.target && link.blockId),
+  };
+  return bankFlagChipModelsForRow(token, row);
+}
+
 function bankFlagChipKey(model) {
   if (!model) return "";
   return [model.path, model.blockId, model.status, model.label, model.rowPath].join("|");

@@ -157,21 +157,95 @@ class BobLedgerToolsBankFlagMixin {
     if (!event || event.isComposing || event.keyCode === 229 || event.repeat) return false;
     if (event.defaultPrevented === true) return false;
     if (this.bankFlagHandledEvents && this.bankFlagHandledEvents.has(event)) return false;
-    if (event.code !== "KeyM" || event.altKey !== true || event.ctrlKey === true || event.metaKey === true) {
-      return false;
+    if (event.altKey !== true || event.ctrlKey === true || event.metaKey === true) return false;
+    if (event.code === "KeyM") {
+      const view = this.bankFlagFocusedBankView(event);
+      if (!view) return false;
+      this.bankFlagHandledEvents?.add?.(event);
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+      if (event.shiftKey === true) {
+        this.bankFlagClearMarks();
+        return true;
+      }
+      this.bankFlagToggleAtEditor(view.editor, view);
+      return true;
     }
-    const view = this.bankFlagFocusedBankView(event);
-    if (!view) return false;
+    if (event.code === "KeyF" && event.shiftKey !== true) {
+      return this.bankFlagHandleAltF(event);
+    }
+    return false;
+  }
+
+  bankFlagHandleAltF(event) {
+    try {
+      const target = event && event.target;
+      if (target && typeof target.closest === "function" && target.closest(".modal, .modal-container")) {
+        return false;
+      }
+    } catch (_) {}
+    const monthView = this.bankFlagFocusedBankView(event);
+    if (monthView) {
+      if (typeof bankFlagEditorIsVimNormal === "function" && bankFlagEditorIsVimNormal(monthView)) {
+        return false;
+      }
+      this.bankFlagHandledEvents?.add?.(event);
+      event.preventDefault();
+      event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+      return this.bankFlagOpenModal(monthView.editor, monthView) === true;
+    }
+    const view = typeof schemaDoubleEqualsActiveView === "function"
+      ? schemaDoubleEqualsActiveView(this)
+      : (this.app?.workspace?.getActiveViewOfType?.(MarkdownView) || null);
+    const path = view && view.file && typeof view.file.path === "string" ? view.file.path : "";
+    if (!/(^|\/)bank\.md$/i.test(path)) return false;
+    if (typeof bankFlagEditorIsVimNormal === "function" && bankFlagEditorIsVimNormal(view)) return false;
+    if (this.bankFlagStagedSummary().count <= 0) return false;
     this.bankFlagHandledEvents?.add?.(event);
     event.preventDefault();
     event.stopPropagation();
     if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
-    if (event.shiftKey === true) {
-      this.bankFlagClearMarks();
-      return true;
-    }
-    this.bankFlagToggleAtEditor(view.editor, view);
-    return true;
+    return this.bankFlagOpenModal(view && view.editor, view) === true;
+  }
+
+  bankFlagToggleFromContext(context) {
+    if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
+    if (!context || typeof context !== "object") return { ok: false, reason: "no-row" };
+    const row = context.cardRow && typeof context.cardRow === "object"
+      ? context.cardRow
+      : (context.row && typeof context.row === "object" ? context.row : {});
+    const capture = context.capture && typeof context.capture === "object" ? context.capture : {};
+    const extra = {
+      path: context.path || row.path || "",
+      line: Number.isInteger(row.line) ? row.line : capture.line,
+      date: row.date || "",
+      lineText: typeof capture.lineText === "string" ? capture.lineText : "",
+      bankId: row.id || capture.bankId || "",
+    };
+    const token = context.token && context.token.kind === "row"
+      ? context.token
+      : {
+          kind: "row",
+          path: extra.path,
+          line: extra.line,
+          lineText: extra.lineText,
+          cents: Number.isSafeInteger(row.cents) ? row.cents : 0,
+          payee: row.payee || "",
+          bankId: extra.bankId,
+          flagged: row.flagged === true,
+          acknowledged: row.acknowledged === true,
+        };
+    const entry = typeof bankFlagEntryFromToken === "function"
+      ? bankFlagEntryFromToken(token, extra)
+      : null;
+    if (!entry) return { ok: false, reason: "no-row" };
+    const outcome = this.bankFlagBasket.toggle(entry);
+    this.refreshBankMarks();
+    this.refreshBankStagingBars();
+    try { this.updateFreshnessStatusBar?.(); } catch (_) {}
+    return { ok: true, ...(outcome || {}) };
   }
 
   bankFlagEntryForRow(row, path = "") {

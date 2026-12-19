@@ -167,6 +167,12 @@ function bankCardMonthModel(report, month, options = {}) {
     String(left.date || "").localeCompare(String(right.date || "")) ||
     Number(left.line || 0) - Number(right.line || 0),
   );
+  const flaggedNav = report.navigation && typeof report.navigation === "object"
+    ? report.navigation.flagged
+    : null;
+  const firstFlagged = flaggedNav && typeof flaggedNav.path === "string" && Number.isInteger(flaggedNav.line)
+    ? { path: flaggedNav.path, line: flaggedNav.line, date: flaggedNav.date || "" }
+    : null;
   return {
     kind: "month",
     month,
@@ -183,6 +189,7 @@ function bankCardMonthModel(report, month, options = {}) {
     days: heat.cells,
     heat,
     firstWaiting: waitingRows[0] || null,
+    firstFlagged,
     empty: waitingRows.length === 0 && report.days.every((day) => !day.rows || day.rows.length === 0),
     monthPaths: Array.isArray(options.monthPaths) ? options.monthPaths : [],
   };

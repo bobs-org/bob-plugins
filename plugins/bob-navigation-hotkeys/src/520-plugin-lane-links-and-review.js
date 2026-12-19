@@ -392,6 +392,21 @@ class BobNavigationHotkeysLaneReviewMixin {
     if (typeof this.navReqRefuseAtCursor === "function" && this.navReqRefuseAtCursor(cm, content, cursor.line)) {
       return false;
     }
+    const isTask = isObsidianTaskAtLine(content, cursor.line);
+    const isLink = Boolean(parseLinkPickerTaskLink(lineText));
+    if (!advance && !isTask && !isLink) {
+      const bank = typeof getBankFlagApi === "function" ? getBankFlagApi(this.app) : null;
+      if (bank && typeof bank.claimRowFlag === "function") {
+        try {
+          const view = typeof this.getActiveMarkdownView === "function"
+            ? this.getActiveMarkdownView()
+            : null;
+          return bank.claimRowFlag(cm, view) === true;
+        } catch (_error) {
+          return false;
+        }
+      }
+    }
     const api = this.requireFreshnessApi();
     if (!api) {
       return false;
@@ -426,7 +441,7 @@ class BobNavigationHotkeysLaneReviewMixin {
           }
           return String(line);
         };
-    if (isObsidianTaskAtLine(content, cursor.line)) {
+    if (isTask) {
       return await this.refreshTaskFreshnessOnTasks(cm, cursor, content, {
         countExplicit,
         additionalTaskCount,
@@ -440,7 +455,7 @@ class BobNavigationHotkeysLaneReviewMixin {
         stampText: options.stampText,
       });
     }
-    if (parseLinkPickerTaskLink(lineText)) {
+    if (isLink) {
       return await this.refreshTaskFreshnessOnLinks(cm, cursor, content, {
         countExplicit,
         additionalTaskCount,

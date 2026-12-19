@@ -118634,6 +118634,21 @@ class BobNavigationHotkeysLaneReviewMixin {
     if (typeof this.navReqRefuseAtCursor === "function" && this.navReqRefuseAtCursor(cm, content, cursor.line)) {
       return false;
     }
+    const isTask = isObsidianTaskAtLine(content, cursor.line);
+    const isLink = Boolean(parseLinkPickerTaskLink(lineText));
+    if (!advance && !isTask && !isLink) {
+      const bank = typeof getBankFlagApi === "function" ? getBankFlagApi(this.app) : null;
+      if (bank && typeof bank.claimRowFlag === "function") {
+        try {
+          const view = typeof this.getActiveMarkdownView === "function"
+            ? this.getActiveMarkdownView()
+            : null;
+          return bank.claimRowFlag(cm, view) === true;
+        } catch (_error) {
+          return false;
+        }
+      }
+    }
     const api = this.requireFreshnessApi();
     if (!api) {
       return false;
@@ -118668,7 +118683,7 @@ class BobNavigationHotkeysLaneReviewMixin {
           }
           return String(line);
         };
-    if (isObsidianTaskAtLine(content, cursor.line)) {
+    if (isTask) {
       return await this.refreshTaskFreshnessOnTasks(cm, cursor, content, {
         countExplicit,
         additionalTaskCount,
@@ -118682,7 +118697,7 @@ class BobNavigationHotkeysLaneReviewMixin {
         stampText: options.stampText,
       });
     }
-    if (parseLinkPickerTaskLink(lineText)) {
+    if (isLink) {
       return await this.refreshTaskFreshnessOnLinks(cm, cursor, content, {
         countExplicit,
         additionalTaskCount,
@@ -127203,6 +127218,30 @@ const BANK_WALK_INDEXING_NOTICE = "Bank walk unavailable — still indexing bank
 const BANK_WALK_EMPTY_NOTICE = "No bank rows yet — bob bank import adds them";
 const BANK_WALK_STALE_NOTICE = "Bank rows changed — try again";
 const BANK_WALK_JUMP_FAILURE_NOTICE = "Could not jump to bank row";
+
+const BANK_FLAG_REQUIRED_API_VERSION = 3;
+
+function getBankFlagApi(app) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const owner = plugins && plugins["bob-ledger-tools"];
+    const api = owner && owner.api;
+    const bank = api && api.bank;
+    if (!bank || typeof bank !== "object") {
+      return null;
+    }
+    if (
+      !Number.isInteger(bank.version) ||
+      bank.version < BANK_FLAG_REQUIRED_API_VERSION ||
+      typeof bank.claimRowFlag !== "function"
+    ) {
+      return null;
+    }
+    return bank;
+  } catch (_error) {
+    return null;
+  }
+}
 
 function getBankWalkApi(app) {
   try {
@@ -174414,6 +174453,7 @@ Object.assign(module.exports.helpers, {
 try {
   if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
+      getBankFlagApi,
       getBankWalkApi,
       bankWalkSnapshot,
       bankWalkScope,

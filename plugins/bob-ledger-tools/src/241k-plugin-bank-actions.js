@@ -544,7 +544,7 @@ class BobLedgerToolsBankActionsMixin {
 
   apiBankActions() {
     return Object.freeze({
-      version: 2,
+      version: 3,
       ensureOpenDay: (day, options) => this.bankEnsureOpenDay(day, options),
       ackDayAtCursor: (editor, view) => this.bankAckDayAtCursor(editor, view),
       ackIds: (ids, options) => this.bankAckIds(ids, options),
@@ -552,6 +552,16 @@ class BobLedgerToolsBankActionsMixin {
         this.bankToggleIdLessRowAtCursor(editor, expectedLineText),
       claimRowClose: (editor, view) => this.bankCategoryClaimRowClose(editor, view),
       setCategory: (editor, view) => this.bankCategorySetCategory(editor, view),
+      claimRowFlag: (editor, view) => this.bankFlagOpenModal(editor, view) === true,
+      toggleRowFlagMark: (editor, view) => {
+        try {
+          const result = this.bankFlagToggleAtEditor(editor, view);
+          return Boolean(result && result.ok === true);
+        } catch (_) {
+          return false;
+        }
+      },
+      stagedFlagSummary: () => this.bankFlagStagedSummary(),
     });
   }
 

@@ -231,7 +231,7 @@ function resolveTodayWalkOrigin(queue, options = {}) {
       let groupIndex = -1;
       if (Number.isInteger(hit.groupIndex) && hit.groupIndex >= 0) {
         groupIndex = hit.groupIndex;
-      } else if (entryIndex >= 0) {
+      } else if (!groupJump && entryIndex >= 0) {
         groupIndex = todayWalkGroupIndexOfEntry(queue, entryIndex);
       }
       if (entryIndex >= 0 || groupIndex >= 0) {
@@ -713,9 +713,11 @@ function planTodayWalkGroupJump(queue, options = {}) {
   };
   // No origin (cold): forward enters the running group or the first group,
   // backward the last group, then `(steps - 1)` further group steps.
+  const dailyHeaderOrigin = origin.kind === "daily-header" ||
+    (origin.kind === "daily-link" && origin.groupIndex < 0);
   if (
     origin.kind === "cold" ||
-    (origin.groupIndex < 0 && origin.kind !== "daily-header")
+    (origin.groupIndex < 0 && !dailyHeaderOrigin)
   ) {
     const counts = queue.counts || {};
     const runningGroupIndex = Number.isInteger(counts.runningGroupIndex)
@@ -750,7 +752,7 @@ function planTodayWalkGroupJump(queue, options = {}) {
   }
   let fromRingIndex = origin.groupIndex;
   let ringHint = null;
-  if (origin.kind === "daily-header") {
+  if (dailyHeaderOrigin) {
     const spans =
       queue.ledgerMap && queue.ledgerMap.entrySpanByLine
         ? queue.ledgerMap.entrySpanByLine

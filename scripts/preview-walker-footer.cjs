@@ -161,6 +161,9 @@ function contrastFailures(fixture) {
   check("hint", fixture.hintContrast);
   check("meter", fixture.meterContrast);
   for (const group of fixture.groups) check(`${group.key} group`, group.contrast);
+  for (const group of fixture.allGroupColors || []) {
+    check(`${group.hue || "neutral"} group token`, group.contrast);
+  }
   if (fixture.linkPrev) check("prev arm", fixture.linkPrev.contrast);
   if (fixture.linkNext) check("next arm", fixture.linkNext.contrast);
   return failures;
@@ -237,31 +240,35 @@ function validateMatrix(entry) {
   if (!byId["s-clear"] || byId["s-clear"].dueText !== "Review clear") {
     failures.push(`s-clear due is ${JSON.stringify(byId["s-clear"] && byId["s-clear"].dueText)}, not Review clear`);
   }
-  if (!byId["t-running"] || byId["t-running"].dueText !== "Today 1/4" || byId["t-running"].contextText !== "▶ PLAN 1/2" || byId["t-running"].todayHue !== "blue") {
+  if (!byId["t-running"] || byId["t-running"].dueText !== "Today 1/4" || byId["t-running"].contextText !== "▶ BUILD #1 1/1" || byId["t-running"].contextHue !== "blue") {
     failures.push(`t-running mismatch: ${JSON.stringify(byId["t-running"])}`);
   }
-  if (!byId["t-queued-snoozed"] || byId["t-queued-snoozed"].meterText !== "⏰ 2 snoozed" || byId["t-queued-snoozed"].hintText !== "next 14:35") {
+  if (!byId["t-queued-snoozed"] || byId["t-queued-snoozed"].meterText !== "⏰ 2 snoozed" || byId["t-queued-snoozed"].hintText !== "Ctrl+Enter done") {
     failures.push(`t-queued-snoozed mismatch: ${JSON.stringify(byId["t-queued-snoozed"])}`);
   }
-  if (!byId["t-overcap"] || byId["t-overcap"].meterText !== "12/10 links" || byId["t-overcap"].meterWarn !== true) {
+  if (!byId["t-overcap"] || byId["t-overcap"].meterText !== "12/10 links" || byId["t-overcap"].meterWarn !== true || byId["t-overcap"].meterOver !== true) {
     failures.push(`t-overcap mismatch: ${JSON.stringify(byId["t-overcap"])}`);
   }
-  if (!byId["t-daily-link"] || byId["t-daily-link"].dueText !== "Today 2/4" || byId["t-daily-link"].contextText !== "READ 1/1") {
+  if (!byId["t-daily-link"] || byId["t-daily-link"].dueText !== "Today 4" || byId["t-daily-link"].contextText !== "READ 1/1" || byId["t-daily-link"].hintText !== "]] open task") {
     failures.push(`t-daily-link mismatch: ${JSON.stringify(byId["t-daily-link"])}`);
   }
-  if (!byId["t-clear"] || byId["t-clear"].dueText !== "Today clear" || byId["t-clear"].meterText !== "0 sessions") {
+  if (!byId["t-offtask"] || byId["t-offtask"].contextText !== "]] next" || byId["t-offtask"].hintText !== "Alt+P · 25m") {
+    failures.push(`t-offtask mismatch: ${JSON.stringify(byId["t-offtask"])}`);
+  }
+  if (!byId["t-clear"] || byId["t-clear"].dueText !== "Today clear" || byId["t-clear"].meterText !== "" || byId["t-clear"].hintText !== "]w pulls from lanes") {
     failures.push(`t-clear mismatch: ${JSON.stringify(byId["t-clear"])}`);
   }
-  if (!byId["t-clear-snoozed"] || byId["t-clear-snoozed"].dueText !== "Today clear" || byId["t-clear-snoozed"].meterText !== "⏰ 3 snoozed" || byId["t-clear-snoozed"].hintText !== "next 15:10") {
+  if (!byId["t-clear-snoozed"] || byId["t-clear-snoozed"].dueText !== "Today clear" || byId["t-clear-snoozed"].contextText !== "⏰ 3 snoozed" || byId["t-clear-snoozed"].hintText !== "next 15:10" || byId["t-clear-snoozed"].meterText !== "") {
     failures.push(`t-clear-snoozed mismatch: ${JSON.stringify(byId["t-clear-snoozed"])}`);
   }
-  if (!byId["t-no-plan"] || byId["t-no-plan"].dueText !== "Today clear") {
+  if (!byId["t-no-plan"] || byId["t-no-plan"].dueText !== "No plan yet") {
     failures.push(`t-no-plan mismatch: ${JSON.stringify(byId["t-no-plan"])}`);
   }
   const seenTodayHues = new Set(
     entry.fixtures
-      .filter((item) => item.id.startsWith("t-") && item.todayHue)
-      .map((item) => item.todayHue),
+      .filter((item) => item.id.startsWith("t-"))
+      .flatMap((item) => [item.contextHue, ...(item.allGroupColors || []).map((group) => group.hue)])
+      .filter(Boolean),
   );
   for (const hue of ["aqua", "blue", "green", "magenta", "orange", "red", "violet", "yellow"]) {
     if (!seenTodayHues.has(hue)) {

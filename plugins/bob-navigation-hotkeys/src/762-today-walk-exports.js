@@ -16,6 +16,7 @@ try {
       renderTodayWalkEmptyFragment,
       showTodayWalkNotice,
       todayWalkReadWorkLog,
+      todayWalkFormatWakeClock,
       TODAY_WALK_API_REQUIRED_NOTICE,
       TODAY_WALK_TASKS_NOTICE,
       TODAY_WALK_TODAY_NOTICE,

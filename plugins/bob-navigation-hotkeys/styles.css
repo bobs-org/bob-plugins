@@ -5526,6 +5526,9 @@ button.bob-bracket-mode-seg[data-attention-tier="waiting"] {
   opacity: 1;
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 30%, transparent);
 }
+.bob-nh-today-walk-dot.is-current-group {
+  opacity: 0.55;
+}
 .bob-nh-today-walk-gap {
   flex: 0 0 auto;
   width: 6px;

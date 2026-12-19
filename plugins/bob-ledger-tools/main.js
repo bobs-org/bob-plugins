@@ -16039,6 +16039,11 @@ function freshnessFooterPaintGroups(container, groups) {
         continue;
       }
       freshnessFooterSetAttr(token, "data-review-tier", group && group.key);
+      if (group && group.themeHue) {
+        freshnessFooterSetAttr(token, "data-theme-hue", group.themeHue);
+      } else {
+        freshnessFooterRemoveAttr(token, "data-theme-hue");
+      }
       freshnessFooterToggleClass(token, "is-over", Boolean(group && group.over === true));
       const label = freshnessFooterCreateChild(
         token,
@@ -16551,11 +16556,7 @@ function freshnessFooterPaint(el, view) {
     freshnessFooterRemoveAttr(el, "data-bank-hue");
     freshnessFooterRemoveAttr(el, "data-bank-scope");
   }
-  if (visible && view && view.panel === "today" && view.hue) {
-    freshnessFooterSetAttr(el, "data-today-hue", view.hue);
-  } else {
-    freshnessFooterRemoveAttr(el, "data-today-hue");
-  }
+  freshnessFooterPaintTodayAttributes(el, parts, view);
   if (parts.button) {
     try {
       parts.button.disabled = !visible;
@@ -17784,42 +17785,105 @@ const TODAY_WALKER_FOOTER_HUES = new Set([
 ]);
 
 function todayWalkerFooterNextWake(value) {
-  const match = /T(\d{2}):(\d{2})/.exec(String(value || ""));
+  const text = String(value || "");
+  const match = /T(\d{2}):(\d{2})/.exec(text) || /^(\d{2}):(\d{2})$/.exec(text);
   return match ? `next ${match[1]}:${match[2]}` : "";
 }
 
-function todayWalkerFooterCurrent(snapshot, cursor) {
-  const entries = Array.isArray(snapshot && snapshot.entries) ? snapshot.entries : [];
-  if (cursor && typeof cursor.path === "string" && Number.isInteger(cursor.line0)) {
-    const direct = entries.find((entry) =>
-      entry && entry.path === cursor.path && entry.lineNumber === cursor.line0,
-    );
-    if (direct) return direct;
+function todayWalkerFooterValidHue(value) {
+  return typeof value === "string" && TODAY_WALKER_FOOTER_HUES.has(value)
+    ? value
+    : null;
+}
 
-    if (snapshot.dailyPath && cursor.path === snapshot.dailyPath) {
-      const line = cursor.line0 + 1;
-      const ledger = snapshot.ledgerMap || {};
-      const link = ledger.linksByLine && ledger.linksByLine[line];
-      if (link && Number.isInteger(link.entryIndex) && link.entryIndex >= 0) {
-        return entries[link.entryIndex] || null;
-      }
-      const groupIndex = link && Number.isInteger(link.groupIndex)
-        ? link.groupIndex
-        : ledger.entrySpanByLine && ledger.entrySpanByLine[line]
-          ? ledger.entrySpanByLine[line].groupIndex
-          : -1;
-      const groups = Array.isArray(snapshot.groups) ? snapshot.groups : [];
-      const group = groupIndex >= 0 ? groups[groupIndex] : null;
-      if (group && group.first) return group.first;
+function todayWalkerFooterContextHue(group) {
+  if (!group || group.exempt === true || group.unnamed === true) return null;
+  return todayWalkerFooterValidHue(group.baseHue);
+}
+
+function todayWalkerFooterGroupToken(group) {
+  if (!group) return null;
+  const label = String(group.displayLabel || group.label || "");
+  return {
+    key: group.id,
+    label: `${group.running === true ? "▶ " : ""}${label}`,
+    count: group.count,
+    themeHue: group.exempt === true || group.unnamed === true
+      ? null
+      : todayWalkerFooterValidHue(group.baseHue),
+    running: group.running === true,
+  };
+}
+
+function todayWalkerFooterOccupiedGroups(groups, fromIndex = -1) {
+  const occupied = (Array.isArray(groups) ? groups : [])
+    .map((group, index) => ({ group, index }))
+    .filter(({ group }) => group && Number(group.count) > 0);
+  if (!Number.isInteger(fromIndex) || fromIndex < 0) {
+    return occupied.map(({ group }) => todayWalkerFooterGroupToken(group));
+  }
+  const remaining = occupied.filter(({ index }) => index !== fromIndex);
+  const split = remaining.findIndex(({ index }) => index > fromIndex);
+  const ordered = split < 0
+    ? remaining
+    : remaining.slice(split).concat(remaining.slice(0, split));
+  return ordered.map(({ group }) => todayWalkerFooterGroupToken(group));
+}
+
+function todayWalkerFooterGroupsText(groups) {
+  return (Array.isArray(groups) ? groups : [])
+    .filter(Boolean)
+    .map((group) => `${group.label}${Number.isInteger(group.count) ? ` ${group.count}` : ""}`)
+    .join(" · ");
+}
+
+function freshnessFooterPaintTodayAttributes(el, parts, view) {
+  const active = Boolean(view && view.visible && view.panel === "today");
+  const hue = active ? todayWalkerFooterValidHue(view.contextHue) : null;
+  if (parts && parts.context) {
+    if (hue) freshnessFooterSetAttr(parts.context, "data-theme-hue", hue);
+    else freshnessFooterRemoveAttr(parts.context, "data-theme-hue");
+  }
+  if (parts && parts.meter) {
+    freshnessFooterToggleClass(
+      parts.meter,
+      "bob-freshness-meter-over",
+      Boolean(active && (view.meterOver || view.meterTone === "warn")),
+    );
+  }
+}
+
+function todayWalkerFooterDailyCursor(snapshot, cursor) {
+  if (
+    !cursor || typeof cursor.path !== "string" ||
+    !Number.isInteger(cursor.line0) || !snapshot || !snapshot.dailyPath ||
+    !sameVaultPath(cursor.path, snapshot.dailyPath)
+  ) return null;
+  const line1 = cursor.line0 + 1;
+  const ledger = snapshot.ledgerMap || {};
+  const entries = Array.isArray(snapshot.entries) ? snapshot.entries : [];
+  const groups = Array.isArray(snapshot.groups) ? snapshot.groups : [];
+  const hit = ledger.linksByLine && ledger.linksByLine[line1];
+  if (hit && Number.isInteger(hit.entryIndex) && hit.entryIndex >= 0) {
+    const entry = entries[hit.entryIndex] || null;
+    const groupIndex = Number.isInteger(hit.groupIndex) && hit.groupIndex >= 0
+      ? hit.groupIndex
+      : entry && Number.isInteger(entry.groupIndex) ? entry.groupIndex : -1;
+    return { kind: "link", entry, groupIndex };
+  }
+  const span = ledger.entrySpanByLine && ledger.entrySpanByLine[line1];
+  if (span && Number.isInteger(span.groupIndex) && span.groupIndex >= 0) {
+    const group = groups[span.groupIndex];
+    if (group && Number(group.count) > 0) {
+      return { kind: "header", entry: null, groupIndex: span.groupIndex };
     }
   }
+  return null;
+}
 
-  const groups = Array.isArray(snapshot && snapshot.groups) ? snapshot.groups : [];
-  const counts = snapshot && snapshot.counts ? snapshot.counts : {};
-  const running = Number.isInteger(counts.runningGroupIndex)
-    ? groups[counts.runningGroupIndex]
-    : null;
-  return (running && running.first) || entries[0] || null;
+function todayWalkerFooterCurrent(entries, cursor) {
+  if (!cursor || !Array.isArray(entries) || entries.length === 0) return null;
+  return freshnessMatchQueueCursor(entries, cursor);
 }
 
 function todayWalkerFooterView(snapshot, options = {}) {
@@ -17835,7 +17899,6 @@ function todayWalkerFooterView(snapshot, options = {}) {
     const counts = snapshot.counts && typeof snapshot.counts === "object"
       ? snapshot.counts
       : {};
-    const current = todayWalkerFooterCurrent(snapshot, options.cursor);
     const total = Number.isInteger(counts.total) ? counts.total : entries.length;
     const sessions = Number.isInteger(counts.groups) ? counts.groups : groups.length;
     const snoozed = Number.isInteger(counts.snoozed) && counts.snoozed > 0
@@ -17849,42 +17912,106 @@ function todayWalkerFooterView(snapshot, options = {}) {
       ? `${linksCount}/${linksCap === null ? "?" : linksCap} links`
       : snoozed > 0
         ? `⏰ ${snoozed} snoozed`
-        : `${sessions} sessions`;
+        : `${sessions === 1 ? "1 session" : `${sessions} sessions`}`;
     const meterTone = over ? "warn" : "";
     const nextWake = todayWalkerFooterNextWake(counts.nextWakeAt);
-    const dueText = current
-      ? `Today ${current.rank}/${current.total || total}`
-      : "Today clear";
-    const group = current && Number.isInteger(current.groupIndex)
-      ? groups[current.groupIndex]
-      : null;
-    const groupLabel = current && typeof current.groupLabel === "string"
-      ? current.groupLabel
-      : group && (group.displayLabel || group.label)
-        ? group.displayLabel || group.label
+    const cursor = options.cursor || null;
+    const current = todayWalkerFooterCurrent(entries, cursor);
+    const daily = current ? null : todayWalkerFooterDailyCursor(snapshot, cursor);
+    let entry = current;
+    let groupIndex = current && Number.isInteger(current.groupIndex)
+      ? current.groupIndex
+      : -1;
+    let mode = "today";
+    let dueText;
+    let contextText = "";
+    let contextHue = null;
+    let detailText = "";
+    let hintText = "";
+    let footerGroups = [];
+    let footerMeter = meterText;
+    let footerMeterTone = meterTone;
+    let meterOver = over;
+
+    if (current) {
+      dueText = `Today ${current.rank}/${current.total || total}`;
+      const group = groups[groupIndex] || null;
+      const label = String((group && (group.displayLabel || group.label)) || current.groupLabel || "");
+      contextText = `${group && group.running === true ? "▶ " : ""}${label} ${current.groupRank}/${current.groupTotal}`.trim();
+      contextHue = todayWalkerFooterContextHue(group);
+      if (group && group.running === true && group.range) {
+        detailText = String(group.range);
+      } else if (current.offClock === true) {
+        detailText = "◌ off-clock";
+      } else if (current.alsoRunningRange || Number(current.extraGroups) > 0) {
+        detailText = current.alsoRunningRange
+          ? `Also ▶ ${current.alsoRunningRange}`
+          : `+${current.extraGroups} more`;
+      } else if (options.workLog && options.workLog.date) {
+        detailText = laneWalkerFooterAgeLabel("worked", options.workLog.date, snapshot.date);
+      } else if (current.created) {
+        detailText = laneWalkerFooterAgeLabel("created", current.created, snapshot.date);
+      }
+      hintText = current.isBlocked === true ? "Ctrl+Shift+B deps" : "Ctrl+Enter done";
+      footerGroups = todayWalkerFooterOccupiedGroups(groups, groupIndex);
+    } else if (daily && daily.kind === "link" && daily.entry) {
+      entry = daily.entry;
+      groupIndex = daily.groupIndex;
+      const group = groups[groupIndex] || null;
+      const label = String((group && (group.displayLabel || group.label)) || entry.groupLabel || "");
+      dueText = `Today ${total}`;
+      contextText = `${group && group.running === true ? "▶ " : ""}${label} ${entry.groupRank}/${entry.groupTotal}`.trim();
+      contextHue = todayWalkerFooterContextHue(group);
+      hintText = "]] open task";
+      footerGroups = todayWalkerFooterOccupiedGroups(groups, groupIndex);
+    } else if (daily && daily.kind === "header") {
+      groupIndex = daily.groupIndex;
+      const group = groups[groupIndex] || null;
+      const label = String(group && (group.displayLabel || group.label) || "");
+      dueText = `Today ${total}`;
+      contextText = `${group.running === true ? "▶ " : ""}${label}`.trim();
+      contextHue = todayWalkerFooterContextHue(group);
+      hintText = "]] enter";
+      footerGroups = todayWalkerFooterOccupiedGroups(groups, groupIndex);
+    } else if (entries.length > 0) {
+      dueText = `Today ${total}`;
+      contextText = "]] next";
+      hintText = options.quickRoll && typeof options.quickRoll.compact === "string"
+        ? options.quickRoll.compact
         : "";
-    const contextText = current && Number.isInteger(current.groupRank) &&
-      Number.isInteger(current.groupTotal) && current.groupTotal > 0
-      ? `${groupLabel} ${current.groupRank}/${current.groupTotal}`
-      : groupLabel;
-    const detailText = current && typeof current.text === "string" ? current.text : "";
-    const hue = current && TODAY_WALKER_FOOTER_HUES.has(current.groupHue)
-      ? current.groupHue
-      : "";
-    const hintText = nextWake || (entries.length ? "]] next task · ]} next session" : "No open task links");
-    const tooltip = [
-      current ? `${dueText} · ${contextText}` : dueText,
-      detailText,
-      meterText,
-      nextWake && snoozed ? `${snoozed} snoozed · ${nextWake}` : "",
-      entries.length ? "]] next task · [t previous · ]} next session · [{ previous session" : "",
-    ].filter(Boolean).join("\n");
+      footerGroups = todayWalkerFooterOccupiedGroups(groups);
+    } else {
+      mode = "clear";
+      footerMeter = "";
+      footerMeterTone = "";
+      meterOver = false;
+      if (counts.hasSection !== true) {
+        dueText = "No plan yet";
+      } else {
+        dueText = "Today clear";
+        if (snoozed > 0) {
+          contextText = `⏰ ${snoozed} snoozed`;
+          hintText = nextWake;
+        } else {
+          const unresolved = Number.isInteger(counts.unresolved) && counts.unresolved > 0
+            ? counts.unresolved
+            : 0;
+          hintText = unresolved > 0
+            ? (unresolved === 1 ? "1 link unresolved" : `${unresolved} links unresolved`)
+            : "]w pulls from lanes";
+        }
+      }
+    }
+    const groupsText = todayWalkerFooterGroupsText(footerGroups);
+    const tooltip = [dueText, contextText, detailText, groupsText, footerMeter, hintText]
+      .filter(Boolean).join(" · ");
     return {
       visible: true,
       panel: "today",
-      mode: "today",
+      mode,
       glyph: "🍅",
-      hue,
+      hue: null,
+      contextHue,
       walk: total,
       commitments: 0,
       dueText,
@@ -17892,19 +18019,20 @@ function todayWalkerFooterView(snapshot, options = {}) {
       detailText,
       detailCompactText: detailText.length > 44 ? `${detailText.slice(0, 43)}…` : detailText,
       hintText,
-      groups: [],
-      groupsText: "",
-      meterText,
-      meterTone,
+      groups: footerGroups,
+      groupsText,
+      meterText: footerMeter,
+      meterTone: footerMeterTone,
+      meterOver,
       tooltip,
-      ariaLabel: [dueText, contextText, detailText, meterText, nextWake].filter(Boolean).join(" · "),
-      current: current ? {
-        key: current.key || null,
-        rank: current.rank,
-        total: current.total || total,
-        groupIndex: current.groupIndex,
-        groupRank: current.groupRank,
-        groupTotal: current.groupTotal,
+      ariaLabel: [dueText, contextText, detailText, footerMeter, hintText].filter(Boolean).join(" · "),
+      current: entry ? {
+        key: entry.key || null,
+        rank: entry.rank,
+        total: entry.total || total,
+        groupIndex,
+        groupRank: entry.groupRank,
+        groupTotal: entry.groupTotal,
       } : null,
       action: "jump",
       answer: null,
@@ -17935,19 +18063,51 @@ function todayWalkerFooterRequest(plugin) {
       todayWalkerFooterHide(plugin);
       return false;
     }
+    const snapshot = api.queue();
+    const entries = snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : [];
+    let cursor = typeof plugin.freshnessFooterCursor === "function"
+      ? plugin.freshnessFooterCursor(false)
+      : null;
+    const current = freshnessMatchQueueCursor(entries, cursor);
+    const previewable = Boolean(
+      cursor && typeof cursor.sourceLine === "string" &&
+      POMODORO_CLOCK_TASK_LINE_RE.test(cursor.sourceLine),
+    );
+    let workLog = null;
+    let quickRoll = null;
+    if (cursor && (current || previewable)) {
+      const source = plugin.freshnessFooterCursor(true);
+      if (source && source.path === cursor.path && source.line0 === cursor.line0) {
+        cursor = source;
+        if (current && Array.isArray(source.sourceLines)) {
+          workLog = laneWalkerFooterReadLatestWorkLog(source.sourceLines, current.lineNumber);
+        }
+        if (!current && previewable && Array.isArray(source.sourceLines)) {
+          const nav = typeof plugin.dependencyNavApi === "function"
+            ? plugin.dependencyNavApi()
+            : null;
+          const namespace = nav && nav.quickRoll;
+          if (namespace && Number(namespace.version) >= 1 && typeof namespace.preview === "function") {
+            quickRoll = namespace.preview({ lines: source.sourceLines, line: source.line0 });
+          }
+        }
+      }
+    }
     const navApi = typeof plugin.dependencyNavApi === "function"
       ? plugin.dependencyNavApi()
       : null;
-    const view = todayWalkerFooterView(api.queue(), {
+    const view = todayWalkerFooterView(snapshot, {
       navVersion: navApi && navApi.walkMode ? Number(navApi.walkMode.version) : 0,
-      cursor: typeof plugin.freshnessFooterCursor === "function"
-        ? plugin.freshnessFooterCursor(false)
-        : null,
+      cursor,
+      workLog,
+      quickRoll,
+      todayText: snapshot && snapshot.date,
     });
     const paintKey = [
-      "walker:t", view.visible ? "1" : "0", view.hue, view.dueText,
-      view.contextText, view.detailText, view.hintText, view.meterText,
-      view.tooltip, view.current && view.current.key ? view.current.key : "",
+      "walker:t", view.visible ? "1" : "0", view.mode, view.hue,
+      view.dueText, view.contextText, view.contextHue, view.detailText,
+      view.hintText, view.meterText, view.meterTone, view.meterOver,
+      view.groupsText, view.tooltip, view.current && view.current.key ? view.current.key : "",
     ].join("\0");
     if (paintKey === plugin.freshnessFooterPaintKey && plugin.freshnessFooterParts) {
       return true;
@@ -301350,9 +301510,11 @@ try {
   ) {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       todayWalkerFooterView,
+      todayWalkerFooterNextWake,
       todayWalkerFooterCurrent,
       todayWalkerFooterRequest,
       todayWalkerFooterSubscribeThemes,
+      freshnessFooterPaintTodayAttributes,
     });
   }
 } catch (_error) {

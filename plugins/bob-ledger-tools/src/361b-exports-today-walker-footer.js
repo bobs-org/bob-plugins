@@ -7,9 +7,11 @@ try {
   ) {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
       todayWalkerFooterView,
+      todayWalkerFooterNextWake,
       todayWalkerFooterCurrent,
       todayWalkerFooterRequest,
       todayWalkerFooterSubscribeThemes,
+      freshnessFooterPaintTodayAttributes,
     });
   }
 } catch (_error) {

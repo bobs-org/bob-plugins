@@ -1028,82 +1028,78 @@ a.bob-plan-ready:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Today Walk carries the current Pomodoro hue at readable ink contrast.
-   Relative OKLCH keeps the theme hue while tuning lightness and chroma for
-   the active Obsidian theme; older Electron keeps the color-mix fallback. */
+/* Today Walk hue labels keep the Pomodoro identity while normalizing text
+   contrast. Exempt and unnamed groups have no hue attribute and stay neutral. */
 .bob-freshness[data-walker-panel="t"] {
-  --bob-today-footer-hue: var(--interactive-accent);
+  font-variant-numeric: tabular-nums;
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="aqua"] {
-  --bob-today-footer-hue: var(--bob-area-aqua, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] .bob-freshness-icon {
+  font-size: 0.92em;
+  line-height: 1;
+  vertical-align: -0.06em;
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="blue"] {
-  --bob-today-footer-hue: var(--bob-area-blue, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="aqua"] {
+  --bob-today-footer-hue: var(--bob-hue-aqua, var(--bob-area-aqua, var(--interactive-accent)));
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="green"] {
-  --bob-today-footer-hue: var(--bob-area-green, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="blue"] {
+  --bob-today-footer-hue: var(--bob-hue-blue, var(--bob-area-blue, var(--interactive-accent)));
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="magenta"] {
-  --bob-today-footer-hue: var(--bob-area-magenta, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="green"] {
+  --bob-today-footer-hue: var(--bob-hue-green, var(--bob-area-green, var(--interactive-accent)));
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="orange"] {
-  --bob-today-footer-hue: var(--bob-area-orange, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="magenta"] {
+  --bob-today-footer-hue: var(--bob-hue-magenta, var(--bob-area-magenta, var(--interactive-accent)));
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="red"] {
-  --bob-today-footer-hue: var(--bob-area-red, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="orange"] {
+  --bob-today-footer-hue: var(--bob-hue-orange, var(--bob-area-orange, var(--interactive-accent)));
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="violet"] {
-  --bob-today-footer-hue: var(--bob-area-violet, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="red"] {
+  --bob-today-footer-hue: var(--bob-hue-red, var(--bob-area-red, var(--interactive-accent)));
 }
-.bob-freshness[data-walker-panel="t"][data-today-hue="yellow"] {
-  --bob-today-footer-hue: var(--bob-area-yellow, var(--interactive-accent));
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="violet"] {
+  --bob-today-footer-hue: var(--bob-hue-violet, var(--bob-area-violet, var(--interactive-accent)));
 }
-.bob-freshness[data-walker-panel="t"] .bob-freshness-icon,
-.bob-freshness[data-walker-panel="t"] .bob-freshness-due,
-.bob-freshness[data-walker-panel="t"] .bob-freshness-context {
-  --bob-today-footer-ink: color-mix(
-    in srgb,
-    var(--bob-today-footer-hue) 60%,
-    var(--text-normal)
-  );
+.bob-freshness[data-walker-panel="t"] [data-theme-hue="yellow"] {
+  --bob-today-footer-hue: var(--bob-hue-yellow, var(--bob-area-yellow, var(--interactive-accent)));
+}
+.bob-freshness[data-walker-panel="t"] [data-theme-hue] {
+  --bob-today-footer-ink: color-mix(in srgb, var(--bob-today-footer-hue) 60%, var(--text-normal));
   color: var(--bob-today-footer-ink, var(--text-normal));
 }
 @supports (color: oklch(from red l c h)) {
-  .bob-freshness[data-walker-panel="t"] .bob-freshness-icon,
-  .bob-freshness[data-walker-panel="t"] .bob-freshness-due,
-  .bob-freshness[data-walker-panel="t"] .bob-freshness-context {
-    --bob-today-footer-ink: oklch(
-      from var(--bob-today-footer-hue)
-      var(--bob-review-ink-l)
-      min(c, 0.16)
-      h
-    );
+  .bob-freshness[data-walker-panel="t"] [data-theme-hue] {
+    --bob-today-footer-ink: oklch(from var(--bob-today-footer-hue) var(--bob-review-ink-l) min(c, 0.16) h);
   }
 }
+.bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-over,
 .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-warn {
-  --bob-today-footer-hue: var(--color-red, #c65367);
-  --bob-today-footer-ink: color-mix(
-    in srgb,
-    var(--bob-today-footer-hue) 60%,
-    var(--text-normal)
-  );
+  --bob-today-footer-hue: var(--bob-hue-red, var(--bob-area-red, var(--color-red, #c65367)));
+  --bob-today-footer-ink: color-mix(in srgb, var(--bob-today-footer-hue) 60%, var(--text-normal));
   color: var(--bob-today-footer-ink);
 }
 @supports (color: oklch(from red l c h)) {
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-over,
   .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-warn {
-    --bob-today-footer-ink: oklch(
-      from var(--bob-today-footer-hue)
-      var(--bob-review-ink-l)
-      min(c, 0.16)
-      h
-    );
+    --bob-today-footer-ink: oklch(from var(--bob-today-footer-hue) var(--bob-review-ink-l) min(c, 0.16) h);
   }
 }
 .bob-freshness[data-walker-panel="t"] .bob-freshness-due,
-.bob-freshness[data-walker-panel="t"] .bob-freshness-context,
 .bob-freshness[data-walker-panel="t"] .bob-freshness-detail,
 .bob-freshness[data-walker-panel="t"] .bob-freshness-meter {
   font-variant-numeric: tabular-nums;
+}
+@media (forced-colors: active) {
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-icon,
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-due,
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-detail,
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-context,
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-group {
+    color: CanvasText;
+  }
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-over,
+  .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-warn {
+    color: Highlight;
+  }
 }
 
 /* Task freshness mark (api v3): a small theme-native rendering of

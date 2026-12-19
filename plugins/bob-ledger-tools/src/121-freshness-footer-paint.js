@@ -242,6 +242,11 @@ function freshnessFooterPaintGroups(container, groups) {
         continue;
       }
       freshnessFooterSetAttr(token, "data-review-tier", group && group.key);
+      if (group && group.themeHue) {
+        freshnessFooterSetAttr(token, "data-theme-hue", group.themeHue);
+      } else {
+        freshnessFooterRemoveAttr(token, "data-theme-hue");
+      }
       freshnessFooterToggleClass(token, "is-over", Boolean(group && group.over === true));
       const label = freshnessFooterCreateChild(
         token,
@@ -754,11 +759,7 @@ function freshnessFooterPaint(el, view) {
     freshnessFooterRemoveAttr(el, "data-bank-hue");
     freshnessFooterRemoveAttr(el, "data-bank-scope");
   }
-  if (visible && view && view.panel === "today" && view.hue) {
-    freshnessFooterSetAttr(el, "data-today-hue", view.hue);
-  } else {
-    freshnessFooterRemoveAttr(el, "data-today-hue");
-  }
+  freshnessFooterPaintTodayAttributes(el, parts, view);
   if (parts.button) {
     try {
       parts.button.disabled = !visible;

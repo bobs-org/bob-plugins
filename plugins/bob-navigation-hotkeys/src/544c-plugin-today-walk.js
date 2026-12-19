@@ -237,6 +237,7 @@ class BobNavigationHotkeysTodayWalkMixin {
         list: landedEntries,
         groups: landedGroups,
         workLog,
+        dailyPath: queue.dailyPath,
       });
       showTodayWalkNotice(this, model);
       return true;

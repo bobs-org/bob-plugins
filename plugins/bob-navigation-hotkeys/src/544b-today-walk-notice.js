@@ -16,6 +16,20 @@ function todayWalkNoteName(path) {
   return base.replace(/\.md$/i, "");
 }
 
+function todayWalkSameVaultPath(left, right) {
+  try {
+    return normalizeVaultRelativePath(left) === normalizeVaultRelativePath(right);
+  } catch (_error) {
+    return String(left || "") === String(right || "");
+  }
+}
+
+function todayWalkFormatWakeClock(value) {
+  const text = String(value || "");
+  const match = /T(\d{2}):(\d{2})/.exec(text) || /^(\d{2}):(\d{2})$/.exec(text);
+  return match ? `${match[1]}:${match[2]}` : "";
+}
+
 function todayWalkHintAction(entry) {
   if (entry && entry.isBlocked === true) {
     return "deps";
@@ -57,10 +71,12 @@ function buildTodayWalkNoticeModel(entry, context = {}) {
     const title = cleanTaskDisplayText(
       (entry && entry.originalMarkdown) || (entry && entry.text) || "",
     );
-    const noteName =
-      typeof context.noteName === "string" && context.noteName
-        ? context.noteName
+    const noteName = typeof context.noteName === "string" && context.noteName
+      ? context.noteName
+      : context.dailyPath && entry && todayWalkSameVaultPath(entry.path, context.dailyPath)
+        ? "Today"
         : todayWalkNoteName(entry && entry.path);
+    const groupExempt = Boolean(entry && entry.groupExempt === true);
     const workLog =
       context.workLog && typeof context.workLog === "object"
         ? context.workLog
@@ -97,6 +113,7 @@ function buildTodayWalkNoticeModel(entry, context = {}) {
       groupRange:
         entry && typeof entry.groupRange === "string" ? entry.groupRange : null,
       groupHue: (entry && entry.groupHue) || null,
+      groupExempt,
       groupParts: entry && Array.isArray(entry.groupParts) ? entry.groupParts : null,
       rank,
       total,
@@ -135,6 +152,7 @@ function buildTodayWalkNoticeModel(entry, context = {}) {
       groupRunning: false,
       groupRange: null,
       groupHue: null,
+      groupExempt: false,
       groupParts: null,
       rank: 1,
       total: 1,
@@ -169,10 +187,7 @@ function buildTodayWalkEmptyNoticeModel(counts = {}) {
       0,
       Math.floor(numericOrDefault(counts.unresolved, 0)),
     );
-    const nextWakeAt =
-      typeof counts.nextWakeAt === "string" && counts.nextWakeAt
-        ? counts.nextWakeAt
-        : null;
+    const nextWakeAt = todayWalkFormatWakeClock(counts.nextWakeAt) || null;
     if (!hasSection) {
       const text = "🍅 No plan yet";
       return Object.freeze({
@@ -310,10 +325,10 @@ function renderTodayWalkNoticeFragment(model, root) {
     attr: { "aria-label": model.text },
   });
   try {
-    card.setAttribute(
-      "style",
-      `border-left-color: ${todayWalkNoticeHueStyle(model.groupHue)}`,
-    );
+    const accent = model.groupExempt === true || !model.groupHue
+      ? "var(--text-muted)"
+      : todayWalkNoticeHueStyle(model.groupHue);
+    card.setAttribute("style", `border-left-color: ${accent}`);
   } catch (error) {
     // Accent border is best-effort.
   }
@@ -385,7 +400,10 @@ function renderTodayWalkNoticeFragment(model, root) {
         cls: `bob-nh-today-walk-bar-seg${current ? " is-current-group" : ""}`,
       });
       try {
-        seg.setAttribute("style", `flex-grow: ${count}`);
+        seg.setAttribute(
+          "style",
+          `flex-grow: ${count}; color: ${todayWalkNoticeHueStyle(segment.hue)}`,
+        );
         seg.setAttribute(
           "data-theme-hue",
           segment.hue || "",
@@ -394,7 +412,11 @@ function renderTodayWalkNoticeFragment(model, root) {
         // Inline flex is best-effort.
       }
       if (current) {
-        bar.createDiv({ cls: "bob-nh-today-walk-caret" });
+        const rank = Math.max(1, Number(model.groupRank) || 1);
+        const total = Math.max(1, Number(model.groupTotal) || 1);
+        const left = ((rank - 0.5) / total) * 100;
+        const caret = seg.createDiv({ cls: "bob-nh-today-walk-caret" });
+        caret.setAttribute("style", `left: calc(${left}% - 1px)`);
       }
     }
   } else {
@@ -402,7 +424,8 @@ function renderTodayWalkNoticeFragment(model, root) {
     if (dots.length > 0) {
       dots.forEach((dot, index) => {
         const isCurrent = dot && dot.current === true;
-        const cls = `bob-nh-today-walk-dot${isCurrent ? " is-current" : ""}`;
+        const isCurrentGroup = !isCurrent && dot && dot.groupId === model.groupId;
+        const cls = `bob-nh-today-walk-dot${isCurrent ? " is-current" : ""}${isCurrentGroup ? " is-current-group" : ""}`;
         const node = railEl.createSpan({
           cls,
           attr: { "aria-hidden": "true" },
@@ -540,10 +563,11 @@ function renderTodayWalkEmptyFragment(model, root) {
         : "Today clear",
   });
   const chips = [];
+  const nextWake = todayWalkFormatWakeClock(model && model.nextWakeAt);
   if (model && Number.isInteger(model.snoozed) && model.snoozed > 0) {
     chips.push(
-      model.nextWakeAt
-        ? `⏰ ${model.snoozed} snoozed · next ${model.nextWakeAt}`
+      nextWake
+        ? `⏰ ${model.snoozed} snoozed · next ${nextWake}`
         : `⏰ ${model.snoozed} snoozed`,
     );
   }

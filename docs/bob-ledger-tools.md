@@ -310,13 +310,17 @@ group (PRE/POST cyan, ROTTEN orange). Its label gives walk/commitment counts
 or `commitments done`; the gated panel lists remaining groups (TICK splits
 ROTTEN), details, `]] next`, and meter, and clears as `Review clear`. It
 projects nav `reviewWalk` v3 `answers()` so the first paint after a landing is
-final. TICK rows show tinted `Alt+P` (red on cancel). Today `t` reads
-`api.todayWalk` v1, wearing OKLCH-normalized Pomodoro hues (`--bob-area-*`,
-all eight hues in light/dark) for `🍅 Today r/N`, group `rank/total`, task
-text, contextual meter (`N/C links` red over cap, `⏰ N snoozed`, or
-`M sessions`), `next HH:MM` hint, and `Today clear` when empty; it hides while
-unready, repaints on detail/theme changes without reloading Tasks, sheds
-end-first, clicks to `repeat-next-bracket-walk`, and stays attention-free. Lane `w` uses `api.laneWalk` v2 counts,
+final. TICK rows show tinted `Alt+P` (red on cancel). Today `t` uses
+`api.todayWalk` v1 / `walkMode` v8. Task rows show `Today r/N`,
+Pomodoro name/rank, wrap-ordered groups, priority detail, and blocked/done hints.
+Daily `## Pomodoros` links and headers show `]] open task` / `]] enter`; off-task
+shows `]] next` plus the `Alt+P` preview. `data-theme-hue` gives context and
+group tokens contrast-normalized color across all eight hues; exempt/unnamed
+stay neutral. Meter: over-cap links, snoozed count, or `1 session` /
+`M sessions`. Empty states show `No plan yet` / `Today clear` with
+wake/unresolved details. It hides while unready; detail/theme changes repaint
+without Tasks reload. Groups shed end-first; clicks run
+`repeat-next-bracket-walk`. It stays attention-free. Lane `w` uses `api.laneWalk` v2 counts,
 position, `Lanes clear` / `REVIEW n` / `No Pending…`, and red `n/cap` over
 tokens while keeping over-limit lanes visible. `Lanes` acts like `]]`; counts
 never filter. Nav `api.walkMode` v5 receives red attention for any over-limit
@@ -331,7 +335,7 @@ worst account's own status. It hides when unset, indexing, loading, or mobile.
 Review uses `setAttention` v3, off-`s` dots and selected-`s` ink in v6; bank
 uses per-family v4, off-`b` amber dots, and selected-`b` ink in v6. When
 `stagedFlagSummary().count > 0`, the `b` Walker Footer displays
-`⚑ N marked · Alt+F flag` in its hint slot while keeping the `[[ s w n b ]]`
+`⚑ N marked · Alt+F flag` in its hint slot while keeping the `[[ s t w n b ]]`
 `b` dot strictly driven by `bob walks` (`waiting > 0`).
 
 ## Vim `gg` reveals the note header

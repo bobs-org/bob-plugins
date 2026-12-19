@@ -60,6 +60,7 @@ const {
   planTodayWalkGroupJump,
   buildTodayWalkNoticeModel,
   buildTodayWalkEmptyNoticeModel,
+  todayWalkFormatWakeClock,
   formatTodayWalkNoticeText,
   renderTodayWalkNoticeFragment,
   renderTodayWalkEmptyFragment,
@@ -564,6 +565,27 @@ test("TW12: ]T on a daily Task Link steps groups from the enclosing Pomodoro", (
   assert.equal(back.wrapped, true);
 });
 
+test("TW12: ]T and [T use the ledger position of a duplicate-only Pomodoro", () => {
+  const queue = makeTodayQueue([
+    { label: "BUILD", entryLine: 10, tasks: [twTask("BUILD", 1, "a1", "alpha")] },
+    { label: "DUPLICATE ONLY", entryLine: 15, tasks: [] },
+    { label: "FIX", entryLine: 20, tasks: [twTask("FIX", 2, "b1", "beta")] },
+  ], {
+    dailyPath: DAILY,
+    ledger: {
+      linksByLine: { 16: { entryIndex: 0, groupIndex: -1, groupId: "15", entryLine: 15 } },
+      entrySpanByLine: { 16: { entryLine: 15, endLine: 16, groupIndex: -1, groupId: "15" } },
+    },
+  });
+  const cursor = { path: DAILY, line: 16, text: "[[n#^a1]]" };
+  const origin = resolveTodayWalkOrigin(queue, { cursor, groupJump: true, todayText: DAY });
+  assert.equal(origin.kind, "daily-link");
+  assert.equal(origin.entryIndex, 0);
+  assert.equal(origin.groupIndex, -1);
+  assert.equal(planTodayWalkGroupJump(queue, { direction: 1, cursor, todayText: DAY }).entry.text, "beta");
+  assert.equal(planTodayWalkGroupJump(queue, { direction: -1, cursor, todayText: DAY }).entry.text, "alpha");
+});
+
 test("TW12: header lines enter the Pomodoro edge, empty headers step past", () => {
   const specs = [
     { label: "BUILD", entryLine: 10, tasks: [twTask("BUILD", 1, "a1", "alpha"), twTask("BUILD", 2, "a2", "beta")] },
@@ -903,6 +925,20 @@ test("toast: rail switches past 30 entries and empty variants read correctly", (
   assert.ok(clearUnresolved.text.includes("3 links unresolved"));
 });
 
+test("toast: RFC 3339 wake time is formatted and daily-note tasks say Today", () => {
+  assert.equal(todayWalkFormatWakeClock("2026-10-28T14:30:00Z"), "14:30");
+  assert.equal(todayWalkFormatWakeClock("14:30"), "14:30");
+  const empty = buildTodayWalkEmptyNoticeModel({ hasSection: true, total: 0, snoozed: 1, nextWakeAt: "2026-10-28T14:30:00Z" });
+  assert.equal(empty.nextWakeAt, "14:30");
+  assert.match(empty.text, /next 14:30/);
+  const emptyRoot = new FakeEl("div");
+  renderTodayWalkEmptyFragment(empty, emptyRoot);
+  assert.match(collect(emptyRoot, () => true).map((node) => node.text || "").join(" "), /next 14:30/);
+  const daily = twTask("BUILD", 1, "a1", "Today task", { path: DAILY });
+  const model = buildTodayWalkNoticeModel(daily, { dailyPath: DAILY });
+  assert.equal(model.noteName, "Today");
+});
+
 test("toast: renderer emits hue dots with gaps and a proportional bar", () => {
   const queue = makeTodayQueue([
     { label: "BUILD", entryLine: 10, hue: "amber", tasks: [twTask("BUILD", 1, "a1", "alpha")] },
@@ -921,6 +957,15 @@ test("toast: renderer emits hue dots with gaps and a proportional bar", () => {
   assert.equal(dots.length, 2);
   const gaps = collect(card, (node) => classOf(node).includes("bob-nh-today-walk-gap"));
   assert.equal(gaps.length, 1);
+  assert.ok(classOf(dots[0]).includes("is-current"));
+  const sameGroup = makeTodayQueue([
+    { label: "BUILD", entryLine: 10, hue: "blue", tasks: [twTask("BUILD", 1, "c1", "one"), twTask("BUILD", 2, "c2", "two")] },
+  ]);
+  const sameGroupModel = buildTodayWalkNoticeModel(sameGroup.entries[0], { list: Array.from(sameGroup.entries), groups: Array.from(sameGroup.groups) });
+  const sameGroupRoot = new FakeEl("div");
+  renderTodayWalkNoticeFragment(sameGroupModel, sameGroupRoot);
+  const sameGroupDots = collect(sameGroupRoot, (node) => classOf(node).includes("bob-nh-today-walk-dot"));
+  assert.ok(classOf(sameGroupDots[1]).includes("is-current-group"));
   const many = [];
   for (let index = 0; index < 31; index += 1) {
     many.push(twTask("BUILD", index + 1, `y${index}`, `task ${index}`));
@@ -934,6 +979,30 @@ test("toast: renderer emits hue dots with gaps and a proportional bar", () => {
   renderTodayWalkNoticeFragment(bigModel, bigRoot);
   const bars = collect(bigRoot, (node) => classOf(node).includes("bob-nh-today-walk-bar-seg"));
   assert.equal(bars.length, 1);
+  const multiTasks = [];
+  for (let index = 0; index < 31; index += 1) {
+    multiTasks.push(twTask(index < 16 ? "BUILD" : "FIX", index + 1, `z${index}`, `task ${index}`));
+  }
+  const multi = makeTodayQueue([
+    { label: "BUILD", entryLine: 10, hue: "blue", tasks: multiTasks.slice(0, 16) },
+    { label: "FIX", entryLine: 20, hue: "green", tasks: multiTasks.slice(16) },
+  ]);
+  const active = multi.entries[7];
+  const multiModel = buildTodayWalkNoticeModel(active, { list: Array.from(multi.entries), groups: Array.from(multi.groups) });
+  const multiRoot = new FakeEl("div");
+  renderTodayWalkNoticeFragment(multiModel, multiRoot);
+  const multiBars = collect(multiRoot, (node) => classOf(node).includes("bob-nh-today-walk-bar-seg"));
+  assert.equal(multiBars.length, 2);
+  assert.match(multiBars[0].attrs.style, /flex-grow: 16; color: var\(--bob-hue-blue/);
+  assert.match(multiBars[1].attrs.style, /flex-grow: 15; color: var\(--bob-hue-green/);
+  const caret = collect(multiBars[0], (node) => classOf(node).includes("bob-nh-today-walk-caret"))[0];
+  assert.ok(caret);
+  assert.equal(caret.attrs.style, "left: calc(46.875% - 1px)");
+  const exempt = buildTodayWalkNoticeModel({ ...sameGroup.entries[0], groupHue: "blue", groupExempt: true }, {});
+  const exemptRoot = new FakeEl("div");
+  renderTodayWalkNoticeFragment(exempt, exemptRoot);
+  assert.equal(exemptRoot.children[0].attrs.style, "border-left-color: var(--text-muted)");
+  assert.match(require("node:fs").readFileSync(require("node:path").join(__dirname, "../plugins/bob-navigation-hotkeys/styles.css"), "utf8"), /bob-nh-today-walk-dot\.is-current-group\s*\{\s*opacity: 0\.55;/);
   const emptyRoot = new FakeEl("div");
   renderTodayWalkEmptyFragment(buildTodayWalkEmptyNoticeModel({ hasSection: false }), emptyRoot);
   assert.equal(emptyRoot.children.length, 1);

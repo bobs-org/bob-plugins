@@ -13,6 +13,9 @@
       --color-red: #e93147; --color-orange: #ec7500; --color-yellow: #e0ac00;
       --color-green: #08b94e; --color-cyan: #00bfbc; --color-blue: #086ddd;
       --color-purple: #7852ee; --color-pink: #d53984;
+      --bob-hue-aqua: #00a8a5; --bob-hue-blue: #086ddd; --bob-hue-green: #087a38;
+      --bob-hue-magenta: #a32674; --bob-hue-orange: #9a4e00; --bob-hue-red: #a82739;
+      --bob-hue-violet: #6843c6; --bob-hue-yellow: #806400;
       --text-normal: #222222; --text-muted: #5c5c5c; --text-faint: #ababab;
       --background-secondary: #f6f6f6; --background-modifier-hover: #e9e9e9;
       --background-modifier-border: #d7d7d7; --background-modifier-border-hover: #aaa;
@@ -29,6 +32,9 @@
       --color-red: #fb464c; --color-orange: #e9973f; --color-yellow: #e0de71;
       --color-green: #44cf6e; --color-cyan: #53dfdd; --color-blue: #027aff;
       --color-purple: #a882ff; --color-pink: #fa99cd;
+      --bob-hue-aqua: #53dfdd; --bob-hue-blue: #027aff; --bob-hue-green: #44cf6e;
+      --bob-hue-magenta: #fa99cd; --bob-hue-orange: #e9973f; --bob-hue-red: #fb464c;
+      --bob-hue-violet: #a882ff; --bob-hue-yellow: #e0de71;
       --text-normal: #dadada; --text-muted: #b3b3b3; --text-faint: #666666;
       --background-secondary: #262626; --background-modifier-hover: #353535;
       --background-modifier-border: #484848; --background-modifier-border-hover: #777;
@@ -168,16 +174,16 @@
     // and all 8 --bob-hue-* tokens.
     function todayPreviewSnapshot(overrides = {}) {
       const entries = [
-        { key: "areas/dev.md#plan", path: "areas/dev.md", lineNumber: 4, text: "Ship Today Walk docs and preview", rank: 1, total: 4, groupIndex: 0, groupRank: 1, groupTotal: 2, groupLabel: "▶ PLAN", groupHue: "blue" },
+        { key: "areas/dev.md#plan", path: "areas/dev.md", lineNumber: 4, text: "Ship Today Walk docs and preview", rank: 1, total: 4, groupIndex: 0, groupRank: 1, groupTotal: 1, groupLabel: "BUILD #1", groupHue: "blue", groupRunning: true, groupRange: "1400–1425" },
         { key: "areas/reading.md#read", path: "areas/reading.md", lineNumber: 8, text: "Read design review notes", rank: 2, total: 4, groupIndex: 1, groupRank: 1, groupTotal: 1, groupLabel: "READ", groupHue: "magenta" },
-        { key: "areas/build.md#build", path: "areas/build.md", lineNumber: 12, text: "Verify bundle ceilings and sync", rank: 3, total: 4, groupIndex: 2, groupRank: 1, groupTotal: 1, groupLabel: "BUILD", groupHue: "green" },
+        { key: "areas/build.md#build", path: "areas/build.md", lineNumber: 12, text: "Verify bundle ceilings and sync", rank: 3, total: 4, groupIndex: 2, groupRank: 1, groupTotal: 1, groupLabel: "BUILD #2", groupHue: "green" },
         { key: "areas/fix.md#fix", path: "areas/fix.md", lineNumber: 16, text: "Audit red meter contrast in dark mode", rank: 4, total: 4, groupIndex: 3, groupRank: 1, groupTotal: 1, groupLabel: "FIX", groupHue: "orange" },
       ];
       const groups = [
-        { first: entries[0], displayLabel: "▶ PLAN", count: 2 },
-        { first: entries[1], displayLabel: "READ", count: 1 },
-        { first: entries[2], displayLabel: "BUILD", count: 1 },
-        { first: entries[3], displayLabel: "FIX", count: 1 },
+        { id: "10", first: entries[0], label: "BUILD", displayLabel: "BUILD #1", count: 1, baseHue: "blue", running: true, range: "1400–1425" },
+        { id: "20", first: entries[1], label: "READ", displayLabel: "READ", count: 1, baseHue: "magenta", running: false },
+        { id: "30", first: entries[2], label: "BUILD", displayLabel: "BUILD #2", count: 1, baseHue: "green", running: false },
+        { id: "40", first: entries[3], label: "FIX", displayLabel: "FIX", count: 1, baseHue: "orange", running: false },
       ];
       return {
         available: true,
@@ -197,6 +203,7 @@
       };
     }
     function todayHueFixture(hue) {
+      const hues = ["aqua", "blue", "green", "magenta", "orange", "red", "violet", "yellow"];
       const entry = {
         key: `areas/${hue}.md#t`, path: `areas/${hue}.md`, lineNumber: 2,
         text: `Verify ${hue} Pomodoro hue contrast`, rank: 1, total: 1,
@@ -206,10 +213,17 @@
         available: true,
         dailyPath: "Daily/2026-12-19.md",
         entries: [entry],
-        groups: [{ first: entry, displayLabel: hue.toUpperCase(), count: 1 }],
+        groups: [
+          { id: "10", first: entry, label: hue.toUpperCase(), displayLabel: hue.toUpperCase(), count: 1, baseHue: hue, running: false, exempt: false, unnamed: false },
+          ...hues.filter((other) => other !== hue).map((other, index) => ({
+            id: String(20 + index * 10), first: null, label: other.toUpperCase(),
+            displayLabel: other.toUpperCase(), count: 1, baseHue: other,
+            running: false, exempt: false, unnamed: false,
+          })),
+        ],
         ledgerMap: { linksByLine: {}, entrySpanByLine: {} },
         counts: {
-          total: 1, groups: 1, runningGroupIndex: 0,
+          total: 1, groups: 8, runningGroupIndex: 0,
           linksCount: 1, linksCap: 10, linksOver: false,
           hasSection: true, snoozed: 0, nextWakeAt: null,
         },
@@ -220,8 +234,13 @@
       { id: "t-queued-snoozed", title: "t · queued + snoozed meter (green)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ snoozed: 2, nextWakeAt: "2026-12-19T14:35:00.000Z" }), { navVersion: 8, cursor: { path: "areas/build.md", line0: 12 } }) },
       { id: "t-overcap", title: "t · over-cap red meter (orange)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ linksCount: 12, linksCap: 10, linksOver: true }), { navVersion: 8, cursor: { path: "areas/fix.md", line0: 16 } }) },
       { id: "t-daily-link", title: "t · daily-note Task Link cursor (magenta)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot(), { navVersion: 8, cursor: { path: "Daily/2026-12-19.md", line0: 10 } }) },
-      { id: "t-offtask", title: "t · off-task cold start (red)", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 8, cursor: { path: "notes/other.md", line0: 0 } }) },
+      { id: "t-offtask", title: "t · off-task with Alt+P quick roll", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 8, cursor: { path: "notes/other.md", line0: 0 }, quickRoll: { compact: "Alt+P · 25m" } }) },
       { id: "t-hue-aqua", title: "t · hue aqua", make: () => ledger.todayWalkerFooterView(todayHueFixture("aqua"), { navVersion: 8, cursor: { path: "areas/aqua.md", line0: 2 } }) },
+      { id: "t-hue-blue", title: "t · hue blue", make: () => ledger.todayWalkerFooterView(todayHueFixture("blue"), { navVersion: 8, cursor: { path: "areas/blue.md", line0: 2 } }) },
+      { id: "t-hue-green", title: "t · hue green", make: () => ledger.todayWalkerFooterView(todayHueFixture("green"), { navVersion: 8, cursor: { path: "areas/green.md", line0: 2 } }) },
+      { id: "t-hue-magenta", title: "t · hue magenta", make: () => ledger.todayWalkerFooterView(todayHueFixture("magenta"), { navVersion: 8, cursor: { path: "areas/magenta.md", line0: 2 } }) },
+      { id: "t-hue-orange", title: "t · hue orange", make: () => ledger.todayWalkerFooterView(todayHueFixture("orange"), { navVersion: 8, cursor: { path: "areas/orange.md", line0: 2 } }) },
+      { id: "t-hue-red", title: "t · hue red", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 8, cursor: { path: "areas/red.md", line0: 2 } }) },
       { id: "t-hue-violet", title: "t · hue violet", make: () => ledger.todayWalkerFooterView(todayHueFixture("violet"), { navVersion: 8, cursor: { path: "areas/violet.md", line0: 2 } }) },
       { id: "t-hue-yellow", title: "t · hue yellow", make: () => ledger.todayWalkerFooterView(todayHueFixture("yellow"), { navVersion: 8, cursor: { path: "areas/yellow.md", line0: 2 } }) },
       { id: "t-clear", title: "t · Today clear (no snoozed)", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: true, snoozed: 0, nextWakeAt: null } }, { navVersion: 8 }) },
@@ -566,8 +585,9 @@
       const linkStatus = footer.querySelector(".bob-freshness-link-status");
       const result = {
         panel: footer.getAttribute("data-walker-panel"),
-        todayHue: footer.getAttribute("data-today-hue") || "",
+        contextHue: context && context.getAttribute("data-theme-hue") || "",
         meterWarn: Boolean(meter && meter.classList.contains("bob-freshness-meter-warn")),
+        meterOver: Boolean(meter && meter.classList.contains("bob-freshness-meter-over")),
         dueText: view && view.dueText ? String(view.dueText) : "",
         contextText: view && view.contextText ? String(view.contextText) : "",
         detailText: view && view.detailText ? String(view.detailText) : "",
@@ -582,11 +602,14 @@
         meterContrast: textInk(meter, background),
         groups: visibleTokens.map((token) => ({
           key: token.getAttribute("data-review-tier") || token.textContent,
+          hue: token.getAttribute("data-theme-hue") || "",
           contrast: contrast(getComputedStyle(token).color, background),
         })),
         allGroupColors: tokens.map((token) => ({
           key: token.getAttribute("data-review-tier") || token.textContent,
+          hue: token.getAttribute("data-theme-hue") || "",
           color: getComputedStyle(token).color,
+          contrast: contrast(getComputedStyle(token).color, background),
         })),
         linkPrev: linkPrev && visible(linkPrev) ? {
           text: chipText(linkPrev),

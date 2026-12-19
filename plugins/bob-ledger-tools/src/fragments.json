@@ -22,6 +22,7 @@
   "066-gap-notes-write-twin.js",
   "070-ready-and-review.js",
   "071-lane-walk-model.js",
+  "072-today-walk-model.js",
   "075-work-badge-tone.js",
   "080-freshness-placement.js",
   "080a-freshness-trailing-run.js",
@@ -127,6 +128,7 @@
   "177-plugin-project-lifecycle-api.js",
   "176-plugin-task-settle-api.js",
   "180-plugin-plan-and-ready.js",
+  "180a-plugin-today-walk.js",
   "181-plugin-plan-budget-off-clock.js",
   "190-plugin-note-ready.js",
   "200-plugin-dashboard.js",
@@ -752,5 +754,6 @@
   "395-agent-links-exports.js",
   "396-chain-display-exports.js",
   "397-pomodoro-theme-expansion-exports.js",
+  "398-today-walk-exports.js",
   "242x-plugin-record-card-area-rules.js"
 ]

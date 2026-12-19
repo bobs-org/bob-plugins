@@ -203,6 +203,14 @@ function emptyTodayCache() {
     details: new Map(),
     detailsSignature: "",
     idsByPath: new Map(),
+    openEntries: Object.freeze([]),
+    resolvedLinks: Object.freeze([]),
+    unresolvedLinksCount: 0,
+    hasSection: false,
+    homeLabels: new Map(),
+    runningEntryLine: null,
+    budgetSummary: null,
+    offClockKeys: new Set(),
   };
 }
 
@@ -298,9 +306,12 @@ function computeTodayLinks(content, dailyPath) {
 function todayOpenEntries(content) {
   const entries = [];
   todayEachOpenEntry(content, (entry) => {
+    const range = Array.isArray(entry.range) ? entry.range : [];
+    const lastSub = range.length > 0 ? range[range.length - 1] : null;
     entries.push(
       Object.freeze({
         entryLine: entry.index + 1,
+        endLine: lastSub === null ? entry.index + 1 : lastSub + 1,
         name: entry.entryName,
         range: entry.leading.timeRange,
         placeholder: entry.leading.placeholder === true,
@@ -308,6 +319,119 @@ function todayOpenEntries(content) {
     );
   });
   return Object.freeze(entries);
+}
+
+function todayHasPomodorosSection(content) {
+  const lines = String(content || "").replace(/\r\n/g, "\n").split("\n");
+  return planSectionRange(lines) !== null;
+}
+
+function todayBuildCacheMeta(
+  content,
+  dailyPath,
+  links,
+  resolved,
+  openEntries,
+  homeLabels,
+  runningEntryLine,
+  budgetSummary,
+  isOffClockLink,
+) {
+  const linkList = Array.isArray(links) ? links : [];
+  const resolvedList = Array.isArray(resolved) ? resolved : [];
+  const offClockKeys = new Set();
+  if (typeof isOffClockLink === "function") {
+    for (const item of resolvedList) {
+      const link = item && item.link;
+      if (!link || typeof item.key !== "string" || !item.key) {
+        continue;
+      }
+      try {
+        if (isOffClockLink(link.target, link.blockId) === true) {
+          offClockKeys.add(item.key);
+        }
+      } catch (error) {
+        // Off-clock lookup is best-effort.
+      }
+    }
+  }
+  return {
+    openEntries: Object.freeze(
+      (Array.isArray(openEntries) ? openEntries : []).slice(),
+    ),
+    resolvedLinks: Object.freeze(resolvedList.slice()),
+    unresolvedLinksCount: Math.max(0, linkList.length - resolvedList.length),
+    hasSection: todayHasPomodorosSection(content),
+    homeLabels: homeLabels instanceof Map ? homeLabels : new Map(),
+    runningEntryLine:
+      typeof runningEntryLine === "number" ? runningEntryLine : null,
+    budgetSummary: budgetSummary || null,
+    offClockKeys,
+  };
+}
+
+function todayCacheFields(
+  content,
+  dailyPath,
+  links,
+  resolved,
+  homeLabels,
+  isOffClockLink,
+) {
+  const keys = [];
+  const seenKeys = new Set();
+  const resolvedList = Array.isArray(resolved) ? resolved : [];
+  for (const item of resolvedList) {
+    if (!item || typeof item.key !== "string" || !item.key) {
+      continue;
+    }
+    if (seenKeys.has(item.key)) {
+      continue;
+    }
+    seenKeys.add(item.key);
+    keys.push(item.key);
+  }
+  const openEntries = todayOpenEntries(content);
+  const runningEntryLine = todayRunningEntryLine(openEntries);
+  const labels = homeLabels instanceof Map ? homeLabels : new Map();
+  const details = todayLinkDetails(resolvedList, {
+    runningEntryLine,
+    homeLabels: labels,
+  });
+  let budgetSummary = null;
+  try {
+    const loaded = loadPlanCaps();
+    budgetSummary = computePlanBudget(
+      content,
+      loaded && loaded.caps,
+      dailyPath,
+      {
+        isOffClockLink:
+          typeof isOffClockLink === "function" ? isOffClockLink : undefined,
+      },
+    );
+  } catch (error) {
+    budgetSummary = null;
+  }
+  const meta = todayBuildCacheMeta(
+    content,
+    dailyPath,
+    links,
+    resolvedList,
+    openEntries,
+    labels,
+    runningEntryLine,
+    budgetSummary,
+    isOffClockLink,
+  );
+  return {
+    keys,
+    rank: new Map(keys.map((key, index) => [key, index])),
+    details,
+    detailsSignature: todayDetailsSignature(details),
+    idsByPath: todayIdsByPathFromKeys(keys),
+    ...meta,
+  };
 }
 
 function todayRunningEntryLine(entries) {

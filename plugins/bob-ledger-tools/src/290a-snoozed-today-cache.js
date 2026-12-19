@@ -643,6 +643,9 @@ class BobLedgerToolsSnoozedTodayMixin {
           if (typeof this.scheduleSnoozeMarksRefresh === "function") {
             this.scheduleSnoozeMarksRefresh();
           }
+          if (detailsChanged || dateOrPathChanged) {
+            this.scheduleFreshnessStatusBar();
+          }
         }
       } catch (error) {
         // The cache is still correct; only the live refresh is skipped.

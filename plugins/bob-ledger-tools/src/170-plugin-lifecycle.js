@@ -256,6 +256,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.snoozeWakeUnloaded = false;
     this.snoozeWakeGeneration = 0;
     this.laneWalkMemo = null;
+    this.todayWalkMemo = null;
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     this.statsAppendQueue = Promise.resolve();
@@ -304,6 +305,7 @@ class BobLedgerToolsPlugin extends Plugin {
       },
       dashboardLaneBudget: (lane) => this.dashboardLaneBudget(lane),
       laneWalk: this.laneWalkApi(),
+      todayWalk: this.todayWalkApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),

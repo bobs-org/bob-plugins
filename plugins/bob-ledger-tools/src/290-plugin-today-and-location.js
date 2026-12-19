@@ -82,35 +82,22 @@ class BobLedgerToolsTodayLocationMixin {
     const resolved = resolveTodayLinkKeys(links, dailyPath, (target, daily) =>
       this.resolveTodayLink(target, daily),
     );
-    const keys = [];
-    const seenKeys = new Set();
-    for (const item of resolved) {
-      if (!item || typeof item.key !== "string" || !item.key) {
-        continue;
-      }
-      if (seenKeys.has(item.key)) {
-        continue;
-      }
-      seenKeys.add(item.key);
-      keys.push(item.key);
-    }
-    const openEntries = todayOpenEntries(content);
-    const runningEntryLine = todayRunningEntryLine(openEntries);
-    const homeLabels = this.todayHomeLabelsForCache(
+    const fields = todayCacheFields(
       content,
       dailyPath,
+      links,
       resolved,
+      this.todayHomeLabelsForCache(content, dailyPath, resolved),
+      typeof this.planBudgetOffClockPredicate === "function"
+        ? this.planBudgetOffClockPredicate(dailyPath, content)
+        : undefined,
     );
-    const details = todayLinkDetails(resolved, {
-      runningEntryLine,
-      homeLabels,
-    });
-    const detailsSignature = todayDetailsSignature(details);
-    const idsByPath = todayIdsByPathFromKeys(keys);
+    const keys = fields.keys;
+    const seenKeys = new Set(keys);
     const changed =
       previousKeys.length !== keys.length ||
       previousKeys.some((key, index) => key !== keys[index]);
-    const detailsChanged = detailsSignature !== previousSignature;
+    const detailsChanged = fields.detailsSignature !== previousSignature;
     const dateOrPathChanged =
       previousDate !== this.todayLocalDate(clock) ||
       !sameVaultPath(previousPath || "", dailyPath);
@@ -130,11 +117,7 @@ class BobLedgerToolsTodayLocationMixin {
     this.todayCache = {
       date: this.todayLocalDate(clock),
       dailyPath,
-      keys,
-      rank: new Map(keys.map((key, index) => [key, index])),
-      details,
-      detailsSignature,
-      idsByPath,
+      ...fields,
     };
     this.pomodoroThemeCacheTodayLedger(content, dailyPath);
     const becameReady = !wasReady && this.isTodayCacheReady(clock);
@@ -148,7 +131,6 @@ class BobLedgerToolsTodayLocationMixin {
         // The cache is still correct; only the live refresh is skipped.
       }
       this.schedulePlanBlockRerender();
-      this.scheduleFreshnessStatusBar();
       this.scheduleFreshnessMarksRefresh();
       if (typeof this.repaintReadingBoardBlocks === "function") {
         // TODAY pills follow the Today cache; repainting reads the cached
@@ -156,14 +138,14 @@ class BobLedgerToolsTodayLocationMixin {
         this.repaintReadingBoardBlocks();
       }
     }
-    if (
-      (changed || becameReady || detailsChanged || dateOrPathChanged) &&
-      typeof this.scheduleTodayMarksRefresh === "function"
-    ) {
-      try {
-        this.scheduleTodayMarksRefresh();
-      } catch (error) {
-        // Marks refresh is best-effort; the cache is still correct.
+    if (changed || becameReady || detailsChanged || dateOrPathChanged) {
+      this.scheduleFreshnessStatusBar();
+      if (typeof this.scheduleTodayMarksRefresh === "function") {
+        try {
+          this.scheduleTodayMarksRefresh();
+        } catch (error) {
+          // Marks refresh is best-effort; the cache is still correct.
+        }
       }
     }
     return changed;

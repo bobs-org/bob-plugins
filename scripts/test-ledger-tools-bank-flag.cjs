@@ -1468,3 +1468,104 @@ test("BankFlagCardModal wires nav.api.proseField (attach/handleKeydown/backOut/d
   plugin.teardownBankFlagging();
   void files;
 });
+
+test("updateFreshnessStatusBar runs on editor Alt+M, preview remove, Alt+Shift+M, BankFlagCardModal.removeRow, and bankFlagCommit", async () => {
+  const monthText = [
+    "---",
+    "month: 2026-12",
+    "---",
+    "",
+    "## Wed Dec 16",
+    "- [ ] $4.79 Row One ^bank-11111111",
+    "- [ ] $8.00 Row Two ^bank-22222222",
+  ].join("\n");
+  const editor = makeEditor(monthText, { line: 5, ch: 2 });
+  const doc = new StubDocument();
+  const container = doc.createElement("div");
+  const viewContent = doc.createElement("div");
+  viewContent.addClass("view-content");
+  const cmEditorEl = doc.createElement("div");
+  cmEditorEl.addClass("cm-editor");
+  viewContent.appendChild(cmEditorEl);
+  container.appendChild(viewContent);
+
+  const view = { file: { path: "bank/2026-12.md" }, editor, containerEl: container };
+  const { app, leaves } = makeAppAndFiles({
+    "bank/2026-12.md": monthText,
+    "cash.md": "---\ntype: [[area]]\n---\n## Tasks\n",
+  }, { doc, activeView: view });
+  leaves.push({ view });
+
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.applyMarkGateClass = () => {};
+  plugin.registerMarkGatePopoutSync = () => {};
+  plugin.setupBankMarks();
+  plugin.setupBankFlagging();
+
+  let statusBarCalls = 0;
+  plugin.updateFreshnessStatusBar = () => { statusBarCalls += 1; };
+
+  // 1. Editor Alt+M on row 1.
+  doc.dispatchKey(keyEvent("µ", "KeyM", { altKey: true, target: cmEditorEl }));
+  assert.equal(statusBarCalls, 1);
+
+  // 2. Editor Alt+M on row 2.
+  editor.setCursor({ line: 6, ch: 0 });
+  doc.dispatchKey(keyEvent("µ", "KeyM", { altKey: true, target: cmEditorEl }));
+  assert.equal(statusBarCalls, 2);
+
+  // 3. Staging bar preview × removes row 1.
+  container.querySelector(".bob-bank-staging-summary").click();
+  const afterToggleExpand = statusBarCalls;
+  container.querySelectorAll(".bob-bank-staging-preview-rm")[0].click();
+  assert.equal(statusBarCalls, afterToggleExpand + 1);
+  assert.equal(plugin.bankFlagBasket.count(), 1);
+
+  // 4. Editor Alt+Shift+M clears basket.
+  doc.dispatchKey(keyEvent("Â", "KeyM", { altKey: true, shiftKey: true, target: cmEditorEl }));
+  assert.equal(statusBarCalls, afterToggleExpand + 2);
+  assert.equal(plugin.bankFlagBasket.count(), 0);
+
+  // 5. BankFlagCardModal.removeRow updates footer when removing from basket.
+  editor.setCursor({ line: 5, ch: 2 });
+  doc.dispatchKey(keyEvent("µ", "KeyM", { altKey: true, target: cmEditorEl }));
+  const beforeModalRemove = statusBarCalls;
+  const modal = new H.BankFlagCardModal(app, {
+    plugin,
+    rows: plugin.bankFlagBasket.list(),
+    fromBasket: true,
+    defaultHome: "cash",
+  });
+  modal.open();
+  modal.removeRow("id:11111111");
+  assert.equal(statusBarCalls, beforeModalRemove + 1);
+  assert.equal(plugin.bankFlagBasket.count(), 0);
+  modal.close();
+
+  // 6. bankFlagCommit clears remaining staged rows and refreshes status bar.
+  doc.dispatchKey(keyEvent("µ", "KeyM", { altKey: true, target: cmEditorEl }));
+  const beforeCommit = statusBarCalls;
+  const mockExecFile = (_bin, _args, _opts, cb) => {
+    const stdout = JSON.stringify({
+      ok: true,
+      schema_version: 1,
+      dry_run: false,
+      changed: true,
+      task: { path: "cash.md", line: 5, id: "flag-dddd1111", title: "Row One", target: "cash#^flag-dddd1111", created: true, appended: false, created_at: "2026-12-19T01:40" },
+      rows: [{ path: "bank/2026-12.md", line: 6, bank_id: "11111111", date: "2026-12-16" }],
+      changes: [{ path: "cash.md" }, { path: "bank/2026-12.md" }],
+      write_images: [],
+    });
+    return { stdin: { on: () => {}, write: () => {}, end: () => setImmediate(() => cb(null, stdout, "")) } };
+  };
+  await plugin.bankFlagCommit({
+    mode: "new",
+    route: "cash",
+    fromBasket: true,
+    rows: plugin.bankFlagBasket.list(),
+  }, { spawnOptions: { execFile: mockExecFile, resolved: { path: "bob", source: "test" } } });
+  assert.equal(statusBarCalls, beforeCommit + 1);
+  assert.equal(plugin.bankFlagBasket.count(), 0);
+
+  plugin.teardownBankFlagging();
+});

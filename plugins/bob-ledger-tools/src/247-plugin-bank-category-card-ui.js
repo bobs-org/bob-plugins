@@ -565,7 +565,13 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
   openCardFlagModal() {
     if (!this.pluginRef || typeof this.pluginRef.bankFlagOpenModal !== "function") return false;
     try {
-      return this.pluginRef.bankFlagOpenModal(this.editor, this.view) === true;
+      const opened = this.pluginRef.bankFlagOpenModal(this.editor, this.view, {
+        fallbackContext: this.context,
+      }) === true;
+      if (opened && this.summary) {
+        try { this.close(); } catch (_) {}
+      }
+      return opened;
     } catch (_) {
       return false;
     }
@@ -598,7 +604,9 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
         const summaryText = this.pluginRef && typeof this.pluginRef.bankFlagStagedSummary === "function"
           ? this.pluginRef.bankFlagStagedSummary().text
           : "";
-        if (summaryText) stagedText = `${stagedText} · ${summaryText}`;
+        if (summaryText) {
+          stagedText = summaryText.startsWith("⚑") ? summaryText : `${stagedText} · ${summaryText}`;
+        }
       } catch (_) {}
       bankCategoryUiAppend(root, "p", "bob-bank-category-summary-detail bob-bank-category-flag-staged",
         stagedText);

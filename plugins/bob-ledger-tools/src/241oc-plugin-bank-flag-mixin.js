@@ -117,6 +117,40 @@ class BobLedgerToolsBankFlagMixin {
 
   bankFlagModalClosed(modal) {
     if (this.bankFlagModal === modal) this.bankFlagModal = null;
+    const catModal = this.bankCategoryModal;
+    if (catModal && !catModal.closed) {
+      const line = !catModal.summary && catModal.context && catModal.context.row &&
+        Number.isInteger(catModal.context.row.line)
+        ? catModal.context.row.line
+        : null;
+      if (line !== null && typeof this.bankCategoryContextAt === "function" && catModal.editor) {
+        const viewForPath = catModal.view && catModal.view.file
+          ? catModal.view
+          : (catModal.context && catModal.context.path ? { file: { path: catModal.context.path } } : catModal.view);
+        const refreshed = this.bankCategoryContextAt(catModal.editor, viewForPath, line);
+        if (refreshed) catModal.context = refreshed;
+      }
+      if (typeof catModal.paint === "function") catModal.paint();
+    }
+  }
+
+  bankFlagNotifySurfaces() {
+    this.refreshBankMarks();
+    this.refreshBankStagingBars();
+    try { this.updateFreshnessStatusBar?.(); } catch (_) {}
+  }
+
+  bankFlagClaimRow(editor, view = null) {
+    const activePath = this.bankActiveFilePath(view);
+    if (bankMonthFromPath(activePath) !== null) {
+      this.bankFlagOpenModal(editor, view);
+      return true;
+    }
+    if (bankIsHubPath(activePath) && this.bankFlagStagedSummary().count > 0) {
+      this.bankFlagOpenModal(editor, view);
+      return true;
+    }
+    return false;
   }
 
   bankFlagSaveDraft(draft) {
@@ -212,39 +246,12 @@ class BobLedgerToolsBankFlagMixin {
 
   bankFlagToggleFromContext(context) {
     if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
-    if (!context || typeof context !== "object") return { ok: false, reason: "no-row" };
-    const row = context.cardRow && typeof context.cardRow === "object"
-      ? context.cardRow
-      : (context.row && typeof context.row === "object" ? context.row : {});
-    const capture = context.capture && typeof context.capture === "object" ? context.capture : {};
-    const extra = {
-      path: context.path || row.path || "",
-      line: Number.isInteger(row.line) ? row.line : capture.line,
-      date: row.date || "",
-      lineText: typeof capture.lineText === "string" ? capture.lineText : "",
-      bankId: row.id || capture.bankId || "",
-    };
-    const token = context.token && context.token.kind === "row"
-      ? context.token
-      : {
-          kind: "row",
-          path: extra.path,
-          line: extra.line,
-          lineText: extra.lineText,
-          cents: Number.isSafeInteger(row.cents) ? row.cents : 0,
-          payee: row.payee || "",
-          bankId: extra.bankId,
-          flagged: row.flagged === true,
-          acknowledged: row.acknowledged === true,
-        };
-    const entry = typeof bankFlagEntryFromToken === "function"
-      ? bankFlagEntryFromToken(token, extra)
+    const entry = typeof bankFlagEntryFromContext === "function"
+      ? bankFlagEntryFromContext(context)
       : null;
     if (!entry) return { ok: false, reason: "no-row" };
     const outcome = this.bankFlagBasket.toggle(entry);
-    this.refreshBankMarks();
-    this.refreshBankStagingBars();
-    try { this.updateFreshnessStatusBar?.(); } catch (_) {}
+    this.bankFlagNotifySurfaces();
     return { ok: true, ...(outcome || {}) };
   }
 
@@ -300,8 +307,7 @@ class BobLedgerToolsBankFlagMixin {
           }
         } catch (_) {}
       }
-      this.refreshBankMarks();
-      this.refreshBankStagingBars();
+      this.bankFlagNotifySurfaces();
       return { ok: true, ...outcome };
     }
 
@@ -317,8 +323,7 @@ class BobLedgerToolsBankFlagMixin {
         return { ok: false, reason: "no-row" };
       }
       const outcome = this.bankFlagBasket.toggleRange(this.bankFlagEnrichRows(rows));
-      this.refreshBankMarks();
-      this.refreshBankStagingBars();
+      this.bankFlagNotifySurfaces();
       return { ok: true, ...outcome };
     }
 
@@ -328,8 +333,7 @@ class BobLedgerToolsBankFlagMixin {
     }
     const enriched = this.bankFlagEnrichRows(sel.rows)[0];
     const outcome = this.bankFlagBasket.toggle(enriched);
-    this.refreshBankMarks();
-    this.refreshBankStagingBars();
+    this.bankFlagNotifySurfaces();
     return { ok: true, ...outcome };
   }
 
@@ -338,8 +342,7 @@ class BobLedgerToolsBankFlagMixin {
     const count = this.bankFlagBasket.clear();
     this.bankFlagDraft = null;
     this.bankFlagStagingExpanded = false;
-    this.refreshBankMarks();
-    this.refreshBankStagingBars();
+    this.bankFlagNotifySurfaces();
     if (count > 0) {
       new Notice(`Cleared ${count} marked bank ${count === 1 ? "row" : "rows"}`);
     }
@@ -438,7 +441,7 @@ class BobLedgerToolsBankFlagMixin {
     return list;
   }
 
-  bankFlagOpenModal(editor = null, view = null) {
+  bankFlagOpenModal(editor = null, view = null, options = {}) {
     if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
     const activeView = view || (typeof schemaDoubleEqualsActiveView === "function"
       ? schemaDoubleEqualsActiveView(this)
@@ -451,9 +454,14 @@ class BobLedgerToolsBankFlagMixin {
 
     let rows = [];
     let fromBasket = false;
+    const fallbackEntry = options && options.fallbackContext && typeof bankFlagEntryFromContext === "function"
+      ? bankFlagEntryFromContext(options.fallbackContext)
+      : null;
     if (this.bankFlagBasket.count() > 0) {
       rows = this.bankFlagEnrichRows(this.bankFlagBasket.list());
       fromBasket = true;
+    } else if (fallbackEntry) {
+      rows = this.bankFlagEnrichRows([fallbackEntry]);
     } else if (activeEditor && typeof activeEditor.getValue === "function" && bankMonthFromPath(activePath) !== null) {
       const sel = bankFlagSelectionLines(activeEditor, String(activeEditor.getValue()), activePath);
       if (sel.rows.length === 0) {
@@ -689,8 +697,7 @@ class BobLedgerToolsBankFlagMixin {
     this.bankFlagDraft = null;
     this.bankFlagStagingExpanded = false;
     this.bankFlagRecordRecentHome(report.task.path);
-    this.refreshBankMarks();
-    this.refreshBankStagingBars();
+    this.bankFlagNotifySurfaces();
     if (typeof this.apiBankInvalidate === "function") {
       try { this.apiBankInvalidate("flag"); } catch (_) {}
     }
@@ -935,8 +942,7 @@ class BobLedgerToolsBankFlagMixin {
             event?.preventDefault?.();
             event?.stopPropagation?.();
             this.bankFlagBasket?.removeByKey(bankFlagRowKey(row));
-            this.refreshBankMarks();
-            this.refreshBankStagingBars();
+            this.bankFlagNotifySurfaces();
           });
         }
       }

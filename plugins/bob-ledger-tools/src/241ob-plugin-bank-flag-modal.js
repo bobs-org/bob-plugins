@@ -249,8 +249,13 @@ class BankFlagCardModal extends bankFlagModalBase() {
     this.rows.splice(index, 1);
     if (this.fromBasket && this.plugin && this.plugin.bankFlagBasket) {
       this.plugin.bankFlagBasket.removeByKey(rowKey);
-      this.plugin.refreshBankMarks?.();
-      this.plugin.refreshBankStagingBars?.();
+      if (typeof this.plugin.bankFlagNotifySurfaces === "function") {
+        this.plugin.bankFlagNotifySurfaces();
+      } else {
+        this.plugin.refreshBankMarks?.();
+        this.plugin.refreshBankStagingBars?.();
+        try { this.plugin.updateFreshnessStatusBar?.(); } catch (_) {}
+      }
     }
     if (!this.titleEdited) {
       this.titleValue = bankFlagSmartTitle(this.rows);

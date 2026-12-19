@@ -173,6 +173,35 @@ function bankFlagEntryFromToken(token, extra = {}) {
   return { ...entry, key };
 }
 
+function bankFlagEntryFromContext(context) {
+  if (!context || typeof context !== "object") return null;
+  const row = context.cardRow && typeof context.cardRow === "object"
+    ? context.cardRow
+    : (context.row && typeof context.row === "object" ? context.row : {});
+  const capture = context.capture && typeof context.capture === "object" ? context.capture : {};
+  const extra = {
+    path: context.path || row.path || "",
+    line: Number.isInteger(row.line) ? row.line : capture.line,
+    date: row.date || "",
+    lineText: typeof capture.lineText === "string" ? capture.lineText : "",
+    bankId: row.id || capture.bankId || "",
+  };
+  const token = context.token && context.token.kind === "row"
+    ? context.token
+    : {
+        kind: "row",
+        path: extra.path,
+        line: extra.line,
+        lineText: extra.lineText,
+        cents: Number.isSafeInteger(row.cents) ? row.cents : 0,
+        payee: row.payee || "",
+        bankId: extra.bankId,
+        flagged: row.flagged === true,
+        acknowledged: row.acknowledged === true,
+      };
+  return bankFlagEntryFromToken(token, extra);
+}
+
 function bankFlagStagingPillModel(entries) {
   const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
   if (list.length === 0) return null;

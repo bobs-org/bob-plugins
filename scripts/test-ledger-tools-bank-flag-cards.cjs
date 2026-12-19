@@ -5,7 +5,7 @@
 // delegation.
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { LedgerToolsPlugin } = require("./ledger-tools-harness.cjs");
+const { LedgerToolsPlugin, TestNotice } = require("./ledger-tools-harness.cjs");
 const {
   notices,
   NavigationHotkeysPlugin,
@@ -86,8 +86,8 @@ function makeFlagPlugin(staged = 0) {
       this.staged.text = "$4.79 out";
       return { ok: true };
     },
-    bankFlagOpenModal(editor, view) {
-      this.opens.push({ editor, view });
+    bankFlagOpenModal(editor, view, options) {
+      this.opens.push({ editor, view, options });
       return true;
     },
     bankFlagStagedSummary() { return this.staged; },
@@ -201,15 +201,22 @@ test("Category Card mark/flag work while waitingRefresh and skip while busy", as
   assert.equal(busy.plugin.opens.length, 0);
 });
 
-test("Category Card summary Enter and Alt+F open the Flag Card when staged", async () => {
-  const staged = makeCard({
+test("Category Card summary Enter and Alt+F open the Flag Card and close summary when staged", async () => {
+  const stagedEnter = makeCard({
     staged: 2,
     summary: { line1: "Bank filing complete" },
   });
-  await staged.modal.onKeyDown(event("Enter"));
-  assert.equal(staged.plugin.opens.length, 1);
-  await staged.modal.onKeyDown(event("ƒ", { code: "KeyF", altKey: true }));
-  assert.equal(staged.plugin.opens.length, 2);
+  await stagedEnter.modal.onKeyDown(event("Enter"));
+  assert.equal(stagedEnter.plugin.opens.length, 1);
+  assert.equal(stagedEnter.modal.closed, true);
+
+  const stagedAltF = makeCard({
+    staged: 2,
+    summary: { line1: "Bank filing complete" },
+  });
+  await stagedAltF.modal.onKeyDown(event("ƒ", { code: "KeyF", altKey: true }));
+  assert.equal(stagedAltF.plugin.opens.length, 1);
+  assert.equal(stagedAltF.modal.closed, true);
 
   const empty = makeCard({
     staged: 0,
@@ -218,9 +225,10 @@ test("Category Card summary Enter and Alt+F open the Flag Card when staged", asy
   await empty.modal.onKeyDown(event("Enter"));
   await empty.modal.onKeyDown(event("ƒ", { code: "KeyF", altKey: true }));
   assert.equal(empty.plugin.opens.length, 0);
+  assert.equal(empty.modal.closed, false);
 });
 
-test("Category Card header and summary paint staged mark chips", () => {
+test("Category Card header and summary paint staged mark chips without duplicating ⚑ N marked", () => {
   const { modal } = makeCard({ staged: 2 });
   const header = paintDoc();
   modal.paintHeader(header.root, {
@@ -241,6 +249,102 @@ test("Category Card header and summary paint staged mark chips", () => {
   modal.paintSummary(summary.root, summary.doc);
   assert.match(summary.root.textContent, /⚑ 2 marked/);
   assert.match(summary.root.textContent, /↵ flag · esc close/);
+
+  const pill = h.bankFlagStagingPillModel([
+    { path: "bank/2026-12.md", line: 6, cents: -479, payee: "Corner Cafe", bankId: "aaaa1111" },
+    { path: "bank/2026-12.md", line: 7, cents: -479, payee: "Bakery", bankId: "bbbb2222" },
+  ]);
+  assert.equal(pill.summaryText, "⚑ 2 marked · $9.58 out (1 month)");
+  const realSummaryPlugin = makeFlagPlugin(2);
+  realSummaryPlugin.staged = { count: pill.count, text: pill.summaryText };
+  const realCard = makeCard({ plugin: realSummaryPlugin, staged: 2, summary: { line1: "Bank filing complete" } });
+  const realPaint = paintDoc();
+  realCard.modal.paintSummary(realPaint.root, realPaint.doc);
+  assert.equal(realPaint.root.textContent.match(/⚑ 2 marked/g).length, 1);
+  assert.match(realPaint.root.textContent, /⚑ 2 marked · \$9\.58 out \(1 month\)/);
+});
+
+test("Category Card openCardFlagModal forwards fallbackContext and Flag Card close refreshes Category Card", () => {
+  const monthPath = "bank/2026-12.md";
+  const initialSource = [
+    "---",
+    "month: 2026-12",
+    "---",
+    "",
+    "## Wed Dec 16",
+    "- [ ] $4.79 Corner Cafe ^bank-aaaa1111",
+    "- [ ] $8.00 Market ^bank-bbbb2222",
+  ].join("\n");
+  const updatedSource = [
+    "---",
+    "month: 2026-12",
+    "---",
+    "",
+    "## Wed Dec 16",
+    "- [ ] $4.79 Corner Cafe [[cash#^flag-12345678|⚑]] ^bank-aaaa1111",
+    "- [ ] $8.00 Market ^bank-bbbb2222",
+  ].join("\n");
+  const editor = new TransactionEditor(initialSource, { line: 0, ch: 0 });
+  const files = {
+    [monthPath]: initialSource,
+    "bank.md": "---\nparent: \"[[cash]]\"\n---\n",
+    "cash.md": "---\ntype: [[area]]\n---\n",
+  };
+  const app = {
+    vault: {
+      getAbstractFileByPath: (p) => (files[p] !== undefined ? { path: p, basename: p.replace(/^.*\//, "").replace(/\.md$/, "") } : null),
+      getMarkdownFiles: () => Object.keys(files).map((p) => ({ path: p, basename: p.replace(/^.*\//, "").replace(/\.md$/, "") })),
+    },
+    workspace: {
+      getActiveFile: () => ({ path: monthPath }),
+      getActiveViewOfType: () => ({ editor, file: { path: monthPath } }),
+      getLeavesOfType: () => [],
+      on: () => ({}),
+    },
+    metadataCache: { getFileCache: () => null },
+    plugins: { plugins: {} },
+  };
+  const plugin = new LedgerToolsPlugin(app);
+  plugin.applyMarkGateClass = () => {};
+  plugin.registerMarkGatePopoutSync = () => {};
+  plugin.setupBankData();
+  plugin.setupBankActions();
+  plugin.setupBankMarks();
+  plugin.setupBankFlagging();
+
+  const view = { editor, file: { path: monthPath } };
+  const context = plugin.bankCategoryContextAt(editor, view, 6);
+  assert.ok(context);
+  let catPaints = 0;
+  const catModal = new h.BankCategoryCardModal(app, {
+    plugin,
+    mode: "close",
+    categories: CATEGORIES,
+    context,
+  });
+  catModal.editor = editor;
+  catModal.view = view;
+  catModal.paint = () => { catPaints += 1; };
+  plugin.bankCategoryModal = catModal;
+
+  // Empty basket + cursor on line 0 (heading/frontmatter) -> fallbackContext still targets row 6!
+  assert.equal(plugin.bankFlagBasket.count(), 0);
+  assert.equal(catModal.openCardFlagModal(), true);
+  assert.ok(plugin.bankFlagModal);
+  assert.equal(plugin.bankFlagModal.rows.length, 1);
+  assert.equal(plugin.bankFlagModal.rows[0].payee, "Corner Cafe");
+  assert.equal(plugin.bankFlagModal.rows[0].bankId, "aaaa1111");
+
+  // Simulate post-flag editor update, then close Flag Card -> Category Card refreshes & repaints.
+  editor.content = updatedSource;
+  plugin.bankFlagModal.close();
+  assert.equal(plugin.bankFlagModal, null);
+  assert.equal(catPaints, 1);
+  assert.equal(catModal.context.capture.lineText, "- [ ] $4.79 Corner Cafe [[cash#^flag-12345678|⚑]] ^bank-aaaa1111");
+  assert.equal(catModal.context.token.flagLinks.length, 1);
+
+  plugin.teardownBankFlagging();
+  plugin.teardownBankActions();
 });
 
 test("api.bank v3 exposes claimRowFlag, toggleRowFlagMark, and stagedFlagSummary", () => {
@@ -413,18 +517,35 @@ test("refreshTaskFreshness Ctrl+Alt+F and #task skip claimRowFlag", async () => 
   assert.match(notices.at(-1), /Bob Ledger Tools api v3 required/);
 });
 
-test("refreshTaskFreshness swallows a false claimRowFlag and ignores bank v2", async () => {
+test("refreshTaskFreshness falls through when claimRowFlag returns false or throws and ignores bank v2", async () => {
   notices.length = 0;
-  const editor = new TransactionEditor("- [ ] $4.79 Cafe ^bank-aaaa1111", { line: 0, ch: 2 });
+  const editor = new TransactionEditor("Plain prose line", { line: 0, ch: 2 });
+  const freshness = { version: 5, keepLine: (line) => line };
   const refused = makeNavPlugin(editor, {
+    filePath: "Area.md",
     plugins: {
       "bob-ledger-tools": {
-        api: { bank: { version: 3, claimRowFlag: () => false } },
+        api: { bank: { version: 3, claimRowFlag: () => false }, freshness },
       },
     },
   });
   assert.equal(await refused.plugin.refreshTaskFreshness(editor), false);
-  assert.equal(notices.length, 0);
+  assert.equal(notices.at(-1), "Cursor is not on a task or Task Link");
+
+  notices.length = 0;
+  const threw = makeNavPlugin(editor, {
+    filePath: "Area.md",
+    plugins: {
+      "bob-ledger-tools": {
+        api: {
+          bank: { version: 3, claimRowFlag: () => { throw new Error("boom"); } },
+          freshness,
+        },
+      },
+    },
+  });
+  assert.equal(await threw.plugin.refreshTaskFreshness(editor), false);
+  assert.equal(notices.at(-1), "Cursor is not on a task or Task Link");
 
   notices.length = 0;
   const v2 = makeNavPlugin(editor, {
@@ -436,4 +557,120 @@ test("refreshTaskFreshness swallows a false claimRowFlag and ignores bank v2", a
   });
   assert.equal(await v2.plugin.refreshTaskFreshness(editor), false);
   assert.match(notices.at(-1), /Bob Ledger Tools api v3 required/);
+});
+
+test("bank.claimRowFlag scopes Alt+F delegation strictly to bank/YYYY-MM.md and staged bank.md", async () => {
+  const files = {
+    "Area.md": "# Area\nPlain prose line\n",
+    "bank.md": "---\nparent: \"[[cash]]\"\n---\n# Bank\n",
+    "bank/2026-12.md": "---\nmonth: 2026-12\n---\n\n## Wed Dec 16\n- [ ] $4.79 Cafe ^bank-aaaa1111\n",
+    "cash.md": "---\ntype: [[area]]\n---\n",
+  };
+  let activeFilePath = "Area.md";
+  let activeEditor = new TransactionEditor(files["Area.md"], { line: 1, ch: 0 });
+  const app = {
+    vault: {
+      getAbstractFileByPath: (p) => (files[p] !== undefined ? { path: p, basename: p.replace(/^.*\//, "").replace(/\.md$/, "") } : null),
+      getMarkdownFiles: () => Object.keys(files).map((p) => ({ path: p, basename: p.replace(/^.*\//, "").replace(/\.md$/, "") })),
+    },
+    workspace: {
+      getActiveFile: () => ({ path: activeFilePath }),
+      getActiveViewOfType: () => ({ editor: activeEditor, file: { path: activeFilePath } }),
+      getLeavesOfType: () => [],
+      on: () => ({}),
+    },
+    metadataCache: { getFileCache: () => null },
+    plugins: { plugins: {} },
+  };
+  const ledger = new LedgerToolsPlugin(app);
+  ledger.applyMarkGateClass = () => {};
+  ledger.registerMarkGatePopoutSync = () => {};
+  ledger.setupBankData();
+  ledger.setupBankActions();
+  ledger.setupBankMarks();
+  ledger.setupBankFlagging();
+
+  const bankApi = ledger.bankApi();
+  const freshness = { version: 5, keepLine: (line) => line };
+  const areaNav = makeNavPlugin(activeEditor, {
+    filePath: "Area.md",
+    plugins: { "bob-ledger-tools": { api: { bank: bankApi, freshness } } },
+  });
+
+  // 1. Non-bank note with empty basket: claimRowFlag returns false quietly; nav falls through.
+  TestNotice.messages.length = 0;
+  notices.length = 0;
+  assert.equal(bankApi.claimRowFlag(activeEditor, { editor: activeEditor, file: { path: "Area.md" } }), false);
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(await areaNav.plugin.refreshTaskFreshness(activeEditor), false);
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(notices.at(-1), "Cursor is not on a task or Task Link");
+
+  // 2. Non-bank note with NON-EMPTY basket: still returns false quietly and falls through!
+  const rowToken = h.bankTokenizeSource("bank/2026-12.md", files["bank/2026-12.md"]).rows[0];
+  ledger.bankFlagBasket.toggle(h.bankFlagEntryFromToken(rowToken, { path: "bank/2026-12.md" }));
+  TestNotice.messages.length = 0;
+  notices.length = 0;
+  assert.equal(bankApi.claimRowFlag(activeEditor, { editor: activeEditor, file: { path: "Area.md" } }), false);
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(await areaNav.plugin.refreshTaskFreshness(activeEditor), false);
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(notices.at(-1), "Cursor is not on a task or Task Link");
+
+  // 3. bank.md with staged marks > 0 -> opens Flag Card and returns true.
+  activeFilePath = "bank.md";
+  activeEditor = new TransactionEditor(files["bank.md"], { line: 3, ch: 0 });
+  const hubNav = makeNavPlugin(activeEditor, {
+    filePath: "bank.md",
+    plugins: { "bob-ledger-tools": { api: { bank: bankApi, freshness } } },
+  });
+  TestNotice.messages.length = 0;
+  notices.length = 0;
+  assert.equal(await hubNav.plugin.refreshTaskFreshness(activeEditor), true);
+  assert.ok(ledger.bankFlagModal);
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(notices.length, 0);
+  ledger.bankFlagModal.close();
+
+  // 4. bank.md with 0 staged marks -> returns false quietly and falls through.
+  ledger.bankFlagBasket.clear();
+  TestNotice.messages.length = 0;
+  notices.length = 0;
+  assert.equal(bankApi.claimRowFlag(activeEditor, { editor: activeEditor, file: { path: "bank.md" } }), false);
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(await hubNav.plugin.refreshTaskFreshness(activeEditor), false);
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(notices.at(-1), "Cursor is not on a task or Task Link");
+
+  // 5. bank/2026-12.md on a non-row line with empty basket -> emits bank notice and returns true (no double notice).
+  activeFilePath = "bank/2026-12.md";
+  activeEditor = new TransactionEditor(files["bank/2026-12.md"], { line: 4, ch: 0 });
+  const monthEmptyNav = makeNavPlugin(activeEditor, {
+    filePath: "bank/2026-12.md",
+    plugins: { "bob-ledger-tools": { api: { bank: bankApi, freshness } } },
+  });
+  TestNotice.messages.length = 0;
+  notices.length = 0;
+  assert.equal(await monthEmptyNav.plugin.refreshTaskFreshness(activeEditor), true);
+  assert.equal(ledger.bankFlagModal, null);
+  assert.deepEqual(TestNotice.messages, ["Bank: put the cursor on a bank row first"]);
+  assert.equal(notices.length, 0);
+
+  // 6. bank/2026-12.md on a bank row WITHOUT freshness API -> opens Flag Card and returns true.
+  activeEditor = new TransactionEditor(files["bank/2026-12.md"], { line: 5, ch: 2 });
+  const monthRowNav = makeNavPlugin(activeEditor, {
+    filePath: "bank/2026-12.md",
+    plugins: { "bob-ledger-tools": { api: { bank: bankApi } } },
+  });
+  TestNotice.messages.length = 0;
+  notices.length = 0;
+  assert.equal(await monthRowNav.plugin.refreshTaskFreshness(activeEditor), true);
+  assert.ok(ledger.bankFlagModal);
+  assert.equal(ledger.bankFlagModal.rows[0].payee, "Cafe");
+  assert.equal(TestNotice.messages.length, 0);
+  assert.equal(notices.length, 0);
+  ledger.bankFlagModal.close();
+
+  ledger.teardownBankFlagging();
+  ledger.teardownBankActions();
 });

@@ -552,7 +552,7 @@ class BobLedgerToolsBankActionsMixin {
         this.bankToggleIdLessRowAtCursor(editor, expectedLineText),
       claimRowClose: (editor, view) => this.bankCategoryClaimRowClose(editor, view),
       setCategory: (editor, view) => this.bankCategorySetCategory(editor, view),
-      claimRowFlag: (editor, view) => this.bankFlagOpenModal(editor, view) === true,
+      claimRowFlag: (editor, view) => this.bankFlagClaimRow(editor, view),
       toggleRowFlagMark: (editor, view) => {
         try {
           const result = this.bankFlagToggleAtEditor(editor, view);

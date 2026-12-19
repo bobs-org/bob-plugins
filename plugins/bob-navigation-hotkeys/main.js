@@ -118643,9 +118643,11 @@ class BobNavigationHotkeysLaneReviewMixin {
           const view = typeof this.getActiveMarkdownView === "function"
             ? this.getActiveMarkdownView()
             : null;
-          return bank.claimRowFlag(cm, view) === true;
+          if (bank.claimRowFlag(cm, view) === true) {
+            return true;
+          }
         } catch (_error) {
-          return false;
+          // Fall through to the normal freshness / non-task notice path.
         }
       }
     }

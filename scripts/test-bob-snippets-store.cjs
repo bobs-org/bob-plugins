@@ -243,6 +243,29 @@ test("broken check output retains the last-good snapshot as stale", async () => 
   assert.equal(store.snapshot.source, "cli");
 });
 
+test("nonzero export cannot install parseable stdout over the last good catalog", async () => {
+  let fail = false;
+  const store = helpers.snippetsCreateStore({
+    home: "/home/b",
+    env: {},
+    existsSync: () => true,
+    statSync: () => ({ dev: 1, ino: 1, size: 1, mtimeMs: 1 }),
+    execFile(binary, args, opts, cb) {
+      if (args[0] === "check") return cb(null, '{"ok":true}', "");
+      if (!fail) return cb(null, JSON.stringify(validExport), "");
+      cb(Object.assign(new Error("export failed"), { code: 1 }),
+        JSON.stringify({ ...validExport, revision: "partial" }), "");
+    },
+  });
+  await store.reload();
+  assert.equal(store.status.kind, "ok");
+  const good = store.snapshot;
+  fail = true;
+  await store.reload();
+  assert.deepEqual(store.status, { kind: "stale", reason: "export-failed" });
+  assert.equal(store.snapshot, good);
+});
+
 test("a missing CLI installs the built-in -- fallback", async () => {
   const store = helpers.snippetsCreateStore({
     home: "/home/b",

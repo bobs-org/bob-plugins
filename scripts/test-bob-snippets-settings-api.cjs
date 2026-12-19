@@ -7,6 +7,7 @@ const path = require("node:path");
 
 const {
   helpers,
+  notices,
   makeWordEntry,
   snapshotFromEntries,
 } = require("./bob-snippets-test-helpers.cjs");
@@ -60,6 +61,91 @@ test("settings status banner counts and quarantines without bodies", () => {
   assert.doesNotMatch(stale, /for example/);
   const fallback = helpers.snippetsSettingsStatusText(snapshot, { kind: "fallback" });
   assert.match(fallback, /Fallback/);
+});
+
+test("committing changed paths restarts the watcher, reloads and refreshes the Settings banner", async () => {
+  const plugin = new helpers.BobSnippetsPlugin({});
+  plugin.settings = helpers.snippetsDefaultSettings();
+  plugin.status = { kind: "fallback" };
+  const calls = [];
+  plugin.saveData = async () => calls.push("save");
+  plugin.store = {
+    updateSettings(settings) { this.settings = settings; },
+    startWatch() { calls.push("watch"); },
+    async reload() {
+      calls.push("reload");
+      this.status = { kind: "ok" };
+      this.snapshot = snapshotFromEntries([makeWordEntry("fe", "private")], { revision: "rev-" + calls.length });
+    },
+  };
+  const tab = new helpers.SnippetsSettingTab({}, plugin);
+  const container = { empty() { this.settings = {}; } };
+  tab.containerEl = container;
+  const banner = () => container.settings["Snippet catalog"];
+  tab.display();
+  assert.match(banner().desc, /Fallback/);
+  for (const [label, key, value] of [
+    ["snippets.yml config path", "configPath", "/new/snippets.yml"],
+    ["Snipstop executable path", "executablePath", "/new/snipstop"],
+  ]) {
+    const input = container.settings[label].inputEl;
+    input.value = value;
+    await input.change();
+    assert.equal(plugin.store.settings[key], value);
+    assert.deepEqual(calls, ["save", "watch", "reload"]);
+    assert.match(banner().desc, /rev-3/);
+    calls.length = 0;
+    await plugin.updateSnippetSettings({ [key]: value });
+    assert.deepEqual(calls, ["save"]);
+    calls.length = 0;
+  }
+  await banner().buttons.Reload();
+  assert.match(banner().desc, /rev-1/);
+  assert.deepEqual(calls, ["reload"]);
+  assert.deepEqual(notices, []);
+});
+
+test("only interactive reloads show a redacted status notice", async () => {
+  const plugin = new helpers.BobSnippetsPlugin({ workspace: { onLayoutReady() {} } });
+  const commands = {};
+  plugin.addCommand = cmd => { commands[cmd.id] = cmd.callback; };
+  await plugin.onload();
+  try {
+    const snapshot = snapshotFromEntries([makeWordEntry("fe", "private body")], { revision: "abc123456789" });
+    plugin.store.snapshot = snapshot;
+    plugin.store.status = { kind: "ok" };
+    plugin.store.reload = async () => plugin.store;
+    await plugin.api.snippets.reload();
+    assert.deepEqual(notices, []);
+    await commands["reload-catalog"]();
+    plugin.store.status = { kind: "stale", reason: "private diagnostic" };
+    plugin.snippetsCtrlGLeader.handleLeaderKey({ key: "R" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(notices, [
+      "1 snippets · obsidian · abc12345",
+      "Stale · reload failed (1 snippets · obsidian · abc12345)",
+    ]);
+  } finally {
+    notices.length = 0;
+    plugin.onunload();
+  }
+});
+
+test("hint toggles refresh each open Markdown editor once and resync the active pill", async () => {
+  const active = { editor: { cm: {} } };
+  const other = { editor: { cm: {} } };
+  const workspace = {
+    getActiveViewOfType: () => active,
+    getLeavesOfType: type => type === "markdown" ? [{ view: active }, { view: other }, { view: {} }] : [],
+  };
+  const plugin = new helpers.BobSnippetsPlugin({ workspace });
+  plugin.settings = helpers.snippetsDefaultSettings();
+  const calls = [];
+  plugin.cm6Extension = { refreshView(view) { calls.push(view); } };
+  plugin.statusPill = { syncFromView(view) { calls.push(["pill", view]); } };
+  await plugin.updateSnippetSettings({ showTabstopHints: false });
+  await plugin.updateSnippetSettings({ showTabstopHints: false });
+  assert.deepEqual(calls, [active.editor.cm, other.editor.cm, ["pill", active.editor.cm]]);
 });
 
 test("api.snippets v1 is frozen and serves live snapshot and status", () => {

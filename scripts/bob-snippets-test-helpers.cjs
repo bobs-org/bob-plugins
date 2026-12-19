@@ -2,6 +2,27 @@ const path = require("node:path");
 const Module = require("node:module");
 
 const originalLoad = Module._load;
+const notices = [];
+class FakeSetting {
+  constructor(container) {
+    this.container = container;
+    this.buttons = {};
+  }
+  setName(name) { this.container.settings[name] = this; return this; }
+  setDesc(desc) { this.desc = desc; return this; }
+  addButton(build) {
+    let label;
+    build({
+      setButtonText(value) { label = value; },
+      onClick: (fn) => { this.buttons[label] = fn; },
+    });
+  }
+  addText(build) {
+    this.inputEl = { addEventListener(type, handler) { this[type] = handler; } };
+    build({ inputEl: this.inputEl, setValue: value => { this.inputEl.value = value; } });
+  }
+}
+
 Module._load = function (request, parent, isMain) {
   if (request === "obsidian") {
     return {
@@ -10,10 +31,10 @@ Module._load = function (request, parent, isMain) {
         async loadData() { return {}; }
         async saveData() {}
       },
-      Notice: class {},
+      Notice: class { constructor(message) { notices.push(message); } },
       MarkdownView: class {},
       PluginSettingTab: class {},
-      Setting: class {},
+      Setting: FakeSetting,
       Modal: class {},
     };
   }
@@ -91,6 +112,7 @@ function syntaxTreeFromMap(ranges) {
 
 module.exports = {
   BobSnippetsPlugin,
+  notices,
   helpers,
   makeWordEntry,
   makeSuffixEntry,

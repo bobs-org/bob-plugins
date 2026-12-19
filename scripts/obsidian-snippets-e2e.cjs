@@ -31,6 +31,8 @@ const CONFIG = [
   "      ${2:body}",
   "      ```",
   '  fe: "for example"',
+  '  left0: "$1tail"',
+  '  signoff: "Best wishes"',
   "  nest: '${1:first} / ${2:second}'",
   '  smile: "snippet must not replace an emoji query"',
   "",
@@ -152,11 +154,12 @@ function validateCatalog(config) {
   if (exported.status !== 0) throw new Error("snipstop fixture export failed: " + (exported.stderr || exported.stdout));
   const payload = JSON.parse(exported.stdout);
   const triggers = new Set(payload.entries.map((entry) => entry.trigger));
-  for (const trigger of ["fe", "Fe", "cb", "nest", "--"]) assert.ok(triggers.has(trigger), `missing exported trigger ${trigger}`);
+  for (const trigger of ["fe", "Fe", "cb", "nest", "left0", "--"]) assert.ok(triggers.has(trigger), `missing exported trigger ${trigger}`);
+  assert.ok(new Set(payload.entries.map((entry) => entry.canonical)).size > 5, "fixture needs a second page of rows");
   return payload;
 }
 
-const VKEY = { Tab: 9, Enter: 13, Escape: 27, "[": 219, "-": 189, ":": 186 };
+const VKEY = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowDown: 40, "[": 219, "-": 189, ":": 186 };
 function keyPayload(key) {
   if (VKEY[key]) return { key, code: key === "[" ? "BracketLeft" : key === "-" ? "Minus" : key === ":" ? "Semicolon" : key, windowsVirtualKeyCode: VKEY[key] };
   const upper = key.toUpperCase();
@@ -208,6 +211,8 @@ async function editorSnapshot(client) {
     const view = app.workspace.activeLeaf.view;
     const editor = view?.editor;
     const selections = editor?.listSelections?.() || [];
+    const field = app.plugins.plugins["bob-snippets"].cm6Extension.snippetSessionField;
+    const active = editor.cm.state.field(field, false);
     const pill = document.querySelector(".bob-snippets-status-pill");
     return {
       path: view?.file?.path || null,
@@ -216,6 +221,11 @@ async function editorSnapshot(client) {
       text: editor?.getValue?.() ?? null,
       selection: selections[0] ? { anchor: selections[0].anchor, head: selections[0].head } : null,
       selected: editor?.getSelection?.() ?? null,
+      session: active ? {
+        index: active.session.index,
+        start: active.session.sessions[0].start,
+        paused: active.paused,
+      } : null,
       pill: pill ? {
         visible: pill.style.display !== "none",
         state: pill.getAttribute("data-state") || "",
@@ -234,7 +244,19 @@ async function openPicker(client) {
   await shared.sleep(90);
   await press(client, "s");
   await shared.waitFor(client, `Boolean(document.querySelector(".bob-snippets-picker-modal"))`, Boolean, "Snippet Picker open", 8_000);
-  await shared.waitFor(client, `Boolean(document.querySelector(".bob-snippets-picker-search"))`, Boolean, "Snippet Picker search", 8_000);
+  await shared.waitFor(client, `document.activeElement.matches(".bob-snippets-picker-search")`, Boolean, "Snippet Picker search focus", 8_000);
+}
+
+async function pickerSnapshot(client) {
+  return client.evaluate(`(() => {
+    const rows = Array.from(document.querySelectorAll(".bob-snippets-picker-row"));
+    return {
+      query: document.querySelector(".bob-snippets-picker-search")?.value,
+      visible: rows.map(row => Number(row.dataset.snippetsRow)),
+      selected: rows.find(row => row.matches(".is-selected"))?.dataset.snippetsRow,
+      first: rows[0]?.querySelector(".bob-snippets-picker-trigger")?.textContent,
+    };
+  })()`);
 }
 
 async function closePicker(client, key, modifiers = 0) {
@@ -270,14 +292,60 @@ async function runMode(client, report, viewMode, vim) {
   await waitText(client, "first / second", "nested snippet expansion");
   let snap = await editorSnapshot(client);
   assertCase("nested stop 1 selected", snap.selected === "first", snap);
-  await typeText(client, "alpha");
+  if (vim) assertCase("ranged stop stays in Insert mode", await vimState(client) === "insert", snap);
+  for (const key of "alpha") await press(client, key);
+  snap = await editorSnapshot(client);
+  assertCase("typing replaces the selected default", snap.text === "alpha / second", snap);
   await press(client, "Tab");
   snap = await editorSnapshot(client);
-  assertCase("first input replaced Vim default", snap.text === "alpha / second" && snap.selected === "second", snap);
+  assertCase("Tab advances to the second default", snap.text === "alpha / second" && snap.selected === "second", snap);
+  for (const enabled of [false, true]) {
+    await client.evaluate(`app.plugins.plugins["bob-snippets"].updateSnippetSettings({ showTabstopHints: ${enabled} })`);
+    snap = await editorSnapshot(client);
+    const decorated = await client.evaluate(`Boolean(app.workspace.activeLeaf.view.editor.cm.dom.querySelector(".bob-snippets-stop-active"))`);
+    assertCase(`toggle tabstop hints ${enabled ? "on" : "off"}`, snap.pill?.visible === enabled &&
+      decorated === enabled && snap.selected === "second", { decorated, snap });
+  }
+  for (const step of ["retreats to stop 1", "stays on stop 1 without outdenting"]) {
+    await press(client, "Tab", 8);
+    snap = await editorSnapshot(client);
+    assertCase(`Shift-Tab ${step}`, snap.session?.index === 0 && snap.selected === "alpha" && snap.text === "alpha / second", snap);
+  }
+  await press(client, "Tab");
   await typeText(client, "beta");
   await press(client, "Tab");
   snap = await editorSnapshot(client);
   assertCase("nested stop 2 exits", snap.text === "alpha / beta" && snap.pill?.visible === false, snap);
+
+  if (vim) {
+    await setEditor(client, "hello left0");
+    await enterInsert(client, vim);
+    await press(client, "Tab");
+    snap = await editorSnapshot(client);
+    assertCase("left-edge stop starts at outer boundary", snap.text === "hello tail" &&
+      snap.session?.start === 6 && snap.selection.head.ch === 6 && await vimState(client) === "insert", snap);
+    await press(client, "Escape");
+    snap = await editorSnapshot(client);
+    assertCase("Insert Esc pauses across one-character stepback", await vimState(client) === "normal" &&
+      snap.session?.paused && snap.selection.head.ch === snap.session.start - 1 &&
+      snap.pill?.visible && snap.pill.state === "paused", snap);
+    await press(client, "Escape");
+    snap = await editorSnapshot(client);
+    assertCase("Normal Esc clears paused session", snap.session === null && snap.pill?.visible === false, snap);
+  }
+
+  await setEditor(client, "fe");
+  await enterInsert(client, vim);
+  await press(client, "Tab");
+  await waitText(client, "for example", "expansion before undo");
+  if (vim) {
+    await press(client, "Escape");
+    await press(client, "u");
+  } else {
+    await press(client, "z", 2);
+  }
+  snap = await editorSnapshot(client);
+  assertCase("one undo restores trigger", snap.text === "fe", snap);
 
   // Multiline fenced expansion, stop traversal and continuation indentation.
   await setEditor(client, "cb");
@@ -302,6 +370,11 @@ async function runMode(client, report, viewMode, vim) {
   await press(client, "Tab");
   snap = await editorSnapshot(client);
   assertCase("indented cb keeps continuation indent", snap.text === "- item\n    ```text\n    body\n    ```" && snap.selected === "text", snap);
+  const indentedText = snap.text;
+  await press(client, "Tab", 8);
+  snap = await editorSnapshot(client);
+  assertCase("Shift-Tab preserves indentation at the first stop", snap.text === indentedText &&
+    snap.selected === "text" && snap.session?.index === 0, snap);
   await typeText(client, "js");
   await press(client, "Tab");
   snap = await editorSnapshot(client);
@@ -315,11 +388,22 @@ async function runMode(client, report, viewMode, vim) {
   await setEditor(client, "");
   await enterInsert(client, vim);
   await openPicker(client);
-  await client.evaluate(`(() => { const input=document.querySelector(".bob-snippets-picker-search"); input.value="Fe"; input.dispatchEvent(new Event("input", {bubbles:true})); return true; })()`);
-  const rowTrigger = await shared.waitFor(client,
-    `document.querySelector(".bob-snippets-picker-row .bob-snippets-picker-trigger")?.textContent || ""`,
-    (value) => value === "Fe", "capitalized Picker row", 5_000);
-  assertCase("Picker query flips to capitalized alias", rowTrigger === "Fe", rowTrigger);
+  for (let index = 1; index <= 5; index++) {
+    await press(client, "ArrowDown");
+    const picker = await pickerSnapshot(client);
+    assertCase(`ArrowDown selects row ${index + 1}`, picker.selected === String(index) &&
+      picker.visible.length === 5 && picker.visible.includes(index), picker);
+  }
+  await press(client, "q");
+  let picker = await pickerSnapshot(client);
+  assertCase("q types in the Picker search", picker.query === "q", picker);
+  await press(client, "Backspace");
+  picker = await pickerSnapshot(client);
+  assertCase("Backspace clears and resets selection", picker.query === "" && picker.selected === "0", picker);
+  await press(client, "F", 8);
+  await press(client, "e");
+  picker = await pickerSnapshot(client);
+  assertCase("Picker query flips to capitalized alias", picker.query === "Fe" && picker.first === "Fe", picker);
   await press(client, "Enter");
   await shared.waitFor(client, `!document.querySelector(".bob-snippets-picker-modal")`, Boolean, "Picker insert closes", 5_000);
   await waitText(client, "For example", "Picker inserts capitalized alias");
@@ -329,9 +413,24 @@ async function runMode(client, report, viewMode, vim) {
     await setEditor(client, "");
     await enterInsert(client, vim);
     await openPicker(client);
-    if (key === "q") await client.evaluate(`document.querySelector(".bob-snippets-picker-search").blur(); true`);
+    if (key === "q") {
+      // Obsidian redirects escaped focus to search on the next frame. Suppress
+      // that one focus notification, leaving the real keydown path untouched.
+      const focused = await client.evaluate(`(async () => {
+        const editor = app.workspace.activeLeaf.view.editor;
+        const stayInEditor = event => event.stopPropagation();
+        window.addEventListener("focusin", stayInEditor, { capture: true, once: true });
+        try { editor.focus(); }
+        finally { window.removeEventListener("focusin", stayInEditor, true); }
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return editor.cm.hasFocus;
+      })()`);
+      assertCase("editor behind Picker has focus before q", focused, focused);
+    }
     await closePicker(client, key, mods);
-    assertCase(`Picker closes on ${mods ? "Ctrl+" : ""}${key}`, true, null);
+    const focused = await client.evaluate(`app.workspace.activeLeaf.view.editor.cm.hasFocus`);
+    snap = await editorSnapshot(client);
+    assertCase(`Picker closes and restores focus on ${mods ? "Ctrl+" : ""}${key}`, focused && snap.text === "", snap);
   }
 
   // bob-emoji's live suggest popup blocks a colliding snippet expansion.
@@ -366,6 +465,9 @@ async function runMode(client, report, viewMode, vim) {
   snap = await editorSnapshot(client);
   assertCase("wikilink popup owns Tab", snap.text.startsWith("[[") && snap.text !== "for example", snap);
   await press(client, "Escape");
+  // A pending suggestion refresh after Tab can reopen the menu on the
+  // unfinished link. Remove that query before waiting for cleanup.
+  await setEditor(client, "");
   await shared.waitFor(client,
     `Boolean(document.querySelector(".suggestion-container .suggestion-item"))`,
     (value) => value === false, "wikilink suggestion closes", 5_000);
@@ -402,7 +504,7 @@ async function runMode(client, report, viewMode, vim) {
 async function run(args) {
   const executable = findExecutable(args.executable);
   const scratch = scratchLifecycle.createScratch({ prefix: "obsidian-snippets-e2e-" });
-  const fixture = makeFixture(scratch.dir);
+  const fixture = makeFixture(scratch.dir, findSnipstop());
   const reportPath = path.resolve(args.report || path.join(scratch.dir, "report.json"));
   const report = { startedAt: new Date().toISOString(), executable, vault: fixture.vault, assertions: [], exceptions: [] };
   const catalog = validateCatalog(fixture.config);

@@ -72,7 +72,11 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
 
   async updateSnippetSettings(patch) {
     if (!patch || typeof patch !== "object") return;
-    this.settings = snippetsSanitizeSettings(Object.assign({}, this.settings, patch));
+    const previous = this.settings || snippetsDefaultSettings();
+    this.settings = snippetsSanitizeSettings({ ...previous, ...patch });
+    const pathsChanged = previous.executablePath !== this.settings.executablePath ||
+      previous.configPath !== this.settings.configPath;
+    const hintsChanged = previous.showTabstopHints !== this.settings.showTabstopHints;
     if (this.store && typeof this.store.updateSettings === "function") {
       this.store.updateSettings(this.settings);
     }
@@ -81,13 +85,31 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     } catch (error) {
       // Settings persistence is best-effort.
     }
+    if (this._unloaded) return;
+    if (hintsChanged) {
+      const views = new Set([this.snippetsActiveMarkdownView()?.editor?.cm]);
+      for (const leaf of this.app?.workspace?.getLeavesOfType?.("markdown") || []) {
+        views.add(leaf.view?.editor?.cm);
+      }
+      for (const view of views) {
+        if (view) this.cm6Extension?.refreshView(view);
+      }
+      this.syncStatusPillFromActiveView();
+    }
+    if (pathsChanged && this.store) {
+      this.store.startWatch();
+      await this.reloadCatalog();
+    }
   }
 
-  async reloadCatalog() {
+  async reloadCatalog(options = {}) {
     if (!this.store || typeof this.store.reload !== "function") return this.store;
     const result = await this.store.reload();
     this.snapshot = this.store.snapshot;
     this.status = this.store.status;
+    if (options.notify && !this._unloaded && SnippetsNotice) {
+      new SnippetsNotice(snippetsSettingsStatusText(this.snapshot, this.status), 2500);
+    }
     return result;
   }
 
@@ -378,13 +400,14 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     const cmView = view.editor && view.editor.cm ? view.editor.cm : null;
     const vimState = cmView ? snippetsResolveVimState(cmView, this.app) : null;
     if (vimState && !snippetsIsVimInsertOnly(vimState) && !snippetsIsVimNormal(vimState)) return false;
+    if (snippetsHasPendingVimInput(vimState)) return false;
     if (cmView && (snippetsHasBlockingPopupOrIme(cmView, this.app) || snippetsHasOpenModalOrMenu(cmView))) {
       return false;
     }
     const doc = (typeof document !== "undefined" ? document : null);
     if (doc && snippetsCtrlGOverlayOpen(doc)) return false;
     if (!this.snippetsCtrlGLeader) return false;
-    const armed = this.snippetsCtrlGLeader.arm(doc || (cmView && cmView.dom && cmView.dom.ownerDocument) || null);
+    const armed = this.snippetsCtrlGLeader.arm(doc || cmView?.dom?.ownerDocument || null, { vimState });
     if (!armed) return false;
     if (typeof event.preventDefault === "function") event.preventDefault();
     if (typeof event.stopPropagation === "function") event.stopPropagation();
@@ -436,7 +459,7 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       app: () => this.app,
       getSettings: () => this.settings,
       openPicker: () => this.openSnippetPicker(),
-      reloadCatalog: () => this.reloadCatalog(),
+      reloadCatalog: () => this.reloadCatalog({ notify: true }),
       onCtrlG: (event) => this.snippetsHandleCtrlGKeydown(event),
     });
 
@@ -465,7 +488,7 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
         this.addCommand({
           id: "reload-catalog",
           name: "Reload snippet catalog",
-          callback: () => this.reloadCatalog(),
+          callback: () => this.reloadCatalog({ notify: true }),
         });
         this.addCommand({
           id: "open-config",

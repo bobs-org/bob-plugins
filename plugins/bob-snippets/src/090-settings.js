@@ -99,6 +99,7 @@ class SnippetsSettingTab extends SnippetsPluginSettingTab {
           if (button && typeof button.onClick === "function") {
             button.onClick(async () => {
               if (typeof plugin.reloadCatalog === "function") await plugin.reloadCatalog();
+              this.display();
             });
           }
         } catch (error) {
@@ -121,7 +122,7 @@ class SnippetsSettingTab extends SnippetsPluginSettingTab {
       });
     }
 
-    const addTextControl = (name, desc, getValue, setValue) => {
+    const addTextControl = (name, desc, getValue, setValue, reloadsCatalog = false) => {
       const setting = new SnippetsSetting(containerEl).setName(name).setDesc(desc);
       if (setting && typeof setting.addText === "function") {
         // bob-text: literal snippet path and trigger-list setting
@@ -129,10 +130,15 @@ class SnippetsSettingTab extends SnippetsPluginSettingTab {
           try {
             if (text && typeof text.setValue === "function") text.setValue(getValue());
             if (text && typeof text.setPlaceholder === "function") text.setPlaceholder("");
-            if (text && typeof text.onChange === "function") {
-              text.onChange(async (value) => {
-                await setValue(value);
-              });
+            const apply = async (value) => {
+              await setValue(value);
+              if (reloadsCatalog) this.display();
+            };
+            // Commit paths on change so typing never restarts the watcher or loses focus.
+            if (reloadsCatalog && text?.inputEl) {
+              text.inputEl.addEventListener("change", () => apply(text.inputEl.value));
+            } else {
+              text?.onChange?.(apply);
             }
           } catch (error) {
             // Control wiring is best-effort.
@@ -166,6 +172,7 @@ class SnippetsSettingTab extends SnippetsPluginSettingTab {
       "Absolute override for the snipstop CLI. Empty resolves ~/.cargo/bin/snipstop, ~/.local/bin/snipstop, ~/bin/snipstop, Homebrew paths, then PATH.",
       () => String(plugin.settings.executablePath || ""),
       async (value) => plugin.updateSnippetSettings({ executablePath: String(value || "").trim() }),
+      true,
     );
 
     addTextControl(
@@ -173,6 +180,7 @@ class SnippetsSettingTab extends SnippetsPluginSettingTab {
       "Override for snippets.yml. Empty uses $SNIPSTOP_CONFIG or ${XDG_CONFIG_HOME:-~/.config}/snipstop/snippets.yml.",
       () => String(plugin.settings.configPath || ""),
       async (value) => plugin.updateSnippetSettings({ configPath: String(value || "").trim() }),
+      true,
     );
 
     const modeSetting = new SnippetsSetting(containerEl)

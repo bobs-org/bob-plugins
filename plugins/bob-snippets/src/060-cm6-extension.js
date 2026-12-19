@@ -405,6 +405,7 @@ function snippetsCreateCm6Extension(options = {}) {
   const cancelTimer = options.clearTimeout || (typeof clearTimeout === "function" ? clearTimeout : null);
 
   const setSessionEffect = StateEffect.define();
+  const refreshSettingsEffect = StateEffect.define();
   const setPausedEffect = StateEffect.define();
   const setShimmerEffect = StateEffect.define();
   const clearShimmerEffect = StateEffect.define();
@@ -490,6 +491,7 @@ function snippetsCreateCm6Extension(options = {}) {
     update(value, tr) {
       let sessionEffect = null;
       let sawSessionEffect = false;
+      let refreshSettings = false;
       let pausedOverride = null;
       let shimmerOverride = undefined;
 
@@ -497,6 +499,8 @@ function snippetsCreateCm6Extension(options = {}) {
         if (effect.is(setSessionEffect)) {
           sessionEffect = effect.value;
           sawSessionEffect = true;
+        } else if (effect.is(refreshSettingsEffect)) {
+          refreshSettings = true;
         } else if (effect.is(setPausedEffect)) {
           pausedOverride = Boolean(effect.value);
         } else if (effect.is(setShimmerEffect)) {
@@ -508,6 +512,10 @@ function snippetsCreateCm6Extension(options = {}) {
 
       if (value === null && !sawSessionEffect) {
         return null;
+      }
+      // A new field identity recomputes decorations without changing the session.
+      if (refreshSettings && tr.effects.length === 1 && !tr.docChanged && !tr.selection) {
+        return { ...value };
       }
 
       const docLen = tr.state.doc.length;
@@ -924,6 +932,11 @@ function snippetsCreateCm6Extension(options = {}) {
     return true;
   }
 
+  function refreshView(view) {
+    if (!view?.state?.field(snippetSessionField, false)) return;
+    view.dispatch({ effects: [refreshSettingsEffect.of(null)] });
+  }
+
   function dispose() {
     for (const timer of shimmerTimers.values()) {
       if (cancelTimer) cancelTimer(timer);
@@ -945,6 +958,7 @@ function snippetsCreateCm6Extension(options = {}) {
     handleEscape,
     dispatchExpand,
     clearSession,
+    refreshView,
     dispose,
   };
 }

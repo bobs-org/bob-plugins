@@ -307,6 +307,10 @@ function snippetsCreateStore(options = {}) {
         installFallback("missing-cli");
         return { done: true };
       }
+      if (!exported.ok) {
+        retainOrFallback("export-failed");
+        return { done: true };
+      }
       const after = statConfig();
       if (before && after && !snippetsStatsMatch(before, after)) {
         return { raced: true };

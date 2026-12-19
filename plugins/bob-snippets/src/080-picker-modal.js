@@ -18,9 +18,10 @@ function snippetsPickerStopCount(entry) {
   return count;
 }
 
-function snippetsPickerIsTextControl(el) {
+function snippetsPickerIsTextControl(el, panelEl) {
   if (!el) return false;
   try {
+    if (panelEl && typeof panelEl.contains === "function" && !panelEl.contains(el)) return false;
     const tag = String(el.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return true;
     if (el.isContentEditable === true) return true;
@@ -34,16 +35,15 @@ function snippetsPickerIsTextControl(el) {
 }
 
 function snippetsPickerIsCtrlBracket(event) {
-  if (!event) return false;
-  if (event.ctrlKey === true && (event.key === "[" || event.key === "\u001b")) return true;
+  if (!event || event.altKey || event.metaKey || event.shiftKey) return false;
   if (event.key === "Ctrl-[" || event.key === "ctrl-[") return true;
-  return false;
+  return event.ctrlKey === true && (event.code === "BracketLeft" || event.key === "[" || event.key === "\u001b");
 }
 
 // Classify a picker key event. Returns one of:
 // "close" | "insert" | "insert-capitalized" | "up" | "down" | "open-config" | "type" | "ignore"
 function snippetsPickerClassifyKey(event, isTextControl) {
-  if (!event) return "ignore";
+  if (!event || event.isComposing === true || event.keyCode === 229) return "ignore";
   const key = event.key;
   if (key === "Escape" || snippetsPickerIsCtrlBracket(event)) return "close";
   if (event.ctrlKey === true && (key === "e" || key === "E")) return "open-config";
@@ -56,7 +56,7 @@ function snippetsPickerClassifyKey(event, isTextControl) {
     return "insert";
   }
   if (key === "Tab") return "insert";
-  if (key === "q" || key === "Q") {
+  if ((key === "q" || key === "Q") && !event.ctrlKey && !event.metaKey && !event.altKey) {
     if (isTextControl) return "type";
     return "close";
   }
@@ -495,10 +495,10 @@ function snippetsCreateCtrlGLeader(options = {}) {
     return true;
   }
 
-  function arm(doc) {
+  function arm(doc, meta = {}) {
     if (state.disposed) return false;
     const settings = getSettings() || {};
-    const gate = snippetsShouldArmCtrlGLeader({ settings, doc });
+    const gate = snippetsShouldArmCtrlGLeader({ settings, doc, vimState: meta.vimState });
     if (!gate.ok) return false;
     cancel();
     state.scope = pushScope();
@@ -552,6 +552,10 @@ class SnippetsPickerModal extends SnippetsModal {
     this.openConfig = typeof options.openConfig === "function" ? options.openConfig : null;
     this.rows = [];
     this.selectedIndex = 0;
+    this.windowStart = 0;
+    this.handledEvents = new WeakSet();
+    this.scopeRef = null;
+    this.inserted = false;
     this.query = "";
     this.searchInput = null;
     this.rowsEl = null;
@@ -599,6 +603,7 @@ class SnippetsPickerModal extends SnippetsModal {
         this.searchInput.addEventListener("input", () => {
           this.query = typeof this.searchInput.value === "string" ? this.searchInput.value : "";
           this.selectedIndex = 0;
+          this.windowStart = 0;
           this.renderRows();
         });
         this.searchInput.addEventListener("keydown", (event) => this.handleContentKey(event));
@@ -606,7 +611,7 @@ class SnippetsPickerModal extends SnippetsModal {
       const focusTarget = this.searchInput;
       const focusFn = () => {
         try {
-          if (typeof focusTarget.focus === "function") focusTarget.focus();
+          if (!this.settled && typeof focusTarget.focus === "function") focusTarget.focus();
         } catch (error) {
           // Focus is best-effort in tests.
         }
@@ -635,10 +640,8 @@ class SnippetsPickerModal extends SnippetsModal {
     }
     if (typeof this.scope === "object" && this.scope && typeof this.scope.register === "function") {
       try {
-        this.scope.register(null, null, (event) => {
-          this.handleScopeKey(event);
-          return false;
-        });
+        // Obsidian prevents the default action for any scope handler returning false.
+        this.scopeRef = this.scope.register(null, null, (event) => !this.handleScopeKey(event));
       } catch (error) {
         // Scope registration is best-effort; content keydown still works.
       }
@@ -665,12 +668,21 @@ class SnippetsPickerModal extends SnippetsModal {
 
   onClose() {
     this.settled = true;
+    if (this.scopeRef != null) {
+      this.scope?.unregister?.(this.scopeRef);
+      this.scopeRef = null;
+    }
     this.rows = [];
     this.searchInput = null;
     this.rowsEl = null;
     this.previewEl = null;
     this.bannerEl = null;
     this.statusEl = null;
+    if (!this.inserted) {
+      const editor = this.origin?.view?.editor;
+      if (typeof editor?.cm?.focus === "function") editor.cm.focus();
+      else editor?.focus?.();
+    }
   }
 
   renderStatus() {
@@ -687,36 +699,42 @@ class SnippetsPickerModal extends SnippetsModal {
   }
 
   renderRows() {
-    const ranked = this.currentRanked().slice(0, 64);
-    this.rows = ranked.map((row) => snippetsPickerDisplayRow(row, this.query));
-    if (this.selectedIndex >= Math.min(SNIPPETS_PICKER_VISIBLE_ROWS, this.rows.length)) {
-      this.selectedIndex = 0;
-    }
+    this.rows = this.currentRanked().map((row) => snippetsPickerDisplayRow(row, this.query));
+    this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, this.rows.length - 1));
+    this.renderWindow();
+  }
+
+  renderWindow() {
+    const size = SNIPPETS_PICKER_VISIBLE_ROWS;
+    const lastStart = Math.max(0, this.rows.length - size);
+    this.windowStart = Math.max(this.selectedIndex - size + 1,
+      Math.min(this.windowStart, this.selectedIndex, lastStart));
     if (!this.rowsEl) {
       this.renderPreview();
       return;
     }
     snippetsPickerClearChildren(this.rowsEl);
-    const visible = this.rows.slice(0, SNIPPETS_PICKER_VISIBLE_ROWS);
+    const visible = this.rows.slice(this.windowStart, this.windowStart + size);
     for (let i = 0; i < visible.length; i += 1) {
       const display = visible[i];
       if (!display) continue;
+      const index = this.windowStart + i;
+      const selected = index === this.selectedIndex;
+      const cls = "bob-snippets-picker-row" + (selected ? " is-selected" : "");
       let rowEl = null;
       if (typeof this.rowsEl.createDiv === "function") {
-        rowEl = this.rowsEl.createDiv({
-          cls: "bob-snippets-picker-row" + (i === this.selectedIndex ? " is-selected" : ""),
-        });
+        rowEl = this.rowsEl.createDiv({ cls });
       } else {
         const doc = this.rowsEl.ownerDocument || (typeof document !== "undefined" ? document : null);
         if (!doc || typeof doc.createElement !== "function") continue;
         rowEl = doc.createElement("div");
-        rowEl.className = "bob-snippets-picker-row" + (i === this.selectedIndex ? " is-selected" : "");
+        rowEl.className = cls;
         this.rowsEl.appendChild(rowEl);
       }
       if (rowEl && typeof rowEl.setAttribute === "function") {
-        rowEl.setAttribute("data-snippets-row", String(i));
+        rowEl.setAttribute("data-snippets-row", String(index));
         rowEl.setAttribute("role", "option");
-        rowEl.setAttribute("aria-selected", i === this.selectedIndex ? "true" : "false");
+        rowEl.setAttribute("aria-selected", String(selected));
       }
       const triggerEl = rowEl && typeof rowEl.createSpan === "function"
         ? rowEl.createSpan({ cls: "bob-snippets-picker-trigger" })
@@ -760,32 +778,28 @@ class SnippetsPickerModal extends SnippetsModal {
   }
 
   moveSelection(delta) {
-    const count = Math.min(SNIPPETS_PICKER_VISIBLE_ROWS, this.rows.length);
+    const count = this.rows.length;
     if (count <= 0) return;
     this.selectedIndex = (this.selectedIndex + delta + count) % count;
-    this.renderRows();
+    this.renderWindow();
   }
 
   handleScopeKey(event) {
-    if (!event) return;
-    const inText = snippetsPickerIsTextControl(event.target);
-    const action = snippetsPickerClassifyKey(event, inText);
-    if (action === "ignore" || action === "type") return;
+    if (!event) return false;
+    if (this.handledEvents.has(event)) return true;
+    const panel = this.modalEl || this.containerEl || this.contentEl;
+    const target = event.target || panel?.ownerDocument?.activeElement;
+    const action = snippetsPickerClassifyKey(event, snippetsPickerIsTextControl(target, panel));
+    if (action === "ignore" || action === "type") return false;
+    this.handledEvents.add(event);
     if (typeof event.preventDefault === "function") event.preventDefault();
     if (typeof event.stopPropagation === "function") event.stopPropagation();
     this.dispatchPickerAction(action, event);
+    return true;
   }
 
   handleContentKey(event) {
-    if (!event) return;
-    const inText = event.target === this.searchInput
-      ? true
-      : snippetsPickerIsTextControl(event.target);
-    const action = snippetsPickerClassifyKey(event, inText);
-    if (action === "ignore" || action === "type") return;
-    if (typeof event.preventDefault === "function") event.preventDefault();
-    if (typeof event.stopPropagation === "function") event.stopPropagation();
-    this.dispatchPickerAction(action, event);
+    return this.handleScopeKey(event);
   }
 
   dispatchPickerAction(action, event) {
@@ -845,8 +859,7 @@ class SnippetsPickerModal extends SnippetsModal {
         this.showBanner("The note changed while the picker was open.");
         return;
       }
-      this.close();
-      return;
+      this.inserted = true;
     }
     this.close();
   }

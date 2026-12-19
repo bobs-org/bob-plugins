@@ -1139,8 +1139,8 @@ Bob Chips fragments share this runtime; it is not part of
 and frozen. Feature-detect the plugin and `snippets.version >= 1` before
 calling it. Every method is total: failures return `null` or `[]` and never
 throw or reject, and listener errors never break the API. The plugin
-triggers the workspace event `bob-snippets:api-changed` on load, on catalog
-refresh, and on unload.
+triggers the workspace event `bob-snippets:api-changed` on load and unload.
+Catalog refreshes notify `onChange` listeners.
 
 ```js
 const snippets = app.plugins.plugins["bob-snippets"]?.api?.snippets;
@@ -1153,7 +1153,7 @@ if (snippets?.version >= 1) {
 
 - `snapshot` reads the warm catalog (`wordMap`, longest-first
   `suffixEntries`, `canonicalRows`, `revision`, `tabMode`, `source`).
-- `status` reads catalog health (`ready`, `stale` after a failed reload,
+- `status.kind` reports catalog health (`ok`, `stale` after a failed reload,
   `fallback` when only the built-in `word--` entry is live).
 - `resolveAt(lineText, caretCh, context = {})` returns the prose-safe
   trigger at a UTF-16 caret or `null`; the plugin merges its live settings.

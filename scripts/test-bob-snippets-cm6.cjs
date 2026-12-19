@@ -297,11 +297,12 @@ function createHarness(options = {}) {
   } : null;
 
   let statusPill = null;
-  const plugin = new FakePlugin(app);
+  const plugin = new BobSnippetsPlugin(app);
+  plugin.settings = settings;
   const cm6 = helpers.snippetsCreateCm6Extension({
     app,
     getSnapshot: () => snapshot,
-    getSettings: () => settings,
+    getSettings: () => plugin.settings,
     syntaxTree: options.syntaxTree,
     isolateHistory,
     prefersReducedMotion: options.prefersReducedMotion || (() => false),
@@ -317,6 +318,8 @@ function createHarness(options = {}) {
       cm6.clearSession(view, { restoreFocus: true });
     },
   });
+  plugin.cm6Extension = cm6;
+  plugin.statusPill = statusPill;
 
   const extensions = [
     ...(options.includeLedger === false ? [] : [ledgerTabKeymap]),
@@ -782,6 +785,26 @@ test("zero-shift tabstop decorations, out-of-order stops, and 180ms shimmer beha
   });
   quiet.tab();
   assert.deepEqual(quiet.decorationList(), []);
+});
+
+test("changing hints repaints decorations and the pill without editing or clearing a session", async () => {
+  const h = createHarness({ doc: "def", settings: { showExpansionShimmer: false } });
+  h.cm6.refreshView(h.view);
+  assert.equal(h.lastTransaction(), null);
+  assert.equal(h.tab(), true);
+  const session = h.sessionState().session;
+  const selection = h.view.state.selection;
+  const before = h.decorationList();
+  assert.ok(before.length);
+  await h.plugin.updateSnippetSettings({ showTabstopHints: false });
+  assert.deepEqual(h.decorationList(), []);
+  assert.equal(h.statusPill.el.style.display, "none");
+  assert.equal(h.sessionState().session, session);
+  await h.plugin.updateSnippetSettings({ showTabstopHints: true });
+  assert.deepEqual(h.decorationList(), before);
+  assert.equal(h.statusPill.el.style.display, "");
+  assert.equal(h.sessionState().session, session);
+  assert.ok(h.view.state.selection.eq(selection));
 });
 
 test("status pill stays hidden when idle, renders breadcrumbs and live announcements, and clears on click", async () => {

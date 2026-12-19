@@ -103,7 +103,12 @@ function makeFakeEl(tag, doc) {
       this.appendChild(child);
       return child;
     },
-    addEventListener() {},
+    listeners: {},
+    addEventListener(type, listener) { this.listeners[type] = listener; },
+    contains(node) {
+      for (; node; node = node.parentElement) if (node === this) return true;
+      return false;
+    },
     removeEventListener() {},
     closest(selector) {
       if (selector === "[data-snippets-row]") {
@@ -228,6 +233,89 @@ test("q types in text controls and closes through Esc elsewhere", () => {
   assert.equal(helpers.snippetsPickerClassifyKey({ key: "[", ctrlKey: true }, false), "close");
   assert.ok(helpers.snippetsPickerIsTextControl(input));
   assert.equal(helpers.snippetsPickerIsTextControl(makeFakeEl("div", makeFakeDoc())), false);
+});
+
+function openTestPicker(snapshot = testSnapshot()) {
+  const doc = makeFakeDoc();
+  const actions = [];
+  const editor = {
+    cm: { focus() { actions.push("focus"); } },
+    focus() { actions.push("fallback"); },
+  };
+  const modal = new helpers.SnippetsPickerModal({}, null, {
+    snapshot,
+    origin: { view: { editor } },
+    onInsert(entry) { actions.push(entry.trigger); return { ok: true }; },
+  });
+  modal.modalEl = doc.createElement("div");
+  modal.contentEl = modal.modalEl.createDiv();
+  modal.scope = {
+    register(mods, key, handler) { this.handler = handler; return handler; },
+    unregister(handler) { if (this.handler === handler) this.handler = null; },
+  };
+  modal.onOpen();
+  const input = modal.searchInput;
+  doc.activeElement = input;
+  return { modal, input, editor, actions, keydown: modal.scope.handler };
+}
+
+test("Picker scope lets search type, handles navigation once and scrolls the full catalog", () => {
+  const entries = Array.from({ length: 70 }, (_, i) => makeWordEntry("item" + i, "body" + i));
+  const { modal, input, keydown, actions } = openTestPicker(snapshotFromEntries(entries));
+  for (const key of ["f", "e", "q", "Backspace"]) {
+    assert.equal(keydown({ key, target: input, preventDefault: assert.fail }), true);
+  }
+  assert.equal(keydown({ key: "q" }), true, "fall back to the focused search control");
+  const arrow = { key: "ArrowDown", target: input };
+  assert.equal(keydown(arrow), false);
+  input.listeners.keydown(arrow);
+  input.parentElement.listeners.keydown(arrow);
+  assert.equal(modal.selectedIndex, 1);
+  const visible = () => modal.rowsEl.children.map(row => Number(row.getAttribute("data-snippets-row")));
+  for (let i = 0; i < 4; i++) keydown({ key: "n", ctrlKey: true });
+  assert.deepEqual(visible(), [1, 2, 3, 4, 5]);
+  assert.equal(modal.rowsEl.children[4].getAttribute("aria-selected"), "true");
+  keydown({ key: "p", ctrlKey: true });
+  assert.equal(modal.selectedIndex, 4);
+  input.value = "item";
+  input.listeners.input();
+  assert.equal(modal.selectedIndex, 0);
+  assert.deepEqual(visible(), [0, 1, 2, 3, 4]);
+  keydown({ key: "ArrowUp" });
+  assert.deepEqual(visible(), [65, 66, 67, 68, 69]);
+  keydown({ key: "ArrowDown" });
+  assert.equal(modal.selectedIndex, 0);
+  keydown({ key: "ArrowUp" });
+  const expected = modal.rows[69].trigger;
+  const enter = { key: "Enter", target: input };
+  assert.equal(keydown(enter), false);
+  input.listeners.keydown(enter);
+  assert.deepEqual(actions, [expected], "successful insertion owns focus");
+  assert.equal(modal.scope.handler, null);
+});
+
+test("Picker scope consumes close keys and restores the originating editor", () => {
+  const outside = { isContentEditable: true };
+  for (const event of [{ key: "Escape" }, { key: "[", ctrlKey: true },
+    { key: "å", code: "BracketLeft", ctrlKey: true }, { key: "q", target: outside }]) {
+    const { modal, input, keydown, actions, editor } = openTestPicker();
+    assert.equal(helpers.snippetsPickerIsTextControl(outside, modal.modalEl), false);
+    if (event.key === "Escape") editor.cm = null;
+    let prevented = false;
+    assert.equal(keydown({ target: input, ...event, preventDefault() { prevented = true; } }), false);
+    assert.ok(prevented);
+    assert.equal(modal.scope.handler, null);
+    assert.deepEqual(actions, [editor.cm ? "focus" : "fallback"]);
+  }
+});
+
+test("Picker ignores modified close keys and composition", () => {
+  for (const event of [
+    { key: "[", ctrlKey: true, shiftKey: true }, { key: "[", ctrlKey: true, altKey: true },
+    { key: "[", ctrlKey: true, metaKey: true }, { key: "q", ctrlKey: true },
+    { key: "Q", metaKey: true }, { key: "q", altKey: true },
+    { key: "q", isComposing: true }, { key: "Escape", keyCode: 229 }, { key: "Enter", isComposing: true },
+  ]) assert.equal(helpers.snippetsPickerClassifyKey(event, false), "ignore");
 });
 
 test("picker navigation, insert, and config keys classify correctly", () => {
@@ -409,8 +497,23 @@ test("Ctrl+G leader claims the host keymap before root shortcuts and releases it
   assert.equal(pushed[0].handlers[0].callback({ key: "g", ctrlKey: true }), false);
   assert.equal(handled, 1);
 
+  const vim = { insertMode: false, inputState: {} };
+  const plugin = new helpers.BobSnippetsPlugin(app);
+  plugin.snippetsCtrlGLeader = leader;
+  const cm = { cm: { state: { vim } } };
+  app.workspace = { getActiveViewOfType: () => ({ editor: { cm } }) };
+  const key = { key: "g", ctrlKey: true };
+  for (const input of [{ operator: "delete" }, { prefixRepeat: ["2"] }]) {
+    vim.inputState = input;
+    assert.equal(leader.arm(null, { vimState: vim }), false);
+    assert.equal(plugin.snippetsHandleCtrlGKeydown(key), false);
+    assert.equal(pushed.length, 1);
+  }
+  vim.inputState = {};
+  assert.equal(plugin.snippetsHandleCtrlGKeydown(key), true);
+  assert.equal(pushed.length, 2);
   leader.dispose();
-  assert.deepEqual(popped, [pushed[0]]);
+  assert.deepEqual(popped, [pushed[1], pushed[0]]);
 });
 
 test("leader hint delay exceeds 250 ms", () => {

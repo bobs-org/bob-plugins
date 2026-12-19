@@ -247,7 +247,7 @@ function snippetsCreateStatusPill(plugin, options = {}) {
 
   function update(view, sessionState, meta = {}) {
     currentView = view || null;
-    const model = snippetsFormatPillModel(sessionState, meta);
+    const model = snippetsFormatPillModel(plugin.settings?.showTabstopHints === false ? null : sessionState, meta);
     if (!model.visible) {
       if (lastPaintKey !== "idle") {
         el.style.display = "none";

@@ -441,7 +441,10 @@ keep whose entry cannot be written (duplicate `🥀 ROTTEN LOG` markers,
 unreadable history) writes nothing. Early and Today-linked keeps
 stamp quietly with an “early · not counted” notice: no prompt and no entry.
 Esc writes nothing and retains the walk position. Alt+F stays, while
-Ctrl+Alt+F advances after a landed walk answer.
+Ctrl+Alt+F advances after a landed walk answer. On non-task, non-Task-Link
+lines, plain `Alt+F` (`advance === false`) delegates to `bob-ledger-tools`
+`api.bank` v3 (`claimRowFlag`) to open the Bank Flag Card; `Ctrl+Alt+F`
+remains task-only.
 For P-levels, `<Rung>` is the configured level label (such as P2), never the
 stored `[priority::]` value. While a prompt is open the active note, each
 linked note, and the local day are rechecked, and the write is refused if
@@ -733,6 +736,8 @@ recorded bytes. A cursor inside the affected task stays on its physical line;
 pinned successors keep their explicit focus rules, resolving by identity.
 
 Navigation commands flush pending status cycles before reading targets.
+`Ctrl+Shift+M` task moves also rewrite `[[<home>#^flag-...|⚑]]` links inside
+`bank/YYYY-MM.md` to the new task home.
 Without a compatible Ledger Tools provider, gestures retain their legacy
 writes; stale editors and changed preimages still refuse.
 See [taskSettle v1](https://bobs-org.github.io/develop/plugins/plugin-apis/#tasksettle-v1)

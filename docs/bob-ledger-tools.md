@@ -111,7 +111,9 @@ toggles Properties; `--` takes one ladder step. `=` edits the species, and
 `bob-bank` fences render queue, month, or subscriptions. Frontmatter matches
 the filename; only existing headings navigate, empty months teach, a missing
 subscriptions album points to `bob albums create`, and unknown views stay quiet.
-Queue rows are oldest-first with drawn-ID day buttons. Subscriptions are
+Queue rows are oldest-first with drawn-ID day buttons and live flag chips
+beside subscription chips; Month Card's `N flagged` pill jumps to the oldest
+actively flagged row (`navigation.flagged`) and disables at zero. Subscriptions are
 read-only; totals estimate commitments, not spend. Record headers/indexes show
 charge timelines, findings, categories, amounts, next dates, and yearly monthly
 equivalents. **Bank: open today** jumps to the next row; **Bank: acknowledge
@@ -133,6 +135,27 @@ modifier-click the record; ghost 🔁 inserts `[[subscriptions/<stem>|🔁]]` in
 one transaction, and `⟳ subscription?` opens Category. Tooltips use the latest
 charge (older output said `charged <row date>`); a focus ring appears, and
 plugin-off still shows 🔁.
+
+Live Preview (off the cursor line), Reading view, and Queue Cards also paint
+state-aware flag chips for `[[<home>#^<id>|⚑]]`: amber `⚑ <title>` for open
+inquiries, muted `⚑ ✓` / `⚑ ✕` when closed, dashed `⚑ missing?` when
+unresolved, and bare `⚑` tooltips for manual marks. Click opens the task
+(`⌘`-click in a new tab; mobile uses `metadataCache`); while bank marks are
+on, `task-link-marks` skips `|⚑` links on bank rows.
+
+In `bank/YYYY-MM.md`, `Alt+M` (`KeyM` so macOS `Option+M` avoids `µ`) toggles
+the cursor line, Visual selection, or `N<Alt+M>` count in the session basket;
+`Alt+Shift+M` clears marks. Marked rows keep an amber gutter rail, inline
+ordinals, and a floating staging pill across months and edits. `Alt+F`
+(delegated from `bob-navigation-hotkeys` via `api.bank` v3 `claimRowFlag`, plus
+capture handling for Visual/Insert/macOS) opens the **Bank Flag Card** over
+the basket or cursor row: `+ New task` / `↳ Add to existing · N` (`Ctrl+Tab`),
+`cash` default + `kelly`/recent homes + `Other…`, `nav.api.proseField` note
+completion, overlap warnings, `Esc`/`Ctrl+[`/`q` close, `Enter` (stay) /
+`Shift+Enter` (jump with `<C-o>`), `bob bank flag -i - -f json`, and
+`write_images`-verified `[Undo]`. In Category Card, `!` toggles the row's
+mark, `Alt+F` opens the Flag Card, and `Enter` at walk end hands off when
+rows are marked.
 
 The **bank card** owns `bank.md`'s top (`[🏦] BANK · Cash` kicker, `Bank` title,
 `summary` subtitle) and hides `# 🏦 Bank`. Setup stays closed; attention shows in the closed header. `--` or `-1` toggles the Setup [cabinet](cabinets.md). Expanded foot shows `parent`,
@@ -299,7 +322,10 @@ the arms name parents. The matching rail docks as the card's floor. The `b` pane
 only when cached `bob bank list` says every account is balanced, otherwise the
 worst account's own status. It hides when unset, indexing, loading, or mobile.
 Review uses `setAttention` v3, off-`s` dots and selected-`s` ink in v6; bank
-uses per-family v4, off-`b` amber dots, and selected-`b` ink in v6.
+uses per-family v4, off-`b` amber dots, and selected-`b` ink in v6. When
+`stagedFlagSummary().count > 0`, the `b` Walker Footer displays
+`⚑ N marked · Alt+F flag` in its hint slot while keeping the `[[ s w n b ]]`
+`b` dot strictly driven by `bob walks` (`waiting > 0`).
 
 ## Vim `gg` reveals the note header
 
@@ -326,26 +352,17 @@ Marks are display-only; session toggles restore source rendering:
   (`🥀 WIP 2 · Next 1 · last Nov 28 14:32 — <reason>`) from the task's Rotten
   Log; entries written before stamps show the date alone (`last Oct 16`).
   Tasks and Dataview query rows never show it.
-- The blocked-reason mark paints each canonical Blocked `[?]` `#task`
-  checkbox with the proven reason (`&`, project chevron, reply plane,
-  P1–P4 digit, recurrence loop, hand-date `?`, or dashed stale `?`) in Live
-  Preview, Reading view, embeds, hover previews, and Dataview `TASK` rows.
-  Nested children keep their own checkbox. Source mapping uses section text and
-  `data-line`; when unavailable, an own-text fallback rebuilds only
-  the list checkbox prefix and stays unmarked rather than guessing.
-  Retained canonical text is reused only while
-  origin, status, and `data-line` still match; a recycled fallback row with
-  new raw text is reclassified. Query rows require a proven origin path and
-  never treat the query-note stem as project. Tasks query rows and `code`/`pre`
-  hosts stay excluded even as processor root. Dataview TASK rows proving an
-  origin recover canonical text from the Tasks cache when inline-field pills
-  replaced raw fields. Tooltip attributes restore only while matching the last
-  applied values. Live Preview also
-  attaches them through a CodeMirror `requestMeasure` write-pass after rebuild.
-  While on, `prj` / `awaiting` checkboxes fold their exact
-  `#prj_is_blocked` / `#awaiting_reply` pill; priority bars always show,
-  including on digit (`p1`–`p4`) rows. Cursor and click still reveal the
-  raw field, and either session toggle restores it.
+- The blocked-reason mark paints canonical Blocked `[?]` `#task` checkboxes with
+  the proven reason (`&`, project chevron, reply plane, P1–P4 digit, recurrence
+  loop, hand-date `?`, or stale dashed `?`) across Live Preview, Reading view,
+  embeds, hovers, and Dataview `TASK` rows (nested children stay independent).
+  Mapping uses section text and `data-line` (or an own-text fallback without
+  guessing); cached canonical text reuses only matching origin, status, and
+  `data-line`. Query rows require a proven origin path (`code`/`pre` and Tasks
+  rows stay excluded); Dataview recovers inline fields from Tasks cache, Live
+  Preview attaches tooltips in `requestMeasure`, `prj`/`awaiting` fold exact
+  pills, priority bars always show, and cursor/click or session toggles reveal
+  source.
 - The priority mark renders each canonical `[priority:: …]` field as one
   signal-bar glyph (4/3/2/1 filled bars for P1–P4, a solid `!` square for
   off-ladder `highest`) in Live Preview and rendered views. The glyph follows
@@ -438,26 +455,14 @@ tooltips, and show recorded minutes for off-clock sessions. The display-only
 to the Task Link.
 Behavior and hues: [Task types](https://bobs-org.github.io/task-types/).
 
-The **Day strip** is a read-only daily Stats receipt above the `bob-plan`
-badges of canonical daily notes, in Live Preview and Reading view. It stacks
-each fact (uppercase label, value, typical-day line), then the shared day
-ribbon, then two lanes on the same working minutes: the root-parent legend
-with `so far · HH:MM` over the root-parent bar, then a type legend over the
-full-width type bar separating the strip from the badges — painted from bob's
-Stats report. The sixth fact is GAPS. WORKED is green; counted GAPS are red;
-the off-clock hint is soft green and today's open-gap hint is soft red.
-Noted gaps add a `◦ N noted` caption. The top-lane switch cycles both
-bars → root parents only → types only for every daily note at once,
-remembered on this device. Closed review shows a green check, red ✕, or
-yellow In Progress half-ring; today's stays open. The roots bar
-groups working time by root parent (areas with a "Time by area" label when bob
-predates `root_parent`); grey roots sort last. The type bar groups the same
-minutes by task type in each type's hue; clicking opens Stats on Types.
-When Worked carries positive off-clock time,
-`◌ +<display> off-clock` under WORKED opens Stats on that day with the
-Off-clock lens. Today only, GAPS carries a `┄ +<open> open` hint. Notes without `bob-plan` show no strip.
-Place one explicitly with a `bob-day-stats` fence in any note, optionally with
-`day: YYYY-MM-DD`; a fence inside a daily note renders its own strip.
+The **Day strip** is a read-only Stats receipt above `bob-plan` badges on
+canonical daily notes (or `bob-day-stats` fences, optionally `day: YYYY-MM-DD`):
+uppercase facts (`WORKED` green, counted `GAPS` red, `◦ N noted`), shared day
+ribbon, root-parent legend/bar, and type legend/bar from Bob's Stats report. A
+device-saved switch cycles both bars → root parents → types across all daily
+notes. Closed reviews show ✓/✕/In Progress; roots fall back to areas on older
+Bob; positive off-clock time links `◌ +<display> off-clock` to Stats (Off-clock
+lens); today adds `┄ +<open> open` under GAPS.
 
 The ribbon paints one `day_span`: session beads, dashed off-clock beads, neutral gap hairlines (`labelled` only), open-gap thread to now, running bead at now. Noted gaps wear a hollow ring (`◦`); the tooltip carries `· ◦ <text>`. No span, or older bob, means no ribbon. Hover shows Gap Time; gap clicks copy `x=~HHMM` or open the card (`n`/Alt+Click), sessions open lines, blank opens Stats. Left/Right walk, Enter acts, `◆` rows jump to lines. A 60-second clock advances the live edge. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the ribbon while leaving GAPS available.
 
@@ -554,26 +559,19 @@ is unknown or Keep is unverified. After sign-in expires, a dashed
 `lightbulb-off` pill still shows; the item also hides while unconfigured or
 before the first read.
 
-The Keep count comes from `bob gkeep status`; the inbox-tree count recomputes
-from the Tasks cache on every `obsidian-tasks-plugin:cache-update`, and the
-tray stays hidden until Tasks is ready. The plugin never reads the vault file,
-a credential, or decides backoff. It runs `bob gkeep status -r` after layout
-settles, on focus/visibility/online events, and when `next_check_at` arrives
-— only while Obsidian is visible, focused, and has seen input in the last ten
-minutes. Unattended checks wait for input; idle focus re-reads the cache every
-ten seconds (ten minutes while unconfigured).
+Keep counts come from `bob gkeep status`; inbox counts recompute from the
+Tasks cache on `cache-update`, waiting for Tasks readiness without touching
+vault files or credentials. Background `bob gkeep status -r` runs after layout
+load, on focus/visibility/online, and at `next_check_at` only while Obsidian is
+visible, focused, and active within 10 minutes (idle re-reads cache every 10s,
+or 10m when unconfigured).
 
-Click a fresh bulb to open Command Mode at a dry-run `gkeep pull` preview; a
-stale bulb checks now, and after sign-in expires the bulb opens the `gkeep
-doctor` report. **Check Google Keep now** works from the palette while hidden,
-and reports when there is nothing to pull. Right-click a visible count for
-Check Google Keep now, Preview Keep pull, Open `gkeep_inbox.md`, Keep setup
-check, or Hide until restart; the palette also offers the check and **Toggle
-Keep inbox indicator**. Preview and setup actions need Command Mode; without
-its preview API the bulb explains the `bob` command to run. User checks pulse
-the bulb; background checks stay still. Bob caps unattended checks at its
-30-minute default interval and 48-check daily budget; `gkeep.check_interval:
-off` disables automatic checks without affecting manual ones.
+Clicking a fresh bulb previews `gkeep pull` in Command Mode; stale bulbs check
+now, and expired auth opens `gkeep doctor`. **Check Google Keep now** works
+even when hidden; right-click offers check, preview, open `gkeep_inbox.md`,
+setup check, or hide until restart (**Toggle Keep inbox indicator**). Unattended
+checks cap at 30-minute intervals and 48/day (`gkeep.check_interval: off`
+disables auto-checks).
 
 Hovering the inbox lists each note's open count. Clicking the inbox opens the
 note with the most open tasks (then earliest path) at its first open top-level

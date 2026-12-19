@@ -354,7 +354,10 @@ bank row. `setCategory(editor, view)` opens the same card on any bank row
 without advancing or changing its checkbox. Task Status Cycler
 feature-detects `api.bank.version >= 2` and `claimRowClose` on waiting rows
 only; a missing, v1, false, or throwing claim falls back to today's
-`[ ]`↔`[x]` flip. Ticked rows never delegate.
+`[ ]`↔`[x]` flip. Ticked rows never delegate. Version 3 adds `claimRowFlag(editor,
+view)`, `toggleRowFlagMark(editor, view)`, and `stagedFlagSummary()`;
+`bob-navigation-hotkeys` delegates plain `Alt+F` (`advance === false`) to
+`claimRowFlag` when the cursor is neither a `#task` nor a Task Link.
 
 `bankWalk` is namespace version 1. `snapshot()` returns a frozen
 `{ available, reason?, generation, scope, counts, entries, days, files }`

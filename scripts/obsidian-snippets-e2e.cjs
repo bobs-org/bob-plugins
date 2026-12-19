@@ -349,6 +349,10 @@ async function runMode(client, report, viewMode, vim) {
     popup: Boolean(document.querySelector(".bob-emoji-suggestion")),
   })`);
   assertCase("emoji popup blocks colliding snippet expansion", emojiTab.text === ":smile" && emojiTab.popup, emojiTab);
+  await press(client, "Escape");
+  await shared.waitFor(client,
+    `Boolean(document.querySelector(".bob-emoji-suggestion"))`,
+    (value) => value === false, "bob-emoji suggestion closes", 5_000);
 
   // Obsidian's internal-link suggest popup must similarly keep the snippet idle.
   await setEditor(client, "[[fe");
@@ -359,6 +363,10 @@ async function runMode(client, report, viewMode, vim) {
   await press(client, "Tab");
   snap = await editorSnapshot(client);
   assertCase("wikilink popup owns Tab", snap.text.startsWith("[[") && snap.text !== "for example", snap);
+  await press(client, "Escape");
+  await shared.waitFor(client,
+    `Boolean(document.querySelector(".suggestion-container .suggestion-item"))`,
+    (value) => value === false, "wikilink suggestion closes", 5_000);
 
   // Ledger remains ahead of bob-snippets at Prec.highest; attached -- remains
   // available to bob-snippets when the lone-dash ledger trigger does not match.

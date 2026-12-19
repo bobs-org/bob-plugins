@@ -163,6 +163,71 @@
       { id: "s-clear", title: "s · empty queue · Review clear", make: () => ledger.walkerFooterReviewView(memoFor({}, []), { navAvailable: true, todayText: "2026-10-30", queue: [] }) },
       { id: "s-tick-decay", title: "s · TICK decay chip", make: () => ledger.walkerFooterReviewView(memoFor(morning, [reviewRow("tickler", { bucket: "tickler", state: "todo" })]), { current: reviewRow("tickler", { bucket: "tickler", state: "todo" }), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("tickler")], quickRoll: reviewTickDecay }) },
     ];
+    // Panel t fixtures: Today walk states across running, queued + snoozed,
+    // over-cap red meter, daily-note link cursor, off-task, clear states,
+    // and all 8 --bob-hue-* tokens.
+    function todayPreviewSnapshot(overrides = {}) {
+      const entries = [
+        { key: "areas/dev.md#plan", path: "areas/dev.md", lineNumber: 4, text: "Ship Today Walk docs and preview", rank: 1, total: 4, groupIndex: 0, groupRank: 1, groupTotal: 2, groupLabel: "▶ PLAN", groupHue: "blue" },
+        { key: "areas/reading.md#read", path: "areas/reading.md", lineNumber: 8, text: "Read design review notes", rank: 2, total: 4, groupIndex: 1, groupRank: 1, groupTotal: 1, groupLabel: "READ", groupHue: "magenta" },
+        { key: "areas/build.md#build", path: "areas/build.md", lineNumber: 12, text: "Verify bundle ceilings and sync", rank: 3, total: 4, groupIndex: 2, groupRank: 1, groupTotal: 1, groupLabel: "BUILD", groupHue: "green" },
+        { key: "areas/fix.md#fix", path: "areas/fix.md", lineNumber: 16, text: "Audit red meter contrast in dark mode", rank: 4, total: 4, groupIndex: 3, groupRank: 1, groupTotal: 1, groupLabel: "FIX", groupHue: "orange" },
+      ];
+      const groups = [
+        { first: entries[0], displayLabel: "▶ PLAN", count: 2 },
+        { first: entries[1], displayLabel: "READ", count: 1 },
+        { first: entries[2], displayLabel: "BUILD", count: 1 },
+        { first: entries[3], displayLabel: "FIX", count: 1 },
+      ];
+      return {
+        available: true,
+        dailyPath: "Daily/2026-12-19.md",
+        entries,
+        groups,
+        ledgerMap: {
+          linksByLine: { 11: { entryIndex: 1, groupIndex: 1 } },
+          entrySpanByLine: { 10: { groupIndex: 0 }, 11: { groupIndex: 1 } },
+        },
+        counts: {
+          total: 4, groups: 4, runningGroupIndex: 0,
+          linksCount: 4, linksCap: 10, linksOver: false,
+          hasSection: true, snoozed: 0, nextWakeAt: null,
+          ...overrides,
+        },
+      };
+    }
+    function todayHueFixture(hue) {
+      const entry = {
+        key: `areas/${hue}.md#t`, path: `areas/${hue}.md`, lineNumber: 2,
+        text: `Verify ${hue} Pomodoro hue contrast`, rank: 1, total: 1,
+        groupIndex: 0, groupRank: 1, groupTotal: 1, groupLabel: hue.toUpperCase(), groupHue: hue,
+      };
+      return {
+        available: true,
+        dailyPath: "Daily/2026-12-19.md",
+        entries: [entry],
+        groups: [{ first: entry, displayLabel: hue.toUpperCase(), count: 1 }],
+        ledgerMap: { linksByLine: {}, entrySpanByLine: {} },
+        counts: {
+          total: 1, groups: 1, runningGroupIndex: 0,
+          linksCount: 1, linksCap: 10, linksOver: false,
+          hasSection: true, snoozed: 0, nextWakeAt: null,
+        },
+      };
+    }
+    const todayFixtures = [
+      { id: "t-running", title: "t · running Pomodoro (blue)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot(), { navVersion: 8, cursor: { path: "areas/dev.md", line0: 4 } }) },
+      { id: "t-queued-snoozed", title: "t · queued + snoozed meter (green)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ snoozed: 2, nextWakeAt: "2026-12-19T14:35:00.000Z" }), { navVersion: 8, cursor: { path: "areas/build.md", line0: 12 } }) },
+      { id: "t-overcap", title: "t · over-cap red meter (orange)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ linksCount: 12, linksCap: 10, linksOver: true }), { navVersion: 8, cursor: { path: "areas/fix.md", line0: 16 } }) },
+      { id: "t-daily-link", title: "t · daily-note Task Link cursor (magenta)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot(), { navVersion: 8, cursor: { path: "Daily/2026-12-19.md", line0: 10 } }) },
+      { id: "t-offtask", title: "t · off-task cold start (red)", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 8, cursor: { path: "notes/other.md", line0: 0 } }) },
+      { id: "t-hue-aqua", title: "t · hue aqua", make: () => ledger.todayWalkerFooterView(todayHueFixture("aqua"), { navVersion: 8, cursor: { path: "areas/aqua.md", line0: 2 } }) },
+      { id: "t-hue-violet", title: "t · hue violet", make: () => ledger.todayWalkerFooterView(todayHueFixture("violet"), { navVersion: 8, cursor: { path: "areas/violet.md", line0: 2 } }) },
+      { id: "t-hue-yellow", title: "t · hue yellow", make: () => ledger.todayWalkerFooterView(todayHueFixture("yellow"), { navVersion: 8, cursor: { path: "areas/yellow.md", line0: 2 } }) },
+      { id: "t-clear", title: "t · Today clear (no snoozed)", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: true, snoozed: 0, nextWakeAt: null } }, { navVersion: 8 }) },
+      { id: "t-clear-snoozed", title: "t · Today clear with snoozed", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: true, snoozed: 3, nextWakeAt: "2026-12-19T15:10:00.000Z" } }, { navVersion: 8 }) },
+      { id: "t-no-plan", title: "t · no ## Pomodoros plan yet", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: false, snoozed: 0, nextWakeAt: null } }, { navVersion: 8 }) },
+    ];
     // Panel w fixtures: every row of the lanes state table, plus stress
     // cases (huge counts, over-cap everywhere).
     function laneEntry(lane, path, lineNumber, rank, total, laneRank, laneTotal, overrides = {}) {
@@ -388,7 +453,7 @@
         entries: [], days: [], files: {},
       }, { hue: "magenta" }) },
     ];
-    const panelFixtures = [...reviewFixtures, ...laneFixtures, ...linksFixtures, ...bankFixtures];
+    const panelFixtures = [...reviewFixtures, ...todayFixtures, ...laneFixtures, ...linksFixtures, ...bankFixtures];
 
     function visible(node) {
       return Boolean(node)
@@ -501,9 +566,13 @@
       const linkStatus = footer.querySelector(".bob-freshness-link-status");
       const result = {
         panel: footer.getAttribute("data-walker-panel"),
+        todayHue: footer.getAttribute("data-today-hue") || "",
+        meterWarn: Boolean(meter && meter.classList.contains("bob-freshness-meter-warn")),
         dueText: view && view.dueText ? String(view.dueText) : "",
         contextText: view && view.contextText ? String(view.contextText) : "",
+        detailText: view && view.detailText ? String(view.detailText) : "",
         hintText: view && view.hintText ? String(view.hintText) : "",
+        meterText: view && view.meterText ? String(view.meterText) : "",
         overflow: footer.scrollWidth - footer.clientWidth,
         hostHeight: footer.getBoundingClientRect().height,
         dueContrast: textInk(due, background),
@@ -576,6 +645,7 @@
       const main = integrated.footer.querySelector(".bob-freshness-main");
       const bSeg = integrated.selector.querySelector('[data-bracket-type="b"]');
       const sSeg = integrated.selector.querySelector('[data-bracket-type="s"]');
+      const tSeg = integrated.selector.querySelector('[data-bracket-type="t"]');
       return {
         mode,
         panel: integrated.footer.getAttribute("data-walker-panel"),
@@ -587,6 +657,8 @@
         sAttentionDot: Boolean(sSeg && sSeg.classList.contains("has-attention")),
         sAttentionInk: Boolean(sSeg && sSeg.classList.contains("has-attention-ink")),
         sDotColor: sSeg ? getComputedStyle(sSeg, "::after").backgroundColor : null,
+        tAttentionDot: Boolean(tSeg && tSeg.classList.contains("has-attention")),
+        tAttentionInk: Boolean(tSeg && tSeg.classList.contains("has-attention-ink")),
         bAttention: Boolean(bSeg && bSeg.classList.contains("has-attention")),
         swapMs: performance.now() - started,
       };
@@ -629,13 +701,14 @@
       root.appendChild(integratedRoot);
       const views = {
         s: reviewFixtures[1].make(),
+        t: todayFixtures[0].make(),
         w: laneFixtures[0].make(),
         n: linksFixtures[0].make(),
         b: bankFixtures[0].make(),
       };
       const modes = [];
       let previousMode;
-      for (const mode of ["s", "w", "n", "b"]) {
+      for (const mode of ["s", "t", "w", "n", "b"]) {
         const painted = paintIntegratedMode(integrated, mode, views, previousMode);
         previousMode = mode;
         await nextFrame();

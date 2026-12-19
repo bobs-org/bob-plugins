@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Render the production walker footer (s/w/n plus the bank `b` panel), the
+// Render the production walker footer (s/t/w/n plus the bank `b` panel), the
 // Keep chip, and the production bracket-mode selector in Chromium. The page
-// paints every panel state from the walker_footers and bank_walk_family_b
-// plan state tables plus an integrated bar that repaints s → w → n → b in one
-// host to prove the selector rect never moves (invariant 7) and the panel
-// swaps synchronously with the four-letter selector and the b attention dot.
+// paints every panel state from the walker_footers, today_walk, and
+// bank_walk_family_b plans plus an integrated bar that repaints
+// s → t → w → n → b in one host to prove the selector rect never moves
+// (invariant 7) and the panel swaps synchronously with the five-letter
+// selector and the s/b attention dots.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -197,13 +198,15 @@ function validateMatrix(entry) {
   for (const fixture of entry.fixtures) {
     const wantPanel = fixture.id.startsWith("s-")
       ? "s"
-      : fixture.id.startsWith("w-")
-        ? "w"
-        : fixture.id.startsWith("n-")
-          ? "n"
-          : fixture.id.startsWith("b-")
-            ? "b"
-            : "n";
+      : fixture.id.startsWith("t-")
+        ? "t"
+        : fixture.id.startsWith("w-")
+          ? "w"
+          : fixture.id.startsWith("n-")
+            ? "n"
+            : fixture.id.startsWith("b-")
+              ? "b"
+              : "n";
     if (fixture.panel !== wantPanel) failures.push(`${fixture.id} paints panel ${fixture.panel}, not ${wantPanel}`);
     if (fixture.overflow > 1) failures.push(`${fixture.id} overflows its host by ${fixture.overflow}px`);
     failures.push(...contrastFailures(fixture).map((failure) => `${entry.theme} ${entry.width}px: ${failure}`));
@@ -234,6 +237,37 @@ function validateMatrix(entry) {
   if (!byId["s-clear"] || byId["s-clear"].dueText !== "Review clear") {
     failures.push(`s-clear due is ${JSON.stringify(byId["s-clear"] && byId["s-clear"].dueText)}, not Review clear`);
   }
+  if (!byId["t-running"] || byId["t-running"].dueText !== "Today 1/4" || byId["t-running"].contextText !== "▶ PLAN 1/2" || byId["t-running"].todayHue !== "blue") {
+    failures.push(`t-running mismatch: ${JSON.stringify(byId["t-running"])}`);
+  }
+  if (!byId["t-queued-snoozed"] || byId["t-queued-snoozed"].meterText !== "⏰ 2 snoozed" || byId["t-queued-snoozed"].hintText !== "next 14:35") {
+    failures.push(`t-queued-snoozed mismatch: ${JSON.stringify(byId["t-queued-snoozed"])}`);
+  }
+  if (!byId["t-overcap"] || byId["t-overcap"].meterText !== "12/10 links" || byId["t-overcap"].meterWarn !== true) {
+    failures.push(`t-overcap mismatch: ${JSON.stringify(byId["t-overcap"])}`);
+  }
+  if (!byId["t-daily-link"] || byId["t-daily-link"].dueText !== "Today 2/4" || byId["t-daily-link"].contextText !== "READ 1/1") {
+    failures.push(`t-daily-link mismatch: ${JSON.stringify(byId["t-daily-link"])}`);
+  }
+  if (!byId["t-clear"] || byId["t-clear"].dueText !== "Today clear" || byId["t-clear"].meterText !== "0 sessions") {
+    failures.push(`t-clear mismatch: ${JSON.stringify(byId["t-clear"])}`);
+  }
+  if (!byId["t-clear-snoozed"] || byId["t-clear-snoozed"].dueText !== "Today clear" || byId["t-clear-snoozed"].meterText !== "⏰ 3 snoozed" || byId["t-clear-snoozed"].hintText !== "next 15:10") {
+    failures.push(`t-clear-snoozed mismatch: ${JSON.stringify(byId["t-clear-snoozed"])}`);
+  }
+  if (!byId["t-no-plan"] || byId["t-no-plan"].dueText !== "Today clear") {
+    failures.push(`t-no-plan mismatch: ${JSON.stringify(byId["t-no-plan"])}`);
+  }
+  const seenTodayHues = new Set(
+    entry.fixtures
+      .filter((item) => item.id.startsWith("t-") && item.todayHue)
+      .map((item) => item.todayHue),
+  );
+  for (const hue of ["aqua", "blue", "green", "magenta", "orange", "red", "violet", "yellow"]) {
+    if (!seenTodayHues.has(hue)) {
+      failures.push(`t panel preview is missing hue ${hue}`);
+    }
+  }
   if (!byId["b-waiting-row"] || !String(byId["b-waiting-row"].dueText).startsWith("WAITING ")) {
     failures.push(`b-waiting-row due is ${JSON.stringify(byId["b-waiting-row"] && byId["b-waiting-row"].dueText)}, not WAITING`);
   }
@@ -254,13 +288,16 @@ function validateMatrix(entry) {
   if (heights.length && Math.max(...heights) - Math.min(...heights) > 2) {
     failures.push(`fixture host heights vary ${Math.min(...heights)}–${Math.max(...heights)}px`);
   }
-  // Invariant 7: the integrated selector rect is identical across s → w → n → b,
+  // Invariant 7: the integrated selector rect is identical across s → t → w → n → b,
   // immediately and after two frames, while footer widths change.
   const modes = entry.integrated;
-  const expectedPanel = { s: "s", w: "w", n: "n", b: "b" };
+  const expectedPanel = { s: "s", t: "t", w: "w", n: "n", b: "b" };
   for (const mode of modes) {
     if (mode.panel !== expectedPanel[mode.mode] || mode.settledPanel !== expectedPanel[mode.mode]) {
       failures.push(`integrated ${mode.mode} paints panel ${mode.panel}/${mode.settledPanel}`);
+    }
+    if (mode.tAttentionDot || mode.tAttentionInk) {
+      failures.push(`integrated ${mode.mode} shows unexpected t attention`);
     }
     if (mode.sTier !== "post") failures.push(`integrated ${mode.mode} s tier is ${mode.sTier}, not post`);
     if (mode.mode === "s" && !mode.sAttentionInk) failures.push("integrated selected s has no attention ink");
@@ -360,9 +397,9 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap), plus an integrated s/w/n/b bar with a POST-first s ink and off-s dot.",
+      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap), plus an integrated s/t/w/n/b bar with a POST-first s ink and off-s dot.",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
-      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/w/n/b immediately and after frames while footer widths change; b attention dot off-b; fixed host height.",
+      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/n/b immediately and after frames while footer widths change; b attention dot off-b; t attention-free; fixed host height.",
       "",
       "| Width | Theme | Fixtures | Worst contrast | Overflow | Selector stable | Result | Screenshot |",
       "| ---: | --- | --- | ---: | ---: | --- | --- | --- |",

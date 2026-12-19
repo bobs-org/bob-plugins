@@ -116,6 +116,7 @@ now Notice, with the destination-name segment omitted.
 | `noteReady` | 1 | Read per-note Ready-lane counts and render the crowded-note chip. |
 | `dashboardCollections` | 1 | Snapshot or render PROJECTS and REFERENCES badges. |
 | `laneWalk` | 2 | Serve the Pending/Next/Ready-off-Today walk list behind `]w` / `[w` and `]W` / `[W`. |
+| `todayWalk` | 1 | Serve the read-only, memoized Today Walk queue (entries, occupied Pomodoro groups, `ledgerMap`, and counts) behind `]t` / `[t`, `]T` / `[T`, and the `t` walker footer. |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -407,6 +408,20 @@ key, path, line, text, block ID, lane, and ranks. PENDING / NEXT share the
 lane-budget gate; READY adds the freshness gate, so entry counts match the
 budgets on the same snapshot. The call reports `reason` when unavailable,
 memoizes on Tasks, date, Today, and freshness identity, and never throws.
+
+`todayWalk.queue()` returns `{ available, reason?, date?, dailyPath?, entries,
+groups, ledgerMap, counts }` (frozen; `{ available: false, reason: "tasks" |
+"today" | "error" }` when Tasks or `todayCache` is unready) and never throws.
+`entries` follow first-occurrence ledger order of unique open `#task` lines
+linked under today's open Pomodoros (applying `running_behavior =
+running_entry`); `groups` list occupied open Pomodoros with theme hue, exempt,
+and running metadata; `ledgerMap` indexes `linksByLine` and `entrySpanByLine`
+for daily-note `## Pomodoros` cursor resolution; and `counts` include `total`,
+`groups`, `runningGroupIndex`, `linksCount`, `linksCap`, `linksOver`,
+`offClockLinks`, `hasSection`, `unresolved`, `snoozed`, and `nextWakeAt`. The
+call memoizes on `tasks`, date, `todayCache`, snoozed stamp,
+`pomodoroThemesGeneration`, plan caps, and open editor buffers without triggering
+a freshness scan.
 
 The `freshness` namespace advertises
 `trackerReview`, `checklistTiers`, and
@@ -709,8 +724,11 @@ selected-family attention as letter ink and other attention as a dot. v7
 `nextGroup`, `group`, `groupNone`, and `groupConflict`, plus `source`,
 `state`, and `ghostReason` on step stops, and additively returns `route`,
 `kind`, `lane`, `parent` (the provider's `step.parent`), and `stepNone`,
-each null when absent. Feature-detect the required `walkMode.version`
-before using each family.
+each null when absent. v8 adds the attention-free `t` today-walk family:
+`current()` returns `"s" | "t" | "w" | "n" | "b" | null`, `select("t")`
+switches to `t`, and `setAttention` keeps strictly `"s" | "w" | "b"` (rejecting
+`"t"` with `{ ok: false, reason: "invalid-type" }`). Feature-detect the
+required `walkMode.version` before using each family.
 
 ## Task Status Cycler
 

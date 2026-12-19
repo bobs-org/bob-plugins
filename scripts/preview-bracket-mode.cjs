@@ -210,7 +210,7 @@ function renderIndicator(helpers, mode, attention = {}, flash = null) {
 
 function buildCases(helpers) {
   const cases = [];
-  for (const mode of [null, "s", "w", "n", "b"]) {
+  for (const mode of [null, "s", "t", "w", "n", "b"]) {
     const id = mode === null ? "none" : mode;
     const { html } = renderIndicator(helpers, mode);
     cases.push({ id, title: mode === null ? "unset (no thumb)" : `mode ${mode}`, html });

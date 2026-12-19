@@ -19,10 +19,10 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.42 |
+| Version | 1.187.43 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
-| Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
+| Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
 <!-- END GENERATED: facts -->
 
 <!-- BEGIN GENERATED: commands -->
@@ -303,13 +303,20 @@ through `reload-open-search-results`. Caps come from shared `plan:` settings
 The block rerenders on daily-note/Tasks-cache changes; missing note, Pomodoros,
 or Tasks shows `–`, never an error.
 
-The walker footer follows `s/w/n/b` through nav `api.walkMode` v1. Review `s`
+The walker footer follows `s/t/w/n/b` through nav `api.walkMode` v1 (`t` requires
+`walkMode` v8). Review `s`
 attention means `]s` has rows (including ROTTEN/POST); its hue is the first due
 group (PRE/POST cyan, ROTTEN orange). Its label gives walk/commitment counts
 or `commitments done`; the gated panel lists remaining groups (TICK splits
 ROTTEN), details, `]] next`, and meter, and clears as `Review clear`. It
 projects nav `reviewWalk` v3 `answers()` so the first paint after a landing is
-final. TICK rows show tinted `Alt+P` (red on cancel). Lane `w` uses `api.laneWalk` v2 counts,
+final. TICK rows show tinted `Alt+P` (red on cancel). Today `t` reads
+`api.todayWalk` v1, wearing OKLCH-normalized Pomodoro hues (`--bob-area-*`,
+all eight hues in light/dark) for `🍅 Today r/N`, group `rank/total`, task
+text, contextual meter (`N/C links` red over cap, `⏰ N snoozed`, or
+`M sessions`), `next HH:MM` hint, and `Today clear` when empty; it hides while
+unready, repaints on detail/theme changes without reloading Tasks, sheds
+end-first, clicks to `repeat-next-bracket-walk`, and stays attention-free. Lane `w` uses `api.laneWalk` v2 counts,
 position, `Lanes clear` / `REVIEW n` / `No Pending…`, and red `n/cap` over
 tokens while keeping over-limit lanes visible. `Lanes` acts like `]]`; counts
 never filter. Nav `api.walkMode` v5 receives red attention for any over-limit

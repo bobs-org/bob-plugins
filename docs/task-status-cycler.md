@@ -117,9 +117,11 @@ did it take?** when exactly one live, dedicated link sits directly under
 today's open `()` placeholders. Aliases count. Any open timer suppresses
 the card, even overdue. Confirm Gmail with `y` first.
 
-- `Enter` defaults to five minutes. `1`–`9` record five-minute units immediately.
-  Repeat the digit to confirm a trim or noted gap. `Tab` switches slots.
-  `=` edits the answer.
+- `h` / `l` or the arrow keys move the duration highlight without accepting it.
+  Clicking a numbered button also only highlights it. `Enter` accepts the highlighted
+  choice (initially five minutes ending now). A clean `1`–`9` accepts that duration
+  immediately; a trim or noted gap explains the consequence first and needs the same
+  digit again. `Tab` switches slots. `=` edits the answer.
 - `0` consumes the link without recording time, preserving notes.
 - `Esc`, `q` or `Ctrl+[` cancels before any write. In text, `q` types.
 

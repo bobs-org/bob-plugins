@@ -18,8 +18,16 @@ class TookCardModal extends tookCardModalBase() {
     this.slotIndex = 0;
     this.duration = 1;
     this.armedDigit = null;
+    this.armedEnter = null;
     this.settled = false;
     this.rawMode = false;
+    this.rawSubmissionPending = false;
+    this.selectionTouched = false;
+    this.keyScopeRef = null;
+    this.scopeKeyListener = null;
+    this.keyListener = null;
+    this.keyScopeActive = false;
+    this.routedEvents = new WeakMap();
     this.onDone = typeof options.onDone === "function" ? options.onDone : null;
     this.validateRaw = typeof options.validateRaw === "function" ? options.validateRaw : null;
     this.ribbonHost = null;
@@ -51,17 +59,14 @@ class TookCardModal extends tookCardModalBase() {
     if (hue && typeLabel && typeLabel.classList) typeLabel.classList.add("bob-day-strip-hue-" + hue);
     contentEl.createDiv({ cls: "bob-took-prompt", text: "How long did it take?" });
     this.ribbonHost = contentEl.createDiv({ cls: "bob-took-ribbon" });
-    this.renderRibbon();
     this.slotsEl = contentEl.createDiv({ cls: "bob-took-slots", attr: { role: "toolbar", "aria-label": "Time window" } });
-    this.renderSlots();
     this.keycaps = contentEl.createDiv({ cls: "bob-took-keycaps", attr: { role: "radiogroup", "aria-label": "Duration in five-minute blocks" } });
-    this.renderKeycaps();
     this.tokenEl = contentEl.createDiv({ cls: "bob-took-token", attr: { "aria-label": "Manual capture token" } });
     this.rawHost = contentEl.createDiv({ cls: "bob-took-raw-host" });
     this.messageEl = contentEl.createDiv({ cls: "bob-took-message", attr: { role: "status", "aria-live": "polite" } });
     this.announcementEl = contentEl.createDiv({ cls: "bob-took-sr-only", attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" } });
-    contentEl.createDiv({ cls: "bob-took-footer", text: "~ / tab slot · h / l duration · 0 no session · = edit · esc keep open" });
-    contentEl.addEventListener("keydown", (event) => this.handleKey(event));
+    contentEl.createDiv({ cls: "bob-took-footer", text: "Tab / ~ slot · h / l or arrows highlight · Enter / digits accept · dirty choice confirms · 0 no session · = edit · Esc cancel" });
+    this.installKeyHandling();
     this.updateSelection("How long did it take? Waiting for Bob's time-window offer.");
   }
 
@@ -81,12 +86,6 @@ class TookCardModal extends tookCardModalBase() {
     return tookCardOption(this.offer, this.slotIndex, this.duration);
   }
 
-  applyDefault() {
-    if (!this.offer || !this.offer.default) return;
-    this.slotIndex = this.offer.default.slot;
-    this.duration = this.offer.default.n;
-  }
-
   acceptOffer(raw) {
     if (this.settled) return false;
     const offer = tookCardNormalizeOffer(raw);
@@ -95,59 +94,85 @@ class TookCardModal extends tookCardModalBase() {
       return false;
     }
     this.offer = offer;
-    this.applyDefault();
-    this.renderSlots();
-    this.renderKeycaps();
-    this.renderRibbon();
+    this.slotIndex = Number.isInteger(offer.default.slot) && offer.slots[offer.default.slot]
+      ? offer.default.slot
+      : 0;
+    const defaultDuration = offer.default.n || 1;
+    const provisionalOption = this.selectionTouched
+      ? tookCardOption(offer, this.slotIndex, this.duration)
+      : null;
+    this.duration = provisionalOption && provisionalOption.verdict !== "refuse" && provisionalOption.answer
+      ? provisionalOption.n
+      : defaultDuration;
+    this.armedDigit = null;
+    this.armedEnter = null;
     this.updateSelection("Bob's time-window offer is ready.");
     return true;
   }
 
   renderSlots() {
     if (!this.slotsEl) return;
-    if (typeof this.slotsEl.empty === "function") this.slotsEl.empty();
-    else this.slotsEl.textContent = "";
     const slots = this.offer && Array.isArray(this.offer.slots) ? this.offer.slots : [];
     const labels = slots.length ? slots : [{ label: "ending now" }];
-    labels.forEach((slot, index) => {
-      const button = this.slotsEl.createEl("button", {
-        cls: "bob-took-slot" + (index === this.slotIndex ? " is-selected" : ""),
-        text: tookCardSlotDescription(slot),
-        attr: { type: "button", "aria-pressed": index === this.slotIndex ? "true" : "false", "data-slot-index": index },
+    let buttons = Array.from(this.slotsEl.children || []);
+    if (buttons.length !== labels.length) {
+      if (typeof this.slotsEl.empty === "function") this.slotsEl.empty();
+      else this.slotsEl.textContent = "";
+      buttons = labels.map((slot, index) => {
+        const button = this.slotsEl.createEl("button", { cls: "bob-took-slot", attr: { type: "button" } });
+        button.addEventListener("click", () => {
+          this.slotIndex = index;
+          if (!tookCardOption(this.offer, this.slotIndex, this.duration)) {
+            const first = this.offer && this.offer.slots[index] && this.offer.slots[index].options[0];
+            if (first) this.duration = first.n;
+          }
+          this.clearConfirmation();
+          this.selectionTouched = true;
+          this.updateSelection("Time window changed.");
+        });
+        return button;
       });
-      button.addEventListener("click", () => {
-        this.slotIndex = index;
-        this.armedDigit = null;
-        this.renderSlots();
-        this.updateSelection("Time window changed.");
-      });
+    }
+    buttons.forEach((button, index) => {
+      const selected = index === this.slotIndex;
+      button.textContent = tookCardSlotDescription(labels[index]);
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", selected ? "true" : "false");
+      button.setAttribute("data-slot-index", String(index));
     });
   }
 
   renderKeycaps() {
     if (!this.keycaps) return;
-    if (typeof this.keycaps.empty === "function") this.keycaps.empty();
-    else this.keycaps.textContent = "";
-    for (let n = 1; n <= 9; n += 1) {
-      const option = tookCardOption(this.offer, this.slotIndex, n);
-      const button = this.keycaps.createEl("button", {
-        cls: "bob-took-keycap" + (n === this.duration ? " is-selected" : ""),
-        text: `${tookCardNumberKeycap(n)}  ${option ? option.minutes : n * 5}m`,
-        attr: {
-          type: "button",
-          role: "radio",
-          "aria-checked": n === this.duration ? "true" : "false",
-          tabindex: n === this.duration ? "0" : "-1",
-          "data-duration": String(n),
-        },
-      });
-      button.addEventListener("click", () => {
-        this.duration = n;
-        this.armedDigit = null;
-        this.renderKeycaps();
-        this.updateSelection("Duration highlighted.");
-      });
+    let buttons = Array.from(this.keycaps.children || []);
+    if (buttons.length !== 9) {
+      if (typeof this.keycaps.empty === "function") this.keycaps.empty();
+      else this.keycaps.textContent = "";
+      buttons = [];
+      for (let n = 1; n <= 9; n += 1) {
+        const button = this.keycaps.createEl("button", {
+          cls: "bob-took-keycap",
+          attr: { type: "button", role: "radio", "data-duration": String(n) },
+        });
+        button.addEventListener("click", () => {
+          this.duration = n;
+          this.clearConfirmation();
+          this.selectionTouched = true;
+          this.updateSelection("Duration highlighted.");
+        });
+        buttons.push(button);
+      }
     }
+    buttons.forEach((button, index) => {
+      const n = index + 1;
+      const option = tookCardOption(this.offer, this.slotIndex, n);
+      const selected = n === this.duration;
+      button.textContent = `${tookCardNumberKeycap(n)}  ${option ? option.minutes : n * 5}m`;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-checked", selected ? "true" : "false");
+      button.setAttribute("tabindex", selected ? "0" : "-1");
+      button.setAttribute("data-duration", String(n));
+    });
   }
 
   focusSelectedKeycap() {
@@ -155,8 +180,37 @@ class TookCardModal extends tookCardModalBase() {
       const button = this.keycaps && this.keycaps.children
         ? Array.from(this.keycaps.children).find((child) => child.getAttribute("aria-checked") === "true")
         : null;
+      if (button && typeof button.focus === "function") {
+        button.focus();
+        button.scrollIntoView?.({ block: "nearest" });
+      }
+    } catch (_error) {}
+  }
+
+  focusSelectedSlot() {
+    try {
+      const button = this.slotsEl && this.slotsEl.children
+        ? Array.from(this.slotsEl.children).find((child) => child.getAttribute("aria-pressed") === "true")
+        : null;
       if (button && typeof button.focus === "function") button.focus();
     } catch (_error) {}
+  }
+
+  activeElement() {
+    try {
+      const doc = this.contentEl && this.contentEl.ownerDocument ||
+        (typeof document !== "undefined" ? document : null);
+      return doc && doc.activeElement || null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  isWithin(host, node) {
+    for (let current = node; current; current = current.parentElement || current.parent || null) {
+      if (current === host) return true;
+    }
+    return false;
   }
 
   renderRibbon() {
@@ -218,6 +272,10 @@ class TookCardModal extends tookCardModalBase() {
 
   updateSelection(prefix) {
     if (this.settled) return;
+    const active = this.activeElement();
+    const hadKeycapFocus = this.isWithin(this.keycaps, active);
+    const hadSlotFocus = this.isWithin(this.slotsEl, active);
+    this.renderSlots();
     this.renderKeycaps();
     this.renderRibbon();
     const slot = this.currentSlot();
@@ -234,7 +292,8 @@ class TookCardModal extends tookCardModalBase() {
     } else if (!this.offer) {
       parts.push("Waiting for Bob's time-window offer; digit keys still submit to Bob for validation.");
     }
-    if (this.armedDigit !== null) parts.push(`Press ${this.armedDigit} again to confirm this window.`);
+    if (this.armedDigit !== null) parts.push(`Press ${this.armedDigit} again to confirm this window; Enter will not confirm it.`);
+    else if (this.armedEnter) parts.push(`Press Enter or ${this.armedEnter.duration} again to confirm this window.`);
     const message = parts.join(" · ");
     if (this.messageEl) this.messageEl.setText ? this.messageEl.setText(message) : (this.messageEl.textContent = message);
     if (this.announcementEl) this.announcementEl.setText ? this.announcementEl.setText(message) : (this.announcementEl.textContent = message);
@@ -242,6 +301,8 @@ class TookCardModal extends tookCardModalBase() {
       const token = option && option.manual ? option.manual : this.offer ? "x=…" : "Waiting for Bob's token";
       this.tokenEl.setText ? this.tokenEl.setText(token) : (this.tokenEl.textContent = token);
     }
+    if (hadKeycapFocus) this.focusSelectedKeycap();
+    else if (hadSlotFocus) this.focusSelectedSlot();
   }
 
   showError(message) {
@@ -253,6 +314,7 @@ class TookCardModal extends tookCardModalBase() {
   setRawMode() {
     if (!this.rawHost || this.rawMode) return;
     this.rawMode = true;
+    this.clearConfirmation();
     const option = this.currentOption();
     const current = option && option.answer ? option.answer : this.offer && this.offer.default ? this.offer.default.answer : "";
     const wrap = this.rawHost.createDiv({ cls: "bob-took-raw" });
@@ -263,19 +325,19 @@ class TookCardModal extends tookCardModalBase() {
       attr: { type: "text", "aria-label": "Raw Took answer token", autocomplete: "off", spellcheck: "false" },
     });
     this.rawInput.value = current;
-    this.rawInput.addEventListener("keydown", (event) => this.handleKey(event));
     this.rawInput.focus();
     this.updateSelection("Edit the raw answer token, then press Enter.");
   }
 
   async submitRaw() {
-    if (this.settled || !this.rawInput) return;
+    if (this.settled || !this.rawInput || this.rawSubmissionPending) return;
     const answer = String(this.rawInput.value == null ? "" : this.rawInput.value).trim();
     if (!answer) {
       this.showError("Enter a duration token, for example 1 or 3!.");
       return;
     }
     if (this.validateRaw) {
+      this.rawSubmissionPending = true;
       let outcome;
       try {
         outcome = await this.validateRaw(answer, Object.freeze({ showError: (message) => this.showError(message) }));
@@ -283,6 +345,7 @@ class TookCardModal extends tookCardModalBase() {
         outcome = { ok: false, message: String(error && error.message || error) };
       }
       if (outcome === false || (outcome && outcome.ok === false)) {
+        this.rawSubmissionPending = false;
         this.showError(outcome && outcome.message ? outcome.message : "Bob could not record that answer.");
         return;
       }
@@ -298,33 +361,47 @@ class TookCardModal extends tookCardModalBase() {
     const option = tookCardOption(this.offer, this.slotIndex, n);
     if (!option || option.verdict === "refuse" || !option.answer) {
       this.duration = n;
-      this.armedDigit = null;
+      this.selectionTouched = true;
+      this.clearConfirmation();
       this.updateSelection("No free window for that duration.");
       return;
     }
     const slot = this.currentSlot();
     this.duration = n;
+    this.selectionTouched = true;
     if (tookCardOptionIsDirty(option, slot)) {
-      if (this.armedDigit === n) {
+      const matchingEnter = this.armedEnter && this.armedEnter.slotIndex === this.slotIndex && this.armedEnter.duration === n;
+      if (this.armedDigit === n || matchingEnter) {
         this.finish({ answer: option.answer });
         return;
       }
+      this.armedEnter = null;
       this.armedDigit = n;
       this.updateSelection(option.message || "This window needs a second keypress to confirm.");
       return;
     }
-    this.armedDigit = null;
+    this.clearConfirmation();
     this.finish({ answer: option.answer });
   }
 
   commitHighlighted() {
     if (!this.offer) {
-      this.finish({ answer: "1" });
+      this.finish({ answer: String(this.duration) });
       return;
     }
+    if (this.armedDigit !== null) return;
     const option = this.currentOption();
     if (!option || option.verdict === "refuse" || !option.answer) {
       this.updateSelection(option && option.message ? option.message : "No free window for this duration.");
+      return;
+    }
+    if (tookCardOptionIsDirty(option, this.currentSlot())) {
+      if (this.armedEnter && this.armedEnter.slotIndex === this.slotIndex && this.armedEnter.duration === this.duration) {
+        this.finish({ answer: option.answer });
+        return;
+      }
+      this.armedEnter = { slotIndex: this.slotIndex, duration: this.duration };
+      this.updateSelection(option.message || "This window needs a second deliberate confirmation.");
       return;
     }
     this.finish({ answer: option.answer });
@@ -338,15 +415,25 @@ class TookCardModal extends tookCardModalBase() {
       const first = slots[this.slotIndex].options[0];
       if (first) this.duration = first.n;
     }
-    this.armedDigit = null;
-    this.renderSlots();
+    this.selectionTouched = true;
+    this.clearConfirmation();
     this.updateSelection("Time window changed.");
     this.focusSelectedKeycap();
   }
 
   moveDuration(amount) {
-    this.duration = Math.max(1, Math.min(9, this.duration + amount));
-    this.armedDigit = null;
+    if (!this.offer) this.duration = Math.max(1, Math.min(9, this.duration + amount));
+    else {
+      const options = this.currentSlot() && this.currentSlot().options || [];
+      const ordered = options.map((option) => option.n).filter((n) => n >= 1 && n <= 9).sort((a, b) => a - b);
+      const index = ordered.indexOf(this.duration);
+      if (index < 0) return;
+      const next = index + (amount > 0 ? 1 : -1);
+      if (!ordered[next]) return;
+      this.duration = ordered[next];
+    }
+    this.selectionTouched = true;
+    this.clearConfirmation();
     this.updateSelection("Duration highlighted.");
     this.focusSelectedKeycap();
   }
@@ -359,75 +446,129 @@ class TookCardModal extends tookCardModalBase() {
     this.finish({ cancel: true });
   }
 
+  installKeyHandling() {
+    if (this.scope && typeof this.scope.register === "function") {
+      this.scopeKeyListener = (event) => {
+        let handled = false;
+        try { handled = this.handleKey(event); } catch (_error) { return true; }
+        return handled ? false : true;
+      };
+      try {
+        this.keyScopeRef = this.scope.register(null, null, this.scopeKeyListener);
+        this.keyScopeActive = true;
+      } catch (_error) {
+        this.keyScopeRef = null;
+        this.scopeKeyListener = null;
+      }
+    }
+    if (!this.keyScopeActive && this.contentEl && typeof this.contentEl.addEventListener === "function") {
+      this.keyListener = (event) => this.handleKey(event);
+      this.contentEl.addEventListener("keydown", this.keyListener, true);
+    }
+  }
+
+  teardownKeyHandling() {
+    try {
+      if (this.keyScopeRef && this.scope && typeof this.scope.unregister === "function") {
+        this.scope.unregister(this.keyScopeRef);
+      }
+    } catch (_error) {}
+    this.keyScopeRef = null;
+    this.scopeKeyListener = null;
+    this.keyScopeActive = false;
+    try { if (this.keyListener) this.contentEl?.removeEventListener?.("keydown", this.keyListener, true); } catch (_error) {}
+    this.keyListener = null;
+  }
+
+  clearConfirmation() {
+    this.armedDigit = null;
+    this.armedEnter = null;
+  }
+
   handleKey(event) {
-    if (!event || this.settled || event.isComposing || event.keyCode === 229) return;
+    if (!event || this.settled) return false;
+    if (this.routedEvents.has(event)) return this.routedEvents.get(event);
+    const handled = this.dispatchKey(event);
+    this.routedEvents.set(event, handled);
+    return handled;
+  }
+
+  dispatchKey(event) {
+    if (event.isComposing || event.keyCode === 229) return false;
     const key = String(event.key || "");
     const ctrl = event.ctrlKey === true;
     const meta = event.metaKey === true;
     const alt = event.altKey === true;
     const shift = event.shiftKey === true;
     const inRaw = Boolean(this.rawMode && event.target === this.rawInput);
+    const unmodified = !ctrl && !meta && !alt && !shift;
     if (ctrl && !meta && !alt && !shift && (key === "[" || event.code === "BracketLeft")) {
       this.cancel(event);
-      return;
+      return true;
     }
     if (key === "Escape" && !ctrl && !meta && !alt) {
       this.cancel(event);
-      return;
+      return true;
     }
     if (inRaw) {
-      if (key === "Enter" && !ctrl && !meta && !alt && !shift) {
+      if (key === "Enter" && unmodified) {
         event.preventDefault();
         event.stopPropagation();
-        void this.submitRaw();
+        if (!event.repeat) void this.submitRaw();
+        return true;
       }
-      return;
+      return false;
     }
-    if (key === "q" && !ctrl && !meta && !alt) {
+    if ((key === "q" || key === "Q") && !ctrl && !meta && !alt) {
       this.cancel(event);
-      return;
+      return true;
     }
-    if (/^[1-9]$/.test(key) && !ctrl && !meta && !alt) {
+    if (/^[1-9]$/.test(key) && unmodified) {
       event.preventDefault();
       event.stopPropagation();
-      this.handleDigit(Number(key));
-      return;
+      if (!event.repeat) this.handleDigit(Number(key));
+      return true;
     }
-    if (key === "0" && !ctrl && !meta && !alt) {
+    if (key === "0" && unmodified) {
       event.preventDefault();
       event.stopPropagation();
-      this.finish({ answer: "0" });
-      return;
+      if (!event.repeat) this.finish({ answer: "0" });
+      return true;
     }
-    if (key === "Enter" && !ctrl && !meta && !alt) {
+    if (key === "Enter" && unmodified) {
       event.preventDefault();
       event.stopPropagation();
-      this.commitHighlighted();
-      return;
+      if (!event.repeat) this.commitHighlighted();
+      return true;
     }
-    if (key === "=" && !ctrl && !meta && !alt) {
+    if (key === "=" && unmodified) {
       event.preventDefault();
       event.stopPropagation();
       this.setRawMode();
-      return;
+      return true;
     }
-    if (key === "Tab" || key === "~" || key === "ArrowUp" || key === "ArrowDown") {
+    const slotShortcut = !ctrl && !meta && !alt && (
+      key === "Tab" || key === "~" || (unmodified && (key === "ArrowUp" || key === "ArrowDown"))
+    );
+    if (slotShortcut) {
       event.preventDefault();
       event.stopPropagation();
       this.cycleSlot(key === "ArrowUp" || (key === "Tab" && shift) ? -1 : 1);
-      return;
+      return true;
     }
-    if (key === "h" || key === "ArrowLeft") {
+    if ((key === "h" || key === "ArrowLeft") && unmodified) {
       event.preventDefault();
       event.stopPropagation();
       this.moveDuration(-1);
-      return;
+      return true;
     }
-    if (key === "l" || key === "ArrowRight") {
+    if ((key === "l" || key === "ArrowRight") && unmodified) {
       event.preventDefault();
       event.stopPropagation();
       this.moveDuration(1);
+      return true;
     }
+    return false;
   }
 
   finish(result) {
@@ -438,6 +579,7 @@ class TookCardModal extends tookCardModalBase() {
   }
 
   onClose() {
+    this.teardownKeyHandling();
     if (!this.settled) {
       this.settled = true;
       try { if (this.onDone) this.onDone({ cancel: true }); } catch (_error) {}

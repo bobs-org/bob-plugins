@@ -123,13 +123,22 @@ class ElementStub {
     delete this.attributes[name];
   }
 
-  addEventListener(type, callback) {
+  addEventListener(type, callback, _options) {
     if (typeof callback !== "function") return;
     const handlers = (this._listeners[type] ||= []);
     handlers.push(callback);
     this.listeners[type] = (event) => {
       for (const handler of [...handlers]) handler.call(this, event);
     };
+  }
+
+  removeEventListener(type, callback) {
+    const handlers = this._listeners[type] || [];
+    this._listeners[type] = handlers.filter((handler) => handler !== callback);
+    if (this._listeners[type].length === 0) {
+      delete this._listeners[type];
+      delete this.listeners[type];
+    }
   }
 
   select() {
@@ -262,10 +271,18 @@ function click(element) {
 }
 
 function pressKey(modal, key, modifiers = {}) {
-  const target = isWithin(activeElement, modal && modal.modalEl)
+  const { target: requestedTarget, ...eventModifiers } = modifiers;
+  const target = requestedTarget || (isWithin(activeElement, modal && modal.modalEl)
     ? activeElement
-    : modal && modal.contentEl;
-  const event = makeEvent(key, target || body, modifiers);
+    : modal && modal.contentEl);
+  const event = makeEvent(key, target || body, eventModifiers);
+  if (modal && modal.scope && typeof modal.scope.fn === "function") {
+    const passThrough = modal.scope.fn(event);
+    if (passThrough === false) {
+      flushDeferred();
+      return event;
+    }
+  }
   dispatchBubbling("keydown", event.target, event);
 
   if (

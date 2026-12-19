@@ -177086,6 +177086,16 @@ function albumHeaderChoiceModel(choice) {
     count: albumHeaderOptionalCount(choice.count),
     parent,
   };
+  if (choice.rules && typeof choice.rules === "object" && !Array.isArray(choice.rules)) {
+    const rules = {};
+    if (choice.rules.set && typeof choice.rules.set === "object" && !Array.isArray(choice.rules.set)) {
+      rules.set = { ...choice.rules.set };
+    }
+    if (Array.isArray(choice.rules.require)) {
+      rules.require = choice.rules.require.filter((key) => typeof key === "string").map(String);
+    }
+    if (Object.keys(rules).length) modeled.rules = rules;
+  }
   if (description) modeled.description = description;
   return modeled;
 }
@@ -177105,6 +177115,9 @@ function albumHeaderFieldModel(field) {
     suggest: field?.suggest === true,
     numbered: field?.numbered === true,
     numberedAuthored: hasNumbered ? field.numbered === true : null,
+    alwaysSets: Array.isArray(field?.always_sets)
+      ? field.always_sets.filter((key) => typeof key === "string").map(String)
+      : [],
     // Preserve presence independently from the typed value. In particular,
     // false, zero, an empty string, and an empty list are all real defaults.
     defaultPresent: hasDefault,
@@ -177184,9 +177197,15 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const indexFacets = (Array.isArray(entry.index_facets) ? entry.index_facets : [])
     .map((item) => String(item || "").trim()).filter(Boolean);
   // bob reports the effective walk_by key, or null when unset or invalid.
-  const walkBy = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
   const capabilities = Array.isArray(report?.capabilities) ? report.capabilities : [];
   const walkEditable = capabilities.includes("record_walk_groups_v1");
+  const choiceRulesCapable = capabilities.includes("album_choice_rules_v1");
+  const areaFieldCapable = capabilities.includes("album_area_field_v1");
+  const rootAlbumsCapable = capabilities.includes("root_albums_v1");
+  const walkByRaw = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
+  const walkByEffective = typeof entry.walk_by_effective === "string" && entry.walk_by_effective.trim()
+    ? entry.walk_by_effective.trim() : null;
+  const walkBy = walkByEffective || walkByRaw;
   const descriptionsCapable = capabilities.includes("album_choice_descriptions_v1");
   const fieldDescriptionsCapable = capabilities.includes("album_field_descriptions_v1");
   const subtracksCapable = capabilities.includes("album_subtracks_v1");
@@ -177211,6 +177230,14 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     indexFacets,
     groupingClause: albumHeaderGroupingClause(entry, fields),
     walkBy,
+    walkByRaw,
+    walkByEffective,
+    walkByOrigin: String(entry.walk_by_origin || (walkByRaw ? "authored" : "none")),
+    walkByDisabled: entry.walk_by === false || entry.walk_by_origin === "disabled",
+    rootAlbum: rootAlbumsCapable && entry.root_album === true,
+    choiceRulesCapable,
+    areaFieldCapable,
+    rootAlbumsCapable,
     walkByLabel: walkBy ? albumHeaderFieldLabel(fields, walkBy) : "",
     walkEditable,
     descriptionsCapable,
@@ -177341,6 +177368,14 @@ function albumHeaderSignature(model, extra = {}) {
     datedNotes: model.datedNotes,
     groupingClause: model.groupingClause,
     walkBy: model.walkBy || null,
+    walkByRaw: model.walkByRaw || null,
+    walkByEffective: model.walkByEffective || null,
+    walkByOrigin: model.walkByOrigin || "none",
+    walkByDisabled: model.walkByDisabled === true,
+    rootAlbum: model.rootAlbum === true,
+    choiceRulesCapable: model.choiceRulesCapable === true,
+    areaFieldCapable: model.areaFieldCapable === true,
+    rootAlbumsCapable: model.rootAlbumsCapable === true,
     walkByLabel: model.walkByLabel || "",
     walkEditable: model.walkEditable === true,
     descriptionsCapable: model.descriptionsCapable === true,
@@ -177444,6 +177479,13 @@ function albumHeaderPresentField(field, model) {
   // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
   // owns the write path, so neither flag queues an op.
   const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
+  const walkModeText = model?.rootAlbum === true && String(field?.kind || "") === "area"
+    ? (model.walkByDisabled === true
+      ? "Walk by: Flat (disabled)"
+      : (model.walkBy === key
+        ? `Walk by: ${field.label || key}${model.walkByOrigin === "root_default" ? " (root default)" : ""}`
+        : ""))
+    : "";
   const rawChoices = (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
     ...choice,
     display: albumHeaderChoiceDisplay(choice),
@@ -177472,11 +177514,13 @@ function albumHeaderPresentField(field, model) {
   return {
     ...field,
     kindText: albumHeaderKindText(field),
+    rootLocked: model?.rootAlbum === true && String(field?.kind || "") === "area",
     filledText: albumHeaderFilledText(field, model?.records),
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
     walksRecords: Boolean(key) && key === model.walkBy,
     groupsWalk,
+    walkModeText,
     hasNesting,
     choices,
   };
@@ -180530,6 +180574,39 @@ function albumSchemaCardPaintGhostNode(doc, ghost) {
   return row;
 }
 
+function albumSchemaRuleValueLabel(model, fieldKey, value) {
+  const field = (Array.isArray(model?.fields) ? model.fields : [])
+    .find((candidate) => String(candidate?.key || "") === String(fieldKey || ""));
+  if (!field) return String(value ?? "");
+  const text = String(value ?? "");
+  if (String(field.kind || "") === "area") {
+    const areas = Array.isArray(model?.areaChoices) ? model.areaChoices : [];
+    const area = areas.find((candidate) => String(candidate.value || "") === text);
+    return area?.label || text;
+  }
+  const choice = (Array.isArray(field.choices) ? field.choices : [])
+    .find((candidate) => String(candidate?.value || "") === text);
+  return choice?.label || text;
+}
+
+function albumSchemaChoiceRuleGloss(model, choice) {
+  const rules = choice?.rules && typeof choice.rules === "object" ? choice.rules : {};
+  const set = rules.set && typeof rules.set === "object" ? rules.set : {};
+  const rows = [];
+  for (const [key, value] of Object.entries(set)) {
+    const field = (Array.isArray(model?.fields) ? model.fields : [])
+      .find((candidate) => String(candidate?.key || "") === key);
+    const label = field?.label || key;
+    rows.push(`→ ● ${albumSchemaRuleValueLabel(model, key, value) || label}`);
+  }
+  for (const key of Array.isArray(rules.require) ? rules.require : []) {
+    const field = (Array.isArray(model?.fields) ? model.fields : [])
+      .find((candidate) => String(candidate?.key || "") === String(key || ""));
+    rows.push(`✦ ${field?.label || key}`);
+  }
+  return rows;
+}
+
 function albumSchemaCardInsertGhost(doc, host, scope, ghost) {
   if (!doc || !host || !ghost) return null;
   let target = host;
@@ -180588,6 +180665,12 @@ function albumSchemaCardPaintChoiceChip(doc, host, field, choice, options) {
   const name = notebookCreateEl(doc, "span", "bob-album-schema-choice-label");
   notebookSetText(name, label);
   chip.appendChild(name);
+  const ruleGloss = albumSchemaChoiceRuleGloss(options?.model, choice);
+  for (const text of ruleGloss) {
+    const gloss = notebookCreateEl(doc, "span", "bob-album-schema-rule-gloss");
+    notebookSetText(gloss, text);
+    chip.appendChild(gloss);
+  }
   if (count != null) {
     chip.appendChild(doc.createTextNode(" "));
     const pill = notebookCreateEl(doc, "span", `bob-album-schema-count-pill${count === 0 ? " is-zero" : ""}`);
@@ -180597,7 +180680,7 @@ function albumSchemaCardPaintChoiceChip(doc, host, field, choice, options) {
   return chip;
 }
 
-function albumSchemaCardPaintFieldPills(doc, host, field) {
+function albumSchemaCardPaintFieldPills(doc, host, field, options = {}) {
   const pills = notebookCreateEl(doc, "span", "bob-album-schema-pills");
   if (field.required) albumSchemaCardAppendPill(doc, pills, "required", "is-required");
   if (field.kindText) albumSchemaCardAppendPill(doc, pills, field.kindText, "is-kind");
@@ -180607,6 +180690,13 @@ function albumSchemaCardPaintFieldPills(doc, host, field) {
   // Display-only walk pill beside `groups index`; names the same walk_by key
   // as `walks records`. Neither pill queues an op.
   if (field.groupsWalk) albumSchemaCardAppendPill(doc, pills, "groups walk", "is-walk");
+  if (field.walkModeText) albumSchemaCardAppendPill(doc, pills, field.walkModeText, "is-walk-mode");
+  if (field.rootLocked) albumSchemaCardAppendPill(doc, pills, "🔒 root identity", "is-locked");
+  if (field.kind === "choices" && Array.isArray(field.alwaysSets) && field.alwaysSets.length) {
+    const fields = Array.isArray(options?.model?.fields) ? options.model.fields : [];
+    const labels = field.alwaysSets.map((key) => fields.find((item) => item.key === key)?.label || key);
+    albumSchemaCardAppendPill(doc, pills, `Always sets: ${labels.join(", ")}`, "is-rule");
+  }
   if (pills.children.length) host.appendChild(pills);
   return pills;
 }
@@ -180644,7 +180734,7 @@ function albumSchemaCardPaintFieldRow(doc, host, field, options) {
   const label = notebookCreateEl(doc, "span", "bob-album-schema-label");
   notebookSetText(label, field.label);
   main.appendChild(label);
-  albumSchemaCardPaintFieldPills(doc, main, field);
+  albumSchemaCardPaintFieldPills(doc, main, field, options);
   row.appendChild(main);
   if (editable && fieldNumber >= 1 && typeof albumSchemaCardPaintFieldKeycap === "function") {
     albumSchemaCardPaintFieldKeycap(doc, row, fieldNumber);
@@ -180925,7 +181015,7 @@ function albumSchemaCardPaintStageStatus(card, options) {
   const cancel = host.querySelector?.('[data-schema-action="cancel-stage"]');
   if (cancel) cancel.disabled = locked;
   const inputs = host.querySelectorAll?.("[data-schema-input]") || [];
-  for (const input of inputs) input.disabled = locked;
+  if (locked) for (const input of inputs) input.disabled = true;
   const actions = host.querySelectorAll?.("[data-schema-action]") || [];
   for (const action of actions) {
     const name = action.getAttribute?.("data-schema-action") || "";
@@ -183775,7 +183865,10 @@ Object.assign(AlbumSchemaCardModal.prototype, {
 // fields set the walk; the current walk field unsets it.
 Object.assign(AlbumSchemaCardModal.prototype, {
   schemaWalkEligible(field) {
-    return Boolean(field) && field.kind === "choices" && field.list !== true;
+    if (!field || field.list === true) return false;
+    if (field.kind === "choices") return true;
+    return field.kind === "area" && this.schemaModel?.rootAlbum === true
+      && this.schemaModel?.areaFieldCapable === true;
   },
 
   schemaToggleWalkSelected(event) {
@@ -183793,7 +183886,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       } catch (_) {}
       return;
     }
-    const next = field.key === this.schemaModel.walkBy ? null : field.key;
+    let next = field.key;
+    if (this.schemaModel?.rootAlbum === true && field.kind === "area") {
+      const origin = String(this.schemaModel.walkByOrigin || "none");
+      if (origin === "root_default") next = field.key;
+      else if (origin === "authored" && this.schemaModel.walkBy === field.key) next = false;
+      else if (origin === "disabled") next = null;
+      else if (this.schemaModel.walkBy === field.key) next = null;
+    } else if (field.key === this.schemaModel.walkBy) {
+      next = null;
+    }
     this.schemaQueueOp({ op: "walk_by.set", field: next }, target.key);
   },
 });
@@ -189592,6 +189694,490 @@ Object.assign(AlbumSchemaCardModal.prototype, {
     return items;
   };
 })();
+// ---- src/241yz-plugin-album-choice-rules.js ----
+// Choice rule authoring for the Album Schema Card. Bob validates and writes
+// the ops; this fragment only stages typed values and previews them.
+
+function albumSchemaRuleFields(model, sourceKey) {
+  return (Array.isArray(model?.fields) ? model.fields : []).filter((field) =>
+    field && field.key !== sourceKey && field.list !== true,
+  );
+}
+
+function albumSchemaRuleAreaChoices(report) {
+  const areas = Array.isArray(report?.areas) ? report.areas : [];
+  const pathOf = (value) => String(value || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+  const roots = areas.filter((area) => Number(area?.depth) === 0 && String(area?.stem || "").toLowerCase() !== "inbox");
+  const rootPaths = new Set(roots.map((area) => String(area.path || "").replace(/\\/g, "/")));
+  const inboxPaths = new Set(areas
+    .filter((area) => String(area.stem || "").toLowerCase() === "inbox")
+    .map((area) => pathOf(area.path)));
+  const byPath = new Map(areas.map((area) => [pathOf(area.path), area]));
+  const byStem = new Map(areas.map((area) => [String(area.stem || ""), area]));
+  const resolveParent = (value) => {
+    const parent = String(value || "").replace(/^\[\[|\]\]$/g, "");
+    return byPath.get(pathOf(parent)) || byStem.get(parent.replace(/\.md$/i, "")) || null;
+  };
+  const allowed = areas.filter((area) => {
+    const areaPath = pathOf(area?.path);
+    if (inboxPaths.has(areaPath) || String(area?.stem || "").toLowerCase() === "inbox") return false;
+    let parent = resolveParent(area?.parent);
+    const seen = new Set();
+    while (parent && !seen.has(pathOf(parent.path))) {
+      const parentPath = pathOf(parent.path);
+      seen.add(parentPath);
+      if (inboxPaths.has(parentPath) || String(parent.stem || "").toLowerCase() === "inbox") return false;
+      parent = resolveParent(parent.parent);
+    }
+    return true;
+  });
+  const rows = allowed.map((area) => {
+    const ancestors = [];
+    let parent = resolveParent(area.parent);
+    const seen = new Set();
+    while (parent && !seen.has(pathOf(parent.path))) {
+      seen.add(pathOf(parent.path));
+      const match = parent;
+      if (!match) break;
+      ancestors.unshift(String(match.title || match.stem || ""));
+      parent = resolveParent(match.parent);
+    }
+    return {
+      value: String(area.link || `[[${area.stem}]]`),
+      label: String(area.title || area.stem || area.path || ""),
+      hue: String(area.hue || ""),
+      summary: String(area.summary || ""),
+      ancestorLabels: ancestors,
+      root: rootPaths.has(pathOf(area.path)),
+    };
+  });
+  return rows;
+}
+
+function albumSchemaRuleRowsFromChoice(field, choice) {
+  const rules = choice?.rules && typeof choice.rules === "object" ? choice.rules : {};
+  const rows = [];
+  const set = rules.set && typeof rules.set === "object" ? rules.set : {};
+  for (const [key, value] of Object.entries(set)) rows.push({ mode: "set", field: key, value: String(value ?? "") });
+  for (const key of Array.isArray(rules.require) ? rules.require : []) rows.push({ mode: "require", field: String(key), value: "" });
+  const always = Array.isArray(field?.alwaysSets) ? field.alwaysSets : [];
+  for (const key of always) {
+    const row = rows.find((item) => item.mode === "set" && item.field === key);
+    if (row) row.forced = true;
+    else rows.push({ mode: "set", field: key, value: "", forced: true });
+  }
+  return rows;
+}
+
+function albumSchemaRuleRows(modal) {
+  const count = Math.max(0, Math.min(20, Number(modal?.stageDraft?.values?.ruleRowsCount) || 0));
+  const rows = [];
+  for (let index = 0; index < count; index += 1) {
+    rows.push({
+      mode: String(modal.schemaStageRead(`ruleMode${index}`) || "require"),
+      field: String(modal.schemaStageRead(`ruleField${index}`) || ""),
+      value: String(modal.schemaStageRead(`ruleValue${index}`) ?? ""),
+      forced: modal.stageDraft?.ruleRows?.[index]?.forced === true,
+    });
+  }
+  return rows;
+}
+
+function albumSchemaStageDraftReader(options) {
+  const draft = options?.stageDraft || { values: {} };
+  return {
+    stageDraft: draft,
+    schemaStageRead(name) {
+      return Object.prototype.hasOwnProperty.call(draft.values || {}, name) ? draft.values[name] : undefined;
+    },
+  };
+}
+
+function albumSchemaRuleDraftValues(draft, rows) {
+  draft.ruleRows = rows.map((row) => ({ forced: row.forced === true }));
+  draft.values.ruleRowsCount = rows.length;
+  rows.forEach((row, index) => {
+    draft.values[`ruleMode${index}`] = row.mode;
+    draft.values[`ruleField${index}`] = row.field;
+    draft.values[`ruleValue${index}`] = row.value;
+  });
+  return draft;
+}
+
+function albumSchemaRuleOps(rows, model) {
+  const set = {};
+  const require = [];
+  for (const row of rows) {
+    if (!row.field) continue;
+    if (row.mode === "set") {
+      const target = (Array.isArray(model?.fields) ? model.fields : [])
+        .find((field) => field.key === row.field);
+      const value = String(row.value ?? "");
+      const numeric = Number(value);
+      set[row.field] = target?.kind === "number" && value.trim() !== "" && Number.isFinite(numeric) ? numeric : value;
+    }
+    else if (row.mode === "require" && !require.includes(row.field)) require.push(row.field);
+  }
+  return Object.keys(set).length || require.length ? { set, require } : null;
+}
+
+function albumSchemaRuleCanonical(rules) {
+  if (!rules || typeof rules !== "object") return null;
+  const set = rules.set && typeof rules.set === "object" && !Array.isArray(rules.set)
+    ? Object.fromEntries(Object.entries(rules.set).sort(([left], [right]) => left.localeCompare(right)))
+    : {};
+  const require = Array.isArray(rules.require) ? [...new Set(rules.require.map(String))].sort() : [];
+  return Object.keys(set).length || require.length ? { set, require } : null;
+}
+
+function albumSchemaRuleValueInput(doc, host, name, target, value, model, disabled) {
+  const row = notebookCreateEl(doc, "label", "bob-album-schema-rule-value");
+  const caption = notebookCreateEl(doc, "span", "bob-album-schema-control-label");
+  notebookSetText(caption, "Value");
+  row.appendChild(caption);
+  let input;
+  const choices = String(target?.kind || "") === "area"
+    ? (Array.isArray(model?.areaChoices) ? model.areaChoices : [])
+    : (Array.isArray(target?.choices) ? target.choices : []);
+  if (choices.length) {
+    input = notebookCreateEl(doc, "select", "bob-album-schema-input");
+    const blank = notebookCreateEl(doc, "option", "");
+    blank.setAttribute("value", "");
+    notebookSetText(blank, "Choose a value");
+    input.appendChild(blank);
+    choices.forEach((choice, index) => {
+      const option = notebookCreateEl(doc, "option", "");
+      option.setAttribute("value", String(choice.value || ""));
+      const prefix = String(target?.kind || "") === "area" ? `${index + 1}. ` : "";
+      notebookSetText(option, `${prefix}${choice.label || choice.value}`);
+      input.appendChild(option);
+    });
+  } else {
+    // bob-text: literal album schema rule value, not note prose
+    input = notebookCreateEl(doc, "input", "bob-album-schema-input");
+    const kind = String(target?.kind || "text").toLowerCase();
+    input.setAttribute("type", kind === "number" ? "number" : kind === "date" ? "date" : "text");
+    if (kind === "number") input.setAttribute("step", "any");
+  }
+  input.setAttribute("data-schema-input", name);
+  input.setAttribute("aria-label", `${target?.label || target?.key || "Target field"} value`);
+  input.disabled = disabled === true;
+  input.value = value;
+  row.appendChild(input);
+  host.appendChild(row);
+  return row;
+}
+
+function albumSchemaRuleFieldSelect(doc, host, name, selected, fields, disabled) {
+  const row = notebookCreateEl(doc, "label", "bob-album-schema-rule-field");
+  const caption = notebookCreateEl(doc, "span", "bob-album-schema-control-label");
+  notebookSetText(caption, "Field");
+  row.appendChild(caption);
+  const select = notebookCreateEl(doc, "select", "bob-album-schema-input");
+  select.setAttribute("data-schema-input", name);
+  select.setAttribute("aria-label", "Rule target field");
+  const blank = notebookCreateEl(doc, "option", "");
+  blank.setAttribute("value", "");
+  notebookSetText(blank, "Choose a field");
+  select.appendChild(blank);
+  fields.forEach((field, index) => {
+    const option = notebookCreateEl(doc, "option", "");
+    option.setAttribute("value", String(field.key));
+    notebookSetText(option, `${index + 1}. ${field.label || field.key}`);
+    select.appendChild(option);
+  });
+  select.value = selected;
+  select.disabled = disabled === true;
+  row.appendChild(select);
+  host.appendChild(row);
+  return select;
+}
+
+function albumSchemaRuleBuilder(doc, panel, modal, stage, model) {
+  if (!model?.choiceRulesCapable || !["choice", "choice-add"].includes(stage?.kind)) return;
+  const target = albumSchemaTargetByKey(model, stage.targetKey);
+  const field = target?.field;
+  if (!field || field.kind !== "choices" || field.list === true) return;
+  const group = notebookCreateEl(doc, "section", "bob-album-schema-rule-builder");
+  group.setAttribute("aria-label", "When selected rules");
+  const heading = notebookCreateEl(doc, "h3", "bob-album-schema-rule-heading");
+  notebookSetText(heading, "When selected");
+  group.appendChild(heading);
+  const eligible = albumSchemaRuleFields(model, field.key);
+  const rows = albumSchemaRuleRows(modal);
+  rows.forEach((rule, index) => {
+    const forced = rule.forced === true
+      || (rule.mode === "set" && (Array.isArray(field.alwaysSets) ? field.alwaysSets : []).includes(rule.field));
+    const row = notebookCreateEl(doc, "div", "bob-album-schema-rule-row");
+    const mode = notebookCreateEl(doc, "select", "bob-album-schema-input");
+    mode.setAttribute("data-schema-input", `ruleMode${index}`);
+    mode.setAttribute("aria-label", "Rule action");
+    [["set", "Set value"], ["require", "Require field"]].forEach(([value, label]) => {
+      const option = notebookCreateEl(doc, "option", "");
+      option.setAttribute("value", value);
+      notebookSetText(option, label);
+      mode.appendChild(option);
+    });
+    mode.value = rule.mode;
+    mode.disabled = forced;
+    row.appendChild(mode);
+    const selectedField = eligible.find((candidate) => candidate.key === rule.field) || eligible[0] || null;
+    albumSchemaRuleFieldSelect(doc, row, `ruleField${index}`, selectedField?.key || "", eligible, forced);
+    if (rule.mode === "set" && selectedField) {
+      albumSchemaRuleValueInput(doc, row, `ruleValue${index}`, selectedField, rule.value, model, false);
+    }
+    if (!forced) {
+      const remove = notebookCreateEl(doc, "button", "bob-album-schema-rule-remove");
+      remove.setAttribute("type", "button");
+      remove.setAttribute("data-schema-action", `rule-remove:${index}`);
+      notebookSetText(remove, "Remove");
+      row.appendChild(remove);
+    }
+    group.appendChild(row);
+  });
+  const add = notebookCreateEl(doc, "button", "bob-album-schema-rule-add");
+  add.setAttribute("type", "button");
+  add.setAttribute("data-schema-action", "rule-add");
+  notebookSetText(add, rows.length ? "+ Add rule" : "+ Add when selected rule");
+  add.disabled = eligible.length === 0;
+  group.appendChild(add);
+  const current = target?.choice;
+  const currentRules = current?.rules || {};
+  const nextRules = albumSchemaRuleOps(rows, model);
+  if (Number(current?.count) > 0 && JSON.stringify(albumSchemaRuleCanonical(currentRules)) !== JSON.stringify(albumSchemaRuleCanonical(nextRules))) {
+    const consequence = notebookCreateEl(doc, "p", "bob-album-schema-rule-consequence");
+    notebookSetText(consequence, `${current.count} existing records would need review. This editor does not change records.`);
+    group.appendChild(consequence);
+  }
+  const actions = panel.querySelector?.('[data-schema-region="stage-status"]');
+  if (actions && typeof panel.insertBefore === "function") panel.insertBefore(group, actions);
+  else panel.appendChild(group);
+}
+
+function albumSchemaAlwaysSetsBuilder(doc, panel, modal, stage, model) {
+  if (!model?.choiceRulesCapable || stage?.kind !== "field") return;
+  const target = albumSchemaTargetByKey(model, stage.targetKey);
+  const field = target?.field;
+  if (!field || field.kind !== "choices" || field.list === true) return;
+  const group = notebookCreateEl(doc, "fieldset", "bob-album-schema-always-sets");
+  const legend = notebookCreateEl(doc, "legend", "");
+  notebookSetText(legend, "Always sets");
+  group.appendChild(legend);
+  const candidates = albumSchemaRuleFields(model, field.key);
+  candidates.forEach((candidate) => {
+    const label = notebookCreateEl(doc, "label", "bob-album-schema-always-set-option");
+    // bob-text: literal Always sets checkbox label, not note prose
+    const input = notebookCreateEl(doc, "input", "");
+    input.setAttribute("type", "checkbox");
+    input.setAttribute("data-schema-input", `alwaysSets:${candidate.key}`);
+    input.checked = thisValue(modal, candidate.key, field.alwaysSets || []);
+    const text = notebookCreateEl(doc, "span", "");
+    notebookSetText(text, candidate.label || candidate.key);
+    label.appendChild(input);
+    label.appendChild(text);
+    group.appendChild(label);
+  });
+  const oldSets = Array.isArray(field.alwaysSets) ? field.alwaysSets : [];
+  const nextSets = candidates.filter((candidate) => thisValue(modal, candidate.key, oldSets)).map((candidate) => candidate.key);
+  if (JSON.stringify([...oldSets].sort()) !== JSON.stringify([...nextSets].sort())) {
+    const affected = (field.choices || []).reduce((sum, choice) => {
+      const count = Number(choice?.count);
+      return sum + (Number.isInteger(count) && count > 0 ? count : 0);
+    }, 0);
+    const consequence = notebookCreateEl(doc, "p", "bob-album-schema-rule-consequence");
+    notebookSetText(consequence, `${affected} existing records would need review. This editor does not change records.`);
+    group.appendChild(consequence);
+    const missing = nextSets.filter((key) => (field.choices || []).some((choice) =>
+      !Object.prototype.hasOwnProperty.call(choice?.rules?.set || {}, key),
+    ));
+    if (missing.length) {
+      const note = notebookCreateEl(doc, "p", "bob-album-schema-always-sets-note");
+      notebookSetText(note, `Add a set value for ${missing.join(", ")} to every choice before saving Always sets.`);
+      group.appendChild(note);
+    }
+  }
+  const actions = panel.querySelector?.('[data-schema-region="stage-status"]');
+  if (actions && typeof panel.insertBefore === "function") panel.insertBefore(group, actions);
+  else panel.appendChild(group);
+}
+
+function thisValue(modal, key, values) {
+  return modal.schemaStageRead(`alwaysSets:${key}`) === true
+    || (modal.schemaStageRead(`alwaysSets:${key}`) === undefined && values.includes(key));
+}
+
+function albumSchemaRuleChange(current, rows, model) {
+  const rules = albumSchemaRuleOps(rows, model);
+  const oldRules = current?.rules && typeof current.rules === "object" ? current.rules : null;
+  if (!rules && !oldRules) return null;
+  return rules || null;
+}
+
+function albumSchemaRuleMergeOp(op, matches, update) {
+  const ops = Array.isArray(op) ? op.map((item) => item && typeof item === "object" ? { ...item } : item) : (op ? [{ ...op }] : []);
+  const index = ops.findIndex((item) => item && matches(item));
+  if (index >= 0) ops[index] = update(ops[index]);
+  else ops.push(update(null));
+  return Array.isArray(op) ? ops : (ops.length === 1 ? ops[0] : ops);
+}
+
+function albumSchemaRuleMergeChoice(op, stage, target, rules) {
+  if (stage.kind === "choice-add") {
+    return albumSchemaRuleMergeOp(op,
+      (item) => item.op === "choice.add" && item.field === target.field.key,
+      (item) => ({ ...(item || { op: "choice.add", field: target.field.key }), rules }));
+  }
+  return albumSchemaRuleMergeOp(op,
+    (item) => item.op === "choice.set" && item.field === target.field.key && item.value === target.choice?.value,
+    (item) => ({
+      ...(item || { op: "choice.set", field: target.field.key, value: target.choice.value }),
+      set: { ...(item?.set || {}), rules },
+    }));
+}
+
+(function schemaChoiceRuleWire() {
+  try {
+    const build = albumSchemaStageBuildEl;
+    albumSchemaStageBuildEl = function albumSchemaStageBuildRules(stage, model, options, doc) {
+      const panel = build.call(this, stage, model, options, doc);
+      if (!panel) return panel;
+      if (stage?.kind === "field-add" && model?.rootAlbum === true && model?.areaFieldCapable === true) {
+        const kind = panel.querySelector?.('[data-schema-input="newFieldKind"]');
+        const hasArea = Array.from(kind?.querySelectorAll?.("option") || []).some((option) => option.value === "area");
+        if (kind && !hasArea) {
+          const option = notebookCreateEl(doc, "option", "");
+          option.setAttribute("value", "area");
+          notebookSetText(option, "area");
+          kind.appendChild(option);
+        }
+      }
+      const draftReader = albumSchemaStageDraftReader(options);
+      albumSchemaRuleBuilder(doc, panel, draftReader, stage, model);
+      albumSchemaAlwaysSetsBuilder(doc, panel, draftReader, stage, model);
+      return panel;
+    };
+    const proto = AlbumSchemaCardModal.prototype;
+    const createDraft = proto.schemaCreateStageDraft;
+    proto.schemaCreateStageDraft = function schemaCreateStageDraftRules(stage) {
+      const draft = createDraft.call(this, stage);
+      if (["choice", "choice-add"].includes(stage?.kind) && this.schemaModel?.choiceRulesCapable) {
+        const target = albumSchemaTargetByKey(this.schemaModel, stage.targetKey);
+        const rows = albumSchemaRuleRowsFromChoice(target?.field, stage.kind === "choice" ? target?.choice : null);
+        albumSchemaRuleDraftValues(draft, rows);
+      }
+      if (stage?.kind === "field") {
+        const target = albumSchemaTargetByKey(this.schemaModel, stage.targetKey);
+        for (const key of target?.field?.alwaysSets || []) draft.values[`alwaysSets:${key}`] = true;
+      }
+      return draft;
+    };
+    const buildOp = proto.schemaBuildStageOp;
+    proto.schemaBuildStageOp = function schemaBuildStageOpRules(...args) {
+      const op = buildOp.apply(this, args);
+      const stage = this.stage;
+      const model = this.schemaModel;
+      if (!stage || !model?.choiceRulesCapable) return op;
+      if (stage.kind === "field") {
+        const target = albumSchemaTargetByKey(model, stage.targetKey);
+        const field = target?.field;
+        if (!field || field.kind !== "choices" || field.list === true) return op;
+        const alwaysSets = albumSchemaRuleFields(model, field.key)
+          .filter((candidate) => this.schemaChecked(`alwaysSets:${candidate.key}`))
+          .map((candidate) => candidate.key);
+        const old = Array.isArray(field.alwaysSets) ? field.alwaysSets : [];
+        if (JSON.stringify(old) === JSON.stringify(alwaysSets)) return op;
+        return albumSchemaRuleMergeOp(op,
+          (item) => item.op === "field.set" && item.field === field.key,
+          (item) => {
+            const result = { ...(item || { op: "field.set", field: field.key }), set: { ...(item?.set || {}) } };
+            result.set.always_sets = alwaysSets;
+            result.unset = (Array.isArray(item?.unset) ? item.unset : []).filter((key) => key !== "always_sets");
+            return result;
+          });
+      }
+      if (!["choice", "choice-add"].includes(stage.kind)) return op;
+      const target = albumSchemaTargetByKey(model, stage.targetKey);
+      const field = target?.field;
+      if (!field || field.kind !== "choices" || field.list === true) return op;
+      const rows = albumSchemaRuleRows(this);
+      const rules = albumSchemaRuleChange(target.choice, rows, model);
+      if (stage.kind === "choice-add") {
+        if (!op) return op;
+        return rules ? albumSchemaRuleMergeChoice(op, stage, target, rules) : op;
+      }
+      const existing = target.choice?.rules && typeof target.choice.rules === "object" ? target.choice.rules : null;
+      if (JSON.stringify(albumSchemaRuleCanonical(existing)) === JSON.stringify(albumSchemaRuleCanonical(rules))) return op;
+      return albumSchemaRuleMergeChoice(op, stage, target, rules);
+    };
+    const action = proto.schemaAction;
+    proto.schemaAction = async function schemaActionRules(name, ...args) {
+      if (name === "rule-add") {
+        this.schemaCaptureStageValuesFromDom();
+        const count = Math.max(0, Number(this.stageDraft?.values?.ruleRowsCount) || 0);
+        const fields = albumSchemaRuleFields(this.schemaModel, albumSchemaTargetByKey(this.schemaModel, this.stage?.targetKey)?.field?.key);
+        if (count >= 20 || !fields.length) return;
+        this.stageDraft.values.ruleRowsCount = count + 1;
+        this.stageDraft.ruleRows = [...(this.stageDraft.ruleRows || []), { forced: false }];
+        this.stageDraft.values[`ruleMode${count}`] = "require";
+        this.stageDraft.values[`ruleField${count}`] = fields[0].key;
+        this.stageDraft.values[`ruleValue${count}`] = "";
+        this.paintSchemaCard("stage");
+        return;
+      }
+      if (String(name || "").startsWith("rule-remove:")) {
+        this.schemaCaptureStageValuesFromDom();
+        const remove = Number(String(name).split(":").pop());
+        const rows = albumSchemaRuleRows(this).filter((_, index) => index !== remove);
+        albumSchemaRuleDraftValues(this.stageDraft, rows);
+        this.paintSchemaCard("stage");
+        this.schemaQueueStagePreview(false);
+        return;
+      }
+      return action.call(this, name, ...args);
+    };
+    const stageInput = proto.schemaStageInput;
+    proto.schemaStageInput = function schemaStageInputRules(event) {
+      const name = event?.target?.getAttribute?.("data-schema-input") || "";
+      stageInput.call(this, event);
+      const fieldChange = /^ruleField(\d+)$/.exec(name);
+      if (fieldChange) {
+        this.stageDraft.values[`ruleValue${fieldChange[1]}`] = "";
+        this.schemaQueueStagePreview(false);
+      }
+      if (/^(ruleField|ruleMode)\d+$/.test(name) || name.startsWith("alwaysSets:")) {
+        const stageHost = this.contentEl?.querySelector?.('[data-schema-region="stage"]');
+        stageHost?.removeAttribute?.("data-stage-key");
+        this.paintSchemaCard("stage");
+      }
+    };
+    const keydown = proto.schemaOnKeyDown;
+    proto.schemaOnKeyDown = function schemaOnKeyDownRules(event) {
+      keydown.call(this, event);
+      if (!event || event.defaultPrevented || event.isComposing || event.keyCode === 229
+        || this.stage || this.schemaHintMode || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || String(event.key || "").toLowerCase() !== "r" || !this.schemaModel?.choiceRulesCapable) return;
+      const target = this.schemaSelectedTarget();
+      if (target?.kind !== "choice") return;
+      event.preventDefault?.();
+      this.schemaStage("choice", target.key, "ruleMode0");
+    };
+    const onOpen = proto.onOpen;
+    proto.onOpen = function onOpenRuleAreas(...args) {
+      const result = onOpen.apply(this, args);
+      const needsAreas = this.schemaModel?.fields?.some((field) => field?.kind === "area")
+        || this.schemaModel?.fields?.some((field) => Array.isArray(field?.alwaysSets) && field.alwaysSets.length);
+      if (needsAreas && typeof this.schemaPlugin?.apiAreasReport === "function") {
+        Promise.resolve(this.schemaPlugin.apiAreasReport({ wait: true })).then((state) => {
+          if (!this.closed && state?.report) {
+            this.schemaModel.areaChoices = albumSchemaRuleAreaChoices(state.report);
+            if (this.stage) this.paintSchemaCard("stage");
+          }
+        }).catch(() => {});
+      }
+      return result;
+    };
+  } catch (_) {}
+})();
 // ---- src/242f-plugin-emoji-slot-model.js ----
 // Pure model for the album and bank Emoji Slot. The shared component resolves
 // bob-emoji at the moment the user opens it; no catalog is copied into this
@@ -190586,13 +191172,29 @@ function recordWalkTitleOrder(records) {
 }
 
 function recordWalkGroupingConfig(album) {
-  const walkBy = typeof album?.walk_by === "string" ? album.walk_by.trim() : "";
+  const walkBy = typeof album?.walk_by_effective === "string" && album.walk_by_effective.trim()
+    ? album.walk_by_effective.trim()
+    : (typeof album?.walk_by === "string" ? album.walk_by.trim() : "");
   if (!walkBy) return null;
   const field = (Array.isArray(album?.fields) ? album.fields : [])
     .find((candidate) => candidate && candidate.key === walkBy);
-  if (!field || field.list === true || (field.kind && field.kind !== "choices")
-    || !Array.isArray(field.choices)) {
+  const areaField = field?.kind === "area" && field.list !== true;
+  if (!field || field.list === true || (field.kind && field.kind !== "choices" && !areaField)
+    || (!areaField && !Array.isArray(field.choices))) {
     return { key: walkBy, field, unavailable: true };
+  }
+  if (areaField) {
+    const groups = Array.isArray(album?.walk?.groups) ? album.walk.groups : [];
+    return {
+      key: walkBy,
+      field,
+      area: true,
+      choices: groups.map((group) => ({
+        value: group?.value == null ? null : String(group.value),
+        label: String(group?.label || group?.value || "Needs area"),
+      })),
+      unavailable: false,
+    };
   }
   const choices = field.choices
     .filter((choice) => choice && typeof choice.value === "string")
@@ -190640,10 +191242,39 @@ function recordWalkGroupProjection(records, album) {
     if (choice) choice.members.push(member);
     else needs.push(member);
   }
-  const groups = choices
-    .filter((choice) => choice.members.length > 0)
-    .map((choice) => ({ value: choice.value, label: choice.label, members: choice.members }));
-  if (needs.length) {
+  let groups;
+  if (config.area === true) {
+    const membersByValue = new Map();
+    const needsArea = [];
+    for (const member of sorted) {
+      const value = recordWalkGroupValue(member, config.key);
+      if (value === null) { needsArea.push(member); continue; }
+      const bucket = membersByValue.get(value) || [];
+      bucket.push(member);
+      membersByValue.set(value, bucket);
+    }
+    groups = [];
+    let includedNeeds = false;
+    for (const choice of config.choices) {
+      const members = choice.value === null ? needsArea : (membersByValue.get(choice.value) || []);
+      if (members.length) {
+        groups.push({ value: choice.value, label: choice.label, members });
+        if (choice.value === null) includedNeeds = true;
+      }
+      if (choice.value !== null) membersByValue.delete(choice.value);
+    }
+    for (const [value, members] of membersByValue) {
+      groups.push({ value, label: value, members });
+    }
+    if (needsArea.length && !includedNeeds) {
+      groups.push({ value: null, label: `⚠️ Needs ${config.key}`, members: needsArea });
+    }
+  } else {
+    groups = choices
+      .filter((choice) => choice.members.length > 0)
+      .map((choice) => ({ value: choice.value, label: choice.label, members: choice.members }));
+  }
+  if (needs.length && config.area !== true) {
     const label = config.key === "status" ? "⚠️ Needs a status" : `⚠️ Needs ${config.key}`;
     groups.push({ value: null, label, members: needs });
   }
@@ -190964,9 +191595,10 @@ function recordWalkModel(input = {}) {
   const capabilities = Array.isArray(input.report?.capabilities) ? input.report.capabilities : [];
   const grouping = recordWalkGroupProjection([], albumReport);
   const frontmatterHasWalkBy = Object.prototype.hasOwnProperty.call(albumFrontmatter, "walk_by");
+  const effectiveWalkBy = albumReport?.walk_by_effective || albumReport?.walk_by || null;
   const groupingUnavailable = (frontmatterHasWalkBy
       && (!capabilities.includes(RECORD_WALK_GROUP_CAPABILITY) || !albumReport))
-    || (albumReport?.walk_by && (!capabilities.includes(RECORD_WALK_GROUP_CAPABILITY) || grouping.unavailable));
+    || (effectiveWalkBy && (!capabilities.includes(RECORD_WALK_GROUP_CAPABILITY) || grouping.unavailable));
 
   const members = recordWalkFiles(input.vault)
     .filter((file) => {
@@ -197466,7 +198098,7 @@ function recordCardChoiceList(field, reportField) {
       ? modeled.parent
       : (choice && choice.parent != null ? choice.parent : null);
     const description = recordCardChoiceDescription(choice, modeled);
-    return { value, label, count, parent, description };
+    return { value, label, count, parent, description, rules: modeled?.rules || choice?.rules || null };
   }).filter((choice) => choice.value);
   const list = field && field.list === true;
   const outline = typeof albumChoiceOutline === "function"
@@ -198049,11 +198681,11 @@ function recordCardPaintHeader(card, sheetModel, options, doc) {
 
 function recordCardPaintRow(doc, target, selectedKey, options) {
   const editing = Boolean(options && options.stage && options.stage.field === target.key && options.stage.kind !== "choices");
-  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}${target.walkBy ? " is-walk-field" : ""}`);
+  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}${target.walkBy ? " is-walk-field" : ""}${target.ruleBy ? " is-rule-locked" : ""}`);
   row.setAttribute("type", "button");
   row.setAttribute("role", "option");
   row.setAttribute("data-target-key", target.key);
-  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}`);
+  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}${target.ruleBy ? `, set by ${target.ruleBy.label}` : ""}`);
   if (target.key === selectedKey) {
     row.setAttribute("class", `${row.getAttribute("class") || ""} is-selected`.trim());
     row.setAttribute("aria-selected", "true");
@@ -198080,6 +198712,11 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
     if (tag) label.appendChild(tag);
   }
   row.appendChild(label);
+  if (target.ruleBy) {
+    const lock = recordCardEl(doc, "span", "bob-record-card-rule-lock");
+    recordCardText(lock, `from ${target.ruleBy.label}`);
+    row.appendChild(lock);
+  }
   const value = recordCardEl(doc, "span", "bob-record-card-value");
   recordCardPaintValue(value, doc, target, options);
   row.appendChild(value);
@@ -198172,7 +198809,7 @@ function recordCardPaintChoices(host, choices, options, doc) {
   filter.setAttribute("type", "text");
   filter.setAttribute("data-record-input", "choice-filter");
   filter.setAttribute("aria-label", "Filter choices");
-  filter.setAttribute("placeholder", "Filter choices");
+  filter.setAttribute("placeholder", options?.choiceFilterLabel || "Filter choices");
   filter.value = (options && options.filter) || "";
   const filterRow = recordCardEl(doc, "div", "bob-record-card-choice-filter-row");
   filterRow.appendChild(filter);
@@ -198190,9 +198827,15 @@ function recordCardPaintChoices(host, choices, options, doc) {
     if (rule) host.appendChild(rule);
     try { filter.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
   }
+  if (options?.stageNote) {
+    const note = recordCardEl(doc, "p", "bob-record-card-stage-note");
+    note.setAttribute("role", "status");
+    recordCardText(note, options.stageNote);
+    host.appendChild(note);
+  }
   const list = recordCardEl(doc, "div", "bob-record-card-choice-list");
   list.setAttribute("role", "listbox");
-  list.setAttribute("aria-label", "Choices");
+  list.setAttribute("aria-label", options?.choiceListLabel || "Choices");
   if (ruleText) {
     try { list.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
   }
@@ -198249,6 +198892,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
       }
       row.appendChild(badge);
     }
+    if (choice.hue) {
+      const dot = recordCardEl(doc, "span", `bob-record-card-choice-hue is-${String(choice.hue).replace(/[^a-z0-9_-]/gi, "")}`);
+      dot.setAttribute("aria-label", `${choice.hue} area`);
+      row.appendChild(dot);
+    }
     const main = recordCardEl(doc, "span", "bob-record-card-choice-main");
     if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
       const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
@@ -198265,6 +198913,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
       main.appendChild(desc);
     }
     row.appendChild(main);
+    if (Array.isArray(choice.ruleGloss) && choice.ruleGloss.length) {
+      const gloss = recordCardEl(doc, "span", "bob-record-card-rule-gloss");
+      recordCardText(gloss, choice.ruleGloss.join(" · "));
+      row.appendChild(gloss);
+    }
     if (Number.isInteger(choice.count)) {
       const count = recordCardEl(doc, "span", "bob-record-card-choice-count");
       recordCardText(count, String(choice.count));
@@ -301849,3 +302502,327 @@ try {
 } catch (error) {
   // Test exports are best-effort.
 }
+// ---- src/242x-plugin-record-card-area-rules.js ----
+// Area picks and choice-rule cascades for the Record Card. Bob owns every
+// validation and write through the existing guarded record update session.
+function recordCardAreaPath(value) {
+  return String(typeof value === "string" ? value : value?.path || "")
+    .replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
+}
+
+function recordCardAreaChoices(report, album) {
+  const areas = Array.isArray(report?.areas) ? report.areas : [];
+  const byPath = new Map(areas.map((area) => [recordCardAreaPath(area.path), area]));
+  const inbox = new Set(areas.filter((area) => String(area.stem || "").toLowerCase() === "inbox")
+    .map((area) => recordCardAreaPath(area.path)));
+  const countByPath = new Map((Array.isArray(album?.slices) ? album.slices : [])
+    .map((slice) => [recordCardAreaPath(slice.area_path), Number(slice.count)]));
+  const isInboxDescendant = (area) => {
+    let parent = recordCardAreaPath(area.parent);
+    const seen = new Set();
+    while (parent && !seen.has(parent)) {
+      if (inbox.has(parent)) return true;
+      seen.add(parent);
+      parent = recordCardAreaPath(byPath.get(parent)?.parent);
+    }
+    return false;
+  };
+  const roots = areas.filter((area) => Number(area.depth) === 0
+    && !inbox.has(recordCardAreaPath(area.path)) && String(area.stem || "").toLowerCase() !== "inbox");
+  const children = areas.filter((area) => Number(area.depth) > 0
+    && !inbox.has(recordCardAreaPath(area.path)) && !isInboxDescendant(area));
+  const ordered = [...roots, ...children];
+  let childIndex = 0;
+  return ordered.map((area, index) => {
+    const ancestors = [];
+    let parent = recordCardAreaPath(area.parent);
+    const seen = new Set();
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      const row = byPath.get(parent);
+      if (!row) break;
+      ancestors.unshift(String(row.title || row.stem || ""));
+      parent = recordCardAreaPath(row.parent);
+    }
+    const path = recordCardAreaPath(area.path);
+    const count = countByPath.get(path);
+    const root = Number(area.depth) === 0;
+    const code = root ? String(index + 1) : String(roots.length + (++childIndex));
+    return {
+      value: String(area.link || `[[${area.stem}]]`),
+      label: String(area.title || area.stem || area.path || ""),
+      code,
+      hue: String(area.hue || ""),
+      description: String(area.summary || ""),
+      ancestorLabels: ancestors,
+      count: Number.isInteger(count) && count >= 0 ? count : null,
+    };
+  });
+}
+
+function recordCardRulesEnabled(modal) {
+  const caps = Array.isArray(modal?.latestReport?.capabilities) ? modal.latestReport.capabilities : [];
+  return modal?.sheetModel?.gate?.album?.choiceRulesCapable === true || caps.includes("album_choice_rules_v1");
+}
+
+function recordCardChoiceFor(field, value) {
+  return (Array.isArray(field?.choices) ? field.choices : [])
+    .find((choice) => String(choice?.value || "") === String(value || "")) || null;
+}
+
+function recordCardActiveRule(targets, fieldKey) {
+  for (const source of targets || []) {
+    if (source?.kind !== "choices" || source.field?.list === true) continue;
+    const choice = recordCardChoiceFor(source.field, source.value);
+    const set = choice?.rules?.set;
+    if (set && typeof set === "object" && Object.prototype.hasOwnProperty.call(set, fieldKey)) {
+      return { key: source.key, label: source.label || source.key, choice: choice.label || choice.value };
+    }
+  }
+  return null;
+}
+
+function recordCardIsEmptyRuleTarget(target) {
+  return !target || target.ghost || target.state === "missing" || target.state === "none"
+    || target.value == null || String(target.value).trim() === "";
+}
+
+function recordCardRuleOps(target, choice, value) {
+  const ops = [{ op: "field.set", field: target.key, value: String(value) }];
+  const set = choice?.rules?.set;
+  if (set && typeof set === "object" && !Array.isArray(set)) {
+    for (const [field, literal] of Object.entries(set)) ops.push({ op: "field.set", field, value: literal });
+  }
+  return ops;
+}
+
+function recordCardRuleGloss(choice, fields, areas) {
+  const rules = choice?.rules || {};
+  const rows = [];
+  const set = rules.set && typeof rules.set === "object" ? rules.set : {};
+  for (const [key, value] of Object.entries(set)) {
+    const field = (fields || []).find((row) => row?.key === key);
+    let label = String(value ?? "");
+    if (field?.kind === "area") label = areas.find((row) => row.value === label)?.label || label;
+    else {
+      const item = (field?.choices || []).find((row) => String(row.value || "") === label);
+      if (item) label = String(item.label || item.value);
+    }
+    rows.push(`→ ● ${label || field?.label || key}`);
+  }
+  for (const key of Array.isArray(rules.require) ? rules.require : []) {
+    rows.push(`✦ ${(fields || []).find((row) => row?.key === key)?.label || key}`);
+  }
+  return rows;
+}
+
+function recordCardPrefixOps(ops, prefix) {
+  const before = Array.isArray(prefix) ? prefix : [];
+  const after = Array.isArray(ops) ? ops : (ops ? [ops] : []);
+  if (before.length <= after.length && before.every((op, i) => JSON.stringify(op) === JSON.stringify(after[i]))) return after;
+  return [...before, ...after];
+}
+
+function recordCardRedirectRule(modal, target) {
+  if (!target?.ruleBy) return false;
+  const source = recordCardTargetByKey(modal.recordTargets(), target.ruleBy.key);
+  if (!source) return false;
+  modal.stage = null;
+  modal.rulePendingOps = null;
+  modal.rulePendingFields = [];
+  modal.rulePendingSource = null;
+  modal.selectedKey = source.key;
+  modal.selectedIndex = modal.recordTargets().findIndex((row) => row.key === source.key);
+  modal.statusKind = "refusal";
+  modal.refusalMessage = `${target.label} is set by ${source.label} — choose ${source.label} to change it.`;
+  modal.refusalHint = "";
+  modal.paintRecordCard();
+  return true;
+}
+
+function recordCardOpenRequired(modal, source, ops, keys) {
+  const targets = modal.recordTargets();
+  const next = keys.map((key) => recordCardTargetByKey(targets, key)).find(Boolean);
+  if (!next) return false;
+  modal.rulePendingOps = ops.slice();
+  modal.rulePendingSource = source;
+  modal.rulePendingField = next.key;
+  modal.rulePendingFields = keys.filter((key) => key !== next.key);
+  modal.ruleStageNote = `Required by ${source.label} · choose ${next.label}; both fields save together.`;
+  modal.session?.setDraft?.(ops);
+  modal.sessionState = modal.session?.getState?.() || modal.sessionState;
+  modal.recordOpenStage(next.stageKind || recordCardStageKindFor(next.field), next.key);
+  modal.stageNote = modal.ruleStageNote;
+  modal.paintRecordCard();
+  return true;
+}
+
+(function recordCardAreaRulesWire() {
+  try {
+    const proto = RecordCardModal.prototype;
+    const baseStageKind = recordCardStageKindFor;
+    recordCardStageKindFor = (field) => field?.kind === "area" && field.list !== true ? "choices" : baseStageKind(field);
+    const baseChoices = recordCardChoiceList;
+    recordCardChoiceList = function recordCardChoiceListAreas(field, reportField) {
+      if (field?.kind === "area" && Array.isArray(field.areaChoices)) return field.areaChoices.slice();
+      return baseChoices(field, reportField);
+    };
+    const baseTargets = proto.recordTargets;
+    proto.recordTargets = function recordTargetsWithAreaRules() {
+      const rows = baseTargets.call(this);
+      const enabled = recordCardRulesEnabled(this);
+      return rows.map((target) => {
+        const field = target.field?.kind === "area"
+          ? { ...target.field, areaChoices: this.areaChoices || [] }
+          : target.field;
+        return {
+          ...target,
+          field,
+          stageKind: field?.kind === "area" && field.list !== true ? "choices" : target.stageKind,
+          ruleBy: enabled ? recordCardActiveRule(rows, target.key) : null,
+        };
+      });
+    };
+
+    const open = proto.recordOpenStage;
+    proto.recordOpenStage = function recordOpenAreaRule(kind, key = this.selectedKey, options = {}) {
+      if (recordCardRedirectRule(this, recordCardTargetByKey(this.recordTargets(), key))) return false;
+      const result = open.call(this, kind, key, options);
+      if (result && this.rulePendingSource && this.rulePendingField === key) {
+        this.stageNote = this.ruleStageNote;
+        this.paintRecordCard();
+      }
+      return result;
+    };
+
+    const applyChoice = proto.recordApplyChoice;
+    proto.recordApplyChoice = async function recordApplyChoiceWithRules(value) {
+      const target = this.stage ? recordCardTargetByKey(this.recordTargets(), this.stage.field) : this.recordSelected();
+      if (!target || !value) return null;
+      if (recordCardRedirectRule(this, target)) return null;
+      const picked = String(value);
+      if (this.rulePendingSource && this.rulePendingField === target.key) {
+        const ops = recordCardPrefixOps([{ op: "field.set", field: target.key, value: picked }], this.rulePendingOps);
+        const remaining = (this.rulePendingFields || []).filter((key) => recordCardIsEmptyRuleTarget(recordCardTargetByKey(this.recordTargets(), key)));
+        if (remaining.length) return recordCardOpenRequired(this, this.rulePendingSource, ops, remaining);
+        this.rulePendingOps = null;
+        this.rulePendingFields = [];
+        this.rulePendingSource = null;
+        this.rulePendingField = "";
+        return this.recordApplyOps(ops);
+      }
+      const choice = recordCardRulesEnabled(this) && target.kind === "choices" ? recordCardChoiceFor(target.field, picked) : null;
+      if (choice) {
+        const ops = recordCardRuleOps(target, choice, picked);
+        const required = Array.isArray(choice.rules?.require) ? choice.rules.require : [];
+        const missing = required.filter((key) => recordCardIsEmptyRuleTarget(recordCardTargetByKey(this.recordTargets(), key)));
+        if (missing.length) return recordCardOpenRequired(this, target, ops, missing);
+        return this.recordApplyOps(ops);
+      }
+      return applyChoice.call(this, picked);
+    };
+
+    const cancel = proto.recordCancelStage;
+    proto.recordCancelStage = function recordCancelAreaRule(...args) {
+      const source = this.rulePendingSource;
+      this.rulePendingOps = null;
+      this.rulePendingFields = [];
+      this.rulePendingField = "";
+      this.rulePendingSource = null;
+      this.ruleStageNote = "";
+      this.stageNote = "";
+      const result = cancel.apply(this, args);
+      if (source) {
+        this.selectedKey = source.key;
+        this.selectedIndex = this.recordTargets().findIndex((row) => row.key === source.key);
+        this.paintRecordCard();
+      }
+      return result;
+    };
+
+    const clear = proto.recordClear;
+    if (typeof clear === "function") proto.recordClear = function recordClearLocked(...args) {
+      if (recordCardRedirectRule(this, this.recordSelected())) return null;
+      return clear.apply(this, args);
+    };
+    const today = proto.recordApplyToday;
+    if (typeof today === "function") proto.recordApplyToday = function recordApplyTodayLocked(...args) {
+      if (recordCardRedirectRule(this, this.recordSelected())) return null;
+      return today.apply(this, args);
+    };
+
+    let activeModal = null;
+    const buildOps = recordCardBuildOps;
+    recordCardBuildOps = function recordCardBuildRuleOps(target, draft, ...args) {
+      const built = buildOps(target, draft, ...args);
+      if (!built?.ok || !activeModal?.rulePendingOps?.length || activeModal.stage?.field !== target?.key) return built;
+      return { ...built, ops: recordCardPrefixOps(built.ops, activeModal.rulePendingOps) };
+    };
+    for (const method of ["recordTypedInput", "recordSaveTyped"]) {
+      const base = proto[method];
+      if (typeof base !== "function") continue;
+      proto[method] = function recordTypedWithRuleContext(...args) {
+        const before = activeModal;
+        activeModal = this;
+        try { return base.apply(this, args); } finally { activeModal = before; }
+      };
+    }
+    const retryOps = proto.recordTypedOpsForRetry;
+    if (retryOps) proto.recordTypedOpsForRetry = function recordRetryOpsWithRules(...args) {
+      const ops = retryOps.apply(this, args);
+      return this.rulePendingOps?.length ? recordCardPrefixOps(ops, this.rulePendingOps) : ops;
+    };
+    const settle = proto.recordSettleApplyResult;
+    if (settle) proto.recordSettleApplyResult = async function recordSettleRuleCascade(...args) {
+      const result = await settle.apply(this, args);
+      if (result?.ok) {
+        this.rulePendingOps = null;
+        this.rulePendingFields = [];
+        this.rulePendingField = "";
+        this.rulePendingSource = null;
+        this.ruleStageNote = "";
+        this.stageNote = "";
+      }
+      return result;
+    };
+
+    const paint = proto.recordPaintOptions;
+    proto.recordPaintOptions = function recordPaintAreaRuleOptions(...args) {
+      const options = paint.apply(this, args) || {};
+      const target = this.stage ? recordCardTargetByKey(this.recordTargets(), this.stage.field) : this.recordSelected();
+      if (target?.field?.kind === "area" && this.stage?.kind === "choices") {
+        options.choiceListLabel = "Areas";
+        options.choiceFilterLabel = "Filter areas";
+        const allAreas = recordCardChoiceList(target.field, options.reportField);
+        options.visibleChoices = recordCardFilterChoices(allAreas, this.choiceFilter, this.choiceDigitPrefix);
+      }
+      if (this.rulePendingSource && target?.key === this.rulePendingField) options.stageNote = this.ruleStageNote;
+      const album = this.sheetModel?.gate?.album;
+      const fields = Array.isArray(album?.fields) ? album.fields : [];
+      const areas = this.areaChoices || [];
+      options.visibleChoices = (options.visibleChoices || []).map((choice) => ({
+        ...choice, ruleGloss: recordCardRulesEnabled(this) ? recordCardRuleGloss(choice, fields, areas) : [],
+      }));
+      return options;
+    };
+
+    const onOpen = proto.onOpen;
+    proto.onOpen = function recordOpenAreaChoices(...args) {
+      this.areaChoices = [];
+      const result = onOpen.apply(this, args);
+      const hasArea = this.sheetModel?.gate?.album?.fields?.some((field) => field?.kind === "area");
+      if (hasArea && typeof this.recordPlugin?.apiAreasReport === "function") {
+        Promise.resolve(this.recordPlugin.apiAreasReport({ wait: true })).then((state) => {
+          if (this.closed || !state?.report) return;
+          const allAlbums = this.recordPlugin?.albumReportState?.()?.report || null;
+          const album = typeof recordWalkReportAlbum === "function"
+            ? recordWalkReportAlbum(allAlbums, this.albumPath)
+            : (allAlbums?.albums || []).find((row) => recordCardAreaPath(row.path) === this.albumPath);
+          this.areaChoices = recordCardAreaChoices(state.report, album);
+          if (this.stage?.kind === "choices") this.paintRecordCard();
+        }).catch(() => {});
+      }
+      return result;
+    };
+  } catch (_) {}
+})();

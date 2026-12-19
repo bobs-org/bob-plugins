@@ -230,6 +230,59 @@ a.bob-plan-ready:hover {
   }
 }
 
+/* Choice rules stay compact beside the schema and record choices they govern. */
+.bob-album-schema-rule-builder,
+.bob-album-schema-always-sets {
+  margin: 0.65em 0;
+  padding: 0.65em 0.75em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+.bob-album-schema-rule-heading { margin: 0 0 0.4em; font-size: 0.9em; }
+.bob-album-schema-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  margin: 0.35em 0;
+}
+.bob-album-schema-rule-row .bob-album-schema-rule-field,
+.bob-album-schema-rule-row .bob-album-schema-rule-value { flex: 1 1 10em; }
+.bob-album-schema-rule-row .bob-album-schema-input { min-width: 0; width: 100%; }
+.bob-album-schema-rule-remove,
+.bob-album-schema-rule-add { color: var(--text-muted); font-size: 0.82em; }
+.bob-album-schema-rule-consequence,
+.bob-album-schema-always-sets-note,
+.bob-record-card-stage-note { margin: 0.45em 0 0; color: var(--text-muted); font-size: 0.86em; }
+.bob-album-schema-rule-gloss,
+.bob-record-card-rule-gloss {
+  color: var(--text-muted);
+  font-size: 0.78em;
+  white-space: nowrap;
+}
+.bob-album-schema-rule-gloss { margin-left: 0.5em; }
+.bob-album-schema-pill.is-rule,
+.bob-album-schema-pill.is-locked,
+.bob-album-schema-pill.is-walk-mode { color: var(--text-muted); }
+.bob-album-schema-always-set-option { display: inline-flex; align-items: center; gap: 0.35em; margin: 0.25em 0.65em 0.25em 0; }
+.bob-record-card-row.is-rule-locked { cursor: default; }
+.bob-record-card-rule-lock { margin-left: auto; color: var(--text-faint); font-size: 0.78em; }
+.bob-record-card-choice-hue {
+  width: 0.65em;
+  height: 0.65em;
+  flex: 0 0 0.65em;
+  margin: 0.3em 0.45em 0 0;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+.bob-record-card-choice-hue.is-blue { background: var(--bob-area-blue); }
+.bob-record-card-choice-hue.is-orange { background: var(--bob-area-orange); }
+.bob-record-card-choice-hue.is-aqua { background: var(--bob-area-aqua); }
+.bob-record-card-choice-hue.is-yellow { background: var(--bob-area-yellow); }
+.bob-record-card-choice-hue.is-magenta { background: var(--bob-area-magenta); }
+.bob-record-card-choice-hue.is-green { background: var(--bob-area-green); }
+.bob-record-card-choice-hue.is-violet { background: var(--bob-area-violet); }
+.bob-record-card-choice-hue.is-red { background: var(--bob-area-red); }
+
 .bob-plan-themes {
   color: var(--text-muted);
   font-size: 0.9em;

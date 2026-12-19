@@ -418,6 +418,7 @@
   "241yl-plugin-album-schema-structure.js",
   "241ym-plugin-album-schema-track-sync.js",
   "241yo-plugin-album-schema-prose.js",
+  "241yz-plugin-album-choice-rules.js",
   "242f-plugin-emoji-slot-model.js",
   "242g-plugin-emoji-slot-dom.js",
   "242h-plugin-bank-emoji-slot.js",
@@ -749,5 +750,6 @@
   "394-gap-section-exports.js",
   "395-agent-links-exports.js",
   "396-chain-display-exports.js",
-  "397-pomodoro-theme-expansion-exports.js"
+  "397-pomodoro-theme-expansion-exports.js",
+  "242x-plugin-record-card-area-rules.js"
 ]

@@ -321,6 +321,45 @@ async function openCard(options = {}) {
   return { ...world, opened, modal: opened.modal };
 }
 
+async function openAreaRuleCard() {
+  const entry = albumEntry({
+    root_album: true,
+    slices: [{ area_path: "body.md", count: 2 }, { area_path: "mind.md", count: 1 }],
+    fields: [
+      field("status", "choices", { required: true, choices: [
+        choice("open", "Open", 1),
+        { ...choice("work", "Working", 2), rules: { set: { area: "[[body]]" }, require: ["cuisine"] } },
+      ] }),
+      field("area", "area"),
+      field("cuisine", "choices", { choices: [choice("pizza", "Pizza"), choice("tacos", "Tacos")] }),
+      field("visited", "date"),
+    ],
+  });
+  const customShow = showReport({ fields: entry.fields });
+  customShow.capabilities = ["album_choice_rules_v1", "album_area_field_v1", "root_albums_v1"];
+  customShow.record.properties = [
+      { key: "status", label: "Status", kind: "choices", required: true, state: "set", value: "open", display: "Open", line: 5 },
+      { key: "area", label: "Area", kind: "area", state: "none", value: null, display: "", line: null },
+      { key: "cuisine", label: "Cuisine", kind: "choices", state: "none", value: null, display: "", line: null },
+      { key: "visited", label: "Visited", kind: "date", state: "none", value: null, display: "", line: null },
+    ];
+  const world = fixture({
+    albums: [entry],
+    reportExtra: { capabilities: ["record_values_v1", "album_choice_rules_v1", "album_area_field_v1", "root_albums_v1"] },
+    show: { ok: true, report: customShow },
+  });
+  world.plugin.apiAreasReport = async () => ({ report: { areas: [
+    { path: "body.md", stem: "body", link: "[[body]]", title: "Body", summary: "Work", parent: null, depth: null, hue: "blue" },
+    { path: "mind.md", stem: "mind", link: "[[mind]]", title: "Mind", summary: "Study", parent: null, depth: null, hue: "green" },
+    { path: "body/health.md", stem: "health", link: "[[health]]", title: "Health", summary: "Care", parent: "body.md", depth: 2, hue: "orange" },
+    { path: "inbox.md", stem: "inbox", link: "[[inbox]]", title: "Inbox", parent: null, depth: null, hue: "gray" },
+    { path: "inbox/old.md", stem: "old", link: "[[old]]", title: "Old", parent: "inbox.md", depth: 2, hue: "gray" },
+  ] } });
+  const opened = await world.plugin.openRecordCard({ filePath: "eat/smashburger.md" });
+  await pause(0);
+  return { ...world, opened, modal: opened.modal };
+}
+
 function keyEvent(key, extra = {}) {
   return { type: "keydown", key, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...extra };
 }
@@ -365,6 +404,47 @@ test("choice codes stay padded and in schema order while filtering", () => {
   assert.equal(helpers.recordCardTodayValue(CLOCK), "2026-11-17");
   assert.equal(helpers.recordCardLiveAnnouncement("choice-prefix", { range: "01–09" }), "Choices 01 to 09 — type the next digit");
   assert.match(helpers.recordCardRequiredClearMessage({ label: "Status", kind: "choices", field }), /Status is required — pick one of 10 choices/);
+});
+
+test("root Record Card picks ordered areas and commits choice set/require cascades together", async () => {
+  const { plugin, modal } = await openAreaRuleCard();
+  assert.equal(modal.recordTargets().find((row) => row.key === "area").stageKind, "choices");
+  modal.recordOpenStage("choices", "area");
+  await pause(0);
+  const areas = modal.recordPaintOptions().visibleChoices;
+  assert.deepEqual(areas.map((row) => [row.code, row.value]), [
+    ["1", "[[body]]"], ["2", "[[mind]]"], ["3", "[[health]]"],
+  ], "root areas precede filterable subareas and Inbox branches stay out");
+  assert.equal(modal.contentEl.querySelectorAll(".bob-record-card-choice-hue").length, 3);
+  assert.ok(modal.contentEl.querySelectorAll(".bob-record-card-choice").some((row) => row.textContent.includes("Health")));
+
+  modal.recordOpenStage("choices", "status");
+  await modal.recordApplyChoice("work");
+  assert.equal(modal.stage.field, "cuisine", "a missing required field opens inline after the controller choice");
+  assert.equal(modal.rulePendingOps.length, 2, "the controller and set target stay staged together");
+  assert.match(modal.stageNote, /choose Cuisine; both fields save together/);
+  await modal.recordApplyChoice("pizza");
+  assert.equal(plugin._applies.length, 1, "the cascade commits once");
+  assert.deepEqual(plugin._applies[0].ops.map((op) => [op.field, op.value]), [
+    ["status", "work"], ["area", "[[body]]"], ["cuisine", "pizza"],
+  ]);
+
+  modal.latestReport.record.properties = [
+    { key: "status", state: "set", value: "work", display: "Working" },
+    { key: "area", state: "set", value: "[[body]]", display: "Body" },
+    { key: "cuisine", state: "set", value: "pizza", display: "Pizza" },
+    { key: "visited", state: "none", value: null, display: "" },
+  ];
+  modal.paintRecordCard();
+  const area = modal.recordTargets().find((row) => row.key === "area");
+  assert.equal(area.ruleBy.label, "Status");
+  const areaRow = modal.contentEl.querySelector('[data-target-key="area"]');
+  assert.ok(areaRow.classList.contains("is-rule-locked"));
+  assert.match(areaRow.textContent, /from Status/);
+  modal.recordOpenStage("choices", "area");
+  assert.equal(modal.stage, null, "editing a locked target redirects to its controller");
+  assert.equal(modal.selectedKey, "status");
+  modal.close();
 });
 
 test("choice digit steps handle one, two, and three digit codes", () => {

@@ -162,6 +162,35 @@ function openCard(entryOverrides = {}) {
   const modal = plugin.openAlbumSchemaCard(model, "eat.md").modal;
   return { app, plugin, state, model, modal, entry };
 }
+function openRulesCard() {
+  const entry = album({
+    root_album: true,
+    schema_fingerprint: "sha256:rules",
+    fields: [
+      { key: "status", label: "Status", kind: "choices", list: false, always_sets: ["area"], choices: [
+        { value: "work", label: "Work", count: 2, rules: { set: { area: "[[body]]", score: 5 }, require: ["place"] } },
+        { value: "done", label: "Done", count: 3, rules: { set: { area: "[[mind]]" } } },
+      ] },
+      { key: "area", label: "Area", kind: "area", list: false },
+      { key: "score", label: "Score", kind: "number", list: false },
+      { key: "place", label: "Place", kind: "text", list: false },
+    ],
+  });
+  const { app, plugin, state } = fixture(entry);
+  state.report.capabilities = ["album_choice_rules_v1", "album_area_field_v1", "root_albums_v1"];
+  plugin.apiAreasReport = async () => ({ report: { areas: [
+    { path: "body.md", stem: "body", link: "[[body]]", title: "Body", summary: "Work area", parent: null, depth: null, hue: "blue" },
+    { path: "mind.md", stem: "mind", link: "[[mind]]", title: "Mind", summary: "Study area", parent: null, depth: null, hue: "green" },
+  ] } });
+  plugin.apiAlbumUpdatePreview = async () => ({ ok: true, report: { ok: true, consequence: "preview", per_op: [] } });
+  plugin.apiAlbumUpdateApply = async () => ({ ok: true, report: { ok: true, changed: false } });
+  plugin.apiAlbumSubscribe = () => () => {};
+  const model = helpers.albumHeaderModel(state.report, "eat.md", {
+    sourcePath: "eat.md", metadataCache: app.metadataCache, vault: app.vault,
+  });
+  const modal = plugin.openAlbumSchemaCard(model, "eat.md").modal;
+  return { app, plugin, state, model, modal };
+}
 function setNewFieldKind(modal, kind) {
   const input = modal.schemaInput("newFieldKind");
   assert.ok(input, "kind select exists");
@@ -217,6 +246,59 @@ test("Schema Card shell paints stable regions, pills, and a hidden empty status 
   const hiddenUndo = (card.querySelectorAll("[data-schema-action]") || [])
     .find((node) => node.getAttribute("data-schema-action") === "undo");
   assert.ok(hiddenUndo, "Undo stays queryable inside the hidden All actions list");
+});
+
+test("Schema Card authors capability-gated choice rules, always sets, and area values", async () => {
+  const { model, modal } = openRulesCard();
+  await pause(0);
+  assert.equal(model.choiceRulesCapable, true);
+  assert.equal(model.areaFieldCapable, true);
+  assert.equal(model.rootAlbum, true);
+  const card = helpers.albumSchemaCardBuildEl(model, { editable: true, selectedKey: "field:status", handlers: {}, model }, makeDoc());
+  assert.ok(card.querySelectorAll(".bob-album-schema-pill").some((pill) => /Always sets: Area/.test(pill.textContent)));
+  assert.ok(card.querySelectorAll(".bob-album-schema-rule-gloss").some((node) => /→ ● Body/.test(node.textContent)));
+
+  modal.schemaStage("choice", "choice:status:work");
+  assert.ok(modal.contentEl.querySelector(".bob-album-schema-rule-builder"));
+  assert.equal(modal.schemaInput("ruleMode0").disabled, true, "always_sets rows are mandatory");
+  assert.equal(modal.schemaInput("ruleValue0").tagName, "SELECT", "area rule values use the area picker");
+  assert.equal(modal.schemaInput("ruleValue1").getAttribute("type"), "number");
+  const score = modal.schemaInput("ruleValue1");
+  score.value = "7.25";
+  score.dispatchEvent({ type: "input" });
+  await modal.session.previewNow();
+  const choiceOps = modal.schemaBuildStageOp();
+  const choiceOp = (Array.isArray(choiceOps) ? choiceOps : [choiceOps]).find((op) => op?.op === "choice.set");
+  assert.equal(choiceOp.set.rules.set.score, 7.25, "number targets stay numeric in the schema operation");
+
+  modal.schemaStage("choice-add", "add-choice:status");
+  assert.ok(modal.contentEl.querySelector(".bob-album-schema-rule-builder"));
+  assert.ok(modal.schemaInput("ruleValue0").querySelectorAll("option").some((option) => option.getAttribute("value") === "[[body]]"));
+  modal.schemaInput("choiceLabel").value = "Review";
+  modal.schemaInput("ruleValue0").value = "[[body]]";
+  const addOps = modal.schemaBuildStageOp();
+  const addOp = (Array.isArray(addOps) ? addOps : [addOps]).find((op) => op?.op === "choice.add");
+  assert.ok(addOp, `choice-add op missing: ${JSON.stringify({ addOps, stage: modal.stage, draft: modal.stageDraft })}`);
+  assert.equal(addOp.rules.set.area, "[[body]]", "new choices start with an area value picker for every always_sets target");
+
+  modal.schemaStage("field", "field:status");
+  const scoreAlways = modal.schemaInput("alwaysSets:score");
+  assert.ok(scoreAlways);
+  scoreAlways.checked = true;
+  scoreAlways.dispatchEvent({ type: "input" });
+  assert.match(modal.contentEl.querySelector(".bob-album-schema-always-sets").textContent,
+    /5 existing records would need review/);
+  assert.match(modal.contentEl.querySelector(".bob-album-schema-always-sets").textContent,
+    /Add a set value for score to every choice/);
+  const fieldOps = modal.schemaBuildStageOp();
+  const fieldOp = (Array.isArray(fieldOps) ? fieldOps : [fieldOps]).find((op) => op?.op === "field.set");
+  assert.deepEqual(fieldOp.set.always_sets, ["area", "score"]);
+  await modal.session.previewNow();
+
+  modal.schemaStage("field-add", "add-field");
+  assert.ok(modal.schemaInput("newFieldKind").querySelectorAll("option").some((option) => option.getAttribute("value") === "area"),
+    "root albums can add an area field when that capability is present");
+  modal.close();
 });
 
 test("record field entry survives the host modal's initial focus and preserves Ctrl+J/K", () => {

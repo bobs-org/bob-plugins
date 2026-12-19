@@ -59,13 +59,29 @@ function recordWalkTitleOrder(records) {
 }
 
 function recordWalkGroupingConfig(album) {
-  const walkBy = typeof album?.walk_by === "string" ? album.walk_by.trim() : "";
+  const walkBy = typeof album?.walk_by_effective === "string" && album.walk_by_effective.trim()
+    ? album.walk_by_effective.trim()
+    : (typeof album?.walk_by === "string" ? album.walk_by.trim() : "");
   if (!walkBy) return null;
   const field = (Array.isArray(album?.fields) ? album.fields : [])
     .find((candidate) => candidate && candidate.key === walkBy);
-  if (!field || field.list === true || (field.kind && field.kind !== "choices")
-    || !Array.isArray(field.choices)) {
+  const areaField = field?.kind === "area" && field.list !== true;
+  if (!field || field.list === true || (field.kind && field.kind !== "choices" && !areaField)
+    || (!areaField && !Array.isArray(field.choices))) {
     return { key: walkBy, field, unavailable: true };
+  }
+  if (areaField) {
+    const groups = Array.isArray(album?.walk?.groups) ? album.walk.groups : [];
+    return {
+      key: walkBy,
+      field,
+      area: true,
+      choices: groups.map((group) => ({
+        value: group?.value == null ? null : String(group.value),
+        label: String(group?.label || group?.value || "Needs area"),
+      })),
+      unavailable: false,
+    };
   }
   const choices = field.choices
     .filter((choice) => choice && typeof choice.value === "string")
@@ -113,10 +129,39 @@ function recordWalkGroupProjection(records, album) {
     if (choice) choice.members.push(member);
     else needs.push(member);
   }
-  const groups = choices
-    .filter((choice) => choice.members.length > 0)
-    .map((choice) => ({ value: choice.value, label: choice.label, members: choice.members }));
-  if (needs.length) {
+  let groups;
+  if (config.area === true) {
+    const membersByValue = new Map();
+    const needsArea = [];
+    for (const member of sorted) {
+      const value = recordWalkGroupValue(member, config.key);
+      if (value === null) { needsArea.push(member); continue; }
+      const bucket = membersByValue.get(value) || [];
+      bucket.push(member);
+      membersByValue.set(value, bucket);
+    }
+    groups = [];
+    let includedNeeds = false;
+    for (const choice of config.choices) {
+      const members = choice.value === null ? needsArea : (membersByValue.get(choice.value) || []);
+      if (members.length) {
+        groups.push({ value: choice.value, label: choice.label, members });
+        if (choice.value === null) includedNeeds = true;
+      }
+      if (choice.value !== null) membersByValue.delete(choice.value);
+    }
+    for (const [value, members] of membersByValue) {
+      groups.push({ value, label: value, members });
+    }
+    if (needsArea.length && !includedNeeds) {
+      groups.push({ value: null, label: `⚠️ Needs ${config.key}`, members: needsArea });
+    }
+  } else {
+    groups = choices
+      .filter((choice) => choice.members.length > 0)
+      .map((choice) => ({ value: choice.value, label: choice.label, members: choice.members }));
+  }
+  if (needs.length && config.area !== true) {
     const label = config.key === "status" ? "⚠️ Needs a status" : `⚠️ Needs ${config.key}`;
     groups.push({ value: null, label, members: needs });
   }
@@ -437,9 +482,10 @@ function recordWalkModel(input = {}) {
   const capabilities = Array.isArray(input.report?.capabilities) ? input.report.capabilities : [];
   const grouping = recordWalkGroupProjection([], albumReport);
   const frontmatterHasWalkBy = Object.prototype.hasOwnProperty.call(albumFrontmatter, "walk_by");
+  const effectiveWalkBy = albumReport?.walk_by_effective || albumReport?.walk_by || null;
   const groupingUnavailable = (frontmatterHasWalkBy
       && (!capabilities.includes(RECORD_WALK_GROUP_CAPABILITY) || !albumReport))
-    || (albumReport?.walk_by && (!capabilities.includes(RECORD_WALK_GROUP_CAPABILITY) || grouping.unavailable));
+    || (effectiveWalkBy && (!capabilities.includes(RECORD_WALK_GROUP_CAPABILITY) || grouping.unavailable));
 
   const members = recordWalkFiles(input.vault)
     .filter((file) => {

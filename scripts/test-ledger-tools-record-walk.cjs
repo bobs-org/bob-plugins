@@ -96,6 +96,27 @@ test("record walk shared vectors match title order, labels, and canonical lines"
   }
 });
 
+test("area record walks follow Bob's ordered groups and include Needs area once", () => {
+  const album = {
+    walk_by_effective: "area",
+    fields: [{ key: "area", kind: "area", list: false }],
+    walk: { groups: [
+      { value: "[[zeta]]", label: "Zeta" },
+      { value: "[[alpha]]", label: "Alpha" },
+      { value: null, label: "Needs area" },
+    ] },
+  };
+  const records = [
+    { path: "eat/a.md", stem: "a", title: "A", frontmatter: { area: "[[alpha]]" } },
+    { path: "eat/z.md", stem: "z", title: "Z", frontmatter: { area: "[[zeta]]" } },
+    { path: "eat/m.md", stem: "m", title: "M", frontmatter: { area: "" } },
+  ];
+  const projection = recordWalkGroupProjection(records, album);
+  assert.deepEqual(projection.groups.map((group) => group.label), ["Zeta", "Alpha", "Needs area"]);
+  assert.deepEqual(projection.ordered.map((record) => record.stem), ["z", "a", "m"]);
+  assert.equal(projection.ordered.length, records.length, "each record appears in exactly one area group");
+});
+
 test("record walk recognition matches bob-cli states and damage reasons", () => {
   for (const vector of vectors.recognition) {
     const actual = recordWalkClassify(vector.markdown, vector.album, vector.canonical);

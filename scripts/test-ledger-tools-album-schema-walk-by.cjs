@@ -283,6 +283,24 @@ test("w on the current walk field queues field null", () => {
   modal.close();
 });
 
+test("w cycles a root area between explicit, disabled, and root-default modes", () => {
+  const fields = [...zettelFields(), { key: "area", label: "Area", kind: "area", list: false }];
+  const reportExtras = { capabilities: [CAPABILITY, "album_area_field_v1", "root_albums_v1"] };
+  const cases = [
+    { label: "root default", entry: { walk_by: null, walk_by_effective: "area", walk_by_origin: "root_default" }, expected: "area" },
+    { label: "authored area", entry: { walk_by: "area", walk_by_origin: "authored" }, expected: false },
+    { label: "disabled root default", entry: { walk_by: false, walk_by_origin: "disabled" }, expected: null },
+  ];
+  for (const item of cases) {
+    const { modal, drafts, model } = openCard({ root_album: true, fields, ...item.entry }, { report: reportExtras });
+    assert.equal(model.rootAlbum, true, `${item.label} root fixture is capability-gated`);
+    modal.schemaSelect("field:area");
+    press(modal, "field:area", { key: "w" });
+    assert.deepEqual(drafts.at(-1), [{ op: "walk_by.set", field: item.expected }], item.label);
+    modal.close();
+  }
+});
+
 test("w on a text field or list choices field teaches and does not draft or spawn", () => {
   const { modal, drafts, previews } = openCard();
   const before = previews.length;

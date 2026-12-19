@@ -85,6 +85,13 @@ function albumHeaderPresentField(field, model) {
   // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
   // owns the write path, so neither flag queues an op.
   const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
+  const walkModeText = model?.rootAlbum === true && String(field?.kind || "") === "area"
+    ? (model.walkByDisabled === true
+      ? "Walk by: Flat (disabled)"
+      : (model.walkBy === key
+        ? `Walk by: ${field.label || key}${model.walkByOrigin === "root_default" ? " (root default)" : ""}`
+        : ""))
+    : "";
   const rawChoices = (Array.isArray(field?.choices) ? field.choices : []).map((choice) => ({
     ...choice,
     display: albumHeaderChoiceDisplay(choice),
@@ -113,11 +120,13 @@ function albumHeaderPresentField(field, model) {
   return {
     ...field,
     kindText: albumHeaderKindText(field),
+    rootLocked: model?.rootAlbum === true && String(field?.kind || "") === "area",
     filledText: albumHeaderFilledText(field, model?.records),
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
     walksRecords: Boolean(key) && key === model.walkBy,
     groupsWalk,
+    walkModeText,
     hasNesting,
     choices,
   };

@@ -3,7 +3,10 @@
 // fields set the walk; the current walk field unsets it.
 Object.assign(AlbumSchemaCardModal.prototype, {
   schemaWalkEligible(field) {
-    return Boolean(field) && field.kind === "choices" && field.list !== true;
+    if (!field || field.list === true) return false;
+    if (field.kind === "choices") return true;
+    return field.kind === "area" && this.schemaModel?.rootAlbum === true
+      && this.schemaModel?.areaFieldCapable === true;
   },
 
   schemaToggleWalkSelected(event) {
@@ -21,7 +24,16 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       } catch (_) {}
       return;
     }
-    const next = field.key === this.schemaModel.walkBy ? null : field.key;
+    let next = field.key;
+    if (this.schemaModel?.rootAlbum === true && field.kind === "area") {
+      const origin = String(this.schemaModel.walkByOrigin || "none");
+      if (origin === "root_default") next = field.key;
+      else if (origin === "authored" && this.schemaModel.walkBy === field.key) next = false;
+      else if (origin === "disabled") next = null;
+      else if (this.schemaModel.walkBy === field.key) next = null;
+    } else if (field.key === this.schemaModel.walkBy) {
+      next = null;
+    }
     this.schemaQueueOp({ op: "walk_by.set", field: next }, target.key);
   },
 });

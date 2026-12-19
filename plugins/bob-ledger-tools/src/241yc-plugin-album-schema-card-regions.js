@@ -79,6 +79,39 @@ function albumSchemaCardPaintGhostNode(doc, ghost) {
   return row;
 }
 
+function albumSchemaRuleValueLabel(model, fieldKey, value) {
+  const field = (Array.isArray(model?.fields) ? model.fields : [])
+    .find((candidate) => String(candidate?.key || "") === String(fieldKey || ""));
+  if (!field) return String(value ?? "");
+  const text = String(value ?? "");
+  if (String(field.kind || "") === "area") {
+    const areas = Array.isArray(model?.areaChoices) ? model.areaChoices : [];
+    const area = areas.find((candidate) => String(candidate.value || "") === text);
+    return area?.label || text;
+  }
+  const choice = (Array.isArray(field.choices) ? field.choices : [])
+    .find((candidate) => String(candidate?.value || "") === text);
+  return choice?.label || text;
+}
+
+function albumSchemaChoiceRuleGloss(model, choice) {
+  const rules = choice?.rules && typeof choice.rules === "object" ? choice.rules : {};
+  const set = rules.set && typeof rules.set === "object" ? rules.set : {};
+  const rows = [];
+  for (const [key, value] of Object.entries(set)) {
+    const field = (Array.isArray(model?.fields) ? model.fields : [])
+      .find((candidate) => String(candidate?.key || "") === key);
+    const label = field?.label || key;
+    rows.push(`→ ● ${albumSchemaRuleValueLabel(model, key, value) || label}`);
+  }
+  for (const key of Array.isArray(rules.require) ? rules.require : []) {
+    const field = (Array.isArray(model?.fields) ? model.fields : [])
+      .find((candidate) => String(candidate?.key || "") === String(key || ""));
+    rows.push(`✦ ${field?.label || key}`);
+  }
+  return rows;
+}
+
 function albumSchemaCardInsertGhost(doc, host, scope, ghost) {
   if (!doc || !host || !ghost) return null;
   let target = host;
@@ -137,6 +170,12 @@ function albumSchemaCardPaintChoiceChip(doc, host, field, choice, options) {
   const name = notebookCreateEl(doc, "span", "bob-album-schema-choice-label");
   notebookSetText(name, label);
   chip.appendChild(name);
+  const ruleGloss = albumSchemaChoiceRuleGloss(options?.model, choice);
+  for (const text of ruleGloss) {
+    const gloss = notebookCreateEl(doc, "span", "bob-album-schema-rule-gloss");
+    notebookSetText(gloss, text);
+    chip.appendChild(gloss);
+  }
   if (count != null) {
     chip.appendChild(doc.createTextNode(" "));
     const pill = notebookCreateEl(doc, "span", `bob-album-schema-count-pill${count === 0 ? " is-zero" : ""}`);
@@ -146,7 +185,7 @@ function albumSchemaCardPaintChoiceChip(doc, host, field, choice, options) {
   return chip;
 }
 
-function albumSchemaCardPaintFieldPills(doc, host, field) {
+function albumSchemaCardPaintFieldPills(doc, host, field, options = {}) {
   const pills = notebookCreateEl(doc, "span", "bob-album-schema-pills");
   if (field.required) albumSchemaCardAppendPill(doc, pills, "required", "is-required");
   if (field.kindText) albumSchemaCardAppendPill(doc, pills, field.kindText, "is-kind");
@@ -156,6 +195,13 @@ function albumSchemaCardPaintFieldPills(doc, host, field) {
   // Display-only walk pill beside `groups index`; names the same walk_by key
   // as `walks records`. Neither pill queues an op.
   if (field.groupsWalk) albumSchemaCardAppendPill(doc, pills, "groups walk", "is-walk");
+  if (field.walkModeText) albumSchemaCardAppendPill(doc, pills, field.walkModeText, "is-walk-mode");
+  if (field.rootLocked) albumSchemaCardAppendPill(doc, pills, "🔒 root identity", "is-locked");
+  if (field.kind === "choices" && Array.isArray(field.alwaysSets) && field.alwaysSets.length) {
+    const fields = Array.isArray(options?.model?.fields) ? options.model.fields : [];
+    const labels = field.alwaysSets.map((key) => fields.find((item) => item.key === key)?.label || key);
+    albumSchemaCardAppendPill(doc, pills, `Always sets: ${labels.join(", ")}`, "is-rule");
+  }
   if (pills.children.length) host.appendChild(pills);
   return pills;
 }
@@ -193,7 +239,7 @@ function albumSchemaCardPaintFieldRow(doc, host, field, options) {
   const label = notebookCreateEl(doc, "span", "bob-album-schema-label");
   notebookSetText(label, field.label);
   main.appendChild(label);
-  albumSchemaCardPaintFieldPills(doc, main, field);
+  albumSchemaCardPaintFieldPills(doc, main, field, options);
   row.appendChild(main);
   if (editable && fieldNumber >= 1 && typeof albumSchemaCardPaintFieldKeycap === "function") {
     albumSchemaCardPaintFieldKeycap(doc, row, fieldNumber);
@@ -474,7 +520,7 @@ function albumSchemaCardPaintStageStatus(card, options) {
   const cancel = host.querySelector?.('[data-schema-action="cancel-stage"]');
   if (cancel) cancel.disabled = locked;
   const inputs = host.querySelectorAll?.("[data-schema-input]") || [];
-  for (const input of inputs) input.disabled = locked;
+  if (locked) for (const input of inputs) input.disabled = true;
   const actions = host.querySelectorAll?.("[data-schema-action]") || [];
   for (const action of actions) {
     const name = action.getAttribute?.("data-schema-action") || "";

@@ -162,6 +162,16 @@ function albumHeaderChoiceModel(choice) {
     count: albumHeaderOptionalCount(choice.count),
     parent,
   };
+  if (choice.rules && typeof choice.rules === "object" && !Array.isArray(choice.rules)) {
+    const rules = {};
+    if (choice.rules.set && typeof choice.rules.set === "object" && !Array.isArray(choice.rules.set)) {
+      rules.set = { ...choice.rules.set };
+    }
+    if (Array.isArray(choice.rules.require)) {
+      rules.require = choice.rules.require.filter((key) => typeof key === "string").map(String);
+    }
+    if (Object.keys(rules).length) modeled.rules = rules;
+  }
   if (description) modeled.description = description;
   return modeled;
 }
@@ -181,6 +191,9 @@ function albumHeaderFieldModel(field) {
     suggest: field?.suggest === true,
     numbered: field?.numbered === true,
     numberedAuthored: hasNumbered ? field.numbered === true : null,
+    alwaysSets: Array.isArray(field?.always_sets)
+      ? field.always_sets.filter((key) => typeof key === "string").map(String)
+      : [],
     // Preserve presence independently from the typed value. In particular,
     // false, zero, an empty string, and an empty list are all real defaults.
     defaultPresent: hasDefault,
@@ -260,9 +273,15 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const indexFacets = (Array.isArray(entry.index_facets) ? entry.index_facets : [])
     .map((item) => String(item || "").trim()).filter(Boolean);
   // bob reports the effective walk_by key, or null when unset or invalid.
-  const walkBy = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
   const capabilities = Array.isArray(report?.capabilities) ? report.capabilities : [];
   const walkEditable = capabilities.includes("record_walk_groups_v1");
+  const choiceRulesCapable = capabilities.includes("album_choice_rules_v1");
+  const areaFieldCapable = capabilities.includes("album_area_field_v1");
+  const rootAlbumsCapable = capabilities.includes("root_albums_v1");
+  const walkByRaw = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
+  const walkByEffective = typeof entry.walk_by_effective === "string" && entry.walk_by_effective.trim()
+    ? entry.walk_by_effective.trim() : null;
+  const walkBy = walkByEffective || walkByRaw;
   const descriptionsCapable = capabilities.includes("album_choice_descriptions_v1");
   const fieldDescriptionsCapable = capabilities.includes("album_field_descriptions_v1");
   const subtracksCapable = capabilities.includes("album_subtracks_v1");
@@ -287,6 +306,14 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     indexFacets,
     groupingClause: albumHeaderGroupingClause(entry, fields),
     walkBy,
+    walkByRaw,
+    walkByEffective,
+    walkByOrigin: String(entry.walk_by_origin || (walkByRaw ? "authored" : "none")),
+    walkByDisabled: entry.walk_by === false || entry.walk_by_origin === "disabled",
+    rootAlbum: rootAlbumsCapable && entry.root_album === true,
+    choiceRulesCapable,
+    areaFieldCapable,
+    rootAlbumsCapable,
     walkByLabel: walkBy ? albumHeaderFieldLabel(fields, walkBy) : "",
     walkEditable,
     descriptionsCapable,
@@ -417,6 +444,14 @@ function albumHeaderSignature(model, extra = {}) {
     datedNotes: model.datedNotes,
     groupingClause: model.groupingClause,
     walkBy: model.walkBy || null,
+    walkByRaw: model.walkByRaw || null,
+    walkByEffective: model.walkByEffective || null,
+    walkByOrigin: model.walkByOrigin || "none",
+    walkByDisabled: model.walkByDisabled === true,
+    rootAlbum: model.rootAlbum === true,
+    choiceRulesCapable: model.choiceRulesCapable === true,
+    areaFieldCapable: model.areaFieldCapable === true,
+    rootAlbumsCapable: model.rootAlbumsCapable === true,
     walkByLabel: model.walkByLabel || "",
     walkEditable: model.walkEditable === true,
     descriptionsCapable: model.descriptionsCapable === true,

@@ -141,11 +141,11 @@ function recordCardPaintHeader(card, sheetModel, options, doc) {
 
 function recordCardPaintRow(doc, target, selectedKey, options) {
   const editing = Boolean(options && options.stage && options.stage.field === target.key && options.stage.kind !== "choices");
-  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}${target.walkBy ? " is-walk-field" : ""}`);
+  const row = recordCardEl(doc, "button", `bob-record-card-row${target.ghost ? " is-ghost" : ""}${editing ? " is-editing" : ""}${target.walkBy ? " is-walk-field" : ""}${target.ruleBy ? " is-rule-locked" : ""}`);
   row.setAttribute("type", "button");
   row.setAttribute("role", "option");
   row.setAttribute("data-target-key", target.key);
-  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}`);
+  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}${target.ruleBy ? `, set by ${target.ruleBy.label}` : ""}`);
   if (target.key === selectedKey) {
     row.setAttribute("class", `${row.getAttribute("class") || ""} is-selected`.trim());
     row.setAttribute("aria-selected", "true");
@@ -172,6 +172,11 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
     if (tag) label.appendChild(tag);
   }
   row.appendChild(label);
+  if (target.ruleBy) {
+    const lock = recordCardEl(doc, "span", "bob-record-card-rule-lock");
+    recordCardText(lock, `from ${target.ruleBy.label}`);
+    row.appendChild(lock);
+  }
   const value = recordCardEl(doc, "span", "bob-record-card-value");
   recordCardPaintValue(value, doc, target, options);
   row.appendChild(value);
@@ -264,7 +269,7 @@ function recordCardPaintChoices(host, choices, options, doc) {
   filter.setAttribute("type", "text");
   filter.setAttribute("data-record-input", "choice-filter");
   filter.setAttribute("aria-label", "Filter choices");
-  filter.setAttribute("placeholder", "Filter choices");
+  filter.setAttribute("placeholder", options?.choiceFilterLabel || "Filter choices");
   filter.value = (options && options.filter) || "";
   const filterRow = recordCardEl(doc, "div", "bob-record-card-choice-filter-row");
   filterRow.appendChild(filter);
@@ -282,9 +287,15 @@ function recordCardPaintChoices(host, choices, options, doc) {
     if (rule) host.appendChild(rule);
     try { filter.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
   }
+  if (options?.stageNote) {
+    const note = recordCardEl(doc, "p", "bob-record-card-stage-note");
+    note.setAttribute("role", "status");
+    recordCardText(note, options.stageNote);
+    host.appendChild(note);
+  }
   const list = recordCardEl(doc, "div", "bob-record-card-choice-list");
   list.setAttribute("role", "listbox");
-  list.setAttribute("aria-label", "Choices");
+  list.setAttribute("aria-label", options?.choiceListLabel || "Choices");
   if (ruleText) {
     try { list.setAttribute("aria-describedby", "bob-record-card-field-rule"); } catch (_) {}
   }
@@ -341,6 +352,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
       }
       row.appendChild(badge);
     }
+    if (choice.hue) {
+      const dot = recordCardEl(doc, "span", `bob-record-card-choice-hue is-${String(choice.hue).replace(/[^a-z0-9_-]/gi, "")}`);
+      dot.setAttribute("aria-label", `${choice.hue} area`);
+      row.appendChild(dot);
+    }
     const main = recordCardEl(doc, "span", "bob-record-card-choice-main");
     if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
       const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
@@ -357,6 +373,11 @@ function recordCardPaintChoices(host, choices, options, doc) {
       main.appendChild(desc);
     }
     row.appendChild(main);
+    if (Array.isArray(choice.ruleGloss) && choice.ruleGloss.length) {
+      const gloss = recordCardEl(doc, "span", "bob-record-card-rule-gloss");
+      recordCardText(gloss, choice.ruleGloss.join(" · "));
+      row.appendChild(gloss);
+    }
     if (Number.isInteger(choice.count)) {
       const count = recordCardEl(doc, "span", "bob-record-card-choice-count");
       recordCardText(count, String(choice.count));

@@ -212,7 +212,7 @@ function recordCardChoiceList(field, reportField) {
       ? modeled.parent
       : (choice && choice.parent != null ? choice.parent : null);
     const description = recordCardChoiceDescription(choice, modeled);
-    return { value, label, count, parent, description };
+    return { value, label, count, parent, description, rules: modeled?.rules || choice?.rules || null };
   }).filter((choice) => choice.value);
   const list = field && field.list === true;
   const outline = typeof albumChoiceOutline === "function"

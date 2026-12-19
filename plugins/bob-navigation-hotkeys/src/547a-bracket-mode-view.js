@@ -32,7 +32,7 @@ function buildBracketModeView(type, attention = {}) {
   const family = BRACKET_MODE_FAMILIES.find((item) => item.type === normalized) || null;
   const emptyNotice = typeof BRACKET_REPEAT_EMPTY_NOTICE === "string"
     ? BRACKET_REPEAT_EMPTY_NOTICE
-    : "Nothing to repeat yet — press ]s, ]w, ]n, or ]b first";
+    : "Nothing to repeat yet — press ]s, ]t, ]w, ]n, or ]b first";
   const BRACKET_MODE_ATTENTION_DEFAULT_LABELS = Object.freeze({
     s: "Review rows are due",
     w: "Lanes are over limit",

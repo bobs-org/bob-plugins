@@ -253,10 +253,10 @@ function commandById(commands, id) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("family table is frozen and ordered s, w, n, b", () => {
+test("family table is frozen and ordered s, t, w, n, b", () => {
   assert.deepEqual(
     BRACKET_MODE_FAMILIES.map((family) => family.type),
-    ["s", "w", "n", "b"],
+    ["s", "t", "w", "n", "b"],
   );
   assert.ok(Object.isFrozen(BRACKET_MODE_FAMILIES));
   for (const family of BRACKET_MODE_FAMILIES) {
@@ -266,12 +266,13 @@ test("family table is frozen and ordered s, w, n, b", () => {
   assert.ok(Object.isFrozen(BRACKET_MODE_FLASH_MS));
 });
 
-test("view model covers s, w, n, b, null, and garbage", () => {
+test("view model covers s, t, w, n, b, null, and garbage", () => {
   const expectations = [
     ["s", 0, "review walk", "]] / [[ repeat the review walk (]s / [s)", "]} / [{ jump to the next / previous review group (]S / [S)", "Review walk (]s / [s)"],
-    ["w", 1, "lane walk", "]] / [[ repeat the lane walk (]w / [w)", "]} / [{ jump to the next / previous lane (]W / [W)", "Lane walk (]w / [w)"],
-    ["n", 2, "links", "]] / [[ open the next / previous link (]n / [n)", "]} / [{ jump to the next / previous link group (]N / [N)", "Links (]n / [n)"],
-    ["b", 3, "bank walk", "]] / [[ repeat the bank walk (]b / [b)", "]} / [{ jump to the next / previous bank day (]B / [B)", "Bank walk (]b / [b)"],
+    ["t", 1, "today walk", "]] / [[ repeat the today walk (]t / [t)", "]} / [{ jump to the first task of the next / previous open Pomodoro (]T / [T)", "Today walk (]t / [t)"],
+    ["w", 2, "lane walk", "]] / [[ repeat the lane walk (]w / [w)", "]} / [{ jump to the next / previous lane (]W / [W)", "Lane walk (]w / [w)"],
+    ["n", 3, "links", "]] / [[ open the next / previous link (]n / [n)", "]} / [{ jump to the next / previous link group (]N / [N)", "Links (]n / [n)"],
+    ["b", 4, "bank walk", "]] / [[ repeat the bank walk (]b / [b)", "]} / [{ jump to the next / previous bank day (]B / [B)", "Bank walk (]b / [b)"],
   ];
   for (const [type, index, name, firstLine, secondLine, segmentAria] of expectations) {
     const view = buildBracketModeView(type);
@@ -282,7 +283,7 @@ test("view model covers s, w, n, b, null, and garbage", () => {
     const lines = view.tooltip.split("\n");
     assert.equal(lines[1], secondLine, `${type} second line`);
     assert.ok(
-      view.tooltip.includes("s review \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to switch"),
+      view.tooltip.includes("s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to switch"),
       `${type} hint line`,
     );
     assert.ok(Object.isFrozen(view));
@@ -300,7 +301,7 @@ test("view model covers s, w, n, b, null, and garbage", () => {
     assert.equal(view.ariaLabel, "Bracket repeat mode: not set");
     assert.ok(view.tooltip.startsWith(BRACKET_REPEAT_EMPTY_NOTICE), `none first line for ${String(input)}`);
     assert.ok(
-      view.tooltip.includes("s review \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to choose"),
+      view.tooltip.includes("s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to choose"),
       "none second line",
     );
     assert.ok(view.segments.every((segment) => segment.active === false));
@@ -310,7 +311,7 @@ test("view model covers s, w, n, b, null, and garbage", () => {
   assert.equal(normalizeBracketRepeatType("b"), "b");
 });
 
-test("desktop mount creates exactly one item with four letters and none on cold device", () => {
+test("desktop mount creates exactly one item with five letters and none on cold device", () => {
   const { plugin, statusBars } = createMountedPlugin();
   assert.equal(statusBars.length, 1);
   const el = plugin.bracketModeEl;
@@ -322,10 +323,10 @@ test("desktop mount creates exactly one item with four letters and none on cold 
   assert.equal(el.getAttribute("aria-label"), "Bracket repeat mode: not set");
   const parts = plugin.bracketModeParts;
   assert.ok(parts);
-  assert.equal(parts.segments.length, 4);
+  assert.equal(parts.segments.length, 5);
   assert.deepEqual(
     parts.segments.map((node) => node.getAttribute("data-bracket-type")),
-    ["s", "w", "n", "b"],
+    ["s", "t", "w", "n", "b"],
   );
   assert.ok(parts.back);
   assert.ok(parts.forward);
@@ -378,7 +379,7 @@ test("startup restores the stored mode with no key press; invalid stays none", (
   const { plugin } = createMountedPlugin({ storage: stored });
   assert.equal(plugin.bracketRepeatType, "w");
   assert.equal(plugin.bracketModeEl.getAttribute("data-bracket-mode"), "w");
-  assert.equal(plugin.bracketModeEl.style._props["--bob-bracket-index"], "1");
+  assert.equal(plugin.bracketModeEl.style._props["--bob-bracket-index"], "2");
 
   const bad = new Map([[BRACKET_REPEAT_STORAGE_KEY, "garbage"]]);
   const { plugin: cold } = createMountedPlugin({ storage: bad });
@@ -791,12 +792,12 @@ test("attention ink styles carry no motion and forced-colors uses HighlightText"
   assert.ok(forced.includes("HighlightText"));
 });
 
-test("walkMode v7 accepts w, still refuses n, and reports the version", () => {
+test("walkMode v8 accepts t and w, still refuses n, and reports the version", () => {
   const { createWalkModeApi } = helpers;
   assert.equal(typeof createWalkModeApi, "function");
   const plugin = { bracketModeAttention: null, refreshBracketModeIndicator: () => {} };
   const api = createWalkModeApi(plugin);
-  assert.equal(api.version, 7);
+  assert.equal(api.version, 8);
   assert.deepEqual(api.setAttention("w", { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" }), { ok: true });
   assert.deepEqual(plugin.bracketModeAttention.w, { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" });
   assert.deepEqual(api.setAttention("w", null), { ok: true });

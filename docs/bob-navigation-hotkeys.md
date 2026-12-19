@@ -85,10 +85,10 @@ description: "Navigate and edit Bob notes with keyboard commands."
 | Refresh task freshness (confirm it still looks right) | `refresh-task-freshness` | Alt+F |
 | Refresh task freshness and jump to the next due task | `refresh-task-freshness-and-advance` | Ctrl+Alt+F |
 | Rename current file | `rename-current-file` | — |
-| Repeat last bracket walk backward ([s, [w, [n, or [b) | `repeat-prev-bracket-walk` | — |
-| Repeat last bracket walk backward, uppercase ([S, [W, [N, or [B) | `repeat-prev-uppercase-bracket-walk` | — |
-| Repeat last bracket walk forward (]s, ]w, ]n, or ]b) | `repeat-next-bracket-walk` | — |
-| Repeat last bracket walk forward, uppercase (]S, ]W, ]N, or ]B) | `repeat-next-uppercase-bracket-walk` | — |
+| Repeat last bracket walk backward ([s, [t, [w, [n, or [b) | `repeat-prev-bracket-walk` | — |
+| Repeat last bracket walk backward, uppercase ([S, [T, [W, [N, or [B) | `repeat-prev-uppercase-bracket-walk` | — |
+| Repeat last bracket walk forward (]s, ]t, ]w, ]n, or ]b) | `repeat-next-bracket-walk` | — |
+| Repeat last bracket walk forward, uppercase (]S, ]T, ]W, ]N, or ]B) | `repeat-next-uppercase-bracket-walk` | — |
 | Run command chip, or open in Highlights (reading task, highlight page, Gmail thread, or link in new tab) | `open-reference-pdf-in-highlights` | — |
 | Show section map | `show-section-map` | — |
 | Show window keys | `window-keys` | — |
@@ -102,6 +102,10 @@ description: "Navigate and edit Bob notes with keyboard commands."
 | Task card: Links to (task relation) | `task-card-links` | Ctrl+Shift+L |
 | Task card: Roll by recommendation | `roll-by-recommendation` | Alt+P |
 | Task types | `open-pomodoro-themes-manager` | — |
+| Today walk: Jump to first task of next open Pomodoro | `jump-to-next-today-pomodoro` | — |
+| Today walk: Jump to first task of previous open Pomodoro | `jump-to-prev-today-pomodoro` | — |
+| Today walk: Jump to next task on today's plan | `jump-to-next-today-task` | — |
+| Today walk: Jump to previous task on today's plan | `jump-to-prev-today-task` | — |
 | Toggle Highlights hints | `toggle-highlights-hints` | — |
 | Toggle current tab pin | `toggle-current-tab-pin` | — |
 | View image or video on cursor line | `zoom-image-on-line` | — |

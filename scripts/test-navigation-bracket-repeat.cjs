@@ -97,8 +97,8 @@ function command(commands, id) {
   return found;
 }
 
-test("pure helpers accept s, w, n, and b and return frozen direction plans", () => {
-  for (const type of ["s", "w", "n", "b"]) {
+test("pure helpers accept s, t, w, n, and b and return frozen direction plans", () => {
+  for (const type of ["s", "t", "w", "n", "b"]) {
     assert.equal(normalizeBracketRepeatType(type), type);
   }
   for (const value of ["S", "W", "", "x", null, 1, undefined]) {
@@ -108,6 +108,8 @@ test("pure helpers accept s, w, n, and b and return frozen direction plans", () 
   const rows = [
     ["s", 1, "jumpToDueTask", [1]],
     ["s", -1, "jumpToDueTask", [-1]],
+    ["t", 1, "jumpToTodayTask", [1]],
+    ["t", -1, "jumpToTodayTask", [-1]],
     ["w", 1, "jumpToLaneTask", [1]],
     ["w", -1, "jumpToLaneTask", [-1]],
     ["n", 1, "openLabeledBodyLink", ["next", { viaRepeat: true }]],
@@ -149,8 +151,8 @@ test("registration adds repeat commands and keeps all bracket family commands", 
 
   const next = command(commands, "repeat-next-bracket-walk");
   const prev = command(commands, "repeat-prev-bracket-walk");
-  assert.equal(next.name, "Repeat last bracket walk forward (]s, ]w, ]n, or ]b)");
-  assert.equal(prev.name, "Repeat last bracket walk backward ([s, [w, [n, or [b)");
+  assert.equal(next.name, "Repeat last bracket walk forward (]s, ]t, ]w, ]n, or ]b)");
+  assert.equal(prev.name, "Repeat last bracket walk backward ([s, [t, [w, [n, or [b)");
   assert.equal(Object.hasOwn(next, "hotkeys"), false);
   assert.equal(Object.hasOwn(prev, "hotkeys"), false);
 });
@@ -171,6 +173,10 @@ test("each family callback records its family and preserves its original argumen
     ["jump-to-prev-lane-task", "w", "jumpToLaneTask", [-1]],
     ["jump-to-next-lane", "w", "jumpToLaneTask", [1, { laneJump: true }]],
     ["jump-to-prev-lane", "w", "jumpToLaneTask", [-1, { laneJump: true }]],
+    ["jump-to-next-today-task", "t", "jumpToTodayTask", [1]],
+    ["jump-to-prev-today-task", "t", "jumpToTodayTask", [-1]],
+    ["jump-to-next-today-pomodoro", "t", "jumpToTodayTask", [1, { groupJump: true }]],
+    ["jump-to-prev-today-pomodoro", "t", "jumpToTodayTask", [-1, { groupJump: true }]],
     ["jump-to-next-bank-row", "b", "jumpToBankRow", [1]],
     ["jump-to-prev-bank-row", "b", "jumpToBankRow", [-1]],
     ["jump-to-next-bank-day", "b", "jumpToBankRow", [1, { dayJump: true }]],
@@ -190,6 +196,7 @@ test("each family callback records its family and preserves its original argumen
     [BRACKET_REPEAT_STORAGE_KEY, "n"],
     [BRACKET_REPEAT_STORAGE_KEY, "s"],
     [BRACKET_REPEAT_STORAGE_KEY, "w"],
+    [BRACKET_REPEAT_STORAGE_KEY, "t"],
     [BRACKET_REPEAT_STORAGE_KEY, "b"],
   ]);
 });
@@ -197,6 +204,7 @@ test("each family callback records its family and preserves its original argumen
 test("repeat delegates every type in both directions with key-owned direction", () => {
   for (const [type, rows] of [
     ["s", [[1, "jumpToDueTask", [1]], [-1, "jumpToDueTask", [-1]]]],
+    ["t", [[1, "jumpToTodayTask", [1]], [-1, "jumpToTodayTask", [-1]]]],
     ["w", [[1, "jumpToLaneTask", [1]], [-1, "jumpToLaneTask", [-1]]]],
     ["n", [[1, "openLabeledBodyLink", ["next", { viaRepeat: true }]], [-1, "openLabeledBodyLink", ["prev", { viaRepeat: true }]]]],
     ["b", [[1, "jumpToBankRow", [1]], [-1, "jumpToBankRow", [-1]]]],
@@ -400,6 +408,8 @@ test("uppercase planner returns group, lane, bank, and guarded link jumps", () =
   const rows = [
     ["s", 1, "jumpToDueTask", [1, { groupJump: true }]],
     ["s", -1, "jumpToDueTask", [-1, { groupJump: true }]],
+    ["t", 1, "jumpToTodayTask", [1, { groupJump: true }]],
+    ["t", -1, "jumpToTodayTask", [-1, { groupJump: true }]],
     ["w", 1, "jumpToLaneTask", [1, { laneJump: true }]],
     ["w", -1, "jumpToLaneTask", [-1, { laneJump: true }]],
     ["b", 1, "jumpToBankRow", [1, { dayJump: true }]],
@@ -420,20 +430,22 @@ test("registration adds uppercase repeat commands with no hotkeys", () => {
   const { commands } = createLoadedPlugin();
   const next = command(commands, "repeat-next-uppercase-bracket-walk");
   const prev = command(commands, "repeat-prev-uppercase-bracket-walk");
-  assert.equal(next.name, "Repeat last bracket walk forward, uppercase (]S, ]W, ]N, or ]B)");
-  assert.equal(prev.name, "Repeat last bracket walk backward, uppercase ([S, [W, [N, or [B)");
+  assert.equal(next.name, "Repeat last bracket walk forward, uppercase (]S, ]T, ]W, ]N, or ]B)");
+  assert.equal(prev.name, "Repeat last bracket walk backward, uppercase ([S, [T, [W, [N, or [B)");
   assert.equal(Object.hasOwn(next, "hotkeys"), false);
   assert.equal(Object.hasOwn(prev, "hotkeys"), false);
   const legacyNext = command(commands, "repeat-next-bracket-walk");
   const legacyPrev = command(commands, "repeat-prev-bracket-walk");
-  assert.equal(legacyNext.name, "Repeat last bracket walk forward (]s, ]w, ]n, or ]b)");
-  assert.equal(legacyPrev.name, "Repeat last bracket walk backward ([s, [w, [n, or [b)");
+  assert.equal(legacyNext.name, "Repeat last bracket walk forward (]s, ]t, ]w, ]n, or ]b)");
+  assert.equal(legacyPrev.name, "Repeat last bracket walk backward ([s, [t, [w, [n, or [b)");
 });
 
 test("uppercase repeat delegates with fresh unfrozen options objects", () => {
   const rows = [
     ["s", 1, "jumpToDueTask", [1, { groupJump: true }]],
     ["s", -1, "jumpToDueTask", [-1, { groupJump: true }]],
+    ["t", 1, "jumpToTodayTask", [1, { groupJump: true }]],
+    ["t", -1, "jumpToTodayTask", [-1, { groupJump: true }]],
     ["w", 1, "jumpToLaneTask", [1, { laneJump: true }]],
     ["w", -1, "jumpToLaneTask", [-1, { laneJump: true }]],
   ];
@@ -624,11 +636,11 @@ function createDoorbellPlugin({ storage = new Map(), trigger = null } = {}) {
   return { plugin, commands, storage, events };
 }
 
-test("walkMode api is versioned and the top-level api version is unchanged", () => {
+test("walkMode v8 api is versioned and the top-level api version is unchanged", () => {
   const { plugin } = createDoorbellPlugin();
   assert.equal(plugin.api.version, 3);
   assert.ok(plugin.api.walkMode);
-  assert.equal(plugin.api.walkMode.version, 7);
+  assert.equal(plugin.api.walkMode.version, 8);
   assert.equal(
     WALK_MODE_DOORBELL_EVENT,
     "bob-navigation-hotkeys:walk-mode",
@@ -735,9 +747,9 @@ test("a throwing workspace trigger never breaks recording or selection", () => {
   assert.equal(plugin.api.walkMode.current(), "w");
 });
 
-test("walkMode v7 degrades with a null plugin", () => {
+test("walkMode v8 degrades with a null plugin", () => {
   const api = createWalkModeApi(null);
-  assert.equal(api.version, 7);
+  assert.equal(api.version, 8);
   assert.ok(Object.isFrozen(api));
   assert.equal(api.current(), null);
   assert.deepEqual(api.select("s"), { ok: false, reason: "unavailable" });

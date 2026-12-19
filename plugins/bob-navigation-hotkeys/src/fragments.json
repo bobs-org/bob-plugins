@@ -243,6 +243,9 @@
   "542-lane-walk-model.js",
   "543-lane-walk-notice.js",
   "544-plugin-lane-walk.js",
+  "544a-today-walk-model.js",
+  "544b-today-walk-notice.js",
+  "544c-plugin-today-walk.js",
   "540-plugin-decay-picker-and-cancel.js",
   "540a-plugin-skip-stop.js",
   "548-decay-card-writers.js",
@@ -406,5 +409,6 @@
   "758-task-card-chain-exports.js",
   "759-task-card-repeat-exports.js",
   "760-task-card-delegate-exports.js",
-  "761-task-card-theme-expansion-exports.js"
+  "761-task-card-theme-expansion-exports.js",
+  "762-today-walk-exports.js"
 ]

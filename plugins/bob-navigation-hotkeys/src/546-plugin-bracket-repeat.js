@@ -1,18 +1,23 @@
 // `]]` / `[[` repeat the last bracket-walk family command used in this vault.
 // `]}` / `[{` repeat that family's uppercase jump (`]S` / `[S` review groups,
-// `]W` / `[W` lanes, `]N` / `[N` link groups, `]B` / `[B` bank days).
+// `]T` / `[T` today Pomodoros, `]W` / `[W` lanes, `]N` / `[N` link groups,
+// `]B` / `[B` bank days).
 const BRACKET_REPEAT_STORAGE_KEY = "bob-navigation-hotkeys-bracket-repeat";
 const BRACKET_REPEAT_EMPTY_NOTICE =
-  "Nothing to repeat yet — press ]s, ]w, ]n, or ]b first";
+  "Nothing to repeat yet — press ]s, ]t, ]w, ]n, or ]b first";
 
 function normalizeBracketRepeatType(value) {
-  return value === "s" || value === "w" || value === "n" || value === "b" ? value : null;
+  return value === "s" || value === "t" || value === "w" || value === "n" || value === "b" ? value : null;
 }
 
 const BRACKET_REPEAT_PLANS = Object.freeze({
   s: Object.freeze({
     forward: Object.freeze({ method: "jumpToDueTask", args: Object.freeze([1]) }),
     backward: Object.freeze({ method: "jumpToDueTask", args: Object.freeze([-1]) }),
+  }),
+  t: Object.freeze({
+    forward: Object.freeze({ method: "jumpToTodayTask", args: Object.freeze([1]) }),
+    backward: Object.freeze({ method: "jumpToTodayTask", args: Object.freeze([-1]) }),
   }),
   w: Object.freeze({
     forward: Object.freeze({ method: "jumpToLaneTask", args: Object.freeze([1]) }),
@@ -36,6 +41,16 @@ const BRACKET_REPEAT_UPPERCASE_PLANS = Object.freeze({
     }),
     backward: Object.freeze({
       method: "jumpToDueTask",
+      args: Object.freeze([-1, Object.freeze({ groupJump: true })]),
+    }),
+  }),
+  t: Object.freeze({
+    forward: Object.freeze({
+      method: "jumpToTodayTask",
+      args: Object.freeze([1, Object.freeze({ groupJump: true })]),
+    }),
+    backward: Object.freeze({
+      method: "jumpToTodayTask",
       args: Object.freeze([-1, Object.freeze({ groupJump: true })]),
     }),
   }),

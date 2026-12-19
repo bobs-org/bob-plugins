@@ -1,11 +1,11 @@
-// Additive nav `api.walkMode` v7: the persisted bracket-walk family plus a
-// workspace doorbell. `current()` returns the persisted family ("s", "w",
-// "n", or null for unset) via `readBracketRepeatType()`; invalid stored
-// values normalize to null and it never throws. `select(type)` behaves
-// exactly like a selector letter click: it refuses anything but s/w/n/b with
-// `{ok: false, reason: "invalid-type"}`, otherwise records via
-// `rememberBracketRepeatType` (refreshing the indicator, never walking) and
-// never throws. `links({path, content})` v2 previews the first prev/next
+// Additive nav `api.walkMode` v8: the persisted bracket-walk family plus a
+// workspace doorbell. `current()` returns the persisted family ("s", "t",
+// "w", "n", "b", or null for unset) via `readBracketRepeatType()`; invalid
+// stored values normalize to null and it never throws. `select(type)`
+// behaves exactly like a selector letter click: it refuses anything but
+// s/t/w/n/b with `{ok: false, reason: "invalid-type"}`, otherwise records
+// via `rememberBracketRepeatType` (refreshing the indicator, never walking)
+// and never throws. `links({path, content})` v2 previews the first prev/next
 // body links with the exact matcher behind `[n`/`]n`; it is read-only and
 // reports resolved or creation-eligible paths without opening or creating.
 // v3 adds display-only review attention for the selector's `s` letter. v4
@@ -14,6 +14,8 @@
 // attention as letter ink instead of hiding it; ledger keeps pushing attention
 // for the selected family.
 // v7 adds group stops and the provider fallback through resolveNavLinks.
+// v8 adds the attention-free `t` today-walk family; `setAttention` still
+// refuses `t` because Today never carries an attention dot.
 // Ledger feature-detects each member version.
 // The doorbell fires from `rememberBracketRepeatType` only on an actual
 // change and once at plugin setup after the stored value is first read. It
@@ -35,7 +37,7 @@ function fireWalkModeDoorbell(plugin) {
 
 function createWalkModeApi(plugin) {
   return Object.freeze({
-    version: 7,
+    version: 8,
     current() {
       try {
         if (!plugin || typeof plugin.readBracketRepeatType !== "function") {

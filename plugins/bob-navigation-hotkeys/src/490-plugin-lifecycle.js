@@ -199,25 +199,25 @@ class BobNavigationHotkeysPlugin extends Plugin {
 
     this.addCommand({
       id: "repeat-next-bracket-walk",
-      name: "Repeat last bracket walk forward (]s, ]w, ]n, or ]b)",
+      name: "Repeat last bracket walk forward (]s, ]t, ]w, ]n, or ]b)",
       callback: () => this.repeatBracketWalk(1),
     });
 
     this.addCommand({
       id: "repeat-prev-bracket-walk",
-      name: "Repeat last bracket walk backward ([s, [w, [n, or [b)",
+      name: "Repeat last bracket walk backward ([s, [t, [w, [n, or [b)",
       callback: () => this.repeatBracketWalk(-1),
     });
 
     this.addCommand({
       id: "repeat-next-uppercase-bracket-walk",
-      name: "Repeat last bracket walk forward, uppercase (]S, ]W, ]N, or ]B)",
+      name: "Repeat last bracket walk forward, uppercase (]S, ]T, ]W, ]N, or ]B)",
       callback: () => this.repeatBracketWalk(1, { uppercase: true }),
     });
 
     this.addCommand({
       id: "repeat-prev-uppercase-bracket-walk",
-      name: "Repeat last bracket walk backward, uppercase ([S, [W, [N, or [B)",
+      name: "Repeat last bracket walk backward, uppercase ([S, [T, [W, [N, or [B)",
       callback: () => this.repeatBracketWalk(-1, { uppercase: true }),
     });
 
@@ -358,6 +358,44 @@ class BobNavigationHotkeysPlugin extends Plugin {
       callback: () => {
         this.rememberBracketRepeatType("w");
         return this.jumpToLaneTask(-1, { laneJump: true });
+      },
+    });
+
+    // No default hotkeys (matching `w`, `n`, `b`): the vault vimrc maps
+    // `]t` / `[t` and `]T` / `[T` to these four commands.
+    this.addCommand({
+      id: "jump-to-next-today-task",
+      name: "Today walk: Jump to next task on today's plan",
+      callback: () => {
+        this.rememberBracketRepeatType("t");
+        return this.jumpToTodayTask(1);
+      },
+    });
+
+    this.addCommand({
+      id: "jump-to-prev-today-task",
+      name: "Today walk: Jump to previous task on today's plan",
+      callback: () => {
+        this.rememberBracketRepeatType("t");
+        return this.jumpToTodayTask(-1);
+      },
+    });
+
+    this.addCommand({
+      id: "jump-to-next-today-pomodoro",
+      name: "Today walk: Jump to first task of next open Pomodoro",
+      callback: () => {
+        this.rememberBracketRepeatType("t");
+        return this.jumpToTodayTask(1, { groupJump: true });
+      },
+    });
+
+    this.addCommand({
+      id: "jump-to-prev-today-pomodoro",
+      name: "Today walk: Jump to first task of previous open Pomodoro",
+      callback: () => {
+        this.rememberBracketRepeatType("t");
+        return this.jumpToTodayTask(-1, { groupJump: true });
       },
     });
 
@@ -689,6 +727,9 @@ class BobNavigationHotkeysPlugin extends Plugin {
     this.laneWalkAnchor = null;
     this.laneWalkChain = Promise.resolve();
     this.laneWalkNotice = null;
+    this.todayWalkAnchor = null;
+    this.todayWalkChain = Promise.resolve();
+    this.todayWalkNotice = null;
     // Review-walk auto-advance (`docs/freshness.md` §6): the landing epoch
     // and gesture sequence make stale callbacks refuse, and the lock
     // swallows double presses while an answer is in flight or settling.
@@ -876,6 +917,16 @@ class BobNavigationHotkeysPlugin extends Plugin {
     this.laneWalkAnchor = null;
     this.laneWalkChain = Promise.resolve();
     this.laneWalkNotice = null;
+    try {
+      if (this.todayWalkNotice && typeof this.todayWalkNotice.hide === "function") {
+        this.todayWalkNotice.hide();
+      }
+      this.todayWalkNotice = null;
+    } catch (_error) {
+      // A lingering walk notice never blocks plugin unload.
+    }
+    this.todayWalkAnchor = null;
+    this.todayWalkChain = Promise.resolve();
     try {
       if (typeof this.teardownWindowPrefix === "function") this.teardownWindowPrefix();
     } catch (_error) {

@@ -5465,6 +5465,141 @@ button.bob-bracket-mode-seg[data-attention-tier="waiting"] {
   font-size: var(--font-ui-smaller);
 }
 
+/* --- Today walk toast (]t / [t, ]T / [T) --- */
+.bob-nh-notice.bob-nh-today-walk {
+  --bob-nh-level-color: var(--text-muted);
+  border-left: 3px solid var(--interactive-accent);
+}
+.bob-nh-notice.bob-nh-today-walk.is-running {
+  --bob-nh-level-color: var(--text-normal);
+}
+.bob-nh-notice.bob-nh-today-walk.is-queued {
+  --bob-nh-level-color: var(--text-muted);
+}
+.bob-nh-notice.bob-nh-today-walk.is-clear {
+  --bob-nh-level-color: var(--color-green, #3f8f5f);
+}
+.bob-nh-today-walk-badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-normal);
+  font-size: 11px;
+  font-weight: 800;
+  flex: 0 0 auto;
+}
+.bob-nh-today-walk-swatches {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.bob-nh-today-walk-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background-color: var(--text-muted);
+  flex: 0 0 auto;
+}
+.bob-nh-today-walk-group {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.bob-nh-today-walk-rail {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow: hidden;
+  min-height: 8px;
+}
+.bob-nh-today-walk-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: currentColor;
+  opacity: 0.3;
+}
+.bob-nh-today-walk-dot.is-current {
+  width: 8px;
+  height: 8px;
+  opacity: 1;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 30%, transparent);
+}
+.bob-nh-today-walk-gap {
+  flex: 0 0 auto;
+  width: 6px;
+}
+.bob-nh-today-walk-bar {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  gap: 2px;
+  overflow: hidden;
+  background-color: transparent;
+}
+.bob-nh-today-walk-bar-seg {
+  position: relative;
+  min-width: 6px;
+  border-radius: 4px;
+  flex-basis: 0;
+  flex-shrink: 1;
+  background-color: color-mix(in srgb, currentColor 35%, transparent);
+  color: var(--text-muted);
+}
+.bob-nh-today-walk-bar-seg.is-current-group {
+  color: var(--text-normal);
+  background-color: color-mix(in srgb, currentColor 70%, transparent);
+}
+.bob-nh-today-walk-caret {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background-color: var(--text-normal);
+}
+.bob-nh-today-walk-title {
+  color: var(--text-normal);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bob-nh-today-walk-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.bob-nh-today-walk-key {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  background-color: var(--background-secondary);
+  font-size: var(--font-ui-smaller);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bob-nh-notice.bob-nh-today-walk {
+    animation: bob-nh-today-walk-in 120ms ease-out;
+  }
+}
+@keyframes bob-nh-today-walk-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (forced-colors: active) {
+  .bob-nh-today-walk-dot,
+  .bob-nh-today-walk-bar-seg {
+    forced-color-adjust: none;
+  }
+}
+
 /* --- Parent note picker (Ctrl+Shift+-) --- */
 
 .modal.bob-cnp-modal.bob-pnp-modal {

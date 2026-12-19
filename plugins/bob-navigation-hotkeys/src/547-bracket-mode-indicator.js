@@ -1,4 +1,4 @@
-// Bracket mode footer: always-visible `[[ s w n b ]]` status-bar indicator.
+// Bracket mode footer: always-visible `[[ s t w n b ]]` status-bar indicator.
 // Desktop only. Pure view model plus an idempotent painter that reuses one
 // DOM tree. Never throws; never changes walk behavior.
 const BRACKET_MODE_FAMILIES = Object.freeze([
@@ -10,6 +10,15 @@ const BRACKET_MODE_FAMILIES = Object.freeze([
     tooltip: "]] / [[ repeat the review walk (]s / [s)",
     upperTooltip: "]} / [{ jump to the next / previous review group (]S / [S)",
     segmentAria: "Review walk (]s / [s)",
+  }),
+  Object.freeze({
+    type: "t",
+    letter: "t",
+    name: "today walk",
+    keys: "]t / [t",
+    tooltip: "]] / [[ repeat the today walk (]t / [t)",
+    upperTooltip: "]} / [{ jump to the first task of the next / previous open Pomodoro (]T / [T)",
+    segmentAria: "Today walk (]t / [t)",
   }),
   Object.freeze({
     type: "w",
@@ -46,8 +55,8 @@ const BRACKET_MODE_FLASH_MS = Object.freeze({
   empty: 650,
 });
 
-const BRACKET_MODE_ACTIVE_HINT = "s review \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to switch";
-const BRACKET_MODE_NONE_HINT = "s review \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to choose";
+const BRACKET_MODE_ACTIVE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to switch";
+const BRACKET_MODE_NONE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to choose";
 
 function bracketModeFamilyFor(type) {
   for (const family of BRACKET_MODE_FAMILIES) {
@@ -767,7 +776,7 @@ class BobNavigationHotkeysBracketModeIndicatorMixin {
         if (typeof normalizeBracketRepeatType === "function") {
           normalized = normalizeBracketRepeatType(type);
         } else {
-          normalized = type === "s" || type === "w" || type === "n" || type === "b" ? type : null;
+          normalized = type === "s" || type === "t" || type === "w" || type === "n" || type === "b" ? type : null;
         }
       } catch (error) {
         normalized = null;

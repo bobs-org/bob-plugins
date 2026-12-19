@@ -84,6 +84,101 @@ function entry(stem, frontmatter, extra = {}) {
   return { stem, path: `agents/2026/${stem}.md`, frontmatter, taskClosed: false, taskLine: "", ...extra };
 }
 
+class FakeElement {
+  constructor(doc) {
+    this.ownerDocument = doc;
+    this.children = [];
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.parentNode = null;
+    this._text = "";
+  }
+  set textContent(value) { this._text = String(value ?? ""); this.children = []; }
+  get textContent() { return this._text + this.children.map((child) => child.textContent).join(""); }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  setAttribute(key, value) { this.attributes.set(key, String(value)); }
+  getAttribute(key) { return this.attributes.has(key) ? this.attributes.get(key) : null; }
+  addEventListener(type, listener) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(listener);
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  querySelectorAll(selector) {
+    const found = [];
+    const visit = (node) => {
+      for (const child of node.children || []) {
+        const classes = String(child.getAttribute("class") || "").split(/\s+/);
+        if (selector.startsWith(".") && classes.includes(selector.slice(1))) found.push(child);
+        if (selector === "[data-bob-agents-row]" && child.getAttribute("data-bob-agents-row") !== null) found.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return found;
+  }
+  focus() { this.ownerDocument.activeElement = this; }
+  scrollIntoView() {}
+  empty() { this._text = ""; this.children = []; }
+}
+
+class FakeDocument {
+  createElement() { return new FakeElement(this); }
+}
+
+function mountDash(rawNotes, { folder = "agents" } = {}) {
+  const files = rawNotes.flatMap((note) => [
+    { path: `${folder}/2026/${note.stem}.md` },
+    ...(note.task ? [{ path: note.task.path }] : []),
+  ]);
+  const byPath = new Map(rawNotes.map((note) => [`${folder}/2026/${note.stem}.md`, note]));
+  const taskByPath = new Map(rawNotes.filter((note) => note.task).map((note) => [note.task.path, note]));
+  const cache = {
+    getFileCache(file) {
+      const note = byPath.get(file.path);
+      if (!note) {
+        const taskNote = taskByPath.get(file.path);
+        if (!taskNote) return null;
+        const start = { line: 3 };
+        return {
+          blocks: { [taskNote.task.blockId]: { position: { start } } },
+          listItems: [{ position: { start }, task: taskNote.task.status || " " }],
+        };
+      }
+      const task = note.task ? { start: { line: 3 } } : null;
+      return {
+        frontmatter: note.frontmatter,
+        blocks: task ? { [note.task.blockId]: { position: { start: task.start } } } : {},
+        listItems: task ? [{ position: { start: task.start }, task: note.task.status || " " }] : [],
+      };
+    },
+    getFirstLinkpathDest(path) {
+      const normalized = String(path).replace(/\.md$/i, "");
+      return files.find((file) => file.path.replace(/\.md$/i, "") === normalized) || null;
+    },
+  };
+  const doc = new FakeDocument();
+  const opens = [];
+  const plugin = Object.create(h.BobLedgerToolsAgentsDashMixin.prototype);
+  plugin.app = {
+    vault: { getMarkdownFiles: () => files, getAbstractFileByPath: (path) => files.find((file) => file.path === path) || null },
+    metadataCache: cache,
+    workspace: { openLinkText: (...args) => opens.push(args) },
+  };
+  plugin.agentsDashFolder = () => folder;
+  plugin.agentsDashIsEnabled = () => true;
+  plugin.taskThemeLineTextFor = (path) => {
+    const note = taskByPath.get(path);
+    if (!note || !note.task) return "";
+    const checked = note.task.status === "x" || note.task.status === "-" ? note.task.status : " ";
+    return `- [${checked}] ${note.task.text} #agent ^${note.task.blockId}`;
+  };
+  plugin.openAgentCard = (data) => opens.push(["card", data]);
+  const root = doc.createElement("div");
+  plugin.renderAgentsDashBlock(root, { sourcePath: "dash_agents.md", addChild() {} }, "");
+  const view = [...plugin.agentsDashViews][0];
+  return { plugin, view, root, doc, opens, files, cache };
+}
+
 test("DASH1: exact five-section order, newest first with stem tie-break", () => {
   const model = h.agentsDashModelFromEntries([
     entry("run-a", fm({ agent: "run-a", state: "queued", state_since: "2026-12-17T17:00:00-05:00", bead: "b-a", request: "r-a" })),
@@ -166,15 +261,160 @@ test("DASH6: dash stays inert until agents_dash.enabled is true", () => {
   assert.equal(disabled, false);
 });
 
-test("DASH7: keyboard map covers Enter, t, and o with focusable rows", () => {
+test("DASH7: scanner resolves task path and block separately in a configured folder", () => {
+  const config = h.agentsDashConfiguredFolder({
+    fsModule: {
+      readFileSync: () => "agents:\n  folder: delegations\n",
+      statSync: () => ({ mtimeMs: 1, size: 30 }),
+    },
+    parseYaml: () => ({ agents: { folder: "delegations" } }),
+    configPath: "/tmp/bob/config.yml",
+  });
+  assert.equal(config, "delegations");
+  assert.deepEqual(h.agentsDashParseTaskTarget("[[Projects/Work#^task-17|Write plan]]"), {
+    path: "Projects/Work",
+    blockId: "task-17",
+  });
+
+  const task = { path: "Projects/Work.md", blockId: "task-17", text: "Write plan", status: " " };
+  const note = {
+    stem: "run-1",
+    frontmatter: fm({
+      mode: "plan",
+      project: "sase",
+      visibility: "private",
+      task: "[[Projects/Work#^task-17|Write plan]]",
+    }),
+    task,
+  };
+  const hiddenKey = {
+    stem: "run-2",
+    frontmatter: fm({ agent: "run-2", state: "needs_you", project: "gh_sase" }),
+  };
+  const mounted = mountDash([note, hiddenKey], { folder: config });
+  const rows = mounted.view.model.sections.flatMap((section) => section.rows);
+  const row = rows.find((item) => item.stem === "run-1");
+  const keyRow = rows.find((item) => item.stem === "run-2");
+  assert.equal(row.path, "delegations/2026/run-1.md");
+  assert.equal(row.taskPath, "Projects/Work.md");
+  assert.equal(row.taskBlockId, "task-17");
+  assert.equal(row.taskResolved, true);
+  assert.equal(row.taskTitle, "Write plan");
+  assert.equal(row.modeLabel, "Plan");
+  assert.equal(row.projectLabel, "sase");
+  assert.equal(row.visibility, "private");
+  assert.equal(keyRow.projectLabel, "");
+  assert.equal(mounted.plugin.agentsDashShouldRefreshFor("Projects/Work.md"), true);
+  assert.equal(mounted.plugin.agentsDashShouldRefreshFor("delegations/2026/run-1.md"), true);
+  assert.equal(mounted.plugin.agentsDashShouldRefreshFor("agents/2026/run-1.md"), false);
+});
+
+test("DASH8: closed and unresolved task targets are omitted or stay unopened", () => {
+  const closed = {
+    stem: "closed-run",
+    frontmatter: fm({ agent: "closed-run", task: "[[Tasks/Done#^done-1]]" }),
+    task: { path: "Tasks/Done.md", blockId: "done-1", text: "Done", status: "x" },
+  };
+  const unresolved = {
+    stem: "unresolved-run",
+    frontmatter: fm({ agent: "unresolved-run", task: "[[Tasks/Missing#^missing-1]]" }),
+  };
+  const mounted = mountDash([closed, unresolved]);
+  assert.deepEqual(mounted.view.model.sections.map((section) => section.rows.map((row) => row.stem)), [
+    ["unresolved-run"],
+  ]);
+  const [row] = mounted.view.model.sections[0].rows;
+  assert.equal(row.taskResolved, false);
+  assert.equal(row.taskTitle, "");
+  mounted.plugin.agentsDashOpenTask(row);
+  assert.deepEqual(mounted.opens, []);
+});
+
+test("DASH9: Enter, t, and o perform the mounted card, task, and note opens", () => {
+  const task = { path: "Tasks/Work.md", blockId: "work-17", text: "Write plan", status: " " };
+  const note = {
+    stem: "run-1",
+    frontmatter: fm({ task: "[[Tasks/Work#^work-17|Write plan]]" }),
+    task,
+  };
+  const mounted = mountDash([note]);
+  const { doc, view, plugin, opens } = mounted;
+  const keydown = view.board.root.listeners.get("keydown")[0];
+  const priorDocument = global.document;
+  global.document = doc;
+  const event = (key) => ({ key, preventDefault() {} });
+  try {
+    keydown(event("Enter"));
+    keydown(event("t"));
+    keydown(event("o"));
+  } finally {
+    if (priorDocument === undefined) delete global.document;
+    else global.document = priorDocument;
+  }
+  assert.equal(opens[0][0], "card");
+  assert.equal(opens[0][1].pathPart, "agents/2026/run-1.md");
+  assert.equal(opens[0][1].lineText, "- [ ] Write plan #agent ^work-17");
+  assert.deepEqual(opens[1], ["Tasks/Work.md#^work-17", "agents/2026/run-1.md", false]);
+  assert.deepEqual(opens[2], ["agents/2026/run-1", "", false]);
+  assert.equal(h.agentCardTaskTitle(opens[0][1].lineText), "Write plan");
+  assert.equal(plugin.agentsDashRowNodes(view).length, 1);
+});
+
+test("DASH10: same-state progress and stale transitions change the render key", () => {
+  const first = h.agentsDashModelFromEntries([
+    entry("run-1", fm({ progress: "Epic · 1/2", observed_at: NOW.toISOString() })),
+  ], NOW);
+  const advanced = h.agentsDashModelFromEntries([
+    entry("run-1", fm({ progress: "Epic · 2/2", observed_at: NOW.toISOString() })),
+  ], NOW);
+  const stale = h.agentsDashModelFromEntries([
+    entry("run-1", fm({ progress: "Epic · 2/2", observed_at: NOW.toISOString() })),
+  ], new Date(NOW.getTime() + 10 * 60 * 1000));
   const proto = h.BobLedgerToolsAgentsDashMixin.prototype;
-  assert.equal(typeof proto.agentsDashKeydown, "function");
-  assert.equal(typeof proto.agentsDashOpenCard, "function");
-  const src = proto.agentsDashKeydown.toString();
-  assert.match(src, /enter/i);
-  assert.match(src, /"t"/);
-  assert.match(src, /"o"/);
-  const rowSrc = proto.agentsDashBuildRow.toString();
-  assert.match(rowSrc, /tabindex/);
-  assert.match(rowSrc, /data-bob-agents-row/);
+  assert.notEqual(proto.agentsDashRenderKey(first), proto.agentsDashRenderKey(advanced));
+  assert.notEqual(proto.agentsDashRenderKey(advanced), proto.agentsDashRenderKey(stale));
+
+  const note = {
+    stem: "run-1",
+    frontmatter: fm({ progress: "Epic · 1/2", observed_at: NOW.toISOString() }),
+  };
+  const mounted = mountDash([note]);
+  const board = mounted.view.board;
+  note.frontmatter = fm({ progress: "Epic · 2/2", observed_at: NOW.toISOString() });
+  mounted.plugin.paintAgentsDashBlock(mounted.view, NOW);
+  assert.notEqual(mounted.view.board, board);
+  assert.equal(mounted.view.hasRunning, true);
+});
+
+test("DASH11: minute ticking only remains eligible for running rows", () => {
+  const running = mountDash([{ stem: "run", frontmatter: fm({ state: "running" }) }]);
+  const queued = mountDash([{ stem: "queue", frontmatter: fm({ state: "queued" }) }]);
+  assert.equal(running.view.hasRunning, true);
+  assert.equal(queued.view.hasRunning, false);
+  assert.equal(running.plugin.agentsDashTickEligible(), true);
+  assert.equal(queued.plugin.agentsDashTickEligible(), false);
+  let ticks = 0;
+  running.plugin.paintAgentsDashBlock = () => { ticks += 1; };
+  queued.plugin.paintAgentsDashBlock = () => { ticks += 100; };
+  running.plugin.agentsDashTick(NOW);
+  queued.plugin.agentsDashTick(NOW);
+  assert.equal(ticks, 1);
+});
+
+test("DASH12: disabled command callback does not open the dash", () => {
+  const plugin = Object.create(h.BobLedgerToolsAgentsDashMixin.prototype);
+  const opens = [];
+  let command;
+  plugin.app = { workspace: { openLinkText: (...args) => opens.push(args) } };
+  plugin.addCommand = (value) => { command = value; };
+  plugin.registerMarkdownCodeBlockProcessor = () => {};
+  plugin.registerEvent = () => {};
+  plugin.subscribeMinuteTick = () => {};
+  plugin.agentsDashIsEnabled = () => false;
+  plugin.setupAgentsDashBlock();
+  assert.equal(command.callback(), false);
+  assert.deepEqual(opens, []);
+  plugin.agentsDashIsEnabled = () => true;
+  assert.equal(command.callback(), true);
+  assert.deepEqual(opens, [["dash_agents", "", false]]);
 });

@@ -62,6 +62,7 @@ function agentCardFactsFromFrontmatter(frontmatter) {
       ...base,
       mode: agentChipString(frontmatter.mode).toLowerCase(),
       project: agentChipString(frontmatter.project),
+      task: agentChipString(frontmatter.task),
       size: agentChipString(frontmatter.size),
       visibility: agentChipString(frontmatter.visibility),
       verify: agentChipString(frontmatter.verify),

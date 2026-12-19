@@ -13,6 +13,35 @@ const AGENTS_DASH_CONFIG_KEY = "enabled";
 const AGENTS_DASH_ZERO_TEXT = "No active delegations";
 const AGENTS_DASH_DISABLED_TEXT = "Agents Dash is off. Set agents_dash.enabled: true in bob/config.yml to enable it.";
 
+function agentsDashConfiguredFolder(options) {
+  try {
+    const opts = options && typeof options === "object" ? options : {};
+    const fsModule = opts.fsModule === undefined
+      ? (typeof requireOptionalNodeModule === "function" ? requireOptionalNodeModule("fs") : null)
+      : opts.fsModule;
+    const parser = opts.parseYaml === undefined
+      ? (typeof parseYaml !== "undefined" ? parseYaml : null)
+      : opts.parseYaml;
+    if (!fsModule || typeof parser !== "function" || typeof sharedConfigSnapshotSafe !== "function") return "agents";
+    const configPath = opts.configPath || (typeof sharedConfigPath === "function" ? sharedConfigPath(opts) : "");
+    const snapshot = sharedConfigSnapshotSafe({
+      configPath,
+      env: opts.env,
+      osModule: opts.osModule,
+      fsModule,
+      parseYaml: parser,
+    });
+    const configured = snapshot && snapshot.status === "ok" && snapshot.parsed &&
+      snapshot.parsed.agents && snapshot.parsed.agents.folder;
+    if (typeof configured !== "string" || !configured.trim()) return "agents";
+    const folder = configured.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!folder || folder.split("/").some((part) => !part || part === "." || part === "..")) return "agents";
+    return folder;
+  } catch (_error) {
+    return "agents";
+  }
+}
+
 const AGENTS_DASH_SECTIONS = Object.freeze([
   Object.freeze({ id: "needs_you", name: "Needs you", states: Object.freeze(["needs_you"]) }),
   Object.freeze({ id: "failed", name: "Failed", states: Object.freeze(["failed"]) }),
@@ -56,6 +85,32 @@ function agentsDashRelevantPath(file, folder) {
     return raw.toLowerCase().startsWith(root.toLowerCase() + "/");
   } catch (_error) {
     return false;
+  }
+}
+
+function agentsDashYearlyPath(file, folder) {
+  try {
+    const raw = typeof file === "string" ? file : String((file && file.path) || "");
+    const root = typeof folder === "string" && folder ? folder.replace(/\/+$/, "") : "agents";
+    const prefix = root + "/";
+    return raw.toLowerCase().startsWith(prefix.toLowerCase()) &&
+      /^\d{4}\/[^/]+\.md$/i.test(raw.slice(prefix.length));
+  } catch (_error) {
+    return false;
+  }
+}
+
+// Keep the task's note and block identity separate from its display title.
+function agentsDashParseTaskTarget(value) {
+  try {
+    const raw = String(value || "").trim();
+    const match = /^\[\[([^\]#|]+)#\^([A-Za-z0-9-]+)(?:\|[^\]]*)?\]\]$/.exec(raw);
+    if (!match) return null;
+    const path = match[1].trim().replace(/\.md$/i, "");
+    const blockId = match[2].trim();
+    return path && blockId ? Object.freeze({ path, blockId }) : null;
+  } catch (_error) {
+    return null;
   }
 }
 
@@ -147,8 +202,8 @@ function agentsDashGroupDelegations(entries) {
       let facts = entry.facts !== undefined ? entry.facts : null;
       if (facts === undefined || facts === null) {
         try {
-          if (entry.frontmatter && typeof agentNoteFactsFromFrontmatter === "function") {
-            facts = agentNoteFactsFromFrontmatter(entry.frontmatter);
+          if (entry.frontmatter && typeof agentCardFactsFromFrontmatter === "function") {
+            facts = agentCardFactsFromFrontmatter(entry.frontmatter);
           } else {
             facts = null;
           }
@@ -156,7 +211,17 @@ function agentsDashGroupDelegations(entries) {
           facts = null;
         }
       }
-      byStem.set(stem, { stem, path: String(entry.path || ""), frontmatter: entry.frontmatter || null, facts, taskClosed: entry.taskClosed === true, taskLine: String(entry.taskLine || "") });
+      byStem.set(stem, {
+        stem,
+        path: String(entry.path || ""),
+        frontmatter: entry.frontmatter || null,
+        facts,
+        taskClosed: entry.taskClosed === true,
+        taskLine: String(entry.taskLine || ""),
+        taskPath: String(entry.taskPath || ""),
+        taskBlockId: String(entry.taskBlockId || ""),
+        taskResolved: entry.taskResolved === true,
+      });
     }
     const headOf = (stem) => {
       try {
@@ -199,6 +264,9 @@ function agentsDashGroupDelegations(entries) {
         path: head.path || "",
         facts,
         taskLine: head.taskLine,
+        taskPath: head.taskPath,
+        taskBlockId: head.taskBlockId,
+        taskResolved: head.taskResolved,
         taskClosed: false,
         generations: members.length,
         members: Object.freeze(members.slice().sort()),
@@ -280,10 +348,15 @@ function agentsDashRowFor(delegation, now) {
     }
     const pillText = agentsDashRowLabel(state, chip ? chip.text : "");
     const pillTone = chip ? String(chip.tone || "neutral") : "neutral";
-    const progress = String(facts.progress || "");
+    const progress = state === "running" && !(chip && chip.tone === "checking")
+      ? String(facts.progress || "")
+      : "";
     return Object.freeze({
       stem,
       path: String(delegation.path || ""),
+      taskPath: String(delegation.taskPath || ""),
+      taskBlockId: String(delegation.taskBlockId || ""),
+      taskResolved: delegation.taskResolved === true,
       bead: String(facts.bead || ""),
       project,
       projectLabel,
@@ -292,6 +365,7 @@ function agentsDashRowFor(delegation, now) {
       mode: String(facts.mode || ""),
       modeLabel,
       taskTitle,
+      taskLine: String(delegation.taskLine || ""),
       state,
       sectionId,
       pillText,

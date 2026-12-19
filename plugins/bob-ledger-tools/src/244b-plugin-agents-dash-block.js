@@ -40,10 +40,11 @@ class BobLedgerToolsAgentsDashMixin {
           name: "Open Agents Dash",
           callback: () => {
             try {
+              if (!this.agentsDashIsEnabled()) return false;
               const workspace = this.app && this.app.workspace;
               if (workspace && typeof workspace.openLinkText === "function") {
                 void workspace.openLinkText(AGENTS_DASH_PAGE, "", false);
-                return;
+                return true;
               }
             } catch (_error) {}
             try {
@@ -58,7 +59,7 @@ class BobLedgerToolsAgentsDashMixin {
       if (metadataCache && typeof metadataCache.on === "function" && typeof this.registerEvent === "function") {
         this.registerEvent(metadataCache.on("changed", (file) => {
           try {
-            if (agentsDashRelevantPath(file)) this.agentsDashScheduleRefresh(file);
+            if (this.agentsDashShouldRefreshFor(file)) this.agentsDashScheduleRefresh(file);
           } catch (_error) {}
         }));
       }
@@ -67,9 +68,11 @@ class BobLedgerToolsAgentsDashMixin {
       const vault = this.app && this.app.vault;
       if (vault && typeof vault.on === "function" && typeof this.registerEvent === "function") {
         for (const event of ["create", "delete", "rename"]) {
-          this.registerEvent(vault.on(event, (file) => {
+          this.registerEvent(vault.on(event, (file, oldPath) => {
             try {
-              if (agentsDashRelevantPath(file)) this.agentsDashScheduleRefresh(file);
+              if (this.agentsDashShouldRefreshFor(file) || this.agentsDashShouldRefreshFor(oldPath)) {
+                this.agentsDashScheduleRefresh(file);
+              }
             } catch (_error) {}
           }));
         }
@@ -90,6 +93,43 @@ class BobLedgerToolsAgentsDashMixin {
     try {
       if (this.agentsDashViews instanceof Set) this.agentsDashViews.clear();
     } catch (_error) {}
+  }
+
+  agentsDashFolder() {
+    try {
+      return typeof agentsDashConfiguredFolder === "function" ? agentsDashConfiguredFolder() : "agents";
+    } catch (_error) {
+      return "agents";
+    }
+  }
+
+  agentsDashIsEnabled() {
+    try {
+      return typeof agentsDashEnabled === "function" ? agentsDashEnabled() : false;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  agentsDashShouldRefreshFor(file) {
+    try {
+      if (agentsDashRelevantPath(file, this.agentsDashFolder())) return true;
+      const changed = typeof file === "string" ? file : String((file && file.path) || "");
+      if (!changed || !(this.agentsDashViews instanceof Set)) return false;
+      const key = changed.toLowerCase().replace(/\\/g, "/").replace(/\.md$/i, "");
+      for (const view of this.agentsDashViews) {
+        const model = view && view.model;
+        for (const section of model && Array.isArray(model.sections) ? model.sections : []) {
+          for (const row of Array.isArray(section.rows) ? section.rows : []) {
+            const taskPath = String(row.taskPath || "").toLowerCase().replace(/\\/g, "/").replace(/\.md$/i, "");
+            if (taskPath && taskPath === key) return true;
+          }
+        }
+      }
+      return false;
+    } catch (_error) {
+      return false;
+    }
   }
 
   agentsDashTickEligible() {
@@ -133,11 +173,11 @@ class BobLedgerToolsAgentsDashMixin {
       if (!vault || typeof vault.getMarkdownFiles !== "function" || !metadataCache || typeof metadataCache.getFileCache !== "function") return Object.freeze([]);
       const files = vault.getMarkdownFiles() || [];
       const out = [];
+      const folder = this.agentsDashFolder();
       for (const file of files) {
         try {
           const path = file && typeof file.path === "string" ? file.path : "";
-          if (!agentsDashRelevantPath(path)) continue;
-          if (!/^agents\/\d{4}\//i.test(path)) continue;
+          if (!agentsDashYearlyPath(path, folder)) continue;
           const cache = metadataCache.getFileCache(file);
           if (!cache) continue;
           const frontmatter = cache.frontmatter || null;
@@ -147,16 +187,70 @@ class BobLedgerToolsAgentsDashMixin {
           if (!stem) continue;
           let facts = null;
           try {
-            facts = typeof agentNoteFactsFromFrontmatter === "function" ? agentNoteFactsFromFrontmatter(frontmatter) : null;
+            facts = typeof agentCardFactsFromFrontmatter === "function" ? agentCardFactsFromFrontmatter(frontmatter) : null;
           } catch (_error) {
             facts = null;
           }
-          out.push({ stem, path, frontmatter, facts, taskClosed: false, taskLine: "" });
+          const task = this.agentsDashResolveTask(frontmatter.task, path);
+          out.push({
+            stem,
+            path,
+            frontmatter,
+            facts,
+            taskClosed: task.taskClosed,
+            taskLine: task.taskLine,
+            taskPath: task.taskPath,
+            taskBlockId: task.taskBlockId,
+            taskResolved: task.taskResolved,
+          });
         } catch (_error) {}
       }
       return Object.freeze(out);
     } catch (_error) {
       return Object.freeze([]);
+    }
+  }
+
+  agentsDashResolveTask(value, sourcePath) {
+    const target = typeof agentsDashParseTaskTarget === "function" ? agentsDashParseTaskTarget(value) : null;
+    const unresolved = {
+      taskClosed: false,
+      taskLine: "",
+      taskPath: "",
+      taskBlockId: target ? target.blockId : "",
+      taskResolved: false,
+    };
+    if (!target) return unresolved;
+    unresolved.taskPath = target.path;
+    try {
+      const metadataCache = this.app && this.app.metadataCache;
+      const vault = this.app && this.app.vault;
+      if (!metadataCache || typeof metadataCache.getFirstLinkpathDest !== "function" ||
+          typeof metadataCache.getFileCache !== "function") return unresolved;
+      const file = metadataCache.getFirstLinkpathDest(target.path, sourcePath || "");
+      if (!file || typeof file.path !== "string") return unresolved;
+      unresolved.taskPath = file.path;
+      const cache = metadataCache.getFileCache(file);
+      const line = typeof pomodoroHomeBlockLine === "function"
+        ? pomodoroHomeBlockLine(file.path, target.blockId, metadataCache, vault)
+        : null;
+      if (!Number.isInteger(line)) return unresolved;
+      const listItem = cache && Array.isArray(cache.listItems)
+        ? cache.listItems.find((item) => item && item.position && item.position.start &&
+          item.position.start.line === line - 1 && typeof item.task === "string")
+        : null;
+      let taskLine = null;
+      if (typeof this.taskThemeLineTextFor === "function") {
+        taskLine = this.taskThemeLineTextFor(file.path, line, null);
+      }
+      const status = listItem && String(listItem.task || "").trim();
+      unresolved.taskClosed = /^(?:x|-)$/i.test(status || "") ||
+        (typeof agentChipLineClosed === "function" && agentChipLineClosed(taskLine || ""));
+      unresolved.taskLine = typeof taskLine === "string" ? taskLine : "";
+      unresolved.taskResolved = Boolean(listItem || unresolved.taskLine);
+      return unresolved;
+    } catch (_error) {
+      return unresolved;
     }
   }
 
@@ -212,12 +306,7 @@ class BobLedgerToolsAgentsDashMixin {
       if (!view || !view.el) return;
       const doc = (view.el.ownerDocument) || (typeof document !== "undefined" ? document : null);
       if (!doc || typeof doc.createElement !== "function") return;
-      let enabled = false;
-      try {
-        enabled = typeof agentsDashEnabled === "function" ? agentsDashEnabled() : false;
-      } catch (_error) {
-        enabled = false;
-      }
+      const enabled = this.agentsDashIsEnabled();
       if (!enabled) {
         view.model = Object.freeze({ empty: true, count: 0, sections: Object.freeze([]), disabled: true });
         view.hasRunning = false;
@@ -235,11 +324,21 @@ class BobLedgerToolsAgentsDashMixin {
       const model = typeof agentsDashModelFromEntries === "function" ? agentsDashModelFromEntries(entries, now) : { empty: true, count: 0, sections: [] };
       const key = this.agentsDashRenderKey(model);
       view.model = model;
-      view.hasRunning = Boolean(model.sections && model.sections.some((section) => section.id === "running" && section.rows.length > 0));
+      view.hasRunning = Boolean(model.sections && model.sections.some((section) =>
+        section.id === "running" && section.rows.some((row) => row.state === "running")));
       if (view.board && view.renderKey === key && view.el.querySelector && view.el.querySelector(".bob-agents")) {
         this.agentsDashRefreshTimes(view, now);
         return;
       }
+      let focusedStem = "";
+      try {
+        const active = doc.activeElement;
+        const oldRows = view.board && Array.isArray(view.board.rows) ? view.board.rows : [];
+        const focused = oldRows.find((node) => node === active);
+        if (focused && typeof focused.getAttribute === "function") {
+          focusedStem = String(focused.getAttribute("data-bob-agents-row") || "");
+        }
+      } catch (_error) {}
       this.agentsDashClear(view);
       const board = this.agentsDashBuildBoard(doc, model, now);
       view.el.appendChild(board.root);
@@ -249,16 +348,13 @@ class BobLedgerToolsAgentsDashMixin {
       try {
         board.root.addEventListener("keydown", (event) => this.agentsDashKeydown(view, event));
       } catch (_error) {}
-      const first = board.root.querySelector ? board.root.querySelector("[data-bob-agents-row]") : null;
-      if (first) {
-        try {
-          board.root.setAttribute("tabindex", "0");
-        } catch (_error) {}
-      } else {
-        try {
-          board.root.setAttribute("tabindex", "0");
-        } catch (_error) {}
-      }
+      try {
+        board.root.setAttribute("tabindex", "0");
+        const restore = board.rows.find((node) =>
+          focusedStem && node.getAttribute("data-bob-agents-row") === focusedStem);
+        if (restore) this.agentsDashFocusRow(restore);
+        else if (focusedStem && typeof board.root.focus === "function") board.root.focus({ preventScroll: true });
+      } catch (_error) {}
     } catch (_error) {
       try {
         view.el.textContent = "Agents Dash unavailable.";
@@ -271,7 +367,18 @@ class BobLedgerToolsAgentsDashMixin {
       if (!model || !Array.isArray(model.sections)) return "empty";
       const parts = [];
       for (const section of model.sections) {
-        parts.push(section.id + ":" + section.rows.map((row) => row.stem + "@" + row.state + "#" + row.generations).join(","));
+        parts.push(section.id + ":" + section.rows.map((row) => [
+          row.stem,
+          row.state,
+          row.pillText,
+          row.pillTone,
+          row.progress,
+          row.taskTitle,
+          row.projectLabel,
+          row.visibility,
+          row.modeLabel,
+          row.generations,
+        ].join("@")).join(","));
       }
       return parts.join("|") || "empty";
     } catch (_error) {
@@ -309,9 +416,6 @@ class BobLedgerToolsAgentsDashMixin {
       const bits = [];
       if (row.projectLabel) bits.push(row.projectLabel + (row.visibilityGlyph ? " " + row.visibilityGlyph : ""));
       if (row.modeLabel) bits.push(row.modeLabel);
-      if (row.progress && row.state === "running") bits.push(row.progress);
-      if (row.elapsed) bits.push(row.state === "running" ? "for " + row.elapsed : row.elapsed);
-      else if (row.seen) bits.push("seen " + row.seen + " ago");
       if (row.generations > 1) bits.push("×" + String(row.generations));
       if (bits.length) parts.push(bits.join(" · "));
       return parts.join(" — ");
@@ -486,7 +590,7 @@ class BobLedgerToolsAgentsDashMixin {
     try {
       if (!row) return null;
       if (typeof this.openAgentCard === "function") {
-        return this.openAgentCard({ pathPart: row.path || ("agents/" + row.stem), stem: row.stem, sourcePath: "", lineText: row.taskTitle || "" });
+        return this.openAgentCard({ pathPart: row.path || (this.agentsDashFolder() + "/" + row.stem), stem: row.stem, sourcePath: "", lineText: row.taskLine || "" });
       }
       return null;
     } catch (_error) {
@@ -497,7 +601,7 @@ class BobLedgerToolsAgentsDashMixin {
   agentsDashOpenNote(row) {
     try {
       const workspace = this.app && this.app.workspace;
-      const target = row && row.path ? row.path : (row ? "agents/" + row.stem : "");
+      const target = row && row.path ? row.path : (row ? this.agentsDashFolder() + "/" + row.stem : "");
       if (workspace && typeof workspace.openLinkText === "function" && target) {
         void workspace.openLinkText(target.replace(/\.md$/i, ""), "", false);
         return true;
@@ -512,11 +616,12 @@ class BobLedgerToolsAgentsDashMixin {
   agentsDashOpenTask(row) {
     try {
       const workspace = this.app && this.app.workspace;
-      if (workspace && typeof workspace.openLinkText === "function" && row && row.taskTitle) {
-        void workspace.openLinkText(row.taskTitle, "", false);
+      if (workspace && typeof workspace.openLinkText === "function" && row &&
+          row.taskResolved === true && row.taskPath && row.taskBlockId) {
+        void workspace.openLinkText(row.taskPath + "#^" + row.taskBlockId, row.path || "", false);
         return true;
       }
-      return this.agentsDashOpenNote(row);
+      return false;
     } catch (_error) {
       return false;
     }

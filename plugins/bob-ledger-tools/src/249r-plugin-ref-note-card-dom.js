@@ -174,10 +174,39 @@ function refNoteCardListenAnchor(doc, href) {
   return link;
 }
 
+function refNoteCardWatchAnchor(doc, href, label, marker, className) {
+  const link = refNoteCardDomEl(doc, "a", className || "bob-ref-card-access");
+  link.setAttribute("href", href);
+  link.setAttribute("target", "_blank");
+  link.setAttribute("rel", "noopener noreferrer");
+  link.setAttribute(marker, href);
+  link.setAttribute("aria-label", label);
+  link.setAttribute("title", label);
+  refNoteCardDomText(doc, link, label);
+  return link;
+}
+
 function refNoteCardAccessRow(doc, model, options) {
   if (model.hasAccess !== true) return null;
   const row = refNoteCardDomEl(doc, "div", "bob-ref-card-access-row");
   row.setAttribute("data-ref-access-row", "true");
+  if (model.watchHref) {
+    const stamp = model.sharedAtSeconds > 0 && typeof refNoteCardFormatTimestamp === "function"
+      ? refNoteCardFormatTimestamp(model.sharedAtSeconds)
+      : "";
+    const watchLabel = stamp ? `▶ Watch · ${stamp}` : "▶ Watch";
+    row.appendChild(refNoteCardWatchAnchor(doc, model.watchHref, watchLabel, "data-ref-watch"));
+    if (model.watchStartHref) {
+      row.appendChild(refNoteCardWatchAnchor(
+        doc, model.watchStartHref, "From start ↗", "data-ref-watch-start", "bob-ref-card-watch-start",
+      ));
+    }
+  }
+  if (model.videoId) {
+    row.appendChild(refNoteCardAccessButton(
+      doc, "Copy moment", "⧉", "data-ref-copy-moment", model.videoId, options.onCopyMoment,
+    ));
+  }
   if (model.sourcePdf) {
     const pdfLabel = options.pdfMode === "highlights" ? "Open source PDF in Highlights" : "Open source PDF in Obsidian";
     row.appendChild(refNoteCardAccessButton(doc, pdfLabel, "▤", "data-ref-pdf", model.sourcePdf, options.onOpenPdf));
@@ -214,6 +243,7 @@ function refNoteCardBuildEl(doc, model, options = {}) {
     if (options.reducedMotion === true) card.classList?.add?.("is-reduced-motion");
     if (model.hue) card.setAttribute("data-root-hue", model.hue);
     else card.setAttribute("data-home-hue", "neutral");
+    if (model.isShort === true) card.setAttribute("data-ref-short", "true");
     propertyCardApplyIdentity?.(card, { kind: REF_NOTE_CARD_KIND, title: model.title.text });
 
     const kicker = [{ text: model.kindWord || "Ref" }, ...(Array.isArray(model.crumbs) ? model.crumbs : [])];
@@ -223,6 +253,7 @@ function refNoteCardBuildEl(doc, model, options = {}) {
       kicker,
       icon: model.icon || "bookmark",
       subtitle: model.dek || "",
+      pill: model.isShort === true ? { text: "Short", tone: "outline" } : undefined,
       onLink: (target, event) => { try { options.onLink?.(target, event); } catch (_) {} },
     });
     if (!block) return null;

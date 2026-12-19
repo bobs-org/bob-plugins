@@ -26,6 +26,10 @@ test("the vocabulary carries the word, emoji, and icon per kind", () => {
   assert.equal(H.refCardKindWord("books"), "Book");
   assert.equal(H.refCardKindEmoji("books"), "📕");
   assert.equal(H.refCardKindIcon("books"), "book");
+  assert.deepEqual(H.refCardKindEntry("videos"), { word: "Video", emoji: "🎬", icon: "video" });
+  assert.equal(H.refCardKindWord("videos"), "Video");
+  assert.equal(H.refCardKindEmoji("videos"), "🎬");
+  assert.equal(H.refCardKindIcon("videos"), "video");
   assert.equal(H.refCardKindIcon("unknown-kind"), "bookmark");
   assert.equal(H.refCardKindWord(""), "Ref");
 });
@@ -51,6 +55,8 @@ test("the board map derives from the vocabulary and stays identical for the mapp
   assert.deepEqual(H.READING_BOARD_KIND_MAP.podcasts, { icon: "🎙️", label: "Podcast" });
   assert.deepEqual(H.READING_BOARD_KIND_MAP.meetings, { icon: "🤝", label: "Meeting" });
   assert.deepEqual(H.READING_BOARD_KIND_MAP.books, { icon: "📕", label: "Book" });
+  assert.deepEqual(H.READING_BOARD_KIND_MAP.videos, { icon: "🎬", label: "Video" });
   assert.deepEqual(H.readingBoardKind("books"), { type: "books", icon: "📕", label: "Book", text: "📕 Book" });
   assert.deepEqual(H.readingBoardKind("ai"), { type: "ai", icon: "🤖", label: "AI", text: "🤖 AI" });
+  assert.deepEqual(H.readingBoardKind("videos"), { type: "videos", icon: "🎬", label: "Video", text: "🎬 Video" });
 });

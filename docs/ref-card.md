@@ -20,9 +20,11 @@ matches the card title; a different H1 remains in the note body. An optional one
 `summary:` appears as a short dek.
 
 The byline shows each available fact independently: `author:`, a positive integer
-`duration_minutes:` as `6 h 13 min`, the host from `source_url:` (or legacy `url:`),
+`duration_seconds:` as `45 sec` / `M min` / `H h M min` (else `duration_minutes:` as
+`6 h 13 min`), the host from `source_url:` (or legacy `url:`),
 the `published:` date at its written precision, and the producing agent from
-`agent:` plus an optional `agent_url:`. When `narrator:` is present, the author slot reads
+`agent:` plus an optional `agent_url:`. A `videos` note with `video_format: short`
+wears a quiet **Short** pill beside the title. When `narrator:` is present, the author slot reads
 `Oliver Burkeman (read by the author)` if the narrator equals the author, and otherwise
 `Oliver Burkeman (read by Jane Doe)`. Unsafe or non-HTTP source URLs are omitted.
 Missing facts do not leave placeholder labels or zeros.
@@ -40,19 +42,25 @@ fact ellipsizes while its full name stays in the accessible name and tooltip.
 The foot shows `created:` or, when that is absent, `captured:`. The Properties
 cabinet keeps every YAML key in source order. Reference identity and sync-owned values, such as
 `id`, `ref_type`, `source_pdf`, `source_pdf_sha256`, `highlights_*`, `pipeline_version`,
-`source_markdown`, `agent`, `agent_url`, and legacy provenance, are grouped under **Managed**
+`source_markdown`, `agent`, `agent_url`, `duration_seconds`, `video_format`,
+`shared_at_seconds`, and legacy provenance, are grouped under **Managed**
 with byline placement for the producer pair. Citation fields remain ordinary
 note-local properties.
 
 ## Access and reading state
 
 When `source_pdf:` names a safe vault-relative PDF, **PDF** opens it through the
-Highlights API on macOS when available, and through Obsidian elsewhere. The **Listen**
-chip opens a declared companion `audio:` file through Obsidian. When that file is
-absent, an audio-primary note opens its `source_url:` as a passive link: a note is
-audio-primary when it has a `narrator:` field, or when `source_url:` is a Spotify
-episode (`open.spotify.com/episode/…`). Otherwise the chip is hidden. Neither action
-builds a shell command from frontmatter.
+Highlights API on macOS when available, and through Obsidian elsewhere. A `videos` note
+with a validated YouTube URL paints **▶ Watch** first (or **▶ Watch · M:SS** plus a
+quiet **From start ↗** when `shared_at_seconds` is set). Watch opens that external URL
+only and never mutates a task or starts a Pomodoro. **Copy moment** opens a compact
+modal that copies `[M:SS](https://www.youtube.com/watch?v=<ID>&t=<secs>s)`; Esc, `q`
+outside the input, and `Ctrl+[` dismiss it. Videos never fake a **Listen** chip from
+`narrator:` or the YouTube URL. The **Listen** chip opens a declared companion `audio:`
+file through Obsidian. When that file is absent, an audio-primary note opens its
+`source_url:` as a passive link: a note is audio-primary when it has a `narrator:`
+field, or when `source_url:` is a Spotify episode (`open.spotify.com/episode/…`).
+Otherwise the chip is hidden. Neither action builds a shell command from frontmatter.
 
 Reading state comes from one shared `bob ref list` snapshot. It patches the lane,
 Today marker, annotation counts, reread version, identifiers, and diagnostics into the
@@ -138,7 +146,9 @@ the card as its editable control. Painting, folding, and resizing never spawn Bo
 write the note or PDF.
 
 The [Reading Board](https://bobs-org.github.io/ref/#reading-board-in-obsidian) uses
-the same lane and kind words for the reading queue. For loose properties, use the
+the same lane and kind words for the reading queue, including `🎬 Video` (and
+`🎬 Video · Short` when the row is a Short). Unfiltered boards include videos;
+`type: videos` still filters. For loose properties, use the
 [Property Editor](property-editor.md); for sibling title cards, see
 [Notebook Card](notebook-card.md), [Prose Card](prose-card.md),
 [Root Card](root-card.md), and

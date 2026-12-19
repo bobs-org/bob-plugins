@@ -140,6 +140,22 @@ test("Reading Board audio presence survives raw JSON decoding and model construc
   );
 });
 
+test("Reading Board decoder passes through video_format and urls for Short badges", () => {
+  const source = JSON.parse(JSON.stringify(fixtureDocument));
+  const original = source.refs.find((entry) => entry.path === "ref/papers/two_trackers.md");
+  original.ref_type = "videos";
+  original.type = "videos";
+  original.video_format = "short";
+  original.urls = ["https://www.youtube.com/shorts/dQw4w9WgXcQ"];
+  const decoded = readingBoardDecodeReport(JSON.stringify(source), "");
+  assert.equal(decoded.ok, true);
+  const row = decoded.report.refs.find((entry) => entry.path === original.path);
+  assert.equal(row.video_format, "short");
+  assert.deepEqual(row.urls, ["https://www.youtube.com/shorts/dQw4w9WgXcQ"]);
+  const card = readingBoardModel(decoded.report, { today: "2026-10-20" }).lanes.reading.cards[0];
+  assert.equal(card.kind.text, "🎬 Video · Short");
+});
+
 test("Reading Board decoder rejects malformed JSON, shapes, schema, and bob errors", () => {
   assert.equal(readingBoardDecodeReport("not json", "first stderr").code, "bad-json");
   assert.equal(readingBoardDecodeReport("[]", "").code, "bad-shape");

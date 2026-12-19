@@ -306,9 +306,13 @@ test("Managed follows the sync-owned key set and leaves citation prose editable"
     id: "x", ref_type: "papers", source_pdf: "lib/x.pdf", source_pdf_sha256: "abc",
     highlights_count: 4, zorg_source: "old", source_block: "^id",
     agent: "research.9n.final", agent_url: "https://agents.example.com/research.9n/final",
+    duration_seconds: 45, video_format: "short", shared_at_seconds: 83,
     title: "A title", author: "A Person", url: "https://example.com", summary: "Text", topics: ["x"],
   });
-  for (const key of ["id", "ref_type", "source_pdf", "source_pdf_sha256", "highlights_count", "zorg_source", "source_block", "agent", "agent_url"]) {
+  for (const key of [
+    "id", "ref_type", "source_pdf", "source_pdf_sha256", "highlights_count", "zorg_source",
+    "source_block", "agent", "agent_url", "duration_seconds", "video_format", "shared_at_seconds",
+  ]) {
     assert.equal(managed[key], true, `${key} is Managed`);
   }
   for (const key of ["title", "author", "url", "summary", "topics"]) assert.equal(managed[key], undefined, `${key} stays editable`);
@@ -647,4 +651,86 @@ test("Ref Card gg requests the header reveal while k stays quiet", async () => {
   settle();
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(measures, 0, "k never requests the reveal");
+});
+
+test("duration_seconds prefers seconds labels and falls back to minutes", () => {
+  assert.equal(H.refNoteCardDurationSecondsLabel(H.refNoteCardDurationSeconds(45)), "45 sec");
+  assert.equal(H.refNoteCardDurationSecondsLabel(H.refNoteCardDurationSeconds(60)), "1 min");
+  assert.equal(H.refNoteCardDurationSecondsLabel(H.refNoteCardDurationSeconds(900)), "15 min");
+  assert.equal(H.refNoteCardDurationSecondsLabel(H.refNoteCardDurationSeconds(8820)), "2 h 27 min");
+  assert.equal(H.refNoteCardDurationSecondsLabel(H.refNoteCardDurationSeconds(3600)), "1 h 0 min");
+  assert.equal(H.REF_NOTE_CARD_MANAGED_KEYS.duration_seconds, true);
+  assert.equal(H.REF_NOTE_CARD_MANAGED_KEYS.video_format, true);
+  assert.equal(H.REF_NOTE_CARD_MANAGED_KEYS.shared_at_seconds, true);
+  const seconds = H.refNoteCardModel({
+    path: "ref/videos/clip.md",
+    frontmatter: {
+      type: "[[ref]]",
+      title: "A video",
+      ref_type: "videos",
+      duration_seconds: 45,
+      duration_minutes: 13,
+      source_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    },
+  });
+  assert.equal(seconds.byline.find((part) => part.kind === "duration").text, "45 sec");
+  const minutes = H.refNoteCardModel({
+    path: "ref/videos/clip.md",
+    frontmatter: {
+      type: "[[ref]]",
+      title: "A video",
+      ref_type: "videos",
+      duration_minutes: 13,
+      source_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    },
+  });
+  assert.equal(minutes.byline.find((part) => part.kind === "duration").text, "13 min");
+});
+
+test("videos Ref Cards paint Watch chips, a Short pill, and never Listen", () => {
+  const doc = miniDocument();
+  const video = H.refNoteCardModel({
+    path: "ref/videos/clip.md",
+    frontmatter: {
+      type: "[[ref]]",
+      title: "A video",
+      ref_type: "videos",
+      source_url: "https://youtu.be/dQw4w9WgXcQ?t=83",
+      source_pdf: "lib/videos/clip.pdf",
+      narrator: "A Channel",
+      video_format: "short",
+      shared_at_seconds: 83,
+    },
+  });
+  assert.equal(video.kindWord, "Video");
+  assert.equal(video.icon, "video");
+  assert.equal(video.videoId, "dQw4w9WgXcQ");
+  assert.equal(video.isShort, true);
+  assert.equal(video.sharedAtSeconds, 83);
+  assert.equal(video.watchHref, "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=83s");
+  assert.equal(video.watchStartHref, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(video.listenHref, "");
+  assert.equal(video.hasAccess, true);
+  const card = H.refNoteCardBuildEl(doc, video, {});
+  assert.equal(card.getAttribute("data-ref-short"), "true");
+  assert.equal(card.querySelectorAll(".bob-property-card-pill")[0].textContent, "Short");
+  const watch = card.querySelectorAll("[data-ref-watch]")[0];
+  const start = card.querySelectorAll("[data-ref-watch-start]")[0];
+  const pdf = card.querySelectorAll("[data-ref-pdf]")[0];
+  assert.equal(watch.tagName, "A");
+  assert.equal(watch.getAttribute("href"), video.watchHref);
+  assert.equal(watch.getAttribute("target"), "_blank");
+  assert.equal(watch.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(watch.textContent, "▶ Watch · 1:23");
+  assert.equal(start.textContent, "From start ↗");
+  assert.equal(start.getAttribute("href"), video.watchStartHref);
+  assert.ok(card.querySelectorAll("[data-ref-copy-moment]")[0]);
+  assert.ok(pdf, "PDF stays after Watch");
+  assert.equal(card.querySelectorAll("[data-ref-listen]").length, 0);
+  assert.equal(H.refNoteCardYoutubeVideo("https://music.youtube.com/watch?v=dQw4w9WgXcQ"), null);
+  assert.equal(H.refNoteCardYoutubeVideo("https://user@youtube.com/watch?v=dQw4w9WgXcQ"), null);
+  assert.equal(H.refNoteCardYoutubeVideo("https://www.youtube.com:8080/watch?v=dQw4w9WgXcQ"), null);
+  assert.equal(H.refNoteCardYoutubeVideo("javascript:alert(1)"), null);
+  assert.equal(H.refNoteCardYoutubeVideo("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ").id, "dQw4w9WgXcQ");
+  assert.equal(H.refNoteCardYoutubeVideo("https://m.youtube.com/watch?v=dQw4w9WgXcQ").id, "dQw4w9WgXcQ");
 });

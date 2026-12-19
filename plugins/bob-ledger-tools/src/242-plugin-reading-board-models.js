@@ -19,6 +19,7 @@ const READING_BOARD_KIND_MAP = (() => {
         podcasts: refCardBoardKindEntry("podcasts"),
         meetings: refCardBoardKindEntry("meetings"),
         books: refCardBoardKindEntry("books"),
+        videos: refCardBoardKindEntry("videos"),
       });
     }
   } catch (_) {}
@@ -31,6 +32,7 @@ const READING_BOARD_KIND_MAP = (() => {
     podcasts: Object.freeze({ icon: "🎙️", label: "Podcast" }),
     meetings: Object.freeze({ icon: "🤝", label: "Meeting" }),
     books: Object.freeze({ icon: "📕", label: "Book" }),
+    videos: Object.freeze({ icon: "🎬", label: "Video" }),
   });
 })();
 
@@ -256,6 +258,29 @@ function readingBoardTitleParts(title) {
     parts.push({ type: "text", text: text.slice(last) });
   }
   return parts;
+}
+
+function readingBoardRowIsShort(row) {
+  try {
+    if (!row || typeof row !== "object") return false;
+    const type = String(row.type || row.ref_type || "").trim().toLowerCase();
+    if (type !== "videos") return false;
+    if (String(row.video_format || "").trim().toLowerCase() === "short") return true;
+    const urls = Array.isArray(row.urls) ? row.urls : [];
+    for (const raw of urls) {
+      try {
+        const parsed = new URL(String(raw || "").trim());
+        if (!/^https?:$/i.test(parsed.protocol)) continue;
+        const host = String(parsed.hostname || "").replace(/^www\./i, "").toLowerCase();
+        if (host !== "youtube.com" && host !== "m.youtube.com") continue;
+        const segments = String(parsed.pathname || "").split("/").filter(Boolean);
+        if (segments[0] === "shorts") return true;
+      } catch (_) {}
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
 }
 
 function readingBoardKind(type) {
@@ -514,7 +539,13 @@ function readingBoardCardModel(row, order, context) {
     path: typeof row.path === "string" ? row.path : "",
     title: typeof row.title === "string" ? row.title : "Untitled reference",
     titleParts: readingBoardTitleParts(row.title),
-    kind: readingBoardKind(row.type),
+    kind: (() => {
+      const kind = readingBoardKind(row.type);
+      if (readingBoardRowIsShort(row) && kind && kind.type === "videos") {
+        return { ...kind, text: `${kind.text} · Short`, short: true };
+      }
+      return kind;
+    })(),
     type: typeof row.type === "string" ? row.type : null,
     parent: typeof row.parent === "string" ? row.parent : null,
     status,

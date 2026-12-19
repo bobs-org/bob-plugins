@@ -306,6 +306,7 @@ class BobLedgerToolsRefNoteCardMixin {
       onLink: (target, event) => { void this.homeCardOpenPath?.(target, path, event); },
       onOpenPdf: (target) => { void this.refNoteCardOpenPdf(path, target); },
       onListen: (target) => { void this.refNoteCardOpenVaultPath(path, target); },
+      onCopyMoment: () => { this.refNoteCardOpenCopyMoment(model); },
       printedFrom: this.refNoteCardPrintedFrom?.(path) || null,
       onOpenPrintedFrom: () => { this.refNoteCardOpenPrintedFrom?.(path); },
     };
@@ -653,6 +654,21 @@ class BobLedgerToolsRefNoteCardMixin {
       }
     } catch (_) {}
     return this.refNoteCardOpenVaultPath(path, pdf);
+  }
+
+  refNoteCardOpenCopyMoment(model) {
+    try {
+      if (!model || !model.videoId || typeof RefNoteCardCopyMomentModal !== "function") return false;
+      const modal = new RefNoteCardCopyMomentModal(this.app, {
+        plugin: this,
+        videoId: model.videoId,
+        sharedAtSeconds: model.sharedAtSeconds || 0,
+      });
+      modal.open();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   scheduleRefNoteCardRefresh() {

@@ -16264,6 +16264,16 @@ a.bob-ref-card-byline-agent:focus-visible { color: var(--text-normal); text-deco
 }
 .bob-ref-card-access:hover,
 .bob-ref-card-access:focus-visible { color: var(--text-normal); border-color: var(--text-muted); }
+.bob-ref-card-watch-start {
+  color: var(--text-muted);
+  font-size: 0.82em;
+  text-decoration: none;
+}
+.bob-ref-card-watch-start:hover,
+.bob-ref-card-watch-start:focus-visible {
+  color: var(--text-normal);
+  text-decoration: underline;
+}
 /* The readout row the note laid out keeps the same full-width line once the
    report fills it, so annotation counts arriving never move the card. */
 .bob-ref-card-readouts[data-state="reserved"],
@@ -16279,6 +16289,7 @@ a.bob-ref-card-byline-agent:focus-visible { color: var(--text-normal); text-deco
 .bob-ref-card-version { font-variant-numeric: tabular-nums; }
 .bob-ref-card-fold:focus-visible,
 .bob-ref-card-access:focus-visible,
+.bob-ref-card-watch-start:focus-visible,
 .bob-ref-card-byline-source:focus-visible,
 a.bob-ref-card-byline-agent:focus-visible {
   outline: 2px solid var(--interactive-accent);
@@ -16329,6 +16340,36 @@ a.bob-ref-card-byline-agent:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   .bob-ref-card .bob-home-card-collapsible { transition: none; }
+}
+.bob-ref-copy-moment-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55em;
+  min-inline-size: 0;
+}
+.bob-ref-copy-moment-kicker {
+  color: var(--text-muted);
+  font-size: 0.78em;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.bob-ref-copy-moment-hint {
+  color: var(--text-muted);
+  font-size: 0.88em;
+}
+.bob-ref-copy-moment-input {
+  inline-size: 100%;
+}
+.bob-ref-copy-moment-error {
+  color: var(--text-error);
+  min-block-size: 1.2em;
+  font-size: 0.88em;
+}
+.bob-ref-copy-moment-error:empty { visibility: hidden; }
+.bob-ref-copy-moment-footer {
+  color: var(--text-muted);
+  font-size: 0.82em;
 }
 /* Ref Card (bob-cli-qp ref-card): end. */
 

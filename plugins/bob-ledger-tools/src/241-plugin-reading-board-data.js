@@ -119,6 +119,10 @@ function readingBoardNormalizeRow(value) {
     source: readingBoardString(value.source) || readingBoardString(value.origin),
     source_pdf: readingBoardString(value.source_pdf),
     status_sync: readingBoardString(value.status_sync),
+    video_format: readingBoardString(value.video_format),
+    urls: Array.isArray(value.urls)
+      ? value.urls.filter((url) => typeof url === "string" && url.trim())
+      : [],
     book: book.book,
     book_status: book.state,
     _legacy_blocked_by: value.blocked === true && !hasBlockedBy,

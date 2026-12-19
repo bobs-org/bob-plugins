@@ -17,6 +17,8 @@ const REF_CARD_KIND_VOCABULARY = Object.freeze({
   forums: Object.freeze({ word: "Forum", emoji: "🗣️", icon: "messages-square" }),
   podcasts: Object.freeze({ word: "Podcast", emoji: "🎙️", icon: "podcast" }),
   meetings: Object.freeze({ word: "Meeting", emoji: "🤝", icon: "users" }),
+  // Lucide `video` is in Obsidian's bundled set (fallback would be `play`).
+  videos: Object.freeze({ word: "Video", emoji: "🎬", icon: "video" }),
   zorg: Object.freeze({ word: "Zorg", emoji: "🗄️", icon: "archive" }),
 });
 

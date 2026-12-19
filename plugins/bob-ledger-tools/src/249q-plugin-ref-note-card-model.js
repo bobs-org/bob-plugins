@@ -18,6 +18,9 @@ const REF_NOTE_CARD_MANAGED_KEYS = Object.freeze({
   earlier: true,
   recaptured: true,
   legacy_status: true,
+  duration_seconds: true,
+  video_format: true,
+  shared_at_seconds: true,
 });
 
 function refNoteCardPath(value) {
@@ -280,18 +283,26 @@ function refNoteCardAuthorByline(authorValue, narratorValue) {
   return `${author} (read by ${narrator})`;
 }
 
-function refNoteCardDurationMinutes(value) {
+function refNoteCardPositiveInt(value) {
   try {
     if (typeof value === "number") {
       return Number.isInteger(value) && value > 0 ? value : 0;
     }
     const raw = String(value === null || value === undefined ? "" : value).trim();
     if (!/^[1-9]\d*$/.test(raw)) return 0;
-    const minutes = Number(raw);
-    return Number.isInteger(minutes) && minutes > 0 ? minutes : 0;
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : 0;
   } catch (_) {
     return 0;
   }
+}
+
+function refNoteCardDurationMinutes(value) {
+  return refNoteCardPositiveInt(value);
+}
+
+function refNoteCardDurationSeconds(value) {
+  return refNoteCardPositiveInt(value);
 }
 
 function refNoteCardDurationLabel(minutes) {
@@ -303,6 +314,195 @@ function refNoteCardDurationLabel(minutes) {
     if (hours > 0 && rest > 0) return `${hours} h ${rest} min`;
     if (hours > 0) return `${hours} h`;
     return `${total} min`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function refNoteCardDurationSecondsLabel(seconds) {
+  try {
+    const total = Number(seconds);
+    if (!Number.isInteger(total) || total <= 0) return "";
+    if (total < 60) return `${total} sec`;
+    const minutes = Math.floor(total / 60);
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    if (hours === 0) return `${rest} min`;
+    return `${hours} h ${rest} min`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function refNoteCardDurationText(frontmatter) {
+  try {
+    const seconds = refNoteCardDurationSeconds(frontmatter && frontmatter.duration_seconds);
+    if (seconds > 0) return refNoteCardDurationSecondsLabel(seconds);
+    return refNoteCardDurationLabel(refNoteCardDurationMinutes(frontmatter && frontmatter.duration_minutes));
+  } catch (_) {
+    return "";
+  }
+}
+
+const REF_NOTE_CARD_YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+const REF_NOTE_CARD_YOUTUBE_ORIGIN = "https://www.youtube.com";
+
+function refNoteCardYoutubeHost(hostname) {
+  return String(hostname || "").replace(/^www\./i, "").toLowerCase();
+}
+
+function refNoteCardIsYoutubeHost(host) {
+  return host === "youtube.com"
+    || host.endsWith(".youtube.com")
+    || host === "youtu.be"
+    || host === "youtube-nocookie.com"
+    || host.endsWith(".youtube-nocookie.com");
+}
+
+function refNoteCardYoutubePathSegments(pathname) {
+  return String(pathname || "").split("/").filter(Boolean);
+}
+
+function refNoteCardParseYoutubeTimestamp(raw) {
+  try {
+    const text = String(raw || "").trim();
+    if (!text) return null;
+    if (/^\d+s$/i.test(text) && /^[0-9]+s$/i.test(text)) {
+      const digits = text.slice(0, -1);
+      if (!/^\d+$/.test(digits)) return null;
+      const seconds = Number(digits);
+      return Number.isInteger(seconds) ? seconds : null;
+    }
+    if (/^\d+$/.test(text)) {
+      const seconds = Number(text);
+      return Number.isInteger(seconds) ? seconds : null;
+    }
+    const bytes = text;
+    let cursor = 0;
+    let total = 0;
+    let previousUnit = 4;
+    let found = false;
+    while (cursor < bytes.length) {
+      const start = cursor;
+      while (cursor < bytes.length && /[0-9]/.test(bytes[cursor])) cursor += 1;
+      if (start === cursor || cursor === bytes.length) return null;
+      const value = Number(bytes.slice(start, cursor));
+      if (!Number.isInteger(value)) return null;
+      const unitChar = bytes[cursor];
+      let unit = 0;
+      let multiplier = 0;
+      if (unitChar === "h") { unit = 3; multiplier = 3600; }
+      else if (unitChar === "m") { unit = 2; multiplier = 60; }
+      else if (unitChar === "s") { unit = 1; multiplier = 1; }
+      else return null;
+      if (unit >= previousUnit) return null;
+      const add = value * multiplier;
+      if (!Number.isSafeInteger(add) || total + add > 0xFFFFFFFF) return null;
+      total += add;
+      previousUnit = unit;
+      cursor += 1;
+      found = true;
+    }
+    if (!found || total > 0xFFFFFFFF) return null;
+    return total;
+  } catch (_) {
+    return null;
+  }
+}
+
+function refNoteCardParseYoutubeOffset(url) {
+  try {
+    const rawOffsets = [];
+    if (url && typeof url.searchParams?.forEach === "function") {
+      url.searchParams.forEach((value, name) => {
+        if (name === "t" || name === "start") rawOffsets.push(value);
+      });
+    }
+    const fragment = String(url && url.hash ? url.hash : "").replace(/^#/, "");
+    if (fragment.startsWith("t=")) rawOffsets.push(fragment.slice(2));
+    if (!rawOffsets.length) return 0;
+    const parsed = [];
+    for (const value of rawOffsets) {
+      const seconds = refNoteCardParseYoutubeTimestamp(value);
+      if (seconds === null) return 0;
+      parsed.push(seconds);
+    }
+    if (parsed.some((value) => value !== parsed[0])) return 0;
+    return parsed[0] > 0 ? parsed[0] : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function refNoteCardYoutubeVideo(href) {
+  try {
+    const raw = String(href || "").trim();
+    if (!raw) return null;
+    let parsed = null;
+    try { parsed = new URL(raw); } catch (_) { return null; }
+    if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname) return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port) return null;
+    const host = refNoteCardYoutubeHost(parsed.hostname);
+    if (!refNoteCardIsYoutubeHost(host)) return null;
+    if (host === "music.youtube.com" || host.startsWith("music.")) return null;
+    if (host.endsWith(".youtube.com") && host !== "m.youtube.com") return null;
+    if (host.endsWith(".youtube-nocookie.com")) return null;
+    const segments = refNoteCardYoutubePathSegments(parsed.pathname);
+    let id = "";
+    if (host === "youtu.be") {
+      if (segments.length !== 1) return null;
+      id = segments[0];
+    } else if (host === "youtube-nocookie.com") {
+      if (segments.length !== 2 || segments[0] !== "embed") return null;
+      id = segments[1];
+    } else if (host === "youtube.com" || host === "m.youtube.com") {
+      if (segments.length === 1 && segments[0] === "watch") {
+        const values = [];
+        parsed.searchParams.forEach((value, name) => {
+          if (name === "v") values.push(value);
+        });
+        if (!values.length) return null;
+        if (values.some((value) => value !== values[0])) return null;
+        id = values[0];
+      } else if (segments.length === 2 && ["shorts", "live", "embed", "v"].includes(segments[0])) {
+        id = segments[1];
+      } else {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    if (!REF_NOTE_CARD_YOUTUBE_ID.test(id)) return null;
+    const sharedAtSeconds = refNoteCardParseYoutubeOffset(parsed);
+    return Object.freeze({ id, sharedAtSeconds });
+  } catch (_) {
+    return null;
+  }
+}
+
+function refNoteCardWatchHref(videoId, sharedAtSeconds) {
+  try {
+    const id = String(videoId || "");
+    if (!REF_NOTE_CARD_YOUTUBE_ID.test(id)) return "";
+    const seconds = Number(sharedAtSeconds);
+    const stamp = Number.isInteger(seconds) && seconds > 0 ? `&t=${seconds}s` : "";
+    return `${REF_NOTE_CARD_YOUTUBE_ORIGIN}/watch?v=${id}${stamp}`;
+  } catch (_) {
+    return "";
+  }
+}
+
+function refNoteCardFormatTimestamp(seconds) {
+  try {
+    const total = Number(seconds);
+    if (!Number.isInteger(total) || total <= 0) return "";
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    const rest = total % 60;
+    const pad = (value) => String(value).padStart(2, "0");
+    if (hours > 0) return `${hours}:${pad(minutes)}:${pad(rest)}`;
+    return `${Math.floor(total / 60)}:${pad(rest)}`;
   } catch (_) {
     return "";
   }
@@ -353,7 +553,7 @@ function refNoteCardModel(input = {}) {
     const published = refNoteCardPublished(frontmatter.published, refNoteCardPublishedScalar(options.sourceText));
     const source = refNoteCardSourceUrl(frontmatter.source_url) || refNoteCardSourceUrl(frontmatter.url);
     const author = refNoteCardAuthorByline(frontmatter.author, frontmatter.narrator);
-    const duration = refNoteCardDurationLabel(refNoteCardDurationMinutes(frontmatter.duration_minutes));
+    const duration = refNoteCardDurationText(frontmatter);
     const producer = refNoteCardProducer(frontmatter.agent, frontmatter.agent_url);
     const byline = [];
     if (author) byline.push(Object.freeze({ kind: "author", text: author }));
@@ -367,7 +567,24 @@ function refNoteCardModel(input = {}) {
     const sourcePdf = refNoteCardVaultPath(frontmatter.source_pdf, ".pdf");
     const audio = refNoteCardVaultPath(frontmatter.audio);
     const narrator = refNoteCardAuthor(frontmatter.narrator);
-    const listenHref = refNoteCardListenHref(source, narrator, audio);
+    // Videos play on YouTube: never invent a Listen chip from narrator or source.
+    const listenHref = refType === "videos" ? "" : refNoteCardListenHref(source, narrator, audio);
+    let videoId = "";
+    let isShort = false;
+    let sharedAtSeconds = 0;
+    let watchHref = "";
+    let watchStartHref = "";
+    if (refType === "videos") {
+      const parsed = source && source.href ? refNoteCardYoutubeVideo(source.href) : null;
+      videoId = parsed && parsed.id ? parsed.id : "";
+      isShort = String(frontmatter.video_format || "").trim().toLowerCase() === "short";
+      const storedShare = refNoteCardPositiveInt(frontmatter.shared_at_seconds);
+      sharedAtSeconds = storedShare > 0
+        ? storedShare
+        : (parsed && parsed.sharedAtSeconds > 0 ? parsed.sharedAtSeconds : 0);
+      watchHref = videoId ? refNoteCardWatchHref(videoId, sharedAtSeconds) : "";
+      watchStartHref = videoId && sharedAtSeconds > 0 ? refNoteCardWatchHref(videoId, 0) : "";
+    }
     const hue = crumbs.find((part) => part && part.pip)?.pip || "";
     const captured = Object.prototype.hasOwnProperty.call(frontmatter, "captured") ? frontmatter.captured : null;
     const created = Object.prototype.hasOwnProperty.call(frontmatter, "created") ? frontmatter.created : null;
@@ -386,7 +603,12 @@ function refNoteCardModel(input = {}) {
       sourcePdf,
       audio,
       listenHref,
-      hasAccess: Boolean(sourcePdf || audio || listenHref),
+      videoId,
+      isShort,
+      sharedAtSeconds,
+      watchHref,
+      watchStartHref,
+      hasAccess: Boolean(sourcePdf || audio || listenHref || watchHref),
       crumbs: Object.freeze(Array.isArray(crumbs) ? crumbs.slice() : []),
       hue,
       created,

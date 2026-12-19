@@ -241,6 +241,12 @@ test("kind names, title code spans, and render signatures are deterministic", ()
     label: "Book",
     text: "📕 Book",
   });
+  assert.deepEqual(readingBoardKind("videos"), {
+    type: "videos",
+    icon: "🎬",
+    label: "Video",
+    text: "🎬 Video",
+  });
   assert.equal(readingBoardKind(null).text, "🔖 Ref");
   const bookBase = row("ref/papers/two_trackers.md");
   const booksModel = board({
@@ -267,4 +273,55 @@ test("kind names, title code spans, and render signatures are deterministic", ()
   const dependent = changedPrerequisite.lanes.snoozed.cards.find((card) => card.prerequisites.length > 0);
   dependent.prerequisites[0].ref_path = "ref/chat/chat_ready.md";
   assert.notEqual(readingBoardSignature(first), readingBoardSignature(changedPrerequisite));
+});
+
+test("unfiltered boards include videos and mark Shorts from format or /shorts/ URLs", () => {
+  assert.ok(!readingBoardBuildArgs({}).includes("-t"), "unfiltered argv does not pass -t");
+  assert.deepEqual(readingBoardBuildArgs({ type: ["videos"] }).slice(-2), ["-t", "videos"]);
+  const base = {
+    ...row("ref/papers/two_trackers.md"),
+    path: "ref/videos/clip.md",
+    title: "A video",
+    ref_type: "videos",
+    type: "videos",
+    status: "ready",
+    blocked: false,
+    era: "modern",
+    video_format: null,
+    urls: [],
+  };
+  const video = board({ ...decoded.report, refs: [base] }).lanes.ready.cards[0];
+  assert.equal(video.kind.text, "🎬 Video");
+  assert.equal(video.type, "videos");
+  const shortFmt = board({
+    ...decoded.report,
+    refs: [{ ...base, video_format: "short" }],
+  }).lanes.ready.cards[0];
+  assert.equal(shortFmt.kind.text, "🎬 Video · Short");
+  assert.equal(shortFmt.kind.short, true);
+  const shortUrl = board({
+    ...decoded.report,
+    refs: [{
+      ...base,
+      video_format: null,
+      urls: ["https://www.youtube.com/shorts/dQw4w9WgXcQ"],
+    }],
+  }).lanes.ready.cards[0];
+  assert.equal(shortUrl.kind.text, "🎬 Video · Short");
+  const mobileShort = board({
+    ...decoded.report,
+    refs: [{
+      ...base,
+      urls: ["https://m.youtube.com/shorts/dQw4w9WgXcQ"],
+    }],
+  }).lanes.ready.cards[0];
+  assert.equal(mobileShort.kind.text, "🎬 Video · Short");
+  const watchUrl = board({
+    ...decoded.report,
+    refs: [{
+      ...base,
+      urls: ["https://www.youtube.com/watch?v=dQw4w9WgXcQ"],
+    }],
+  }).lanes.ready.cards[0];
+  assert.equal(watchUrl.kind.text, "🎬 Video");
 });

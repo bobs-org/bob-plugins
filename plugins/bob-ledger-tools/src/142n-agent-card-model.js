@@ -276,8 +276,12 @@ function agentCardModel(facts, context) {
       ...action,
       enabled: action.id === "open-note" ? hasNote : true,
     }));
+    const gateId = readable && typeof facts.gateId === "string" ? facts.gateId : "";
+    const gateReady = Boolean(dispatch && readable && facts.state === "needs_you" && gateId);
     return Object.freeze({
       name,
+      gateId,
+      gateReady,
       pill: Object.freeze({
         text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
         tone: chip ? chip.tone : "neutral",

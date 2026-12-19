@@ -196,6 +196,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAgentChipsMixin,
   BobLedgerToolsAgentChipsReadingMixin,
   BobLedgerToolsAgentCardMixin,
+  BobLedgerToolsAgentGatewayMixin,
   BobLedgerToolsKeepMovingMarksMixin,
   BobLedgerToolsKeepMovingMarksReadingMixin,
   BobLedgerToolsDependencyRenderMixin,

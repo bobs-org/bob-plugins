@@ -672,6 +672,8 @@ test("AC23: setup registers the command, extension, post-processor, listeners, a
   assert.deepEqual(plugin.commands.map((command) => [command.id, command.name]), [
     ["toggle-agent-chips", "Toggle agent chips"],
     ["open-agent-card", "Open agent card"],
+    ["pair-sase-gateway", "Pair SASE gateway"],
+    ["clear-sase-gateway", "Clear SASE gateway pairing"],
   ]);
   assert.equal(typeof plugin.commands[1].editorCheckCallback, "function", "the card opens from the caret line only");
   assert.equal(plugin.extensions.length, 1);

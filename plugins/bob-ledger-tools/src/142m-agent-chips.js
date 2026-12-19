@@ -35,6 +35,23 @@ const AGENT_CHIP_CHECKING_AFTER_MS = 3 * 60 * 1000;
 const AGENT_CHIP_MAX_WORDS = 6;
 const AGENT_CHIP_REASON_MAX = 32;
 const AGENT_CHIP_PROGRESS_MAX = 40;
+// Sparse dispatch gate pointer (bob-cli sparse `gate_id`, epic 5): the opaque
+// SASE notification ID for a `needs_you` run, or "" when absent/unreadable.
+// Never a URL, path, option payload, or credential.
+const AGENT_GATE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function agentGateIdString(value) {
+  try {
+    // Only a real string counts: the sparse key holds the opaque SASE
+    // notification ID, never a coerced number or any other shape.
+    if (typeof value !== "string") return "";
+    const text = value.trim();
+    if (!text) return "";
+    return AGENT_GATE_ID_RE.test(text) ? text : "";
+  } catch (error) {
+    return "";
+  }
+}
 
 // State → shape, word, and tone. `tone` only tints; the shape and the word
 // always carry the state. `claimed`, `queued`, `held`, `needs_you`, and
@@ -184,6 +201,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       observedAt: agentChipString(frontmatter.observed_at),
       progress: agentChipString(frontmatter.progress).replace(/\s+/g, " "),
       reportArtifact: agentChipString(frontmatter.report_artifact),
+      gateId: agentGateIdString(frontmatter.gate_id),
       hostOutcome: agentChipString(frontmatter.host_outcome).toLowerCase(),
       hostCommits: agentChipCount(frontmatter.host_commits),
       hostArtifacts: agentChipCount(frontmatter.host_artifacts),

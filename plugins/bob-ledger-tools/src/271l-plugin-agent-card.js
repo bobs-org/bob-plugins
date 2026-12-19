@@ -235,6 +235,11 @@ class AgentCardModal extends AgentCardModalBase {
     this.feedbackModal = null;
     this.metadataChangeListener = null;
     this.metadataChangeRef = null;
+    this.gateRequestSeq = 0;
+    this.gateSubmitInFlight = false;
+    this.gateView = null;
+    this.gatePendingOption = null;
+    this.gateClickListener = null;
   }
 
   agentCardDoc() {
@@ -273,6 +278,13 @@ class AgentCardModal extends AgentCardModalBase {
       }
       try {
         if (typeof bobCardWireCloseKeys === "function") bobCardWireCloseKeys(this, { backOut: () => this.close() });
+      } catch (error) {}
+      if (contentEl && typeof contentEl.addEventListener === "function" && !this.gateClickListener) {
+        this.gateClickListener = (event) => this.agentGatewayOnClick(event);
+        contentEl.addEventListener("click", this.gateClickListener);
+      }
+      try {
+        if (typeof this.agentGatewayMountSection === "function") this.agentGatewayMountSection();
       } catch (error) {}
       this.agentCardFocus();
     } catch (error) {
@@ -457,6 +469,9 @@ class AgentCardModal extends AgentCardModalBase {
       this.cardEl = buildAgentCardElement(doc, model);
       if (content && this.cardEl && typeof content.appendChild === "function") content.appendChild(this.cardEl);
       if (this.history) this.setHistory(this.history);
+      try {
+        if (typeof this.agentGatewayMountSection === "function" && !this.closed) this.agentGatewayMountSection();
+      } catch (_error) {}
       this.agentCardFocus();
       return true;
     } catch (_error) {
@@ -493,6 +508,8 @@ class AgentCardModal extends AgentCardModalBase {
 
   onClose() {
     this.closed = true;
+    this.gateRequestSeq = (this.gateRequestSeq || 0) + 1;
+    this.gateSubmitInFlight = false;
     try { if (this.feedbackModal) this.feedbackModal.close(); } catch (_error) {}
     this.agentCardRemoveMetadataListener();
     try { if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this); } catch (error) {}
@@ -501,7 +518,9 @@ class AgentCardModal extends AgentCardModalBase {
       if (contentEl && typeof contentEl.removeEventListener === "function") {
         contentEl.removeEventListener("click", this.agentCardClickListener);
         contentEl.removeEventListener("keydown", this.agentCardKeyListener);
+        if (this.gateClickListener) contentEl.removeEventListener("click", this.gateClickListener);
       }
+      this.gateClickListener = null;
       if (contentEl && typeof contentEl.empty === "function") contentEl.empty();
     } catch (error) {}
     this.cardEl = null;

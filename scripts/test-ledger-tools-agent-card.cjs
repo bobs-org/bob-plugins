@@ -946,7 +946,7 @@ test("AC-card-12: the command opens the card for the agent link under the caret"
 // --- Contracts -----------------------------------------------------------------
 
 test("AC-card-13: card mutations stay behind bob verbs, never write directly or poll", () => {
-  for (const name of ["142n-agent-card-model.js", "271l-plugin-agent-card.js"]) {
+  for (const name of ["142n-agent-card-model.js", "271l-plugin-agent-card.js", "142o-agent-gateway-model.js", "271m-plugin-agent-gateway.js"]) {
     const source = fs.readFileSync(path.join(ROOT, "src", name), "utf8");
     for (const forbidden of [
       "child_process", "execFile", "vault.modify", "vault.process", "vault.create",

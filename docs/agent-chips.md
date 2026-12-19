@@ -124,6 +124,47 @@ or damaged note opens a card that says so instead of guessing. Forced colors
 keep the pill outlined and Agent says dashed, reduced motion stays off, and
 actions stack on narrow screens.
 
+### Inline gateway gate answers {#agent-card-gateway}
+
+Off by default. Set `agent_card.gateway_answers: true` (and optionally
+`agent_card.gateway_url`, defaulting to the paired device's gateway) in
+`~/.config/bob/config.yml` to answer a `Needs you` dispatch run from its
+Agent Card through the authenticated SASE gateway.
+
+When a dispatch note carries the sparse `gate_id` key and the switch is on,
+the card fetches the live pending gate once
+(`GET /api/v1/notifications/{gate_id}`) with the device-local bearer token
+and offers the gate's original option buttons. Answering posts the chosen
+branch (`POST /api/v1/actions/gate/{id}` or
+`POST /api/v1/actions/question/{id}/answer`) with the original gate ID,
+canonical gate version, and a per-attempt idempotency key.
+
+Pairing is per device: run `sase mobile gateway pair` on Athena, then run
+**Pair SASE gateway** in Obsidian and enter the pairing ID and code. The
+bearer token lives only in Obsidian device-local storage
+(`bob-ledger-tools:sase-gateway-auth:v1`) — never in vault notes,
+`data.json`, `~/.config/bob/config.yml`, the ledger, or audit logs.
+**Clear SASE gateway pairing** removes it from the device.
+
+All five safety cases render before any answer button is enabled:
+
+- stale or edited gate (`410 gone_stale`) — "Gate changed or expired"
+- already answered elsewhere (`409 conflict_already_handled`) —
+  "Already answered · waiting for harvest"
+- disconnected or timed out — "Gateway disconnected · answer in SASE or
+  Telegram", plus Retry
+- unpaired or expired session (`401`/`403`) — "Gateway not paired" or
+  "Gateway session expired — pair again", plus Pair
+- double-tap — the first tap locks every answer button until the request
+  settles; a retried tap reuses its idempotency key server-side
+
+Gates that need a terminal (`requires_tty`), structured option inputs, or
+multi-question forms fail closed to "Answer in SASE or Telegram" — never a
+dead button. On mobile the card always shows the calm fallback (`Needs you ·
+<reason>`, "Answer in Telegram or SASE on desktop") with zero network
+requests. Answering never writes any vault file; the card locks to
+"Answered · waiting for harvest" until harvest updates the note.
+
 ## Agents Dash {#agents-dash}
 
 One quiet `bob-agents` page (`dash_agents`, opened via **Open Agents Dash**)

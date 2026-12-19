@@ -15,6 +15,8 @@ try {
       AGENT_CHIP_REASON_MAX,
       AGENT_CHIP_PROGRESS_MAX,
       AGENT_CHIP_REASON_STATES,
+      AGENT_GATE_ID_RE,
+      agentGateIdString,
       AGENT_CHIPS_LIVE_WINDOW_MS,
       AGENT_CHIPS_TICK_NAME,
       agentLinkTokens,

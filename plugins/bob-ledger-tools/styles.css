@@ -10589,6 +10589,93 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   font-size: 0.85em;
 }
 
+/* Agent card inline gateway gate answers (epic 5, plugins-card-gateway).
+   Default-off: no section renders until `agent_card.gateway_answers` is
+   true and the card shows a dispatch `needs_you` note with a gate_id.
+   Monochrome-first with shape plus words; narrow screens stack. */
+.bob-agent-gateway {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  padding: 0.55em 0.7em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 6px);
+}
+
+.bob-agent-gateway-title {
+  margin: 0;
+  font-size: var(--font-ui-small, 0.9em);
+  font-weight: 600;
+}
+
+.bob-agent-gateway-headline {
+  font-weight: 600;
+}
+
+.bob-agent-gateway-detail,
+.bob-agent-gateway-direction,
+.bob-agent-gateway-meta {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.bob-agent-gateway-meta {
+  font-family: var(--font-monospace);
+}
+
+.bob-agent-gateway-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+}
+
+.bob-agent-gateway-button {
+  flex: 1 1 auto;
+}
+
+.bob-agent-gateway-feedback-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  font-size: var(--font-ui-smaller);
+}
+
+.bob-agent-gateway-feedback-label textarea {
+  width: 100%;
+  min-height: 4em;
+  resize: vertical;
+}
+
+/* Agent card gateway pairing modal: URL, pairing ID, and masked pairing code. */
+.bob-agent-gateway-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding: 0.4em 0.2em;
+}
+
+.bob-agent-gateway-pair-title {
+  margin: 0;
+}
+
+.bob-agent-gateway-pair-note {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.bob-agent-gateway-pair-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  font-size: var(--font-ui-small, 0.9em);
+}
+
+.bob-agent-gateway-pair-actions {
+  display: flex;
+  gap: 0.4em;
+  justify-content: flex-end;
+}
+
 .bob-agent-card-hint,
 .bob-agent-card-history-empty,
 .bob-agent-card-history-earlier {
@@ -10597,6 +10684,11 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 @media (max-width: 480px) {
   .bob-agent-card-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .bob-agent-gateway-actions,
+  .bob-agent-gateway-pair-actions {
     flex-direction: column;
     align-items: stretch;
   }
@@ -10628,7 +10720,8 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
     box-shadow: none;
     outline: 1px dashed CanvasText;
   }
-  .bob-agent-card-attested {
+  .bob-agent-card-attested,
+  .bob-agent-gateway {
     border: 1px solid CanvasText;
   }
   .bob-agent-card-claims {
@@ -10643,7 +10736,11 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   .bob-agent-card,
   .bob-agent-card *,
   .bob-agent-card-feedback-modal,
-  .bob-agent-card-feedback-modal * {
+  .bob-agent-card-feedback-modal *,
+  .bob-agent-gateway,
+  .bob-agent-gateway *,
+  .bob-agent-gateway-pair-modal,
+  .bob-agent-gateway-pair-modal * {
     animation: none;
     transition: none;
     scroll-behavior: auto;

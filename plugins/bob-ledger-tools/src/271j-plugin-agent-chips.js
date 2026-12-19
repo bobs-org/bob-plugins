@@ -61,6 +61,11 @@ class BobLedgerToolsAgentChipsMixin {
         // The Agent Card is best-effort.
       }
       try {
+        if (typeof this.setupAgentGateway === "function") this.setupAgentGateway();
+      } catch (error) {
+        // Gateway pairing commands are best-effort.
+      }
+      try {
         const extension = this.createAgentChipsExtension();
         if (extension && typeof this.registerEditorExtension === "function") {
           this.registerEditorExtension(extension);

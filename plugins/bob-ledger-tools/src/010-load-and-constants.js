@@ -61,6 +61,17 @@ try {
 } catch (error) {
   syntaxTree = null;
 }
+// Gateway HTTP transport (epic 5): Obsidian's `requestUrl`, null-safe in
+// Node test stubs. Injectable per call for tests. Never throws.
+let obsidianRequestUrl = null;
+try {
+  const obsidianMod = require("obsidian");
+  obsidianRequestUrl = (obsidianMod && typeof obsidianMod.requestUrl === "function")
+    ? obsidianMod.requestUrl
+    : null;
+} catch (error) {
+  obsidianRequestUrl = null;
+}
 let freshnessMarksRefresh = null;
 try {
   if (StateEffect && typeof StateEffect.define === "function") {

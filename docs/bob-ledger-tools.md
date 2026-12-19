@@ -39,6 +39,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Bank: open today | `bank-open-today` | — |
 | Bank: set category | `bank-set-category` | — |
 | Check Google Keep now | `check-google-keep-now` | — |
+| Clear SASE gateway pairing | `clear-sase-gateway` | — |
 | Cycle Day stats bars | `cycle-day-stats-bars` | — |
 | Cycle period stats charts | `cycle-period-stats-charts` | — |
 | Edit album schema | `edit-album-schema` | — |
@@ -59,6 +60,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Open this week's note | `open-this-weeks-note` | — |
 | Open today's daily note | `open-today-daily-note` | — |
 | Open track record at this section | `open-track-record` | — |
+| Pair SASE gateway | `pair-sase-gateway` | — |
 | Pick card cabinet | `toggle-card-details` | — |
 | Reflect on yesterday | `reflect-on-yesterday` | — |
 | Snapshot this note | `open-prose-snapshot` | — |

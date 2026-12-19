@@ -6,7 +6,9 @@ description: "Live album counts, record-index folds, date chips, the album card 
 Bob Ledger Tools decorates the generated `[!albums]` catalog in area and project
 notes in Reading view and Live Preview. The card takes its accent from the owner's
 root area, like the notebook catalog. Project group rows remain headings; only
-resolved album links receive chips. Source mode keeps editable Markdown.
+resolved album links receive chips. Area Cards paint render-time **🌳 ROOT**
+slices for vault-root albums without writing the area note. Source mode keeps
+editable Markdown.
 
 Use the [Property Editor](property-editor.md) for loose note properties. Album
 schema fields and record fields route to their owning `=` editors; the
@@ -111,6 +113,11 @@ label), whose tooltip reads `Record walk: grouped by Section, then title`;
 records show the matching group row on their walk rail.
 The album card editor sets and unsets `walk_by` with `w` on a single-value
 choices field; the preview lists the re-planned walk lines before Enter.
+On a root album, `w` covers a required scalar `area` field (`values: area`);
+`root_default` walks by area until authored or disabled. `r` on a selected
+choice opens the **When selected** rule builder (`rules.set` / `rules.require`).
+Choices stages offer **Always sets** (`always_sets`) for other fields filled
+when that field is set.
 Pairing an outline album's index with its walk still needs a YAML edit of
 `index_group_by`; there is no update op for it. The Schema body holds one row per field in declaration order: human labels, kind and flag
 suffixes, required as a quiet `*`, choice chips with usage counts, grouping

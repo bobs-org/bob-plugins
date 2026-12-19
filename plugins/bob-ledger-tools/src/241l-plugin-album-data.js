@@ -3,6 +3,7 @@
 // versioned JSON and shares one stale-while-revalidate list report and one
 // sync operation across mounted views. Later album phases consume
 // `apiAlbumReport`/`apiAlbumSubscribe` instead of spawning their own CLI.
+// Marker searched by the choice-rules/root-albums epic: bob-choice-rules-root-albums-v1
 
 const ALBUM_REPORT_SCHEMA_VERSION = 1;
 const ALBUM_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
@@ -332,6 +333,59 @@ function albumReportPath(value) {
   return path.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+function albumSliceLeadShape(lead) {
+  return lead == null || (
+    albumJsonObject(lead) &&
+    typeof lead.value === "string" &&
+    typeof lead.label === "string" &&
+    albumJsonCount(lead.count) &&
+    albumStringArray(lead.peek)
+  );
+}
+
+// Optional additive `slices[]` on a root album. Malformed rows are absent
+// from the area index; they never fail the whole list decode.
+function albumSliceShape(slice) {
+  return albumJsonObject(slice) &&
+    albumJsonString(slice.area_path) &&
+    (slice.area_stem === undefined || slice.area_stem === null || typeof slice.area_stem === "string") &&
+    (slice.area_title === undefined || slice.area_title === null || typeof slice.area_title === "string") &&
+    albumJsonCount(slice.count) &&
+    albumNullableString(slice.last_record) &&
+    albumSliceLeadShape(slice.lead) &&
+    albumJsonString(slice.first_record_path);
+}
+
+function albumIndexSlices(albums) {
+  const slicesByAreaPath = new Map();
+  for (const album of Array.isArray(albums) ? albums : []) {
+    const slices = Array.isArray(album?.slices) ? album.slices : [];
+    for (const slice of slices) {
+      if (!albumSliceShape(slice) || slice.count <= 0) continue;
+      const areaPath = albumReportPath(slice.area_path);
+      if (!areaPath) continue;
+      let rows = slicesByAreaPath.get(areaPath);
+      if (!rows) {
+        rows = [];
+        slicesByAreaPath.set(areaPath, rows);
+      }
+      rows.push({ album, slice });
+    }
+  }
+  for (const rows of slicesByAreaPath.values()) {
+    rows.sort((left, right) => {
+      const aTitle = String(left?.album?.title || left?.album?.path || "");
+      const bTitle = String(right?.album?.title || right?.album?.path || "");
+      if (aTitle < bTitle) return -1;
+      if (aTitle > bTitle) return 1;
+      const aPath = String(left?.album?.path || "");
+      const bPath = String(right?.album?.path || "");
+      return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
+    });
+  }
+  return slicesByAreaPath;
+}
+
 function albumIndexReport(report) {
   const albumsByPath = new Map();
   const albumsByStem = new Map();
@@ -345,7 +399,8 @@ function albumIndexReport(report) {
   }
   // Prose albums by the note they feed; empty without `prose_albums_v1`.
   const albumsByProseNote = beatsNoteIndex(report);
-  return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath };
+  const slicesByAreaPath = albumIndexSlices(report.albums);
+  return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath, slicesByAreaPath };
 }
 
 // The same report with some albums' beat plans replaced: `prose` by stem.

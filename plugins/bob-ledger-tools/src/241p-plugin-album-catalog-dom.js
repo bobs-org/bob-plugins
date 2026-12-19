@@ -143,12 +143,162 @@ function albumPaintStatus(host, model, handlers) {
   });
 }
 
+function albumIsSyntheticSliceNode(node) {
+  return notebookDomHasClass(node, "bob-album-root-row")
+    || notebookDomHasClass(node, "bob-album-root-divider");
+}
+
+function albumOwnedListCount(list) {
+  let count = 0;
+  for (const child of Array.from(list?.children || [])) {
+    if (albumIsSyntheticSliceNode(child)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+function albumRemoveSliceChrome(root) {
+  notebookRemovePainted(root, "bob-album-root-divider");
+  notebookRemovePainted(root, "bob-album-root-row");
+  for (const list of Array.from(root?.querySelectorAll?.("ul.bob-album-root-list") || [])) {
+    try {
+      if (!list.children?.length) list.remove?.();
+    } catch (_) {}
+  }
+}
+
+function albumBindOpen(node, run) {
+  if (!node || typeof run !== "function") return;
+  notebookBindAction(node, run);
+  node.addEventListener?.("auxclick", (event) => {
+    if (event?.button !== 1) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    run(event);
+  });
+}
+
+function albumBuildSliceRow(doc, model, handlers) {
+  const li = notebookCreateEl(doc, "li", "bob-album-root-row");
+  if (!li) return null;
+  if (model.emoji) albumAppendText(doc, li, "span", "bob-album-root-emoji", model.emoji);
+  const link = notebookCreateEl(doc, "a", "internal-link");
+  if (link) {
+    link.setAttribute("data-href", model.path);
+    link.setAttribute("href", model.path);
+    notebookSetText(link, model.title);
+    li.appendChild(link);
+    if (typeof handlers?.openAlbum === "function") {
+      albumBindOpen(link, (event) => handlers.openAlbum(model.path, event));
+    }
+  }
+  const badge = notebookCreateEl(doc, "span", "bob-property-card-pill bob-album-root-badge");
+  if (badge) {
+    badge.setAttribute("data-pill-tone", "outline");
+    badge.setAttribute("aria-hidden", "true");
+    notebookSetText(badge, model.badge || "🌳 ROOT");
+    li.appendChild(badge);
+  }
+  const chips = notebookCreateEl(doc, "span", ALBUM_CHIPS);
+  if (chips) {
+    chips.setAttribute("data-album-path", model.path);
+    chips.setAttribute("data-album-slice", "root");
+    const count = notebookCreateEl(doc, "button", "bob-album-count bob-album-slice-count");
+    if (count) {
+      count.setAttribute("aria-label", model.countAria);
+      count.setAttribute("title", model.countAria);
+      count.setAttribute("data-focus-key", "count");
+      albumAppendText(doc, count, "span", "bob-album-slice-local", `${model.localCount} in ${model.areaTitle}`);
+      albumAppendText(doc, count, "span", "bob-album-slice-total", ` / ${model.totalRecords}`);
+      chips.appendChild(count);
+      if (typeof handlers?.openSlice === "function") {
+        albumBindOpen(count, (event) => handlers.openSlice(model.firstRecordPath, event));
+      }
+    }
+    if (model.lead) {
+      const hint = [`Open ${model.title}: ${model.lead.label}`, ...model.lead.peek].join("\n");
+      const lead = albumAppendText(doc, chips, "button", "bob-album-lead", model.lead.tally, hint);
+      if (lead) {
+        lead.setAttribute("data-focus-key", "lead");
+        if (typeof handlers?.openSlice === "function") {
+          albumBindOpen(lead, (event) => handlers.openSlice(model.firstRecordPath, event));
+        }
+        const peek = albumAppendText(doc, lead, "span", "bob-album-peek", model.lead.peek.join("\n"));
+        peek?.setAttribute("aria-hidden", "true");
+      }
+    }
+    if (model.age) {
+      const age = albumAppendText(doc, chips, "span", "bob-album-age", model.age, `Last added: ${model.lastAdded}`);
+      age?.setAttribute("data-focus-key", "age");
+    }
+    li.appendChild(chips);
+  }
+  return li;
+}
+
+function albumPaintSliceRowsInto(list, options, ownedRows) {
+  const slices = typeof albumSlicesForArea === "function"
+    ? albumSlicesForArea(options?.state, options?.sourcePath) : [];
+  const doc = notebookDomDoc(list);
+  if (!list || !slices.length) return false;
+  if (ownedRows > 0) {
+    const divider = notebookCreateEl(doc, "li", "bob-album-root-divider");
+    if (divider) {
+      divider.setAttribute("aria-hidden", "true");
+      list.appendChild(divider);
+    }
+  }
+  const handlers = options?.handlers || {};
+  const today = options?.state?.today;
+  for (const row of slices) {
+    const model = albumSliceRowModel(row.album, row.slice, today);
+    if (!model) continue;
+    const li = albumBuildSliceRow(doc, model, handlers);
+    if (li) list.appendChild(li);
+  }
+  return true;
+}
+
+function albumPaintSliceRows(callout, options) {
+  albumRemoveSliceChrome(callout);
+  const slices = typeof albumSlicesForArea === "function"
+    ? albumSlicesForArea(options?.state, options?.sourcePath) : [];
+  if (!slices.length) return false;
+  const doc = notebookDomDoc(callout);
+  const content = callout.querySelector?.(".callout-content") || callout;
+  let list = content.querySelector?.("ul");
+  if (!list) {
+    list = notebookCreateEl(doc, "ul", "bob-album-root-list");
+    if (!list) return false;
+    content.appendChild(list);
+  }
+  return albumPaintSliceRowsInto(list, options, albumOwnedListCount(list));
+}
+
+function albumPaintSliceList(host, options) {
+  if (!host || !options) return false;
+  albumSetAttr(host, "data-root-hue", options.hue);
+  albumRemoveSliceChrome(host);
+  const slices = typeof albumSlicesForArea === "function"
+    ? albumSlicesForArea(options?.state, options?.sourcePath) : [];
+  if (!slices.length) return false;
+  const doc = notebookDomDoc(host);
+  let list = host.querySelector?.("ul.bob-album-root-list") || host.querySelector?.("ul");
+  if (!list) {
+    list = notebookCreateEl(doc, "ul", "bob-album-root-list");
+    if (!list) return false;
+    host.appendChild(list);
+  }
+  return albumPaintSliceRowsInto(list, options, 0);
+}
+
 function albumPaintCallout(callout, options) {
   if (!options?.cabinetBody && propertyCardCabinetStandDown?.(callout, options?.view, options?.sourcePath, "albums")) return false;
   albumSetAttr(callout, "data-bob-album-card", "true");
   albumSetAttr(callout, "data-root-hue", options.hue);
   albumSetAttr(callout, "data-stale", options.state.stale ? "true" : null);
   for (const li of callout.querySelectorAll("li")) {
+    if (albumIsSyntheticSliceNode(li)) continue;
     const link = notebookLiOwnLink(li);
     const target = link ? notebookLinkHref(link) : "";
     const group = /^\s*🧩/u.test(notebookLiOwnText(li));
@@ -162,6 +312,7 @@ function albumPaintCallout(callout, options) {
   // rows exactly as above rather than relying on owner display labels.
   if (!model.action && !options.state.syncBusy) {
     const repairable = Array.from(callout.querySelectorAll("li")).some((li) => {
+      if (albumIsSyntheticSliceNode(li)) return false;
       const link = notebookLiOwnLink(li);
       const album = link && albumLookupByTarget(options.state.report, notebookLinkHref(link),
         options.sourcePath, options.metadataCache, options.vault);
@@ -170,9 +321,11 @@ function albumPaintCallout(callout, options) {
     if (repairable) model.action = { kind: "sync", label: "Sync albums", hint: "Refresh generated album catalogs and record indexes.", disabled: false };
   }
   albumPaintStatus(title, model, options.handlers);
+  albumPaintSliceRows(callout, options);
 }
 
 function albumCleanCatalogDom(root) {
+  albumRemoveSliceChrome(root);
   notebookRemovePainted(root, ALBUM_CHIPS);
   notebookRemovePainted(root, ALBUM_STATUS);
   notebookRemovePainted(root, "bob-album-anchor");

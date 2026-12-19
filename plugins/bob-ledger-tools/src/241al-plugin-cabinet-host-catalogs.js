@@ -67,6 +67,9 @@ function propertyCardCabinetHostTallyTotal(tally) {
 
 function propertyCardCabinetHostCountFor(kind, counts) {
   if (!counts) return null;
+  if (kind === "albums" && typeof albumSliceCabinetCount === "function") {
+    return albumSliceCabinetCount(counts);
+  }
   if (kind === "projects") return (Number(counts.direct) || 0) + (Number(counts.nested) || 0);
   const total = (Number(counts.direct) || 0) + (Number(counts.nested) || 0);
   return Number.isFinite(total) ? total : null;
@@ -80,6 +83,9 @@ function propertyCardCabinetHostSummaryFor(kind, counts) {
     const parts = [`${open} open`, `${closed} closed`];
     if (nested > 0) parts.push(`${nested} nested`);
     return parts.join(" · ");
+  }
+  if (kind === "albums" && typeof albumSliceCabinetSummary === "function") {
+    return albumSliceCabinetSummary(counts);
   }
   const noun = kind === "areas" ? "area" : kind === "notebooks" ? "notebook" : "album";
   const total = (Number(counts?.direct) || 0) + nested;
@@ -129,8 +135,10 @@ function propertyCardCabinetHostReportTally(kind, state, path, rows) {
     }
     if (kind === "albums") {
       const catalog = propertyCardCabinetHostCatalog(state, kind, path);
-      return Number.isInteger(catalog?.albums)
-        ? { direct: catalog.albums, nested: 0, closed: 0, meta: "" } : null;
+      const owned = Number.isInteger(catalog?.albums) ? catalog.albums : 0;
+      const root = typeof albumSliceCountForArea === "function" ? albumSliceCountForArea(state, path) : 0;
+      if (!Number.isInteger(catalog?.albums) && root === 0) return null;
+      return { direct: owned, nested: 0, closed: 0, root, meta: "" };
     }
   } catch (_) {}
   return null;
@@ -242,14 +250,18 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const stored = propertyCardCabinetHostSourceCounts(region, kind);
     const reportCount = propertyCardCabinetHostTallyTotal(tally);
     const storedCount = propertyCardCabinetHostTallyTotal(stored);
+    const rootCount = Number(tally?.root) || 0;
     const hasUsefulRegion = Boolean(region && storedCount > 0);
     const hasReportChildren = reportCount > 0;
+    const hasSliceChildren = kind === "albums" && rootCount > 0;
     const catalogState = String(catalog?.state || "");
     const damaged = Boolean(scan.damage || catalogState === "damaged");
     const needsRefresh = ["missing", "stale"].includes(catalogState);
-    if (!hasUsefulRegion && !hasReportChildren && !damaged && !needsRefresh) return null;
+    if (!hasUsefulRegion && !hasReportChildren && !hasSliceChildren && !damaged && !needsRefresh) return null;
 
-    const counts = storedCount > 0 ? stored : (tally || { direct: 0, nested: 0, closed: 0 });
+    const counts = storedCount > 0
+      ? { ...stored, root: rootCount }
+      : (tally || { direct: 0, nested: 0, closed: 0, root: 0 });
     const summary = propertyCardCabinetHostSummaryFor(kind, counts);
     const count = propertyCardCabinetHostCountFor(kind, counts);
     const paintOptions = propertyCardCabinetHostPaintOptions(plugin, kind, path, null, state);
@@ -486,6 +498,18 @@ function propertyCardCabinetHostPainter(kind) {
         : kind === "albums" ? albumPaintCallout : null;
 }
 
+function propertyCardCabinetHostPaintAlbumSlices(plugin, kind, context, applied) {
+  const { doc, path, container, view } = context;
+  const options = propertyCardCabinetHostPaintOptions(plugin, kind, path, view, applied.state);
+  const host = doc.createElement("div");
+  host.setAttribute("class", "bob-cabinet-content bob-album-root-host");
+  if (options.hue) host.setAttribute("data-root-hue", String(options.hue));
+  container.appendChild(host);
+  if (typeof albumPaintSliceList === "function") albumPaintSliceList(host, options);
+  try { propertyCardCabinetBindBodyLinks?.(host, path, plugin); } catch (_) {}
+  return host;
+}
+
 function propertyCardCabinetHostPaintMissing(plugin, kind, context, applied) {
   const { doc, path, container, view } = context;
   const options = propertyCardCabinetHostPaintOptions(plugin, kind, path, view, applied.state);
@@ -517,6 +541,10 @@ async function propertyCardCabinetHostBuildBody(plugin, kind, context = {}) {
   });
   if (!applied || !context.doc || !context.container) return { failed: true };
   if (!applied.region) {
+    if (kind === "albums" && Number(applied.tally?.root) > 0 && typeof albumPaintSliceList === "function") {
+      propertyCardCabinetHostPaintAlbumSlices(plugin, kind, context, applied);
+      return { failed: false };
+    }
     propertyCardCabinetHostPaintMissing(plugin, kind, context, applied);
     return { failed: false };
   }

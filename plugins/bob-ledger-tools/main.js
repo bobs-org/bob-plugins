@@ -90855,6 +90855,7 @@ function refLibraryReportRow(snapshot, path) {
 // versioned JSON and shares one stale-while-revalidate list report and one
 // sync operation across mounted views. Later album phases consume
 // `apiAlbumReport`/`apiAlbumSubscribe` instead of spawning their own CLI.
+// Marker searched by the choice-rules/root-albums epic: bob-choice-rules-root-albums-v1
 
 const ALBUM_REPORT_SCHEMA_VERSION = 1;
 const ALBUM_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
@@ -91184,6 +91185,59 @@ function albumReportPath(value) {
   return path.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+function albumSliceLeadShape(lead) {
+  return lead == null || (
+    albumJsonObject(lead) &&
+    typeof lead.value === "string" &&
+    typeof lead.label === "string" &&
+    albumJsonCount(lead.count) &&
+    albumStringArray(lead.peek)
+  );
+}
+
+// Optional additive `slices[]` on a root album. Malformed rows are absent
+// from the area index; they never fail the whole list decode.
+function albumSliceShape(slice) {
+  return albumJsonObject(slice) &&
+    albumJsonString(slice.area_path) &&
+    (slice.area_stem === undefined || slice.area_stem === null || typeof slice.area_stem === "string") &&
+    (slice.area_title === undefined || slice.area_title === null || typeof slice.area_title === "string") &&
+    albumJsonCount(slice.count) &&
+    albumNullableString(slice.last_record) &&
+    albumSliceLeadShape(slice.lead) &&
+    albumJsonString(slice.first_record_path);
+}
+
+function albumIndexSlices(albums) {
+  const slicesByAreaPath = new Map();
+  for (const album of Array.isArray(albums) ? albums : []) {
+    const slices = Array.isArray(album?.slices) ? album.slices : [];
+    for (const slice of slices) {
+      if (!albumSliceShape(slice) || slice.count <= 0) continue;
+      const areaPath = albumReportPath(slice.area_path);
+      if (!areaPath) continue;
+      let rows = slicesByAreaPath.get(areaPath);
+      if (!rows) {
+        rows = [];
+        slicesByAreaPath.set(areaPath, rows);
+      }
+      rows.push({ album, slice });
+    }
+  }
+  for (const rows of slicesByAreaPath.values()) {
+    rows.sort((left, right) => {
+      const aTitle = String(left?.album?.title || left?.album?.path || "");
+      const bTitle = String(right?.album?.title || right?.album?.path || "");
+      if (aTitle < bTitle) return -1;
+      if (aTitle > bTitle) return 1;
+      const aPath = String(left?.album?.path || "");
+      const bPath = String(right?.album?.path || "");
+      return aPath < bPath ? -1 : aPath > bPath ? 1 : 0;
+    });
+  }
+  return slicesByAreaPath;
+}
+
 function albumIndexReport(report) {
   const albumsByPath = new Map();
   const albumsByStem = new Map();
@@ -91197,7 +91251,8 @@ function albumIndexReport(report) {
   }
   // Prose albums by the note they feed; empty without `prose_albums_v1`.
   const albumsByProseNote = beatsNoteIndex(report);
-  return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath };
+  const slicesByAreaPath = albumIndexSlices(report.albums);
+  return { ...report, albumsByPath, albumsByStem, albumsByProseNote, catalogsByHostPath, slicesByAreaPath };
 }
 
 // The same report with some albums' beat plans replaced: `prose` by stem.
@@ -97915,6 +97970,9 @@ function propertyCardCabinetHostTallyTotal(tally) {
 
 function propertyCardCabinetHostCountFor(kind, counts) {
   if (!counts) return null;
+  if (kind === "albums" && typeof albumSliceCabinetCount === "function") {
+    return albumSliceCabinetCount(counts);
+  }
   if (kind === "projects") return (Number(counts.direct) || 0) + (Number(counts.nested) || 0);
   const total = (Number(counts.direct) || 0) + (Number(counts.nested) || 0);
   return Number.isFinite(total) ? total : null;
@@ -97928,6 +97986,9 @@ function propertyCardCabinetHostSummaryFor(kind, counts) {
     const parts = [`${open} open`, `${closed} closed`];
     if (nested > 0) parts.push(`${nested} nested`);
     return parts.join(" · ");
+  }
+  if (kind === "albums" && typeof albumSliceCabinetSummary === "function") {
+    return albumSliceCabinetSummary(counts);
   }
   const noun = kind === "areas" ? "area" : kind === "notebooks" ? "notebook" : "album";
   const total = (Number(counts?.direct) || 0) + nested;
@@ -97977,8 +98038,10 @@ function propertyCardCabinetHostReportTally(kind, state, path, rows) {
     }
     if (kind === "albums") {
       const catalog = propertyCardCabinetHostCatalog(state, kind, path);
-      return Number.isInteger(catalog?.albums)
-        ? { direct: catalog.albums, nested: 0, closed: 0, meta: "" } : null;
+      const owned = Number.isInteger(catalog?.albums) ? catalog.albums : 0;
+      const root = typeof albumSliceCountForArea === "function" ? albumSliceCountForArea(state, path) : 0;
+      if (!Number.isInteger(catalog?.albums) && root === 0) return null;
+      return { direct: owned, nested: 0, closed: 0, root, meta: "" };
     }
   } catch (_) {}
   return null;
@@ -98090,14 +98153,18 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const stored = propertyCardCabinetHostSourceCounts(region, kind);
     const reportCount = propertyCardCabinetHostTallyTotal(tally);
     const storedCount = propertyCardCabinetHostTallyTotal(stored);
+    const rootCount = Number(tally?.root) || 0;
     const hasUsefulRegion = Boolean(region && storedCount > 0);
     const hasReportChildren = reportCount > 0;
+    const hasSliceChildren = kind === "albums" && rootCount > 0;
     const catalogState = String(catalog?.state || "");
     const damaged = Boolean(scan.damage || catalogState === "damaged");
     const needsRefresh = ["missing", "stale"].includes(catalogState);
-    if (!hasUsefulRegion && !hasReportChildren && !damaged && !needsRefresh) return null;
+    if (!hasUsefulRegion && !hasReportChildren && !hasSliceChildren && !damaged && !needsRefresh) return null;
 
-    const counts = storedCount > 0 ? stored : (tally || { direct: 0, nested: 0, closed: 0 });
+    const counts = storedCount > 0
+      ? { ...stored, root: rootCount }
+      : (tally || { direct: 0, nested: 0, closed: 0, root: 0 });
     const summary = propertyCardCabinetHostSummaryFor(kind, counts);
     const count = propertyCardCabinetHostCountFor(kind, counts);
     const paintOptions = propertyCardCabinetHostPaintOptions(plugin, kind, path, null, state);
@@ -98334,6 +98401,18 @@ function propertyCardCabinetHostPainter(kind) {
         : kind === "albums" ? albumPaintCallout : null;
 }
 
+function propertyCardCabinetHostPaintAlbumSlices(plugin, kind, context, applied) {
+  const { doc, path, container, view } = context;
+  const options = propertyCardCabinetHostPaintOptions(plugin, kind, path, view, applied.state);
+  const host = doc.createElement("div");
+  host.setAttribute("class", "bob-cabinet-content bob-album-root-host");
+  if (options.hue) host.setAttribute("data-root-hue", String(options.hue));
+  container.appendChild(host);
+  if (typeof albumPaintSliceList === "function") albumPaintSliceList(host, options);
+  try { propertyCardCabinetBindBodyLinks?.(host, path, plugin); } catch (_) {}
+  return host;
+}
+
 function propertyCardCabinetHostPaintMissing(plugin, kind, context, applied) {
   const { doc, path, container, view } = context;
   const options = propertyCardCabinetHostPaintOptions(plugin, kind, path, view, applied.state);
@@ -98365,6 +98444,10 @@ async function propertyCardCabinetHostBuildBody(plugin, kind, context = {}) {
   });
   if (!applied || !context.doc || !context.container) return { failed: true };
   if (!applied.region) {
+    if (kind === "albums" && Number(applied.tally?.root) > 0 && typeof albumPaintSliceList === "function") {
+      propertyCardCabinetHostPaintAlbumSlices(plugin, kind, context, applied);
+      return { failed: false };
+    }
     propertyCardCabinetHostPaintMissing(plugin, kind, context, applied);
     return { failed: false };
   }
@@ -163495,6 +163578,84 @@ function albumCatalogAnchorLine(text) {
   const nonblank = lines.slice(first).findIndex((line) => line.trim());
   return first + Math.max(0, nonblank);
 }
+// ---- src/241oa-plugin-album-slice-model.js ----
+// Render-time root-album slices for Area Card Albums cabinets. Stored
+// `[!albums]` bytes stay untouched; these helpers never write the vault.
+function albumSlicesForArea(state, sourcePath) {
+  try {
+    const index = state?.report?.slicesByAreaPath;
+    if (!(index instanceof Map)) return [];
+    const rows = index.get(albumReportPath(sourcePath));
+    return Array.isArray(rows) ? rows : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function albumSliceCountForArea(state, sourcePath) {
+  return albumSlicesForArea(state, sourcePath).length;
+}
+
+function albumSliceAreaLabel(slice) {
+  const title = String(slice?.area_title || "").trim();
+  if (title) return title;
+  const stem = String(slice?.area_stem || "").trim();
+  return stem || "this area";
+}
+
+function albumSliceRowModel(album, slice, today) {
+  try {
+    if (!album || !slice) return null;
+    const local = Number(slice.count);
+    if (!Number.isInteger(local) || local <= 0) return null;
+    const firstRecordPath = String(slice.first_record_path || "").trim();
+    if (!firstRecordPath) return null;
+    const total = Number.isInteger(album.records) ? album.records : local;
+    const areaTitle = albumSliceAreaLabel(slice);
+    const title = String(album.title || album.stem || album.path || "").trim() || "Album";
+    const leadSource = slice.lead && typeof slice.lead === "object" && Number(slice.lead.count) > 0
+      ? slice.lead : null;
+    const lead = leadSource
+      ? { ...leadSource, tally: albumGroupTally(leadSource), peek: (leadSource.peek || []).slice(0, 3) }
+      : null;
+    const noun = local === 1 ? "record" : "records";
+    return {
+      path: album.path,
+      title,
+      emoji: typeof album.emoji === "string" && album.emoji.trim() ? album.emoji.trim() : "",
+      badge: "🌳 ROOT",
+      localCount: local,
+      totalRecords: total,
+      areaTitle,
+      count: `${local} in ${areaTitle} / ${total}`,
+      countAria: `${title}, root album, ${local} ${noun} in ${areaTitle} of ${total} total`,
+      lead,
+      age: typeof notebookAgeChip === "function" ? notebookAgeChip(slice.last_record, today) : null,
+      lastAdded: slice.last_record || null,
+      firstRecordPath,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function albumSliceCabinetSummary(counts) {
+  const nested = Number(counts?.nested) || 0;
+  const root = Number(counts?.root) || 0;
+  const owned = (Number(counts?.direct) || 0) + nested;
+  if (owned <= 0 && root > 0) return `${root} root ${root === 1 ? "album" : "albums"}`;
+  const phrase = `${owned} ${owned === 1 ? "album" : "albums"}`;
+  const parts = [phrase];
+  if (nested > 0) parts.push(`${nested} nested`);
+  if (root > 0) parts.push(`${root} root`);
+  return parts.join(" · ");
+}
+
+function albumSliceCabinetCount(counts) {
+  const nested = Number(counts?.nested) || 0;
+  const root = Number(counts?.root) || 0;
+  return (Number(counts?.direct) || 0) + nested + root;
+}
 // ---- src/241p-plugin-album-catalog-dom.js ----
 // Keyed, presentation-only DOM. Keeping unchanged buttons alive preserves
 // focus/hover through service notifications and editor selection updates.
@@ -163641,12 +163802,162 @@ function albumPaintStatus(host, model, handlers) {
   });
 }
 
+function albumIsSyntheticSliceNode(node) {
+  return notebookDomHasClass(node, "bob-album-root-row")
+    || notebookDomHasClass(node, "bob-album-root-divider");
+}
+
+function albumOwnedListCount(list) {
+  let count = 0;
+  for (const child of Array.from(list?.children || [])) {
+    if (albumIsSyntheticSliceNode(child)) continue;
+    count += 1;
+  }
+  return count;
+}
+
+function albumRemoveSliceChrome(root) {
+  notebookRemovePainted(root, "bob-album-root-divider");
+  notebookRemovePainted(root, "bob-album-root-row");
+  for (const list of Array.from(root?.querySelectorAll?.("ul.bob-album-root-list") || [])) {
+    try {
+      if (!list.children?.length) list.remove?.();
+    } catch (_) {}
+  }
+}
+
+function albumBindOpen(node, run) {
+  if (!node || typeof run !== "function") return;
+  notebookBindAction(node, run);
+  node.addEventListener?.("auxclick", (event) => {
+    if (event?.button !== 1) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    run(event);
+  });
+}
+
+function albumBuildSliceRow(doc, model, handlers) {
+  const li = notebookCreateEl(doc, "li", "bob-album-root-row");
+  if (!li) return null;
+  if (model.emoji) albumAppendText(doc, li, "span", "bob-album-root-emoji", model.emoji);
+  const link = notebookCreateEl(doc, "a", "internal-link");
+  if (link) {
+    link.setAttribute("data-href", model.path);
+    link.setAttribute("href", model.path);
+    notebookSetText(link, model.title);
+    li.appendChild(link);
+    if (typeof handlers?.openAlbum === "function") {
+      albumBindOpen(link, (event) => handlers.openAlbum(model.path, event));
+    }
+  }
+  const badge = notebookCreateEl(doc, "span", "bob-property-card-pill bob-album-root-badge");
+  if (badge) {
+    badge.setAttribute("data-pill-tone", "outline");
+    badge.setAttribute("aria-hidden", "true");
+    notebookSetText(badge, model.badge || "🌳 ROOT");
+    li.appendChild(badge);
+  }
+  const chips = notebookCreateEl(doc, "span", ALBUM_CHIPS);
+  if (chips) {
+    chips.setAttribute("data-album-path", model.path);
+    chips.setAttribute("data-album-slice", "root");
+    const count = notebookCreateEl(doc, "button", "bob-album-count bob-album-slice-count");
+    if (count) {
+      count.setAttribute("aria-label", model.countAria);
+      count.setAttribute("title", model.countAria);
+      count.setAttribute("data-focus-key", "count");
+      albumAppendText(doc, count, "span", "bob-album-slice-local", `${model.localCount} in ${model.areaTitle}`);
+      albumAppendText(doc, count, "span", "bob-album-slice-total", ` / ${model.totalRecords}`);
+      chips.appendChild(count);
+      if (typeof handlers?.openSlice === "function") {
+        albumBindOpen(count, (event) => handlers.openSlice(model.firstRecordPath, event));
+      }
+    }
+    if (model.lead) {
+      const hint = [`Open ${model.title}: ${model.lead.label}`, ...model.lead.peek].join("\n");
+      const lead = albumAppendText(doc, chips, "button", "bob-album-lead", model.lead.tally, hint);
+      if (lead) {
+        lead.setAttribute("data-focus-key", "lead");
+        if (typeof handlers?.openSlice === "function") {
+          albumBindOpen(lead, (event) => handlers.openSlice(model.firstRecordPath, event));
+        }
+        const peek = albumAppendText(doc, lead, "span", "bob-album-peek", model.lead.peek.join("\n"));
+        peek?.setAttribute("aria-hidden", "true");
+      }
+    }
+    if (model.age) {
+      const age = albumAppendText(doc, chips, "span", "bob-album-age", model.age, `Last added: ${model.lastAdded}`);
+      age?.setAttribute("data-focus-key", "age");
+    }
+    li.appendChild(chips);
+  }
+  return li;
+}
+
+function albumPaintSliceRowsInto(list, options, ownedRows) {
+  const slices = typeof albumSlicesForArea === "function"
+    ? albumSlicesForArea(options?.state, options?.sourcePath) : [];
+  const doc = notebookDomDoc(list);
+  if (!list || !slices.length) return false;
+  if (ownedRows > 0) {
+    const divider = notebookCreateEl(doc, "li", "bob-album-root-divider");
+    if (divider) {
+      divider.setAttribute("aria-hidden", "true");
+      list.appendChild(divider);
+    }
+  }
+  const handlers = options?.handlers || {};
+  const today = options?.state?.today;
+  for (const row of slices) {
+    const model = albumSliceRowModel(row.album, row.slice, today);
+    if (!model) continue;
+    const li = albumBuildSliceRow(doc, model, handlers);
+    if (li) list.appendChild(li);
+  }
+  return true;
+}
+
+function albumPaintSliceRows(callout, options) {
+  albumRemoveSliceChrome(callout);
+  const slices = typeof albumSlicesForArea === "function"
+    ? albumSlicesForArea(options?.state, options?.sourcePath) : [];
+  if (!slices.length) return false;
+  const doc = notebookDomDoc(callout);
+  const content = callout.querySelector?.(".callout-content") || callout;
+  let list = content.querySelector?.("ul");
+  if (!list) {
+    list = notebookCreateEl(doc, "ul", "bob-album-root-list");
+    if (!list) return false;
+    content.appendChild(list);
+  }
+  return albumPaintSliceRowsInto(list, options, albumOwnedListCount(list));
+}
+
+function albumPaintSliceList(host, options) {
+  if (!host || !options) return false;
+  albumSetAttr(host, "data-root-hue", options.hue);
+  albumRemoveSliceChrome(host);
+  const slices = typeof albumSlicesForArea === "function"
+    ? albumSlicesForArea(options?.state, options?.sourcePath) : [];
+  if (!slices.length) return false;
+  const doc = notebookDomDoc(host);
+  let list = host.querySelector?.("ul.bob-album-root-list") || host.querySelector?.("ul");
+  if (!list) {
+    list = notebookCreateEl(doc, "ul", "bob-album-root-list");
+    if (!list) return false;
+    host.appendChild(list);
+  }
+  return albumPaintSliceRowsInto(list, options, 0);
+}
+
 function albumPaintCallout(callout, options) {
   if (!options?.cabinetBody && propertyCardCabinetStandDown?.(callout, options?.view, options?.sourcePath, "albums")) return false;
   albumSetAttr(callout, "data-bob-album-card", "true");
   albumSetAttr(callout, "data-root-hue", options.hue);
   albumSetAttr(callout, "data-stale", options.state.stale ? "true" : null);
   for (const li of callout.querySelectorAll("li")) {
+    if (albumIsSyntheticSliceNode(li)) continue;
     const link = notebookLiOwnLink(li);
     const target = link ? notebookLinkHref(link) : "";
     const group = /^\s*🧩/u.test(notebookLiOwnText(li));
@@ -163660,6 +163971,7 @@ function albumPaintCallout(callout, options) {
   // rows exactly as above rather than relying on owner display labels.
   if (!model.action && !options.state.syncBusy) {
     const repairable = Array.from(callout.querySelectorAll("li")).some((li) => {
+      if (albumIsSyntheticSliceNode(li)) return false;
       const link = notebookLiOwnLink(li);
       const album = link && albumLookupByTarget(options.state.report, notebookLinkHref(link),
         options.sourcePath, options.metadataCache, options.vault);
@@ -163668,9 +163980,11 @@ function albumPaintCallout(callout, options) {
     if (repairable) model.action = { kind: "sync", label: "Sync albums", hint: "Refresh generated album catalogs and record indexes.", disabled: false };
   }
   albumPaintStatus(title, model, options.handlers);
+  albumPaintSliceRows(callout, options);
 }
 
 function albumCleanCatalogDom(root) {
+  albumRemoveSliceChrome(root);
   notebookRemovePainted(root, ALBUM_CHIPS);
   notebookRemovePainted(root, ALBUM_STATUS);
   notebookRemovePainted(root, "bob-album-anchor");
@@ -163774,6 +164088,8 @@ class BobLedgerToolsAlbumCatalogMixin {
   albumCatalogHandlers(sourcePath) {
     return {
       openGroup: (path, value, event) => { void this.apiAlbumOpenGroup(path, value, sourcePath, event); },
+      openAlbum: (path, event) => { void this.apiAlbumOpenPath(path, sourcePath, event); },
+      openSlice: (path, event) => { void this.apiAlbumOpenPath(path, sourcePath, event); },
       retry: () => { void this.apiAlbumReport({ force: true }); },
       sync: () => { void this.apiAlbumSync({ automatic: false }); },
     };
@@ -163967,6 +164283,21 @@ class BobLedgerToolsAlbumCatalogMixin {
         this.paintAlbumCatalogEditor(view);
       }
     }, 100);
+  }
+
+  async apiAlbumOpenPath(path, sourcePath, event = {}) {
+    if (this.albumCatalogActive === false) return { ok: false };
+    const workspace = this.app?.workspace;
+    const target = String(path || "").trim();
+    if (!target || !workspace?.openLinkText) return { ok: false };
+    const newLeaf = event.ctrlKey || event.metaKey || event.button === 1 ? (event.shiftKey ? "split" : "tab") : false;
+    try {
+      await workspace.openLinkText(target, sourcePath || "", newLeaf);
+      return { ok: true, path: target };
+    } catch (_) {
+      try { new Notice("Could not open that note."); } catch (_) {}
+      return { ok: false };
+    }
   }
 
   async apiAlbumOpenGroup(path, value, sourcePath, event = {}) {
@@ -299046,6 +299377,17 @@ try {
       ALBUM_UPDATE_MAX_BUFFER,
       ALBUM_UPDATE_PREVIEW_DEBOUNCE_MS,
       albumIndexReport,
+      albumIndexSlices,
+      albumSliceShape,
+      albumSlicesForArea,
+      albumSliceCountForArea,
+      albumSliceAreaLabel,
+      albumSliceRowModel,
+      albumSliceCabinetSummary,
+      albumSliceCabinetCount,
+      albumPaintSliceList,
+      albumPaintSliceRows,
+      albumBuildSliceRow,
       albumReportPath,
       albumDirname,
       albumIsTrackPath,
@@ -301698,6 +302040,7 @@ try {
       propertyCardCabinetHostFoldHandlers,
       propertyCardCabinetHostCleanChrome,
       propertyCardCabinetHostBuildBody,
+      propertyCardCabinetHostPaintAlbumSlices,
       propertyCardCabinetHostPaintKey,
       propertyCardCabinetHostMountClaim,
       propertyCardCabinetNavigationOutlineRoot,

@@ -970,3 +970,44 @@ test("Branches body shows links, one-line deks, and the summary editor ghost wit
   assert.equal(spawns, 0);
   resetBranches();
 });
+
+test("Root Branches lists a type-album child of root.md with zero records and never reads a stored catalog", () => {
+  resetBranches();
+  const h = makeHarness({
+    "root.md": { frontmatter: {} },
+    "podcasts.md": { frontmatter: { type: "[[album]]", parent: "[[root]]", title: "Podcasts" } },
+  });
+  let catalogReads = 0;
+  h.plugin.albumReportState = () => {
+    catalogReads += 1;
+    return { report: null };
+  };
+  let writes = 0;
+  let spawns = 0;
+  h.app.vault.modify = () => { writes += 1; };
+  h.app.vault.cachedRead = async () => { catalogReads += 1; return ""; };
+  h.plugin.spawnBob = () => { spawns += 1; };
+  assert.equal(H.cabinetBranchesAppliesFor(h.plugin, { path: "root.md", species: "root" }), null,
+    "a host never seen warm has no cabinet");
+  warm(h.plugin);
+  const applies = H.cabinetBranchesAppliesFor(h.plugin, { path: "root.md", species: "root" });
+  assert.ok(applies);
+  assert.match(applies.summary, /Podcasts/);
+  assert.equal(applies.count, 1);
+  const children = H.cabinetBranchesReadChildren(h.plugin, "root.md");
+  assert.deepEqual(children.map((row) => row.path), ["podcasts.md"]);
+  assert.notEqual(children[0].kind, "area", "albums stay out of LIFE; Branches still lists them");
+  const doc = {
+    createElement: (tag) => new FakeNode(tag, doc),
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), parentNode: null }),
+  };
+  const container = new FakeNode("div", doc);
+  H.cabinetBranchesBuildBody(h.plugin, { doc, path: "root.md", container });
+  const list = container.children.find((node) => node.tag === "ul");
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0].children[0].attrs["data-href"], "podcasts.md");
+  assert.equal(catalogReads, 0, "Branches never requests a stored root.md album catalog");
+  assert.equal(writes, 0);
+  assert.equal(spawns, 0);
+  resetBranches();
+});

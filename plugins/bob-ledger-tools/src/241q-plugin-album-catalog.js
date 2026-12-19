@@ -32,6 +32,8 @@ class BobLedgerToolsAlbumCatalogMixin {
   albumCatalogHandlers(sourcePath) {
     return {
       openGroup: (path, value, event) => { void this.apiAlbumOpenGroup(path, value, sourcePath, event); },
+      openAlbum: (path, event) => { void this.apiAlbumOpenPath(path, sourcePath, event); },
+      openSlice: (path, event) => { void this.apiAlbumOpenPath(path, sourcePath, event); },
       retry: () => { void this.apiAlbumReport({ force: true }); },
       sync: () => { void this.apiAlbumSync({ automatic: false }); },
     };
@@ -225,6 +227,21 @@ class BobLedgerToolsAlbumCatalogMixin {
         this.paintAlbumCatalogEditor(view);
       }
     }, 100);
+  }
+
+  async apiAlbumOpenPath(path, sourcePath, event = {}) {
+    if (this.albumCatalogActive === false) return { ok: false };
+    const workspace = this.app?.workspace;
+    const target = String(path || "").trim();
+    if (!target || !workspace?.openLinkText) return { ok: false };
+    const newLeaf = event.ctrlKey || event.metaKey || event.button === 1 ? (event.shiftKey ? "split" : "tab") : false;
+    try {
+      await workspace.openLinkText(target, sourcePath || "", newLeaf);
+      return { ok: true, path: target };
+    } catch (_) {
+      try { new Notice("Could not open that note."); } catch (_) {}
+      return { ok: false };
+    }
   }
 
   async apiAlbumOpenGroup(path, value, sourcePath, event = {}) {

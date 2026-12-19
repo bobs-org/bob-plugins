@@ -17,6 +17,7 @@ try {
       propertyCardCabinetHostFoldHandlers,
       propertyCardCabinetHostCleanChrome,
       propertyCardCabinetHostBuildBody,
+      propertyCardCabinetHostPaintAlbumSlices,
       propertyCardCabinetHostPaintKey,
       propertyCardCabinetHostMountClaim,
       propertyCardCabinetNavigationOutlineRoot,

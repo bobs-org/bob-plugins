@@ -53,10 +53,15 @@ Branches, then Properties. Top-level areas are `root.md`'s children. The stored
 rendered section and reuses the usual Sync and problem handling. Before the
 report names `root.md`, that cabinet is absent.
 
+`root.md` stores no `## Albums` catalog. Albums whose `parent:` is `[[root]]`
+appear in Branches, including empty albums with zero records, and Area Cards
+paint their `🌳 ROOT` slices at render time.
+
 Branches is derived from every direct child whose `parent:` resolves to
 `root.md`, except `all_time.md` (shown in TIME), notes whose local `type:` is
 `[[area]]` (shown in LIFE), and the shared `_templates/`, `_conflicts/`, and
-`done/` path exclusions. Rows sort by folded label (title, else alias, else
+`done/` path exclusions. A `type: "[[album]]"` child of `root.md` is a Branch
+the same way a type note is. Rows sort by folded label (title, else alias, else
 stem).
 Each shows the child's `summary:` or a `＋ Add summary` action that opens the
 Property Editor on that child's `summary`. The header gives the row count and

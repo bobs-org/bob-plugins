@@ -85,8 +85,17 @@ its lifecycle line visible.
 Child catalogs render as [cabinets](cabinets.md) above the Properties
 cabinet: Areas, Projects, Notebooks, Albums, and Prose, each starting closed
 with an honest summary. Projects leads with the open count
-(`4 open · 4 closed`); Areas, Notebooks, and Albums keep `N <noun>s · K
-nested`; Prose leads with `1 prose note` or `N prose notes`. Each Prose row
+(`4 open · 4 closed`); Areas and Notebooks keep `N <noun>s · K
+nested`; Albums add a ` · N root` tail when render-time vault-root slices
+are present (`3 albums · 2 root`, or `2 root albums` when the area owns
+none). The Albums cabinet mounts whenever owned albums plus those slices are
+greater than zero, so an area such as `gtd.md` can show **🌳 ROOT** rows
+without a stored `## Albums` section and without a Sync action that would
+write root albums into the note. Each slice row keeps the album emoji and
+title, a quiet outlined `🌳 ROOT` badge, an area-hued local count with the
+album total (`11 in Dev / 15`), the slice's lead chip and age, and opens the
+album from the title or `slice.first_record_path` from the count or lead.
+Prose leads with `1 prose note` or `N prose notes`. Each Prose row
 keeps the inline `link — summary` shape; a row without a summary ends in an
 inline `＋ Add summary` ghost that opens the child note and focuses `summary`.
 When any child lacks a summary the header carries a `⚠ no summary +N` chip

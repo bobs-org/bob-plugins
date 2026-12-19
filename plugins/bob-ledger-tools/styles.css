@@ -13704,6 +13704,62 @@ li.bob-bank-mark-acked.bob-bank-mark-staged {
 @container bob-albums (max-width: 440px) {
   .bob-album-chips { flex: 1 1 100%; margin-inline-start: 0; }
 }
+li.bob-album-root-divider {
+  display: block;
+  flex: none;
+  height: 0;
+  margin: 0.4em 0;
+  padding: 0;
+  border: 0;
+  border-block-start: 1px solid color-mix(in srgb, var(--background-modifier-border) 80%, transparent);
+  list-style: none;
+  pointer-events: none;
+}
+.bob-album-root-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35em 0.6em;
+}
+.bob-album-root-row a.internal-link {
+  color: var(--text-normal);
+  font-weight: 600;
+}
+.bob-album-root-badge {
+  font-size: 0.72em;
+  letter-spacing: 0.06em;
+  opacity: 0.82;
+  padding: 0.1em 0.45em;
+}
+.bob-album-slice-count {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bob-album-hue, var(--bob-property-card-accent, var(--text-normal)));
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.bob-album-slice-count .bob-album-slice-total {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.bob-album-root-host,
+.bob-cabinet-content .bob-album-root-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bob-album-root-host[data-root-hue="blue"] { --bob-album-hue: var(--bob-area-blue); }
+.bob-album-root-host[data-root-hue="orange"] { --bob-album-hue: var(--bob-area-orange); }
+.bob-album-root-host[data-root-hue="aqua"] { --bob-album-hue: var(--bob-area-aqua); }
+.bob-album-root-host[data-root-hue="yellow"] { --bob-album-hue: var(--bob-area-yellow); }
+.bob-album-root-host[data-root-hue="magenta"] { --bob-album-hue: var(--bob-area-magenta); }
+.bob-album-root-host[data-root-hue="green"] { --bob-album-hue: var(--bob-area-green); }
+.bob-album-root-host[data-root-hue="violet"] { --bob-album-hue: var(--bob-area-violet); }
+.bob-album-root-host[data-root-hue="red"] { --bob-album-hue: var(--bob-area-red); }
 
 /* Projects catalog card: hued card, ring markers, live chips, per-pane
    folds, nested children, and recovery actions. */

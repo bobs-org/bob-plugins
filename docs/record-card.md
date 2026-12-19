@@ -201,6 +201,14 @@ the label carries the sentence as its tooltip and `aria-description`, the
 ghost reads `Add <Label> — <sentence>`, and the missing pill reads
 `<Label> is required — <sentence>`; undescribed fields add nothing.
 
+On a root album, a required scalar `area` field (`values: area`) paints as an
+area picker. Inbox notes stay out of the list. Each choice shows that area's
+slice count from the album report. Choice rules (`rules.set` / `rules.require`)
+cascade into later fields: a value filled by a rule shows a gloss and stays
+locked until you change the source choice; a `require` rule opens the required
+field's stage so both save together. Root albums walk by `area` automatically
+when `walk_by` is unset (`walk_by_origin: root_default`).
+
 When the album sets `walk_by`, the walk field wears a small `WALK` tag after
 its label and its valid value chip carries a ring in the rail's accent, so the
 chip and the lit group-rail tick read as one thing. A required walk field that

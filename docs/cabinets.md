@@ -75,8 +75,12 @@ the count, the field tally, or the first diagnostic — plus any attention chip
 and Sync action, so nothing hides silently. Problems never open a cabinet: they
 show only in the closed header's chip, summary, and Sync action. A Projects
 header leads with the open count (`4 open · 4 closed`), adding ` · K nested`
-only for nested open rows. Areas, Notebooks, and Albums keep `N <noun>s · K
-nested`. The Track Card Outline leads with its report member count. Open
+only for nested open rows. Areas and Notebooks keep `N <noun>s · K
+nested`. Albums use that same owned count and add ` · N root` when the Area
+Card is painting vault-root slices (`2 root albums` when owned is zero).
+Those slice rows are render-time only: the stored `[!albums]` callout stays
+byte-for-byte, and a slice-only area never offers Sync to write root albums
+into the note. The Track Card Outline leads with its report member count. Open
 or closed is session-only view state: never frontmatter, never a vault write,
 and never a bob spawn. An explicit session choice always wins over config.
 

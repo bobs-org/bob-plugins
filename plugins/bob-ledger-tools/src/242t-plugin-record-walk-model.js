@@ -105,6 +105,30 @@ function recordWalkGroupValue(record, fieldKey) {
   return text || null;
 }
 
+function recordWalkAreaLinkTarget(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const match = /^\[\[([^\]]*)\]\]$/.exec(text);
+  const inner = match ? match[1] : text;
+  return inner.split("|")[0].split("#")[0].trim().replace(/\.md$/i, "");
+}
+
+function recordWalkResolveAreaHue(input, path, group, frontmatter, albumReport) {
+  if (!group?.field) return "";
+  const config = recordWalkGroupingConfig(albumReport);
+  const walkIsArea = config?.area === true || config?.field?.kind === "area";
+  const link = recordWalkGroupValue({ frontmatter }, group.field);
+  if (!walkIsArea && !link) return "";
+  const target = recordWalkAreaLinkTarget(link);
+  if (!target) return "";
+  const file = typeof pomodoroHomeResolveFile === "function"
+    ? pomodoroHomeResolveFile(target, path, path, input.metadataCache, input.vault)
+    : null;
+  const areaPath = file?.path || (/\.md$/i.test(target) ? target : `${target}.md`);
+  if (typeof notebookHostHueName !== "function") return "";
+  return notebookHostHueName(areaPath, input.metadataCache, input.vault) || "";
+}
+
 function recordWalkPublicMember(member) {
   return {
     stem: String(member?.stem || recordWalkStem(member?.path)),
@@ -520,14 +544,15 @@ function recordWalkModel(input = {}) {
     || albumFrontmatter.title
     || recordWalkHumanizeStem(folder),
   ).trim();
+  const hostHue = typeof notebookHostHueName === "function"
+    ? (notebookHostHueName(path, input.metadataCache, input.vault) || "")
+    : "";
   const album = {
     stem: folder,
     path: albumPath,
     title: albumTitle || folder,
     emoji: albumReport?.emoji == null ? String(albumFrontmatter.emoji || "") : String(albumReport.emoji),
-    hue: typeof notebookHostHueName === "function"
-      ? notebookHostHueName(path, input.metadataCache, input.vault)
-      : "",
+    hue: hostHue,
   };
   const previous = total > 1 ? ordered[(positionIndex + total - 1) % total] : null;
   const next = total > 1 ? ordered[(positionIndex + 1) % total] : null;
@@ -563,6 +588,10 @@ function recordWalkModel(input = {}) {
   }
   const current = ordered[positionIndex];
   const group = current?.group || null;
+  const areaHue = recordWalkResolveAreaHue(input, path, group, activeFrontmatter, albumReport);
+  const hue = areaHue || hostHue || "";
+  album.hue = hue;
+  if (group && hue) group.hue = hue;
   return {
     state,
     reason,

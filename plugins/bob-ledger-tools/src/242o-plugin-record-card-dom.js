@@ -145,7 +145,7 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
   row.setAttribute("type", "button");
   row.setAttribute("role", "option");
   row.setAttribute("data-target-key", target.key);
-  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}${target.ruleBy ? `, set by ${target.ruleBy.label}` : ""}`);
+  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}${target.ruleBy ? `, from ${target.ruleBy.choice || target.ruleBy.label}` : ""}`);
   if (target.key === selectedKey) {
     row.setAttribute("class", `${row.getAttribute("class") || ""} is-selected`.trim());
     row.setAttribute("aria-selected", "true");
@@ -173,8 +173,9 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
   }
   row.appendChild(label);
   if (target.ruleBy) {
+    const from = target.ruleBy.choice || target.ruleBy.label;
     const lock = recordCardEl(doc, "span", "bob-record-card-rule-lock");
-    recordCardText(lock, `from ${target.ruleBy.label}`);
+    recordCardText(lock, `from ${from}`);
     row.appendChild(lock);
   }
   const value = recordCardEl(doc, "span", "bob-record-card-value");
@@ -358,7 +359,7 @@ function recordCardPaintChoices(host, choices, options, doc) {
       row.appendChild(dot);
     }
     const main = recordCardEl(doc, "span", "bob-record-card-choice-main");
-    if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
+    if ((filtering || Boolean(choice.hue)) && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
       const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
       recordCardText(crumb, `${choice.ancestorLabels.join(" › ")} ›`);
       main.appendChild(crumb);

@@ -113,6 +113,7 @@ function recordWalkGroupRailFrom(answer, walk, options = {}) {
     field: String(walk.group.field || walk.walkBy),
     fieldLabel,
     unit: fieldLabel.toLocaleLowerCase(),
+    groupHue: recordWalkGroupText(walk.group?.hue || walk.album?.hue),
     group,
     prev,
     next,
@@ -129,6 +130,7 @@ function recordWalkGroupRailSignature(rail) {
   return JSON.stringify([
     rail.source || "",
     rail.fieldLabel || "",
+    rail.groupHue || "",
     group ? [group.label, group.index, group.count, group.position, group.size,
       group.members ? group.members.map((member) => [member.label, member.state]) : null] : null,
     stop(rail.prev),
@@ -202,6 +204,8 @@ function recordWalkGroupRowEl(walk, options, doc) {
   const built = spec ? propertyCardBuildGroupRow(doc, spec) : null;
   if (!built || !built.element) return null;
   built.element.classList?.add?.("bob-record-walk-group-row");
+  const hue = options?.hue || walk.group?.hue || walk.album?.hue || walk.groupRail?.groupHue || "";
+  if (hue) built.element.setAttribute("data-root-hue", hue);
   for (const direction of ["prev", "next"]) {
     const arm = built.arms?.[direction];
     if (!arm) continue;

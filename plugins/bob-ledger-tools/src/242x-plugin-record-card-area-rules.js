@@ -8,7 +8,8 @@ function recordCardAreaPath(value) {
 function recordCardAreaChoices(report, album) {
   const areas = Array.isArray(report?.areas) ? report.areas : [];
   const byPath = new Map(areas.map((area) => [recordCardAreaPath(area.path), area]));
-  const inbox = new Set(areas.filter((area) => String(area.stem || "").toLowerCase() === "inbox")
+  const inbox = new Set(areas.filter((area) => String(area.stem || "").toLowerCase() === "inbox"
+    || recordCardAreaPath(area.path).toLowerCase() === "inbox.md")
     .map((area) => recordCardAreaPath(area.path)));
   const countByPath = new Map((Array.isArray(album?.slices) ? album.slices : [])
     .map((slice) => [recordCardAreaPath(slice.area_path), Number(slice.count)]));
@@ -22,13 +23,14 @@ function recordCardAreaChoices(report, album) {
     }
     return false;
   };
-  const roots = areas.filter((area) => Number(area.depth) === 0
-    && !inbox.has(recordCardAreaPath(area.path)) && String(area.stem || "").toLowerCase() !== "inbox");
-  const children = areas.filter((area) => Number(area.depth) > 0
-    && !inbox.has(recordCardAreaPath(area.path)) && !isInboxDescendant(area));
-  const ordered = [...roots, ...children];
-  let childIndex = 0;
-  return ordered.map((area, index) => {
+  const allowed = areas.filter((area) => {
+    if (inbox.has(recordCardAreaPath(area.path)) || String(area.stem || "").toLowerCase() === "inbox") return false;
+    return !isInboxDescendant(area);
+  });
+  const roots = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth === 1);
+  const children = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth > 1);
+  const unplaced = allowed.filter((area) => area?.depth == null);
+  return [...roots, ...children, ...unplaced].map((area, index) => {
     const ancestors = [];
     let parent = recordCardAreaPath(area.parent);
     const seen = new Set();
@@ -41,12 +43,10 @@ function recordCardAreaChoices(report, album) {
     }
     const path = recordCardAreaPath(area.path);
     const count = countByPath.get(path);
-    const root = Number(area.depth) === 0;
-    const code = root ? String(index + 1) : String(roots.length + (++childIndex));
     return {
-      value: String(area.link || `[[${area.stem}]]`),
+      value: typeof albumAreaWikilink === "function" ? albumAreaWikilink(area) : String(area.link || `[[${area.stem}]]`),
       label: String(area.title || area.stem || area.path || ""),
-      code,
+      code: String(index + 1),
       hue: String(area.hue || ""),
       description: String(area.summary || ""),
       ancestorLabels: ancestors,

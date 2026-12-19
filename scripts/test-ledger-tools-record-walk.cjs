@@ -757,6 +757,63 @@ function recordWalkGroupedWorld(capabilities = ["record_walk_v1", "record_walk_g
   return { rows, frontmatter, files, vault, metadataCache, report, album, lines, sourceText };
 }
 
+test("area-walked root-album records take the area note hue and keep walk line bytes", () => {
+  const frontmatter = new Map([
+    ["root.md", { title: "Root" }],
+    ["dev.md", { type: "[[area]]", color: "blue", parent: "[[root]]" }],
+    ["podcasts.md", { type: "[[album]]", title: "Podcasts", parent: "[[root]]", walk_by: "area" }],
+    ["podcasts/alpha.md", { type: "[[record]]", parent: "[[podcasts]]", title: "Alpha", area: "[[dev]]" }],
+    ["podcasts/bravo.md", { type: "[[record]]", parent: "[[podcasts]]", title: "Bravo", area: "[[dev]]" }],
+    ["podcasts/needs.md", { type: "[[record]]", parent: "[[podcasts]]", title: "Needs" }],
+  ]);
+  const files = [...frontmatter.keys()].map((path) => ({ path, extension: "md" }));
+  const vault = {
+    getAbstractFileByPath: (path) => files.find((file) => file.path === path) || null,
+    getMarkdownFiles: () => files,
+  };
+  const metadataCache = {
+    getFileCache: (file) => ({ frontmatter: frontmatter.get(file.path) || {} }),
+    getFirstLinkpathDest: (target) => files.find((file) => file.path === `${String(target).replace(/\.md$/i, "")}.md`) || null,
+  };
+  const album = {
+    path: "podcasts.md", stem: "podcasts", title: "Podcasts",
+    walk_by: "area", walk_by_effective: "area",
+    fields: [{ key: "area", kind: "area", list: false, label: "Area" }],
+    walk: { state: "current", groups: [
+      { value: "[[dev]]", label: "Dev" },
+      { value: null, label: "Needs area" },
+    ] },
+  };
+  const report = { capabilities: ["record_walk_v1", "record_walk_groups_v1"], albums: [album] };
+  const members = ["podcasts/alpha.md", "podcasts/bravo.md", "podcasts/needs.md"].map((path) => ({
+    path, stem: path.slice("podcasts/".length, -3), title: frontmatter.get(path).title,
+    frontmatter: frontmatter.get(path),
+  }));
+  const lines = recordWalkRenderLines(album, members, album);
+  const ordered = recordWalkGroupProjection(members, album).ordered;
+  const sourceText = (path) => {
+    const index = ordered.findIndex((row) => row.path === path);
+    return `---\ntype: "[[record]]"\nparent: "[[podcasts]]"\narea: "[[dev]]"\n---\n\n${lines[index]}\n`;
+  };
+  const tinted = recordWalkModel({
+    path: "podcasts/alpha.md", sourceText: sourceText("podcasts/alpha.md"),
+    report, metadataCache, vault,
+  });
+  assert.equal(tinted.state, "ok");
+  assert.equal(tinted.album.hue, "blue");
+  assert.equal(tinted.group.hue, "blue");
+  assert.equal(tinted.group.value, "[[dev]]");
+  assert.deepEqual(recordWalkRenderLines(album, members, album), lines);
+  const missing = recordWalkModel({
+    path: "podcasts/needs.md",
+    sourceText: `---\ntype: "[[record]]"\nparent: "[[podcasts]]"\n---\n\n${lines[ordered.findIndex((row) => row.path === "podcasts/needs.md")]}\n`,
+    report, metadataCache, vault,
+  });
+  assert.equal(missing.state, "ok");
+  assert.equal(missing.album.hue, "");
+  assert.equal(missing.group.hue, undefined);
+});
+
 test("grouped record model exposes bob-parity membership and neighboring group heads", () => {
   const world = recordWalkGroupedWorld();
   const middle = recordWalkModel({

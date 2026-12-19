@@ -174,13 +174,20 @@ function openRulesCard() {
       { key: "area", label: "Area", kind: "area", list: false },
       { key: "score", label: "Score", kind: "number", list: false },
       { key: "place", label: "Place", kind: "text", list: false },
+      { key: "cuisine", label: "Cuisine", kind: "choices", list: false, choices: [
+        { value: "pizza", label: "Pizza", count: 0 },
+      ] },
     ],
   });
   const { app, plugin, state } = fixture(entry);
   state.report.capabilities = ["album_choice_rules_v1", "album_area_field_v1", "root_albums_v1"];
   plugin.apiAreasReport = async () => ({ report: { areas: [
-    { path: "body.md", stem: "body", link: "[[body]]", title: "Body", summary: "Work area", parent: null, depth: null, hue: "blue" },
-    { path: "mind.md", stem: "mind", link: "[[mind]]", title: "Mind", summary: "Study area", parent: null, depth: null, hue: "green" },
+    { path: "unfiled.md", stem: "unfiled", link: "unfiled", title: "Unfiled", parent: null, depth: null, hue: "gray" },
+    { path: "body.md", stem: "body", link: "body", title: "Body", summary: "Work area", parent: "root.md", depth: 1, hue: "blue" },
+    { path: "mind.md", stem: "mind", link: "mind", title: "Mind", summary: "Study area", parent: "root.md", depth: 1, hue: "green" },
+    { path: "body/health.md", stem: "health", link: "health", title: "Health", parent: "body.md", depth: 2, hue: "orange" },
+    { path: "inbox.md", stem: "inbox", link: "inbox", title: "Inbox", parent: "root.md", depth: 1, hue: "gray" },
+    { path: "inbox/old.md", stem: "old", link: "old", title: "Old", parent: "inbox.md", depth: 2, hue: "gray" },
   ] } });
   plugin.apiAlbumUpdatePreview = async () => ({ ok: true, report: { ok: true, consequence: "preview", per_op: [] } });
   plugin.apiAlbumUpdateApply = async () => ({ ok: true, report: { ok: true, changed: false } });
@@ -254,6 +261,9 @@ test("Schema Card authors capability-gated choice rules, always sets, and area v
   assert.equal(model.choiceRulesCapable, true);
   assert.equal(model.areaFieldCapable, true);
   assert.equal(model.rootAlbum, true);
+  assert.deepEqual(model.areaChoices.map((row) => row.value), ["[[body]]", "[[mind]]", "[[health]]", "[[unfiled]]"]);
+  assert.ok(modal.contentEl.querySelectorAll(".bob-album-schema-rule-gloss").some((node) => /→ ● Body/.test(node.textContent)),
+    "browse pills resolve [[body]] after apiAreasReport");
   const card = helpers.albumSchemaCardBuildEl(model, { editable: true, selectedKey: "field:status", handlers: {}, model }, makeDoc());
   assert.ok(card.querySelectorAll(".bob-album-schema-pill").some((pill) => /Always sets: Area/.test(pill.textContent)));
   assert.ok(card.querySelectorAll(".bob-album-schema-rule-gloss").some((node) => /→ ● Body/.test(node.textContent)));
@@ -280,6 +290,7 @@ test("Schema Card authors capability-gated choice rules, always sets, and area v
   const addOp = (Array.isArray(addOps) ? addOps : [addOps]).find((op) => op?.op === "choice.add");
   assert.ok(addOp, `choice-add op missing: ${JSON.stringify({ addOps, stage: modal.stage, draft: modal.stageDraft })}`);
   assert.equal(addOp.rules.set.area, "[[body]]", "new choices start with an area value picker for every always_sets target");
+  assert.equal(addOp.rules.require, undefined, "set-only rules omit empty require");
 
   modal.schemaStage("field", "field:status");
   const scoreAlways = modal.schemaInput("alwaysSets:score");
@@ -1331,6 +1342,59 @@ test("Emoji Slot search types q while Ctrl+[ closes only the picker", () => {
   modal.schemaOnKeyDown(bracket);
   assert.equal(modal.schemaEmojiSlotActive, null, "Ctrl+[ closes only the panel");
   assert.ok(modal.stage, "the stage stays open");
+  modal.close();
+});
+
+test("choice rule ops omit empty set and require keys", () => {
+  const model = { fields: [
+    { key: "area", kind: "area" },
+    { key: "place", kind: "text" },
+    { key: "score", kind: "number" },
+  ] };
+  const setOnly = helpers.albumSchemaRuleOps([{ mode: "set", field: "area", value: "[[mind]]" }], model);
+  assert.deepEqual(setOnly, { set: { area: "[[mind]]" } });
+  assert.equal("require" in setOnly, false);
+  const requireOnly = helpers.albumSchemaRuleOps([{ mode: "require", field: "place", value: "" }], model);
+  assert.deepEqual(requireOnly, { require: ["place"] });
+  assert.equal("set" in requireOnly, false);
+  const both = helpers.albumSchemaRuleOps([
+    { mode: "set", field: "score", value: "3" },
+    { mode: "require", field: "place", value: "" },
+  ], model);
+  assert.deepEqual(both, { set: { score: 3 }, require: ["place"] });
+  assert.equal(helpers.albumSchemaRuleOps([], model), null);
+  assert.deepEqual(helpers.albumSchemaRuleCanonical({ set: { b: 1, a: 2 }, require: [] }), { set: { a: 2, b: 1 } });
+  assert.deepEqual(helpers.albumSchemaRuleCanonical({ set: {}, require: ["place"] }), { require: ["place"] });
+  assert.equal(helpers.albumSchemaRuleCanonical({ set: {}, require: [] }), null);
+  assert.equal(helpers.albumAreaWikilink({ link: "body" }), "[[body]]");
+  assert.equal(helpers.albumAreaWikilink({ link: "[[body]]" }), "[[body]]");
+  assert.equal(helpers.albumAreaWikilink({ stem: "mind" }), "[[mind]]");
+  const rows = helpers.albumSchemaRuleAreaChoices({ areas: [
+    { path: "unfiled.md", stem: "unfiled", link: "unfiled", title: "Unfiled", parent: null, depth: null, hue: "gray" },
+    { path: "body.md", stem: "body", link: "body", title: "Body", parent: "root.md", depth: 1, hue: "blue" },
+    { path: "body/health.md", stem: "health", link: "health", title: "Health", parent: "body.md", depth: 2, hue: "orange" },
+    { path: "inbox.md", stem: "inbox", link: "inbox", title: "Inbox", parent: "root.md", depth: 1, hue: "gray" },
+    { path: "inbox/old.md", stem: "old", link: "old", title: "Old", parent: "inbox.md", depth: 2, hue: "gray" },
+  ] });
+  assert.deepEqual(rows.map((row) => row.value), ["[[body]]", "[[health]]", "[[unfiled]]"]);
+  assert.deepEqual(rows[1].ancestorLabels, ["Body"]);
+});
+
+test("r seeds a rule row when the choice has none, and rule-add queues a preview", async () => {
+  const { modal } = openRulesCard();
+  await pause(0);
+  const previews = [];
+  const original = modal.schemaQueueStagePreview.bind(modal);
+  modal.schemaQueueStagePreview = function (...args) {
+    previews.push(args);
+    return original(...args);
+  };
+  modal.schemaSelect("choice:cuisine:pizza");
+  const event = { key: "r", preventDefault() { this.defaultPrevented = true; } };
+  modal.schemaOnKeyDown(event);
+  assert.equal(event.defaultPrevented, true);
+  assert.ok(modal.schemaInput("ruleMode0"), "r seeds the first rule row");
+  assert.equal(previews.some((args) => args[0] === false), true, "rule-add queues a dry-run preview");
   modal.close();
 });
 

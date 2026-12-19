@@ -190249,13 +190249,19 @@ function albumSchemaRuleFields(model, sourceKey) {
   );
 }
 
+function albumAreaWikilink(area) {
+  const raw = String(area?.link || area?.stem || "").trim();
+  if (!raw) return "";
+  if (/^\[\[[^\]]+\]\]$/.test(raw)) return raw;
+  return `[[${raw.replace(/\.md$/i, "")}]]`;
+}
+
 function albumSchemaRuleAreaChoices(report) {
   const areas = Array.isArray(report?.areas) ? report.areas : [];
   const pathOf = (value) => String(value || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-  const roots = areas.filter((area) => Number(area?.depth) === 0 && String(area?.stem || "").toLowerCase() !== "inbox");
-  const rootPaths = new Set(roots.map((area) => String(area.path || "").replace(/\\/g, "/")));
   const inboxPaths = new Set(areas
-    .filter((area) => String(area.stem || "").toLowerCase() === "inbox")
+    .filter((area) => String(area.stem || "").toLowerCase() === "inbox"
+      || pathOf(area.path).toLowerCase() === "inbox.md")
     .map((area) => pathOf(area.path)));
   const byPath = new Map(areas.map((area) => [pathOf(area.path), area]));
   const byStem = new Map(areas.map((area) => [String(area.stem || ""), area]));
@@ -190276,27 +190282,27 @@ function albumSchemaRuleAreaChoices(report) {
     }
     return true;
   });
-  const rows = allowed.map((area) => {
+  const roots = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth === 1);
+  const children = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth > 1);
+  const unplaced = allowed.filter((area) => area?.depth == null);
+  return [...roots, ...children, ...unplaced].map((area) => {
     const ancestors = [];
     let parent = resolveParent(area.parent);
     const seen = new Set();
     while (parent && !seen.has(pathOf(parent.path))) {
       seen.add(pathOf(parent.path));
-      const match = parent;
-      if (!match) break;
-      ancestors.unshift(String(match.title || match.stem || ""));
-      parent = resolveParent(match.parent);
+      ancestors.unshift(String(parent.title || parent.stem || ""));
+      parent = resolveParent(parent.parent);
     }
     return {
-      value: String(area.link || `[[${area.stem}]]`),
+      value: albumAreaWikilink(area),
       label: String(area.title || area.stem || area.path || ""),
       hue: String(area.hue || ""),
       summary: String(area.summary || ""),
       ancestorLabels: ancestors,
-      root: rootPaths.has(pathOf(area.path)),
+      root: Number.isInteger(area?.depth) && area.depth === 1,
     };
   });
-  return rows;
 }
 
 function albumSchemaRuleRowsFromChoice(field, choice) {
@@ -190359,20 +190365,34 @@ function albumSchemaRuleOps(rows, model) {
         .find((field) => field.key === row.field);
       const value = String(row.value ?? "");
       const numeric = Number(value);
-      set[row.field] = target?.kind === "number" && value.trim() !== "" && Number.isFinite(numeric) ? numeric : value;
+      const converted = target?.kind === "number" && value.trim() !== "" && Number.isFinite(numeric)
+        ? numeric
+        : value;
+      if (converted === "" || converted == null) continue;
+      set[row.field] = converted;
     }
     else if (row.mode === "require" && !require.includes(row.field)) require.push(row.field);
   }
-  return Object.keys(set).length || require.length ? { set, require } : null;
+  const ops = {};
+  if (Object.keys(set).length) ops.set = set;
+  if (require.length) ops.require = require;
+  return Object.keys(ops).length ? ops : null;
 }
 
 function albumSchemaRuleCanonical(rules) {
   if (!rules || typeof rules !== "object") return null;
-  const set = rules.set && typeof rules.set === "object" && !Array.isArray(rules.set)
-    ? Object.fromEntries(Object.entries(rules.set).sort(([left], [right]) => left.localeCompare(right)))
-    : {};
-  const require = Array.isArray(rules.require) ? [...new Set(rules.require.map(String))].sort() : [];
-  return Object.keys(set).length || require.length ? { set, require } : null;
+  const out = {};
+  if (rules.set && typeof rules.set === "object" && !Array.isArray(rules.set)) {
+    const set = Object.fromEntries(
+      Object.entries(rules.set).sort(([left], [right]) => left.localeCompare(right)),
+    );
+    if (Object.keys(set).length) out.set = set;
+  }
+  if (Array.isArray(rules.require)) {
+    const require = [...new Set(rules.require.map(String))].sort();
+    if (require.length) out.require = require;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 function albumSchemaRuleValueInput(doc, host, name, target, value, model, disabled) {
@@ -190666,7 +190686,11 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
         this.stageDraft.values[`ruleMode${count}`] = "require";
         this.stageDraft.values[`ruleField${count}`] = fields[0].key;
         this.stageDraft.values[`ruleValue${count}`] = "";
+        this.stageDraft.focusName = `ruleMode${count}`;
+        const stageHost = this.contentEl?.querySelector?.('[data-schema-region="stage"]');
+        stageHost?.removeAttribute?.("data-stage-key");
         this.paintSchemaCard("stage");
+        this.schemaQueueStagePreview(false);
         return;
       }
       if (String(name || "").startsWith("rule-remove:")) {
@@ -190674,6 +190698,8 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
         const remove = Number(String(name).split(":").pop());
         const rows = albumSchemaRuleRows(this).filter((_, index) => index !== remove);
         albumSchemaRuleDraftValues(this.stageDraft, rows);
+        const stageHost = this.contentEl?.querySelector?.('[data-schema-region="stage"]');
+        stageHost?.removeAttribute?.("data-stage-key");
         this.paintSchemaCard("stage");
         this.schemaQueueStagePreview(false);
         return;
@@ -190705,6 +190731,7 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
       if (target?.kind !== "choice") return;
       event.preventDefault?.();
       this.schemaStage("choice", target.key, "ruleMode0");
+      if (!this.schemaInput("ruleMode0")) this.schemaAction("rule-add");
     };
     const onOpen = proto.onOpen;
     proto.onOpen = function onOpenRuleAreas(...args) {
@@ -190715,7 +190742,7 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
         Promise.resolve(this.schemaPlugin.apiAreasReport({ wait: true })).then((state) => {
           if (!this.closed && state?.report) {
             this.schemaModel.areaChoices = albumSchemaRuleAreaChoices(state.report);
-            if (this.stage) this.paintSchemaCard("stage");
+            this.paintSchemaCard?.();
           }
         }).catch(() => {});
       }
@@ -191763,6 +191790,30 @@ function recordWalkGroupValue(record, fieldKey) {
   return text || null;
 }
 
+function recordWalkAreaLinkTarget(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const match = /^\[\[([^\]]*)\]\]$/.exec(text);
+  const inner = match ? match[1] : text;
+  return inner.split("|")[0].split("#")[0].trim().replace(/\.md$/i, "");
+}
+
+function recordWalkResolveAreaHue(input, path, group, frontmatter, albumReport) {
+  if (!group?.field) return "";
+  const config = recordWalkGroupingConfig(albumReport);
+  const walkIsArea = config?.area === true || config?.field?.kind === "area";
+  const link = recordWalkGroupValue({ frontmatter }, group.field);
+  if (!walkIsArea && !link) return "";
+  const target = recordWalkAreaLinkTarget(link);
+  if (!target) return "";
+  const file = typeof pomodoroHomeResolveFile === "function"
+    ? pomodoroHomeResolveFile(target, path, path, input.metadataCache, input.vault)
+    : null;
+  const areaPath = file?.path || (/\.md$/i.test(target) ? target : `${target}.md`);
+  if (typeof notebookHostHueName !== "function") return "";
+  return notebookHostHueName(areaPath, input.metadataCache, input.vault) || "";
+}
+
 function recordWalkPublicMember(member) {
   return {
     stem: String(member?.stem || recordWalkStem(member?.path)),
@@ -192178,14 +192229,15 @@ function recordWalkModel(input = {}) {
     || albumFrontmatter.title
     || recordWalkHumanizeStem(folder),
   ).trim();
+  const hostHue = typeof notebookHostHueName === "function"
+    ? (notebookHostHueName(path, input.metadataCache, input.vault) || "")
+    : "";
   const album = {
     stem: folder,
     path: albumPath,
     title: albumTitle || folder,
     emoji: albumReport?.emoji == null ? String(albumFrontmatter.emoji || "") : String(albumReport.emoji),
-    hue: typeof notebookHostHueName === "function"
-      ? notebookHostHueName(path, input.metadataCache, input.vault)
-      : "",
+    hue: hostHue,
   };
   const previous = total > 1 ? ordered[(positionIndex + total - 1) % total] : null;
   const next = total > 1 ? ordered[(positionIndex + 1) % total] : null;
@@ -192221,6 +192273,10 @@ function recordWalkModel(input = {}) {
   }
   const current = ordered[positionIndex];
   const group = current?.group || null;
+  const areaHue = recordWalkResolveAreaHue(input, path, group, activeFrontmatter, albumReport);
+  const hue = areaHue || hostHue || "";
+  album.hue = hue;
+  if (group && hue) group.hue = hue;
   return {
     state,
     reason,
@@ -192345,7 +192401,7 @@ function recordWalkRailBuildEl(walk, options = {}, doc) {
   rail.setAttribute("aria-label", `Record walk in ${walk.album.title}`);
   rail.setAttribute("data-record-source", walk.path);
   rail.setAttribute("data-walk-state", walk.state);
-  rail.setAttribute("data-root-hue", options.hue || walk.album.hue || "");
+  rail.setAttribute("data-root-hue", options.hue || walk.group?.hue || walk.album.hue || "");
   const grid = recordSheetEl(doc, "div", "bob-record-walk-grid");
   rail.appendChild(grid);
   const armEl = (direction) => {
@@ -192949,6 +193005,7 @@ function recordWalkGroupRailFrom(answer, walk, options = {}) {
     field: String(walk.group.field || walk.walkBy),
     fieldLabel,
     unit: fieldLabel.toLocaleLowerCase(),
+    groupHue: recordWalkGroupText(walk.group?.hue || walk.album?.hue),
     group,
     prev,
     next,
@@ -192965,6 +193022,7 @@ function recordWalkGroupRailSignature(rail) {
   return JSON.stringify([
     rail.source || "",
     rail.fieldLabel || "",
+    rail.groupHue || "",
     group ? [group.label, group.index, group.count, group.position, group.size,
       group.members ? group.members.map((member) => [member.label, member.state]) : null] : null,
     stop(rail.prev),
@@ -193038,6 +193096,8 @@ function recordWalkGroupRowEl(walk, options, doc) {
   const built = spec ? propertyCardBuildGroupRow(doc, spec) : null;
   if (!built || !built.element) return null;
   built.element.classList?.add?.("bob-record-walk-group-row");
+  const hue = options?.hue || walk.group?.hue || walk.album?.hue || walk.groupRail?.groupHue || "";
+  if (hue) built.element.setAttribute("data-root-hue", hue);
   for (const direction of ["prev", "next"]) {
     const arm = built.arms?.[direction];
     if (!arm) continue;
@@ -199230,7 +199290,7 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
   row.setAttribute("type", "button");
   row.setAttribute("role", "option");
   row.setAttribute("data-target-key", target.key);
-  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}${target.ruleBy ? `, set by ${target.ruleBy.label}` : ""}`);
+  row.setAttribute("aria-label", `${target.label}${target.walkBy ? ", walk field" : ""}${target.required ? ", required" : ""}${target.ruleBy ? `, from ${target.ruleBy.choice || target.ruleBy.label}` : ""}`);
   if (target.key === selectedKey) {
     row.setAttribute("class", `${row.getAttribute("class") || ""} is-selected`.trim());
     row.setAttribute("aria-selected", "true");
@@ -199258,8 +199318,9 @@ function recordCardPaintRow(doc, target, selectedKey, options) {
   }
   row.appendChild(label);
   if (target.ruleBy) {
+    const from = target.ruleBy.choice || target.ruleBy.label;
     const lock = recordCardEl(doc, "span", "bob-record-card-rule-lock");
-    recordCardText(lock, `from ${target.ruleBy.label}`);
+    recordCardText(lock, `from ${from}`);
     row.appendChild(lock);
   }
   const value = recordCardEl(doc, "span", "bob-record-card-value");
@@ -199443,7 +199504,7 @@ function recordCardPaintChoices(host, choices, options, doc) {
       row.appendChild(dot);
     }
     const main = recordCardEl(doc, "span", "bob-record-card-choice-main");
-    if (filtering && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
+    if ((filtering || Boolean(choice.hue)) && Array.isArray(choice.ancestorLabels) && choice.ancestorLabels.length) {
       const crumb = recordCardEl(doc, "span", "bob-record-card-choice-crumb");
       recordCardText(crumb, `${choice.ancestorLabels.join(" › ")} ›`);
       main.appendChild(crumb);
@@ -299560,6 +299621,10 @@ try {
       albumSchemaCardHeadingText,
       albumSchemaCardIdentityBadge,
       albumSchemaCardBuildEl,
+      albumAreaWikilink,
+      albumSchemaRuleOps,
+      albumSchemaRuleCanonical,
+      albumSchemaRuleAreaChoices,
       albumSchemaCardTrail,
       albumSchemaCardRegion,
       albumSchemaCardStageKey,
@@ -300696,6 +300761,7 @@ try {
       recordCardGateNotice,
       recordCardWritable,
       recordCardBuildEl,
+      recordCardAreaChoices,
       recordCardRegion,
       recordCardSuggestValues,
       recordCardFilterSuggest,
@@ -300739,6 +300805,8 @@ try {
       recordWalkRenderLines,
       recordWalkClassify,
       recordWalkModel,
+      recordWalkAreaLinkTarget,
+      recordWalkResolveAreaHue,
       recordWalkRequestSync,
       recordWalkClearSyncedEpisodes,
       RECORD_WALK_GROUP_CHANGED_NOTICE,
@@ -303136,7 +303204,8 @@ function recordCardAreaPath(value) {
 function recordCardAreaChoices(report, album) {
   const areas = Array.isArray(report?.areas) ? report.areas : [];
   const byPath = new Map(areas.map((area) => [recordCardAreaPath(area.path), area]));
-  const inbox = new Set(areas.filter((area) => String(area.stem || "").toLowerCase() === "inbox")
+  const inbox = new Set(areas.filter((area) => String(area.stem || "").toLowerCase() === "inbox"
+    || recordCardAreaPath(area.path).toLowerCase() === "inbox.md")
     .map((area) => recordCardAreaPath(area.path)));
   const countByPath = new Map((Array.isArray(album?.slices) ? album.slices : [])
     .map((slice) => [recordCardAreaPath(slice.area_path), Number(slice.count)]));
@@ -303150,13 +303219,14 @@ function recordCardAreaChoices(report, album) {
     }
     return false;
   };
-  const roots = areas.filter((area) => Number(area.depth) === 0
-    && !inbox.has(recordCardAreaPath(area.path)) && String(area.stem || "").toLowerCase() !== "inbox");
-  const children = areas.filter((area) => Number(area.depth) > 0
-    && !inbox.has(recordCardAreaPath(area.path)) && !isInboxDescendant(area));
-  const ordered = [...roots, ...children];
-  let childIndex = 0;
-  return ordered.map((area, index) => {
+  const allowed = areas.filter((area) => {
+    if (inbox.has(recordCardAreaPath(area.path)) || String(area.stem || "").toLowerCase() === "inbox") return false;
+    return !isInboxDescendant(area);
+  });
+  const roots = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth === 1);
+  const children = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth > 1);
+  const unplaced = allowed.filter((area) => area?.depth == null);
+  return [...roots, ...children, ...unplaced].map((area, index) => {
     const ancestors = [];
     let parent = recordCardAreaPath(area.parent);
     const seen = new Set();
@@ -303169,12 +303239,10 @@ function recordCardAreaChoices(report, album) {
     }
     const path = recordCardAreaPath(area.path);
     const count = countByPath.get(path);
-    const root = Number(area.depth) === 0;
-    const code = root ? String(index + 1) : String(roots.length + (++childIndex));
     return {
-      value: String(area.link || `[[${area.stem}]]`),
+      value: typeof albumAreaWikilink === "function" ? albumAreaWikilink(area) : String(area.link || `[[${area.stem}]]`),
       label: String(area.title || area.stem || area.path || ""),
-      code,
+      code: String(index + 1),
       hue: String(area.hue || ""),
       description: String(area.summary || ""),
       ancestorLabels: ancestors,

@@ -349,11 +349,12 @@ async function openAreaRuleCard() {
     show: { ok: true, report: customShow },
   });
   world.plugin.apiAreasReport = async () => ({ report: { areas: [
-    { path: "body.md", stem: "body", link: "[[body]]", title: "Body", summary: "Work", parent: null, depth: null, hue: "blue" },
-    { path: "mind.md", stem: "mind", link: "[[mind]]", title: "Mind", summary: "Study", parent: null, depth: null, hue: "green" },
-    { path: "body/health.md", stem: "health", link: "[[health]]", title: "Health", summary: "Care", parent: "body.md", depth: 2, hue: "orange" },
-    { path: "inbox.md", stem: "inbox", link: "[[inbox]]", title: "Inbox", parent: null, depth: null, hue: "gray" },
-    { path: "inbox/old.md", stem: "old", link: "[[old]]", title: "Old", parent: "inbox.md", depth: 2, hue: "gray" },
+    { path: "unfiled.md", stem: "unfiled", link: "unfiled", title: "Unfiled", summary: "Loose", parent: null, depth: null, hue: "gray" },
+    { path: "body.md", stem: "body", link: "body", title: "Body", summary: "Work", parent: "root.md", depth: 1, hue: "blue" },
+    { path: "mind.md", stem: "mind", link: "mind", title: "Mind", summary: "Study", parent: "root.md", depth: 1, hue: "green" },
+    { path: "body/health.md", stem: "health", link: "health", title: "Health", summary: "Care", parent: "body.md", depth: 2, hue: "orange" },
+    { path: "inbox.md", stem: "inbox", link: "inbox", title: "Inbox", parent: "root.md", depth: 1, hue: "gray" },
+    { path: "inbox/old.md", stem: "old", link: "old", title: "Old", parent: "inbox.md", depth: 2, hue: "gray" },
   ] } });
   const opened = await world.plugin.openRecordCard({ filePath: "eat/smashburger.md" });
   await pause(0);
@@ -413,10 +414,14 @@ test("root Record Card picks ordered areas and commits choice set/require cascad
   await pause(0);
   const areas = modal.recordPaintOptions().visibleChoices;
   assert.deepEqual(areas.map((row) => [row.code, row.value]), [
-    ["1", "[[body]]"], ["2", "[[mind]]"], ["3", "[[health]]"],
-  ], "root areas precede filterable subareas and Inbox branches stay out");
-  assert.equal(modal.contentEl.querySelectorAll(".bob-record-card-choice-hue").length, 3);
-  assert.ok(modal.contentEl.querySelectorAll(".bob-record-card-choice").some((row) => row.textContent.includes("Health")));
+    ["1", "[[body]]"], ["2", "[[mind]]"], ["3", "[[health]]"], ["4", "[[unfiled]]"],
+  ], "life areas precede nested sub-areas, unplaced sort last, and Inbox branches stay out");
+  assert.equal(modal.contentEl.querySelectorAll(".bob-record-card-choice-hue").length, 4);
+  const health = modal.contentEl.querySelectorAll(".bob-record-card-choice")
+    .find((row) => row.textContent.includes("Health"));
+  assert.ok(health);
+  assert.match(health.textContent, /Body ›/);
+  assert.ok(health.querySelector(".bob-record-card-choice-crumb"));
 
   modal.recordOpenStage("choices", "status");
   await modal.recordApplyChoice("work");
@@ -438,9 +443,11 @@ test("root Record Card picks ordered areas and commits choice set/require cascad
   modal.paintRecordCard();
   const area = modal.recordTargets().find((row) => row.key === "area");
   assert.equal(area.ruleBy.label, "Status");
+  assert.equal(area.ruleBy.choice, "Working");
   const areaRow = modal.contentEl.querySelector('[data-target-key="area"]');
   assert.ok(areaRow.classList.contains("is-rule-locked"));
-  assert.match(areaRow.textContent, /from Status/);
+  assert.match(areaRow.textContent, /from Working/);
+  assert.match(areaRow.getAttribute("aria-label"), /from Working/);
   modal.recordOpenStage("choices", "area");
   assert.equal(modal.stage, null, "editing a locked target redirects to its controller");
   assert.equal(modal.selectedKey, "status");

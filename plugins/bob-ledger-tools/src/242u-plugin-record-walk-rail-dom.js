@@ -61,7 +61,7 @@ function recordWalkRailBuildEl(walk, options = {}, doc) {
   rail.setAttribute("aria-label", `Record walk in ${walk.album.title}`);
   rail.setAttribute("data-record-source", walk.path);
   rail.setAttribute("data-walk-state", walk.state);
-  rail.setAttribute("data-root-hue", options.hue || walk.album.hue || "");
+  rail.setAttribute("data-root-hue", options.hue || walk.group?.hue || walk.album.hue || "");
   const grid = recordSheetEl(doc, "div", "bob-record-walk-grid");
   rail.appendChild(grid);
   const armEl = (direction) => {

@@ -223,6 +223,97 @@ function ticks(rail) {
   return rail.querySelectorAll(".bob-property-card-group-tick").map((tick) => tick.getAttribute("data-state"));
 }
 
+function areaRootAlbumWorld() {
+  const records = [
+    { path: "podcasts/alpha.md", title: "Alpha", area: "[[dev]]" },
+    { path: "podcasts/bravo.md", title: "Bravo", area: "[[dev]]" },
+    { path: "podcasts/needs.md", title: "Needs" },
+  ];
+  const frontmatter = new Map([
+    ["root.md", { title: "Root" }],
+    ["dev.md", { type: "[[area]]", color: "blue", parent: "[[root]]" }],
+    ["podcasts.md", { type: "[[album]]", title: "Podcasts", parent: "[[root]]", walk_by: "area" }],
+    ...records.map((record) => [record.path, {
+      type: "[[record]]", parent: "[[podcasts]]", title: record.title,
+      ...(record.area ? { area: record.area } : {}),
+    }]),
+  ]);
+  const files = new Map([...frontmatter.keys()].map((path) => [path, { path, extension: "md" }]));
+  const album = {
+    path: "podcasts.md", stem: "podcasts", title: "Podcasts", emoji: "🎙️",
+    parent: "[[root]]", issues: [], index: { state: "current" },
+    walk_by: "area", walk_by_effective: "area",
+    fields: [{ key: "area", kind: "area", list: false, label: "Area" }],
+    walk: { state: "current", groups: [
+      { value: "[[dev]]", label: "Dev" },
+      { value: null, label: "Needs area" },
+    ] },
+  };
+  const capabilities = ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"];
+  const report = helpers.albumIndexReport({
+    schema_version: 1, ok: true, albums: [album], catalogs: [], counts: {}, capabilities,
+  });
+  const sources = new Map();
+  const app = {
+    vault: {
+      getAbstractFileByPath: (path) => files.get(path) || null,
+      getMarkdownFiles: () => [...files.values()],
+      cachedRead: async (file) => sources.get(file.path),
+    },
+    metadataCache: {
+      getFileCache: (file) => (frontmatter.has(file?.path) ? { frontmatter: frontmatter.get(file.path) } : null),
+      getFirstLinkpathDest: (target) => files.get(`${String(target).replace(/\.md$/i, "")}.md`) || null,
+    },
+    workspace: { trigger() {}, getLeavesOfType: () => [], getMostRecentLeaf: () => null, setActiveLeaf() {}, openLinkText: async () => {} },
+    commands: { commands: {}, executeCommandById() {} },
+    plugins: { plugins: {} },
+  };
+  const plugin = new LedgerToolsPlugin(app);
+  plugin.albumReportState = () => ({ report, reportGeneration: 1, stale: false });
+  plugin.recordSheetSourceCache = sources;
+  const members = records.map((record) => ({
+    path: record.path, stem: record.path.slice("podcasts/".length, -3), title: record.title,
+    frontmatter: frontmatter.get(record.path),
+  }));
+  const lines = helpers.recordWalkRenderLines({ stem: "podcasts", title: "Podcasts" }, members, album);
+  const ordered = helpers.recordWalkGroupProjection(members, album).ordered.map((member) => member.path);
+  ordered.forEach((path, index) => {
+    sources.set(path, `---\ntype: "[[record]]"\nparent: "[[podcasts]]"\n---\n\n${lines[index]}\n`);
+  });
+  const world = {
+    app, files, frontmatter, plugin, report, sources, doc: makeDoc(), lines,
+    walk: (path) => plugin.recordWalkFor(path, sources.get(path)),
+  };
+  installWalkMode(world);
+  return world;
+}
+
+test("area-walked root-album rails stamp the area hue on the rail and group row", () => {
+  const world = areaRootAlbumWorld();
+  const walk = world.walk("podcasts/alpha.md");
+  assert.equal(walk.state, "ok");
+  assert.equal(walk.album.hue, "blue");
+  assert.equal(walk.group.hue, "blue");
+  assert.equal(walk.groupRail.groupHue, "blue");
+  const rail = helpers.recordWalkRailBuildEl(walk, {}, world.doc);
+  assert.equal(rail.getAttribute("data-root-hue"), "blue");
+  const row = groupRow(rail);
+  assert.ok(row);
+  assert.equal(row.getAttribute("data-root-hue"), "blue");
+  assert.deepEqual(
+    helpers.recordWalkRenderLines({ stem: "podcasts", title: "Podcasts" }, [
+      { path: "podcasts/alpha.md", stem: "alpha", title: "Alpha", frontmatter: world.frontmatter.get("podcasts/alpha.md") },
+      { path: "podcasts/bravo.md", stem: "bravo", title: "Bravo", frontmatter: world.frontmatter.get("podcasts/bravo.md") },
+      { path: "podcasts/needs.md", stem: "needs", title: "Needs", frontmatter: world.frontmatter.get("podcasts/needs.md") },
+    ], world.plugin.albumReportState().report.albums[0]),
+    world.lines,
+  );
+  const missing = world.walk("podcasts/needs.md");
+  assert.equal(missing.album.hue, "");
+  const missingRail = helpers.recordWalkRailBuildEl(missing, {}, world.doc);
+  assert.equal(missingRail.getAttribute("data-root-hue"), "");
+});
+
 test("first member of a one-member first group: wrapping prev arm, next group head, no centre, and no thumb track", () => {
   const world = zettelWorld();
   const walk = world.walk("z/alpha.md");

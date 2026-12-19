@@ -56,6 +56,7 @@ try {
       recordCardGateNotice,
       recordCardWritable,
       recordCardBuildEl,
+      recordCardAreaChoices,
       recordCardRegion,
       recordCardSuggestValues,
       recordCardFilterSuggest,

@@ -20,6 +20,8 @@ try {
       recordWalkRenderLines,
       recordWalkClassify,
       recordWalkModel,
+      recordWalkAreaLinkTarget,
+      recordWalkResolveAreaHue,
       recordWalkRequestSync,
       recordWalkClearSyncedEpisodes,
       RECORD_WALK_GROUP_CHANGED_NOTICE,

@@ -7,13 +7,19 @@ function albumSchemaRuleFields(model, sourceKey) {
   );
 }
 
+function albumAreaWikilink(area) {
+  const raw = String(area?.link || area?.stem || "").trim();
+  if (!raw) return "";
+  if (/^\[\[[^\]]+\]\]$/.test(raw)) return raw;
+  return `[[${raw.replace(/\.md$/i, "")}]]`;
+}
+
 function albumSchemaRuleAreaChoices(report) {
   const areas = Array.isArray(report?.areas) ? report.areas : [];
   const pathOf = (value) => String(value || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-  const roots = areas.filter((area) => Number(area?.depth) === 0 && String(area?.stem || "").toLowerCase() !== "inbox");
-  const rootPaths = new Set(roots.map((area) => String(area.path || "").replace(/\\/g, "/")));
   const inboxPaths = new Set(areas
-    .filter((area) => String(area.stem || "").toLowerCase() === "inbox")
+    .filter((area) => String(area.stem || "").toLowerCase() === "inbox"
+      || pathOf(area.path).toLowerCase() === "inbox.md")
     .map((area) => pathOf(area.path)));
   const byPath = new Map(areas.map((area) => [pathOf(area.path), area]));
   const byStem = new Map(areas.map((area) => [String(area.stem || ""), area]));
@@ -34,27 +40,27 @@ function albumSchemaRuleAreaChoices(report) {
     }
     return true;
   });
-  const rows = allowed.map((area) => {
+  const roots = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth === 1);
+  const children = allowed.filter((area) => Number.isInteger(area?.depth) && area.depth > 1);
+  const unplaced = allowed.filter((area) => area?.depth == null);
+  return [...roots, ...children, ...unplaced].map((area) => {
     const ancestors = [];
     let parent = resolveParent(area.parent);
     const seen = new Set();
     while (parent && !seen.has(pathOf(parent.path))) {
       seen.add(pathOf(parent.path));
-      const match = parent;
-      if (!match) break;
-      ancestors.unshift(String(match.title || match.stem || ""));
-      parent = resolveParent(match.parent);
+      ancestors.unshift(String(parent.title || parent.stem || ""));
+      parent = resolveParent(parent.parent);
     }
     return {
-      value: String(area.link || `[[${area.stem}]]`),
+      value: albumAreaWikilink(area),
       label: String(area.title || area.stem || area.path || ""),
       hue: String(area.hue || ""),
       summary: String(area.summary || ""),
       ancestorLabels: ancestors,
-      root: rootPaths.has(pathOf(area.path)),
+      root: Number.isInteger(area?.depth) && area.depth === 1,
     };
   });
-  return rows;
 }
 
 function albumSchemaRuleRowsFromChoice(field, choice) {
@@ -117,20 +123,34 @@ function albumSchemaRuleOps(rows, model) {
         .find((field) => field.key === row.field);
       const value = String(row.value ?? "");
       const numeric = Number(value);
-      set[row.field] = target?.kind === "number" && value.trim() !== "" && Number.isFinite(numeric) ? numeric : value;
+      const converted = target?.kind === "number" && value.trim() !== "" && Number.isFinite(numeric)
+        ? numeric
+        : value;
+      if (converted === "" || converted == null) continue;
+      set[row.field] = converted;
     }
     else if (row.mode === "require" && !require.includes(row.field)) require.push(row.field);
   }
-  return Object.keys(set).length || require.length ? { set, require } : null;
+  const ops = {};
+  if (Object.keys(set).length) ops.set = set;
+  if (require.length) ops.require = require;
+  return Object.keys(ops).length ? ops : null;
 }
 
 function albumSchemaRuleCanonical(rules) {
   if (!rules || typeof rules !== "object") return null;
-  const set = rules.set && typeof rules.set === "object" && !Array.isArray(rules.set)
-    ? Object.fromEntries(Object.entries(rules.set).sort(([left], [right]) => left.localeCompare(right)))
-    : {};
-  const require = Array.isArray(rules.require) ? [...new Set(rules.require.map(String))].sort() : [];
-  return Object.keys(set).length || require.length ? { set, require } : null;
+  const out = {};
+  if (rules.set && typeof rules.set === "object" && !Array.isArray(rules.set)) {
+    const set = Object.fromEntries(
+      Object.entries(rules.set).sort(([left], [right]) => left.localeCompare(right)),
+    );
+    if (Object.keys(set).length) out.set = set;
+  }
+  if (Array.isArray(rules.require)) {
+    const require = [...new Set(rules.require.map(String))].sort();
+    if (require.length) out.require = require;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 function albumSchemaRuleValueInput(doc, host, name, target, value, model, disabled) {
@@ -424,7 +444,11 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
         this.stageDraft.values[`ruleMode${count}`] = "require";
         this.stageDraft.values[`ruleField${count}`] = fields[0].key;
         this.stageDraft.values[`ruleValue${count}`] = "";
+        this.stageDraft.focusName = `ruleMode${count}`;
+        const stageHost = this.contentEl?.querySelector?.('[data-schema-region="stage"]');
+        stageHost?.removeAttribute?.("data-stage-key");
         this.paintSchemaCard("stage");
+        this.schemaQueueStagePreview(false);
         return;
       }
       if (String(name || "").startsWith("rule-remove:")) {
@@ -432,6 +456,8 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
         const remove = Number(String(name).split(":").pop());
         const rows = albumSchemaRuleRows(this).filter((_, index) => index !== remove);
         albumSchemaRuleDraftValues(this.stageDraft, rows);
+        const stageHost = this.contentEl?.querySelector?.('[data-schema-region="stage"]');
+        stageHost?.removeAttribute?.("data-stage-key");
         this.paintSchemaCard("stage");
         this.schemaQueueStagePreview(false);
         return;
@@ -463,6 +489,7 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
       if (target?.kind !== "choice") return;
       event.preventDefault?.();
       this.schemaStage("choice", target.key, "ruleMode0");
+      if (!this.schemaInput("ruleMode0")) this.schemaAction("rule-add");
     };
     const onOpen = proto.onOpen;
     proto.onOpen = function onOpenRuleAreas(...args) {
@@ -473,7 +500,7 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
         Promise.resolve(this.schemaPlugin.apiAreasReport({ wait: true })).then((state) => {
           if (!this.closed && state?.report) {
             this.schemaModel.areaChoices = albumSchemaRuleAreaChoices(state.report);
-            if (this.stage) this.paintSchemaCard("stage");
+            this.paintSchemaCard?.();
           }
         }).catch(() => {});
       }

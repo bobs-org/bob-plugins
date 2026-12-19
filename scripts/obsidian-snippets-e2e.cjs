@@ -32,6 +32,7 @@ const CONFIG = [
   "      ```",
   '  fe: "for example"',
   "  nest: '${1:first} / ${2:second}'",
+  '  smile: "snippet must not replace an emoji query"',
   "",
 ].join("\n");
 function findSnipstop() {
@@ -333,7 +334,7 @@ async function runMode(client, report, viewMode, vim) {
     assertCase(`Picker closes on ${mods ? "Ctrl+" : ""}${key}`, true, null);
   }
 
-  // bob-emoji's live suggest popup owns Tab over snippet expansion.
+  // bob-emoji's live suggest popup blocks a colliding snippet expansion.
   // Obsidian EditorSuggest reacts to user input; editor.setValue() alone can
   // bypass that path, so type the trigger through CDP like a user would.
   await setEditor(client, "");
@@ -343,9 +344,11 @@ async function runMode(client, report, viewMode, vim) {
     `Boolean(document.querySelector(".bob-emoji-suggestion"))`, Boolean, "bob-emoji suggestion popup", 8_000);
   assertCase("emoji popup opens", emoji, null);
   await press(client, "Tab");
-  const emojiText = await shared.waitFor(client, `app.workspace.activeLeaf.view.editor.getValue()`,
-    (value) => value !== ":smile", "emoji suggestion Tab selection", 8_000);
-  assertCase("emoji popup owns Tab", emojiText.includes("😄") || emojiText.includes("😃") || emojiText.includes("🙂"), emojiText);
+  const emojiTab = await client.evaluate(`({
+    text: app.workspace.activeLeaf.view.editor.getValue(),
+    popup: Boolean(document.querySelector(".bob-emoji-suggestion")),
+  })`);
+  assertCase("emoji popup blocks colliding snippet expansion", emojiTab.text === ":smile" && emojiTab.popup, emojiTab);
 
   // Obsidian's internal-link suggest popup must similarly keep the snippet idle.
   await setEditor(client, "[[fe");

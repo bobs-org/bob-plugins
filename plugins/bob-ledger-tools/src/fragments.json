@@ -461,6 +461,8 @@
   "244-plugin-reading-board-block.js",
   "244a-plugin-agents-dash-model.js",
   "244b-plugin-agents-dash-block.js",
+  "244c-agents-status-bar-model.js",
+  "244d-plugin-agents-status-bar.js",
   "250-plugin-freshness-mark-model.js",
   "260-plugin-freshness-mark-render.js",
   "264-plugin-task-tag-marks.js",

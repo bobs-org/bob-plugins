@@ -27,11 +27,13 @@ class FakePlugin {
 }
 
 const originalLoad = Module._load;
+const mockPlatform = { isDesktopApp: true, isMobile: false };
 Module._load = function loadAgentsDashStubs(request, parent, isMain) {
   if (request === "obsidian") {
     return {
       MarkdownRenderChild: class {},
       Notice: class {},
+      Platform: mockPlatform,
       Plugin: FakePlugin,
       normalizePath: (value) => value,
       parseYaml: () => ({}),
@@ -98,6 +100,7 @@ class FakeElement {
   appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
   setAttribute(key, value) { this.attributes.set(key, String(value)); }
   getAttribute(key) { return this.attributes.has(key) ? this.attributes.get(key) : null; }
+  removeAttribute(key) { this.attributes.delete(key); }
   addEventListener(type, listener) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
     this.listeners.get(type).push(listener);
@@ -417,4 +420,455 @@ test("DASH12: disabled command callback does not open the dash", () => {
   plugin.agentsDashIsEnabled = () => true;
   assert.equal(command.callback(), true);
   assert.deepEqual(opens, [["dash_agents", "", false]]);
+});
+
+test("DASH13: agentsDashFilterModel slices one valid section and falls back to full when unfiltered", () => {
+  const full = h.agentsDashModelFromEntries([
+    entry("need-1", fm({ agent: "need-1", state: "needs_you", bead: "b-n", request: "r-n" })),
+    entry("rev-1", fm({ agent: "rev-1", state: "review", bead: "b-r1", request: "r-r1" })),
+    entry("rev-2", fm({ agent: "rev-2", state: "review_thin", bead: "b-r2", request: "r-r2" })),
+    entry("run-1", fm({ agent: "run-1", state: "running", bead: "b-run", request: "r-run" })),
+  ], NOW);
+
+  const review = h.agentsDashFilterModel(full, "review");
+  assert.equal(review.empty, false);
+  assert.equal(review.count, 2);
+  assert.equal(review.totalCount, 4);
+  assert.equal(review.filter, "review");
+  assert.equal(review.filterName, "Ready to review");
+  assert.deepEqual(review.sections.map((s) => s.id), ["review"]);
+  assert.deepEqual(review.sections[0].rows.map((r) => r.stem), ["rev-1", "rev-2"]);
+
+  const failedEmpty = h.agentsDashFilterModel(full, "failed");
+  assert.equal(failedEmpty.empty, true);
+  assert.equal(failedEmpty.count, 0);
+  assert.equal(failedEmpty.totalCount, 4);
+  assert.equal(failedEmpty.filter, "failed");
+  assert.equal(failedEmpty.filterName, "Failed");
+  assert.deepEqual(failedEmpty.sections, []);
+
+  assert.equal(h.agentsDashFilterModel(full, null), full);
+  assert.equal(h.agentsDashFilterModel(full, ""), full);
+  assert.equal(h.agentsDashFilterModel(full, "not_a_section"), full);
+});
+
+test("DASH14: openAgentsDash filters in memory, focuses first row, never mutates notes, and Open command clears", () => {
+  const notes = [
+    { stem: "need-1", frontmatter: fm({ agent: "need-1", state: "needs_you", bead: "b-n", request: "r-n" }) },
+    { stem: "rev-1", frontmatter: fm({ agent: "rev-1", state: "review", bead: "b-r", request: "r-r" }) },
+    { stem: "run-1", frontmatter: fm({ agent: "run-1", state: "running", bead: "b-u", request: "r-u" }) },
+  ];
+  const mounted = mountDash(notes);
+  const { plugin, view, doc, opens } = mounted;
+  const writes = [];
+  plugin.app.vault.modify = (...args) => writes.push(["modify", ...args]);
+  plugin.app.vault.create = (...args) => writes.push(["create", ...args]);
+
+  let command;
+  plugin.addCommand = (value) => { command = value; };
+  plugin.registerMarkdownCodeBlockProcessor = () => {};
+  plugin.registerEvent = () => {};
+  plugin.subscribeMinuteTick = () => {};
+  plugin.setupAgentsDashBlock();
+
+  const priorDocument = global.document;
+  global.document = doc;
+  try {
+    assert.equal(plugin.openAgentsDash({ filter: "review" }), true);
+    assert.equal(plugin.agentsDashActiveFilter, "review");
+    assert.deepEqual(opens.at(-1), ["dash_agents", "", false]);
+    const filterHeader = mounted.root.querySelector(".bob-agents-filter-label");
+    assert.equal(filterHeader.textContent, "Queue: Ready to review");
+    const clearBtn = mounted.root.querySelector(".bob-agents-filter-clear");
+    assert.equal(clearBtn.textContent, "Show all (a)");
+    const rows = plugin.agentsDashRowNodes(view);
+    assert.deepEqual(rows.map((n) => n.getAttribute("data-bob-agents-row")), ["rev-1"]);
+    assert.equal(doc.activeElement, rows[0]);
+    assert.equal(mounted.root.querySelector(".bob-agents-count").textContent, "1");
+
+    // Clicking Show all (a) button clears filter, and pressing Enter on Show all button does too.
+    clearBtn.listeners.get("click")[0]({ preventDefault() {}, stopPropagation() {} });
+    assert.equal(plugin.agentsDashActiveFilter, null);
+    assert.equal(plugin.agentsDashRowNodes(view).length, 3);
+    plugin.openAgentsDash({ filter: "review" });
+    const clearBtnAgain = mounted.root.querySelector(".bob-agents-filter-clear");
+    clearBtnAgain.focus();
+    view.board.root.listeners.get("keydown")[0]({ key: "Enter", preventDefault() {} });
+    assert.equal(plugin.agentsDashActiveFilter, null);
+    assert.equal(plugin.agentsDashRowNodes(view).length, 3);
+
+    // Distinct render key even if review was the only visible section.
+    const proto = h.BobLedgerToolsAgentsDashMixin.prototype;
+    const unfilteredOnlyReview = h.agentsDashModelFromEntries([entry("rev-1", fm({ agent: "rev-1", state: "review" }))], NOW);
+    const filteredOnlyReview = h.agentsDashFilterModel(unfilteredOnlyReview, "review");
+    assert.notEqual(proto.agentsDashRenderKey(unfilteredOnlyReview), proto.agentsDashRenderKey(filteredOnlyReview));
+
+    // Open Agents Dash command clears the active filter.
+    assert.equal(command.callback(), true);
+    assert.equal(plugin.agentsDashActiveFilter, null);
+    assert.equal(mounted.root.querySelector(".bob-agents-filter"), null);
+    assert.equal(plugin.agentsDashRowNodes(view).length, 3);
+    assert.equal(writes.length, 0);
+
+    // Disabled dash refuses openAgentsDash.
+    plugin.agentsDashIsEnabled = () => false;
+    assert.equal(plugin.openAgentsDash({ filter: "needs_you" }), false);
+    assert.equal(plugin.agentsDashActiveFilter, null);
+  } finally {
+    if (priorDocument === undefined) delete global.document;
+    else global.document = priorDocument;
+  }
+});
+
+test("DASH15: filtered zero state, a/Esc keys, and Show all button clear cleanly without eating unfiltered Escape", () => {
+  const mounted = mountDash([
+    { stem: "run-1", frontmatter: fm({ agent: "run-1", state: "running", bead: "b-u", request: "r-u" }) },
+  ]);
+  const { plugin, view, doc, root } = mounted;
+  const priorDocument = global.document;
+  global.document = doc;
+  try {
+    plugin.openAgentsDash({ filter: "failed" });
+    assert.equal(root.querySelector(".bob-agents-count"), null);
+    const zero = root.querySelector(".bob-agents-zero");
+    assert.equal(zero.textContent, "No failed delegations · Show all");
+    assert.equal(plugin.agentsDashRowNodes(view).length, 0);
+
+    // `a` clears even when the filtered queue is empty.
+    let prevented = 0;
+    let stopped = 0;
+    view.board.root.listeners.get("keydown")[0]({
+      key: "a",
+      preventDefault() { prevented += 1; },
+      stopPropagation() { stopped += 1; },
+    });
+    assert.equal(prevented, 1);
+    assert.equal(stopped, 1);
+    assert.equal(plugin.agentsDashActiveFilter, null);
+    assert.equal(plugin.agentsDashRowNodes(view).length, 1);
+    assert.equal(doc.activeElement, plugin.agentsDashRowNodes(view)[0]);
+
+    // Unfiltered Escape does not preventDefault.
+    let unfilteredPrevented = 0;
+    view.board.root.listeners.get("keydown")[0]({
+      key: "Escape",
+      preventDefault() { unfilteredPrevented += 1; },
+    });
+    assert.equal(unfilteredPrevented, 0);
+
+    // Filtered Escape clears filter.
+    plugin.openAgentsDash({ filter: "running" });
+    assert.equal(plugin.agentsDashActiveFilter, "running");
+    let escPrevented = 0;
+    view.board.root.listeners.get("keydown")[0]({
+      key: "Escape",
+      preventDefault() { escPrevented += 1; },
+      stopPropagation() {},
+    });
+    assert.equal(escPrevented, 1);
+    assert.equal(plugin.agentsDashActiveFilter, null);
+
+    // Clicking Show all button in zero state clears filter.
+    plugin.openAgentsDash({ filter: "needs_you" });
+    const zeroBtn = root.querySelector(".bob-agents-zero-clear");
+    zeroBtn.listeners.get("click")[0]({ preventDefault() {}, stopPropagation() {} });
+    assert.equal(plugin.agentsDashActiveFilter, null);
+    assert.equal(root.querySelector(".bob-agents-filter"), null);
+  } finally {
+    if (priorDocument === undefined) delete global.document;
+    else global.document = priorDocument;
+  }
+});
+
+test("SBAR1: agentsStatusBarEnabled requires both agents_dash.enabled and agents_dash.status_bar", () => {
+  assert.equal(h.agentsStatusBarEnabled({ fsModule: null }), false);
+  const fsModule = { readFileSync: () => "agents_dash:\n  enabled: true\n", statSync: () => ({ mtimeMs: 1, size: 20 }) };
+  const check = (parsed, mtimeMs) => {
+    h.resetSharedConfigSnapshotCache();
+    return h.agentsStatusBarEnabled({
+      fsModule: {
+        readFileSync: () => "yaml",
+        statSync: () => ({ mtimeMs, size: 20 }),
+      },
+      parseYaml: () => parsed,
+      configPath: "/tmp/bob/status-bar-config.yml",
+    });
+  };
+  assert.equal(check({}, 1), false);
+  assert.equal(check({ agents_dash: { enabled: true } }, 2), false);
+  assert.equal(check({ agents_dash: { status_bar: true } }, 3), false);
+  assert.equal(check({ agents_dash: { enabled: false, status_bar: true } }, 4), false);
+  assert.equal(check({ agents_dash: { enabled: "true", status_bar: "true" } }, 5), false);
+  assert.equal(check({ agents_dash: { enabled: true, status_bar: true } }, 6), true);
+  assert.equal(h.agentsStatusBarEnabled({ fsModule, parseYaml: () => ({ agents_dash: { enabled: true } }), configPath: "/tmp/bob/missing.yml" }), false);
+});
+
+test("SBAR2: agentsStatusBarModel formats non-zero segments, omits zero/held, hides at zero/disabled", () => {
+  const dash = h.agentsDashModelFromEntries([
+    entry("run-1", fm({ agent: "run-1", state: "running", bead: "b-1", request: "r-1" })),
+    entry("run-2", fm({ agent: "run-2", state: "queued", bead: "b-2", request: "r-2" })),
+    entry("need-1", fm({ agent: "need-1", state: "needs_you", bead: "b-3", request: "r-3" })),
+    entry("held-1", fm({ agent: "held-1", state: "held", bead: "b-4", request: "r-4" })),
+    entry("rev-1", fm({ agent: "rev-1", state: "review", bead: "b-5", request: "r-5" })),
+    entry("rev-2", fm({ agent: "rev-2", state: "review_thin", bead: "b-6", request: "r-6" })),
+    entry("rev-3", fm({ agent: "rev-3", state: "review", bead: "b-7", request: "r-7" })),
+  ], NOW);
+
+  const disabled = h.agentsStatusBarModel(dash, { enabled: false });
+  assert.equal(disabled.visible, false);
+  assert.deepEqual(disabled.segments, []);
+  assert.equal(disabled.paintKey, "disabled");
+
+  const normal = h.agentsStatusBarModel(dash, { enabled: true });
+  assert.equal(normal.visible, true);
+  assert.equal(normal.text, "🤖 2 · ? 1 · ✓ 3");
+  assert.deepEqual(normal.segments.map((s) => [s.section, s.count]), [
+    ["running", 2],
+    ["needs_you", 1],
+    ["review", 3],
+  ]);
+  assert.equal(normal.paintKey, "running:2|needs_you:1|review:3");
+
+  const withFailed = h.agentsDashModelFromEntries([
+    entry("run-1", fm({ agent: "run-1", state: "running", bead: "b-1", request: "r-1" })),
+    entry("fail-1", fm({ agent: "fail-1", state: "failed", bead: "b-2", request: "r-2" })),
+  ], NOW);
+  const failedBar = h.agentsStatusBarModel(withFailed, { enabled: true });
+  assert.equal(failedBar.visible, true);
+  assert.equal(failedBar.text, "🤖 1 · ✕ 1");
+
+  const heldOnly = h.agentsDashModelFromEntries([
+    entry("held-1", fm({ agent: "held-1", state: "held", bead: "b-4", request: "r-4" })),
+  ], NOW);
+  const hiddenHeld = h.agentsStatusBarModel(heldOnly, { enabled: true });
+  assert.equal(hiddenHeld.visible, false);
+  assert.deepEqual(hiddenHeld.segments, []);
+  assert.equal(hiddenHeld.paintKey, "empty");
+
+  const empty = h.agentsStatusBarModel(h.agentsDashModelFromEntries([], NOW), { enabled: true });
+  assert.equal(empty.visible, false);
+  assert.equal(empty.paintKey, "empty");
+});
+
+test("SBAR3: agentsStatusBarPaint creates accessible buttons, skips unchanged paintKey, and collapses at zero", () => {
+  const doc = new FakeDocument();
+  const el = doc.createElement("div");
+  const model = h.agentsStatusBarModel(h.agentsDashModelFromEntries([
+    entry("run-1", fm({ agent: "run-1", state: "running", bead: "b-1", request: "r-1" })),
+    entry("need-1", fm({ agent: "need-1", state: "needs_you", bead: "b-2", request: "r-2" })),
+  ], NOW), { enabled: true });
+
+  const selected = [];
+  assert.equal(h.agentsStatusBarPaint(el, model, (sec) => selected.push(sec)), true);
+  assert.equal(el.getAttribute("aria-hidden"), "false");
+  assert.equal(el.getAttribute("class").includes("bob-agents-status-hidden"), false);
+  assert.equal(el.textContent, "🤖 1 · ? 1");
+  const buttons = el.querySelectorAll(".bob-agents-status-seg");
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].getAttribute("data-bob-agents-section"), "running");
+  assert.match(buttons[0].getAttribute("aria-label"), /1 running delegation/i);
+  assert.equal(buttons[1].getAttribute("data-bob-agents-section"), "needs_you");
+  assert.match(buttons[1].getAttribute("aria-label"), /1 delegation needs you/i);
+
+  // Same paintKey keeps existing button instances (no DOM rebuild).
+  assert.equal(h.agentsStatusBarPaint(el, model, (sec) => selected.push("v2:" + sec)), true);
+  assert.equal(el.querySelectorAll(".bob-agents-status-seg")[0], buttons[0]);
+  buttons[1].listeners.get("click")[0]({ preventDefault() {}, stopPropagation() {} });
+  assert.deepEqual(selected, ["v2:needs_you"]);
+
+  // Zero state hides completely.
+  const empty = h.agentsStatusBarModel(h.agentsDashModelFromEntries([], NOW), { enabled: true });
+  assert.equal(h.agentsStatusBarPaint(el, empty), false);
+  assert.equal(el.getAttribute("aria-hidden"), "true");
+  assert.equal(el.getAttribute("class").includes("bob-agents-status-hidden"), true);
+  assert.equal(el.querySelectorAll(".bob-agents-status-seg").length, 0);
+});
+
+test("SBAR4: desktop status bar mounts in setupStatusBarItems, debounces metadata/vault events (150ms), opens filtered queue, and tears down", () => {
+  // Mobile and non-desktop refuse to mount.
+  mockPlatform.isMobile = true;
+  try {
+    const mobilePlugin = new LedgerToolsPlugin({ workspace: {}, vault: {}, metadataCache: {} }, {});
+    let added = 0;
+    mobilePlugin.addStatusBarItem = () => { added += 1; return new FakeDocument().createElement("div"); };
+    mobilePlugin.setupAgentsStatusBar();
+    assert.equal(added, 0);
+  } finally {
+    mockPlatform.isMobile = false;
+  }
+  mockPlatform.isDesktopApp = false;
+  try {
+    const nonDesktop = new LedgerToolsPlugin({ workspace: {}, vault: {}, metadataCache: {} }, {});
+    let added = 0;
+    nonDesktop.addStatusBarItem = () => { added += 1; return new FakeDocument().createElement("div"); };
+    nonDesktop.setupAgentsStatusBar();
+    assert.equal(added, 0);
+  } finally {
+    mockPlatform.isDesktopApp = true;
+  }
+
+  const doc = new FakeDocument();
+  const statusEl = doc.createElement("div");
+  let statusMounts = 0;
+  let scans = 0;
+  const opens = [];
+  const metaHandlers = new Map();
+  const vaultHandlers = new Map();
+  let layoutReadyCb = null;
+  let rawNotes = [
+    { stem: "need-1", frontmatter: fm({ agent: "need-1", state: "needs_you", bead: "b-n", request: "r-n" }) },
+    { stem: "gen-1", frontmatter: fm({ agent: "gen-1", state: "running", bead: "b-g", request: "r-g", next: "gen-2" }) },
+    { stem: "gen-2", frontmatter: fm({ agent: "gen-2", state: "running", bead: "b-g", request: "r-g" }) },
+    {
+      stem: "closed-1",
+      frontmatter: fm({ agent: "closed-1", state: "review", bead: "b-c", request: "r-c", task: "[[Tasks/Done#^d1]]" }),
+      task: { path: "Tasks/Done.md", blockId: "d1", status: "x" },
+    },
+  ];
+
+  const makeFiles = () => rawNotes.flatMap((note) => [
+    { path: `agents/2026/${note.stem}.md` },
+    ...(note.task ? [{ path: note.task.path }] : []),
+  ]);
+
+  const app = {
+    workspace: {
+      onLayoutReady: (cb) => { layoutReadyCb = cb; },
+      openLinkText: (...args) => opens.push(args),
+    },
+    vault: {
+      getMarkdownFiles: () => { scans += 1; return makeFiles(); },
+      getAbstractFileByPath: (p) => makeFiles().find((f) => f.path === p) || null,
+      on: (ev, cb) => { vaultHandlers.set(ev, cb); return { ev }; },
+    },
+    metadataCache: {
+      getFileCache: (file) => {
+        const note = rawNotes.find((n) => `agents/2026/${n.stem}.md` === file.path);
+        if (note) {
+          return { frontmatter: note.frontmatter };
+        }
+        const taskNote = rawNotes.find((n) => n.task && n.task.path === file.path);
+        if (taskNote) {
+          const start = { line: 2 };
+          return {
+            blocks: { [taskNote.task.blockId]: { position: { start } } },
+            listItems: [{ position: { start }, task: taskNote.task.status }],
+          };
+        }
+        return null;
+      },
+      getFirstLinkpathDest: (target) => makeFiles().find((f) => f.path.replace(/\.md$/i, "") === String(target).replace(/\.md$/i, "")) || null,
+      on: (ev, cb) => { metaHandlers.set(ev, cb); return { ev }; },
+    },
+  };
+
+  const plugin = new LedgerToolsPlugin(app, {});
+  const dashRoot = doc.createElement("div");
+  plugin.addStatusBarItem = () => { statusMounts += 1; return statusEl; };
+  plugin.registerEvent = () => {};
+  plugin.registerInterval = () => { throw new Error("zero polling allowed"); };
+  // Isolated try/catch in setupStatusBarItems protects setupAgentsStatusBar.
+  plugin.setupFreshnessStatusBar = () => { throw new Error("freshness failed"); };
+  plugin.setupKeepInboxIndicator = () => { throw new Error("keep failed"); };
+  plugin.agentsDashFolder = () => "agents";
+  plugin.agentsDashIsEnabled = () => true;
+  let barEnabled = false;
+  plugin.agentsStatusBarIsEnabled = () => barEnabled;
+  plugin.taskThemeLineTextFor = (p) => {
+    const note = rawNotes.find((n) => n.task && n.task.path === p);
+    return note ? `- [${note.task.status}] Task #agent ^${note.task.blockId}` : "";
+  };
+
+  plugin.setupStatusBarItems();
+  assert.equal(statusMounts, 0, "disabled status bar does not mount a DOM item at startup");
+
+  // Disabled by default: layoutReady and events perform zero vault scans.
+  layoutReadyCb();
+  assert.equal(scans, 0);
+
+  // Enable status bar and trigger layoutReady: lazily mounts and counts match Agents Dash (redo folded, closed excluded).
+  barEnabled = true;
+  layoutReadyCb();
+  assert.equal(statusMounts, 1);
+  assert.equal(scans, 1);
+  assert.equal(statusEl.getAttribute("aria-hidden"), "false");
+  assert.equal(statusEl.textContent, "🤖 1 · ? 1");
+
+  // Enabled-at-boot plugin mounts hidden immediately in setupStatusBarItems until layoutReady.
+  const bootEl = doc.createElement("div");
+  const bootApp = {
+    workspace: { onLayoutReady: () => {} },
+    vault: { on: () => ({}) },
+    metadataCache: { on: () => ({}) },
+  };
+  const bootPlugin = new LedgerToolsPlugin(bootApp, {});
+  bootPlugin.addStatusBarItem = () => bootEl;
+  bootPlugin.registerEvent = () => {};
+  bootPlugin.setupFreshnessStatusBar = () => {};
+  bootPlugin.setupKeepInboxIndicator = () => {};
+  bootPlugin.agentsStatusBarIsEnabled = () => true;
+  bootPlugin.setupStatusBarItems();
+  assert.equal(bootEl.getAttribute("aria-hidden"), "true");
+  assert.equal(bootEl.getAttribute("class").includes("bob-agents-status-hidden"), true);
+  bootPlugin.teardownAgentsStatusBar();
+
+  // Clicking `? 1` opens filtered Agents Dash for `needs_you`.
+  plugin.renderAgentsDashBlock(dashRoot, { sourcePath: "dash_agents.md", addChild() {} }, "");
+  const dashView = [...plugin.agentsDashViews][0];
+  const needsBtn = statusEl.querySelectorAll(".bob-agents-status-seg")[1];
+  needsBtn.listeners.get("click")[0]({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(plugin.agentsDashActiveFilter, "needs_you");
+  assert.deepEqual(opens.at(-1), ["dash_agents", "", false]);
+  assert.deepEqual(plugin.agentsDashRowNodes(dashView).map((n) => n.getAttribute("data-bob-agents-row")), ["need-1"]);
+
+  // Debounce check (150ms) and folder scoping with mocked timers.
+  const priorSetTimeout = global.setTimeout;
+  const priorClearTimeout = global.clearTimeout;
+  const scheduled = new Map();
+  let nextId = 1;
+  global.setTimeout = (fn, ms) => {
+    const id = nextId++;
+    scheduled.set(id, { fn, ms });
+    return id;
+  };
+  global.clearTimeout = (id) => { scheduled.delete(id); };
+  try {
+    const beforeScans = scans;
+    metaHandlers.get("changed")({ path: "notes/daily.md" });
+    vaultHandlers.get("create")({ path: "notes/other.md" });
+    vaultHandlers.get("rename")({ path: "notes/b.md" }, "notes/a.md");
+    assert.equal(scheduled.size, 0, "unrelated files never schedule status-bar refresh");
+
+    // Rapid burst on agents/ coalesces to one 150ms timer.
+    metaHandlers.get("changed")({ path: "agents/2026/need-1.md" });
+    assert.equal(scheduled.size, 1);
+    const [firstTimer] = scheduled.values();
+    assert.equal(firstTimer.ms, 150);
+
+    rawNotes = [
+      { stem: "need-1", frontmatter: fm({ agent: "need-1", state: "accepted", bead: "b-n", request: "r-n" }) },
+      { stem: "gen-2", frontmatter: fm({ agent: "gen-2", state: "accepted", bead: "b-g", request: "r-g" }) },
+    ];
+    vaultHandlers.get("delete")({ path: "agents/2026/gen-1.md" });
+    assert.equal(scheduled.size, 1, "burst resets to a single pending timer");
+    assert.equal(scans, beforeScans, "debounced wait has not scanned yet");
+
+    // Fire debounced timer -> all active delegations settled -> status bar hides completely.
+    const pending = [...scheduled.values()][0];
+    scheduled.clear();
+    pending.fn();
+    assert.equal(scans, beforeScans + 1);
+    assert.equal(statusEl.getAttribute("aria-hidden"), "true");
+    assert.equal(statusEl.getAttribute("class").includes("bob-agents-status-hidden"), true);
+
+    // Rename out of agents folder also schedules; teardown cancels pending timers.
+    vaultHandlers.get("rename")({ path: "archive/gen-2.md" }, "agents/2026/gen-2.md");
+    assert.equal(scheduled.size, 1);
+    plugin.teardownLedgerToolsSurfaces();
+    assert.equal(scheduled.size, 0, "teardown clears pending status-bar timer");
+    assert.equal(plugin.agentsStatusBarEl, null);
+  } finally {
+    global.setTimeout = priorSetTimeout;
+    global.clearTimeout = priorClearTimeout;
+  }
 });

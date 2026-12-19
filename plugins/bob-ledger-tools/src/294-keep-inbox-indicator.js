@@ -133,6 +133,11 @@ class BobLedgerToolsKeepInboxMixin {
     } catch (error) {
       // The Keep item never breaks the review footer.
     }
+    try {
+      if (typeof this.setupAgentsStatusBar === "function") this.setupAgentsStatusBar();
+    } catch (error) {
+      // The Agents status bar never breaks other status-bar items.
+    }
   }
 
   setupKeepInboxIndicator() {

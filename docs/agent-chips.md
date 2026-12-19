@@ -139,6 +139,28 @@ Gated behind `agents_dash.enabled: true` in `~/.config/bob/config.yml`
 and exposes no badge.
 
 Keyboard-first: `↑`/`↓` or `j`/`k` move focus across rows, `Enter` opens the
-Agent Card, `t` opens the bound task note, `o` opens the Agent Note. Display
-names only, never `gh_*` keys; monochrome-first with shape plus words, forced
-colors and reduced motion safe, stacks cleanly on narrow screens.
+Agent Card, `t` opens the bound task note, `o` opens the Agent Note. When
+opened to a filtered queue, a compact `Queue: <Section>` header with a
+`Show all (a)` button appears; `a` or `Escape` (and **Open Agents Dash**)
+clears the filter, and an emptied queue shows a calm filtered zero state
+(`No <section> delegations · Show all`). Display names only, never `gh_*`
+keys; monochrome-first with shape plus words, forced colors and reduced motion
+safe, stacks cleanly on narrow screens.
+
+### Desktop status bar {#agents-status-bar}
+
+On desktop, `bob-ledger-tools` mounts a quiet status-bar item gated behind both
+`agents_dash.enabled: true` and `agents_dash.status_bar: true` in
+`~/.config/bob/config.yml` (both default `false`). It computes counts from cached
+Agent Note frontmatter only (zero polling, zero subprocesses; refreshed on
+layout ready and debounced vault/metadata events) in exact order:
+
+- Running (`🤖`)
+- Needs you (`?`)
+- Failed (`✕`, omitted when `0`)
+- Ready to review (`✓`)
+
+Zero segments are omitted (for example, `🤖 2 · ? 1 · ✓ 3`), and when all
+displayed counts are `0` — or on mobile or when disabled — the status-bar item
+hides completely. Each non-zero count renders as its own accessible button that
+opens Agents Dash filtered directly to that queue.

@@ -20397,6 +20397,38 @@ body.bob-task-tag-marks li.task-list-item[data-bob-req="true"][data-bob-req-once
   color: var(--text-muted);
   font-size: var(--font-ui-small);
 }
+.bob-agents-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  flex-wrap: wrap;
+}
+.bob-agents-filter-label {
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+.bob-agents-filter-clear,
+.bob-agents-zero-clear {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-normal);
+  font: inherit;
+  font-size: var(--font-ui-small);
+  padding: 0.1em 0.5em;
+  cursor: pointer;
+}
+.bob-agents-filter-clear:hover,
+.bob-agents-zero-clear:hover {
+  background: var(--background-modifier-hover);
+}
+.bob-agents-filter-clear:focus-visible,
+.bob-agents-zero-clear:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
 .bob-agents-disabled {
   border: 1px dashed var(--background-modifier-border);
   border-radius: var(--radius-s);
@@ -20462,6 +20494,75 @@ body.bob-task-tag-marks li.task-list-item[data-bob-req="true"][data-bob-req-once
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
+
+/* Desktop Agents status bar (`bob-ledger-tools`, gated behind
+   agents_dash.enabled + agents_dash.status_bar). Quiet monochrome-first
+   shape + count buttons; hides completely at zero or when disabled. */
+.bob-agents-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1em;
+  flex: 0 0 auto;
+  font-size: var(--font-ui-smaller, 12px);
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-interface);
+  color: var(--text-normal);
+  line-height: 1;
+}
+.bob-agents-status-hidden {
+  display: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  flex: 0 0 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+.bob-agents-status-seg {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  padding: 0.1em 0.35em;
+  margin: 0;
+  border-radius: var(--radius-s, 4px);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.25;
+}
+.bob-agents-status-seg:hover {
+  background: var(--background-modifier-hover);
+}
+.bob-agents-status-seg:focus {
+  outline: none;
+}
+.bob-agents-status-seg:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+.bob-agents-status-gap,
+.bob-agents-status-sep {
+  white-space: pre;
+}
+.bob-agents-status-sep {
+  color: var(--text-faint);
+}
+.bob-agents-status-count {
+  font-weight: 600;
+}
+.bob-agents-status-seg[data-bob-agent-tone="asks"] .bob-agents-status-glyph {
+  color: var(--text-accent);
+}
+.bob-agents-status-seg[data-bob-agent-tone="failed"] .bob-agents-status-glyph {
+  color: var(--text-error);
+}
 @media (max-width: 480px) {
   .bob-agents-row {
     flex-direction: column;
@@ -20470,11 +20571,21 @@ body.bob-task-tag-marks li.task-list-item[data-bob-req="true"][data-bob-req-once
 }
 @media (forced-colors: active) {
   .bob-agents-pill,
-  .bob-agents-row:focus-visible {
+  .bob-agents-row:focus-visible,
+  .bob-agents-filter-clear,
+  .bob-agents-zero-clear,
+  .bob-agents-status-seg {
     forced-color-adjust: auto;
   }
-  .bob-agents-pill {
+  .bob-agents-pill,
+  .bob-agents-filter-clear,
+  .bob-agents-zero-clear {
     border: 1px solid CanvasText;
+  }
+  .bob-agents-status-seg:focus-visible,
+  .bob-agents-filter-clear:focus-visible,
+  .bob-agents-zero-clear:focus-visible {
+    outline: 2px solid Highlight;
   }
   .bob-agents-disabled {
     border-style: solid;
@@ -20482,7 +20593,10 @@ body.bob-task-tag-marks li.task-list-item[data-bob-req="true"][data-bob-req-once
 }
 @media (prefers-reduced-motion: reduce) {
   .bob-agents-row,
-  .bob-agents-pill {
+  .bob-agents-pill,
+  .bob-agents-filter-clear,
+  .bob-agents-zero-clear,
+  .bob-agents-status-seg {
     animation: none;
     transition: none;
   }

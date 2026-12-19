@@ -117,6 +117,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsNotebookHeaderLiveMixin,
   BobLedgerToolsReadingBoardBlockMixin,
   BobLedgerToolsAgentsDashMixin,
+  BobLedgerToolsAgentsStatusBarMixin,
   BobLedgerToolsStatsBlockMixin,
   BobLedgerToolsStatsChartMixin,
   BobLedgerToolsStatsHomesMixin,

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha": "ccff8977da1e771daac43d8123b8e5ab932ce896",
+  "sha": "749ae2a2b833bf22330e4f2302be5000b3507bc2",
   "policy": "ceil(current_bytes * 1.05) at the inspected tree; normal test/build runs never regenerate or raise ceilings",
   "bundles": {
     "block-id-prompt": {
@@ -29,9 +29,9 @@
       "sha": "daed561adb6eb31e"
     },
     "bob-ledger-tools": {
-      "bytes": 10758317,
-      "ceiling": 11296233,
-      "sha": "fb8fcafd362c7b6d"
+      "bytes": 11311346,
+      "ceiling": 11876914,
+      "sha": "e3f126cb86ffe6a2"
     },
     "bob-mail": {
       "bytes": 119145,

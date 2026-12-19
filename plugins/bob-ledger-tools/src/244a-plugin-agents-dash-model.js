@@ -52,6 +52,21 @@ const AGENTS_DASH_SECTIONS = Object.freeze([
 
 const AGENTS_DASH_TERMINAL_STATES = Object.freeze(["accepted", "dropped", "declined", "unknown"]);
 
+function agentsDashSectionMeta(sectionId) {
+  try {
+    const key = typeof sectionId === "string" ? sectionId.trim().toLowerCase() : "";
+    if (!key) return null;
+    return AGENTS_DASH_SECTIONS.find((section) => section.id === key) || null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function agentsDashNormalizeFilter(sectionId) {
+  const meta = agentsDashSectionMeta(sectionId);
+  return meta ? meta.id : null;
+}
+
 // Gate behind shared Bob config `agents_dash.enabled`. Defaults false so the
 // dash stays inert even after a `bob plugins sync`. Never throws.
 function agentsDashEnabled(options) {
@@ -412,6 +427,31 @@ function agentsDashModelFromEntries(entries, now) {
     const count = sections.reduce((total, section) => total + section.rows.length, 0);
     if (count === 0) return Object.freeze({ empty: true, count: 0, sections: Object.freeze([]) });
     return Object.freeze({ empty: false, count, sections: Object.freeze(sections) });
+  } catch (_error) {
+    return Object.freeze({ empty: true, count: 0, sections: Object.freeze([]) });
+  }
+}
+
+// Filtered dash view for one valid section (`needs_you`, `failed`, `review`,
+// `held`, `running`), or the full model when unfiltered. Never throws.
+function agentsDashFilterModel(model, sectionId) {
+  try {
+    const base = model && typeof model === "object" && Array.isArray(model.sections)
+      ? model
+      : Object.freeze({ empty: true, count: 0, sections: Object.freeze([]) });
+    const meta = agentsDashSectionMeta(sectionId);
+    if (!meta) return base;
+    const matched = base.sections.find((section) => section && section.id === meta.id) || null;
+    const rows = matched && Array.isArray(matched.rows) ? matched.rows : [];
+    const sections = rows.length > 0 ? Object.freeze([matched]) : Object.freeze([]);
+    return Object.freeze({
+      empty: rows.length === 0,
+      count: rows.length,
+      sections,
+      filter: meta.id,
+      filterName: meta.name,
+      totalCount: Number(base.count) || 0,
+    });
   } catch (_error) {
     return Object.freeze({ empty: true, count: 0, sections: Object.freeze([]) });
   }

@@ -591,7 +591,7 @@ async function runSmoke() {
       "--remote-allow-origins=http://127.0.0.1/*",
       fixtureRealPath,
     ];
-    const childEnv = { ...process.env, BOB_DIR: fixtureRealPath, TMPDIR: os.tmpdir() };
+    const childEnv = { ...process.env, BOB_DIR: fixtureRealPath, TMPDIR: "/tmp" };
     delete childEnv.ELECTRON_RUN_AS_NODE;
     const child = spawn(executable, obsidianArgs, {
       cwd: fixtureRealPath,

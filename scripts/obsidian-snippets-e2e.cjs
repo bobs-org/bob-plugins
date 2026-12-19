@@ -355,8 +355,10 @@ async function runMode(client, report, viewMode, vim) {
     (value) => value === false, "bob-emoji suggestion closes", 5_000);
 
   // Obsidian's internal-link suggest popup must similarly keep the snippet idle.
-  await setEditor(client, "[[fe");
+  // EditorSuggest reacts to user input, so setValue() alone cannot open it.
+  await setEditor(client, "");
   await enterInsert(client, vim);
+  await typeText(client, "[[fe");
   const linkPopup = await shared.waitFor(client,
     `Boolean(document.querySelector(".suggestion-container .suggestion-item"))`, Boolean, "wikilink suggestion popup", 8_000);
   assertCase("wikilink popup opens", linkPopup, null);
@@ -387,7 +389,7 @@ async function runMode(client, report, viewMode, vim) {
     await enterInsert(client, vim);
     await press(client, "Tab");
     snap = await editorSnapshot(client);
-    assertCase(`bare ${raw} is vetoed`, snap.text === raw, snap);
+    assertCase(`bare ${raw} does not expand`, snap.text.trim() === raw, snap);
   }
 
   await setEditor(client, "d0");

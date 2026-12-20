@@ -105,28 +105,8 @@ function getDailyNotesOptions(app) {
 // Which lines of `lines` fall inside a fenced code block, indexed the same
 // way `lines` is (opening and closing fence lines both count as fenced).
 function computeFencedLineFlags(lines) {
-  const fenced = new Array(lines.length).fill(false);
-  let activeFence = null;
-
-  for (let line = 0; line < lines.length; line += 1) {
-    const lineText = lines[line] || "";
-
-    if (activeFence) {
-      fenced[line] = true;
-      if (isClosingFence(lineText, activeFence)) {
-        activeFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(lineText);
-    if (openingFence) {
-      fenced[line] = true;
-      activeFence = openingFence;
-    }
-  }
-
-  return fenced;
+  const { fenced } = taskMarkdownIndex(lines, null);
+  return lines.map((_, i) => fenced.has(i));
 }
 
 // An existing direct-child bullet's indentation, matching bob-cli's `bob

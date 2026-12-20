@@ -425,6 +425,17 @@ function reqBirthStamp(head, minute, reference, ownerRecurring, inCreationSessio
   return placed.refused ? text : placed.line + text.slice(split);
 }
 
+// Resolve a write parent through the same physical index as the forest.
+// A checkbox in a fence can look like a task (even with a real task's ID)
+// but cannot supply a birth minute or authorize a stamp.
+function reqInstantsParentOwner(markdown, rows, parentIndex) {
+  if (!markdown.live[parentIndex]) return null;
+  if (markdown.tasks.has(parentIndex)) return parentIndex;
+  const parent = rows.find((row) => row && row.lineIndex === parentIndex);
+  const owner = parent && parent.ownerLine - 1;
+  return markdown.tasks.has(owner) ? owner : null;
+}
+
 // A forest row's 0-based structural parent req line, or null for the owner.
 // Rows carry `parentIndex` (RQ twin, bob-ledger-tools) or a 1-based
 // `parent`.

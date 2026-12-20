@@ -493,11 +493,7 @@ function blockIdExistsInContent(content, id) {
     return false;
   }
 
-  const re = new RegExp(
-    `(^|[ \\t])\\^${escapeRegExp(id)}(?=$|[ \\t\\r\\n])`,
-    "gm",
-  );
-  return re.test(String(content || ""));
+  return promptBlockIdCountOccurrences(content, id) > 0;
 }
 
 function truncateBlockIdSlug(slug, maxLength) {

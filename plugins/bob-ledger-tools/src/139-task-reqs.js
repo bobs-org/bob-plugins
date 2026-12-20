@@ -70,58 +70,6 @@ function taskReqCarriesGlobalFilter(rest) {
   }
 }
 
-function taskReqFenceMarker(line) {
-  try {
-    const value = String(line || "").replace(/^ {0,3}/, "");
-    const match = /^(`{3,}|~{3,})(.*)$/.exec(value);
-    if (!match) return null;
-    if (match[1][0] === "`" && match[2].includes("`")) return null;
-    return { char: match[1][0], length: match[1].length };
-  } catch (error) {
-    return null;
-  }
-}
-
-function taskReqClosesFence(line, marker) {
-  try {
-    if (!marker) return false;
-    const value = String(line || "").replace(/^ {0,3}/, "");
-    const escaped = marker.char === "`" ? "`" : "~";
-    const match = new RegExp("^" + escaped + "{" + marker.length + ",}[\\t ]*$");
-    return match.test(value);
-  } catch (error) {
-    return false;
-  }
-}
-
-function taskReqFencedLines(lines) {
-  const fenced = new Set();
-  let open = null;
-  for (let index = 0; index < lines.length; index += 1) {
-    const marker = taskReqFenceMarker(lines[index]);
-    if (open) {
-      fenced.add(index);
-      if (taskReqClosesFence(lines[index], open)) open = null;
-    } else if (marker) {
-      fenced.add(index);
-      open = marker;
-    }
-  }
-  return fenced;
-}
-
-function taskReqFrontmatterEnd(lines) {
-  try {
-    if (!lines.length || String(lines[0]).replace(/[ \t]+$/, "") !== "---") return null;
-    for (let index = 1; index < lines.length; index += 1) {
-      if (String(lines[index]).replace(/[ \t]+$/, "") === "---") return index;
-    }
-    return null;
-  } catch (error) {
-    return null;
-  }
-}
-
 function taskReqIsDrawerTitle(title) {
   try {
     return drawer_body_title(String(title || "").trim()) !== null;
@@ -173,20 +121,6 @@ function taskReqIsStructuralContainer(line) {
   }
 }
 
-function taskReqNearestParent(lines, childIndex) {
-  try {
-    const childIndent = taskReqIndent(lines[childIndex]);
-    for (let index = childIndex - 1; index >= 0; index -= 1) {
-      if (!String(lines[index] || "").trim()) continue;
-      if (taskReqIndent(lines[index]) >= childIndent) continue;
-      if (taskReqListItem(lines[index])) return index;
-    }
-    return null;
-  } catch (error) {
-    return null;
-  }
-}
-
 function taskReqStateFor(mark, ownerStatus) {
   if (mark === "-") return "dropped";
   if (mark === ">") return "carried";
@@ -233,26 +167,20 @@ function taskReqOwnerName(line) {
 // owner's task type, and the req birth minute (`createdAt`) the date marks
 // render. Fences, quotes, structural containers, and nested task
 // boundaries follow the Rust recognizer.
-function taskReqForest(contents) {
+function taskReqForest(contents, preparedIndex) {
   try {
-    const text = String(contents || "").replace(/\r\n?/g, "\n");
-    const lines = text.split("\n");
-    const logical = lines.map((line) => {
-      const item = taskReqListItem(line);
-      return item ? item.body : line;
-    });
-    const fenced = taskReqFencedLines(logical);
-    const frontmatterEnd = taskReqFrontmatterEnd(logical);
+    const lines = String(contents || "").split(/\r\n?|\n/);
+    const markdown = preparedIndex || taskMarkdownIndex(lines);
     const owners = new Map();
     const reqs = new Map();
     const rows = [];
     for (let index = 0; index < lines.length; index += 1) {
-      if ((frontmatterEnd !== null && index <= frontmatterEnd) || fenced.has(index)) continue;
+      if (!markdown.live[index]) continue;
       const item = taskReqListItem(lines[index]);
       if (!item) continue;
       const checkbox = taskReqParseCheckbox(item.body);
       if (!checkbox) continue;
-      if (taskReqCarriesGlobalFilter(checkbox.rest)) {
+      if (markdown.tasks.has(index)) {
         owners.set(index, {
           line: index + 1,
           status: checkbox.mark === "x" || checkbox.mark === "X"
@@ -261,12 +189,13 @@ function taskReqForest(contents) {
               ? "cancelled"
               : "open",
           text: lines[index],
+          name: taskReqOwnerName(lines[index]),
         });
         continue;
       }
-      if (taskReqIsStructuralContainer(lines[index])) continue;
-      const parentLine = taskReqNearestParent(lines, index);
-      if (parentLine === null || taskReqIsStructuralContainer(lines[parentLine])) continue;
+      if (taskReqCarriesGlobalFilter(checkbox.rest) || taskReqIsStructuralContainer(lines[index])) continue;
+      const parentLine = markdown.parents[index];
+      if (parentLine === null) continue;
       const parentReq = reqs.get(parentLine);
       const owner = owners.get(parentLine) || (parentReq && owners.get(parentReq.ownerLine - 1));
       if (!owner) continue;
@@ -294,7 +223,7 @@ function taskReqForest(contents) {
         owner: owner.line,
         ownerLine: owner.line,
         ownerText: owner.text,
-        ownerName: taskReqOwnerName(owner.text),
+        ownerName: owner.name,
         mark: checkbox.mark === " " ? "open" : checkbox.mark === "-" ? "dropped" : checkbox.mark === ">" ? "carried" : checkbox.mark === "x" || checkbox.mark === "X" ? "legacy-met" : "unknown",
         markChar: checkbox.mark,
         state,

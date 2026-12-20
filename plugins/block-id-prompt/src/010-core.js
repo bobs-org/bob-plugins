@@ -14,8 +14,6 @@ const BLOCK_ID_RE = /^[A-Za-z0-9-]+$/;
 const WIKI_LINK_RE = /\[\[([^\]\n]+?)\]\]/g;
 const MARKDOWN_LINK_RE = /!?\[[^\]\n]*\]\(([^)\n]+)\)/g;
 const FRONTMATTER_DELIMITER_RE = /^\s*(?:---|\.\.\.)\s*$/;
-const OPENING_FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const CLOSING_FENCE_RE = /^( {0,3})(`{3,}|~{3,})\s*$/;
 const BLOCKED_OBSIDIAN_TASK_STATUS = "?";
 const OPEN_OBSIDIAN_TASK_STATUSES = new Set([
   " ",

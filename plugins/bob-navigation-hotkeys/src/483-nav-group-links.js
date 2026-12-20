@@ -9,8 +9,7 @@ function navGroupRole(text) {
 function authoredNavLineLinks(plugin, content) {
   const links = [];
   const lines = String(content).split(/\r?\n/);
-  let frontmatter = startsWithFrontmatter(lines);
-  let fence = null;
+  const contexts = getMarkdownLineContextsForLines(lines);
   let segment = [];
 
   const flushSegment = () => {
@@ -41,21 +40,9 @@ function authoredNavLineLinks(plugin, content) {
     segment = [];
   };
 
-  for (let i = frontmatter ? 1 : 0; i < lines.length; i += 1) {
+  for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
-    if (frontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) frontmatter = false;
-      continue;
-    }
-    if (fence) {
-      if (isClosingFence(line, fence)) {
-        fence = null;
-        flushSegment();
-      }
-      continue;
-    }
-    fence = getFenceOpening(line);
-    if (fence) {
+    if (contexts[i].inFrontmatter || contexts[i].inFence) {
       flushSegment();
       continue;
     }

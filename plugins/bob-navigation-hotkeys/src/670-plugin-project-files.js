@@ -790,9 +790,7 @@ class BobNavigationHotkeysProjectFileMixin {
   findFirstRenderedLink(content, expectedLabel) {
     const label = expectedLabel.trim();
     const lines = String(content).split(/\r?\n/);
-    let lineIndex = 0;
-    let frontmatter = this.startsWithFrontmatter(lines);
-    let inFence = null;
+    const contexts = getMarkdownLineContextsForLines(lines);
     let segment = [];
 
     const findInSegment = () => {
@@ -812,36 +810,9 @@ class BobNavigationHotkeysProjectFileMixin {
       return link;
     };
 
-    if (frontmatter) {
-      lineIndex = 1;
-    }
-
-    for (; lineIndex < lines.length; lineIndex += 1) {
-      const line = lines[lineIndex];
-
-      if (frontmatter) {
-        if (FRONTMATTER_DELIMITER_RE.test(line)) {
-          frontmatter = false;
-        }
-        continue;
-      }
-
-      if (inFence) {
-        if (this.isClosingFence(line, inFence)) {
-          inFence = null;
-        }
-        continue;
-      }
-
-      const openingFence = this.getFenceOpening(line);
-      if (openingFence) {
-        const found = flushSegment();
-        if (found) return found;
-        inFence = openingFence;
-        continue;
-      }
-
-      if (!line.trim()) {
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (contexts[i].inFrontmatter || contexts[i].inFence || !line.trim()) {
         const found = flushSegment();
         if (found) return found;
       } else {

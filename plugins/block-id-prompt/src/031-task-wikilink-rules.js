@@ -109,39 +109,6 @@ function taskWikilinkTypeName(value) {
   }
 }
 
-// Mirror of `markdown::fence_marker`: at most three leading spaces, then
-// three or more backticks or tildes.
-function taskWikilinkFenceMarker(line) {
-  const spaces = line.match(/^ */)[0].length;
-  if (spaces > 3) {
-    return null;
-  }
-  const rest = line.slice(spaces);
-  const character = rest[0];
-  if (character !== "`" && character !== "~") {
-    return null;
-  }
-  let length = 0;
-  while (rest[length] === character) {
-    length += 1;
-  }
-  return length >= 3 ? { character, length } : null;
-}
-
-// Mirror of `markdown::closes_fence`: the same fence character, at least
-// as long, with nothing but whitespace after it.
-function taskWikilinkClosesFence(line, open) {
-  const marker = taskWikilinkFenceMarker(line);
-  if (!marker) {
-    return false;
-  }
-  return (
-    marker.character === open.character &&
-    marker.length >= open.length &&
-    line.trimStart().slice(marker.length).trim() === ""
-  );
-}
-
 // Mirror of `markdown::atx_heading` plus `strip_closing_atx_hashes`:
 // up to three leading spaces, 1-6 hashes, whitespace or end after them,
 // and closing hashes that only count after a whitespace run.
@@ -257,34 +224,10 @@ function parseNoteTaskRows(notePath, content, settings) {
   const lines = String(content)
     .split("\n")
     .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
-  let start = 0;
-  if (lines.length > 0 && lines[0].trimEnd() === "---") {
-    const close = lines.findIndex(
-      (line, index) => index > 0 && line.trimEnd() === "---",
-    );
-    if (close !== -1) {
-      start = close + 1;
-    }
-  }
-  const fenced = new Set();
-  let open = null;
-  for (let index = start; index < lines.length; index += 1) {
-    if (open) {
-      fenced.add(index);
-      if (taskWikilinkClosesFence(lines[index], open)) {
-        open = null;
-      }
-    } else {
-      const marker = taskWikilinkFenceMarker(lines[index]);
-      if (marker) {
-        fenced.add(index);
-        open = marker;
-      }
-    }
-  }
+  const { live } = taskMarkdownIndex(lines, null);
   const idCounts = new Map();
-  for (let index = start; index < lines.length; index += 1) {
-    if (fenced.has(index)) {
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!live[index]) {
       continue;
     }
     const id = taskWikilinkTrailingBlockId(lines[index]);
@@ -294,8 +237,8 @@ function parseNoteTaskRows(notePath, content, settings) {
   }
   const rows = [];
   let section;
-  for (let index = start; index < lines.length; index += 1) {
-    if (fenced.has(index)) {
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!live[index]) {
       continue;
     }
     const heading = taskWikilinkAtxHeading(lines[index]);

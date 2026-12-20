@@ -39,12 +39,7 @@ function drawerTypingEmptyPrefix(before, after) {
 // drawer assist never fires. Mirrors the requirement typing guard.
 function drawerTypingBlockedLine(text, lineIndex) {
   const doc = taskReqDocument(text);
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  if (frontmatterEnd !== null && lineIndex <= frontmatterEnd) {
-    return true;
-  }
-  return taskReqDocListFenced(doc).has(lineIndex);
+  return !taskReqMarkdown(doc).live[lineIndex];
 }
 
 // The owning task for a direct-child bullet: the structural parent must be

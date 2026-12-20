@@ -682,16 +682,3 @@ function isSubpathOnlyLink(linkText) {
 function startsWithFrontmatter(lines) {
   return lines.length > 0 && /^\s*---\s*$/.test(lines[0]);
 }
-
-function getFenceOpening(line) {
-  const match = String(line).match(OPENING_FENCE_RE);
-  if (!match) {
-    return null;
-  }
-
-  return {
-    markerChar: match[2][0],
-    markerLength: match[2].length,
-  };
-}
-

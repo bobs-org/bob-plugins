@@ -404,14 +404,6 @@ class BobNavigationHotkeysLinkParseMixin {
     return pathParts[pathParts.length - 1].trim();
   }
 
-  getFenceOpening(line) {
-    return getFenceOpening(line);
-  }
-
-  isClosingFence(line, openingFence) {
-    return isClosingFence(line, openingFence);
-  }
-
   capitalize(value) {
     return value.charAt(0).toUpperCase() + value.slice(1);
   }

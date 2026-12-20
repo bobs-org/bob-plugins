@@ -256,38 +256,10 @@ function findProjectTasksHeaderIndex(lines) {
   const sourceLines = Array.isArray(lines)
     ? lines
     : String(lines || "").split(/\r?\n/);
-  let lineIndex = 0;
-  let inFrontmatter = false;
-  let inFence = null;
-
-  if (startsWithFrontmatter(sourceLines)) {
-    inFrontmatter = true;
-    lineIndex = 1;
-  }
-
-  for (; lineIndex < sourceLines.length; lineIndex += 1) {
+  const contexts = getMarkdownLineContextsForLines(sourceLines);
+  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(sourceLines[lineIndex] || "");
-
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     if (line.trim() === PROJECT_TASKS_HEADER) {
       return lineIndex;
     }
@@ -302,38 +274,10 @@ function findProjectLifecycleTaskIndex(lines) {
   const sourceLines = Array.isArray(lines)
     ? lines
     : String(lines || "").split(/\r?\n/);
-  let lineIndex = 0;
-  let inFrontmatter = false;
-  let inFence = null;
-
-  if (startsWithFrontmatter(sourceLines)) {
-    inFrontmatter = true;
-    lineIndex = 1;
-  }
-
-  for (; lineIndex < sourceLines.length; lineIndex += 1) {
+  const contexts = getMarkdownLineContextsForLines(sourceLines);
+  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(sourceLines[lineIndex] || "");
-
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     if (isProjectLifecycleTaskLine(line)) {
       return lineIndex;
     }
@@ -394,22 +338,10 @@ function replaceProjectTasksPlaceholder(content, renderedTaskLines) {
   }
 
   let sectionEnd = lines.length;
-  let inFence = null;
+  const contexts = getMarkdownLineContextsForLines(lines);
   for (let index = headerIndex + 1; index < lines.length; index += 1) {
+    if (contexts[index].inFence) continue;
     const line = String(lines[index] || "");
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     if (SECTION_HEADER_RE.test(line)) {
       sectionEnd = index;
       break;
@@ -420,6 +352,7 @@ function replaceProjectTasksPlaceholder(content, renderedTaskLines) {
   for (let index = headerIndex + 1; index < sectionEnd; index += 1) {
     const line = String(lines[index] || "");
     if (
+      !contexts[index].inFence &&
       PROJECT_SOURCE_TASK_LINE_RE.test(line) &&
       line.includes(PROJECT_TASKS_PLACEHOLDER)
     ) {
@@ -464,38 +397,10 @@ function findProjectSectionRange(lines, title) {
     return null;
   }
 
-  let lineIndex = 0;
-  let inFrontmatter = false;
-  let inFence = null;
-
-  if (startsWithFrontmatter(sourceLines)) {
-    inFrontmatter = true;
-    lineIndex = 1;
-  }
-
-  for (; lineIndex < sourceLines.length; lineIndex += 1) {
+  const contexts = getMarkdownLineContextsForLines(sourceLines);
+  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(sourceLines[lineIndex] || "");
-
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     const headerMatch = PROJECT_SECTION_HEADER_RE.exec(line);
     if (
       !headerMatch ||
@@ -506,21 +411,9 @@ function findProjectSectionRange(lines, title) {
 
     const headerIndex = lineIndex;
     let bodyEndExclusive = headerIndex + 1;
-    let bodyInFence = null;
     for (let index = headerIndex + 1; index < sourceLines.length; index += 1) {
       const bodyLine = String(sourceLines[index] || "");
-
-      if (bodyInFence) {
-        if (isClosingFence(bodyLine, bodyInFence)) {
-          bodyInFence = null;
-        }
-        bodyEndExclusive = index + 1;
-        continue;
-      }
-
-      const bodyOpeningFence = getFenceOpening(bodyLine);
-      if (bodyOpeningFence) {
-        bodyInFence = bodyOpeningFence;
+      if (contexts[index].inFence) {
         bodyEndExclusive = index + 1;
         continue;
       }

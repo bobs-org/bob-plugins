@@ -881,38 +881,10 @@ function getOpenObsidianTaskLines(lines) {
     ? lines
     : String(lines || "").split(/\r?\n/);
   const taskLines = [];
-  let lineIndex = 0;
-  let inFrontmatter = false;
-  let inFence = null;
-
-  if (startsWithFrontmatter(sourceLines)) {
-    inFrontmatter = true;
-    lineIndex = 1;
-  }
-
-  for (; lineIndex < sourceLines.length; lineIndex += 1) {
+  const contexts = getMarkdownLineContextsForLines(sourceLines);
+  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(sourceLines[lineIndex] || "");
-
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     if (isOpenObsidianTaskLine(line)) {
       taskLines.push(lineIndex);
     }
@@ -935,39 +907,11 @@ function getOpenTaskNavigationLines(lines) {
     ? lines
     : String(lines || "").split(/\r?\n/);
   const taskLines = [];
-  let lineIndex = 0;
-  let inFrontmatter = false;
-  let inFence = null;
   let inPomodorosSection = false;
-
-  if (startsWithFrontmatter(sourceLines)) {
-    inFrontmatter = true;
-    lineIndex = 1;
-  }
-
-  for (; lineIndex < sourceLines.length; lineIndex += 1) {
+  const contexts = getMarkdownLineContextsForLines(sourceLines);
+  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(sourceLines[lineIndex] || "");
-
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     // Any unfenced level-two heading ends a prior `## Pomodoros` section; a
     // `## Pomodoros` heading (re)opens one. The heading line itself is never a
     // task or top-level checkbox, so it is not added below.

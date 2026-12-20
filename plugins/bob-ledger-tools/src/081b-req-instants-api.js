@@ -20,21 +20,10 @@ function reqInstantsWriteContext(contents, parentIndex, rows) {
     if (!Number.isInteger(parentIndex) || parentIndex < 0 || parentIndex >= lines.length) {
       return null;
     }
-    const forest = Array.isArray(rows) ? rows : taskReqForest(text);
-    const parentRow = forest.find((row) => row && row.lineIndex === parentIndex) || null;
-    let ownerIndex = null;
-    if (parentRow) {
-      ownerIndex = parentRow.ownerLine - 1;
-    } else {
-      const item = taskReqListItem(lines[parentIndex]);
-      const checkbox = item && taskReqParseCheckbox(item.body);
-      if (checkbox && taskReqCarriesGlobalFilter(checkbox.rest)) {
-        ownerIndex = parentIndex;
-      }
-    }
-    if (!Number.isInteger(ownerIndex) || ownerIndex < 0 || ownerIndex >= lines.length) {
-      return null;
-    }
+    const markdown = taskMarkdownIndex(lines);
+    const forest = Array.isArray(rows) ? rows : taskReqForest(text, markdown);
+    const ownerIndex = reqInstantsParentOwner(markdown, forest, parentIndex);
+    if (ownerIndex === null) return null;
     const ownerLine = lines[ownerIndex];
     const resolved = taskInstants(ownerLine);
     const ownerBirth = resolved && resolved.created ? resolved.created.minute || null : null;
@@ -42,7 +31,7 @@ function reqInstantsWriteContext(contents, parentIndex, rows) {
       ownerIndex,
       ownerBirth,
       ownerRecurring: reqBirthIsRecurringLine(ownerLine),
-      reference: reqBirthReferenceMinute(forest, ownerBirth, parentRow ? parentIndex : null),
+      reference: reqBirthReferenceMinute(forest, ownerBirth, parentIndex === ownerIndex ? null : parentIndex),
     });
   } catch (error) {
     return null;

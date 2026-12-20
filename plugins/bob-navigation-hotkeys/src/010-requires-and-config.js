@@ -21,8 +21,6 @@ try {
 const { StateEffect, StateField, EditorState, Transaction, Prec } = codeMirrorState;
 
 const FRONTMATTER_DELIMITER_RE = /^\s*(?:---|\.\.\.)\s*$/;
-const OPENING_FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
-const CLOSING_FENCE_RE = /^( {0,3})(`{3,}|~{3,})\s*$/;
 const SECTION_HEADER_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 // Broadly open `#task` statuses, including Blocked (`?`) for dependency,
 // scheduling, task-moving, and related non-navigation workflows.

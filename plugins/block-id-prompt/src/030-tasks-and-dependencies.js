@@ -239,39 +239,12 @@ function findDirectPomodoroLinkTask(lineText, lineNumber) {
 }
 
 function forEachTaskPickerContentLine(content, callback) {
-  const sourceLines = String(content || "").split("\n");
-  let lineIndex = 0;
-  let inFrontmatter = false;
-  let inFence = null;
-
-  if (startsWithFrontmatter(sourceLines)) {
-    inFrontmatter = true;
-    lineIndex = 1;
-  }
-
-  for (; lineIndex < sourceLines.length; lineIndex += 1) {
-    const line = sourceLines[lineIndex] || "";
-
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
+  const sourceLines = String(content || "").split(/\r?\n/);
+  const start = taskWikilinkFrontmatterEnd(sourceLines) + 1;
+  const { live } = taskMarkdownIndex(sourceLines, null, start);
+  for (let lineIndex = start; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (!live[lineIndex]) continue;
+    const line = sourceLines[lineIndex];
     callback(line, lineIndex);
   }
 }
@@ -781,39 +754,7 @@ function fuzzyIncludes(text, query) {
 }
 
 function blockTokenMatches(content, id) {
-  const matches = [];
-  const re = new RegExp(
-    `(^|[ \\t])\\^${escapeRegExp(id)}(?=$|[ \\t\\r\\n])`,
-    "gm",
-  );
-  let match;
-
-  while ((match = re.exec(content)) !== null) {
-    const start = match.index + match[1].length;
-    matches.push({
-      start,
-      end: start + 1 + id.length,
-    });
-  }
-
-  return matches;
-}
-
-function collectBlockTokenMatches(content) {
-  const matches = [];
-  const re = /(^|[ \t])\^([A-Za-z0-9-]+)(?=$|[ \t\r\n])/gm;
-  let match;
-
-  while ((match = re.exec(content)) !== null) {
-    const start = match.index + match[1].length;
-    matches.push({
-      id: match[2],
-      start,
-      end: start + 1 + match[2].length,
-    });
-  }
-
-  return matches;
+  return collectBlockTokenMatches(content, id).map(({ start, end }) => ({ start, end }));
 }
 
 function standaloneBlockIdFromLine(lineText) {
@@ -833,7 +774,7 @@ function markdownLineKind(lineText) {
     return "standalone-id";
   }
 
-  if (getFenceOpening(line)) {
+  if (taskFenceMarker(line)) {
     return "fence";
   }
 

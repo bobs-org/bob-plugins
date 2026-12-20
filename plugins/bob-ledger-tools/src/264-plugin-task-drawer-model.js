@@ -4,73 +4,12 @@
 
 const TASK_DRAWER_DOC_MODELS = new WeakMap();
 
-function taskDrawerVisualColumns(text) {
-  let columns = 0;
-  for (const character of String(text || "")) columns += character === "\t" ? 2 : 1;
-  return columns;
-}
-
-function taskDrawerStripColumns(line, columns) {
-  const text = String(line || "");
-  let index = 0;
-  let removed = 0;
-  while (index < text.length && removed < columns && (text[index] === " " || text[index] === "\t")) {
-    removed += text[index] === "\t" ? 2 : 1;
-    index += 1;
-  }
-  return text.slice(index);
-}
-
 function taskDrawerFencedLines(contents, preparedSpans) {
   try {
     const spans = Array.isArray(preparedSpans)
       ? preparedSpans
       : drawer_line_spans(String(contents == null ? "" : contents));
-    const items = spans.map((span) => drawer_list_item(span.text));
-    const fenced = new Set();
-    let open = null;
-    const stack = [];
-    for (let index = 0; index < spans.length; index += 1) {
-      const line = spans[index].text;
-      const item = items[index];
-      let logical;
-      let baseIndent = 0;
-      if (open) {
-        baseIndent = open.baseIndent;
-        logical = taskDrawerStripColumns(line, baseIndent);
-      } else if (item) {
-        baseIndent = taskDrawerVisualColumns(line.slice(0, item.bodyFrom));
-        while (stack.length && stack[stack.length - 1].indent >= item.indentColumns) {
-          stack.pop();
-        }
-        stack.push({ indent: item.indentColumns, baseIndent });
-        logical = item.body;
-      } else {
-        const indent = drawer_indent_columns(line);
-        for (let offset = stack.length - 1; offset >= 0; offset -= 1) {
-          const parent = stack[offset];
-          if (parent.indent >= indent) continue;
-          if (indent >= parent.baseIndent) {
-            baseIndent = parent.baseIndent;
-            logical = taskDrawerStripColumns(line, baseIndent);
-            break;
-          }
-        }
-        if (logical === undefined) logical = line;
-      }
-      if (open) {
-        fenced.add(index);
-        const marker = drawer_fence_marker(logical);
-        if (marker && marker.character === open.character && marker.length >= open.length
-          && !logical.trim().slice(marker.length)) open = null;
-        continue;
-      }
-      const marker = drawer_fence_marker(logical);
-      if (!marker) continue;
-      fenced.add(index);
-      open = { ...marker, baseIndent };
-    }
-    return fenced;
+    return taskMarkdownIndex(spans.map((span) => span.text), null).fenced;
   } catch (error) {
     return new Set();
   }
@@ -89,34 +28,12 @@ function taskDrawerOwnerState(line) {
   }
 }
 
-function taskDrawerDirectChildIndexes(spans, taskIndex, blockEnd) {
-  if (taskIndex < 0 || taskIndex >= spans.length) return [];
-  const parentIndent = drawer_indent_columns(spans[taskIndex].text);
-  const children = [];
-  for (let lineIndex = taskIndex + 1; lineIndex < spans.length; lineIndex += 1) {
-    if (Number.isFinite(blockEnd) && spans[lineIndex].start >= blockEnd) break;
-    const item = drawer_list_item(spans[lineIndex].text);
-    if (!item) continue;
-    if (item.indentColumns <= parentIndent) break;
-    let parent = null;
-    for (let index = lineIndex - 1; index >= 0; index -= 1) {
-      const previous = drawer_list_item(spans[index].text);
-      if (previous && previous.indentColumns < item.indentColumns) {
-        parent = index;
-        break;
-      }
-    }
-    if (parent === taskIndex) children.push(lineIndex);
-  }
-  return children;
-}
-
-function taskDrawerDirectNoteCount(contents, headerIndex, fenced, preparedSpans) {
+function taskDrawerDirectNoteCount(contents, headerIndex, fenced, preparedSpans, preparedIndex) {
   try {
     const spans = Array.isArray(preparedSpans)
       ? preparedSpans
       : drawer_line_spans(String(contents == null ? "" : contents));
-    const children = taskDrawerDirectChildIndexes(spans, headerIndex);
+    const children = (preparedIndex || drawer_index(spans)).children.get(headerIndex) || [];
     let count = 0;
     for (const index of children) {
       if (fenced && fenced.has(index)) continue;
@@ -166,11 +83,10 @@ function taskDrawerForest(contents) {
     const text = String(contents == null ? "" : contents).replace(/\r\n?/g, "\n");
     const spans = drawer_line_spans(text);
     const lines = spans.map((span) => span.text);
-    const frontmatterEnd = taskReqFrontmatterEnd(lines);
-    const fenced = taskDrawerFencedLines(text, spans);
+    const index = drawer_index(spans);
     const rows = [];
     for (let ownerIndex = 0; ownerIndex < lines.length; ownerIndex += 1) {
-      if ((frontmatterEnd !== null && ownerIndex <= frontmatterEnd) || fenced.has(ownerIndex)) continue;
+      if (!index.markdown.live[ownerIndex]) continue;
       const ownerText = lines[ownerIndex];
       if (!drawer_is_task_line(ownerText)) continue;
       const ownerName = typeof taskReqOwnerName === "function" ? taskReqOwnerName(ownerText) : "Task";
@@ -181,14 +97,13 @@ function taskDrawerForest(contents) {
         ownerName: ownerName || "Task",
         ownerState: taskDrawerOwnerState(ownerText) || "open",
       };
-      for (const headerIndex of taskDrawerDirectChildIndexes(spans, ownerIndex, owner.blockEnd)) {
-        if (fenced.has(headerIndex)) continue;
+      for (const headerIndex of drawer_direct_child_indexes(text, owner, index)) {
         const childLine = lines[headerIndex];
         const childItem = drawer_list_item(childLine);
         if (!childItem || !drawer_body_title(childItem.body)) continue;
-        const header = recognize_drawer_header(text, owner, headerIndex);
+        const header = recognize_drawer_header(text, owner, headerIndex, index);
         if (!header) continue;
-        const count = taskDrawerDirectNoteCount(text, headerIndex, fenced, spans);
+        const count = taskDrawerDirectNoteCount(text, headerIndex, index.markdown.fenced, spans, index);
         const probe = {
           ...header,
           ownerText,

@@ -273,22 +273,9 @@ function forEachContentLine(content, callback) {
 }
 
 function forEachMarkdownLineOutsideCodeFence(content, callback) {
-  let activeFence = null;
-
+  const { fenced } = taskMarkdownIndex(content.split(/\r?\n/), null);
   forEachContentLine(content, (lineText, lineNumber, lineStart) => {
-    if (activeFence) {
-      if (isClosingFence(lineText, activeFence)) {
-        activeFence = null;
-      }
-      return;
-    }
-
-    const openingFence = getFenceOpening(lineText);
-    if (openingFence) {
-      activeFence = openingFence;
-      return;
-    }
-
+    if (fenced.has(lineNumber)) return;
     callback(lineText, lineNumber, lineStart);
   });
 }

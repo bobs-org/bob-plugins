@@ -98,24 +98,7 @@ function refAnnotationRegionRange(lines) {
 }
 
 function refAnnotationFencedLines(lines) {
-  const fenced = new Set();
-  let opening = null;
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = String(lines[index] || "");
-    if (opening) {
-      fenced.add(index);
-      if (isClosingFence(line, opening)) {
-        opening = null;
-      }
-      continue;
-    }
-    const next = getFenceOpening(line);
-    if (next) {
-      opening = next;
-      fenced.add(index);
-    }
-  }
-  return fenced;
+  return taskMarkdownIndex(lines, null).fenced;
 }
 
 function parseRefPageLabel(text) {

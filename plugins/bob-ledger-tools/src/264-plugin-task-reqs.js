@@ -25,16 +25,21 @@ function taskReqLineGrammarClass(line) {
     const marker = item
       ? (/^\d+[.)]|^[-*+]/.exec(text.slice(item.indent)) || [""])[0]
       : null;
-    const fence = typeof taskReqFenceMarker === "function" ? taskReqFenceMarker(text) : null;
+    const prefix = taskFencePrefix(text);
+    const fence = taskFenceMarker(text, prefix);
     return JSON.stringify({
       marker,
-      indent: item ? item.indent : null,
+      // A physical indent or container exit can change the ownership of
+      // every following row, even for a non-list line or a closing marker.
+      indent: text.slice(0, prefix.indent.offset),
+      blank: !/[^\p{White_Space}]/u.test(text),
+      boundary: /^(?:>|#{1,6}(?:[ \t]|$))/.test(text.slice(prefix.body.offset)),
       checkbox: checkbox ? checkbox.mark : null,
       globalFilter: Boolean(checkbox && taskReqCarriesGlobalFilter(checkbox.rest)),
       taskTag: /(?:^|\s)#task(?=\s|$)/.test(text),
       requirementToken: Boolean(checkbox),
       structural: typeof taskReqIsStructuralContainer === "function" && taskReqIsStructuralContainer(text),
-      fence: fence ? text.trim() : null,
+      fence: fence ? text : null,
       frontmatter: text.trimEnd() === "---",
     });
   } catch (error) {

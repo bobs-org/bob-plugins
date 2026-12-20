@@ -316,29 +316,9 @@ function taskWikilinkBareUrlSpans(lineText) {
   });
 }
 
-// Mirror `lineIsInsideCodeFence` over a line array so the context check
-// stays pure. Like that helper, an opening fence line already counts as
-// inside once the fence is open above it, and a closing fence line
-// counts as inside too.
 function taskWikilinkLineInFence(docLines, line) {
-  let activeFence = null;
-  for (let current = 0; current <= line; current += 1) {
-    const lineText = String((docLines || [])[current] || "");
-    if (!activeFence) {
-      const openingFence = getFenceOpening(lineText);
-      if (openingFence) {
-        activeFence = openingFence;
-      }
-      continue;
-    }
-    if (isClosingFence(lineText, activeFence)) {
-      if (current === line) {
-        return true;
-      }
-      activeFence = null;
-    }
-  }
-  return Boolean(activeFence);
+  const start = taskWikilinkFrontmatterEnd(docLines) + 1;
+  return taskMarkdownIndex(docLines, null, start).fenced.has(line);
 }
 
 // A `$$` line toggles math-block state; an even count (an inline `$$x$$`)
@@ -414,24 +394,11 @@ function taskWikilinkBlockStateLines(docLines, line, ch) {
   const lines = Array.isArray(docLines) ? docLines : [];
   const frontmatterEnd = taskWikilinkFrontmatterEnd(lines);
   const stateLines = [];
-  let activeFence = null;
+  const { fenced } = taskMarkdownIndex(lines, null, frontmatterEnd + 1);
   for (let current = 0; current <= line; current += 1) {
     const text = String(lines[current] || "");
-    if (frontmatterEnd !== -1 && current <= frontmatterEnd) {
+    if (current <= frontmatterEnd || fenced.has(current)) {
       stateLines.push("");
-      continue;
-    }
-    if (activeFence) {
-      stateLines.push("");
-      if (isClosingFence(text, activeFence)) {
-        activeFence = null;
-      }
-      continue;
-    }
-    const openingFence = getFenceOpening(text);
-    if (openingFence) {
-      stateLines.push("");
-      activeFence = openingFence;
       continue;
     }
     stateLines.push(current === line ? text.slice(0, ch) : text);

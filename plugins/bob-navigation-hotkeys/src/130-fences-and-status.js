@@ -1,53 +1,13 @@
-function isClosingFence(line, openingFence) {
-  const match = String(line).match(CLOSING_FENCE_RE);
-  if (!match) {
-    return false;
-  }
-
-  return (
-    match[2][0] === openingFence.markerChar &&
-    match[2].length >= openingFence.markerLength
-  );
-}
-
 function getSectionHeadingEntries(lines) {
   const sourceLines = Array.isArray(lines)
     ? lines
     : String(lines || "").split(/\r?\n/);
   const headings = [];
-  let lineIndex = 0;
-  let inFrontmatter = false;
-  let inFence = null;
   const outline = [];
-
-  if (startsWithFrontmatter(sourceLines)) {
-    inFrontmatter = true;
-    lineIndex = 1;
-  }
-
-  for (; lineIndex < sourceLines.length; lineIndex += 1) {
+  const contexts = getMarkdownLineContextsForLines(sourceLines);
+  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(sourceLines[lineIndex] || "");
-
-    if (inFrontmatter) {
-      if (FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     if (SECTION_HEADER_RE.test(line)) {
       const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$/.exec(line);
       if (!match) {

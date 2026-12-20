@@ -153,9 +153,7 @@ for (const entry of COPIES) {
       const lines = linesOf(contents);
       const forest = h.taskReqForest(contents);
       const expected = vector.expect.nodes;
-      if (entry.rq) {
-        assert.deepEqual(forest.map((node) => node.line), expected.map((node) => node.line), `${vector.id} lines`);
-      }
+      assert.deepEqual(forest.map((node) => node.line), expected.map((node) => node.line), `${vector.id} lines`);
       for (const want of expected) {
         const node = forest.find((row) => row.line === want.line);
         assert.ok(node, `${vector.id} req at line ${want.line}`);

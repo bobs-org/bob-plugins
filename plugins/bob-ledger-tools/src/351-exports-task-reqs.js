@@ -14,6 +14,8 @@ try {
       taskReqListItem,
       taskReqParseCheckbox,
       taskReqCarriesGlobalFilter,
+      taskMarkdownIndex,
+      taskSaseFences,
       taskReqForest,
       taskReqInfoAtLine,
       taskReqHasOnceTag,

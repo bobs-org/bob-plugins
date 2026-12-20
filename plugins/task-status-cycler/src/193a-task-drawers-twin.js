@@ -120,57 +120,27 @@ function drawer_indent_columns(line) {
   return columns;
 }
 
-function drawer_direct_child_indexes(contents, task) {
-  const text = String(contents == null ? "" : contents);
-  const spans = drawer_line_spans(text);
+// Index the physical lines once so a literal bullet cannot become a
+// drawer parent, a header, or a note (or hide the next real sibling).
+function drawer_index(spans) {
+  const markdown = taskMarkdownIndex(spans.map((span) => span.text), null);
+  const children = new Map();
+  for (let i = 0; i < spans.length; i += 1) {
+    const parent = markdown.parents[i];
+    if (parent === null || !markdown.live[i] || !drawer_list_item(spans[i].text)) continue;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(i);
+  }
+  return { spans, markdown, children };
+}
+
+function drawer_direct_child_indexes(contents, task, index = drawer_index(drawer_line_spans(contents))) {
   const taskIndex = task && Number.isInteger(task.lineIndex) ? task.lineIndex
     : task && Number.isInteger(task.line_index) ? task.line_index : -1;
-  if (taskIndex < 0 || taskIndex >= spans.length) return [];
-  const parentIndent = drawer_indent_columns(spans[taskIndex].text);
-  const children = [];
-  for (let lineIndex = taskIndex + 1; lineIndex < spans.length; lineIndex += 1) {
-    if (Number.isFinite(task.blockEnd) && spans[lineIndex].start >= task.blockEnd) break;
-    const item = drawer_list_item(spans[lineIndex].text);
-    if (!item || item.indentColumns <= parentIndent) continue;
-    let parent = null;
-    for (let index = lineIndex - 1; index >= 0; index -= 1) {
-      const previous = drawer_list_item(spans[index].text);
-      if (previous && previous.indentColumns < item.indentColumns) { parent = index; break; }
-    }
-    if (parent === taskIndex) children.push(lineIndex);
-  }
-  return children;
-}
-
-function drawer_fence_marker(line) {
-  const text = String(line || "");
-  const indent = (text.match(/^ */u) || [""])[0].length;
-  if (indent > 3) return null;
-  const rest = text.slice(indent);
-  const character = rest[0];
-  if (character !== "`" && character !== "~") return null;
-  let length = 0;
-  while (rest[length] === character) length += 1;
-  return length >= 3 ? { character, length } : null;
-}
-
-function drawer_fenced_lines(spans) {
-  const fenced = new Set();
-  let open = null;
-  for (let index = 0; index < spans.length; index += 1) {
-    const item = drawer_list_item(spans[index].text);
-    const logical = item ? item.body : spans[index].text;
-    const marker = drawer_fence_marker(logical);
-    if (open) {
-      fenced.add(index);
-      if (marker && marker.character === open.character && marker.length >= open.length
-        && !logical.trim().slice(marker.length)) open = null;
-    } else if (marker) {
-      fenced.add(index);
-      open = marker;
-    }
-  }
-  return fenced;
+  const children = index.children.get(taskIndex) || [];
+  return Number.isFinite(task?.blockEnd)
+    ? children.filter((i) => index.spans[i].start < task.blockEnd)
+    : children;
 }
 
 function drawer_is_managed_line(line, body) {
@@ -193,9 +163,9 @@ function drawer_is_task_line(line) {
 // Contextual counterpart to drawer_body_title. `task` is a task-reader
 // adapter with zero-based lineIndex and a UTF-16 blockEnd; ranges returned
 // here are half-open UTF-8 byte offsets like bob-cli's DrawerHeader.
-function recognize_drawer_header(contents, task, line_index) {
+function recognize_drawer_header(contents, task, line_index, index = drawer_index(drawer_line_spans(contents))) {
   const text = String(contents == null ? "" : contents);
-  const spans = drawer_line_spans(text);
+  const { spans, markdown } = index;
   const taskIndex = task && Number.isInteger(task.lineIndex) ? task.lineIndex
     : task && Number.isInteger(task.line_index) ? task.line_index : -1;
   const lineIndex = Number(line_index);
@@ -206,13 +176,7 @@ function recognize_drawer_header(contents, task, line_index) {
   if (Number.isFinite(task.blockEnd) && candidate.start >= task.blockEnd) return null;
   const item = drawer_list_item(candidate.text);
   if (!item) return null;
-  let parent = null;
-  for (let index = lineIndex - 1; index >= 0; index -= 1) {
-    const previous = drawer_list_item(spans[index].text);
-    if (previous && previous.indentColumns < item.indentColumns) { parent = index; break; }
-  }
-  if (parent !== taskIndex) return null;
-  if (drawer_fenced_lines(spans).has(lineIndex)) return null;
+  if (!markdown.live[taskIndex] || !markdown.live[lineIndex] || markdown.parents[lineIndex] !== taskIndex) return null;
   if (/^\s*>/u.test(item.body) || drawer_is_managed_line(candidate.text, item.body)) return null;
   const parsed = drawer_body_title(item.body);
   if (!parsed) return null;

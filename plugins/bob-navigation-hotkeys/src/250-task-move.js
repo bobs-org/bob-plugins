@@ -734,28 +734,10 @@ function removeProjectTaskScheduledFields(lineText, predicate = () => true) {
 function getRealMarkdownTaskLines(content) {
   const { lines } = splitMarkdownContent(content);
   const tasks = [];
-  let inFrontmatter = startsWithFrontmatter(lines);
-  let inFence = null;
-
+  const contexts = getMarkdownLineContextsForLines(lines);
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(lines[lineIndex] || "");
-    if (inFrontmatter) {
-      if (lineIndex > 0 && FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
     if (!OBSIDIAN_TASK_LINE_RE.test(line)) {
       continue;
     }

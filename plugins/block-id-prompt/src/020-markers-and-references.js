@@ -429,53 +429,11 @@ function findBlockReferenceOnLine(lineText, cursorCh) {
   return candidates[0] || null;
 }
 
-function getFenceOpening(line) {
-  const match = String(line || "").match(OPENING_FENCE_RE);
-  if (!match) {
-    return null;
-  }
-
-  return {
-    markerChar: match[2][0],
-    markerLength: match[2].length,
-  };
-}
-
-function isClosingFence(line, openingFence) {
-  const match = String(line || "").match(CLOSING_FENCE_RE);
-  if (!match) {
-    return false;
-  }
-
-  return (
-    match[2][0] === openingFence.markerChar &&
-    match[2].length >= openingFence.markerLength
-  );
-}
-
 function lineIsInsideCodeFence(editor, lineNumber) {
-  let activeFence = null;
-
+  const lines = [];
   for (let line = 0; line <= lineNumber; line += 1) {
-    const lineText = editor.getLine(line) || "";
-
-    if (!activeFence) {
-      const openingFence = getFenceOpening(lineText);
-      if (openingFence) {
-        activeFence = openingFence;
-      }
-      continue;
-    }
-
-    if (isClosingFence(lineText, activeFence)) {
-      if (line === lineNumber) {
-        return true;
-      }
-
-      activeFence = null;
-    }
+    lines.push(editor.getLine(line) || "");
   }
-
-  return Boolean(activeFence);
+  return taskMarkdownIndex(lines, null).fenced.has(lineNumber);
 }
 

@@ -53,15 +53,7 @@ function cyclerReqToggleNoteInTask(text, lineIndex) {
   if (taskBlockCarriesTaskFilter(doc.texts[lineIndex], TASK_REQ_GLOBAL_FILTER)) {
     return false;
   }
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  if (frontmatterEnd !== null && lineIndex <= frontmatterEnd) {
-    return false;
-  }
-  const fenced = taskReqDocListFenced(doc);
-  if (fenced.has(lineIndex)) {
-    return false;
-  }
+  if (!taskReqMarkdown(doc).live[lineIndex]) return false;
   const taskLines = new Set(taskReqScanIn(doc, taskReqOptions(null)).map((task) => task.lineIndex));
   if (taskLines.size === 0) {
     return false;
@@ -69,7 +61,7 @@ function cyclerReqToggleNoteInTask(text, lineIndex) {
   let cursor = lineIndex;
   for (let steps = 0; steps <= doc.texts.length; steps += 1) {
     const parent = taskReqDocParent(doc, cursor);
-    if (parent === null || fenced.has(parent)) {
+    if (parent === null) {
       return false;
     }
     if (taskLines.has(parent)) {

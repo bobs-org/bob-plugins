@@ -99,122 +99,56 @@ function taskReqBaseState(mark, ownerStatus) {
   return "pending";
 }
 
-// `task_reqs::block_last_line` (`block_end` is an offset).
 function taskReqBlockLastLine(doc, task) {
-  for (let index = 0; index < doc.spans.length; index += 1) {
-    if (doc.spans[index].end > task.blockEnd) return Math.max(index - 1, 0);
-  }
-  return Math.max(doc.spans.length - 1, 0);
+  return taskReqMarkdown(doc).tasks.get(task.lineIndex)?.lastIndex ?? task.lineIndex;
 }
 
-function taskReqChainReaches(doc, tasksByLine, fenced, lineIndex, target) {
-  let cursor = lineIndex;
-  for (;;) {
-    if (cursor === target) return true;
-    if (tasksByLine.has(cursor) || fenced.has(cursor)) return false;
-    const parent = taskReqDocParent(doc, cursor);
-    if (parent === null) return false;
-    cursor = parent;
-  }
-}
-
-function taskReqChainCrossesContainer(doc, fenced, lineIndex, target, gmailFolder) {
-  let cursor = lineIndex;
-  for (;;) {
-    if (cursor === target || fenced.has(cursor)) return false;
-    const parent = taskReqDocParent(doc, cursor);
-    if (parent === null) return false;
-    if (parent !== target && taskReqIsStructuralContainer(doc.texts[parent], gmailFolder)) return true;
-    cursor = parent;
-  }
-}
-
-function taskReqContiguousRanges(sorted) {
-  const ranges = [];
-  let start = null;
-  let previous = 0;
-  for (const line of sorted) {
-    if (start === null) {
-      start = line;
-    } else if (line !== previous + 1) {
-      ranges.push([start, previous]);
-      start = line;
-    }
-    previous = line;
-  }
-  if (start !== null) ranges.push([start, previous]);
-  return ranges;
-}
-
-// The req forest for every task in the note, ordered by owner then document
-// position (`task_reqs::forest_for_note`).
+// `task_reqs::forest_for_note`. A parent always precedes its children, so
+// every line needs just one parent lookup. Only tasks and req heads can
+// start branches. Other descendants travel with their nearest requirement.
 function taskReqForestIn(doc, options) {
-  const lineCount = doc.texts.length;
-  if (lineCount === 0) return [];
-  const fenced = taskReqDocListFenced(doc);
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  const tasks = taskReqScanIn(doc, options);
-  const tasksByLine = new Map(tasks.map((task) => [task.lineIndex, task]));
-  const ownerEnds = new Map();
-  const ownerEnd = (ownerLine) => {
-    if (!ownerEnds.has(ownerLine)) {
-      const task = tasksByLine.get(ownerLine);
-      ownerEnds.set(ownerLine, task ? taskReqBlockLastLine(doc, task) : Math.max(lineCount - 1, 0));
-    }
-    return ownerEnds.get(ownerLine);
-  };
+  const markdown = taskReqMarkdown(doc, options.globalFilter);
+  const owners = new Map(taskReqScanIn(doc, options).map((task) => [task.lineIndex, task]));
+  const byOwner = new Map();
+  const heads = [];
+  const attached = [];
+  const siblings = [];
   const nodes = [];
-  const nodeByLine = new Map();
-  // Innermost owners first, so nested subtasks win their own reqs.
-  const owners = tasks.slice().sort((left, right) => right.lineIndex - left.lineIndex || left.blockEnd - right.blockEnd);
-  for (const owner of owners) {
-    const ownerStatus = taskReqOwnerStatus(owner);
-    const end = Math.min(ownerEnd(owner.lineIndex), lineCount - 1);
-    for (let lineIndex = owner.lineIndex + 1; lineIndex <= end; lineIndex += 1) {
-      if ((frontmatterEnd !== null && lineIndex <= frontmatterEnd)
-        || fenced.has(lineIndex)
-        || doc.blank[lineIndex]
-        || doc.bodies[lineIndex] === null
-        || tasksByLine.has(lineIndex)) continue;
-      const line = doc.texts[lineIndex];
-      const head = taskReqHeadMark(line, options.globalFilter);
-      if (!head || taskReqIsStructuralContainer(line, options.gmailFolder)) continue;
-      const parentLine = taskReqDocParent(doc, lineIndex);
-      if (parentLine === null || fenced.has(parentLine) || taskReqIsStructuralContainer(doc.texts[parentLine], options.gmailFolder)) continue;
-      let depth;
-      let parentIndex;
-      if (parentLine === owner.lineIndex) {
-        depth = 1;
-        parentIndex = null;
-      } else if (nodeByLine.has(parentLine)) {
-        const parentNode = nodes[nodeByLine.get(parentLine)];
-        if (parentNode.ownerIndex !== owner.lineIndex) continue;
-        depth = parentNode.depth + 1;
-        parentIndex = parentLine;
-      } else {
-        // Under a note, a drawer entry, a managed line, or any other
-        // non-req bullet: an ordinary checklist, never a req.
-        continue;
-      }
+  let fenceIndex = 0;
+  for (let lineIndex = 0; lineIndex < doc.texts.length; lineIndex += 1) {
+    const parentLine = markdown.parents[lineIndex];
+    const fence = markdown.fences[fenceIndex];
+    if (fence && fence.openIndex === lineIndex) {
+      // An opaque child extends the subtree through its last physical
+      // line, but contributes no note, even if it starts with a bullet.
+      const parent = attached[parentLine];
+      if (parent) parent.node.subtreeEndIndex = fence.endIndex - 1;
+      lineIndex = fence.endIndex - 1;
+      fenceIndex += 1;
+      continue;
+    }
+    if (parentLine === null || owners.has(lineIndex)) continue;
+    const line = doc.texts[lineIndex];
+    const live = markdown.live[lineIndex];
+    const parentNode = heads[parentLine];
+    const owner = owners.get(parentNode ? parentNode.ownerIndex : parentLine);
+    const head = live && doc.bodies[lineIndex] !== null && taskReqHeadMark(line, options.globalFilter);
+    if (head && owner && !taskReqIsStructuralContainer(line, options.gmailFolder)) {
+      const parentIndex = parentNode ? parentLine : null;
+      const depth = parentNode ? parentNode.depth + 1 : 1;
+      const ordinal = (siblings[parentLine] || 0) + 1;
+      siblings[parentLine] = ordinal;
       const cleaned = taskReqCleanText(head.rest);
-      let state = taskReqBaseState(head.markName, ownerStatus);
+      let state = taskReqBaseState(head.markName, taskReqOwnerStatus(owner));
       let excludedByIndex = null;
       let excludedBecause = null;
-      if (parentIndex !== null && state !== "dropped" && state !== "carried") {
-        const parentNode = nodes[nodeByLine.get(parentIndex)];
-        if (parentNode.state === "dropped" || parentNode.state === "carried") {
-          state = "excluded";
-          excludedByIndex = parentIndex;
-          excludedBecause = parentNode.state;
-        } else if (parentNode.state === "excluded") {
-          state = "excluded";
-          excludedByIndex = parentIndex;
-          excludedBecause = parentNode.excludedBecause;
-        }
+      if (parentNode && state !== "dropped" && state !== "carried" &&
+          ["dropped", "carried", "excluded"].includes(parentNode.state)) {
+        state = "excluded";
+        excludedByIndex = parentIndex;
+        excludedBecause = parentNode.excludedBecause || parentNode.state;
       }
-      nodeByLine.set(lineIndex, nodes.length);
-      nodes.push({
+      const node = {
         line: lineIndex + 1,
         lineIndex,
         depth,
@@ -233,91 +167,44 @@ function taskReqForestIn(doc, options) {
         excludedBy: excludedByIndex === null ? null : excludedByIndex + 1,
         excludedByIndex,
         excludedBecause,
-        path: [],
+        path: parentNode ? parentNode.path.concat(ordinal) : [ordinal],
         subtreeEndIndex: lineIndex,
         noteRangeIndexes: [],
         depth_exceeded: depth > TASK_REQ_MAX_DEPTH,
         markerFrom: head.bodyFrom,
         markerTo: head.bodyFrom + head.markerLength,
         createdAt: reqBirthInText(head.rest),
-      });
+      };
+      heads[lineIndex] = node;
+      attached[lineIndex] = { node, authored: true };
+      nodes.push(node);
+      if (!byOwner.has(owner.lineIndex)) byOwner.set(owner.lineIndex, []);
+      byOwner.get(owner.lineIndex).push(node);
+      continue;
+    }
+
+    const parent = attached[parentLine];
+    if (!parent) continue;
+    const { node } = parent;
+    node.subtreeEndIndex = lineIndex;
+    const authored = parent.authored && !taskReqIsStructuralContainer(line, options.gmailFolder);
+    attached[lineIndex] = { node, authored };
+    if (live && authored && doc.bodies[lineIndex] !== null && !head) {
+      const ranges = node.noteRangeIndexes;
+      const last = ranges[ranges.length - 1];
+      if (last && last[1] + 1 === lineIndex) last[1] = lineIndex;
+      else ranges.push([lineIndex, lineIndex]);
     }
   }
 
-  // Sibling ordinals among reqs sharing one owner and structural parent.
-  const ordinals = new Map();
-  const pathByHead = new Map();
-  const order = nodes.map((_, index) => index)
-    .sort((left, right) => nodes[left].ownerIndex - nodes[right].ownerIndex || nodes[left].lineIndex - nodes[right].lineIndex);
-  for (const index of order) {
-    const node = nodes[index];
-    const key = `${node.ownerIndex}:${node.parentIndex === null ? "root" : node.parentIndex}`;
-    const ordinal = (ordinals.get(key) || 0) + 1;
-    ordinals.set(key, ordinal);
-    const path = (pathByHead.get(key) || []).concat([ordinal]);
-    pathByHead.set(`${node.ownerIndex}:${node.lineIndex}`, path);
-    node.path = path;
+  // Propagate extents only. A child req keeps its own notes.
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const node = nodes[i];
+    if (node.parentIndex === null) continue;
+    const parent = heads[node.parentIndex];
+    parent.subtreeEndIndex = Math.max(parent.subtreeEndIndex, node.subtreeEndIndex);
   }
-
-  // Subtree ends and direct note ranges. A line belongs to the nearest req
-  // whose chain reaches it without crossing another req or a nested task.
-  const chains = new Map();
-  for (const node of nodes) {
-    const chain = [node.lineIndex];
-    let cursor = node.parentIndex;
-    while (cursor !== null) {
-      chain.push(cursor);
-      cursor = nodes[nodeByLine.get(cursor)].parentIndex;
-    }
-    chains.set(node.lineIndex, chain);
-  }
-  const allNotes = [];
-  for (const node of nodes) {
-    let end = node.lineIndex;
-    const noteLines = [];
-    const lastLine = ownerEnd(node.ownerIndex);
-    const headIndent = doc.indents[node.lineIndex];
-    let cursor = node.lineIndex + 1;
-    while (cursor <= lastLine && cursor < lineCount) {
-      const text = doc.texts[cursor];
-      const isList = doc.bodies[cursor] !== null;
-      if (isList && doc.indents[cursor] <= headIndent) break;
-      if (tasksByLine.has(cursor)) {
-        cursor = taskReqBlockLastLine(doc, tasksByLine.get(cursor)) + 1;
-        continue;
-      }
-      if (fenced.has(cursor)) {
-        cursor += 1;
-        continue;
-      }
-      if (taskReqChainReaches(doc, tasksByLine, fenced, cursor, node.lineIndex)) {
-        end = cursor;
-        // Managed lines, drawers, and their nested content travel with the
-        // req but are never its notes.
-        if (!nodeByLine.has(cursor)
-          && isList
-          && !taskReqIsStructuralContainer(text, options.gmailFolder)
-          && !taskReqChainCrossesContainer(doc, fenced, cursor, node.lineIndex, options.gmailFolder)
-          && taskReqHeadMark(text, options.globalFilter) === null) {
-          noteLines.push(cursor);
-        }
-      }
-      cursor += 1;
-    }
-    node.subtreeEndIndex = end;
-    allNotes.push(noteLines);
-  }
-  nodes.forEach((node, index) => {
-    const childSubtrees = nodes
-      .filter((other) => other.ownerIndex === node.ownerIndex
-        && other.lineIndex !== node.lineIndex
-        && chains.get(other.lineIndex).includes(node.lineIndex))
-      .map((other) => [other.lineIndex, other.subtreeEndIndex]);
-    const direct = allNotes[index].filter((line) => !childSubtrees.some(([start, stop]) => line >= start && line <= stop));
-    node.noteRangeIndexes = taskReqContiguousRanges(direct);
-  });
-
-  return nodes.sort((left, right) => left.ownerIndex - right.ownerIndex || left.lineIndex - right.lineIndex);
+  return Array.from(owners.keys()).flatMap((line) => byOwner.get(line) || []);
 }
 
 function taskReqForest(contents, options) {

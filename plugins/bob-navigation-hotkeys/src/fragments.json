@@ -5,6 +5,7 @@
   "014-note-stamp-twin.js",
   "014a-agent-links-twin.js",
   "014b-req-instants-twin.js",
+  "014c-task-fences-twin.js",
   "015-prompt-block-id-naming.js",
   "016-task-close-fields-twin.js",
   "017-task-instant-writers-twin.js",

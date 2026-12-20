@@ -371,25 +371,34 @@ function promptBlockIdJoinTruncated(words, maxLength) {
     : joined.slice(0, limit).replace(/[^a-z0-9]+$/g, "") || null;
 }
 
-function promptBlockIdCountOccurrences(content, id) {
-  const needle = String(id || "");
-  if (!needle) {
-    return 0;
-  }
-  const re = new RegExp(
-    `(^|[ \\t])\\^${promptBlockIdEscapeRegExp(needle)}(?=$|[ \\t\\r\\n])`,
-    "gm",
-  );
-  let count = 0;
-  let match;
-  while ((match = re.exec(String(content || ""))) !== null) {
-    count += 1;
-    // Avoid zero-length infinite loops (pattern always consumes, but guard).
-    if (match[0].length === 0) {
-      re.lastIndex += 1;
+// Only live Markdown can reserve an ID. Keep UTF-16 offsets in the
+// original text for rename, including the CR in each CRLF terminator.
+function collectBlockTokenMatches(content, id = null) {
+  const matches = [];
+  const re = id === null
+    ? /(^|[ \t])\^([A-Za-z0-9-]+)(?=$|[ \t\r\n])/g
+    : new RegExp(`(^|[ \\t])\\^(${promptBlockIdEscapeRegExp(id)})(?=$|[ \\t\\r\\n])`, "g");
+  const text = String(content || "");
+  const lines = text.split(/\r?\n/);
+  const { live } = taskMarkdownIndex(lines, null);
+  let offset = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (live[i]) {
+      let match;
+      while ((match = re.exec(line)) !== null) {
+        const start = offset + match.index + match[1].length;
+        matches.push({ id: match[2], start, end: start + 1 + match[2].length });
+      }
     }
+    offset += line.length;
+    offset += text[offset] === "\r" ? 2 : 1;
   }
-  return count;
+  return matches;
+}
+
+function promptBlockIdCountOccurrences(content, id) {
+  return id ? collectBlockTokenMatches(content, id).length : 0;
 }
 
 function promptBlockIdReservedSet(reservedIds) {
@@ -416,12 +425,15 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
     typeof options.excludeId === "string" && options.excludeId
       ? options.excludeId
       : null;
-  const text = String(content || "");
+  const counts = new Map();
+  for (const { id } of collectBlockTokenMatches(content)) {
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
   const isTaken = (candidate) => {
     if (reserved.has(candidate)) {
       return true;
     }
-    let count = promptBlockIdCountOccurrences(text, candidate);
+    let count = counts.get(candidate) || 0;
     if (excludeId !== null && candidate === excludeId) {
       count -= 1;
     }

@@ -385,7 +385,7 @@ test("LP: invalid fields, non-reqs, fences, and quotes render no req mark and st
     [[OWNER, "\t- [ ] With closed_at [closed_at:: 2026-12-15T12:30] [created_at:: 2026-12-15T12:24]"], 1],
     [["- [ ] Not under a task [created_at:: 2026-12-15T12:24]"], 0],
     [["- plain bullet", "\t- [ ] Under a note [created_at:: 2026-12-15T12:24]"], 1],
-    [[OWNER, "\t- ```", "\t- [ ] Fenced [created_at:: 2026-12-15T12:24]", "\t- ```"], 2],
+    [[OWNER, "\t- ```", "\t  - [ ] Fenced [created_at:: 2026-12-15T12:24]", "\t  ```"], 2],
     [["> - [ ] Quoted [created_at:: 2026-12-15T12:24]"], 0],
   ];
   for (const [lines, index] of cases) {
@@ -393,6 +393,11 @@ test("LP: invalid fields, non-reqs, fences, and quotes render no req mark and st
     assert.equal(attributes, null, lines[index]);
     assert.ok(ranges.every((range) => !range.model || range.model.subject !== "req"), lines[index]);
   }
+});
+
+test("LP: a sibling outside an unclosed bullet fence still gets its birth mark", () => {
+  const lines = [OWNER, "\t- ```", "\t- [ ] Sibling [created_at:: 2026-12-15T12:24]"];
+  assert.equal(buildLine(lines, 2).attributes["data-bob-req-birth"], "created_at");
 });
 
 test("LP: date marks off renders nothing", () => {

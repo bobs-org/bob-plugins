@@ -64,24 +64,10 @@ function getDashTasksHeaderLine(lines) {
   const sourceLines = Array.isArray(lines)
     ? lines
     : String(lines || "").split(/\r?\n/);
-  let inFence = null;
-
+  const contexts = getMarkdownLineContextsForLines(sourceLines);
   for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
+    if (contexts[lineIndex].inFrontmatter || contexts[lineIndex].inFence) continue;
     const line = String(sourceLines[lineIndex] || "");
-
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
-
     if (line.trim() === DASH_TASKS_HEADER) {
       return lineIndex;
     }

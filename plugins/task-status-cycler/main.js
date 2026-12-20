@@ -2218,6 +2218,17 @@ function reqBirthStamp(head, minute, reference, ownerRecurring, inCreationSessio
   return placed.refused ? text : placed.line + text.slice(split);
 }
 
+// Resolve a write parent through the same physical index as the forest.
+// A checkbox in a fence can look like a task (even with a real task's ID)
+// but cannot supply a birth minute or authorize a stamp.
+function reqInstantsParentOwner(markdown, rows, parentIndex) {
+  if (!markdown.live[parentIndex]) return null;
+  if (markdown.tasks.has(parentIndex)) return parentIndex;
+  const parent = rows.find((row) => row && row.lineIndex === parentIndex);
+  const owner = parent && parent.ownerLine - 1;
+  return markdown.tasks.has(owner) ? owner : null;
+}
+
 // A forest row's 0-based structural parent req line, or null for the owner.
 // Rows carry `parentIndex` (RQ twin, bob-ledger-tools) or a 1-based
 // `parent`.
@@ -2255,6 +2266,195 @@ function reqBirthEffective(rows, ownerBirth, lineIndex) {
   if (!node) return null;
   if (reqInstantsParseMinute(node.createdAt) !== null) return node.createdAt;
   return reqBirthReferenceMinute(list, ownerBirth, reqInstantsParentIndex(node));
+}
+// ---- src/021b-task-fences-twin.js ----
+// Physical Markdown index, shared verbatim (scripts/test-task-fences-twin-copies.cjs).
+// Mirrors bob-cli src/native/markdown/fences.rs and note_tasks/sase_blocks.rs.
+// Standalone so editor plugins can copy this fragment without the req readers.
+// All line indexes are zero-based, endIndex is exclusive. Columns are visual
+// four-stop columns, string offsets (including stripped prefixes) are UTF-16.
+
+const TASK_FENCE_LIST_RE = /^(?:[-*+]|\d+[.)])(?=[ \t\r\n\f])/;
+const TASK_FENCE_RUN_RE = /^(?:`{3,}|~{3,})/;
+
+function taskFenceIndent(line, limit = Infinity, start = 0, column = 0) {
+  let offset = start;
+  let outline = 0;
+  while (line[offset] === " " || line[offset] === "\t") {
+    const tab = line[offset] === "\t";
+    const next = column + (tab ? 4 - column % 4 : 1);
+    if (next > limit) break; // A tab crossing the boundary stays in the payload.
+    column = next;
+    outline += tab ? 2 : 1;
+    offset += 1;
+  }
+  return { offset, column, outline };
+}
+
+function taskFencePrefix(line) {
+  const indent = taskFenceIndent(line);
+  const list = TASK_FENCE_LIST_RE.exec(line.slice(indent.offset));
+  const body = list
+    ? taskFenceIndent(line, Infinity, indent.offset + list[0].length, indent.column + list[0].length)
+    : indent;
+  return { indent, list: Boolean(list), body };
+}
+
+function taskFenceRun(rest) {
+  const match = TASK_FENCE_RUN_RE.exec(rest);
+  if (!match || (rest[0] === "`" && rest.includes("`", match[0].length))) return null;
+  return match[0];
+}
+
+function taskFenceMarker(line, prefix = taskFencePrefix(line)) {
+  const rest = line.slice(prefix.body.offset);
+  const marker = taskFenceRun(rest);
+  if (!marker) return null;
+  return {
+    marker,
+    contentColumn: prefix.body.column,
+    containerPrefix: line.slice(0, prefix.body.offset),
+    list: prefix.list,
+    info: rest.slice(marker.length),
+  };
+}
+
+function taskFenceCloses(rest, column, open) {
+  if (column !== open.contentColumn || !rest.startsWith(open.marker)) return false;
+  let end = open.marker.length;
+  while (rest[end] === open.marker[0]) end += 1;
+  return !/[^\p{White_Space}]/u.test(rest.slice(end));
+}
+
+function taskFenceRange(lines, openIndex, prefix, open, parent) {
+  const ownerIndex = parent ? parent.ownerIndex : null;
+  const direct = ownerIndex !== null && parent.index === ownerIndex;
+  const delta = direct ? prefix.indent.column - parent.column : 0;
+  let closeIndex = null;
+  let endIndex = openIndex + 1;
+  while (endIndex < lines.length) {
+    const line = lines[endIndex];
+    const { offset, column } = taskFenceIndent(line);
+    const rest = line.slice(offset);
+    // A bullet owns a separate content column. A bare block may contain
+    // unindented prose. Reprocess a structural sibling outside its parent.
+    if (rest && open.list && column < open.contentColumn) break;
+    if (parent && column <= parent.column &&
+        (TASK_FENCE_LIST_RE.test(rest) || rest.startsWith(">") ||
+         /^#{1,6}(?:[ \t\r\n\f]|$)/.test(rest) || taskFenceRun(rest))) break;
+    endIndex += 1;
+    // Never strip a list marker from a potential closer.
+    if (taskFenceCloses(rest, column, open)) {
+      closeIndex = endIndex - 1;
+      break;
+    }
+  }
+  return {
+    ...open, openIndex, closeIndex, endIndex, ownerIndex, direct,
+    ambiguousIndent: direct && (delta < 2 || delta > 4),
+  };
+}
+
+function taskFenceFrontmatterEnd(lines) {
+  const delimiter = /^---\p{White_Space}*$/u;
+  if (lines.length && delimiter.test(lines[0])) {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (delimiter.test(lines[i])) return i;
+    }
+  }
+  return null;
+}
+
+function taskFenceTask(line, globalFilter) {
+  const match = /^(\p{White_Space}*)- \[([\s\S])\] ([\s\S]*)$/u.exec(line);
+  if (!match || (globalFilter && !match[3].split(/\p{White_Space}+/u).includes(globalFilter))) return null;
+  return { indentation: match[1], statusSymbol: match[2], body: match[3] };
+}
+
+// Supply physical lines without terminators. Pass a null filter for a mask
+// alone. A custom start lets navigation retain its own YAML delimiter rules.
+function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFrontmatterEnd(lines) ?? -1) + 1) {
+  const parents = new Array(lines.length).fill(null);
+  const live = new Array(lines.length).fill(false);
+  const tasks = new Map();
+  const fenced = new Set();
+  const fences = [];
+  const saseByOwner = new Map();
+  const stack = [];
+  let lastIndex = -1;
+  let row = 0;
+  function finish(item) {
+    if (item.task) {
+      item.task.lastIndex = lastIndex;
+      item.task.childCount = row - item.row;
+    }
+  }
+
+  let i = start;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!/[^\p{White_Space}]/u.test(line)) {
+      i += 1;
+      continue;
+    }
+    const prefix = taskFencePrefix(line);
+    const open = taskFenceMarker(line, prefix);
+    const { column, outline } = prefix.indent;
+    // A tab and two spaces can be list siblings. Only physical columns
+    // determine the container of a fence (including a bullet opener).
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.column < column && (!prefix.list || open || top.outline < outline)) break;
+      finish(stack.pop());
+    }
+    const parent = stack[stack.length - 1];
+    if (parent) parents[i] = parent.index;
+    row += 1;
+    if (open) {
+      const fence = taskFenceRange(lines, i, prefix, open, parent);
+      fences.push(fence);
+      if (fence.direct && /^\p{White_Space}*[sS][aA][sS][eE]\p{White_Space}*$/u.test(fence.info)) {
+        if (!saseByOwner.has(fence.ownerIndex)) saseByOwner.set(fence.ownerIndex, []);
+        saseByOwner.get(fence.ownerIndex).push(fence);
+      }
+      while (i < fence.endIndex) fenced.add(i++);
+      lastIndex = i - 1;
+      continue;
+    }
+    live[i] = line[prefix.body.offset] !== ">";
+    const task = live[i] && globalFilter !== null ? taskFenceTask(line, globalFilter) : null;
+    if (task) tasks.set(i, task);
+    if (prefix.list || task) {
+      const ownerIndex = task ? i : parent ? parent.ownerIndex : null;
+      stack.push({ index: i, column, outline, ownerIndex, task, row });
+    }
+    lastIndex = i;
+    i += 1;
+  }
+  while (stack.length) finish(stack.pop());
+  return { parents, live, tasks, fenced, fences, saseByOwner };
+}
+
+// Editor spans include empty skeletons. Writers and anatomy use the index's
+// saseByOwner for *all* candidates, including invalid ones. Payload lines
+// retain trailing whitespace and blank lines, without line terminators.
+function taskSaseFences(contents, globalFilter = "#task") {
+  const lines = Array.isArray(contents) ? contents : String(contents ?? "").split(/\r?\n/);
+  const { saseByOwner } = taskMarkdownIndex(lines, globalFilter);
+  const spans = [];
+  for (const candidates of saseByOwner.values()) {
+    const fence = candidates[0];
+    if (candidates.length !== 1 || fence.ambiguousIndent || fence.closeIndex === null) continue;
+    const payloadLines = [];
+    const payloadOffsets = [];
+    for (let i = fence.openIndex + 1; i < fence.closeIndex; i += 1) {
+      const { offset } = taskFenceIndent(lines[i], fence.contentColumn);
+      payloadLines.push(lines[i].slice(offset));
+      payloadOffsets.push(offset);
+    }
+    spans.push({ ...fence, payloadLines, payloadOffsets });
+  }
+  return spans;
 }
 // ---- src/022-task-close-fields-twin.js ----
 // --- Task close fields: `[completion::]` / `[cancelled::]` ------------------
@@ -42166,57 +42366,27 @@ function drawer_indent_columns(line) {
   return columns;
 }
 
-function drawer_direct_child_indexes(contents, task) {
-  const text = String(contents == null ? "" : contents);
-  const spans = drawer_line_spans(text);
+// Index the physical lines once so a literal bullet cannot become a
+// drawer parent, a header, or a note (or hide the next real sibling).
+function drawer_index(spans) {
+  const markdown = taskMarkdownIndex(spans.map((span) => span.text), null);
+  const children = new Map();
+  for (let i = 0; i < spans.length; i += 1) {
+    const parent = markdown.parents[i];
+    if (parent === null || !markdown.live[i] || !drawer_list_item(spans[i].text)) continue;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(i);
+  }
+  return { spans, markdown, children };
+}
+
+function drawer_direct_child_indexes(contents, task, index = drawer_index(drawer_line_spans(contents))) {
   const taskIndex = task && Number.isInteger(task.lineIndex) ? task.lineIndex
     : task && Number.isInteger(task.line_index) ? task.line_index : -1;
-  if (taskIndex < 0 || taskIndex >= spans.length) return [];
-  const parentIndent = drawer_indent_columns(spans[taskIndex].text);
-  const children = [];
-  for (let lineIndex = taskIndex + 1; lineIndex < spans.length; lineIndex += 1) {
-    if (Number.isFinite(task.blockEnd) && spans[lineIndex].start >= task.blockEnd) break;
-    const item = drawer_list_item(spans[lineIndex].text);
-    if (!item || item.indentColumns <= parentIndent) continue;
-    let parent = null;
-    for (let index = lineIndex - 1; index >= 0; index -= 1) {
-      const previous = drawer_list_item(spans[index].text);
-      if (previous && previous.indentColumns < item.indentColumns) { parent = index; break; }
-    }
-    if (parent === taskIndex) children.push(lineIndex);
-  }
-  return children;
-}
-
-function drawer_fence_marker(line) {
-  const text = String(line || "");
-  const indent = (text.match(/^ */u) || [""])[0].length;
-  if (indent > 3) return null;
-  const rest = text.slice(indent);
-  const character = rest[0];
-  if (character !== "`" && character !== "~") return null;
-  let length = 0;
-  while (rest[length] === character) length += 1;
-  return length >= 3 ? { character, length } : null;
-}
-
-function drawer_fenced_lines(spans) {
-  const fenced = new Set();
-  let open = null;
-  for (let index = 0; index < spans.length; index += 1) {
-    const item = drawer_list_item(spans[index].text);
-    const logical = item ? item.body : spans[index].text;
-    const marker = drawer_fence_marker(logical);
-    if (open) {
-      fenced.add(index);
-      if (marker && marker.character === open.character && marker.length >= open.length
-        && !logical.trim().slice(marker.length)) open = null;
-    } else if (marker) {
-      fenced.add(index);
-      open = marker;
-    }
-  }
-  return fenced;
+  const children = index.children.get(taskIndex) || [];
+  return Number.isFinite(task?.blockEnd)
+    ? children.filter((i) => index.spans[i].start < task.blockEnd)
+    : children;
 }
 
 function drawer_is_managed_line(line, body) {
@@ -42239,9 +42409,9 @@ function drawer_is_task_line(line) {
 // Contextual counterpart to drawer_body_title. `task` is a task-reader
 // adapter with zero-based lineIndex and a UTF-16 blockEnd; ranges returned
 // here are half-open UTF-8 byte offsets like bob-cli's DrawerHeader.
-function recognize_drawer_header(contents, task, line_index) {
+function recognize_drawer_header(contents, task, line_index, index = drawer_index(drawer_line_spans(contents))) {
   const text = String(contents == null ? "" : contents);
-  const spans = drawer_line_spans(text);
+  const { spans, markdown } = index;
   const taskIndex = task && Number.isInteger(task.lineIndex) ? task.lineIndex
     : task && Number.isInteger(task.line_index) ? task.line_index : -1;
   const lineIndex = Number(line_index);
@@ -42252,13 +42422,7 @@ function recognize_drawer_header(contents, task, line_index) {
   if (Number.isFinite(task.blockEnd) && candidate.start >= task.blockEnd) return null;
   const item = drawer_list_item(candidate.text);
   if (!item) return null;
-  let parent = null;
-  for (let index = lineIndex - 1; index >= 0; index -= 1) {
-    const previous = drawer_list_item(spans[index].text);
-    if (previous && previous.indentColumns < item.indentColumns) { parent = index; break; }
-  }
-  if (parent !== taskIndex) return null;
-  if (drawer_fenced_lines(spans).has(lineIndex)) return null;
+  if (!markdown.live[taskIndex] || !markdown.live[lineIndex] || markdown.parents[lineIndex] !== taskIndex) return null;
   if (/^\s*>/u.test(item.body) || drawer_is_managed_line(candidate.text, item.body)) return null;
   const parsed = drawer_body_title(item.body);
   if (!parsed) return null;
@@ -42280,8 +42444,8 @@ function recognize_drawer_header(contents, task, line_index) {
 // ---- src/194-task-reqs-lines-twin.js ----
 // --- Task requirements twin (RQ), part 1: lines, managed lines, task scan --
 // Twin of the bob-cli helpers `src/native/task_reqs.rs` reads
-// (`capture::{line_spans, list_item_body, nearest_shallower_list_item_parent}`,
-// `markdown::{fenced_lines, strictly_closed_frontmatter_end}`, the
+// (`capture::{line_spans, list_item_body}`,
+// `markdown::MarkdownIndex` through the standalone `task-fences-twin.js`, the
 // `note_tasks` scan, `collect_done::trailing_block_id_in_line`, and the
 // managed-line and drawer-title predicates). Rust is the authority: the
 // shared RQ vectors in `scripts/fixtures/task_reqs/` are copied byte for byte
@@ -42471,54 +42635,13 @@ function taskReqAfterListMarker(line, index) {
   return taskReqIsAsciiWhitespace(line[index + digits + 1]) ? index + digits + 1 : null;
 }
 
-// `markdown::fence_marker` / `closes_fence` / `fenced_lines`.
-function taskReqFenceMarker(line) {
-  const text = String(line);
-  let indentation = 0;
-  while (text[indentation] === " ") indentation += 1;
-  if (indentation > 3) return null;
-  const rest = text.slice(indentation);
-  const character = rest[0];
-  if (character !== "`" && character !== "~") return null;
-  let length = 0;
-  while (rest[length] === character) length += 1;
-  return length >= 3 ? { character, length } : null;
-}
-
-function taskReqClosesFence(line, open) {
-  const marker = taskReqFenceMarker(line);
-  if (!marker) return false;
-  const trimmed = taskReqTrimStart(line);
-  return marker.character === open.character
-    && marker.length >= open.length
-    && taskReqIsBlank(trimmed.slice(marker.length));
-}
-
 function taskReqFencedLines(lines, start, end) {
-  const fenced = new Set();
-  let open = null;
-  for (let index = start; index < end; index += 1) {
-    const line = lines[index];
-    if (open) {
-      fenced.add(index);
-      if (taskReqClosesFence(line, open)) open = null;
-    } else {
-      const marker = taskReqFenceMarker(line);
-      if (marker) {
-        fenced.add(index);
-        open = marker;
-      }
-    }
-  }
-  return fenced;
+  const range = end < lines.length ? lines.slice(0, end) : lines;
+  return taskMarkdownIndex(range, null, start || undefined).fenced;
 }
 
 function taskReqFrontmatterEnd(lines) {
-  if (!lines.length || taskReqTrimEnd(lines[0]) !== "---") return null;
-  for (let index = 1; index < lines.length; index += 1) {
-    if (taskReqTrimEnd(lines[index]) === "---") return index;
-  }
-  return null;
+  return taskFenceFrontmatterEnd(lines);
 }
 
 // `collect_done::trailing_block_id_in_line`.
@@ -42766,7 +42889,6 @@ function taskReqDocument(contents) {
     bodies,
     indents: texts.map((line) => taskReqIndentLength(line)),
     blank: texts.map((line) => taskReqIsBlank(line)),
-    parents: new Array(texts.length),
     memo: new Map(),
   };
 }
@@ -42776,45 +42898,18 @@ function taskReqDocMemo(doc, key, build) {
   return doc.memo.get(key);
 }
 
-// `capture::nearest_shallower_list_item_parent`, memoized per document.
+// One physical scan per document and filter. A fence has one parent on
+// its opener, and none of its payload can become a parent.
+function taskReqMarkdown(doc, filter = TASK_REQ_GLOBAL_FILTER) {
+  return taskReqDocMemo(doc, `markdown:${filter}`, () => taskMarkdownIndex(doc.texts, filter));
+}
+
 function taskReqDocParent(doc, childIndex) {
-  if (doc.parents[childIndex] !== undefined) return doc.parents[childIndex];
-  let result = null;
-  const childIndent = doc.indents[childIndex];
-  if (childIndex > 0 && childIndent > 0) {
-    for (let index = childIndex - 1; index >= 0; index -= 1) {
-      if (doc.blank[index] || doc.indents[index] >= childIndent) continue;
-      if (doc.bodies[index] !== null) {
-        result = index;
-        break;
-      }
-    }
-  }
-  doc.parents[childIndex] = result;
-  return result;
+  return taskReqMarkdown(doc).parents[childIndex] ?? null;
 }
 
-// Fences over list-item bodies, so a fence nested in a list item counts.
 function taskReqDocListFenced(doc) {
-  return taskReqDocMemo(doc, "list-fenced", () => {
-    const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-    return taskReqFencedLines(logical, 0, logical.length);
-  });
-}
-
-function taskReqParseTaskLine(line, globalFilter) {
-  const indentation = taskReqLeadingWhitespace(line);
-  const afterIndent = line.slice(indentation.length);
-  if (!afterIndent.startsWith("- [")) return null;
-  const afterOpen = afterIndent.slice(3);
-  const point = afterOpen.codePointAt(0);
-  if (point === undefined) return null;
-  const statusSymbol = String.fromCodePoint(point);
-  const afterStatus = afterOpen.slice(statusSymbol.length);
-  if (!afterStatus.startsWith("] ")) return null;
-  const body = afterStatus.slice(2);
-  if (globalFilter !== "" && !taskReqSplitWhitespace(body).includes(globalFilter)) return null;
-  return { indentation, statusSymbol, body };
+  return taskReqMarkdown(doc).fenced;
 }
 
 // `note_tasks::clean_description`.
@@ -42843,46 +42938,14 @@ function taskReqCleanDescription(body, globalFilter, blockId) {
   return out.join(" ");
 }
 
-// `note_tasks::task_block_extent`: indentation compares in UTF-8 bytes.
-function taskReqTaskBlockExtent(doc, taskIndex, taskIndentation) {
-  const indentBytes = (index) => taskReqUtf8Length(taskReqLeadingWhitespace(doc.texts[index]));
-  let index = taskIndex + 1;
-  let lastConsumed = taskIndex;
-  let childCount = 0;
-  while (index < doc.texts.length) {
-    if (doc.blank[index]) {
-      let next = index + 1;
-      while (next < doc.texts.length && doc.blank[next]) next += 1;
-      if (next < doc.texts.length && indentBytes(next) > taskIndentation) {
-        lastConsumed = index;
-        index += 1;
-        continue;
-      }
-      break;
-    }
-    if (indentBytes(index) <= taskIndentation) break;
-    lastConsumed = index;
-    childCount += 1;
-    index += 1;
-  }
-  return { childCount, blockEnd: doc.spans[lastConsumed].end };
-}
-
 // `note_tasks::scan`, reduced to what the requirement and layout readers
-// use. Tasks come back in document order.
+// use. Tasks come back in document order. The physical index counts each
+// fence as one child row but keeps its entire span in the task extent.
 function taskReqScanIn(doc, options) {
   return taskReqDocMemo(doc, `scan:${options.globalFilter}:${JSON.stringify(options.statusTypes)}`, () => {
-    const frontmatterEnd = taskReqFrontmatterEnd(doc.texts);
-    const scanStart = frontmatterEnd === null ? 0 : frontmatterEnd + 1;
-    const fenced = taskReqFencedLines(doc.texts, scanStart, doc.texts.length);
     const tasks = [];
-    for (let lineIndex = 0; lineIndex < doc.texts.length; lineIndex += 1) {
-      if ((frontmatterEnd !== null && lineIndex <= frontmatterEnd) || fenced.has(lineIndex)) continue;
-      const line = doc.texts[lineIndex];
-      const parsed = taskReqParseTaskLine(line, options.globalFilter);
-      if (!parsed) continue;
-      const blockId = taskReqTrailingBlockId(line);
-      const extent = taskReqTaskBlockExtent(doc, lineIndex, taskReqUtf8Length(parsed.indentation));
+    for (const [lineIndex, parsed] of taskReqMarkdown(doc, options.globalFilter).tasks) {
+      const blockId = taskReqTrailingBlockId(doc.texts[lineIndex]);
       const statusType = taskReqStatusType(parsed.statusSymbol, options);
       tasks.push({
         lineIndex,
@@ -42892,8 +42955,8 @@ function taskReqScanIn(doc, options) {
         open: taskReqStatusIsOpen(statusType),
         description: taskReqCleanDescription(parsed.body, options.globalFilter, blockId),
         blockId,
-        childCount: extent.childCount,
-        blockEnd: extent.blockEnd,
+        childCount: parsed.childCount,
+        blockEnd: doc.spans[parsed.lastIndex].end,
       });
     }
     return tasks;
@@ -43005,122 +43068,56 @@ function taskReqBaseState(mark, ownerStatus) {
   return "pending";
 }
 
-// `task_reqs::block_last_line` (`block_end` is an offset).
 function taskReqBlockLastLine(doc, task) {
-  for (let index = 0; index < doc.spans.length; index += 1) {
-    if (doc.spans[index].end > task.blockEnd) return Math.max(index - 1, 0);
-  }
-  return Math.max(doc.spans.length - 1, 0);
+  return taskReqMarkdown(doc).tasks.get(task.lineIndex)?.lastIndex ?? task.lineIndex;
 }
 
-function taskReqChainReaches(doc, tasksByLine, fenced, lineIndex, target) {
-  let cursor = lineIndex;
-  for (;;) {
-    if (cursor === target) return true;
-    if (tasksByLine.has(cursor) || fenced.has(cursor)) return false;
-    const parent = taskReqDocParent(doc, cursor);
-    if (parent === null) return false;
-    cursor = parent;
-  }
-}
-
-function taskReqChainCrossesContainer(doc, fenced, lineIndex, target, gmailFolder) {
-  let cursor = lineIndex;
-  for (;;) {
-    if (cursor === target || fenced.has(cursor)) return false;
-    const parent = taskReqDocParent(doc, cursor);
-    if (parent === null) return false;
-    if (parent !== target && taskReqIsStructuralContainer(doc.texts[parent], gmailFolder)) return true;
-    cursor = parent;
-  }
-}
-
-function taskReqContiguousRanges(sorted) {
-  const ranges = [];
-  let start = null;
-  let previous = 0;
-  for (const line of sorted) {
-    if (start === null) {
-      start = line;
-    } else if (line !== previous + 1) {
-      ranges.push([start, previous]);
-      start = line;
-    }
-    previous = line;
-  }
-  if (start !== null) ranges.push([start, previous]);
-  return ranges;
-}
-
-// The req forest for every task in the note, ordered by owner then document
-// position (`task_reqs::forest_for_note`).
+// `task_reqs::forest_for_note`. A parent always precedes its children, so
+// every line needs just one parent lookup. Only tasks and req heads can
+// start branches. Other descendants travel with their nearest requirement.
 function taskReqForestIn(doc, options) {
-  const lineCount = doc.texts.length;
-  if (lineCount === 0) return [];
-  const fenced = taskReqDocListFenced(doc);
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  const tasks = taskReqScanIn(doc, options);
-  const tasksByLine = new Map(tasks.map((task) => [task.lineIndex, task]));
-  const ownerEnds = new Map();
-  const ownerEnd = (ownerLine) => {
-    if (!ownerEnds.has(ownerLine)) {
-      const task = tasksByLine.get(ownerLine);
-      ownerEnds.set(ownerLine, task ? taskReqBlockLastLine(doc, task) : Math.max(lineCount - 1, 0));
-    }
-    return ownerEnds.get(ownerLine);
-  };
+  const markdown = taskReqMarkdown(doc, options.globalFilter);
+  const owners = new Map(taskReqScanIn(doc, options).map((task) => [task.lineIndex, task]));
+  const byOwner = new Map();
+  const heads = [];
+  const attached = [];
+  const siblings = [];
   const nodes = [];
-  const nodeByLine = new Map();
-  // Innermost owners first, so nested subtasks win their own reqs.
-  const owners = tasks.slice().sort((left, right) => right.lineIndex - left.lineIndex || left.blockEnd - right.blockEnd);
-  for (const owner of owners) {
-    const ownerStatus = taskReqOwnerStatus(owner);
-    const end = Math.min(ownerEnd(owner.lineIndex), lineCount - 1);
-    for (let lineIndex = owner.lineIndex + 1; lineIndex <= end; lineIndex += 1) {
-      if ((frontmatterEnd !== null && lineIndex <= frontmatterEnd)
-        || fenced.has(lineIndex)
-        || doc.blank[lineIndex]
-        || doc.bodies[lineIndex] === null
-        || tasksByLine.has(lineIndex)) continue;
-      const line = doc.texts[lineIndex];
-      const head = taskReqHeadMark(line, options.globalFilter);
-      if (!head || taskReqIsStructuralContainer(line, options.gmailFolder)) continue;
-      const parentLine = taskReqDocParent(doc, lineIndex);
-      if (parentLine === null || fenced.has(parentLine) || taskReqIsStructuralContainer(doc.texts[parentLine], options.gmailFolder)) continue;
-      let depth;
-      let parentIndex;
-      if (parentLine === owner.lineIndex) {
-        depth = 1;
-        parentIndex = null;
-      } else if (nodeByLine.has(parentLine)) {
-        const parentNode = nodes[nodeByLine.get(parentLine)];
-        if (parentNode.ownerIndex !== owner.lineIndex) continue;
-        depth = parentNode.depth + 1;
-        parentIndex = parentLine;
-      } else {
-        // Under a note, a drawer entry, a managed line, or any other
-        // non-req bullet: an ordinary checklist, never a req.
-        continue;
-      }
+  let fenceIndex = 0;
+  for (let lineIndex = 0; lineIndex < doc.texts.length; lineIndex += 1) {
+    const parentLine = markdown.parents[lineIndex];
+    const fence = markdown.fences[fenceIndex];
+    if (fence && fence.openIndex === lineIndex) {
+      // An opaque child extends the subtree through its last physical
+      // line, but contributes no note, even if it starts with a bullet.
+      const parent = attached[parentLine];
+      if (parent) parent.node.subtreeEndIndex = fence.endIndex - 1;
+      lineIndex = fence.endIndex - 1;
+      fenceIndex += 1;
+      continue;
+    }
+    if (parentLine === null || owners.has(lineIndex)) continue;
+    const line = doc.texts[lineIndex];
+    const live = markdown.live[lineIndex];
+    const parentNode = heads[parentLine];
+    const owner = owners.get(parentNode ? parentNode.ownerIndex : parentLine);
+    const head = live && doc.bodies[lineIndex] !== null && taskReqHeadMark(line, options.globalFilter);
+    if (head && owner && !taskReqIsStructuralContainer(line, options.gmailFolder)) {
+      const parentIndex = parentNode ? parentLine : null;
+      const depth = parentNode ? parentNode.depth + 1 : 1;
+      const ordinal = (siblings[parentLine] || 0) + 1;
+      siblings[parentLine] = ordinal;
       const cleaned = taskReqCleanText(head.rest);
-      let state = taskReqBaseState(head.markName, ownerStatus);
+      let state = taskReqBaseState(head.markName, taskReqOwnerStatus(owner));
       let excludedByIndex = null;
       let excludedBecause = null;
-      if (parentIndex !== null && state !== "dropped" && state !== "carried") {
-        const parentNode = nodes[nodeByLine.get(parentIndex)];
-        if (parentNode.state === "dropped" || parentNode.state === "carried") {
-          state = "excluded";
-          excludedByIndex = parentIndex;
-          excludedBecause = parentNode.state;
-        } else if (parentNode.state === "excluded") {
-          state = "excluded";
-          excludedByIndex = parentIndex;
-          excludedBecause = parentNode.excludedBecause;
-        }
+      if (parentNode && state !== "dropped" && state !== "carried" &&
+          ["dropped", "carried", "excluded"].includes(parentNode.state)) {
+        state = "excluded";
+        excludedByIndex = parentIndex;
+        excludedBecause = parentNode.excludedBecause || parentNode.state;
       }
-      nodeByLine.set(lineIndex, nodes.length);
-      nodes.push({
+      const node = {
         line: lineIndex + 1,
         lineIndex,
         depth,
@@ -43139,91 +43136,44 @@ function taskReqForestIn(doc, options) {
         excludedBy: excludedByIndex === null ? null : excludedByIndex + 1,
         excludedByIndex,
         excludedBecause,
-        path: [],
+        path: parentNode ? parentNode.path.concat(ordinal) : [ordinal],
         subtreeEndIndex: lineIndex,
         noteRangeIndexes: [],
         depth_exceeded: depth > TASK_REQ_MAX_DEPTH,
         markerFrom: head.bodyFrom,
         markerTo: head.bodyFrom + head.markerLength,
         createdAt: reqBirthInText(head.rest),
-      });
+      };
+      heads[lineIndex] = node;
+      attached[lineIndex] = { node, authored: true };
+      nodes.push(node);
+      if (!byOwner.has(owner.lineIndex)) byOwner.set(owner.lineIndex, []);
+      byOwner.get(owner.lineIndex).push(node);
+      continue;
+    }
+
+    const parent = attached[parentLine];
+    if (!parent) continue;
+    const { node } = parent;
+    node.subtreeEndIndex = lineIndex;
+    const authored = parent.authored && !taskReqIsStructuralContainer(line, options.gmailFolder);
+    attached[lineIndex] = { node, authored };
+    if (live && authored && doc.bodies[lineIndex] !== null && !head) {
+      const ranges = node.noteRangeIndexes;
+      const last = ranges[ranges.length - 1];
+      if (last && last[1] + 1 === lineIndex) last[1] = lineIndex;
+      else ranges.push([lineIndex, lineIndex]);
     }
   }
 
-  // Sibling ordinals among reqs sharing one owner and structural parent.
-  const ordinals = new Map();
-  const pathByHead = new Map();
-  const order = nodes.map((_, index) => index)
-    .sort((left, right) => nodes[left].ownerIndex - nodes[right].ownerIndex || nodes[left].lineIndex - nodes[right].lineIndex);
-  for (const index of order) {
-    const node = nodes[index];
-    const key = `${node.ownerIndex}:${node.parentIndex === null ? "root" : node.parentIndex}`;
-    const ordinal = (ordinals.get(key) || 0) + 1;
-    ordinals.set(key, ordinal);
-    const path = (pathByHead.get(key) || []).concat([ordinal]);
-    pathByHead.set(`${node.ownerIndex}:${node.lineIndex}`, path);
-    node.path = path;
+  // Propagate extents only. A child req keeps its own notes.
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const node = nodes[i];
+    if (node.parentIndex === null) continue;
+    const parent = heads[node.parentIndex];
+    parent.subtreeEndIndex = Math.max(parent.subtreeEndIndex, node.subtreeEndIndex);
   }
-
-  // Subtree ends and direct note ranges. A line belongs to the nearest req
-  // whose chain reaches it without crossing another req or a nested task.
-  const chains = new Map();
-  for (const node of nodes) {
-    const chain = [node.lineIndex];
-    let cursor = node.parentIndex;
-    while (cursor !== null) {
-      chain.push(cursor);
-      cursor = nodes[nodeByLine.get(cursor)].parentIndex;
-    }
-    chains.set(node.lineIndex, chain);
-  }
-  const allNotes = [];
-  for (const node of nodes) {
-    let end = node.lineIndex;
-    const noteLines = [];
-    const lastLine = ownerEnd(node.ownerIndex);
-    const headIndent = doc.indents[node.lineIndex];
-    let cursor = node.lineIndex + 1;
-    while (cursor <= lastLine && cursor < lineCount) {
-      const text = doc.texts[cursor];
-      const isList = doc.bodies[cursor] !== null;
-      if (isList && doc.indents[cursor] <= headIndent) break;
-      if (tasksByLine.has(cursor)) {
-        cursor = taskReqBlockLastLine(doc, tasksByLine.get(cursor)) + 1;
-        continue;
-      }
-      if (fenced.has(cursor)) {
-        cursor += 1;
-        continue;
-      }
-      if (taskReqChainReaches(doc, tasksByLine, fenced, cursor, node.lineIndex)) {
-        end = cursor;
-        // Managed lines, drawers, and their nested content travel with the
-        // req but are never its notes.
-        if (!nodeByLine.has(cursor)
-          && isList
-          && !taskReqIsStructuralContainer(text, options.gmailFolder)
-          && !taskReqChainCrossesContainer(doc, fenced, cursor, node.lineIndex, options.gmailFolder)
-          && taskReqHeadMark(text, options.globalFilter) === null) {
-          noteLines.push(cursor);
-        }
-      }
-      cursor += 1;
-    }
-    node.subtreeEndIndex = end;
-    allNotes.push(noteLines);
-  }
-  nodes.forEach((node, index) => {
-    const childSubtrees = nodes
-      .filter((other) => other.ownerIndex === node.ownerIndex
-        && other.lineIndex !== node.lineIndex
-        && chains.get(other.lineIndex).includes(node.lineIndex))
-      .map((other) => [other.lineIndex, other.subtreeEndIndex]);
-    const direct = allNotes[index].filter((line) => !childSubtrees.some(([start, stop]) => line >= start && line <= stop));
-    node.noteRangeIndexes = taskReqContiguousRanges(direct);
-  });
-
-  return nodes.sort((left, right) => left.ownerIndex - right.ownerIndex || left.lineIndex - right.lineIndex);
+  return Array.from(owners.keys()).flatMap((line) => byOwner.get(line) || []);
 }
 
 function taskReqForest(contents, options) {
@@ -48399,15 +48349,7 @@ function cyclerReqToggleNoteInTask(text, lineIndex) {
   if (taskBlockCarriesTaskFilter(doc.texts[lineIndex], TASK_REQ_GLOBAL_FILTER)) {
     return false;
   }
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  if (frontmatterEnd !== null && lineIndex <= frontmatterEnd) {
-    return false;
-  }
-  const fenced = taskReqDocListFenced(doc);
-  if (fenced.has(lineIndex)) {
-    return false;
-  }
+  if (!taskReqMarkdown(doc).live[lineIndex]) return false;
   const taskLines = new Set(taskReqScanIn(doc, taskReqOptions(null)).map((task) => task.lineIndex));
   if (taskLines.size === 0) {
     return false;
@@ -48415,7 +48357,7 @@ function cyclerReqToggleNoteInTask(text, lineIndex) {
   let cursor = lineIndex;
   for (let steps = 0; steps <= doc.texts.length; steps += 1) {
     const parent = taskReqDocParent(doc, cursor);
-    if (parent === null || fenced.has(parent)) {
+    if (parent === null) {
       return false;
     }
     if (taskLines.has(parent)) {
@@ -48610,12 +48552,7 @@ function cyclerReqTypingMovedLines(originalText, rehome) {
 // assist never fires. Only evaluated after a cheap line prefilter matched.
 function cyclerReqTypingBlockedLine(text, lineIndex) {
   const doc = taskReqDocument(text);
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  if (frontmatterEnd !== null && lineIndex <= frontmatterEnd) {
-    return true;
-  }
-  return taskReqDocListFenced(doc).has(lineIndex);
+  return !taskReqMarkdown(doc).live[lineIndex];
 }
 
 function cyclerReqTypingLoadCodeMirror() {
@@ -49946,12 +49883,7 @@ function drawerTypingEmptyPrefix(before, after) {
 // drawer assist never fires. Mirrors the requirement typing guard.
 function drawerTypingBlockedLine(text, lineIndex) {
   const doc = taskReqDocument(text);
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  if (frontmatterEnd !== null && lineIndex <= frontmatterEnd) {
-    return true;
-  }
-  return taskReqDocListFenced(doc).has(lineIndex);
+  return !taskReqMarkdown(doc).live[lineIndex];
 }
 
 // The owning task for a direct-child bullet: the structural parent must be
@@ -51591,6 +51523,8 @@ Object.assign(module.exports.helpers, {
   taskReqTrailingBlockId,
   taskReqCleanDescription,
   taskReqNoteTasks,
+  taskMarkdownIndex,
+  taskSaseFences,
   taskReqForest,
   taskReqForestForOwner,
   taskReqInfoAtLine,

@@ -107,12 +107,7 @@ function cyclerReqTypingMovedLines(originalText, rehome) {
 // assist never fires. Only evaluated after a cheap line prefilter matched.
 function cyclerReqTypingBlockedLine(text, lineIndex) {
   const doc = taskReqDocument(text);
-  const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-  const frontmatterEnd = taskReqFrontmatterEnd(logical);
-  if (frontmatterEnd !== null && lineIndex <= frontmatterEnd) {
-    return true;
-  }
-  return taskReqDocListFenced(doc).has(lineIndex);
+  return !taskReqMarkdown(doc).live[lineIndex];
 }
 
 function cyclerReqTypingLoadCodeMirror() {

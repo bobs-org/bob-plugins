@@ -93,8 +93,6 @@ module.exports.helpers = {
   TASK_LINKS_LINE_NOTICE,
   TASK_LINKED_FROM_LINE_NOTICE,
   lineIsInsideCodeFence,
-  blockIdNamingFenceOpening,
-  blockIdNamingFenceCloses,
   blockIdNamingLineIsInFence,
   listItemBodyBounds,
   localTodayParts,

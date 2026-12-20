@@ -716,20 +716,10 @@ function hydrateTaskMoveDestinationSchedules(app, destinations, now = new Date()
 }
 
 function getTaskMoveSectionEnd(lines, headerIndex) {
-  let inFence = null;
+  const { fenced } = taskMarkdownIndex(lines, null, headerIndex + 1);
   for (let index = headerIndex + 1; index < lines.length; index += 1) {
+    if (fenced.has(index)) continue;
     const line = String(lines[index] || "");
-    if (inFence) {
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      continue;
-    }
     if (SECTION_HEADER_RE.test(line)) {
       return index;
     }

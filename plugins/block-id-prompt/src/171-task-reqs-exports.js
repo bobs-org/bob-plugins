@@ -28,6 +28,8 @@ Object.assign(module.exports.helpers, {
   taskReqTrailingBlockId,
   taskReqCleanDescription,
   taskReqNoteTasks,
+  taskMarkdownIndex,
+  taskSaseFences,
   taskReqForest,
   taskReqForestForOwner,
   taskReqInfoAtLine,

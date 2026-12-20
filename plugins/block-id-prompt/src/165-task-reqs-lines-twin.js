@@ -1,7 +1,7 @@
 // --- Task requirements twin (RQ), part 1: lines, managed lines, task scan --
 // Twin of the bob-cli helpers `src/native/task_reqs.rs` reads
-// (`capture::{line_spans, list_item_body, nearest_shallower_list_item_parent}`,
-// `markdown::{fenced_lines, strictly_closed_frontmatter_end}`, the
+// (`capture::{line_spans, list_item_body}`,
+// `markdown::MarkdownIndex` through the standalone `task-fences-twin.js`, the
 // `note_tasks` scan, `collect_done::trailing_block_id_in_line`, and the
 // managed-line and drawer-title predicates). Rust is the authority: the
 // shared RQ vectors in `scripts/fixtures/task_reqs/` are copied byte for byte
@@ -191,54 +191,13 @@ function taskReqAfterListMarker(line, index) {
   return taskReqIsAsciiWhitespace(line[index + digits + 1]) ? index + digits + 1 : null;
 }
 
-// `markdown::fence_marker` / `closes_fence` / `fenced_lines`.
-function taskReqFenceMarker(line) {
-  const text = String(line);
-  let indentation = 0;
-  while (text[indentation] === " ") indentation += 1;
-  if (indentation > 3) return null;
-  const rest = text.slice(indentation);
-  const character = rest[0];
-  if (character !== "`" && character !== "~") return null;
-  let length = 0;
-  while (rest[length] === character) length += 1;
-  return length >= 3 ? { character, length } : null;
-}
-
-function taskReqClosesFence(line, open) {
-  const marker = taskReqFenceMarker(line);
-  if (!marker) return false;
-  const trimmed = taskReqTrimStart(line);
-  return marker.character === open.character
-    && marker.length >= open.length
-    && taskReqIsBlank(trimmed.slice(marker.length));
-}
-
 function taskReqFencedLines(lines, start, end) {
-  const fenced = new Set();
-  let open = null;
-  for (let index = start; index < end; index += 1) {
-    const line = lines[index];
-    if (open) {
-      fenced.add(index);
-      if (taskReqClosesFence(line, open)) open = null;
-    } else {
-      const marker = taskReqFenceMarker(line);
-      if (marker) {
-        fenced.add(index);
-        open = marker;
-      }
-    }
-  }
-  return fenced;
+  const range = end < lines.length ? lines.slice(0, end) : lines;
+  return taskMarkdownIndex(range, null, start || undefined).fenced;
 }
 
 function taskReqFrontmatterEnd(lines) {
-  if (!lines.length || taskReqTrimEnd(lines[0]) !== "---") return null;
-  for (let index = 1; index < lines.length; index += 1) {
-    if (taskReqTrimEnd(lines[index]) === "---") return index;
-  }
-  return null;
+  return taskFenceFrontmatterEnd(lines);
 }
 
 // `collect_done::trailing_block_id_in_line`.
@@ -486,7 +445,6 @@ function taskReqDocument(contents) {
     bodies,
     indents: texts.map((line) => taskReqIndentLength(line)),
     blank: texts.map((line) => taskReqIsBlank(line)),
-    parents: new Array(texts.length),
     memo: new Map(),
   };
 }
@@ -496,45 +454,18 @@ function taskReqDocMemo(doc, key, build) {
   return doc.memo.get(key);
 }
 
-// `capture::nearest_shallower_list_item_parent`, memoized per document.
+// One physical scan per document and filter. A fence has one parent on
+// its opener, and none of its payload can become a parent.
+function taskReqMarkdown(doc, filter = TASK_REQ_GLOBAL_FILTER) {
+  return taskReqDocMemo(doc, `markdown:${filter}`, () => taskMarkdownIndex(doc.texts, filter));
+}
+
 function taskReqDocParent(doc, childIndex) {
-  if (doc.parents[childIndex] !== undefined) return doc.parents[childIndex];
-  let result = null;
-  const childIndent = doc.indents[childIndex];
-  if (childIndex > 0 && childIndent > 0) {
-    for (let index = childIndex - 1; index >= 0; index -= 1) {
-      if (doc.blank[index] || doc.indents[index] >= childIndent) continue;
-      if (doc.bodies[index] !== null) {
-        result = index;
-        break;
-      }
-    }
-  }
-  doc.parents[childIndex] = result;
-  return result;
+  return taskReqMarkdown(doc).parents[childIndex] ?? null;
 }
 
-// Fences over list-item bodies, so a fence nested in a list item counts.
 function taskReqDocListFenced(doc) {
-  return taskReqDocMemo(doc, "list-fenced", () => {
-    const logical = doc.texts.map((line, index) => (doc.bodies[index] !== null ? doc.bodies[index] : line));
-    return taskReqFencedLines(logical, 0, logical.length);
-  });
-}
-
-function taskReqParseTaskLine(line, globalFilter) {
-  const indentation = taskReqLeadingWhitespace(line);
-  const afterIndent = line.slice(indentation.length);
-  if (!afterIndent.startsWith("- [")) return null;
-  const afterOpen = afterIndent.slice(3);
-  const point = afterOpen.codePointAt(0);
-  if (point === undefined) return null;
-  const statusSymbol = String.fromCodePoint(point);
-  const afterStatus = afterOpen.slice(statusSymbol.length);
-  if (!afterStatus.startsWith("] ")) return null;
-  const body = afterStatus.slice(2);
-  if (globalFilter !== "" && !taskReqSplitWhitespace(body).includes(globalFilter)) return null;
-  return { indentation, statusSymbol, body };
+  return taskReqMarkdown(doc).fenced;
 }
 
 // `note_tasks::clean_description`.
@@ -563,46 +494,14 @@ function taskReqCleanDescription(body, globalFilter, blockId) {
   return out.join(" ");
 }
 
-// `note_tasks::task_block_extent`: indentation compares in UTF-8 bytes.
-function taskReqTaskBlockExtent(doc, taskIndex, taskIndentation) {
-  const indentBytes = (index) => taskReqUtf8Length(taskReqLeadingWhitespace(doc.texts[index]));
-  let index = taskIndex + 1;
-  let lastConsumed = taskIndex;
-  let childCount = 0;
-  while (index < doc.texts.length) {
-    if (doc.blank[index]) {
-      let next = index + 1;
-      while (next < doc.texts.length && doc.blank[next]) next += 1;
-      if (next < doc.texts.length && indentBytes(next) > taskIndentation) {
-        lastConsumed = index;
-        index += 1;
-        continue;
-      }
-      break;
-    }
-    if (indentBytes(index) <= taskIndentation) break;
-    lastConsumed = index;
-    childCount += 1;
-    index += 1;
-  }
-  return { childCount, blockEnd: doc.spans[lastConsumed].end };
-}
-
 // `note_tasks::scan`, reduced to what the requirement and layout readers
-// use. Tasks come back in document order.
+// use. Tasks come back in document order. The physical index counts each
+// fence as one child row but keeps its entire span in the task extent.
 function taskReqScanIn(doc, options) {
   return taskReqDocMemo(doc, `scan:${options.globalFilter}:${JSON.stringify(options.statusTypes)}`, () => {
-    const frontmatterEnd = taskReqFrontmatterEnd(doc.texts);
-    const scanStart = frontmatterEnd === null ? 0 : frontmatterEnd + 1;
-    const fenced = taskReqFencedLines(doc.texts, scanStart, doc.texts.length);
     const tasks = [];
-    for (let lineIndex = 0; lineIndex < doc.texts.length; lineIndex += 1) {
-      if ((frontmatterEnd !== null && lineIndex <= frontmatterEnd) || fenced.has(lineIndex)) continue;
-      const line = doc.texts[lineIndex];
-      const parsed = taskReqParseTaskLine(line, options.globalFilter);
-      if (!parsed) continue;
-      const blockId = taskReqTrailingBlockId(line);
-      const extent = taskReqTaskBlockExtent(doc, lineIndex, taskReqUtf8Length(parsed.indentation));
+    for (const [lineIndex, parsed] of taskReqMarkdown(doc, options.globalFilter).tasks) {
+      const blockId = taskReqTrailingBlockId(doc.texts[lineIndex]);
       const statusType = taskReqStatusType(parsed.statusSymbol, options);
       tasks.push({
         lineIndex,
@@ -612,8 +511,8 @@ function taskReqScanIn(doc, options) {
         open: taskReqStatusIsOpen(statusType),
         description: taskReqCleanDescription(parsed.body, options.globalFilter, blockId),
         blockId,
-        childCount: extent.childCount,
-        blockEnd: extent.blockEnd,
+        childCount: parsed.childCount,
+        blockEnd: doc.spans[parsed.lastIndex].end,
       });
     }
     return tasks;

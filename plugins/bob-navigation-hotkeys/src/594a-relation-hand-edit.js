@@ -19,46 +19,16 @@ function relationMentionPairKey(pair) {
 }
 
 // Direct-child lines of one owner, for malformed edge-line detection.
-function relationMentionOwnerChildLines(lines, owner) {
+function relationMentionOwnerChildLines(lines, owner, markdown = taskMarkdownIndex(lines, null)) {
   const out = [];
-  let block = null;
-  try {
-    block = findCurrentBulletChildBlock(lines, owner);
-  } catch (_error) {
-    block = null;
-  }
-  if (!block) return out;
-  for (let index = block.startLine; index < block.endLineExclusive; index += 1) {
-    try {
-      if (findNearestParentListItem(lines, index) === owner) out.push(index);
-    } catch (_error) {
-      // One unreadable line never blocks the uncertainty check.
-    }
+  for (let i = owner + 1; i < lines.length; i += 1) {
+    if (markdown.live[i] && markdown.parents[i] === owner) out.push(i);
   }
   return out;
 }
 
-function relationMentionNoteHasUnclosedFence(lines) {
-  let opening = null;
-  for (const line of Array.isArray(lines) ? lines : []) {
-    const text = String(line || "");
-    if (opening) {
-      try {
-        if (isClosingFence(text, opening)) opening = null;
-      } catch (_error) {
-        opening = null;
-      }
-      continue;
-    }
-    let next = null;
-    try {
-      next = getFenceOpening(text);
-    } catch (_error) {
-      next = null;
-    }
-    if (next) opening = next;
-  }
-  return opening !== null;
+function relationMentionNoteHasUnclosedFence(lines, markdown = taskMarkdownIndex(lines, null)) {
+  return markdown.fences.some((fence) => fence.closeIndex === null);
 }
 
 // M-uncertainty for one source owner in already-split lines: a malformed
@@ -67,7 +37,9 @@ function relationMentionNoteHasUnclosedFence(lines) {
 function relationMentionSourceUncertain(lines, owner) {
   const at = Math.floor(Number(owner));
   if (!Number.isFinite(at) || at < 0 || at >= lines.length) return true;
-  for (const index of relationMentionOwnerChildLines(lines, at)) {
+  const markdown = taskMarkdownIndex(lines, null);
+  if (!markdown.live[at]) return true;
+  for (const index of relationMentionOwnerChildLines(lines, at, markdown)) {
     const text = String(lines[index] || "");
     try {
       if (parseLinksLine(text, { isDirectChildOfTask: true }).verdict === "malformed") return true;
@@ -83,14 +55,14 @@ function relationMentionSourceUncertain(lines, owner) {
   const ownerId = normalizeBulletPropertyValue(getTrailingBlockId(String(lines[at] || "")) || "");
   if (ownerId) {
     let count = 0;
-    for (const match of String(lines.join("\n")).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) {
-      if (String(match[1] || "") === ownerId) {
-        count += 1;
-        if (count > 1) return true;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!markdown.live[i]) continue;
+      for (const match of lines[i].matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) {
+        if (match[1] === ownerId && ++count > 1) return true;
       }
     }
   }
-  return relationMentionNoteHasUnclosedFence(lines);
+  return relationMentionNoteHasUnclosedFence(lines, markdown);
 }
 
 // Accepted Depends-On target identities for one owner task.

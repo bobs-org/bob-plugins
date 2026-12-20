@@ -197,102 +197,25 @@ function getMarkdownLineContext(content, targetLine) {
     return Object.freeze({ valid: false, inFrontmatter: false, inFence: false });
   }
 
-  let inFrontmatter = startsWithFrontmatter(lines);
-  let inFence = null;
-  for (let lineIndex = 0; lineIndex <= targetLine; lineIndex += 1) {
-    const line = String(lines[lineIndex] || "");
-    if (inFrontmatter) {
-      if (lineIndex > 0 && FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      if (lineIndex === targetLine) {
-        return Object.freeze({
-          valid: true,
-          inFrontmatter: true,
-          inFence: false,
-        });
-      }
-      continue;
-    }
-
-    if (inFence) {
-      const targetIsInFence = lineIndex === targetLine;
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      if (targetIsInFence) {
-        return Object.freeze({
-          valid: true,
-          inFrontmatter: false,
-          inFence: true,
-        });
-      }
-      continue;
-    }
-
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      if (lineIndex === targetLine) {
-        return Object.freeze({
-          valid: true,
-          inFrontmatter: false,
-          inFence: true,
-        });
-      }
-      continue;
-    }
-
-    if (lineIndex === targetLine) {
-      return Object.freeze({
-        valid: true,
-        inFrontmatter: false,
-        inFence: false,
-      });
-    }
-  }
-
-  return Object.freeze({ valid: false, inFrontmatter: false, inFence: false });
+  return getMarkdownLineContextsForLines(lines)[targetLine];
 }
 
 function getMarkdownLineContextsForLines(lines) {
   const sourceLines = Array.isArray(lines) ? lines : [];
-  const contexts = [];
-  let inFrontmatter = startsWithFrontmatter(sourceLines);
-  let inFence = null;
-  for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
-    const line = String(sourceLines[lineIndex] || "");
-    if (inFrontmatter) {
-      contexts.push(
-        Object.freeze({ valid: true, inFrontmatter: true, inFence: false }),
-      );
-      if (lineIndex > 0 && FRONTMATTER_DELIMITER_RE.test(line)) {
-        inFrontmatter = false;
-      }
-      continue;
-    }
-    if (inFence) {
-      contexts.push(
-        Object.freeze({ valid: true, inFrontmatter: false, inFence: true }),
-      );
-      if (isClosingFence(line, inFence)) {
-        inFence = null;
-      }
-      continue;
-    }
-    const openingFence = getFenceOpening(line);
-    if (openingFence) {
-      inFence = openingFence;
-      contexts.push(
-        Object.freeze({ valid: true, inFrontmatter: false, inFence: true }),
-      );
-      continue;
-    }
-    contexts.push(
-      Object.freeze({ valid: true, inFrontmatter: false, inFence: false }),
-    );
+  // Navigation also accepts "..." as a closing YAML delimiter and protects
+  // unterminated frontmatter while it is being edited.
+  let start = 0;
+  if (startsWithFrontmatter(sourceLines)) {
+    start = 1;
+    while (start < sourceLines.length && !FRONTMATTER_DELIMITER_RE.test(sourceLines[start])) start += 1;
+    start += 1;
   }
-  return Object.freeze(contexts);
+  const { fenced } = taskMarkdownIndex(sourceLines, null, start);
+  return Object.freeze(sourceLines.map((_, i) => Object.freeze({
+    valid: true,
+    inFrontmatter: i < start,
+    inFence: fenced.has(i),
+  })));
 }
 
 function getMarkdownLineContexts(content) {

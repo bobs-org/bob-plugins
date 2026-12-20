@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { BOB_CLI_SKIP } = require("./bob-cli-checkout.cjs");
 const { helpers: cyclerHelpers } = require("./task-status-cycler-harness.cjs");
 const { helpers: navHelpers } = require("./navigation-hotkeys-harness.cjs");
 const { helpers: blockIdHelpers } = require("./block-id-prompt-harness.cjs");
@@ -91,8 +92,8 @@ test("every plugin copy of the task_reqs fixtures is byte-identical", (t) => {
     fs.readFileSync(path.join(fixtureDir(LEDGER), "vectors.json")).equals(fs.readFileSync(path.join(cyclerDir, "vectors.json"))),
     "bob-ledger-tools vectors.json matches the cycler's copy",
   );
-  if (!fs.existsSync(CANONICAL_DIR)) {
-    t.diagnostic("bob-cli fixtures are not beside this checkout; skipped the canonical comparison");
+  if (BOB_CLI_SKIP) {
+    t.diagnostic(BOB_CLI_SKIP);
     return;
   }
   for (const name of TASK_REQ_FIXTURE_FILES) {
@@ -104,7 +105,7 @@ test("every plugin copy of the task_reqs fixtures is byte-identical", (t) => {
 });
 
 test("each plugin's exports fragment publishes the same twin helpers", () => {
-  const twinNames = (helpers) => Object.keys(helpers).filter((name) => /^(taskReq[A-Z]|taskBlock[A-Z]|TASK_REQ_|TASK_BLOCK_)/.test(name)).sort();
+  const twinNames = (helpers) => Object.keys(helpers).filter((name) => /^(taskReq[A-Z]|taskBlock[A-Z]|taskSaseBlock[A-Z]|TASK_REQ_|TASK_BLOCK_)/.test(name)).sort();
   const cycler = twinNames(cyclerHelpers);
   assert.deepEqual(twinNames(navHelpers), cycler, "nav exports every cycler twin helper");
   const rq = cycler.filter((name) => /^(taskReq[A-Z]|TASK_REQ_)/.test(name) && !/^taskReq(Drop|Restore|Toggle|Insert)$/.test(name));
@@ -138,3 +139,26 @@ test("nav bundle runs every RL and RW vector through its own twins", () => {
     );
   }
 });
+
+for (const [plugin, helpers] of [[NAV, navHelpers], [CYCLER, cyclerHelpers]]) {
+  test(plugin + " offers Delegate a Zone 3 skeleton and UTF-16 caret without duplicating an existing fence", () => {
+    for (const [contents, taskLine, insert, lineIndex] of [
+      ["- [ ] #task 🐈", 0, "\n\t```sase\n\t\n\t```", 1],
+      ["Title\r\n- [ ] #task 🐈\r\n  - 🪢 **LINKS:** [[#^b]]\r\n  - [ ] req\r\n", 1,
+        "  ```sase\r\n  \r\n  ```\r\n", 3],
+    ]) {
+      const slot = helpers.taskSaseBlockSlot(contents, taskLine);
+      assert.equal(slot.ok, true);
+      assert.equal(slot.lineIndex, lineIndex);
+      assert.equal(slot.insert, insert);
+      const edited = contents.slice(0, slot.offset) + slot.insert + contents.slice(slot.offset);
+      const [span] = helpers.taskSaseFences(edited);
+      assert.equal(span.openIndex, lineIndex);
+      assert.deepEqual(span.payloadLines, [""]);
+      assert.equal(helpers.taskSaseBlockSlot(edited, taskLine).code, "sase_exists");
+      assert.equal(helpers.taskSaseBlockSet(edited, taskLine, "").updated, contents);
+      assert.equal(edited.slice(0, slot.caret) + "#plan" + edited.slice(slot.caret),
+        helpers.taskSaseBlockSet(contents, taskLine, "#plan").updated);
+    }
+  });
+}

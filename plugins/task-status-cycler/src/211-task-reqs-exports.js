@@ -92,6 +92,8 @@ Object.assign(module.exports.helpers, {
   taskReqRestore,
   taskReqToggle,
   taskReqInsert,
+  taskSaseBlockSet,
+  taskSaseBlockSlot,
   REQ_CLOSE_COPY,
   reqCloseQuoted,
   reqCloseGroupTitle,

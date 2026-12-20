@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const { BOB_CLI_SKIP } = require("./bob-cli-checkout.cjs");
 const { helpers } = require("./task-status-cycler-harness.cjs");
 const { helpers: ledger } = require("./ledger-tools-harness.cjs");
 const {
@@ -42,6 +43,8 @@ const {
   taskReqRestore,
   taskReqToggle,
   taskReqInsert,
+  taskSaseBlockSet,
+  taskSaseBlockSlot,
 } = helpers;
 
 const FIXTURE_DIR = fixtureDir("task-status-cycler");
@@ -50,11 +53,7 @@ const layout = readFixture("task-status-cycler", "layout.json");
 const writes = readFixture("task-status-cycler", "writes.json");
 const nodeJson = (node) => nodeJsonFor(helpers, node);
 
-test("fixture copies match bob-cli byte for byte when the bob-cli checkout is present", (t) => {
-  if (!fs.existsSync(CANONICAL_DIR)) {
-    t.skip("bob-cli fixtures are not beside this checkout");
-    return;
-  }
+test("fixture copies match bob-cli byte for byte when the bob-cli checkout is present", { skip: BOB_CLI_SKIP }, () => {
   for (const name of TASK_REQ_FIXTURE_FILES) {
     assert.ok(
       fs.readFileSync(path.join(FIXTURE_DIR, name)).equals(fs.readFileSync(path.join(CANONICAL_DIR, name))),
@@ -122,7 +121,7 @@ test("RW fixture ids are sequential and pin one vector date and stamp", () => {
   writes.cases.forEach((testCase, index) => assert.equal(testCase.id, `RW${index + 1}`));
   assert.deepEqual(
     [...new Set(writes.cases.map((testCase) => testCase.op))].sort(),
-    ["drop", "insert", "restore", "toggle"],
+    ["clear-sase", "drop", "insert", "restore", "set-sase", "toggle"],
   );
 });
 
@@ -179,6 +178,9 @@ test("zones name every task child kind", () => {
     ["\t- \u{1faa2} **LINKS:** [[#^c]]", "managed-links"],
     ["\t- \u{1faa2} **LINKED FROM:** [[#^d]]", "managed-links"],
     ["\t- \u{1f9e9} **Sub-projects:** [[P]]", "managed-links"],
+    ["\t```sase", "sase-block"],
+    ["  - ~~~~ SASE ", "sase-block"],
+    ["\t- ```sase example", "authored"],
     ["\t- [ ] a requirement", "reqs"],
     ["\t- [-] dropped requirement", "reqs"],
     ["\t- a plain note", "authored"],
@@ -435,4 +437,79 @@ test("writers honor a custom global filter and status types", () => {
   assert.equal(taskReqRestore(contents, at(contents, 1)).code, "not_a_req", "the default filter sees no task here");
   const pending = taskReqRestore(restored.updated, at(restored.updated, 1), options);
   assert.equal(pending.message, "Requirements are met when “Owner” closes — Ctrl+Enter on the task");
+});
+
+test("the SASE writer preserves mixed payload endings, whitespace and every sibling byte", () => {
+  const before = "Top 🐾\n- [ ] #task A ^a\r\n  - [ ] keep  \n";
+  const after = "\n  - **Notes**\r\n    - untouched  \n- [ ] #task B";
+  const contents = before + "  - ~~~SASE\r\n    old\n    ~~~~\r\n" + after;
+  const payload = "`````text  \r\n\n\tmore\n````  \r\n";
+  const write = taskSaseBlockSet(contents, 1, payload);
+  assert.equal(write.ok, true);
+  assert.equal(write.updated, before +
+    "  `````sase\r\n  `````text  \r\n  \n  \tmore\n  ````  \r\n  \r\n  `````\r\n" + after);
+  assert.deepEqual(helpers.taskSaseFences(write.updated)[0].payloadLines, payload.split(/\r?\n/));
+  assert.deepEqual(taskSaseBlockSet(write.updated, 1, payload), write);
+  assert.equal(taskSaseBlockSet(write.updated, 1, "").updated, before + after);
+});
+
+test("a nested example stays with its req, even when setting a direct recipe at EOF", () => {
+  const task = "- [ ] #todo Outer\n  - [ ] #todo Inner";
+  const example = "\n    - [ ] req\n      ```sase\n      example\n      ```";
+  const options = { globalFilter: "#todo" };
+  const write = taskSaseBlockSet(task + example, 1, "first  \n\n\tlast", options);
+  assert.equal(write.updated, task + "\n    ```sase\n    first  \n    \n    \tlast\n    ```" + example);
+  assert.equal(taskSaseBlockSet(write.updated, 1, "", options).updated, task + example);
+  assert.equal(taskSaseBlockSet(task + example, 2, "new", options).code, "not_a_task");
+  const atEnd = taskSaseBlockSet(task, 1, "recipe", options);
+  assert.equal(atEnd.updated, task + "\n    ```sase\n    recipe\n    ```");
+  assert.equal(taskSaseBlockSet(atEnd.updated, 1, "", options).updated, task);
+});
+
+test("set, clear and skeleton insertion refuse duplicate, ambiguous or unclosed SASE ownership", () => {
+  for (const body of [
+    "\t```sase\n\t```\n\t~~~sase\n\tsecond\n\t~~~",
+    " ```sase\n text\n ```",
+    "\t- ```sase\n\t  unfinished",
+  ]) {
+    const contents = "- [ ] #task A\n" + body + "\n- [ ] #task B\n";
+    for (const result of [
+      taskSaseBlockSet(contents, 0, "new"),
+      taskSaseBlockSet(contents, 0, ""),
+      taskSaseBlockSlot(contents, 0),
+    ]) {
+      assert.equal(result.ok, false);
+      assert.equal(result.code, "sase_invalid");
+      assert.equal(result.updated, undefined);
+    }
+    assert.equal(taskBlockPlanTidy(contents, taskBlockFindTask(contents, 0)), null);
+  }
+});
+
+test("tidy moves only the owned fence, normalizes it and retains separators and payload endings", () => {
+  const owner = "- [ ] #task A\r\n";
+  const req = "\t- [ ] req\r\n\t\t- req note\n";
+  const fence = "\t- ~~~SASE\n\t  a  \r\n\t  ```\n\t  \tend\n\t  ~~~\n";
+  const tail = "\n\tliteral continuation\n";
+  const drawer = "\t- **Notes**\r\n\t\t- entry";
+  const contents = owner + req + fence + tail + drawer;
+  const task = taskBlockFindTask(contents, 0);
+  const block = helpers.taskBlockRead(contents, task);
+  assert.deepEqual(block.children.map((c) => [c.zone, c.lineIndex, c.endIndex]),
+    [["reqs", 1, 2], ["sase-block", 3, 7], ["drawers", 10, 11]]);
+  const plan = taskBlockPlanTidy(contents, task);
+  assert.equal(plan.moves, 1);
+  assert.equal(plan.updated, owner + "\t````sase\r\n\ta  \r\n\t```\n\t\tend\r\n\t````\r\n" + tail + req + drawer);
+  assert.equal(taskBlockPlanTidy(plan.updated, taskBlockFindTask(plan.updated, 0)), null);
+});
+
+test("a SASE sibling ends the Notes drawer before first-req filing", () => {
+  const head = "- [ ] #task A\n\t- **Notes**\n\t\t- first\n";
+  const fence = "\t```sase\n\t- **Notes**\n\t- [ ] literal\n\t```\n";
+  const contents = head + fence + "\t- loose\n";
+  const task = taskBlockFindTask(contents, 0);
+  const [drawer] = helpers.taskBlockDrawers(contents, task);
+  assert.equal(drawer.blockEnd, head.length);
+  assert.equal(drawer.entryCount, 1);
+  assert.equal(taskBlockScoopLooseNotes(contents, 0).updated, head + "\t\t- loose\n" + fence);
 });

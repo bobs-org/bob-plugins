@@ -7,11 +7,10 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { bobCliFixturePath } = require("./bob-cli-checkout.cjs");
 
 const PLUGINS_DIR = path.join(__dirname, "..", "plugins");
-// bob-cli's canonical fixtures, present when this checkout is a linked repo
-// inside a bob-cli workspace.
-const CANONICAL_DIR = path.join(__dirname, "..", "..", "..", "..", "..", "tests", "fixtures", "task_reqs");
+const CANONICAL_DIR = bobCliFixturePath("task_reqs");
 const TASK_REQ_FIXTURE_FILES = Object.freeze(["README.md", "vectors.json", "layout.json", "writes.json"]);
 
 function fixtureDir(pluginId) {
@@ -142,6 +141,8 @@ function runWrite(helpers, testCase, date, stamp, toggleOptions) {
   else if (testCase.op === "restore") write = helpers.taskReqRestore(contents, target("line"));
   else if (testCase.op === "toggle") write = helpers.taskReqToggle(contents, target("line"), toggleOptions);
   else if (testCase.op === "insert") write = helpers.taskReqInsert(contents, target("task"), testCase.blocks);
+  else if (testCase.op === "set-sase") write = helpers.taskSaseBlockSet(contents, testCase.task - 1, testCase.payload);
+  else if (testCase.op === "clear-sase") write = helpers.taskSaseBlockSet(contents, testCase.task - 1, "");
   else throw new Error(`unknown op ${testCase.op}`);
   if (!write.ok) {
     assert.equal(typeof write.message, "string", `${testCase.id} refusal copy`);
@@ -149,6 +150,7 @@ function runWrite(helpers, testCase, date, stamp, toggleOptions) {
     return { refused: write.code };
   }
   const lines = rejoined(testCase, write.updated);
+  if (testCase.op === "set-sase" || testCase.op === "clear-sase") return { lines };
   if (testCase.op === "drop") return { lines, log: write.log, descendants: write.descendants };
   if (testCase.op === "restore") return { lines, descendants: write.descendants };
   if (testCase.op === "toggle") {

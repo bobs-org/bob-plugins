@@ -1,14 +1,14 @@
 // --- Task requirement writers twin (RW) --------------------------------------
-// Twin of bob-cli `src/native/task_block_layout/writers.rs`
+// Twin of bob-cli `src/native/task_block_layout/{writers,sase}.rs`
 // (`docs/task-requirements.md` §2, §3, §5): drop, restore, the Ctrl+]
-// note/req toggle, and first-requirement insertion. Rust is the authority;
+// note/req toggle, first-requirement insertion and SASE blocks. Rust is the authority;
 // the shared RW vectors (`writes.json`) are copied byte for byte from
 // bob-cli, and a behavior difference is a twin bug. Plugin-agnostic and
 // copied byte for byte; update bob-cli first, then this file, then its
 // copies. Reads the RQ twin and the RL twin (`task-block-layout-twin.js`,
 // `task-block-tidy-twin.js`).
 //
-// Each writer takes the whole note, a target `{lineIndex, preimage}` (the
+// Each req writer takes the whole note, a target `{lineIndex, preimage}` (the
 // 0-based line and the exact text it expects there, without its ending),
 // and the usual `{globalFilter, statusTypes}` options. It returns
 // `{ok: true, updated, …}` with the whole updated note, or
@@ -375,6 +375,7 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
           : kind.type === "wire" ? "Gmail wire"
           : kind.type === "nested-task" ? "nested task"
           : kind.type === "requirement" ? "requirement"
+          : kind.type === "sase-block" ? "SASE block"
           : "managed line";
         return taskReqWriteRefusal("not_a_note", `“${taskReqKeyText(node.text)}” would be a ${label} as a note — leaving it as a requirement`);
       }
@@ -653,4 +654,88 @@ function taskReqInsert(contents, target, blocks, options) {
     scooped,
     notesCreated,
   };
+}
+
+// --- Task-owned SASE blocks (sase.rs) --------------------------------------
+
+// taskLine is the zero-based owner line. Use all direct candidates, even
+// empty or malformed ones, so a refusal can never turn into a second recipe.
+function taskSaseBlockTarget(contents, taskLine, options) {
+  const doc = taskReqDocument(contents);
+  const resolved = taskReqOptions(options);
+  const task = taskReqScanIn(doc, resolved).find((row) => row.lineIndex === taskLine);
+  if (!task) return taskReqWriteRefusal("not_a_task", "This line is not a task");
+  const candidates = taskReqMarkdown(doc, resolved.globalFilter).saseByOwner.get(taskLine) || [];
+  const fence = candidates[0];
+  if (candidates.length > 1 || (fence && (fence.ambiguousIndent || fence.closeIndex === null))) {
+    return taskReqWriteRefusal("sase_invalid", "The SASE block is invalid — leaving it unchanged");
+  }
+  return { ok: true, doc, task, fence, resolved };
+}
+
+// Preserve the payload's own line endings. The last body line gets an
+// envelope ending, even when a trailing newline made that last line empty.
+function taskSaseBlockLines(indent, payload) {
+  const pieces = taskBlockPhysicalLines(payload);
+  if (!payload || payload.endsWith("\n")) pieces.push("");
+  let length = 3;
+  for (const piece of pieces) {
+    const closer = /^(`+)\p{White_Space}*$/u.exec(piece);
+    if (closer) length = Math.max(length, closer[1].length + 1);
+  }
+  const marker = indent + "`".repeat(length);
+  return [marker + "sase", ...pieces.map((piece) => indent + piece), marker];
+}
+
+function taskSaseBlockWrite({ doc, task, fence, resolved }, payload) {
+  const { contents, spans } = doc;
+  if (!fence && payload === "") return contents;
+  const slot = fence
+    ? { offset: spans[fence.openIndex].start, indent: taskBlockChildIndentIn(doc, task) }
+    : taskBlockInsertionSlotIn(doc, task, "sase-block", resolved);
+  const remaining = fence
+    ? contents.slice(0, slot.offset) + contents.slice(spans[fence.closeIndex].end)
+    : contents;
+  const lines = payload === "" ? [] : taskSaseBlockLines(slot.indent, payload);
+  return taskBlockRestoreFinalNewline(contents, taskBlockInsertLines(remaining, slot.offset, lines));
+}
+
+// Insert at Zone 3, replace in place, or clear with the empty string.
+function taskSaseBlockSet(contents, taskLine, payload, options) {
+  const target = taskSaseBlockTarget(contents, taskLine, options);
+  if (!target.ok) return target;
+  if (typeof payload !== "string") return taskReqWriteRefusal("sase_invalid", "Expected SASE block text");
+  return { ok: true, updated: taskSaseBlockWrite(target, payload) };
+}
+
+// Delegate's empty editing skeleton is distinct from setting an empty
+// payload. Insert `insert` at `offset`, then place the caret at `caret`
+// (absolute UTF-16 offsets). Focus an existing fence via taskSaseFences.
+function taskSaseBlockSlot(contents, taskLine, options) {
+  const target = taskSaseBlockTarget(contents, taskLine, options);
+  if (!target.ok) return target;
+  const { doc, task, fence, resolved } = target;
+  if (fence) return taskReqWriteRefusal("sase_exists", "This task already has a SASE block");
+  const slot = taskBlockInsertionSlotIn(doc, task, "sase-block", resolved);
+  const ending = taskBlockDocumentLineEnding(doc.contents);
+  const leading = slot.offset && doc.contents[slot.offset - 1] !== "\n" ? ending : "";
+  const [open, body, close] = taskSaseBlockLines(slot.indent, "");
+  const before = leading + open + ending + body;
+  const insert = before + ending + close + (leading ? "" : ending);
+  return { ok: true, ...slot, insert, caret: slot.offset + before.length };
+}
+
+// Strip up to the visual content column, keeping interior endings and
+// discarding only the ending just before the closer.
+function taskSaseBlockNormalize(contents, taskLine, options) {
+  const target = taskSaseBlockTarget(contents, taskLine, options);
+  if (!target.ok || !target.fence) return contents;
+  const { doc, fence } = target;
+  let payload = "";
+  for (let i = fence.openIndex + 1; i < fence.closeIndex; i += 1) {
+    const { start, end, text } = doc.spans[i];
+    const { offset } = taskFenceIndent(text, fence.contentColumn);
+    payload += i + 1 === fence.closeIndex ? text.slice(offset) : contents.slice(start + offset, end);
+  }
+  return taskSaseBlockWrite(target, payload);
 }

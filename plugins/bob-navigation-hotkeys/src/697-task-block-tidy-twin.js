@@ -5,7 +5,7 @@
 // a mixed LF/CRLF note keeps the endings of every line it does not touch and
 // a note without a final newline keeps that state. Plugin-agnostic and copied
 // byte for byte; update bob-cli first, then this file, then its copies.
-// Reads the RQ twin and `task-block-layout-twin.js`.
+// Reads the RQ and layout twins and uses the RW twin's SASE writer.
 
 // --- Line-preserving edits (`edit.rs`) --------------------------------------
 
@@ -115,7 +115,10 @@ function taskBlockReorder(contents, task, options) {
   let out = physical.slice(0, block.children[0].lineIndex).join("");
   for (const index of order) {
     const child = block.children[index];
-    for (const line of physical.slice(child.lineIndex, child.endIndex + 1)) out += taskBlockWithEnding(line, ending);
+    // Even for a fence with an exact end, carry all separators and
+    // unclassified text up to the next sibling through the reorder.
+    const stop = block.children[index + 1]?.lineIndex ?? block.lastLineIndex + 1;
+    for (const line of physical.slice(child.lineIndex, stop)) out += taskBlockWithEnding(line, ending);
   }
   out += physical.slice(block.lastLineIndex + 1).join("");
   return { updated: out, moves };
@@ -184,7 +187,8 @@ function taskBlockScoopLooseNotes(contents, taskLine, options) {
 
 // `tidy::plan_tidy`: the canonical order for one open task block, moving
 // whole subtrees into their zones and, for a req owner, filing loose notes
-// into `NOTES`. Returns `{updated, moves, notesFiled, notesCreated}`, or
+// into `NOTES`, then normalizing a well-formed SASE fence. Returns
+// `{updated, moves, notesFiled, notesCreated}`, or
 // null when the block is canonical or the task is not open (history is
 // never rewritten). Apply one task at a time and rescan.
 function taskBlockPlanTidy(contents, task, options) {
@@ -210,6 +214,9 @@ function taskBlockPlanTidy(contents, task, options) {
   if (reordered) {
     updated = reordered.updated;
     moves = reordered.moves;
+  }
+  if (block.children.some((child) => child.zone === "sase-block")) {
+    updated = taskSaseBlockNormalize(updated, task.lineIndex, resolved);
   }
   updated = taskBlockRestoreFinalNewline(original, updated);
   return updated !== original ? { updated, moves, notesFiled, notesCreated } : null;

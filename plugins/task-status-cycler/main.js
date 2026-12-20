@@ -43245,8 +43245,8 @@ function taskReqGlyph(state) {
 // Plugin-agnostic and copied byte for byte; update bob-cli first, then this
 // file, then its copies. Reads the RQ twin (`task-reqs-lines-twin.js`).
 //
-// A task's direct children sit in six zones, in order: Cancel Log, managed
-// links, reqs (each with its whole subtree), authored (loose notes and nested
+// A task's direct children sit in seven zones, in order: Cancel Log, managed
+// links, SASE block, reqs (each with its whole subtree), authored (loose notes and nested
 // `#task` subtasks), drawers (`NOTES` first on a req owner), and logs. Order
 // inside a zone is authored order and is never re-sorted. A task that owns
 // reqs keeps its notes in a `NOTES` drawer, created only when a note lands in
@@ -43262,10 +43262,11 @@ const TASK_BLOCK_NOTES_TITLE = "Notes";
 const TASK_BLOCK_NOTES_SECTION_TITLE = "Notes";
 // Drawer slots read the block with the default filter, as bob-cli does.
 const TASK_BLOCK_DEFAULT_FILTER = "#task";
-const TASK_BLOCK_ZONES = Object.freeze(["cancel-log", "managed-links", "reqs", "authored", "drawers", "logs"]);
+const TASK_BLOCK_ZONES = Object.freeze(["cancel-log", "managed-links", "sase-block", "reqs", "authored", "drawers", "logs"]);
 const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "cancel-log",
   "managed-link",
+  "sase-block",
   "req",
   "authored",
   "drawer",
@@ -43288,7 +43289,7 @@ function taskBlockCarriesTaskFilter(line, globalFilter) {
 // context). Kinds: `{type: "managed-link", link}`, `{type: "managed-log",
 // log}`, `{type: "wire"}`, `{type: "nested-task", open}`,
 // `{type: "requirement", mark}`, `{type: "drawer", title}`,
-// `{type: "authored"}`.
+// `{type: "sase-block"}`, `{type: "authored"}`.
 function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder) {
   const filter = typeof globalFilter === "string" ? globalFilter : TASK_REQ_GLOBAL_FILTER;
   const text = String(line == null ? "" : line);
@@ -43309,6 +43310,8 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
   const log = taskReqManagedLogKind(text);
   if (log !== null) return { type: "managed-log", log };
   if (taskReqIsGmailWireBullet(text, gmailFolder)) return { type: "wire" };
+  const marker = taskFenceMarker(text);
+  if (marker && taskReqTrim(marker.info).toLowerCase() === "sase") return { type: "sase-block" };
   if (nestedTaskOpen === true || nestedTaskOpen === false) {
     if (taskBlockCarriesTaskFilter(text, filter)) return { type: "nested-task", open: nestedTaskOpen };
   } else if (taskBlockCarriesTaskFilter(text, filter)) {
@@ -43336,23 +43339,36 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
 function taskBlockZoneOf(kind) {
   if (kind.type === "managed-log") return kind.log === "cancel" ? "cancel-log" : "logs";
   if (kind.type === "managed-link") return "managed-links";
+  if (kind.type === "sase-block") return "sase-block";
   if (kind.type === "requirement") return "reqs";
   if (kind.type === "drawer") return "drawers";
   return "authored";
 }
 
-// `task_children::classify_direct_children_by_filter`: every list-item
-// direct child in document order; a nested `#task` reports open.
+// Every direct list item and each owned SASE candidate, including bare,
+// empty and malformed fences. Only the opener contributes a child.
 function taskBlockDirectChildrenIn(doc, task, globalFilter, gmailFolder) {
   const children = [];
   if (task.lineIndex >= doc.texts.length) return children;
-  const fenced = taskReqDocListFenced(doc);
+  const { fenced, parents, saseByOwner } = taskReqMarkdown(doc, globalFilter);
+  const candidates = saseByOwner.get(task.lineIndex) || [];
+  let next = 0;
   for (let lineIndex = task.lineIndex + 1; lineIndex < doc.texts.length; lineIndex += 1) {
     if (doc.spans[lineIndex].end > task.blockEnd) break;
+    const fence = candidates[next];
+    if (fence && fence.openIndex === lineIndex) {
+      children.push({
+        lineIndex, kind: { type: "sase-block" },
+        endIndex: fence.endIndex - 1, unclosed: fence.closeIndex === null,
+      });
+      next += 1;
+      lineIndex = fence.endIndex - 1;
+      continue;
+    }
     if (fenced.has(lineIndex)
       || doc.blank[lineIndex]
       || doc.bodies[lineIndex] === null
-      || taskReqDocParent(doc, lineIndex) !== task.lineIndex) continue;
+      || parents[lineIndex] !== task.lineIndex) continue;
     children.push({ lineIndex, kind: taskBlockClassifyChild(doc.texts[lineIndex], true, globalFilter, gmailFolder) });
   }
   return children;
@@ -43370,8 +43386,8 @@ function taskBlockLastLineIn(doc, task) {
   return Math.max(last, task.lineIndex);
 }
 
-// `TaskBlock::read`: the task's direct children with their extents (up to
-// the next sibling, so trailing blank lines travel with their child).
+// A SASE child ends at its exact fence boundary. Other children extend
+// through the line before their next sibling, including trailing blanks.
 function taskBlockReadIn(doc, task, globalFilter, gmailFolder) {
   const lastLineIndex = taskBlockLastLineIn(doc, task);
   const classified = taskBlockDirectChildrenIn(doc, task, globalFilter, gmailFolder);
@@ -43379,9 +43395,8 @@ function taskBlockReadIn(doc, task, globalFilter, gmailFolder) {
     taskLineIndex: task.lineIndex,
     lastLineIndex,
     children: classified.map((child, index) => ({
-      lineIndex: child.lineIndex,
-      endIndex: index + 1 < classified.length ? classified[index + 1].lineIndex - 1 : lastLineIndex,
-      kind: child.kind,
+      ...child,
+      endIndex: child.endIndex ?? (index + 1 < classified.length ? classified[index + 1].lineIndex - 1 : lastLineIndex),
       zone: taskBlockZoneOf(child.kind),
     })),
   };
@@ -43460,7 +43475,7 @@ function taskBlockChildIndentIn(doc, task) {
 
 function taskBlockSlotLine(doc, block, kind) {
   const children = block.children;
-  const after = (child) => taskBlockContentEnd(doc, child) + 1;
+  const after = (child) => (child.zone === "sase-block" ? child.endIndex : taskBlockContentEnd(doc, child)) + 1;
   const lastIn = (accept) => {
     for (let index = children.length - 1; index >= 0; index -= 1) {
       if (accept(taskBlockZoneRank(children[index].zone))) return children[index];
@@ -43474,15 +43489,20 @@ function taskBlockSlotLine(doc, block, kind) {
     if (last) return after(last);
     return children.length ? children[0].lineIndex : block.lastLineIndex + 1;
   };
+  const saseEnd = () => {
+    const last = lastIn((rank) => rank === taskBlockZoneRank("sase-block"));
+    return last ? after(last) : managedEnd();
+  };
   const tail = () => {
     const log = firstIn("logs");
     return log ? log.lineIndex : block.lastLineIndex + 1;
   };
   if (kind === "cancel-log") return block.taskLineIndex + 1;
   if (kind === "managed-link") return managedEnd();
+  if (kind === "sase-block") return saseEnd();
   if (kind === "req") {
     const last = lastIn((rank) => rank === taskBlockZoneRank("reqs"));
-    return last ? after(last) : managedEnd();
+    return last ? after(last) : saseEnd();
   }
   if (kind === "authored") {
     const authoredRank = taskBlockZoneRank("authored");
@@ -43525,23 +43545,6 @@ function taskBlockDrawerHeaderOffset(contents, task, notesFirst) {
 
 // --- Drawers (`capture_drawers`) -------------------------------------------
 
-function taskBlockLineStart(doc, lineIndex) {
-  return lineIndex === 0 ? 0 : doc.spans[lineIndex - 1].end;
-}
-
-function taskBlockDirectChildListIndexes(doc, parentIndex, blockEnd) {
-  const parentIndent = doc.indents[parentIndex];
-  const indexes = [];
-  for (let lineIndex = parentIndex + 1; lineIndex < doc.texts.length; lineIndex += 1) {
-    if (doc.spans[lineIndex].end > blockEnd) break;
-    if (doc.indents[lineIndex] <= parentIndent
-      || doc.bodies[lineIndex] === null
-      || taskReqDocParent(doc, lineIndex) !== parentIndex) continue;
-    indexes.push(lineIndex);
-  }
-  return indexes;
-}
-
 // `capture_drawers::has_task_checkbox`.
 function taskBlockHasTaskCheckbox(body) {
   if (!body.startsWith("[")) return false;
@@ -43562,13 +43565,23 @@ function taskBlockRawFenced(doc) {
 // task, as `{title, key, line (1-based), lineIndex, indentation, blockEnd,
 // entryCount}`.
 function taskBlockDrawersIn(doc, task) {
-  const children = drawer_direct_child_indexes(doc.contents, task);
+  const index = drawer_index(drawer_line_spans(doc.contents));
+  const children = drawer_direct_child_indexes(doc.contents, task, index);
+  const { fenced, parents } = index.markdown;
   const drawers = [];
-  children.forEach((lineIndex, index) => {
+  children.forEach((lineIndex, position) => {
     const text = doc.texts[lineIndex];
-    const header = recognize_drawer_header(doc.contents, task, lineIndex);
+    const header = recognize_drawer_header(doc.contents, task, lineIndex, index);
     if (!header || taskReqManagedLogKind(text) !== null) return;
-    const blockEnd = index + 1 < children.length ? taskBlockLineStart(doc, children[index + 1]) : task.blockEnd;
+    // A sibling fence bounds the drawer even though it is not a list row.
+    const next = children[position + 1] ?? doc.spans.length;
+    let blockEnd = next < doc.spans.length ? doc.spans[next].start : task.blockEnd;
+    for (let i = lineIndex + 1; i < next && doc.spans[i].end <= blockEnd; i += 1) {
+      if (parents[i] === task.lineIndex && fenced.has(i)) {
+        blockEnd = doc.spans[i].start;
+        break;
+      }
+    }
     drawers.push({
       title: header.title,
       key: header.key,
@@ -43577,7 +43590,7 @@ function taskBlockDrawersIn(doc, task) {
       lineIndex,
       indentation: taskReqLeadingWhitespace(text),
       blockEnd,
-      entryCount: taskBlockDirectChildListIndexes(doc, lineIndex, blockEnd).length,
+      entryCount: drawer_direct_child_indexes(doc.contents, { lineIndex, blockEnd }, index).length,
     });
   });
   return drawers;
@@ -43788,18 +43801,18 @@ function taskBlockCompareKeys(left, right) {
 }
 
 // Child positions in canonical order: a stable sort, so authored order
-// survives inside each zone. Gmail wires keep their existing direct-child
-// slot and do not participate in zone order.
+// survives inside each zone. Gmail wires and unclosed SASE fences stay put.
 function taskBlockDesiredOrder(block) {
+  const pinned = (child) => child.kind.type === "wire" || child.unclosed;
   const movable = block.children
     .map((_, index) => index)
-    .filter((index) => block.children[index].kind.type !== "wire")
+    .filter((index) => !pinned(block.children[index]))
     .sort((left, right) => taskBlockCompareKeys(
       taskBlockSortKey(block.children[left]),
       taskBlockSortKey(block.children[right]),
     ));
   let next = 0;
-  return block.children.map((child, index) => (child.kind.type === "wire" ? index : movable[next++]));
+  return block.children.map((child, index) => (pinned(child) ? index : movable[next++]));
 }
 
 // `task_block_layout::layout_violations`: `{lineIndex, kind, zone}` with
@@ -43843,7 +43856,7 @@ function taskBlockFindTask(contents, lineIndex, options) {
 // a mixed LF/CRLF note keeps the endings of every line it does not touch and
 // a note without a final newline keeps that state. Plugin-agnostic and copied
 // byte for byte; update bob-cli first, then this file, then its copies.
-// Reads the RQ twin and `task-block-layout-twin.js`.
+// Reads the RQ and layout twins and uses the RW twin's SASE writer.
 
 // --- Line-preserving edits (`edit.rs`) --------------------------------------
 
@@ -43953,7 +43966,10 @@ function taskBlockReorder(contents, task, options) {
   let out = physical.slice(0, block.children[0].lineIndex).join("");
   for (const index of order) {
     const child = block.children[index];
-    for (const line of physical.slice(child.lineIndex, child.endIndex + 1)) out += taskBlockWithEnding(line, ending);
+    // Even for a fence with an exact end, carry all separators and
+    // unclassified text up to the next sibling through the reorder.
+    const stop = block.children[index + 1]?.lineIndex ?? block.lastLineIndex + 1;
+    for (const line of physical.slice(child.lineIndex, stop)) out += taskBlockWithEnding(line, ending);
   }
   out += physical.slice(block.lastLineIndex + 1).join("");
   return { updated: out, moves };
@@ -44022,7 +44038,8 @@ function taskBlockScoopLooseNotes(contents, taskLine, options) {
 
 // `tidy::plan_tidy`: the canonical order for one open task block, moving
 // whole subtrees into their zones and, for a req owner, filing loose notes
-// into `NOTES`. Returns `{updated, moves, notesFiled, notesCreated}`, or
+// into `NOTES`, then normalizing a well-formed SASE fence. Returns
+// `{updated, moves, notesFiled, notesCreated}`, or
 // null when the block is canonical or the task is not open (history is
 // never rewritten). Apply one task at a time and rescan.
 function taskBlockPlanTidy(contents, task, options) {
@@ -44049,21 +44066,24 @@ function taskBlockPlanTidy(contents, task, options) {
     updated = reordered.updated;
     moves = reordered.moves;
   }
+  if (block.children.some((child) => child.zone === "sase-block")) {
+    updated = taskSaseBlockNormalize(updated, task.lineIndex, resolved);
+  }
   updated = taskBlockRestoreFinalNewline(original, updated);
   return updated !== original ? { updated, moves, notesFiled, notesCreated } : null;
 }
 // ---- src/198-task-reqs-writers-twin.js ----
 // --- Task requirement writers twin (RW) --------------------------------------
-// Twin of bob-cli `src/native/task_block_layout/writers.rs`
+// Twin of bob-cli `src/native/task_block_layout/{writers,sase}.rs`
 // (`docs/task-requirements.md` §2, §3, §5): drop, restore, the Ctrl+]
-// note/req toggle, and first-requirement insertion. Rust is the authority;
+// note/req toggle, first-requirement insertion and SASE blocks. Rust is the authority;
 // the shared RW vectors (`writes.json`) are copied byte for byte from
 // bob-cli, and a behavior difference is a twin bug. Plugin-agnostic and
 // copied byte for byte; update bob-cli first, then this file, then its
 // copies. Reads the RQ twin and the RL twin (`task-block-layout-twin.js`,
 // `task-block-tidy-twin.js`).
 //
-// Each writer takes the whole note, a target `{lineIndex, preimage}` (the
+// Each req writer takes the whole note, a target `{lineIndex, preimage}` (the
 // 0-based line and the exact text it expects there, without its ending),
 // and the usual `{globalFilter, statusTypes}` options. It returns
 // `{ok: true, updated, …}` with the whole updated note, or
@@ -44430,6 +44450,7 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
           : kind.type === "wire" ? "Gmail wire"
           : kind.type === "nested-task" ? "nested task"
           : kind.type === "requirement" ? "requirement"
+          : kind.type === "sase-block" ? "SASE block"
           : "managed line";
         return taskReqWriteRefusal("not_a_note", `“${taskReqKeyText(node.text)}” would be a ${label} as a note — leaving it as a requirement`);
       }
@@ -44708,6 +44729,90 @@ function taskReqInsert(contents, target, blocks, options) {
     scooped,
     notesCreated,
   };
+}
+
+// --- Task-owned SASE blocks (sase.rs) --------------------------------------
+
+// taskLine is the zero-based owner line. Use all direct candidates, even
+// empty or malformed ones, so a refusal can never turn into a second recipe.
+function taskSaseBlockTarget(contents, taskLine, options) {
+  const doc = taskReqDocument(contents);
+  const resolved = taskReqOptions(options);
+  const task = taskReqScanIn(doc, resolved).find((row) => row.lineIndex === taskLine);
+  if (!task) return taskReqWriteRefusal("not_a_task", "This line is not a task");
+  const candidates = taskReqMarkdown(doc, resolved.globalFilter).saseByOwner.get(taskLine) || [];
+  const fence = candidates[0];
+  if (candidates.length > 1 || (fence && (fence.ambiguousIndent || fence.closeIndex === null))) {
+    return taskReqWriteRefusal("sase_invalid", "The SASE block is invalid — leaving it unchanged");
+  }
+  return { ok: true, doc, task, fence, resolved };
+}
+
+// Preserve the payload's own line endings. The last body line gets an
+// envelope ending, even when a trailing newline made that last line empty.
+function taskSaseBlockLines(indent, payload) {
+  const pieces = taskBlockPhysicalLines(payload);
+  if (!payload || payload.endsWith("\n")) pieces.push("");
+  let length = 3;
+  for (const piece of pieces) {
+    const closer = /^(`+)\p{White_Space}*$/u.exec(piece);
+    if (closer) length = Math.max(length, closer[1].length + 1);
+  }
+  const marker = indent + "`".repeat(length);
+  return [marker + "sase", ...pieces.map((piece) => indent + piece), marker];
+}
+
+function taskSaseBlockWrite({ doc, task, fence, resolved }, payload) {
+  const { contents, spans } = doc;
+  if (!fence && payload === "") return contents;
+  const slot = fence
+    ? { offset: spans[fence.openIndex].start, indent: taskBlockChildIndentIn(doc, task) }
+    : taskBlockInsertionSlotIn(doc, task, "sase-block", resolved);
+  const remaining = fence
+    ? contents.slice(0, slot.offset) + contents.slice(spans[fence.closeIndex].end)
+    : contents;
+  const lines = payload === "" ? [] : taskSaseBlockLines(slot.indent, payload);
+  return taskBlockRestoreFinalNewline(contents, taskBlockInsertLines(remaining, slot.offset, lines));
+}
+
+// Insert at Zone 3, replace in place, or clear with the empty string.
+function taskSaseBlockSet(contents, taskLine, payload, options) {
+  const target = taskSaseBlockTarget(contents, taskLine, options);
+  if (!target.ok) return target;
+  if (typeof payload !== "string") return taskReqWriteRefusal("sase_invalid", "Expected SASE block text");
+  return { ok: true, updated: taskSaseBlockWrite(target, payload) };
+}
+
+// Delegate's empty editing skeleton is distinct from setting an empty
+// payload. Insert `insert` at `offset`, then place the caret at `caret`
+// (absolute UTF-16 offsets). Focus an existing fence via taskSaseFences.
+function taskSaseBlockSlot(contents, taskLine, options) {
+  const target = taskSaseBlockTarget(contents, taskLine, options);
+  if (!target.ok) return target;
+  const { doc, task, fence, resolved } = target;
+  if (fence) return taskReqWriteRefusal("sase_exists", "This task already has a SASE block");
+  const slot = taskBlockInsertionSlotIn(doc, task, "sase-block", resolved);
+  const ending = taskBlockDocumentLineEnding(doc.contents);
+  const leading = slot.offset && doc.contents[slot.offset - 1] !== "\n" ? ending : "";
+  const [open, body, close] = taskSaseBlockLines(slot.indent, "");
+  const before = leading + open + ending + body;
+  const insert = before + ending + close + (leading ? "" : ending);
+  return { ok: true, ...slot, insert, caret: slot.offset + before.length };
+}
+
+// Strip up to the visual content column, keeping interior endings and
+// discarding only the ending just before the closer.
+function taskSaseBlockNormalize(contents, taskLine, options) {
+  const target = taskSaseBlockTarget(contents, taskLine, options);
+  if (!target.ok || !target.fence) return contents;
+  const { doc, fence } = target;
+  let payload = "";
+  for (let i = fence.openIndex + 1; i < fence.closeIndex; i += 1) {
+    const { start, end, text } = doc.spans[i];
+    const { offset } = taskFenceIndent(text, fence.contentColumn);
+    payload += i + 1 === fence.closeIndex ? text.slice(offset) : contents.slice(start + offset, end);
+  }
+  return taskSaseBlockWrite(target, payload);
 }
 // ---- src/198a-req-close-twin.js ----
 // --- Requirement close-card twin (RV rows): snapshots, groups, and copy ------
@@ -51585,6 +51690,8 @@ Object.assign(module.exports.helpers, {
   taskReqRestore,
   taskReqToggle,
   taskReqInsert,
+  taskSaseBlockSet,
+  taskSaseBlockSlot,
   REQ_CLOSE_COPY,
   reqCloseQuoted,
   reqCloseGroupTitle,

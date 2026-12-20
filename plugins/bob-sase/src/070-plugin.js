@@ -16,6 +16,7 @@ class BobSaseSettings extends PluginSettingTab {
     new Setting(containerEl)
       .setName("SASE executable")
       .setDesc("Absolute path to sase. Leave blank for automatic detection.")
+      // bob-text: literal SASE executable path
       .addText(input => {
         input.setPlaceholder("~/.local/bin/sase").setValue(plugin.settings.sasePath);
         input.inputEl.addEventListener("change", () => plugin.configure({ sasePath: input.getValue().trim() }));

@@ -1,0 +1,107 @@
+// The URI identifies a physical opener in a vault-relative note. Share one
+// entry across split panes. A move or route change closes the old URI first.
+class SaseDocuments {
+  constructor(runtime, options = {}) {
+    this.runtime = runtime;
+    this.client = new SaseClient(runtime, options);
+    this.notes = new Map();
+    this.queued = new Set();
+    this.running = 0;
+    this.previewDelay = options.previewDelay ?? 350;
+  }
+
+  update(path, fences, refresh = false) {
+    const old = this.notes.get(path) || new Map();
+    const next = new Map();
+    for (const fence of fences) {
+      const previous = old.get(fence.openIndex);
+      if (previous && previous.fence.ownerIndex === fence.ownerIndex && previous.fence.owner === fence.owner) {
+        old.delete(fence.openIndex);
+        next.set(fence.openIndex, previous);
+      }
+    }
+    for (const entry of old.values()) {
+      this.cancelPreview(entry);
+      this.client.close(entry.uri);
+    }
+    if (fences.length) this.notes.set(path, next);
+    else this.notes.delete(path);
+
+    for (const fence of fences) {
+      let entry = next.get(fence.openIndex);
+      if (!entry) {
+        entry = { path, uri: saseUri(path, fence.openIndex), project: null };
+        next.set(fence.openIndex, entry);
+      }
+      const changed = entry.fence?.text !== fence.text;
+      entry.fence = fence;
+      this.client.sync(entry.uri, fence.text);
+      if (changed || refresh) this.schedulePreview(entry);
+    }
+  }
+
+  cancelPreview(entry) {
+    clearTimeout(entry.timer);
+    this.queued.delete(entry);
+    entry.controller?.abort();
+  }
+
+  schedulePreview(entry) {
+    this.cancelPreview(entry);
+    entry.timer = setTimeout(() => {
+      this.queued.add(entry);
+      this.drain();
+    }, this.previewDelay);
+  }
+
+  // Bound subprocess concurrency on notes with many tasks. Cache the whole
+  // result (including digest and visibility) for the card as long as it lives.
+  drain() {
+    while (this.running < 2 && this.queued.size) {
+      const entry = this.queued.values().next().value;
+      this.queued.delete(entry);
+      this.running++;
+      this.resolve(entry).finally(() => {
+        this.running--;
+        this.drain();
+      });
+    }
+  }
+
+  async resolve(entry) {
+    const controller = new AbortController();
+    entry.controller = controller;
+    let preview;
+    try {
+      preview = await this.runtime.preview(entry.path, entry.fence.ownerIndex, controller.signal);
+    } catch {
+      preview = null;
+    }
+    if (controller.signal.aborted) return;
+    entry.controller = null;
+    entry.preview = preview;
+    const project = saseProject(preview);
+    if (project === entry.project) return;
+    this.client.close(entry.uri);
+    entry.project = project;
+    entry.uri = saseUri(entry.path, entry.fence.openIndex, project);
+    this.client.sync(entry.uri, entry.fence.text);
+  }
+
+  effectiveProject(path, line) {
+    const entries = this.notes.get(path);
+    if (!entries) return null;
+    for (const { fence, project } of entries.values()) {
+      if (line === fence.ownerIndex || (line >= fence.openIndex && line <= fence.closeIndex)) return project;
+    }
+    return null;
+  }
+
+  shutdown() {
+    for (const entries of this.notes.values()) {
+      for (const entry of entries.values()) this.cancelPreview(entry);
+    }
+    this.notes.clear();
+    return this.client.shutdown();
+  }
+}

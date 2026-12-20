@@ -22,6 +22,8 @@
   path: window-keys.md
 - title: Bob Project Tasks
   path: bob-project-tasks.md
+- title: Bob SASE
+  path: bob-sase.md
 - title: Bob Snippets
   path: bob-snippets.md
 - title: Bob Vim Surround

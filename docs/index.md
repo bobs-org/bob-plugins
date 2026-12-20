@@ -28,6 +28,7 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 | [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.118.0 | 1.8.7 | No |
 | [Bob Project Tasks](bob-project-tasks.md) | 1.2.2 | 1.8.7 | No |
 | [Bob Prose](bob-articles.md) | 0.6.6 | 1.8.7 | No |
+| [Bob SASE](bob-sase.md) | 0.1.0 | 1.8.7 | No |
 | [Bob Snippets](bob-snippets.md) | 0.1.0 | 1.8.7 | Yes |
 | [Bob Vim Surround](bob-vim-surround.md) | 1.5.2 | 1.8.7 | No |
 | [Bob Vim Yank Flash](bob-vim-yank-flash.md) | 0.1.1 | 1.8.7 | No |

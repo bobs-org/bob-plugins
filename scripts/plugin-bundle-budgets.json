@@ -48,6 +48,11 @@
       "ceiling": 11592,
       "sha": "a297ed48d80d4d83"
     },
+    "bob-sase": {
+      "bytes": 29979,
+      "ceiling": 31478,
+      "sha": "13362faa8cee8017"
+    },
     "bob-snippets": {
       "bytes": 173582,
       "ceiling": 182262,

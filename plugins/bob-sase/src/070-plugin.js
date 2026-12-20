@@ -1,0 +1,151 @@
+class BobSaseSettings extends PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display() {
+    const { containerEl, plugin } = this;
+    containerEl.empty();
+    containerEl.addClass("bob-sase-settings");
+    new Setting(containerEl)
+      .setName("Enable language server")
+      .setDesc("Connect to SASE when an open note has a task-owned SASE block. Desktop only.")
+      .addToggle(toggle => toggle.setValue(plugin.settings.enabled)
+        .onChange(enabled => plugin.configure({ enabled })));
+    new Setting(containerEl)
+      .setName("SASE executable")
+      .setDesc("Absolute path to sase. Leave blank for automatic detection.")
+      .addText(input => {
+        input.setPlaceholder("~/.local/bin/sase").setValue(plugin.settings.sasePath);
+        input.inputEl.addEventListener("change", () => plugin.configure({ sasePath: input.getValue().trim() }));
+      });
+  }
+}
+
+class BobSasePlugin extends Plugin {
+  async onload() {
+    const data = await this.loadData();
+    this.settings = {
+      enabled: data?.enabled !== false,
+      sasePath: typeof data?.sasePath === "string" ? data.sasePath : "",
+    };
+    this.snapshots = new WeakMap();
+    this.pending = new Map();
+    this.api = Object.freeze({
+      version: 1,
+      fenceAt: (view, pos) => this.fenceAt(view, pos),
+      effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
+      isCompletionOpen: view => this.completionView != null && this.completionView === view,
+    });
+    this.addSettingTab(new BobSaseSettings(this.app, this));
+    const { workspace, vault } = this.app;
+    workspace.onLayoutReady(() => this.refresh());
+    for (const event of ["layout-change", "file-open", "active-leaf-change"]) {
+      this.registerEvent(workspace.on(event, () => this.refresh()));
+    }
+    this.registerEvent(workspace.on("editor-change", (editor, info) => {
+      if (info?.file) this.schedule(info.file.path, editor);
+    }));
+    this.registerEvent(vault.on("rename", () => this.refresh()));
+    this.registerEvent(vault.on("modify", file => {
+      if (this.documents?.notes.has(file.path)) this.schedule(file.path, null, true);
+    }));
+  }
+
+  async configure(patch) {
+    Object.assign(this.settings, patch);
+    this.cancelScans();
+    this.documents?.shutdown();
+    this.documents = undefined;
+    this.refresh();
+    await this.saveData(this.settings);
+  }
+
+  // Cache by immutable Text, so Tab sees this exact transaction even before
+  // the debounced server update. Selection changes need no workspace scans.
+  fences(doc) {
+    if (typeof doc === "string") return saseFences(doc);
+    if (!this.snapshots.has(doc)) this.snapshots.set(doc, saseFences(doc));
+    return this.snapshots.get(doc);
+  }
+
+  fenceAt(view, pos) {
+    const doc = view?.state?.doc ?? view?.editor?.cm?.state?.doc ?? view?.cm?.state?.doc;
+    if (!doc) return null;
+    return this.fences(doc).find(fence =>
+      pos >= fence.from && pos <= fence.to && sasePosition(fence, pos) !== null) ?? null;
+  }
+
+  views(preferredEditor) {
+    const views = new Map();
+    for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
+      if (!view?.file) continue;
+      const path = view.file.path;
+      if (preferredEditor && views.get(path)?.editor === preferredEditor) continue;
+      if (!views.has(path) || view.getMode?.() !== "preview") views.set(path, view);
+    }
+    return views;
+  }
+
+  schedule(path, editor, refresh = false) {
+    if (this.unloaded || !this.settings.enabled || Platform?.isMobile) return;
+    const last = this.pending.get(path);
+    clearTimeout(last?.timer);
+    const job = { editor: editor || last?.editor, refresh: refresh || last?.refresh };
+    job.timer = setTimeout(() => {
+      this.pending.delete(path);
+      // A pane may have switched notes during the debounce. Read only an
+      // editor that still belongs to this path, never the saved event object.
+      const view = this.views(job.editor).get(path);
+      if (view) this.scan(path, view, job.refresh);
+      else this.documents?.update(path, []);
+    }, 80);
+    this.pending.set(path, job);
+  }
+
+  refresh() {
+    if (this.unloaded || !this.settings.enabled || Platform?.isMobile) return;
+    clearTimeout(this.layoutTimer);
+    this.layoutTimer = setTimeout(() => {
+      const views = this.views();
+      for (const path of this.documents?.notes.keys() ?? []) {
+        if (!views.has(path)) this.documents.update(path, []);
+      }
+      for (const [path, view] of views) {
+        if (!this.pending.has(path)) this.scan(path, view);
+      }
+    }, 0);
+  }
+
+  scan(path, view, refresh) {
+    const source = view.getMode?.() === "preview" ? null : view.editor;
+    const doc = source?.cm?.state?.doc ?? source?.getValue?.() ?? view.getViewData?.() ?? "";
+    const fences = this.fences(doc);
+    if (fences.length && this.documents === undefined) {
+      const runtime = saseRuntime(this.settings, this.app.vault.adapter.getBasePath?.());
+      this.documents = runtime ? new SaseDocuments(runtime, {
+        giveUp: () => new Notice("Bob SASE stopped after repeated language server failures. Toggle it in settings to retry."),
+      }) : null;
+    }
+    this.documents?.update(path, fences, refresh);
+  }
+
+  cancelScans() {
+    clearTimeout(this.layoutTimer);
+    for (const job of this.pending.values()) clearTimeout(job.timer);
+    this.pending.clear();
+  }
+
+  onunload() {
+    this.unloaded = true;
+    this.cancelScans();
+    this.documents?.shutdown();
+  }
+}
+
+module.exports = BobSasePlugin;
+module.exports.helpers = {
+  resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
+  saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
+};

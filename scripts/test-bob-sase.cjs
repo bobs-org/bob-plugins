@@ -102,7 +102,7 @@ test("fake server negotiates, publishes, cancels superseded and timed-out reques
   client.sync(uri, "🙂#plan");
   await until(() => events.length);
   assert.equal(events[0][0], "textDocument/publishDiagnostics");
-  assert.deepEqual(client.triggerCharacters, ["#", "%"]);
+  assert.deepEqual(client.triggerCharacters, ["#", "%", "("]);
   assert.deepEqual(client.legend.tokenTypes.slice(0, 3), ["function", "macro", "saseProjectTag"]);
   assert.equal(client.projectTagPalette.length, 18);
   const obsolete = assert.rejects(client.request("test/hang", {}, { key: "hover" }), /superseded/);
@@ -212,7 +212,7 @@ async function loadPlugin(t, { mobile = false, missing = false } = {}) {
       vault: { on, adapter: { getBasePath: () => __dirname } },
     },
     registerEditorExtension(extension) { this.extension = [editorInfoField, extension]; },
-    addCommand(command) { this.command = command; },
+    commands: {}, addCommand(command) { this.commands[command.id] = command; },
     registerEvent() {}, addSettingTab() {}, saveData() {},
     async loadData() { return { sasePath: fake }; },
   });
@@ -294,7 +294,7 @@ test("pending scans cannot leak another pane's text or start after disabling the
   assert.deepEqual(loads, []);
 });
 
-test("real sase lsp initializes and returns semantic tokens for a synthetic task", async t => {
+test("real sase lsp returns tokens, resolves a macro and collapses its optional spacer", async t => {
   if (process.env.BOB_SASE_INTEGRATION !== "1") return t.skip("Set BOB_SASE_INTEGRATION=1 to exercise sase lsp");
   const runtime = saseRuntime({ enabled: true }, __dirname);
   if (!runtime) return t.skip("sase executable not found on this host");
@@ -310,6 +310,30 @@ test("real sase lsp initializes and returns semantic tokens for a synthetic task
   const document = client.documents.get(realUri);
   await until(() => document.tokens && document.diagnostics, 10000);
   assert.ok(document.tokens.some(token => token.style === "macro" && token.from === 1 && token.to === 5));
+
+  const textDocument = { uri };
+  client.sync(uri, "#");
+  const result = await client.request("textDocument/completion", {
+    textDocument, position: { line: 0, character: 1 }, context: { triggerKind: 2, triggerCharacter: "#" },
+  });
+  const item = (result.items || result).find(row => row.command?.command === "sase.macroLsp.acceptCompletion");
+  if (!item) return t.diagnostic("This host has no optional-argument macro to exercise spacer collapse");
+  assert.ok(client.resolveCompletion && client.formatOnParen);
+  const resolved = await client.request("completionItem/resolve", item);
+  const text = resolved.textEdit.newText;
+  assert.ok(text.endsWith(" "));
+  client.sync(uri, text);
+  const { command, arguments: args } = resolved.command;
+  await client.request("workspace/executeCommand", { command, arguments: args });
+  client.sync(uri, text + "()");
+  const edits = await client.request("textDocument/onTypeFormatting", {
+    textDocument, position: { line: 0, character: text.length + 1 },
+    ch: "(", options: { tabSize: 4, insertSpaces: false },
+  });
+  const doc = recipe(text + "()");
+  const mapped = Plugin.helpers.saseEdits(saseFences(doc)[0], edits);
+  const state = EditorState.create({ doc }).update({ changes: mapped.changes }).state;
+  assert.equal(state.doc.toString(), recipe(text.trimEnd() + "()"));
 });
 
 function marks(state, plugin) {
@@ -368,7 +392,9 @@ test("mobile, unavailable host and startup marks are lexical and confined to eli
     assert.deepEqual(marks(state, instance).map(m => m.text), ["+demo", "#plan", "%m", "{{", "bob.bead_id", "}}"]);
     const moved = state.update({ selection: { anchor: 2 } }).state;
     assert.equal(moved.field(instance.editor.highlights), state.field(instance.editor.highlights));
-    assert.equal(instance.command.editorCheckCallback(true, { cm: { state: moved } }), false);
+    for (const command of Object.values(instance.commands)) {
+      assert.equal(command.editorCheckCallback(true, { cm: { state: moved } }), false);
+    }
   }
 });
 
@@ -458,4 +484,109 @@ test("late token replies cannot replace a newer version or a reopened document a
   replies[3](3);
   await Promise.resolve();
   assert.equal(client.documents.get(uri).tokens[0].to, 4);
+});
+
+test("snippet defaults, escaped punctuation, numeric order and the final stop use indented UTF-16 offsets", () => {
+  const { saseSnippet } = Plugin.helpers;
+  const snippet = saseSnippet("🙂 $2\r\n${1:a\\}b} \\$3 \\x $0!", "\t");
+  assert.equal(snippet.text, "🙂 \n\ta}b $3 \\x !");
+  assert.deepEqual(snippet.stops, [
+    { number: 1, from: 5, to: 8 }, { number: 2, from: 3, to: 3 },
+    { number: 0, from: 15, to: 15 },
+  ]);
+  assert.deepEqual(saseSnippet("$1\n${2:🙂}", "    "), {
+    text: "\n    🙂",
+    stops: [{ number: 1, from: 0, to: 0 }, { number: 2, from: 5, to: 7 }, { number: 0, from: 7, to: 7 }],
+  });
+  assert.equal(saseSnippet("foo $1\n$0", "  ", false).text, "foo $1\n  $0");
+});
+
+test("completion and fix edits stay in one payload, restore indent, and reject stale or overlapping ranges", () => {
+  const { saseCompletionEdits, saseQuickFixes, saseEdits, saseIssuesAt } = Plugin.helpers;
+  const source = recipe("🙂 x\n\t#pl").replaceAll("\t", "    ");
+  const [fence] = saseFences(source);
+  const pos = (line, character) => ({ line, character });
+  const edit = (start, end, newText) => ({ range: { start, end }, newText });
+  const first = edit(pos(0, 3), pos(0, 4), "long");
+  const second = edit(pos(1, 0), pos(1, 3), "#plan\n${1:🙂}$0");
+  const mapped = saseCompletionEdits(fence, pos(1, 3), {
+    insertTextFormat: 2, textEdit: second, additionalTextEdits: [first],
+  });
+  const state = EditorState.create({ doc: source }).update({ changes: mapped.changes, selection: mapped.stops[0] }).state;
+  assert.equal(state.doc.toString(), source.replace("🙂 x", "🙂 long").replace("#pl", "#plan\n    🙂"));
+  assert.equal(state.sliceDoc(mapped.stops[0].anchor, mapped.stops[0].head), "🙂");
+  assert.equal(mapped.stops[1].anchor, state.doc.line(5).to);
+  assert.equal(saseEdits(fence, [first, first]), null);
+  assert.equal(saseEdits(fence, [first, edit(pos(0, 0), pos(2, 0), "oops")]), null);
+  assert.equal(saseEdits(fence, [edit(pos(1, 0), pos(0, 0), "")]), null);
+  assert.equal(saseCompletionEdits(fence, pos(1, 3), { label: "x", insertText: "literal$1" }).changes[0].insert, "literal$1");
+  const doc = { uri, version: 2 };
+  const action = { title: "Fix both", kind: "quickfix", edit: { changes: { [uri]: [first, second] } } };
+  const documentEdit = version => ({ ...action, edit: { documentChanges: [
+    { textDocument: { uri, version }, edits: [second] },
+  ] } });
+  const fixes = saseQuickFixes(fence, doc, [
+    { ...action, kind: "source" }, { ...action, disabled: { reason: "no" } },
+    { ...action, edit: { changes: { [uri]: [first], other: [second] } } },
+    documentEdit(1), action, documentEdit(2), documentEdit(null),
+  ]);
+  assert.deepEqual(fixes.map(f => f.mapped.changes.length), [2, 1, 1]);
+  assert.equal(fixes[0].mapped.changes[1].insert, "#plan\n    ${1:🙂}$0");
+  assert.deepEqual(saseIssuesAt(fence, [first, second], source.indexOf("#pl")), [second]);
+  const point = edit(pos(1, 3), pos(1, 3), "");
+  assert.deepEqual(saseIssuesAt(fence, [second, point], source.indexOf("#pl") + 3), [point]);
+});
+
+test("completion keys leave inactive editors, modified keys and composition alone", () => {
+  const { saseCompletionKey: key } = Plugin.helpers;
+  for (const [name, ctrlKey, action] of [
+    ["Tab", false, "accept"], ["Enter", false, "accept"], ["n", true, "next"], ["p", true, "previous"],
+    ["ArrowDown", false, "next"], ["ArrowUp", false, "previous"], ["Escape", false, "dismiss"], ["[", true, "dismiss"],
+  ]) {
+    const event = { key: name, ctrlKey };
+    assert.equal(key(event, true), action);
+    assert.equal(key(event, false), null);
+    for (const modifier of ["shiftKey", "altKey", "metaKey", "isComposing"]) {
+      assert.equal(key({ ...event, [modifier]: true }, true), null);
+    }
+  }
+  assert.equal(key({ key: "Tab" }, false, true), "advance");
+  assert.equal(key({ key: " ", ctrlKey: true }, false), "complete");
+  assert.equal(key({ key: "n" }, true), null);
+});
+
+test("completion rejects markers, late resolution after moving the cursor and replies for replaced documents", async t => {
+  const { instance } = await loadPlugin(t);
+  instance.cancelScans();
+  const source = recipe("🙂 #");
+  const docs = instance.documents = new SaseDocuments(fixture(), { previewDelay: 30000 });
+  docs.update(note, saseFences(source));
+  await until(() => docs.client.ready);
+  const view = {
+    dom: new EventTarget(),
+    state: EditorState.create({ doc: source, extensions: instance.extension }),
+    dispatch(spec) { this.state = this.state.update(spec).state; },
+  };
+  const controller = instance.editor.assist.create(view);
+  t.after(() => controller.destroy());
+  assert.equal(controller.start(), false);
+  const anchor = source.indexOf("🙂 #") + 4;
+  view.dispatch({ selection: { anchor } });
+  assert.ok(controller.start());
+  await until(() => instance.api.isCompletionOpen(view));
+  assert.equal((await messages(docs.client)).at(-1).params.position.character, 4);
+  const resolving = controller.accept(0);
+  view.dispatch({ selection: { anchor: anchor - 1 } });
+  await resolving;
+  assert.equal(view.state.doc.toString(), source);
+  assert.equal(instance.api.isCompletionOpen(view), false);
+  assert.ok(controller.start());
+  docs.update(note, []);
+  docs.update(note, saseFences(source));
+  await messages(docs.client);
+  assert.equal(instance.api.isCompletionOpen(view), false);
+  assert.ok(controller.start());
+  assert.ok(controller.key({ key: "Escape" }));
+  await messages(docs.client);
+  assert.equal(instance.api.isCompletionOpen(view), false);
 });

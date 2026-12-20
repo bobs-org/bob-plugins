@@ -118,8 +118,9 @@ still involved and is a migration target unless the row calls out a structural r
 | `plugins/bob-navigation-hotkeys/src/677d-highlights-hints.js` | D/E | StateField rail marks driven only by their highlight effect; document edits only map ranges. | Separate navigation behavior; effect-owned marks registered by 490, selection independent. |
 | `plugins/bob-navigation-hotkeys/src/677f-highlights-open-cue.js` | D/S/E | StateField open cue driven by its effect and gated to the cursor line; document edits map the anchor. | Separate navigation behavior; cursor-line gating is the only selection read, registered by 490. |
 | `plugins/bob-sase/src/065-highlights.js` | D/E | A StateField uses the cached fence scan for each immutable document. A marker check skips the structural scan on ordinary notes. Marks map through edits inside payloads until the next semantic response. Selection and scrolling reuse the decoration set. | Bob SASE owns the fence scan, local highlights, semantic tokens and diagnostic underlines. |
-| `plugins/bob-sase/src/066-hover.js` | E/S | A CM6 hover tooltip waits 400 ms over the editor. The command opens a keyboard tooltip at the cursor. Both query only a synchronized payload. Edits and cursor movement dismiss the card. | Bob SASE renders Markdown on demand and unloads the renderer with the tooltip. |
-| `plugins/bob-sase/src/070-plugin.js` | D/E/M | Registers both editor fields, the hover source and the dismissal keymap. Workspace changes debounce document sync for 80 ms. Batched server replies dispatch a refresh effect to panes with recipes. | Bob SASE shares one virtual document across panes. |
+| `plugins/bob-sase/src/066-hover.js` | E/S | A CM6 hover tooltip waits 400 ms over the editor. The command opens a keyboard tooltip at the cursor. Both query only a synchronized payload and offer fixes on diagnostics. Edits and cursor movement dismiss the card. | Bob SASE renders Markdown on demand and unloads the renderer with the tooltip. |
+| `plugins/bob-sase/src/068-completion.js` | D/S/E | A view plugin checks typed triggers and active tabstops. A tooltip field displays the completion or quick-fix list. The editor captures keys before Vim and the list scopes Ctrl+N and Ctrl+P until dismissal. | Only payload requests flush the cached fence projection early. Selection, edits and blur cancel stale work. |
+| `plugins/bob-sase/src/070-plugin.js` | D/E/M | Registers the editor fields, hover source, completion controller and commands. Workspace changes debounce document sync for 80 ms. Batched server replies dispatch a refresh effect to panes with recipes. | Bob SASE shares one virtual document across panes. |
 | `plugins/bob-snippets/src/060-cm6-extension.js` | StateField / Prec.high keymap | `snippetSessionField` returns `null` idle with an `O(1)` update that touches no `doc.toString()` and reuses `Decoration.none`; active edits remap stops through the transaction changeset. | Snippets (`bob-cli-114`); keep the idle fast path and zero-shift tabstop decorations. |
 | `plugins/task-status-cycler/src/199a-req-typing.js` | D/S/E | The typing assist checks the same physical fence boundaries as the requirement reader. An effect arms a StateField without decorations and any other edit or caret move disarms. | Task-structure typing; behavioral, not a mark renderer. |
 | `plugins/task-status-cycler/src/199c-task-drawer-typing.js` | D/keymap | Drawer-marker typing assist checks physical fence boundaries before editing. It uses an input handler and keymaps with no decorations and no update listener. | Task-structure typing; behavioral, not a mark renderer. |
@@ -156,7 +157,9 @@ test applies the 12.5 ms typing ceiling to the best of seven 20-edit
 batches after three warmups. It checks that selection changes reuse the
 field and that semantic marks survive a burst of edits. Run
 `npm run test:e2e:sase` for Source and Live Preview checks in both themes
-with a fake server and an isolated Obsidian vault.
+with a fake server and an isolated Obsidian vault. Live Preview also
+exercises Vim insert mode, completion, snippet tabstops, spacer collapse,
+and quick fixes through both the command and the hover card.
 
 `scripts/test-editor-update-cpu-performance.cjs` builds its historical timing
 composition after bob-chips settles, preserving `chips:livePreview` in typing, cursor,

@@ -37,7 +37,7 @@ class BobSasePlugin extends Plugin {
       version: 1,
       fenceAt: (view, pos) => this.fenceAt(view, pos),
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
-      isCompletionOpen: view => this.completionView != null && this.completionView === view,
+      isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false),
     });
     this.editor = saseEditorExtensions(this);
     this.registerEditorExtension(this.editor.extension);
@@ -56,6 +56,19 @@ class BobSasePlugin extends Plugin {
           });
         }
         return true;
+      },
+    });
+    this.addCommand({
+      id: "quick-fix",
+      name: "Show quick fixes at cursor",
+      editorCheckCallback: (checking, editor) => {
+        const view = editor.cm;
+        if (!view || view.state.readOnly) return false;
+        const pos = view.state.selection.main.head;
+        const fence = this.fenceAt(view, pos);
+        const document = saseDocument(this, saseEditorPath(view.state), fence);
+        if (!document || !saseIssuesAt(fence, document.diagnostics, pos).length) return false;
+        return checking || !!view.plugin(this.editor.assist)?.start(null, false, pos);
       },
     });
     this.addSettingTab(new BobSaseSettings(this.app, this));
@@ -186,5 +199,6 @@ module.exports = BobSasePlugin;
 module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
+  saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

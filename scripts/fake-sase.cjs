@@ -13,6 +13,7 @@ if (args[0] === "bob" && args[1] === "preview") {
 }
 if (args[0] !== "lsp") process.exit(2);
 const messages = [];
+let accepted;
 const documents = new Map();
 const tokenTypes = ["function", "macro", "saseProjectTag", "string", "operator", "parameter", "namespace", "number", "keyword"];
 const tokenModifiers = ["sigil", ...Array.from({ length: 18 }, (_, i) => "accent" + i), "alternation", "separator"];
@@ -22,7 +23,8 @@ const palette = [
   "#0982BE", "#4379D3", "#6E70D4", "#8E67CA", "#A65EB7", "#B9589C",
 ];
 const capabilities = {
-  completionProvider: { triggerCharacters: ["#", "%"] },
+  completionProvider: { triggerCharacters: ["#", "%", "("], resolveProvider: true },
+  documentOnTypeFormattingProvider: { firstTriggerCharacter: "(" },
   semanticTokensProvider: { legend: { tokenTypes, tokenModifiers } },
   experimental: { sase: { projectTagPalette: palette } },
 };
@@ -89,6 +91,54 @@ function dispatch(message) {
       range: { start: { line, character: match.index }, end: { line, character: match.index + 5 } },
       contents: { kind: "markdown", value: "**#plan** \u0060(scope)\u0060\n\nCreate a plan." },
     } : null;
+    process.stdout.write(frame({ id, result }));
+  } else if (method === "textDocument/completion") {
+    const { uri } = params.textDocument;
+    const { line, character } = params.position;
+    const prefix = documents.get(uri).split("\n")[line].slice(0, character);
+    const fragment = prefix.match(/[#%]\w*$/)?.[0] ?? "";
+    const range = { start: { line, character: character - fragment.length }, end: params.position };
+    const items = prefix.endsWith("(") ? [] : ["#plan", "#taskdemo"].map(label => ({
+      label, detail: "macro", data: { range, uri },
+    })).filter(item => item.label.startsWith(fragment));
+    process.stdout.write(frame({ id, result: { items, isIncomplete: true } }));
+  } else if (method === "completionItem/resolve") {
+    const { range, uri } = params.data;
+    const result = { ...params, insertTextFormat: 2 };
+    if (params.label === "#plan") {
+      result.textEdit = { range, newText: "#plan(${1:scope})\n🙂 $2!$0" };
+    } else {
+      result.textEdit = { range, newText: "#taskdemo " };
+      result.command = { command: "sase.macroLsp.acceptCompletion", title: "Accept", arguments: [{ uri }] };
+    }
+    process.stdout.write(frame({ id, result }));
+  } else if (method === "workspace/executeCommand") {
+    const { uri } = params.arguments[0];
+    if (params.command === "sase.macroLsp.acceptCompletion" && documents.get(uri)?.includes("#taskdemo ")) {
+      accepted = uri;
+    }
+    process.stdout.write(frame({ id, result: null }));
+  } else if (method === "textDocument/onTypeFormatting") {
+    const { uri } = params.textDocument;
+    const { line, character } = params.position;
+    const prefix = documents.get(uri).split("\n")[line].slice(0, character);
+    const result = accepted === uri && params.ch === "(" && prefix.endsWith("#taskdemo (") ? [{
+      range: { start: { line, character: character - 2 }, end: { line, character: character - 1 } },
+      newText: "",
+    }] : null;
+    accepted = null;
+    process.stdout.write(frame({ id, result }));
+  } else if (method === "textDocument/codeAction") {
+    const { uri } = params.textDocument;
+    const result = [{ title: "Refresh", command: "sase.macroLsp.refreshCatalog" }];
+    for (const issue of params.context.diagnostics) {
+      result.push({
+        title: "Replace with #plan", kind: "quickfix", isPreferred: true,
+        edit: { documentChanges: [{
+          textDocument: { uri, version: null }, edits: [{ range: issue.range, newText: "#plan" }],
+        }] },
+      });
+    }
     process.stdout.write(frame({ id, result }));
   } else if (method === "test/echo") {
     process.stdout.write(frame({ id, result: params }));

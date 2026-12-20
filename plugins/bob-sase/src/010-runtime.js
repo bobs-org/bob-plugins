@@ -7,7 +7,7 @@ function requireOptionalNodeModule(name) {
 }
 
 const {
-  Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform,
+  Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform, Scope,
   editorInfoField, MarkdownRenderer, Component,
 } = requireOptionalNodeModule("obsidian") || {};
 

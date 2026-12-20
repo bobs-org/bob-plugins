@@ -8,5 +8,7 @@
   "060-documents.js",
   "065-highlights.js",
   "066-hover.js",
+  "067-edits.js",
+  "068-completion.js",
   "070-plugin.js"
 ]

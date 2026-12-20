@@ -24,6 +24,7 @@ Bob SASE connects task-owned SASE blocks to the local language server in Obsidia
 | Command | Command ID | Default hotkey |
 | --- | --- | --- |
 | Show documentation at cursor | `show-hover` | — |
+| Show quick fixes at cursor | `quick-fix` | — |
 <!-- END GENERATED: commands -->
 
 ## Write a task recipe
@@ -65,6 +66,36 @@ run **Bob SASE: Show documentation at cursor**. You can assign this
 command a hotkey in Obsidian. Move the cursor or press Escape or
 `Ctrl+[` to dismiss the card.
 
+## Complete a recipe
+
+With the desktop server ready, press `Ctrl+Space` inside the recipe or
+type a trigger such as `#`, `%`, `+`, or `{`. Keep typing to narrow the
+suggestions. The server chooses the triggers and supplies the matches.
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+N` or `↓` | Select the next suggestion |
+| `Ctrl+P` or `↑` | Select the previous suggestion |
+| `Tab` or `Enter` | Accept the selected suggestion |
+| `Escape` or `Ctrl+[` | Dismiss the list and stay in Vim insert mode |
+
+You can also click a suggestion. Multiline completions keep the fence
+indentation. Type over a selected placeholder and press `Tab` to advance
+through the remaining fields to the final cursor position.
+
+When a macro completion adds a space for optional arguments, type `(`
+immediately after it. The server removes the space it added.
+
+## Apply a quick fix
+
+Place the cursor on a diagnostic and run **Bob SASE: Show quick fixes at
+cursor**, or click **Quick fixes…** in its hover card. Use the same list
+keys to choose a fix. The server may have no fix for a diagnostic.
+
+Each accepted suggestion, formatting change, or fix is one undoable edit.
+Moving the cursor or changing the recipe discards pending suggestions.
+Fixes apply only to the current block.
+
 ## Desktop connection
 
 In **Settings → Bob SASE**, **Enable language server** defaults to on.
@@ -76,10 +107,10 @@ lookup available without starting a subprocess.
 
 The first eligible open note starts one local `sase lsp` process. Each
 block has its own virtual document containing just the dedented recipe.
-Two panes showing the same note share that document. Changes are sent
-after 80 ms of idle time. Removing the block or closing the last pane
-closes its document. The process stays available until plugin unload or
-a settings change.
+Two panes showing the same note share that document. Ordinary edits sync
+after 80 ms of idle time. Interactive requests first sync the latest text.
+Removing the block or closing the last pane closes its document. The
+process stays available until plugin unload or a settings change.
 
 Bob SASE asks `sase bob preview` for the owning task's project using the
 vault-relative note path and task line. Preview reads the saved note, so

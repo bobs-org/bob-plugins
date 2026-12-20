@@ -76,6 +76,100 @@ async function exercise(client, mode) {
   console.log("PASS " + mode + " semantic colors, diagnostics, keyboard and mouse hover");
 }
 
+async function press(client, key, ctrl = false) {
+  const codes = { " ": 32, "[": 219, Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40 };
+  const event = {
+    key, modifiers: ctrl ? 2 : 0, windowsVirtualKeyCode: codes[key] || key.toUpperCase().charCodeAt(0),
+    code: key === "[" ? "BracketLeft" : key === " " ? "Space" : codes[key] ? key : "Key" + key.toUpperCase(),
+  };
+  await client.call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
+  await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+}
+
+async function editing(client) {
+  const wait = (expression, predicate, label) => shared.waitFor(client, expression, predicate, label, 3500);
+  const enter = value => client.call("Input.insertText", { text: value });
+  const value = editor + ".getValue()";
+  const menu = 'document.querySelector(".bob-sase-completion")';
+  const open = plugin + ".api.isCompletionOpen(" + editor + ".cm)";
+  const selected = label => wait(open + ' && ' + menu + '?.querySelector("[aria-selected=true] span")?.textContent',
+    current => current === label, "selected " + label);
+  const closed = () => wait("!" + open + " && !" + menu, Boolean, "popup dismissal");
+  const inserting = editor + ".cm.cm.state.vim.insertMode";
+  const command = id => client.evaluate('app.commands.executeCommandById("bob-sase:' + id + '")');
+  await client.evaluate(editor + ".focus()");
+  if (!await client.evaluate(inserting)) await press(client, "i");
+  assert.ok(await client.evaluate(inserting));
+
+  await client.evaluate(editor + ".setCursor({line:4,ch:2})");
+  assert.ok(await command("quick-fix"));
+  await selected("Replace with #plan");
+  assert.equal(await client.evaluate(menu + ".children.length"), 1);
+  await press(client, "Escape");
+  await closed();
+  assert.ok(await client.evaluate(inserting));
+  assert.ok(await command("show-hover"));
+  await wait('document.querySelector(".bob-sase-fixes")?.textContent', Boolean, "diagnostic action");
+  await client.evaluate('document.querySelector(".bob-sase-fixes").click()');
+  await selected("Replace with #plan");
+  await press(client, "Enter");
+  await wait(value, doc => doc === text.replace("#bad", "#plan"), "quick fix");
+  await client.evaluate(editor + ".undo()");
+  await wait(value, doc => doc === text, "single undo");
+  console.log("PASS diagnostic command, hover quick fix and undo");
+
+  await client.evaluate(editor + ".setCursor({line:4,ch:1})");
+  await enter("#");
+  await selected("#plan");
+  for (const [key, ctrl, label] of [
+    ["n", true, "#taskdemo"], ["p", true, "#plan"], ["ArrowUp", false, "#taskdemo"], ["ArrowDown", false, "#plan"],
+  ]) {
+    await press(client, key, ctrl);
+    await selected(label);
+  }
+  await press(client, "[", true);
+  await closed();
+  assert.ok(await client.evaluate(inserting));
+  await press(client, " ", true);
+  await selected("#plan");
+  await press(client, "Tab");
+  await wait(editor + ".getSelection()", s => s === "scope", "resolved placeholder");
+  await client.evaluate(editor + ".undo()");
+  await wait(value, doc => doc === text.replace("#bad", "##bad"), "one undo for completion");
+  await press(client, " ", true);
+  await selected("#plan");
+  await press(client, "Tab");
+  await wait(editor + ".getSelection()", s => s === "scope", "placeholder after undo");
+  await enter("file");
+  await press(client, "Tab");
+  await enter("two");
+  await press(client, "Tab");
+  await enter(".");
+  const expected = text.replace("#bad", "#plan(file)\n\t🙂 two!.#bad");
+  await wait(value, doc => doc === expected, "multiline UTF-16 tabstops");
+  console.log("PASS trigger, Vim insert keys, resolve, re-indentation, Tab through $1, $2 and $0");
+
+  await client.evaluate(editor + ".setCursor({line:4,ch:1})");
+  await enter("#");
+  await selected("#plan");
+  await enter("t");
+  await selected("#taskdemo");
+  await press(client, "Enter");
+  await wait(value, doc => doc.includes("#taskdemo #plan"), "accept with spacer");
+  await enter("(");
+  await wait(value, doc => doc.includes("#taskdemo(#plan"), "on-type spacer collapse");
+  await client.evaluate(editor + ".undo()");
+  await wait(value, doc => doc.includes("#taskdemo (#plan"), "one undo for formatting");
+  const messages = await client.evaluate(plugin + '.documents.client.request("test/messages", {})');
+  const requests = messages.filter(m => m.method === "textDocument/completion");
+  assert.ok(requests.some(m => m.params.context.triggerCharacter === "#"));
+  assert.ok(requests.some(m => m.params.context.triggerKind === 1));
+  assert.ok(messages.some(m => m.method === "workspace/executeCommand"));
+  assert.ok(messages.some(m => m.method === "textDocument/onTypeFormatting"));
+  await client.evaluate(editor + ".setValue(" + JSON.stringify(text) + ")");
+  console.log("PASS continued typing, Enter, spacer command and on-type formatting");
+}
+
 async function run() {
   const scratch = createScratch({ prefix: "bob-sase-e2e-" });
   let child, client;
@@ -100,7 +194,9 @@ async function run() {
     await client.call("Runtime.enable");
     await shared.trustCommunityPlugins(client);
     await shared.waitFor(client, 'Boolean(' + plugin + '?.api)', Boolean, "Bob SASE activation", 5000);
+    await client.evaluate("new Promise(resolve => app.workspace.onLayoutReady(() => resolve(true)))");
     for (const mode of ["source", "live"]) await exercise(client, mode);
+    await editing(client);
     await client.evaluate(editor + '.replaceRange("#plan", {line:4,ch:1}, {line:4,ch:11})');
     await shared.waitFor(client, 'Array.from(document.querySelectorAll("' + selector +
       '.bob-sase-macro"), el => el.textContent)', rows => rows.join() === "plan,plan", "edited macro", 3000);

@@ -112,8 +112,9 @@ function saseEditorExtensions(plugin) {
     view.dispatch({ effects: show.of(null) });
     return true;
   };
+  const completion = saseCompletionExtension(plugin, refresh, show);
   const mouseHover = hoverTooltip((view, pos, side) => {
-    if (view.state.field(card)) return null;
+    if (view.state.field(card) || view.state.field(completion.popup)) return null;
     return saseHover(plugin, view, side < 0 && pos ? pos - 1 : pos);
   }, {
     hoverTime: 400,
@@ -121,8 +122,8 @@ function saseEditorExtensions(plugin) {
     hideOn: (tr, tooltip) => stale(tr, tooltip) || tr.effects.some(effect => effect.is(show)),
   });
   return {
-    highlights, refresh, show, card,
-    extension: [highlights, card, mouseHover, Prec.high(keymap.of([
+    highlights, refresh, show, card, popup: completion.popup, assist: completion.assist,
+    extension: [highlights, card, mouseHover, completion.extension, Prec.high(keymap.of([
       { key: "Escape", run: dismiss }, { key: "Ctrl-[", run: dismiss },
     ]))],
   };

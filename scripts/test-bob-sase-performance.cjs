@@ -30,7 +30,7 @@ for (const recipe of [false, true]) {
       const [fence] = initial.field(field).fences;
       plugin.documents = {
         notes: new Map([[undefined, new Map([[fence.openIndex, { fence, uri: "fixture" }]])]]),
-        client: { ready: true, documents: new Map([["fixture", { text: fence.text, tokens: [
+        client: { ready: true, triggerCharacters: ["#"], documents: new Map([["fixture", { text: fence.text, tokens: [
           { line: 0, from: 0, to: 5, style: "project" },
           { line: 0, from: 7, to: 11, style: "macro" },
         ] }]]) },
@@ -38,12 +38,22 @@ for (const recipe of [false, true]) {
       };
     }
     const start = initial.update({ effects: plugin.editor.refresh.of(null) }).state;
+    const view = { dom: new EventTarget(), state: start, hasFocus: true };
+    const controller = plugin.editor.assist.create(view);
+    t.after(() => controller.destroy());
     let state;
     const { cpuSamples } = sampleCpuWork(() => {
       state = start;
       return () => {
         for (let i = 0; i < 20; i++) {
-          state = state.update({ changes: { from: position, insert: "a" } }).state;
+          const tr = state.update({
+            changes: { from: position, insert: "a" },
+            selection: { anchor: position + 1 }, userEvent: "input.type",
+          });
+          state = view.state = tr.state;
+          controller.update({
+            state, transactions: [tr], changes: tr.changes, docChanged: true, selectionSet: true,
+          });
         }
       };
     });

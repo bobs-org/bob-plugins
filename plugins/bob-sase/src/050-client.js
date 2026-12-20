@@ -26,9 +26,11 @@ class SaseClient {
         processId: process.pid,
         rootUri: null,
         capabilities: {
+          workspace: { workspaceEdit: { documentChanges: true } },
           textDocument: {
             hover: { contentFormat: ["markdown", "plaintext"] },
-            publishDiagnostics: { versionSupport: true },
+            publishDiagnostics: { versionSupport: true, dataSupport: true },
+            codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: ["quickfix"] } } },
             completion: { completionItem: { snippetSupport: true } },
             semanticTokens: { requests: { full: true }, tokenTypes: [], tokenModifiers: [], formats: ["relative"] },
           },
@@ -38,6 +40,9 @@ class SaseClient {
       const caps = result.capabilities;
       this.legend = caps.semanticTokensProvider?.legend;
       this.triggerCharacters = caps.completionProvider?.triggerCharacters || [];
+      this.resolveCompletion = !!caps.completionProvider?.resolveProvider;
+      const formatting = caps.documentOnTypeFormattingProvider;
+      this.formatOnParen = formatting?.firstTriggerCharacter === "(" || !!formatting?.moreTriggerCharacter?.includes("(");
       this.projectTagPalette = caps.experimental?.sase?.projectTagPalette;
       rpc.notify("initialized", {});
       if (rpc.closed) return;

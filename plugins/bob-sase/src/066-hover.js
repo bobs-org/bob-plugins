@@ -1,6 +1,6 @@
 // MarkupContent is what sase lsp sends. Older peers may return MarkedString
 // arrays with a separate code signature.
-function saseHoverCard(plugin, path, contents, diagnostics, view) {
+function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
   const dom = view.dom.ownerDocument.createElement("div");
   dom.className = "bob-sase-hover";
   const component = new Component();
@@ -8,6 +8,11 @@ function saseHoverCard(plugin, path, contents, diagnostics, view) {
   for (const diagnostic of diagnostics) {
     const row = dom.createEl("div", { cls: diagnostic.severity === 1 ? "bob-sase-error" : "bob-sase-warning" });
     row.textContent = diagnostic.message;
+  }
+  if (diagnostics.length && !view.state.readOnly) {
+    const button = dom.createEl("button", { text: "Quick fixes…", cls: "bob-sase-fixes" });
+    button.addEventListener("mousedown", event => event.preventDefault());
+    button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.start(null, false, pos));
   }
   for (const part of Array.isArray(contents) ? contents : [contents]) {
     const value = typeof part === "string" ? part : part?.value;
@@ -32,8 +37,7 @@ async function saseHover(plugin, view, pos) {
   if (!document) return null;
   const { uri, version } = document;
   const position = sasePosition(fence, pos);
-  const diagnostics = saseDiagnosticSpans(fence, document.diagnostics)
-    .filter(span => span.from <= pos && pos < span.to).map(span => span.diagnostic);
+  const diagnostics = saseIssuesAt(fence, document.diagnostics, pos);
   let result;
   try {
     result = await plugin.documents.client.request("textDocument/hover",
@@ -43,7 +47,7 @@ async function saseHover(plugin, view, pos) {
   }
   if (plugin.unloaded || view.destroyed || view.state.doc !== state.doc ||
       path !== saseEditorPath(view.state) || document.version !== version ||
-      document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
+      view.state.field(plugin.editor.popup, false) || document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
   const { start, end } = result?.range || {};
   const from = start && saseOffset(fence, start);
   const to = end && saseOffset(fence, end);
@@ -53,6 +57,6 @@ async function saseHover(plugin, view, pos) {
     pos: contains ? from : pos,
     end: contains ? to : pos,
     above: true,
-    create: cm => saseHoverCard(plugin, path, result?.contents, diagnostics, cm),
+    create: cm => saseHoverCard(plugin, path, result?.contents, diagnostics, cm, pos),
   };
 }

@@ -76,3 +76,47 @@
 }
 .bob-sase-hover .markdown-rendered > :first-child { margin-top: 0; }
 .bob-sase-hover .markdown-rendered > :last-child { margin-bottom: 0; }
+
+.bob-sase-hover .bob-sase-fixes {
+  margin-block: 0.45em;
+  font-size: var(--font-ui-smaller);
+}
+
+.cm-tooltip.bob-sase-completion {
+  max-width: min(38rem, 85vw);
+  max-height: min(18rem, 45vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  color: var(--text-normal);
+  font: var(--font-ui-small)/1.5 var(--font-monospace);
+  padding: 4px;
+}
+.bob-sase-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1.25em;
+  padding: 3px 8px;
+  cursor: pointer;
+  border-radius: var(--radius-s);
+}
+.bob-sase-option > * {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.bob-sase-option > small {
+  color: var(--text-muted);
+  font-family: var(--font-interface);
+}
+.bob-sase-option:hover {
+  background-color: var(--background-modifier-hover);
+}
+.bob-sase-option[aria-selected="true"] {
+  background-color: var(--background-modifier-active-hover);
+  box-shadow: inset 2px 0 var(--interactive-accent);
+}

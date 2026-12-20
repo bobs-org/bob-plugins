@@ -9,7 +9,7 @@ function requireOptionalNodeModule(name) {
 }
 
 const {
-  Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform,
+  Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform, Scope,
   editorInfoField, MarkdownRenderer, Component,
 } = requireOptionalNodeModule("obsidian") || {};
 
@@ -588,9 +588,11 @@ class SaseClient {
         processId: process.pid,
         rootUri: null,
         capabilities: {
+          workspace: { workspaceEdit: { documentChanges: true } },
           textDocument: {
             hover: { contentFormat: ["markdown", "plaintext"] },
-            publishDiagnostics: { versionSupport: true },
+            publishDiagnostics: { versionSupport: true, dataSupport: true },
+            codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: ["quickfix"] } } },
             completion: { completionItem: { snippetSupport: true } },
             semanticTokens: { requests: { full: true }, tokenTypes: [], tokenModifiers: [], formats: ["relative"] },
           },
@@ -600,6 +602,9 @@ class SaseClient {
       const caps = result.capabilities;
       this.legend = caps.semanticTokensProvider?.legend;
       this.triggerCharacters = caps.completionProvider?.triggerCharacters || [];
+      this.resolveCompletion = !!caps.completionProvider?.resolveProvider;
+      const formatting = caps.documentOnTypeFormattingProvider;
+      this.formatOnParen = formatting?.firstTriggerCharacter === "(" || !!formatting?.moreTriggerCharacter?.includes("(");
       this.projectTagPalette = caps.experimental?.sase?.projectTagPalette;
       rpc.notify("initialized", {});
       if (rpc.closed) return;
@@ -937,8 +942,9 @@ function saseEditorExtensions(plugin) {
     view.dispatch({ effects: show.of(null) });
     return true;
   };
+  const completion = saseCompletionExtension(plugin, refresh, show);
   const mouseHover = hoverTooltip((view, pos, side) => {
-    if (view.state.field(card)) return null;
+    if (view.state.field(card) || view.state.field(completion.popup)) return null;
     return saseHover(plugin, view, side < 0 && pos ? pos - 1 : pos);
   }, {
     hoverTime: 400,
@@ -946,8 +952,8 @@ function saseEditorExtensions(plugin) {
     hideOn: (tr, tooltip) => stale(tr, tooltip) || tr.effects.some(effect => effect.is(show)),
   });
   return {
-    highlights, refresh, show, card,
-    extension: [highlights, card, mouseHover, Prec.high(keymap.of([
+    highlights, refresh, show, card, popup: completion.popup, assist: completion.assist,
+    extension: [highlights, card, mouseHover, completion.extension, Prec.high(keymap.of([
       { key: "Escape", run: dismiss }, { key: "Ctrl-[", run: dismiss },
     ]))],
   };
@@ -955,7 +961,7 @@ function saseEditorExtensions(plugin) {
 // ---- src/066-hover.js ----
 // MarkupContent is what sase lsp sends. Older peers may return MarkedString
 // arrays with a separate code signature.
-function saseHoverCard(plugin, path, contents, diagnostics, view) {
+function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
   const dom = view.dom.ownerDocument.createElement("div");
   dom.className = "bob-sase-hover";
   const component = new Component();
@@ -963,6 +969,11 @@ function saseHoverCard(plugin, path, contents, diagnostics, view) {
   for (const diagnostic of diagnostics) {
     const row = dom.createEl("div", { cls: diagnostic.severity === 1 ? "bob-sase-error" : "bob-sase-warning" });
     row.textContent = diagnostic.message;
+  }
+  if (diagnostics.length && !view.state.readOnly) {
+    const button = dom.createEl("button", { text: "Quick fixes…", cls: "bob-sase-fixes" });
+    button.addEventListener("mousedown", event => event.preventDefault());
+    button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.start(null, false, pos));
   }
   for (const part of Array.isArray(contents) ? contents : [contents]) {
     const value = typeof part === "string" ? part : part?.value;
@@ -987,8 +998,7 @@ async function saseHover(plugin, view, pos) {
   if (!document) return null;
   const { uri, version } = document;
   const position = sasePosition(fence, pos);
-  const diagnostics = saseDiagnosticSpans(fence, document.diagnostics)
-    .filter(span => span.from <= pos && pos < span.to).map(span => span.diagnostic);
+  const diagnostics = saseIssuesAt(fence, document.diagnostics, pos);
   let result;
   try {
     result = await plugin.documents.client.request("textDocument/hover",
@@ -998,7 +1008,7 @@ async function saseHover(plugin, view, pos) {
   }
   if (plugin.unloaded || view.destroyed || view.state.doc !== state.doc ||
       path !== saseEditorPath(view.state) || document.version !== version ||
-      document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
+      view.state.field(plugin.editor.popup, false) || document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
   const { start, end } = result?.range || {};
   const from = start && saseOffset(fence, start);
   const to = end && saseOffset(fence, end);
@@ -1008,8 +1018,417 @@ async function saseHover(plugin, view, pos) {
     pos: contains ? from : pos,
     end: contains ? to : pos,
     above: true,
-    create: cm => saseHoverCard(plugin, path, result?.contents, diagnostics, cm),
+    create: cm => saseHoverCard(plugin, path, result?.contents, diagnostics, cm, pos),
   };
+}
+// ---- src/067-edits.js ----
+// The server sends numeric LSP tabstops and placeholder defaults. Work in
+// JS string offsets throughout, including after inserting continuation indents.
+function saseSnippet(source, prefix, snippet = true) {
+  let text = "";
+  const stops = [];
+  const append = part => { text += part.replace(/\r?\n/g, "\n" + prefix); };
+  if (!snippet) append(source);
+  else {
+    const pattern = /\\([\\$}])|\$(?:(\d+)|\{(\d+)(?::((?:\\.|[^}\\])*))?\})/g;
+    let last = 0;
+    for (const match of source.matchAll(pattern)) {
+      append(source.slice(last, match.index));
+      last = match.index + match[0].length;
+      if (match[1]) {
+        append(match[1]);
+        continue;
+      }
+      const from = text.length;
+      append((match[4] || "").replace(/\\([\\$}])/g, "$1"));
+      stops.push({ number: Number(match[2] ?? match[3]), from, to: text.length });
+    }
+    append(source.slice(last));
+  }
+  if (!stops.some(stop => stop.number === 0)) {
+    stops.push({ number: 0, from: text.length, to: text.length });
+  }
+  stops.sort((a, b) => (a.number || Infinity) - (b.number || Infinity));
+  return { text, stops };
+}
+
+// Reject an entire edit set if any range crosses a virtual document
+// boundary or overlaps a sibling edit. CM6 consumes original coordinates.
+function saseEdits(fence, edits, snippet = false) {
+  if (!Array.isArray(edits) || !edits.length) return null;
+  const changes = [];
+  let stops;
+  for (const edit of edits) {
+    const range = edit?.range ?? edit?.replace;
+    if (!range?.start || !range.end || typeof edit.newText !== "string") return null;
+    const from = saseOffset(fence, range.start);
+    const to = saseOffset(fence, range.end);
+    if (from == null || to == null || to < from) return null;
+    const parsed = saseSnippet(edit.newText, fence.contentPrefix, snippet && !changes.length);
+    if (!changes.length) stops = parsed.stops;
+    changes.push({ from, to, insert: parsed.text });
+  }
+  const main = changes[0];
+  changes.sort((a, b) => a.from - b.from || a.to - b.to);
+  let offset = main.from;
+  for (let i = 0; i < changes.length; i++) {
+    const edit = changes[i];
+    if (i && edit.from < changes[i - 1].to) return null;
+    if (edit !== main && edit.to <= main.from) offset += edit.insert.length - (edit.to - edit.from);
+  }
+  return {
+    changes,
+    stops: stops.map(({ from, to }) => ({ anchor: offset + from, head: offset + to })),
+  };
+}
+
+function saseCompletionEdits(fence, position, item) {
+  const main = item.textEdit ?? {
+    range: { start: position, end: position },
+    newText: item.insertText ?? item.label,
+  };
+  const additional = item.additionalTextEdits ?? [];
+  if (!Array.isArray(additional)) return null;
+  return saseEdits(fence, [main, ...additional], item.insertTextFormat === 2);
+}
+
+function saseQuickFixes(fence, document, actions) {
+  const fixes = [];
+  for (const action of actions || []) {
+    if (!action?.title || action.disabled || !/^quickfix(?:\.|$)/.test(action.kind)) continue;
+    const { changes, documentChanges } = action.edit || {};
+    let edits;
+    if (Array.isArray(documentChanges) && !changes) {
+      if (!documentChanges.every(change => change?.textDocument?.uri === document.uri &&
+          (change.textDocument.version == null || change.textDocument.version === document.version) &&
+          Array.isArray(change.edits))) continue;
+      edits = documentChanges.flatMap(change => change.edits);
+    } else if (changes && !documentChanges && Object.keys(changes).length === 1) {
+      edits = changes[document.uri];
+    }
+    const mapped = saseEdits(fence, edits);
+    if (mapped) fixes.push({ label: action.title, preselect: action.isPreferred, mapped });
+  }
+  return fixes;
+}
+
+function saseIssuesAt(fence, diagnostics, pos) {
+  return (diagnostics || []).filter(issue => {
+    const { start, end } = issue?.range || {};
+    if (!start || !end) return false;
+    const from = saseOffset(fence, start);
+    const to = saseOffset(fence, end);
+    if (from == null || to == null) return false;
+    if (from !== to) return from <= pos && pos < to;
+    // Point errors are painted on a neighboring character at end of line.
+    return pos === from || saseDiagnosticSpans(fence, [issue]).some(span => span.from <= pos && pos < span.to);
+  });
+}
+
+function saseCompletionKey(event, open, snippet) {
+  if (event.isComposing || event.metaKey || event.altKey || event.shiftKey) return null;
+  const key = event.key;
+  if (event.ctrlKey && (key === " " || event.code === "Space")) return "complete";
+  if (!open) return snippet && !event.ctrlKey && key === "Tab" ? "advance" : null;
+  if (event.ctrlKey) {
+    if (key === "[") return "dismiss";
+    if (key === "n") return "next";
+    if (key === "p") return "previous";
+  } else {
+    if (key === "Escape") return "dismiss";
+    if (key === "ArrowDown") return "next";
+    if (key === "ArrowUp") return "previous";
+    if (key === "Tab" || key === "Enter") return "accept";
+  }
+  return null;
+}
+// ---- src/068-completion.js ----
+// A CM6 tooltip keeps input focus in the editor. Only the owning view
+// handles the keys, before Vim and the ordinary Tab/Enter bindings.
+function saseCompletionExtension(plugin, refresh, hideHover) {
+  const { StateEffect, StateField } = require("@codemirror/state");
+  const { showTooltip, ViewPlugin } = require("@codemirror/view");
+  const display = StateEffect.define();
+  const popup = StateField.define({
+    create: () => null,
+    update(value, tr) {
+      for (const effect of tr.effects) {
+        if (effect.is(display)) return effect.value;
+        if (value && effect.is(refresh) && !value.job.current()) return null;
+      }
+      return tr.docChanged || tr.selection ? null : value;
+    },
+    provide: field => showTooltip.from(field),
+  });
+  const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover));
+  return { popup, assist, extension: [popup, assist] };
+}
+
+function saseMenu(controller, items) {
+  const dom = controller.view.dom.ownerDocument.createElement("div");
+  dom.className = "bob-sase-completion";
+  dom.setAttribute("role", "listbox");
+  dom.setAttribute("aria-label", controller.job.fixes ? "SASE quick fixes" : "SASE completions");
+  const rows = items.map((item, index) => {
+    const row = dom.createDiv({ cls: "bob-sase-option" });
+    row.setAttribute("role", "option");
+    row.createEl("span", { text: item.label });
+    const detail = item.detail || item.labelDetails?.description;
+    if (detail) row.createEl("small", { text: detail });
+    row.addEventListener("mousedown", event => {
+      event.preventDefault();
+      if (event.button === 0) controller.accept(index);
+    });
+    return row;
+  });
+  const select = index => {
+    rows[controller.index]?.removeAttribute("aria-selected");
+    controller.index = (index + rows.length) % rows.length;
+    const row = rows[controller.index];
+    row.setAttribute("aria-selected", "true");
+    row.scrollIntoView({ block: "nearest" });
+  };
+  controller.select = select;
+  // Obsidian handles New note and Command palette before editor keydown.
+  // Shadow only those shortcuts, and only for this tooltip's lifetime.
+  const { app } = controller.plugin;
+  const scope = new Scope(app.scope);
+  for (const key of ["n", "p"]) {
+    scope.register(["Ctrl"], key, event =>
+      !controller.view.contentDOM.contains(event.target) || !controller.key(event));
+  }
+  return {
+    dom,
+    mount() {
+      app.keymap.pushScope(scope);
+      select(Math.max(0, items.findIndex(item => item.preselect)));
+    },
+    destroy: () => app.keymap.popScope(scope),
+  };
+}
+
+class SaseCompletion {
+  constructor(plugin, view, popup, display, hideHover) {
+    this.plugin = plugin;
+    this.view = view;
+    this.popup = popup;
+    this.display = display;
+    this.hideHover = hideHover;
+    this.onKey = event => {
+      if (event.defaultPrevented || view.composing || !this.key(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    view.dom.addEventListener("keydown", this.onKey, true);
+  }
+
+  destroy() {
+    this.view.dom.removeEventListener("keydown", this.onKey, true);
+    this.cancel();
+  }
+
+  cancel() {
+    this.job?.client.rpc?.cancel(this);
+    this.job = null;
+    this.select = null;
+  }
+
+  dismiss() {
+    this.cancel();
+    if (this.view.state.field(this.popup, false)) {
+      this.view.dispatch({ effects: this.display.of(null) });
+    }
+  }
+
+  key(event) {
+    const open = this.view.state.field(this.popup);
+    // Escape can arrive before the first server response. Never let a
+    // canceled request reopen a popup after returning to Vim normal mode.
+    if (!open && saseCompletionKey(event, true) === "dismiss") {
+      this.stops = null;
+      if (!this.job) return false;
+      this.dismiss();
+      return true;
+    }
+    switch (saseCompletionKey(event, open, this.stops)) {
+      case "complete": return this.start();
+      case "advance": {
+        this.stops.shift();
+        const selection = this.stops[0];
+        if (this.stops.length === 1) this.stops = null;
+        this.view.dispatch({ selection, scrollIntoView: true });
+        return true;
+      }
+      case "accept": this.accept(this.index); return true;
+      case "next": this.select(this.index + 1); return true;
+      case "previous": this.select(this.index - 1); return true;
+      case "dismiss": this.dismiss(); return true;
+    }
+    return false;
+  }
+
+  update(update) {
+    if (update.focusChanged && !this.view.hasFocus) {
+      this.stops = null;
+      this.cancel();
+      // Dispatch only after CM6 finishes its current update.
+      if (update.state.field(this.popup)) queueMicrotask(() => {
+        if (!this.view.destroyed && !this.view.hasFocus) this.dismiss();
+      });
+      return;
+    }
+    if (!update.docChanged && !update.selectionSet) {
+      if (this.job && !this.job.current()) this.cancel();
+      return;
+    }
+    const continuing = this.job && !this.job.fixes;
+    this.cancel();
+    if (this.stops) {
+      const { main } = update.state.selection;
+      this.stops = this.stops.map((stop, i) => ({
+        anchor: update.changes.mapPos(stop.anchor, i ? 1 : -1),
+        head: update.changes.mapPos(stop.head, 1),
+      }));
+      const active = this.stops[0];
+      if (main.from < active.anchor || main.to > active.head || !this.plugin.fenceAt(this.view, main.head) ||
+          update.transactions.some(tr => tr.isUserEvent("undo") || tr.isUserEvent("redo"))) this.stops = null;
+    }
+    const client = this.plugin.documents?.client;
+    if (!client?.ready || !update.docChanged || !this.view.hasFocus || this.view.composing ||
+        !update.transactions.some(tr => tr.isUserEvent("input.type") || (continuing && tr.isUserEvent("delete")))) return;
+    const { main, ranges } = update.state.selection;
+    if (ranges.length !== 1 || !main.empty) return;
+    // A paired bracket insertion leaves the caret between the two characters.
+    let typed;
+    update.changes.iterChanges((_from, _to, start, end, insert) => {
+      if (start + 1 === main.head && (end === main.head || end === main.head + 1)) {
+        typed = insert.sliceString(0, 1);
+      } else if (continuing && start === end && end === main.head) typed = "";
+    });
+    if (typed == null) return;
+    const trigger = client.triggerCharacters.includes(typed) ? typed : null;
+    if (trigger || typed === "(" || (continuing && !/\s/.test(typed))) {
+      this.start(trigger, typed === "(");
+    }
+  }
+
+  // Flush only when the user needs a reply before the normal 80 ms debounce.
+  // Capture both the immutable CM6 doc and the mutable LSP document's version.
+  start(trigger = null, format = false, issuePos = null) {
+    const { plugin, view } = this;
+    const { state } = view;
+    const { main, ranges } = state.selection;
+    const client = plugin.documents?.client;
+    if (!client?.ready || state.readOnly || ranges.length !== 1 || !main.empty) return false;
+    const pos = issuePos ?? main.head;
+    const fence = plugin.fenceAt(view, pos);
+    const path = saseEditorPath(state);
+    if (!path || !fence) return false;
+    if (!saseDocument(plugin, path, fence)) plugin.documents.update(path, plugin.fences(state.doc));
+    const document = saseDocument(plugin, path, fence);
+    if (!document) return false;
+    const { uri, version } = document;
+    const position = sasePosition(fence, pos);
+    this.dismiss();
+    const job = this.job = {
+      client, document, fence, pos, position, fixes: issuePos != null,
+      current: () => this.job === job && !plugin.unloaded && !view.destroyed && !view.state.readOnly &&
+        state.doc === view.state.doc && main.eq(view.state.selection.main) &&
+        path === saseEditorPath(view.state) && document.version === version &&
+        document === saseDocument(plugin, path, fence),
+      request: (method, params) => client.request(method, params, { key: this, timeout: 3000 }),
+    };
+    this.load(job, trigger, format).catch(() => {
+      if (this.job === job) this.dismiss();
+    });
+    return true;
+  }
+
+  async load(job, trigger, format) {
+    const { client, document, position, fence, pos, fixes } = job;
+    const textDocument = { uri: document.uri };
+    if (format && client.formatOnParen) {
+      const edits = await job.request("textDocument/onTypeFormatting", {
+        textDocument, position, ch: "(",
+        options: { tabSize: this.view.state.tabSize, insertSpaces: !fence.contentPrefix.includes("\t") },
+      }).catch(() => null);
+      if (!job.current()) return;
+      const mapped = saseEdits(fence, edits);
+      if (mapped) {
+        this.apply(mapped, "input.format");
+        // Collapse moves the caret and invalidates the original request range.
+        if (trigger) this.start(trigger);
+        return;
+      }
+    }
+    let items;
+    if (fixes) {
+      const diagnostics = saseIssuesAt(fence, document.diagnostics, pos);
+      if (!diagnostics.length) return this.dismiss();
+      const actions = await job.request("textDocument/codeAction", {
+        textDocument, range: diagnostics[0].range, context: { diagnostics, only: ["quickfix"] },
+      });
+      if (!job.current()) return;
+      items = saseQuickFixes(fence, document, actions);
+      if (!items.length) new Notice("No SASE quick fixes for this diagnostic.");
+    } else {
+      const result = await job.request("textDocument/completion", {
+        textDocument, position,
+        context: trigger ? { triggerKind: 2, triggerCharacter: trigger } : { triggerKind: 1 },
+      });
+      if (!job.current()) return;
+      items = (result?.items || result || []).filter(item => typeof item?.label === "string");
+    }
+    if (!items.length) return this.dismiss();
+    job.items = items;
+    this.view.dispatch({ effects: [
+      this.hideHover.of(null),
+      this.display.of({ pos, job, create: () => saseMenu(this, items) }),
+    ] });
+  }
+
+  async accept(index) {
+    const job = this.job;
+    if (!job?.current() || job.accepting) return;
+    job.accepting = true;
+    const item = job.items[index];
+    if (job.fixes) return this.apply(item.mapped, "input.fix");
+    let resolved = item;
+    if (job.client.resolveCompletion) {
+      const details = await job.request("completionItem/resolve", item).catch(() => null);
+      if (!job.current()) return;
+      resolved = { ...item, ...details };
+    }
+    const mapped = saseCompletionEdits(job.fence, job.position, resolved);
+    if (!mapped) return this.dismiss();
+    this.apply(mapped, "input.complete");
+    const command = resolved.command;
+    if (command?.command === "sase.macroLsp.acceptCompletion") {
+      const { plugin, view } = this;
+      const path = saseEditorPath(view.state);
+      plugin.documents.update(path, plugin.fences(view.state.doc));
+      if (job.client.documents.get(job.document.uri) === job.document) {
+        job.client.request("workspace/executeCommand", {
+          command: command.command, arguments: command.arguments,
+        }).catch(() => {});
+      }
+    }
+  }
+
+  apply(mapped, userEvent) {
+    const completing = userEvent === "input.complete";
+    const isolate = requireOptionalNodeModule("@codemirror/commands")?.isolateHistory;
+    this.stops = null;
+    this.cancel();
+    this.view.dispatch({
+      changes: mapped.changes,
+      selection: completing ? mapped.stops[0] : undefined,
+      effects: this.display.of(null),
+      annotations: isolate ? isolate.of("full") : undefined,
+      userEvent, scrollIntoView: true,
+    });
+    if (completing && mapped.stops.length > 1) this.stops = mapped.stops;
+  }
 }
 // ---- src/070-plugin.js ----
 class BobSaseSettings extends PluginSettingTab {
@@ -1051,7 +1470,7 @@ class BobSasePlugin extends Plugin {
       version: 1,
       fenceAt: (view, pos) => this.fenceAt(view, pos),
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
-      isCompletionOpen: view => this.completionView != null && this.completionView === view,
+      isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false),
     });
     this.editor = saseEditorExtensions(this);
     this.registerEditorExtension(this.editor.extension);
@@ -1070,6 +1489,19 @@ class BobSasePlugin extends Plugin {
           });
         }
         return true;
+      },
+    });
+    this.addCommand({
+      id: "quick-fix",
+      name: "Show quick fixes at cursor",
+      editorCheckCallback: (checking, editor) => {
+        const view = editor.cm;
+        if (!view || view.state.readOnly) return false;
+        const pos = view.state.selection.main.head;
+        const fence = this.fenceAt(view, pos);
+        const document = saseDocument(this, saseEditorPath(view.state), fence);
+        if (!document || !saseIssuesAt(fence, document.diagnostics, pos).length) return false;
+        return checking || !!view.plugin(this.editor.assist)?.start(null, false, pos);
       },
     });
     this.addSettingTab(new BobSaseSettings(this.app, this));
@@ -1200,5 +1632,6 @@ module.exports = BobSasePlugin;
 module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
+  saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

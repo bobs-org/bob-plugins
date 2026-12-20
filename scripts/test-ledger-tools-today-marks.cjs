@@ -1676,3 +1676,10 @@ test("mark gate holds in popout windows for both toggle states", () => {
     }
   }
 });
+
+test("a leading #agent leaves the Today slot at body start and syntax check on #task", () => {
+  const line = "- [ ] #agent #task Fix ^fix";
+  const row = todayMarkLineCandidate(line);
+  assert.equal(row.insertCh, 6);
+  assert.equal(row.tagFrom, line.indexOf("#task"));
+});

@@ -2995,3 +2995,105 @@ test("styles.css contract for chapter marks: bookmark glyph, hiding, resting", (
     css.indexOf(".bob-task-tag-mark[data-bob-type].bob-chapter-task-mark::after") !== -1,
   );
 });
+
+const AGENT_TOOLTIP = "#agent · armed for SASE dispatch\nSpace g to toggle";
+
+test("AG1–AG5: exact agent tokens on tracked rows, independent of identity and type", () => {
+  assert.deepEqual(kindSpans("- [?] #task #agent!"), [[6, 11, "task"], [12, 18, "agent"]]);
+  assert.deepEqual(kindSpans("- [x] #agent #task #ref"), [[6, 12, "agent"], [13, 23, "ref"]]);
+  assert.deepEqual(kindSpans("> 1. [/] #task 🧭\t#agent #agent"), [
+    [9, 14, "task"], [18, 24, "agent"], [25, 31, "agent"],
+  ]);
+  for (const other of [
+    "#Agent", "#AGENT", "#agent_plan", "#agent_research", "#agents", "#agent/sub",
+    "#agent-x", "#agent2", "#agenté", "#agent𐐀", "foo#agent", "(#agent)", "`#agent`",
+  ]) {
+    assert.deepEqual(kindSpans("- [ ] #task " + other), [[6, 11, "task"]], other);
+  }
+  for (const line of ["#task #agent", "- #task #agent", "- [ ] #agent", "- [ ] #tasks #agent"]) {
+    assert.deepEqual(kindSpans(line), [], line);
+  }
+});
+
+test("AG6: Live Preview reveals on inclusive touch and click, skips code and source mode", () => {
+  const plugin = pluginWithTaskTag();
+  const lines = ["- [*] #task #agent [type:: FIX]"];
+  const widgets = (options) => plugin.buildTaskTagMarkDecorations(makeView({ lines, ...options })).adds;
+  const mark = widgets()[1];
+  assert.deepEqual([mark.from, mark.to], [12, 18]);
+  const widget = mark.value.widget;
+  assert.ok(widget.eq(widgets()[1].value.widget));
+  assert.equal(widget.eq(widgets()[0].value.widget), false);
+  for (const [from, to] of [[12, 12], [15, 15], [18, 18], [0, 24]]) {
+    assert.ok(!widgets({ selection: [{ from, to }] }).some((add) => add.from === 12));
+  }
+  assert.equal(widgets({ selection: [{ from: 19, to: 19 }] }).length, 2);
+  for (const treeTag of ["inline", "codeblock"]) assert.equal(widgets({ treeTag }).length, 0);
+  assert.equal(widgets({ live: false }).length, 0);
+  const saved = global.document;
+  try {
+    global.document = fakeElementDoc();
+    const view = makeView({ lines });
+    const el = widget.toDOM(view);
+    assert.equal(el.attrs.class, "bob-task-tag-mark bob-agent-tag-mark");
+    assert.equal(el.attrs.role, "img");
+    assert.equal(el.attrs.title, AGENT_TOOLTIP);
+    assert.equal(el.attrs["aria-label"], AGENT_TOOLTIP);
+    assert.equal(el.attrs["data-bob-type"], undefined);
+    el.handlers.mousedown({});
+    assert.deepEqual(view.dispatched, [{ selection: { anchor: view.posAtDOM(el) } }]);
+    assert.ok(view.focused);
+  } finally {
+    global.document = saved;
+  }
+});
+
+test("AR1–AR3: the native #agent link survives Reading view, refresh and toggle", () => {
+  const fx = fakeRenderTree();
+  const plugin = pluginWithTaskTag();
+  const agent = (text = "#agent", href = text) => makeAnchor(fx, { text, href });
+  const link = agent();
+  const li = makeTaskLi(fx, link);
+  li.appendChild(fx.doc.createTextNode(" "));
+  li.appendChild(makeAnchor(fx));
+  const untouched = [
+    li.appendChild(agent("#agent_plan")), li.appendChild(agent("#agent_research")),
+    li.appendChild(agent("#Agent")), li.appendChild(agent("#agent", "#agents")),
+    li.appendChild(fx.makeEl("code")).appendChild(agent()),
+    li.appendChild(fx.makeEl("li")).appendChild(agent()),
+    makeTaskLi(fx, agent()).childNodes[0],
+  ];
+  const query = makeTaskLi(fx, makeAnchor(fx));
+  query.classList.add("plugin-tasks-list-item");
+  query.setAttribute("data-line", "0");
+  const result = fx.root.appendChild(fx.makeEl("ul"));
+  result.classList.add("plugin-tasks-query-result");
+  result.appendChild(query);
+  untouched.push(query.appendChild(agent()));
+  const wrapped = makeTaskLi(fx, makeAnchor(fx));
+  wrapped.setAttribute("data-line", "1");
+  wrapped.classList.add("plugin-tasks-list-item");
+  const redrawn = wrapped.appendChild(agent());
+  const saved = global.document;
+  try {
+    global.document = { body: fx.root };
+    for (let pass = 0; pass < 2; pass++) plugin.renderTaskTagMarksIn(fx.root, {});
+    assert.equal(li.childNodes[0], link);
+    assert.equal(link.textContent, "#agent");
+    assert.equal(link.getAttribute("href"), "#agent");
+    assert.equal(link.getAttribute("title"), AGENT_TOOLTIP);
+    assert.equal(link.getAttribute("aria-label"), AGENT_TOOLTIP);
+    assert.ok(link.classList.contains("bob-agent-tag-mark"));
+    assert.equal(link.getAttribute("data-bob-type"), null);
+    plugin.toggleTaskTagMarks();
+    assert.equal(link.className, "tag");
+    assert.equal(link.getAttribute("title"), null);
+    assert.equal(link.getAttribute("aria-label"), null);
+    plugin.toggleTaskTagMarks();
+    assert.ok(link.classList.contains("bob-agent-tag-mark"));
+    assert.ok(redrawn.classList.contains("bob-agent-tag-mark"));
+    for (const anchor of untouched) assert.equal(anchor.className, "tag");
+  } finally {
+    global.document = saved;
+  }
+});

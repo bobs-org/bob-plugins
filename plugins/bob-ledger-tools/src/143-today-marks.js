@@ -119,14 +119,7 @@ function todayMarkInsertOffset(lineText) {
       return 0;
     }
     const bodyStart = todayMarkBodyStart(lineText);
-    let ranges = [];
-    try {
-      ranges = taskTagMarkRanges(lineText);
-    } catch (error) {
-      ranges = [];
-    }
-    const first =
-      Array.isArray(ranges) && ranges.length > 0 ? ranges[0] : null;
+    const first = firstTaskTagIdentityRange(lineText);
     if (
       first &&
       typeof first.from === "number" &&
@@ -167,16 +160,7 @@ function todayMarkLineCandidate(lineText) {
     ) {
       return null;
     }
-    let ranges = [];
-    try {
-      ranges = taskTagMarkRanges(lineText);
-    } catch (error) {
-      return null;
-    }
-    if (!Array.isArray(ranges) || ranges.length === 0) {
-      return null;
-    }
-    const first = ranges[0];
+    const first = firstTaskTagIdentityRange(lineText);
     if (!first || typeof first.from !== "number") {
       return null;
     }

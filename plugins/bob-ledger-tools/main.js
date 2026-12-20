@@ -25722,10 +25722,14 @@ if (WidgetType && typeof WidgetType === "function") {
 // reading task and gets the open-book mark instead; a `#task #prj`
 // pair (any case on the partner) gets the project-target mark; a
 // canonical `#task #gtd #pre|#post` run gets its checklist identity
-// glyph; an exact `#hide` token on a task line gets the eye-off mark.
+// glyph; independent `#hide` and `#agent` tokens get an eye-off and a
+// dispatch capsule respectively.
 
 // The exact, case-sensitive tracked-task tag.
 const TASK_TAG_MARK_TEXT = "#task";
+const AGENT_TAG_TEXT = "#agent";
+const AGENT_TAG_MARK_CLASS = "bob-agent-tag-mark";
+const AGENT_TAG_MARK_TOOLTIP = "#agent · armed for SASE dispatch\nSpace g to toggle";
 
 // Tooltip lines joined with `\n`. Never contains `::`, because
 // Dataview re-scans `innerHTML` for inline fields.
@@ -25761,50 +25765,21 @@ const TASK_TAG_MARK_TAG_CHAR_RE = /[\p{L}\p{N}_/-]/u;
 // `(#task)` never match, while `#task!` does. Returns a frozen array
 // of frozen `{ from, to }` in UTF-16 offsets. Never throws.
 function taskTagMarkTokenRanges(text) {
-  try {
-    if (typeof text !== "string" || text === "") {
-      return Object.freeze([]);
-    }
-    const found = [];
-    let index = text.indexOf(TASK_TAG_MARK_TEXT);
-    while (index !== -1) {
-      try {
-        let ok = true;
-        if (index > 0) {
-          try {
-            if (!/\s/.test(text[index - 1])) {
-              ok = false;
-            }
-          } catch (error) {
-            ok = false;
-          }
-        }
-        if (ok) {
-          const after = index + TASK_TAG_MARK_TEXT.length;
-          if (after < text.length) {
-            try {
-              if (TASK_TAG_MARK_TAG_CHAR_RE.test(text[after])) {
-                ok = false;
-              }
-            } catch (error) {
-              ok = false;
-            }
-          }
-        }
-        if (ok) {
-          found.push(
-            Object.freeze({ from: index, to: index + TASK_TAG_MARK_TEXT.length }),
-          );
-        }
-      } catch (error) {
-        // One bad token never breaks the scan.
-      }
-      index = text.indexOf(TASK_TAG_MARK_TEXT, index + 1);
-    }
-    return Object.freeze(found);
-  } catch (error) {
-    return Object.freeze([]);
+  return exactTaskTagTokenRanges(text, TASK_TAG_MARK_TEXT);
+}
+
+function exactTaskTagTokenRanges(text, tag) {
+  if (typeof text !== "string" || !tag) return Object.freeze([]);
+  const found = [];
+  for (let from = text.indexOf(tag); from !== -1; from = text.indexOf(tag, from + tag.length)) {
+    if (from && !/\s/.test(text[from - 1])) continue;
+    const to = from + tag.length;
+    // Test a whole Unicode character while keeping offsets in CM6 UTF-16 units.
+    const next = text.codePointAt(to);
+    if (next !== undefined && TASK_TAG_MARK_TAG_CHAR_RE.test(String.fromCodePoint(next))) continue;
+    found.push(Object.freeze({ from, to }));
   }
+  return Object.freeze(found);
 }
 
 // The exclusive end offset of the `#ref` partner (any case) that
@@ -25869,10 +25844,10 @@ function refTaskPairEnd(text, taskTo) {
 // (`freshnessCheckboxStatus(lineText) !== null`, quote-aware, so
 // callouts and numbered lists count). Ref pairs keep precedence,
 // then `#task #prj` pairs, then canonical `#gtd` plus `#pre`/`#post`
-// partner runs. Exact `#hide` tokens become their own `hide` ranges.
+// partner runs. Exact `#hide` and `#agent` tokens get their own ranges.
 // Code exclusion is applied by the decoration builder via
 // `freshnessMarkPosInCode`. Returns frozen `{ from, to, kind }`
-// ranges, where kind is `task | ref | pre | post | prj | hide`.
+// ranges, where kind is `task | ref | pre | post | prj | hide | agent`.
 // Never throws.
 function taskTagMarkRanges(lineText) {
   try {
@@ -25961,21 +25936,25 @@ function taskTagMarkRanges(lineText) {
     } catch (error) {
       // Hide tokens are best-effort.
     }
-    try {
-      found.sort((a, b) => {
-        try {
-          return a.from - b.from;
-        } catch (error) {
-          return 0;
-        }
-      });
-    } catch (error) {
-      // Sort is best-effort; append order is already line order.
+    if (tokens.length && lineText.includes(AGENT_TAG_TEXT)) {
+      for (const token of exactTaskTagTokenRanges(lineText, AGENT_TAG_TEXT)) {
+        found.push(Object.freeze({ ...token, kind: "agent" }));
+      }
     }
+    found.sort((a, b) => a.from - b.from);
     return Object.freeze(found);
   } catch (error) {
     return Object.freeze([]);
   }
+}
+
+// Today and snooze care about the identity, even when another mark comes first.
+function firstTaskTagIdentityRange(lineText) {
+  return taskTagMarkRanges(lineText).find(isTaskTagIdentityRange);
+}
+
+function isTaskTagIdentityRange(range) {
+  return range.kind !== "agent" && range.kind !== "hide";
 }
 
 // Whether `node` is an eligible rendered-view task-tag host: an
@@ -26403,6 +26382,7 @@ function stripTaskTagMark(el) {
       if (el.classList && typeof el.classList.remove === "function") {
         el.classList.remove("bob-task-tag-mark");
         el.classList.remove(REF_TASK_MARK_CLASS);
+        el.classList.remove(AGENT_TAG_MARK_CLASS);
         el.classList.remove(CHECKLIST_TASK_MARK_CLASSES.pre);
         el.classList.remove(CHECKLIST_TASK_MARK_CLASSES.post);
         try {
@@ -26423,6 +26403,7 @@ function stripTaskTagMark(el) {
               part !== "" &&
               part !== "bob-task-tag-mark" &&
               part !== REF_TASK_MARK_CLASS &&
+              part !== AGENT_TAG_MARK_CLASS &&
               part !== CHECKLIST_TASK_MARK_CLASSES.pre &&
               part !== CHECKLIST_TASK_MARK_CLASSES.post &&
               part !== PRJ_TASK_MARK_CLASS &&
@@ -26467,6 +26448,18 @@ function stripTaskTagMark(el) {
   }
 }
 
+function annotateAgentTagMark(el) {
+  if (el.classList) {
+    el.classList.add("bob-task-tag-mark");
+    el.classList.add(AGENT_TAG_MARK_CLASS);
+  } else {
+    el.setAttribute("class", "bob-task-tag-mark " + AGENT_TAG_MARK_CLASS);
+  }
+  el.setAttribute("aria-label", AGENT_TAG_MARK_TOOLTIP);
+  el.setAttribute("title", AGENT_TAG_MARK_TOOLTIP);
+  el.setAttribute("data-tooltip-position", "top");
+}
+
 // Listener-free mark element, so it survives Dataview's innerHTML
 // round-trip. Produces an empty
 // `span.bob-task-tag-mark[role="img"]` with the tooltip `aria-label`
@@ -26485,6 +26478,11 @@ function buildTaskTagMarkElement(doc, kind, identity, inheritedEnabled) {
       return null;
     }
     try {
+      if (kind === "agent") {
+        annotateAgentTagMark(span);
+        span.setAttribute("role", "img");
+        return span;
+      }
       const typedTooltip = identity ? taskTagIdentityTooltip(identity) : null;
       const typedAria =
         identity && identity.inherited !== true
@@ -26589,7 +26587,20 @@ function addTaskTagMarkReveal(dom, view) {
 // registered.
 let TaskTagMarkWidget = null;
 let RefTaskMarkWidget = null;
+let AgentTagMarkWidget = null;
 if (WidgetType && typeof WidgetType === "function") {
+  AgentTagMarkWidget = class extends WidgetType {
+    eq(other) {
+      return other instanceof AgentTagMarkWidget;
+    }
+
+    toDOM(view) {
+      if (typeof document === "undefined") return null;
+      const dom = buildTaskTagMarkElement(document, "agent");
+      addTaskTagMarkReveal(dom, view);
+      return dom;
+    }
+  };
   TaskTagMarkWidget = class extends WidgetType {
     constructor(identity, inheritedEnabled) {
       super();
@@ -44314,14 +44325,7 @@ function todayMarkInsertOffset(lineText) {
       return 0;
     }
     const bodyStart = todayMarkBodyStart(lineText);
-    let ranges = [];
-    try {
-      ranges = taskTagMarkRanges(lineText);
-    } catch (error) {
-      ranges = [];
-    }
-    const first =
-      Array.isArray(ranges) && ranges.length > 0 ? ranges[0] : null;
+    const first = firstTaskTagIdentityRange(lineText);
     if (
       first &&
       typeof first.from === "number" &&
@@ -44362,16 +44366,7 @@ function todayMarkLineCandidate(lineText) {
     ) {
       return null;
     }
-    let ranges = [];
-    try {
-      ranges = taskTagMarkRanges(lineText);
-    } catch (error) {
-      return null;
-    }
-    if (!Array.isArray(ranges) || ranges.length === 0) {
-      return null;
-    }
-    const first = ranges[0];
+    const first = firstTaskTagIdentityRange(lineText);
     if (!first || typeof first.from !== "number") {
       return null;
     }
@@ -215997,7 +215992,8 @@ class BobLedgerToolsTaskTagMarksMixin {
           ChecklistTaskMarkWidget &&
           PrjTaskMarkWidget &&
           ChapterTaskMarkWidget &&
-          HideTagMarkWidget,
+          HideTagMarkWidget &&
+          AgentTagMarkWidget,
       );
     } catch (error) {
       return false;
@@ -216213,6 +216209,10 @@ class BobLedgerToolsTaskTagMarksMixin {
             try {
               if (line.text.indexOf("#task") !== -1) {
                 const sources = taskTagMarkRanges(line.text);
+                // An inline-code mention of #task cannot arm a plain checklist.
+                const armed = line.text.includes(AGENT_TAG_TEXT) &&
+                  sources.some((source) => isTaskTagIdentityRange(source) &&
+                    !editorPositionExcludedBySyntax(view, updateToken, line.from + source.from + 1));
                 let stageInfo = null;
                 try {
                   if (
@@ -216277,16 +216277,15 @@ class BobLedgerToolsTaskTagMarksMixin {
                     } catch (error) {
                       inCode = false;
                     }
-                    if (inCode) {
+                    if (inCode || (source.kind === "agent" && !armed)) {
                       continue;
                     }
                     // A `ref` range spans the whole `#task #ref` pair,
                     // so one open-book decoration replaces both tags
                     // and one cursor touch reveals both.
-                    const identity = this.taskTagIdentityForLine(
-                      line.text,
-                      filePath,
-                    );
+                    const identity = isTaskTagIdentityRange(source)
+                      ? this.taskTagIdentityForLine(line.text, filePath)
+                      : null;
                     const inheritedEnabled =
                       this.inheritedTaskTypesEnabled === true;
                     const widget =
@@ -216305,7 +216304,9 @@ class BobLedgerToolsTaskTagMarksMixin {
                               ? new ChapterTaskMarkWidget(identity, inheritedEnabled)
                               : source && source.kind === "hide"
                                 ? new HideTagMarkWidget()
-                                : new TaskTagMarkWidget(identity, inheritedEnabled);
+                                : source.kind === "agent"
+                                  ? new AgentTagMarkWidget()
+                                  : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
                     });
@@ -216456,83 +216457,93 @@ class BobLedgerToolsTaskTagMarksMixin {
   }
 
   renderTaskTagMarksIn(el, ctx) {
-    try {
-      if (!this.taskTagMarksEnabled) {
-        return;
-      }
-      if (!el || !ctx) {
-        return;
-      }
-      const inheritedEnabled = this.inheritedTaskTypesEnabled === true;
-      const anchors = this.taskTagMarkCandidateAnchors(el);
-      for (const anchor of anchors) {
-        try {
-          if (!anchor) {
-            continue;
-          }
-          if (taskTagMarkElementEligible(anchor, el)) {
-            const identity = this.taskTagIdentityForRenderedAnchor(anchor, ctx);
-            this.annotateTaskTagAnchor(anchor, identity, inheritedEnabled, ctx, el);
-          }
-          try {
-            if (
-              typeof hideTagMarkElementEligible === "function" &&
-              hideTagMarkElementEligible(anchor, el)
-            ) {
-              annotateHideTagMark(anchor);
-            }
-          } catch (error) {
-            // Hide annotation is best-effort.
-          }
-        } catch (error) {
-          continue;
-        }
-      }
-    } catch (error) {
-      // Rendered-view marks never throw.
-    }
+    if (!this.taskTagMarksEnabled || !el || !ctx) return;
+    this.annotateTaskTagMarksIn(el, ctx);
   }
 
   annotateTaskTagMarksInDocument() {
-    try {
-      if (typeof document === "undefined" || !document) {
-        return 0;
-      }
-      const root = document.body || document;
-      if (!root) {
-        return 0;
-      }
-      let count = 0;
-      const inheritedEnabled = this.inheritedTaskTypesEnabled === true;
-      const anchors = this.taskTagMarkCandidateAnchors(root);
-      for (const anchor of anchors) {
-        try {
-          if (taskTagMarkElementEligible(anchor, root)) {
-            const identity = this.taskTagIdentityForRenderedAnchor(anchor, null);
-            if (this.annotateTaskTagAnchor(anchor, identity, inheritedEnabled, null, root)) {
-              count += 1;
-            }
-          }
-          try {
-            if (
-              typeof hideTagMarkElementEligible === "function" &&
-              hideTagMarkElementEligible(anchor, root)
-            ) {
-              if (annotateHideTagMark(anchor)) {
-                count += 1;
-              }
-            }
-          } catch (error) {
-            // Hide annotation is best-effort.
-          }
-        } catch (error) {
-          continue;
-        }
-      }
-      return count;
-    } catch (error) {
-      return 0;
+    if (typeof document === "undefined" || !document) return 0;
+    return this.annotateTaskTagMarksIn(document.body || document, null);
+  }
+
+  // A source-note task can be wrapped by Tasks after post-processing.
+  // Its data-line survives, whereas a query result must stay CSS-only.
+  agentTagMarkRow(anchor, root) {
+    const token = anchor.textContent;
+    if (token !== AGENT_TAG_TEXT && token !== TASK_TAG_MARK_TEXT) return null;
+    const href = anchor.getAttribute("href");
+    if (href && href !== token) return null;
+    const previous = anchor.previousSibling;
+    if (previous && previous.nodeType === 3 && !/\s$/.test(previous.nodeValue)) return null;
+    for (let node = anchor.parentNode; node && node !== root; node = node.parentNode) {
+      const tag = this.blockMarkReadingTag(node);
+      if (tag === "PRE" || tag === "CODE") return null;
+      if (tag !== "LI") continue;
+      if (!this.blockMarkReadingHasClass(node, "task-list-item")) return null;
+      if (this.blockMarkReadingHasClass(node, "plugin-tasks-list-item") &&
+          this.blockMarkReadingAttr(node, "data-line") === null) return null;
+      return this.blockMarkReadingRowSkipped(node, root) ? null : node;
     }
+    return null;
+  }
+
+  // Group by nearest list item. An agent tag may precede #task, and a
+  // nested task must never arm a parent or an untracked checklist.
+  annotateAgentTagsIn(root, anchors) {
+    const tracked = new Set();
+    const agents = [];
+    for (const anchor of anchors) {
+      const row = this.agentTagMarkRow(anchor, root);
+      if (!row) continue;
+      if (anchor.textContent === TASK_TAG_MARK_TEXT) tracked.add(row);
+      else agents.push({ anchor, row });
+    }
+    let count = 0;
+    for (const { anchor, row } of agents) {
+      if (!tracked.has(row)) continue;
+      annotateAgentTagMark(anchor);
+      count++;
+    }
+    return count;
+  }
+
+  annotateTaskTagMarksIn(root, ctx) {
+    let count = 0;
+    const anchors = this.taskTagMarkCandidateAnchors(root);
+    const inherited = this.inheritedTaskTypesEnabled === true;
+    let hasAgent = false;
+    for (const anchor of anchors) {
+      try {
+        if (anchor.textContent === AGENT_TAG_TEXT) {
+          hasAgent = true;
+        } else if (taskTagMarkElementEligible(anchor, root)) {
+          const identity = this.taskTagIdentityForRenderedAnchor(anchor, ctx);
+          if (this.annotateTaskTagAnchor(anchor, identity, inherited, ctx, root)) count++;
+        } else if (hideTagMarkElementEligible(anchor, root) && annotateHideTagMark(anchor)) {
+          count++;
+        }
+      } catch (error) {
+        // Ignore a malformed anchor without losing the rest of the section.
+      }
+    }
+    if (hasAgent) {
+      try {
+        const marked = this.annotateAgentTagsIn(root, anchors);
+        count += marked;
+        // Tasks replaces the original anchors asynchronously. Revisit only
+        // this section after the replacement, never the entire document.
+        if (ctx && marked && typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => {
+            if (this.taskTagMarksEnabled && root.isConnected) {
+              this.annotateAgentTagsIn(root, this.taskTagMarkCandidateAnchors(root));
+            }
+          });
+        }
+      } catch (error) {
+        // Detached or malformed sections keep their native tags.
+      }
+    }
+    return count;
   }
 
   stripTaskTagMarksInDocument() {
@@ -247953,9 +247964,9 @@ class BobLedgerToolsTodayMarksMixin {
       if (typeof lineText !== "string" || lineText.indexOf("#task") === -1) {
         return null;
       }
-      const ranges = taskTagMarkRanges(lineText);
+      const identityRange = firstTaskTagIdentityRange(lineText);
       const blockId = todayMarkTrailingBlockId(lineText);
-      if (!ranges.length || !blockId) {
+      if (!identityRange || !blockId) {
         return null;
       }
       const cm = getEditorViewFromEditor(editor);
@@ -247973,7 +247984,7 @@ class BobLedgerToolsTodayMarksMixin {
       }
       const line = cm.state.doc.line(cursor.line + 1);
       if (
-        freshnessMarkPosInCode(tree, line.from + ranges[0].from + 1)
+        freshnessMarkPosInCode(tree, line.from + identityRange.from + 1)
       ) {
         return null;
       }
@@ -251061,9 +251072,9 @@ class BobLedgerToolsSnoozeMarksJumpMixin {
       if (typeof lineText !== "string" || lineText.indexOf("#task") === -1) {
         return null;
       }
-      const ranges = taskTagMarkRanges(lineText);
+      const identityRange = firstTaskTagIdentityRange(lineText);
       const blockId = todayMarkTrailingBlockId(lineText);
-      if (!ranges.length || !blockId) {
+      if (!identityRange || !blockId) {
         return null;
       }
       const cm = getEditorViewFromEditor(editor);
@@ -251081,7 +251092,7 @@ class BobLedgerToolsSnoozeMarksJumpMixin {
       }
       const line = cm.state.doc.line(cursor.line + 1);
       if (
-        freshnessMarkPosInCode(tree, line.from + ranges[0].from + 1)
+        freshnessMarkPosInCode(tree, line.from + identityRange.from + 1)
       ) {
         return null;
       }

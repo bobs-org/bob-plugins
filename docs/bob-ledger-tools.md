@@ -396,6 +396,12 @@ Marks are display-only; session toggles restore source rendering:
 - On task lines, exact `#task` shows a teal hash. Adjacent `#task #ref`
   and `#task #prj` show a single teal book or target respectively. Exact
   `#hide` shows a grey eye-off. Tasks query results hide `#task`.
+- An exact `#agent` on a `#task` row shows a violet robot capsule labeled
+  **agent** for [SASE dispatch](https://bobs-org.github.io/task-tag-marks/#agent-dispatch).
+  It fades on closed rows. Touch it with the cursor to edit the raw tag in
+  Live Preview. In Reading view, click it to search for `#agent`. **Toggle task
+  tag marks** restores native tags. `#agent_plan` and `#agent_research` keep
+  their existing appearance.
 - Requirements wear constant-width, owner-colored diamonds: hollow pending,
   filled met, faded moot/excluded, slashed dropped, arrow carried. Clicks teach;
   toggle restores checkboxes.

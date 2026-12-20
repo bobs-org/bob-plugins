@@ -24,9 +24,9 @@ class BobLedgerToolsSnoozeMarksJumpMixin {
       if (typeof lineText !== "string" || lineText.indexOf("#task") === -1) {
         return null;
       }
-      const ranges = taskTagMarkRanges(lineText);
+      const identityRange = firstTaskTagIdentityRange(lineText);
       const blockId = todayMarkTrailingBlockId(lineText);
-      if (!ranges.length || !blockId) {
+      if (!identityRange || !blockId) {
         return null;
       }
       const cm = getEditorViewFromEditor(editor);
@@ -44,7 +44,7 @@ class BobLedgerToolsSnoozeMarksJumpMixin {
       }
       const line = cm.state.doc.line(cursor.line + 1);
       if (
-        freshnessMarkPosInCode(tree, line.from + ranges[0].from + 1)
+        freshnessMarkPosInCode(tree, line.from + identityRange.from + 1)
       ) {
         return null;
       }

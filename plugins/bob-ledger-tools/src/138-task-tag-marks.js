@@ -13,10 +13,14 @@
 // reading task and gets the open-book mark instead; a `#task #prj`
 // pair (any case on the partner) gets the project-target mark; a
 // canonical `#task #gtd #pre|#post` run gets its checklist identity
-// glyph; an exact `#hide` token on a task line gets the eye-off mark.
+// glyph; independent `#hide` and `#agent` tokens get an eye-off and a
+// dispatch capsule respectively.
 
 // The exact, case-sensitive tracked-task tag.
 const TASK_TAG_MARK_TEXT = "#task";
+const AGENT_TAG_TEXT = "#agent";
+const AGENT_TAG_MARK_CLASS = "bob-agent-tag-mark";
+const AGENT_TAG_MARK_TOOLTIP = "#agent · armed for SASE dispatch\nSpace g to toggle";
 
 // Tooltip lines joined with `\n`. Never contains `::`, because
 // Dataview re-scans `innerHTML` for inline fields.
@@ -52,50 +56,21 @@ const TASK_TAG_MARK_TAG_CHAR_RE = /[\p{L}\p{N}_/-]/u;
 // `(#task)` never match, while `#task!` does. Returns a frozen array
 // of frozen `{ from, to }` in UTF-16 offsets. Never throws.
 function taskTagMarkTokenRanges(text) {
-  try {
-    if (typeof text !== "string" || text === "") {
-      return Object.freeze([]);
-    }
-    const found = [];
-    let index = text.indexOf(TASK_TAG_MARK_TEXT);
-    while (index !== -1) {
-      try {
-        let ok = true;
-        if (index > 0) {
-          try {
-            if (!/\s/.test(text[index - 1])) {
-              ok = false;
-            }
-          } catch (error) {
-            ok = false;
-          }
-        }
-        if (ok) {
-          const after = index + TASK_TAG_MARK_TEXT.length;
-          if (after < text.length) {
-            try {
-              if (TASK_TAG_MARK_TAG_CHAR_RE.test(text[after])) {
-                ok = false;
-              }
-            } catch (error) {
-              ok = false;
-            }
-          }
-        }
-        if (ok) {
-          found.push(
-            Object.freeze({ from: index, to: index + TASK_TAG_MARK_TEXT.length }),
-          );
-        }
-      } catch (error) {
-        // One bad token never breaks the scan.
-      }
-      index = text.indexOf(TASK_TAG_MARK_TEXT, index + 1);
-    }
-    return Object.freeze(found);
-  } catch (error) {
-    return Object.freeze([]);
+  return exactTaskTagTokenRanges(text, TASK_TAG_MARK_TEXT);
+}
+
+function exactTaskTagTokenRanges(text, tag) {
+  if (typeof text !== "string" || !tag) return Object.freeze([]);
+  const found = [];
+  for (let from = text.indexOf(tag); from !== -1; from = text.indexOf(tag, from + tag.length)) {
+    if (from && !/\s/.test(text[from - 1])) continue;
+    const to = from + tag.length;
+    // Test a whole Unicode character while keeping offsets in CM6 UTF-16 units.
+    const next = text.codePointAt(to);
+    if (next !== undefined && TASK_TAG_MARK_TAG_CHAR_RE.test(String.fromCodePoint(next))) continue;
+    found.push(Object.freeze({ from, to }));
   }
+  return Object.freeze(found);
 }
 
 // The exclusive end offset of the `#ref` partner (any case) that
@@ -160,10 +135,10 @@ function refTaskPairEnd(text, taskTo) {
 // (`freshnessCheckboxStatus(lineText) !== null`, quote-aware, so
 // callouts and numbered lists count). Ref pairs keep precedence,
 // then `#task #prj` pairs, then canonical `#gtd` plus `#pre`/`#post`
-// partner runs. Exact `#hide` tokens become their own `hide` ranges.
+// partner runs. Exact `#hide` and `#agent` tokens get their own ranges.
 // Code exclusion is applied by the decoration builder via
 // `freshnessMarkPosInCode`. Returns frozen `{ from, to, kind }`
-// ranges, where kind is `task | ref | pre | post | prj | hide`.
+// ranges, where kind is `task | ref | pre | post | prj | hide | agent`.
 // Never throws.
 function taskTagMarkRanges(lineText) {
   try {
@@ -252,21 +227,25 @@ function taskTagMarkRanges(lineText) {
     } catch (error) {
       // Hide tokens are best-effort.
     }
-    try {
-      found.sort((a, b) => {
-        try {
-          return a.from - b.from;
-        } catch (error) {
-          return 0;
-        }
-      });
-    } catch (error) {
-      // Sort is best-effort; append order is already line order.
+    if (tokens.length && lineText.includes(AGENT_TAG_TEXT)) {
+      for (const token of exactTaskTagTokenRanges(lineText, AGENT_TAG_TEXT)) {
+        found.push(Object.freeze({ ...token, kind: "agent" }));
+      }
     }
+    found.sort((a, b) => a.from - b.from);
     return Object.freeze(found);
   } catch (error) {
     return Object.freeze([]);
   }
+}
+
+// Today and snooze care about the identity, even when another mark comes first.
+function firstTaskTagIdentityRange(lineText) {
+  return taskTagMarkRanges(lineText).find(isTaskTagIdentityRange);
+}
+
+function isTaskTagIdentityRange(range) {
+  return range.kind !== "agent" && range.kind !== "hide";
 }
 
 // Whether `node` is an eligible rendered-view task-tag host: an
@@ -694,6 +673,7 @@ function stripTaskTagMark(el) {
       if (el.classList && typeof el.classList.remove === "function") {
         el.classList.remove("bob-task-tag-mark");
         el.classList.remove(REF_TASK_MARK_CLASS);
+        el.classList.remove(AGENT_TAG_MARK_CLASS);
         el.classList.remove(CHECKLIST_TASK_MARK_CLASSES.pre);
         el.classList.remove(CHECKLIST_TASK_MARK_CLASSES.post);
         try {
@@ -714,6 +694,7 @@ function stripTaskTagMark(el) {
               part !== "" &&
               part !== "bob-task-tag-mark" &&
               part !== REF_TASK_MARK_CLASS &&
+              part !== AGENT_TAG_MARK_CLASS &&
               part !== CHECKLIST_TASK_MARK_CLASSES.pre &&
               part !== CHECKLIST_TASK_MARK_CLASSES.post &&
               part !== PRJ_TASK_MARK_CLASS &&
@@ -758,6 +739,18 @@ function stripTaskTagMark(el) {
   }
 }
 
+function annotateAgentTagMark(el) {
+  if (el.classList) {
+    el.classList.add("bob-task-tag-mark");
+    el.classList.add(AGENT_TAG_MARK_CLASS);
+  } else {
+    el.setAttribute("class", "bob-task-tag-mark " + AGENT_TAG_MARK_CLASS);
+  }
+  el.setAttribute("aria-label", AGENT_TAG_MARK_TOOLTIP);
+  el.setAttribute("title", AGENT_TAG_MARK_TOOLTIP);
+  el.setAttribute("data-tooltip-position", "top");
+}
+
 // Listener-free mark element, so it survives Dataview's innerHTML
 // round-trip. Produces an empty
 // `span.bob-task-tag-mark[role="img"]` with the tooltip `aria-label`
@@ -776,6 +769,11 @@ function buildTaskTagMarkElement(doc, kind, identity, inheritedEnabled) {
       return null;
     }
     try {
+      if (kind === "agent") {
+        annotateAgentTagMark(span);
+        span.setAttribute("role", "img");
+        return span;
+      }
       const typedTooltip = identity ? taskTagIdentityTooltip(identity) : null;
       const typedAria =
         identity && identity.inherited !== true
@@ -880,7 +878,20 @@ function addTaskTagMarkReveal(dom, view) {
 // registered.
 let TaskTagMarkWidget = null;
 let RefTaskMarkWidget = null;
+let AgentTagMarkWidget = null;
 if (WidgetType && typeof WidgetType === "function") {
+  AgentTagMarkWidget = class extends WidgetType {
+    eq(other) {
+      return other instanceof AgentTagMarkWidget;
+    }
+
+    toDOM(view) {
+      if (typeof document === "undefined") return null;
+      const dom = buildTaskTagMarkElement(document, "agent");
+      addTaskTagMarkReveal(dom, view);
+      return dom;
+    }
+  };
   TaskTagMarkWidget = class extends WidgetType {
     constructor(identity, inheritedEnabled) {
       super();

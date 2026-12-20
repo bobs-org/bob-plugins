@@ -2605,6 +2605,7 @@ body.bob-date-marks
    and the rendered-view `a.tag` host. */
 
 body {
+  --bob-anatomy-glyph-agent: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.8 5.4h6.4a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-2.2 2.2H4.8a2.2 2.2 0 0 1-2.2-2.2V7.6a2.2 2.2 0 0 1 2.2-2.2z M8 5.4V2.6 M6 8.6v1.4 M10 8.6v1.4'/%3E%3C/svg%3E");
   --bob-task-tag-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6.5 3 5.5 13M10.5 3 9.5 13M3.5 6.25h9M3.5 9.75h9'/%3E%3C/svg%3E");
   --bob-task-tag-hue: color-mix(in srgb, var(--color-cyan, #00bfbc) 72%, var(--text-normal));
 }
@@ -3179,6 +3180,61 @@ li.task-list-item[data-task="-"] .bob-task-tag-mark.bob-hide-tag-mark,
 .HyperMD-task-line[data-task="-"] .bob-task-tag-mark.bob-hide-tag-mark {
   --bob-task-tag-ink: color-mix(in srgb, var(--bob-hide-tag-ink) 40%, var(--text-faint));
   opacity: 0.75;
+}
+
+/* The native #agent link stays selectable in the zero-width middle
+   column. Only the robot and label contribute to the capsule width. */
+body.bob-task-tag-marks :is(.HyperMD-task-line, li.task-list-item) {
+  --bob-agent-tag-ink: color-mix(in srgb, var(--color-purple, #a882ff) 78%, var(--text-normal));
+  --bob-agent-tag-tone: var(--bob-agent-tag-ink);
+  --bob-agent-tag-foreground: var(--bob-agent-tag-tone);
+  --bob-agent-tag-opacity: 1;
+}
+
+body.bob-task-tag-marks :is(.HyperMD-task-line, li.task-list-item):is([data-task="x" i], [data-task="-"]) {
+  --bob-agent-tag-tone: color-mix(in srgb, var(--bob-agent-tag-ink) 60%, var(--text-faint));
+  --bob-agent-tag-foreground: var(--bob-agent-tag-tone);
+  --bob-agent-tag-opacity: 0.75;
+}
+
+body.bob-task-tag-marks .bob-task-tag-mark.bob-agent-tag-mark,
+body.bob-task-tag-marks a.tag.bob-task-tag-mark.bob-agent-tag-mark {
+  display: inline-grid;
+  grid-template-columns: 1.12em 0 max-content;
+  align-items: center;
+  width: auto;
+  height: auto;
+  padding: 0.06em 0.48em 0.1em 0.35em;
+  border-radius: 999px;
+  font-size: 0.8em;
+  line-height: 1.22;
+  vertical-align: middle;
+  background-color: color-mix(in srgb, var(--bob-agent-tag-tone) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bob-agent-tag-tone) 32%, transparent);
+  opacity: var(--bob-agent-tag-opacity);
+}
+
+/* On lane washes, lift foreground contrast without changing the violet
+   used by the translucent fill and hairline. */
+body.bob-task-tag-marks :is(.HyperMD-task-line, li.task-list-item):is([data-task="?"], [data-task="/"], [data-task="*"]) {
+  --bob-agent-tag-foreground: color-mix(in srgb, var(--bob-agent-tag-ink) 76%, var(--text-normal));
+}
+
+body.bob-task-tag-marks .bob-agent-tag-mark.bob-task-tag-mark::before {
+  grid-area: 1 / 1;
+  position: static;
+  height: 1.12em;
+  background-color: var(--bob-agent-tag-foreground);
+  -webkit-mask-image: var(--bob-anatomy-glyph-agent);
+  mask-image: var(--bob-anatomy-glyph-agent);
+}
+
+body.bob-task-tag-marks .bob-agent-tag-mark::after {
+  grid-area: 1 / 3;
+  content: "agent";
+  margin-left: 0.2em;
+  color: var(--bob-agent-tag-foreground);
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -10425,7 +10481,6 @@ body:not(.bob-mail-link-marks) .bob-gmail-open-hint {
    (amber marks a review without evidence). Gated by `body.bob-agent-chips`.
    Chips and the glyph never animate. */
 body.bob-agent-chips {
-  --bob-anatomy-glyph-agent: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.8 5.4h6.4a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-2.2 2.2H4.8a2.2 2.2 0 0 1-2.2-2.2V7.6a2.2 2.2 0 0 1 2.2-2.2z M8 5.4V2.6 M6 8.6v1.4 M10 8.6v1.4'/%3E%3C/svg%3E");
   --bob-agent-chip-ink: color-mix(in srgb, var(--text-muted) 70%, var(--text-normal));
   --bob-agent-chip-fill: color-mix(in srgb, var(--text-muted) 12%, transparent);
 }

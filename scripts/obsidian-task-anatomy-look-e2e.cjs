@@ -791,7 +791,115 @@ async function runScreenshot(client, entry, deps) {
   }
 }
 
+const AGENT_SOURCE = [
+  "# Agent dispatch",
+  "",
+  "- [?] #task Blocked #agent",
+  "- [/] #task In progress #agent",
+  "- [*] #task Next #agent",
+  "- [x] #task Closed #agent",
+  "- [ ] #task Legacy #agent_plan #agent_research",
+  "- [ ] #task Examples (#agent) foo#agent `#agent`",
+  "",
+  "Plain text #agent",
+].join("\n");
+
+// In-page. The disposable vault has no personal lane snippet. Exercise the
+// stronger 14% wash from the type-ink tests using Obsidian's own theme colors.
+// Canvas resolves CSS color-mix values and composites the translucent fill.
+function agentCapsules(mode) {
+  const view = window.app.workspace.activeLeaf.view;
+  const root = view.contentEl.querySelector(mode === "live" ? ".cm-content" : ".markdown-preview-view");
+  const tints = { "?": "red", "/": "yellow", "*": "green" };
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const luminance = (...layers) => {
+    ctx.clearRect(0, 0, 1, 1);
+    for (const layer of layers) {
+      ctx.fillStyle = layer;
+      ctx.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    const linear = (v) => v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4;
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  };
+  return [...root.querySelectorAll(".bob-agent-tag-mark")].map((mark) => {
+    const row = mark.closest(".HyperMD-task-line, li.task-list-item");
+    const status = row.dataset.task;
+    const tint = tints[status];
+    if (tint) row.style.setProperty("background", "color-mix(in srgb, var(--color-" + tint +
+      ") 14%, var(--background-primary))", "important");
+    const style = getComputedStyle(mark);
+    const label = getComputedStyle(mark, "::after");
+    const robot = getComputedStyle(mark, "::before");
+    const bg = luminance(style.getPropertyValue("--background-primary"),
+      getComputedStyle(row).backgroundColor, style.backgroundColor);
+    const ink = luminance(label.color);
+    return {
+      status, text: mark.textContent, href: mark.getAttribute("href"), title: mark.title,
+      radius: style.borderRadius, border: style.borderTopWidth, opacity: style.opacity,
+      em: parseFloat(style.fontSize) / parseFloat(getComputedStyle(mark.parentElement).fontSize),
+      label: label.content, ink: label.color, fill: style.backgroundColor,
+      robot: robot.maskImage.includes("M4.8 5.4") && robot.backgroundColor === label.color,
+      width: mark.getBoundingClientRect().width, height: mark.getBoundingClientRect().height,
+      contrast: tint ? (Math.max(bg, ink) + 0.05) / (Math.min(bg, ink) + 0.05) : null,
+    };
+  });
+}
+
+async function runAgent(client, entry, deps) {
+  await prepare(client, entry, deps, AGENT_SOURCE, true);
+  const selector = (entry.mode === "live" ? ".cm-content span" : ".markdown-preview-view a.tag") + ".bob-agent-tag-mark";
+  const count = 'window.app.workspace.activeLeaf.view.contentEl.querySelectorAll("' + selector + '").length';
+  await deps.waitFor(client, count, (n) => n >= 4, "agent capsules", 8000);
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+  await pause(300);
+  const rows = await evaluate(client, agentCapsules, entry.mode);
+  const shot = await captureShot(client, deps.args, "agent-" + entry.theme + "-" + entry.mode, true);
+  const evidence = JSON.stringify({ rows, shot });
+  assert.deepEqual(rows.map((r) => r.status), ["?", "/", "*", "x"], evidence);
+  for (const row of rows) {
+    assert.equal(row.title, "#agent · armed for SASE dispatch\nSpace g to toggle");
+    assert.equal(row.label, '"agent"');
+    assert.ok(row.robot && row.width > 2 * row.height && row.height > 0, evidence);
+    assert.ok(Math.abs(row.em - 0.8) < 0.01, evidence);
+    assert.equal(row.radius, "999px");
+    assert.equal(row.border, "1px");
+    if (entry.mode === "reading") {
+      assert.equal(row.text, "#agent");
+      assert.equal(row.href, "#agent");
+    }
+    if (row.status === "x") {
+      assert.equal(row.opacity, "0.75");
+      assert.notEqual(row.ink, rows[0].ink);
+    } else {
+      assert.equal(row.opacity, "1");
+      assert.ok(row.contrast >= 4.5, evidence);
+    }
+  }
+  if (entry.mode === "live") {
+    const from = AGENT_SOURCE.split("\n")[2].indexOf("#agent");
+    for (const ch of [from, from + 6, 0]) {
+      await evaluate(client, (ch) => window.app.workspace.activeLeaf.view.editor.setCursor({ line: 2, ch }), ch);
+      await deps.waitFor(client, count, (n) => n === (ch ? 3 : 4), "inclusive reveal and restore", 3000);
+    }
+    assert.equal(await evaluate(client, () => window.app.workspace.activeLeaf.view.editor.getValue()), AGENT_SOURCE);
+  } else {
+    const toggled = await evaluate(client, () => {
+      const plugin = window.app.plugins.plugins["bob-ledger-tools"];
+      const link = window.app.workspace.activeLeaf.view.contentEl.querySelector("a.bob-agent-tag-mark");
+      plugin.toggleTaskTagMarks();
+      const native = !link.classList.contains("bob-agent-tag-mark") && link.textContent === "#agent";
+      plugin.toggleTaskTagMarks();
+      return native && link.isConnected && link.classList.contains("bob-agent-tag-mark");
+    });
+    assert.ok(toggled, "toggle preserves the same native tag link");
+  }
+  return evidence;
+}
+
 module.exports = {
+  runAgent,
+  AGENT_SOURCE,
   CASES,
   SCREENSHOT_CASES,
   SCREENSHOT_SOURCE,

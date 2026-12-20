@@ -9,7 +9,7 @@ const look = require("./obsidian-task-anatomy-look-e2e.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const GROUPS = ["look", "screenshot"];
+const GROUPS = ["look", "screenshot", "agent"];
 const HELP = [
   "Usage: node scripts/obsidian-task-anatomy-e2e.cjs [OPTIONS]",
   "",
@@ -60,6 +60,12 @@ async function main() {
           setMode: base.setMode,
           waitFor: base.waitFor,
           args,
+        }),
+      },
+      agent: {
+        cases: look.CASES.map(({ theme, mode }) => ({ name: "agent capsule " + theme + " " + mode, theme, mode })),
+        run: (client, entry) => look.runAgent(client, entry, {
+          setDoc: base.setDoc, setMode: base.setMode, waitFor: base.waitFor, args,
         }),
       },
       screenshot: {

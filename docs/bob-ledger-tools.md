@@ -393,38 +393,33 @@ Marks are display-only; session toggles restore source rendering:
 - The stamp shorthand shows each dated note or log lead as its time
   today (`16:39`) or its day (`Dec 8`), with the datetime on
   hover ([contract](https://bobs-org.github.io/date-marks/#stamps)).
-- The task tag mark renders each exact `#task` tag on a task line as one small
-  teal identity hash glyph; Tasks query results hide the tag entirely because
-  every row is already a task. Adjacent `#task #ref` pairs render as one teal
-  open-book mark. Adjacent `#task #prj` pairs render as one teal target mark,
-  and an exact `#hide` tag on a task line renders as a quiet grey eye-off.
+- On task lines, exact `#task` shows a teal hash. Adjacent `#task #ref`
+  and `#task #prj` show a single teal book or target respectively. Exact
+  `#hide` shows a grey eye-off. Tasks query results hide `#task`.
 - Requirements wear constant-width, owner-colored diamonds: hollow pending,
   filled met, faded moot/excluded, slashed dropped, arrow carried. Clicks teach;
   toggle restores checkboxes.
 - Drawer trays: **Toggle task drawer marks** (default on) is display-only
   ([contract](https://bobs-org.github.io/task-drawers/)).
-- Task anatomy: **Toggle task anatomy marks** (default on): only notes keep
-  dots; logs, links, wires wear glyphs. Logs are drawn smaller and quieter
-  than drawers ([contract](https://bobs-org.github.io/task-anatomy/)).
-- The task type mark renders each explicit `[type:: NAME]` field (and legacy
-  `[theme:: NAME]` field) on a task line as one readable `#TYPE` mark in Live
-  Preview, Reading view, and Tasks/Dataview task rows. The pill text is
-  the canonical component spelling with normal text color and the shared
-  16% light / 24% dark hue tint; there is no glyph and no `theme` label.
-  Unknown names are neutral and underlined; duplicates or invalid fields get
-  a dashed repair mark. No field means no pill despite defaults; stored
-  closed-task fields remain visible. Native Dataview `type | NAME` chips are replaced only when they
-  represent an explicit task-line field; a page-default `task.theme` is
-  left alone. Surrounding links, emphasis, tags, and nested lists stay in
-  place. Touching the field in Live Preview reveals the source; clicking
-  the pill puts the caret in the field. Hover or focus resolves the
-  inherited reason lazily from the originating note
-  (`Task type FIX · sase_blog suggests WRITE · Space t to change`;
-  reading and no-default rows use their shared phrases). Source
-  mode, fenced code, inline code, and prose stay raw. The **Toggle task
-  type marks** session command (default on) restores raw fields without
-  writing them, independent of **Toggle Pomodoro theme colors** (default
-  on), which keeps readable pills when colors are off.
+- **Toggle task anatomy marks** defaults on. Only notes keep dots.
+  Logs, links and wires wear glyphs. Logs are quieter and smaller than
+  drawers. A direct `sase` fence under a task gets one `< >` mark on its
+  opener, bare or bulleted. Move the caret there to reveal the source.
+  Duplicate and unfinished openers also get a `sase-block` mark. Nested
+  examples stay ordinary code. Fenced content never creates
+  [task rows](https://bobs-org.github.io/task-anatomy/).
+- Explicit `[type:: NAME]` and legacy `[theme:: NAME]` fields show
+  [`#TYPE`](#task-type-identity) in Live Preview, Reading view and Tasks
+  or Dataview rows, even on closed tasks. The pill uses canonical spelling,
+  normal text ink and 16% light or 24% dark tint. Unknown names get
+  a neutral underline, duplicates and invalid fields a dashed repair mark.
+  Only explicit task-line fields replace Dataview `type | NAME` chips.
+  Page defaults, surrounding formatting, nested lists, source mode, code
+  and prose stay intact. The Live Preview caret reveals the field. Click
+  to edit it. Hover or focus looks up the reason in the original note
+  (`Task type FIX · sase_blog suggests WRITE · Space t to change`).
+  **Toggle task type marks** restores raw fields. **Toggle Pomodoro
+  theme colors** controls color independently. Both default on.
 - The root mark renders each explicit `[root:: NOTE]` / `(root:: NOTE)` task
   field as a hue-dot place mark in Live Preview, Reading view, and
   Tasks/Dataview rows. A root linked in the task text collapses
@@ -432,15 +427,12 @@ Marks are display-only; session toggles restore source rendering:
   missing, or duplicate fields keep a hollow repair mark. Clicking reveals
   the source field, Mod-click opens the named note, and **Toggle root marks**
   (default on) restores the raw field without writing it.
-- The task link mark renders a small status ring in front of every rendered
-  link whose target is a `#task` line (Ready, Next, In Progress, Blocked,
-  Done, Cancelled) in Live Preview and rendered views. Links to notes,
-  headings, and non-task blocks stay unchanged. The **Toggle task link
-  marks** session command (default on) restores plain links without writing
-  the vault. Links inside fenced code, inline code, `%%` comments, and
-  managed Depends-On, BLOCKS, LINKS, LINKED FROM, and Sub-projects rows stay
-  plain, and a ring's swap animation is off under reduced motion. Contract:
-  [Task link marks](https://bobs-org.github.io/task-link-marks/).
+- [Task link marks](https://bobs-org.github.io/task-link-marks/) add a
+  status ring to links targeting `#task` lines in Live Preview and rendered
+  views (Ready, Next, In Progress, Blocked, Done, Cancelled). Code, `%%`
+  comments and managed Depends-On, BLOCKS, LINKS, LINKED FROM and Sub-projects
+  rows stay plain. Reduced motion disables swaps. **Toggle task link marks**
+  restores plain links.
 - The ledger echoes the In Progress half-ring and unblocked `🔓` glyphs with
   a compact `🔑 N` after today's eligible Task Links when closing the linked
   task would free N open tasks; its tooltip lists them and their waiting

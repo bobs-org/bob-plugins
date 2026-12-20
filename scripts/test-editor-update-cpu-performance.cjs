@@ -1729,10 +1729,13 @@ test("task-structure providers cache forests and update only dirty visible lines
     "\t- ⛓️ **DEPENDS ON:** [[#^other]]",
     "\t- [[mail/thread|✉️ Wire]]",
     "\t- ```",
-    "\t- 🗓️ **SCHEDULE LOG**",
-    "\t- ```",
+    "\t  - 🗓️ **SCHEDULE LOG**",
+    "\t  ```",
     "\t- 🗓️ **SCHEDULE LOG**",
     "\t\t- *2026-11-30 10:00* — logged",
+    "\t```sase",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t```",
   ];
   const bankLines = [
     "---",
@@ -1866,9 +1869,11 @@ test("task-structure providers cache forests and update only dirty visible lines
   }
   assert.ok(anatomyRoles.has("link"));
   assert.ok(anatomyRoles.has("wire"));
+  assert.ok(anatomyRoles.has("sase-block"));
   assert.ok(anatomyRoles.has("log-header"));
   assert.ok(anatomyRoles.has("log-entry"));
   const firstForest = helpers.taskAnatomyForestForDoc(anatomyDoc);
+  assert.deepEqual(firstForest.filter((r) => r.role === "log-header").map((r) => r.line), [7]);
   const afterFirst = helpers.editorFactsTestCountersSnapshot().fullTextMaterializations;
   assert.ok(afterFirst >= 1, "anatomy forest materializes the document once");
   assert.equal(helpers.taskAnatomyForestForDoc(anatomyDoc), firstForest);
@@ -1887,6 +1892,18 @@ test("task-structure providers cache forests and update only dirty visible lines
   for (const instance of anatomyInstances) {
     instance.update(emptyUpdate(anatomyView, stateFor(anatomyDoc, { path: "project.md" }), { selectionSet: true }));
   }
+  const opener = anatomyDoc.line(9);
+  const openerWidgets = () => anatomyInstances.flatMap((instance) => instance.decorations.adds || [])
+    .filter((add) => add.from === opener.from + 1 && add.to === opener.to && add.value.widget);
+  assert.equal(openerWidgets().length, 1, "one SASE widget leaves indentation intact");
+  anatomyView.state = stateFor(anatomyDoc, {
+    path: "project.md",
+    selectionRanges: [{ from: opener.to, to: opener.to }],
+  });
+  for (const instance of anatomyInstances) {
+    instance.update(emptyUpdate(anatomyView, selectedAnatomy, { selectionSet: true }));
+  }
+  assert.equal(openerWidgets().length, 0, "caret reveals the entire opener");
   assert.equal(
     helpers.editorFactsTestCountersSnapshot().fullTextMaterializations,
     beforeSelection,

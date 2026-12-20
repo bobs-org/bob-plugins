@@ -9333,10 +9333,10 @@ body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"].is-
 }
 
 /* Task anatomy marks (bob-task-anatomy-render-v1, docs/task-anatomy.md):
-   managed log headers and entries, managed link lines, and Gmail wires own
+   managed logs, managed links, SASE openers and Gmail wires own
    a quiet stroke glyph in the native list-marker slot. Only note bullets keep
    Obsidian's dot. Identity is shape; ink tiers are defined once below and
-   follow actionability: link-authored > log-header > link-generated >
+   follow actionability: link-authored > sase-block > log-header > link-generated >
    link-frozen > log-entry. Logs are drawn one typographic step below drawers.
    Glyphs are monochrome and never owner-hued. */
 body.bob-task-anatomy-marks {
@@ -9353,7 +9353,9 @@ body.bob-task-anatomy-marks {
   --bob-anatomy-glyph-moved: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11.5V8a3 3 0 0 1 3-3h7 M10.2 2.3 13 5l-2.8 2.7'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-subprojects: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 2.5v9h4.7 M3.5 5.5h4.7 M12.4 5.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0 M12.4 11.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-wire: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4h12v8H2Z M2.3 4.3 8 8.7l5.7-4.4'/%3E%3C/svg%3E");
+  --bob-anatomy-glyph-sase-block: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5'/%3E%3C/svg%3E");
   --bob-anatomy-ink-link-authored: var(--text-muted);
+  --bob-anatomy-ink-sase-block: var(--text-muted);
   --bob-anatomy-ink-log-header: var(--text-muted);
   --bob-anatomy-ink-link-generated: var(--text-muted);
   --bob-anatomy-ink-link-frozen: var(--text-faint);
@@ -9365,6 +9367,7 @@ body.bob-task-anatomy-marks {
   --bob-anatomy-log-glyph-size: 0.8em 0.8em;
   --bob-anatomy-ink-log-text: var(--text-muted);
   --bob-anatomy-opacity-link-authored: 1;
+  --bob-anatomy-opacity-sase-block: 0.95;
   --bob-anatomy-opacity-log-header: 0.9;
   --bob-anatomy-opacity-link-generated: 0.76;
   --bob-anatomy-opacity-link-frozen: 0.9;
@@ -9374,6 +9377,11 @@ body.bob-task-anatomy-marks {
 body.bob-task-anatomy-marks [data-bob-anatomy-role] {
   --bob-anatomy-owner-fade: 1;
   --bob-anatomy-mask-size: contain;
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="sase-block"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-sase-block);
+  --bob-anatomy-ink: var(--bob-anatomy-ink-sase-block);
+  --bob-anatomy-opacity: var(--bob-anatomy-opacity-sase-block);
 }
 body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"] {
   --bob-anatomy-ink: var(--bob-anatomy-ink-log-header);
@@ -9448,7 +9456,19 @@ body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list 
   color: transparent;
   opacity: 0;
 }
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list::before {
+body.bob-task-anatomy-marks .bob-anatomy-sase-marker {
+  display: inline-block;
+  position: relative;
+  width: 0.95em;
+  height: 0.95em;
+  vertical-align: middle;
+}
+/* Obsidian repeats the language in the copy control until hover. */
+body.bob-task-anatomy-marks .bob-anatomy-sase-marker ~ .code-block-flair:not(:has(svg)) {
+  color: transparent;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list::before,
+body.bob-task-anatomy-marks .bob-anatomy-sase-marker::before {
   content: "";
   position: absolute;
   inset-inline-start: -0.05em;
@@ -9461,7 +9481,7 @@ body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list:
   -webkit-mask: var(--bob-anatomy-mask) center / var(--bob-anatomy-mask-size, contain) no-repeat;
   mask: var(--bob-anatomy-mask) center / var(--bob-anatomy-mask-size, contain) no-repeat;
 }
-body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role]:is([data-bob-anatomy-owner-state="done"], [data-bob-anatomy-owner-state="cancelled"]) .cm-formatting-list::before {
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role]:is([data-bob-anatomy-owner-state="done"], [data-bob-anatomy-owner-state="cancelled"]) :is(.cm-formatting-list, .bob-anatomy-sase-marker)::before {
   filter: grayscale(1);
 }
 body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-header"] .cm-strong {
@@ -9502,6 +9522,10 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="lin
 }
 
 /* Reading view: hide both native marker forms and paint the li::before. */
+body:not(.bob-task-anatomy-marks) .bob-anatomy-sase-list,
+body:not(.bob-task-anatomy-marks) .bob-anatomy-sase-list > li {
+  display: contents;
+}
 body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role] {
   position: relative;
 }
@@ -9569,7 +9593,7 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
 }
 
 @media (forced-colors: active) {
-  body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-role="log-header"], [data-bob-anatomy-role="link"], [data-bob-anatomy-role="wire"]) {
+  body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-role="log-header"], [data-bob-anatomy-role="link"], [data-bob-anatomy-role="wire"], [data-bob-anatomy-role="sase-block"]) {
     --bob-anatomy-ink: CanvasText !important;
     --bob-anatomy-opacity: 1 !important;
   }
@@ -9578,6 +9602,7 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
     --bob-anatomy-opacity: 1 !important;
   }
   body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role]::before,
+  body.bob-task-anatomy-marks .bob-anatomy-sase-marker::before,
   body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list::before {
     forced-color-adjust: none;
   }

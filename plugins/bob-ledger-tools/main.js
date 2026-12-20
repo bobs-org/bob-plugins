@@ -217748,14 +217748,14 @@ try {
 // ---- src/264-plugin-task-anatomy-model.js ----
 // --- Task anatomy forest (TA vectors) --------------------------------------
 // Pure reader twin of bob-cli `src/native/task_anatomy.rs`: one role per
-// list line inside every `#task` block. bob-cli owns the model and the
-// shared `tests/fixtures/task_anatomy/vectors.json` vectors; the plugin
-// copy under `scripts/fixtures/task_anatomy/` stays byte-identical and a
-// unit test runs every TA case through this forest.
+// live list item or direct SASE opener inside a `#task` block.
+// bob-cli owns the model and the shared `tests/fixtures/task_anatomy/`
+// vectors. The plugin runs every TA case from its byte-identical copy.
 //
 // Composition (all ledger-tools-local, no navigation copy: fragments share
 // one script scope, so a copied navigation twin would collide on global
 // names):
+// - task ownership, parents and fence spans come from `080b-task-fences-twin.js`;
 // - req rows come from the ledger req forest (`139-task-reqs.js`);
 // - drawer headers come from the contextual drawer twin (`138a-...`);
 // - managed-link, log-marker, and wire grammars are ported here from the
@@ -217767,22 +217767,6 @@ try {
 
 const TASK_ANATOMY_DEFAULT_FILTER = "#task";
 const TASK_ANATOMY_DEFAULT_GMAIL_FOLDER = "mail";
-// Rust `char::is_whitespace` (Unicode White_Space). JS `\s` differs on
-// U+0085 and U+FEFF, so the twin never uses `\s` for indentation scans.
-// The global flag lives only on the replace pattern; match and split use
-// the non-global form so no `lastIndex` state leaks between calls.
-const TASK_ANATOMY_WHITESPACE_CLASS =
-  "\\t\\n\\u000b\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
-const TASK_ANATOMY_LEADING_WHITESPACE_RE = new RegExp(
-  `^[${TASK_ANATOMY_WHITESPACE_CLASS}]+`,
-);
-const TASK_ANATOMY_WHITESPACE_RUN_RE = new RegExp(
-  `[${TASK_ANATOMY_WHITESPACE_CLASS}]+`,
-  "g",
-);
-const TASK_ANATOMY_WHITESPACE_SPLIT_RE = new RegExp(
-  `[${TASK_ANATOMY_WHITESPACE_CLASS}]+`,
-);
 const TASK_ANATOMY_DEPENDENCY_EMOJI = ["⛓️", "⛓", "🔗"];
 const TASK_ANATOMY_DEPENDENCY_LABELS = ["DEPENDS ON", "DEPENDENCIES"];
 const TASK_ANATOMY_BLOCKS_EMOJI = ["🧱", "🚧", "⛓️", "⛓"];
@@ -217833,258 +217817,15 @@ function taskAnatomyOptions(options) {
   }
 }
 
-// `note_tasks::note_lines`: byte spans over the raw contents. `text` sheds a
-// single trailing `\n` and then a single trailing `\r`; `end` keeps the
-// terminator so block extents compare exactly like the Rust byte offsets.
-function taskAnatomyLineSpans(contents) {
-  const text = String(contents == null ? "" : contents);
-  const spans = [];
-  let start = 0;
-  let utf8 = 0;
-  while (start < text.length) {
-    const newline = text.indexOf("\n", start);
-    const end = newline < 0 ? text.length : newline + 1;
-    let bodyEnd = newline < 0 ? end : newline;
-    if (bodyEnd > start && text[bodyEnd - 1] === "\r") bodyEnd -= 1;
-    const rawUtf8 = drawer_utf8_length(text.slice(start, end));
-    spans.push({
-      start: utf8,
-      end: utf8 + rawUtf8,
-      text: text.slice(start, bodyEnd),
-    });
-    utf8 += rawUtf8;
-    if (newline < 0) break;
-    start = newline + 1;
-  }
-  return spans;
-}
-
-// `capture::leading_spaces_or_tabs_len`: spaces and tabs are one byte each.
-function taskAnatomyIndentBytes(line) {
-  const text = String(line == null ? "" : line);
-  let indent = 0;
-  while (text[indent] === " " || text[indent] === "\t") indent += 1;
-  return indent;
-}
-
-// `capture::list_item_body`, reduced to what the forest needs: byte indent
-// plus the item body. A marker without trailing whitespace is not a list
-// item.
-function taskAnatomyListItem(line) {
-  const text = String(line == null ? "" : line);
-  const indent = taskAnatomyIndentBytes(text);
-  const afterIndent = text.slice(indent);
-  let markerLength = 0;
-  const first = afterIndent[0];
-  if (first === "-" || first === "*" || first === "+") {
-    markerLength = 1;
-  } else {
-    let digits = 0;
-    while (
-      digits < afterIndent.length &&
-      afterIndent[digits] >= "0" &&
-      afterIndent[digits] <= "9"
-    ) {
-      digits += 1;
-    }
-    if (
-      digits > 0 &&
-      (afterIndent[digits] === "." || afterIndent[digits] === ")")
-    ) {
-      markerLength = digits + 1;
-    }
-  }
-  if (!markerLength) return null;
-  const gap = afterIndent.slice(markerLength);
-  let spaces = 0;
-  while (gap[spaces] === " " || gap[spaces] === "\t") spaces += 1;
-  if (!spaces) return null;
-  return { indent, body: gap.slice(spaces) };
-}
-
 function taskAnatomySplitWhitespace(text) {
-  return String(text == null ? "" : text)
-    .split(TASK_ANATOMY_WHITESPACE_SPLIT_RE)
-    .filter((token) => token !== "");
-}
-
-function taskAnatomyIsBlank(text) {
-  return (
-    String(text == null ? "" : text).replace(
-      TASK_ANATOMY_WHITESPACE_RUN_RE,
-      "",
-    ) === ""
-  );
-}
-
-// `markdown::fence_marker`: at most three leading spaces, then three or more
-// backticks or tildes. A tab indent is not a fence indent.
-function taskAnatomyFenceMarker(line) {
-  const text = String(line == null ? "" : line);
-  let spaces = 0;
-  while (text[spaces] === " ") spaces += 1;
-  if (spaces > 3) return null;
-  const rest = text.slice(spaces);
-  const character = rest[0];
-  if (character !== "`" && character !== "~") return null;
-  let length = 0;
-  while (rest[length] === character) length += 1;
-  return length >= 3 ? { character, length } : null;
-}
-
-// `markdown::closes_fence`.
-function taskAnatomyClosesFence(line, open) {
-  if (!open) return false;
-  const marker = taskAnatomyFenceMarker(line);
-  if (!marker) return false;
-  const trimmed = String(line == null ? "" : line).trimStart();
-  return (
-    marker.character === open.character &&
-    marker.length >= open.length &&
-    trimmed.slice(marker.length).trim() === ""
-  );
-}
-
-// `markdown::fenced_lines` over `start..logical.length`.
-function taskAnatomyFencedLines(logical, start) {
-  const from = Number.isInteger(start) && start > 0 ? start : 0;
-  const fenced = new Set();
-  let open = null;
-  for (let index = from; index < logical.length; index += 1) {
-    if (open) {
-      fenced.add(index);
-      if (taskAnatomyClosesFence(logical[index], open)) open = null;
-    } else {
-      const marker = taskAnatomyFenceMarker(logical[index]);
-      if (marker) {
-        fenced.add(index);
-        open = marker;
-      }
-    }
-  }
-  return fenced;
-}
-
-// `markdown::strictly_closed_frontmatter_end`.
-function taskAnatomyFrontmatterEnd(logical) {
-  if (
-    !logical.length ||
-    String(logical[0]).trimEnd() !== "---"
-  ) {
-    return null;
-  }
-  for (let index = 1; index < logical.length; index += 1) {
-    if (String(logical[index]).trimEnd() === "---") return index;
-  }
-  return null;
-}
-
-// `markdown::is_blockquote_line`: up to three spaces, then `>`.
-function taskAnatomyIsBlockquoteLine(line) {
-  const text = String(line == null ? "" : line);
-  let spaces = 0;
-  while (text[spaces] === " ") spaces += 1;
-  if (spaces > 3) return false;
-  return text.slice(spaces)[0] === ">";
-}
-
-// `note_tasks::parse_task_line`: a `- [` checkbox whose body carries the
-// global filter as a whole token. Only `-` bullets open tasks.
-function taskAnatomyParseTaskLine(line, globalFilter) {
-  const text = String(line == null ? "" : line);
-  const indent =
-    (text.match(TASK_ANATOMY_LEADING_WHITESPACE_RE) || [""])[0];
-  const afterIndent = text.slice(indent.length);
-  if (!afterIndent.startsWith("- [")) return null;
-  const point = Array.from(afterIndent.slice(3))[0];
-  if (point === undefined) return null;
-  const afterStatus = afterIndent.slice(3 + point.length);
-  if (!afterStatus.startsWith("] ")) return null;
-  const body = afterStatus.slice(2);
-  if (
-    globalFilter !== "" &&
-    !taskAnatomySplitWhitespace(body).includes(globalFilter)
-  ) {
-    return null;
-  }
-  return { indentation: indent, statusSymbol: point, body };
-}
-
-// `note_tasks::task_block_extent`: indentation compares in UTF-8 bytes.
-// Blank lines bridge only past deeper content.
-function taskAnatomyTaskExtent(texts, taskIndex, taskIndentation) {
-  const indentBytes = (index) =>
-    drawer_utf8_length(
-      (String(texts[index]).match(TASK_ANATOMY_LEADING_WHITESPACE_RE) ||
-        [""])[0],
-    );
-  let index = taskIndex + 1;
-  let lastConsumed = taskIndex;
-  while (index < texts.length) {
-    if (taskAnatomyIsBlank(texts[index])) {
-      let next = index + 1;
-      while (next < texts.length && taskAnatomyIsBlank(texts[next])) {
-        next += 1;
-      }
-      if (
-        next < texts.length &&
-        indentBytes(next) > taskIndentation
-      ) {
-        lastConsumed = index;
-        index += 1;
-        continue;
-      }
-      break;
-    }
-    if (indentBytes(index) <= taskIndentation) break;
-    lastConsumed = index;
-    index += 1;
-  }
-  return lastConsumed;
-}
-
-// `note_tasks::scan`, reduced to what the anatomy forest reads: line index,
-// owner state, and byte block end. Fences follow the raw lines over the
-// post-frontmatter range, exactly like the Rust scan.
-function taskAnatomyScan(spans, texts, globalFilter) {
-  const frontmatterEnd = taskAnatomyFrontmatterEnd(texts);
-  const scanStart = frontmatterEnd === null ? 0 : frontmatterEnd + 1;
-  const fenced = taskAnatomyFencedLines(texts, scanStart);
-  const tasks = [];
-  for (let lineIndex = 0; lineIndex < texts.length; lineIndex += 1) {
-    if (
-      (frontmatterEnd !== null && lineIndex <= frontmatterEnd) ||
-      fenced.has(lineIndex)
-    ) {
-      continue;
-    }
-    const parsed = taskAnatomyParseTaskLine(texts[lineIndex], globalFilter);
-    if (!parsed) continue;
-    const lastConsumed = taskAnatomyTaskExtent(
-      texts,
-      lineIndex,
-      drawer_utf8_length(parsed.indentation),
-    );
-    tasks.push({
-      lineIndex,
-      ownerState:
-        parsed.statusSymbol === "x" || parsed.statusSymbol === "X"
-          ? "done"
-          : parsed.statusSymbol === "-"
-            ? "cancelled"
-            : "open",
-      blockEnd: spans[lastConsumed].end,
-      blockLastLine: lastConsumed,
-    });
-  }
-  return tasks;
+  return text.split(/\p{White_Space}+/u);
 }
 
 // The shared head of the Depends-On, Blocks, and relation parsers: list
 // marker, optional tolerated emoji, `**LABEL**` with an optional colon. Every
 // recognized label is a managed line, malformed or not.
 function taskAnatomyManagedHeader(line, emojis, labels) {
-  const item = taskAnatomyListItem(line);
+  const item = taskReqListItem(line);
   if (!item) return null;
   let rest = item.body.replace(/^[ \t]+/, "");
   for (const emoji of emojis) {
@@ -218131,7 +217872,7 @@ function taskAnatomyIsBlocksLine(line) {
 // MOVED is a managed frozen record only in its writer glyph-and-label form:
 // a bare 🧱 (no VS16), spaces, then `**MOVED:**`.
 function taskAnatomyIsMovedLine(line) {
-  const item = taskAnatomyListItem(line);
+  const item = taskReqListItem(line);
   if (!item) return false;
   const rest = item.body.replace(/^[ \t]+/, "");
   if (!rest.startsWith(TASK_ANATOMY_MOVED_EMOJI)) return false;
@@ -218160,7 +217901,7 @@ function taskAnatomyIsLinksLine(line) {
 }
 
 function taskAnatomyIsSubprojectsLine(line) {
-  const item = taskAnatomyListItem(line);
+  const item = taskReqListItem(line);
   if (!item) return false;
   let rest = item.body.replace(/^[ \t]+/, "");
   if (rest.startsWith("🧩")) {
@@ -218183,7 +217924,7 @@ function taskAnatomyIsManagedLinkLine(line) {
 
 // `task_dependencies::blocks::is_cancel_log`.
 function taskAnatomyIsCancelLog(line) {
-  const item = taskAnatomyListItem(line);
+  const item = taskReqListItem(line);
   if (!item) return false;
   const body = item.body.replace(/^[ \t]+/, "");
   return body.startsWith("❌") && body.includes("CANCEL LOG");
@@ -218214,7 +217955,7 @@ function taskAnatomyStripLogEmoji(rest, emoji, optionalVariation) {
 // `reopen`, or null. A present emoji must agree with the label (so a 🗓️
 // emoji on a Rotten label is no marker at all). Cancel Log is separate.
 function taskAnatomyManagedLogKind(line) {
-  const item = taskAnatomyListItem(line);
+  const item = taskReqListItem(line);
   if (!item) return null;
   const rest = item.body;
   const pairs = [
@@ -218284,7 +218025,7 @@ function taskAnatomyIsGmailWireBullet(line, gmailFolder) {
 // `task_reqs::checkbox_mark_without_filter` over this fragment's list items:
 // a checkbox list item that does not carry the global filter token.
 function taskAnatomyCheckboxMarkWithoutFilter(line, globalFilter) {
-  const item = taskAnatomyListItem(line);
+  const item = taskReqListItem(line);
   if (!item) return null;
   const parsed = taskReqParseCheckbox(item.body);
   if (!parsed) return null;
@@ -218298,14 +218039,8 @@ function taskAnatomyCheckboxMarkWithoutFilter(line, globalFilter) {
 }
 
 // `task_children::classify_task_child_with_filter_and_gmail_folder`.
-// `nestedTaskOpen` is the scanner's answer for a nested `#task` (null when
-// the caller has no note context). Kinds mirror the Rust `TaskChildKind`.
-function taskAnatomyClassifyChild(
-  line,
-  nestedTaskOpen,
-  globalFilter,
-  gmailFolder,
-) {
+// The index already identified nested task boundaries.
+function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
   try {
     const text = String(line == null ? "" : line);
     if (taskAnatomyIsSubprojectsLine(text)) {
@@ -218331,18 +218066,13 @@ function taskAnatomyClassifyChild(
     if (taskAnatomyIsGmailWireBullet(text, gmailFolder)) {
       return { type: "wire" };
     }
-    const item = taskAnatomyListItem(text);
+    const item = taskReqListItem(text);
     if (
       item !== null &&
       globalFilter !== "" &&
       taskAnatomySplitWhitespace(item.body).includes(globalFilter)
     ) {
-      // Without a note context the line is still a task boundary, never a
-      // requirement.
-      if (nestedTaskOpen === null || nestedTaskOpen === undefined) {
-        return { type: "authored" };
-      }
-      return { type: "nested-task" };
+      return { type: "authored" };
     }
     if (taskAnatomyCheckboxMarkWithoutFilter(text, globalFilter) !== null) {
       return { type: "requirement" };
@@ -218365,91 +218095,6 @@ function taskAnatomyClassifyChild(
   }
 }
 
-// `capture::nearest_shallower_list_item_parent`, memoized per document.
-function taskAnatomyDocParent(doc, childIndex) {
-  if (doc.parents[childIndex] !== undefined) return doc.parents[childIndex];
-  let result = null;
-  const childIndent = doc.indents[childIndex];
-  if (childIndex > 0 && childIndent > 0) {
-    for (let index = childIndex - 1; index >= 0; index -= 1) {
-      if (taskAnatomyIsBlank(doc.texts[index])) continue;
-      if (doc.indents[index] >= childIndent) continue;
-      if (taskAnatomyListItem(doc.texts[index]) !== null) {
-        result = index;
-        break;
-      }
-    }
-  }
-  doc.parents[childIndex] = result;
-  return result;
-}
-
-function taskAnatomyBlockLastLine(doc, task) {
-  if (Number.isInteger(task.blockLastLine)) return task.blockLastLine;
-  let last = doc.spans.length - 1;
-  for (let index = 0; index < doc.spans.length; index += 1) {
-    if (doc.spans[index].end > task.blockEnd) {
-      last = index - 1;
-      break;
-    }
-  }
-  task.blockLastLine = last;
-  return last;
-}
-
-// Nearest enclosing `#task` whose block contains `lineIndex`, excluding the
-// line itself when it is a nested task.
-function taskAnatomyParentOwner(doc, lineIndex) {
-  let owner = null;
-  for (const task of doc.tasks) {
-    if (task.lineIndex >= lineIndex) continue;
-    if (lineIndex > taskAnatomyBlockLastLine(doc, task)) continue;
-    if (owner === null || task.lineIndex > owner.lineIndex) owner = task;
-  }
-  return owner;
-}
-
-// `task_anatomy::depth_from_owner`: plus one per list-item ancestor.
-function taskAnatomyDepthFromOwner(doc, lineIndex, ownerLine) {
-  let depth = 0;
-  let cursor = lineIndex;
-  while (cursor !== ownerLine) {
-    depth += 1;
-    const parent = taskAnatomyDocParent(doc, cursor);
-    if (parent === null) break;
-    cursor = parent;
-    if (depth > 64) break;
-  }
-  return Math.max(depth, 1);
-}
-
-// Walk up through list-item ancestors to the enclosing managed log header,
-// stopping at the owner line or a nested task boundary.
-function taskAnatomyEnclosingLogHeader(
-  doc,
-  lineIndex,
-  ownerLine,
-  globalFilter,
-  gmailFolder,
-) {
-  let cursor = lineIndex;
-  while (cursor !== null && cursor !== undefined) {
-    if (cursor === ownerLine) return null;
-    if (cursor !== lineIndex && doc.taskLines.has(cursor)) return null;
-    const kind = taskAnatomyClassifyChild(
-      doc.texts[cursor],
-      null,
-      globalFilter,
-      gmailFolder,
-    );
-    if (kind.type === "managed-log") {
-      return { headerLine: cursor, kind: kind.log };
-    }
-    cursor = taskAnatomyDocParent(doc, cursor);
-  }
-  return null;
-}
-
 function taskAnatomyLinkOrigin(link) {
   if (link === "depends-on" || link === "links") return "authored";
   if (link === "blocks" || link === "linked-from") return "generated";
@@ -218457,167 +218102,81 @@ function taskAnatomyLinkOrigin(link) {
   return "legacy";
 }
 
-function taskAnatomyClassifyLine(
-  doc,
-  lineIndex,
-  owner,
-  directKinds,
-  reqLines,
-  globalFilter,
-  gmailFolder,
-) {
-  const text = doc.texts[lineIndex];
-  const make = (role, kind, origin) => ({
+// Walk only indexed parents. A bullet inside a fence can never become
+// the owner of the next live line, even when its indentation is shallower.
+function taskAnatomyClassifyLine(doc, lineIndex, fence) {
+  const { texts, markdown, reqLines, globalFilter, gmailFolder } = doc;
+  const { parents, tasks } = markdown;
+  let ownerLine = parents[lineIndex];
+  let depth = 1;
+  while (ownerLine !== null && !tasks.has(ownerLine)) {
+    ownerLine = parents[ownerLine];
+    depth += 1;
+  }
+  if (ownerLine === null) return null;
+  const { statusSymbol } = tasks.get(ownerLine);
+  const ownerState = statusSymbol === "x" || statusSymbol === "X"
+    ? "done" : statusSymbol === "-" ? "cancelled" : "open";
+  const make = (role, kind = null, origin = null) => ({
     line: lineIndex + 1,
     lineIndex,
-    owner: owner.lineIndex + 1,
-    ownerLine: owner.lineIndex,
-    ownerState: owner.ownerState,
+    owner: ownerLine + 1,
+    ownerLine,
+    ownerState,
     role,
-    kind: kind === undefined ? null : kind,
-    origin: origin === undefined ? null : origin,
-    depth: taskAnatomyDepthFromOwner(doc, lineIndex, owner.lineIndex),
+    kind,
+    origin,
+    depth,
   });
-  if (doc.taskLines.has(lineIndex)) {
-    return make("subtask", null, null);
-  }
-  if (directKinds.has(lineIndex)) {
-    const kind = directKinds.get(lineIndex);
-    if (kind.type === "nested-task") return make("subtask", null, null);
-    if (kind.type === "requirement") return make("req", null, null);
-    if (kind.type === "drawer") return make("drawer", null, null);
-    if (kind.type === "wire") return make("wire", null, null);
+  if (fence) return { ...make("sase-block"), fence };
+  if (tasks.has(lineIndex)) return make("subtask");
+  const text = texts[lineIndex];
+  if (depth === 1) {
+    const kind = taskAnatomyClassifyChild(text, globalFilter, gmailFolder);
+    if (kind.type === "requirement") return make("req");
+    if (kind.type === "drawer") return make("drawer");
+    if (kind.type === "wire") return make("wire");
     if (kind.type === "managed-link") {
       return make("link", kind.link, taskAnatomyLinkOrigin(kind.link));
     }
-    if (kind.type === "managed-log") {
-      return make("log-header", kind.log, null);
-    }
-    return make("note", null, null);
+    if (kind.type === "managed-log") return make("log-header", kind.log);
+    return make("note");
   }
-  if (reqLines.has(lineIndex)) return make("req", null, null);
-  const enclosing = taskAnatomyEnclosingLogHeader(
-    doc,
-    lineIndex,
-    owner.lineIndex,
-    globalFilter,
-    gmailFolder,
-  );
-  if (enclosing !== null) {
-    if (enclosing.headerLine === lineIndex) {
-      return make("log-header", enclosing.kind, null);
+  if (reqLines.has(lineIndex)) return make("req");
+  for (let i = lineIndex; i !== ownerLine; i = parents[i]) {
+    const kind = taskAnatomyClassifyChild(texts[i], globalFilter, gmailFolder);
+    if (kind.type === "managed-log") {
+      return make(i === lineIndex ? "log-header" : "log-entry", kind.log);
     }
-    return make("log-entry", enclosing.kind, null);
   }
   if (taskAnatomyCheckboxMarkWithoutFilter(text, globalFilter) !== null) {
-    return make("checklist", null, null);
+    return make("checklist");
   }
-  return make("note", null, null);
+  return make("note");
 }
 
-// `task_anatomy::task_anatomy`: one row per list line inside any task block.
-// `options` carries the whole-token task filter (`globalFilter`, default
-// `#task`) and the Gmail mail-note folder (`gmailFolder`, default `mail`).
+// Share the physical Markdown index with the req forest. Anatomy marks
+// every direct candidate (even duplicate, empty or unclosed), whereas
+// taskSaseFences only exposes unambiguous, closed editor documents.
 function taskAnatomyForest(contents, options) {
   try {
     const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
     const source = String(contents == null ? "" : contents);
-    const spans = taskAnatomyLineSpans(source);
-    if (!spans.length) return [];
-    const texts = spans.map((span) => span.text);
-    const logical = texts.map((line) => {
-      const item = taskAnatomyListItem(line);
-      return item ? item.body : line;
-    });
-    const fenced = taskAnatomyFencedLines(logical, 0);
-    const frontmatterEnd = taskAnatomyFrontmatterEnd(logical);
-    const tasks = taskAnatomyScan(spans, texts, globalFilter);
-    const taskLines = new Set(tasks.map((task) => task.lineIndex));
-    const doc = {
-      spans,
-      texts,
-      indents: texts.map((line) => taskAnatomyIndentBytes(line)),
-      parents: new Array(texts.length),
-      tasks,
-      taskLines,
-    };
-    let reqLines = new Set();
-    try {
-      reqLines = new Set(
-        taskReqForest(source).map((node) => node.lineIndex),
-      );
-    } catch (error) {
-      reqLines = new Set();
+    const texts = source.split(/\r\n?|\n/);
+    const markdown = taskMarkdownIndex(texts, globalFilter);
+    if (!markdown.tasks.size) return [];
+    const openers = new Map();
+    for (const candidates of markdown.saseByOwner.values()) {
+      for (const fence of candidates) openers.set(fence.openIndex, fence);
     }
-    // `task_children::classify_direct_children_by_filter`, per owner: every
-    // list-item direct child in document order; a nested `#task` reports
-    // open (only its boundary matters to the forest).
-    const directByOwner = new Map();
-    for (const task of tasks) {
-      const kinds = new Map();
-      for (
-        let lineIndex = task.lineIndex + 1;
-        lineIndex < texts.length;
-        lineIndex += 1
-      ) {
-        if (spans[lineIndex].end > task.blockEnd) break;
-        if (fenced.has(lineIndex)) continue;
-        if (taskAnatomyIsBlank(texts[lineIndex])) continue;
-        if (taskAnatomyListItem(texts[lineIndex]) === null) continue;
-        if (taskAnatomyDocParent(doc, lineIndex) !== task.lineIndex) continue;
-        const classified = taskAnatomyClassifyChild(
-          texts[lineIndex],
-          true,
-          globalFilter,
-          gmailFolder,
-        );
-        if (classified.type === "drawer") {
-          // A bold title is a drawer only through the contextual recognizer
-          // (direct child, unfenced, not a managed line); otherwise it stays
-          // an authored note.
-          let header = null;
-          try {
-            header = recognize_drawer_header(
-              source,
-              { lineIndex: task.lineIndex, blockEnd: task.blockEnd },
-              lineIndex,
-            );
-          } catch (error) {
-            header = null;
-          }
-          kinds.set(
-            lineIndex,
-            header ? { type: "drawer", title: header.title } : { type: "authored" },
-          );
-        } else {
-          kinds.set(lineIndex, classified);
-        }
-      }
-      directByOwner.set(task.lineIndex, kinds);
-    }
+    const reqLines = new Set(taskReqForest(source, markdown).map((node) => node.lineIndex));
+    const doc = { texts, markdown, reqLines, globalFilter, gmailFolder };
     const rows = [];
-    for (let lineIndex = 0; lineIndex < texts.length; lineIndex += 1) {
-      if (frontmatterEnd !== null && lineIndex <= frontmatterEnd) continue;
-      if (fenced.has(lineIndex)) continue;
-      if (taskAnatomyIsBlank(texts[lineIndex])) continue;
-      if (taskAnatomyListItem(texts[lineIndex]) === null) continue;
-      if (
-        taskAnatomyIsBlockquoteLine(texts[lineIndex]) ||
-        taskAnatomyIsBlockquoteLine(logical[lineIndex])
-      ) {
-        continue;
-      }
-      const owner = taskAnatomyParentOwner(doc, lineIndex);
-      if (!owner) continue;
-      const row = taskAnatomyClassifyLine(
-        doc,
-        lineIndex,
-        owner,
-        directByOwner.get(owner.lineIndex) || new Map(),
-        reqLines,
-        globalFilter,
-        gmailFolder,
-      );
+    for (let i = 0; i < texts.length; i += 1) {
+      // The opener itself is masked, and the bare form has no list marker.
+      const fence = openers.get(i);
+      if (!fence && (!markdown.live[i] || !taskReqListItem(texts[i]))) continue;
+      const row = taskAnatomyClassifyLine(doc, i, fence);
       if (row) rows.push(row);
     }
     return rows;
@@ -219127,12 +218686,12 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/264-plugin-task-anatomy-marks.js ----
-// --- Task anatomy marks: role attributes, log, link, and wire marks -------
+// --- Task anatomy marks: role attributes and slot glyphs -------------------
 // The taskAnatomyForest is the one row-role authority. Managed log headers
-// and entries, managed link lines, and Gmail wires wear a slot glyph; note,
-// checklist, subtask, req, and drawer rows are never painted here.
+// and entries, managed links, SASE openers and Gmail wires wear a slot glyph.
+// Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["link", "wire", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["link", "wire", "sase-block", "log-header", "log-entry"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -219169,6 +218728,18 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
   wire: /^✉\uFE0F?[ \t]+/u,
 });
 const TASK_ANATOMY_READING_EMOJI_ATTR = "data-bob-anatomy-source-emoji";
+
+// Bare openers have no native list marker. Replace the opener (including
+// any tolerated bullet) with one slot, leaving indentation and code intact.
+const taskAnatomySaseMarker = typeof WidgetType === "function" && new class extends WidgetType {
+  toDOM(view) {
+    const marker = view.dom.ownerDocument.createElement("span");
+    marker.className = "bob-anatomy-sase-marker";
+    marker.setAttribute("aria-hidden", "true");
+    return marker;
+  }
+  ignoreEvent() { return false; }
+}();
 
 function taskAnatomyIdentityEmojiPattern(role, kind) {
   try {
@@ -219402,7 +218973,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
         }
       };
-      // Line attributes and log-header emoji win over everything else.
+      // Line attributes, SASE openers and log-header emoji.
       const marks = Prec.highest(ViewPlugin.fromClass(
         makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },
@@ -219548,15 +219119,17 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           builder.add(line.from, line.from, lineDecoration);
           const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
           if (lineRange && additions) additions.push(lineRange);
-          if (row.role === "log-header" && !this.taskAnatomyCaretOnLine(view, line)) {
-            const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
-            if (emoji) {
-              const replace = Decoration.replace({});
-              builder.add(line.from + emoji.from, line.from + emoji.to, replace);
-              const replaceRange = editorDecorationRange(replace, line.from + emoji.from, line.from + emoji.to);
-              if (replaceRange && additions) additions.push(replaceRange);
-            }
-          }
+          const widget = row.role === "sase-block" && taskAnatomySaseMarker;
+          if (!widget && row.role !== "log-header") continue;
+          if (this.taskAnatomyCaretOnLine(view, line)) continue;
+          const range = widget
+            ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
+            : taskAnatomyEmojiRange(line.text, row.role, row.kind);
+          if (!range) continue;
+          const replace = Decoration.replace(widget ? { widget } : {});
+          builder.add(line.from + range.from, line.from + range.to, replace);
+          const replaceRange = editorDecorationRange(replace, line.from + range.from, line.from + range.to);
+          if (replaceRange && additions) additions.push(replaceRange);
         } catch (error) {
           continue;
         }
@@ -219620,7 +219193,14 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       while (stack.length) {
         const node = stack.pop();
         if (!node || node.nodeType !== 1) continue;
-        if (String(node.tagName || node.nodeName || "").toUpperCase() === "LI") rows.push(node);
+        const tag = String(node.tagName || node.nodeName || "").toUpperCase();
+        if (tag === "LI") rows.push(node);
+        // Obsidian puts the source line on the code child of a bare
+        // fence. Bulleted fences already have an LI at that line.
+        if (tag === "PRE" && node.parentElement?.tagName === "LI") {
+          const code = node.querySelector(':scope > code[data-line][class~="language-sase" i]');
+          if (code && code.dataset.line !== node.parentElement.dataset.line) rows.push(code);
+        }
         const children = node.childNodes || [];
         for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
       }
@@ -219644,6 +219224,23 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     } catch (error) {
       return null;
     }
+  }
+
+  // Tasks replaces the owner LI and keeps its nested lists but drops
+  // direct PRE children. Give a bare opener the same slot as a bulleted
+  // one, moving the original PRE with its copy button and event handlers.
+  taskAnatomyBareFenceRow(code) {
+    const pre = code.parentElement;
+    const list = code.ownerDocument.createElement("ul");
+    const li = code.ownerDocument.createElement("li");
+    list.className = "bob-anatomy-sase-list";
+    list.setAttribute("role", "presentation");
+    li.setAttribute("role", "presentation");
+    li.dataset.line = code.dataset.line;
+    list.appendChild(li);
+    pre.replaceWith(list);
+    li.appendChild(pre);
+    return li;
   }
 
   taskAnatomyUnwrapRenderedEmoji(li) {
@@ -219733,7 +219330,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       const path = typeof ctx.sourcePath === "string" ? ctx.sourcePath : "";
       const archived = path === "done" || path.startsWith("done/");
       const sectionCache = new Map();
-      for (const li of this.taskAnatomyRenderedRows(root)) {
+      for (let li of this.taskAnatomyRenderedRows(root)) {
         this.taskAnatomyClearRenderedRow(li);
         this.taskAnatomyRenderedModels.delete(li);
         if (archived) continue;
@@ -219756,6 +219353,10 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         if (!mapped) continue;
         const row = model.byLine.get(mapped.lineIndex);
         if (!row || !TASK_ANATOMY_MARK_ROLES.has(row.role)) continue;
+        if (li.tagName === "CODE") {
+          if (row.role !== "sase-block" || row.fence.list) continue;
+          li = this.taskAnatomyBareFenceRow(li);
+        }
         this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex) });
         if (this.taskAnatomyMarksActive && this.taskAnatomyMarksEnabled) {
           this.taskAnatomyApplyRenderedRow(li, row, model.counts.get(row.lineIndex));
@@ -219772,6 +219373,10 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         if (!doc || typeof doc.querySelectorAll !== "function") continue;
         for (const li of doc.querySelectorAll("li")) {
           this.taskAnatomyClearRenderedRow(li);
+          if (this.taskAnatomyMarksActive === false && li.parentElement?.classList.contains("bob-anatomy-sase-list")) {
+            li.parentElement.replaceWith(...li.childNodes);
+            continue;
+          }
           const model = this.taskAnatomyRenderedModels && this.taskAnatomyRenderedModels.get(li);
           if (enabled && model && this.taskAnatomyMarksActive !== false) {
             this.taskAnatomyApplyRenderedRow(li, model.row, model.count);

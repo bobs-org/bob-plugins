@@ -47,8 +47,8 @@ const vectors = readFixture("bob-ledger-tools", "vectors.json");
 test("anatomy vectors pin every TA case", () => {
   assert.equal(vectors.schema_version, 1, "anatomy vectors version");
   assert.ok(
-    vectors.cases.length > 0,
-    "the shared vector set is nonempty",
+    vectors.cases.length >= 30,
+    "the shared vector set includes all Zone 3 cases",
   );
   for (const [index, testCase] of vectors.cases.entries()) {
     assert.equal(
@@ -58,6 +58,57 @@ test("anatomy vectors pin every TA case", () => {
     );
     assertAnatomyCase(helpers, testCase);
   }
+});
+
+test("a whole fence belongs to the nearest task, even with less-indented payload", () => {
+  const source = [
+    "- [ ] #task Parent",
+    "  - [-] #task Cancelled",
+    "    ~~~~ SASE ",
+    "free text",
+    "    ~~~",
+    "    - [ ] #task Decoy",
+    "    - [ ] Decoy req",
+    "    - **Notes**",
+    "    - **WORK LOG**",
+    "    - **LINKS:** [[#^decoy]]",
+    "    - [[mail/thread]]",
+    "    ~~~~~",
+    "    - [ ] Real req",
+    "  - Back on the parent",
+  ].join("\r\n");
+  const rows = helpers.taskAnatomyForest(source);
+  assert.deepEqual(rows.map((r) => [r.line, r.role, r.owner, r.ownerState, r.depth]), [
+    [2, "subtask", 1, "open", 1],
+    [3, "sase-block", 2, "cancelled", 1],
+    [13, "req", 2, "cancelled", 1],
+    [14, "note", 1, "open", 1],
+  ]);
+  const { openIndex, closeIndex, endIndex } = rows[1].fence;
+  assert.deepEqual([openIndex, closeIndex, endIndex], [2, 11, 12]);
+});
+
+test("a custom filter preserves empty and invalid candidates, and the next owner", () => {
+  const source = [
+    "- [x] #job First",
+    "\t```sase",
+    "\t```",
+    "\t- ````sase",
+    "\t  - [ ] #job Trap",
+    "\t- Real sibling",
+    "- [ ] #job Next",
+    "\t```markdown",
+    "\t- ```sase",
+    "\t```",
+    "\t- [ ] Real requirement",
+  ].join("\n");
+  const rows = helpers.taskAnatomyForest(source, { globalFilter: "#job" });
+  assert.deepEqual(rows.map((r) => [r.line, r.owner, r.role]), [
+    [2, 1, "sase-block"], [4, 1, "sase-block"], [6, 1, "note"], [11, 7, "req"],
+  ]);
+  assert.equal(rows[0].fence.closeIndex, 2);
+  assert.equal(rows[1].fence.closeIndex, null);
+  assert.equal(rows[1].fence.endIndex, 5);
 });
 
 test("anatomy helpers are exported for tests", () => {

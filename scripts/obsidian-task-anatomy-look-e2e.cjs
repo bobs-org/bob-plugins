@@ -17,8 +17,15 @@ const SOURCE = [
   "# Task anatomy marks",
   "",
   "- [ ] #task Open owner ^anatomy",
+  "\t```sase",
+  "\t#plan",
+  "\t- **WORK LOG**",
+  "\t```",
   "  - Ordinary note stays dotted",
   "  - [ ] Requirement",
+  "    ```sase",
+  "    #nested",
+  "    ```",
   "    - Requirement note stays dotted",
   "  - **Notes**",
   "    - Drawer note stays dotted",
@@ -41,6 +48,9 @@ const SOURCE = [
   "  - 📬 **REOPEN LOG**",
   "    - 2026-11-29 10:11 — reopen entry",
   "- [x] #task Done owner ^done",
+  "  - ~~~sase",
+  "    #research_swarm",
+  "    ~~~",
   "  - 🗓️ **SCHEDULE LOG**",
   "    - 2026-11-29 10:11 — done entry",
   "- [-] #task Cancelled owner ^cancelled",
@@ -177,10 +187,10 @@ function pageRows() {
     const box = el.getBoundingClientRect();
     return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height, width: box.width };
   };
-  const all = [...root.querySelectorAll(isLive ? ".cm-line.HyperMD-list-line" : ".markdown-preview-view li")]
+  const all = [...root.querySelectorAll(isLive ? ".cm-line.HyperMD-list-line, .cm-line[data-bob-anatomy-role]" : ".markdown-preview-view li")]
     .filter((el) => el.getBoundingClientRect().height);
   const lists = all.map((row) => {
-    const marker = isLive ? row.querySelector(".cm-formatting-list") : null;
+    const marker = isLive ? row.querySelector(".cm-formatting-list, .bob-anatomy-sase-marker") : null;
     const bullet = isLive
       ? row.querySelector(".cm-formatting-list .list-bullet")
       : row.querySelector(":scope > .list-bullet");
@@ -198,6 +208,7 @@ function pageRows() {
     const label = row.querySelector(":scope .bob-dep-label");
     const labelEmoji = label ? label.querySelector(".bob-link-label-emoji") : null;
     const sourceEmoji = row.querySelector('span[data-bob-anatomy-source-emoji="true"]');
+    const flair = role === "sase-block" && row.querySelector(".code-block-flair");
     // Own visible text: nested lists excluded, display:none spans skipped.
     let visible = "";
     if (isLive) visible = row.innerText || "";
@@ -225,6 +236,8 @@ function pageRows() {
       count: row.getAttribute("data-bob-anatomy-count") || "",
       text: ownText.slice(0, 120),
       visible: visible.slice(0, 200),
+      flairVisible: Boolean(flair && !transparent(getComputedStyle(flair).color)),
+      code: role === "sase-block" ? row.querySelector(":scope > pre > code")?.textContent : undefined,
       containsSourceEmoji: /[❌🗓🛠🥀📬⛓🪢🔗🧱🚧🧩✉]/u.test(visible),
       emojiDisplay: sourceEmoji ? getComputedStyle(sourceEmoji).display : "",
       labelEmojiDisplay: labelEmoji ? getComputedStyle(labelEmoji).display : "",
@@ -383,16 +396,18 @@ function assertSlotGlyph(row, diamond, label, glyphScale = 1) {
 
 async function run(client, entry, { setDoc, setMode, waitFor, args }) {
   await client.call("Emulation.setDeviceMetricsOverride", {
-    width: 1280, height: 1050, deviceScaleFactor: 1, mobile: false,
+    width: 1280, height: 1350, deviceScaleFactor: 1, mobile: false,
   });
   await prepare(client, entry, { setDoc, setMode }, SOURCE, true);
   const scheduleLine = SOURCE.split("\n").findIndex((line) => line.includes("SCHEDULE LOG"));
   const movedLine = SOURCE.split("\n").findIndex((line) => line.includes("MOVED:"));
+  const saseLine = SOURCE.split("\n").findIndex((line) => line.includes("```sase"));
   await waitFor(client, "(" + pageRows.toString() + ")()", (state) =>
     state && state.rows && state.rows.filter((row) => row.role === "log-header").length === 6
       && state.rows.filter((row) => row.role === "log-entry").length === 7
       && state.rows.filter((row) => row.role === "link").length === 6
-      && state.rows.filter((row) => row.role === "wire").length === 1,
+      && state.rows.filter((row) => row.role === "wire").length === 1
+      && state.rows.filter((row) => row.role === "sase-block").length === 2,
   "all managed rows annotated", 12000);
   await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
   await pause(400);
@@ -434,6 +449,22 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     assert.ok(state.lists.filter((row) => row.role).every((row) => !row.dot), "no managed row wears the default dot");
 
     const byKey = new Map(state.rows.map((row) => [row.role + "/" + row.kind + "/" + row.state, row]));
+    const recipes = state.rows.filter((row) => row.role === "sase-block");
+    assert.equal(recipes.length, 2, "only direct openers have a mark");
+    for (const [owner, payload] of [["open", "#plan\n- **WORK LOG**"], ["done", "#research_swarm"]]) {
+      const row = byKey.get("sase-block//" + owner);
+      assert.ok(row, owner + " owner has a recipe");
+      assertSlotGlyph(row, state.diamond, owner + " recipe");
+      assert.ok(row.mask.includes("M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5"), "code brackets mask");
+      const expectedOpacity = 0.95 * (owner === "open" ? 1 : 0.58);
+      assert.ok(Math.abs(row.opacity - expectedOpacity) < 0.001, "recipe inherits closed-owner fade");
+      if (state.live) {
+        assert.doesNotMatch(row.visible, /`{3,}|~{3,}/, "opener hidden at rest");
+        assert.equal(row.flairVisible, false, "no duplicate language label");
+      } else {
+        assert.equal(row.code?.trim(), payload, "Reading view preserves the code in its slot");
+      }
+    }
     const expectedHeaders = [
       ["schedule", "open", "2"],
       ["work", "open", "1"],
@@ -495,6 +526,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     };
     const ladder = [
       ["link-authored", tier((row) => row.role === "link" && row.origin === "authored", "link-authored")],
+      ["sase-block", tier((row) => row.role === "sase-block", "sase-block")],
       ["log-header", tier((row) => row.role === "log-header", "log-header")],
       ["link-generated", tier((row) => row.role === "link" && row.origin === "generated", "link-generated")],
       ["link-frozen", tier((row) => row.role === "link" && row.origin === "frozen", "link-frozen")],
@@ -506,6 +538,14 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     }
 
     if (entry.mode === "live") {
+      await evaluate(client, (line) => {
+        const editor = window.app.workspace.activeLeaf.view.editor;
+        editor.setCursor({ line, ch: 4 });
+        editor.focus();
+      }, saseLine);
+      await waitFor(client, "(" + pageRows.toString() + ")()", (next) => next.rows.some((row) =>
+        row.role === "sase-block" && row.state === "open" && row.visible.includes("```sase") && !row.mask),
+      "caret reveals the original bare opener", 4000);
       const sourceLine = SOURCE.split("\n")[scheduleLine];
       assert.match(sourceLine, /🗓️ \*\*SCHEDULE LOG\*\*/, "source keeps the log emoji and bold delimiters");
       for (const [line, role, kind] of [[scheduleLine, "log-header", "schedule"], [movedLine, "link", "moved"]]) {
@@ -569,6 +609,8 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     const off = await evaluate(client, pageRows);
     assert.equal(off.bodyGate, false, "toggle-off removes the body gate");
     assert.equal(off.rows.length, 0, "toggle-off removes every anatomy row attribute");
+    assert.equal(await evaluate(client, () => Boolean(window.app.workspace.activeLeaf.view.contentEl
+      .querySelector(".bob-anatomy-sase-marker"))), false, "toggle-off removes opener widgets");
     const nativeHeader = off.lists.find((row) => row.text.includes("SCHEDULE LOG"));
     const nativeEntry = off.lists.find((row) => row.text.includes("schedule one"));
     const nativeDrawerLabel = off.lists.find((row) => row.text.includes("Notes") && row.headerSize > 0);
@@ -609,7 +651,9 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     await evaluate(client, async () => {
       await window.app.plugins.plugins["bob-ledger-tools"].toggleTaskAnatomyMarks();
     });
-    await waitFor(client, "(" + pageRows.toString() + ")().rows.length", (length) => length >= 20, "toggle-on reannotates rows", 8000);
+    await waitFor(client, "(" + pageRows.toString() + ")().rows", (rows) =>
+      rows.length === state.rows.length && rows.filter((r) => r.role === "sase-block").length === 2,
+    "toggle-on restores both recipes and all managed rows", 8000);
     return JSON.stringify(evidence);
   } catch (error) {
     error.message = (error.message || String(error)) + "\nTask anatomy diagnostics: " + JSON.stringify(evidence);

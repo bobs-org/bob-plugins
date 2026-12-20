@@ -190,6 +190,10 @@ test("the mark model is cached per document version and keeps only marked roles"
   const text = [
     "- [ ] #task Owner ^owner",
     "\t- 🪢 **LINKED FROM:** [[#^other]]",
+    "\t```sase",
+    "\t- 🗓️ **SCHEDULE LOG**",
+    "\t\t- Decoy entry",
+    "\t```",
     "\t- a note",
     "\t- [[mail/thread|✉️ Thread]]",
     "\t- 🗓️ **SCHEDULE LOG**",
@@ -198,14 +202,16 @@ test("the mark model is cached per document version and keeps only marked roles"
   const doc = { toString: () => text };
   const model = helpers.taskAnatomyMarkModelForDoc(doc);
   assert.equal(helpers.taskAnatomyMarkModelForDoc(doc), model, "one model per document object");
-  assert.deepEqual(model.marked.map((row) => row.role), ["link", "wire", "log-header", "log-entry"]);
+  assert.deepEqual(model.marked.map((row) => row.role), ["link", "sase-block", "wire", "log-header", "log-entry"]);
+  assert.equal(model.byLine.get(2).role, "sase-block");
+  for (const i of [3, 4, 5]) assert.equal(model.byLine.has(i), false, "payload and closer stay unmarked");
   assert.ok(model.marked.every((row, index, all) => index === 0 || all[index - 1].lineIndex < row.lineIndex));
-  assert.equal(model.counts.get(model.marked[2].lineIndex), 1);
+  assert.deepEqual([...model.counts], [[model.marked[3].lineIndex, 1]]);
   assert.equal(helpers.taskAnatomyMarkModelForDoc(null), null);
 });
 
-test("every link and wire glyph is in the 16×16 stroke family", () => {
-  for (const kind of ["depends-on", "links", "linked-from", "blocks", "moved", "subprojects", "wire"]) {
+test("every link, wire and SASE glyph is in the 16×16 stroke family", () => {
+  for (const kind of ["depends-on", "links", "linked-from", "blocks", "moved", "subprojects", "wire", "sase-block"]) {
     const match = STYLES.match(new RegExp("--bob-anatomy-glyph-" + kind + ": url\\(\"([^\"]+)\"\\);"));
     assert.ok(match, kind + " glyph is declared");
     const svg = decodeURIComponent(match[1].replace(/^data:image\/svg\+xml,/, ""));
@@ -214,10 +220,15 @@ test("every link and wire glyph is in the 16×16 stroke family", () => {
     assert.match(svg, /stroke-width='1\.75'/, kind + " stroke width");
     assert.match(svg, /stroke-linecap='round'/, kind + " caps");
     assert.match(svg, /stroke-linejoin='round'/, kind + " joins");
+    if (kind === "sase-block") {
+      assert.ok(svg.includes("d='M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5'"));
+      assert.ok(STYLES.includes("--bob-anatomy-ink-sase-block: var(--text-muted);"));
+      assert.ok(STYLES.includes("--bob-anatomy-opacity-sase-block: 0.95;"));
+    }
     assert.match(
       STYLES,
-      kind === "wire"
-        ? /\[data-bob-anatomy-role="wire"\] \{\n {2}--bob-anatomy-mask: var\(--bob-anatomy-glyph-wire\);/
+      kind === "wire" || kind === "sase-block"
+        ? new RegExp("\\[data-bob-anatomy-role=\"" + kind + "\"\\] \\{\\n  --bob-anatomy-mask: var\\(--bob-anatomy-glyph-" + kind + "\\);")
         : new RegExp("\\[data-bob-anatomy-role=\"link\"\\]\\[data-bob-anatomy-kind=\"" + kind + "\"\\] \\{\\n  --bob-anatomy-mask: var\\(--bob-anatomy-glyph-" + kind + "\\);"),
       kind + " row wears its glyph",
     );

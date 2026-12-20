@@ -1,9 +1,9 @@
-// --- Task anatomy marks: role attributes, log, link, and wire marks -------
+// --- Task anatomy marks: role attributes and slot glyphs -------------------
 // The taskAnatomyForest is the one row-role authority. Managed log headers
-// and entries, managed link lines, and Gmail wires wear a slot glyph; note,
-// checklist, subtask, req, and drawer rows are never painted here.
+// and entries, managed links, SASE openers and Gmail wires wear a slot glyph.
+// Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["link", "wire", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["link", "wire", "sase-block", "log-header", "log-entry"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -40,6 +40,18 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
   wire: /^✉\uFE0F?[ \t]+/u,
 });
 const TASK_ANATOMY_READING_EMOJI_ATTR = "data-bob-anatomy-source-emoji";
+
+// Bare openers have no native list marker. Replace the opener (including
+// any tolerated bullet) with one slot, leaving indentation and code intact.
+const taskAnatomySaseMarker = typeof WidgetType === "function" && new class extends WidgetType {
+  toDOM(view) {
+    const marker = view.dom.ownerDocument.createElement("span");
+    marker.className = "bob-anatomy-sase-marker";
+    marker.setAttribute("aria-hidden", "true");
+    return marker;
+  }
+  ignoreEvent() { return false; }
+}();
 
 function taskAnatomyIdentityEmojiPattern(role, kind) {
   try {
@@ -273,7 +285,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
         }
       };
-      // Line attributes and log-header emoji win over everything else.
+      // Line attributes, SASE openers and log-header emoji.
       const marks = Prec.highest(ViewPlugin.fromClass(
         makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },
@@ -419,15 +431,17 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           builder.add(line.from, line.from, lineDecoration);
           const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
           if (lineRange && additions) additions.push(lineRange);
-          if (row.role === "log-header" && !this.taskAnatomyCaretOnLine(view, line)) {
-            const emoji = taskAnatomyEmojiRange(line.text, row.role, row.kind);
-            if (emoji) {
-              const replace = Decoration.replace({});
-              builder.add(line.from + emoji.from, line.from + emoji.to, replace);
-              const replaceRange = editorDecorationRange(replace, line.from + emoji.from, line.from + emoji.to);
-              if (replaceRange && additions) additions.push(replaceRange);
-            }
-          }
+          const widget = row.role === "sase-block" && taskAnatomySaseMarker;
+          if (!widget && row.role !== "log-header") continue;
+          if (this.taskAnatomyCaretOnLine(view, line)) continue;
+          const range = widget
+            ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
+            : taskAnatomyEmojiRange(line.text, row.role, row.kind);
+          if (!range) continue;
+          const replace = Decoration.replace(widget ? { widget } : {});
+          builder.add(line.from + range.from, line.from + range.to, replace);
+          const replaceRange = editorDecorationRange(replace, line.from + range.from, line.from + range.to);
+          if (replaceRange && additions) additions.push(replaceRange);
         } catch (error) {
           continue;
         }
@@ -491,7 +505,14 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       while (stack.length) {
         const node = stack.pop();
         if (!node || node.nodeType !== 1) continue;
-        if (String(node.tagName || node.nodeName || "").toUpperCase() === "LI") rows.push(node);
+        const tag = String(node.tagName || node.nodeName || "").toUpperCase();
+        if (tag === "LI") rows.push(node);
+        // Obsidian puts the source line on the code child of a bare
+        // fence. Bulleted fences already have an LI at that line.
+        if (tag === "PRE" && node.parentElement?.tagName === "LI") {
+          const code = node.querySelector(':scope > code[data-line][class~="language-sase" i]');
+          if (code && code.dataset.line !== node.parentElement.dataset.line) rows.push(code);
+        }
         const children = node.childNodes || [];
         for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
       }
@@ -515,6 +536,23 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     } catch (error) {
       return null;
     }
+  }
+
+  // Tasks replaces the owner LI and keeps its nested lists but drops
+  // direct PRE children. Give a bare opener the same slot as a bulleted
+  // one, moving the original PRE with its copy button and event handlers.
+  taskAnatomyBareFenceRow(code) {
+    const pre = code.parentElement;
+    const list = code.ownerDocument.createElement("ul");
+    const li = code.ownerDocument.createElement("li");
+    list.className = "bob-anatomy-sase-list";
+    list.setAttribute("role", "presentation");
+    li.setAttribute("role", "presentation");
+    li.dataset.line = code.dataset.line;
+    list.appendChild(li);
+    pre.replaceWith(list);
+    li.appendChild(pre);
+    return li;
   }
 
   taskAnatomyUnwrapRenderedEmoji(li) {
@@ -604,7 +642,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       const path = typeof ctx.sourcePath === "string" ? ctx.sourcePath : "";
       const archived = path === "done" || path.startsWith("done/");
       const sectionCache = new Map();
-      for (const li of this.taskAnatomyRenderedRows(root)) {
+      for (let li of this.taskAnatomyRenderedRows(root)) {
         this.taskAnatomyClearRenderedRow(li);
         this.taskAnatomyRenderedModels.delete(li);
         if (archived) continue;
@@ -627,6 +665,10 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         if (!mapped) continue;
         const row = model.byLine.get(mapped.lineIndex);
         if (!row || !TASK_ANATOMY_MARK_ROLES.has(row.role)) continue;
+        if (li.tagName === "CODE") {
+          if (row.role !== "sase-block" || row.fence.list) continue;
+          li = this.taskAnatomyBareFenceRow(li);
+        }
         this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex) });
         if (this.taskAnatomyMarksActive && this.taskAnatomyMarksEnabled) {
           this.taskAnatomyApplyRenderedRow(li, row, model.counts.get(row.lineIndex));
@@ -643,6 +685,10 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         if (!doc || typeof doc.querySelectorAll !== "function") continue;
         for (const li of doc.querySelectorAll("li")) {
           this.taskAnatomyClearRenderedRow(li);
+          if (this.taskAnatomyMarksActive === false && li.parentElement?.classList.contains("bob-anatomy-sase-list")) {
+            li.parentElement.replaceWith(...li.childNodes);
+            continue;
+          }
           const model = this.taskAnatomyRenderedModels && this.taskAnatomyRenderedModels.get(li);
           if (enabled && model && this.taskAnatomyMarksActive !== false) {
             this.taskAnatomyApplyRenderedRow(li, model.row, model.count);

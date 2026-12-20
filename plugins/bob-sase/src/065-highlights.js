@@ -25,6 +25,24 @@ function saseTokenRange(Decoration, fence, token, semantic) {
   }).range(offset + from, offset + to);
 }
 
+// Both raw source and cards use the same token precedence, styles and
+// UTF-16 bounds checks. Only the editor carries old marks through edits.
+function saseTokenRanges(Decoration, fence, tokens, semantic = []) {
+  for (const token of tokens || []) {
+    const range = saseTokenRange(Decoration, fence, token, true);
+    if (range) semantic.push(range);
+  }
+  const ranges = [];
+  let index = 0;
+  for (const token of saseLexicalTokens(fence.payloadLines, !!tokens || semantic.length > 0)) {
+    const range = saseTokenRange(Decoration, fence, token, false);
+    while (index < semantic.length && semantic[index].to <= range.from) ranges.push(semantic[index++]);
+    if (!semantic[index] || semantic[index].from >= range.to) ranges.push(range);
+  }
+  while (index < semantic.length) ranges.push(semantic[index++]);
+  return ranges;
+}
+
 function saseHighlights(plugin, Decoration, path, doc, previous, changes) {
   const fences = plugin.fences(doc);
   const marks = [];
@@ -38,12 +56,7 @@ function saseHighlights(plugin, Decoration, path, doc, previous, changes) {
   for (const fence of fences) {
     const document = saseDocument(plugin, path, fence);
     const semantic = [];
-    if (document?.tokens) {
-      for (const token of document.tokens) {
-        const range = saseTokenRange(Decoration, fence, token, true);
-        if (range) semantic.push(range);
-      }
-    } else if (carry.get(fence.from) === fence.owner) {
+    if (!document?.tokens && carry.get(fence.from) === fence.owner) {
       // Split any marks crossing inserted line breaks. Neither indent nor
       // a newly inserted closer can acquire a stale semantic decoration.
       mapped ??= previous.decorations.map(changes);
@@ -57,14 +70,7 @@ function saseHighlights(plugin, Decoration, path, doc, previous, changes) {
       });
     }
 
-    // Server spans win when a Jinja expression is inside a typed argument.
-    let index = 0;
-    for (const token of saseLexicalTokens(fence.payloadLines, !!document?.tokens || semantic.length > 0)) {
-      const range = saseTokenRange(Decoration, fence, token, false);
-      while (index < semantic.length && semantic[index].to <= range.from) index++;
-      if (!semantic[index] || semantic[index].from >= range.to) marks.push(range);
-    }
-    for (const range of semantic) marks.push(range);
+    for (const range of saseTokenRanges(Decoration, fence, document?.tokens, semantic)) marks.push(range);
     for (const { from, to, diagnostic } of saseDiagnosticSpans(fence, document?.diagnostics)) {
       const kind = diagnostic.severity === 1 ? "error" : "warning";
       marks.push(Decoration.mark({
@@ -91,6 +97,7 @@ function saseEditorExtensions(plugin) {
     provide: field => Prec.high(EditorView.decorations.from(field, value => value.decorations)),
   });
 
+  const recipes = saseCardField(plugin, refresh);
   const show = StateEffect.define();
   // A reply for another block can refresh this field. Keep the card until
   // its own document moves, changes route, or loses the connection.
@@ -122,8 +129,8 @@ function saseEditorExtensions(plugin) {
     hideOn: (tr, tooltip) => stale(tr, tooltip) || tr.effects.some(effect => effect.is(show)),
   });
   return {
-    highlights, refresh, show, card, popup: completion.popup, assist: completion.assist,
-    extension: [highlights, card, mouseHover, completion.extension, Prec.high(keymap.of([
+    highlights, recipes, refresh, show, card, popup: completion.popup, assist: completion.assist,
+    extension: [highlights, recipes, card, mouseHover, completion.extension, Prec.high(keymap.of([
       { key: "Escape", run: dismiss }, { key: "Ctrl-[", run: dismiss },
     ]))],
   };

@@ -10,7 +10,7 @@ function requireOptionalNodeModule(name) {
 
 const {
   Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform, Scope,
-  editorInfoField, MarkdownRenderer, Component,
+  editorInfoField, editorLivePreviewField, MarkdownRenderer, MarkdownRenderChild, Component,
 } = requireOptionalNodeModule("obsidian") || {};
 
 function resolveSase(override, fs, path, home, searchPath) {
@@ -64,6 +64,15 @@ function saseRuntime(settings, vaultRoot) {
       });
     },
   };
+}
+
+// Only reached from a desktop preview reply, never the editor update path.
+// Bob hashes the exact UTF-8 interior. CM6 normalizes CRLF to LF.
+function saseMatchesDigest(text, digest) {
+  const crypto = requireOptionalNodeModule("crypto");
+  if (!crypto?.createHash) return false;
+  const matches = value => "sha256:" + crypto.createHash("sha256").update(value).digest("hex") === digest;
+  return matches(text) || (text.includes("\n") && matches(text.replaceAll("\n", "\r\n")));
 }
 // ---- src/020-task-fences-twin.js ----
 // Physical Markdown index, shared verbatim (scripts/test-task-fences-twin-copies.cjs).
@@ -308,8 +317,11 @@ function saseUri(path, openIndex, project) {
 }
 
 function saseProject(preview) {
-  const value = preview?.route?.project;
-  if (typeof value !== "string" || preview.ok === false) return null;
+  return preview?.ok === false ? null : saseProjectLabel(preview?.route?.project);
+}
+
+function saseProjectLabel(value) {
+  if (typeof value !== "string") return null;
   const label = value.trim();
   return label && !/^gh[_:]/i.test(label) ? label : null;
 }
@@ -756,6 +768,7 @@ class SaseDocuments {
         next.set(fence.openIndex, entry);
       }
       const changed = entry.fence?.text !== fence.text;
+      if (changed) entry.preview = null;
       entry.fence = fence;
       this.client.sync(entry.uri, fence.text);
       if (changed || refresh) this.schedulePreview(entry);
@@ -801,13 +814,26 @@ class SaseDocuments {
     }
     if (controller.signal.aborted) return;
     entry.controller = null;
-    entry.preview = preview;
+    // A preview reads the saved file. Don't put a previous recipe's
+    // visibility or gate on a newer, unsaved draft at the same task line.
+    const digest = preview?.sase_block?.digest;
+    entry.preview = digest && saseMatchesDigest(entry.fence.text, digest) ? preview : null;
+    this.client.onAnalysis?.();
     const project = saseProject(preview);
     if (project === entry.project) return;
     this.client.close(entry.uri);
     entry.project = project;
     entry.uri = saseUri(entry.path, entry.fence.openIndex, project);
     this.client.sync(entry.uri, entry.fence.text);
+  }
+
+  // Keep just the current digest per (path, task line). Lookup uses the
+  // opener index shared with the LSP and checks the exact pane snapshot.
+  previewFor(path, fence) {
+    const entry = this.notes.get(path)?.get(fence.openIndex);
+    if (entry?.fence.ownerIndex !== fence.ownerIndex || entry.fence.owner !== fence.owner ||
+        entry.fence.text !== fence.text) return null;
+    return entry.preview;
   }
 
   effectiveProject(path, line) {
@@ -855,6 +881,24 @@ function saseTokenRange(Decoration, fence, token, semantic) {
   }).range(offset + from, offset + to);
 }
 
+// Both raw source and cards use the same token precedence, styles and
+// UTF-16 bounds checks. Only the editor carries old marks through edits.
+function saseTokenRanges(Decoration, fence, tokens, semantic = []) {
+  for (const token of tokens || []) {
+    const range = saseTokenRange(Decoration, fence, token, true);
+    if (range) semantic.push(range);
+  }
+  const ranges = [];
+  let index = 0;
+  for (const token of saseLexicalTokens(fence.payloadLines, !!tokens || semantic.length > 0)) {
+    const range = saseTokenRange(Decoration, fence, token, false);
+    while (index < semantic.length && semantic[index].to <= range.from) ranges.push(semantic[index++]);
+    if (!semantic[index] || semantic[index].from >= range.to) ranges.push(range);
+  }
+  while (index < semantic.length) ranges.push(semantic[index++]);
+  return ranges;
+}
+
 function saseHighlights(plugin, Decoration, path, doc, previous, changes) {
   const fences = plugin.fences(doc);
   const marks = [];
@@ -868,12 +912,7 @@ function saseHighlights(plugin, Decoration, path, doc, previous, changes) {
   for (const fence of fences) {
     const document = saseDocument(plugin, path, fence);
     const semantic = [];
-    if (document?.tokens) {
-      for (const token of document.tokens) {
-        const range = saseTokenRange(Decoration, fence, token, true);
-        if (range) semantic.push(range);
-      }
-    } else if (carry.get(fence.from) === fence.owner) {
+    if (!document?.tokens && carry.get(fence.from) === fence.owner) {
       // Split any marks crossing inserted line breaks. Neither indent nor
       // a newly inserted closer can acquire a stale semantic decoration.
       mapped ??= previous.decorations.map(changes);
@@ -887,14 +926,7 @@ function saseHighlights(plugin, Decoration, path, doc, previous, changes) {
       });
     }
 
-    // Server spans win when a Jinja expression is inside a typed argument.
-    let index = 0;
-    for (const token of saseLexicalTokens(fence.payloadLines, !!document?.tokens || semantic.length > 0)) {
-      const range = saseTokenRange(Decoration, fence, token, false);
-      while (index < semantic.length && semantic[index].to <= range.from) index++;
-      if (!semantic[index] || semantic[index].from >= range.to) marks.push(range);
-    }
-    for (const range of semantic) marks.push(range);
+    for (const range of saseTokenRanges(Decoration, fence, document?.tokens, semantic)) marks.push(range);
     for (const { from, to, diagnostic } of saseDiagnosticSpans(fence, document?.diagnostics)) {
       const kind = diagnostic.severity === 1 ? "error" : "warning";
       marks.push(Decoration.mark({
@@ -921,6 +953,7 @@ function saseEditorExtensions(plugin) {
     provide: field => Prec.high(EditorView.decorations.from(field, value => value.decorations)),
   });
 
+  const recipes = saseCardField(plugin, refresh);
   const show = StateEffect.define();
   // A reply for another block can refresh this field. Keep the card until
   // its own document moves, changes route, or loses the connection.
@@ -952,8 +985,8 @@ function saseEditorExtensions(plugin) {
     hideOn: (tr, tooltip) => stale(tr, tooltip) || tr.effects.some(effect => effect.is(show)),
   });
   return {
-    highlights, refresh, show, card, popup: completion.popup, assist: completion.assist,
-    extension: [highlights, card, mouseHover, completion.extension, Prec.high(keymap.of([
+    highlights, recipes, refresh, show, card, popup: completion.popup, assist: completion.assist,
+    extension: [highlights, recipes, card, mouseHover, completion.extension, Prec.high(keymap.of([
       { key: "Escape", run: dismiss }, { key: "Ctrl-[", run: dismiss },
     ]))],
   };
@@ -1430,6 +1463,286 @@ class SaseCompletion {
     if (completing && mapped.stops.length > 1) this.stops = mapped.stops;
   }
 }
+// ---- src/069-card.js ----
+function saseCardFold(fence, expanded) {
+  const count = fence.payloadLines.length;
+  const foldable = count > 6;
+  return { count, foldable, visible: foldable && !expanded ? 1 : count };
+}
+
+function saseCardBadges(fence, preview, diagnostics) {
+  const block = preview?.ok !== false && preview?.sase_block;
+  const available = block?.present && block.digest;
+  const project = available ? saseProject(preview)
+    : saseProjectLabel(/^\s*\+([\w.-]+)(?=\s|$)/u.exec(fence.text)?.[1]);
+  const override = !available || preview.route?.via === "sase_block";
+  const error = diagnostics?.some(d => d?.severity === 1);
+  const warning = diagnostics?.some(d => d?.severity === 2);
+  return {
+    project: project ? (override ? "+" + project + " ↗" : "↳ " + project) : null,
+    override: !!project && override,
+    public: !!available && preview.visibility === "public",
+    gate: !!available && block.requires_cmdsub_gate === true,
+    issue: error ? "error" : warning ? "warning" : null,
+  };
+}
+
+function saseCardData(plugin, path, fence) {
+  const document = saseDocument(plugin, path, fence);
+  return {
+    fence, tokens: document?.tokens, diagnostics: document?.diagnostics,
+    preview: plugin.documents?.previewFor(path, fence),
+  };
+}
+
+function saseSameCard(a, b) {
+  if (!a || a.tokens !== b.tokens || a.diagnostics !== b.diagnostics || a.preview !== b.preview) return false;
+  const prev = a.fence;
+  const next = b.fence;
+  // A new Text creates new fence objects, even for edits after this card.
+  // Reuse its DOM only if the click targets are still identical.
+  return prev === next || (prev.from === next.from && prev.contentColumn === next.contentColumn &&
+    prev.text === next.text && prev.payloadStarts.length === next.payloadStarts.length &&
+    prev.payloadStarts.every((offset, i) => offset === next.payloadStarts[i]));
+}
+
+// The browser hit-tests the actual drawn glyphs, including wrapped text,
+// tabs, astral characters and the boundaries between colored spans.
+function saseCardOffset(fence, row, x, y) {
+  if (!row) return fence.payloadStarts[0] ?? fence.from;
+  const line = Number(row.dataset.saseRow);
+  const doc = row.ownerDocument;
+  const caret = doc.caretPositionFromPoint?.(x, y);
+  const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const offset = caret?.offset ?? range?.startOffset;
+  if (!node || !row.contains(node)) return fence.payloadStarts[line];
+  const prefix = doc.createRange();
+  prefix.selectNodeContents(row);
+  prefix.setEnd(node, offset);
+  let character = prefix.toString().length;
+  // Caret APIs round the right half of a glyph to the *next* insertion
+  // point. Test the preceding glyph before accepting that boundary.
+  if (node.nodeType === 3 && offset > 0) {
+    const width = /[\uDC00-\uDFFF]/.test(node.data[offset - 1]) ? 2 : 1;
+    prefix.setStart(node, offset - width);
+    const box = prefix.getBoundingClientRect();
+    if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) character -= width;
+  }
+  return saseOffset(fence, { line, character });
+}
+
+function saseCardBody(body, fence, tokens, visible) {
+  const { Decoration } = require("@codemirror/view");
+  const lines = fence.payloadLines.slice(0, visible);
+  const ranges = saseTokenRanges(Decoration, { ...fence, payloadLines: lines }, tokens);
+  let index = 0;
+  for (const [line, text] of lines.entries()) {
+    const row = body.createDiv({ cls: "bob-sase-row" });
+    row.dataset.saseRow = String(line);
+    const start = fence.payloadStarts[line];
+    let column = 0;
+    while (index < ranges.length && ranges[index].from < start + text.length) {
+      const { from, to, value } = ranges[index++];
+      if (from < start + column) continue;
+      if (from > start + column) row.append(text.slice(column, from - start));
+      const span = row.createSpan({ cls: value.spec.class, text: text.slice(from - start, to - start) });
+      if (value.spec.attributes) span.setAttribute("style", value.spec.attributes.style);
+      column = to - start;
+    }
+    row.append(text.slice(column));
+  }
+}
+
+// One renderer for Reading View and Live Preview. Only the latter has an
+// EditorView. Keep disclosure state local to this pane through async paints.
+function saseRenderCard(root, data, view) {
+  const { fence, tokens, diagnostics, preview } = data;
+  const badges = saseCardBadges(fence, preview, diagnostics);
+  const expanded = root.querySelector(".bob-sase-toggle")?.getAttribute("aria-expanded") === "true";
+  const fold = saseCardFold(fence, expanded);
+  root.replaceChildren();
+  const card = root.createDiv({ cls: "bob-sase-card" });
+  const header = card.createDiv({ cls: "bob-sase-header" });
+  const mark = header.createSvg("svg", { attr: {
+    viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.75",
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  } });
+  // Space the two anatomy strokes apart at this smaller header size.
+  mark.createSvg("path", { attr: { d: "M10 3.5 5.5 8l4.5 4.5", transform: "translate(-4 0)" } });
+  mark.createSvg("path", { attr: { d: "M6 3.5l4.5 4.5L6 12.5", transform: "translate(4 0)" } });
+  if (badges.project) {
+    header.createSpan({
+      cls: badges.override ? "bob-sase-route is-override" : "bob-sase-route",
+      text: badges.project,
+    });
+  }
+  if (badges.public) header.createSpan({ cls: "bob-sase-public", text: "Public" });
+  if (badges.gate) {
+    const gate = header.createSpan({ cls: "bob-sase-gate", text: "Launch gate" });
+    gate.title = "Launch needs explicit confirmation for command substitution.";
+    gate.setAttribute("aria-label", gate.title);
+  }
+  if (badges.issue) {
+    const dot = header.createSpan({ cls: "bob-sase-dot bob-sase-" + badges.issue });
+    dot.title = badges.issue === "error" ? "Recipe contains errors" : "Recipe contains warnings";
+    dot.setAttribute("aria-label", dot.title);
+  }
+  const body = card.createDiv({ cls: "bob-sase-body" });
+  const display = open => {
+    const { visible } = saseCardFold(fence, open);
+    card.classList.toggle("is-folded", visible < fold.count);
+    card.classList.toggle("is-multiline", visible > 1);
+    body.replaceChildren();
+    saseCardBody(body, fence, tokens, visible);
+    view?.requestMeasure();
+  };
+  if (fold.foldable) {
+    const toggle = header.createEl("button", { cls: "bob-sase-toggle", text: fold.count + " lines" });
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.addEventListener("click", event => {
+      event.stopPropagation();
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(open));
+      display(open);
+    });
+  }
+  display(expanded);
+  if (view) {
+    card.addEventListener("mousedown", event => event.preventDefault());
+    card.addEventListener("click", event => {
+      event.stopPropagation();
+      const row = event.target.closest(".bob-sase-row");
+      const anchor = saseCardOffset(fence, row, event.clientX, event.clientY);
+      if (anchor == null) return;
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+      view.focus();
+    });
+  }
+}
+// ---- src/069-surfaces.js ----
+// Multi-line replacements must come from a direct decoration source. Give
+// these priority over Obsidian's own Live Preview code-block widget.
+function saseCardField(plugin, refresh) {
+  const { StateField, Prec } = require("@codemirror/state");
+  const { EditorView, Decoration, WidgetType } = require("@codemirror/view");
+  class RecipeWidget extends WidgetType {
+    constructor(data) {
+      super();
+      this.data = data;
+    }
+    eq(other) { return saseSameCard(this.data, other.data); }
+    toDOM(view) {
+      const root = view.dom.ownerDocument.createElement("div");
+      root.className = "bob-sase-widget";
+      this.updateDOM(root, view);
+      return root;
+    }
+    updateDOM(root, view) {
+      root.style.paddingInlineStart = this.data.fence.contentColumn + "ch";
+      saseRenderCard(root, this.data, view);
+      return true;
+    }
+  }
+
+  const live = state => editorLivePreviewField && state.field(editorLivePreviewField, false);
+  // Obsidian's own code preview starts at the marker. While the user is
+  // editing the list prefix, leave just that prefix outside our replacement.
+  const cardStart = (selection, fence) => {
+    const marker = fence.from + fence.containerPrefix.length;
+    let start = fence.from;
+    for (const range of selection.ranges) {
+      if (range.from > fence.to || range.to < fence.from) continue;
+      if (range.to >= marker) return null;
+      start = marker;
+    }
+    return start;
+  };
+  const build = state => {
+    if (!live(state)) return Decoration.none;
+    const path = saseEditorPath(state);
+    const ranges = [];
+    for (const fence of plugin.fences(state.doc)) {
+      const start = cardStart(state.selection, fence);
+      if (start == null) continue;
+      ranges.push(Decoration.replace({
+        widget: new RecipeWidget(saseCardData(plugin, path, fence)),
+        block: true,
+      }).range(start, fence.to));
+    }
+    return ranges.length ? Decoration.set(ranges) : Decoration.none;
+  };
+  return StateField.define({
+    create: build,
+    update(value, tr) {
+      if (tr.docChanged || live(tr.startState) !== live(tr.state) || tr.effects.some(e => e.is(refresh))) {
+        return build(tr.state);
+      }
+      if (tr.selection && live(tr.state) && plugin.fences(tr.newDoc).some(fence =>
+        cardStart(tr.startState.selection, fence) !== cardStart(tr.newSelection, fence))) return build(tr.state);
+      return value;
+    },
+    provide: field => Prec.highest(EditorView.decorations.from(field)),
+  });
+}
+
+// A Reading View section can contain many identical payloads and nested
+// decoys. Match the owning LI for bare fences, the opener LI for bullets.
+// Obsidian's data-line is section-relative, but LSP URIs use file lines.
+function saseReadingIndex(info) {
+  const lines = info.text.split(/\r?\n/);
+  const base = lines.length === info.lineEnd - info.lineStart + 1 ? info.lineStart : 0;
+  const index = new Map();
+  for (const fence of saseFences(info.text)) {
+    const entry = base ? {
+      ...fence, ownerIndex: fence.ownerIndex + base, openIndex: fence.openIndex + base,
+      closeIndex: fence.closeIndex + base,
+    } : fence;
+    index.set(entry.list ? entry.openIndex : entry.ownerIndex, entry);
+  }
+  return index;
+}
+
+function saseReadingCard(plugin, source, el, ctx) {
+  const li = el.parentElement?.matches("li[data-line]") ? el.parentElement : null;
+  const info = li && ctx.getSectionInfo(el);
+  let fence;
+  if (typeof info?.text === "string") {
+    // Reuse the index for all processors in the same render pass.
+    if (plugin.reading?.text !== info.text || plugin.reading?.lineStart !== info.lineStart) {
+      plugin.reading = { text: info.text, lineStart: info.lineStart, index: saseReadingIndex(info) };
+      queueMicrotask(() => { plugin.reading = null; });
+    }
+    fence = plugin.reading.index.get(info.lineStart + Number(li.dataset.line));
+  }
+  if (!fence) {
+    el.createEl("pre").createEl("code", { cls: "language-sase", text: source });
+    return;
+  }
+
+  // Tasks preserves nested lists but can replace the other direct children
+  // of a task LI. Give bare recipes the same slot as bulleted ones.
+  if (!fence.list) {
+    const list = el.ownerDocument.createElement("ul");
+    list.className = "bob-sase-list";
+    list.setAttribute("role", "presentation");
+    el.replaceWith(list);
+    list.createEl("li", { attr: { role: "presentation" } }).append(el);
+  }
+  let previous;
+  const paint = () => {
+    const data = saseCardData(plugin, ctx.sourcePath, fence);
+    if (saseSameCard(previous, data)) return;
+    saseRenderCard(el, data);
+    previous = data;
+  };
+  const child = new MarkdownRenderChild(el);
+  child.register(() => plugin.readingCards.delete(paint));
+  ctx.addChild(child);
+  plugin.readingCards.add(paint);
+  paint();
+}
 // ---- src/070-plugin.js ----
 class BobSaseSettings extends PluginSettingTab {
   constructor(app, plugin) {
@@ -1466,9 +1779,13 @@ class BobSasePlugin extends Plugin {
     };
     this.snapshots = new WeakMap();
     this.pending = new Map();
+    this.readingCards = new Set();
+    this.registerMarkdownCodeBlockProcessor("sase", (source, el, ctx) =>
+      saseReadingCard(this, source, el, ctx));
     this.api = Object.freeze({
       version: 1,
       fenceAt: (view, pos) => this.fenceAt(view, pos),
+      isRecipeOpener: (view, line) => !!view?.state?.doc && this.snapshot(view.state.doc).openers.has(line),
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
       isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false),
     });
@@ -1531,10 +1848,16 @@ class BobSasePlugin extends Plugin {
 
   // Cache by immutable Text, so Tab sees this exact transaction even before
   // the debounced server update. Selection changes need no workspace scans.
-  fences(doc) {
-    if (typeof doc === "string") return saseFences(doc);
-    if (!this.snapshots.has(doc)) this.snapshots.set(doc, saseFences(doc));
+  snapshot(doc) {
+    if (!this.snapshots.has(doc)) {
+      const fences = saseFences(doc);
+      this.snapshots.set(doc, { fences, openers: new Set(fences.map(f => f.openIndex)) });
+    }
     return this.snapshots.get(doc);
+  }
+
+  fences(doc) {
+    return typeof doc === "string" ? saseFences(doc) : this.snapshot(doc).fences;
   }
 
   fenceAt(view, pos) {
@@ -1605,6 +1928,7 @@ class BobSasePlugin extends Plugin {
     if (this.unloaded || this.paintTimer) return;
     this.paintTimer = setTimeout(() => {
       this.paintTimer = null;
+      for (const paint of this.readingCards) paint();
       for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
         const cm = view?.editor?.cm;
         if (!cm?.dispatch || cm.destroyed || (!reset && !this.documents?.notes.has(view.file?.path))) continue;
@@ -1623,6 +1947,7 @@ class BobSasePlugin extends Plugin {
 
   onunload() {
     this.unloaded = true;
+    this.readingCards.clear();
     this.cancelScans();
     this.documents?.shutdown();
   }
@@ -1633,5 +1958,6 @@ module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
+  saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

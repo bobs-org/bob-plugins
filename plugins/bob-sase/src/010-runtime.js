@@ -8,7 +8,7 @@ function requireOptionalNodeModule(name) {
 
 const {
   Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform, Scope,
-  editorInfoField, MarkdownRenderer, Component,
+  editorInfoField, editorLivePreviewField, MarkdownRenderer, MarkdownRenderChild, Component,
 } = requireOptionalNodeModule("obsidian") || {};
 
 function resolveSase(override, fs, path, home, searchPath) {
@@ -62,4 +62,13 @@ function saseRuntime(settings, vaultRoot) {
       });
     },
   };
+}
+
+// Only reached from a desktop preview reply, never the editor update path.
+// Bob hashes the exact UTF-8 interior. CM6 normalizes CRLF to LF.
+function saseMatchesDigest(text, digest) {
+  const crypto = requireOptionalNodeModule("crypto");
+  if (!crypto?.createHash) return false;
+  const matches = value => "sha256:" + crypto.createHash("sha256").update(value).digest("hex") === digest;
+  return matches(text) || (text.includes("\n") && matches(text.replaceAll("\n", "\r\n")));
 }

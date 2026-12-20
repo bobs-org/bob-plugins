@@ -46,10 +46,35 @@ block, ambiguous indentation, or a missing closer prevents projection for
 that task. Fences under a note or requirement stay ordinary Markdown.
 Opening a recipe never launches an agent.
 
+## Read a recipe
+
+Reading View and Live Preview show a compact card for each task recipe.
+Up to six lines stay visible. For longer recipes, the card shows the first
+line and a line count. Click the chevron to expand or collapse the rest.
+
+In Live Preview, click a character to put the cursor there in the original
+Markdown. Moving the cursor onto either fence marker or selecting any part
+of the block also reveals the source. Move outside the block to restore the
+card. Source mode always shows the original Markdown.
+
+| Card mark | Meaning |
+| --- | --- |
+| `↳ demo` | The task inherits the project from its note. |
+| `+demo ↗` | The recipe supplies the project. |
+| **Public** | The preview reports public output. |
+| **Launch gate** | Command substitution requires explicit confirmation before launch. |
+| Orange or red dot | The language server reported a warning or an error. Edit the block to see the underlines. |
+
+The card checks the saved preview against the recipe text. While the
+preview is unavailable or out of date, a leading `+project` still appears.
+The Public and Launch gate labels wait for a matching preview. A missing
+label on an offline card tells you nothing about visibility or launch
+requirements.
+
 ## Highlighting and help
 
-In Source mode and Live Preview, Bob SASE highlights the recipe between
-the fence markers. While the server starts, on mobile, or with the server
+Bob SASE highlights the recipe on the card and between the fence
+markers while editing. While the server starts, on mobile, or with the server
 disabled or unavailable, local highlighting covers `+project`, `#macro`,
 `%directive`, and Jinja expressions such as `{{ bob.bead_id }}`.
 
@@ -130,6 +155,7 @@ are synchronous. Line indexes and CodeMirror UTF-16 offsets start at zero.
 | Method | Result |
 | --- | --- |
 | `fenceAt(view, pos)` | Fence span with `ownerIndex`, `openIndex`, `closeIndex`, `payloadStarts`, `payloadLines`, and dedented `text` for a CM6 payload position. Returns `null` on markers, stripped indentation, or outside a recipe. |
+| `isRecipeOpener(view, line)` | Whether Bob SASE handles the opening marker on this line of a CM6 view. Ledger Tools uses this to leave the marker editable. |
 | `effectiveProject(path, line)` | Cached display label for a vault-relative path and task or block line, or `null` while unresolved. |
 | `isCompletionOpen(view)` | Whether the CM6 view has an open Bob SASE completion popup. |
 

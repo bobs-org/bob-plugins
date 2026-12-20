@@ -6,15 +6,14 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
-const { EditorState, StateField } = require("@codemirror/state");
+const { EditorState } = require("@codemirror/state");
 const Plugin = require("../plugins/bob-sase/main.js");
 const {
   resolveSase, saseRuntime, saseFences, saseOffset, sasePosition, saseUri, saseProject,
   SaseFrames, SaseClient, SaseDocuments, saseDecodeTokens, saseDiagnosticSpans,
 } = Plugin.helpers;
 
-const fake = path.join(__dirname, "fake-sase.cjs");
-const note = "A #1/é.md";
+const { loadPlugin, fake, note } = require("./bob-sase-harness.cjs");
 const recipe = (payload = "#plan") =>
   ["- [ ] #task Fix me", "\t~~~sase", "\t" + payload, "\t~~~"].join("\n");
 const uri = "sase-block://A%20%231%2F%C3%A9.md#2?bob_block=1";
@@ -188,38 +187,6 @@ test("retry replays the latest payload and repeated crashes give up once", async
   assert.equal(launches, 5);
   assert.equal(notices, 1);
 });
-
-async function loadPlugin(t, { mobile = false, missing = false } = {}) {
-  const editorInfoField = StateField.define({ create: () => ({ file: { path: note } }), update: v => v });
-  const loads = [];
-  const events = {};
-  const views = [];
-  const on = (event, callback) => { events[event] = callback; };
-  const compiled = fs.readFileSync(require.resolve("../plugins/bob-sase/main.js"), "utf8");
-  const pluginModule = { exports: {} };
-  const load = name => {
-    if (name === "obsidian") return { Platform: { isMobile: mobile }, editorInfoField };
-    if (name.startsWith("@codemirror/")) return require(name);
-    loads.push(name);
-    if (missing) throw Error("Unavailable");
-    return require(name);
-  };
-  new Function("require", "module", compiled)(load, pluginModule);
-  const instance = new pluginModule.exports();
-  Object.assign(instance, {
-    app: {
-      workspace: { on, onLayoutReady(fn) { fn(); }, getLeavesOfType() { return views.map(view => ({ view })); } },
-      vault: { on, adapter: { getBasePath: () => __dirname } },
-    },
-    registerEditorExtension(extension) { this.extension = [editorInfoField, extension]; },
-    commands: {}, addCommand(command) { this.commands[command.id] = command; },
-    registerEvent() {}, addSettingTab() {}, saveData() {},
-    async loadData() { return { sasePath: fake }; },
-  });
-  await instance.onload();
-  t.after(() => instance.onunload());
-  return { instance, events, views, loads };
-}
 
 test("open Markdown views share one document, debounce edits, close the last pane, and honor the toggle", async t => {
   const { instance, events, views, loads } = await loadPlugin(t);
@@ -589,4 +556,129 @@ test("completion rejects markers, late resolution after moving the cursor and re
   assert.ok(controller.key({ key: "Escape" }));
   await messages(docs.client);
   assert.equal(instance.api.isCompletionOpen(view), false);
+});
+
+test("cards show one through six lines and fold longer recipes including empty rows", () => {
+  const { saseCardFold } = Plugin.helpers;
+  for (const count of [1, 2, 6, 7, 80]) {
+    const [fence] = saseFences(recipe("#plan" + "\n\t".repeat(count - 1)));
+    assert.deepEqual(saseCardFold(fence, false), { count, foldable: count > 6, visible: count > 6 ? 1 : count });
+    assert.equal(saseCardFold(fence, true).visible, count);
+  }
+});
+
+test("card badges distinguish a note route, a block override, and a lexical-only leading project", () => {
+  const { saseCardBadges } = Plugin.helpers;
+  const [fence] = saseFences(recipe("  +demo-work #plan"));
+  const preview = {
+    ok: true, route: { project: "demo", via: "sase_block" }, visibility: "public",
+    sase_block: { digest: "fixture", present: true, requires_cmdsub_gate: true },
+  };
+  const badges = saseCardBadges(fence, preview, [{ severity: 2 }, { severity: 1 }]);
+  assert.deepEqual(badges, { project: "+demo ↗", override: true, public: true, gate: true, issue: "error" });
+  for (const via of ["stem", "sase_project", "override"]) {
+    const inherited = { ...preview, route: { project: "base", via }, visibility: "private" };
+    assert.deepEqual(saseCardBadges(fence, inherited, [{ severity: 2 }]), {
+      project: "↳ base", override: false, public: false, gate: true, issue: "warning",
+    });
+  }
+  for (const offline of [null, { ...preview, ok: false }, { ...preview, sase_block: { present: false } }]) {
+    assert.deepEqual(saseCardBadges(fence, offline), {
+      project: "+demo-work ↗", override: true, public: false, gate: false, issue: null,
+    });
+  }
+  for (const text of ["#plan +later", "+gh_hidden", "+gh:a/b", "explain +project", "#plan"]) {
+    assert.equal(saseCardBadges(saseFences(recipe(text))[0], null).project, null);
+  }
+});
+
+test("a saved preview only paints the matching note, task and digest, even with an unchanged route", async t => {
+  const digest = text => "sha256:" + require("node:crypto").createHash("sha256").update(text).digest("hex");
+  const saved = "+demo 🙂\r\n#plan";
+  const [fence] = saseFences(recipe("+demo 🙂\n\t#plan"));
+  const [draft] = saseFences(recipe("+demo 🙂\n\t#plan "));
+  const runtime = fixture();
+  let preview = { route: { project: "demo" }, sase_block: { present: true, digest: digest(saved) } };
+  runtime.preview = async () => preview;
+  let paints = 0;
+  const docs = new SaseDocuments(runtime, { previewDelay: 30000, onAnalysis() { paints++; } });
+  t.after(() => docs.shutdown());
+  docs.update(note, [fence]);
+  const resolve = () => docs.resolve(docs.notes.get(note).get(fence.openIndex));
+  await resolve();
+  assert.equal(docs.previewFor(note, fence), preview);
+  assert.equal(docs.previewFor("other.md", fence), null);
+  assert.equal(docs.previewFor(note, { ...fence, ownerIndex: 5 }), null);
+  assert.equal(docs.previewFor(note, draft), null);
+  const before = paints;
+  preview = { ...preview, visibility: "public" };
+  await resolve();
+  assert.ok(paints > before);
+  assert.equal(docs.previewFor(note, fence).visibility, "public");
+  docs.update(note, [draft]);
+  assert.equal(docs.previewFor(note, draft), null);
+  await resolve();
+  assert.equal(docs.previewFor(note, draft), null, "saved digest is one space behind");
+  preview = { ...preview, sase_block: { present: true, digest: digest(draft.text) } };
+  await resolve();
+  assert.equal(docs.previewFor(note, draft), preview);
+});
+
+test("Reading View resolves repeated recipes by list line in whole-note and section snapshots", () => {
+  const { saseReadingIndex } = Plugin.helpers;
+  const section = [recipe(), "- [ ] #task B", "\t- ~~~sase", "\t  #plan", "\t  ~~~",
+    "- [ ] #task C", "\t- Nested", "\t\t~~~sase", "\t\t#plan", "\t\t~~~"].join("\n");
+  for (const text of [section, "Heading\n\n" + section]) {
+    const byLine = saseReadingIndex({ text, lineStart: 2, lineEnd: 14 });
+    assert.deepEqual([...byLine.keys()], [2, 7]);
+    assert.equal(byLine.get(2).openIndex, 3);
+    assert.equal(byLine.get(7).ownerIndex, 6);
+  }
+});
+
+test("Live Preview replaces only untouched task fences and reveals either marker and the payload", async t => {
+  const doc = recipe() + "\n" + recipe() + "\n~~~sase\n#plan\n~~~";
+  for (const live of [false, true]) {
+    const { instance, loads } = await loadPlugin(t, { live, mobile: true });
+    assert.equal(instance.processor.language, "sase");
+    const initial = EditorState.create({ doc, extensions: instance.extension });
+    const field = instance.editor.recipes;
+    const [a, b] = instance.fences(initial.doc);
+    assert.equal(instance.api.isRecipeOpener({ state: initial }, a.openIndex), true);
+    assert.equal(instance.api.isRecipeOpener({ state: initial }, b.closeIndex + 1), false);
+    assert.equal(initial.field(field).size, live ? 2 : 0);
+    const prefix = initial.update({ selection: { anchor: a.from } }).state;
+    if (live) assert.equal(prefix.field(field).iter().from, a.from + a.containerPrefix.length);
+    for (const anchor of [a.from + a.containerPrefix.length, a.payloadStarts[0], a.to]) {
+      const entered = initial.update({ selection: { anchor } }).state;
+      assert.equal(entered.field(field).size, live ? 1 : 0);
+      if (live) assert.equal(entered.field(field).iter().from, b.from);
+      const left = entered.update({ selection: { anchor: a.to + 1 } }).state;
+      assert.equal(left.field(field).size, live ? 2 : 0);
+    }
+    assert.equal(initial.update({ selection: { anchor: 0, head: b.to } }).state.field(field).size, 0);
+    assert.deepEqual(loads, []);
+  }
+});
+
+test("card clicks account for a preceding token, UTF-16 glyph width and the row's own indent", () => {
+  const { saseCardOffset } = Plugin.helpers;
+  const source = recipe("#plan\n    +demo 🙂text");
+  const [fence] = saseFences(source);
+  const node = { nodeType: 3, data: " 🙂text" };
+  const row = {
+    dataset: { saseRow: "1" }, contains: n => n === node,
+    ownerDocument: {
+      caretPositionFromPoint: () => ({ offsetNode: node, offset: 3 }),
+      createRange: () => ({
+        selectNodeContents() {}, setEnd() {},
+        toString: () => "+demo 🙂",
+        setStart(n, offset) { assert.equal(n, node); assert.equal(offset, 1); },
+        getBoundingClientRect: () => ({ left: 10, right: 30, top: 10, bottom: 30 }),
+      }),
+    },
+  };
+  assert.equal(saseCardOffset(fence, row, 26, 15), source.indexOf("🙂"));
+  assert.equal(saseCardOffset(fence, row, 31, 15), source.indexOf("text"));
+  assert.equal(saseCardOffset(fence, null), source.indexOf("#plan"));
 });

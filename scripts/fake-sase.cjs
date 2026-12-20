@@ -5,9 +5,22 @@
 const args = process.argv.slice(2);
 if (args[0] === "bob" && args[1] === "preview") {
   const line = Number(args[args.indexOf("--line") + 1]);
+  const card = args[args.indexOf("--note") + 1] === "Cards.md";
+  const override = card && line === 3;
+  let digest;
+  if (card) {
+    // The Cards.md fixture has tab-indented bare and bullet recipes.
+    const rows = require("node:fs").readFileSync("Cards.md", "utf8").split("\n");
+    const prefix = rows[line].includes("- ") ? "\t  " : "\t";
+    const end = rows.findIndex((row, i) => i > line && /^(?:```|~~~)$/.test(row.trim()));
+    const body = rows.slice(line + 1, end).map(row => row.slice(prefix.length)).join("\n");
+    digest = "sha256:" + require("node:crypto").createHash("sha256").update(body).digest("hex");
+  }
   console.log(JSON.stringify({
-    schema_version: 1, ok: true, route: { project: "demo-" + line, via: "note" },
-    sase_block: { present: true, digest: "fixture" },
+    schema_version: 1, ok: true,
+    route: { project: override ? "demo" : "demo-" + line, via: override ? "sase_block" : "stem" },
+    visibility: override ? "public" : "private",
+    sase_block: { present: true, digest, requires_cmdsub_gate: override },
   }));
   process.exit(0);
 }

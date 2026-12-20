@@ -4,21 +4,13 @@ const test = require("node:test");
 const { EditorState } = require("@codemirror/state");
 const { Decoration } = require("@codemirror/view");
 const { sampleCpuWork, isWithinCpuBudget } = require("./cpu-work-perf-support.cjs");
-const Plugin = require("../plugins/bob-sase/main.js");
+const { loadPlugin, note } = require("./bob-sase-harness.cjs");
 
 for (const recipe of [false, true]) {
   const label = recipe ? "inside a SASE block" : "without a fence";
   test("Bob SASE typing " + label + " fits the editor CPU budget", async t => {
-    const plugin = new Plugin();
-    const events = { on() {}, onLayoutReady() {} };
-    Object.assign(plugin, {
-      app: { workspace: events, vault: events },
-      loadData: async () => ({ enabled: false }),
-      registerEditorExtension(extension) { this.extension = extension; },
-      addSettingTab() {}, registerEvent() {}, addCommand() {},
-    });
-    await plugin.onload();
-    t.after(() => plugin.onunload());
+    const { instance: plugin } = await loadPlugin(t, { live: true });
+    plugin.cancelScans();
     const lines = Array.from({ length: 2020 }, (_, i) => "- [ ] #task Work item " + i);
     if (recipe) lines.splice(1000, 3, "\t~~~sase", "\t+demo #plan %m:x {{ bob }}", "\t~~~");
     const initial = EditorState.create({ doc: lines.join("\n"), extensions: plugin.extension });
@@ -29,7 +21,8 @@ for (const recipe of [false, true]) {
       // than the server debounce. No subprocess is needed for the CPU gate.
       const [fence] = initial.field(field).fences;
       plugin.documents = {
-        notes: new Map([[undefined, new Map([[fence.openIndex, { fence, uri: "fixture" }]])]]),
+        previewFor: () => null,
+        notes: new Map([[note, new Map([[fence.openIndex, { fence, uri: "fixture" }]])]]),
         client: { ready: true, triggerCharacters: ["#"], documents: new Map([["fixture", { text: fence.text, tokens: [
           { line: 0, from: 0, to: 5, style: "project" },
           { line: 0, from: 7, to: 11, style: "macro" },
@@ -67,6 +60,10 @@ for (const recipe of [false, true]) {
     } else {
       assert.equal(value.decorations, Decoration.none);
     }
-    assert.equal(state.update({ selection: { anchor: 1 } }).state.field(field), value);
+    const moved = state.update({ selection: { anchor: 1 } }).state;
+    assert.equal(moved.field(field), value);
+    const cards = moved.field(plugin.editor.recipes);
+    assert.equal(cards.size, recipe ? 1 : 0);
+    assert.equal(moved.update({ selection: { anchor: 2 } }).state.field(plugin.editor.recipes), cards);
   });
 }

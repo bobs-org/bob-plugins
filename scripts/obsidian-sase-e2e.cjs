@@ -25,19 +25,34 @@ const text = [
   "~~~",
 ].join("\n");
 
+const cards = [
+  "Drafts", "",
+  "- [ ] #task Review timing", "\t```sase", "\t+demo 🙂 #plan %m:x {{ bob }}", "\t#bad #warn", "\t```",
+  "- [ ] #task One line", "\t~~~sase", "\t#plan %m:@xlarge", "\t~~~",
+  "- [x] #task Long recipe", "\t- ~~~sase",
+  ...["#warn", "second", "third", "", "fifth", "sixth", "seventh"].map(row => "\t  " + row),
+  "\t  ~~~",
+  "- [ ] #task Nested", "\t- Note", "\t\t~~~sase", "\t\t#outside", "\t\t~~~",
+  "", "~~~sase", "#outside", "~~~",
+].join("\n");
+
 function fixture(dir) {
   const vault = path.join(dir, "vault");
   const profile = path.join(dir, "profile");
   const home = path.join(dir, "home");
   fs.mkdirSync(home);
   shared.writeNote(vault, note, text);
+  shared.writeNote(vault, "Cards.md", cards);
   const json = (file, value) => shared.writeNote(vault, ".obsidian/" + file, JSON.stringify(value));
   json("app.json", { livePreview: true, vimMode: true, showInlineTitle: false });
-  json("community-plugins.json", ["bob-sase"]);
-  const dest = path.join(vault, ".obsidian/plugins/bob-sase");
-  fs.mkdirSync(dest, { recursive: true });
-  for (const file of ["manifest.json", "main.js", "styles.css"]) {
-    fs.copyFileSync(path.join(__dirname, "../plugins/bob-sase", file), path.join(dest, file));
+  const plugins = ["bob-ledger-tools", "bob-sase"];
+  json("community-plugins.json", plugins);
+  for (const id of plugins) {
+    const dest = path.join(vault, ".obsidian/plugins", id);
+    fs.mkdirSync(dest, { recursive: true });
+    for (const file of ["manifest.json", "main.js", "styles.css"]) {
+      fs.copyFileSync(path.join(__dirname, "../plugins", id, file), path.join(dest, file));
+    }
   }
   json("plugins/bob-sase/data.json", { sasePath: path.resolve(__dirname, "fake-sase.cjs") });
   shared.seedProfile(profile, fs.realpathSync(vault));
@@ -170,6 +185,103 @@ async function editing(client) {
   console.log("PASS continued typing, Enter, spacer command and on-type formatting");
 }
 
+async function recipeCards(client, mode) {
+  assert.ok((await shared.openNote(client, "Cards.md", mode)).ok);
+  const live = mode === "live";
+  if (live) await client.evaluate(editor + ".setCursor({line:0,ch:0})");
+  const container = live ? selector : ".markdown-preview-view .markdown-preview-sizer ";
+  const root = `document.querySelector("${container}")`;
+  const rows = `Array.from(${root}.querySelectorAll(".bob-sase-card"), card => {
+    const find = cls => card.querySelector(".bob-sase-" + cls);
+    const project = find("project");
+    return {
+      route: find("route")?.textContent, override: !!find("route.is-override"),
+      gate: find("gate")?.title, public: find("public")?.textContent,
+      issue: find("dot")?.className, toggle: find("toggle")?.textContent,
+      lines: Array.from(card.querySelectorAll(".bob-sase-row"), r => r.textContent),
+      height: card.getBoundingClientRect().height, padding: getComputedStyle(card).padding,
+      color: project && getComputedStyle(project).color,
+    };
+  })`;
+  const wait = (expr, predicate, label) => shared.waitFor(client, expr, predicate, label, 6000);
+  const ready = () => wait(rows, r => r.length === 3 && r.every(c => c.route) && r[0].gate && r[2].issue,
+    mode + " preview badges");
+  await ready();
+  for (const theme of ["light", "dark"]) {
+    await shared.setTheme(client, theme);
+    const [first, short, long] = await client.evaluate(rows);
+    assert.deepEqual(first.lines, ["+demo 🙂 #plan %m:x {{ bob }}", "#bad #warn"]);
+    assert.equal(first.padding, "4px 10px");
+    assert.equal(first.color, "rgb(185, 88, 156)");
+    assert.equal(first.route, "+demo ↗");
+    assert.ok(first.override);
+    assert.equal(first.public, "Public");
+    assert.match(first.gate, /explicit confirmation/);
+    assert.match(first.issue, /bob-sase-error/);
+    assert.deepEqual(short.lines, ["#plan %m:@xlarge"]);
+    assert.ok(short.height > 0 && short.height < 35);
+    assert.equal(short.route, "↳ demo-8");
+    assert.ok(!short.override && !short.public && !short.gate && !short.toggle && !short.issue);
+    assert.match(long.issue, /bob-sase-warning/);
+    assert.equal(long.toggle, "7 lines");
+    assert.deepEqual(long.lines, ["#warn"]);
+    const ordinary = await client.evaluate(`Array.from(${root}.querySelectorAll("pre > code.language-sase"),
+      code => code.textContent.trim())`);
+    assert.deepEqual(ordinary, ["#outside", "#outside"]);
+    if (process.env.BOB_SASE_LOOK_DIR) await shared.capture(client, process.env.BOB_SASE_LOOK_DIR,
+      "recipes-" + mode + "-" + theme, 1120, theme, mode);
+  }
+  await client.evaluate(`${root}.querySelector(".bob-sase-toggle").click()`);
+  await wait(rows, r => r[2]?.lines.length === 7 && r[2].lines[3] === "", "full recipe including blank row");
+  console.log("PASS " + mode + " light/dark, inline and folded recipes, styles, badges and ordinary fences");
+  if (!live) return;
+
+  // Hit the expanded bullet fence, a token boundary, an emoji and
+  // semantic text after it. The click lands on the right half of a glyph.
+  for (const [index, line, character] of [[2, 19, 7], [0, 4, 5], [0, 4, 7], [0, 4, 13], [0, 5, 7]]) {
+    const point = await client.evaluate(`(() => {
+      const card = ${root}.querySelectorAll(".bob-sase-card")[${index}];
+      const row = card.querySelectorAll(".bob-sase-row")[${line - (index ? 13 : 4)}];
+      const it = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let offset = ${character - (index ? 3 : 1)};
+      while (it.nextNode()) {
+        const node = it.currentNode;
+        if (offset >= node.length) { offset -= node.length; continue; }
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + (node.data.codePointAt(offset) > 0xffff ? 2 : 1));
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width * 0.7, y: rect.top + rect.height / 2 };
+      }
+    })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await client.call("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+    }
+    await wait(rows, r => r.length === 2, "click reveals one raw fence");
+    assert.equal(await client.evaluate(`${root}.querySelectorAll(".bob-anatomy-sase-marker").length`), 0);
+    const cursor = await client.evaluate(editor + ".getCursor()");
+    assert.deepEqual([cursor.line, cursor.ch], [line, character]);
+    await client.evaluate(editor + ".setCursor({line:0,ch:0})");
+    await ready();
+  }
+  await client.evaluate(editor + ".setCursor({line:3,ch:0})");
+  await ready();
+  for (const line of [3, 6]) {
+    await client.evaluate(editor + ".setCursor({line:" + line + ",ch:1})");
+    await wait(rows, r => r.length === 2, "cursor on fence marker");
+    await wait(`${root}.querySelector(".cm-line.cm-active")?.textContent`,
+      text => text?.includes("```"), "revealed marker");
+  }
+  await client.evaluate(editor + ".setCursor({line:0,ch:0})");
+  await ready();
+  assert.equal(await client.evaluate(editor + ".getValue()"), cards);
+  await client.evaluate(plugin + ".configure({enabled:false})");
+  await wait(rows, r => r[0]?.route === "+demo ↗" && !r[0].public && !r[0].gate &&
+    !r[0].issue && !r[1].route, "lexical project only");
+  await client.evaluate(plugin + ".configure({enabled:true})");
+  console.log("PASS click to raw source, exact UTF-16 positions, return to card and offline badges");
+}
+
 async function run() {
   const scratch = createScratch({ prefix: "bob-sase-e2e-" });
   let child, client;
@@ -195,6 +307,10 @@ async function run() {
     await shared.trustCommunityPlugins(client);
     await shared.waitFor(client, 'Boolean(' + plugin + '?.api)', Boolean, "Bob SASE activation", 5000);
     await client.evaluate("new Promise(resolve => app.workspace.onLayoutReady(() => resolve(true)))");
+    assert.ok(await client.evaluate('Boolean(app.plugins.plugins["bob-ledger-tools"]?.taskAnatomyMarksActive)'));
+    await shared.setViewport(client, 1120);
+    await shared.collapseSidebars(client);
+    for (const mode of ["reading", "live"]) await recipeCards(client, mode);
     for (const mode of ["source", "live"]) await exercise(client, mode);
     await editing(client);
     await client.evaluate(editor + '.replaceRange("#plan", {line:4,ch:1}, {line:4,ch:11})');

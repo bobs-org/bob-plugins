@@ -411,8 +411,10 @@ Marks are display-only; session toggles restore source rendering:
   Logs, links and wires wear glyphs. Logs are quieter and smaller than
   drawers. A direct `sase` fence under a task gets one `< >` mark on its
   opener, bare or bulleted. Move the caret there to reveal the source.
-  Duplicate and unfinished openers also get a `sase-block` mark. Nested
-  examples stay ordinary code. Fenced content never creates
+  With [Bob SASE](bob-sase.md) enabled, its recipe card supplies the
+  mark and reveals the full block for editing. Ledger Tools still marks
+  duplicate and unfinished openers. Nested examples stay ordinary code.
+  Fenced content never creates
   [task rows](https://bobs-org.github.io/task-anatomy/).
 - Explicit `[type:: NAME]` and legacy `[theme:: NAME]` fields show
   [`#TYPE`](#task-type-identity) in Live Preview, Reading view and Tasks

@@ -34,6 +34,7 @@ class SaseDocuments {
         next.set(fence.openIndex, entry);
       }
       const changed = entry.fence?.text !== fence.text;
+      if (changed) entry.preview = null;
       entry.fence = fence;
       this.client.sync(entry.uri, fence.text);
       if (changed || refresh) this.schedulePreview(entry);
@@ -79,13 +80,26 @@ class SaseDocuments {
     }
     if (controller.signal.aborted) return;
     entry.controller = null;
-    entry.preview = preview;
+    // A preview reads the saved file. Don't put a previous recipe's
+    // visibility or gate on a newer, unsaved draft at the same task line.
+    const digest = preview?.sase_block?.digest;
+    entry.preview = digest && saseMatchesDigest(entry.fence.text, digest) ? preview : null;
+    this.client.onAnalysis?.();
     const project = saseProject(preview);
     if (project === entry.project) return;
     this.client.close(entry.uri);
     entry.project = project;
     entry.uri = saseUri(entry.path, entry.fence.openIndex, project);
     this.client.sync(entry.uri, entry.fence.text);
+  }
+
+  // Keep just the current digest per (path, task line). Lookup uses the
+  // opener index shared with the LSP and checks the exact pane snapshot.
+  previewFor(path, fence) {
+    const entry = this.notes.get(path)?.get(fence.openIndex);
+    if (entry?.fence.ownerIndex !== fence.ownerIndex || entry.fence.owner !== fence.owner ||
+        entry.fence.text !== fence.text) return null;
+    return entry.preview;
   }
 
   effectiveProject(path, line) {

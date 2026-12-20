@@ -33,9 +33,13 @@ class BobSasePlugin extends Plugin {
     };
     this.snapshots = new WeakMap();
     this.pending = new Map();
+    this.readingCards = new Set();
+    this.registerMarkdownCodeBlockProcessor("sase", (source, el, ctx) =>
+      saseReadingCard(this, source, el, ctx));
     this.api = Object.freeze({
       version: 1,
       fenceAt: (view, pos) => this.fenceAt(view, pos),
+      isRecipeOpener: (view, line) => !!view?.state?.doc && this.snapshot(view.state.doc).openers.has(line),
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
       isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false),
     });
@@ -98,10 +102,16 @@ class BobSasePlugin extends Plugin {
 
   // Cache by immutable Text, so Tab sees this exact transaction even before
   // the debounced server update. Selection changes need no workspace scans.
-  fences(doc) {
-    if (typeof doc === "string") return saseFences(doc);
-    if (!this.snapshots.has(doc)) this.snapshots.set(doc, saseFences(doc));
+  snapshot(doc) {
+    if (!this.snapshots.has(doc)) {
+      const fences = saseFences(doc);
+      this.snapshots.set(doc, { fences, openers: new Set(fences.map(f => f.openIndex)) });
+    }
     return this.snapshots.get(doc);
+  }
+
+  fences(doc) {
+    return typeof doc === "string" ? saseFences(doc) : this.snapshot(doc).fences;
   }
 
   fenceAt(view, pos) {
@@ -172,6 +182,7 @@ class BobSasePlugin extends Plugin {
     if (this.unloaded || this.paintTimer) return;
     this.paintTimer = setTimeout(() => {
       this.paintTimer = null;
+      for (const paint of this.readingCards) paint();
       for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
         const cm = view?.editor?.cm;
         if (!cm?.dispatch || cm.destroyed || (!reset && !this.documents?.notes.has(view.file?.path))) continue;
@@ -190,6 +201,7 @@ class BobSasePlugin extends Plugin {
 
   onunload() {
     this.unloaded = true;
+    this.readingCards.clear();
     this.cancelScans();
     this.documents?.shutdown();
   }
@@ -200,5 +212,6 @@ module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
+  saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

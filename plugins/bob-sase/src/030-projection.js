@@ -51,8 +51,11 @@ function saseUri(path, openIndex, project) {
 }
 
 function saseProject(preview) {
-  const value = preview?.route?.project;
-  if (typeof value !== "string" || preview.ok === false) return null;
+  return preview?.ok === false ? null : saseProjectLabel(preview?.route?.project);
+}
+
+function saseProjectLabel(value) {
+  if (typeof value !== "string") return null;
   const label = value.trim();
   return label && !/^gh[_:]/i.test(label) ? label : null;
 }

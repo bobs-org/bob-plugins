@@ -1,0 +1,157 @@
+function saseCardFold(fence, expanded) {
+  const count = fence.payloadLines.length;
+  const foldable = count > 6;
+  return { count, foldable, visible: foldable && !expanded ? 1 : count };
+}
+
+function saseCardBadges(fence, preview, diagnostics) {
+  const block = preview?.ok !== false && preview?.sase_block;
+  const available = block?.present && block.digest;
+  const project = available ? saseProject(preview)
+    : saseProjectLabel(/^\s*\+([\w.-]+)(?=\s|$)/u.exec(fence.text)?.[1]);
+  const override = !available || preview.route?.via === "sase_block";
+  const error = diagnostics?.some(d => d?.severity === 1);
+  const warning = diagnostics?.some(d => d?.severity === 2);
+  return {
+    project: project ? (override ? "+" + project + " ↗" : "↳ " + project) : null,
+    override: !!project && override,
+    public: !!available && preview.visibility === "public",
+    gate: !!available && block.requires_cmdsub_gate === true,
+    issue: error ? "error" : warning ? "warning" : null,
+  };
+}
+
+function saseCardData(plugin, path, fence) {
+  const document = saseDocument(plugin, path, fence);
+  return {
+    fence, tokens: document?.tokens, diagnostics: document?.diagnostics,
+    preview: plugin.documents?.previewFor(path, fence),
+  };
+}
+
+function saseSameCard(a, b) {
+  if (!a || a.tokens !== b.tokens || a.diagnostics !== b.diagnostics || a.preview !== b.preview) return false;
+  const prev = a.fence;
+  const next = b.fence;
+  // A new Text creates new fence objects, even for edits after this card.
+  // Reuse its DOM only if the click targets are still identical.
+  return prev === next || (prev.from === next.from && prev.contentColumn === next.contentColumn &&
+    prev.text === next.text && prev.payloadStarts.length === next.payloadStarts.length &&
+    prev.payloadStarts.every((offset, i) => offset === next.payloadStarts[i]));
+}
+
+// The browser hit-tests the actual drawn glyphs, including wrapped text,
+// tabs, astral characters and the boundaries between colored spans.
+function saseCardOffset(fence, row, x, y) {
+  if (!row) return fence.payloadStarts[0] ?? fence.from;
+  const line = Number(row.dataset.saseRow);
+  const doc = row.ownerDocument;
+  const caret = doc.caretPositionFromPoint?.(x, y);
+  const range = caret ? null : doc.caretRangeFromPoint?.(x, y);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const offset = caret?.offset ?? range?.startOffset;
+  if (!node || !row.contains(node)) return fence.payloadStarts[line];
+  const prefix = doc.createRange();
+  prefix.selectNodeContents(row);
+  prefix.setEnd(node, offset);
+  let character = prefix.toString().length;
+  // Caret APIs round the right half of a glyph to the *next* insertion
+  // point. Test the preceding glyph before accepting that boundary.
+  if (node.nodeType === 3 && offset > 0) {
+    const width = /[\uDC00-\uDFFF]/.test(node.data[offset - 1]) ? 2 : 1;
+    prefix.setStart(node, offset - width);
+    const box = prefix.getBoundingClientRect();
+    if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) character -= width;
+  }
+  return saseOffset(fence, { line, character });
+}
+
+function saseCardBody(body, fence, tokens, visible) {
+  const { Decoration } = require("@codemirror/view");
+  const lines = fence.payloadLines.slice(0, visible);
+  const ranges = saseTokenRanges(Decoration, { ...fence, payloadLines: lines }, tokens);
+  let index = 0;
+  for (const [line, text] of lines.entries()) {
+    const row = body.createDiv({ cls: "bob-sase-row" });
+    row.dataset.saseRow = String(line);
+    const start = fence.payloadStarts[line];
+    let column = 0;
+    while (index < ranges.length && ranges[index].from < start + text.length) {
+      const { from, to, value } = ranges[index++];
+      if (from < start + column) continue;
+      if (from > start + column) row.append(text.slice(column, from - start));
+      const span = row.createSpan({ cls: value.spec.class, text: text.slice(from - start, to - start) });
+      if (value.spec.attributes) span.setAttribute("style", value.spec.attributes.style);
+      column = to - start;
+    }
+    row.append(text.slice(column));
+  }
+}
+
+// One renderer for Reading View and Live Preview. Only the latter has an
+// EditorView. Keep disclosure state local to this pane through async paints.
+function saseRenderCard(root, data, view) {
+  const { fence, tokens, diagnostics, preview } = data;
+  const badges = saseCardBadges(fence, preview, diagnostics);
+  const expanded = root.querySelector(".bob-sase-toggle")?.getAttribute("aria-expanded") === "true";
+  const fold = saseCardFold(fence, expanded);
+  root.replaceChildren();
+  const card = root.createDiv({ cls: "bob-sase-card" });
+  const header = card.createDiv({ cls: "bob-sase-header" });
+  const mark = header.createSvg("svg", { attr: {
+    viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.75",
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+  } });
+  // Space the two anatomy strokes apart at this smaller header size.
+  mark.createSvg("path", { attr: { d: "M10 3.5 5.5 8l4.5 4.5", transform: "translate(-4 0)" } });
+  mark.createSvg("path", { attr: { d: "M6 3.5l4.5 4.5L6 12.5", transform: "translate(4 0)" } });
+  if (badges.project) {
+    header.createSpan({
+      cls: badges.override ? "bob-sase-route is-override" : "bob-sase-route",
+      text: badges.project,
+    });
+  }
+  if (badges.public) header.createSpan({ cls: "bob-sase-public", text: "Public" });
+  if (badges.gate) {
+    const gate = header.createSpan({ cls: "bob-sase-gate", text: "Launch gate" });
+    gate.title = "Launch needs explicit confirmation for command substitution.";
+    gate.setAttribute("aria-label", gate.title);
+  }
+  if (badges.issue) {
+    const dot = header.createSpan({ cls: "bob-sase-dot bob-sase-" + badges.issue });
+    dot.title = badges.issue === "error" ? "Recipe contains errors" : "Recipe contains warnings";
+    dot.setAttribute("aria-label", dot.title);
+  }
+  const body = card.createDiv({ cls: "bob-sase-body" });
+  const display = open => {
+    const { visible } = saseCardFold(fence, open);
+    card.classList.toggle("is-folded", visible < fold.count);
+    card.classList.toggle("is-multiline", visible > 1);
+    body.replaceChildren();
+    saseCardBody(body, fence, tokens, visible);
+    view?.requestMeasure();
+  };
+  if (fold.foldable) {
+    const toggle = header.createEl("button", { cls: "bob-sase-toggle", text: fold.count + " lines" });
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.addEventListener("click", event => {
+      event.stopPropagation();
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(open));
+      display(open);
+    });
+  }
+  display(expanded);
+  if (view) {
+    card.addEventListener("mousedown", event => event.preventDefault());
+    card.addEventListener("click", event => {
+      event.stopPropagation();
+      const row = event.target.closest(".bob-sase-row");
+      const anchor = saseCardOffset(fence, row, event.clientX, event.clientY);
+      if (anchor == null) return;
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+      view.focus();
+    });
+  }
+}

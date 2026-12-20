@@ -20,22 +20,25 @@ const TASK_CARD_DELEGATE_MODE_SPECS = Object.freeze([
     label: "Do",
     tagName: "agent",
     tag: "#agent",
-    description: "Run directly on one task",
+    macro: "",
+    description: "Arm the task and keep its recipe",
   }),
   Object.freeze({
     mode: "plan",
     shortcut: "2",
     label: "Plan",
-    tagName: "agent_plan",
-    tag: "#agent_plan",
+    tagName: "agent",
+    tag: "#agent",
+    macro: "#plan",
     description: "Plan steps before coding",
   }),
   Object.freeze({
     mode: "research",
     shortcut: "3",
     label: "Research",
-    tagName: "agent_research",
-    tag: "#agent_research",
+    tagName: "agent",
+    tag: "#agent",
+    macro: "#research_swarm",
     description: "Investigate and write a report",
   }),
 ]);
@@ -429,13 +432,20 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
   const routeDetail = via && note ? `via ${via} from ${note}` : note || via || "";
   const topVisibility = String(payload.visibility || "").trim().toLowerCase();
 
+  const block = payload.sase_block;
+  const recipeMode = block?.present && TASK_CARD_DELEGATE_MODE_SPECS.some((spec) => spec.mode === block.mode)
+    ? block.mode : "";
   const rows = TASK_CARD_DELEGATE_MODE_SPECS.map((spec) => {
+    // Do keeps the authored recipe, so its actual store and permission
+    // checks come from the derived decision, not a hypothetical plain task.
+    const decision = spec.mode === "direct" && block?.present && payload.modes.direct?.allowed
+      ? recipeMode : spec.mode;
     const rawMode =
       payload.modes &&
-      Object.prototype.hasOwnProperty.call(payload.modes, spec.mode) &&
-      payload.modes[spec.mode] &&
-      typeof payload.modes[spec.mode] === "object"
-        ? payload.modes[spec.mode]
+      Object.prototype.hasOwnProperty.call(payload.modes, decision) &&
+      payload.modes[decision] &&
+      typeof payload.modes[decision] === "object"
+        ? payload.modes[decision]
         : null;
     const rawVisibility = rawMode
       ? String(rawMode.visibility || topVisibility || "").trim().toLowerCase()
@@ -466,7 +476,7 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
         rawMode.allowed === true &&
         project &&
         visibilityKnown &&
-        !refusalMessage,
+        !refusalObj,
     );
     const size =
       rawMode && typeof rawMode.size === "string" ? rawMode.size.trim().toLowerCase() : "";
@@ -477,13 +487,14 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
       label: spec.label,
       tagName: spec.tagName,
       tag: spec.tag,
+      macro: spec.macro,
       size,
       visibility: visibilityKnown ? rawVisibility : rawVisibility || "",
       allowed,
       refusalCode,
       refusalMessage,
       description: spec.description,
-      isCurrentTag: currentTag === spec.tag,
+      isCurrentTag: taskCardDelegateCurrentMode(currentTag, recipeMode) === spec.mode,
     });
   });
 
@@ -495,8 +506,15 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
     rawKeyRejected,
     routeDetail,
     topVisibility,
+    recipeMode,
     rows: Object.freeze(rows),
   });
+}
+
+function taskCardDelegateCurrentMode(tag, recipeMode = "") {
+  if (tag === "#agent_plan") return "plan";
+  if (tag === "#agent_research") return "research";
+  return tag === "#agent" ? recipeMode || "direct" : "";
 }
 
 function taskCardDelegateLoadingRows(currentTag = "", disabledReason = "Checking destination…") {
@@ -509,13 +527,14 @@ function taskCardDelegateLoadingRows(currentTag = "", disabledReason = "Checking
         label: spec.label,
         tagName: spec.tagName,
         tag: spec.tag,
+        macro: spec.macro,
         size: "",
         visibility: "",
         allowed: false,
         refusalCode: "pending",
         refusalMessage: disabledReason,
         description: spec.description,
-        isCurrentTag: currentTag === spec.tag,
+        isCurrentTag: taskCardDelegateCurrentMode(currentTag) === spec.mode,
       }),
     ),
   );
@@ -574,6 +593,7 @@ function buildTaskCardDelegateReadyState(target, parsed) {
     rawKeyRejected: parsed.rawKeyRejected === true,
     routeDetail: parsed.routeDetail || "",
     topVisibility: parsed.topVisibility || "",
+    recipeMode: parsed.recipeMode,
     rows: parsed.rows,
   });
 }
@@ -644,7 +664,7 @@ function taskCardDelegateFilterRows(rows, query) {
   }
   return list.filter((row) => {
     if (!row) return false;
-    const haystack = [row.shortcut, row.label, row.tag, row.mode, row.description]
+    const haystack = [row.shortcut, row.label, row.tag, row.macro, row.mode, row.description]
       .join(" ")
       .toLowerCase();
     return haystack.includes(q);
@@ -723,25 +743,20 @@ function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effect
       plan: Object.freeze([]),
     });
   }
-  if (row.state === "present") {
-    return Object.freeze({
-      ok: true,
-      alreadyPresent: true,
-      reason: null,
-      model: baseModel,
-      plan: Object.freeze([]),
-    });
-  }
-  const nextModel =
-    typeof taskCardTagsToggleRow === "function"
-      ? taskCardTagsToggleRow(baseModel, spec.tagName)
-      : baseModel;
+  // An idempotent group add also repairs #agent beside a legacy tag.
+  // A toggle would either disarm the task or leave that conflict intact.
+  const result = taskLineTagsApply(target.rawLine, taskLineTagsBuiltinCatalog(), [
+    { add: spec.tagName },
+  ]);
+  const unchanged = result.ok && result.line === target.rawLine;
   return Object.freeze({
-    ok: true,
-    alreadyPresent: false,
-    reason: null,
-    model: nextModel,
-    plan: (nextModel && nextModel.editPlan) || Object.freeze([]),
+    ok: result.ok,
+    alreadyPresent: unchanged,
+    reason: result.message || null,
+    model: baseModel,
+    plan: Object.freeze(!result.ok || unchanged ? [] : [{
+      path: target.path, line: target.line, before: target.rawLine, after: result.line,
+    }]),
   });
 }
 

@@ -27,6 +27,10 @@ try {
       taskCardDelegateFilterRows,
       taskCardDelegateMergeAgentReport,
       taskCardDelegatePlanTagEdit,
+      taskCardDelegateRecipe,
+      taskCardDelegateEditRecipe,
+      taskCardDelegateMergeRecipe,
+      taskCardDelegatePlanPreset,
       runTaskCardDelegatePreview,
       BulletPropertyPickerTaskCardDelegateStageMixin,
     });

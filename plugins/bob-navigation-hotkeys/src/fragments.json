@@ -165,6 +165,7 @@
   "317-task-card-tags-stage.js",
   "318-task-card-tags-stage-model.js",
   "319-task-card-delegate-model.js",
+  "319a-task-card-delegate-recipes.js",
   "320-task-card-header.js",
   "321-task-card-block-marks.js",
   "330-task-card-view.js",

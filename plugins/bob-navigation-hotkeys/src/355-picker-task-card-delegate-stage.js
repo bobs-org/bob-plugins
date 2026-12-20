@@ -1,8 +1,5 @@
-// Task Card Delegate stage: `d`/Enter on the Delegate row opens a 3-mode
-// chooser (`Do`, `Plan`, `Research`) backed by `sase bob preview`. Confirming
-// applies `#agent`, `#agent_plan`, or `#agent_research` through the guarded
-// Task Card tag commit path (`applyTaskCardTagsDraft`); Esc, q, Ctrl+[, empty
-// Backspace, or Back returns to the Task Card with zero writes.
+// Delegate arms #agent with an optional recipe preset. Only arming needs
+// a successful preview. Editing a local fence also works offline.
 
 class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal {
   taskCardDelegateStageIsActive(
@@ -48,6 +45,14 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       return false;
     }
 
+    const contents = this.getEditorContent();
+    const recipe = taskCardDelegateRecipe(contents, resolved.target);
+    if (!recipe.ok) {
+      new Notice(recipe.message);
+      return false;
+    }
+    this.taskCardDelegateSource = { contents, recipe, target: resolved.target };
+    this.taskCardDelegatePending = null;
     const generation = (this.taskCardDelegateStageGeneration || 0) + 1;
     this.taskCardDelegateStageGeneration = generation;
     this.taskCardDelegateFlashKey = null;
@@ -56,7 +61,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       resolved.target,
     );
     const initialIndex = TASK_CARD_DELEGATE_MODE_SPECS.findIndex(
-      (spec) => spec.tag === resolved.target.currentTag,
+      (spec) => spec.mode === taskCardDelegateCurrentMode(resolved.target.currentTag),
     );
     this.selectedIndex = initialIndex >= 0 ? initialIndex : 0;
     this.showTaskCardDelegateStage();
@@ -111,9 +116,15 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
   }
 
   taskCardDelegateFooterHints(state = this.taskCardDelegateStageState) {
+    if (this.taskCardDelegatePending) {
+      return [
+        { keys: ["↵"], label: "confirm recipe" },
+        { keys: ["Esc"], label: "cancel" },
+      ];
+    }
     if (!state || state.status === "loading") {
       return [
-        { keys: ["1–3"], label: "wait for preview" },
+        { keys: ["e"], label: "edit sase block" },
         { keys: ["Esc"], label: "back" },
       ];
     }
@@ -127,7 +138,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       });
     }
     hints.push({ keys: ["1–3"], label: "choose mode" });
-    hints.push({ keys: ["↑↓"], label: "navigate" });
+    hints.push({ keys: ["e"], label: "edit sase block" });
     hints.push({ keys: ["Esc"], label: "back" });
     return hints;
   }
@@ -137,7 +148,8 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     if (!state) {
       return;
     }
-    this.items = state.rows;
+    const pending = this.taskCardDelegatePending;
+    this.items = pending ? [pending.item] : state.rows;
     this.stage = "value";
     this.selectedPropertyItem = null;
     this.pendingTask = null;
@@ -150,17 +162,17 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     };
     this.applyOptions({
       items: this.items,
-      title: "Delegate",
+      title: pending ? "Review recipe change" : "Delegate",
       headerIcon: "send",
       inputLabel: "Filter delegate modes",
-      placeholder: "Filter Do, Plan, or Research — or press 1, 2, 3",
+      placeholder: pending ? "Enter to confirm or Esc to cancel" : "Filter Do, Plan, or Research",
       resultsLabel: "delegate modes",
       emptyText: "No matching delegate mode",
       footerHints: this.taskCardDelegateFooterHints(state),
       getSubtitle: () =>
         state.status === "loading" ? "Checking destination…" : "",
       filterItem: (item, query) =>
-        taskCardDelegateFilterRows([item], query).length > 0,
+        Boolean(pending) || taskCardDelegateFilterRows([item], query).length > 0,
       renderItem: (item, rowEl, query) =>
         this.renderTaskCardDelegateStageItem(item, rowEl, query),
       openItem: (item) => this.confirmTaskCardDelegateItem(item),
@@ -176,6 +188,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     this.taskCardDelegateStageState = nextState;
     this.items = nextState ? nextState.rows : [];
     const currentMode = this.taskCardDelegateHighlightedMode();
+    const current = this.items.find((row) => row.isCurrentTag);
     if (this.resultsEl) {
       this.applyOptions({
         items: this.items,
@@ -197,7 +210,9 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
           keep >= 0
         ) {
           this.selectedIndex = keep;
-        } else if (keepRow && (keepRow.isCurrentTag || keepRow.allowed)) {
+        } else if (current && visible.includes(current)) {
+          this.selectedIndex = visible.indexOf(current);
+        } else if (keepRow && keepRow.allowed) {
           this.selectedIndex = keep;
         } else if (firstAllowed >= 0) {
           this.selectedIndex = firstAllowed;
@@ -221,6 +236,8 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     this.taskCardDelegateStageGeneration =
       (this.taskCardDelegateStageGeneration || 0) + 1;
     this.taskCardDelegateStageState = null;
+    this.taskCardDelegatePending = null;
+    this.taskCardDelegateSource = null;
     this.taskCardDelegateFlashKey = null;
     this.taskCardDelegateSelectionTouched = false;
     delete this.renderResults;
@@ -300,6 +317,32 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         text: banner.detail,
       });
     }
+    const pending = this.taskCardDelegatePending;
+    if (pending) {
+      for (const [label, text] of [["Before", pending.plan.before], ["After", pending.plan.after]]) {
+        bannerEl.createDiv({ cls: "bob-task-card-delegate-detail", text: label });
+        bannerEl.createEl("pre", { cls: "bob-task-card-delegate-recipe", text });
+      }
+      return;
+    }
+    const { payload } = this.taskCardDelegateSource.recipe;
+    const header = bannerEl.createDiv({ cls: "bob-task-card-delegate-recipe-header" });
+    header.createSpan({
+      text: [payload ? "Current recipe" : "No recipe", state.recipeMode].filter(Boolean).join(" · "),
+    });
+    const edit = header.createEl("button", {
+      cls: "bob-task-card-delegate-edit",
+      text: "Edit sase block",
+      attr: { type: "button", "aria-keyshortcuts": "e" },
+    });
+    edit.addEventListener("click", () => this.editTaskCardDelegateRecipe());
+    if (payload) {
+      const lines = payload.split(/\r?\n/);
+      bannerEl.createEl("pre", {
+        cls: "bob-task-card-delegate-recipe",
+        text: lines.slice(0, 3).join("\n") + (lines.length > 3 ? " …" : ""),
+      });
+    }
   }
 
   renderTaskCardDelegateStageItem(item, rowEl, _query) {
@@ -307,6 +350,13 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       return;
     }
     rowEl.empty();
+    if (this.taskCardDelegatePending) {
+      rowEl.createDiv({
+        cls: "bob-task-card-delegate-confirm",
+        text: `Confirm ${item.label} and arm #agent`,
+      });
+      return;
+    }
     const state = this.taskCardDelegateStageState;
     const isReady = Boolean(state && state.status === "ready");
     const enabled = isReady && item.allowed === true;
@@ -339,7 +389,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     });
     titleEl.createSpan({
       cls: "bob-cnp-pill bob-task-card-delegate-tag",
-      text: item.tag,
+      text: [item.tag, item.macro].filter(Boolean).join(" · "),
     });
     if (item.size) {
       titleEl.createSpan({
@@ -373,7 +423,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       () => this.commitTaskCardDelegateSelection(item),
       {
         onError: () =>
-          new Notice("Could not apply the delegate tag — see the console"),
+          new Notice("Could not delegate the task — see the console"),
       },
     );
   }
@@ -393,7 +443,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     }
     const targetItem =
       item && typeof item === "object"
-        ? (state.rows || []).find((row) => row.mode === item.mode) || item
+        ? state.rows.find((row) => row.mode === item.mode)
         : null;
     if (!targetItem) {
       new Notice("Choose Do, Plan, or Research");
@@ -409,61 +459,60 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       }
       return false;
     }
-    const report =
-      typeof this.taskCardTagsCommitReport === "function"
-        ? this.taskCardTagsCommitReport()
-        : null;
-    const content =
-      typeof this.getEditorContent === "function"
-        ? String(this.getEditorContent() || "")
-        : "";
-    const origin = this.reviewOrigin;
-    const review = origin
-      ? { hasLanding: true, tier: origin.tier || origin.landingTier || "" }
-      : {};
-    const effectiveClock =
-      typeof this.taskCardTagsClockResolver === "function"
-        ? (path, rawLine) => this.taskCardTagsClockResolver(path, rawLine)
-        : undefined;
-    const planResult = taskCardDelegatePlanTagEdit({
-      report,
-      target: {
-        path: state.target.path,
-        line: state.target.line,
-        rawLine: state.target.rawLine,
-        noteText: content,
-        closed: false,
-        landed:
-          Number.isInteger(this.reviewLineIndex) &&
-          state.target.line === this.reviewLineIndex,
-      },
+    const pending = this.taskCardDelegatePending;
+    if (pending && pending.item !== item) return false;
+    const plan = pending ? pending.plan : taskCardDelegatePlanPreset({
+      ...this.taskCardDelegateSource,
       mode: targetItem.mode,
-      review,
-      effectiveClock,
+      recipeMode: state.recipeMode,
+      report: this.taskCardTagsCommitReport(),
     });
-    if (!planResult || planResult.ok !== true) {
-      new Notice(
-        (planResult && planResult.reason) ||
-          `Could not apply ${targetItem.tag}`,
-      );
+    if (!plan.ok) {
+      new Notice(plan.message);
       return false;
     }
-    if (planResult.alreadyPresent) {
-      new Notice(`🏷 ${targetItem.tag} already set`);
-      if (this.reviewOrigin && typeof this.settleReviewOrigin === "function") {
-        await this.settleReviewOrigin("tags", { hideAdded: false });
-      }
-      if (this.pickerOpen && typeof this.close === "function") {
-        this.close();
-      }
+    if (plan.confirm && !pending) {
+      this.taskCardDelegatePending = { item: targetItem, plan };
+      this.showTaskCardDelegateStage();
+      return false;
+    }
+    const generation = this.taskCardDelegateStageGeneration;
+    const write = () => this.taskCardDelegatePending === pending &&
+      this.applyTaskCardDelegatePlan(plan, generation);
+    const unchanged = plan.updated === this.taskCardDelegateSource.contents;
+    const applied = unchanged ? write() :
+      await this.runInboxRoutedCommit({ label: "delegate task" }, write);
+    if (!applied || !this.taskCardDelegateStageIsActive(generation)) return false;
+    new Notice(unchanged ? "#agent already set" : `Armed #agent · ${targetItem.label}`);
+    if (this.reviewOrigin) await this.settleReviewOrigin("tags", { hideAdded: false });
+    return true;
+  }
+
+  applyTaskCardDelegatePlan(plan, generation) {
+    if (!this.taskCardDelegateStageIsActive(generation)) return false;
+    const { contents } = this.taskCardDelegateSource;
+    const editor = this.editor;
+    if (editor.getValue() !== contents) {
+      new Notice("Note changed. Reopen the card.");
+      return false;
+    }
+    const applied = taskCardDelegateWrite(editor, contents, plan);
+    if (!applied) new Notice("Could not update the task");
+    return applied;
+  }
+
+  editTaskCardDelegateRecipe() {
+    if (this.opening || this.taskCardDelegatePending) return;
+    const generation = this.taskCardDelegateStageGeneration;
+    void runPickerLatchedGesture(this, () => {
+      if (!this.taskCardDelegateStageIsActive(generation)) return false;
+      const { contents, recipe } = this.taskCardDelegateSource;
+      const plan = taskCardDelegateEditRecipe(contents, recipe);
+      if (!this.applyTaskCardDelegatePlan(plan, generation)) return false;
+      this.close();
+      this.editor.focus?.();
+      setEditorCursorSafely(this.editor, plan.cursor.line, plan.cursor.ch);
       return true;
-    }
-    if (typeof this.applyTaskCardTagsDraft !== "function") {
-      new Notice("Tags commit is unavailable");
-      return false;
-    }
-    return await this.applyTaskCardTagsDraft(planResult.plan, {
-      model: planResult.model,
     });
   }
 
@@ -478,6 +527,12 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       if (typeof event.preventDefault === "function") event.preventDefault();
       if (typeof event.stopPropagation === "function") event.stopPropagation();
       if (event.repeat === true) return true;
+    }
+    if (this.taskCardDelegatePending) {
+      this.selectedIndex = this.taskCardDelegateStageState.rows.indexOf(this.taskCardDelegatePending.item);
+      this.taskCardDelegatePending = null;
+      this.showTaskCardDelegateStage();
+      return true;
     }
     const query =
       this.inputEl && typeof this.inputEl.value === "string"
@@ -518,6 +573,18 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         isTaskCardCloseKeydown(event))
     ) {
       return this.handleTaskCardDelegateEscape(event);
+    }
+    if (this.taskCardDelegatePending && key !== "Enter") {
+      if (key === "Backspace") return this.handleTaskCardDelegateEscape(event);
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && key.length === 1) {
+        stop();
+        return true;
+      }
+    }
+    if (key === "e" && !event.ctrlKey && !event.metaKey && !event.altKey && !this.getQuery()) {
+      stop();
+      if (!event.repeat) this.editTaskCardDelegateRecipe();
+      return true;
     }
     if (key === "Backspace" && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const query =

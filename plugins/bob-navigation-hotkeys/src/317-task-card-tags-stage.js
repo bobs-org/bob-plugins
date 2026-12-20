@@ -46,8 +46,15 @@ function taskCardTagsReport(input) {
   return source.report || source.catalogReport || source.taskTags || source.catalog || {};
 }
 
+// g inside Tags toggles #agent alongside the catalog shortcut. Leave
+// configured accelerators (including multi-key sequences) authoritative.
+function taskCardTagsGFree(list) {
+  return !list.some((entry) => taskCardTagsKey(entry?.accelerator).startsWith("g"));
+}
+
 function taskCardTagsRows(report) {
   const list = report && Array.isArray(report.tags) ? report.tags : [];
+  const gFree = taskCardTagsGFree(list);
   return list
     .filter((entry) => entry && typeof entry.name === "string" && entry.name !== "")
     .map((entry, index) => ({
@@ -55,7 +62,7 @@ function taskCardTagsRows(report) {
       tag: typeof entry.tag === "string" ? entry.tag : `#${entry.name}`,
       accelerator: typeof entry.accelerator === "string" && entry.accelerator !== ""
         ? entry.accelerator
-        : null,
+        : gFree && entry.name === "agent" ? "g" : null,
       description: typeof entry.description === "string" ? entry.description : "",
       hue: entry.hue == null ? null : entry.hue,
       group: typeof entry.group === "string" && entry.group !== "" ? entry.group : null,

@@ -83807,8 +83807,15 @@ function taskCardTagsReport(input) {
   return source.report || source.catalogReport || source.taskTags || source.catalog || {};
 }
 
+// g inside Tags toggles #agent alongside the catalog shortcut. Leave
+// configured accelerators (including multi-key sequences) authoritative.
+function taskCardTagsGFree(list) {
+  return !list.some((entry) => taskCardTagsKey(entry?.accelerator).startsWith("g"));
+}
+
 function taskCardTagsRows(report) {
   const list = report && Array.isArray(report.tags) ? report.tags : [];
+  const gFree = taskCardTagsGFree(list);
   return list
     .filter((entry) => entry && typeof entry.name === "string" && entry.name !== "")
     .map((entry, index) => ({
@@ -83816,7 +83823,7 @@ function taskCardTagsRows(report) {
       tag: typeof entry.tag === "string" ? entry.tag : `#${entry.name}`,
       accelerator: typeof entry.accelerator === "string" && entry.accelerator !== ""
         ? entry.accelerator
-        : null,
+        : gFree && entry.name === "agent" ? "g" : null,
       description: typeof entry.description === "string" ? entry.description : "",
       hue: entry.hue == null ? null : entry.hue,
       group: typeof entry.group === "string" && entry.group !== "" ? entry.group : null,
@@ -84693,11 +84700,18 @@ function taskCardTagsQuery(model, query) {
   return taskCardTagsBuildModel(model._input, state);
 }
 
+function taskCardTagsAcceleratorRow(model, key) {
+  if (key === "g" && taskCardTagsGFree(model._catalogRows)) {
+    return model.rows.find((row) => row.name === "agent");
+  }
+  return model._catalogRows.find((row) => row.accelerator && taskCardTagsKey(row.accelerator) === key);
+}
+
 function taskCardTagsResolveTypedQuery(model, query) {
   if (!model) return { model, kind: "filter", rows: [] };
   const value = String(query == null ? "" : query);
   const key = taskCardTagsKey(value.trim());
-  const row = model._catalogRows.find((candidate) => candidate.accelerator && taskCardTagsKey(candidate.accelerator) === key);
+  const row = taskCardTagsAcceleratorRow(model, key);
   if (row) {
     const currentRow = model.rows.find((candidate) => taskCardTagsKey(candidate.name) === taskCardTagsKey(row.name)) || taskCardTagsRow(model, row.name);
     if (!model.available || currentRow.state === "disabled") {
@@ -84750,7 +84764,7 @@ function taskCardTagsTypeKey(model, key) {
     state.overtype = null;
   }
   const query = state.query + key;
-  const exactAccelerator = model._catalogRows.find((row) => row.accelerator && taskCardTagsKey(row.accelerator) === taskCardTagsKey(query));
+  const exactAccelerator = taskCardTagsAcceleratorRow(model, taskCardTagsKey(query));
   if (exactAccelerator) {
     const resolved = taskCardTagsResolveTypedQuery(taskCardTagsBuildModel(model._input, state), query);
     return { ...resolved, absorbed: false };
@@ -84805,22 +84819,25 @@ const TASK_CARD_DELEGATE_MODE_SPECS = Object.freeze([
     label: "Do",
     tagName: "agent",
     tag: "#agent",
-    description: "Run directly on one task",
+    macro: "",
+    description: "Arm the task and keep its recipe",
   }),
   Object.freeze({
     mode: "plan",
     shortcut: "2",
     label: "Plan",
-    tagName: "agent_plan",
-    tag: "#agent_plan",
+    tagName: "agent",
+    tag: "#agent",
+    macro: "#plan",
     description: "Plan steps before coding",
   }),
   Object.freeze({
     mode: "research",
     shortcut: "3",
     label: "Research",
-    tagName: "agent_research",
-    tag: "#agent_research",
+    tagName: "agent",
+    tag: "#agent",
+    macro: "#research_swarm",
     description: "Investigate and write a report",
   }),
 ]);
@@ -85214,13 +85231,20 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
   const routeDetail = via && note ? `via ${via} from ${note}` : note || via || "";
   const topVisibility = String(payload.visibility || "").trim().toLowerCase();
 
+  const block = payload.sase_block;
+  const recipeMode = block?.present && TASK_CARD_DELEGATE_MODE_SPECS.some((spec) => spec.mode === block.mode)
+    ? block.mode : "";
   const rows = TASK_CARD_DELEGATE_MODE_SPECS.map((spec) => {
+    // Do keeps the authored recipe, so its actual store and permission
+    // checks come from the derived decision, not a hypothetical plain task.
+    const decision = spec.mode === "direct" && block?.present && payload.modes.direct?.allowed
+      ? recipeMode : spec.mode;
     const rawMode =
       payload.modes &&
-      Object.prototype.hasOwnProperty.call(payload.modes, spec.mode) &&
-      payload.modes[spec.mode] &&
-      typeof payload.modes[spec.mode] === "object"
-        ? payload.modes[spec.mode]
+      Object.prototype.hasOwnProperty.call(payload.modes, decision) &&
+      payload.modes[decision] &&
+      typeof payload.modes[decision] === "object"
+        ? payload.modes[decision]
         : null;
     const rawVisibility = rawMode
       ? String(rawMode.visibility || topVisibility || "").trim().toLowerCase()
@@ -85251,7 +85275,7 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
         rawMode.allowed === true &&
         project &&
         visibilityKnown &&
-        !refusalMessage,
+        !refusalObj,
     );
     const size =
       rawMode && typeof rawMode.size === "string" ? rawMode.size.trim().toLowerCase() : "";
@@ -85262,13 +85286,14 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
       label: spec.label,
       tagName: spec.tagName,
       tag: spec.tag,
+      macro: spec.macro,
       size,
       visibility: visibilityKnown ? rawVisibility : rawVisibility || "",
       allowed,
       refusalCode,
       refusalMessage,
       description: spec.description,
-      isCurrentTag: currentTag === spec.tag,
+      isCurrentTag: taskCardDelegateCurrentMode(currentTag, recipeMode) === spec.mode,
     });
   });
 
@@ -85280,8 +85305,15 @@ function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, c
     rawKeyRejected,
     routeDetail,
     topVisibility,
+    recipeMode,
     rows: Object.freeze(rows),
   });
+}
+
+function taskCardDelegateCurrentMode(tag, recipeMode = "") {
+  if (tag === "#agent_plan") return "plan";
+  if (tag === "#agent_research") return "research";
+  return tag === "#agent" ? recipeMode || "direct" : "";
 }
 
 function taskCardDelegateLoadingRows(currentTag = "", disabledReason = "Checking destination…") {
@@ -85294,13 +85326,14 @@ function taskCardDelegateLoadingRows(currentTag = "", disabledReason = "Checking
         label: spec.label,
         tagName: spec.tagName,
         tag: spec.tag,
+        macro: spec.macro,
         size: "",
         visibility: "",
         allowed: false,
         refusalCode: "pending",
         refusalMessage: disabledReason,
         description: spec.description,
-        isCurrentTag: currentTag === spec.tag,
+        isCurrentTag: taskCardDelegateCurrentMode(currentTag) === spec.mode,
       }),
     ),
   );
@@ -85359,6 +85392,7 @@ function buildTaskCardDelegateReadyState(target, parsed) {
     rawKeyRejected: parsed.rawKeyRejected === true,
     routeDetail: parsed.routeDetail || "",
     topVisibility: parsed.topVisibility || "",
+    recipeMode: parsed.recipeMode,
     rows: parsed.rows,
   });
 }
@@ -85429,7 +85463,7 @@ function taskCardDelegateFilterRows(rows, query) {
   }
   return list.filter((row) => {
     if (!row) return false;
-    const haystack = [row.shortcut, row.label, row.tag, row.mode, row.description]
+    const haystack = [row.shortcut, row.label, row.tag, row.macro, row.mode, row.description]
       .join(" ")
       .toLowerCase();
     return haystack.includes(q);
@@ -85508,25 +85542,20 @@ function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effect
       plan: Object.freeze([]),
     });
   }
-  if (row.state === "present") {
-    return Object.freeze({
-      ok: true,
-      alreadyPresent: true,
-      reason: null,
-      model: baseModel,
-      plan: Object.freeze([]),
-    });
-  }
-  const nextModel =
-    typeof taskCardTagsToggleRow === "function"
-      ? taskCardTagsToggleRow(baseModel, spec.tagName)
-      : baseModel;
+  // An idempotent group add also repairs #agent beside a legacy tag.
+  // A toggle would either disarm the task or leave that conflict intact.
+  const result = taskLineTagsApply(target.rawLine, taskLineTagsBuiltinCatalog(), [
+    { add: spec.tagName },
+  ]);
+  const unchanged = result.ok && result.line === target.rawLine;
   return Object.freeze({
-    ok: true,
-    alreadyPresent: false,
-    reason: null,
-    model: nextModel,
-    plan: (nextModel && nextModel.editPlan) || Object.freeze([]),
+    ok: result.ok,
+    alreadyPresent: unchanged,
+    reason: result.message || null,
+    model: baseModel,
+    plan: Object.freeze(!result.ok || unchanged ? [] : [{
+      path: target.path, line: target.line, before: target.rawLine, after: result.line,
+    }]),
   });
 }
 
@@ -85640,6 +85669,145 @@ function runTaskCardDelegatePreview(target, options = {}) {
       );
     }
   });
+}
+// ---- src/319a-task-card-delegate-recipes.js ----
+// Delegate edits just one local, open task. Keep its editor snapshot through
+// destination lookup, merge review and any deferred inbox routing prompt.
+function taskCardDelegateRecipe(contents, target) {
+  const spans = taskReqLineSpans(contents);
+  const owner = spans[target.line];
+  if (!owner || owner.text !== target.rawLine) {
+    return { ok: false, message: "Task changed. Reopen the card." };
+  }
+  const fence = taskSaseFences(spans.map((span) => span.text))
+    .find((candidate) => candidate.ownerIndex === target.line);
+  const start = owner.start;
+  if (!fence) {
+    // The slot writer also rejects duplicate, ambiguous and unclosed fences.
+    const slot = taskSaseBlockSlot(contents, target.line);
+    if (!slot.ok) return slot;
+    return { ok: true, start, payload: "", slot };
+  }
+
+  const first = fence.openIndex + 1;
+  if (first === fence.closeIndex) {
+    // Adjacent markers need one editable line, with the closer's indentation
+    // (including the extra columns of a tolerated list-item opener).
+    const close = spans[first];
+    const indent = close.text.slice(0, taskFenceIndent(close.text).offset);
+    const insert = indent + taskBlockDocumentLineEnding(contents);
+    const slot = { offset: close.start, insert, caret: close.start + indent.length };
+    return { ok: true, start, payload: "", slot };
+  }
+
+  const payload = fence.payloadLines.map((line, i) => {
+    if (i === fence.payloadLines.length - 1) return line;
+    const span = spans[first + i];
+    return contents.slice(span.start + fence.payloadOffsets[i], span.end);
+  }).join("");
+  return { ok: true, start, payload, cursor: { line: first, ch: fence.payloadOffsets[0] } };
+}
+
+function taskCardDelegateEditRecipe(contents, recipe) {
+  if (!recipe.ok) return recipe;
+  const { slot, cursor } = recipe;
+  if (!slot) return { ok: true, updated: contents, cursor };
+  const updated = contents.slice(0, slot.offset) + slot.insert + contents.slice(slot.offset);
+  return { ok: true, updated, cursor: positionFromTextOffset(updated, slot.caret) };
+}
+
+// The bridge supplies mode and permission decisions. Limit text changes
+// to a single literal preset marker and its optional argument list.
+// Never guess the end of a nested argument or choose among competing markers.
+function taskCardDelegateMergeRecipe(before, macro, recipeMode = "") {
+  const unchanged = { ok: true, before, after: before, confirm: false };
+  if (!macro) return unchanged;
+  const ambiguous = { ok: false, message: "Cannot safely change this recipe. Use Edit sase block." };
+  const markers = [...before.matchAll(/(?:^|\s)(#(?:plan|tale|epic|if_so_plan|research_swarm))(?=\s|$|\(|:)/gu)];
+  if (markers.length > 1) return ambiguous;
+  const marker = markers[0];
+  if (!marker) {
+    if (recipeMode === "plan" || recipeMode === "research") return ambiguous;
+    // Insert before the prompt while keeping the leading project first.
+    const prefix = /^\s*(?:\+\S+\s*)?/u.exec(before)[0];
+    const tail = before.slice(prefix.length);
+    const space = prefix && !/\s$/u.test(prefix) ? " " : "";
+    const after = prefix + space + macro + (tail ? " " + tail : "");
+    return { ok: true, before, after, confirm: false };
+  }
+  const name = marker[1];
+  const mode = name === "#research_swarm" ? "research" : "plan";
+  if (recipeMode && recipeMode !== mode) return ambiguous;
+  if (name === macro) return unchanged;
+  const end = marker.index + marker[0].length;
+  const head = before.slice(0, end - name.length);
+  let tail = before.slice(end);
+  let hasArgs = false;
+  if (tail.startsWith("(")) {
+    const args = /^\([^()]*\)(?=\s|$|:)/u.exec(tail);
+    if (!args) return ambiguous;
+    hasArgs = true;
+    tail = tail.slice(args[0].length);
+  }
+  // Preserve framing (including ::), whitespace and all other text. Only
+  // simple project/directive tokens can accompany a one-gesture swap.
+  const framed = (head + " " + tail).split(/\s+/u)
+    .some((word) => word && !/^[+%]\S+$/u.test(word));
+  return { ok: true, before, after: head + macro + tail, confirm: hasArgs || framed };
+}
+
+function taskCardDelegatePlanPreset({ contents, target, recipe, mode, recipeMode, report }) {
+  if (!recipe.ok) return recipe;
+  const tags = taskCardDelegatePlanTagEdit({
+    report, target: { ...target, noteText: contents, closed: false }, mode,
+  });
+  if (!tags.ok) return { ok: false, message: tags.reason };
+  const spec = TASK_CARD_DELEGATE_MODE_SPECS.find((item) => item.mode === mode);
+  const merge = taskCardDelegateMergeRecipe(recipe.payload, spec.macro, recipeMode);
+  if (!merge.ok) return merge;
+  let updated = contents;
+  if (!tags.alreadyPresent) {
+    const { before, after } = tags.plan[0];
+    updated = contents.slice(0, recipe.start) + after + contents.slice(recipe.start + before.length);
+  }
+  // Leave a matching fence byte-for-byte intact, including tolerant syntax.
+  if (merge.before !== merge.after) {
+    const write = taskSaseBlockSet(updated, target.line, merge.after);
+    if (!write.ok) return write;
+    updated = write.updated;
+  }
+  return { ...merge, updated };
+}
+
+// Obsidian can group two adjacent editor.transaction() calls, e.g. a
+// preset immediately followed by Tags → disarm. Isolate both boundaries
+// of this one operation when the editor exposes its CodeMirror view.
+function taskCardDelegateWrite(editor, contents, { updated, cursor }) {
+  if (contents === updated) return true;
+  const view = editor.cm;
+  const doc = view?.state?.doc;
+  if (doc && typeof view.dispatch === "function" && doc.toString() === contents) {
+    const isolate = requireOptionalNodeModule("@codemirror/commands")?.isolateHistory ||
+      requireOptionalNodeModule("@codemirror/history")?.isolateHistory;
+    const before = contents.split("\n");
+    const after = updated.split("\n");
+    const pairs = alignEditorLines(before, after);
+    const changes = planAlignedEditorChanges(before, after, pairs);
+    const offset = ({ line, ch }) => doc.line(line + 1).from + ch;
+    const caret = cursor || mapEditorPositionThroughLineAlignment(editor.getCursor(), before, after, pairs);
+    const anchor = dependencyMirrorOffsetOfLine(updated, caret.line) + caret.ch;
+    view.dispatch({
+      changes: changes.map(({ from, to, text }) => ({ from: offset(from), to: offset(to), insert: text })),
+      selection: { anchor },
+      userEvent: "bob.delegate",
+      annotations: isolate ? [isolate.of("full")] : [],
+    });
+    return true;
+  }
+  // Older adapters without transaction() still need one undo for both edits.
+  return typeof editor.transaction === "function"
+    ? applyEditorContentTransaction(editor, contents, updated, cursor)
+    : replaceEditorContent(editor, contents, updated);
 }
 // ---- src/320-task-card-header.js ----
 function buildTaskCardHeader(details = {}) {
@@ -91192,11 +91360,8 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
   }
 }
 // ---- src/355-picker-task-card-delegate-stage.js ----
-// Task Card Delegate stage: `d`/Enter on the Delegate row opens a 3-mode
-// chooser (`Do`, `Plan`, `Research`) backed by `sase bob preview`. Confirming
-// applies `#agent`, `#agent_plan`, or `#agent_research` through the guarded
-// Task Card tag commit path (`applyTaskCardTagsDraft`); Esc, q, Ctrl+[, empty
-// Backspace, or Back returns to the Task Card with zero writes.
+// Delegate arms #agent with an optional recipe preset. Only arming needs
+// a successful preview. Editing a local fence also works offline.
 
 class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal {
   taskCardDelegateStageIsActive(
@@ -91242,6 +91407,14 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       return false;
     }
 
+    const contents = this.getEditorContent();
+    const recipe = taskCardDelegateRecipe(contents, resolved.target);
+    if (!recipe.ok) {
+      new Notice(recipe.message);
+      return false;
+    }
+    this.taskCardDelegateSource = { contents, recipe, target: resolved.target };
+    this.taskCardDelegatePending = null;
     const generation = (this.taskCardDelegateStageGeneration || 0) + 1;
     this.taskCardDelegateStageGeneration = generation;
     this.taskCardDelegateFlashKey = null;
@@ -91250,7 +91423,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       resolved.target,
     );
     const initialIndex = TASK_CARD_DELEGATE_MODE_SPECS.findIndex(
-      (spec) => spec.tag === resolved.target.currentTag,
+      (spec) => spec.mode === taskCardDelegateCurrentMode(resolved.target.currentTag),
     );
     this.selectedIndex = initialIndex >= 0 ? initialIndex : 0;
     this.showTaskCardDelegateStage();
@@ -91305,9 +91478,15 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
   }
 
   taskCardDelegateFooterHints(state = this.taskCardDelegateStageState) {
+    if (this.taskCardDelegatePending) {
+      return [
+        { keys: ["↵"], label: "confirm recipe" },
+        { keys: ["Esc"], label: "cancel" },
+      ];
+    }
     if (!state || state.status === "loading") {
       return [
-        { keys: ["1–3"], label: "wait for preview" },
+        { keys: ["e"], label: "edit sase block" },
         { keys: ["Esc"], label: "back" },
       ];
     }
@@ -91321,7 +91500,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       });
     }
     hints.push({ keys: ["1–3"], label: "choose mode" });
-    hints.push({ keys: ["↑↓"], label: "navigate" });
+    hints.push({ keys: ["e"], label: "edit sase block" });
     hints.push({ keys: ["Esc"], label: "back" });
     return hints;
   }
@@ -91331,7 +91510,8 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     if (!state) {
       return;
     }
-    this.items = state.rows;
+    const pending = this.taskCardDelegatePending;
+    this.items = pending ? [pending.item] : state.rows;
     this.stage = "value";
     this.selectedPropertyItem = null;
     this.pendingTask = null;
@@ -91344,17 +91524,17 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     };
     this.applyOptions({
       items: this.items,
-      title: "Delegate",
+      title: pending ? "Review recipe change" : "Delegate",
       headerIcon: "send",
       inputLabel: "Filter delegate modes",
-      placeholder: "Filter Do, Plan, or Research — or press 1, 2, 3",
+      placeholder: pending ? "Enter to confirm or Esc to cancel" : "Filter Do, Plan, or Research",
       resultsLabel: "delegate modes",
       emptyText: "No matching delegate mode",
       footerHints: this.taskCardDelegateFooterHints(state),
       getSubtitle: () =>
         state.status === "loading" ? "Checking destination…" : "",
       filterItem: (item, query) =>
-        taskCardDelegateFilterRows([item], query).length > 0,
+        Boolean(pending) || taskCardDelegateFilterRows([item], query).length > 0,
       renderItem: (item, rowEl, query) =>
         this.renderTaskCardDelegateStageItem(item, rowEl, query),
       openItem: (item) => this.confirmTaskCardDelegateItem(item),
@@ -91370,6 +91550,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     this.taskCardDelegateStageState = nextState;
     this.items = nextState ? nextState.rows : [];
     const currentMode = this.taskCardDelegateHighlightedMode();
+    const current = this.items.find((row) => row.isCurrentTag);
     if (this.resultsEl) {
       this.applyOptions({
         items: this.items,
@@ -91391,7 +91572,9 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
           keep >= 0
         ) {
           this.selectedIndex = keep;
-        } else if (keepRow && (keepRow.isCurrentTag || keepRow.allowed)) {
+        } else if (current && visible.includes(current)) {
+          this.selectedIndex = visible.indexOf(current);
+        } else if (keepRow && keepRow.allowed) {
           this.selectedIndex = keep;
         } else if (firstAllowed >= 0) {
           this.selectedIndex = firstAllowed;
@@ -91415,6 +91598,8 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     this.taskCardDelegateStageGeneration =
       (this.taskCardDelegateStageGeneration || 0) + 1;
     this.taskCardDelegateStageState = null;
+    this.taskCardDelegatePending = null;
+    this.taskCardDelegateSource = null;
     this.taskCardDelegateFlashKey = null;
     this.taskCardDelegateSelectionTouched = false;
     delete this.renderResults;
@@ -91494,6 +91679,32 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         text: banner.detail,
       });
     }
+    const pending = this.taskCardDelegatePending;
+    if (pending) {
+      for (const [label, text] of [["Before", pending.plan.before], ["After", pending.plan.after]]) {
+        bannerEl.createDiv({ cls: "bob-task-card-delegate-detail", text: label });
+        bannerEl.createEl("pre", { cls: "bob-task-card-delegate-recipe", text });
+      }
+      return;
+    }
+    const { payload } = this.taskCardDelegateSource.recipe;
+    const header = bannerEl.createDiv({ cls: "bob-task-card-delegate-recipe-header" });
+    header.createSpan({
+      text: [payload ? "Current recipe" : "No recipe", state.recipeMode].filter(Boolean).join(" · "),
+    });
+    const edit = header.createEl("button", {
+      cls: "bob-task-card-delegate-edit",
+      text: "Edit sase block",
+      attr: { type: "button", "aria-keyshortcuts": "e" },
+    });
+    edit.addEventListener("click", () => this.editTaskCardDelegateRecipe());
+    if (payload) {
+      const lines = payload.split(/\r?\n/);
+      bannerEl.createEl("pre", {
+        cls: "bob-task-card-delegate-recipe",
+        text: lines.slice(0, 3).join("\n") + (lines.length > 3 ? " …" : ""),
+      });
+    }
   }
 
   renderTaskCardDelegateStageItem(item, rowEl, _query) {
@@ -91501,6 +91712,13 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       return;
     }
     rowEl.empty();
+    if (this.taskCardDelegatePending) {
+      rowEl.createDiv({
+        cls: "bob-task-card-delegate-confirm",
+        text: `Confirm ${item.label} and arm #agent`,
+      });
+      return;
+    }
     const state = this.taskCardDelegateStageState;
     const isReady = Boolean(state && state.status === "ready");
     const enabled = isReady && item.allowed === true;
@@ -91533,7 +91751,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     });
     titleEl.createSpan({
       cls: "bob-cnp-pill bob-task-card-delegate-tag",
-      text: item.tag,
+      text: [item.tag, item.macro].filter(Boolean).join(" · "),
     });
     if (item.size) {
       titleEl.createSpan({
@@ -91567,7 +91785,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       () => this.commitTaskCardDelegateSelection(item),
       {
         onError: () =>
-          new Notice("Could not apply the delegate tag — see the console"),
+          new Notice("Could not delegate the task — see the console"),
       },
     );
   }
@@ -91587,7 +91805,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     }
     const targetItem =
       item && typeof item === "object"
-        ? (state.rows || []).find((row) => row.mode === item.mode) || item
+        ? state.rows.find((row) => row.mode === item.mode)
         : null;
     if (!targetItem) {
       new Notice("Choose Do, Plan, or Research");
@@ -91603,61 +91821,60 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       }
       return false;
     }
-    const report =
-      typeof this.taskCardTagsCommitReport === "function"
-        ? this.taskCardTagsCommitReport()
-        : null;
-    const content =
-      typeof this.getEditorContent === "function"
-        ? String(this.getEditorContent() || "")
-        : "";
-    const origin = this.reviewOrigin;
-    const review = origin
-      ? { hasLanding: true, tier: origin.tier || origin.landingTier || "" }
-      : {};
-    const effectiveClock =
-      typeof this.taskCardTagsClockResolver === "function"
-        ? (path, rawLine) => this.taskCardTagsClockResolver(path, rawLine)
-        : undefined;
-    const planResult = taskCardDelegatePlanTagEdit({
-      report,
-      target: {
-        path: state.target.path,
-        line: state.target.line,
-        rawLine: state.target.rawLine,
-        noteText: content,
-        closed: false,
-        landed:
-          Number.isInteger(this.reviewLineIndex) &&
-          state.target.line === this.reviewLineIndex,
-      },
+    const pending = this.taskCardDelegatePending;
+    if (pending && pending.item !== item) return false;
+    const plan = pending ? pending.plan : taskCardDelegatePlanPreset({
+      ...this.taskCardDelegateSource,
       mode: targetItem.mode,
-      review,
-      effectiveClock,
+      recipeMode: state.recipeMode,
+      report: this.taskCardTagsCommitReport(),
     });
-    if (!planResult || planResult.ok !== true) {
-      new Notice(
-        (planResult && planResult.reason) ||
-          `Could not apply ${targetItem.tag}`,
-      );
+    if (!plan.ok) {
+      new Notice(plan.message);
       return false;
     }
-    if (planResult.alreadyPresent) {
-      new Notice(`🏷 ${targetItem.tag} already set`);
-      if (this.reviewOrigin && typeof this.settleReviewOrigin === "function") {
-        await this.settleReviewOrigin("tags", { hideAdded: false });
-      }
-      if (this.pickerOpen && typeof this.close === "function") {
-        this.close();
-      }
+    if (plan.confirm && !pending) {
+      this.taskCardDelegatePending = { item: targetItem, plan };
+      this.showTaskCardDelegateStage();
+      return false;
+    }
+    const generation = this.taskCardDelegateStageGeneration;
+    const write = () => this.taskCardDelegatePending === pending &&
+      this.applyTaskCardDelegatePlan(plan, generation);
+    const unchanged = plan.updated === this.taskCardDelegateSource.contents;
+    const applied = unchanged ? write() :
+      await this.runInboxRoutedCommit({ label: "delegate task" }, write);
+    if (!applied || !this.taskCardDelegateStageIsActive(generation)) return false;
+    new Notice(unchanged ? "#agent already set" : `Armed #agent · ${targetItem.label}`);
+    if (this.reviewOrigin) await this.settleReviewOrigin("tags", { hideAdded: false });
+    return true;
+  }
+
+  applyTaskCardDelegatePlan(plan, generation) {
+    if (!this.taskCardDelegateStageIsActive(generation)) return false;
+    const { contents } = this.taskCardDelegateSource;
+    const editor = this.editor;
+    if (editor.getValue() !== contents) {
+      new Notice("Note changed. Reopen the card.");
+      return false;
+    }
+    const applied = taskCardDelegateWrite(editor, contents, plan);
+    if (!applied) new Notice("Could not update the task");
+    return applied;
+  }
+
+  editTaskCardDelegateRecipe() {
+    if (this.opening || this.taskCardDelegatePending) return;
+    const generation = this.taskCardDelegateStageGeneration;
+    void runPickerLatchedGesture(this, () => {
+      if (!this.taskCardDelegateStageIsActive(generation)) return false;
+      const { contents, recipe } = this.taskCardDelegateSource;
+      const plan = taskCardDelegateEditRecipe(contents, recipe);
+      if (!this.applyTaskCardDelegatePlan(plan, generation)) return false;
+      this.close();
+      this.editor.focus?.();
+      setEditorCursorSafely(this.editor, plan.cursor.line, plan.cursor.ch);
       return true;
-    }
-    if (typeof this.applyTaskCardTagsDraft !== "function") {
-      new Notice("Tags commit is unavailable");
-      return false;
-    }
-    return await this.applyTaskCardTagsDraft(planResult.plan, {
-      model: planResult.model,
     });
   }
 
@@ -91672,6 +91889,12 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       if (typeof event.preventDefault === "function") event.preventDefault();
       if (typeof event.stopPropagation === "function") event.stopPropagation();
       if (event.repeat === true) return true;
+    }
+    if (this.taskCardDelegatePending) {
+      this.selectedIndex = this.taskCardDelegateStageState.rows.indexOf(this.taskCardDelegatePending.item);
+      this.taskCardDelegatePending = null;
+      this.showTaskCardDelegateStage();
+      return true;
     }
     const query =
       this.inputEl && typeof this.inputEl.value === "string"
@@ -91712,6 +91935,18 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         isTaskCardCloseKeydown(event))
     ) {
       return this.handleTaskCardDelegateEscape(event);
+    }
+    if (this.taskCardDelegatePending && key !== "Enter") {
+      if (key === "Backspace") return this.handleTaskCardDelegateEscape(event);
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && key.length === 1) {
+        stop();
+        return true;
+      }
+    }
+    if (key === "e" && !event.ctrlKey && !event.metaKey && !event.altKey && !this.getQuery()) {
+      stop();
+      if (!event.repeat) this.editTaskCardDelegateRecipe();
+      return true;
     }
     if (key === "Backspace" && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const query =
@@ -179556,6 +179791,10 @@ try {
       taskCardDelegateFilterRows,
       taskCardDelegateMergeAgentReport,
       taskCardDelegatePlanTagEdit,
+      taskCardDelegateRecipe,
+      taskCardDelegateEditRecipe,
+      taskCardDelegateMergeRecipe,
+      taskCardDelegatePlanPreset,
       runTaskCardDelegatePreview,
       BulletPropertyPickerTaskCardDelegateStageMixin,
     });

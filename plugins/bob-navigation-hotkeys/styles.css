@@ -3187,6 +3187,27 @@
   overflow-wrap: anywhere;
 }
 
+.bob-task-card-delegate-recipe-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: var(--font-ui-small);
+}
+
+.bob-task-card-delegate-recipe {
+  margin: 2px 0 4px;
+  padding: 4px 8px;
+  font: 0.9em/1.4 var(--font-monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16vh;
+  overflow: auto;
+  background: var(--background-primary);
+  user-select: text;
+}
+
 .bob-task-card-delegate-option {
   display: flex;
   align-items: center;

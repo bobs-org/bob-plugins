@@ -1,7 +1,7 @@
 // Unit and stage-UI tests for Task Card Delegate (agent_card.delegate):
 // default-off switch, single-open-unbound eligibility, preview CLI args & binary
 // resolution, fail-closed preview responses, gh_* suppression, modal banner &
-// shortcuts, single undoable tag commit, and cancel/late-reply cancellation.
+// shortcuts, single undoable preset commit, and cancel/late-reply cancellation.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const Module = require("node:module");
@@ -169,6 +169,13 @@ function createEditorStub(initialText) {
       getCursor: () => ({ ...cursor }),
       setCursor(line, ch) {
         cursor = line && typeof line === "object" ? { line: line.line, ch: line.ch } : { line, ch };
+      },
+      transaction({ changes, selection }) {
+        for (const { text, from, to } of changes.slice().reverse()) {
+          content = content.slice(0, offsetAt(from)) + text + content.slice(offsetAt(to));
+        }
+        if (selection) cursor = selection.from;
+        writes.push(content);
       },
       replaceRange(text, from, to) {
         const start = offsetAt(from);
@@ -429,34 +436,23 @@ test("preview parser suppresses gh_* keys and fails closed on unknown visibility
   );
 });
 
-test("tag edit helper replaces mutually exclusive agent tags and keeps freshness/block IDs intact", () => {
-  const plan = taskCardDelegatePlanTagEdit({
-    target: {
-      path: "inbox.md",
-      line: 0,
-      rawLine: "- [ ] #task Fix parser #agent [fresh:: 2026-12-17] ^fix",
-      closed: false,
-    },
-    mode: "research",
-  });
-  assert.equal(plan.ok, true);
-  assert.equal(plan.alreadyPresent, false);
-  assert.equal(plan.plan.length, 1);
-  assert.equal(plan.plan[0].before, "- [ ] #task Fix parser #agent [fresh:: 2026-12-17] ^fix");
-  assert.equal(plan.plan[0].after, "- [ ] #task Fix parser [fresh:: 2026-12-17] #agent_research ^fix");
-
-  const same = taskCardDelegatePlanTagEdit({
-    target: {
-      path: "inbox.md",
-      line: 0,
-      rawLine: "- [ ] #task Fix parser #agent_plan ^fix",
-      closed: false,
-    },
-    mode: "plan",
-  });
-  assert.equal(same.ok, true);
-  assert.equal(same.alreadyPresent, true);
-  assert.equal(same.plan.length, 0);
+test("every preset arms the plain tag, even on a line with conflicting legacy tags", () => {
+  for (const mode of ["direct", "plan", "research"]) {
+    for (const tags of ["", " #agent_plan", " #agent_research", " #agent #agent_plan #agent_research"]) {
+      const target = {
+        path: "inbox.md", line: 0,
+        rawLine: "- [ ] #task Fix `#agent_plan` [fresh:: 2026-12-17]" + tags + " ^fix",
+      };
+      const result = taskCardDelegatePlanTagEdit({ target, mode });
+      assert.equal(result.ok, true);
+      assert.equal(result.alreadyPresent, false);
+      assert.equal(result.plan[0].before, target.rawLine);
+      assert.equal(result.plan[0].after, "- [ ] #task Fix `#agent_plan` [fresh:: 2026-12-17] #agent ^fix");
+      const same = taskCardDelegatePlanTagEdit({ target: { ...target, rawLine: result.plan[0].after }, mode });
+      assert.equal(same.alreadyPresent, true);
+      assert.equal(same.plan.length, 0);
+    }
+  }
 });
 
 test("Delegate stage UI: loading gate, mode shortcuts, atomic write, and cancel/late-reply guards", async () => {
@@ -514,11 +510,11 @@ test("Delegate stage UI: loading gate, mode shortcuts, atomic write, and cancel/
   assert.equal(editorStub.getWrites().length, 0);
   assert.match(notices[notices.length - 1], /Too big for direct/);
 
-  // Shortcut 2 applies #agent_plan in one atomic write and closes cleanly.
+  // Shortcut 2 applies #agent and a Plan recipe in one atomic write and closes cleanly.
   pressKey(picker, "2");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(editorStub.getWrites().length, 1);
-  assert.equal(editorStub.getText(), "- [ ] #task Fix parser [fresh:: 2026-12-17] #agent_plan ^fix");
+  assert.equal(editorStub.getText(), "- [ ] #task Fix parser [fresh:: 2026-12-17] #agent ^fix\n\t```sase\n\t#plan\n\t```");
   assert.equal(picker.pickerOpen, false);
 
   // Cancellation via Esc / q / Ctrl+[ / Backspace / late reply never writes.
@@ -563,7 +559,7 @@ test("Delegate stage UI: loading gate, mode shortcuts, atomic write, and cancel/
     assert.equal(second.editorStub.getWrites().length, 0);
   }
 
-  // Replacing #agent -> #agent_research uses key 3 cleanly and leaves one tag.
+  // Key 3 still writes the recipe when #agent is already present.
   const replaceHarness = openPickerHarness({
     lineText: "- [ ] #task Fix parser #agent [fresh:: 2026-12-17] ^fix",
     previewRunner: (target) =>
@@ -580,7 +576,7 @@ test("Delegate stage UI: loading gate, mode shortcuts, atomic write, and cancel/
   pressKey(replaceHarness.picker, "3");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(replaceHarness.editorStub.getWrites().length, 1);
-  assert.equal(replaceHarness.editorStub.getText(), "- [ ] #task Fix parser [fresh:: 2026-12-17] #agent_research ^fix");
+  assert.equal(replaceHarness.editorStub.getText(), "- [ ] #task Fix parser #agent [fresh:: 2026-12-17] ^fix\n\t```sase\n\t#research_swarm\n\t```");
   assert.equal(replaceHarness.picker.pickerOpen, false);
 
   // Unknown visibility preview fails closed even when preview said allowed:true.
@@ -614,14 +610,15 @@ test("Delegate stage UI: loading gate, mode shortcuts, atomic write, and cancel/
   assert.equal(unknownHarness.editorStub.getWrites().length, 0);
   assert.equal(unknownHarness.picker.stage, "value");
 
-  // Re-delegating an already #agent_plan task with no change writes zero bytes.
+  // Re-delegating an already armed Plan task with no change writes zero bytes.
   const sameHarness = openPickerHarness({
-    lineText: "- [ ] #task Fix parser #agent_plan ^fix",
+    lineText: "- [ ] #task Fix parser #agent ^fix",
+    content: "- [ ] #task Fix parser #agent ^fix\n\t~~~sase\n\t#plan\n\t~~~",
     previewRunner: (target) =>
       Promise.resolve(
         helpers.buildTaskCardDelegateReadyState(
           target,
-          parseTaskCardDelegatePreviewResponse(makePreviewJson(), null, "#agent_plan"),
+          parseTaskCardDelegatePreviewResponse(makePreviewJson({ sase_block: { present: true, mode: "plan" } }), null, "#agent"),
         ),
       ),
   });
@@ -646,7 +643,174 @@ test("docs/task-card.md describes Delegate switch, modes, preview, and fail-clos
     "#agent",
     "#agent_plan",
     "#agent_research",
+    "#research_swarm",
+    "Edit sase block",
   ]) {
     assert.ok(doc.includes(phrase), `docs/task-card.md mentions ${phrase}`);
+  }
+});
+
+const TASK = "- [ ] #task Check parsing ^parser";
+const ARMED = TASK.replace(" ^", " #agent ^");
+const block = (text) => "\n\t```sase\n\t" + text.replaceAll("\n", "\n\t") + "\n\t```";
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function preview(mode) {
+  return (target) => helpers.buildTaskCardDelegateReadyState(target,
+    parseTaskCardDelegatePreviewResponse(makePreviewJson({
+      sase_block: { present: Boolean(mode), mode: mode || "direct" },
+    }), null, target.currentTag));
+}
+
+test("preset text edits recognize only whole mode markers and preserve authored text", () => {
+  const merge = helpers.taskCardDelegateMergeRecipe;
+  for (const name of ["#plan", "#if_so_plan", "#epic", "#tale"]) {
+    const input = "+tools  %dispatch:remote\r\n" + name + "\t%m:@xlarge  ";
+    assert.deepEqual(merge(input, "#research_swarm"), {
+      ok: true, before: input, after: input.replace(name, "#research_swarm"), confirm: false,
+    });
+    assert.equal(merge(name, "#plan").after, "#plan");
+  }
+  for (const [before, macro, after, confirm] of [
+    ["", "#plan", "#plan", false],
+    ["+dev", "#plan", "+dev #plan", false],
+    ["+dev  %m:opus\nKeep prose", "#research_swarm", "+dev  #research_swarm %m:opus\nKeep prose", false],
+    ["#research_swarm", "#plan", "#plan", false],
+    ["#research_swarm(linker=true)", "#plan", "#plan", true],
+    ["#plan:: discuss it", "#research_swarm", "#research_swarm:: discuss it", true],
+    ["#epic(size=large) %m:test", "#research_swarm", "#research_swarm %m:test", true],
+    ["+dev #tale\n  Focus {{ bead_id }}  ", "#research_swarm", "+dev #research_swarm\n  Focus {{ bead_id }}  ", true],
+    ["%e:local #research_swarm(gemini=true, plan=true):: hot path", "#plan", "%e:local #plan:: hot path", true],
+    ["#research_swarm(x=true):: keep", "#research_swarm", "#research_swarm(x=true):: keep", false],
+    ["#plan(foo=1)", "#plan", "#plan(foo=1)", false],
+    ["#tale:: explain", "", "#tale:: explain", false],
+    ["#planning #epic2 `#tale` foo#plan", "#plan", "#plan #planning #epic2 `#tale` foo#plan", false],
+  ]) {
+    assert.deepEqual(merge(before, macro), { ok: true, before, after, confirm }, before);
+  }
+  for (const ambiguous of ["#epic #plan", "#research_swarm(missing", "#research_swarm(foo=(bar))"]) {
+    assert.equal(merge(ambiguous, "#plan").ok, false);
+  }
+  assert.equal(merge("#custom", "#plan", "research").ok, false);
+});
+
+test("Do respects the active recipe's preview refusal and only one row is current", () => {
+  const report = JSON.parse(makePreviewJson({ sase_block: { present: true, mode: "research" } }));
+  report.modes.research = { allowed: false, visibility: "public", refusal: { code: "blocked", message: "No research" } };
+  const parsed = parseTaskCardDelegatePreviewResponse(report, null, "#agent");
+  assert.equal(parsed.recipeMode, "research");
+  assert.deepEqual(parsed.rows.filter((r) => r.isCurrentTag).map((r) => r.mode), ["research"]);
+  assert.equal(parsed.rows[0].allowed, false);
+  assert.equal(parsed.rows[0].refusalMessage, "No research");
+  assert.equal(parsed.rows[1].allowed, true);
+  assert.ok(parsed.rows.every((r) => r.tag === "#agent"));
+});
+
+test("Edit handles spaces, CRLF, empty interiors, nested decoys and invalid ownership", () => {
+  const edit = (text) => helpers.taskCardDelegateEditRecipe(text,
+    helpers.taskCardDelegateRecipe(text, { line: 1, rawLine: TASK }));
+  const prefix = "🐈\r\n" + TASK + "\r\n";
+  const link = "  - 🪢 **LINKS:** [[#^b]]\r\n";
+  const req = "  - [ ] req\r\n    ```sase\r\n    nested\r\n    ```\r\n";
+  const result = edit(prefix + link + req);
+  assert.equal(result.updated, prefix + link + "  ```sase\r\n  \r\n  ```\r\n" + req);
+  assert.deepEqual(result.cursor, { line: 4, ch: 2 });
+  const adjacent = prefix + "  - ~~~sase\r\n    ~~~\r\n";
+  assert.deepEqual(edit(adjacent), {
+    ok: true, updated: prefix + "  - ~~~sase\r\n    \r\n    ~~~\r\n", cursor: { line: 3, ch: 4 },
+  });
+  for (const malformed of ["  ~~~sase\r\n", " ~~~sase\r\n ~~~", "  ~~~sase\r\n  ~~~" + block("other")]) {
+    assert.equal(edit(prefix + malformed).code, "sase_invalid");
+  }
+});
+
+test("e inserts a skeleton while waiting and focuses an existing payload offline without writing", async () => {
+  const first = openPickerHarness({ lineText: TASK, previewRunner: () => new Promise(() => {}) });
+  pressKey(first.picker, "d");
+  pressKey(first.picker, "e");
+  await tick();
+  assert.equal(first.picker.pickerOpen, false);
+  assert.deepEqual(first.editorStub.getWrites(), [TASK + block("")]);
+  assert.deepEqual(first.editorStub.editor.getCursor(), { line: 2, ch: 1 });
+
+  const second = openPickerHarness({
+    lineText: TASK, content: TASK + "\n\t- ~~~sase\n\t  +project\n\t  ~~~",
+    previewRunner: (target) => helpers.buildTaskCardDelegateErrorState(target, "offline", "offline"),
+  });
+  pressKey(second.picker, "d");
+  await tick();
+  click(findByClass(second.picker.contentEl, "bob-task-card-delegate-edit")[0]);
+  await tick();
+  assert.equal(second.picker.pickerOpen, false);
+  assert.deepEqual(second.editorStub.getWrites(), []);
+  assert.deepEqual(second.editorStub.editor.getCursor(), { line: 2, ch: 3 });
+});
+
+test("review shows the full merge, supports escape and requires explicit confirmation", async () => {
+  const before = "+dev %m:fast #research_swarm(image=true):: compare\n\n\t{{ bead_id }}\nlast";
+  const after = before.replace("#research_swarm(image=true)", "#plan");
+  const suffix = "\n\t- [ ] keep this\n- [ ] #task sibling" + block("unrelated");
+  const { picker, editorStub } = openPickerHarness({
+    lineText: TASK, content: TASK + block(before) + suffix, previewRunner: preview("research"),
+  });
+  pressKey(picker, "d");
+  await tick();
+  assert.match(collectText(picker.contentEl), /Current recipe · research/);
+  const bodies = () => findByClass(picker.contentEl, "bob-task-card-delegate-recipe").map((el) => el.textContent);
+  assert.deepEqual(bodies(), [before.split("\n").slice(0, 3).join("\n") + " …"]);
+  pressKey(picker, "2");
+  await tick();
+  assert.deepEqual(bodies(), [before, after]);
+  pressKey(picker, "2");
+  pressKey(picker, "Enter", { repeat: true });
+  pressKey(picker, "Escape");
+  assert.equal(picker.taskCardDelegatePending, null);
+  assert.equal(editorStub.getWrites().length, 0);
+  pressKey(picker, "2");
+  await tick();
+  assert.equal(editorStub.getWrites().length, 0);
+  pressKey(picker, "Enter");
+  await tick();
+  assert.deepEqual(editorStub.getWrites(), [ARMED + block(after) + suffix]);
+  assert.equal(picker.pickerOpen, false);
+});
+
+test("a change during review or inbox routing cancels both edits", async () => {
+  for (const when of ["review", "routing"]) {
+    const original = TASK + block("#plan\nkeep this");
+    const { picker, editorStub } = openPickerHarness({
+      lineText: TASK, content: original, previewRunner: preview("plan"),
+    });
+    const drift = () => editorStub.editor.replaceRange("more ", { line: 3, ch: 1 }, { line: 3, ch: 1 });
+    pressKey(picker, "d");
+    await tick();
+    pressKey(picker, "3");
+    await tick();
+    if (when === "review") drift();
+    else picker.runInboxRoutedCommit = (_action, write) => { drift(); return write(); };
+    pressKey(picker, "Enter");
+    await tick();
+    assert.match(notices.at(-1), /Note changed/);
+    assert.deepEqual(editorStub.getWrites(), [original.replace("keep", "more keep")]);
+  }
+});
+
+test("Do and Tags g on/off keep a noncanonical recipe byte-for-byte", async () => {
+  const recipe = "\n\t- ~~~sase\n\t  #research_swarm(plan=true):: notes  \n\t  ~~~\n";
+  const first = openPickerHarness({
+    lineText: TASK, content: TASK + recipe, previewRunner: preview("research"),
+  });
+  pressKey(first.picker, "d");
+  await tick();
+  pressKey(first.picker, "1");
+  await tick();
+  assert.deepEqual(first.editorStub.getWrites(), [ARMED + recipe]);
+  for (const [from, to] of [[ARMED, TASK], [TASK, ARMED]]) {
+    const { picker, editorStub } = openPickerHarness({ lineText: from, content: from + recipe });
+    pressKey(picker, "g");
+    pressKey(picker, "g");
+    pressKey(picker, "Enter");
+    await tick();
+    assert.deepEqual(editorStub.getWrites(), [to + recipe]);
   }
 });

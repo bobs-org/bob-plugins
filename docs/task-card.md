@@ -69,7 +69,7 @@ consequence copy.
 | `f` | Open Review every (Refresh). |
 | `t` | Open Type; `Enter` on the Type row opens the same stage. Live typing expands claimed accelerators (`c` → CHORE, `l` → CLEAN) and unique configured-type prefixes, rewriting the filter to the canonical name with a one-key Backspace peel. `#l` is the same as `l`. Underlined pill letters mark shortcuts. Use default stays first on an empty filter (`Use default · BUILD from dev`, `Use default · CHORE default type`), then Today, Recent, and a validated New type when the vault has no configured `types:` vocabulary. Configured vaults never offer an unconfigured New type. Any configured type is choosable, including PLAN and other exempt types. Type rows use Bob's reported hue in a tinted pill with a swatch; uncolored types (exempt or unconfigured), such as PLAN, are grey. The inherited type's row is marked Default. Paste and mid-caret edits rank literally without expanding. A consequence line under the selected row states the live-link outcome before Enter (`link moves FIX → BUILD`, `running FIX becomes BUILD`, `FIX placeholder becomes BUILD`, `new BUILD Pomodoro below FIX`, `no live link · ledger unchanged`, `already under BUILD`, or, for a counted/Task Link batch, `2 live links relocate` / `all live links already match`). Enter, Ctrl+Enter, and Cmd+Enter commit; typing never writes. `q` types in the Type filter; Escape and `Ctrl+[` close without writing. |
 | `g` | Open Tags; `Enter` on the Tags row opens the same stage. The stage toggles the `%o:` catalog on the card's tasks with one `Enter` commit. See Tags. |
-| `d` | When `agent_card.delegate: true` is set in `~/.config/bob/config.yml`, open Delegate for one open task without a bound agent (`[[agents/…]]`), preview its destination via desktop `sase bob preview`, and apply **Do** (`#agent`, `1`), **Plan** (`#agent_plan`, `2`), or **Research** (`#agent_research`, `3`). Off by default (the row is omitted and `d` stays unbound). See Delegate. |
+| `d` | Open [Delegate](#delegate) to edit a task's `sase` block or arm `#agent` with **Do** (`1`), **Plan** (`2`), or **Research** (`3`). Requires `agent_card.delegate: true`. |
 | `z` | Open the Snooze Card for the card's task, or for every target of a counted or Task Link batch. Ineligible targets are skipped. Schedule stays the default selected row. |
 | `r` | Open Repeat for one open task: presets (daily, weekdays, weekly on today's weekday, monthly on today's date, yearly) plus free shorthand or full Tasks English with a live next-three preview. A `when done` row flips the toggle for preset rows; `Enter` writes `[repeat:: …]` (and `[scheduled::]` as the first run on an undated task). `Ctrl+D` stops repeating: the rule goes, the task stays a one-off, and a Schedule Log entry records it. An overdue fixed-cadence row offers Skip missed runs, which shifts the dates with `firstOnOrAfter(today)` and logs the skipped dates without cancelled rows. `q` types in the rule field; Escape and `Ctrl+[` keep the rule. Counted and Task Link batches stay disabled. |
 | `x` | Open the cancel-reason stage; the key alone never cancels. On a single open recurring task, `x` opens **Skip or stop**: Skip this occurrence is the default (Enter) and Stop repeating is an explicit choice; both take an optional reason and go through `commitClose`. `q` types in the reason field; Escape and `Ctrl+[` keep repeating. A counted or Task Link batch that includes a recurring row stays disabled and names `Space x`. The written Cancel Log entry uses the local write stamp (`YYYY-MM-DD HH:MM`); `[cancelled::]` stays a date. On a lone `^prj`, the stage is **Cancel project**: it shows bob's cascade preview, needs a second ↵ when the cascade crosses sub-project notes or takes more than 15 open tasks, applies through `bob projects cancel`, and the notice offers guarded Undo. Other nav `^prj` cancels keep their JS write then settle; without bob, today's JS path runs and open tasks follow on the next projects sync. |
@@ -303,21 +303,41 @@ open task without a bound agent link (`[[agents/…]]`) and disabled with its
 reason on closed tasks, counted or Task Link batches, non-task lines, and
 tasks that already carry an agent link.
 
-Opening Delegate runs desktop `sase bob preview --note <path> --line <line1> -f
-json` (or `--task <path>#^<id>` when the line has a trailing block ID) and shows
-`Checking destination…` with confirmation disabled until the preview resolves.
-Once ready, a banner shows the destination and store visibility (`→ <project> 🔒
-· Private stores` or `→ <project> 🌐 · Public bead store`, never exposing `gh_*`
-keys) above three selectable mode rows: **Do** (`#agent`, key `1`), **Plan**
-(`#agent_plan`, key `2`), and **Research** (`#agent_research`, key `3`).
+Press `e` with an empty filter or click **Edit sase block** to put the
+caret at the start of the recipe. If the task has no recipe, Delegate inserts
+an empty, indented `sase` fence after the Cancel Log and managed links, before
+requirements. Editing works while the preview loads and offline. It leaves
+the task's tags alone.
 
-Any mode refused by preview stays disabled with its refusal reason; preview
-errors, unavailable desktop `sase`, and unknown store visibility fail closed
-with confirmation disabled. `↑`/`↓` (`Ctrl+N`/`Ctrl+P`) move between modes,
-`1`/`2`/`3` or `Enter` commits an allowed mode through the guarded Task Card tag
-writer in one undoable edit (cleanly replacing any conflicting `#agent*` tag),
-and `Esc`, `q`, `Ctrl+[`, `Backspace` on an empty filter, or **Back** returns
-to the card with zero writes.
+Delegate shows the first three lines of the recipe. Desktop `sase bob preview
+--note <path> --line <line1> -f json` (or `--task <path>#^<id>` for a block ID)
+supplies the derived mode, destination and visibility. While the banner says
+`Checking destination…`, arming is disabled. Check for `Private stores` or
+`Public bead store` before choosing a preset. Refused presets show the
+reason. Errors, missing desktop `sase` and unknown visibility prevent arming.
+
+| Key | Preset | What happens to the recipe |
+| --- | --- | --- |
+| `1` | **Do** | Keep the recipe as written, even when it requests planning or research. |
+| `2` | **Plan** | Add `#plan` or switch the existing mode marker to `#plan`. |
+| `3` | **Research** | Add `#research_swarm` or switch the existing mode marker to `#research_swarm`. |
+
+All three arm `#agent` and remove legacy `#agent_plan` and `#agent_research`
+from the task line. The tag and recipe change together in one undo. To disarm
+without losing the recipe, open Tags with `g`, toggle `#agent` with `g` and
+press `Enter`. The catalog shortcut also works. If another shortcut starts
+with `g`, use the shortcut shown for `#agent` or click its row.
+
+Plan and Research keep the leading project, directives and prose. They can
+switch `#plan`, `#tale`, `#epic`, `#if_so_plan` or `#research_swarm`. Choosing
+the same marker keeps its arguments. When switching a marker with arguments
+or framing text, review **Before** and **After**. `Enter` confirms the change,
+including removal of the old marker's arguments. `Esc` returns to the presets
+without writing. Use **Edit sase block** for ambiguous recipes.
+
+Use `↑`/`↓` or `Ctrl+N`/`Ctrl+P` and `Enter` to choose a preset. `Esc`, `q`,
+`Ctrl+[`, `Backspace` on an empty filter, or **Back** returns to the card
+without writing.
 
 ## Undo and direct stages
 

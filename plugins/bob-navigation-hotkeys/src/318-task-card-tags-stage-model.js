@@ -327,11 +327,18 @@ function taskCardTagsQuery(model, query) {
   return taskCardTagsBuildModel(model._input, state);
 }
 
+function taskCardTagsAcceleratorRow(model, key) {
+  if (key === "g" && taskCardTagsGFree(model._catalogRows)) {
+    return model.rows.find((row) => row.name === "agent");
+  }
+  return model._catalogRows.find((row) => row.accelerator && taskCardTagsKey(row.accelerator) === key);
+}
+
 function taskCardTagsResolveTypedQuery(model, query) {
   if (!model) return { model, kind: "filter", rows: [] };
   const value = String(query == null ? "" : query);
   const key = taskCardTagsKey(value.trim());
-  const row = model._catalogRows.find((candidate) => candidate.accelerator && taskCardTagsKey(candidate.accelerator) === key);
+  const row = taskCardTagsAcceleratorRow(model, key);
   if (row) {
     const currentRow = model.rows.find((candidate) => taskCardTagsKey(candidate.name) === taskCardTagsKey(row.name)) || taskCardTagsRow(model, row.name);
     if (!model.available || currentRow.state === "disabled") {
@@ -384,7 +391,7 @@ function taskCardTagsTypeKey(model, key) {
     state.overtype = null;
   }
   const query = state.query + key;
-  const exactAccelerator = model._catalogRows.find((row) => row.accelerator && taskCardTagsKey(row.accelerator) === taskCardTagsKey(query));
+  const exactAccelerator = taskCardTagsAcceleratorRow(model, taskCardTagsKey(query));
   if (exactAccelerator) {
     const resolved = taskCardTagsResolveTypedQuery(taskCardTagsBuildModel(model._input, state), query);
     return { ...resolved, absorbed: false };

@@ -284,3 +284,22 @@ test("Ctrl+D model action stages removal of every editable present catalog tag",
   assert.match(stage.editPlan[0].after, /#browser/);
   assert.deepEqual(stage.diffChips.map((chip) => chip.kind), ["remove", "remove"]);
 });
+
+test("g toggles agent alongside the catalog's a without stealing a configured shortcut", () => {
+  const targets = [target("- [ ] #task Ship it #agent ^ship")];
+  const stage = model(targets);
+  for (const key of ["g", "a"]) {
+    const result = helpers.taskCardTagsTypeKey(stage, key);
+    assert.equal(result.kind, "toggle");
+    assert.equal(result.model.editPlan[0].after, "- [ ] #task Ship it ^ship");
+  }
+  for (const accelerator of ["g", "go"]) {
+    const custom = helpers.buildTaskCardTagsStageModel({
+      report: { tags: [...report.tags, { name: "goal", tag: "#goal", accelerator }] },
+      targets,
+    });
+    const result = helpers.taskCardTagsTypeKey(custom, "g");
+    assert.equal(result.kind, accelerator === "g" ? "toggle" : "filter");
+    assert.equal(row(result.model, "agent").draftPresentCount, 1);
+  }
+});

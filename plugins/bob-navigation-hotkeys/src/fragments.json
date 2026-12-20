@@ -337,6 +337,7 @@
   "688-plugin-window-prefix-commands.js",
   "689-plugin-window-tab-numbers.js",
   "689b-plugin-task-instants.js",
+  "689a-safe-app-reload.js",
   "690-install-plugin-mixins.js",
   "693a-task-drawers-twin.js",
   "694-task-reqs-lines-twin.js",
@@ -410,5 +411,6 @@
   "759-task-card-repeat-exports.js",
   "760-task-card-delegate-exports.js",
   "761-task-card-theme-expansion-exports.js",
-  "762-today-walk-exports.js"
+  "762-today-walk-exports.js",
+  "763-safe-app-reload-exports.js"
 ]

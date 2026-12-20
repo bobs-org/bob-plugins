@@ -116,4 +116,5 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysWindowPrefixCommandsMixin,
   BobNavigationHotkeysWindowTabNumbersMixin,
   BobNavigationHotkeysTaskInstantsMixin,
+  BobNavigationHotkeysSafeAppReloadMixin,
 ]);

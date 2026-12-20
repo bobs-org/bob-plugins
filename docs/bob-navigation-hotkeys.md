@@ -3,7 +3,7 @@ title: "Bob Navigation Hotkeys"
 description: "Navigate and edit Bob notes with keyboard commands."
 ---
 
-`Cmd+Y` opens [Copy card](copy-card.md): path, link, block ID, bullet link, or template; with Block ID naming enabled, `B` can name a bare note bullet and copy its link.
+`Cmd+Y` opens [Copy card](copy-card.md). With Block ID naming enabled, `B` names a bare bullet and copies its link.
 
 <!-- BEGIN GENERATED: facts -->
 ## Plugin facts
@@ -753,14 +753,21 @@ and [note-local settle](https://bobs-org.github.io/task-status-hooks/#writers-se
 
 ## Undo history and disk reloads
 
-When a note open in the editor is rewritten on disk (by vault-sync, the
-bob CLI, Mac Capture, or another plugin's `vault.process`), the reload no
-longer enters that editor's undo history: Ctrl+R / redo survives, and `u`
-undoes your own last edit instead of reverting the background write.
+Disk rewrites by vault-sync, the bob CLI, Mac Capture, or another plugin's
+`vault.process` no longer enter an open note's undo history. Redo survives;
+`u` undoes your last editor change.
+
+## Reloading the app (⌘R)
+
+Bob's `app:reload` wrapper covers Cmd+R, Obsidian's palette entry, and command
+callers. It saves dirty views, runs pending vault/plugin config saves, and drains
+the adapter for up to three passes. Obsidian writes in place; reload skips its
+quit flush. On save failure or a four-second timeout, a sticky notice holds
+reload. Press Cmd+R again within 10 seconds to force it.
 
 ## Settings
 
-This plugin adds no settings tab. It honors the shared bob config file
+This plugin honors the shared bob config file
 (`plan:` lane caps, `freshness:` decay and intervals, and
 `dependencies.blocks_lines` for BLOCKS mirror writes) and per-note
 `task_refresh` frontmatter.

@@ -687,7 +687,10 @@ class SnippetsPickerModal extends SnippetsModal {
 
   renderStatus() {
     if (!this.statusEl) return;
-    const label = snippetsPickerStatusLabel(this.status);
+    const label = [
+      snippetsPickerStatusLabel(this.status),
+      this.snapshot?.requiresProject ? SNIPPETS_PROJECT_HINT : "",
+    ].filter(Boolean).join(" · ");
     snippetsPickerSetText(this.statusEl, label);
     if (this.statusEl.style) {
       this.statusEl.style.display = label ? "" : "none";

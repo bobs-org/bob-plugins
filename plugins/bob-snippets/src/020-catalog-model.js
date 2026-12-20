@@ -214,11 +214,12 @@ function snippetsBuildSnapshot(entries, options = {}) {
     tabMode: typeof options.tabMode === "string" ? options.tabMode : "all",
     profile: typeof options.profile === "string" ? options.profile : "obsidian",
     source: options.source || "cli",
+    requiresProject: options.requiresProject || null,
     skippedCount: Number.isInteger(options.skippedCount) ? options.skippedCount : 0,
   });
 }
 
-function snippetsParseExportDocument(document) {
+function snippetsParseExportDocument(document, scope = "obsidian") {
   if (!document || typeof document !== "object") {
     throw snippetsCatalogError("invalid_document", "Snipstop export is not an object");
   }
@@ -228,10 +229,10 @@ function snippetsParseExportDocument(document) {
       "Unsupported snipstop export schema: expected 1",
     );
   }
-  if (document.profile !== "obsidian") {
+  if (document.profile !== scope || !["obsidian", "sase"].includes(scope)) {
     throw snippetsCatalogError(
       "profile",
-      "Unsupported snipstop export profile: expected obsidian",
+      "Unsupported snipstop export profile: expected " + scope,
     );
   }
   if (typeof document.revision !== "string") {
@@ -242,6 +243,7 @@ function snippetsParseExportDocument(document) {
   }
   const seen = new Set();
   const kept = [];
+  const pending = [];
   let skippedCount = 0;
   for (const raw of document.entries) {
     const entry = snippetsNormalizeEntry(raw);
@@ -254,6 +256,12 @@ function snippetsParseExportDocument(document) {
     seen.add(entry.trigger);
     snippetsValidateEntryBounds(entry);
     if (snippetsEntryIsQuarantined(entry)) {
+      // Keep only pure project templates available for late binding. Neither
+      // normal lookup nor the picker may ever see unresolved placeholders.
+      if (scope === "sase" && entry.text.includes("#{project}") &&
+          !SNIPPETS_QUARANTINE_RE.test(entry.text.replaceAll("#{project}", ""))) {
+        pending.push(entry);
+      }
       skippedCount += 1;
       continue;
     }
@@ -265,10 +273,13 @@ function snippetsParseExportDocument(document) {
     profile: document.profile,
     source: "cli",
     skippedCount,
+    requiresProject: pending.length ? snippetsBuildSnapshot(pending, {
+      profile: scope, tabMode: document.tab_mode,
+    }) : null,
   });
 }
 
-function snippetsBuildFallbackSnapshot() {
+function snippetsBuildFallbackSnapshot(profile = "obsidian") {
   const entry = {
     trigger: "--",
     canonical: "--",
@@ -282,7 +293,7 @@ function snippetsBuildFallbackSnapshot() {
   return snippetsBuildSnapshot([entry], {
     revision: "fallback",
     tabMode: "all",
-    profile: "obsidian",
+    profile,
     source: "fallback",
     skippedCount: 0,
   });

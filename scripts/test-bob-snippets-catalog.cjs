@@ -191,3 +191,47 @@ test("suffix entries sort longest-first", () => {
   assert.deepEqual(snapshot.suffixEntries.map((entry) => entry.trigger), ["--", "-"]);
   assert.equal(snapshot.maxTriggerLen, 2);
 });
+
+test("only a bound sase project enters lookup and preview, including repeated UTF-16 ranges", () => {
+  const text = "🙂 #{project} / #{project}!";
+  const entries = [
+    makeWordEntry("ok", "ready"),
+    makeWordEntry("bd", text, {
+      stops_utf16: [
+        { index: 1, location: 3, length: 10 },
+        { index: 2, location: 3, length: text.length - 4 },
+        { index: 3, location: text.length - 1, length: 0 },
+        { index: 0, location: text.length, length: 0 },
+      ],
+    }),
+    makeWordEntry("mixed", "#{project} #{other}"),
+    makeWordEntry("call", "#[bad] #{project}"),
+  ];
+  const doc = { schema_version: 1, profile: "sase", revision: "a", entries };
+  assert.throws(() => helpers.snippetsParseExportDocument(doc), /profile/);
+  const base = helpers.snippetsParseExportDocument(doc, "sase");
+  assert.equal(base.skippedCount, 3);
+  assert.deepEqual([...base.wordMap.keys()], ["ok"]);
+  assert.equal(helpers.snippetsProjectSnapshot(base, null), base);
+  for (const project of ["abc", "long-project-name", "abc"]) {
+    const bound = helpers.snippetsProjectSnapshot(base, project);
+    assert.equal(helpers.snippetsProjectSnapshot(base, project), bound);
+    const expected = "🙂 " + project + " / " + project + "!";
+    const entry = bound.wordMap.get("bd");
+    assert.equal(entry.text, expected);
+    assert.equal(entry.exit_utf16, expected.length);
+    assert.deepEqual(entry.stops_utf16, [
+      { index: 1, location: 3, length: project.length },
+      { index: 2, location: 3, length: expected.length - 4 },
+      { index: 3, location: expected.length - 1, length: 0 },
+      { index: 0, location: expected.length, length: 0 },
+    ]);
+    assert.equal(bound.skippedCount, 2);
+    assert.deepEqual(bound.entries.map(entry => entry.trigger), ["ok", "bd"]);
+    assert.equal(helpers.snippetsPickerRankSnapshot(bound, "bd")[0].entry, entry);
+  }
+  assert.equal(base.requiresProject.wordMap.get("bd").text, text);
+  const obsidian = helpers.snippetsParseExportDocument({ ...doc, profile: "obsidian" });
+  assert.equal(helpers.snippetsProjectSnapshot(obsidian, "dev"), obsidian);
+  assert.equal(obsidian.wordMap.has("bd"), false);
+});

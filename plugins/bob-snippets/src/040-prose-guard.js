@@ -222,7 +222,7 @@ function snippetsNodeName(node) {
   return "";
 }
 
-function snippetsAncestorVetoes(node, skipTables) {
+function snippetsAncestorVetoes(node, skipTables, sasePayload) {
   let current = node;
   while (current) {
     const name = snippetsNodeName(current).toLowerCase();
@@ -231,6 +231,7 @@ function snippetsAncestorVetoes(node, skipTables) {
       continue;
     }
     for (const needle of SNIPPETS_AST_VETO_NEEDLES) {
+      if (sasePayload && (needle === "code" || needle === "formatting-code")) continue;
       if (name.includes(needle)) return true;
     }
     if (skipTables && name.includes("table")) return true;
@@ -253,7 +254,7 @@ function snippetsAstVetoes(context, pos) {
   if (!tree || typeof tree.resolveInner !== "function") return false;
   try {
     const node = tree.resolveInner(pos, -1);
-    return snippetsAncestorVetoes(node, context.skipTables !== false);
+    return snippetsAncestorVetoes(node, context.skipTables !== false, context.sasePayload);
   } catch (error) {
     return false;
   }
@@ -351,6 +352,7 @@ function snippetsProseAllows(entry, lineText, triggerStart, triggerEnd, caretCh,
   const astContext = {
     syntaxTree: context && context.syntaxTree,
     state: context && context.state,
+    sasePayload: context && context.sasePayload,
     skipTables,
   };
   if (snippetsAstVetoes(astContext, lineFrom + triggerStart)) return false;

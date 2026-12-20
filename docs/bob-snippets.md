@@ -4,11 +4,12 @@ description: "Reference for Bob Snippets in Bob's Obsidian setup."
 ---
 
 Bob Snippets expands Snipstop text snippets with nested tabstops in desktop
-Obsidian Markdown editors (Source mode and Live Preview). The catalog comes
-from a warm, strict-validated UTF-16 JSON snapshot of `snippets.yml`
-(`snipstop check --scope obsidian --strict` plus `snipstop export --scope
-obsidian --format json --offsets utf16`), so direct `Tab` never spawns a
-subprocess or scans the vault on a keystroke.
+Obsidian Markdown editors (Source mode and Live Preview). Each scope gets
+a cached UTF-16 JSON snapshot of `snippets.yml`
+from `snipstop check --scope <scope> --strict` and `snipstop export --scope
+<scope> --format json --offsets utf16`. Both scopes refresh together and
+retain their own last good export on validation failure. Direct `Tab` never
+spawns a subprocess or scans the vault.
 
 <!-- BEGIN GENERATED: facts -->
 ## Plugin facts
@@ -51,14 +52,39 @@ sessions; the 9th expansion is refused while every outer session stays
 intact.
 
 Ranged `${1:default}` placeholders accept a selection: typing replaces the
-default. Inside fenced code, `cb` and `cbb` expand and their stops advance
-inside the fence; the final `Tab` exits past the closing fence.
+default. When `cb` or `cbb` creates a fence, its stops advance inside the
+fence. The final `Tab` exits past the closing fence.
+
+## Task recipes
+
+Inside a task's direct-child `sase` block, both `Tab` and the Picker use
+the `sase` scope, including global snippets. Everywhere else they use
+`obsidian`. The opening and closing lines, nested blocks, duplicate blocks,
+and unclosed fences stay outside the recipe. When [Bob SASE](bob-sase.md)
+has completion open, `Tab` accepts its suggestion first.
+
+For example, place the caret after `bd` in this task and press `Tab`.
+
+````markdown
+- [ ] #task Review the change
+    ```sase
+    +demo
+    bd
+    ```
+````
+
+With `bd` defined as `the #{project}-$1 bead`, the caret lands just after
+`demo-`. A leading `+project` works even without Bob SASE. Otherwise Bob
+Snippets uses Bob SASE's cached project for the task. If neither is available,
+the Picker hides project snippets and explains why. Trying one with `Tab`
+shows a brief status hint. Other unresolved variables and calls stay hidden.
+Use a line of its own for multiline triggers such as `forw`.
 
 ## Prose Guard
 
-Direct `Tab` expands only prose-safe positions. It is vetoed inside YAML
-frontmatter, fenced code, inline code, math, HTML comments, links, tags, and
-URLs (AST nodes when CodeMirror exposes them, with a line-lexical fallback
+Only task recipe payloads bypass the code-node check. Direct `Tab` is
+blocked in YAML frontmatter, other fenced code, inline code, math, HTML
+comments, links, tags, and URLs (AST nodes when CodeMirror exposes them, with a line-lexical fallback
 otherwise), inside `[[…]]`, block refs, Dataview fields, Bob sigil tokens
 starting a whitespace-delimited token, and — when enabled — Markdown tables.
 
@@ -134,7 +160,8 @@ refreshes the catalog and decorations immediately.
 ## Troubleshooting
 
 - `Stale · reload failed`: the last-good snapshot stays live. Run
-  `snipstop check --scope obsidian --strict` in a terminal, fix the
+  `snipstop check --scope obsidian --strict` or, for a recipe,
+  `snipstop check --scope sase --strict` in a terminal, fix the
   reported `snippets.yml` error, then `Bob Snippets: Reload snippet
   catalog`.
 - `Fallback (-- only)`: no `snipstop` binary or config was found, so only

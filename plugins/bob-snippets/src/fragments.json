@@ -1,9 +1,11 @@
 [
   "010-load.js",
   "020-catalog-model.js",
+  "025-task-fences-twin.js",
   "030-session.js",
   "040-prose-guard.js",
   "050-store.js",
+  "055-sase.js",
   "060-cm6-extension.js",
   "070-status-pill.js",
   "080-picker-modal.js",

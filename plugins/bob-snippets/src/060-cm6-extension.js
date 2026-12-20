@@ -178,6 +178,7 @@ function snippetsOwnerDocument(cmView) {
 
 function snippetsHasBlockingPopupOrIme(cmView, app) {
   if (cmView && cmView.composing === true) return true;
+  if (app?.plugins?.plugins?.["bob-sase"]?.api?.isCompletionOpen?.(cmView)) return true;
   const currentSuggest = app &&
     app.workspace &&
     app.workspace.editorSuggest &&
@@ -189,7 +190,7 @@ function snippetsHasBlockingPopupOrIme(cmView, app) {
   }
   const doc = snippetsOwnerDocument(cmView);
   if (doc && typeof doc.querySelector === "function") {
-    const popup = doc.querySelector(".suggestion-container, .cm-tooltip-autocomplete");
+    const popup = doc.querySelector(".suggestion-container, .cm-tooltip-autocomplete, .bob-sase-completion");
     if (snippetsDomElementVisible(popup)) return true;
   }
   return false;
@@ -727,10 +728,12 @@ function snippetsCreateCm6Extension(options = {}) {
     if (range.empty) {
       const line = state.doc.lineAt(range.head);
       const caretCh = range.head - line.from;
-      const snapshot = getSnapshot();
       const settings = getSettings();
       const editorCtx = snippetsResolveEditorContext(view, app, options);
-      const match = snippetsResolveTriggerAt(snapshot, line.text, caretCh, {
+      const sase = snippetsSaseCatalogAt(options.getStore?.(), app, view, editorCtx.path, range.head);
+      const snapshot = sase?.snapshot ?? getSnapshot();
+      const context = {
+        sasePayload: Boolean(sase),
         settings,
         syntaxTree: getSyntaxTree(),
         state,
@@ -738,7 +741,12 @@ function snippetsCreateCm6Extension(options = {}) {
         path: editorCtx.path,
         editor: editorCtx.editor,
         app,
-      });
+      };
+      const match = snippetsResolveTriggerAt(snapshot, line.text, caretCh, context);
+      if (!match && snapshot?.requiresProject &&
+          snippetsResolveTriggerAt(snapshot.requiresProject, line.text, caretCh, context)) {
+        onSessionStateChange?.(view, prevState, { vimState, hint: SNIPPETS_PROJECT_HINT });
+      }
       if (match) {
         const rangeStart = line.from + match.triggerStart;
         const rangeEnd = line.from + match.triggerEnd;

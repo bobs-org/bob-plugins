@@ -368,11 +368,12 @@ function snippetsBuildSnapshot(entries, options = {}) {
     tabMode: typeof options.tabMode === "string" ? options.tabMode : "all",
     profile: typeof options.profile === "string" ? options.profile : "obsidian",
     source: options.source || "cli",
+    requiresProject: options.requiresProject || null,
     skippedCount: Number.isInteger(options.skippedCount) ? options.skippedCount : 0,
   });
 }
 
-function snippetsParseExportDocument(document) {
+function snippetsParseExportDocument(document, scope = "obsidian") {
   if (!document || typeof document !== "object") {
     throw snippetsCatalogError("invalid_document", "Snipstop export is not an object");
   }
@@ -382,10 +383,10 @@ function snippetsParseExportDocument(document) {
       "Unsupported snipstop export schema: expected 1",
     );
   }
-  if (document.profile !== "obsidian") {
+  if (document.profile !== scope || !["obsidian", "sase"].includes(scope)) {
     throw snippetsCatalogError(
       "profile",
-      "Unsupported snipstop export profile: expected obsidian",
+      "Unsupported snipstop export profile: expected " + scope,
     );
   }
   if (typeof document.revision !== "string") {
@@ -396,6 +397,7 @@ function snippetsParseExportDocument(document) {
   }
   const seen = new Set();
   const kept = [];
+  const pending = [];
   let skippedCount = 0;
   for (const raw of document.entries) {
     const entry = snippetsNormalizeEntry(raw);
@@ -408,6 +410,12 @@ function snippetsParseExportDocument(document) {
     seen.add(entry.trigger);
     snippetsValidateEntryBounds(entry);
     if (snippetsEntryIsQuarantined(entry)) {
+      // Keep only pure project templates available for late binding. Neither
+      // normal lookup nor the picker may ever see unresolved placeholders.
+      if (scope === "sase" && entry.text.includes("#{project}") &&
+          !SNIPPETS_QUARANTINE_RE.test(entry.text.replaceAll("#{project}", ""))) {
+        pending.push(entry);
+      }
       skippedCount += 1;
       continue;
     }
@@ -419,10 +427,13 @@ function snippetsParseExportDocument(document) {
     profile: document.profile,
     source: "cli",
     skippedCount,
+    requiresProject: pending.length ? snippetsBuildSnapshot(pending, {
+      profile: scope, tabMode: document.tab_mode,
+    }) : null,
   });
 }
 
-function snippetsBuildFallbackSnapshot() {
+function snippetsBuildFallbackSnapshot(profile = "obsidian") {
   const entry = {
     trigger: "--",
     canonical: "--",
@@ -436,7 +447,7 @@ function snippetsBuildFallbackSnapshot() {
   return snippetsBuildSnapshot([entry], {
     revision: "fallback",
     tabMode: "all",
-    profile: "obsidian",
+    profile,
     source: "fallback",
     skippedCount: 0,
   });
@@ -512,6 +523,195 @@ function snippetsDisplayEntry(row, query, options = {}) {
     return row.capitalizedEntry;
   }
   return row.entry;
+}
+// ---- src/025-task-fences-twin.js ----
+// Physical Markdown index, shared verbatim (scripts/test-task-fences-twin-copies.cjs).
+// Mirrors bob-cli src/native/markdown/fences.rs and note_tasks/sase_blocks.rs.
+// Standalone so editor plugins can copy this fragment without the req readers.
+// All line indexes are zero-based, endIndex is exclusive. Columns are visual
+// four-stop columns, string offsets (including stripped prefixes) are UTF-16.
+
+const TASK_FENCE_LIST_RE = /^(?:[-*+]|\d+[.)])(?=[ \t\r\n\f])/;
+const TASK_FENCE_RUN_RE = /^(?:`{3,}|~{3,})/;
+
+function taskFenceIndent(line, limit = Infinity, start = 0, column = 0) {
+  let offset = start;
+  let outline = 0;
+  while (line[offset] === " " || line[offset] === "\t") {
+    const tab = line[offset] === "\t";
+    const next = column + (tab ? 4 - column % 4 : 1);
+    if (next > limit) break; // A tab crossing the boundary stays in the payload.
+    column = next;
+    outline += tab ? 2 : 1;
+    offset += 1;
+  }
+  return { offset, column, outline };
+}
+
+function taskFencePrefix(line) {
+  const indent = taskFenceIndent(line);
+  const list = TASK_FENCE_LIST_RE.exec(line.slice(indent.offset));
+  const body = list
+    ? taskFenceIndent(line, Infinity, indent.offset + list[0].length, indent.column + list[0].length)
+    : indent;
+  return { indent, list: Boolean(list), body };
+}
+
+function taskFenceRun(rest) {
+  const match = TASK_FENCE_RUN_RE.exec(rest);
+  if (!match || (rest[0] === "`" && rest.includes("`", match[0].length))) return null;
+  return match[0];
+}
+
+function taskFenceMarker(line, prefix = taskFencePrefix(line)) {
+  const rest = line.slice(prefix.body.offset);
+  const marker = taskFenceRun(rest);
+  if (!marker) return null;
+  return {
+    marker,
+    contentColumn: prefix.body.column,
+    containerPrefix: line.slice(0, prefix.body.offset),
+    list: prefix.list,
+    info: rest.slice(marker.length),
+  };
+}
+
+function taskFenceCloses(rest, column, open) {
+  if (column !== open.contentColumn || !rest.startsWith(open.marker)) return false;
+  let end = open.marker.length;
+  while (rest[end] === open.marker[0]) end += 1;
+  return !/[^\p{White_Space}]/u.test(rest.slice(end));
+}
+
+function taskFenceRange(lines, openIndex, prefix, open, parent) {
+  const ownerIndex = parent ? parent.ownerIndex : null;
+  const direct = ownerIndex !== null && parent.index === ownerIndex;
+  const delta = direct ? prefix.indent.column - parent.column : 0;
+  let closeIndex = null;
+  let endIndex = openIndex + 1;
+  while (endIndex < lines.length) {
+    const line = lines[endIndex];
+    const { offset, column } = taskFenceIndent(line);
+    const rest = line.slice(offset);
+    // A bullet owns a separate content column. A bare block may contain
+    // unindented prose. Reprocess a structural sibling outside its parent.
+    if (rest && open.list && column < open.contentColumn) break;
+    if (parent && column <= parent.column &&
+        (TASK_FENCE_LIST_RE.test(rest) || rest.startsWith(">") ||
+         /^#{1,6}(?:[ \t\r\n\f]|$)/.test(rest) || taskFenceRun(rest))) break;
+    endIndex += 1;
+    // Never strip a list marker from a potential closer.
+    if (taskFenceCloses(rest, column, open)) {
+      closeIndex = endIndex - 1;
+      break;
+    }
+  }
+  return {
+    ...open, openIndex, closeIndex, endIndex, ownerIndex, direct,
+    ambiguousIndent: direct && (delta < 2 || delta > 4),
+  };
+}
+
+function taskFenceFrontmatterEnd(lines) {
+  const delimiter = /^---\p{White_Space}*$/u;
+  if (lines.length && delimiter.test(lines[0])) {
+    for (let i = 1; i < lines.length; i += 1) {
+      if (delimiter.test(lines[i])) return i;
+    }
+  }
+  return null;
+}
+
+function taskFenceTask(line, globalFilter) {
+  const match = /^(\p{White_Space}*)- \[([\s\S])\] ([\s\S]*)$/u.exec(line);
+  if (!match || (globalFilter && !match[3].split(/\p{White_Space}+/u).includes(globalFilter))) return null;
+  return { indentation: match[1], statusSymbol: match[2], body: match[3] };
+}
+
+// Supply physical lines without terminators. Pass a null filter for a mask
+// alone. A custom start lets navigation retain its own YAML delimiter rules.
+function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFrontmatterEnd(lines) ?? -1) + 1) {
+  const parents = new Array(lines.length).fill(null);
+  const live = new Array(lines.length).fill(false);
+  const tasks = new Map();
+  const fenced = new Set();
+  const fences = [];
+  const saseByOwner = new Map();
+  const stack = [];
+  let lastIndex = -1;
+  let row = 0;
+  function finish(item) {
+    if (item.task) {
+      item.task.lastIndex = lastIndex;
+      item.task.childCount = row - item.row;
+    }
+  }
+
+  let i = start;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!/[^\p{White_Space}]/u.test(line)) {
+      i += 1;
+      continue;
+    }
+    const prefix = taskFencePrefix(line);
+    const open = taskFenceMarker(line, prefix);
+    const { column, outline } = prefix.indent;
+    // A tab and two spaces can be list siblings. Only physical columns
+    // determine the container of a fence (including a bullet opener).
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.column < column && (!prefix.list || open || top.outline < outline)) break;
+      finish(stack.pop());
+    }
+    const parent = stack[stack.length - 1];
+    if (parent) parents[i] = parent.index;
+    row += 1;
+    if (open) {
+      const fence = taskFenceRange(lines, i, prefix, open, parent);
+      fences.push(fence);
+      if (fence.direct && /^\p{White_Space}*[sS][aA][sS][eE]\p{White_Space}*$/u.test(fence.info)) {
+        if (!saseByOwner.has(fence.ownerIndex)) saseByOwner.set(fence.ownerIndex, []);
+        saseByOwner.get(fence.ownerIndex).push(fence);
+      }
+      while (i < fence.endIndex) fenced.add(i++);
+      lastIndex = i - 1;
+      continue;
+    }
+    live[i] = line[prefix.body.offset] !== ">";
+    const task = live[i] && globalFilter !== null ? taskFenceTask(line, globalFilter) : null;
+    if (task) tasks.set(i, task);
+    if (prefix.list || task) {
+      const ownerIndex = task ? i : parent ? parent.ownerIndex : null;
+      stack.push({ index: i, column, outline, ownerIndex, task, row });
+    }
+    lastIndex = i;
+    i += 1;
+  }
+  while (stack.length) finish(stack.pop());
+  return { parents, live, tasks, fenced, fences, saseByOwner };
+}
+
+// Editor spans include empty skeletons. Writers and anatomy use the index's
+// saseByOwner for *all* candidates, including invalid ones. Payload lines
+// retain trailing whitespace and blank lines, without line terminators.
+function taskSaseFences(contents, globalFilter = "#task") {
+  const lines = Array.isArray(contents) ? contents : String(contents ?? "").split(/\r?\n/);
+  const { saseByOwner } = taskMarkdownIndex(lines, globalFilter);
+  const spans = [];
+  for (const candidates of saseByOwner.values()) {
+    const fence = candidates[0];
+    if (candidates.length !== 1 || fence.ambiguousIndent || fence.closeIndex === null) continue;
+    const payloadLines = [];
+    const payloadOffsets = [];
+    for (let i = fence.openIndex + 1; i < fence.closeIndex; i += 1) {
+      const { offset } = taskFenceIndent(lines[i], fence.contentColumn);
+      payloadLines.push(lines[i].slice(offset));
+      payloadOffsets.push(offset);
+    }
+    spans.push({ ...fence, payloadLines, payloadOffsets });
+  }
+  return spans;
 }
 // ---- src/030-session.js ----
 function snippetsUtf8Bytes(text) {
@@ -1226,7 +1426,7 @@ function snippetsNodeName(node) {
   return "";
 }
 
-function snippetsAncestorVetoes(node, skipTables) {
+function snippetsAncestorVetoes(node, skipTables, sasePayload) {
   let current = node;
   while (current) {
     const name = snippetsNodeName(current).toLowerCase();
@@ -1235,6 +1435,7 @@ function snippetsAncestorVetoes(node, skipTables) {
       continue;
     }
     for (const needle of SNIPPETS_AST_VETO_NEEDLES) {
+      if (sasePayload && (needle === "code" || needle === "formatting-code")) continue;
       if (name.includes(needle)) return true;
     }
     if (skipTables && name.includes("table")) return true;
@@ -1257,7 +1458,7 @@ function snippetsAstVetoes(context, pos) {
   if (!tree || typeof tree.resolveInner !== "function") return false;
   try {
     const node = tree.resolveInner(pos, -1);
-    return snippetsAncestorVetoes(node, context.skipTables !== false);
+    return snippetsAncestorVetoes(node, context.skipTables !== false, context.sasePayload);
   } catch (error) {
     return false;
   }
@@ -1355,6 +1556,7 @@ function snippetsProseAllows(entry, lineText, triggerStart, triggerEnd, caretCh,
   const astContext = {
     syntaxTree: context && context.syntaxTree,
     state: context && context.state,
+    sasePayload: context && context.sasePayload,
     skipTables,
   };
   if (snippetsAstVetoes(astContext, lineFrom + triggerStart)) return false;
@@ -1589,7 +1791,13 @@ function snippetsParseCheckPayload(stdout) {
 }
 
 function snippetsCreateStore(options = {}) {
+  // Share the watcher and reload queue, but never the last good snapshot.
   const store = {
+    sase: {
+      snapshot: snippetsBuildFallbackSnapshot("sase"),
+      lastGood: null,
+      status: { kind: "fallback", reason: "init" },
+    },
     settings: Object.assign({}, snippetsDefaultSettings(), options.settings || {}),
     snapshot: snippetsBuildFallbackSnapshot(),
     lastGood: null,
@@ -1610,25 +1818,6 @@ function snippetsCreateStore(options = {}) {
     }
   }
 
-  function installSnapshot(snapshot, status) {
-    store.snapshot = snapshot;
-    store.status = status;
-    if (snapshot && snapshot.source === "cli") store.lastGood = snapshot;
-    emit();
-  }
-
-  function installFallback(reason) {
-    installSnapshot(snippetsBuildFallbackSnapshot(), { kind: "fallback", reason });
-  }
-
-  function retainOrFallback(reason) {
-    if (store.lastGood) {
-      installSnapshot(store.lastGood, { kind: "stale", reason });
-      return;
-    }
-    installFallback(reason);
-  }
-
   function currentOptions() {
     return Object.assign({}, store.options, {
       settings: store.settings,
@@ -1647,7 +1836,25 @@ function snippetsCreateStore(options = {}) {
     });
   }
 
-  async function runReload(generation) {
+  async function runReload(generation, scope, target) {
+    function installSnapshot(snapshot, status) {
+      target.snapshot = snapshot;
+      target.status = status;
+      if (snapshot && snapshot.source === "cli") target.lastGood = snapshot;
+    }
+
+    function installFallback(reason) {
+      installSnapshot(snippetsBuildFallbackSnapshot(scope), { kind: "fallback", reason });
+    }
+
+    function retainOrFallback(reason) {
+      if (target.lastGood) {
+        installSnapshot(target.lastGood, { kind: "stale", reason });
+        return;
+      }
+      installFallback(reason);
+    }
+
     const opts = currentOptions();
     const settings = store.settings;
     const resolved = snippetsResolveExecutable(settings.executablePath, opts);
@@ -1683,7 +1890,7 @@ function snippetsCreateStore(options = {}) {
       const before = statConfig();
       const check = await snippetsExecFile(
         binary,
-        ["check", "--scope", "obsidian", "--strict", "--json", ...extra],
+        ["check", "--scope", scope, "--strict", "--json", ...extra],
         Object.assign({}, opts, { env }),
       );
       if (generation !== store.generation) return { stale: true };
@@ -1698,7 +1905,7 @@ function snippetsCreateStore(options = {}) {
       }
       const exported = await snippetsExecFile(
         binary,
-        ["export", "--scope", "obsidian", "--format", "json", "--offsets", "utf16", ...extra],
+        ["export", "--scope", scope, "--format", "json", "--offsets", "utf16", ...extra],
         Object.assign({}, opts, { env }),
       );
       if (generation !== store.generation) return { stale: true };
@@ -1722,7 +1929,7 @@ function snippetsCreateStore(options = {}) {
         return { done: true };
       }
       try {
-        const snapshot = snippetsParseExportDocument(document);
+        const snapshot = snippetsParseExportDocument(document, scope);
         installSnapshot(snapshot, { kind: "ok", reason: "cli" });
       } catch (error) {
         retainOrFallback("export-failed");
@@ -1745,7 +1952,11 @@ function snippetsCreateStore(options = {}) {
     const generation = store.generation;
     store.inflight = (async () => {
       try {
-        await runReload(generation);
+        await Promise.all([
+          runReload(generation, "obsidian", store),
+          runReload(generation, "sase", store.sase),
+        ]);
+        if (!store.disposed) emit();
       } finally {
         store.inflight = null;
         if (store.queued && !store.disposed) {
@@ -1821,7 +2032,8 @@ function snippetsCreateStore(options = {}) {
     if (store.disposed) return;
     const opts = currentOptions();
     const configPath = snippetsResolveConfigPath(store.settings.configPath, opts);
-    if (snippetsPathExists(configPath, opts) && store.status && store.status.kind === "fallback") {
+    if (snippetsPathExists(configPath, opts) &&
+        (store.status.kind === "fallback" || store.sase.status.kind === "fallback")) {
       void reload();
     }
   }
@@ -1857,6 +2069,84 @@ async function snippetsStartStore(store) {
   await store.reload();
   store.startWatch();
   return store;
+}
+// ---- src/055-sase.js ----
+// Tab and the picker share this lookup. Prefer bob-sase's live projection,
+// including its cached preview. The guarded twin works without that plugin.
+const snippetsFenceCache = new WeakMap();
+const snippetsProjectCache = new WeakMap();
+const SNIPPETS_PROJECT_HINT = "Project snippets need a leading +project or a resolved note project";
+
+function snippetsFenceAt(view, pos) {
+  const doc = view?.state?.doc;
+  if (!doc || typeof doc.lineAt !== "function" || pos < 0 || pos > doc.length) return null;
+  if (!snippetsFenceCache.has(doc)) {
+    const text = doc.toString();
+    const spans = /(?:\x60{3}|~{3})[^\S\r\n]*sase\b/i.test(text) ? taskSaseFences(text) : [];
+    snippetsFenceCache.set(doc, spans);
+  }
+  const line = doc.lineAt(pos);
+  const index = line.number - 1;
+  return snippetsFenceCache.get(doc).find(span =>
+    span.openIndex < index && index < span.closeIndex &&
+    pos >= line.from + span.payloadOffsets[index - span.openIndex - 1]) || null;
+}
+
+function snippetsBindProject(entry, project) {
+  const token = "#{project}";
+  const starts = [];
+  const text = entry.text.replaceAll(token, (_, start) => {
+    starts.push(start);
+    return project;
+  });
+  // Snipstop offsets and JS string indexes both count UTF-16 code units.
+  // Map both ends, including defaults that contain one or more placeholders.
+  function shift(offset) {
+    let delta = 0;
+    for (const start of starts) {
+      if (offset <= start) break;
+      if (offset < start + token.length) return start + delta;
+      delta += project.length - token.length;
+    }
+    return offset + delta;
+  }
+  const stops = entry.stops_utf16.map(stop => {
+    const location = shift(stop.location);
+    return { index: stop.index, location, length: shift(stop.location + stop.length) - location };
+  });
+  return { ...entry, text, stops_utf16: stops, exit_utf16: shift(entry.exit_utf16) };
+}
+
+function snippetsProjectSnapshot(snapshot, project) {
+  const pending = snapshot.requiresProject;
+  if (!pending || !project) return snapshot;
+  // At most one derived catalog per source snapshot, evicted on a route
+  // change. Never mutate the shared entries or reuse bindings across notes.
+  const cached = snippetsProjectCache.get(snapshot);
+  if (cached?.project === project) return cached.bound;
+  const entries = pending.entries.map(entry => snippetsBindProject(entry, project))
+    .filter(entry => !snippetsEntryIsQuarantined(entry));
+  const bound = snippetsBuildSnapshot(snapshot.entries.concat(entries), {
+    ...snapshot, requiresProject: null, skippedCount: snapshot.skippedCount - entries.length,
+  });
+  snippetsProjectCache.set(snapshot, { project, bound });
+  return bound;
+}
+
+function snippetsSaseCatalogAt(store, app, view, path, from, to = from) {
+  if (!store?.sase || !view) return null;
+  const api = app?.plugins?.plugins?.["bob-sase"]?.api;
+  const at = pos => api?.fenceAt ? api.fenceAt(view, pos) : snippetsFenceAt(view, pos);
+  const fence = at(from);
+  if (!fence || (from !== to && at(to)?.openIndex !== fence.openIndex)) return null;
+  const { snapshot, status } = store.sase;
+  const payload = fence.text ?? fence.payloadLines.join("\n");
+  const leading = /^\s*\+([\p{L}\p{N}_.-]+)(?=\s|$)/u.exec(payload);
+  const label = leading?.[1] ?? api?.effectiveProject?.(path, fence.ownerIndex);
+  // Preview supplies a display label. Keep private storage keys out of notes.
+  const project = typeof label === "string" && label && !/^gh[_:]/i.test(label) &&
+    !/[\r\n]/.test(label) ? label : null;
+  return { snapshot: snippetsProjectSnapshot(snapshot, project), status, project };
 }
 // ---- src/060-cm6-extension.js ----
 function snippetsResolveCmApis(overrides = {}) {
@@ -2039,6 +2329,7 @@ function snippetsOwnerDocument(cmView) {
 
 function snippetsHasBlockingPopupOrIme(cmView, app) {
   if (cmView && cmView.composing === true) return true;
+  if (app?.plugins?.plugins?.["bob-sase"]?.api?.isCompletionOpen?.(cmView)) return true;
   const currentSuggest = app &&
     app.workspace &&
     app.workspace.editorSuggest &&
@@ -2050,7 +2341,7 @@ function snippetsHasBlockingPopupOrIme(cmView, app) {
   }
   const doc = snippetsOwnerDocument(cmView);
   if (doc && typeof doc.querySelector === "function") {
-    const popup = doc.querySelector(".suggestion-container, .cm-tooltip-autocomplete");
+    const popup = doc.querySelector(".suggestion-container, .cm-tooltip-autocomplete, .bob-sase-completion");
     if (snippetsDomElementVisible(popup)) return true;
   }
   return false;
@@ -2588,10 +2879,12 @@ function snippetsCreateCm6Extension(options = {}) {
     if (range.empty) {
       const line = state.doc.lineAt(range.head);
       const caretCh = range.head - line.from;
-      const snapshot = getSnapshot();
       const settings = getSettings();
       const editorCtx = snippetsResolveEditorContext(view, app, options);
-      const match = snippetsResolveTriggerAt(snapshot, line.text, caretCh, {
+      const sase = snippetsSaseCatalogAt(options.getStore?.(), app, view, editorCtx.path, range.head);
+      const snapshot = sase?.snapshot ?? getSnapshot();
+      const context = {
+        sasePayload: Boolean(sase),
         settings,
         syntaxTree: getSyntaxTree(),
         state,
@@ -2599,7 +2892,12 @@ function snippetsCreateCm6Extension(options = {}) {
         path: editorCtx.path,
         editor: editorCtx.editor,
         app,
-      });
+      };
+      const match = snippetsResolveTriggerAt(snapshot, line.text, caretCh, context);
+      if (!match && snapshot?.requiresProject &&
+          snippetsResolveTriggerAt(snapshot.requiresProject, line.text, caretCh, context)) {
+        onSessionStateChange?.(view, prevState, { vimState, hint: SNIPPETS_PROJECT_HINT });
+      }
       if (match) {
         const rangeStart = line.from + match.triggerStart;
         const rangeEnd = line.from + match.triggerEnd;
@@ -3013,10 +3311,15 @@ function snippetsCreateStatusPill(plugin, options = {}) {
   snippetsPillSetAttr(liveEl, "aria-atomic", "true");
 
   let currentView = null;
+  let hintTimer = null;
   let lastPaintKey = "idle";
   let lastAnnouncementKey = "";
 
   const triggerClear = () => {
+    if (hintTimer != null) {
+      syncFromView(currentView);
+      return;
+    }
     if (typeof options.onClear === "function") {
       try {
         options.onClear(currentView);
@@ -3073,6 +3376,27 @@ function snippetsCreateStatusPill(plugin, options = {}) {
 
   function update(view, sessionState, meta = {}) {
     currentView = view || null;
+    if (hintTimer != null) {
+      clearTimeout(hintTimer);
+      hintTimer = null;
+      snippetsPillSetAttr(el, "aria-label", "Active snippet session \u2014 click to exit");
+      snippetsPillSetAttr(el, "title", "Click to exit snippet tabstop session");
+    }
+    if (meta.hint && plugin.settings?.showTabstopHints !== false) {
+      snippetsPillClearChildren(contentEl);
+      snippetsPillSetText(contentEl, meta.hint);
+      snippetsPillSetText(liveEl, meta.hint);
+      snippetsPillSetAttr(el, "aria-label", meta.hint);
+      snippetsPillSetAttr(el, "title", meta.hint);
+      snippetsPillSetAttr(el, "data-state", "hint");
+      snippetsPillToggleClass(el, "is-paused", false);
+      el.style.display = "";
+      lastPaintKey = "hint";
+      lastAnnouncementKey = "";
+      hintTimer = setTimeout(() => syncFromView(view), 3500);
+      hintTimer.unref?.();
+      return;
+    }
     const model = snippetsFormatPillModel(plugin.settings?.showTabstopHints === false ? null : sessionState, meta);
     if (!model.visible) {
       if (lastPaintKey !== "idle") {
@@ -3110,6 +3434,7 @@ function snippetsCreateStatusPill(plugin, options = {}) {
   }
 
   function destroy() {
+    if (hintTimer != null) clearTimeout(hintTimer);
     if (typeof el.removeEventListener === "function") {
       el.removeEventListener("mousedown", onMousedown);
       el.removeEventListener("click", onClick);
@@ -3823,7 +4148,10 @@ class SnippetsPickerModal extends SnippetsModal {
 
   renderStatus() {
     if (!this.statusEl) return;
-    const label = snippetsPickerStatusLabel(this.status);
+    const label = [
+      snippetsPickerStatusLabel(this.status),
+      this.snapshot?.requiresProject ? SNIPPETS_PROJECT_HINT : "",
+    ].filter(Boolean).join(" · ");
     snippetsPickerSetText(this.statusEl, label);
     if (this.statusEl.style) {
       this.statusEl.style.display = label ? "" : "none";
@@ -4469,6 +4797,14 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     });
   }
 
+  snippetsPickerCatalog(origin) {
+    const sase = snippetsSaseCatalogAt(this.store, this.app, origin.view?.editor?.cm,
+      origin.filePath, origin.selectionFrom, origin.selectionTo);
+    if (sase) return sase;
+    const { snapshot, status } = this.store || this;
+    return { snapshot, status };
+  }
+
   snippetsInsertEntryAtOrigin(entry, origin, options = {}) {
     if (!entry) return { ok: false, reason: "no-entry", message: "No snippet selected." };
     if (!origin) return { ok: false, reason: "no-origin", message: "The note changed while the picker was open." };
@@ -4492,9 +4828,15 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     if (!check.ok) {
       return { ok: false, reason: check.reason, message: "The note changed while the picker was open." };
     }
-    const displayEntry = options.displayEntry || entry;
+    // A same-length edit can remove a fence or change its leading project
+    // without changing the selected bytes. Never insert a stale preview.
+    const { snapshot, project } = this.snippetsPickerCatalog(origin);
+    if (options.catalog && (snapshot.profile !== options.catalog.snapshot.profile ||
+        project !== options.catalog.project)) {
+      return { ok: false, reason: "scope-changed", message: "The snippet scope or project changed. Reopen the picker." };
+    }
     const lineInfo = snippetsPickerLineIndentFor(docText, origin.selectionFrom);
-    const gate = snippetsPickerInsertPositionAllowed(displayEntry, {
+    const gate = snippetsPickerInsertPositionAllowed(entry, {
       lineText: lineInfo.lineText,
       isFrontmatter: Boolean(options.isFrontmatter),
     });
@@ -4504,10 +4846,9 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     const cmView = editor && editor.cm ? editor.cm : null;
     if (cmView && this.cm6Extension && typeof this.cm6Extension.dispatchExpand === "function") {
       try {
-        const snapshot = this.store ? this.store.snapshot : this.snapshot;
         const rangeStart = origin.selectionFrom;
         const rangeEnd = origin.selectionTo;
-        this.cm6Extension.dispatchExpand(cmView, displayEntry, rangeStart, rangeEnd, lineInfo.lineText, snapshot, displayEntry.trigger);
+        this.cm6Extension.dispatchExpand(cmView, entry, rangeStart, rangeEnd, lineInfo.lineText, snapshot, entry.trigger);
         if (typeof cmView.focus === "function") cmView.focus();
         else if (typeof view.editor.focus === "function") view.editor.focus();
         return { ok: true, via: "cm6" };
@@ -4516,7 +4857,7 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       }
     }
     try {
-      const planned = snippetsPickerPlanInsert(displayEntry, origin, docText);
+      const planned = snippetsPickerPlanInsert(entry, origin, docText);
       if (editor && typeof editor.setValue === "function") {
         editor.setValue(planned.text);
       } else if (editor && typeof editor.replaceRange === "function" && typeof editor.offsetToPos === "function") {
@@ -4555,19 +4896,15 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       }
       return null;
     }
-    const snapshot = this.store ? this.store.snapshot : this.snapshot;
-    const status = this.store ? this.store.status : this.status;
+    const catalog = this.snippetsPickerCatalog(origin);
+    const { snapshot, status } = catalog;
     const modal = new SnippetsPickerModal(this.app, this, {
       snapshot,
       status,
       settings: this.settings,
       origin,
       openConfig: () => this.openSnippetsConfig(),
-      onInsert: (entry, meta) => this.snippetsInsertEntryAtOrigin(
-        meta && meta.capitalized && meta.display && meta.display.entry ? meta.display.entry : entry,
-        origin,
-        { displayEntry: meta && meta.display && meta.display.entry ? meta.display.entry : entry },
-      ),
+      onInsert: entry => this.snippetsInsertEntryAtOrigin(entry, origin, { catalog }),
     });
     try {
       modal.open();
@@ -4706,6 +5043,7 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
 
     this.cm6Extension = snippetsCreateCm6Extension({
       app: () => this.app,
+      getStore: () => this.store,
       getSnapshot: () => (this.store ? this.store.snapshot : snippetsBuildFallbackSnapshot()),
       getSettings: () => this.settings || snippetsDefaultSettings(),
       onSessionStateChange: (view, sessionState, meta) => {
@@ -4877,6 +5215,8 @@ module.exports.helpers = {
   SNIPPETS_DIRECT_TAB_MODE_LABELS,
   snippetsDefaultSettings,
   snippetsParseExportDocument,
+  snippetsSaseCatalogAt,
+  snippetsProjectSnapshot,
   snippetsBuildSnapshot,
   snippetsBuildFallbackSnapshot,
   snippetsBuildEmptySnapshot,

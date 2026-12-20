@@ -117,16 +117,23 @@ test("reload pairs check --strict with export and installs a cli snapshot", asyn
     execFile(binary, args, opts, cb) {
       calls.push({ binary, args: args.slice(), env: opts.env });
       if (args[0] === "check") cb(null, JSON.stringify({ ok: true, command: "check" }), "");
-      else cb(null, JSON.stringify(validExport), "");
+      else cb(null, JSON.stringify({ ...validExport, profile: args[2] }), "");
     },
   });
   await store.reload();
   assert.equal(store.status.kind, "ok");
   assert.equal(store.snapshot.source, "cli");
   assert.equal(store.snapshot.wordMap.get("fe").text, "for example");
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0].args.slice(0, 4), ["check", "--scope", "obsidian", "--strict"]);
-  assert.deepEqual(calls[1].args.slice(0, 6), ["export", "--scope", "obsidian", "--format", "json", "--offsets"]);
+  assert.equal(store.sase.status.kind, "ok");
+  assert.equal(store.sase.snapshot.profile, "sase");
+  assert.equal(calls.length, 4);
+  for (const scope of ["obsidian", "sase"]) {
+    const pair = calls.filter(call => call.args[2] === scope);
+    assert.deepEqual(pair.map(call => call.args), [
+      ["check", "--scope", scope, "--strict", "--json"],
+      ["export", "--scope", scope, "--format", "json", "--offsets", "utf16"],
+    ]);
+  }
   assert.ok(!calls[0].args.includes("--project-dir"));
   assert.ok(calls[0].args.includes("--json"));
 });
@@ -151,14 +158,16 @@ test("a mid-save stat race retries once then succeeds", async () => {
       return files[p].stat;
     },
     execFile(binary, args, opts, cb) {
+      if (args[0] === "check" && args[2] === "sase") return cb(null, '{"ok":true}', "");
       if (args[0] === "check") {
         checks += 1;
         cb(null, JSON.stringify({ ok: true }), "");
-      } else cb(null, JSON.stringify(validExport), "");
+      } else cb(null, JSON.stringify({ ...validExport, profile: args[2] }), "");
     },
   });
   await store.reload();
   assert.equal(store.status.kind, "ok");
+  assert.equal(store.sase.status.kind, "ok");
   assert.equal(checks, 2);
 });
 
@@ -175,10 +184,11 @@ test("single-flight reload coalesces a second call into one queued refresh", asy
     existsSync: (p) => Object.prototype.hasOwnProperty.call(files, p),
     statSync: (p) => files[p].stat,
     execFile(binary, args, opts, cb) {
+      if (args[0] === "check" && args[2] === "sase") return cb(null, '{"ok":true}', "");
       if (args[0] === "check") {
         checks += 1;
         gates.push(cb);
-      } else cb(null, JSON.stringify(validExport), "");
+      } else cb(null, JSON.stringify({ ...validExport, profile: args[2] }), "");
     },
   });
   function waitForGate(count) {
@@ -227,7 +237,7 @@ test("broken check output retains the last-good snapshot as stale", async () => 
     execFile(binary, args, opts, cb) {
       if (mode === "ok") {
         if (args[0] === "check") cb(null, JSON.stringify({ ok: true }), "");
-        else cb(null, JSON.stringify(validExport), "");
+        else cb(null, JSON.stringify({ ...validExport, profile: args[2] }), "");
         return;
       }
       if (args[0] === "check") cb(new Error("fail"), JSON.stringify({ ok: false, errors: [{ code: "x" }] }), "");
@@ -309,7 +319,7 @@ test("parent-directory watch debounces at 250ms and tears down without polling",
     },
     execFile(binary, args, opts, cb) {
       if (args[0] === "check") cb(null, JSON.stringify({ ok: true }), "");
-      else cb(null, JSON.stringify(validExport), "");
+      else cb(null, JSON.stringify({ ...validExport, profile: args[2] }), "");
     },
   });
   store.startWatch();
@@ -322,4 +332,38 @@ test("parent-directory watch debounces at 250ms and tears down without polling",
   assert.ok(fs.watches.every((watcher) => watcher.closed));
   assert.equal(timers[0].cleared, true);
   assert.equal(store.disposed, true);
+});
+
+test("a failing scope cannot replace or stale the other scope on a shared reload", async () => {
+  let failed = "sase";
+  let revision = 0;
+  const store = helpers.snippetsCreateStore({
+    settings: { configPath: "/tmp/custom.yml" },
+    existsSync: () => true,
+    statSync: () => ({ dev: 1, ino: 1, size: 1, mtimeMs: 1 }),
+    execFile(binary, args, opts, cb) {
+      const profile = args[2];
+      assert.deepEqual(args.slice(-2), ["--config", "/tmp/custom.yml"]);
+      if (args[0] === "check") return cb(null, JSON.stringify({ ok: profile !== failed }), "");
+      cb(null, JSON.stringify({ ...validExport, profile, revision: String(revision) }), "");
+    },
+  });
+  await store.reload();
+  assert.equal(store.status.kind, "ok");
+  assert.equal(store.sase.status.kind, "fallback");
+  assert.equal(store.sase.snapshot.profile, "sase");
+  failed = "obsidian";
+  revision++;
+  await store.reload();
+  assert.equal(store.status.kind, "stale");
+  assert.equal(store.snapshot.revision, "0");
+  assert.equal(store.sase.status.kind, "ok");
+  const good = store.sase.snapshot;
+  failed = "sase";
+  revision++;
+  await store.reload();
+  assert.equal(store.snapshot.revision, "2");
+  assert.equal(store.status.kind, "ok");
+  assert.deepEqual(store.sase.status, { kind: "stale", reason: "check-failed" });
+  assert.equal(store.sase.snapshot, good);
 });

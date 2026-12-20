@@ -299,9 +299,11 @@ function createHarness(options = {}) {
   let statusPill = null;
   const plugin = new BobSnippetsPlugin(app);
   plugin.settings = settings;
+  plugin.store = { snapshot, sase: options.sase };
   const cm6 = helpers.snippetsCreateCm6Extension({
     app,
     getSnapshot: () => snapshot,
+    getStore: () => plugin.store,
     getSettings: () => plugin.settings,
     syntaxTree: options.syntaxTree,
     isolateHistory,
@@ -362,6 +364,7 @@ function createHarness(options = {}) {
 
   const editor = {
     cm: view,
+    posToOffset(pos) { return state.doc.line(pos.line + 1).from + pos.ch; },
     getCursor() {
       const line = state.doc.lineAt(state.selection.main.head);
       return { line: line.number - 1, ch: state.selection.main.head - line.from };
@@ -873,4 +876,112 @@ test("O(1) idle StateField.update returns exact null and Decoration.none without
   } finally {
     proto.toString = origToString;
   }
+});
+
+function recipeHarness(doc, options = {}) {
+  const snapshot = helpers.snippetsParseExportDocument({
+    schema_version: 1, profile: "sase", revision: "recipes", entries: [
+      makeEntry("rs", "#research_swarm"),
+      makeEntry("bd", "", { template: "the #{project}-$1 bead" }),
+      makeEntry("s", "#{project}"),
+    ],
+  }, "sase");
+  return createHarness({
+    doc, selection: { anchor: doc.lastIndexOf("\n") },
+    sase: { snapshot, status: { kind: "ok" } },
+    syntaxTree: () => ({ resolveInner: () => ({ name: "formatting-code", parent: { name: "CodeBlock" } }) }),
+    ...options,
+  });
+}
+
+test("Tab and picker only see sase within valid direct payload offsets, with or without bob-sase", () => {
+  for (const doc of [
+    "- [ ] #task T\n\t~~~sase\n\trs\n\t~~~",
+    "- [x] #task T\n    \x60\x60\x60\x60sase\n    rs\n    \x60\x60\x60\x60\x60",
+    "- [ ] #task T\n\t- ~~~sase\n\t  rs\n\t  ~~~",
+  ]) {
+    const h = recipeHarness(doc);
+    const origin = h.plugin.snippetsCapturePickerOrigin();
+    const catalog = h.plugin.snippetsPickerCatalog(origin);
+    assert.equal(catalog.snapshot.profile, "sase");
+    assert.equal(catalog.snapshot.wordMap.has("fe"), false);
+    assert.equal(catalog.snapshot.wordMap.has("bd"), false);
+    for (const pos of [doc.indexOf("sase"), doc.lastIndexOf("\n", origin.selectionFrom - 1) + 1, doc.length]) {
+      assert.equal(h.plugin.snippetsPickerCatalog({ ...origin, selectionFrom: pos, selectionTo: pos }).snapshot.profile,
+        "obsidian");
+    }
+    assert.equal(h.plugin.snippetsPickerCatalog({ ...origin, selectionTo: doc.length }).snapshot.profile, "obsidian");
+    assert.equal(h.tab(), true);
+    assert.equal(h.editor.getValue(), doc.replace("rs", "#research_swarm"));
+  }
+  for (const doc of [
+    "rs\n", "~~~sase\nrs\n~~~", "- [ ] T\n\t~~~sase\n\trs\n\t~~~",
+    "- [ ] #task T\n\t~~~js\n\trs\n\t~~~",
+    "- [ ] #task T\n\t~~~sase extra\n\trs\n\t~~~",
+    "- [ ] #task T\n\t- Note\n\t\t~~~sase\n\t\trs\n\t\t~~~",
+    "- [ ] #task T\n\t~~~sase\n\trs\n", "- [ ] #task T\n\t~~~sase\n\t~~~\n\t~~~sase\n\trs\n\t~~~",
+    "~~~~md\n- [ ] #task T\n\t~~~sase\n\trs\n~~~~",
+  ]) {
+    const h = recipeHarness(doc);
+    assert.equal(h.plugin.snippetsPickerCatalog(h.plugin.snippetsCapturePickerOrigin()).snapshot.profile, "obsidian", doc);
+    assert.equal(h.tab(), false, doc);
+  }
+  const doc = "- [ ] #task T\n\t~~~sase\n\trs\n\t~~~";
+  for (const name of ["Math", "Link", "Table", "Comment", "Frontmatter"]) {
+    const h = recipeHarness(doc, { syntaxTree: () => ({ resolveInner: () => ({ name, parent: { name: "Code" } }) }) });
+    assert.equal(h.tab(), false, name);
+  }
+  assert.equal(recipeHarness(doc.replace("rs", "fe")).tab(), false);
+  assert.equal(recipeHarness(doc.replace("sase", "js").replace("rs", "fe")).tab(), false);
+  assert.equal(recipeHarness(doc, { settings: { directTabDenylist: ["rs"] } }).tab(), false);
+});
+
+test("explicit project precedes the note route, missing projects explain the veto, completion owns Tab", () => {
+  const base = "- [ ] #task T\n\t~~~sase\n\t+demo-app #plan\n\tbd\n\t~~~";
+  const h = recipeHarness(base);
+  const api = {
+    isCompletionOpen: v => v === h.view,
+    effectiveProject: () => assert.fail("leading project wins"),
+  };
+  h.app.plugins.plugins["bob-sase"] = { api };
+  assert.equal(h.tab(), false);
+  api.isCompletionOpen = () => false;
+  h.docDom.setQueryMatch(".bob-sase-completion", {});
+  assert.equal(h.tab(), false);
+  h.docDom.setQueryMatch(".bob-sase-completion", null);
+  assert.equal(h.tab(), true);
+  assert.equal(h.editor.getValue(), base.replace("bd", "the demo-app- bead"));
+  assert.deepEqual(h.editor.getCursor(), { line: 3, ch: "\tthe demo-app-".length });
+  const inferred = recipeHarness(base.replace("+demo-app #plan", "#plan +ignored"));
+  assert.equal(inferred.tab(), false);
+  assert.match(inferred.statusPill.contentEl.textContent, /need a leading \+project/);
+  inferred.app.plugins.plugins["bob-sase"] = { api: {
+    fenceAt(view, pos) {
+      assert.equal(view, inferred.view);
+      assert.equal(pos, view.state.selection.main.head);
+      return { ownerIndex: 0, openIndex: 1, text: "#plan +ignored\nbd" };
+    },
+    effectiveProject(path, line) {
+      assert.equal(path, "notes/test.md");
+      assert.equal(line, 0);
+      return "via-note";
+    },
+  } };
+  assert.equal(inferred.tab(), true);
+  assert.match(inferred.editor.getValue(), /the via-note- bead/);
+  assert.equal(inferred.statusPill.el.getAttribute("data-state"), "active");
+});
+
+test("picker refuses a changed recipe and expands a fresh bound preview with its stops", () => {
+  const h = recipeHarness("- [ ] #task T\n\t~~~sase\n\t+one\n\t\n\t~~~");
+  const origin = h.plugin.snippetsCapturePickerOrigin();
+  const catalog = h.plugin.snippetsPickerCatalog(origin);
+  const pos = h.editor.getValue().indexOf("one");
+  h.view.dispatch({ changes: { from: pos, to: pos + 3, insert: "two" } });
+  const stale = catalog.snapshot.wordMap.get("bd");
+  assert.equal(h.plugin.snippetsInsertEntryAtOrigin(stale, origin, { catalog }).reason, "scope-changed");
+  const fresh = h.plugin.snippetsPickerCatalog(origin);
+  assert.equal(h.plugin.snippetsInsertEntryAtOrigin(fresh.snapshot.wordMap.get("bd"), origin, { catalog: fresh }).ok, true);
+  assert.match(h.editor.getValue(), /the two- bead/);
+  assert.deepEqual(h.editor.getCursor(), { line: 3, ch: 9 });
 });

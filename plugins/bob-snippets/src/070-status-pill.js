@@ -187,10 +187,15 @@ function snippetsCreateStatusPill(plugin, options = {}) {
   snippetsPillSetAttr(liveEl, "aria-atomic", "true");
 
   let currentView = null;
+  let hintTimer = null;
   let lastPaintKey = "idle";
   let lastAnnouncementKey = "";
 
   const triggerClear = () => {
+    if (hintTimer != null) {
+      syncFromView(currentView);
+      return;
+    }
     if (typeof options.onClear === "function") {
       try {
         options.onClear(currentView);
@@ -247,6 +252,27 @@ function snippetsCreateStatusPill(plugin, options = {}) {
 
   function update(view, sessionState, meta = {}) {
     currentView = view || null;
+    if (hintTimer != null) {
+      clearTimeout(hintTimer);
+      hintTimer = null;
+      snippetsPillSetAttr(el, "aria-label", "Active snippet session \u2014 click to exit");
+      snippetsPillSetAttr(el, "title", "Click to exit snippet tabstop session");
+    }
+    if (meta.hint && plugin.settings?.showTabstopHints !== false) {
+      snippetsPillClearChildren(contentEl);
+      snippetsPillSetText(contentEl, meta.hint);
+      snippetsPillSetText(liveEl, meta.hint);
+      snippetsPillSetAttr(el, "aria-label", meta.hint);
+      snippetsPillSetAttr(el, "title", meta.hint);
+      snippetsPillSetAttr(el, "data-state", "hint");
+      snippetsPillToggleClass(el, "is-paused", false);
+      el.style.display = "";
+      lastPaintKey = "hint";
+      lastAnnouncementKey = "";
+      hintTimer = setTimeout(() => syncFromView(view), 3500);
+      hintTimer.unref?.();
+      return;
+    }
     const model = snippetsFormatPillModel(plugin.settings?.showTabstopHints === false ? null : sessionState, meta);
     if (!model.visible) {
       if (lastPaintKey !== "idle") {
@@ -284,6 +310,7 @@ function snippetsCreateStatusPill(plugin, options = {}) {
   }
 
   function destroy() {
+    if (hintTimer != null) clearTimeout(hintTimer);
     if (typeof el.removeEventListener === "function") {
       el.removeEventListener("mousedown", onMousedown);
       el.removeEventListener("click", onClick);

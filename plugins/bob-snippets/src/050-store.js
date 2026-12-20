@@ -190,7 +190,13 @@ function snippetsParseCheckPayload(stdout) {
 }
 
 function snippetsCreateStore(options = {}) {
+  // Share the watcher and reload queue, but never the last good snapshot.
   const store = {
+    sase: {
+      snapshot: snippetsBuildFallbackSnapshot("sase"),
+      lastGood: null,
+      status: { kind: "fallback", reason: "init" },
+    },
     settings: Object.assign({}, snippetsDefaultSettings(), options.settings || {}),
     snapshot: snippetsBuildFallbackSnapshot(),
     lastGood: null,
@@ -211,25 +217,6 @@ function snippetsCreateStore(options = {}) {
     }
   }
 
-  function installSnapshot(snapshot, status) {
-    store.snapshot = snapshot;
-    store.status = status;
-    if (snapshot && snapshot.source === "cli") store.lastGood = snapshot;
-    emit();
-  }
-
-  function installFallback(reason) {
-    installSnapshot(snippetsBuildFallbackSnapshot(), { kind: "fallback", reason });
-  }
-
-  function retainOrFallback(reason) {
-    if (store.lastGood) {
-      installSnapshot(store.lastGood, { kind: "stale", reason });
-      return;
-    }
-    installFallback(reason);
-  }
-
   function currentOptions() {
     return Object.assign({}, store.options, {
       settings: store.settings,
@@ -248,7 +235,25 @@ function snippetsCreateStore(options = {}) {
     });
   }
 
-  async function runReload(generation) {
+  async function runReload(generation, scope, target) {
+    function installSnapshot(snapshot, status) {
+      target.snapshot = snapshot;
+      target.status = status;
+      if (snapshot && snapshot.source === "cli") target.lastGood = snapshot;
+    }
+
+    function installFallback(reason) {
+      installSnapshot(snippetsBuildFallbackSnapshot(scope), { kind: "fallback", reason });
+    }
+
+    function retainOrFallback(reason) {
+      if (target.lastGood) {
+        installSnapshot(target.lastGood, { kind: "stale", reason });
+        return;
+      }
+      installFallback(reason);
+    }
+
     const opts = currentOptions();
     const settings = store.settings;
     const resolved = snippetsResolveExecutable(settings.executablePath, opts);
@@ -284,7 +289,7 @@ function snippetsCreateStore(options = {}) {
       const before = statConfig();
       const check = await snippetsExecFile(
         binary,
-        ["check", "--scope", "obsidian", "--strict", "--json", ...extra],
+        ["check", "--scope", scope, "--strict", "--json", ...extra],
         Object.assign({}, opts, { env }),
       );
       if (generation !== store.generation) return { stale: true };
@@ -299,7 +304,7 @@ function snippetsCreateStore(options = {}) {
       }
       const exported = await snippetsExecFile(
         binary,
-        ["export", "--scope", "obsidian", "--format", "json", "--offsets", "utf16", ...extra],
+        ["export", "--scope", scope, "--format", "json", "--offsets", "utf16", ...extra],
         Object.assign({}, opts, { env }),
       );
       if (generation !== store.generation) return { stale: true };
@@ -323,7 +328,7 @@ function snippetsCreateStore(options = {}) {
         return { done: true };
       }
       try {
-        const snapshot = snippetsParseExportDocument(document);
+        const snapshot = snippetsParseExportDocument(document, scope);
         installSnapshot(snapshot, { kind: "ok", reason: "cli" });
       } catch (error) {
         retainOrFallback("export-failed");
@@ -346,7 +351,11 @@ function snippetsCreateStore(options = {}) {
     const generation = store.generation;
     store.inflight = (async () => {
       try {
-        await runReload(generation);
+        await Promise.all([
+          runReload(generation, "obsidian", store),
+          runReload(generation, "sase", store.sase),
+        ]);
+        if (!store.disposed) emit();
       } finally {
         store.inflight = null;
         if (store.queued && !store.disposed) {
@@ -422,7 +431,8 @@ function snippetsCreateStore(options = {}) {
     if (store.disposed) return;
     const opts = currentOptions();
     const configPath = snippetsResolveConfigPath(store.settings.configPath, opts);
-    if (snippetsPathExists(configPath, opts) && store.status && store.status.kind === "fallback") {
+    if (snippetsPathExists(configPath, opts) &&
+        (store.status.kind === "fallback" || store.sase.status.kind === "fallback")) {
       void reload();
     }
   }

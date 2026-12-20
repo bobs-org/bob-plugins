@@ -13,9 +13,20 @@ const shared = require("./obsidian-record-card-e2e.cjs");
 const scratchLifecycle = require("./e2e-scratch.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
-const PLUGINS = ["bob-snippets", "bob-ledger-tools", "bob-emoji"];
+const PLUGINS = ["bob-snippets", "bob-ledger-tools", "bob-emoji", "bob-sase"];
 const NOTE = "2026/20261219.md";
 const OVERALL_TIMEOUT_MS = 360_000;
+// Synthetic bodies exercise aliases, composition, late binding, multiline
+// indentation and tabstops through the installed Snipstop executable.
+const RECIPES = {
+  n: "%i:", bd: "the #{project}-$1 bead", epic: "the #{project}-$1 epic bead",
+  forw: "{% for chat in wait.chats -%}\n\n- @{{ chat }}\n\n{% endfor %}",
+  q: "%q:", qp: "%q(p=$1)", r: "%q:$1", repic: "Review #[epic] first.",
+  repr: "Report #research $1", rs: "#research_swarm:: $1",
+  rsa: "#research_swarm(image=true):: $1", s: "#{project}",
+  saf: "Check the failed agent $1", sas: "Is $1 stalled? $2",
+  w: "%w", wb: "%wait(bead=#{project}-$1)", work: "Work on $1 #plan $2",
+};
 const CONFIG = [
   "version: 1",
   "settings:",
@@ -35,6 +46,10 @@ const CONFIG = [
   '  signoff: "Best wishes"',
   "  nest: '${1:first} / ${2:second}'",
   '  smile: "snippet must not replace an emoji query"',
+  "scopes:",
+  "  sase:",
+  ...Object.entries(RECIPES).map(([trigger, body]) =>
+    "    " + JSON.stringify(trigger) + ": { body: " + JSON.stringify(body) + ", direct_tab: true }"),
   "",
 ].join("\n");
 function findSnipstop() {
@@ -92,6 +107,8 @@ function copyPlugin(id, vault, snipstop) {
   for (const file of ["manifest.json", "main.js", "styles.css"]) {
     fs.copyFileSync(path.join(source, file), path.join(target, file));
   }
+  // Exercise the real fence API without starting a language server.
+  if (id === "bob-sase") writeJson(path.join(target, "data.json"), { enabled: false });
   if (id === "bob-snippets") {
     writeJson(path.join(target, "data.json"), {
       executablePath: snipstop,
@@ -135,20 +152,21 @@ function findExecutable(override) {
   for (const candidate of candidates) {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
-      const probe = spawnSync(candidate, ["--help"], { encoding: "utf8", timeout: 20_000 });
-      if (!/unable to find Obsidian/i.test(String(probe.stdout || "") + String(probe.stderr || ""))) return candidate;
+      // Even --help can launch Electron on the default profile. Only start
+      // the app below with the isolated user-data directory and scratch vault.
+      return candidate;
     } catch (_) { /* Try the next Electron candidate. */ }
   }
   throw new Error("Obsidian Electron is unavailable; pass -e/--executable (the PATH obsidian command is only a CLI shim).");
 }
 
-function validateCatalog(config) {
+function validateCatalog(config, scope = "obsidian") {
   const executable = findSnipstop();
-  const check = spawnSync(executable, ["check", "--scope", "obsidian", "--strict", "--json", "--config", config], {
+  const check = spawnSync(executable, ["check", "--scope", scope, "--strict", "--json", "--config", config], {
     encoding: "utf8", timeout: 20_000,
   });
   if (check.status !== 0) throw new Error("snipstop fixture failed strict validation: " + (check.stderr || check.stdout));
-  const exported = spawnSync(executable, ["export", "--scope", "obsidian", "--format", "json", "--offsets", "utf16", "--config", config], {
+  const exported = spawnSync(executable, ["export", "--scope", scope, "--format", "json", "--offsets", "utf16", "--config", config], {
     encoding: "utf8", timeout: 20_000,
   });
   if (exported.status !== 0) throw new Error("snipstop fixture export failed: " + (exported.stderr || exported.stdout));
@@ -156,6 +174,10 @@ function validateCatalog(config) {
   const triggers = new Set(payload.entries.map((entry) => entry.trigger));
   for (const trigger of ["fe", "Fe", "cb", "nest", "left0", "--"]) assert.ok(triggers.has(trigger), `missing exported trigger ${trigger}`);
   assert.ok(new Set(payload.entries.map((entry) => entry.canonical)).size > 5, "fixture needs a second page of rows");
+  assert.equal(payload.profile, scope);
+  for (const trigger of Object.keys(RECIPES)) {
+    assert.equal(triggers.has(trigger), scope === "sase", scope + " export for " + trigger);
+  }
   return payload;
 }
 
@@ -264,6 +286,46 @@ async function closePicker(client, key, modifiers = 0) {
   await shared.waitFor(client, `Boolean(document.querySelector(".bob-snippets-picker-modal"))`, (value) => value === false, `Picker closes on ${modifiers ? "Ctrl+" : ""}${key}`, 5_000);
 }
 
+async function exerciseRecipes(client, vim, assertCase) {
+  const prefix = "- [ ] #task Fixture\n\t\x60\x60\x60sase\n\t+demo-app\n\t";
+  const suffix = "\n\t\x60\x60\x60";
+  async function position(text, line, ch) {
+    await setEditor(client, text);
+    await enterInsert(client, vim);
+    await client.evaluate("app.workspace.activeLeaf.view.editor.setCursor(" + JSON.stringify({ line, ch }) + "); true");
+  }
+  for (const [trigger, raw] of Object.entries(RECIPES)) {
+    const body = raw.replace("#[epic]", RECIPES.epic).replace("#{project}", "demo-app");
+    const rendered = body.replace(/\$\d/g, "").replaceAll("\n", "\n\t");
+    await position(prefix + trigger + suffix, 3, trigger.length + 1);
+    await press(client, "Tab");
+    const snap = await editorSnapshot(client);
+    assertCase(trigger + " expands in a task recipe", snap.text === prefix + rendered + suffix, snap);
+    if (body.includes("$1")) {
+      assertCase(trigger + " selects field 1", snap.selection?.head.line === 3 &&
+        snap.selection.head.ch === 1 + body.indexOf("$1"), snap);
+    }
+    for (const kind of ["prose", "js"]) {
+      const text = kind === "prose" ? trigger : prefix.replace("sase", "js") + trigger + suffix;
+      await position(text, kind === "prose" ? 0 : 3, trigger.length + (kind === "prose" ? 0 : 1));
+      await press(client, "Tab");
+      const after = await editorSnapshot(client);
+      // Native Tab may indent the line.
+      assertCase(trigger + " inert in " + kind, after.text.replace(/[ \t]/g, "") === text.replace(/[ \t]/g, "") &&
+        !after.session, after);
+    }
+  }
+  await position(prefix + suffix, 3, 1);
+  await openPicker(client);
+  await typeText(client, "wb");
+  const picker = await pickerSnapshot(client);
+  assertCase("recipe picker finds wb", picker.first === "wb", picker);
+  await press(client, "Enter");
+  await waitText(client, prefix + "%wait(bead=demo-app-)" + suffix, "recipe picker binds project");
+  const snap = await editorSnapshot(client);
+  assertCase("recipe picker places field after the hyphen", snap.selection?.head.ch === "\t%wait(bead=demo-app-".length, snap);
+}
+
 async function runMode(client, report, viewMode, vim) {
   const modeName = `${viewMode}/vim-${vim ? "on" : "off"}`;
   const assertCase = (name, condition, detail) => {
@@ -275,6 +337,8 @@ async function runMode(client, report, viewMode, vim) {
   const opened = await shared.openNote(client, NOTE, viewMode);
   assert.equal(opened.ok, true, `could not open fixture note in ${viewMode}`);
   await shared.sleep(350);
+
+  await exerciseRecipes(client, vim, assertCase);
 
   // Direct trigger and capitalized alias.
   for (const [trigger, expected] of [["fe", "for example"], ["Fe", "For example"]]) {
@@ -508,6 +572,7 @@ async function run(args) {
   const reportPath = path.resolve(args.report || path.join(scratch.dir, "report.json"));
   const report = { startedAt: new Date().toISOString(), executable, vault: fixture.vault, assertions: [], exceptions: [] };
   const catalog = validateCatalog(fixture.config);
+  validateCatalog(fixture.config, "sase");
   report.catalogEntries = catalog.entries.length;
   const port = await shared.freePort();
   let child = null;
@@ -545,7 +610,7 @@ async function run(args) {
     await client.call("Runtime.enable");
     await shared.trustCommunityPlugins(client);
     await shared.waitFor(client,
-      `(() => { const p=app.plugins.plugins["bob-snippets"]; return p?.store?.status?.kind === "ok" && PLUGINS_OK(); function PLUGINS_OK(){return Boolean(app.plugins.plugins["bob-ledger-tools"] && app.plugins.plugins["bob-emoji"])} })()`,
+      `(() => { const p=app.plugins.plugins["bob-snippets"]; return p?.store?.status?.kind === "ok" && p.store.sase?.status?.kind === "ok" && app.plugins.plugins["bob-sase"]?.api && PLUGINS_OK(); function PLUGINS_OK(){return Boolean(app.plugins.plugins["bob-ledger-tools"] && app.plugins.plugins["bob-emoji"])} })()`,
       Boolean, "bob-snippets and coexistence plugins", 45_000);
     const loaded = await client.evaluate(`({
       snippets: app.plugins.plugins["bob-snippets"]?.store?.status?.kind || null,
@@ -580,11 +645,12 @@ async function run(args) {
 }
 
 function selfTest(config) {
-  assert.deepEqual(PLUGINS, ["bob-snippets", "bob-ledger-tools", "bob-emoji"]);
+  assert.deepEqual(PLUGINS, ["bob-snippets", "bob-ledger-tools", "bob-emoji", "bob-sase"]);
   assert.match(CONFIG, /\$\{1:text\}/);
   assert.match(CONFIG, /\$\{2:body\}/);
   assert.throws(() => parseArgs(["--report"]), /requires a value/);
   assert.throws(() => parseArgs(["--unknown"]), /Unknown argument/);
+  validateCatalog(config, "sase");
   const exported = validateCatalog(config);
   return exported;
 }

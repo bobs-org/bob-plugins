@@ -196,6 +196,14 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     });
   }
 
+  snippetsPickerCatalog(origin) {
+    const sase = snippetsSaseCatalogAt(this.store, this.app, origin.view?.editor?.cm,
+      origin.filePath, origin.selectionFrom, origin.selectionTo);
+    if (sase) return sase;
+    const { snapshot, status } = this.store || this;
+    return { snapshot, status };
+  }
+
   snippetsInsertEntryAtOrigin(entry, origin, options = {}) {
     if (!entry) return { ok: false, reason: "no-entry", message: "No snippet selected." };
     if (!origin) return { ok: false, reason: "no-origin", message: "The note changed while the picker was open." };
@@ -219,9 +227,15 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     if (!check.ok) {
       return { ok: false, reason: check.reason, message: "The note changed while the picker was open." };
     }
-    const displayEntry = options.displayEntry || entry;
+    // A same-length edit can remove a fence or change its leading project
+    // without changing the selected bytes. Never insert a stale preview.
+    const { snapshot, project } = this.snippetsPickerCatalog(origin);
+    if (options.catalog && (snapshot.profile !== options.catalog.snapshot.profile ||
+        project !== options.catalog.project)) {
+      return { ok: false, reason: "scope-changed", message: "The snippet scope or project changed. Reopen the picker." };
+    }
     const lineInfo = snippetsPickerLineIndentFor(docText, origin.selectionFrom);
-    const gate = snippetsPickerInsertPositionAllowed(displayEntry, {
+    const gate = snippetsPickerInsertPositionAllowed(entry, {
       lineText: lineInfo.lineText,
       isFrontmatter: Boolean(options.isFrontmatter),
     });
@@ -231,10 +245,9 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
     const cmView = editor && editor.cm ? editor.cm : null;
     if (cmView && this.cm6Extension && typeof this.cm6Extension.dispatchExpand === "function") {
       try {
-        const snapshot = this.store ? this.store.snapshot : this.snapshot;
         const rangeStart = origin.selectionFrom;
         const rangeEnd = origin.selectionTo;
-        this.cm6Extension.dispatchExpand(cmView, displayEntry, rangeStart, rangeEnd, lineInfo.lineText, snapshot, displayEntry.trigger);
+        this.cm6Extension.dispatchExpand(cmView, entry, rangeStart, rangeEnd, lineInfo.lineText, snapshot, entry.trigger);
         if (typeof cmView.focus === "function") cmView.focus();
         else if (typeof view.editor.focus === "function") view.editor.focus();
         return { ok: true, via: "cm6" };
@@ -243,7 +256,7 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       }
     }
     try {
-      const planned = snippetsPickerPlanInsert(displayEntry, origin, docText);
+      const planned = snippetsPickerPlanInsert(entry, origin, docText);
       if (editor && typeof editor.setValue === "function") {
         editor.setValue(planned.text);
       } else if (editor && typeof editor.replaceRange === "function" && typeof editor.offsetToPos === "function") {
@@ -282,19 +295,15 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
       }
       return null;
     }
-    const snapshot = this.store ? this.store.snapshot : this.snapshot;
-    const status = this.store ? this.store.status : this.status;
+    const catalog = this.snippetsPickerCatalog(origin);
+    const { snapshot, status } = catalog;
     const modal = new SnippetsPickerModal(this.app, this, {
       snapshot,
       status,
       settings: this.settings,
       origin,
       openConfig: () => this.openSnippetsConfig(),
-      onInsert: (entry, meta) => this.snippetsInsertEntryAtOrigin(
-        meta && meta.capitalized && meta.display && meta.display.entry ? meta.display.entry : entry,
-        origin,
-        { displayEntry: meta && meta.display && meta.display.entry ? meta.display.entry : entry },
-      ),
+      onInsert: entry => this.snippetsInsertEntryAtOrigin(entry, origin, { catalog }),
     });
     try {
       modal.open();
@@ -433,6 +442,7 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
 
     this.cm6Extension = snippetsCreateCm6Extension({
       app: () => this.app,
+      getStore: () => this.store,
       getSnapshot: () => (this.store ? this.store.snapshot : snippetsBuildFallbackSnapshot()),
       getSettings: () => this.settings || snippetsDefaultSettings(),
       onSessionStateChange: (view, sessionState, meta) => {

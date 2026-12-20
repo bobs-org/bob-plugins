@@ -16,6 +16,8 @@ module.exports.helpers = {
   SNIPPETS_DIRECT_TAB_MODE_LABELS,
   snippetsDefaultSettings,
   snippetsParseExportDocument,
+  snippetsSaseCatalogAt,
+  snippetsProjectSnapshot,
   snippetsBuildSnapshot,
   snippetsBuildFallbackSnapshot,
   snippetsBuildEmptySnapshot,

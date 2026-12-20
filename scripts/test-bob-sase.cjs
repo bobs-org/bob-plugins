@@ -6,11 +6,11 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
-const { EditorState } = require("@codemirror/state");
+const { EditorState, StateField } = require("@codemirror/state");
 const Plugin = require("../plugins/bob-sase/main.js");
 const {
   resolveSase, saseRuntime, saseFences, saseOffset, sasePosition, saseUri, saseProject,
-  SaseFrames, SaseClient, SaseDocuments,
+  SaseFrames, SaseClient, SaseDocuments, saseDecodeTokens, saseDiagnosticSpans,
 } = Plugin.helpers;
 
 const fake = path.join(__dirname, "fake-sase.cjs");
@@ -103,8 +103,8 @@ test("fake server negotiates, publishes, cancels superseded and timed-out reques
   await until(() => events.length);
   assert.equal(events[0][0], "textDocument/publishDiagnostics");
   assert.deepEqual(client.triggerCharacters, ["#", "%"]);
-  assert.deepEqual(client.legend.tokenTypes, ["macro"]);
-  assert.deepEqual(client.projectTagPalette, ["violet"]);
+  assert.deepEqual(client.legend.tokenTypes.slice(0, 3), ["function", "macro", "saseProjectTag"]);
+  assert.equal(client.projectTagPalette.length, 18);
   const obsolete = assert.rejects(client.request("test/hang", {}, { key: "hover" }), /superseded/);
   assert.deepEqual(await client.request("test/echo", ["🙂"], { key: "hover" }), ["🙂"]);
   await obsolete;
@@ -190,6 +190,7 @@ test("retry replays the latest payload and repeated crashes give up once", async
 });
 
 async function loadPlugin(t, { mobile = false, missing = false } = {}) {
+  const editorInfoField = StateField.define({ create: () => ({ file: { path: note } }), update: v => v });
   const loads = [];
   const events = {};
   const views = [];
@@ -197,7 +198,8 @@ async function loadPlugin(t, { mobile = false, missing = false } = {}) {
   const compiled = fs.readFileSync(require.resolve("../plugins/bob-sase/main.js"), "utf8");
   const pluginModule = { exports: {} };
   const load = name => {
-    if (name === "obsidian") return { Platform: { isMobile: mobile } };
+    if (name === "obsidian") return { Platform: { isMobile: mobile }, editorInfoField };
+    if (name.startsWith("@codemirror/")) return require(name);
     loads.push(name);
     if (missing) throw Error("Unavailable");
     return require(name);
@@ -209,6 +211,8 @@ async function loadPlugin(t, { mobile = false, missing = false } = {}) {
       workspace: { on, onLayoutReady(fn) { fn(); }, getLeavesOfType() { return views.map(view => ({ view })); } },
       vault: { on, adapter: { getBasePath: () => __dirname } },
     },
+    registerEditorExtension(extension) { this.extension = [editorInfoField, extension]; },
+    addCommand(command) { this.command = command; },
     registerEvent() {}, addSettingTab() {}, saveData() {},
     async loadData() { return { sasePath: fake }; },
   });
@@ -294,7 +298,7 @@ test("real sase lsp initializes and returns semantic tokens for a synthetic task
   if (process.env.BOB_SASE_INTEGRATION !== "1") return t.skip("Set BOB_SASE_INTEGRATION=1 to exercise sase lsp");
   const runtime = saseRuntime({ enabled: true }, __dirname);
   if (!runtime) return t.skip("sase executable not found on this host");
-  const client = new SaseClient(runtime);
+  const client = new SaseClient(runtime, { onAnalysis() {} });
   t.after(() => client.shutdown());
   const realUri = saseUri(note, 1, "demo");
   client.sync(realUri, "#plan");
@@ -302,8 +306,156 @@ test("real sase lsp initializes and returns semantic tokens for a synthetic task
   assert.ok(client.ready, "sase lsp did not initialize");
   assert.ok(client.triggerCharacters.includes("#"));
   assert.ok(client.legend.tokenTypes.length);
-  assert.ok(client.projectTagPalette);
-  const tokens = await client.request("textDocument/semanticTokens/full", { textDocument: { uri: realUri } });
-  assert.ok(tokens.data.length >= 5);
+  assert.equal(client.projectTagPalette.length, 18);
+  const document = client.documents.get(realUri);
+  await until(() => document.tokens && document.diagnostics, 10000);
+  assert.ok(document.tokens.some(token => token.style === "macro" && token.from === 1 && token.to === 5));
 });
 
+function marks(state, plugin) {
+  const result = [];
+  const { decorations } = state.field(plugin.editor.highlights);
+  decorations.between(0, state.doc.length, (from, to, mark) => {
+    result.push({ from, to, text: state.sliceDoc(from, to), ...mark.spec });
+  });
+  return result.sort((a, b) => a.from - b.from);
+}
+
+test("relative tokens use the negotiated legend, modifier bits and all 18 server accents", () => {
+  const tokenTypes = ["macro", "operator", "saseProjectTag", "function", "namespace",
+    "string", "number", "parameter", "keyword", "type", "future", "jinjaVariable", "jinjaDelimiter"];
+  const tokenModifiers = ["documentation", "disabled", "unknown", "sigil", "deprecated",
+    ...Array.from({ length: 18 }, (_, i) => "accent" + (17 - i)), "alternation", "separator"];
+  const legend = { tokenTypes, tokenModifiers };
+  const colors = Array.from({ length: 18 }, (_, i) => "#abcdef".slice(0, 5) + String(i).padStart(2, "0"));
+  const data = colors.flatMap((_, i) => [i ? 1 : 0, 2, 4, 2, 1 << (22 - i)]);
+  const accents = saseDecodeTokens(data, legend, colors);
+  assert.deepEqual(accents.map(token => token.accent), colors);
+  assert.deepEqual(accents.map(token => [token.line, token.from, token.to]), colors.map((_, i) => [i, 2, 6]));
+  const decoded = saseDecodeTokens(tokenTypes.flatMap((_, type) =>
+    [0, 1, 1, type, type === 1 ? (1 << 23) | (1 << 24) : 0]), legend);
+  assert.deepEqual(decoded.map(token => token.style), [
+    "directive", "operator bob-sase-alternation bob-sase-separator", "project", "macro",
+    "artifact", "string", "number", "parameter", "keyword", "type", "variable", "delimiter",
+  ]);
+  assert.equal(decoded.at(-1).from, 13, "unknown tokens still advance the delta cursor");
+  assert.equal(saseDecodeTokens([0], legend), null);
+  assert.equal(saseDecodeTokens([0, -1, 1, 1, 0], legend), null);
+  assert.equal(saseDecodeTokens([0, 0, 1, 2, 32], legend, colors.map(() => "red;display:none"))[0].accent, undefined);
+});
+
+test("diagnostics split multiline ranges, preserve UTF-16 points and reject out-of-bounds rows", () => {
+  const text = recipe("a🙂\n\t  #plan\n\tb");
+  const [fence] = saseFences(text);
+  const issue = (a, b, c, d, severity = 1) => ({
+    severity, range: { start: { line: a, character: b }, end: { line: c, character: d } },
+  });
+  const spans = saseDiagnosticSpans(fence, [
+    issue(0, 1, 2, 1), issue(0, 3, 0, 3, 2), issue(0, 0, 3, 1), issue(0, 0, 0, 1, 3),
+    issue(0, 0, 1, 100), issue(2, 1, 0, 0), null,
+  ]);
+  assert.deepEqual(spans.map(span => text.slice(span.from, span.to)), ["🙂", "  #plan", "b", "🙂"]);
+});
+
+test("mobile, unavailable host and startup marks are lexical and confined to eligible payloads", async t => {
+  const text = [
+    "#plan +outside", "~~~sase", "#other", "~~~", recipe("+demo #plan %m:x {{ bob.bead_id }}"),
+    "- [ ] #task B", "\t- note", "\t\t~~~sase", "\t\t#nested", "\t\t~~~",
+  ].join("\n");
+  for (const options of [{ mobile: true }, { missing: true }, {}]) {
+    const { instance } = await loadPlugin(t, options);
+    const state = EditorState.create({ doc: text, extensions: instance.extension });
+    assert.deepEqual(marks(state, instance).map(m => m.text), ["+demo", "#plan", "%m", "{{", "bob.bead_id", "}}"]);
+    const moved = state.update({ selection: { anchor: 2 } }).state;
+    assert.equal(moved.field(instance.editor.highlights), state.field(instance.editor.highlights));
+    assert.equal(instance.command.editorCheckCallback(true, { cm: { state: moved } }), false);
+  }
+});
+
+test("semantic marks map through edits until replaced, reset on fence removal and never cover indentation", async t => {
+  const { instance } = await loadPlugin(t);
+  const text = recipe("+demo #plan %m:1\n\t🙂 {{ bob }} #bad #warn");
+  const [fence] = saseFences(text);
+  instance.cancelScans(); // This fixture drives the document lifecycle directly.
+  const docs = instance.documents = new SaseDocuments(fixture(), { onAnalysis() {}, previewDelay: 30000 });
+  docs.update(note, [fence]);
+  const document = docs.client.documents.get(uri);
+  await until(() => document.tokens && document.diagnostics);
+  document.tokens.push({ line: 10, from: 0, to: 1, style: "macro" }, { line: 0, from: 0, to: 999, style: "keyword" });
+  const state = EditorState.create({ doc: text, extensions: instance.extension });
+  const initial = marks(state, instance);
+  assert.deepEqual(initial.filter(m => m.semantic).map(m => m.text), ["+", "demo", "plan", "m", "bad", "warn"]);
+  assert.deepEqual(initial.filter(m => m.diagnostic).map(m => m.text), ["#bad", "#warn"]);
+  assert.equal(initial[0].attributes.style, "--bob-sase-accent: #B9589C");
+  assert.ok(initial.some(m => m.text === "bob" && m.class.includes("variable")));
+  const offset = text.indexOf("plan") + 2;
+  const next = state.update({ changes: { from: offset, insert: "\n\t" } }).state;
+  assert.deepEqual(marks(next, instance).filter(m => m.semantic).map(m => m.text),
+    ["+", "demo", "pl", "an", "m", "bad", "warn"]);
+  assert.equal(marks(next, instance).some(m => m.diagnostic), false);
+  docs.update(note, instance.fences(next.doc));
+  await until(() => document.version === 2 && document.tokens && document.diagnostics);
+  docs.client.publish({ uri, version: 1, diagnostics: [] });
+  assert.equal(document.diagnostics.length, 2);
+  const fresh = next.update({ effects: instance.editor.refresh.of(null) }).state;
+  assert.deepEqual(marks(fresh, instance).filter(m => m.semantic).map(m => m.text),
+    ["+", "demo", "pl", "m", "bad", "warn"]);
+  const removed = fresh.update({ changes: { from: 0, to: text.indexOf("~~~sase"), insert: "" } }).state;
+  assert.deepEqual(marks(removed, instance), []);
+});
+
+test("hover uses virtual coordinates, shows diagnostics without docs and rejects replies after an edit", async t => {
+  const { instance } = await loadPlugin(t);
+  const text = recipe("🙂 #plan #bad");
+  instance.cancelScans(); // This fixture drives the document lifecycle directly.
+  const docs = instance.documents = new SaseDocuments(fixture(), { onAnalysis() {}, previewDelay: 30000 });
+  docs.update(note, saseFences(text));
+  const document = docs.client.documents.get(uri);
+  await until(() => document.tokens && document.diagnostics);
+  const state = EditorState.create({ doc: text, extensions: instance.extension });
+  const cm = { state };
+  const hover = instance.constructor.helpers.saseHover;
+  const card = await hover(instance, cm, text.indexOf("plan"));
+  assert.equal(text.slice(card.pos, card.end), "#plan");
+  const { show, refresh, card: field } = instance.editor;
+  const shown = state.update({ effects: show.of(card) }).state;
+  assert.equal(shown.update({ effects: refresh.of(null) }).state.field(field), card);
+  assert.equal(shown.update({ selection: { anchor: 1 } }).state.field(field), null);
+  assert.equal((await messages(docs.client)).at(-1).params.position.character, 4);
+  assert.ok(await hover(instance, cm, text.indexOf("bad")));
+  assert.equal(await hover(instance, cm, 0), null);
+  const pending = hover(instance, cm, text.indexOf("plan"));
+  cm.state = state.update({ changes: { from: 0, insert: "\n" } }).state;
+  assert.equal(await pending, null);
+  docs.update(note, []);
+  assert.equal(shown.update({ effects: refresh.of(null) }).state.field(field), null);
+});
+
+test("late token replies cannot replace a newer version or a reopened document at the same URI", async () => {
+  const replies = [];
+  const client = new SaseClient(null, { onAnalysis() {} });
+  client.ready = true;
+  client.legend = { tokenTypes: ["function"] };
+  client.rpc = {
+    notify() {}, cancel() {},
+    request: () => new Promise(resolve => replies.push(length => resolve({ data: [0, 1, length, 0, 0] }))),
+  };
+  client.sync(uri, "#one");
+  client.sync(uri, "#two2");
+  replies[1](4);
+  replies[0](3);
+  await Promise.resolve();
+  assert.equal(client.documents.get(uri).tokens[0].to, 5);
+  client.close(uri);
+  client.sync(uri, "#stale");
+  const old = client.documents.get(uri);
+  client.close(uri);
+  client.sync(uri, "#new");
+  replies[2](5);
+  await Promise.resolve();
+  assert.equal(old.tokens, undefined);
+  assert.equal(client.documents.get(uri).tokens, undefined);
+  replies[3](3);
+  await Promise.resolve();
+  assert.equal(client.documents.get(uri).tokens[0].to, 4);
+});

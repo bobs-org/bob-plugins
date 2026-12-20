@@ -21,7 +21,9 @@ Bob SASE connects task-owned SASE blocks to the local language server in Obsidia
 <!-- BEGIN GENERATED: commands -->
 ## Registered commands
 
-This plugin registers no command palette commands.
+| Command | Command ID | Default hotkey |
+| --- | --- | --- |
+| Show documentation at cursor | `show-hover` | — |
 <!-- END GENERATED: commands -->
 
 ## Write a task recipe
@@ -42,6 +44,26 @@ fences, and a bullet before the opener. A task can own one block. A second
 block, ambiguous indentation, or a missing closer prevents projection for
 that task. Fences under a note or requirement stay ordinary Markdown.
 Opening a recipe never launches an agent.
+
+## Highlighting and help
+
+In Source mode and Live Preview, Bob SASE highlights the recipe between
+the fence markers. While the server starts, on mobile, or with the server
+disabled or unavailable, local highlighting covers `+project`, `#macro`,
+`%directive`, and Jinja expressions such as `{{ bob.bead_id }}`.
+
+With a connection, you also see typed arguments, artifact references,
+alternations, and project colors from the server's 18-color palette.
+Your current highlights follow edits while the server processes changes.
+Jinja delimiters and variables keep their local colors where the server
+supplies no tokens.
+
+A red wavy underline signals an error. An orange one marks a warning.
+Hover for 400 ms to read the message and any documentation or signature
+the server supplies. With the keyboard, place the cursor on a token and
+run **Bob SASE: Show documentation at cursor**. You can assign this
+command a hotkey in Obsidian. Move the cursor or press Escape or
+`Ctrl+[` to dismiss the card.
 
 ## Desktop connection
 

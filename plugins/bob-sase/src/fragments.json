@@ -2,8 +2,11 @@
   "010-runtime.js",
   "020-task-fences-twin.js",
   "030-projection.js",
+  "035-tokens.js",
   "040-rpc.js",
   "050-client.js",
   "060-documents.js",
+  "065-highlights.js",
+  "066-hover.js",
   "070-plugin.js"
 ]

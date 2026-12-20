@@ -13,15 +13,53 @@ if (args[0] === "bob" && args[1] === "preview") {
 }
 if (args[0] !== "lsp") process.exit(2);
 const messages = [];
+const documents = new Map();
+const tokenTypes = ["function", "macro", "saseProjectTag", "string", "operator", "parameter", "namespace", "number", "keyword"];
+const tokenModifiers = ["sigil", ...Array.from({ length: 18 }, (_, i) => "accent" + i), "alternation", "separator"];
+const palette = [
+  "#C5547D", "#CA545A", "#C75A31", "#B46817", "#A17204", "#8B7B02",
+  "#6F8312", "#3F8B2C", "#1B8B5D", "#108A79", "#1E878C", "#1485A1",
+  "#0982BE", "#4379D3", "#6E70D4", "#8E67CA", "#A65EB7", "#B9589C",
+];
 const capabilities = {
   completionProvider: { triggerCharacters: ["#", "%"] },
-  semanticTokensProvider: { legend: { tokenTypes: ["macro"], tokenModifiers: [] } },
-  experimental: { sase: { projectTagPalette: ["violet"] } },
+  semanticTokensProvider: { legend: { tokenTypes, tokenModifiers } },
+  experimental: { sase: { projectTagPalette: palette } },
 };
 function frame(message) {
   const body = JSON.stringify({ jsonrpc: "2.0", ...message });
   return Buffer.from("Content-Length: " + Buffer.byteLength(body) + "\r\n\r\n" + body);
 }
+function analyze(text) {
+  const diagnostics = [];
+  const data = [];
+  let row = 0;
+  let column = 0;
+  const types = { "#": 0, "%": 1, "+": 2, "@": 6 };
+  for (const [line, source] of text.split("\n").entries()) {
+    for (const token of source.matchAll(/[+#%@]\w+/g)) {
+      const sigil = token[0][0];
+      const start = token.index;
+      const end = start + token[0].length;
+      const emit = (from, length, bits) => {
+        data.push(line - row, line === row ? from - column : from, length, types[sigil], bits);
+        row = line;
+        column = from;
+      };
+      const accent = sigil === "+" ? 1 << tokenModifiers.indexOf("accent17") : 0;
+      if (accent) emit(start, 1, accent | 1);
+      emit(start + 1, end - start - 1, accent);
+      if (token[0] === "#bad" || token[0] === "#warn") {
+        diagnostics.push({
+          severity: token[0] === "#bad" ? 1 : 2, message: "Check " + token[0],
+          range: { start: { line, character: start }, end: { line, character: end } },
+        });
+      }
+    }
+  }
+  return { diagnostics, data };
+}
+
 function dispatch(message) {
   const { id, method, params } = message;
   if (method === "test/messages") {
@@ -32,9 +70,26 @@ function dispatch(message) {
   if (method === "initialize") {
     if (args.includes("--crash")) process.exit(1);
     process.stdout.write(frame({ id, result: { capabilities } }));
-  } else if (method === "textDocument/didOpen") {
-    const { uri } = params.textDocument;
-    process.stdout.write(frame({ method: "textDocument/publishDiagnostics", params: { uri, diagnostics: [] } }));
+  } else if (method === "textDocument/didOpen" || method === "textDocument/didChange") {
+    const { uri, version } = params.textDocument;
+    const text = params.textDocument.text ?? params.contentChanges[0].text;
+    documents.set(uri, text);
+    const { diagnostics } = analyze(text);
+    process.stdout.write(frame({ method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics } }));
+  } else if (method === "textDocument/didClose") {
+    documents.delete(params.textDocument.uri);
+  } else if (method === "textDocument/semanticTokens/full") {
+    const { data } = analyze(documents.get(params.textDocument.uri));
+    process.stdout.write(frame({ id, result: { data } }));
+  } else if (method === "textDocument/hover") {
+    const { line, character } = params.position;
+    const source = documents.get(params.textDocument.uri).split("\n")[line];
+    const match = [...source.matchAll(/#plan/g)].find(m => m.index <= character && character < m.index + 5);
+    const result = match ? {
+      range: { start: { line, character: match.index }, end: { line, character: match.index + 5 } },
+      contents: { kind: "markdown", value: "**#plan** \u0060(scope)\u0060\n\nCreate a plan." },
+    } : null;
+    process.stdout.write(frame({ id, result }));
   } else if (method === "test/echo") {
     process.stdout.write(frame({ id, result: params }));
   } else if (method === "test/crash") {

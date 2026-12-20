@@ -39,6 +39,25 @@ class BobSasePlugin extends Plugin {
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
       isCompletionOpen: view => this.completionView != null && this.completionView === view,
     });
+    this.editor = saseEditorExtensions(this);
+    this.registerEditorExtension(this.editor.extension);
+    this.addCommand({
+      id: "show-hover",
+      name: "Show documentation at cursor",
+      editorCheckCallback: (checking, editor) => {
+        const view = editor.cm;
+        const pos = view?.state.selection.main.head;
+        if (!view || !saseDocument(this, saseEditorPath(view.state), this.fenceAt(view, pos))) return false;
+        if (!checking) {
+          saseHover(this, view, pos).then(card => {
+            if (card && view.state.selection.main.head === pos) {
+              view.dispatch({ effects: this.editor.show.of(card) });
+            }
+          });
+        }
+        return true;
+      },
+    });
     this.addSettingTab(new BobSaseSettings(this.app, this));
     const { workspace, vault } = this.app;
     workspace.onLayoutReady(() => this.refresh());
@@ -59,6 +78,7 @@ class BobSasePlugin extends Plugin {
     this.cancelScans();
     this.documents?.shutdown();
     this.documents = undefined;
+    this.schedulePaint(true);
     this.refresh();
     await this.saveData(this.settings);
   }
@@ -126,13 +146,30 @@ class BobSasePlugin extends Plugin {
     if (fences.length && this.documents === undefined) {
       const runtime = saseRuntime(this.settings, this.app.vault.adapter.getBasePath?.());
       this.documents = runtime ? new SaseDocuments(runtime, {
+        onAnalysis: () => this.schedulePaint(),
         giveUp: () => new Notice("Bob SASE stopped after repeated language server failures. Toggle it in settings to retry."),
       }) : null;
     }
     this.documents?.update(path, fences, refresh);
   }
 
+  // Coalesce replies for all the blocks in a note. Repaint split panes
+  // together without touching their selection or scheduling another sync.
+  schedulePaint(reset = false) {
+    if (this.unloaded || this.paintTimer) return;
+    this.paintTimer = setTimeout(() => {
+      this.paintTimer = null;
+      for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
+        const cm = view?.editor?.cm;
+        if (!cm?.dispatch || cm.destroyed || (!reset && !this.documents?.notes.has(view.file?.path))) continue;
+        cm.dispatch({ effects: this.editor.refresh.of(null) });
+      }
+    }, 0);
+  }
+
   cancelScans() {
+    clearTimeout(this.paintTimer);
+    this.paintTimer = null;
     clearTimeout(this.layoutTimer);
     for (const job of this.pending.values()) clearTimeout(job.timer);
     this.pending.clear();
@@ -148,5 +185,6 @@ class BobSasePlugin extends Plugin {
 module.exports = BobSasePlugin;
 module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
+  saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

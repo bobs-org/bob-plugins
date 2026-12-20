@@ -1,3 +1,78 @@
 .bob-sase-settings input[type="text"] {
   font-family: var(--font-monospace);
 }
+
+/* Keep the server's project hex values intact in both Obsidian themes. */
+.cm-content .bob-sase-token {
+  color: var(--bob-sase-ink, var(--code-normal));
+}
+.bob-sase-macro {
+  --bob-sase-ink: var(--code-function, var(--color-purple));
+  font-weight: 600;
+}
+.bob-sase-directive, .bob-sase-keyword, .bob-sase-delimiter {
+  --bob-sase-ink: var(--code-keyword, var(--color-pink));
+}
+.bob-sase-project {
+  --bob-sase-ink: var(--bob-sase-accent, var(--text-accent));
+  font-weight: 600;
+}
+.bob-sase-variable, .bob-sase-parameter {
+  --bob-sase-ink: var(--code-property, var(--color-cyan));
+}
+.bob-sase-number {
+  --bob-sase-ink: var(--code-value, var(--color-orange));
+}
+.bob-sase-string {
+  --bob-sase-ink: var(--code-string, var(--color-green));
+}
+.bob-sase-artifact, .bob-sase-type, .bob-sase-documentation {
+  --bob-sase-ink: var(--code-tag, var(--color-blue));
+}
+.bob-sase-operator {
+  --bob-sase-ink: var(--code-operator, var(--text-muted));
+}
+.bob-sase-alternation {
+  --bob-sase-ink: var(--color-purple);
+}
+.bob-sase-separator {
+  font-weight: bold;
+}
+.bob-sase-unknown, .bob-sase-disabled {
+  --bob-sase-ink: var(--text-muted);
+}
+.bob-sase-deprecated {
+  text-decoration: line-through;
+}
+.bob-sase-error {
+  --bob-sase-severity: var(--text-error, var(--color-red));
+}
+.bob-sase-warning {
+  --bob-sase-severity: var(--color-orange);
+}
+.cm-content .bob-sase-diagnostic {
+  text-decoration: underline wavy var(--bob-sase-severity);
+  text-underline-offset: 0.2em;
+  text-decoration-skip-ink: none;
+}
+.bob-sase-hover {
+  max-width: min(32rem, 85vw);
+  max-height: min(24rem, 55vh);
+  overflow: auto;
+  padding: 8px 12px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-small);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.bob-sase-hover > :is(.bob-sase-error, .bob-sase-warning) {
+  color: var(--bob-sase-severity);
+  white-space: pre-wrap;
+}
+.bob-sase-hover .markdown-rendered {
+  font-size: inherit;
+}
+.bob-sase-hover .markdown-rendered > :first-child { margin-top: 0; }
+.bob-sase-hover .markdown-rendered > :last-child { margin-bottom: 0; }

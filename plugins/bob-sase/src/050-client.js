@@ -1,10 +1,11 @@
 // One resident process per plugin instance. Rehydrate from current documents
 // after initialize, including edits that arrived while starting or backing off.
 class SaseClient {
-  constructor(runtime, { onNotification, onSync, giveUp, retryMs = 500 } = {}) {
+  constructor(runtime, { onNotification, onSync, onAnalysis, giveUp, retryMs = 500 } = {}) {
     this.runtime = runtime;
     this.onNotification = onNotification;
     this.onSync = onSync;
+    this.onAnalysis = onAnalysis;
     this.giveUp = giveUp;
     this.retryMs = retryMs;
     this.failures = 0;
@@ -15,13 +16,19 @@ class SaseClient {
     if (this.stopped || this.rpc || this.retry || !this.documents.size) return;
     let rpc;
     try {
-      rpc = new SaseRpc(this.runtime.spawn(), error => this.lost(error), this.onNotification);
+      rpc = new SaseRpc(this.runtime.spawn(), error => this.lost(error), (method, params) => {
+        if (rpc !== this.rpc || this.stopped) return;
+        if (method === "textDocument/publishDiagnostics") this.publish(params);
+        this.onNotification?.(method, params);
+      });
       this.rpc = rpc;
       const result = await rpc.request("initialize", {
         processId: process.pid,
         rootUri: null,
         capabilities: {
           textDocument: {
+            hover: { contentFormat: ["markdown", "plaintext"] },
+            publishDiagnostics: { versionSupport: true },
             completion: { completionItem: { snippetSupport: true } },
             semanticTokens: { requests: { full: true }, tokenTypes: [], tokenModifiers: [], formats: ["relative"] },
           },
@@ -49,6 +56,11 @@ class SaseClient {
     this.ready = false;
     this.rpc = null;
     if (this.stopped) return;
+    for (const document of this.documents.values()) {
+      delete document.tokens;
+      delete document.diagnostics;
+    }
+    this.onAnalysis?.();
     if (error.code === "ENOENT" || error.code === "EACCES") {
       this.stopped = true;
       return;
@@ -66,8 +78,34 @@ class SaseClient {
 
   open(document) {
     if (!this.ready) return;
-    this.rpc.notify("textDocument/didOpen", { textDocument: { ...document, languageId: "sase" } });
+    const { uri, text, version } = document;
+    this.rpc.notify("textDocument/didOpen", { textDocument: { uri, text, version, languageId: "sase" } });
+    this.synced(document);
+  }
+
+  publish(params) {
+    const document = this.documents.get(params?.uri);
+    if (!document || !Array.isArray(params.diagnostics) ||
+        (params.version != null && document.version !== params.version)) return;
+    document.diagnostics = params.diagnostics;
+    this.onAnalysis?.();
+  }
+
+  synced(document) {
     this.onSync?.(document);
+    if (!this.onAnalysis || !this.legend) return;
+    const { uri, version } = document;
+    const rpc = this.rpc;
+    this.request("textDocument/semanticTokens/full", { textDocument: { uri } },
+      { key: "tokens:" + uri }).then(result => {
+      // A route change or a close/reopen can reuse both URI and version.
+      if (rpc !== this.rpc || this.documents.get(uri) !== document || document.version !== version) return;
+      const tokens = saseDecodeTokens(result?.data, this.legend, this.projectTagPalette);
+      if (tokens) {
+        document.tokens = tokens;
+        this.onAnalysis();
+      }
+    }).catch(() => {}); // Timeout or supersession leaves mapped marks in place.
   }
 
   sync(uri, text) {
@@ -80,18 +118,22 @@ class SaseClient {
     } else if (document.text !== text) {
       document.text = text;
       document.version++;
+      delete document.tokens;
+      delete document.diagnostics;
       if (this.ready) {
         this.rpc.notify("textDocument/didChange", {
           textDocument: { uri, version: document.version },
           contentChanges: [{ text }],
         });
-        this.onSync?.(document);
+        this.synced(document);
       }
     }
   }
 
   close(uri) {
     if (this.documents.delete(uri) && this.ready) {
+      this.rpc.cancel("tokens:" + uri);
+      this.rpc.cancel("hover:" + uri);
       this.rpc.notify("textDocument/didClose", { textDocument: { uri } });
     }
   }

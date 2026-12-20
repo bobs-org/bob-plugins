@@ -10,6 +10,7 @@ function requireOptionalNodeModule(name) {
 
 const {
   Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform,
+  editorInfoField, MarkdownRenderer, Component,
 } = requireOptionalNodeModule("obsidian") || {};
 
 function resolveSase(override, fs, path, home, searchPath) {
@@ -312,6 +313,101 @@ function saseProject(preview) {
   const label = value.trim();
   return label && !/^gh[_:]/i.test(label) ? label : null;
 }
+// ---- src/035-tokens.js ----
+// Offsets here are UTF-16 columns within the dedented payload. Only the
+// editor projection needs to know about Markdown indentation and line breaks.
+const SASE_TOKEN_ROLES = new Map([
+  ["function", "macro"], ["macro", "directive"], ["namespace", "artifact"],
+  ["type", "type"], ["string", "string"], ["number", "number"],
+  ["parameter", "parameter"], ["operator", "operator"], ["keyword", "keyword"],
+  ["saseProjectTag", "project"], ["variable", "variable"],
+  ["jinjaDelimiter", "delimiter"], ["jinjaVariable", "variable"],
+]);
+
+function saseDecodeTokens(data, legend, palette) {
+  if (!Array.isArray(data) || data.length % 5 || !Array.isArray(legend?.tokenTypes)) return null;
+  const tokens = [];
+  const modifiers = legend.tokenModifiers || [];
+  let line = 0;
+  let from = 0;
+  for (let i = 0; i < data.length; i += 5) {
+    const [rows, columns, length, type, bits] = data.slice(i, i + 5);
+    if (![rows, columns, length, type, bits].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+    line += rows;
+    from = (rows ? 0 : from) + columns;
+    const role = SASE_TOKEN_ROLES.get(legend.tokenTypes[type]);
+    if (!role || !length) continue;
+    let style = role;
+    let accent;
+    for (let bit = 0; bit < Math.min(32, modifiers.length); bit++) {
+      if (!(bits & (1 << bit))) continue;
+      const name = modifiers[bit];
+      if (role === "project" && /^accent(?:[0-9]|1[0-7])$/.test(name)) {
+        const color = palette?.[Number(name.slice(6))];
+        if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) accent = color;
+      } else if (name === "alternation" || name === "separator" || name === "documentation" ||
+          name === "unknown" || name === "disabled" || name === "deprecated" || name === "sigil") {
+        style += " bob-sase-" + name;
+      }
+    }
+    tokens.push({ line, from, to: from + length, style, accent });
+  }
+  return tokens;
+}
+
+// The current server has no Jinja token type. Keep these lexical spans
+// available even when semantic results cover the rest of a line.
+function saseLexicalTokens(lines, jinjaOnly = false) {
+  const tokens = [];
+  const roles = { "+": "project", "#": "macro", "%": "directive" };
+  for (let line = 0; line < lines.length; line++) {
+    const text = lines[line];
+    if (jinjaOnly && !text.includes("{")) continue;
+    const add = (from, to, style) => tokens.push({ line, from, to, style });
+    const pattern = /\{\{[^{}]*\}\}|\{%[^{}]*%\}|(?:^|[\s([,])([+#%][\w.-]+)/g;
+    for (const match of text.matchAll(pattern)) {
+      const from = match.index;
+      const to = from + match[0].length;
+      if (match[1]) {
+        if (!jinjaOnly) add(to - match[1].length, to, roles[match[1][0]]);
+        continue;
+      }
+      add(from, from + 2, "delimiter");
+      for (const variable of match[0].slice(2, -2).matchAll(/[A-Za-z_][\w.]*/g)) {
+        const start = from + 2 + variable.index;
+        add(start, start + variable[0].length, "variable");
+      }
+      add(to - 2, to, "delimiter");
+    }
+  }
+  return tokens;
+}
+
+// A multi-line range must never underline a continuation indent or a
+// newline. Expand point diagnostics to one character on the same row.
+function saseDiagnosticSpans(fence, diagnostics) {
+  const spans = [];
+  for (const diagnostic of diagnostics || []) {
+    const { start, end } = diagnostic?.range || {};
+    if (!start || !end || (diagnostic.severity !== 1 && diagnostic.severity !== 2)) continue;
+    const a = saseOffset(fence, start);
+    const b = saseOffset(fence, end);
+    if (a == null || b == null || b < a) continue;
+    for (let line = start.line; line <= end.line; line++) {
+      const text = fence.payloadLines[line];
+      let from = line === start.line ? start.character : 0;
+      let to = line === end.line ? end.character : text.length;
+      if (a === b && text.length) {
+        if (from === text.length) from--;
+        if (from && /[\uDC00-\uDFFF]/.test(text[from])) from--;
+        to = from + (text.codePointAt(from) > 0xffff ? 2 : 1);
+      }
+      const offset = fence.payloadStarts[line];
+      if (to > from) spans.push({ from: offset + from, to: offset + to, diagnostic });
+    }
+  }
+  return spans;
+}
 // ---- src/040-rpc.js ----
 // Framing counts bytes, never JavaScript characters. Keep incomplete headers
 // small and fill a body once, even if stdout delivers many partial chunks.
@@ -467,10 +563,11 @@ class SaseRpc {
 // One resident process per plugin instance. Rehydrate from current documents
 // after initialize, including edits that arrived while starting or backing off.
 class SaseClient {
-  constructor(runtime, { onNotification, onSync, giveUp, retryMs = 500 } = {}) {
+  constructor(runtime, { onNotification, onSync, onAnalysis, giveUp, retryMs = 500 } = {}) {
     this.runtime = runtime;
     this.onNotification = onNotification;
     this.onSync = onSync;
+    this.onAnalysis = onAnalysis;
     this.giveUp = giveUp;
     this.retryMs = retryMs;
     this.failures = 0;
@@ -481,13 +578,19 @@ class SaseClient {
     if (this.stopped || this.rpc || this.retry || !this.documents.size) return;
     let rpc;
     try {
-      rpc = new SaseRpc(this.runtime.spawn(), error => this.lost(error), this.onNotification);
+      rpc = new SaseRpc(this.runtime.spawn(), error => this.lost(error), (method, params) => {
+        if (rpc !== this.rpc || this.stopped) return;
+        if (method === "textDocument/publishDiagnostics") this.publish(params);
+        this.onNotification?.(method, params);
+      });
       this.rpc = rpc;
       const result = await rpc.request("initialize", {
         processId: process.pid,
         rootUri: null,
         capabilities: {
           textDocument: {
+            hover: { contentFormat: ["markdown", "plaintext"] },
+            publishDiagnostics: { versionSupport: true },
             completion: { completionItem: { snippetSupport: true } },
             semanticTokens: { requests: { full: true }, tokenTypes: [], tokenModifiers: [], formats: ["relative"] },
           },
@@ -515,6 +618,11 @@ class SaseClient {
     this.ready = false;
     this.rpc = null;
     if (this.stopped) return;
+    for (const document of this.documents.values()) {
+      delete document.tokens;
+      delete document.diagnostics;
+    }
+    this.onAnalysis?.();
     if (error.code === "ENOENT" || error.code === "EACCES") {
       this.stopped = true;
       return;
@@ -532,8 +640,34 @@ class SaseClient {
 
   open(document) {
     if (!this.ready) return;
-    this.rpc.notify("textDocument/didOpen", { textDocument: { ...document, languageId: "sase" } });
+    const { uri, text, version } = document;
+    this.rpc.notify("textDocument/didOpen", { textDocument: { uri, text, version, languageId: "sase" } });
+    this.synced(document);
+  }
+
+  publish(params) {
+    const document = this.documents.get(params?.uri);
+    if (!document || !Array.isArray(params.diagnostics) ||
+        (params.version != null && document.version !== params.version)) return;
+    document.diagnostics = params.diagnostics;
+    this.onAnalysis?.();
+  }
+
+  synced(document) {
     this.onSync?.(document);
+    if (!this.onAnalysis || !this.legend) return;
+    const { uri, version } = document;
+    const rpc = this.rpc;
+    this.request("textDocument/semanticTokens/full", { textDocument: { uri } },
+      { key: "tokens:" + uri }).then(result => {
+      // A route change or a close/reopen can reuse both URI and version.
+      if (rpc !== this.rpc || this.documents.get(uri) !== document || document.version !== version) return;
+      const tokens = saseDecodeTokens(result?.data, this.legend, this.projectTagPalette);
+      if (tokens) {
+        document.tokens = tokens;
+        this.onAnalysis();
+      }
+    }).catch(() => {}); // Timeout or supersession leaves mapped marks in place.
   }
 
   sync(uri, text) {
@@ -546,18 +680,22 @@ class SaseClient {
     } else if (document.text !== text) {
       document.text = text;
       document.version++;
+      delete document.tokens;
+      delete document.diagnostics;
       if (this.ready) {
         this.rpc.notify("textDocument/didChange", {
           textDocument: { uri, version: document.version },
           contentChanges: [{ text }],
         });
-        this.onSync?.(document);
+        this.synced(document);
       }
     }
   }
 
   close(uri) {
     if (this.documents.delete(uri) && this.ready) {
+      this.rpc.cancel("tokens:" + uri);
+      this.rpc.cancel("hover:" + uri);
       this.rpc.notify("textDocument/didClose", { textDocument: { uri } });
     }
   }
@@ -684,6 +822,195 @@ class SaseDocuments {
     return this.client.shutdown();
   }
 }
+// ---- src/065-highlights.js ----
+function saseEditorPath(state) {
+  return editorInfoField ? state.field(editorInfoField, false)?.file?.path : undefined;
+}
+
+// Never project a server response into a different note or a pane whose
+// unsaved version no longer agrees with the virtual document.
+function saseDocument(plugin, path, fence) {
+  const docs = plugin.documents;
+  if (!docs?.client.ready || !fence) return null;
+  const entry = docs.notes.get(path)?.get(fence.openIndex);
+  if (!entry || entry.fence.owner !== fence.owner) return null;
+  const document = docs.client.documents.get(entry.uri);
+  return document?.text === fence.text ? document : null;
+}
+
+function saseTokenRange(Decoration, fence, token, semantic) {
+  const { line, from, to, style, accent } = token;
+  const text = fence.payloadLines[line];
+  if (!text || from < 0 || from >= to || to > text.length) return null;
+  const offset = fence.payloadStarts[line];
+  return Decoration.mark({
+    class: "bob-sase-token bob-sase-" + style,
+    attributes: accent ? { style: "--bob-sase-accent: " + accent } : undefined,
+    semantic,
+  }).range(offset + from, offset + to);
+}
+
+function saseHighlights(plugin, Decoration, path, doc, previous, changes) {
+  const fences = plugin.fences(doc);
+  const marks = [];
+  const carry = new Map();
+  if (fences.length && previous && previous.path === path && plugin.documents?.client.ready) {
+    for (const fence of previous.fences) {
+      carry.set(changes.mapPos(fence.from, 1), fence.owner);
+    }
+  }
+  let mapped;
+  for (const fence of fences) {
+    const document = saseDocument(plugin, path, fence);
+    const semantic = [];
+    if (document?.tokens) {
+      for (const token of document.tokens) {
+        const range = saseTokenRange(Decoration, fence, token, true);
+        if (range) semantic.push(range);
+      }
+    } else if (carry.get(fence.from) === fence.owner) {
+      // Split any marks crossing inserted line breaks. Neither indent nor
+      // a newly inserted closer can acquire a stale semantic decoration.
+      mapped ??= previous.decorations.map(changes);
+      fence.payloadStarts.forEach((start, i) => {
+        const end = start + fence.payloadLines[i].length;
+        mapped.between(start, end, (from, to, mark) => {
+          if (mark.spec.semantic && Math.max(start, from) < Math.min(end, to)) {
+            semantic.push(mark.range(Math.max(start, from), Math.min(end, to)));
+          }
+        });
+      });
+    }
+
+    // Server spans win when a Jinja expression is inside a typed argument.
+    let index = 0;
+    for (const token of saseLexicalTokens(fence.payloadLines, !!document?.tokens || semantic.length > 0)) {
+      const range = saseTokenRange(Decoration, fence, token, false);
+      while (index < semantic.length && semantic[index].to <= range.from) index++;
+      if (!semantic[index] || semantic[index].from >= range.to) marks.push(range);
+    }
+    for (const range of semantic) marks.push(range);
+    for (const { from, to, diagnostic } of saseDiagnosticSpans(fence, document?.diagnostics)) {
+      const kind = diagnostic.severity === 1 ? "error" : "warning";
+      marks.push(Decoration.mark({
+        class: "bob-sase-diagnostic bob-sase-" + kind,
+        diagnostic,
+      }).range(from, to));
+    }
+  }
+  return { path, fences, decorations: marks.length ? Decoration.set(marks, true) : Decoration.none };
+}
+
+function saseEditorExtensions(plugin) {
+  const { StateField, StateEffect, Prec } = require("@codemirror/state");
+  const { EditorView, Decoration, hoverTooltip, showTooltip, keymap } = require("@codemirror/view");
+  const refresh = StateEffect.define();
+  const highlights = StateField.define({
+    create(state) {
+      return saseHighlights(plugin, Decoration, saseEditorPath(state), state.doc);
+    },
+    update(previous, tr) {
+      if (!tr.docChanged && !tr.effects.some(effect => effect.is(refresh))) return previous;
+      return saseHighlights(plugin, Decoration, saseEditorPath(tr.state), tr.newDoc, previous, tr.changes);
+    },
+    provide: field => Prec.high(EditorView.decorations.from(field, value => value.decorations)),
+  });
+
+  const show = StateEffect.define();
+  // A reply for another block can refresh this field. Keep the card until
+  // its own document moves, changes route, or loses the connection.
+  const stale = (tr, tooltip) => {
+    if (!tooltip || !tr.effects.some(effect => effect.is(refresh))) return false;
+    const client = plugin.documents?.client;
+    return !client?.ready || client.documents.get(tooltip.document.uri) !== tooltip.document;
+  };
+  const card = StateField.define({
+    create: () => null,
+    update(value, tr) {
+      for (const effect of tr.effects) if (effect.is(show)) return effect.value;
+      return tr.docChanged || tr.selection || stale(tr, value) ? null : value;
+    },
+    provide: field => showTooltip.from(field),
+  });
+  const dismiss = view => {
+    if (!view.state.field(card)) return false;
+    view.dispatch({ effects: show.of(null) });
+    return true;
+  };
+  const mouseHover = hoverTooltip((view, pos, side) => {
+    if (view.state.field(card)) return null;
+    return saseHover(plugin, view, side < 0 && pos ? pos - 1 : pos);
+  }, {
+    hoverTime: 400,
+    hideOnChange: true,
+    hideOn: (tr, tooltip) => stale(tr, tooltip) || tr.effects.some(effect => effect.is(show)),
+  });
+  return {
+    highlights, refresh, show, card,
+    extension: [highlights, card, mouseHover, Prec.high(keymap.of([
+      { key: "Escape", run: dismiss }, { key: "Ctrl-[", run: dismiss },
+    ]))],
+  };
+}
+// ---- src/066-hover.js ----
+// MarkupContent is what sase lsp sends. Older peers may return MarkedString
+// arrays with a separate code signature.
+function saseHoverCard(plugin, path, contents, diagnostics, view) {
+  const dom = view.dom.ownerDocument.createElement("div");
+  dom.className = "bob-sase-hover";
+  const component = new Component();
+  component.load();
+  for (const diagnostic of diagnostics) {
+    const row = dom.createEl("div", { cls: diagnostic.severity === 1 ? "bob-sase-error" : "bob-sase-warning" });
+    row.textContent = diagnostic.message;
+  }
+  for (const part of Array.isArray(contents) ? contents : [contents]) {
+    const value = typeof part === "string" ? part : part?.value;
+    if (!value) continue;
+    if (part.language || part.kind === "plaintext") {
+      dom.createEl(part.language ? "code" : "div", { text: value });
+    } else {
+      const body = dom.createDiv({ cls: "markdown-rendered" });
+      MarkdownRenderer.render(plugin.app, value, body, path, component).catch(() => {
+        body.textContent = value;
+      });
+    }
+  }
+  return { dom, destroy: () => component.unload() };
+}
+
+async function saseHover(plugin, view, pos) {
+  const { state } = view;
+  const path = saseEditorPath(state);
+  const fence = plugin.fenceAt(view, pos);
+  const document = saseDocument(plugin, path, fence);
+  if (!document) return null;
+  const { uri, version } = document;
+  const position = sasePosition(fence, pos);
+  const diagnostics = saseDiagnosticSpans(fence, document.diagnostics)
+    .filter(span => span.from <= pos && pos < span.to).map(span => span.diagnostic);
+  let result;
+  try {
+    result = await plugin.documents.client.request("textDocument/hover",
+      { textDocument: { uri }, position }, { key: "hover:" + uri, timeout: 3000 });
+  } catch {
+    return null;
+  }
+  if (plugin.unloaded || view.destroyed || view.state.doc !== state.doc ||
+      path !== saseEditorPath(view.state) || document.version !== version ||
+      document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
+  const { start, end } = result?.range || {};
+  const from = start && saseOffset(fence, start);
+  const to = end && saseOffset(fence, end);
+  const contains = from != null && to != null && from <= pos && pos <= to;
+  return {
+    document,
+    pos: contains ? from : pos,
+    end: contains ? to : pos,
+    above: true,
+    create: cm => saseHoverCard(plugin, path, result?.contents, diagnostics, cm),
+  };
+}
 // ---- src/070-plugin.js ----
 class BobSaseSettings extends PluginSettingTab {
   constructor(app, plugin) {
@@ -726,6 +1053,25 @@ class BobSasePlugin extends Plugin {
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
       isCompletionOpen: view => this.completionView != null && this.completionView === view,
     });
+    this.editor = saseEditorExtensions(this);
+    this.registerEditorExtension(this.editor.extension);
+    this.addCommand({
+      id: "show-hover",
+      name: "Show documentation at cursor",
+      editorCheckCallback: (checking, editor) => {
+        const view = editor.cm;
+        const pos = view?.state.selection.main.head;
+        if (!view || !saseDocument(this, saseEditorPath(view.state), this.fenceAt(view, pos))) return false;
+        if (!checking) {
+          saseHover(this, view, pos).then(card => {
+            if (card && view.state.selection.main.head === pos) {
+              view.dispatch({ effects: this.editor.show.of(card) });
+            }
+          });
+        }
+        return true;
+      },
+    });
     this.addSettingTab(new BobSaseSettings(this.app, this));
     const { workspace, vault } = this.app;
     workspace.onLayoutReady(() => this.refresh());
@@ -746,6 +1092,7 @@ class BobSasePlugin extends Plugin {
     this.cancelScans();
     this.documents?.shutdown();
     this.documents = undefined;
+    this.schedulePaint(true);
     this.refresh();
     await this.saveData(this.settings);
   }
@@ -813,13 +1160,30 @@ class BobSasePlugin extends Plugin {
     if (fences.length && this.documents === undefined) {
       const runtime = saseRuntime(this.settings, this.app.vault.adapter.getBasePath?.());
       this.documents = runtime ? new SaseDocuments(runtime, {
+        onAnalysis: () => this.schedulePaint(),
         giveUp: () => new Notice("Bob SASE stopped after repeated language server failures. Toggle it in settings to retry."),
       }) : null;
     }
     this.documents?.update(path, fences, refresh);
   }
 
+  // Coalesce replies for all the blocks in a note. Repaint split panes
+  // together without touching their selection or scheduling another sync.
+  schedulePaint(reset = false) {
+    if (this.unloaded || this.paintTimer) return;
+    this.paintTimer = setTimeout(() => {
+      this.paintTimer = null;
+      for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
+        const cm = view?.editor?.cm;
+        if (!cm?.dispatch || cm.destroyed || (!reset && !this.documents?.notes.has(view.file?.path))) continue;
+        cm.dispatch({ effects: this.editor.refresh.of(null) });
+      }
+    }, 0);
+  }
+
   cancelScans() {
+    clearTimeout(this.paintTimer);
+    this.paintTimer = null;
     clearTimeout(this.layoutTimer);
     for (const job of this.pending.values()) clearTimeout(job.timer);
     this.pending.clear();
@@ -835,5 +1199,6 @@ class BobSasePlugin extends Plugin {
 module.exports = BobSasePlugin;
 module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
+  saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

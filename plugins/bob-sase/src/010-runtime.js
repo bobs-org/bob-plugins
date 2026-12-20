@@ -8,6 +8,7 @@ function requireOptionalNodeModule(name) {
 
 const {
   Plugin = class {}, PluginSettingTab = class {}, Setting, Notice, Platform,
+  editorInfoField, MarkdownRenderer, Component,
 } = requireOptionalNodeModule("obsidian") || {};
 
 function resolveSase(override, fs, path, home, searchPath) {

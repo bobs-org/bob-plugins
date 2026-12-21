@@ -226,6 +226,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsGapSectionFreshnessMixin,
   BobLedgerToolsTaskLinkMarksMixin,
   BobLedgerToolsTaskLinkMarksResolveMixin,
+  BobLedgerToolsTaskLinkAgentMarksMixin,
   BobLedgerToolsTaskLinkMarksReadingMixin,
   BobLedgerToolsGcalEventsMixin,
   BobLedgerToolsGmailSyncMixin,

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.187.44 |
+| Version | 1.187.45 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -441,6 +441,9 @@ Marks are display-only; session toggles restore source rendering:
   comments and managed Depends-On, BLOCKS, LINKS, LINKED FROM and Sub-projects
   rows stay plain. Reduced motion disables swaps. **Toggle task link marks**
   restores plain links.
+- [Task link agent marks](agent-chips.md#task-link-agent-marks) add a quiet
+  robot with a state pip after links to tasks with an active agent. Click opens
+  the Agent Card; **Toggle agent chips** hides the marks.
 - The ledger echoes the In Progress half-ring and unblocked `🔓` glyphs with
   a compact `🔑 N` after today's eligible Task Links when closing the linked
   task would free N open tasks; its tooltip lists them and their waiting

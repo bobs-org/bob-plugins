@@ -77,7 +77,7 @@ The shape and the state word carry each state; color only tints. The tooltip
 names the agent, the state, any reason, the evidence count, and the return
 summary. Forced colors draw the chip in system colors, with Checking still
 dashed, and chips never animate or pulse, whatever the motion setting. **Toggle agent
-chips** hides the chips and the robot glyph for the session.
+chips** hides the chips, the robot glyph, and the task-link agent marks for the session.
 
 ## Task link agent marks {#task-link-agent-marks}
 
@@ -333,7 +333,9 @@ part of the input.
 A dispatch run's chip (its agent note has `origin: dispatch`) opens the
 **Agent Card**: click the chip, or focus it and press Enter or Space.
 **Open agent card** opens the card for the agent link under the caret, or
-the line's first one, and works for a manual bind too. A manual bind's chip
+the line's first one, and works for a manual bind too. When the caret line holds
+no agent link of its own, it falls back to an armed task-link agent mark under the
+caret or the first armed mark on that line. A manual bind's chip
 stays a plain label, exactly as before.
 
 The card is a 20-second read of one run, top to bottom:

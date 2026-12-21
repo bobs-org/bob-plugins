@@ -724,6 +724,13 @@ class BobLedgerToolsHeadingReviewMixin {
       // One missed schedule never breaks the fan-out.
     }
     try {
+      if (typeof this.scheduleTaskLinkAgentMarksRefresh === "function") {
+        this.scheduleTaskLinkAgentMarksRefresh(options);
+      }
+    } catch (error) {
+      // One missed schedule never breaks the fan-out.
+    }
+    try {
       if (typeof this.scheduleEventLinkTimesRefresh === "function") {
         this.scheduleEventLinkTimesRefresh(options);
       }

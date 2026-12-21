@@ -350,7 +350,16 @@ class BobLedgerToolsAgentChipsMixin {
       this.applyMarkGateClass(AGENT_CHIP_GATE_CLASS, this.agentChipsEnabled);
       this.refreshAgentChips();
       try {
-        new Notice(this.agentChipsEnabled ? "Agent chips on" : "Agent chips off");
+        if (typeof this.scheduleTaskLinkAgentMarksRefresh === "function") {
+          this.scheduleTaskLinkAgentMarksRefresh();
+        } else if (typeof this.refreshTaskLinkAgentMarks === "function") {
+          this.refreshTaskLinkAgentMarks();
+        }
+      } catch (error) {
+        // Task-link agent marks refresh is best-effort.
+      }
+      try {
+        new Notice(this.agentChipsEnabled ? "Agent chips and task link marks on" : "Agent chips and task link marks off");
       } catch (error) {}
       return this.agentChipsEnabled;
     } catch (error) {

@@ -140,22 +140,37 @@ function paintTaskLinkAgentMarkElement(host, model) {
 let TaskLinkAgentMarkWidget = null;
 if (typeof WidgetType === "function") {
   TaskLinkAgentMarkWidget = class extends WidgetType {
-    constructor(model) {
+    constructor(model, open) {
       super();
       this.model = model && typeof model === "object" ? model : null;
       this.key = String(this.model && this.model.key || "");
       this.armed = Boolean(this.model && this.model.armed);
+      this.open = typeof open === "function" ? open : null;
     }
 
     eq(other) {
       return Boolean(other && other instanceof TaskLinkAgentMarkWidget &&
-        other.key === this.key && other.armed === this.armed);
+        other.key === this.key && other.armed === this.armed &&
+        Boolean(other.open) === Boolean(this.open));
     }
 
-    toDOM() {
+    toDOM(view) {
       const doc = typeof document !== "undefined" ? document : null;
-      return buildTaskLinkAgentMarkElement(doc, this.model) ||
+      const dom = buildTaskLinkAgentMarkElement(doc, this.model) ||
         (doc && typeof doc.createElement === "function" ? doc.createElement("span") : null);
+      try {
+        if (dom && this.model && this.model.armed && this.open && typeof armAgentChipCard === "function") {
+          const open = this.open;
+          armAgentChipCard(dom, (event) => open(view, dom, event));
+        } else if (dom && typeof disarmAgentChipCard === "function") {
+          // An unarmed mark stays a plain image role (set by the builder).
+          disarmAgentChipCard(dom);
+          dom.setAttribute("role", "img");
+        }
+      } catch (error) {
+        // A listener-free mark still renders.
+      }
+      return dom;
     }
   };
 }

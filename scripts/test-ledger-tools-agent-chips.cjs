@@ -645,9 +645,9 @@ test("AC22: toggle-agent-chips flips the gate and Notice", () => {
   assert.equal(plugin.toggleAgentChips(), false);
   assert.deepEqual(plugin.gate, ["bob-agent-chips", false]);
   assert.equal(plugin.refreshed, 1);
-  assert.deepEqual(TestNotice.messages, ["Agent chips off"]);
+  assert.deepEqual(TestNotice.messages, ["Agent chips and task link marks off"]);
   assert.equal(plugin.toggleAgentChips(), true);
-  assert.equal(TestNotice.messages[1], "Agent chips on");
+  assert.equal(TestNotice.messages[1], "Agent chips and task link marks on");
 });
 
 test("AC23: setup registers the command, extension, post-processor, listeners, and minute tick", () => {

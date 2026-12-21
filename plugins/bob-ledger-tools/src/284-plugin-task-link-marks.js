@@ -56,6 +56,11 @@ class BobLedgerToolsTaskLinkMarksMixin {
       // Agent chips are best-effort.
     }
     try {
+      if (typeof this.setupTaskLinkAgentMarks === "function") this.setupTaskLinkAgentMarks();
+    } catch (error) {
+      // Task-link agent marks are best-effort.
+    }
+    try {
       if (typeof this.setupKeepMovingMarks === "function") this.setupKeepMovingMarks();
     } catch (error) {
       // Keep-moving marks are best-effort.

@@ -574,19 +574,34 @@ class BobLedgerToolsAgentCardMixin {
   }
 
   // The agent link under the caret (else the line's first one) opens.
+  // When the caret line holds no agent link of its own, fall back to an
+  // armed task-link agent mark under the caret (else the first armed one).
   agentCardCommand(checking, editor, view) {
     try {
       if (!editor || typeof editor.getCursor !== "function" || typeof editor.getLine !== "function") return false;
       const cursor = editor.getCursor();
       const lineText = String(editor.getLine(cursor && cursor.line) || "");
       const tokens = agentLinkTokens(lineText);
-      if (!tokens.length) return false;
-      if (checking) return true;
-      const ch = Number(cursor && cursor.ch);
-      const token = tokens.find((entry) => ch >= entry.start && ch <= entry.end) || tokens[0];
       const file = view && view.file;
       const sourcePath = file && typeof file.path === "string" ? file.path : "";
-      this.openAgentCard({ pathPart: token.pathPart, stem: token.stem, sourcePath, lineText });
+      if (tokens.length) {
+        if (checking) return true;
+        const ch = Number(cursor && cursor.ch);
+        const token = tokens.find((entry) => ch >= entry.start && ch <= entry.end) || tokens[0];
+        this.openAgentCard({ pathPart: token.pathPart, stem: token.stem, sourcePath, lineText });
+        return true;
+      }
+      if (typeof this.taskLinkAgentMarkFallbackTarget !== "function") return false;
+      const ch = Number(cursor && cursor.ch);
+      let fallback = null;
+      try {
+        fallback = this.taskLinkAgentMarkFallbackTarget(sourcePath, lineText, ch);
+      } catch (error) {
+        fallback = null;
+      }
+      if (!fallback) return false;
+      if (checking) return true;
+      this.openAgentCard(fallback);
       return true;
     } catch (error) {
       return false;

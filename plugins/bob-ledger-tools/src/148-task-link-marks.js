@@ -171,9 +171,10 @@ function taskLinkMarkStruckAt(text, open, end) {
 }
 
 // `taskLinkMarkSpans(lineText, excluded)` returns a frozen array of
-// frozen `{at, linkpath, blockId, kind, alias}` in UTF-16 offsets, where
+// frozen `{at, end, linkpath, blockId, kind, alias}` in UTF-16 offsets, where
 // `at` is where the ring goes (the link start, or the opening `~~` of a
-// struck link). Wikilinks give `kind: "wiki"`, Markdown links give
+// struck link), and `end` is immediately after the link or its closing `~~`.
+// Wikilinks give `kind: "wiki"`, Markdown links give
 // `kind: "md"`. Embeds, inline code, `%%…%%` comments, schemes, and bad
 // ids give no span. `excluded` is the optional `{start, end}` list of
 // code and comment ranges for this line from the document context
@@ -234,6 +235,7 @@ function taskLinkMarkSpans(lineText, excluded) {
           const at = taskLinkMarkStruckAt(text, open, end);
           spans.push(Object.freeze({
             at,
+            end: at < open && text.slice(end, end + 2) === "~~" ? end + 2 : end,
             linkpath: rawPath,
             blockId,
             kind: "wiki",
@@ -323,6 +325,7 @@ function taskLinkMarkSpans(lineText, excluded) {
           const at = taskLinkMarkStruckAt(text, openBracket, linkEnd);
           spans.push(Object.freeze({
             at,
+            end: at < openBracket && text.slice(linkEnd, linkEnd + 2) === "~~" ? linkEnd + 2 : linkEnd,
             linkpath,
             blockId,
             kind: "md",
@@ -701,20 +704,9 @@ function taskLinkMarkIsManagedRowText(line) {
   }
 }
 
-// Document-level line eligibility (TC) with the fence, comment, and
-// frontmatter walks done once: `taskLinkMarkDocContext(lines, path)`
-// returns a frozen `{eligible(index), inert(index), excluded(index)}` for
-// one document version (`inert` is the fence, whole-comment, or
-// frontmatter verdict; `excluded` is the line's code and comment ranges
-// for `taskLinkMarkSpans`), so a Live Preview build over thousands of
-// lines never rescans the whole document per link line. `eligible(index)`
-// is false for fences, frontmatter, lines wholly inside a multi-line
-// `%%…%%` comment, managed edge rows, and dedicated ledger rows
-// (`ledger_rows = skip`); true everywhere else, including the lines that
-// open or close a comment (their text outside the comment is prose), task
-// lines, log entries, nested or mixed ledger children, area-note bullets,
-// daily-note non-ledger sections, headings, blockquotes, and callouts.
-// Never throws.
+// Document-level ring eligibility with one fence, comment, and frontmatter
+// walk. `ledger(index)` identifies dedicated ledger rows for agent marks;
+// `eligible(index)` retains the ring rules and excludes those rows. Never throws.
 function taskLinkMarkDocContext(lines, path) {
   try {
     const list = Array.isArray(lines) ? lines : [];
@@ -724,6 +716,8 @@ function taskLinkMarkDocContext(lines, path) {
       typeof index === "number" &&
       (index <= frontEnd || walk.fenced.has(index) || walk.whole.has(index));
     const excluded = (index) => walk.excluded.get(index) || TASK_LINK_MARK_NO_RANGES;
+    const ledger = (index) => typeof index === "number" && index >= 0 && index < list.length &&
+      !inert(index) && taskLinkMarkIsLedgerTaskLinkLine(list, index, path);
     const eligible = (index) => {
       try {
         if (typeof index !== "number" || index < 0 || index >= list.length) {
@@ -743,7 +737,7 @@ function taskLinkMarkDocContext(lines, path) {
         if (taskLinkMarkIsManagedRowText(line)) {
           return false;
         }
-        if (taskLinkMarkIsLedgerTaskLinkLine(list, index, path)) {
+        if (ledger(index)) {
           return false;
         }
         return true;
@@ -751,10 +745,11 @@ function taskLinkMarkDocContext(lines, path) {
         return false;
       }
     };
-    return Object.freeze({ eligible, inert, excluded });
+    return Object.freeze({ eligible, ledger, inert, excluded });
   } catch (error) {
     return Object.freeze({
       eligible: () => false,
+      ledger: () => false,
       inert: () => true,
       excluded: () => TASK_LINK_MARK_NO_RANGES,
     });

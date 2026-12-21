@@ -195,6 +195,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       summary: agentChipString(frontmatter.summary),
       host: agentChipString(frontmatter.host),
       origin: agentChipString(frontmatter.origin).toLowerCase(),
+      next: typeof agentsDashParseNext === "function" ? agentsDashParseNext(frontmatter) : Object.freeze([]),
       request: agentChipString(frontmatter.request),
       bead: agentChipString(frontmatter.bead),
       reason: agentChipString(frontmatter.reason).replace(/\s+/g, " "),

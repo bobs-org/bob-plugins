@@ -49,7 +49,26 @@ function taskLinkMarkCacheLineIndex(cache) {
         continue;
       }
     }
-    const built = { items, tags };
+    const links = new Map();
+    for (const entry of Array.isArray(cache.links) ? cache.links : []) {
+      try {
+        const start = entry && entry.position && entry.position.start;
+        if (!start || !Number.isInteger(start.line)) continue;
+        const line = links.get(start.line);
+        if (line) line.push(entry);
+        else links.set(start.line, [entry]);
+      } catch (error) {
+        continue;
+      }
+    }
+    for (const entries of links.values()) {
+      entries.sort((left, right) => {
+        const a = left && left.position && left.position.start;
+        const b = right && right.position && right.position.start;
+        return Number(a && a.col || 0) - Number(b && b.col || 0);
+      });
+    }
+    const built = { items, tags, links };
     try {
       TASK_LINK_MARK_CACHE_INDEX.set(cache, built);
     } catch (error) {
@@ -58,6 +77,39 @@ function taskLinkMarkCacheLineIndex(cache) {
     return built;
   } catch (error) {
     return null;
+  }
+}
+
+// Agent-note links on one cached task line, ordered by source column. A
+// complete wikilink in `original` is accepted by the shared tokenizer;
+// Markdown links use Obsidian's bare `link` destination, wrapped as a
+// wikilink so it receives the same path validation. Embeds and child lines
+// never enter this group. Never throws.
+function taskLinkMarkCachedAgentTokens(cache, line) {
+  try {
+    const index = taskLinkMarkCacheLineIndex(cache);
+    const entries = index && index.links instanceof Map ? index.links.get(line) : null;
+    const out = [];
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      try {
+        const original = typeof entry.original === "string" ? entry.original : "";
+        let tokens = typeof agentLinkTokens === "function" ? agentLinkTokens(original) : [];
+        let token = Array.isArray(tokens) && tokens.find((item) => item.start === 0 && item.end === original.length);
+        if (!token && /^\[[^\]]*\]\((?:<[^>]+>|[^)\s]+)(?:\s+["'][^"']*["'])?\)$/u.test(original)) {
+          const destination = typeof entry.link === "string" ? entry.link.trim() : "";
+          if (destination) {
+            tokens = typeof agentLinkTokens === "function" ? agentLinkTokens("[[" + destination + "]]") : [];
+            token = Array.isArray(tokens) && tokens[0];
+          }
+        }
+        if (token) out.push(Object.freeze({ pathPart: token.pathPart, stem: token.stem }));
+      } catch (error) {
+        continue;
+      }
+    }
+    return Object.freeze(out);
+  } catch (error) {
+    return Object.freeze([]);
   }
 }
 
@@ -178,7 +230,11 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
       }
       const description = planTaskDescription(task);
       const title = markdown !== null ? markdown : description;
-      return { state, title: typeof title === "string" && title.trim() !== "" ? title : null };
+      return {
+        state,
+        title: typeof title === "string" && title.trim() !== "" ? title : null,
+        lineText: markdown === null ? "" : markdown,
+      };
     } catch (error) {
       return undefined;
     }
@@ -188,7 +244,7 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
   // `listItems` the checkbox char on it, and `tags` must hold `#task` on
   // that line. There is no title text here. Returns `{state, title}` or
   // null. Never reads from disk.
-  taskLinkMarkFromCache(path, id) {
+  taskLinkMarkFromCache(path, id, includeAgentLinks = false) {
     try {
       const metadataCache = this.app && this.app.metadataCache;
       if (!metadataCache || typeof metadataCache.getCache !== "function") {
@@ -213,7 +269,13 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         symbol,
         /^[ *\/?xX-]$/.test(symbol) ? null : this.taskLinkMarkStatusTypeFor(symbol),
       );
-      return state ? { state, title: null } : null;
+      return state ? {
+        state,
+        title: null,
+        lineText: "",
+        line,
+        agents: includeAgentLinks ? taskLinkMarkCachedAgentTokens(cache, line) : [],
+      } : null;
     } catch (error) {
       return null;
     }
@@ -229,6 +291,7 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
   taskLinkMarkResolve(input) {
     try {
       const options = input && typeof input === "object" ? input : {};
+      const includeAgentLinks = options.includeAgentLinks === true;
       const id = String(options.blockId || "");
       if (id === "" || !/^[A-Za-z0-9-]+$/u.test(id)) {
         return null;
@@ -239,22 +302,56 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         return null;
       }
       const key = targetPath + "\u0000" + id;
-      const done = (hit) =>
-        hit ? Object.freeze({ key, state: hit.state, title: hit.title, targetPath }) : null;
+      const done = (hit, lineText, agents) => hit ? Object.freeze({
+        key,
+        state: hit.state,
+        title: hit.title,
+        targetPath,
+        lineText: includeAgentLinks && typeof lineText === "string" ? lineText : "",
+        agents: Object.freeze(hit.state === "done" || hit.state === "cancelled"
+          ? []
+          : includeAgentLinks && Array.isArray(agents) ? agents : []),
+      }) : null;
       if (options.liveDoc && sourcePath !== "" && sameVaultPath(targetPath, sourcePath)) {
-        return done(
-          taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
-            this.taskLinkMarkStatusTypeFor(symbol),
-          ),
+        const hit = taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
+          this.taskLinkMarkStatusTypeFor(symbol),
         );
+        const lineText = includeAgentLinks && hit && typeof hit.title === "string" ? hit.title : "";
+        const agents = includeAgentLinks && lineText && typeof agentLinkTokens === "function"
+          ? agentLinkTokens(lineText).map((token) => Object.freeze({ pathPart: token.pathPart, stem: token.stem }))
+          : [];
+        return done(hit, lineText, agents);
       }
       const memo = this.taskLinkMarkFromMemo(key);
       if (memo !== undefined) {
-        return done(memo);
+        if (!memo) return null;
+        if (!includeAgentLinks) return done(memo, "", []);
+        const lineText = typeof memo.lineText === "string" ? memo.lineText : "";
+        let cache = null;
+        try {
+          if (this.app && this.app.metadataCache && typeof this.app.metadataCache.getCache === "function") {
+            cache = this.app.metadataCache.getCache(targetPath);
+          }
+        } catch (error) {
+          cache = null;
+        }
+        const line = taskLinkMarkCachedBlockLine(cache, id);
+        const agents = lineText && typeof agentLinkTokens === "function"
+          ? agentLinkTokens(lineText).map((token) => Object.freeze({ pathPart: token.pathPart, stem: token.stem }))
+          : taskLinkMarkCachedAgentTokens(cache, line);
+        return done(memo, lineText, agents);
       }
-      return done(this.taskLinkMarkFromCache(targetPath, id));
+      const hit = this.taskLinkMarkFromCache(targetPath, id, includeAgentLinks);
+      return done(hit, "", includeAgentLinks && hit && hit.agents);
     } catch (error) {
       return null;
     }
+  }
+
+  // Shared enriched resolver used by task-link marks. Keeping the old
+  // method as an alias means the ring and its agent mark share one verdict.
+  taskLinkAgentTargetResolve(input) {
+    const options = input && typeof input === "object" ? input : {};
+    return this.taskLinkMarkResolve({ ...options, includeAgentLinks: true });
   }
 }

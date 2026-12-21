@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bob task-link agent marks preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body { padding: 0 22px 30px; font: 16px/1.55 system-ui, sans-serif; }
+    body.theme-light {
+      color-scheme: light;
+      --color-red: #e93147; --color-orange: #ec7500; --color-yellow: #e0ac00;
+      --color-green: #08b94e; --color-cyan: #00bfbc; --color-blue: #086ddd;
+      --color-purple: #7852ee; --color-pink: #d53984;
+      --text-normal: #222; --text-muted: #5c5c5c; --text-faint: #ababab;
+      --text-accent: #7852ee; --text-warning: #c27900; --text-error: #d33548;
+      --background-secondary: #f6f6f6; --task-status-in-progress: #d9952b;
+      background: #fff; color: var(--text-normal);
+    }
+    body.theme-dark {
+      color-scheme: dark;
+      --color-red: #fb464c; --color-orange: #e9973f; --color-yellow: #e0de71;
+      --color-green: #44cf6e; --color-cyan: #53dfdd; --color-blue: #027aff;
+      --color-purple: #a882ff; --color-pink: #fa99cd;
+      --text-normal: #dadada; --text-muted: #b3b3b3; --text-faint: #666;
+      --text-accent: #a882ff; --text-warning: #e0ac00; --text-error: #fb464c;
+      --background-secondary: #262626; --task-status-in-progress: #e0ac00;
+      background: #1c1c1c; color: var(--text-normal);
+    }
+    main { width: 100%; max-width: 920px; margin: 0 auto; padding-top: 10px; }
+    h1 { color: var(--text-muted); font-size: 13px; font-weight: 500; }
+    section { margin: 18px 0; padding: 10px 12px; }
+    .lane { background: color-mix(in srgb, var(--task-status-in-progress) 12%, transparent); }
+    .callout { border-inline-start: 3px solid var(--text-accent); background: var(--background-secondary); }
+    .ledger { background: var(--background-secondary); font-variant-numeric: tabular-nums; }
+    a { color: var(--text-accent); text-decoration: underline; }
+    .chip { display: inline-block; margin-inline-start: 0.5em; padding: 0.04em 0.4em; border-radius: 999px; color: var(--text-muted); background: color-mix(in srgb, var(--text-muted) 12%, transparent); font: 0.8em/1.25 system-ui, sans-serif; }
+    .line-label { color: var(--text-muted); font-size: 12px; }
+  </style>
+  <style id="production-task-link-agent-css">__PRODUCTION_CSS__</style>
+</head>
+<body class="theme-light bob-agent-chips">
+  <main id="preview-root"></main>
+  <script>
+  window.__previewError = "";
+  addEventListener("error", (event) => { window.__previewError = String(event.message || event.error || "script error"); });
+  (() => {
+    const states = [
+      ["live", "running", "dot", "working"],
+      ["checking", "running", "dashed", "checking"],
+      ["pending", "queued", "ring", "queued"],
+      ["asks", "needs_you", "ask", "Needs you"],
+      ["review", "review", "check", "Ready to review"],
+      ["thin", "review_thin", "check", "Review · no evidence"],
+      ["failed", "failed", "cross", "Failed"],
+    ];
+    function mark([tone, state, pip, label]) {
+      const span = document.createElement("span");
+      span.className = "bob-task-link-agent";
+      span.setAttribute("data-bob-agent-tone", tone);
+      span.setAttribute("data-bob-agent-state", state);
+      span.setAttribute("data-bob-agent-pip", pip);
+      span.setAttribute("role", "button");
+      span.setAttribute("tabindex", "0");
+      span.setAttribute("aria-label", `bob-cli-k3 · ${label}\nClick to open the Agent Card`);
+      span.setAttribute("data-tooltip-position", "top");
+      return span;
+    }
+    function taskLink(state) {
+      const wrap = document.createElement("span");
+      const link = document.createElement("a");
+      link.className = "internal-link";
+      link.href = "#";
+      link.textContent = "bob > ^task-link-agent-marks";
+      wrap.append(link, mark(state));
+      return wrap;
+    }
+    function makeCase(label, className, text) {
+      const section = document.createElement("section");
+      if (className) section.className = className;
+      const title = document.createElement("div");
+      title.className = "line-label";
+      title.textContent = label;
+      section.appendChild(title);
+      const p = document.createElement("p");
+      if (text) p.appendChild(document.createTextNode(text));
+      states.forEach((state, index) => {
+        if (index) p.appendChild(document.createTextNode(" · "));
+        p.appendChild(taskLink(state));
+      });
+      section.appendChild(p);
+      return section;
+    }
+    function render(theme) {
+      document.body.className = `theme-${theme} bob-agent-chips`;
+      const root = document.querySelector("#preview-root");
+      root.replaceChildren();
+      const title = document.createElement("h1");
+      title.textContent = "Task-link agent marks · quiet palette";
+      root.appendChild(title);
+      root.appendChild(makeCase("Plain prose · all pip states after task links", "", "Waiting on "));
+      root.appendChild(makeCase("In Progress lane wash", "lane", "Task in progress: "));
+      root.appendChild(makeCase("Callout background", "callout", "Review the result: "));
+      const ledger = document.createElement("section");
+      ledger.className = "ledger";
+      ledger.innerHTML = '<div class="line-label">Pomodoro ledger · robot before off-clock chip</div>';
+      const row = document.createElement("p");
+      row.appendChild(document.createTextNode("🍅 "));
+      row.appendChild(taskLink(states[0]));
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.textContent = "off-clock";
+      row.appendChild(chip);
+      ledger.appendChild(row);
+      root.appendChild(ledger);
+      return { marks: document.querySelectorAll(".bob-task-link-agent").length };
+    }
+    window.taskLinkAgentMarksPreview = { render };
+    window.__previewReady = true;
+  })();
+  </script>
+</body>
+</html>

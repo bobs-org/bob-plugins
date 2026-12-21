@@ -107,6 +107,7 @@
   "147-relation-label-model.js",
   "148-task-link-marks.js",
   "149-task-link-mark-live-model.js",
+  "149a-task-link-agent-marks.js",
   "150-dependency-element.js",
   "152-blocks-widget.js",
   "153-relation-widget.js",

@@ -39058,6 +39058,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       summary: agentChipString(frontmatter.summary),
       host: agentChipString(frontmatter.host),
       origin: agentChipString(frontmatter.origin).toLowerCase(),
+      next: typeof agentsDashParseNext === "function" ? agentsDashParseNext(frontmatter) : Object.freeze([]),
       request: agentChipString(frontmatter.request),
       bead: agentChipString(frontmatter.bead),
       reason: agentChipString(frontmatter.reason).replace(/\s+/g, " "),
@@ -50113,9 +50114,10 @@ function taskLinkMarkStruckAt(text, open, end) {
 }
 
 // `taskLinkMarkSpans(lineText, excluded)` returns a frozen array of
-// frozen `{at, linkpath, blockId, kind, alias}` in UTF-16 offsets, where
+// frozen `{at, end, linkpath, blockId, kind, alias}` in UTF-16 offsets, where
 // `at` is where the ring goes (the link start, or the opening `~~` of a
-// struck link). Wikilinks give `kind: "wiki"`, Markdown links give
+// struck link), and `end` is immediately after the link or its closing `~~`.
+// Wikilinks give `kind: "wiki"`, Markdown links give
 // `kind: "md"`. Embeds, inline code, `%%…%%` comments, schemes, and bad
 // ids give no span. `excluded` is the optional `{start, end}` list of
 // code and comment ranges for this line from the document context
@@ -50176,6 +50178,7 @@ function taskLinkMarkSpans(lineText, excluded) {
           const at = taskLinkMarkStruckAt(text, open, end);
           spans.push(Object.freeze({
             at,
+            end: at < open && text.slice(end, end + 2) === "~~" ? end + 2 : end,
             linkpath: rawPath,
             blockId,
             kind: "wiki",
@@ -50265,6 +50268,7 @@ function taskLinkMarkSpans(lineText, excluded) {
           const at = taskLinkMarkStruckAt(text, openBracket, linkEnd);
           spans.push(Object.freeze({
             at,
+            end: at < openBracket && text.slice(linkEnd, linkEnd + 2) === "~~" ? linkEnd + 2 : linkEnd,
             linkpath,
             blockId,
             kind: "md",
@@ -50643,20 +50647,9 @@ function taskLinkMarkIsManagedRowText(line) {
   }
 }
 
-// Document-level line eligibility (TC) with the fence, comment, and
-// frontmatter walks done once: `taskLinkMarkDocContext(lines, path)`
-// returns a frozen `{eligible(index), inert(index), excluded(index)}` for
-// one document version (`inert` is the fence, whole-comment, or
-// frontmatter verdict; `excluded` is the line's code and comment ranges
-// for `taskLinkMarkSpans`), so a Live Preview build over thousands of
-// lines never rescans the whole document per link line. `eligible(index)`
-// is false for fences, frontmatter, lines wholly inside a multi-line
-// `%%…%%` comment, managed edge rows, and dedicated ledger rows
-// (`ledger_rows = skip`); true everywhere else, including the lines that
-// open or close a comment (their text outside the comment is prose), task
-// lines, log entries, nested or mixed ledger children, area-note bullets,
-// daily-note non-ledger sections, headings, blockquotes, and callouts.
-// Never throws.
+// Document-level ring eligibility with one fence, comment, and frontmatter
+// walk. `ledger(index)` identifies dedicated ledger rows for agent marks;
+// `eligible(index)` retains the ring rules and excludes those rows. Never throws.
 function taskLinkMarkDocContext(lines, path) {
   try {
     const list = Array.isArray(lines) ? lines : [];
@@ -50666,6 +50659,8 @@ function taskLinkMarkDocContext(lines, path) {
       typeof index === "number" &&
       (index <= frontEnd || walk.fenced.has(index) || walk.whole.has(index));
     const excluded = (index) => walk.excluded.get(index) || TASK_LINK_MARK_NO_RANGES;
+    const ledger = (index) => typeof index === "number" && index >= 0 && index < list.length &&
+      !inert(index) && taskLinkMarkIsLedgerTaskLinkLine(list, index, path);
     const eligible = (index) => {
       try {
         if (typeof index !== "number" || index < 0 || index >= list.length) {
@@ -50685,7 +50680,7 @@ function taskLinkMarkDocContext(lines, path) {
         if (taskLinkMarkIsManagedRowText(line)) {
           return false;
         }
-        if (taskLinkMarkIsLedgerTaskLinkLine(list, index, path)) {
+        if (ledger(index)) {
           return false;
         }
         return true;
@@ -50693,10 +50688,11 @@ function taskLinkMarkDocContext(lines, path) {
         return false;
       }
     };
-    return Object.freeze({ eligible, inert, excluded });
+    return Object.freeze({ eligible, ledger, inert, excluded });
   } catch (error) {
     return Object.freeze({
       eligible: () => false,
+      ledger: () => false,
       inert: () => true,
       excluded: () => TASK_LINK_MARK_NO_RANGES,
     });
@@ -51259,6 +51255,166 @@ if (WidgetType && typeof WidgetType === "function") {
         // A listener-free ring still renders.
       }
       return dom;
+    }
+  };
+}
+// ---- src/149a-task-link-agent-marks.js ----
+// --- Task-link agent marks: pure state model and host -------------------
+// The mark borrows `agentChipModel` for its words and tone, and the Agents
+// Dash attention order for selecting one active link on the target task.
+// It is display-only: no disk reads, writes, or navigation happen here.
+
+const TASK_LINK_AGENT_MARK_PIPS = Object.freeze({
+  live: "dot",
+  checking: "dashed",
+  pending: "ring",
+  asks: "ask",
+  review: "check",
+  thin: "check",
+  failed: "cross",
+});
+const TASK_LINK_AGENT_MARK_PIP_VALUES = Object.freeze(Object.values(TASK_LINK_AGENT_MARK_PIPS));
+
+function taskLinkAgentMarkPipIsValid(pip) {
+  try {
+    return TASK_LINK_AGENT_MARK_PIP_VALUES.includes(String(pip || ""));
+  } catch (error) {
+    return false;
+  }
+}
+
+function taskLinkAgentMarkPip(tone) {
+  try {
+    return TASK_LINK_AGENT_MARK_PIPS[String(tone || "").trim().toLowerCase()] || null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function taskLinkAgentMarkRank(state) {
+  try {
+    const value = String(state || "").trim().toLowerCase();
+    if (value === "needs_you") return 0;
+    if (value === "failed") return 1;
+    if (value === "review" || value === "review_thin") return 2;
+    if (value === "held") return 3;
+    if (value === "running" || value === "claimed" || value === "queued") return 4;
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function taskLinkAgentMarkModel(input) {
+  try {
+    const options = input && typeof input === "object" ? input : {};
+    const candidates = [];
+    for (const entry of Array.isArray(options.agents) ? options.agents : []) {
+      try {
+        const token = entry && entry.token;
+        const facts = entry && entry.facts;
+        if (!token || !facts || facts.damaged || (Array.isArray(facts.next) && facts.next.length > 0)) continue;
+        const chip = typeof agentChipModel === "function"
+          ? agentChipModel(facts, options.now, token.stem)
+          : null;
+        const pip = chip && taskLinkAgentMarkPip(chip.tone);
+        const rank = chip && taskLinkAgentMarkRank(chip.state);
+        if (!pip || rank === null || !chip || chip.neutral) continue;
+        candidates.push({ token, facts, chip, pip, rank });
+      } catch (error) {
+        continue;
+      }
+    }
+    if (candidates.length === 0) return null;
+    let winner = null;
+    for (const candidate of candidates) {
+      if (!winner || candidate.rank <= winner.rank) winner = candidate;
+    }
+    if (!winner) return null;
+    const token = winner.token;
+    const agent = Object.freeze({
+      pathPart: String(token.pathPart || ""),
+      stem: String(token.stem || ""),
+      origin: String(winner.facts.origin || ""),
+    });
+    const clickPolicy = options.clickPolicy === undefined ? "every_run" : String(options.clickPolicy || "");
+    const armed = clickPolicy === "every_run";
+    const tooltipLines = [String(winner.chip.tooltip || token.stem || "Agent")
+      .replace(/:{2,}/gu, ":")];
+    const more = candidates.length - 1;
+    if (more > 0) tooltipLines.push("+" + String(more) + " more agent" + (more === 1 ? "" : "s") + " on this task");
+    if (armed) tooltipLines.push("Click to open the Agent Card");
+    const state = String(winner.chip.state || winner.facts.state || "");
+    const tone = String(winner.chip.tone || "");
+    const tooltip = tooltipLines.join("\n");
+    const key = JSON.stringify([
+      winner.pip, tone, state, agent.pathPart, agent.stem, agent.origin, more, armed, tooltip,
+    ]);
+    return Object.freeze({ pip: winner.pip, tone, state, tooltip, key, agent, more, armed });
+  } catch (error) {
+    return null;
+  }
+}
+
+function buildTaskLinkAgentMarkElement(doc, model) {
+  try {
+    if (!doc || typeof doc.createElement !== "function" || !model || !taskLinkAgentMarkPipIsValid(model.pip)) return null;
+    const host = doc.createElement("span");
+    host.setAttribute("class", "bob-task-link-agent");
+    host.setAttribute("data-bob-agent-state", String(model.state || ""));
+    host.setAttribute("data-bob-agent-tone", String(model.tone || ""));
+    host.setAttribute("data-bob-agent-pip", String(model.pip));
+    host.setAttribute("aria-label", String(model.tooltip || "Agent mark"));
+    host.setAttribute("data-tooltip-position", "top");
+    if (model.armed) {
+      host.setAttribute("role", "button");
+      host.setAttribute("tabindex", "0");
+    } else {
+      host.setAttribute("role", "img");
+    }
+    host.textContent = "";
+    return host;
+  } catch (error) {
+    return null;
+  }
+}
+
+function paintTaskLinkAgentMarkElement(host, model) {
+  try {
+    if (!host || !model || typeof host.setAttribute !== "function" || !taskLinkAgentMarkPipIsValid(model.pip)) return false;
+    host.setAttribute("data-bob-agent-state", String(model.state || ""));
+    host.setAttribute("data-bob-agent-tone", String(model.tone || ""));
+    host.setAttribute("data-bob-agent-pip", String(model.pip));
+    host.setAttribute("aria-label", String(model.tooltip || "Agent mark"));
+    host.setAttribute("data-tooltip-position", "top");
+    host.setAttribute("role", model.armed ? "button" : "img");
+    if (model.armed) host.setAttribute("tabindex", "0");
+    else if (typeof host.removeAttribute === "function") host.removeAttribute("tabindex");
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+let TaskLinkAgentMarkWidget = null;
+if (typeof WidgetType === "function") {
+  TaskLinkAgentMarkWidget = class extends WidgetType {
+    constructor(model) {
+      super();
+      this.model = model && typeof model === "object" ? model : null;
+      this.key = String(this.model && this.model.key || "");
+      this.armed = Boolean(this.model && this.model.armed);
+    }
+
+    eq(other) {
+      return Boolean(other && other instanceof TaskLinkAgentMarkWidget &&
+        other.key === this.key && other.armed === this.armed);
+    }
+
+    toDOM() {
+      const doc = typeof document !== "undefined" ? document : null;
+      return buildTaskLinkAgentMarkElement(doc, this.model) ||
+        (doc && typeof doc.createElement === "function" ? doc.createElement("span") : null);
     }
   };
 }
@@ -260582,7 +260738,26 @@ function taskLinkMarkCacheLineIndex(cache) {
         continue;
       }
     }
-    const built = { items, tags };
+    const links = new Map();
+    for (const entry of Array.isArray(cache.links) ? cache.links : []) {
+      try {
+        const start = entry && entry.position && entry.position.start;
+        if (!start || !Number.isInteger(start.line)) continue;
+        const line = links.get(start.line);
+        if (line) line.push(entry);
+        else links.set(start.line, [entry]);
+      } catch (error) {
+        continue;
+      }
+    }
+    for (const entries of links.values()) {
+      entries.sort((left, right) => {
+        const a = left && left.position && left.position.start;
+        const b = right && right.position && right.position.start;
+        return Number(a && a.col || 0) - Number(b && b.col || 0);
+      });
+    }
+    const built = { items, tags, links };
     try {
       TASK_LINK_MARK_CACHE_INDEX.set(cache, built);
     } catch (error) {
@@ -260591,6 +260766,39 @@ function taskLinkMarkCacheLineIndex(cache) {
     return built;
   } catch (error) {
     return null;
+  }
+}
+
+// Agent-note links on one cached task line, ordered by source column. A
+// complete wikilink in `original` is accepted by the shared tokenizer;
+// Markdown links use Obsidian's bare `link` destination, wrapped as a
+// wikilink so it receives the same path validation. Embeds and child lines
+// never enter this group. Never throws.
+function taskLinkMarkCachedAgentTokens(cache, line) {
+  try {
+    const index = taskLinkMarkCacheLineIndex(cache);
+    const entries = index && index.links instanceof Map ? index.links.get(line) : null;
+    const out = [];
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      try {
+        const original = typeof entry.original === "string" ? entry.original : "";
+        let tokens = typeof agentLinkTokens === "function" ? agentLinkTokens(original) : [];
+        let token = Array.isArray(tokens) && tokens.find((item) => item.start === 0 && item.end === original.length);
+        if (!token && /^\[[^\]]*\]\((?:<[^>]+>|[^)\s]+)(?:\s+["'][^"']*["'])?\)$/u.test(original)) {
+          const destination = typeof entry.link === "string" ? entry.link.trim() : "";
+          if (destination) {
+            tokens = typeof agentLinkTokens === "function" ? agentLinkTokens("[[" + destination + "]]") : [];
+            token = Array.isArray(tokens) && tokens[0];
+          }
+        }
+        if (token) out.push(Object.freeze({ pathPart: token.pathPart, stem: token.stem }));
+      } catch (error) {
+        continue;
+      }
+    }
+    return Object.freeze(out);
+  } catch (error) {
+    return Object.freeze([]);
   }
 }
 
@@ -260711,7 +260919,11 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
       }
       const description = planTaskDescription(task);
       const title = markdown !== null ? markdown : description;
-      return { state, title: typeof title === "string" && title.trim() !== "" ? title : null };
+      return {
+        state,
+        title: typeof title === "string" && title.trim() !== "" ? title : null,
+        lineText: markdown === null ? "" : markdown,
+      };
     } catch (error) {
       return undefined;
     }
@@ -260721,7 +260933,7 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
   // `listItems` the checkbox char on it, and `tags` must hold `#task` on
   // that line. There is no title text here. Returns `{state, title}` or
   // null. Never reads from disk.
-  taskLinkMarkFromCache(path, id) {
+  taskLinkMarkFromCache(path, id, includeAgentLinks = false) {
     try {
       const metadataCache = this.app && this.app.metadataCache;
       if (!metadataCache || typeof metadataCache.getCache !== "function") {
@@ -260746,7 +260958,13 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         symbol,
         /^[ *\/?xX-]$/.test(symbol) ? null : this.taskLinkMarkStatusTypeFor(symbol),
       );
-      return state ? { state, title: null } : null;
+      return state ? {
+        state,
+        title: null,
+        lineText: "",
+        line,
+        agents: includeAgentLinks ? taskLinkMarkCachedAgentTokens(cache, line) : [],
+      } : null;
     } catch (error) {
       return null;
     }
@@ -260762,6 +260980,7 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
   taskLinkMarkResolve(input) {
     try {
       const options = input && typeof input === "object" ? input : {};
+      const includeAgentLinks = options.includeAgentLinks === true;
       const id = String(options.blockId || "");
       if (id === "" || !/^[A-Za-z0-9-]+$/u.test(id)) {
         return null;
@@ -260772,23 +260991,57 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         return null;
       }
       const key = targetPath + "\u0000" + id;
-      const done = (hit) =>
-        hit ? Object.freeze({ key, state: hit.state, title: hit.title, targetPath }) : null;
+      const done = (hit, lineText, agents) => hit ? Object.freeze({
+        key,
+        state: hit.state,
+        title: hit.title,
+        targetPath,
+        lineText: includeAgentLinks && typeof lineText === "string" ? lineText : "",
+        agents: Object.freeze(hit.state === "done" || hit.state === "cancelled"
+          ? []
+          : includeAgentLinks && Array.isArray(agents) ? agents : []),
+      }) : null;
       if (options.liveDoc && sourcePath !== "" && sameVaultPath(targetPath, sourcePath)) {
-        return done(
-          taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
-            this.taskLinkMarkStatusTypeFor(symbol),
-          ),
+        const hit = taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
+          this.taskLinkMarkStatusTypeFor(symbol),
         );
+        const lineText = includeAgentLinks && hit && typeof hit.title === "string" ? hit.title : "";
+        const agents = includeAgentLinks && lineText && typeof agentLinkTokens === "function"
+          ? agentLinkTokens(lineText).map((token) => Object.freeze({ pathPart: token.pathPart, stem: token.stem }))
+          : [];
+        return done(hit, lineText, agents);
       }
       const memo = this.taskLinkMarkFromMemo(key);
       if (memo !== undefined) {
-        return done(memo);
+        if (!memo) return null;
+        if (!includeAgentLinks) return done(memo, "", []);
+        const lineText = typeof memo.lineText === "string" ? memo.lineText : "";
+        let cache = null;
+        try {
+          if (this.app && this.app.metadataCache && typeof this.app.metadataCache.getCache === "function") {
+            cache = this.app.metadataCache.getCache(targetPath);
+          }
+        } catch (error) {
+          cache = null;
+        }
+        const line = taskLinkMarkCachedBlockLine(cache, id);
+        const agents = lineText && typeof agentLinkTokens === "function"
+          ? agentLinkTokens(lineText).map((token) => Object.freeze({ pathPart: token.pathPart, stem: token.stem }))
+          : taskLinkMarkCachedAgentTokens(cache, line);
+        return done(memo, lineText, agents);
       }
-      return done(this.taskLinkMarkFromCache(targetPath, id));
+      const hit = this.taskLinkMarkFromCache(targetPath, id, includeAgentLinks);
+      return done(hit, "", includeAgentLinks && hit && hit.agents);
     } catch (error) {
       return null;
     }
+  }
+
+  // Shared enriched resolver used by task-link marks. Keeping the old
+  // method as an alias means the ring and its agent mark share one verdict.
+  taskLinkAgentTargetResolve(input) {
+    const options = input && typeof input === "object" ? input : {};
+    return this.taskLinkMarkResolve({ ...options, includeAgentLinks: true });
   }
 }
 // ---- src/285-plugin-task-link-marks-reading.js ----
@@ -301486,6 +301739,15 @@ try {
       agentLinkTokens,
       agentChipLineClosed,
       agentNoteFactsFromFrontmatter,
+      TASK_LINK_AGENT_MARK_PIPS,
+      taskLinkAgentMarkPip,
+      taskLinkAgentMarkRank,
+      taskLinkAgentMarkModel,
+      buildTaskLinkAgentMarkElement,
+      paintTaskLinkAgentMarkElement,
+      TaskLinkAgentMarkWidget,
+      taskLinkMarkCacheLineIndex,
+      taskLinkMarkCachedAgentTokens,
       agentChipAgeMs,
       agentChipElapsed,
       agentChipReasonText,

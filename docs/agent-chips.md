@@ -1,6 +1,6 @@
 ---
 title: "Agent chips"
-description: "The display-only agent chip, the robot glyph on task-line agent links, and the Agent Card in Bob Ledger Tools."
+description: "The display-only agent chip, task-link agent marks, the robot glyph on task-line agent links, and the Agent Card in Bob Ledger Tools."
 ---
 
 ## Agent chips
@@ -78,6 +78,251 @@ names the agent, the state, any reason, the evidence count, and the return
 summary. Forced colors draw the chip in system colors, with Checking still
 dashed, and chips never animate or pulse, whatever the motion setting. **Toggle agent
 chips** hides the chips and the robot glyph for the session.
+
+## Task link agent marks {#task-link-agent-marks}
+
+An active agent link on a task line adds a small monochrome robot with a state pip
+immediately after each link to that task. The task link's status ring remains before
+the link. In a daily note's dedicated Pomodoro Task Link row, the same mark appears
+after the link and before the trailing ` #` move-only marker. Nothing is written to the
+vault. Without Bob Ledger Tools, the vault looks the same as it does today.
+
+```text
+stored:   Waiting on [[dev#^fix]] before the release.
+rendered: Waiting on ◐ dev > ^fix [robot?] before the release.
+```
+
+### Principles
+
+- **Shared state meanings.** Marks use the Agents Dash's state buckets and attention
+  order. They follow agent links on the task, including manual binds. Dash membership,
+  counts, and its enable switch do not gate marks. A check means ready for review. The
+  mark disappears after acceptance or task closure.
+- **Truthful or neutral.** An unresolved target, closed task, missing or unindexed note,
+  damaged note, or unknown state shows no mark and no warning glyph.
+- **Shape carries state.** Pip families read in grayscale and forced colors. The tooltip
+  and accessible label distinguish states that share a shape, including review with and
+  without evidence.
+- **Quiet, stable, display-only.** Every state uses the same box, so state changes do
+  not reflow the line or change its height. Marks never animate, write, navigate the
+  task link, or take document positions.
+
+### Which links get a mark
+
+A link gets a mark only when all of these hold:
+
+1. It is a block link eligible for a task-link ring under the
+   [task link mark contract](https://bobs-org.github.io/bob/reference/cli/task-link-marks/),
+   or it is the one link on a dedicated Pomodoro ledger Task Link row. The ring's
+   eligibility rules still apply: no embeds, code, comments, frontmatter, managed edge
+   rows, or skipped bank flag links. The agent mark ignores **Toggle task link marks**.
+2. The target resolves through the ring's resolver to exactly one open `#task` line with
+   Ready, Next, In Progress, or Blocked state. Done and Cancelled targets have no mark.
+3. That target line carries one or more non-embed `[[agents/<YYYY>/<stem>]]` links
+   outside inline code. Each link resolves relative to the target note.
+4. At least one linked agent note resolves and is indexed, is not damaged, has an empty
+   `next`, and has an `agentChipModel` tone of `live`, `checking`, `pending`, `asks`,
+   `review`, `thin`, or `failed`. Settled and neutral models are inactive. A link with
+   a successor in `next` is skipped even if the successor is missing; marks never follow
+   a run that is absent from the task line.
+5. **Toggle agent chips** is on (`body.bob-agent-chips` and the JavaScript enabled
+   check). This one toggle gates both the task-line chips and task-link agent marks.
+
+### Which agent the mark shows
+
+When several active agent links are on the target line, the mark shows the most urgent
+one in Agents Dash order: Needs you, Failed, Ready to review, Held, then Running
+(including Checking, claimed, and queued). When links tie, the later link on the line
+wins. The tooltip adds `+N more agent(s) on this task` for the other active agents.
+
+### State → pip
+
+Pips come from `agentChipModel`, so the task-line chip and task-link mark share one
+state model.
+
+| Agent state | Chip tone | Pip (`data-bob-agent-pip`) | Reads as | Quiet tint |
+| --- | --- | --- | --- | --- |
+| `running` without `observed_at`, or sighted within 3 minutes | `live` | `dot` | Working | robot ink |
+| `running` sighted over 3 minutes ago, unreadable, or far in the future | `checking` | `dashed` | Checking | robot ink |
+| `claimed`, `queued`, `held` | `pending` | `ring` | Queued or held | robot ink |
+| `needs_you` | `asks` | `ask` | Needs you | accent robot, pip, and capsule |
+| `review` | `review` | `check` | Ready to review | robot ink |
+| `review_thin` | `thin` | `check` | Review · no evidence | warning pip |
+| `failed` | `failed` | `cross` | Failed | error pip |
+| `accepted`, `dropped`, `declined`, `unknown`, neutral | `settled` or neutral | none | no mark | — |
+
+Only Needs you gets a capsule, with a 14% accent fill. Theme hooks set every tint;
+palette hex values never appear in this contract.
+
+### Glyph and host
+
+The host is an empty `span.bob-task-link-agent` with `data-bob-agent-state`,
+`data-bob-agent-tone`, and `data-bob-agent-pip`. It is about `1.25em × 1em`, has
+`vertical-align: -0.14em`, `margin-inline: 0.2em 0.06em`, `line-height: 1`,
+`user-select: none`, and exact print color adjustment. Copying text never copies it.
+
+Two mask layers draw the robot and pip. The robot uses the existing
+`--bob-anatomy-glyph-agent` path in a 20×16 viewBox. A transparent circular notch at
+`cx 16 cy 12`, `r ≈ 5.2` cuts its lower right without touching the eyes. The pip sits at
+the same center: a solid dot with `r ≈ 3.2`; a hollow ring or dashed ring with `1.5`
+stroke; or a disc with a knocked-out `?`, `✓`, or `✕` with round caps. Each mask is
+defined once on `body` as `--bob-task-link-agent-glyph` or
+`--bob-task-link-agent-pip-<pip>`.
+
+Robot ink starts with
+`var(--bob-task-link-agent-ink, color-mix(in srgb, var(--text-muted) 70%, var(--text-normal)))`.
+Pip tints start with `--bob-task-link-agent-<tone>-color`. Hover uses full opacity and
+a 12% robot-ink capsule with a 120ms transition and no layout change. Armed marks use a
+visible focus outline. In forced colors, robot and pip use `CanvasText`; Needs you uses
+a 1px `CanvasText` outline; dashed remains dashed. Reduced motion turns transitions
+off. The gate is `body:not(.bob-agent-chips) .bob-task-link-agent { display: none; }`;
+the JavaScript enabled check remains the source of truth.
+
+### Placement
+
+- **Live Preview:** a zero-width widget at the link's end: after `]]` or `)`, and after
+  the closing `~~` of a struck link. On a ledger row, it sits before trailing ` #`. It
+  uses `side: -1`, before an immediately adjacent link's ring (`0`) and all trailing
+  widgets. It covers no text and stays put when the caret reveals the raw link.
+- **Reading view:** the host is the immediate next sibling of the internal link, or of
+  its `del`/`s`/`strike` wrapper when that wrapper contains only the anchor. Other
+  after-link hosts skip the mark so it stays first.
+
+### Tooltip
+
+The accessible label is also the tooltip (`data-tooltip-position="top"`), with no
+`title` attribute. Runs of two or more colons collapse to one for Dataview.
+
+- Line 1 is `agentChipModel(...).tooltip`.
+- Line 2 appears only when other active agents exist: `+1 more agent on this task` or
+  `+2 more agents on this task`.
+- The last line appears only on armed marks: `Click to open the Agent Card`.
+
+### Interaction
+
+Plain primary click opens the Agent Card for the shown agent with
+`openAgentCard({pathPart, stem, sourcePath: targetPath, lineText})`. The mark is armed
+with `armAgentChipCard`, so it has `role="button"`, `tabindex="0"`, and opens on Enter
+or Space. Its mousedown does not move the caret. Mod+click (Cmd on macOS, Ctrl
+elsewhere) opens only the agent note with
+`workspace.openLinkText(pathPart, targetPath, "tab")`. Other modifiers and non-primary
+buttons do nothing. Clicking never navigates the task link or writes.
+
+When the caret line has no agent link of its own, **Open agent card** falls back to an
+armed mark under the caret or the first armed mark on that line. Existing behavior on
+lines with an agent link stays the same; the command's availability check opens nothing.
+
+### Liveness
+
+One coalesced refresh (about 120ms) rebuilds Live Preview and reconciles Reading hosts.
+It runs on the Tasks `cache-update` fan-out, metadata-cache `changed` for agent notes
+and task notes, `resolved` while target or agent notes are missing or unindexed, vault
+rename and delete, and the agent-chips toggle. Waiters are recorded before neutral
+results are dropped, including when another agent wins. The ring toggle leaves marks
+alone.
+
+Live Preview also rebuilds on document or viewport changes, Live Preview/source switch,
+and file switch, never on selection alone. A same-note target edit appears on the same
+frame through the live-document source. While a live or checking mark was painted in
+the last two minutes, the shared minute tick refreshes it so Running becomes Checking
+on time and tooltip ages advance. Quiet detached sweeps do not renew this eligibility.
+Visibility restoration and returning detached sections refresh immediately. Detached
+Reading sections reconcile quietly, so they cannot reappear stale.
+
+### Surfaces
+
+Marks appear in Live Preview (including canvas Markdown cards), Reading view, block and
+note embeds, hover popovers (resolved against the embedded file), and Tasks and
+Dataview query rows wherever the ring's post-processor proves a source path. They never
+appear in source mode, inside excluded `bob-*` cards and pickers, on the embeds
+themselves, or on managed edge rows.
+
+### Performance
+
+Reuse `taskLinkMarkDocModelFor(doc, filePath)` for the once-per-version document context
+and block index. Scan candidate spans only on visible lines behind the ring's `#^` /
+`#%5E` prefilter. Per build or Reading sweep, memoize task results including misses by
+`(sourcePath, linkpath, blockId)` and agent facts by `(pathPart, targetPath)`. Rendering
+never reads from disk or changes line height. The node performance test builds a
+1,000-line note with 2,000 links, 500 targeting tasks with agent links across 50 agent
+notes; it asserts nonzero marks and lookup counts. A 61-line viewport benchmark requires
+cold under 100ms and warm scroll and keystroke under 25ms.
+
+### Deferred
+
+- Managed Depends-On, BLOCKS, LINKS, and LINKED FROM chips, until their renderer has
+  task-link placement support.
+- Task Card, nav picker, and Mac Capture candidates, until those surfaces expose a
+  source-path-aware link renderer.
+- A state-change swap animation, while agent visuals remain non-animated.
+- State for tasks armed with `#agent` but not yet claimed, until a bound agent note
+  exists.
+
+### Conformance vectors
+
+Fixture: area note `bob.md` holds `- [/] #task Fix the parser
+[[agents/2026/agent-example|🤖 agent-example]] ^fix`. Unless noted, the agent note is a valid
+`running` manual bind with `agent: agent-example`, `run: run-7`, `evidence: 0`, and
+`state_since` 12 minutes before a fixed clock, without optional detail text. Offsets are
+UTF-16 code units from the line start. The ledger fixture is `2026/20261221.md` with
+`## Pomodoros` then `- [ ] ()`. `\t` means one tab; table escapes before pipes are not
+part of the input.
+
+**TA — placement and eligibility**
+
+| # | line | result |
+| --- | --- | --- |
+| TA1 | `See [[bob#^fix]] now` | one mark at 16 |
+| TA2 | `[[bob#^fix\|the fix]]` | one mark at 20 |
+| TA3 | `~~[[bob#^fix]]~~` | one mark at 16 (after closing `~~`) |
+| TA4 | `[the fix](bob.md#^fix)` | one mark at 22 |
+| TA5 | `[[bob#^fix]] and [[bob#^fix]]` | two marks at 12 and 29 |
+| TA6 | daily-note ledger row `\t- 🍅 [[bob#^fix]] #` under an open Pomodoro | one mark at 18, before ` #` (`ledger_rows = show`) |
+| TA7 | TA6 when the task is off-clock | DOM order: link, agent mark, off-clock chip |
+| TA8 | `![[bob#^fix]]` | none |
+| TA9 | `` `[[bob#^fix]]` ``, `%%[[bob#^fix]]%%`, inside a fence, in frontmatter | none |
+| TA10 | `⛓️ **DEPENDS ON:** [[bob#^fix]]`, and the same for BLOCKS, MOVED, LINKS, LINKED FROM, and legacy Sub-projects rows | none |
+| TA11 | TA1 with Toggle task link marks off | one mark at 16 |
+| TA12 | TA1 with Toggle agent chips off | none |
+| TA13 | `[[bob#^fix]][[bob#^fix]]` with rings on | first robot at 12 before the second ring; second robot at 24 |
+
+**TR — resolution and agent choice**
+
+| # | situation | result |
+| --- | --- | --- |
+| TR1 | target `[x]` or `[-]` with an agent link in `review` | none |
+| TR2 | target `- [ ] Pack charger [[agents/2026/x\|🤖 x]] ^fix` (no `#task`) | none |
+| TR3 | `#task` target line with no agent link | none |
+| TR4 | agent link in inline code, or embed `![[agents/2026/agent-example]]` | none |
+| TR5 | agent note missing or not indexed | none; mark appears on `resolved` after indexing |
+| TR6 | agent note missing `run` (damaged) or with an unknown state word | none |
+| TR7 | agent note with non-empty `next` | that note is ignored |
+| TR8 | Tasks memo absent; metadata cache shows `[/]`, `#task`, and an agent link on the block line | mark from `cache.links`; card `lineText` is `""` |
+| TR9 | agent link is relative to target note `prj/x.md`; task link lives in `2026/20261221.md` | resolves against `prj/x.md` |
+| TR10 | `a` running and `b` needs_you | `b`'s `ask`; line 2 is `+1 more agent on this task` |
+| TR11 | `a` review, `b` failed | `b` (`cross`) |
+| TR12 | `a` queued, `b` running (same Dash section) | `b`, the later link |
+| TR13 | Live Preview same-note target edited unsaved to `[x]` | mark gone on the same frame |
+| TR14 | same path, two block ids, only `^fix` has an agent | only `^fix` gets a mark in either link order |
+| TR15 | cache-only agent link is on a child line, is an embed, or is a Markdown link to the agent note | none |
+| TR16 | duplicate Tasks key or duplicate live id, even with a valid cache hit | none |
+
+**TP — state, pip, tone, tooltip**
+
+| # | shown note | pip | tone | tooltip |
+| --- | --- | --- | --- | --- |
+| TP1 | running, manual, `state_since` 12m ago | `dot` | `live` | `agent-example · running for 12m\nClick to open the Agent Card` |
+| TP2 | running, dispatch, `observed_at` 1m ago | `dot` | `live` | line 1: `agent-example · Running for 12m · seen 1m ago` |
+| TP3 | running, dispatch, `observed_at` 4m ago | `dashed` | `checking` | line 1: `agent-example · Checking · last seen running 4m ago` |
+| TP4 | `claimed`, `queued` | `ring` | `pending` | contains `Queued` |
+| TP5 | `held`, reason `waiting for budget` | `ring` | `pending` | contains `Held · waiting for budget` |
+| TP6 | `needs_you` | `ask` | `asks` | contains `Needs you` |
+| TP7 | `review`, evidence 3 | `check` | `review` | contains `3 evidence items` |
+| TP8 | `review_thin` | `check` | `thin` | contains `no evidence` |
+| TP9 | `failed`, reason `launch failed` | `cross` | `failed` | contains `launch failed` |
+| TP10 | `accepted`, `dropped`, `declined`, `unknown` | none | — | — |
+| TP11 | source text contains `::` | — | — | contains `:` instead of `::` |
+| TP12 | running, dispatch, no `observed_at` | `dot` | `live` | line 1: `agent-example · running for 12m` |
 
 ## Agent Card {#agent-card}
 

@@ -374,6 +374,62 @@ test("query seeds from the token and keys move, accept, escape, and backspace", 
   assert.equal(harness.editor.getValue(), "See ((turn");
 });
 
+test("Mod+X toggles the (( picker between open and closed without stealing selected-text Cut", () => {
+  const previousPlatform = global.Platform;
+  global.Platform = { isMacOS: false };
+  try {
+    const harness = createPlugin({
+      files: {
+        "note.md": "See ((",
+        "Tasks.md": [
+          "- [ ] #task Open task ^open-task",
+          "- [x] #task Closed task [completion:: 2026-12-14] ^closed-task",
+        ].join("\n"),
+      },
+      activePath: "note.md",
+      cursor: { line: 0, ch: 6 },
+    });
+    const source = openFromToken(harness);
+    const picker = new helpers.TaskWikilinkPickerModal(
+      harness.plugin.app,
+      harness.plugin,
+      source,
+      harness.plugin.taskWikilinkSnapshot(source),
+    );
+    picker.open();
+    assert.equal(picker.showClosed, false);
+    assert.deepEqual(picker.plan.items.filter((item) => item.kind === "row").map((item) => item.row.blockId), ["open-task"]);
+
+    pressKey(picker, "x", { ctrlKey: true });
+    assert.equal(picker.showClosed, true);
+    assert.deepEqual(picker.plan.items.filter((item) => item.kind === "row").map((item) => item.row.blockId), ["closed-task"]);
+    assert.equal(picker.plan.header.scopePill, "✓ Closed");
+
+    pressKey(picker, "x", { ctrlKey: true, shiftKey: true });
+    assert.equal(picker.showClosed, true, "extra modifiers do not toggle scope");
+    picker.inputEl.selectionStart = 0;
+    picker.inputEl.selectionEnd = 1;
+    let prevented = false;
+    picker.handleKeydown({
+      key: "x", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false,
+      repeat: false, isComposing: false,
+      preventDefault: () => { prevented = true; },
+      stopPropagation: () => {},
+    });
+    assert.equal(prevented, false, "selected filter text keeps native Cut");
+    assert.equal(picker.showClosed, true);
+    picker.inputEl.selectionStart = 1;
+    picker.inputEl.selectionEnd = 1;
+
+    pressKey(picker, "x", { ctrlKey: true });
+    assert.equal(picker.showClosed, false);
+    assert.equal(picker.plan.selected.row.blockId, "open-task", "toggle selects the first candidate row");
+  } finally {
+    if (previousPlatform === undefined) delete global.Platform;
+    else global.Platform = previousPlatform;
+  }
+});
+
 test("Backspace undoes closed ((q)) to () and unclosed ((q to (", () => {
   const closed = createPlugin({
     files: { "note.md": "Hi ((q))" },
@@ -639,7 +695,7 @@ test("naming cancel paths restore query, selection, row limit, and scroll", () =
   const source = openFromToken(harness);
   const snapshot = harness.plugin.taskWikilinkSnapshot(source);
   const keys = helpers.buildTaskWikilinkPickerPlan({ rows: snapshot.rows, ownerPath: "note.md" }).selectableKeys;
-  const pickerState = { query: "", selectedKey: keys[0], rowLimit: 24, scrollTop: 73 };
+  const pickerState = { query: "", selectedKey: keys[0], rowLimit: 24, scrollTop: 73, showClosed: true };
   let resumed = null;
   harness.plugin.openTaskWikilinkPicker = (value) => { resumed = value; };
   for (const closeGesture of ["Back", "Escape", "outside click"]) {
@@ -662,6 +718,7 @@ test("naming cancel paths restore query, selection, row limit, and scroll", () =
     assert.equal(restored.selectedKey, keys[0], `${closeGesture} selection`);
     assert.equal(restored.rowLimit, 24, `${closeGesture} row limit`);
     assert.equal(restored.resultsEl.scrollTop, 73, `${closeGesture} scroll`);
+    assert.equal(restored.showClosed, true, `${closeGesture} Closed scope`);
   }
 });
 
@@ -732,6 +789,8 @@ test("guarded rows never open the naming prompt", () => {
     harness.plugin.taskWikilinkSnapshot(source),
   );
   picker.open();
+  picker.showClosed = true;
+  picker.renderAll();
   assert.equal(picker.plan.selected.disabled, true);
   let selected = false;
   harness.plugin.selectTaskLinkTask = () => { selected = true; };

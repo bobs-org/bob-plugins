@@ -121,8 +121,15 @@ blocks, inline code or math, links, and URLs. Pomodoro-entry lines are excluded
 only inside the daily note's Pomodoros section; a task with a time range elsewhere
 can still use `((`.
 
-`((` differs from `^^`: it searches the whole vault, includes completed
-history, and names the note in every link (`[[note#^id]]`, never `[[#^id]]`).
+`((` differs from `^^`: it searches the whole vault and names the note in
+every link (`[[note#^id]]`, never `[[#^id]]`). A fresh picker searches Open
+tasks only. Press `⌘X` on macOS or `Ctrl+X` elsewhere to switch to Closed
+history, ordered newest close first; the pill reads `✓ Closed`. Closed rows
+show `Done` or `Cancelled` with a close date when available, and archived
+`done/` rows also show `Archived`. Press the same key to return to Open.
+Highlighted filter text keeps the native Cut action. The scope stays selected
+when **Add ID & link** returns to the picker. The Pomodoro `((` picker remains
+open-only.
 `^^` stays the per-note picker that completes a `[[note#` marker. Until a
 task has a block ID, Enter opens **Name this task to link it**. The prompt
 prefills and selects a suggested ID, shows the resulting block link, and checks
@@ -154,8 +161,9 @@ lane, freshness, schedule, Schedule Log, type, cleanup, and plan-budget handling
 Pomodoro commits that add an ID announce `Added ^id to note.md ·` before the
 link result.
 
-Keys: `↑↓` move, `↵` / Tab insert the selected identified link, `esc` clears a
-filter or closes, and `⌫` on an empty filter undoes `((`.
+Keys: `↑↓` move, `↵` / Tab insert the selected identified link, `⌘X` / `Ctrl+X`
+switch Open and Closed, `esc` clears a filter or closes, and `⌫` on an empty
+filter undoes `((`.
 
 ## Task links in prompts
 
@@ -305,8 +313,12 @@ an optional task context (`path`, one-based `line`, full Markdown note `text`,
 available. Omitting it keeps the generic successor picker. The task context only
 guides the picker choice; callers still own their existing link operation.
 
-The versioned `api.taskLinks` v1 shares this plugin's `((` task-link engine with
+The versioned `api.taskLinks` v2 shares this plugin's `((` task-link engine with
 Bob prose-field prompts for detection, ranked rows, and safe block-ID naming.
+`session.rank(query, { scope: "open" | "closed" })` ranks one partition and
+returns `rows`, `total`, matching `openCount` / `closedCount`, `scope`, and
+`indexing`. Omitting options keeps the v1 mixed ranking for callers that have
+not adopted scope yet.
 
 ## Settings
 

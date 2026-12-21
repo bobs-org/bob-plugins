@@ -309,6 +309,21 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
   return scored.map((entry) => entry.row);
 }
 
+// Closed-only counterpart used by the `((` modal and shared-vector model.
+// Scores lead exactly as in bob-cli; the twin comparator supplies the
+// hide/date/minute/path/line tie order.
+function orderClosedTaskWikilinks(rows, query) {
+  const scored = [];
+  for (const row of rows || []) {
+    if (!isClosedOrArchivedTask(row)) continue;
+    const score = matchScoreWikilinkTasks(loweredTaskWikilinkSearchFields(row), query);
+    if (score !== null) scored.push({ row, score });
+  }
+  scored.sort((left, right) =>
+    right.score - left.score || compareClosedTasksNewestFirst(left.row, right.row));
+  return scored.map((entry) => entry.row);
+}
+
 // The bytes an accepted identified row splices: the backend
 // `[[target#^id]]` form shared with `capture-task-id`'s
 // `wikilink_replacement`. ID-less and guarded rows resolve through the

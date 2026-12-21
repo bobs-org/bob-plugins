@@ -30,7 +30,7 @@ const TASK_WIKILINK_GROUP_LABELS = {
   next: "Next",
   open: "Other open tasks",
   hidden: "Hidden",
-  completed: "Completed history",
+  completed: "Closed",
 };
 
 function taskWikilinkRowKey(row) {
@@ -601,10 +601,15 @@ function buildTaskWikilinkRowItem(row, context) {
       hidden: Boolean(row.hidden),
       history:
         row.status === "x" || row.status === "X"
-          ? "Done"
+          ? context.closedScope
+            ? formatCloseBadge(row.status, row.closed, context.now)
+            : "Done"
           : row.status === "-"
-            ? "Cancelled"
+            ? context.closedScope
+              ? formatCloseBadge(row.status, row.closed, context.now)
+              : "Cancelled"
             : null,
+      archived: taskPickerDoneArchivePath(row.notePath),
     },
     locator,
     action,
@@ -672,171 +677,6 @@ function taskWikilinkDetailPlan(selected, context) {
       line: selected.line,
     },
     action: selected.action,
-  };
-}
-
-function buildTaskWikilinkPickerPlan(input) {
-  const options = input || {};
-  const query = String(options.query || "");
-  const ownerPath = options.ownerPath || (options.source && options.source.sourcePath) || null;
-  const allRows = Array.isArray(options.rows) ? options.rows : [];
-  const pomodoroMode = Boolean(options.pomodoroContext);
-  const poolRows = pomodoroMode ? allRows.filter((row) => row && row.open) : allRows;
-  const ranked = taskWikilinkSelectableRows(poolRows, query, ownerPath);
-  const raisedRows = pomodoroMode && options.pomodoroRaised && Array.isArray(options.pomodoroRaised.rows)
-    ? options.pomodoroRaised.rows.filter((row) => row && row.open)
-    : [];
-  const raisedKeys = new Set(raisedRows.map(taskWikilinkRowKey));
-  const requestedSelectedKey = options.selectedKey ||
-    (raisedRows.length ? taskWikilinkRowKey(raisedRows[0]) : null);
-  const selectedCandidate = ranked.find((row) => taskWikilinkRowKey(row) === requestedSelectedKey) ||
-    raisedRows.find((row) => taskWikilinkRowKey(row) === requestedSelectedKey) ||
-    ranked[0] || null;
-  const previousDailyPath =
-    options.previousDailyPath ||
-    previousDailyNotePath(
-      allRows.map((row) => row.notePath),
-      options.now || new Date(),
-    );
-  const noteKind = {
-    inboxPaths: options.inboxPaths || null,
-    isInboxNote: options.isInboxNote || null,
-    prjPaths: options.prjPaths || collectTaskWikilinkPrjPaths(allRows),
-  };
-  const context = {
-    ownerPath,
-    query,
-    narrow: Boolean(options.narrow),
-    blockIdsByPath: options.blockIdsByPath || new Map(),
-    noteKind,
-    pomodoroMode,
-    pomodoroDetail: options.pomodoroDetail || null,
-    selectedRowKey: selectedCandidate ? taskWikilinkRowKey(selectedCandidate) : null,
-    guardOptions: {
-      previousDailyPath,
-      source: options.source || null,
-      pomodoroGuards: options.pomodoroGuards || null,
-    },
-  };
-  const filtered = Boolean(String(query).trim());
-  // A filtered list is one flat ranking: completed history interleaves
-  // by score (keeping its completed styling), so it gets no divider.
-  let ordinaryItems = filtered
-    ? ranked
-        .filter((row) => !raisedKeys.has(taskWikilinkRowKey(row)))
-        .map((row) => buildTaskWikilinkRowItem(row, context))
-    : buildTaskWikilinkGroupedItems(
-        ranked.filter((row) => !raisedKeys.has(taskWikilinkRowKey(row))),
-        context,
-      );
-  const pinnedItems = raisedRows.length
-    ? [
-        {
-          kind: "section",
-          id: "raised",
-          label: `Raised for ${options.pomodoroRaised.taskTitle || "this task"}`,
-          sticky: true,
-          variant: "raised",
-        },
-        ...raisedRows.map((row) => buildTaskWikilinkRowItem(row, context)),
-      ]
-    : [];
-  const plannedItems = [...pinnedItems, ...ordinaryItems];
-
-  const selectedKey = requestedSelectedKey;
-  const selectable = plannedItems.filter((item) => item.kind === "row");
-  let selectedIndex = 0;
-  if (selectedKey) {
-    const found = selectable.findIndex((item) => item.key === selectedKey);
-    if (found !== -1) {
-      selectedIndex = found;
-    }
-  }
-  if (selectable.length === 0) {
-    selectedIndex = 0;
-  } else {
-    selectedIndex = Math.min(Math.max(selectedIndex, 0), selectable.length - 1);
-  }
-  const selected = selectable[selectedIndex] || null;
-  let rowLimit =
-    Number.isInteger(options.rowLimit) && options.rowLimit > 0
-      ? options.rowLimit
-      : TASK_WIKILINK_PICKER_WINDOW;
-  if (options.renderAll) {
-    rowLimit = selectable.length || TASK_WIKILINK_PICKER_WINDOW;
-  } else if (selectedIndex + 1 > rowLimit) {
-    rowLimit = Math.ceil((selectedIndex + 1) / TASK_WIKILINK_PICKER_WINDOW) * TASK_WIKILINK_PICKER_WINDOW;
-  }
-  const windowed = windowTaskWikilinkItems(plannedItems, rowLimit);
-  const progress = options.progress || { ready: true, scanned: 0, total: 0 };
-  const indexing = progress.ready
-    ? null
-    : {
-        scanned: progress.scanned || 0,
-        total: progress.total || 0,
-        text: taskWikilinkIndexingText(progress.scanned || 0, progress.total || 0),
-      };
-  const sourcePath = (options.source && options.source.sourcePath) || ownerPath || "";
-  const totalVaultRows = poolRows.length;
-  const pomodoroContext = options.pomodoroContext;
-  return {
-    header: {
-      iconText: pomodoroMode ? "🍅" : "((",
-      title: pomodoroMode ? "Link a task to this Pomodoro" : TASK_WIKILINK_PICKER_TITLE,
-      subtitle: pomodoroMode
-        ? `${pomodoroContext.title} · ${pomodoroContext.range || "planned"} · Ready tasks become Next`
-        : `Inserts [[note#^id]] in ${taskWikilinkSourceBasename(sourcePath) || "this note"}`,
-    },
-    search: {
-      placeholder: TASK_WIKILINK_PICKER_PLACEHOLDER,
-      countText: indexing
-        ? indexing.text
-        : pomodoroMode
-          ? `${formatTaskWikilinkCount(selectable.length)}${String(query).trim() ? ` of ${formatTaskWikilinkCount(totalVaultRows)}` : ""} open tasks`
-          : taskWikilinkCountText(selectable.length, totalVaultRows, String(query).trim()),
-      indexing,
-    },
-    items: windowed.items.map((item) => {
-      if (item.kind !== "row") {
-        return item;
-      }
-      return {
-        ...item,
-        selected: selected ? item.key === selected.key : false,
-      };
-    }),
-    window: {
-      rowLimit,
-      renderedRows: windowed.renderedRows,
-      totalRows: windowed.totalRows,
-      canExtend: windowed.canExtend,
-      exhausted: windowed.exhausted,
-      windowSize: TASK_WIKILINK_PICKER_WINDOW,
-    },
-    empty:
-      selectable.length === 0
-      ? { message: pomodoroMode
-          ? (String(query || "").trim() ? `No open tasks match "${String(query).trim()}" · try fewer words` : "No open tasks in this vault yet")
-          : taskWikilinkEmptyMessage(query, totalVaultRows) }
-        : null,
-    detail: taskWikilinkDetailPlan(selected, context),
-    footer: {
-      hints: taskWikilinkFooterHints(!String(query).trim(), Boolean(options.narrow)),
-      warningNote: options.warningNote || null,
-    },
-    live: {
-      count: indexing
-        ? indexing.text
-        : `${formatTaskWikilinkCount(selectable.length)} of ${formatTaskWikilinkCount(totalVaultRows)} ${pomodoroMode ? "open " : ""}tasks`,
-      selected: selected ? selected.displayText : "",
-    },
-    banner: options.pomodoroRaised ? options.pomodoroRaised.banner || null : null,
-    selected,
-    selectedIndex,
-    selectableKeys: selectable.map((item) => item.key),
-    query,
-    narrow: Boolean(options.narrow),
-    listId: TASK_WIKILINK_PICKER_LIST_ID,
   };
 }
 
@@ -973,6 +813,9 @@ function renderTaskWikilinkRow(el, item, options) {
       cls: "bid-twl-history",
       text: item.badges.history,
     });
+  }
+  if (item.badges.archived) {
+    badgesEl.createSpan({ cls: "bid-twl-archived", text: "Archived" });
   }
   if (item.guard) {
     badgesEl.createSpan({

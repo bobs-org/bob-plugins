@@ -8,6 +8,7 @@
   "014c-task-fences-twin.js",
   "015-prompt-block-id-naming.js",
   "016-task-close-fields-twin.js",
+  "016a-task-picker-scope-twin.js",
   "017-task-instant-writers-twin.js",
   "018-task-line-tags-twin.js",
   "019-task-line-tags-hide-owner-twin.js",

@@ -16,6 +16,8 @@ class TaskWikilinkPickerModal extends Modal {
     this.pomodoroContext = plugin && typeof plugin.taskWikilinkPomodoroContext === "function"
       ? plugin.taskWikilinkPomodoroContext(source)
       : null;
+    this.showClosed = !this.pomodoroContext && Boolean(pickerState && pickerState.showClosed);
+    this.scopeAnnouncement = null;
     this.pomodoroDependencies = null;
     this.pomodoroDependenciesReady = !this.pomodoroContext;
     this.pomodoroDetailCache = new Map();
@@ -40,6 +42,7 @@ class TaskWikilinkPickerModal extends Modal {
     this.footerEl = null;
     this.liveEl = null;
     this.bannerEl = null;
+    this.scopePillEl = null;
     this.plan = null;
   }
 
@@ -49,6 +52,7 @@ class TaskWikilinkPickerModal extends Modal {
       selectedKey: this.selectedKey,
       rowLimit: this.rowLimit,
       scrollTop: this.resultsEl ? this.resultsEl.scrollTop || 0 : 0,
+      showClosed: this.showClosed,
     };
   }
 
@@ -69,6 +73,7 @@ class TaskWikilinkPickerModal extends Modal {
     const headerText = header.createDiv({ cls: "bid-tlp-header-text" });
     this.titleEl = headerText.createDiv({ cls: "bid-tlp-title" });
     this.subtitleEl = headerText.createDiv({ cls: "bid-tlp-subtitle" });
+    this.scopePillEl = headerText.createDiv({ cls: "bid-twl-scope-pill" });
 
     const searchEl = contentEl.createDiv({ cls: "bid-tlp-search bid-twl-search" });
     const searchIcon = searchEl.createDiv({ cls: "bid-tlp-search-icon" });
@@ -273,6 +278,7 @@ class TaskWikilinkPickerModal extends Modal {
       pomodoroDetail,
       pomodoroRaised: this.source && this.source.pomodoroRaised,
       pomodoroGuards,
+      scope: this.pomodoroContext ? "open" : this.showClosed ? "closed" : "open",
     });
     if (this.plan.selected) {
       this.selectedKey = this.plan.selected.key;
@@ -291,6 +297,10 @@ class TaskWikilinkPickerModal extends Modal {
     }
     if (this.subtitleEl) {
       this.subtitleEl.setText(plan.header.subtitle);
+    }
+    if (this.scopePillEl) {
+      this.scopePillEl.setText(plan.header.scopePill || "");
+      this.scopePillEl.style.display = plan.header.scopePill ? "" : "none";
     }
     if (this.countEl) {
       this.countEl.setText(plan.search.countText);
@@ -320,8 +330,9 @@ class TaskWikilinkPickerModal extends Modal {
       this.bannerEl.style.display = plan.banner ? "" : "none";
     }
     if (this.liveEl) {
-      const live = [plan.live.count, plan.live.selected].filter(Boolean).join(". ");
+      const live = [this.scopeAnnouncement || plan.live.count, plan.live.selected].filter(Boolean).join(". ");
       this.liveEl.setText(live);
+      this.scopeAnnouncement = null;
     }
     if (this.resultsEl && this.restoreScrollTop !== null) {
       this.resultsEl.scrollTop = this.restoreScrollTop;
@@ -341,10 +352,23 @@ class TaskWikilinkPickerModal extends Modal {
           this.acceptKey(clicked.key);
         }
       },
+      onToggleScope: () => this.toggleScope(),
     });
     if (selectedEl) {
       this.scrollRowIntoView(selectedEl);
     }
+  }
+
+  toggleScope() {
+    if (this.pomodoroContext) return;
+    this.showClosed = !this.showClosed;
+    this.selectedKey = null;
+    this.rowLimit = TASK_WIKILINK_PICKER_WINDOW;
+    const count = (this.snapshot.rows || []).filter((row) =>
+      this.showClosed ? isClosedOrArchivedTask(row) : !isClosedOrArchivedTask(row),
+    ).length;
+    this.scopeAnnouncement = `Showing ${this.showClosed ? "closed" : "open"} tasks, ${count} matches`;
+    this.renderAll();
   }
 
   renderDetail(plan) {
@@ -431,6 +455,12 @@ class TaskWikilinkPickerModal extends Modal {
   }
 
   handleKeydown(event) {
+    if (!this.pomodoroContext && isClosedScopeToggleKeydown(event, this.inputEl)) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.toggleScope();
+      return;
+    }
     if (event.key === "ArrowDown" && (event.metaKey || event.ctrlKey) && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();

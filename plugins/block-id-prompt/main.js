@@ -3875,6 +3875,7 @@ function parseNoteTaskRows(notePath, content, settings) {
     }
     const blockId = taskWikilinkTrailingBlockId(lines[index]);
     const statusType = active.statusTypes[match[2]] || "TODO";
+    const closeFields = taskPickerCloseFields(lines[index], match[2], statusType);
     rows.push({
       notePath,
       line: index,
@@ -3893,6 +3894,8 @@ function parseNoteTaskRows(notePath, content, settings) {
       displayText: cleanTaskDisplayText(lines[index]),
       duplicateId: blockId ? (idCounts.get(blockId) || 0) > 1 : false,
       open: TASK_WIKILINK_OPEN_TYPES.has(statusType),
+      closed: closeFields.closed,
+      closed_at: closeFields.closed_at,
     });
   }
   return rows;
@@ -4363,6 +4366,21 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
   return scored.map((entry) => entry.row);
 }
 
+// Closed-only counterpart used by the `((` modal and shared-vector model.
+// Scores lead exactly as in bob-cli; the twin comparator supplies the
+// hide/date/minute/path/line tie order.
+function orderClosedTaskWikilinks(rows, query) {
+  const scored = [];
+  for (const row of rows || []) {
+    if (!isClosedOrArchivedTask(row)) continue;
+    const score = matchScoreWikilinkTasks(loweredTaskWikilinkSearchFields(row), query);
+    if (score !== null) scored.push({ row, score });
+  }
+  scored.sort((left, right) =>
+    right.score - left.score || compareClosedTasksNewestFirst(left.row, right.row));
+  return scored.map((entry) => entry.row);
+}
+
 // The bytes an accepted identified row splices: the backend
 // `[[target#^id]]` form shared with `capture-task-id`'s
 // `wikilink_replacement`. ID-less and guarded rows resolve through the
@@ -4372,6 +4390,125 @@ function replacementForWikilinkTask(row, disabledReason) {
     return "";
   }
   return `[[${row.linkTarget}#^${row.blockId}]]`;
+}
+// ---- src/033-task-picker-scope-twin.js ----
+// Pure Open / Closed scope helpers shared byte-for-byte with
+// bob-navigation-hotkeys. The close order is the tie-break order from
+// bob-cli's capture_dependency_tasks::order_closed_for_picker; matching
+// scores are sorted before this comparator is applied.
+
+const TASK_PICKER_CLOSE_FIELD_RE = /\[(completion|cancelled|closed_at)::\s*([^\[\]\n]*?)\]/g;
+
+function taskPickerValidDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    ? match[0]
+    : null;
+}
+
+function taskPickerCloseFields(lineText, status, statusType) {
+  const line = String(lineText || "");
+  const normalizedType = String(statusType || "").toUpperCase();
+  const symbol = String(status || "");
+  const dateKey = normalizedType === "DONE" || symbol === "x" || symbol === "X"
+    ? "completion"
+    : normalizedType === "CANCELLED" || symbol === "-"
+      ? "cancelled"
+      : null;
+  if (!dateKey) return { closed: null, closed_at: null };
+  let closed = null;
+  let closedAt = null;
+  for (const match of line.matchAll(TASK_PICKER_CLOSE_FIELD_RE)) {
+    const value = match[2].trim();
+    if (match[1] === dateKey && closed === null) closed = taskPickerValidDate(value);
+    if (match[1] === "closed_at" && closedAt === null && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+      closedAt = value;
+    }
+  }
+  if (closedAt && (!closed || closedAt.slice(0, 10) !== closed ||
+      Number(closedAt.slice(11, 13)) > 23 || Number(closedAt.slice(14, 16)) > 59)) {
+    closedAt = null;
+  }
+  return { closed, closed_at: closedAt };
+}
+
+function taskPickerDoneArchivePath(path) {
+  return /^done\//.test(String(path || ""));
+}
+
+function isClosedOrArchivedTask(task) {
+  if (!task || typeof task !== "object") return false;
+  const notePath = task.notePath || task.note_path || task.path || "";
+  const status = String(task.status || task.status_symbol || task.statusSymbol || "").toLowerCase();
+  const group = String(task.group || "").toLowerCase();
+  return task.open === false || task.isOpen === false ||
+    status === "x" || status === "done" || status === "cancelled" || status === "canceled" ||
+    group === "history" || group === "completed" || taskPickerDoneArchivePath(notePath);
+}
+
+function compareClosedTasksNewestFirst(left, right) {
+  const leftHidden = left && (left.hidden || left.hide) ? 1 : 0;
+  const rightHidden = right && (right.hidden || right.hide) ? 1 : 0;
+  if (leftHidden !== rightHidden) return leftHidden - rightHidden;
+  const leftClosed = String(left && (left.closed ?? left.closedOn ?? left.closed_on) || "");
+  const rightClosed = String(right && (right.closed ?? right.closedOn ?? right.closed_on) || "");
+  if (Boolean(leftClosed) !== Boolean(rightClosed)) return leftClosed ? -1 : 1;
+  if (leftClosed !== rightClosed) return leftClosed > rightClosed ? -1 : 1;
+  const leftAt = String(left && (left.closed_at ?? left.closedAt) || "");
+  const rightAt = String(right && (right.closed_at ?? right.closedAt) || "");
+  if (Boolean(leftAt) !== Boolean(rightAt)) return leftAt ? -1 : 1;
+  if (leftAt !== rightAt) return leftAt > rightAt ? -1 : 1;
+  const leftPath = String(left && (left.notePath || left.note_path || left.path) || "");
+  const rightPath = String(right && (right.notePath || right.note_path || right.path) || "");
+  if (leftPath !== rightPath) return leftPath < rightPath ? -1 : 1;
+  const leftLine = Number(left && left.line) || 0;
+  const rightLine = Number(right && right.line) || 0;
+  return leftLine - rightLine;
+}
+
+function formatCloseBadge(status, isoDate, now = new Date()) {
+  const raw = String(status || "").toLowerCase();
+  const label = raw === "-" || raw === "cancelled" || raw === "canceled"
+    ? "Cancelled"
+    : "Done";
+  const date = taskPickerValidDate(isoDate);
+  if (!date) return label;
+  const [year, month, day] = date.split("-").map(Number);
+  const clock = now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
+  const includeYear = year !== clock.getFullYear();
+  const pretty = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(includeYear ? { year: "numeric" } : {}),
+  }).format(new Date(year, month - 1, day));
+  return `${label} ${pretty}`;
+}
+
+function isClosedScopeToggleKeydown(event, inputEl) {
+  if (!event || (event.key !== "x" && event.key !== "X") || event.repeat || event.isComposing || event.shiftKey || event.altKey) {
+    return false;
+  }
+  const platform = taskPickerIsMac();
+  if (platform ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
+  if (inputEl && Number.isInteger(inputEl.selectionStart) && Number.isInteger(inputEl.selectionEnd) &&
+      inputEl.selectionStart !== inputEl.selectionEnd) return false;
+  return true;
+}
+
+function taskPickerIsMac() {
+  return typeof Platform !== "undefined" && Platform && typeof Platform.isMacOS === "boolean"
+    ? Platform.isMacOS
+    : typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(String(navigator.platform || navigator.userAgent || ""));
+}
+
+function closedScopeToggleHint(showClosed, isMac = taskPickerIsMac()) {
+  const key = isMac ? "⌘X" : "Ctrl+X";
+  return `${key} show ${showClosed ? "open" : "closed"}`;
 }
 // ---- src/036-task-wikilink-index.js ----
 // Warm vault task index for the `((` Task Wikilink Picker.
@@ -12579,6 +12716,8 @@ class TaskWikilinkPickerModal extends Modal {
     this.pomodoroContext = plugin && typeof plugin.taskWikilinkPomodoroContext === "function"
       ? plugin.taskWikilinkPomodoroContext(source)
       : null;
+    this.showClosed = !this.pomodoroContext && Boolean(pickerState && pickerState.showClosed);
+    this.scopeAnnouncement = null;
     this.pomodoroDependencies = null;
     this.pomodoroDependenciesReady = !this.pomodoroContext;
     this.pomodoroDetailCache = new Map();
@@ -12603,6 +12742,7 @@ class TaskWikilinkPickerModal extends Modal {
     this.footerEl = null;
     this.liveEl = null;
     this.bannerEl = null;
+    this.scopePillEl = null;
     this.plan = null;
   }
 
@@ -12612,6 +12752,7 @@ class TaskWikilinkPickerModal extends Modal {
       selectedKey: this.selectedKey,
       rowLimit: this.rowLimit,
       scrollTop: this.resultsEl ? this.resultsEl.scrollTop || 0 : 0,
+      showClosed: this.showClosed,
     };
   }
 
@@ -12632,6 +12773,7 @@ class TaskWikilinkPickerModal extends Modal {
     const headerText = header.createDiv({ cls: "bid-tlp-header-text" });
     this.titleEl = headerText.createDiv({ cls: "bid-tlp-title" });
     this.subtitleEl = headerText.createDiv({ cls: "bid-tlp-subtitle" });
+    this.scopePillEl = headerText.createDiv({ cls: "bid-twl-scope-pill" });
 
     const searchEl = contentEl.createDiv({ cls: "bid-tlp-search bid-twl-search" });
     const searchIcon = searchEl.createDiv({ cls: "bid-tlp-search-icon" });
@@ -12836,6 +12978,7 @@ class TaskWikilinkPickerModal extends Modal {
       pomodoroDetail,
       pomodoroRaised: this.source && this.source.pomodoroRaised,
       pomodoroGuards,
+      scope: this.pomodoroContext ? "open" : this.showClosed ? "closed" : "open",
     });
     if (this.plan.selected) {
       this.selectedKey = this.plan.selected.key;
@@ -12854,6 +12997,10 @@ class TaskWikilinkPickerModal extends Modal {
     }
     if (this.subtitleEl) {
       this.subtitleEl.setText(plan.header.subtitle);
+    }
+    if (this.scopePillEl) {
+      this.scopePillEl.setText(plan.header.scopePill || "");
+      this.scopePillEl.style.display = plan.header.scopePill ? "" : "none";
     }
     if (this.countEl) {
       this.countEl.setText(plan.search.countText);
@@ -12883,8 +13030,9 @@ class TaskWikilinkPickerModal extends Modal {
       this.bannerEl.style.display = plan.banner ? "" : "none";
     }
     if (this.liveEl) {
-      const live = [plan.live.count, plan.live.selected].filter(Boolean).join(". ");
+      const live = [this.scopeAnnouncement || plan.live.count, plan.live.selected].filter(Boolean).join(". ");
       this.liveEl.setText(live);
+      this.scopeAnnouncement = null;
     }
     if (this.resultsEl && this.restoreScrollTop !== null) {
       this.resultsEl.scrollTop = this.restoreScrollTop;
@@ -12904,10 +13052,23 @@ class TaskWikilinkPickerModal extends Modal {
           this.acceptKey(clicked.key);
         }
       },
+      onToggleScope: () => this.toggleScope(),
     });
     if (selectedEl) {
       this.scrollRowIntoView(selectedEl);
     }
+  }
+
+  toggleScope() {
+    if (this.pomodoroContext) return;
+    this.showClosed = !this.showClosed;
+    this.selectedKey = null;
+    this.rowLimit = TASK_WIKILINK_PICKER_WINDOW;
+    const count = (this.snapshot.rows || []).filter((row) =>
+      this.showClosed ? isClosedOrArchivedTask(row) : !isClosedOrArchivedTask(row),
+    ).length;
+    this.scopeAnnouncement = `Showing ${this.showClosed ? "closed" : "open"} tasks, ${count} matches`;
+    this.renderAll();
   }
 
   renderDetail(plan) {
@@ -12994,6 +13155,12 @@ class TaskWikilinkPickerModal extends Modal {
   }
 
   handleKeydown(event) {
+    if (!this.pomodoroContext && isClosedScopeToggleKeydown(event, this.inputEl)) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.toggleScope();
+      return;
+    }
     if (event.key === "ArrowDown" && (event.metaKey || event.ctrlKey) && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -13266,7 +13433,7 @@ const TASK_WIKILINK_GROUP_LABELS = {
   next: "Next",
   open: "Other open tasks",
   hidden: "Hidden",
-  completed: "Completed history",
+  completed: "Closed",
 };
 
 function taskWikilinkRowKey(row) {
@@ -13837,10 +14004,15 @@ function buildTaskWikilinkRowItem(row, context) {
       hidden: Boolean(row.hidden),
       history:
         row.status === "x" || row.status === "X"
-          ? "Done"
+          ? context.closedScope
+            ? formatCloseBadge(row.status, row.closed, context.now)
+            : "Done"
           : row.status === "-"
-            ? "Cancelled"
+            ? context.closedScope
+              ? formatCloseBadge(row.status, row.closed, context.now)
+              : "Cancelled"
             : null,
+      archived: taskPickerDoneArchivePath(row.notePath),
     },
     locator,
     action,
@@ -13908,171 +14080,6 @@ function taskWikilinkDetailPlan(selected, context) {
       line: selected.line,
     },
     action: selected.action,
-  };
-}
-
-function buildTaskWikilinkPickerPlan(input) {
-  const options = input || {};
-  const query = String(options.query || "");
-  const ownerPath = options.ownerPath || (options.source && options.source.sourcePath) || null;
-  const allRows = Array.isArray(options.rows) ? options.rows : [];
-  const pomodoroMode = Boolean(options.pomodoroContext);
-  const poolRows = pomodoroMode ? allRows.filter((row) => row && row.open) : allRows;
-  const ranked = taskWikilinkSelectableRows(poolRows, query, ownerPath);
-  const raisedRows = pomodoroMode && options.pomodoroRaised && Array.isArray(options.pomodoroRaised.rows)
-    ? options.pomodoroRaised.rows.filter((row) => row && row.open)
-    : [];
-  const raisedKeys = new Set(raisedRows.map(taskWikilinkRowKey));
-  const requestedSelectedKey = options.selectedKey ||
-    (raisedRows.length ? taskWikilinkRowKey(raisedRows[0]) : null);
-  const selectedCandidate = ranked.find((row) => taskWikilinkRowKey(row) === requestedSelectedKey) ||
-    raisedRows.find((row) => taskWikilinkRowKey(row) === requestedSelectedKey) ||
-    ranked[0] || null;
-  const previousDailyPath =
-    options.previousDailyPath ||
-    previousDailyNotePath(
-      allRows.map((row) => row.notePath),
-      options.now || new Date(),
-    );
-  const noteKind = {
-    inboxPaths: options.inboxPaths || null,
-    isInboxNote: options.isInboxNote || null,
-    prjPaths: options.prjPaths || collectTaskWikilinkPrjPaths(allRows),
-  };
-  const context = {
-    ownerPath,
-    query,
-    narrow: Boolean(options.narrow),
-    blockIdsByPath: options.blockIdsByPath || new Map(),
-    noteKind,
-    pomodoroMode,
-    pomodoroDetail: options.pomodoroDetail || null,
-    selectedRowKey: selectedCandidate ? taskWikilinkRowKey(selectedCandidate) : null,
-    guardOptions: {
-      previousDailyPath,
-      source: options.source || null,
-      pomodoroGuards: options.pomodoroGuards || null,
-    },
-  };
-  const filtered = Boolean(String(query).trim());
-  // A filtered list is one flat ranking: completed history interleaves
-  // by score (keeping its completed styling), so it gets no divider.
-  let ordinaryItems = filtered
-    ? ranked
-        .filter((row) => !raisedKeys.has(taskWikilinkRowKey(row)))
-        .map((row) => buildTaskWikilinkRowItem(row, context))
-    : buildTaskWikilinkGroupedItems(
-        ranked.filter((row) => !raisedKeys.has(taskWikilinkRowKey(row))),
-        context,
-      );
-  const pinnedItems = raisedRows.length
-    ? [
-        {
-          kind: "section",
-          id: "raised",
-          label: `Raised for ${options.pomodoroRaised.taskTitle || "this task"}`,
-          sticky: true,
-          variant: "raised",
-        },
-        ...raisedRows.map((row) => buildTaskWikilinkRowItem(row, context)),
-      ]
-    : [];
-  const plannedItems = [...pinnedItems, ...ordinaryItems];
-
-  const selectedKey = requestedSelectedKey;
-  const selectable = plannedItems.filter((item) => item.kind === "row");
-  let selectedIndex = 0;
-  if (selectedKey) {
-    const found = selectable.findIndex((item) => item.key === selectedKey);
-    if (found !== -1) {
-      selectedIndex = found;
-    }
-  }
-  if (selectable.length === 0) {
-    selectedIndex = 0;
-  } else {
-    selectedIndex = Math.min(Math.max(selectedIndex, 0), selectable.length - 1);
-  }
-  const selected = selectable[selectedIndex] || null;
-  let rowLimit =
-    Number.isInteger(options.rowLimit) && options.rowLimit > 0
-      ? options.rowLimit
-      : TASK_WIKILINK_PICKER_WINDOW;
-  if (options.renderAll) {
-    rowLimit = selectable.length || TASK_WIKILINK_PICKER_WINDOW;
-  } else if (selectedIndex + 1 > rowLimit) {
-    rowLimit = Math.ceil((selectedIndex + 1) / TASK_WIKILINK_PICKER_WINDOW) * TASK_WIKILINK_PICKER_WINDOW;
-  }
-  const windowed = windowTaskWikilinkItems(plannedItems, rowLimit);
-  const progress = options.progress || { ready: true, scanned: 0, total: 0 };
-  const indexing = progress.ready
-    ? null
-    : {
-        scanned: progress.scanned || 0,
-        total: progress.total || 0,
-        text: taskWikilinkIndexingText(progress.scanned || 0, progress.total || 0),
-      };
-  const sourcePath = (options.source && options.source.sourcePath) || ownerPath || "";
-  const totalVaultRows = poolRows.length;
-  const pomodoroContext = options.pomodoroContext;
-  return {
-    header: {
-      iconText: pomodoroMode ? "🍅" : "((",
-      title: pomodoroMode ? "Link a task to this Pomodoro" : TASK_WIKILINK_PICKER_TITLE,
-      subtitle: pomodoroMode
-        ? `${pomodoroContext.title} · ${pomodoroContext.range || "planned"} · Ready tasks become Next`
-        : `Inserts [[note#^id]] in ${taskWikilinkSourceBasename(sourcePath) || "this note"}`,
-    },
-    search: {
-      placeholder: TASK_WIKILINK_PICKER_PLACEHOLDER,
-      countText: indexing
-        ? indexing.text
-        : pomodoroMode
-          ? `${formatTaskWikilinkCount(selectable.length)}${String(query).trim() ? ` of ${formatTaskWikilinkCount(totalVaultRows)}` : ""} open tasks`
-          : taskWikilinkCountText(selectable.length, totalVaultRows, String(query).trim()),
-      indexing,
-    },
-    items: windowed.items.map((item) => {
-      if (item.kind !== "row") {
-        return item;
-      }
-      return {
-        ...item,
-        selected: selected ? item.key === selected.key : false,
-      };
-    }),
-    window: {
-      rowLimit,
-      renderedRows: windowed.renderedRows,
-      totalRows: windowed.totalRows,
-      canExtend: windowed.canExtend,
-      exhausted: windowed.exhausted,
-      windowSize: TASK_WIKILINK_PICKER_WINDOW,
-    },
-    empty:
-      selectable.length === 0
-      ? { message: pomodoroMode
-          ? (String(query || "").trim() ? `No open tasks match "${String(query).trim()}" · try fewer words` : "No open tasks in this vault yet")
-          : taskWikilinkEmptyMessage(query, totalVaultRows) }
-        : null,
-    detail: taskWikilinkDetailPlan(selected, context),
-    footer: {
-      hints: taskWikilinkFooterHints(!String(query).trim(), Boolean(options.narrow)),
-      warningNote: options.warningNote || null,
-    },
-    live: {
-      count: indexing
-        ? indexing.text
-        : `${formatTaskWikilinkCount(selectable.length)} of ${formatTaskWikilinkCount(totalVaultRows)} ${pomodoroMode ? "open " : ""}tasks`,
-      selected: selected ? selected.displayText : "",
-    },
-    banner: options.pomodoroRaised ? options.pomodoroRaised.banner || null : null,
-    selected,
-    selectedIndex,
-    selectableKeys: selectable.map((item) => item.key),
-    query,
-    narrow: Boolean(options.narrow),
-    listId: TASK_WIKILINK_PICKER_LIST_ID,
   };
 }
 
@@ -14210,6 +14217,9 @@ function renderTaskWikilinkRow(el, item, options) {
       text: item.badges.history,
     });
   }
+  if (item.badges.archived) {
+    badgesEl.createSpan({ cls: "bid-twl-archived", text: "Archived" });
+  }
   if (item.guard) {
     badgesEl.createSpan({
       cls: "bid-twl-guard",
@@ -14223,6 +14233,230 @@ function renderTaskWikilinkRow(el, item, options) {
   }
   return rowEl;
 }
+// ---- src/088a-task-wikilink-scope-view.js ----
+// Scope-aware planning for the Task Wikilink Picker.
+
+function taskWikilinkScopeEmptyMessage(query, showClosed, otherCount, totalTasks) {
+  const shown = String(query || "").trim();
+  const key = closedScopeToggleHint(showClosed).split(" ")[0];
+  if (otherCount > 0) {
+    const prefix = shown
+      ? `No ${showClosed ? "closed" : "open"} tasks match “${shown}”`
+      : `No ${showClosed ? "closed" : "open"} tasks`;
+    return `${prefix} · ${key} shows ${formatTaskWikilinkCount(otherCount)} ${showClosed ? "open" : "closed"}`;
+  }
+  if (!shown && !totalTasks) return "No tasks in this vault yet";
+  return shown ? `No tasks match “${shown}”` : `No ${showClosed ? "closed" : "open"} tasks in this vault yet`;
+}
+
+
+function buildTaskWikilinkPickerPlan(input) {
+  const options = input || {};
+  const query = String(options.query || "");
+  const ownerPath = options.ownerPath || (options.source && options.source.sourcePath) || null;
+  const allRows = Array.isArray(options.rows) ? options.rows : [];
+  const pomodoroMode = Boolean(options.pomodoroContext);
+  const scope = pomodoroMode ? "open" : options.scope === "open" || options.scope === "closed"
+    ? options.scope
+    : "mixed";
+  const showClosed = scope === "closed";
+  const poolRows = pomodoroMode
+    ? allRows.filter((row) => row && row.open)
+    : scope === "open"
+      ? allRows.filter((row) => row && !isClosedOrArchivedTask(row))
+      : showClosed
+        ? allRows.filter(isClosedOrArchivedTask)
+        : allRows;
+  const ranked = showClosed
+    ? orderClosedTaskWikilinks(poolRows, query)
+    : taskWikilinkSelectableRows(poolRows, query, ownerPath);
+  const otherRows = scope === "open"
+    ? orderClosedTaskWikilinks(allRows, query)
+    : scope === "closed"
+      ? taskWikilinkSelectableRows(allRows.filter((row) => !isClosedOrArchivedTask(row)), query, ownerPath)
+      : [];
+  const raisedRows = pomodoroMode && options.pomodoroRaised && Array.isArray(options.pomodoroRaised.rows)
+    ? options.pomodoroRaised.rows.filter((row) => row && row.open)
+    : [];
+  const raisedKeys = new Set(raisedRows.map(taskWikilinkRowKey));
+  const requestedSelectedKey = options.selectedKey ||
+    (raisedRows.length ? taskWikilinkRowKey(raisedRows[0]) : null);
+  const selectedCandidate = ranked.find((row) => taskWikilinkRowKey(row) === requestedSelectedKey) ||
+    raisedRows.find((row) => taskWikilinkRowKey(row) === requestedSelectedKey) ||
+    ranked[0] || null;
+  const previousDailyPath =
+    options.previousDailyPath ||
+    previousDailyNotePath(
+      allRows.map((row) => row.notePath),
+      options.now || new Date(),
+    );
+  const noteKind = {
+    inboxPaths: options.inboxPaths || null,
+    isInboxNote: options.isInboxNote || null,
+    prjPaths: options.prjPaths || collectTaskWikilinkPrjPaths(allRows),
+  };
+  const context = {
+    ownerPath,
+    query,
+    narrow: Boolean(options.narrow),
+    blockIdsByPath: options.blockIdsByPath || new Map(),
+    noteKind,
+    pomodoroMode,
+    closedScope: showClosed,
+    now: options.now || new Date(),
+    pomodoroDetail: options.pomodoroDetail || null,
+    selectedRowKey: selectedCandidate ? taskWikilinkRowKey(selectedCandidate) : null,
+    guardOptions: {
+      previousDailyPath,
+      source: options.source || null,
+      pomodoroGuards: options.pomodoroGuards || null,
+    },
+  };
+  const filtered = Boolean(String(query).trim());
+  // A filtered list is one flat ranking: completed history interleaves
+  // by score (keeping its completed styling), so it gets no divider.
+  let ordinaryItems = filtered
+    ? ranked
+        .filter((row) => !raisedKeys.has(taskWikilinkRowKey(row)))
+        .map((row) => buildTaskWikilinkRowItem(row, context))
+    : showClosed
+      ? ranked
+          .filter((row) => !raisedKeys.has(taskWikilinkRowKey(row)))
+          .map((row) => buildTaskWikilinkRowItem(row, context))
+    : buildTaskWikilinkGroupedItems(
+        ranked.filter((row) => !raisedKeys.has(taskWikilinkRowKey(row))),
+        context,
+      );
+  const pinnedItems = raisedRows.length
+    ? [
+        {
+          kind: "section",
+          id: "raised",
+          label: `Raised for ${options.pomodoroRaised.taskTitle || "this task"}`,
+          sticky: true,
+          variant: "raised",
+        },
+        ...raisedRows.map((row) => buildTaskWikilinkRowItem(row, context)),
+      ]
+    : [];
+  const plannedItems = [...pinnedItems, ...ordinaryItems];
+
+  const selectedKey = requestedSelectedKey;
+  const selectable = plannedItems.filter((item) => item.kind === "row");
+  let selectedIndex = 0;
+  if (selectedKey) {
+    const found = selectable.findIndex((item) => item.key === selectedKey);
+    if (found !== -1) {
+      selectedIndex = found;
+    }
+  }
+  if (selectable.length === 0) {
+    selectedIndex = 0;
+  } else {
+    selectedIndex = Math.min(Math.max(selectedIndex, 0), selectable.length - 1);
+  }
+  const selected = selectable[selectedIndex] || null;
+  let rowLimit =
+    Number.isInteger(options.rowLimit) && options.rowLimit > 0
+      ? options.rowLimit
+      : TASK_WIKILINK_PICKER_WINDOW;
+  if (options.renderAll) {
+    rowLimit = selectable.length || TASK_WIKILINK_PICKER_WINDOW;
+  } else if (selectedIndex + 1 > rowLimit) {
+    rowLimit = Math.ceil((selectedIndex + 1) / TASK_WIKILINK_PICKER_WINDOW) * TASK_WIKILINK_PICKER_WINDOW;
+  }
+  const windowed = windowTaskWikilinkItems(plannedItems, rowLimit);
+  const progress = options.progress || { ready: true, scanned: 0, total: 0 };
+  const indexing = progress.ready
+    ? null
+    : {
+        scanned: progress.scanned || 0,
+        total: progress.total || 0,
+        text: taskWikilinkIndexingText(progress.scanned || 0, progress.total || 0),
+      };
+  const sourcePath = (options.source && options.source.sourcePath) || ownerPath || "";
+  const totalVaultRows = poolRows.length;
+  const pomodoroContext = options.pomodoroContext;
+  return {
+    header: {
+      iconText: pomodoroMode ? "🍅" : "((",
+      title: pomodoroMode ? "Link a task to this Pomodoro" : TASK_WIKILINK_PICKER_TITLE,
+      subtitle: pomodoroMode
+        ? `${pomodoroContext.title} · ${pomodoroContext.range || "planned"} · Ready tasks become Next`
+        : scope === "open"
+          ? `searching ${formatTaskWikilinkCount(poolRows.length)} open tasks`
+          : showClosed
+            ? `searching ${formatTaskWikilinkCount(poolRows.length)} closed tasks · newest first`
+            : `Inserts [[note#^id]] in ${taskWikilinkSourceBasename(sourcePath) || "this note"}`,
+      scopePill: showClosed ? "✓ Closed" : null,
+    },
+    search: {
+      placeholder: TASK_WIKILINK_PICKER_PLACEHOLDER,
+      countText: indexing
+        ? indexing.text
+        : pomodoroMode
+          ? `${formatTaskWikilinkCount(selectable.length)}${String(query).trim() ? ` of ${formatTaskWikilinkCount(totalVaultRows)}` : ""} open tasks`
+          : taskWikilinkCountText(selectable.length, totalVaultRows, String(query).trim()),
+      indexing,
+    },
+    items: windowed.items.map((item) => {
+      if (item.kind !== "row") {
+        return item;
+      }
+      return {
+        ...item,
+        selected: selected ? item.key === selected.key : false,
+      };
+    }),
+    window: {
+      rowLimit,
+      renderedRows: windowed.renderedRows,
+      totalRows: windowed.totalRows,
+      canExtend: windowed.canExtend,
+      exhausted: windowed.exhausted,
+      windowSize: TASK_WIKILINK_PICKER_WINDOW,
+    },
+    empty:
+      selectable.length === 0
+      ? { message: pomodoroMode
+          ? (String(query || "").trim() ? `No open tasks match "${String(query).trim()}" · try fewer words` : "No open tasks in this vault yet")
+          : scope === "open" || scope === "closed"
+            ? taskWikilinkScopeEmptyMessage(query, showClosed, otherRows.length, allRows.length)
+            : taskWikilinkEmptyMessage(query, totalVaultRows),
+        toggleScope: !pomodoroMode && (scope === "open" || scope === "closed") && otherRows.length > 0
+          ? {
+              label: `${closedScopeToggleHint(showClosed).split(" ")[0]} shows ${formatTaskWikilinkCount(otherRows.length)} ${showClosed ? "open" : "closed"}`,
+              count: otherRows.length,
+            }
+          : null }
+        : null,
+    detail: taskWikilinkDetailPlan(selected, context),
+    footer: {
+      hints: [
+        ...taskWikilinkFooterHints(!String(query).trim(), Boolean(options.narrow)),
+        ...(!pomodoroMode && (scope === "open" || scope === "closed")
+          ? [{ keys: [closedScopeToggleHint(showClosed).split(" ")[0]], label: `show ${showClosed ? "open" : "closed"}` }]
+          : []),
+      ],
+      warningNote: options.warningNote || null,
+    },
+    live: {
+      count: indexing
+        ? indexing.text
+        : `${formatTaskWikilinkCount(selectable.length)} of ${formatTaskWikilinkCount(totalVaultRows)} ${pomodoroMode ? "open " : ""}tasks`,
+      selected: selected ? selected.displayText : "",
+    },
+    banner: options.pomodoroRaised ? options.pomodoroRaised.banner || null : null,
+    selected,
+    selectedIndex,
+    selectableKeys: selectable.map((item) => item.key),
+    query,
+    scope,
+    narrow: Boolean(options.narrow),
+    listId: TASK_WIKILINK_PICKER_LIST_ID,
+  };
+}
+
 // ---- src/089-task-wikilink-picker-pomodoro-view.js ----
 function taskWikilinkActionLine(row, options) {
   const guard = options && options.guard;
@@ -14312,6 +14546,15 @@ function renderTaskWikilinkResults(el, plan, options) {
   if (plan.empty) {
     const emptyEl = el.createDiv({ cls: "bid-tlp-empty bid-twl-empty" });
     emptyEl.createDiv({ cls: "bid-tlp-empty-text", text: plan.empty.message });
+    if (plan.empty.toggleScope && options && typeof options.onToggleScope === "function") {
+      const toggle = emptyEl.createEl("button", {
+        cls: "bid-twl-empty-toggle",
+        text: plan.empty.toggleScope.label,
+        attr: { type: "button" },
+      });
+      toggle.addEventListener("mousedown", (event) => event.preventDefault());
+      toggle.addEventListener("click", options.onToggleScope);
+    }
     return null;
   }
   let selectedEl = null;
@@ -21528,7 +21771,12 @@ function taskLinksIndexing(index) {
 
 function taskLinksEmptySession() {
   return Object.freeze({
-    rank() { return { rows: [], total: 0, indexing: null }; },
+    rank(_query, options) {
+      const scope = options && (options.scope === "open" || options.scope === "closed")
+        ? options.scope
+        : "mixed";
+      return { rows: [], total: 0, openCount: 0, closedCount: 0, scope, indexing: null };
+    },
     linkFor() { return null; },
     suggestions() { return Promise.resolve([]); },
     validate() {
@@ -21544,7 +21792,7 @@ function taskLinksEmptySession() {
 
 function createTaskLinksApi(plugin) {
   return Object.freeze({
-    version: 1,
+    version: 2,
     fieldAt(text, caret, options) {
       if (!plugin) return null;
       try {
@@ -21593,14 +21841,17 @@ function createTaskLinksSession(plugin, request) {
   const taskLinksGuardCache = new Map();
   const taskLinksTitlePartsCache = new Map();
   const termTiersCache = new Map();
+  const scopedRankCache = new Map();
   // Parsing is pure in the exact displayed text, so reopening a prompt can
   // reuse it. Bound the plugin-lifetime cache independently of query caches.
   if (!(plugin.taskLinksParsedTitles instanceof Map)) plugin.taskLinksParsedTitles = new Map();
   const parsedTitles = plugin.taskLinksParsedTitles;
   let guardSignature = null;
   let lastRankQuery = null;
+  let lastRankScope = null;
   let lastRanked = null;
   let lastPublicRows = null;
+  let lastPublicCounts = null;
   let lastPublicGuardSignature = null;
 
   let cachedNotePaths = null;
@@ -21644,9 +21895,12 @@ function createTaskLinksSession(plugin, request) {
     taskLinksGuardCache.clear();
     taskLinksTitlePartsCache.clear();
     termTiersCache.clear();
+    scopedRankCache.clear();
     lastRankQuery = null;
+    lastRankScope = null;
     lastRanked = null;
     lastPublicRows = null;
+    lastPublicCounts = null;
     lastPublicGuardSignature = null;
   }
   cachedOverlays = initialOverlays;
@@ -21844,8 +22098,16 @@ function createTaskLinksSession(plugin, request) {
   }
 
   const session = {
-    rank(query) {
-      if (closed) return { rows: [], total: 0, indexing: null };
+    rank(query, options) {
+      const requestedScope = options && (options.scope === "open" || options.scope === "closed")
+        ? options.scope
+        : "mixed";
+      if (closed) {
+        return {
+          rows: [], total: 0, openCount: 0, closedCount: 0,
+          scope: requestedScope, indexing: null,
+        };
+      }
       const queryText = String(query || "");
       const previousDailyPath = cachedPreviousDailyPath;
       const resolvedSubjects = taskLinksSubjectRows(subjects);
@@ -21855,8 +22117,16 @@ function createTaskLinksSession(plugin, request) {
         taskLinksGuardCache.clear();
         guardSignature = nextGuardSignature;
       }
-      if (queryText === lastRankQuery && lastPublicRows && lastPublicGuardSignature === guardSignature) {
-        return { rows: lastPublicRows.slice(), total: lastPublicRows.length, indexing: taskLinksIndexing(index) };
+      if (queryText === lastRankQuery && requestedScope === lastRankScope && lastPublicRows &&
+          lastPublicCounts && lastPublicGuardSignature === guardSignature) {
+        return {
+          rows: lastPublicRows.slice(),
+          total: lastPublicRows.length,
+          openCount: lastPublicCounts.openCount,
+          closedCount: lastPublicCounts.closedCount,
+          scope: requestedScope,
+          indexing: taskLinksIndexing(index),
+        };
       }
       let terms = null;
       try {
@@ -21865,14 +22135,28 @@ function createTaskLinksSession(plugin, request) {
         terms = String(queryText).split(/\s+/).filter(Boolean).map((term) => term.toLowerCase());
       }
       let ranked = snapshotRows;
-      if (queryText === lastRankQuery && lastRanked) {
+      let openCount = 0;
+      let closedCount = 0;
+      const scopedRankKey = `${requestedScope}\u0000${queryText}`;
+      const scopedRankHit = scopedRankCache.get(scopedRankKey);
+      if (scopedRankHit) {
+        scopedRankCache.delete(scopedRankKey);
+        scopedRankCache.set(scopedRankKey, scopedRankHit);
+        ranked = scopedRankHit.ranked;
+        openCount = scopedRankHit.openCount;
+        closedCount = scopedRankHit.closedCount;
+      } else if (queryText === lastRankQuery && requestedScope === lastRankScope && lastRanked) {
         // Repaints can ask for the same query. Reuse only the immutable
         // candidate order; public rows and changing subject guards stay fresh.
         ranked = lastRanked;
-      } else if (terms.length) {
+        openCount = lastPublicCounts ? lastPublicCounts.openCount : 0;
+        closedCount = lastPublicCounts ? lastPublicCounts.closedCount : 0;
+      } else {
         const termTiers = terms.map((term) => taskLinksTermTiers(termTiersCache, snapshotRows, term));
         const buckets = [];
         for (let i = 0; i < snapshotRows.length; i += 1) {
+          const row = snapshotRows[i];
+          const rowClosed = isClosedOrArchivedTask(row);
           let score = 0;
           for (let t = 0; t < termTiers.length; t += 1) {
             const tier = termTiers[t][i];
@@ -21882,15 +22166,28 @@ function createTaskLinksSession(plugin, request) {
             }
             score += tier;
           }
-          if (score !== -1) (buckets[score] ||= []).push(snapshotRows[i]);
+          if (score === -1) continue;
+          if (rowClosed) closedCount += 1;
+          else openCount += 1;
+          if (requestedScope === "open" && rowClosed) continue;
+          if (requestedScope === "closed" && !rowClosed) continue;
+          (buckets[score] ||= []).push(row);
         }
         ranked = [];
         for (let score = buckets.length - 1; score >= 0; score -= 1) {
-          if (buckets[score]) for (const row of buckets[score]) ranked.push(row);
+          if (buckets[score]) {
+            if (requestedScope === "closed") buckets[score].sort(compareClosedTasksNewestFirst);
+            for (const row of buckets[score]) ranked.push(row);
+          }
         }
       }
       lastRankQuery = queryText;
+      lastRankScope = requestedScope;
       lastRanked = ranked;
+      if (!scopedRankHit) {
+        if (scopedRankCache.size >= 64) scopedRankCache.delete(scopedRankCache.keys().next().value);
+        scopedRankCache.set(scopedRankKey, { ranked, openCount, closedCount });
+      }
       const titleCache = titleCacheFor(queryText);
       const renderTitle = (base) => taskLinksTitlePartsFast(base, titleCache, terms);
       const rows = new Array(ranked.length);
@@ -21909,6 +22206,8 @@ function createTaskLinksSession(plugin, request) {
           section: base.section,
           group: base.group,
           hidden: base.hidden,
+          closed: row.closed || null,
+          closedAt: row.closed_at || null,
           linkTarget: base.linkTarget,
           suggestedId: base.suggestedId,
           disabled: taskLinksGuardFor(base, row, previousDailyPath, resolvedSubjects),
@@ -21918,8 +22217,16 @@ function createTaskLinksSession(plugin, request) {
       // A repaint of an unchanged query reuses its snapshot rows. Retain only
       // the latest result, and never reuse it across subject/index changes.
       lastPublicRows = rows.slice();
+      lastPublicCounts = { openCount, closedCount };
       lastPublicGuardSignature = guardSignature;
-      return { rows, total: ranked.length, indexing: taskLinksIndexing(index) };
+      return {
+        rows,
+        total: ranked.length,
+        openCount,
+        closedCount,
+        scope: requestedScope,
+        indexing: taskLinksIndexing(index),
+      };
     },
     linkFor(row) {
       if (closed) return null;
@@ -25133,6 +25440,13 @@ module.exports.helpers = {
   TASK_WIKILINK_PICKER_TITLE,
   TASK_WIKILINK_PICKER_PLACEHOLDER,
   buildTaskWikilinkPickerPlan,
+  compareClosedTasksNewestFirst,
+  closedScopeToggleHint,
+  formatCloseBadge,
+  isClosedOrArchivedTask,
+  isClosedScopeToggleKeydown,
+  taskPickerCloseFields,
+  orderClosedTaskWikilinks,
   pickerDisabledReasonFor,
   parseTaskWikilinkTitleParts,
   taskWikilinkHighlightedTitleParts,

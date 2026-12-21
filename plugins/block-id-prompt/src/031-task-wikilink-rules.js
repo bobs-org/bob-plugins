@@ -258,6 +258,7 @@ function parseNoteTaskRows(notePath, content, settings) {
     }
     const blockId = taskWikilinkTrailingBlockId(lines[index]);
     const statusType = active.statusTypes[match[2]] || "TODO";
+    const closeFields = taskPickerCloseFields(lines[index], match[2], statusType);
     rows.push({
       notePath,
       line: index,
@@ -276,6 +277,8 @@ function parseNoteTaskRows(notePath, content, settings) {
       displayText: cleanTaskDisplayText(lines[index]),
       duplicateId: blockId ? (idCounts.get(blockId) || 0) > 1 : false,
       open: TASK_WIKILINK_OPEN_TYPES.has(statusType),
+      closed: closeFields.closed,
+      closed_at: closeFields.closed_at,
     });
   }
   return rows;

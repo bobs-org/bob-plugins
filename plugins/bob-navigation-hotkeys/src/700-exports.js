@@ -2,7 +2,7 @@ module.exports = BobNavigationHotkeysPlugin;
 
 module.exports.helpers = {
   FilteredPickerModal,
-  FreshnessRefreshSummaryModal,
+  FreshnessRefreshSummaryModal, compareClosedTasksNewestFirst, closedScopeToggleHint, formatCloseBadge, isClosedOrArchivedTask, isClosedScopeToggleKeydown, taskPickerCloseFields,
   RottenKeepReasonStage,
   buildFreshnessDecayRottenHeaderLine,
   buildRottenKeepPromptModel,

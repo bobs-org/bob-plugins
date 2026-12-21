@@ -1,4 +1,4 @@
-// api.taskLinks v1 — shared prose detector, ranked task snapshots, and safe naming.
+// api.taskLinks v2 — shared prose detector, scoped ranked snapshots, and safe naming.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -115,6 +115,53 @@ test("taskLinks v1 prose detector replays bob-cli's shared vectors", () => {
       : null;
     assert.deepEqual(actual, vector.expect, vector.name);
   }
+});
+
+test("taskLinks v2 ranks explicit Open and Closed scopes and keeps omitted scope mixed", () => {
+  const harness = makeHarness({
+    files: {
+      "Tasks.md": [
+        "- [ ] #task Open review ^open-review",
+        "- [x] #task Done review [completion:: 2026-12-14] ^done-review",
+        "- [-] #task Cancelled review [cancelled:: 2026-12-15] ^cancelled-review",
+        "- [x] #task Hidden review #hide [completion:: 2026-12-20] ^hidden-review",
+      ].join("\n"),
+      "done/old.md": "- [ ] #task Archived review ^archived-review\n",
+    },
+  });
+  assert.equal(harness.api.version, 2);
+  const session = harness.api.open({});
+  const mixed = session.rank("");
+  assert.equal(mixed.scope, "mixed");
+  assert.equal(mixed.total, 5);
+  assert.equal(mixed.openCount, 1);
+  assert.equal(mixed.closedCount, 4);
+
+  const open = session.rank("", { scope: "open" });
+  assert.equal(open.scope, "open");
+  assert.equal(open.total, 1);
+  assert.equal(open.rows[0].blockId, "open-review");
+  assert.equal(open.openCount, 1);
+  assert.equal(open.closedCount, 4);
+
+  const closed = session.rank("", { scope: "closed" });
+  assert.equal(closed.scope, "closed");
+  assert.deepEqual(closed.rows.map((row) => row.blockId), [
+    "cancelled-review",
+    "done-review",
+    "archived-review",
+    "hidden-review",
+  ]);
+  assert.equal(closed.rows[0].closed, "2026-12-15");
+  assert.equal(closed.rows[0].closedAt, null);
+  assert.equal(closed.rows[1].closed, "2026-12-14");
+  assert.equal(closed.openCount, 1);
+  assert.equal(closed.closedCount, 4);
+
+  const filtered = session.rank("review", { scope: "closed" });
+  assert.equal(filtered.total, 4);
+  assert.equal(filtered.openCount, 1);
+  assert.equal(filtered.closedCount, 4);
 });
 
 test("fieldAt honors minOffset, field mode, and UTF-16 caret boundaries", () => {
@@ -531,8 +578,12 @@ test("taskLinks lifecycle closes sessions and exposes a null-backed API on unloa
   assert.equal(session.rank("").total, 1);
   assert.ok(plugin.activeTaskLinksSessions.has(session));
   plugin.onunload();
-  assert.deepEqual(session.rank(""), { rows: [], total: 0, indexing: null });
+  assert.deepEqual(session.rank(""), {
+    rows: [], total: 0, openCount: 0, closedCount: 0, scope: "mixed", indexing: null,
+  });
   const dead = plugin.api.taskLinks.open({});
-  assert.deepEqual(dead.rank(""), { rows: [], total: 0, indexing: null });
+  assert.deepEqual(dead.rank(""), {
+    rows: [], total: 0, openCount: 0, closedCount: 0, scope: "mixed", indexing: null,
+  });
   assert.equal(plugin.api.taskLinks.fieldAt("((x", 3), null);
 });

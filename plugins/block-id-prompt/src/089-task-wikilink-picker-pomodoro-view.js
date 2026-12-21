@@ -86,6 +86,15 @@ function renderTaskWikilinkResults(el, plan, options) {
   if (plan.empty) {
     const emptyEl = el.createDiv({ cls: "bid-tlp-empty bid-twl-empty" });
     emptyEl.createDiv({ cls: "bid-tlp-empty-text", text: plan.empty.message });
+    if (plan.empty.toggleScope && options && typeof options.onToggleScope === "function") {
+      const toggle = emptyEl.createEl("button", {
+        cls: "bid-twl-empty-toggle",
+        text: plan.empty.toggleScope.label,
+        attr: { type: "button" },
+      });
+      toggle.addEventListener("mousedown", (event) => event.preventDefault());
+      toggle.addEventListener("click", options.onToggleScope);
+    }
     return null;
   }
   let selectedEl = null;

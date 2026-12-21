@@ -235,7 +235,12 @@ function taskLinksIndexing(index) {
 
 function taskLinksEmptySession() {
   return Object.freeze({
-    rank() { return { rows: [], total: 0, indexing: null }; },
+    rank(_query, options) {
+      const scope = options && (options.scope === "open" || options.scope === "closed")
+        ? options.scope
+        : "mixed";
+      return { rows: [], total: 0, openCount: 0, closedCount: 0, scope, indexing: null };
+    },
     linkFor() { return null; },
     suggestions() { return Promise.resolve([]); },
     validate() {
@@ -251,7 +256,7 @@ function taskLinksEmptySession() {
 
 function createTaskLinksApi(plugin) {
   return Object.freeze({
-    version: 1,
+    version: 2,
     fieldAt(text, caret, options) {
       if (!plugin) return null;
       try {
@@ -300,14 +305,17 @@ function createTaskLinksSession(plugin, request) {
   const taskLinksGuardCache = new Map();
   const taskLinksTitlePartsCache = new Map();
   const termTiersCache = new Map();
+  const scopedRankCache = new Map();
   // Parsing is pure in the exact displayed text, so reopening a prompt can
   // reuse it. Bound the plugin-lifetime cache independently of query caches.
   if (!(plugin.taskLinksParsedTitles instanceof Map)) plugin.taskLinksParsedTitles = new Map();
   const parsedTitles = plugin.taskLinksParsedTitles;
   let guardSignature = null;
   let lastRankQuery = null;
+  let lastRankScope = null;
   let lastRanked = null;
   let lastPublicRows = null;
+  let lastPublicCounts = null;
   let lastPublicGuardSignature = null;
 
   let cachedNotePaths = null;
@@ -351,9 +359,12 @@ function createTaskLinksSession(plugin, request) {
     taskLinksGuardCache.clear();
     taskLinksTitlePartsCache.clear();
     termTiersCache.clear();
+    scopedRankCache.clear();
     lastRankQuery = null;
+    lastRankScope = null;
     lastRanked = null;
     lastPublicRows = null;
+    lastPublicCounts = null;
     lastPublicGuardSignature = null;
   }
   cachedOverlays = initialOverlays;
@@ -551,8 +562,16 @@ function createTaskLinksSession(plugin, request) {
   }
 
   const session = {
-    rank(query) {
-      if (closed) return { rows: [], total: 0, indexing: null };
+    rank(query, options) {
+      const requestedScope = options && (options.scope === "open" || options.scope === "closed")
+        ? options.scope
+        : "mixed";
+      if (closed) {
+        return {
+          rows: [], total: 0, openCount: 0, closedCount: 0,
+          scope: requestedScope, indexing: null,
+        };
+      }
       const queryText = String(query || "");
       const previousDailyPath = cachedPreviousDailyPath;
       const resolvedSubjects = taskLinksSubjectRows(subjects);
@@ -562,8 +581,16 @@ function createTaskLinksSession(plugin, request) {
         taskLinksGuardCache.clear();
         guardSignature = nextGuardSignature;
       }
-      if (queryText === lastRankQuery && lastPublicRows && lastPublicGuardSignature === guardSignature) {
-        return { rows: lastPublicRows.slice(), total: lastPublicRows.length, indexing: taskLinksIndexing(index) };
+      if (queryText === lastRankQuery && requestedScope === lastRankScope && lastPublicRows &&
+          lastPublicCounts && lastPublicGuardSignature === guardSignature) {
+        return {
+          rows: lastPublicRows.slice(),
+          total: lastPublicRows.length,
+          openCount: lastPublicCounts.openCount,
+          closedCount: lastPublicCounts.closedCount,
+          scope: requestedScope,
+          indexing: taskLinksIndexing(index),
+        };
       }
       let terms = null;
       try {
@@ -572,14 +599,28 @@ function createTaskLinksSession(plugin, request) {
         terms = String(queryText).split(/\s+/).filter(Boolean).map((term) => term.toLowerCase());
       }
       let ranked = snapshotRows;
-      if (queryText === lastRankQuery && lastRanked) {
+      let openCount = 0;
+      let closedCount = 0;
+      const scopedRankKey = `${requestedScope}\u0000${queryText}`;
+      const scopedRankHit = scopedRankCache.get(scopedRankKey);
+      if (scopedRankHit) {
+        scopedRankCache.delete(scopedRankKey);
+        scopedRankCache.set(scopedRankKey, scopedRankHit);
+        ranked = scopedRankHit.ranked;
+        openCount = scopedRankHit.openCount;
+        closedCount = scopedRankHit.closedCount;
+      } else if (queryText === lastRankQuery && requestedScope === lastRankScope && lastRanked) {
         // Repaints can ask for the same query. Reuse only the immutable
         // candidate order; public rows and changing subject guards stay fresh.
         ranked = lastRanked;
-      } else if (terms.length) {
+        openCount = lastPublicCounts ? lastPublicCounts.openCount : 0;
+        closedCount = lastPublicCounts ? lastPublicCounts.closedCount : 0;
+      } else {
         const termTiers = terms.map((term) => taskLinksTermTiers(termTiersCache, snapshotRows, term));
         const buckets = [];
         for (let i = 0; i < snapshotRows.length; i += 1) {
+          const row = snapshotRows[i];
+          const rowClosed = isClosedOrArchivedTask(row);
           let score = 0;
           for (let t = 0; t < termTiers.length; t += 1) {
             const tier = termTiers[t][i];
@@ -589,15 +630,28 @@ function createTaskLinksSession(plugin, request) {
             }
             score += tier;
           }
-          if (score !== -1) (buckets[score] ||= []).push(snapshotRows[i]);
+          if (score === -1) continue;
+          if (rowClosed) closedCount += 1;
+          else openCount += 1;
+          if (requestedScope === "open" && rowClosed) continue;
+          if (requestedScope === "closed" && !rowClosed) continue;
+          (buckets[score] ||= []).push(row);
         }
         ranked = [];
         for (let score = buckets.length - 1; score >= 0; score -= 1) {
-          if (buckets[score]) for (const row of buckets[score]) ranked.push(row);
+          if (buckets[score]) {
+            if (requestedScope === "closed") buckets[score].sort(compareClosedTasksNewestFirst);
+            for (const row of buckets[score]) ranked.push(row);
+          }
         }
       }
       lastRankQuery = queryText;
+      lastRankScope = requestedScope;
       lastRanked = ranked;
+      if (!scopedRankHit) {
+        if (scopedRankCache.size >= 64) scopedRankCache.delete(scopedRankCache.keys().next().value);
+        scopedRankCache.set(scopedRankKey, { ranked, openCount, closedCount });
+      }
       const titleCache = titleCacheFor(queryText);
       const renderTitle = (base) => taskLinksTitlePartsFast(base, titleCache, terms);
       const rows = new Array(ranked.length);
@@ -616,6 +670,8 @@ function createTaskLinksSession(plugin, request) {
           section: base.section,
           group: base.group,
           hidden: base.hidden,
+          closed: row.closed || null,
+          closedAt: row.closed_at || null,
           linkTarget: base.linkTarget,
           suggestedId: base.suggestedId,
           disabled: taskLinksGuardFor(base, row, previousDailyPath, resolvedSubjects),
@@ -625,8 +681,16 @@ function createTaskLinksSession(plugin, request) {
       // A repaint of an unchanged query reuses its snapshot rows. Retain only
       // the latest result, and never reuse it across subject/index changes.
       lastPublicRows = rows.slice();
+      lastPublicCounts = { openCount, closedCount };
       lastPublicGuardSignature = guardSignature;
-      return { rows, total: ranked.length, indexing: taskLinksIndexing(index) };
+      return {
+        rows,
+        total: ranked.length,
+        openCount,
+        closedCount,
+        scope: requestedScope,
+        indexing: taskLinksIndexing(index),
+      };
     },
     linkFor(row) {
       if (closed) return null;

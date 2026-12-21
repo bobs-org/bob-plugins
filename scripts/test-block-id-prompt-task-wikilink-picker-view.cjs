@@ -48,6 +48,7 @@ function plan(rows, options = {}) {
     selectedKey: options.selectedKey || null,
     rowLimit: options.rowLimit,
     renderAll: options.renderAll,
+    scope: options.scope,
     narrow: Boolean(options.narrow),
     progress: options.progress || { ready: true, scanned: 0, total: 0 },
     warningNote: options.warningNote || null,
@@ -310,6 +311,47 @@ test("filtered list keeps open rows ahead of completed ones at equal score", () 
     listed.map((item) => item.group),
     ["open", "completed"],
   );
+});
+
+test("Closed scope partitions before ranking, sorts by close date, and renders its scope controls", () => {
+  const rows = [
+    row({ notePath: "Tasks.md", line: 0, status: "x", open: false, closed: "2026-12-14", displayText: "Done" }),
+    row({ notePath: "Tasks.md", line: 1, status: "-", open: false, closed: "2026-12-15", displayText: "Cancelled" }),
+    row({ notePath: "Tasks.md", line: 2, status: "x", open: false, closed: null, displayText: "Undated" }),
+    row({ notePath: "done/old.md", line: 0, status: " ", open: true, closed: null, displayText: "Archived open" }),
+    row({ notePath: "Tasks.md", line: 3, status: "x", open: false, hidden: true, closed: "2026-12-20", displayText: "Hidden" }),
+    row({ notePath: "Tasks.md", line: 4, status: " ", open: true, displayText: "Open" }),
+  ];
+  const closed = plan(rows, { scope: "closed", renderAll: true, now: new Date(2026, 11, 21) });
+  assert.equal(closed.scope, "closed");
+  assert.equal(closed.header.scopePill, "✓ Closed");
+  assert.equal(closed.header.subtitle, "searching 5 closed tasks · newest first");
+  assert.deepEqual(closed.items.filter((item) => item.kind === "row").map((item) => item.displayText), [
+    "Cancelled",
+    "Done",
+    "Undated",
+    "Archived open",
+    "Hidden",
+  ]);
+  assert.equal(closed.items.some((item) => item.kind === "section" && item.id === "completed"), false);
+  const rowsByText = Object.fromEntries(closed.items.filter((item) => item.kind === "row").map((item) => [item.displayText, item]));
+  assert.equal(rowsByText.Done.badges.history, "Done Dec 14");
+  assert.equal(rowsByText.Cancelled.badges.history, "Cancelled Dec 15");
+  assert.equal(rowsByText["Archived open"].badges.archived, true);
+  assert.ok(closed.footer.hints.some((hint) => hint.label === "show open"));
+
+  const open = plan(rows, { scope: "open", renderAll: true });
+  assert.deepEqual(open.items.filter((item) => item.kind === "row").map((item) => item.displayText), ["Open"]);
+});
+
+test("scope empty state offers a counted, clickable switch to the inactive partition", () => {
+  const closedRow = row({ status: "x", open: false, closed: "2026-12-14", displayText: "Closed task" });
+  const built = plan([closedRow], { scope: "open", query: "closed" });
+  assert.equal(built.empty.message, "No open tasks match “closed” · Ctrl+X shows 1 closed");
+  assert.deepEqual(built.empty.toggleScope, { label: "Ctrl+X shows 1 closed", count: 1 });
+  const noMatchAnywhere = plan([closedRow], { scope: "closed", query: "missing" });
+  assert.equal(noMatchAnywhere.empty.message, "No tasks match “missing”");
+  assert.equal(noMatchAnywhere.empty.toggleScope, null);
 });
 
 test("caret-task and unlinkable-path guards disable the row", () => {

@@ -46,6 +46,12 @@ function createProseTaskMode(ctx) {
   let field = null;
   let rows = [];
   let total = 0;
+  let scope = "open";
+  let scopeSupported = false;
+  let scopeAnnouncement = null;
+  let announcedQuery = null;
+  let openCount = 0;
+  let closedCount = 0;
   let indexing = null;
   let selectedKey = null;
   let session = null;
@@ -96,18 +102,25 @@ function createProseTaskMode(ctx) {
     if (!session || !field) return;
     let result = null;
     try {
-      result = session.rank(String(field.query || ""));
+      result = scopeSupported
+        ? session.rank(String(field.query || ""), { scope })
+        : session.rank(String(field.query || ""));
     } catch (_error) {
       result = null;
     }
     if (!result || !Array.isArray(result.rows)) {
       rows = [];
       total = 0;
+      openCount = 0;
+      closedCount = 0;
       indexing = null;
       return;
     }
     rows = result.rows;
     total = Number(result.total) || rows.length;
+    openCount = Number(result.openCount) || 0;
+    closedCount = Number(result.closedCount) || 0;
+    if (scopeAnnouncement && announcedQuery !== String(field.query || "")) scopeAnnouncement = null;
     indexing = result.indexing || null;
     if (!rows.some((row) => row && row.key === selectedKey)) {
       selectedKey = rows[0] ? rows[0].key : null;
@@ -116,12 +129,27 @@ function createProseTaskMode(ctx) {
 
   const headerTitle = () => {
     if (stage === "name") return "🔗 LINK · tasks › name it";
+    if (scope === "closed") return "🔗 LINK · closed tasks";
     if (!field || !field.query) {
       const first = rows[0] || null;
       const group = first ? proseTaskGroupCapsule(first.group) : "";
       return group ? `🔗 LINK · tasks › ${group}` : "🔗 LINK · tasks";
     }
     return "🔗 LINK · tasks";
+  };
+
+  const toggleScope = () => {
+    if (!open || stage !== "list" || scopeSupported !== true) return false;
+    scope = scope === "closed" ? "open" : "closed";
+    rerank();
+    selectedKey = rows[0] ? rows[0].key : null;
+    scopeAnnouncement = `Showing ${scope} tasks, ${Number(total) || 0} matches`;
+    announcedQuery = String(field.query || "");
+    try {
+      announce(scopeAnnouncement);
+    } catch (_error) {}
+    render();
+    return true;
   };
 
   const currentView = () => {
@@ -137,10 +165,18 @@ function createProseTaskMode(ctx) {
       detail = { left: nameValidation && !nameValidation.ok ? `⊘ ${nameValidation.message || nameValidation.short}` : named.left, right: named.right };
       live = `Name a block ID for ${String((nameRow && (nameRow.displayText || nameRow.primary)) || "task")}: ${String(idLine.value || "")}. Enter adds it and links.`;
     } else if (total === 0) {
+      const emptyCopy = proseTaskScopeEmptyMessage(
+        scope === "closed",
+        scope === "closed" ? openCount : closedCount,
+        scopeSupported,
+      );
       detail = { left: "↵ closes this list · nothing is inserted", right: "esc close" };
-      live = `No task matches. ${detail.left}`;
+      live = `${emptyCopy}. ${detail.left}`;
     } else if (selected) {
       live = `Task ${safeIndex + 1} of ${total}: ${String(selected.displayText || selected.primary || "")}${selected.disabled ? `. ${selected.disabled.full}` : ""}`;
+    }
+    if (stage === "list" && scopeAnnouncement) {
+      live = scopeAnnouncement;
     }
     return {
       open,
@@ -159,7 +195,16 @@ function createProseTaskMode(ctx) {
       headerCount: stage === "name"
         ? `in ${String((nameRow && nameRow.notePath) || "note")}`
         : proseTaskBandHeaderCount(safeIndex, total, indexing),
-      message: total === 0 && stage === "list" ? "No task matches — keep typing, or esc" : null,
+      message: total === 0 && stage === "list"
+        ? proseTaskScopeEmptyMessage(
+          scope === "closed",
+          scope === "closed" ? openCount : closedCount,
+          scopeSupported,
+        )
+        : null,
+      showClosed: scope === "closed",
+      scopeSupported,
+      scopeHint: scopeSupported === true && stage === "list" ? closedScopeToggleHint(scope === "closed") : null,
       detailLeft: detail.left,
       detailRight: detail.right,
       liveText: live,
@@ -169,6 +214,7 @@ function createProseTaskMode(ctx) {
       nameValidation,
       namePending,
       onRowClick: (row) => acceptRow(row, false),
+      onScopeToggle: () => toggleScope(),
     };
   };
 
@@ -242,6 +288,13 @@ function createProseTaskMode(ctx) {
     }
     if (!detected) return false;
     if (dismissed && dismissed.opener === detected.start && dismissed.query === detected.query) return false;
+    const sameToken = Boolean(field) && field.start === detected.start;
+    scopeSupported = Number(api && api.version) >= 2;
+    if (!sameToken) {
+      scope = "open";
+      scopeAnnouncement = null;
+      announcedQuery = null;
+    }
     closeSession();
     session = openSession();
     if (!session) return false;
@@ -280,6 +333,11 @@ function createProseTaskMode(ctx) {
     field = null;
     rows = [];
     total = 0;
+    scope = "open";
+    scopeAnnouncement = null;
+    announcedQuery = null;
+    openCount = 0;
+    closedCount = 0;
     indexing = null;
     selectedKey = null;
     nameRow = null;
@@ -685,6 +743,15 @@ function createProseTaskMode(ctx) {
         return true;
       }
       return true;
+    }
+    if (stage === "list" && typeof isClosedScopeToggleKeydown === "function") {
+      let toggle = false;
+      try {
+        toggle = isClosedScopeToggleKeydown(event, inputEl());
+      } catch (_error) {
+        toggle = false;
+      }
+      if (toggle) return toggleScope();
     }
     if ((event.altKey || event.metaKey) && lower !== "enter") return false;
     if (event.shiftKey && lower !== "enter" && lower !== "tab") return false;

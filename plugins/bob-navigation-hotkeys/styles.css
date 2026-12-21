@@ -4262,6 +4262,20 @@
 .bob-task-band-locator .bob-task-band-id { color: var(--interactive-accent); }
 .bob-task-band-capsule.is-group { color: var(--text-faint); }
 .bob-task-band-capsule.is-guard { color: var(--color-orange); }
+.bob-task-band-capsule.is-close,
+.bob-task-band-capsule.is-archived { color: var(--color-orange); }
+.bob-task-band-scope-pill {
+  align-self: center;
+  color: var(--color-orange);
+  border: 1px solid color-mix(in srgb, var(--color-orange) 38%, transparent);
+  background-color: color-mix(in srgb, var(--color-orange) 14%, transparent);
+  border-radius: var(--radius-s);
+  padding: 1px 7px;
+  font-size: var(--font-ui-smaller);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bob-task-band-scope-key { cursor: pointer; }
 .bob-task-band-id-row .bob-task-band-sigil { color: var(--text-faint); font-family: var(--font-monospace); }
 .bob-task-band-id-entry {
   font-family: var(--font-monospace);

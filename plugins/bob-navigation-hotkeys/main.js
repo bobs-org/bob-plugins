@@ -39683,6 +39683,52 @@ function proseTaskNameDetailFor(id, notePath) {
   }
 }
 
+function proseTaskScopeKeyLabel() {
+  try {
+    return closedScopeToggleHint(true).split(" ")[0];
+  } catch (_error) {
+    return "Ctrl+X";
+  }
+}
+
+function proseTaskScopeEmptyMessage(showClosed, otherCount, scopeSupported) {
+  try {
+    if (scopeSupported !== true) return "No task matches — keep typing, or esc";
+    const other = Math.max(0, Math.floor(Number(otherCount) || 0));
+    if (other <= 0) return "No task matches — keep typing, or esc";
+    const key = proseTaskScopeKeyLabel();
+    return showClosed === true
+      ? `No closed tasks match — ${key} for open, or esc`
+      : `No open tasks match — ${key} for closed, or esc`;
+  } catch (_error) {
+    return "No task matches — keep typing, or esc";
+  }
+}
+
+function proseTaskCloseBadgeFor(row) {
+  try {
+    if (!row || typeof row !== "object") return null;
+    if (proseTaskDoneArchivePath(row.notePath)) return null;
+    if (typeof isClosedOrArchivedTask === "function" && !isClosedOrArchivedTask(row)) return null;
+    const status = String(row.status || "");
+    const iso = String(row.closed || row.closedAt || row.closed_at || row.closedOn || "");
+    const dated = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    if (typeof formatCloseBadge === "function") {
+      return formatCloseBadge(status, dated ? `${dated[1]}-${dated[2]}-${dated[3]}` : null);
+    }
+    return /cancel/i.test(status) ? "Cancelled" : "Done";
+  } catch (_error) {
+    return null;
+  }
+}
+
+function proseTaskDoneArchivePath(path) {
+  try {
+    if (typeof taskPickerDoneArchivePath === "function") return taskPickerDoneArchivePath(path);
+  } catch (_error) {}
+  return /^done\//.test(String(path || ""));
+}
+
 function proseTaskCrumb(query, stage, group) {
   try {
     if (stage === "name") return "🔗 LINK · tasks › name it";
@@ -39843,11 +39889,23 @@ function proseTaskBandRowLocator(metaEl, row) {
   } catch (_error) {}
 }
 
+function proseTaskBandBindScopeToggle(el, state) {
+  if (!el || typeof el.addEventListener !== "function") return;
+  if (!state || typeof state.onScopeToggle !== "function") return;
+  el.addEventListener("mousedown", (event) => {
+    try { event.preventDefault(); } catch (_error) {}
+  });
+  el.addEventListener("click", () => {
+    try { state.onScopeToggle(); } catch (_error) {}
+  });
+}
+
 function proseTaskBandRenderList(root, view, slots) {
   const state = view && typeof view === "object" ? view : {};
   const windowed = Array.isArray(state.view) ? state.view : [];
   const runs = proseTaskGroupRuns(state.rows, Math.max(0, (state.windowStart || 0) + windowed.length));
   const selectedKey = state.selectedKey || null;
+  const showClosed = state.showClosed === true;
   for (let index = 0; index < slots; index += 1) {
     const row = windowed[index];
     if (!row) {
@@ -39855,7 +39913,8 @@ function proseTaskBandRenderList(root, view, slots) {
       continue;
     }
     const selected = row.key === selectedKey;
-    const dimmed = Boolean(row.disabled) || row.status === "done" || row.status === "completed" || row.status === "cancelled" || row.hidden === true;
+    const closedStatus = row.status === "done" || row.status === "completed" || row.status === "cancelled";
+    const dimmed = Boolean(row.disabled) || row.hidden === true || (!showClosed && closedStatus);
     const rowEl = logRecallCreateElement(
       root,
       "div",
@@ -39879,6 +39938,11 @@ function proseTaskBandRenderList(root, view, slots) {
     if (runCapsule) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-group", runCapsule);
     if (row.hidden) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-hidden-tier", "Hidden");
     else if (row.disabled && row.disabled.short) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-guard", String(row.disabled.short));
+    if (showClosed) {
+      const badge = proseTaskCloseBadgeFor(row);
+      if (badge) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-close", badge);
+      if (proseTaskDoneArchivePath(row.notePath)) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-archived", "Archived");
+    }
     proseTaskBandRowLocator(meta, row);
     if (typeof rowEl.addEventListener === "function") {
       rowEl.addEventListener("mousedown", (event) => {
@@ -39976,6 +40040,13 @@ function renderProseTaskBand(host, view) {
   const header = logRecallCreateElement(root, "div", "bob-link-band-header");
   const count = state.headerCount || "";
   logRecallCreateElement(header, "span", "bob-link-band-title", state.headerTitle || "🔗 LINK · tasks");
+  if (state.showClosed === true && state.stage !== "name") {
+    const pill = logRecallCreateElement(header, "span", "bob-task-band-scope-pill", "✓ Closed");
+    try { logRecallSetAttr(pill, "aria-label", "Showing closed tasks. Activate to show open tasks."); } catch (_error) {}
+    proseTaskBandBindScopeToggle(pill, state);
+    const keycap = logRecallCreateElement(header, "span", "bob-log-recall-keycap bob-task-band-scope-key", proseTaskScopeKeyLabel());
+    proseTaskBandBindScopeToggle(keycap, state);
+  }
   if (count) logRecallCreateElement(header, "span", "bob-link-band-count", count);
   const list = logRecallCreateElement(root, "div", "bob-link-band-rows");
   logRecallSetAttr(list, "id", id);
@@ -40000,6 +40071,10 @@ function renderProseTaskBand(host, view) {
     : (state.density === "dense" ? ["⇥ insert"] : ["⇥ insert"]);
   for (const cap of caps) {
     logRecallCreateElement(hints, "span", "bob-log-recall-keycap", cap);
+  }
+  if (state.scopeHint && state.stage !== "name") {
+    const scopeCap = logRecallCreateElement(hints, "span", "bob-log-recall-keycap bob-task-band-scope-key", String(state.scopeHint));
+    proseTaskBandBindScopeToggle(scopeCap, state);
   }
   const right = logRecallCreateElement(detail, "span", "bob-task-band-right", state.detailRight || "");
   void right;
@@ -40070,6 +40145,12 @@ function createProseTaskMode(ctx) {
   let field = null;
   let rows = [];
   let total = 0;
+  let scope = "open";
+  let scopeSupported = false;
+  let scopeAnnouncement = null;
+  let announcedQuery = null;
+  let openCount = 0;
+  let closedCount = 0;
   let indexing = null;
   let selectedKey = null;
   let session = null;
@@ -40120,18 +40201,25 @@ function createProseTaskMode(ctx) {
     if (!session || !field) return;
     let result = null;
     try {
-      result = session.rank(String(field.query || ""));
+      result = scopeSupported
+        ? session.rank(String(field.query || ""), { scope })
+        : session.rank(String(field.query || ""));
     } catch (_error) {
       result = null;
     }
     if (!result || !Array.isArray(result.rows)) {
       rows = [];
       total = 0;
+      openCount = 0;
+      closedCount = 0;
       indexing = null;
       return;
     }
     rows = result.rows;
     total = Number(result.total) || rows.length;
+    openCount = Number(result.openCount) || 0;
+    closedCount = Number(result.closedCount) || 0;
+    if (scopeAnnouncement && announcedQuery !== String(field.query || "")) scopeAnnouncement = null;
     indexing = result.indexing || null;
     if (!rows.some((row) => row && row.key === selectedKey)) {
       selectedKey = rows[0] ? rows[0].key : null;
@@ -40140,12 +40228,27 @@ function createProseTaskMode(ctx) {
 
   const headerTitle = () => {
     if (stage === "name") return "🔗 LINK · tasks › name it";
+    if (scope === "closed") return "🔗 LINK · closed tasks";
     if (!field || !field.query) {
       const first = rows[0] || null;
       const group = first ? proseTaskGroupCapsule(first.group) : "";
       return group ? `🔗 LINK · tasks › ${group}` : "🔗 LINK · tasks";
     }
     return "🔗 LINK · tasks";
+  };
+
+  const toggleScope = () => {
+    if (!open || stage !== "list" || scopeSupported !== true) return false;
+    scope = scope === "closed" ? "open" : "closed";
+    rerank();
+    selectedKey = rows[0] ? rows[0].key : null;
+    scopeAnnouncement = `Showing ${scope} tasks, ${Number(total) || 0} matches`;
+    announcedQuery = String(field.query || "");
+    try {
+      announce(scopeAnnouncement);
+    } catch (_error) {}
+    render();
+    return true;
   };
 
   const currentView = () => {
@@ -40161,10 +40264,18 @@ function createProseTaskMode(ctx) {
       detail = { left: nameValidation && !nameValidation.ok ? `⊘ ${nameValidation.message || nameValidation.short}` : named.left, right: named.right };
       live = `Name a block ID for ${String((nameRow && (nameRow.displayText || nameRow.primary)) || "task")}: ${String(idLine.value || "")}. Enter adds it and links.`;
     } else if (total === 0) {
+      const emptyCopy = proseTaskScopeEmptyMessage(
+        scope === "closed",
+        scope === "closed" ? openCount : closedCount,
+        scopeSupported,
+      );
       detail = { left: "↵ closes this list · nothing is inserted", right: "esc close" };
-      live = `No task matches. ${detail.left}`;
+      live = `${emptyCopy}. ${detail.left}`;
     } else if (selected) {
       live = `Task ${safeIndex + 1} of ${total}: ${String(selected.displayText || selected.primary || "")}${selected.disabled ? `. ${selected.disabled.full}` : ""}`;
+    }
+    if (stage === "list" && scopeAnnouncement) {
+      live = scopeAnnouncement;
     }
     return {
       open,
@@ -40183,7 +40294,16 @@ function createProseTaskMode(ctx) {
       headerCount: stage === "name"
         ? `in ${String((nameRow && nameRow.notePath) || "note")}`
         : proseTaskBandHeaderCount(safeIndex, total, indexing),
-      message: total === 0 && stage === "list" ? "No task matches — keep typing, or esc" : null,
+      message: total === 0 && stage === "list"
+        ? proseTaskScopeEmptyMessage(
+          scope === "closed",
+          scope === "closed" ? openCount : closedCount,
+          scopeSupported,
+        )
+        : null,
+      showClosed: scope === "closed",
+      scopeSupported,
+      scopeHint: scopeSupported === true && stage === "list" ? closedScopeToggleHint(scope === "closed") : null,
       detailLeft: detail.left,
       detailRight: detail.right,
       liveText: live,
@@ -40193,6 +40313,7 @@ function createProseTaskMode(ctx) {
       nameValidation,
       namePending,
       onRowClick: (row) => acceptRow(row, false),
+      onScopeToggle: () => toggleScope(),
     };
   };
 
@@ -40266,6 +40387,13 @@ function createProseTaskMode(ctx) {
     }
     if (!detected) return false;
     if (dismissed && dismissed.opener === detected.start && dismissed.query === detected.query) return false;
+    const sameToken = Boolean(field) && field.start === detected.start;
+    scopeSupported = Number(api && api.version) >= 2;
+    if (!sameToken) {
+      scope = "open";
+      scopeAnnouncement = null;
+      announcedQuery = null;
+    }
     closeSession();
     session = openSession();
     if (!session) return false;
@@ -40304,6 +40432,11 @@ function createProseTaskMode(ctx) {
     field = null;
     rows = [];
     total = 0;
+    scope = "open";
+    scopeAnnouncement = null;
+    announcedQuery = null;
+    openCount = 0;
+    closedCount = 0;
     indexing = null;
     selectedKey = null;
     nameRow = null;
@@ -40709,6 +40842,15 @@ function createProseTaskMode(ctx) {
         return true;
       }
       return true;
+    }
+    if (stage === "list" && typeof isClosedScopeToggleKeydown === "function") {
+      let toggle = false;
+      try {
+        toggle = isClosedScopeToggleKeydown(event, inputEl());
+      } catch (_error) {
+        toggle = false;
+      }
+      if (toggle) return toggleScope();
     }
     if ((event.altKey || event.metaKey) && lower !== "enter") return false;
     if (event.shiftKey && lower !== "enter" && lower !== "tab") return false;
@@ -177041,6 +177183,10 @@ try {
       proseTaskDetailFor,
       proseTaskNameDetailFor,
       proseTaskCrumb,
+      proseTaskScopeKeyLabel,
+      proseTaskScopeEmptyMessage,
+      proseTaskCloseBadgeFor,
+      proseTaskDoneArchivePath,
       proseTaskLeftoverMessage,
       proseTaskGroupRuns,
       proseTaskSubjects,

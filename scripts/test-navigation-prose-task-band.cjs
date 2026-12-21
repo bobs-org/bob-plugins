@@ -605,6 +605,261 @@ test("Esc and Ctrl+[ during a pending NAME write leave NAME until the write sett
   handle.detach();
 });
 
+function closedRow(partial) {
+  return taskRow({
+    key: "t:log#done-ship",
+    notePath: "log.md",
+    line: 3,
+    blockId: "done-ship",
+    needsId: false,
+    status: "done",
+    glyph: "✓",
+    closed: "2026-12-14",
+    suggestedId: null,
+    displayText: "Ship the closed thing",
+    primary: "Ship the closed thing",
+    link: "[[log#^done-ship]]",
+    ...partial,
+  });
+}
+
+function archivedRow(partial) {
+  return taskRow({
+    key: "t:done#old",
+    notePath: "done/2025.md",
+    line: 0,
+    blockId: "old-id",
+    needsId: false,
+    status: "todo",
+    glyph: "[ ]",
+    suggestedId: null,
+    displayText: "Ancient archived chore",
+    primary: "Ancient archived chore",
+    link: "[[done/2025#^old-id]]",
+    ...partial,
+  });
+}
+
+function fakeApiV2(rows) {
+  const state = { ranks: [] };
+  const isClosed = (row) => /^(done|cancelled|canceled)$/i.test(String((row && row.status) || "")) ||
+    String((row && row.notePath) || "").startsWith("done/");
+  const session = {
+    rank: (query, options) => {
+      const scope = options && (options.scope === "open" || options.scope === "closed")
+        ? options.scope
+        : "mixed";
+      state.ranks.push({ query: String(query || ""), scope });
+      const q = String(query || "").toLowerCase();
+      const matching = rows.filter((row) => !q || String(row.displayText || row.primary || "").toLowerCase().includes(q));
+      const open = matching.filter((row) => !isClosed(row));
+      const closed = matching.filter((row) => isClosed(row));
+      const picked = scope === "closed" ? closed : scope === "open" ? open : matching;
+      return { rows: picked, total: picked.length, openCount: open.length, closedCount: closed.length, scope, indexing: null };
+    },
+    linkFor: (row) => {
+      if (!row || !row.blockId) return null;
+      return row.link || `[[${row.linkTarget}#^${row.blockId}]]`;
+    },
+    suggestions: (row) => Promise.resolve(row && !row.blockId ? [row.suggestedId || "suggested-id"] : []),
+    validate: () => ({ ok: true }),
+    name: async (row, id) => ({ ok: true, link: `[[${row.linkTarget}#^${id}]]`, notePath: row.notePath, id }),
+    onChange: () => () => {},
+    close: () => {},
+  };
+  return {
+    version: 2,
+    fieldAt: (text, caret, options = {}) => {
+      const value = String(text || "");
+      const minOffset = Number.isInteger(options.minOffset) ? options.minOffset : 0;
+      const lineStart = value.lastIndexOf("\n", Math.max(0, caret - 1)) + 1;
+      const line = value.slice(lineStart, caret);
+      const opener = line.lastIndexOf("((");
+      if (opener < 0) return null;
+      const before = line[opener - 1];
+      if (opener > 0 && before !== " " && before !== "\t") return null;
+      if (line[opener + 2] === "(") return null;
+      const start = lineStart + opener;
+      if (start < minOffset) return null;
+      if (options.mode === "field" && start !== 0) return null;
+      return { start, end: caret, query: line.slice(opener + 2), closed: false };
+    },
+    open: () => session,
+    _session: session,
+    _state: state,
+  };
+}
+
+function attachScope(rows, extra = {}) {
+  const api = fakeApiV2(rows);
+  const app = { plugins: { plugins: { "block-id-prompt": { api: { taskLinks: api } } } } };
+  const input = new Element({ tag: "input" });
+  const host = new Element();
+  makeDocument(input);
+  input.value = extra.value || "";
+  input.selectionStart = input.selectionEnd = Number.isInteger(extra.caret) ? extra.caret : input.value.length;
+  const handle = helpers.attachProseField({
+    inputEl: input,
+    bandHost: host,
+    ownKeys: true,
+    density: "roomy",
+    mode: "inline",
+    app,
+    hintDebounceMs: 0,
+  });
+  return { input, host, handle, api };
+}
+
+function bandTitle(host) {
+  const title = host.find((node) => node.classes.includes("bob-link-band-title"));
+  return title ? title.textContent : "";
+}
+
+function bandLive(host) {
+  const live = host.find((node) => node.classes.includes("bob-link-band-live"));
+  return live ? live.textContent : "";
+}
+
+function bandEmpty(host) {
+  const empty = host.find((node) => node.classes.includes("bob-link-band-empty-text"));
+  return empty ? empty.textContent : null;
+}
+
+test("scope helpers: empty copy, key label, close badges, done/ paths", () => {
+  assert.equal(helpers.proseTaskScopeEmptyMessage(false, 2, true), "No open tasks match — Ctrl+X for closed, or esc");
+  assert.equal(helpers.proseTaskScopeEmptyMessage(true, 1, true), "No closed tasks match — Ctrl+X for open, or esc");
+  assert.equal(helpers.proseTaskScopeEmptyMessage(false, 0, true), "No task matches — keep typing, or esc");
+  assert.equal(helpers.proseTaskScopeEmptyMessage(false, 5, false), "No task matches — keep typing, or esc");
+  assert.equal(helpers.proseTaskCloseBadgeFor(closedRow({})), "Done Dec 14");
+  assert.equal(helpers.proseTaskCloseBadgeFor(closedRow({ status: "cancelled", closed: "2025-10-03" })), "Cancelled Oct 3, 2025");
+  assert.equal(helpers.proseTaskCloseBadgeFor(closedRow({ closed: null })), "Done");
+  assert.equal(helpers.proseTaskCloseBadgeFor(taskRow({})), null);
+  assert.equal(helpers.proseTaskDoneArchivePath("done/2025.md"), true);
+  assert.equal(helpers.proseTaskDoneArchivePath("log.md"), false);
+});
+
+test("Mod+X toggles per-token scope with pill, keycap, and live announcement", () => {
+  const rows = [taskRow({}), closedRow({})];
+  const { input, host, handle, api } = attachScope(rows);
+  typeInput(input, "See ((", 6);
+  assert.equal(handle.isTaskOpen(), true);
+  assert.ok(bandTitle(host).startsWith("🔗 LINK · tasks"));
+  assert.equal(host.find((node) => node.classes.includes("bob-task-band-scope-pill")), null);
+  assert.equal(api._state.ranks.at(-1).scope, "open");
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), true);
+  assert.equal(bandTitle(host), "🔗 LINK · closed tasks");
+  const pill = host.find((node) => node.classes.includes("bob-task-band-scope-pill"));
+  assert.ok(pill, "closed scope shows the pill");
+  assert.equal(pill.textContent, "✓ Closed");
+  const keycap = host.find((node) => node.classes.includes("bob-task-band-scope-key"));
+  assert.ok(keycap, "closed scope shows the clickable keycap");
+  assert.equal(keycap.textContent, "Ctrl+X");
+  assert.match(bandLive(host), /Showing closed tasks, 1 matches/);
+  assert.equal(api._state.ranks.at(-1).scope, "closed");
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), true);
+  assert.ok(bandTitle(host).startsWith("🔗 LINK · tasks"));
+  assert.match(bandLive(host), /Showing open tasks, 1 matches/);
+  handle.detach();
+});
+
+test("typing keeps the scope; a new token and leaving the token reset to open", () => {
+  const rows = [taskRow({}), closedRow({})];
+  const { input, host, handle } = attachScope(rows);
+  typeInput(input, "See ((", 6);
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), true);
+  assert.equal(bandTitle(host), "🔗 LINK · closed tasks");
+  typeInput(input, "See ((ship", 10);
+  assert.equal(bandTitle(host), "🔗 LINK · closed tasks", "typing in the same token keeps Closed");
+  typeInput(input, "See ((ship)) and ((x", 19);
+  assert.ok(bandTitle(host).startsWith("🔗 LINK · tasks"), "a new token starts Open");
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), true);
+  assert.equal(bandTitle(host), "🔗 LINK · closed tasks");
+  typeInput(input, "nothing here", 13);
+  assert.equal(handle.isTaskOpen(), false, "leaving the token closes the band");
+  typeInput(input, "nothing here ((", 16);
+  assert.equal(handle.isTaskOpen(), true);
+  assert.ok(bandTitle(host).startsWith("🔗 LINK · tasks"), "returning to a token starts Open");
+  handle.detach();
+});
+
+test("v1 shows no toggle and keeps today's mixed ranking", () => {
+  const rows = [taskRow({}), closedRow({})];
+  const { input, host, handle } = attachTasks(rows, {}, { value: "See ((", caret: 6 });
+  typeInput(input, "See ((", 6);
+  assert.equal(handle.isTaskOpen(), true);
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), false);
+  assert.ok(bandTitle(host).startsWith("🔗 LINK · tasks"));
+  assert.equal(host.find((node) => node.classes.includes("bob-task-band-scope-pill")), null);
+  handle.detach();
+});
+
+test("empty bands name the other scope; double misses keep today's copy", () => {
+  const rows = [taskRow({ displayText: "Write the API docs", primary: "Write the API docs" }), closedRow({ displayText: "Reply to Dana", primary: "Reply to Dana" })];
+  const { input, host, handle } = attachScope(rows);
+  typeInput(input, "See ((dana", 10);
+  assert.equal(bandEmpty(host), "No open tasks match — Ctrl+X for closed, or esc");
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), true);
+  assert.equal(bandEmpty(host), null, "closed scope has the Dana row");
+  assert.equal(bandTitle(host), "🔗 LINK · closed tasks");
+  typeInput(input, "See ((zzz", 9);
+  assert.equal(bandEmpty(host), "No task matches — keep typing, or esc");
+  handle.detach();
+});
+
+test("closed rows wear close badges and Archived, and stay full contrast", () => {
+  const rows = [closedRow({}), archivedRow({})];
+  const { input, host, handle } = attachScope(rows);
+  typeInput(input, "See ((", 6);
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), true);
+  const texts = [];
+  host.find((node) => {
+    if (node.classes.includes("bob-task-band-capsule")) texts.push(node.textContent);
+    return false;
+  });
+  assert.ok(texts.includes("Done Dec 14"), `expected a close badge, saw ${JSON.stringify(texts)}`);
+  assert.ok(texts.includes("Archived"), `expected Archived, saw ${JSON.stringify(texts)}`);
+  let dimmed = 0;
+  host.find((node) => {
+    if (node.classes.includes("bob-link-band-row") && node.classes.includes("is-dim")) dimmed += 1;
+    return false;
+  });
+  assert.equal(dimmed, 0, "selectable closed rows are never struck through");
+  handle.detach();
+});
+
+test("NAME stage and a non-collapsed selection never toggle scope", () => {
+  const rows = [idlessRow({}), taskRow({})];
+  const named = attachScope(rows, { value: "Note ((rep", caret: 10 });
+  typeInput(named.input, "Note ((rep", 10);
+  assert.equal(named.handle.handleKeydown({ key: "Enter", repeat: false }), true);
+  assert.equal(named.handle.isNaming(), true);
+  assert.equal(named.handle.handleKeydown({ key: "x", ctrlKey: true }), false);
+  assert.equal(named.handle.isNaming(), true);
+  named.handle.detach();
+
+  const listed = attachScope([taskRow({})]);
+  typeInput(listed.input, "See ((", 6);
+  assert.equal(listed.handle.isTaskOpen(), true);
+  listed.input.selectionStart = 0;
+  listed.input.selectionEnd = 3;
+  assert.equal(listed.handle.handleKeydown({ key: "x", ctrlKey: true }), false, "highlighted text keeps native Cut");
+  assert.ok(bandTitle(listed.host).startsWith("🔗 LINK · tasks"));
+  listed.handle.detach();
+});
+
+test("clicking the pill toggles back to open", () => {
+  const rows = [taskRow({}), closedRow({})];
+  const { input, host, handle } = attachScope(rows);
+  typeInput(input, "See ((", 6);
+  assert.equal(handle.handleKeydown({ key: "x", ctrlKey: true }), true);
+  assert.equal(bandTitle(host), "🔗 LINK · closed tasks");
+  const pill = host.find((node) => node.classes.includes("bob-task-band-scope-pill"));
+  assert.ok(pill);
+  pill.fire("click", {});
+  assert.ok(bandTitle(host).startsWith("🔗 LINK · tasks"));
+  handle.detach();
+});
+
 test("blur during a pending NAME write inserts nothing and still shows the Notice", async () => {
   const rows = [idlessRow({})];
   let resolveName = null;

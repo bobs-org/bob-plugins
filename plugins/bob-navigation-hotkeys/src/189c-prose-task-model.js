@@ -224,6 +224,52 @@ function proseTaskNameDetailFor(id, notePath) {
   }
 }
 
+function proseTaskScopeKeyLabel() {
+  try {
+    return closedScopeToggleHint(true).split(" ")[0];
+  } catch (_error) {
+    return "Ctrl+X";
+  }
+}
+
+function proseTaskScopeEmptyMessage(showClosed, otherCount, scopeSupported) {
+  try {
+    if (scopeSupported !== true) return "No task matches — keep typing, or esc";
+    const other = Math.max(0, Math.floor(Number(otherCount) || 0));
+    if (other <= 0) return "No task matches — keep typing, or esc";
+    const key = proseTaskScopeKeyLabel();
+    return showClosed === true
+      ? `No closed tasks match — ${key} for open, or esc`
+      : `No open tasks match — ${key} for closed, or esc`;
+  } catch (_error) {
+    return "No task matches — keep typing, or esc";
+  }
+}
+
+function proseTaskCloseBadgeFor(row) {
+  try {
+    if (!row || typeof row !== "object") return null;
+    if (proseTaskDoneArchivePath(row.notePath)) return null;
+    if (typeof isClosedOrArchivedTask === "function" && !isClosedOrArchivedTask(row)) return null;
+    const status = String(row.status || "");
+    const iso = String(row.closed || row.closedAt || row.closed_at || row.closedOn || "");
+    const dated = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    if (typeof formatCloseBadge === "function") {
+      return formatCloseBadge(status, dated ? `${dated[1]}-${dated[2]}-${dated[3]}` : null);
+    }
+    return /cancel/i.test(status) ? "Cancelled" : "Done";
+  } catch (_error) {
+    return null;
+  }
+}
+
+function proseTaskDoneArchivePath(path) {
+  try {
+    if (typeof taskPickerDoneArchivePath === "function") return taskPickerDoneArchivePath(path);
+  } catch (_error) {}
+  return /^done\//.test(String(path || ""));
+}
+
 function proseTaskCrumb(query, stage, group) {
   try {
     if (stage === "name") return "🔗 LINK · tasks › name it";

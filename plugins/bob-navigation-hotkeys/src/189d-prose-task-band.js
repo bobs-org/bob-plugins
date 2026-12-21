@@ -71,11 +71,23 @@ function proseTaskBandRowLocator(metaEl, row) {
   } catch (_error) {}
 }
 
+function proseTaskBandBindScopeToggle(el, state) {
+  if (!el || typeof el.addEventListener !== "function") return;
+  if (!state || typeof state.onScopeToggle !== "function") return;
+  el.addEventListener("mousedown", (event) => {
+    try { event.preventDefault(); } catch (_error) {}
+  });
+  el.addEventListener("click", () => {
+    try { state.onScopeToggle(); } catch (_error) {}
+  });
+}
+
 function proseTaskBandRenderList(root, view, slots) {
   const state = view && typeof view === "object" ? view : {};
   const windowed = Array.isArray(state.view) ? state.view : [];
   const runs = proseTaskGroupRuns(state.rows, Math.max(0, (state.windowStart || 0) + windowed.length));
   const selectedKey = state.selectedKey || null;
+  const showClosed = state.showClosed === true;
   for (let index = 0; index < slots; index += 1) {
     const row = windowed[index];
     if (!row) {
@@ -83,7 +95,8 @@ function proseTaskBandRenderList(root, view, slots) {
       continue;
     }
     const selected = row.key === selectedKey;
-    const dimmed = Boolean(row.disabled) || row.status === "done" || row.status === "completed" || row.status === "cancelled" || row.hidden === true;
+    const closedStatus = row.status === "done" || row.status === "completed" || row.status === "cancelled";
+    const dimmed = Boolean(row.disabled) || row.hidden === true || (!showClosed && closedStatus);
     const rowEl = logRecallCreateElement(
       root,
       "div",
@@ -107,6 +120,11 @@ function proseTaskBandRenderList(root, view, slots) {
     if (runCapsule) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-group", runCapsule);
     if (row.hidden) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-hidden-tier", "Hidden");
     else if (row.disabled && row.disabled.short) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-guard", String(row.disabled.short));
+    if (showClosed) {
+      const badge = proseTaskCloseBadgeFor(row);
+      if (badge) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-close", badge);
+      if (proseTaskDoneArchivePath(row.notePath)) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-archived", "Archived");
+    }
     proseTaskBandRowLocator(meta, row);
     if (typeof rowEl.addEventListener === "function") {
       rowEl.addEventListener("mousedown", (event) => {
@@ -204,6 +222,13 @@ function renderProseTaskBand(host, view) {
   const header = logRecallCreateElement(root, "div", "bob-link-band-header");
   const count = state.headerCount || "";
   logRecallCreateElement(header, "span", "bob-link-band-title", state.headerTitle || "🔗 LINK · tasks");
+  if (state.showClosed === true && state.stage !== "name") {
+    const pill = logRecallCreateElement(header, "span", "bob-task-band-scope-pill", "✓ Closed");
+    try { logRecallSetAttr(pill, "aria-label", "Showing closed tasks. Activate to show open tasks."); } catch (_error) {}
+    proseTaskBandBindScopeToggle(pill, state);
+    const keycap = logRecallCreateElement(header, "span", "bob-log-recall-keycap bob-task-band-scope-key", proseTaskScopeKeyLabel());
+    proseTaskBandBindScopeToggle(keycap, state);
+  }
   if (count) logRecallCreateElement(header, "span", "bob-link-band-count", count);
   const list = logRecallCreateElement(root, "div", "bob-link-band-rows");
   logRecallSetAttr(list, "id", id);
@@ -228,6 +253,10 @@ function renderProseTaskBand(host, view) {
     : (state.density === "dense" ? ["⇥ insert"] : ["⇥ insert"]);
   for (const cap of caps) {
     logRecallCreateElement(hints, "span", "bob-log-recall-keycap", cap);
+  }
+  if (state.scopeHint && state.stage !== "name") {
+    const scopeCap = logRecallCreateElement(hints, "span", "bob-log-recall-keycap bob-task-band-scope-key", String(state.scopeHint));
+    proseTaskBandBindScopeToggle(scopeCap, state);
   }
   const right = logRecallCreateElement(detail, "span", "bob-task-band-right", state.detailRight || "");
   void right;

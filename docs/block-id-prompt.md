@@ -177,9 +177,16 @@ and the host still submits normally while the band is closed.
 List keys: `↓`/`↑` (or Ctrl+N/P) move without wrapping, `↵` (or Tab, or click)
 inserts the identified row's `[[target#^id]]` with one undo restoring `((query`,
 `⇧Tab` leaves to the host, `esc`/`Ctrl+[` close one layer with separate `((`
-dismissal memory, and `q` types. Disabled rows (the prompt's own subject tasks,
+dismissal memory, and `q` types. `⌘X` / `Ctrl+X` switches the list between Open
+tasks and Closed history (newest close first): the header reads
+`🔗 LINK · closed tasks` with a `✓ Closed` pill and clickable keycap, closed rows
+show `Done` / `Cancelled` close badges, archived `done/` rows show `Archived` at
+full contrast, and an empty band names the other scope. Highlighted filter text
+keeps the native Cut action. Each `((` token starts Open and leaving the token
+resets to Open. Disabled rows (the prompt's own subject tasks,
 duplicates, archived or read-only IDs) stay selectable but never insert; zero rows
-close the band and insert nothing. Never submits while open, in either stage.
+close the band and insert nothing. Never submits while open, in either stage. Against
+an old block-id-prompt the band shows no toggle and keeps today's mixed ranking.
 
 Enter on an ID-less row opens the in-band **NAME stage** (focus never leaves the
 field): the pinned task, a `^` ID line prefilled with the first suggestion and

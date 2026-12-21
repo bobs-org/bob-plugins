@@ -69,6 +69,13 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         // The minute tick is best-effort.
       }
       try {
+        if (typeof this.setupTaskLinkAgentMarksReading === "function") {
+          this.setupTaskLinkAgentMarksReading();
+        }
+      } catch (error) {
+        // Reading-view marks are best-effort.
+      }
+      try {
         if (typeof this.register === "function") {
           this.register(() => this.teardownTaskLinkAgentMarks());
         }
@@ -834,6 +841,13 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
     try {
       this.taskLinkAgentMarksAwaitingIndex = false;
       this.refreshTaskLinkAgentMarkEditors();
+      try {
+        if (typeof this.sweepTaskLinkAgentMarksReading === "function") {
+          this.sweepTaskLinkAgentMarksReading();
+        }
+      } catch (error) {
+        // Reading sweep is best-effort.
+      }
     } catch (error) {
       // Refresh is best-effort.
     }

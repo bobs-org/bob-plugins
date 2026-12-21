@@ -564,6 +564,7 @@
   "284a-plugin-task-link-marks-resolve.js",
   "284b-plugin-task-link-agent-marks.js",
   "285-plugin-task-link-marks-reading.js",
+  "285a-plugin-task-link-agent-marks-reading.js",
   "290-plugin-today-and-location.js",
   "290a-snoozed-today-cache.js",
   "290b-snooze-waker.js",

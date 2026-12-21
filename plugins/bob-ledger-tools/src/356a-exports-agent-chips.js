@@ -34,6 +34,8 @@ try {
       TASK_LINK_AGENT_MARKS_TICK_NAME,
       ensureTaskLinkAgentMarksRefresh,
       BobLedgerToolsTaskLinkAgentMarksMixin,
+      BobLedgerToolsTaskLinkAgentMarksReadingMixin,
+      taskLinkAgentMarkReadingIsHost,
       taskLinkMarkCacheLineIndex,
       taskLinkMarkCachedAgentTokens,
       agentChipAgeMs,

@@ -84,6 +84,7 @@ class BobLedgerToolsProgressMarksReadingMixin {
             .some((name) =>
               [
                 "bob-task-link-mark",
+                "bob-task-link-agent",
                 "bob-progress-mark",
                 "bob-unblocked-glyph",
                 "bob-frees-mark",

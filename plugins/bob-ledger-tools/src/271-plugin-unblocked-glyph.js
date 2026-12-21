@@ -739,10 +739,16 @@ class BobLedgerToolsUnblockedGlyphMixin {
             if (!parent || typeof parent.insertBefore !== "function") {
               continue;
             }
-            parent.insertBefore(
-              glyph,
-              context.anchor.nextSibling || null,
-            );
+            let insertAt = context.anchor.nextSibling || null;
+            try {
+              if (typeof taskLinkAgentMarkReadingIsHost === "function" &&
+                taskLinkAgentMarkReadingIsHost(insertAt)) {
+                insertAt = insertAt.nextSibling || null;
+              }
+            } catch (error) {
+              insertAt = context.anchor.nextSibling || null;
+            }
+            parent.insertBefore(glyph, insertAt);
           } catch (error) {
             continue;
           }

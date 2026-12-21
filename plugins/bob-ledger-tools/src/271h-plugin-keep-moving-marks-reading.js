@@ -238,7 +238,12 @@ class BobLedgerToolsKeepMovingMarksReadingMixin {
       ) {
         after = wrapper;
       }
-      const beforeClasses = new Set(["bob-unblocked-glyph", "bob-mail-reply-badge", "bob-frees-mark"]);
+      const beforeClasses = new Set([
+        "bob-task-link-agent",
+        "bob-unblocked-glyph",
+        "bob-mail-reply-badge",
+        "bob-frees-mark",
+      ]);
       let next = after.nextSibling || null;
       let guard = 0;
       while (next && guard < 20) {

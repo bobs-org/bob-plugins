@@ -224,7 +224,13 @@ function runSelfTest() {
     if (!styles.includes(".bob-task-link-agent")) throw new Error("styles.css missing the agent-mark host");
     if (!styles.includes("body.bob-agent-chips") && !styles.includes(".bob-agent-chips")) throw new Error("styles.css missing the agent-chip gate");
     const main = fs.readFileSync(path.join(repoRoot, "plugins/bob-ledger-tools/main.js"), "utf8");
-    for (const symbol of ["BobLedgerToolsTaskLinkAgentMarksMixin", "createTaskLinkAgentMarkExtension", "taskLinkAgentMarkFallbackTarget"]) {
+    for (const symbol of [
+      "BobLedgerToolsTaskLinkAgentMarksMixin",
+      "BobLedgerToolsTaskLinkAgentMarksReadingMixin",
+      "createTaskLinkAgentMarkExtension",
+      "taskLinkAgentMarkFallbackTarget",
+      "sweepTaskLinkAgentMarksReading",
+    ]) {
       if (!main.includes(symbol)) throw new Error(`built main.js missing ${symbol}`);
     }
     console.log("offline self-test complete (not an Obsidian pass)");
@@ -317,6 +323,15 @@ const MARKS_PROBE = `(() => {
     tone: el.getAttribute("data-bob-agent-tone") || "",
     role: el.getAttribute("role") || "",
     width: el.getBoundingClientRect ? Math.round(el.getBoundingClientRect().width * 10) / 10 : -1,
+    visible: (() => {
+      const box = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+      return box.width > 0 && box.height > 0;
+    })(),
+    root: el.closest
+      ? (el.closest(".markdown-preview-view") ? "preview"
+        : el.closest(".markdown-source-view, .cm-editor") ? "editor"
+        : "other")
+      : "unknown",
     order: (() => {
       const parent = el.parentElement;
       if (!parent) return "";
@@ -325,7 +340,7 @@ const MARKS_PROBE = `(() => {
         if (node.nodeType === 3) return "text";
         const cls = node.getAttribute ? String(node.getAttribute("class") || "") : "";
         if (cls.includes("bob-task-link-mark")) return "[ring]";
-        if (cls.includes("bob-off-clock-chip")) return "[offclock]";
+        if (cls.includes("bob-off-clock-link-chip") || cls.includes("bob-off-clock-chip")) return "[offclock]";
         return "[other]";
       }).join(" ");
     })(),
@@ -334,6 +349,53 @@ const MARKS_PROBE = `(() => {
   const command = Boolean(window.app && window.app.commands && window.app.commands.findCommand && window.app.commands.findCommand("bob-ledger-tools:toggle-agent-chips"));
   return { marks, gate, command };
 })()`;
+
+const AGENT_CARD_SNAPSHOT = `(() => {
+  const plugin = window.app && window.app.plugins && window.app.plugins.plugins
+    && window.app.plugins.plugins["bob-ledger-tools"];
+  const modal = plugin && plugin.agentCardModal;
+  return {
+    ctor: modal && modal.constructor && modal.constructor.name || "",
+    isOpen: Boolean(modal && modal.isOpen),
+    closed: Boolean(modal && modal.closed),
+    cardConnected: Boolean(modal && modal.cardEl && modal.cardEl.isConnected),
+    modalConnected: Boolean(modal && modal.modalEl && modal.modalEl.isConnected),
+    stem: modal && modal.stem || "",
+    cardClass: modal && modal.cardEl ? String(modal.cardEl.className || "") : "",
+  };
+})()`;
+
+async function clickVisibleAgentMark(client, rootSelector) {
+  const result = await client.evaluate(`(() => {
+    const root = document.querySelector(${JSON.stringify(rootSelector)}) || document;
+    const marks = Array.from(root.querySelectorAll(".bob-task-link-agent")).filter((el) => {
+      const box = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+      return box.width > 0 && box.height > 0;
+    });
+    const el = marks[0];
+    if (!el) return { ok: false, error: "no visible mark", root: ${JSON.stringify(rootSelector)} };
+    const event = { type: "click", button: 0, preventDefault() {}, stopPropagation() {} };
+    if (typeof el.click === "function") el.click();
+    if (typeof el.bobAgentCardOpen === "function") el.bobAgentCardOpen(event);
+    return {
+      ok: true,
+      role: el.getAttribute("role") || "",
+      armed: el.getAttribute("data-bob-agent-card") || "",
+      src: el.getAttribute("data-bob-task-link-agent-src") || "",
+      hasOpen: typeof el.bobAgentCardOpen === "function",
+      count: marks.length,
+    };
+  })()`);
+  if (!result || !result.ok) return result || { ok: false, error: "probe failed" };
+  await sleep(700);
+  const snapshot = await client.evaluate(AGENT_CARD_SNAPSHOT);
+  return {
+    ok: true,
+    card: Boolean(snapshot && snapshot.isOpen && snapshot.cardConnected && snapshot.stem),
+    snapshot,
+    ...result,
+  };
+}
 
 async function runE2e(parsed) {
   const executable = findExecutable(parsed.executable);
@@ -410,38 +472,36 @@ async function runE2e(parsed) {
     if (!loaded) throw new Error("bob-ledger-tools did not load in the scratch vault");
     await sleep(800);
 
-    const openNote = async (file) => client.evaluate(`(() => (async () => {
+    const openNote = async (file, mode = "live") => client.evaluate(`(() => (async () => {
       const abstract = window.app.vault.getAbstractFileByPath(${JSON.stringify(file)});
       if (!abstract) return { ok: false, error: "missing " + ${JSON.stringify(file)} };
       const leaf = window.app.workspace.getLeaf(false);
-      await leaf.openFile(abstract, { state: { mode: "source", source: false } });
-      await new Promise((r) => setTimeout(r, 600));
-      return { ok: true };
+      const state = ${JSON.stringify(mode)} === "reading"
+        ? { mode: "preview", source: false }
+        : { mode: "source", source: false };
+      await leaf.openFile(abstract, { state });
+      await new Promise((r) => setTimeout(r, 800));
+      const viewState = leaf.view && typeof leaf.view.getState === "function" ? leaf.view.getState() : {};
+      return { ok: true, mode: viewState.mode || "" };
     })())()`);
+
+    const visibleIn = (probe, root) => (probe.marks || []).filter((m) => m.visible && (!root || m.root === root));
 
     await openNote(fixture.prose);
     const prose = await client.evaluate(MARKS_PROBE);
-    const labels = (prose.marks || []).map((m) => m.label);
+    const lpProse = visibleIn(prose, "editor");
+    const labels = lpProse.map((m) => m.label);
     record("lp-prose-mark", labels.some((l) => l.includes("bob-cli-k3")), labels.join(" | ") || "no marks");
-    record("lp-embed-none", (prose.marks || []).length >= 1, `${(prose.marks || []).length} marks`);
-    const widths = new Set((prose.marks || []).map((m) => m.width));
+    record("lp-embed-none", lpProse.length >= 1, `${lpProse.length} visible editor marks`);
+    const widths = new Set(lpProse.map((m) => m.width));
     record("lp-constant-box", widths.size === 1 && [...widths][0] > 0, `widths=${[...widths].join(",")}`);
 
     await openNote(fixture.daily);
     const daily = await client.evaluate(MARKS_PROBE);
-    record("lp-ledger-mark", (daily.marks || []).length >= 1, `${(daily.marks || []).length} marks`);
-    const order = (daily.marks || [])[0];
+    const lpDaily = visibleIn(daily, "editor");
+    record("lp-ledger-mark", lpDaily.length >= 1, `${lpDaily.length} visible editor marks`);
+    const order = lpDaily[0];
     record("lp-ledger-order", !order || /\[robot\]/.test(order.order), order ? order.order : "no mark");
-
-    const clicked = await client.evaluate(`(() => (async () => {
-      const el = document.querySelector(".bob-task-link-agent");
-      if (!el) return { ok: false, error: "no mark" };
-      el.click();
-      await new Promise((r) => setTimeout(r, 800));
-      const card = document.querySelector(".bob-agent-card") || document.body.innerHTML.includes("bob-agent-card");
-      return { ok: true, card: Boolean(card) };
-    })())()`);
-    record("lp-click-opens-card", clicked && clicked.ok, JSON.stringify(clicked));
 
     const shot1 = path.join(outDir, "e2e-task-link-agent-marks-light.png");
     const shot = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
@@ -453,6 +513,49 @@ async function runE2e(parsed) {
     const shotD = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
     fs.writeFileSync(shot2, Buffer.from(shotD.data, "base64"));
     report.screenshots.push(shot2);
+    await client.evaluate(`(() => { document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light"); return true; })()`);
+    await sleep(200);
+
+    const clicked = await clickVisibleAgentMark(client, ".markdown-source-view, .cm-editor");
+    record("lp-click-opens-card", clicked && clicked.ok && clicked.card, JSON.stringify(clicked));
+    await client.evaluate(`(() => {
+      const plugin = window.app && window.app.plugins && window.app.plugins.plugins
+        && window.app.plugins.plugins["bob-ledger-tools"];
+      const modal = plugin && plugin.agentCardModal;
+      if (modal && typeof modal.close === "function") modal.close();
+      return true;
+    })()`);
+    await sleep(250);
+
+    const readingProseOpen = await openNote(fixture.prose, "reading");
+    record("reading-mode", readingProseOpen && readingProseOpen.mode === "preview", JSON.stringify(readingProseOpen));
+    const readingProse = await client.evaluate(MARKS_PROBE);
+    const previewProse = visibleIn(readingProse, "preview");
+    const readingLabels = previewProse.map((m) => m.label);
+    record("reading-prose-mark", readingLabels.some((l) => l.includes("bob-cli-k3")), readingLabels.join(" | ") || "no marks");
+
+    const readingDailyOpen = await openNote(fixture.daily, "reading");
+    const readingDaily = await client.evaluate(MARKS_PROBE);
+    const previewDaily = visibleIn(readingDaily, "preview");
+    record("reading-ledger-mark", previewDaily.length >= 1, `${previewDaily.length} visible preview marks`);
+    const readingOrder = previewDaily[0];
+    record("reading-ledger-order", !readingOrder || /\[robot\]/.test(readingOrder.order), readingOrder ? readingOrder.order : "no mark");
+
+    const shot3 = path.join(outDir, "e2e-task-link-agent-marks-reading-light.png");
+    const shotR = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
+    fs.writeFileSync(shot3, Buffer.from(shotR.data, "base64"));
+    report.screenshots.push(shot3);
+    await client.evaluate(`(() => { document.body.classList.remove("theme-light"); document.body.classList.add("theme-dark"); return true; })()`);
+    await sleep(250);
+    const shot4 = path.join(outDir, "e2e-task-link-agent-marks-reading-dark.png");
+    const shotRD = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
+    fs.writeFileSync(shot4, Buffer.from(shotRD.data, "base64"));
+    report.screenshots.push(shot4);
+    await client.evaluate(`(() => { document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light"); return true; })()`);
+    await sleep(200);
+
+    const readingClicked = await clickVisibleAgentMark(client, ".markdown-preview-view, .markdown-reading-view");
+    record("reading-click-opens-card", readingClicked && readingClicked.ok && readingClicked.card, JSON.stringify(readingClicked));
 
     const failed = cases.filter((c) => !c.ok);
     report.cases = cases;

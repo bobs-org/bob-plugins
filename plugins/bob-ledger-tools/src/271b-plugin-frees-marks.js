@@ -800,6 +800,14 @@ class BobLedgerToolsFreesMarksMixin {
       ) {
         base = wrapper;
       }
+      try {
+        if (typeof taskLinkAgentMarkReadingIsHost === "function" &&
+          taskLinkAgentMarkReadingIsHost(base.nextSibling)) {
+          base = base.nextSibling;
+        }
+      } catch (error) {
+        // Agent-mark skip is best-effort.
+      }
       const next = base.nextSibling || null;
       const nextClass = String(next && (next.className || ""));
       let isUnblocked = false;

@@ -172,9 +172,18 @@ class BobLedgerToolsMailLinkMarksReadingMixin {
           if (!host) continue;
           host.setAttribute("aria-label", model.tooltip);
           host.textContent = model.text;
-          const parent = anchor.parentNode;
-          if (parent && typeof parent.insertBefore === "function" && host.previousSibling !== anchor) {
-            parent.insertBefore(host, anchor.nextSibling || null);
+          let after = anchor;
+          try {
+            if (typeof taskLinkAgentMarkReadingIsHost === "function" &&
+              taskLinkAgentMarkReadingIsHost(after.nextSibling)) {
+              after = after.nextSibling;
+            }
+          } catch (error) {
+            after = anchor;
+          }
+          const parent = after && after.parentNode;
+          if (parent && typeof parent.insertBefore === "function" && host.previousSibling !== after) {
+            parent.insertBefore(host, after.nextSibling || null);
           }
           seen.add(host);
           for (let index = 1; index < existing.length; index += 1) this.removeMailReplyBadgeHost(existing[index]);

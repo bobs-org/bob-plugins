@@ -174,3 +174,18 @@ if (typeof WidgetType === "function") {
     }
   };
 }
+
+function taskLinkAgentMarkReadingIsHost(node) {
+  try {
+    if (!node || node.nodeType === 3) return false;
+    if (node.classList && typeof node.classList.contains === "function") {
+      return node.classList.contains("bob-task-link-agent");
+    }
+    const raw = typeof node.getAttribute === "function"
+      ? node.getAttribute("class") || ""
+      : typeof node.className === "string" ? node.className : "";
+    return String(raw).split(/\s+/).includes("bob-task-link-agent");
+  } catch (error) {
+    return false;
+  }
+}

@@ -237,9 +237,9 @@ Reading sections reconcile quietly, so they cannot reappear stale.
 
 Marks appear in Live Preview (including canvas Markdown cards), Reading view, block and
 note embeds, hover popovers (resolved against the embedded file), and Tasks and
-Dataview query rows wherever the ring's post-processor proves a source path. They never
-appear in source mode, inside excluded `bob-*` cards and pickers, on the embeds
-themselves, or on managed edge rows.
+Dataview query rows wherever a source path is proven. Late query rows still receive
+marks when **Toggle task link marks** is off. They never appear in source mode, inside
+excluded `bob-*` cards and pickers, on the embeds themselves, or on managed edge rows.
 
 ### Performance
 

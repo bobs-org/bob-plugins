@@ -12,6 +12,7 @@ try {
       taskAnatomyEmojiRange,
       taskAnatomyLogEmojiRange,
       taskAnatomyDirectLogCounts,
+      taskAnatomySasePillAttrs,
       taskAnatomyMarkModelForDoc,
       BobLedgerToolsTaskAnatomyMarksMixin,
       BOB_LINK_LABEL_EMOJI_RE,

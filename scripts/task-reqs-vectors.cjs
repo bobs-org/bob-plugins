@@ -141,7 +141,7 @@ function runWrite(helpers, testCase, date, stamp, toggleOptions) {
   else if (testCase.op === "restore") write = helpers.taskReqRestore(contents, target("line"));
   else if (testCase.op === "toggle") write = helpers.taskReqToggle(contents, target("line"), toggleOptions);
   else if (testCase.op === "insert") write = helpers.taskReqInsert(contents, target("task"), testCase.blocks);
-  else if (testCase.op === "set-sase") write = helpers.taskSaseBlockSet(contents, testCase.task - 1, testCase.payload);
+  else if (testCase.op === "set-sase") write = helpers.taskSaseBlockSet(contents, testCase.task - 1, testCase.payload, { machine: testCase.machine });
   else if (testCase.op === "clear-sase") write = helpers.taskSaseBlockSet(contents, testCase.task - 1, "");
   else throw new Error(`unknown op ${testCase.op}`);
   if (!write.ok) {

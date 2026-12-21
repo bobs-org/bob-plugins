@@ -178,6 +178,25 @@
   background: color-mix(in srgb, currentColor 11%, transparent);
   font-weight: 500;
 }
+/* Machine pill: `● name` in the machine's configured hue, right after the
+ * project badge. The default ghost is dim and borderless; an unknown name
+ * warns with a dashed outline. */
+.bob-sase-machine {
+  color: var(--bob-sase-machine-color, var(--text-muted));
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding-inline: 0.55em;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.bob-sase-machine.is-default {
+  border-color: transparent;
+  opacity: 0.7;
+}
+.bob-sase-machine.is-unknown {
+  border-style: dashed;
+  color: var(--text-warning, var(--color-orange));
+}
 .bob-sase-gate {
   color: color-mix(in srgb, var(--color-orange) 70%, var(--text-normal));
 }

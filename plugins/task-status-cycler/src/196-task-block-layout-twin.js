@@ -72,7 +72,10 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
   if (log !== null) return { type: "managed-log", log };
   if (taskReqIsGmailWireBullet(text, gmailFolder)) return { type: "wire" };
   const marker = taskFenceMarker(text);
-  if (marker && taskReqTrim(marker.info).toLowerCase() === "sase") return { type: "sase-block" };
+  // A named machine (`sase @apollo`) and invalid trailing text (`sase extra`)
+  // are SASE candidates like a bare opener; depth and ownership stay with the
+  // caller. Mirrors `task_children::is_sase_block_opener_text`.
+  if (marker && taskSaseInfoIsSase(marker.info)) return { type: "sase-block" };
   if (nestedTaskOpen === true || nestedTaskOpen === false) {
     if (taskBlockCarriesTaskFilter(text, filter)) return { type: "nested-task", open: nestedTaskOpen };
   } else if (taskBlockCarriesTaskFilter(text, filter)) {

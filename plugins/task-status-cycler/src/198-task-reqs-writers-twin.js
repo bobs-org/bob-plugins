@@ -667,45 +667,64 @@ function taskSaseBlockTarget(contents, taskLine, options) {
   if (!task) return taskReqWriteRefusal("not_a_task", "This line is not a task");
   const candidates = taskReqMarkdown(doc, resolved.globalFilter).saseByOwner.get(taskLine) || [];
   const fence = candidates[0];
-  if (candidates.length > 1 || (fence && (fence.ambiguousIndent || fence.closeIndex === null))) {
+  if (candidates.length > 1 || (fence && (fence.invalid || fence.ambiguousIndent || fence.closeIndex === null))) {
     return taskReqWriteRefusal("sase_invalid", "The SASE block is invalid — leaving it unchanged");
   }
   return { ok: true, doc, task, fence, resolved };
 }
 
+// Resolve a writer `machine` argument the way Rust's `canonical_machine`
+// does: absent stays hostless, a bare slug or `@slug` canonicalizes to
+// lowercase, and anything else refuses instead of guessing a rewrite.
+function taskSaseResolveMachine(machine) {
+  if (machine === undefined || machine === null) return { ok: true, machine: null };
+  const text = String(machine);
+  if (!text.trim()) return { ok: true, machine: null };
+  const slug = taskSaseMachineSlug(text.startsWith("@") ? text.slice(1) : text);
+  if (!slug) return { ok: false, machine: null };
+  return { ok: true, machine: slug };
+}
+
 // Preserve the payload's own line endings. The last body line gets an
 // envelope ending, even when a trailing newline made that last line empty.
-function taskSaseBlockLines(indent, payload) {
-  const pieces = taskBlockPhysicalLines(payload);
-  if (!payload || payload.endsWith("\n")) pieces.push("");
+// An empty payload omits a hostless fence and keeps a fence that names a
+// machine, with the lowercase canonical opener in both cases.
+function taskSaseBlockLines(indent, machine, payload) {
+  const pieces = payload ? taskBlockPhysicalLines(payload) : [];
+  if (payload && payload.endsWith("\n")) pieces.push("");
   let length = 3;
   for (const piece of pieces) {
     const closer = /^(`+)\p{White_Space}*$/u.exec(piece);
     if (closer) length = Math.max(length, closer[1].length + 1);
   }
   const marker = indent + "`".repeat(length);
-  return [marker + "sase", ...pieces.map((piece) => indent + piece), marker];
+  return [marker + taskSaseCanonicalOpener(machine), ...pieces.map((piece) => indent + piece), marker];
 }
 
-function taskSaseBlockWrite({ doc, task, fence, resolved }, payload) {
+function taskSaseBlockWrite({ doc, task, fence, resolved }, machine, payload) {
   const { contents, spans } = doc;
-  if (!fence && payload === "") return contents;
+  if (!fence && payload === "" && !machine) return contents;
   const slot = fence
     ? { offset: spans[fence.openIndex].start, indent: taskBlockChildIndentIn(doc, task) }
     : taskBlockInsertionSlotIn(doc, task, "sase-block", resolved);
   const remaining = fence
     ? contents.slice(0, slot.offset) + contents.slice(spans[fence.closeIndex].end)
     : contents;
-  const lines = payload === "" ? [] : taskSaseBlockLines(slot.indent, payload);
+  const lines = (payload === "" && !machine) ? [] : taskSaseBlockLines(slot.indent, machine, payload);
   return taskBlockRestoreFinalNewline(contents, taskBlockInsertLines(remaining, slot.offset, lines));
 }
 
 // Insert at Zone 3, replace in place, or clear with the empty string.
+// `options.machine` names the fence's machine independently of the payload:
+// an empty payload with a machine keeps a machine-only fence, while an
+// invalid machine refuses like any other invalid block.
 function taskSaseBlockSet(contents, taskLine, payload, options) {
   const target = taskSaseBlockTarget(contents, taskLine, options);
   if (!target.ok) return target;
   if (typeof payload !== "string") return taskReqWriteRefusal("sase_invalid", "Expected SASE block text");
-  return { ok: true, updated: taskSaseBlockWrite(target, payload) };
+  const machine = taskSaseResolveMachine(options && options.machine);
+  if (!machine.ok) return taskReqWriteRefusal("sase_invalid", "The SASE block is invalid — leaving it unchanged");
+  return { ok: true, updated: taskSaseBlockWrite(target, machine.machine, payload) };
 }
 
 // Delegate's empty editing skeleton is distinct from setting an empty
@@ -716,17 +735,21 @@ function taskSaseBlockSlot(contents, taskLine, options) {
   if (!target.ok) return target;
   const { doc, task, fence, resolved } = target;
   if (fence) return taskReqWriteRefusal("sase_exists", "This task already has a SASE block");
+  const machine = taskSaseResolveMachine(options && options.machine);
+  if (!machine.ok) return taskReqWriteRefusal("sase_invalid", "The SASE block is invalid — leaving it unchanged");
   const slot = taskBlockInsertionSlotIn(doc, task, "sase-block", resolved);
   const ending = taskBlockDocumentLineEnding(doc.contents);
   const leading = slot.offset && doc.contents[slot.offset - 1] !== "\n" ? ending : "";
-  const [open, body, close] = taskSaseBlockLines(slot.indent, "");
+  const [open, close] = taskSaseBlockLines(slot.indent, machine.machine, "");
+  const body = slot.indent;
   const before = leading + open + ending + body;
   const insert = before + ending + close + (leading ? "" : ending);
   return { ok: true, ...slot, insert, caret: slot.offset + before.length };
 }
 
 // Strip up to the visual content column, keeping interior endings and
-// discarding only the ending just before the closer.
+// discarding only the ending just before the closer. A machine-only empty
+// fence is kept and the opener is canonicalized, like `tidy`.
 function taskSaseBlockNormalize(contents, taskLine, options) {
   const target = taskSaseBlockTarget(contents, taskLine, options);
   if (!target.ok || !target.fence) return contents;
@@ -737,5 +760,5 @@ function taskSaseBlockNormalize(contents, taskLine, options) {
     const { offset } = taskFenceIndent(text, fence.contentColumn);
     payload += i + 1 === fence.closeIndex ? text.slice(offset) : contents.slice(start + offset, end);
   }
-  return taskSaseBlockWrite(target, payload);
+  return taskSaseBlockWrite(target, fence.machine || null, payload);
 }

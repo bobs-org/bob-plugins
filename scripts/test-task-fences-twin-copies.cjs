@@ -70,7 +70,12 @@ for (const [name, h] of readers) {
     assert.equal(md.saseByOwner.get(25)[0].closeIndex, null);
     assert.equal(md.saseByOwner.get(25)[0].endIndex, 28);
     assert.equal(md.parents[28], 25);
-    assert.deepEqual(h.taskSaseFences(lines, "#work").map((f) => f.payloadLines), [[]]);
+    // `sase extra` is an invalid SASE candidate, so task A holds two
+    // candidates and exposes no editor span, like a duplicate block.
+    assert.equal(md.saseByOwner.get(11).length, 2);
+    assert.equal(md.saseByOwner.get(11)[0].invalid, true);
+    assert.equal(md.saseByOwner.get(11)[1].invalid, false);
+    assert.deepEqual(h.taskSaseFences(lines, "#work").map((f) => f.payloadLines), []);
   });
 }
 

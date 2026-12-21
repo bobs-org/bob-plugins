@@ -325,11 +325,30 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       }
       return;
     }
-    const { payload } = this.taskCardDelegateSource.recipe;
+    const { payload, machine } = this.taskCardDelegateSource.recipe;
     const header = bannerEl.createDiv({ cls: "bob-task-card-delegate-recipe-header" });
     header.createSpan({
       text: [payload ? "Current recipe" : "No recipe", state.recipeMode].filter(Boolean).join(" · "),
     });
+    // Where will this run: the fence's machine, or the dim default ghost on
+    // an armed task. Inert drafts show a pill only when the machine is named.
+    const pill = taskSaseMachinePill(machine || null,
+      this.taskCardDelegateSource.target.rawLine, this.plugin?.saseMachineOptions);
+    if (pill) {
+      const badge = header.createSpan({
+        cls: "bob-task-card-delegate-machine" + (pill.kind === "named" ? "" : " is-" + pill.kind),
+        text: "● " + pill.name,
+      });
+      if (pill.color && TASK_SASE_MACHINE_HUE_COLORS[pill.color]) {
+        badge.setAttribute("style", "--bob-task-card-delegate-machine-color: var(--color-"
+          + TASK_SASE_MACHINE_HUE_COLORS[pill.color] + ")");
+      }
+      const title = taskSaseMachineTitle(pill);
+      if (title) {
+        badge.title = title;
+        badge.setAttribute("aria-label", title);
+      }
+    }
     const edit = header.createEl("button", {
       cls: "bob-task-card-delegate-edit",
       text: "Edit sase block",

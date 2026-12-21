@@ -11,6 +11,8 @@ const Plugin = require("../plugins/bob-sase/main.js");
 const {
   resolveSase, saseRuntime, saseFences, saseOffset, sasePosition, saseUri, saseProject,
   SaseFrames, SaseClient, SaseDocuments, saseDecodeTokens, saseDiagnosticSpans,
+  saseCardBadges, taskSaseMachineTitle, taskSaseOwnerArmed, taskSaseMachinesNormalize,
+  taskSaseMachinePillFor, taskSaseMachinesRead, taskSaseMachinePill,
 } = Plugin.helpers;
 
 const { loadPlugin, fake, note } = require("./bob-sase-harness.cjs");
@@ -633,21 +635,63 @@ test("card badges distinguish a note route, a block override, and a lexical-only
     sase_block: { digest: "fixture", present: true, requires_cmdsub_gate: true },
   };
   const badges = saseCardBadges(fence, preview, [{ severity: 2 }, { severity: 1 }]);
-  assert.deepEqual(badges, { project: "+demo ↗", override: true, public: true, gate: true, issue: "error" });
+  assert.deepEqual(badges, { project: "+demo ↗", override: true, machine: null, public: true, gate: true, issue: "error" });
   for (const via of ["stem", "sase_project", "override"]) {
     const inherited = { ...preview, route: { project: "base", via }, visibility: "private" };
     assert.deepEqual(saseCardBadges(fence, inherited, [{ severity: 2 }]), {
-      project: "↳ base", override: false, public: false, gate: true, issue: "warning",
+      project: "↳ base", override: false, machine: null, public: false, gate: true, issue: "warning",
     });
   }
   for (const offline of [null, { ...preview, ok: false }, { ...preview, sase_block: { present: false } }]) {
     assert.deepEqual(saseCardBadges(fence, offline), {
-      project: "+demo-work ↗", override: true, public: false, gate: false, issue: null,
+      project: "+demo-work ↗", override: true, machine: null, public: false, gate: false, issue: null,
     });
   }
   for (const text of ["#plan +later", "+gh_hidden", "+gh:a/b", "explain +project", "#plan"]) {
     assert.equal(saseCardBadges(saseFences(recipe(text))[0], null).project, null);
   }
+});
+
+test("card machine pills name the fence machine, ghost the default, and warn on unknown names", () => {
+  const parsed = {
+    agents: {
+      writer: "athena",
+      machines: [
+        { name: "athena", label: "home server", color: "blue" },
+        { name: "apollo", label: "rendezvous server", color: "orange", key: "p" },
+      ],
+    },
+  };
+  const armed = "- [ ] #task Fix me #agent ^fix";
+  const idle = "- [ ] #task Fix me ^fix";
+  assert.deepEqual(taskSaseMachinePill("apollo", armed, { parsed }),
+    { kind: "named", name: "apollo", color: "orange" });
+  assert.deepEqual(taskSaseMachinePill("apollo", idle, { parsed }),
+    { kind: "named", name: "apollo", color: "orange" });
+  assert.deepEqual(taskSaseMachinePill(null, armed, { parsed }),
+    { kind: "default", name: "athena", color: "blue" });
+  assert.equal(taskSaseMachinePill(null, idle, { parsed }), null);
+  assert.deepEqual(taskSaseMachinePill("zeus", armed, { parsed }),
+    { kind: "unknown", name: "zeus", color: null });
+  assert.equal(taskSaseMachinePill("apollo", armed, { parsed: {} }), null);
+  assert.equal(taskSaseMachinePill(null, armed, { parsed: {} }), null);
+  assert.ok(taskSaseOwnerArmed(armed));
+  assert.ok(taskSaseOwnerArmed("- [ ] #task Fix me (#agent_plan)"));
+  assert.equal(taskSaseOwnerArmed(idle), false);
+  assert.deepEqual(taskSaseMachinesNormalize({ machines: [{ name: "Apollo", label: "x", color: "blue" }] }).invalid, true);
+  assert.deepEqual(taskSaseMachinesNormalize({ machines: [{ name: "solo", label: "x", color: "teal" }] }).invalid, true);
+  assert.deepEqual(taskSaseMachinesNormalize({ machines: "apollo" }).invalid, true);
+  const pill = taskSaseMachinePill("Apollo", armed, { parsed });
+  assert.deepEqual(pill, { kind: "named", name: "apollo", color: "orange" });
+  const [fence] = saseFences("- [ ] #task Fix me #agent\n\t```sase @apollo\n\t#plan\n\t```");
+  assert.equal(fence.machine, "apollo");
+  const badges = saseCardBadges(fence, null, null, pill);
+  assert.deepEqual(badges.machine, pill);
+  assert.equal(taskSaseMachineTitle(pill), "Runs on apollo");
+  assert.equal(taskSaseMachineTitle({ kind: "default", name: "athena" }), "Runs on athena (default machine)");
+  assert.match(taskSaseMachineTitle({ kind: "unknown", name: "zeus" }), /Unknown machine/);
+  assert.equal(taskSaseMachinePillFor("apollo", true, null), null);
+  assert.equal(taskSaseMachinesRead({ fsModule: null }), null);
 });
 
 test("a saved preview only paints the matching note, task and digest, even with an unchanged route", async t => {

@@ -13,7 +13,7 @@ function taskCardDelegateRecipe(contents, target) {
     // The slot writer also rejects duplicate, ambiguous and unclosed fences.
     const slot = taskSaseBlockSlot(contents, target.line);
     if (!slot.ok) return slot;
-    return { ok: true, start, payload: "", slot };
+    return { ok: true, start, payload: "", machine: null, slot };
   }
 
   const first = fence.openIndex + 1;
@@ -24,7 +24,7 @@ function taskCardDelegateRecipe(contents, target) {
     const indent = close.text.slice(0, taskFenceIndent(close.text).offset);
     const insert = indent + taskBlockDocumentLineEnding(contents);
     const slot = { offset: close.start, insert, caret: close.start + indent.length };
-    return { ok: true, start, payload: "", slot };
+    return { ok: true, start, payload: "", machine: fence.machine || null, slot };
   }
 
   const payload = fence.payloadLines.map((line, i) => {
@@ -32,7 +32,7 @@ function taskCardDelegateRecipe(contents, target) {
     const span = spans[first + i];
     return contents.slice(span.start + fence.payloadOffsets[i], span.end);
   }).join("");
-  return { ok: true, start, payload, cursor: { line: first, ch: fence.payloadOffsets[0] } };
+  return { ok: true, start, payload, machine: fence.machine || null, cursor: { line: first, ch: fence.payloadOffsets[0] } };
 }
 
 function taskCardDelegateEditRecipe(contents, recipe) {
@@ -98,8 +98,10 @@ function taskCardDelegatePlanPreset({ contents, target, recipe, mode, recipeMode
     updated = contents.slice(0, recipe.start) + after + contents.slice(recipe.start + before.length);
   }
   // Leave a matching fence byte-for-byte intact, including tolerant syntax.
+  // A preset swap keeps the fence's machine: the Delegate arms the task, it
+  // never re-addresses it.
   if (merge.before !== merge.after) {
-    const write = taskSaseBlockSet(updated, target.line, merge.after);
+    const write = taskSaseBlockSet(updated, target.line, merge.after, { machine: recipe.machine });
     if (!write.ok) return write;
     updated = write.updated;
   }

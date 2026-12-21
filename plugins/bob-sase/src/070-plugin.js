@@ -167,6 +167,17 @@ class BobSasePlugin extends Plugin {
     const source = view.getMode?.() === "preview" ? null : view.editor;
     const doc = source?.cm?.state?.doc ?? source?.getValue?.() ?? view.getViewData?.() ?? "";
     const fences = this.fences(doc);
+    // Refresh the machine pill config off the render path, so Live Preview
+    // paints never touch node builtins. Only after the first eligible fence,
+    // like `saseRuntime` below, and never on mobile: notes without recipes
+    // need no pill, and a failed read clears a stale one, never a card.
+    if (fences.length && !Platform?.isMobile) {
+      try {
+        this.saseMachines = taskSaseMachinesRead();
+      } catch (_error) {
+        this.saseMachines = null;
+      }
+    }
     if (fences.length && this.documents === undefined) {
       const runtime = saseRuntime(this.settings, this.app.vault.adapter.getBasePath?.());
       this.documents = runtime ? new SaseDocuments(runtime, {
@@ -215,5 +226,6 @@ module.exports.helpers = {
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
-  saseUri, saseProject, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
+  saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
+  taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

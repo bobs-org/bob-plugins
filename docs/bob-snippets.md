@@ -18,7 +18,7 @@ spawns a subprocess or scans the vault.
 | --- | --- |
 | Name | Bob Snippets |
 | ID | `bob-snippets` |
-| Version | 0.1.0 |
+| Version | 0.2.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | Yes |
 | Description | Expand Snipstop text snippets with nested tabstops and a searchable picker in Obsidian. |

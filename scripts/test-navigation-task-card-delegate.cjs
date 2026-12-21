@@ -775,6 +775,54 @@ test("review shows the full merge, supports escape and requires explicit confirm
   assert.equal(picker.pickerOpen, false);
 });
 
+test("preset swaps keep the fence's machine and canonicalize its opener", async () => {
+  const machineBlock = (machine, text) => "\n\t```sase @" + machine + "\n\t" + text.replaceAll("\n", "\n\t") + "\n\t```";
+  const before = "#research_swarm(image=true):: compare";
+  const { picker, editorStub } = openPickerHarness({
+    lineText: TASK, content: TASK + machineBlock("Apollo", before), previewRunner: preview("research"),
+  });
+  pressKey(picker, "d");
+  await tick();
+  pressKey(picker, "2");
+  await tick();
+  pressKey(picker, "Enter");
+  await tick();
+  assert.deepEqual(editorStub.getWrites(),
+    [ARMED + machineBlock("apollo", before.replace("#research_swarm(image=true)", "#plan"))]);
+  assert.equal(picker.pickerOpen, false);
+});
+
+test("the Delegate banner names the fence machine and ghosts the default on armed tasks", async () => {
+  const parsed = { agents: { writer: "athena", machines: [
+    { name: "athena", label: "home server", color: "blue" },
+    { name: "apollo", label: "rendezvous server", color: "orange", key: "p" },
+  ] } };
+  const machineBlock = (machine, text) => "\n\t```sase @" + machine + "\n\t" + text + "\n\t```";
+  const named = openPickerHarness({
+    lineText: TASK, content: TASK + machineBlock("apollo", "#research_swarm"), previewRunner: preview("research"),
+  });
+  named.plugin.saseMachineOptions = { parsed };
+  pressKey(named.picker, "d");
+  await tick();
+  assert.match(collectText(named.picker.contentEl), /● apollo/);
+
+  const ghost = openPickerHarness({
+    lineText: ARMED, content: ARMED + block("#plan"), previewRunner: preview("plan"),
+  });
+  ghost.plugin.saseMachineOptions = { parsed };
+  pressKey(ghost.picker, "d");
+  await tick();
+  assert.match(collectText(ghost.picker.contentEl), /● athena/);
+
+  const idle = openPickerHarness({
+    lineText: TASK, content: TASK + block("#plan"), previewRunner: preview("plan"),
+  });
+  idle.plugin.saseMachineOptions = { parsed };
+  pressKey(idle.picker, "d");
+  await tick();
+  assert.doesNotMatch(collectText(idle.picker.contentEl), /● (apollo|athena)/);
+});
+
 test("a change during review or inbox routing cancels both edits", async () => {
   for (const when of ["review", "routing"]) {
     const original = TASK + block("#plan\nkeep this");

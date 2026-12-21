@@ -315,6 +315,8 @@ supplies the derived mode, destination and visibility. While the banner says
 `Checking destination…`, arming is disabled. Check for `Private stores` or
 `Public bead store` before choosing a preset. Refused presets show the
 reason. Errors, missing desktop `sase` and unknown visibility prevent arming.
+A preset swap keeps the fence's machine: the banner names it as `● apollo`
+in its configured hue, or ghosts `● athena` when an armed task names none.
 
 | Key | Preset | What happens to the recipe |
 | --- | --- | --- |

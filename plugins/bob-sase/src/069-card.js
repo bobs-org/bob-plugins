@@ -4,7 +4,7 @@ function saseCardFold(fence, expanded) {
   return { count, foldable, visible: foldable && !expanded ? 1 : count };
 }
 
-function saseCardBadges(fence, preview, diagnostics) {
+function saseCardBadges(fence, preview, diagnostics, machine = null) {
   const block = preview?.ok !== false && preview?.sase_block;
   const available = block?.present && block.digest;
   const project = available ? saseProject(preview)
@@ -15,6 +15,7 @@ function saseCardBadges(fence, preview, diagnostics) {
   return {
     project: project ? (override ? "+" + project + " ↗" : "↳ " + project) : null,
     override: !!project && override,
+    machine: machine || null,
     public: !!available && preview.visibility === "public",
     gate: !!available && block.requires_cmdsub_gate === true,
     issue: error ? "error" : warning ? "warning" : null,
@@ -23,14 +24,27 @@ function saseCardBadges(fence, preview, diagnostics) {
 
 function saseCardData(plugin, path, fence) {
   const document = saseDocument(plugin, path, fence);
+  // `plugin.saseMachines` is the test injection point. Production refreshes
+  // it in `scan`; until then (and in unit tests) the render path stays
+  // require-free and shows no pill.
   return {
     fence, tokens: document?.tokens, diagnostics: document?.diagnostics,
     preview: plugin.documents?.previewFor(path, fence),
+    machine: taskSaseMachinePillFor(
+      fence.machine || null, taskSaseOwnerArmed(fence.owner), plugin?.saseMachines ?? null),
   };
+}
+
+function saseSameCardMachine(a, b) {
+  const prev = a || null;
+  const next = b || null;
+  if (!prev || !next) return prev === next;
+  return prev.kind === next.kind && prev.name === next.name;
 }
 
 function saseSameCard(a, b) {
   if (!a || a.tokens !== b.tokens || a.diagnostics !== b.diagnostics || a.preview !== b.preview) return false;
+  if (!saseSameCardMachine(a.machine, b.machine)) return false;
   const prev = a.fence;
   const next = b.fence;
   // A new Text creates new fence objects, even for edits after this card.
@@ -110,6 +124,21 @@ function saseRenderCard(root, data, view) {
       cls: badges.override ? "bob-sase-route is-override" : "bob-sase-route",
       text: badges.project,
     });
+  }
+  if (badges.machine) {
+    const pill = header.createSpan({
+      cls: "bob-sase-machine" + (badges.machine.kind === "named" ? "" : " is-" + badges.machine.kind),
+      text: "● " + badges.machine.name,
+    });
+    if (badges.machine.color && TASK_SASE_MACHINE_HUE_COLORS[badges.machine.color]) {
+      pill.setAttribute("style", "--bob-sase-machine-color: var(--color-"
+        + TASK_SASE_MACHINE_HUE_COLORS[badges.machine.color] + ")");
+    }
+    const title = taskSaseMachineTitle(badges.machine);
+    if (title) {
+      pill.title = title;
+      pill.setAttribute("aria-label", title);
+    }
   }
   if (badges.public) header.createSpan({ cls: "bob-sase-public", text: "Public" });
   if (badges.gate) {

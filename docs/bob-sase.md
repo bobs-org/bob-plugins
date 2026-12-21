@@ -12,7 +12,7 @@ Bob SASE connects task-owned SASE blocks to the local language server in Obsidia
 | --- | --- |
 | Name | Bob SASE |
 | ID | `bob-sase` |
-| Version | 0.1.0 |
+| Version | 0.2.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Connect task-owned SASE blocks to the local SASE language server. |
@@ -44,6 +44,8 @@ Bob SASE recognizes open and closed tasks, longer backtick runs, tilde
 fences, and a bullet before the opener. A task can own one block. A second
 block, ambiguous indentation, or a missing closer prevents projection for
 that task. Fences under a note or requirement stay ordinary Markdown.
+An opener may name a machine after `sase` (` ```sase @apollo `); any other
+trailing text is an invalid SASE block, never an ordinary fence.
 Opening a recipe never launches an agent.
 
 ## Read a recipe
@@ -61,6 +63,9 @@ card. Source mode always shows the original Markdown.
 | --- | --- |
 | `↳ demo` | The task inherits the project from its note. |
 | `+demo ↗` | The recipe supplies the project. |
+| `● apollo` | The fence names the `apollo` machine, in its configured hue. |
+| `● athena` (dim) | No machine named on an armed task: runs on the default machine. |
+| `● name` (dashed) | The fence names an unknown machine. Fix the opener. |
 | **Public** | The preview reports public output. |
 | **Launch gate** | Command substitution requires explicit confirmation before launch. |
 | Orange or red dot | The language server reported a warning or an error. Edit the block to see the underlines. |

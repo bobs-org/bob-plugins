@@ -11,6 +11,9 @@ const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-owner-state",
   "data-bob-anatomy-depth",
   "data-bob-anatomy-count",
+  "data-bob-sase-machine",
+  "data-bob-sase-machine-kind",
+  "data-bob-sase-machine-color",
 ]);
 const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   cancel: "❌",
@@ -19,6 +22,26 @@ const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   rotten: "🥀",
   reopen: "📬",
 });
+// Opener-row machine pill attributes, shared by the Live Preview marker row
+// and the Reading row. Null when no pill applies: an unarmed draft shows a
+// pill only when the fence names a machine.
+function taskAnatomySasePillAttrs(ownerText, machine, machineOptions) {
+  try {
+    const pill = taskSaseMachinePill(machine || null, ownerText, machineOptions);
+    if (!pill) return null;
+    const attrs = {
+      "data-bob-sase-machine": pill.name,
+      "data-bob-sase-machine-kind": pill.kind,
+    };
+    if (pill.color && TASK_SASE_MACHINE_HUE_COLORS[pill.color]) {
+      attrs["data-bob-sase-machine-color"] = TASK_SASE_MACHINE_HUE_COLORS[pill.color];
+    }
+    return attrs;
+  } catch (_error) {
+    return null;
+  }
+}
+
 // One identity per row: the leading emoji each slot glyph translates. The
 // match includes an optional VS16 and the whitespace after it.
 const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
@@ -362,6 +385,25 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     return taskAnatomyDirectLogCounts(rows);
   }
 
+  // Line attributes for one opener-row machine pill, or null when no pill
+  // applies. The owner line comes from the editor document; the pure rule
+  // underneath (`taskAnatomySasePillAttrs`) is what unit tests pin.
+  taskAnatomySasePillForRow(view, row) {
+    try {
+      const machine = row && row.fence && typeof row.fence.machine === "string" ? row.fence.machine : null;
+      let owner = "";
+      const doc = view && view.state && view.state.doc;
+      if (doc && typeof doc.line === "function" && row && Number.isInteger(row.ownerLine)) {
+        try {
+          owner = doc.line(row.ownerLine + 1).text || "";
+        } catch (_error) {}
+      }
+      return taskAnatomySasePillAttrs(owner, machine, this.saseMachineOptions);
+    } catch (_error) {
+      return null;
+    }
+  }
+
   taskAnatomyCaretOnLine(view, line) {
     try {
       const ranges = view && view.state && view.state.selection && view.state.selection.ranges;
@@ -425,18 +467,26 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       const builder = new RangeSetBuilder();
       for (const { row, line } of model.visible) {
         try {
-          const lineDecoration = Decoration.line({
-            attributes: this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex)),
-          });
-          builder.add(line.from, line.from, lineDecoration);
-          const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
-          if (lineRange && additions) additions.push(lineRange);
           const widget = row.role === "sase-block" && taskAnatomySaseMarker;
           if (!widget && row.role !== "log-header") continue;
           // Bob SASE owns both the card and the raw source during edits.
           // Keep the anatomy marker for invalid or unfinished blocks.
-          if (widget && this.app?.plugins?.plugins?.["bob-sase"]?.api?.isRecipeOpener?.(view, row.lineIndex)) continue;
-          if (this.taskAnatomyCaretOnLine(view, line)) continue;
+          const claimed = widget && this.app?.plugins?.plugins?.["bob-sase"]?.api?.isRecipeOpener?.(view, row.lineIndex);
+          const onCaret = this.taskAnatomyCaretOnLine(view, line);
+          // The machine pill lives on the opener row only where the marker
+          // paints: a claimed fence shows the recipe card's badge instead,
+          // and a caret reveals the raw opener text.
+          let pill = null;
+          if (widget && !claimed && !onCaret) {
+            pill = this.taskAnatomySasePillForRow(view, row);
+          }
+          const attributes = this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex));
+          if (pill) Object.assign(attributes, pill);
+          const lineDecoration = Decoration.line({ attributes });
+          builder.add(line.from, line.from, lineDecoration);
+          const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
+          if (lineRange && additions) additions.push(lineRange);
+          if (claimed || onCaret) continue;
           const range = widget
             ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
             : taskAnatomyEmojiRange(line.text, row.role, row.kind);
@@ -626,8 +676,9 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     }
   }
 
-  taskAnatomyApplyRenderedRow(li, row, count) {
+  taskAnatomyApplyRenderedRow(li, row, count, pill = null) {
     const attrs = this.taskAnatomyMarkAttributes(row, count);
+    if (pill) Object.assign(attrs, pill);
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
     if (row.role === "log-header" || row.role === "link" || row.role === "wire") this.taskAnatomyWrapRenderedEmoji(li, row);
   }
@@ -672,9 +723,16 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           if (row.role !== "sase-block" || row.fence.list) continue;
           li = this.taskAnatomyBareFenceRow(li);
         }
-        this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex) });
+        // A Reading card replaces a well-formed fence, so the opener row
+        // carries the pill only where no card renders: invalid or unclosed
+        // fences, whose raw code block stays visible.
+        let pill = null;
+        if (row.role === "sase-block" && row.fence && (row.fence.invalid || row.fence.closeIndex === null)) {
+          pill = taskAnatomySasePillAttrs(model.lines[row.ownerLine], row.fence.machine, this.saseMachineOptions);
+        }
+        this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex), pill });
         if (this.taskAnatomyMarksActive && this.taskAnatomyMarksEnabled) {
-          this.taskAnatomyApplyRenderedRow(li, row, model.counts.get(row.lineIndex));
+          this.taskAnatomyApplyRenderedRow(li, row, model.counts.get(row.lineIndex), pill);
         }
       }
     } catch (error) {
@@ -694,7 +752,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
           const model = this.taskAnatomyRenderedModels && this.taskAnatomyRenderedModels.get(li);
           if (enabled && model && this.taskAnatomyMarksActive !== false) {
-            this.taskAnatomyApplyRenderedRow(li, model.row, model.count);
+            this.taskAnatomyApplyRenderedRow(li, model.row, model.count, model.pill || null);
           }
         }
       }

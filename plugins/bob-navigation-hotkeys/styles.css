@@ -3224,6 +3224,25 @@
   font-size: var(--font-ui-small);
 }
 
+/* Machine pill: `● name` in the machine's configured hue. The default ghost
+ * is dim and borderless; an unknown name warns with a dashed outline. */
+.bob-task-card-delegate-machine {
+  color: var(--bob-task-card-delegate-machine-color, var(--text-muted));
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding-inline: 0.55em;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.bob-task-card-delegate-machine.is-default {
+  border-color: transparent;
+  opacity: 0.7;
+}
+.bob-task-card-delegate-machine.is-unknown {
+  border-style: dashed;
+  color: var(--text-warning, var(--color-orange));
+}
+
 .bob-task-card-delegate-recipe {
   margin: 2px 0 4px;
   padding: 4px 8px;

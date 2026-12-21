@@ -1110,6 +1110,37 @@ function taskFenceTask(line, globalFilter) {
   return { indentation: match[1], statusSymbol: match[2], body: match[3] };
 }
 
+// Shared opener parser. Mirrors bob-cli `src/native/sase_opener.rs`: the
+// first info word is `sase` in any ASCII case, followed by nothing or exactly
+// one `@machine` token. Any other trailing text is an invalid SASE opener,
+// never an ordinary fence. Writers emit the lowercase canonical form.
+function taskSaseMachineSlug(name) {
+  const trimmed = String(name == null ? "" : name).trim();
+  if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(trimmed)) return null;
+  return trimmed.toLowerCase();
+}
+
+function taskSaseOpenerInfo(info) {
+  const words = String(info == null ? "" : info).split(/\s+/u).filter((word) => word.length > 0);
+  if (words.length === 0 || !/^[sS][aA][sS][eE]$/.test(words[0])) {
+    return { sase: false, machine: null, invalid: false };
+  }
+  if (words.length === 1) return { sase: true, machine: null, invalid: false };
+  if (words.length === 2 && words[1].startsWith("@")) {
+    const machine = taskSaseMachineSlug(words[1].slice(1));
+    if (machine) return { sase: true, machine, invalid: false };
+  }
+  return { sase: true, machine: null, invalid: true };
+}
+
+function taskSaseInfoIsSase(info) {
+  return taskSaseOpenerInfo(info).sase;
+}
+
+function taskSaseCanonicalOpener(machine) {
+  return machine ? `sase @${machine}` : "sase";
+}
+
 // Supply physical lines without terminators. Pass a null filter for a mask
 // alone. A custom start lets navigation retain its own YAML delimiter rules.
 function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFrontmatterEnd(lines) ?? -1) + 1) {
@@ -1152,9 +1183,10 @@ function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFron
     if (open) {
       const fence = taskFenceRange(lines, i, prefix, open, parent);
       fences.push(fence);
-      if (fence.direct && /^\p{White_Space}*[sS][aA][sS][eE]\p{White_Space}*$/u.test(fence.info)) {
+      const opener = taskSaseOpenerInfo(fence.info);
+      if (fence.direct && opener.sase) {
         if (!saseByOwner.has(fence.ownerIndex)) saseByOwner.set(fence.ownerIndex, []);
-        saseByOwner.get(fence.ownerIndex).push(fence);
+        saseByOwner.get(fence.ownerIndex).push({ ...fence, machine: opener.machine, invalid: opener.invalid });
       }
       while (i < fence.endIndex) fenced.add(i++);
       lastIndex = i - 1;
@@ -1174,16 +1206,17 @@ function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFron
   return { parents, live, tasks, fenced, fences, saseByOwner };
 }
 
-// Editor spans include empty skeletons. Writers and anatomy use the index's
-// saseByOwner for *all* candidates, including invalid ones. Payload lines
-// retain trailing whitespace and blank lines, without line terminators.
+// Editor spans include empty skeletons for one well-formed fence. Writers
+// and anatomy use the index's saseByOwner for *all* candidates, including
+// invalid ones. Payload lines retain trailing whitespace and blank lines,
+// without line terminators.
 function taskSaseFences(contents, globalFilter = "#task") {
   const lines = Array.isArray(contents) ? contents : String(contents ?? "").split(/\r?\n/);
   const { saseByOwner } = taskMarkdownIndex(lines, globalFilter);
   const spans = [];
   for (const candidates of saseByOwner.values()) {
     const fence = candidates[0];
-    if (candidates.length !== 1 || fence.ambiguousIndent || fence.closeIndex === null) continue;
+    if (candidates.length !== 1 || fence.invalid || fence.ambiguousIndent || fence.closeIndex === null) continue;
     const payloadLines = [];
     const payloadOffsets = [];
     for (let i = fence.openIndex + 1; i < fence.closeIndex; i += 1) {

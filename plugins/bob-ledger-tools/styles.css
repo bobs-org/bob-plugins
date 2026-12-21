@@ -9439,6 +9439,64 @@ body.bob-task-anatomy-marks [data-bob-anatomy-role="sase-block"] {
   --bob-anatomy-ink: var(--bob-anatomy-ink-sase-block);
   --bob-anatomy-opacity: var(--bob-anatomy-opacity-sase-block);
 }
+/* Opener-row machine pill: `● name` after the `< >` glyph, in the machine's
+ * configured hue. The default ghost is dim and borderless; an unknown name
+ * warns with a dashed outline. Identity stays shape plus word, never color
+ * alone. */
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine]::after {
+  content: "● " attr(data-bob-sase-machine);
+  margin-inline-start: 0.5em;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding-inline: 0.55em;
+  font-size: 0.85em;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="blue"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="blue"]::after {
+  color: var(--color-blue);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="orange"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="orange"]::after {
+  color: var(--color-orange);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="cyan"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="cyan"]::after {
+  color: var(--color-cyan);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="yellow"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="yellow"]::after {
+  color: var(--color-yellow);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="pink"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="pink"]::after {
+  color: var(--color-pink);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="green"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="green"]::after {
+  color: var(--color-green);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="purple"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="purple"]::after {
+  color: var(--color-purple);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-color="red"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-color="red"]::after {
+  color: var(--color-red);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-kind="default"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-kind="default"]::after {
+  border-color: transparent;
+  opacity: 0.7;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-kind="unknown"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-kind="unknown"]::after {
+  border-style: dashed;
+  color: var(--text-warning, var(--color-orange));
+}
 body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"] {
   --bob-anatomy-ink: var(--bob-anatomy-ink-log-header);
   --bob-anatomy-opacity: var(--bob-anatomy-opacity-log-header);

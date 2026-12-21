@@ -11825,6 +11825,37 @@ function taskFenceTask(line, globalFilter) {
   return { indentation: match[1], statusSymbol: match[2], body: match[3] };
 }
 
+// Shared opener parser. Mirrors bob-cli `src/native/sase_opener.rs`: the
+// first info word is `sase` in any ASCII case, followed by nothing or exactly
+// one `@machine` token. Any other trailing text is an invalid SASE opener,
+// never an ordinary fence. Writers emit the lowercase canonical form.
+function taskSaseMachineSlug(name) {
+  const trimmed = String(name == null ? "" : name).trim();
+  if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(trimmed)) return null;
+  return trimmed.toLowerCase();
+}
+
+function taskSaseOpenerInfo(info) {
+  const words = String(info == null ? "" : info).split(/\s+/u).filter((word) => word.length > 0);
+  if (words.length === 0 || !/^[sS][aA][sS][eE]$/.test(words[0])) {
+    return { sase: false, machine: null, invalid: false };
+  }
+  if (words.length === 1) return { sase: true, machine: null, invalid: false };
+  if (words.length === 2 && words[1].startsWith("@")) {
+    const machine = taskSaseMachineSlug(words[1].slice(1));
+    if (machine) return { sase: true, machine, invalid: false };
+  }
+  return { sase: true, machine: null, invalid: true };
+}
+
+function taskSaseInfoIsSase(info) {
+  return taskSaseOpenerInfo(info).sase;
+}
+
+function taskSaseCanonicalOpener(machine) {
+  return machine ? `sase @${machine}` : "sase";
+}
+
 // Supply physical lines without terminators. Pass a null filter for a mask
 // alone. A custom start lets navigation retain its own YAML delimiter rules.
 function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFrontmatterEnd(lines) ?? -1) + 1) {
@@ -11867,9 +11898,10 @@ function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFron
     if (open) {
       const fence = taskFenceRange(lines, i, prefix, open, parent);
       fences.push(fence);
-      if (fence.direct && /^\p{White_Space}*[sS][aA][sS][eE]\p{White_Space}*$/u.test(fence.info)) {
+      const opener = taskSaseOpenerInfo(fence.info);
+      if (fence.direct && opener.sase) {
         if (!saseByOwner.has(fence.ownerIndex)) saseByOwner.set(fence.ownerIndex, []);
-        saseByOwner.get(fence.ownerIndex).push(fence);
+        saseByOwner.get(fence.ownerIndex).push({ ...fence, machine: opener.machine, invalid: opener.invalid });
       }
       while (i < fence.endIndex) fenced.add(i++);
       lastIndex = i - 1;
@@ -11889,16 +11921,17 @@ function taskMarkdownIndex(lines, globalFilter = "#task", start = (taskFenceFron
   return { parents, live, tasks, fenced, fences, saseByOwner };
 }
 
-// Editor spans include empty skeletons. Writers and anatomy use the index's
-// saseByOwner for *all* candidates, including invalid ones. Payload lines
-// retain trailing whitespace and blank lines, without line terminators.
+// Editor spans include empty skeletons for one well-formed fence. Writers
+// and anatomy use the index's saseByOwner for *all* candidates, including
+// invalid ones. Payload lines retain trailing whitespace and blank lines,
+// without line terminators.
 function taskSaseFences(contents, globalFilter = "#task") {
   const lines = Array.isArray(contents) ? contents : String(contents ?? "").split(/\r?\n/);
   const { saseByOwner } = taskMarkdownIndex(lines, globalFilter);
   const spans = [];
   for (const candidates of saseByOwner.values()) {
     const fence = candidates[0];
-    if (candidates.length !== 1 || fence.ambiguousIndent || fence.closeIndex === null) continue;
+    if (candidates.length !== 1 || fence.invalid || fence.ambiguousIndent || fence.closeIndex === null) continue;
     const payloadLines = [];
     const payloadOffsets = [];
     for (let i = fence.openIndex + 1; i < fence.closeIndex; i += 1) {
@@ -218932,6 +218965,9 @@ const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-owner-state",
   "data-bob-anatomy-depth",
   "data-bob-anatomy-count",
+  "data-bob-sase-machine",
+  "data-bob-sase-machine-kind",
+  "data-bob-sase-machine-color",
 ]);
 const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   cancel: "❌",
@@ -218940,6 +218976,26 @@ const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   rotten: "🥀",
   reopen: "📬",
 });
+// Opener-row machine pill attributes, shared by the Live Preview marker row
+// and the Reading row. Null when no pill applies: an unarmed draft shows a
+// pill only when the fence names a machine.
+function taskAnatomySasePillAttrs(ownerText, machine, machineOptions) {
+  try {
+    const pill = taskSaseMachinePill(machine || null, ownerText, machineOptions);
+    if (!pill) return null;
+    const attrs = {
+      "data-bob-sase-machine": pill.name,
+      "data-bob-sase-machine-kind": pill.kind,
+    };
+    if (pill.color && TASK_SASE_MACHINE_HUE_COLORS[pill.color]) {
+      attrs["data-bob-sase-machine-color"] = TASK_SASE_MACHINE_HUE_COLORS[pill.color];
+    }
+    return attrs;
+  } catch (_error) {
+    return null;
+  }
+}
+
 // One identity per row: the leading emoji each slot glyph translates. The
 // match includes an optional VS16 and the whitespace after it.
 const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
@@ -219283,6 +219339,25 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     return taskAnatomyDirectLogCounts(rows);
   }
 
+  // Line attributes for one opener-row machine pill, or null when no pill
+  // applies. The owner line comes from the editor document; the pure rule
+  // underneath (`taskAnatomySasePillAttrs`) is what unit tests pin.
+  taskAnatomySasePillForRow(view, row) {
+    try {
+      const machine = row && row.fence && typeof row.fence.machine === "string" ? row.fence.machine : null;
+      let owner = "";
+      const doc = view && view.state && view.state.doc;
+      if (doc && typeof doc.line === "function" && row && Number.isInteger(row.ownerLine)) {
+        try {
+          owner = doc.line(row.ownerLine + 1).text || "";
+        } catch (_error) {}
+      }
+      return taskAnatomySasePillAttrs(owner, machine, this.saseMachineOptions);
+    } catch (_error) {
+      return null;
+    }
+  }
+
   taskAnatomyCaretOnLine(view, line) {
     try {
       const ranges = view && view.state && view.state.selection && view.state.selection.ranges;
@@ -219346,18 +219421,26 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       const builder = new RangeSetBuilder();
       for (const { row, line } of model.visible) {
         try {
-          const lineDecoration = Decoration.line({
-            attributes: this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex)),
-          });
-          builder.add(line.from, line.from, lineDecoration);
-          const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
-          if (lineRange && additions) additions.push(lineRange);
           const widget = row.role === "sase-block" && taskAnatomySaseMarker;
           if (!widget && row.role !== "log-header") continue;
           // Bob SASE owns both the card and the raw source during edits.
           // Keep the anatomy marker for invalid or unfinished blocks.
-          if (widget && this.app?.plugins?.plugins?.["bob-sase"]?.api?.isRecipeOpener?.(view, row.lineIndex)) continue;
-          if (this.taskAnatomyCaretOnLine(view, line)) continue;
+          const claimed = widget && this.app?.plugins?.plugins?.["bob-sase"]?.api?.isRecipeOpener?.(view, row.lineIndex);
+          const onCaret = this.taskAnatomyCaretOnLine(view, line);
+          // The machine pill lives on the opener row only where the marker
+          // paints: a claimed fence shows the recipe card's badge instead,
+          // and a caret reveals the raw opener text.
+          let pill = null;
+          if (widget && !claimed && !onCaret) {
+            pill = this.taskAnatomySasePillForRow(view, row);
+          }
+          const attributes = this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex));
+          if (pill) Object.assign(attributes, pill);
+          const lineDecoration = Decoration.line({ attributes });
+          builder.add(line.from, line.from, lineDecoration);
+          const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
+          if (lineRange && additions) additions.push(lineRange);
+          if (claimed || onCaret) continue;
           const range = widget
             ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
             : taskAnatomyEmojiRange(line.text, row.role, row.kind);
@@ -219547,8 +219630,9 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     }
   }
 
-  taskAnatomyApplyRenderedRow(li, row, count) {
+  taskAnatomyApplyRenderedRow(li, row, count, pill = null) {
     const attrs = this.taskAnatomyMarkAttributes(row, count);
+    if (pill) Object.assign(attrs, pill);
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
     if (row.role === "log-header" || row.role === "link" || row.role === "wire") this.taskAnatomyWrapRenderedEmoji(li, row);
   }
@@ -219593,9 +219677,16 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           if (row.role !== "sase-block" || row.fence.list) continue;
           li = this.taskAnatomyBareFenceRow(li);
         }
-        this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex) });
+        // A Reading card replaces a well-formed fence, so the opener row
+        // carries the pill only where no card renders: invalid or unclosed
+        // fences, whose raw code block stays visible.
+        let pill = null;
+        if (row.role === "sase-block" && row.fence && (row.fence.invalid || row.fence.closeIndex === null)) {
+          pill = taskAnatomySasePillAttrs(model.lines[row.ownerLine], row.fence.machine, this.saseMachineOptions);
+        }
+        this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex), pill });
         if (this.taskAnatomyMarksActive && this.taskAnatomyMarksEnabled) {
-          this.taskAnatomyApplyRenderedRow(li, row, model.counts.get(row.lineIndex));
+          this.taskAnatomyApplyRenderedRow(li, row, model.counts.get(row.lineIndex), pill);
         }
       }
     } catch (error) {
@@ -219615,13 +219706,261 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
           const model = this.taskAnatomyRenderedModels && this.taskAnatomyRenderedModels.get(li);
           if (enabled && model && this.taskAnatomyMarksActive !== false) {
-            this.taskAnatomyApplyRenderedRow(li, model.row, model.count);
+            this.taskAnatomyApplyRenderedRow(li, model.row, model.count, model.pill || null);
           }
         }
       }
     } catch (error) {
       // Detached or partially rendered panes are best-effort.
     }
+  }
+}
+// ---- src/264p-task-sase-machine-pill.js ----
+// Task SASE machine pill: shared display model for `sase @machine` fences.
+// Keep this fragment byte-identical in bob-sase, bob-ledger-tools and
+// bob-navigation-hotkeys (only the numeric filename prefix differs). It is
+// deliberately self-contained: no twin, snapshot, or plugin helper is
+// required, so the recipe card, the anatomy opener row and the Delegate view
+// share one pill rule. Reads `agents.machines` and `agents.writer` from the
+// shared Bob config (`bob/config.yml`); every entry point never throws.
+//
+// A machine is always `● name` in its configured hue: a named fence shows
+// its machine, an armed task with a hostless fence shows a dim, borderless
+// `● <default>`, and an unknown name shows a warning style. An unarmed draft
+// shows a pill only when it names a machine. Without the machines list (or
+// without a readable config) there is no pill at all.
+
+// bob-cli `pomodoro_homes::palette::Hue` to the Obsidian color variable the
+// pill tints. Identity is shape plus the word, never color alone.
+const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
+  blue: "blue",
+  orange: "orange",
+  aqua: "cyan",
+  yellow: "yellow",
+  magenta: "pink",
+  green: "green",
+  violet: "purple",
+  red: "red",
+});
+
+const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
+
+// An armed task carries an agent tag on its own line. Tolerant of the
+// punctuation capture and the Task Card allow around a tag.
+function taskSaseOwnerArmed(ownerText) {
+  try {
+    const text = String(ownerText == null ? "" : ownerText);
+    if (!text) return false;
+    return /(?:^|[\s(\[{])#agent(?:_plan|_research)?(?=$|[\s)\]},.;:!?])/i.test(text);
+  } catch (_error) {
+    return false;
+  }
+}
+
+// Normalize one parsed `agents:` mapping to the display model, mirroring
+// bob-cli `config::agents` but forgiving nothing structural: a malformed
+// machines list invalidates every row, so dispatch refuses and every named
+// fence reads as unknown. Returns null when machine addressing is off.
+function taskSaseMachinesNormalize(agents) {
+  try {
+    if (!agents || typeof agents !== "object" || Array.isArray(agents)) return null;
+    const rawMachines = agents.machines;
+    if (rawMachines === undefined || rawMachines === null) return null;
+    if (!Array.isArray(rawMachines)) return { machines: [], defaultName: null, invalid: true };
+    const machines = [];
+    const names = new Set();
+    const keys = new Set();
+    for (const row of rawMachines) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        return { machines: [], defaultName: null, invalid: true };
+      }
+      const name = typeof row.name === "string" ? row.name.trim() : "";
+      if (!/^[a-z][a-z0-9_-]*$/.test(name) || names.has(name)) {
+        return { machines: [], defaultName: null, invalid: true };
+      }
+      const label = typeof row.label === "string" ? row.label.trim() : "";
+      const color = typeof row.color === "string" ? row.color.trim().toLowerCase() : "";
+      if (!label || !Object.prototype.hasOwnProperty.call(TASK_SASE_MACHINE_HUE_COLORS, color)) {
+        return { machines: [], defaultName: null, invalid: true };
+      }
+      let key = null;
+      if (row.key !== undefined && row.key !== null) {
+        if (typeof row.key !== "string") return { machines: [], defaultName: null, invalid: true };
+        const letter = row.key.trim().toLowerCase();
+        if (!/^[a-z]$/.test(letter) || !name.includes(letter) || keys.has(letter)) {
+          return { machines: [], defaultName: null, invalid: true };
+        }
+        key = letter;
+      }
+      const gatewayUrl = typeof row.gateway_url === "string" && row.gateway_url.trim()
+        ? row.gateway_url.trim()
+        : null;
+      names.add(name);
+      if (key) keys.add(key);
+      machines.push({ name, label, color, key, gateway_url: gatewayUrl });
+    }
+    const writer = typeof agents.writer === "string" ? agents.writer.trim().toLowerCase() : "";
+    const defaultName = writer && names.has(writer) ? writer : null;
+    return { machines, defaultName, invalid: false };
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Decide the pill for a fence machine (a lowercase slug or null) on a task
+// that is armed or not, against a normalized config. Returns null when no
+// pill applies.
+function taskSaseMachinePillFor(machine, armed, config) {
+  try {
+    if (!config || !Array.isArray(config.machines)) return null;
+    if (machine) {
+      const name = String(machine).toLowerCase();
+      const known = config.machines.find((entry) => entry.name === name);
+      if (known) return { kind: "named", name, color: known.color };
+      return { kind: "unknown", name, color: null };
+    }
+    if (armed && config.defaultName) {
+      const fallback = config.machines.find((entry) => entry.name === config.defaultName);
+      return { kind: "default", name: config.defaultName, color: fallback ? fallback.color : null };
+    }
+    return null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function taskSaseMachinesRequireModule(name) {
+  try {
+    if (typeof require === "function") return require(name);
+  } catch (_error) {}
+  return null;
+}
+
+// Read and normalize `agents` from the shared Bob config. Explicit `parsed`
+// config (tests) wins over every file read. Bundles carrying the twin prefer
+// sharedConfigSnapshot — the one audited config path — and bundles without
+// it (bob-sase, which must stay require-free on its render paths) fall back
+// to a direct, mtime-cached read in `taskSaseMachinesReadFile`. Null when
+// machine addressing is off or unreadable. Never throws.
+function taskSaseMachinesLive(options = {}) {
+  try {
+    const opts = options && typeof options === "object" ? options : {};
+    if (opts.parsed && typeof opts.parsed === "object") {
+      return taskSaseMachinesNormalize(opts.parsed.agents);
+    }
+    if (typeof sharedConfigSnapshot === "function") {
+      const args = {};
+      if (typeof opts.configPath === "string" && opts.configPath) args.configPath = opts.configPath;
+      if (opts.env && typeof opts.env === "object") args.env = opts.env;
+      if (opts.osModule !== undefined) args.osModule = opts.osModule;
+      if (opts.fsModule !== undefined) args.fsModule = opts.fsModule;
+      if (opts.parseYaml !== undefined) args.parseYaml = opts.parseYaml;
+      const snapshot = sharedConfigSnapshot(args);
+      if (!snapshot || typeof snapshot.parsed !== "object" || snapshot.parsed === null) return null;
+      return taskSaseMachinesNormalize(snapshot.parsed.agents);
+    }
+    return taskSaseMachinesReadFile(opts);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function taskSaseMachinesConfigPath(options = {}) {
+  try {
+    const opts = options && typeof options === "object" ? options : {};
+    if (typeof opts.configPath === "string" && opts.configPath) return opts.configPath;
+    const env = opts.env || (typeof process !== "undefined" && process.env ? process.env : {});
+    const xdg = typeof env.XDG_CONFIG_HOME === "string" ? env.XDG_CONFIG_HOME.trim() : "";
+    if (xdg) return xdg.replace(/\/+$/, "") + "/" + TASK_SASE_MACHINE_CONFIG_BASENAME;
+    const osModule = opts.osModule === undefined ? taskSaseMachinesRequireModule("os") : opts.osModule;
+    let home = "";
+    try {
+      if (osModule && typeof osModule.homedir === "function") home = osModule.homedir() || "";
+    } catch (_error) {}
+    if (!home && env && typeof env.HOME === "string") home = env.HOME.trim();
+    if (!home) return null;
+    return home.replace(/\/+$/, "") + "/.config/" + TASK_SASE_MACHINE_CONFIG_BASENAME;
+  } catch (_error) {
+    return null;
+  }
+}
+
+let taskSaseMachinesCache = { key: null, value: null };
+
+function taskSaseMachinesCacheKey(fsModule, configPath) {
+  try {
+    if (!fsModule || typeof fsModule.statSync !== "function") return null;
+    const stat = fsModule.statSync(configPath);
+    const mtime = stat && stat.mtimeMs != null ? stat.mtimeMs : stat && stat.mtime ? Number(stat.mtime) : "?";
+    const size = stat && stat.size != null ? stat.size : "?";
+    return configPath + "|" + mtime + ":" + size;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Direct file read for bundles without the snapshot twin, cached by the
+// file's mtime and size. Null when machine addressing is off or unreadable.
+// Pass `configPath` with `fsModule` and `parseYaml` in tests; production
+// defaults read the vault host's file. Never throws.
+function taskSaseMachinesReadFile(options = {}) {
+  try {
+    const opts = options && typeof options === "object" ? options : {};
+    const fsModule = opts.fsModule === undefined ? taskSaseMachinesRequireModule("fs") : opts.fsModule;
+    if (!fsModule || typeof fsModule.readFileSync !== "function") return null;
+    const parseYaml = opts.parseYaml === undefined
+      ? (typeof parseYaml === "function" ? parseYaml : null)
+      : opts.parseYaml;
+    if (typeof parseYaml !== "function") return null;
+    const configPath = taskSaseMachinesConfigPath(opts);
+    if (!configPath) return null;
+    const key = taskSaseMachinesCacheKey(fsModule, configPath);
+    if (key !== null && taskSaseMachinesCache.key === key) return taskSaseMachinesCache.value;
+    let value = null;
+    try {
+      value = taskSaseMachinesNormalize(parseYaml(fsModule.readFileSync(configPath, "utf8")).agents);
+    } catch (_error) {
+      value = null;
+    }
+    // A missing file disables the pill without poisoning later reads; any
+    // other outcome is pinned to the file's identity.
+    if (key !== null) taskSaseMachinesCache = { key, value };
+    return value;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Read and normalize `agents` from the shared Bob config. Prefer
+// `taskSaseMachinesLive`; this alias stays for call sites that predate it.
+function taskSaseMachinesRead(options = {}) {
+  try {
+    return taskSaseMachinesLive(options);
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Tooltip and accessible label for a pill. Identity stays shape plus word.
+function taskSaseMachineTitle(pill) {
+  try {
+    if (!pill) return null;
+    if (pill.kind === "named") return "Runs on " + pill.name;
+    if (pill.kind === "default") return "Runs on " + pill.name + " (default machine)";
+    return "Unknown machine \"" + pill.name + "\" — write a configured machine on the fence";
+  } catch (_error) {
+    return null;
+  }
+}
+
+// One call for render sites: the pill for a fence machine and its owner
+// task line. Options reach the config reader; tests usually pass `parsed`.
+function taskSaseMachinePill(machine, ownerText, options) {
+  try {
+    const config = taskSaseMachinesRead(options);
+    return taskSaseMachinePillFor(machine || null, taskSaseOwnerArmed(ownerText), config);
+  } catch (_error) {
+    return null;
   }
 }
 // ---- src/264b-plugin-no-reply-pills.js ----
@@ -303177,6 +303516,7 @@ try {
       taskAnatomyEmojiRange,
       taskAnatomyLogEmojiRange,
       taskAnatomyDirectLogCounts,
+      taskAnatomySasePillAttrs,
       taskAnatomyMarkModelForDoc,
       BobLedgerToolsTaskAnatomyMarksMixin,
       BOB_LINK_LABEL_EMOJI_RE,

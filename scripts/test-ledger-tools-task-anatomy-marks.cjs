@@ -52,6 +52,7 @@ class MiniNode {
   }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null; }
+  removeAttribute(name) { delete this.attributes[name]; }
   appendChild(child) { return this.insertBefore(child, null); }
   insertBefore(child, ref) {
     if (child.parentNode) child.parentNode.removeChild(child);
@@ -274,4 +275,51 @@ test("the chip-label emoji hides only on anatomy link rows under the gate", () =
 
 test("the Live Preview chip row is bounded beside its marker, always on", () => {
   assert.match(STYLES, /\n\.cm-line \.bob-dep-row \{\n {2}max-width: calc\(100% - 1\.5em\);\n\}/);
+});
+
+test("opener rows pill the fence machine, ghost the default, and warn on unknown names", () => {
+  const { taskAnatomySasePillAttrs, BobLedgerToolsTaskAnatomyMarksMixin } = helpers;
+  const parsed = { agents: { writer: "athena", machines: [
+    { name: "athena", label: "home server", color: "blue" },
+    { name: "apollo", label: "rendezvous server", color: "orange", key: "p" },
+  ] } };
+  const machineOptions = { parsed };
+  const armed = "- [ ] #task Fix me #agent ^fix";
+  const idle = "- [ ] #task Fix me ^fix";
+  assert.deepEqual(taskAnatomySasePillAttrs(armed, "apollo", machineOptions), {
+    "data-bob-sase-machine": "apollo",
+    "data-bob-sase-machine-kind": "named",
+    "data-bob-sase-machine-color": "orange",
+  });
+  assert.deepEqual(taskAnatomySasePillAttrs(armed, null, machineOptions), {
+    "data-bob-sase-machine": "athena",
+    "data-bob-sase-machine-kind": "default",
+    "data-bob-sase-machine-color": "blue",
+  });
+  assert.equal(taskAnatomySasePillAttrs(idle, null, machineOptions), null);
+  assert.deepEqual(taskAnatomySasePillAttrs(idle, "zeus", machineOptions), {
+    "data-bob-sase-machine": "zeus",
+    "data-bob-sase-machine-kind": "unknown",
+  });
+  assert.equal(taskAnatomySasePillAttrs(armed, "apollo", { fsModule: null }), null);
+  // Reading rows apply and clear the pill attributes with the anatomy set.
+  const mixin = Object.create(BobLedgerToolsTaskAnatomyMarksMixin.prototype);
+  const li = new MiniDoc().createElement("li");
+  const row = { role: "sase-block", kind: null, origin: null, ownerState: "open", depth: 1 };
+  mixin.taskAnatomyApplyRenderedRow(li, row, 0, taskAnatomySasePillAttrs(armed, "apollo", machineOptions));
+  assert.equal(li.getAttribute("data-bob-anatomy-role"), "sase-block");
+  assert.equal(li.getAttribute("data-bob-sase-machine"), "apollo");
+  assert.equal(li.getAttribute("data-bob-sase-machine-kind"), "named");
+  assert.equal(li.getAttribute("data-bob-sase-machine-color"), "orange");
+  mixin.taskAnatomyClearRenderedRow(li);
+  assert.equal(li.getAttribute("data-bob-anatomy-role"), null);
+  assert.equal(li.getAttribute("data-bob-sase-machine"), null);
+  assert.equal(li.getAttribute("data-bob-sase-machine-kind"), null);
+  assert.equal(li.getAttribute("data-bob-sase-machine-color"), null);
+  // Stylesheet contract: one pill after the opener in both views, hued by
+  // machine color, dim for the default ghost, dashed for unknown names.
+  assert.match(STYLES, /li\[data-bob-sase-machine\]::after \{\n {2}content: "● " attr\(data-bob-sase-machine\);/);
+  assert.match(STYLES, /li\[data-bob-sase-machine-color="orange"\]::after \{\n {2}color: var\(--color-orange\);\n\}/);
+  assert.match(STYLES, /li\[data-bob-sase-machine-kind="default"\]::after \{\n {2}border-color: transparent;\n {2}opacity: 0\.7;\n\}/);
+  assert.match(STYLES, /li\[data-bob-sase-machine-kind="unknown"\]::after \{\n {2}border-style: dashed;/);
 });

@@ -484,6 +484,7 @@
   "264-plugin-task-anatomy-model.js",
   "264-plugin-task-drawer-marks.js",
   "264-plugin-task-anatomy-marks.js",
+  "264p-task-sase-machine-pill.js",
   "264b-plugin-no-reply-pills.js",
   "264a-plugin-task-tag-stage-labels.js",
   "264-plugin-task-tag-type.js",

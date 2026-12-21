@@ -179,6 +179,23 @@ class FilteredPickerModal extends Modal {
           return;
         }
         const group = this.footerEl.createDiv({ cls: "bob-cnp-hint" });
+        if (hint.action === "relation-scope-toggle" && typeof this.toggleRelationStageScope === "function") {
+          group.addClass("is-clickable");
+          group.setAttribute("role", "button");
+          group.setAttribute("tabindex", "0");
+          group.setAttribute("aria-label", `${hint.keys.join(" ")} ${hint.label}`);
+          group.addEventListener("mousedown", (event) => event.preventDefault());
+          group.addEventListener("click", (event) => {
+            event.preventDefault();
+            void this.toggleRelationStageScope();
+          });
+          group.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              void this.toggleRelationStageScope();
+            }
+          });
+        }
         hint.keys.forEach((key) =>
           group.createEl("kbd", { cls: "bob-cnp-kbd", text: key }),
         );
@@ -250,6 +267,9 @@ class FilteredPickerModal extends Modal {
 
   updateSubtitle() {
     if (!this.subtitleEl) return;
+    if (this.relationStage === true && typeof this.renderRelationStageScopeChrome === "function") {
+      this.renderRelationStageScopeChrome();
+    }
     if (
       typeof this.renderPickerSubtitle === "function" &&
       this.renderPickerSubtitle(this.subtitleEl, this.visibleItems, this.items) === true

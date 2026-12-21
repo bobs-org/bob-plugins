@@ -435,7 +435,12 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       return planBlocksStageItemsFromVault(stage, resolved);
     }
     if (this.relationStage) {
-      return planRelationStageItemsFromVault(stage, resolved, this.plugin);
+      return planRelationStageItemsFromVault(
+        stage,
+        resolved,
+        this.plugin,
+        this.relationStageScope || "open",
+      );
     }
     return planDependencyStageItemsFromVault(stage, resolved, this.plugin);
   }

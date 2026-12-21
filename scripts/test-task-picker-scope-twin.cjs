@@ -91,6 +91,7 @@ test("Mod+X toggles only with exact modifiers, no composition/repeat, and a coll
     assert.equal(block.isClosedScopeToggleKeydown(event({ metaKey: true }), input), false);
     assert.equal(block.isClosedScopeToggleKeydown(event({ repeat: true }), input), false);
     assert.equal(block.isClosedScopeToggleKeydown(event({ isComposing: true }), input), false);
+    assert.equal(block.isClosedScopeToggleKeydown(event({ keyCode: 229 }), input), false);
     assert.equal(block.isClosedScopeToggleKeydown(event(), { selectionStart: 1, selectionEnd: 3 }), false);
     global.Platform = { isMacOS: true };
     assert.equal(block.isClosedScopeToggleKeydown(event({ ctrlKey: false, metaKey: true }), input), true);

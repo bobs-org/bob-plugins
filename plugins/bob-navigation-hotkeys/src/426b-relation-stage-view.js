@@ -11,6 +11,7 @@ class BulletPropertyPickerRelationStageViewMixin {
             this.vaultStage,
             this.getQuery ? this.getQuery() : "",
             this.plugin,
+          this.relationStageScope || "open",
           )
         : [],
       title,
@@ -50,6 +51,7 @@ class BulletPropertyPickerRelationStageViewMixin {
       if (!this.taskSession || this.taskSession.type === "single") {
         hints.push({ keys: ["~"], label: "flip direction" });
       }
+      hints.push(this.getRelationStageScopeHint());
       hints.push({ keys: ["esc"], label: "dismiss" });
       return hints;
     }
@@ -68,6 +70,7 @@ class BulletPropertyPickerRelationStageViewMixin {
     if (!this.taskSession || this.taskSession.type === "single") {
       hints.push({ keys: ["~"], label: "flip direction" });
     }
+    hints.push(this.getRelationStageScopeHint());
     hints.push({ keys: ["esc"], label: "dismiss" });
     try {
       if (typeof tieGetArmed === "function" && tieGetArmed(this)) {
@@ -89,9 +92,94 @@ class BulletPropertyPickerRelationStageViewMixin {
   getRelationStageSubtitle(_visibleItems, _allItems) {
     const stage = this.vaultStage;
     if (this.getMarkedCount() > 0) {
-      return relationStageSubtitle(stage, this.getMarkedTaskDiff(), {});
+      return relationStageSubtitle(stage, {
+        ...this.getMarkedTaskDiff(),
+        marked: this.getMarkedCount(),
+      }, { scope: this.relationStageScope });
     }
-    return relationStageSubtitle(stage, null, {});
+    return relationStageSubtitle(stage, null, { scope: this.relationStageScope });
+  }
+
+  getRelationStageScopeHint() {
+    const showClosed = this.relationStageScope !== "closed";
+    const key = closedScopeToggleHint(!showClosed).split(" ")[0];
+    return {
+      keys: [key],
+      label: `show ${showClosed ? "closed" : "open"}`,
+      action: "relation-scope-toggle",
+    };
+  }
+
+  ensureRelationStageScopePill() {
+    if (!this.subtitleEl || !this.subtitleEl.parentElement) return null;
+    const parent = this.subtitleEl.parentElement;
+    if (this.relationStageScopePillEl && this.relationStageScopePillEl.parentElement === parent) {
+      return this.relationStageScopePillEl;
+    }
+    this.relationStageScopePillEl = null;
+    if (typeof parent.createEl !== "function") return null;
+    const pill = parent.createEl("button", {
+      cls: "bob-cnp-pill bob-cnp-relation-scope-pill",
+      attr: { type: "button", "aria-live": "polite" },
+    });
+    pill.addEventListener("mousedown", (event) => event.preventDefault());
+    pill.addEventListener("click", (event) => {
+      event.preventDefault();
+      void this.toggleRelationStageScope();
+    });
+    this.relationStageScopePillEl = pill;
+    return pill;
+  }
+
+  renderRelationStageScopeChrome() {
+    if (this.subtitleEl && typeof this.subtitleEl.setAttribute === "function") {
+      this.subtitleEl.setAttribute("aria-live", "polite");
+    }
+    const pill = this.ensureRelationStageScopePill();
+    if (!pill) return;
+    const closed = this.stage === "value" && this.relationStage === true && this.relationStageScope === "closed";
+    pill.textContent = closed ? "✓ Closed" : "";
+    pill.style.display = closed ? "inline-flex" : "none";
+    pill.setAttribute("aria-label", closed ? "Show open tasks" : "Closed task scope");
+    pill.setAttribute("title", closed ? "Show open tasks" : "");
+  }
+
+  toggleRelationStageScope() {
+    if (!this.isRelationStage() || !this.vaultStage) return false;
+    try {
+      if (typeof tieDisarm === "function") tieDisarm(this);
+    } catch (_tieScopeDisarmError) {}
+    const queryValue = this.inputEl && typeof this.inputEl.value === "string" ? this.inputEl.value : "";
+    const selectionStart = this.inputEl && Number.isInteger(this.inputEl.selectionStart) ? this.inputEl.selectionStart : null;
+    const selectionEnd = this.inputEl && Number.isInteger(this.inputEl.selectionEnd) ? this.inputEl.selectionEnd : null;
+    const marked = this.markedLines instanceof Set ? new Set(this.markedLines) : new Set();
+    const previousItems = this.taskItemsByLine instanceof Map ? new Map(this.taskItemsByLine) : new Map();
+    this.relationStageScope = this.relationStageScope === "closed" ? "open" : "closed";
+    const items = this.planVaultStageItemsForQuery(this.vaultStage, this.getQuery());
+    this.items = items;
+    this.visibleItems = items;
+    this.resetLocalTaskMarks(items);
+    for (const [key, item] of previousItems) {
+      if (!this.taskItemsByLine.has(key)) this.taskItemsByLine.set(key, item);
+    }
+    for (const key of marked) {
+      if (this.taskItemsByLine.has(key)) this.markedLines.add(key);
+    }
+    const candidateIndex = items.findIndex((item) =>
+      item && item.kind === "local-task" && item.stageSection !== "current" && item.disabled !== true,
+    );
+    this.selectedIndex = candidateIndex >= 0 ? candidateIndex : Math.max(0, items.findIndex((item) => item && item.stageSection !== "current"));
+    this.applyOptions({ items, footerHints: this.getRelationStageFooterHints() });
+    this.renderRelationStageScopeChrome();
+    if (this.resultsEl) this.renderAll();
+    if (this.inputEl) {
+      this.inputEl.value = queryValue;
+      if (selectionStart !== null && selectionEnd !== null && typeof this.inputEl.setSelectionRange === "function") {
+        try { this.inputEl.setSelectionRange(selectionStart, selectionEnd); } catch (_restoreError) {}
+      }
+      if (typeof this.inputEl.focus === "function") this.inputEl.focus();
+    }
+    return true;
   }
 
   ensureRelationConsequenceStrip() {

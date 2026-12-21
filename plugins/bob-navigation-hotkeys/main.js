@@ -3153,7 +3153,7 @@ function formatCloseBadge(status, isoDate, now = new Date()) {
 }
 
 function isClosedScopeToggleKeydown(event, inputEl) {
-  if (!event || (event.key !== "x" && event.key !== "X") || event.repeat || event.isComposing || event.shiftKey || event.altKey) {
+  if (!event || (event.key !== "x" && event.key !== "X") || event.repeat || event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) {
     return false;
   }
   const platform = taskPickerIsMac();
@@ -43203,6 +43203,23 @@ class FilteredPickerModal extends Modal {
           return;
         }
         const group = this.footerEl.createDiv({ cls: "bob-cnp-hint" });
+        if (hint.action === "relation-scope-toggle" && typeof this.toggleRelationStageScope === "function") {
+          group.addClass("is-clickable");
+          group.setAttribute("role", "button");
+          group.setAttribute("tabindex", "0");
+          group.setAttribute("aria-label", `${hint.keys.join(" ")} ${hint.label}`);
+          group.addEventListener("mousedown", (event) => event.preventDefault());
+          group.addEventListener("click", (event) => {
+            event.preventDefault();
+            void this.toggleRelationStageScope();
+          });
+          group.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              void this.toggleRelationStageScope();
+            }
+          });
+        }
         hint.keys.forEach((key) =>
           group.createEl("kbd", { cls: "bob-cnp-kbd", text: key }),
         );
@@ -43274,6 +43291,9 @@ class FilteredPickerModal extends Modal {
 
   updateSubtitle() {
     if (!this.subtitleEl) return;
+    if (this.relationStage === true && typeof this.renderRelationStageScopeChrome === "function") {
+      this.renderRelationStageScopeChrome();
+    }
     if (
       typeof this.renderPickerSubtitle === "function" &&
       this.renderPickerSubtitle(this.subtitleEl, this.visibleItems, this.items) === true
@@ -77509,6 +77529,8 @@ function relationStageCandidateFromEntry(path, entry) {
   const archived = isRelationStageArchivedPath(path);
   const displayText = relationStageEventDisplayName(path, entry.rawLine, entry.text);
   const isEvent = displayText !== entry.text;
+  const closeFields = taskPickerCloseFields(entry.rawLine, entry.status);
+  const closed = entry.open !== true || archived;
   return Object.freeze({
     path,
     route,
@@ -77523,8 +77545,10 @@ function relationStageCandidateFromEntry(path, entry) {
     idField: entry.idField,
     existingIdField: entry.idField,
     section: entry.section,
-    open: entry.open === true,
-    closed: entry.open !== true,
+    open: !closed,
+    closed,
+    closedOn: closeFields.closed,
+    closedAt: closeFields.closed_at,
     archived,
     blocked: entry.blocked === true,
     hidden: entry.hidden === true,
@@ -77623,7 +77647,10 @@ function mergeRelationStageCacheCandidates(cacheTasks, notes, options = {}) {
     out.push(
       Object.freeze({
         ...record,
-        closed: record.open !== true,
+        open: record.open === true && !isRelationStageArchivedPath(record.path),
+        closed: record.open !== true || isRelationStageArchivedPath(record.path),
+        closedOn: taskPickerCloseFields(record.rawLine, record.status).closed,
+        closedAt: taskPickerCloseFields(record.rawLine, record.status).closed_at,
         archived: isRelationStageArchivedPath(record.path),
       }),
     );
@@ -78025,10 +78052,8 @@ function collectRelationStageIncomingFromSnapshots(snapshots, index, target, pre
   return Object.freeze(rows);
 }
 
-// The Links stage list: CURRENT (outgoing, authored order), then one
-// RESULTS list ranked by score, where closed and archived rows sink only on
-// exact-score ties; an empty filter (every score ties) heads the trailing
-// closed rows with CLOSED. `prerequisiteIds` marks rows that are also
+// The Links stage list: invariant CURRENT (outgoing, authored order), then
+// scoped RESULTS ranked by score. `prerequisiteIds` marks rows that are also
 // prerequisites; `todayMap` marks rows linked under today's open Pomodoros
 // (🍅, display only).
 function planRelationStageView(args = {}) {
@@ -78044,6 +78069,7 @@ function planRelationStageView(args = {}) {
     args.prerequisiteIds instanceof Set ? args.prerequisiteIds : new Set();
   const todayMap = args.todayMap instanceof Map ? args.todayMap : new Map();
   const previousDailyPath = normalizeVaultRelativePath(args.previousDailyPath || "");
+  const scope = args.scope === "closed" ? "closed" : "open";
   const maxRows = Math.max(
     1,
     Math.floor(numericOrDefault(args.maxRows, DEPENDENCY_STAGE_MAX_ROWS)),
@@ -78095,25 +78121,36 @@ function planRelationStageView(args = {}) {
   // Next rules; the closed rule never admits them, so past meetings never
   // flood CLOSED (LG28).
   const emptyQuery = !query.trim();
+  const scoped = relationStageScopeCandidates(
+    fresh.map((entry) => entry.candidate),
+    scope,
+    "to",
+    previousDailyPath,
+  );
+  const otherScoped = relationStageScopeCandidates(
+    fresh.map((entry) => entry.candidate),
+    scope === "closed" ? "open" : "closed",
+    "to",
+    previousDailyPath,
+  );
   const searchable = emptyQuery
-    ? fresh.filter((entry) => relationStageDailyVisibleInEmptyFilter(entry.candidate, sourcePath))
-    : fresh;
-  // Score leads; the canonical comparator breaks exact-score ties, sinking
-  // archived, then closed, rows and keeping Blocked as Ready's peer (LG17).
-  // Equal-score Event Tasks list newest day first (LG28).
+    ? scoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    : scoped;
+  const otherSearchable = emptyQuery
+    ? otherScoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    : otherScoped;
+  // Query score leads. Closed ties use the shared task-picker comparator;
+  // Open ties keep the existing lane and LG28 Event Task order.
   const ordered = orderDependencyStageMatches(
-    searchable.map((entry) => entry.candidate),
+    searchable,
     query,
-    (left, right) => compareRelationStageCanonical(left, right, sourcePath),
+    scope === "closed"
+      ? relationStageClosedCompare
+      : (left, right) => compareRelationStageCanonical(left, right, sourcePath),
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
-  const statusClasses = picked.map((candidate) =>
-    candidate.closed === true || candidate.archived === true
-      ? "closed"
-      : "results",
-  );
-  const headers = dependencyStageHeaderSections(statusClasses, emptyQuery);
+  const headers = picked.map((_candidate, index) => index === 0 ? "results" : null);
   const shape = (candidate, section, header) => {
     const key =
       candidate.path && candidate.blockId
@@ -78171,6 +78208,8 @@ function planRelationStageView(args = {}) {
       label: null,
       archived: candidate.archived === true,
       closed: candidate.closed === true,
+      closedOn: candidate.closedOn || null,
+      closedAt: candidate.closedAt || null,
       prerequisite,
       todayLink,
       dailyNote: candidate.dailyNote === true,
@@ -78180,14 +78219,14 @@ function planRelationStageView(args = {}) {
   };
   const out = [...markedCurrent];
   picked.forEach((candidate, index) =>
-    out.push(shape(candidate, statusClasses[index], headers[index])),
+    out.push(shape(candidate, "results", headers[index])),
   );
   const hiddenCount = Math.max(0, ordered.length - picked.length);
   if (hiddenCount > 0) {
     out.push(
       Object.freeze({
         kind: "stage-more",
-        stageSection: statusClasses[statusClasses.length - 1] || "results",
+        stageSection: "results",
         firstInSection: false,
         headerSection: null,
         path: null,
@@ -78204,6 +78243,23 @@ function planRelationStageView(args = {}) {
       }),
     );
   }
+  if (ordered.length === 0) {
+    const empty = relationStageEmptyCopy(
+      query,
+      scope,
+      relationStageScopeMatchCount(otherSearchable, query),
+    );
+    out.push(Object.freeze({
+      kind: "relation-scope-empty",
+      stageSection: "results",
+      firstInSection: true,
+      headerSection: "results",
+      displayText: empty.displayText,
+      toggleLabel: empty.toggleLabel,
+      searchText: "",
+      disabled: true,
+    }));
+  }
   return Object.freeze(out);
 }
 
@@ -78215,6 +78271,7 @@ function planLinkedFromStageView(args = {}) {
   const pool = Array.isArray(args.candidates) ? args.candidates : [];
   const linkedKeys = args.linkedKeys instanceof Set ? args.linkedKeys : new Set();
   const query = String(args.query || "");
+  const scope = args.scope === "closed" ? "closed" : "open";
   const previousDailyPath = normalizeVaultRelativePath(args.previousDailyPath || "");
   const maxRows = Math.max(1, Math.floor(numericOrDefault(args.maxRows, DEPENDENCY_STAGE_MAX_ROWS)));
   const out = current.map((row, index) => Object.freeze({
@@ -78241,15 +78298,14 @@ function planLinkedFromStageView(args = {}) {
     if (key) seen.add(key);
     fresh.push(candidate);
   }
-  // One RESULTS list: score leads and the canonical comparator breaks
-  // exact-score ties; the empty query keeps its open-first order.
-  const ordered = query.trim()
-    ? orderDependencyStageMatches(fresh, query, (left, right) =>
-        compareRelationStageCanonical(left, right, ownerPath))
-    : fresh.slice().sort((left, right) => {
-        const openOrder = Number(right.open === true) - Number(left.open === true);
-        return openOrder || compareRelationStageCanonical(left, right, ownerPath);
-      });
+  const scoped = relationStageScopeCandidates(fresh, scope, "from", previousDailyPath);
+  const otherScoped = relationStageScopeCandidates(fresh, scope === "closed" ? "open" : "closed", "from", previousDailyPath);
+  // Score leads; Closed uses the shared newest-first close comparator.
+  const ordered = orderDependencyStageMatches(
+    scoped,
+    query,
+    scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath),
+  );
   const room = Math.max(0, maxRows - out.length);
   const picked = ordered.slice(0, room);
   picked.forEach((candidate, index) => {
@@ -78280,6 +78336,8 @@ function planLinkedFromStageView(args = {}) {
       label: null,
       archived: false,
       closed: candidate.closed === true,
+      closedOn: candidate.closedOn || null,
+      closedAt: candidate.closedAt || null,
       prerequisite: false,
       todayLink: null,
     }));
@@ -78299,6 +78357,19 @@ function planLinkedFromStageView(args = {}) {
       hiddenCount,
       disabled: true,
       disabledReason: `type to search ${hiddenCount} more`,
+    }));
+  }
+  if (ordered.length === 0 && out.length === 0) {
+    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query));
+    out.push(Object.freeze({
+      kind: "relation-scope-empty",
+      stageSection: "results",
+      firstInSection: true,
+      headerSection: "results",
+      displayText: empty.displayText,
+      toggleLabel: empty.toggleLabel,
+      searchText: "",
+      disabled: true,
     }));
   }
   return Object.freeze(out);
@@ -78327,7 +78398,7 @@ function compareRelationStageCanonical(first, second, ownerPath) {
   });
 }
 
-function planRelationStageItemsFromVault(stage, query, plugin = null) {
+function planRelationStageItemsFromVault(stage, query, plugin = null, scope = "open") {
   if (!stage) {
     return Object.freeze([]);
   }
@@ -78337,6 +78408,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null) {
       current: stage.current,
       candidates: stage.candidates,
       query: query || "",
+      scope,
       linkedKeys: stage.linkedKeys,
       previousDailyPath: stage.previousDailyPath,
     });
@@ -78347,6 +78419,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null) {
     current: stage.current,
     candidates: stage.candidates,
     query: query || "",
+    scope,
     linkedKeys: stage.linkedKeys,
     prerequisiteIds: stage.prerequisiteIds,
     todayMap: stage.todayMap,
@@ -78805,17 +78878,58 @@ function relationStageCollectDailySnapshotCandidates(normalizedPath, snapshot, d
 // Links… stage copy: subtitle, consequence strip, and the live relation
 // sentence (`docs/task-relations.md` Rules 7–8).
 
+function relationStageClosedCompare(left, right) {
+  const fields = (row) => ({
+    path: row && row.path,
+    hidden: row && row.hidden,
+    line: row && row.line,
+    closed: row && row.closedOn,
+    closed_at: row && row.closedAt,
+  });
+  return compareClosedTasksNewestFirst(fields(left), fields(right));
+}
+
+function relationStageScopeCandidates(candidates, scope, direction, previousDailyPath = "") {
+  const closedScope = scope === "closed";
+  const previous = normalizeVaultRelativePath(previousDailyPath || "");
+  return (Array.isArray(candidates) ? candidates : []).filter((candidate) => {
+    const closed = candidate.closed === true || candidate.archived === true || candidate.open === false;
+    if (closed !== closedScope) return false;
+    if (direction === "from") {
+      const path = normalizeVaultRelativePath(candidate.path || "");
+      if (candidate.archived === true || candidate.dailyNote === true || isRelationStageDailyNotePath(path)) return false;
+      if (!path || path === previous) return false;
+    }
+    return true;
+  });
+}
+
+function relationStageScopeMatchCount(candidates, query) {
+  return orderDependencyStageMatches(candidates, query, () => 0).length;
+}
+
+function relationStageEmptyCopy(query, scope, otherCount) {
+  const trimmed = String(query || "").trim();
+  const shown = trimmed ? ` match “${trimmed}”` : "";
+  const currentScope = scope === "closed" ? "closed" : "open";
+  const otherScope = currentScope === "closed" ? "open" : "closed";
+  const prefix = `No ${currentScope} tasks${shown}`;
+  const count = Math.max(0, Math.floor(numericOrDefault(otherCount, 0)));
+  if (count === 0) {
+    return { displayText: trimmed ? `No tasks match “${trimmed}”` : "No tasks", toggleLabel: "" };
+  }
+  const key = closedScopeToggleHint(currentScope === "closed").split(" ")[0];
+  return { displayText: prefix, toggleLabel: `${key} shows ${count.toLocaleString("en-US")} ${otherScope}` };
+}
+
 function relationStageSubtitle(stage, markedDiff, options = {}) {
   const currentCount = Array.isArray(stage && stage.current)
     ? stage.current.length
     : 0;
-  const pool = Math.max(
-    0,
-    Math.floor(numericOrDefault(stage && stage.poolSize, 0)),
-  );
   const marked = markedDiff && typeof markedDiff === "object" ? markedDiff : null;
   if (marked && (marked.add > 0 || marked.remove > 0 || marked.needId > 0)) {
     const parts = [];
+    if (marked.marked > 0) parts.push(`${marked.marked} marked`);
     if (marked.add > 0) {
       parts.push(`${marked.add} to link`);
     }
@@ -78825,18 +78939,32 @@ function relationStageSubtitle(stage, markedDiff, options = {}) {
     parts.push("↵ to apply");
     return parts.join(" · ");
   }
+  const scope = options.scope === "closed" ? "closed" : "open";
+  const candidates = Array.isArray(stage && stage.candidates) ? stage.candidates : [];
+  const previousDailyPath = normalizeVaultRelativePath(stage && stage.previousDailyPath || "");
+  const pool = candidates.filter((candidate) => {
+    if (!candidate) return false;
+    const closed = candidate.closed === true || candidate.archived === true || candidate.open === false;
+    if (closed !== (scope === "closed")) return false;
+    if (stage && stage.direction === "from") {
+      const path = normalizeVaultRelativePath(candidate.path || "");
+      if (candidate.archived === true || candidate.dailyNote === true || isRelationStageDailyNotePath(path)) return false;
+      if (!path || path === previousDailyPath) return false;
+    }
+    return true;
+  }).length;
   const head = stage && stage.direction === "from"
     ? currentCount === 0
-      ? `Nothing links here yet · searching ${pool} tasks`
-      : `Linked from ${currentCount} · searching ${pool} tasks`
+      ? `Nothing links here yet · searching ${pool.toLocaleString("en-US")} ${scope} tasks`
+      : `Linked from ${currentCount} · searching ${pool.toLocaleString("en-US")} ${scope} tasks`
     : currentCount === 0
-      ? `Links to nothing yet · searching ${pool} tasks`
-      : `Links to ${currentCount} · searching ${pool} tasks`;
+      ? `Links to nothing yet · searching ${pool.toLocaleString("en-US")} ${scope} tasks`
+      : `Links to ${currentCount} · searching ${pool.toLocaleString("en-US")} ${scope} tasks`;
   const tied = tieVisibilityCountPhrase(
     stage && stage.tiedByDependencyCount,
     "dependency",
   );
-  return `${head}${tied ? ` · ${tied}` : ""} · ⇥ to mark several`;
+  return `${head}${scope === "closed" ? " · newest first" : ""}${tied ? ` · ${tied}` : ""} · ⇥ to mark several`;
 }
 
 function relationStageConsequenceStrip(item, context = {}) {
@@ -97035,7 +97163,12 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       return planBlocksStageItemsFromVault(stage, resolved);
     }
     if (this.relationStage) {
-      return planRelationStageItemsFromVault(stage, resolved, this.plugin);
+      return planRelationStageItemsFromVault(
+        stage,
+        resolved,
+        this.plugin,
+        this.relationStageScope || "open",
+      );
     }
     return planDependencyStageItemsFromVault(stage, resolved, this.plugin);
   }
@@ -98053,6 +98186,26 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       titleEl.setText(item.displayText || "type to search more");
       return;
     }
+    if (item && item.kind === "relation-scope-empty") {
+      addElementClasses(rowEl, "bob-cnp-task-value-row", "bob-cnp-dep-row", "bob-cnp-relation-scope-empty", "is-disabled");
+      rowEl.setAttribute("aria-disabled", "true");
+      const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text bob-cnp-dep-text" });
+      textEl.createDiv({ cls: "bob-cnp-row-title", text: item.displayText || "No tasks" });
+      if (item.toggleLabel) {
+        const toggle = textEl.createEl("button", {
+          cls: "bob-cnp-relation-scope-empty-toggle",
+          attr: { type: "button", "aria-label": item.toggleLabel },
+          text: item.toggleLabel,
+        });
+        toggle.addEventListener("mousedown", (event) => event.preventDefault());
+        toggle.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void this.toggleRelationStageScope();
+        });
+      }
+      return;
+    }
     const markKey = bulletPropertyTaskMarkKey(item);
     const marked =
       this.markedLines instanceof Set &&
@@ -98101,6 +98254,17 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       cls: `bob-cnp-status-pill bob-cnp-dep-status is-${taskStatusClass(item.status)}`,
       text: taskStatusLabel(item.status),
     });
+    if (this.relationStage && (item.closed === true || item.archived === true)) {
+      if (item.archived === true) {
+        rowEl.createDiv({ cls: "bob-cnp-pill bob-cnp-relation-close-pill is-muted", text: "Archived" });
+      } else {
+        const closeFields = taskPickerCloseFields(item.rawLine, item.status);
+        rowEl.createDiv({
+          cls: "bob-cnp-pill bob-cnp-relation-close-pill",
+          text: formatCloseBadge(item.status, item.closedOn || closeFields.closed),
+        });
+      }
+    }
 
     const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text bob-cnp-dep-text" });
     const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
@@ -100092,11 +100256,7 @@ class BulletPropertyPickerBlocksStageMixin extends FilteredPickerModal {
   }
 }
 // ---- src/426-picker-relation-stage.js ----
-// Links… stage picker (`docs/task-relations.md` Rules 7–8 / §17) and its
-// vault pool builders. Commits through `plugin.applyRelationEdit`, so one
-// gesture writes the source LINKS line, mints the source id, and follows
-// up the LINKED FROM mirrors with one notice. Never stamps or routes inbox
-// tasks. It touches Pomodoros only through the §17 cancel-label composition.
+// Links… stage picker and its vault pool builders (`docs/task-relations.md`).
 
 class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
   isRelationStage() {
@@ -100133,6 +100293,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     this.blocksStage = false;
     this.relationStage = true;
     this.relationStageDirection = direction === "from" ? "from" : "to";
+    this.relationStageScope = options.keepScope === true && this.relationStageScope === "closed" ? "closed" : "open";
     try {
       if (typeof tieDisarm === "function") tieDisarm(this);
     } catch (_tieRelationDisarmError) {}
@@ -100168,7 +100329,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     this.vaultStage = stage;
     ensureTieVisibilityIndex(stage, this.plugin);
     const items = this.vaultStage
-      ? planRelationStageItemsFromVault(this.vaultStage, initialQuery)
+      ? planRelationStageItemsFromVault(this.vaultStage, initialQuery, this.plugin, this.relationStageScope)
       : [];
     this.resetLocalTaskMarks(items);
     this.applyOptions(this.relationStageListOptions());
@@ -100190,6 +100351,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       }
     }
     this.applyTaskCardChrome({ wide: Boolean(this.vaultStage) });
+    this.renderRelationStageScopeChrome();
     this.ensureRelationConsequenceStrip();
     this.refreshRelationConsequenceStrip();
     if (
@@ -100223,7 +100385,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const value = String(field.value || "");
     const start = typeof field.selectionStart === "number" ? field.selectionStart : null;
     const end = typeof field.selectionEnd === "number" ? field.selectionEnd : null;
-    this.showRelationStage(next, { keepQuery: true });
+    this.showRelationStage(next, { keepQuery: true, keepScope: true });
     if (this.inputEl) {
       this.inputEl.value = value;
       if (start !== null && end !== null) {
@@ -100303,6 +100465,8 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const items = planRelationStageItemsFromVault(
       current,
       this.getQuery ? this.getQuery() : "",
+      this.plugin,
+      this.relationStageScope || "open",
     );
     this.resetLocalTaskMarks(items);
     for (const key of marked) {
@@ -100384,7 +100548,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (this.getMarkedCount() > 0 && !options.withLabel) {
       return this.commitMarkedRelations();
     }
-    if (!item || item.kind === "stage-more") {
+    if (!item || item.kind === "stage-more" || item.kind === "relation-scope-empty") {
       return false;
     }
     if (item.disabled) {
@@ -101177,6 +101341,7 @@ class BulletPropertyPickerRelationStageViewMixin {
             this.vaultStage,
             this.getQuery ? this.getQuery() : "",
             this.plugin,
+          this.relationStageScope || "open",
           )
         : [],
       title,
@@ -101216,6 +101381,7 @@ class BulletPropertyPickerRelationStageViewMixin {
       if (!this.taskSession || this.taskSession.type === "single") {
         hints.push({ keys: ["~"], label: "flip direction" });
       }
+      hints.push(this.getRelationStageScopeHint());
       hints.push({ keys: ["esc"], label: "dismiss" });
       return hints;
     }
@@ -101234,6 +101400,7 @@ class BulletPropertyPickerRelationStageViewMixin {
     if (!this.taskSession || this.taskSession.type === "single") {
       hints.push({ keys: ["~"], label: "flip direction" });
     }
+    hints.push(this.getRelationStageScopeHint());
     hints.push({ keys: ["esc"], label: "dismiss" });
     try {
       if (typeof tieGetArmed === "function" && tieGetArmed(this)) {
@@ -101255,9 +101422,94 @@ class BulletPropertyPickerRelationStageViewMixin {
   getRelationStageSubtitle(_visibleItems, _allItems) {
     const stage = this.vaultStage;
     if (this.getMarkedCount() > 0) {
-      return relationStageSubtitle(stage, this.getMarkedTaskDiff(), {});
+      return relationStageSubtitle(stage, {
+        ...this.getMarkedTaskDiff(),
+        marked: this.getMarkedCount(),
+      }, { scope: this.relationStageScope });
     }
-    return relationStageSubtitle(stage, null, {});
+    return relationStageSubtitle(stage, null, { scope: this.relationStageScope });
+  }
+
+  getRelationStageScopeHint() {
+    const showClosed = this.relationStageScope !== "closed";
+    const key = closedScopeToggleHint(!showClosed).split(" ")[0];
+    return {
+      keys: [key],
+      label: `show ${showClosed ? "closed" : "open"}`,
+      action: "relation-scope-toggle",
+    };
+  }
+
+  ensureRelationStageScopePill() {
+    if (!this.subtitleEl || !this.subtitleEl.parentElement) return null;
+    const parent = this.subtitleEl.parentElement;
+    if (this.relationStageScopePillEl && this.relationStageScopePillEl.parentElement === parent) {
+      return this.relationStageScopePillEl;
+    }
+    this.relationStageScopePillEl = null;
+    if (typeof parent.createEl !== "function") return null;
+    const pill = parent.createEl("button", {
+      cls: "bob-cnp-pill bob-cnp-relation-scope-pill",
+      attr: { type: "button", "aria-live": "polite" },
+    });
+    pill.addEventListener("mousedown", (event) => event.preventDefault());
+    pill.addEventListener("click", (event) => {
+      event.preventDefault();
+      void this.toggleRelationStageScope();
+    });
+    this.relationStageScopePillEl = pill;
+    return pill;
+  }
+
+  renderRelationStageScopeChrome() {
+    if (this.subtitleEl && typeof this.subtitleEl.setAttribute === "function") {
+      this.subtitleEl.setAttribute("aria-live", "polite");
+    }
+    const pill = this.ensureRelationStageScopePill();
+    if (!pill) return;
+    const closed = this.stage === "value" && this.relationStage === true && this.relationStageScope === "closed";
+    pill.textContent = closed ? "✓ Closed" : "";
+    pill.style.display = closed ? "inline-flex" : "none";
+    pill.setAttribute("aria-label", closed ? "Show open tasks" : "Closed task scope");
+    pill.setAttribute("title", closed ? "Show open tasks" : "");
+  }
+
+  toggleRelationStageScope() {
+    if (!this.isRelationStage() || !this.vaultStage) return false;
+    try {
+      if (typeof tieDisarm === "function") tieDisarm(this);
+    } catch (_tieScopeDisarmError) {}
+    const queryValue = this.inputEl && typeof this.inputEl.value === "string" ? this.inputEl.value : "";
+    const selectionStart = this.inputEl && Number.isInteger(this.inputEl.selectionStart) ? this.inputEl.selectionStart : null;
+    const selectionEnd = this.inputEl && Number.isInteger(this.inputEl.selectionEnd) ? this.inputEl.selectionEnd : null;
+    const marked = this.markedLines instanceof Set ? new Set(this.markedLines) : new Set();
+    const previousItems = this.taskItemsByLine instanceof Map ? new Map(this.taskItemsByLine) : new Map();
+    this.relationStageScope = this.relationStageScope === "closed" ? "open" : "closed";
+    const items = this.planVaultStageItemsForQuery(this.vaultStage, this.getQuery());
+    this.items = items;
+    this.visibleItems = items;
+    this.resetLocalTaskMarks(items);
+    for (const [key, item] of previousItems) {
+      if (!this.taskItemsByLine.has(key)) this.taskItemsByLine.set(key, item);
+    }
+    for (const key of marked) {
+      if (this.taskItemsByLine.has(key)) this.markedLines.add(key);
+    }
+    const candidateIndex = items.findIndex((item) =>
+      item && item.kind === "local-task" && item.stageSection !== "current" && item.disabled !== true,
+    );
+    this.selectedIndex = candidateIndex >= 0 ? candidateIndex : Math.max(0, items.findIndex((item) => item && item.stageSection !== "current"));
+    this.applyOptions({ items, footerHints: this.getRelationStageFooterHints() });
+    this.renderRelationStageScopeChrome();
+    if (this.resultsEl) this.renderAll();
+    if (this.inputEl) {
+      this.inputEl.value = queryValue;
+      if (selectionStart !== null && selectionEnd !== null && typeof this.inputEl.setSelectionRange === "function") {
+        try { this.inputEl.setSelectionRange(selectionStart, selectionEnd); } catch (_restoreError) {}
+      }
+      if (typeof this.inputEl.focus === "function") this.inputEl.focus();
+    }
+    return true;
   }
 
   ensureRelationConsequenceStrip() {
@@ -108563,6 +108815,18 @@ function runPickerLatchedGesture(picker, run, options = {}) {
 
 class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
   handleKeydown(event) {
+    if (
+      this.stage === "value" &&
+      this.relationStage === true &&
+      isClosedScopeToggleKeydown(event, this.inputEl)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!this.opening && typeof this.toggleRelationStageScope === "function") {
+        void this.toggleRelationStageScope();
+      }
+      return;
+    }
     if (
       this.stage === "blockid" &&
       this.blockIdMode === "tie-change" &&

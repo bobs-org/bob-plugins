@@ -374,6 +374,26 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       titleEl.setText(item.displayText || "type to search more");
       return;
     }
+    if (item && item.kind === "relation-scope-empty") {
+      addElementClasses(rowEl, "bob-cnp-task-value-row", "bob-cnp-dep-row", "bob-cnp-relation-scope-empty", "is-disabled");
+      rowEl.setAttribute("aria-disabled", "true");
+      const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text bob-cnp-dep-text" });
+      textEl.createDiv({ cls: "bob-cnp-row-title", text: item.displayText || "No tasks" });
+      if (item.toggleLabel) {
+        const toggle = textEl.createEl("button", {
+          cls: "bob-cnp-relation-scope-empty-toggle",
+          attr: { type: "button", "aria-label": item.toggleLabel },
+          text: item.toggleLabel,
+        });
+        toggle.addEventListener("mousedown", (event) => event.preventDefault());
+        toggle.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void this.toggleRelationStageScope();
+        });
+      }
+      return;
+    }
     const markKey = bulletPropertyTaskMarkKey(item);
     const marked =
       this.markedLines instanceof Set &&
@@ -422,6 +442,17 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       cls: `bob-cnp-status-pill bob-cnp-dep-status is-${taskStatusClass(item.status)}`,
       text: taskStatusLabel(item.status),
     });
+    if (this.relationStage && (item.closed === true || item.archived === true)) {
+      if (item.archived === true) {
+        rowEl.createDiv({ cls: "bob-cnp-pill bob-cnp-relation-close-pill is-muted", text: "Archived" });
+      } else {
+        const closeFields = taskPickerCloseFields(item.rawLine, item.status);
+        rowEl.createDiv({
+          cls: "bob-cnp-pill bob-cnp-relation-close-pill",
+          text: formatCloseBadge(item.status, item.closedOn || closeFields.closed),
+        });
+      }
+    }
 
     const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text bob-cnp-dep-text" });
     const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });

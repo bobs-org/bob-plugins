@@ -136,7 +136,9 @@ including `type` and `status`. A notice warns if cached `type` lacks `[[project]
 `Ctrl+Shift+Alt+B`, `Ctrl+Shift+L`, and `Ctrl+Shift+Alt+L` open Depends on,
 Blocks, Links, and Linked from. A Task Link targets its linked task; dependency,
 relation, and requirement lines target their owner. Palette still opens Schema
-and Record Cards; `Space` leaves those to `=`. The four stages use `⌃B` / `⌃⇧B` / `⌃L` /
+and Record Cards; `Space` leaves those to `=`. Links and Linked from start Open;
+`⌘X` on macOS or `Ctrl+X` elsewhere toggles Closed, with scope preserved
+through `~` / `=` flips and the relation-label and Add Block ID stages. The four stages use `⌃B` / `⌃⇧B` / `⌃L` /
 `⌃⇧L` to set the pair's tie. `g` opens Tags.
 
 ## Mail Close Card

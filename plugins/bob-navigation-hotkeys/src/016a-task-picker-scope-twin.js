@@ -96,7 +96,7 @@ function formatCloseBadge(status, isoDate, now = new Date()) {
 }
 
 function isClosedScopeToggleKeydown(event, inputEl) {
-  if (!event || (event.key !== "x" && event.key !== "X") || event.repeat || event.isComposing || event.shiftKey || event.altKey) {
+  if (!event || (event.key !== "x" && event.key !== "X") || event.repeat || event.isComposing || event.keyCode === 229 || event.shiftKey || event.altKey) {
     return false;
   }
   const platform = taskPickerIsMac();

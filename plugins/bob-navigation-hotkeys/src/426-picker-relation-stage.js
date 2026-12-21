@@ -1,8 +1,4 @@
-// Links… stage picker (`docs/task-relations.md` Rules 7–8 / §17) and its
-// vault pool builders. Commits through `plugin.applyRelationEdit`, so one
-// gesture writes the source LINKS line, mints the source id, and follows
-// up the LINKED FROM mirrors with one notice. Never stamps or routes inbox
-// tasks. It touches Pomodoros only through the §17 cancel-label composition.
+// Links… stage picker and its vault pool builders (`docs/task-relations.md`).
 
 class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
   isRelationStage() {
@@ -39,6 +35,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     this.blocksStage = false;
     this.relationStage = true;
     this.relationStageDirection = direction === "from" ? "from" : "to";
+    this.relationStageScope = options.keepScope === true && this.relationStageScope === "closed" ? "closed" : "open";
     try {
       if (typeof tieDisarm === "function") tieDisarm(this);
     } catch (_tieRelationDisarmError) {}
@@ -74,7 +71,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     this.vaultStage = stage;
     ensureTieVisibilityIndex(stage, this.plugin);
     const items = this.vaultStage
-      ? planRelationStageItemsFromVault(this.vaultStage, initialQuery)
+      ? planRelationStageItemsFromVault(this.vaultStage, initialQuery, this.plugin, this.relationStageScope)
       : [];
     this.resetLocalTaskMarks(items);
     this.applyOptions(this.relationStageListOptions());
@@ -96,6 +93,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       }
     }
     this.applyTaskCardChrome({ wide: Boolean(this.vaultStage) });
+    this.renderRelationStageScopeChrome();
     this.ensureRelationConsequenceStrip();
     this.refreshRelationConsequenceStrip();
     if (
@@ -129,7 +127,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const value = String(field.value || "");
     const start = typeof field.selectionStart === "number" ? field.selectionStart : null;
     const end = typeof field.selectionEnd === "number" ? field.selectionEnd : null;
-    this.showRelationStage(next, { keepQuery: true });
+    this.showRelationStage(next, { keepQuery: true, keepScope: true });
     if (this.inputEl) {
       this.inputEl.value = value;
       if (start !== null && end !== null) {
@@ -209,6 +207,8 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const items = planRelationStageItemsFromVault(
       current,
       this.getQuery ? this.getQuery() : "",
+      this.plugin,
+      this.relationStageScope || "open",
     );
     this.resetLocalTaskMarks(items);
     for (const key of marked) {
@@ -290,7 +290,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (this.getMarkedCount() > 0 && !options.withLabel) {
       return this.commitMarkedRelations();
     }
-    if (!item || item.kind === "stage-more") {
+    if (!item || item.kind === "stage-more" || item.kind === "relation-scope-empty") {
       return false;
     }
     if (item.disabled) {

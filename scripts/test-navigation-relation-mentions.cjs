@@ -377,10 +377,11 @@ test("Linked-from stage: view keeps mention rows CURRENT and already linked", ()
     linkedKeys: new Set([helpers.relationStageRowKey("B.md", "s2")]),
     previousDailyPath: "",
   });
-  assert.equal(items.length, 1);
-  assert.equal(items[0].mention, true);
-  assert.equal(items[0].stageSection, "current");
-  assert.equal(items[0].alreadyLinked, true);
+  const currentItems = items.filter((item) => item.kind === "local-task");
+  assert.equal(currentItems.length, 1);
+  assert.equal(currentItems[0].mention, true);
+  assert.equal(currentItems[0].stageSection, "current");
+  assert.equal(currentItems[0].alreadyLinked, true);
 });
 
 test("Linked-from stage: decorate prefers linkedFrom v2 over incoming", () => {
@@ -444,6 +445,7 @@ test("Linked-from stage: footer hints follow the mention row kind", () => {
     "open mention",
     "add relation",
     "flip direction",
+    "show closed",
     "dismiss",
   ]);
   assert.deepEqual(

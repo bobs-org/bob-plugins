@@ -47,6 +47,8 @@ function relationStageCandidateFromEntry(path, entry) {
   const archived = isRelationStageArchivedPath(path);
   const displayText = relationStageEventDisplayName(path, entry.rawLine, entry.text);
   const isEvent = displayText !== entry.text;
+  const closeFields = taskPickerCloseFields(entry.rawLine, entry.status);
+  const closed = entry.open !== true || archived;
   return Object.freeze({
     path,
     route,
@@ -61,8 +63,10 @@ function relationStageCandidateFromEntry(path, entry) {
     idField: entry.idField,
     existingIdField: entry.idField,
     section: entry.section,
-    open: entry.open === true,
-    closed: entry.open !== true,
+    open: !closed,
+    closed,
+    closedOn: closeFields.closed,
+    closedAt: closeFields.closed_at,
     archived,
     blocked: entry.blocked === true,
     hidden: entry.hidden === true,
@@ -161,7 +165,10 @@ function mergeRelationStageCacheCandidates(cacheTasks, notes, options = {}) {
     out.push(
       Object.freeze({
         ...record,
-        closed: record.open !== true,
+        open: record.open === true && !isRelationStageArchivedPath(record.path),
+        closed: record.open !== true || isRelationStageArchivedPath(record.path),
+        closedOn: taskPickerCloseFields(record.rawLine, record.status).closed,
+        closedAt: taskPickerCloseFields(record.rawLine, record.status).closed_at,
         archived: isRelationStageArchivedPath(record.path),
       }),
     );
@@ -563,10 +570,8 @@ function collectRelationStageIncomingFromSnapshots(snapshots, index, target, pre
   return Object.freeze(rows);
 }
 
-// The Links stage list: CURRENT (outgoing, authored order), then one
-// RESULTS list ranked by score, where closed and archived rows sink only on
-// exact-score ties; an empty filter (every score ties) heads the trailing
-// closed rows with CLOSED. `prerequisiteIds` marks rows that are also
+// The Links stage list: invariant CURRENT (outgoing, authored order), then
+// scoped RESULTS ranked by score. `prerequisiteIds` marks rows that are also
 // prerequisites; `todayMap` marks rows linked under today's open Pomodoros
 // (🍅, display only).
 function planRelationStageView(args = {}) {
@@ -582,6 +587,7 @@ function planRelationStageView(args = {}) {
     args.prerequisiteIds instanceof Set ? args.prerequisiteIds : new Set();
   const todayMap = args.todayMap instanceof Map ? args.todayMap : new Map();
   const previousDailyPath = normalizeVaultRelativePath(args.previousDailyPath || "");
+  const scope = args.scope === "closed" ? "closed" : "open";
   const maxRows = Math.max(
     1,
     Math.floor(numericOrDefault(args.maxRows, DEPENDENCY_STAGE_MAX_ROWS)),
@@ -633,25 +639,36 @@ function planRelationStageView(args = {}) {
   // Next rules; the closed rule never admits them, so past meetings never
   // flood CLOSED (LG28).
   const emptyQuery = !query.trim();
+  const scoped = relationStageScopeCandidates(
+    fresh.map((entry) => entry.candidate),
+    scope,
+    "to",
+    previousDailyPath,
+  );
+  const otherScoped = relationStageScopeCandidates(
+    fresh.map((entry) => entry.candidate),
+    scope === "closed" ? "open" : "closed",
+    "to",
+    previousDailyPath,
+  );
   const searchable = emptyQuery
-    ? fresh.filter((entry) => relationStageDailyVisibleInEmptyFilter(entry.candidate, sourcePath))
-    : fresh;
-  // Score leads; the canonical comparator breaks exact-score ties, sinking
-  // archived, then closed, rows and keeping Blocked as Ready's peer (LG17).
-  // Equal-score Event Tasks list newest day first (LG28).
+    ? scoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    : scoped;
+  const otherSearchable = emptyQuery
+    ? otherScoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    : otherScoped;
+  // Query score leads. Closed ties use the shared task-picker comparator;
+  // Open ties keep the existing lane and LG28 Event Task order.
   const ordered = orderDependencyStageMatches(
-    searchable.map((entry) => entry.candidate),
+    searchable,
     query,
-    (left, right) => compareRelationStageCanonical(left, right, sourcePath),
+    scope === "closed"
+      ? relationStageClosedCompare
+      : (left, right) => compareRelationStageCanonical(left, right, sourcePath),
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
-  const statusClasses = picked.map((candidate) =>
-    candidate.closed === true || candidate.archived === true
-      ? "closed"
-      : "results",
-  );
-  const headers = dependencyStageHeaderSections(statusClasses, emptyQuery);
+  const headers = picked.map((_candidate, index) => index === 0 ? "results" : null);
   const shape = (candidate, section, header) => {
     const key =
       candidate.path && candidate.blockId
@@ -709,6 +726,8 @@ function planRelationStageView(args = {}) {
       label: null,
       archived: candidate.archived === true,
       closed: candidate.closed === true,
+      closedOn: candidate.closedOn || null,
+      closedAt: candidate.closedAt || null,
       prerequisite,
       todayLink,
       dailyNote: candidate.dailyNote === true,
@@ -718,14 +737,14 @@ function planRelationStageView(args = {}) {
   };
   const out = [...markedCurrent];
   picked.forEach((candidate, index) =>
-    out.push(shape(candidate, statusClasses[index], headers[index])),
+    out.push(shape(candidate, "results", headers[index])),
   );
   const hiddenCount = Math.max(0, ordered.length - picked.length);
   if (hiddenCount > 0) {
     out.push(
       Object.freeze({
         kind: "stage-more",
-        stageSection: statusClasses[statusClasses.length - 1] || "results",
+        stageSection: "results",
         firstInSection: false,
         headerSection: null,
         path: null,
@@ -742,6 +761,23 @@ function planRelationStageView(args = {}) {
       }),
     );
   }
+  if (ordered.length === 0) {
+    const empty = relationStageEmptyCopy(
+      query,
+      scope,
+      relationStageScopeMatchCount(otherSearchable, query),
+    );
+    out.push(Object.freeze({
+      kind: "relation-scope-empty",
+      stageSection: "results",
+      firstInSection: true,
+      headerSection: "results",
+      displayText: empty.displayText,
+      toggleLabel: empty.toggleLabel,
+      searchText: "",
+      disabled: true,
+    }));
+  }
   return Object.freeze(out);
 }
 
@@ -753,6 +789,7 @@ function planLinkedFromStageView(args = {}) {
   const pool = Array.isArray(args.candidates) ? args.candidates : [];
   const linkedKeys = args.linkedKeys instanceof Set ? args.linkedKeys : new Set();
   const query = String(args.query || "");
+  const scope = args.scope === "closed" ? "closed" : "open";
   const previousDailyPath = normalizeVaultRelativePath(args.previousDailyPath || "");
   const maxRows = Math.max(1, Math.floor(numericOrDefault(args.maxRows, DEPENDENCY_STAGE_MAX_ROWS)));
   const out = current.map((row, index) => Object.freeze({
@@ -779,15 +816,14 @@ function planLinkedFromStageView(args = {}) {
     if (key) seen.add(key);
     fresh.push(candidate);
   }
-  // One RESULTS list: score leads and the canonical comparator breaks
-  // exact-score ties; the empty query keeps its open-first order.
-  const ordered = query.trim()
-    ? orderDependencyStageMatches(fresh, query, (left, right) =>
-        compareRelationStageCanonical(left, right, ownerPath))
-    : fresh.slice().sort((left, right) => {
-        const openOrder = Number(right.open === true) - Number(left.open === true);
-        return openOrder || compareRelationStageCanonical(left, right, ownerPath);
-      });
+  const scoped = relationStageScopeCandidates(fresh, scope, "from", previousDailyPath);
+  const otherScoped = relationStageScopeCandidates(fresh, scope === "closed" ? "open" : "closed", "from", previousDailyPath);
+  // Score leads; Closed uses the shared newest-first close comparator.
+  const ordered = orderDependencyStageMatches(
+    scoped,
+    query,
+    scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath),
+  );
   const room = Math.max(0, maxRows - out.length);
   const picked = ordered.slice(0, room);
   picked.forEach((candidate, index) => {
@@ -818,6 +854,8 @@ function planLinkedFromStageView(args = {}) {
       label: null,
       archived: false,
       closed: candidate.closed === true,
+      closedOn: candidate.closedOn || null,
+      closedAt: candidate.closedAt || null,
       prerequisite: false,
       todayLink: null,
     }));
@@ -837,6 +875,19 @@ function planLinkedFromStageView(args = {}) {
       hiddenCount,
       disabled: true,
       disabledReason: `type to search ${hiddenCount} more`,
+    }));
+  }
+  if (ordered.length === 0 && out.length === 0) {
+    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query));
+    out.push(Object.freeze({
+      kind: "relation-scope-empty",
+      stageSection: "results",
+      firstInSection: true,
+      headerSection: "results",
+      displayText: empty.displayText,
+      toggleLabel: empty.toggleLabel,
+      searchText: "",
+      disabled: true,
     }));
   }
   return Object.freeze(out);
@@ -865,7 +916,7 @@ function compareRelationStageCanonical(first, second, ownerPath) {
   });
 }
 
-function planRelationStageItemsFromVault(stage, query, plugin = null) {
+function planRelationStageItemsFromVault(stage, query, plugin = null, scope = "open") {
   if (!stage) {
     return Object.freeze([]);
   }
@@ -875,6 +926,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null) {
       current: stage.current,
       candidates: stage.candidates,
       query: query || "",
+      scope,
       linkedKeys: stage.linkedKeys,
       previousDailyPath: stage.previousDailyPath,
     });
@@ -885,6 +937,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null) {
     current: stage.current,
     candidates: stage.candidates,
     query: query || "",
+    scope,
     linkedKeys: stage.linkedKeys,
     prerequisiteIds: stage.prerequisiteIds,
     todayMap: stage.todayMap,

@@ -111,6 +111,7 @@ function makeRenderPicker(vaultStage, query, flags = {}) {
   };
   picker.blocksStage = flags.blocksStage === true;
   picker.relationStage = flags.relationStage === true;
+  picker.relationStageScope = flags.scope === "closed" ? "closed" : "open";
   picker.vaultStage = vaultStage;
   picker.inputEl = { value: query };
   picker.markedLines = new Set();
@@ -155,59 +156,128 @@ test("blocked rows are not hidden behind the cap", () => {
   assert.equal(found[0].stageSection, "results");
 });
 
-test("render matches the relation planner in both directions", () => {
+test("Open and Closed scopes match the relation planner in both directions", () => {
   const notes = {
     "Current.md": "- [ ] #task Owner task ^owner",
     "Other.md": "- [?] #task widget maker ^blk\n- [ ] #task widget helper ^rdy\n- [x] #task widget done ^done",
   };
   for (const direction of ["to", "from"]) {
     const stage = buildRelationVaultStage(notes, "Current.md", [0], direction);
-    for (const query of ["", "widget"]) {
-      const picker = makeRenderPicker(stage, query, { relationStage: true });
-      const rendered = picker.getFilteredItems();
-      const planned = helpers.planRelationStageItemsFromVault(stage, query);
-      assert.deepEqual(rendered, planned, `direction=${direction} query=${JSON.stringify(query)}`);
-    }
-    const picker = makeRenderPicker(stage, "", { relationStage: true });
-    const rendered = picker.getFilteredItems();
-    if (direction === "to") {
-      const closed = rendered.filter((row) => row && row.stageSection === "closed");
-      const results = resultsRows(rendered);
-      assert.ok(results.every((row) => row.closed !== true && row.archived !== true));
-      assert.ok(closed.every((row) => row.closed === true || row.archived === true));
-      // An empty filter ties every score, so the trailing closed rows keep
-      // their CLOSED header.
-      assert.ok(closed.length > 0, "the empty filter lists closed rows");
-      assert.equal(closed[0].headerSection, "closed");
-      assert.equal(closed[0].firstInSection, true);
-    } else {
-      assert.ok(rendered.every((row) => row.archived !== true));
-      assert.ok(rendered.every((row) => !row || row.stageSection !== "closed"));
+    for (const scope of ["open", "closed"]) {
+      for (const query of ["", "widget"]) {
+        const picker = makeRenderPicker(stage, query, { relationStage: true, scope });
+        const rendered = picker.getFilteredItems();
+        const planned = helpers.planRelationStageItemsFromVault(stage, query, null, scope);
+        assert.deepEqual(rendered, planned, `direction=${direction} scope=${scope} query=${JSON.stringify(query)}`);
+        const results = resultsRows(rendered).filter((row) => row.kind === "local-task");
+        assert.ok(results.every((row) => (row.closed === true || row.archived === true) === (scope === "closed")));
+        if (direction === "from") assert.ok(results.every((row) => row.archived !== true));
+      }
     }
   }
 });
 
-test("a closed task that matches best leads Links RESULTS without a CLOSED header", () => {
+test("Closed scope contains only closed matches and uses newest-first close ordering", () => {
   const notes = {
     "Current.md": "- [ ] #task Owner task ^owner",
     "Other.md": [
+      "- [x] #task Widget launch [completion:: 2026-12-20] [closed_at:: 2026-12-20T09:00] ^early",
+      "- [x] #task Widget late [completion:: 2026-12-20] [closed_at:: 2026-12-20T13:00] ^late",
+      "- [-] #task Widget cancelled [cancelled:: 2026-12-20] [closed_at:: 2026-12-20T11:00] ^cancel",
       "- [ ] #task Polish the widget ^polish",
-      "- [x] #task Widget launch ^widget-launch",
-      "- [ ] #task Gadget wiring ^gadget",
     ].join("\n"),
   };
   const stage = buildRelationVaultStage(notes, "Current.md", [0], "to");
-  const picker = makeRenderPicker(stage, "widget", { relationStage: true });
+  const picker = makeRenderPicker(stage, "widget", { relationStage: true, scope: "closed" });
   const rendered = picker.getFilteredItems();
-  assert.deepEqual(rendered, helpers.planRelationStageItemsFromVault(stage, "widget"));
-  assert.deepEqual(
-    rendered.map((row) => [row.blockId, row.stageSection, row.headerSection]),
-    [
-      ["widget-launch", "closed", "results"],
-      ["polish", "results", null],
-    ],
+  assert.deepEqual(rendered, helpers.planRelationStageItemsFromVault(stage, "widget", null, "closed"));
+  assert.deepEqual(resultsRows(rendered).map((row) => row.blockId), ["late", "cancel", "early"]);
+  const openPicker = makeRenderPicker(stage, "widget", { relationStage: true, scope: "open" });
+  assert.deepEqual(resultsRows(openPicker.getFilteredItems()).map((row) => row.blockId), ["polish"]);
+});
+
+test("Linked from Closed offers editable closed living-note sources only", () => {
+  const stage = buildRelationVaultStage({
+    "Current.md": "- [ ] #task Owner task ^owner",
+    "Open.md": "- [ ] #task Open source ^open",
+    "Closed.md": "- [x] #task Closed source [completion:: 2026-12-20] ^closed",
+    "done/Archive.md": "- [x] #task Archived source [completion:: 2026-12-19] ^archive",
+    "2026/20261220.md": "# Events\n- [x] #task Daily source [completion:: 2026-12-20] ^daily",
+  }, "Current.md", [0], "from");
+  const closed = helpers.planRelationStageItemsFromVault(stage, "", null, "closed");
+  assert.deepEqual(resultsRows(closed).map((row) => row.blockId), ["closed"]);
+  const open = helpers.planRelationStageItemsFromVault(stage, "", null, "open");
+  assert.deepEqual(resultsRows(open).map((row) => row.blockId), ["open"]);
+});
+
+test("zero-match scope copy names the matching rows in the other scope", () => {
+  const stage = buildRelationVaultStage({
+    "Current.md": "- [ ] #task Owner task ^owner",
+    "Other.md": "- [x] #task Needle task [completion:: 2026-12-20] ^needle",
+  }, "Current.md", [0], "to");
+  const closedMatch = helpers.planRelationStageItemsFromVault(stage, "needle", null, "open")
+    .find((row) => row.kind === "relation-scope-empty");
+  assert.equal(closedMatch.displayText, "No open tasks match “needle”");
+  assert.equal(closedMatch.toggleLabel, "Ctrl+X shows 1 closed");
+  const noMatch = helpers.planRelationStageItemsFromVault(stage, "absent", null, "open")
+    .find((row) => row.kind === "relation-scope-empty");
+  assert.equal(noMatch.displayText, "No tasks match “absent”");
+  assert.equal(noMatch.toggleLabel, "");
+});
+
+test("marked subtitle keeps the marked count in either scope", () => {
+  assert.equal(
+    helpers.relationStageSubtitle({ current: [], candidates: [], direction: "to" }, { marked: 2, add: 1, remove: 1 }, { scope: "closed" }),
+    "2 marked · 1 to link · 1 to unlink · ↵ to apply",
   );
-  assert.ok(!rendered.some((row) => row.headerSection === "closed"));
+});
+
+test("scope toggles preserve query, caret, and marks, then select a non-CURRENT candidate", () => {
+  const stage = buildRelationVaultStage({
+    "Current.md": "- [ ] #task Owner task ^owner\n  - 🪢 **LINKS:** [[Other#^current]]",
+    "Other.md": "- [x] #task Current closed [completion:: 2026-12-20] ^current\n- [ ] #task Live match ^live\n- [x] #task Closed match [completion:: 2026-12-19] ^closed",
+  }, "Current.md", [0], "to");
+  const picker = makeRenderPicker(stage, "match", { relationStage: true });
+  const openRow = picker.getFilteredItems().find((row) => row.blockId === "live");
+  assert.ok(openRow);
+  picker.markedLines.add(openRow.markKey);
+  picker.taskItemsByLine.set(openRow.markKey, openRow);
+  picker.inputEl.selectionStart = 2;
+  picker.inputEl.selectionEnd = 2;
+  picker.inputEl.setSelectionRange = (start, end) => {
+    picker.inputEl.selectionStart = start;
+    picker.inputEl.selectionEnd = end;
+  };
+  picker.inputEl.focus = () => {};
+  assert.equal(picker.toggleRelationStageScope(), true);
+  assert.equal(picker.relationStageScope, "closed");
+  assert.equal(picker.inputEl.value, "match");
+  assert.deepEqual([picker.inputEl.selectionStart, picker.inputEl.selectionEnd], [2, 2]);
+  assert.equal(picker.getMarkedCount(), 1);
+  assert.equal(picker.visibleItems[0].blockId, "current");
+  assert.equal(picker.visibleItems[0].stageSection, "current");
+  assert.equal(picker.visibleItems[picker.selectedIndex].blockId, "closed");
+  assert.notEqual(picker.visibleItems[picker.selectedIndex].stageSection, "current");
+});
+
+test("LG28 keeps external daily Event Tasks out of both empty-filter scopes", () => {
+  const source = { path: "Current.md", line: 0, blockId: "owner" };
+  const candidates = [
+    { path: "Current.md", route: "Current", note: "Current", line: 1, rawLine: "- [x] #task Same day ^same", status: "x", displayText: "Same day", text: "Same day", blockId: "same", open: false, closed: true, archived: false, hidden: false, dailyNote: true },
+    { path: "2026/20261220.md", route: "2026/20261220", note: "20261220", line: 1, rawLine: "- [x] #task External event ^event", status: "x", displayText: "External event", text: "External event", blockId: "event", open: false, closed: true, archived: false, hidden: false, dailyNote: true },
+    { path: "2026/20261220.md", route: "2026/20261220", note: "20261220", line: 2, rawLine: "- [ ] #task Running event ^running", status: "/", displayText: "Running event", text: "Running event", blockId: "running", open: true, closed: false, archived: false, hidden: false, dailyNote: true },
+  ];
+  for (const scope of ["open", "closed"]) {
+    const items = helpers.planRelationStageView({ sources: [source], current: [], candidates, linkedKeys: new Set(), scope });
+    assert.ok(!items.some((row) => row.blockId === "event"));
+    if (scope === "closed") {
+      assert.ok(items.some((row) => row.blockId === "same"));
+      assert.ok(!items.some((row) => row.blockId === "running"));
+    } else {
+      assert.ok(items.some((row) => row.blockId === "running"));
+      assert.ok(!items.some((row) => row.blockId === "same"));
+    }
+  }
 });
 
 test("other stages still use their own planners", () => {

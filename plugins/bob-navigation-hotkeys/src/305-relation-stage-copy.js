@@ -1,17 +1,58 @@
 // Links… stage copy: subtitle, consequence strip, and the live relation
 // sentence (`docs/task-relations.md` Rules 7–8).
 
+function relationStageClosedCompare(left, right) {
+  const fields = (row) => ({
+    path: row && row.path,
+    hidden: row && row.hidden,
+    line: row && row.line,
+    closed: row && row.closedOn,
+    closed_at: row && row.closedAt,
+  });
+  return compareClosedTasksNewestFirst(fields(left), fields(right));
+}
+
+function relationStageScopeCandidates(candidates, scope, direction, previousDailyPath = "") {
+  const closedScope = scope === "closed";
+  const previous = normalizeVaultRelativePath(previousDailyPath || "");
+  return (Array.isArray(candidates) ? candidates : []).filter((candidate) => {
+    const closed = candidate.closed === true || candidate.archived === true || candidate.open === false;
+    if (closed !== closedScope) return false;
+    if (direction === "from") {
+      const path = normalizeVaultRelativePath(candidate.path || "");
+      if (candidate.archived === true || candidate.dailyNote === true || isRelationStageDailyNotePath(path)) return false;
+      if (!path || path === previous) return false;
+    }
+    return true;
+  });
+}
+
+function relationStageScopeMatchCount(candidates, query) {
+  return orderDependencyStageMatches(candidates, query, () => 0).length;
+}
+
+function relationStageEmptyCopy(query, scope, otherCount) {
+  const trimmed = String(query || "").trim();
+  const shown = trimmed ? ` match “${trimmed}”` : "";
+  const currentScope = scope === "closed" ? "closed" : "open";
+  const otherScope = currentScope === "closed" ? "open" : "closed";
+  const prefix = `No ${currentScope} tasks${shown}`;
+  const count = Math.max(0, Math.floor(numericOrDefault(otherCount, 0)));
+  if (count === 0) {
+    return { displayText: trimmed ? `No tasks match “${trimmed}”` : "No tasks", toggleLabel: "" };
+  }
+  const key = closedScopeToggleHint(currentScope === "closed").split(" ")[0];
+  return { displayText: prefix, toggleLabel: `${key} shows ${count.toLocaleString("en-US")} ${otherScope}` };
+}
+
 function relationStageSubtitle(stage, markedDiff, options = {}) {
   const currentCount = Array.isArray(stage && stage.current)
     ? stage.current.length
     : 0;
-  const pool = Math.max(
-    0,
-    Math.floor(numericOrDefault(stage && stage.poolSize, 0)),
-  );
   const marked = markedDiff && typeof markedDiff === "object" ? markedDiff : null;
   if (marked && (marked.add > 0 || marked.remove > 0 || marked.needId > 0)) {
     const parts = [];
+    if (marked.marked > 0) parts.push(`${marked.marked} marked`);
     if (marked.add > 0) {
       parts.push(`${marked.add} to link`);
     }
@@ -21,18 +62,32 @@ function relationStageSubtitle(stage, markedDiff, options = {}) {
     parts.push("↵ to apply");
     return parts.join(" · ");
   }
+  const scope = options.scope === "closed" ? "closed" : "open";
+  const candidates = Array.isArray(stage && stage.candidates) ? stage.candidates : [];
+  const previousDailyPath = normalizeVaultRelativePath(stage && stage.previousDailyPath || "");
+  const pool = candidates.filter((candidate) => {
+    if (!candidate) return false;
+    const closed = candidate.closed === true || candidate.archived === true || candidate.open === false;
+    if (closed !== (scope === "closed")) return false;
+    if (stage && stage.direction === "from") {
+      const path = normalizeVaultRelativePath(candidate.path || "");
+      if (candidate.archived === true || candidate.dailyNote === true || isRelationStageDailyNotePath(path)) return false;
+      if (!path || path === previousDailyPath) return false;
+    }
+    return true;
+  }).length;
   const head = stage && stage.direction === "from"
     ? currentCount === 0
-      ? `Nothing links here yet · searching ${pool} tasks`
-      : `Linked from ${currentCount} · searching ${pool} tasks`
+      ? `Nothing links here yet · searching ${pool.toLocaleString("en-US")} ${scope} tasks`
+      : `Linked from ${currentCount} · searching ${pool.toLocaleString("en-US")} ${scope} tasks`
     : currentCount === 0
-      ? `Links to nothing yet · searching ${pool} tasks`
-      : `Links to ${currentCount} · searching ${pool} tasks`;
+      ? `Links to nothing yet · searching ${pool.toLocaleString("en-US")} ${scope} tasks`
+      : `Links to ${currentCount} · searching ${pool.toLocaleString("en-US")} ${scope} tasks`;
   const tied = tieVisibilityCountPhrase(
     stage && stage.tiedByDependencyCount,
     "dependency",
   );
-  return `${head}${tied ? ` · ${tied}` : ""} · ⇥ to mark several`;
+  return `${head}${scope === "closed" ? " · newest first" : ""}${tied ? ` · ${tied}` : ""} · ⇥ to mark several`;
 }
 
 function relationStageConsequenceStrip(item, context = {}) {

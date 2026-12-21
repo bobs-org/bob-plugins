@@ -112,27 +112,40 @@ after focusing its note; read-only linked tasks are refused before focus.
 stage and reports that it opened the first of N linked tasks. The Task Card's
 Links to and Linked from rows on a Task Link use the same focus-and-open path.
 
+Both relation stages start Open. `⌘X` on macOS or `Ctrl+X` elsewhere toggles
+Closed while the list has focus; a highlighted filter selection keeps native
+Cut. Closed shows an amber `✓ Closed` pill and a newest-first subtitle.
+The footer hint toggles both ways. Scope survives `~` / `=` direction flips,
+the relation-label stage, Add Block ID, and background refreshes. CURRENT is
+unchanged in both scopes. A toggle keeps Tab marks, disarms an armed `⇄`
+confirm, and selects the first candidate instead of CURRENT.
+
 The Links stage title reads `🪢 Links · <task>` with the subtitle
-`Links to K · searching P tasks · ⇥ to mark several`; it no longer says
+`Links to K · searching P open tasks · ⇥ to mark several`; it no longer says
 `does not block`, because a Blocks-stage gesture can create that dependency.
 CURRENT holds the outgoing links with label pills in authored order. RESULTS
-ranks every match (open, Blocked `[?]`, closed, and `done/` archives) by match
-score, so a better match always ranks higher whatever its status; exact-score
-ties put In Progress and Next first, then Ready and Blocked together, then
-closed tasks, then archives. RESULTS also covers Event Tasks from daily notes:
+follows the active scope and ranks matches by score. Open contains only open
+tasks outside `done/`; Closed contains non-open tasks and `done/` archives,
+ordered by score, `#hide` last, dated rows first, close date and same-day
+`closed_at` newest first, note path, then line. Closed rows show Done or
+Cancelled date badges, and `done/` rows show a quiet Archived badge. RESULTS
+also covers Event Tasks from daily notes:
 each one is named `HHMM-HHMM Title`, equal-score meetings list newest day
-first, and typing `events` narrows the list to meetings. An empty filter ties
-every score, so its closed tasks and archives trail under a CLOSED header;
-closed Event Tasks outside the owner's note are not listed. `↵` links (or
+first, and typing `events` narrows the list to meetings. An empty Closed
+filter uses the same close order; closed Event Tasks outside the owner's note
+are not listed. When an active scope has no match, a nonselectable message
+offers the matching count in the other scope, for example
+`No open tasks match “q” · ⌘X shows 2 closed`. If neither scope matches, it
+says `No tasks match “q”`. The stages never merge history on a miss. `↵` links (or
 unlinks on CURRENT), `⌃↵` opens the relation field (or relabels on CURRENT),
 `⇥` marks several, and id-less targets run the block-ID prompt once on apply.
 An Event Task in the previous daily note links with no mirror, plus the suffix
 `· previous daily note: 🪢 LINKED FROM follows after rollover`; an id-less row
 there is disabled. Shift+Enter in those stages does nothing.
 Typing `~` anywhere in the Links /
-Linked-from filter flips the stage in place, keeping the filter text and
-caret while clearing Tab marks; counted sessions refuse the flip to Linked
-from with `Linked from needs a single task`. The relation field offers suggestions from
+Linked-from filter flips the stage in place, keeping the filter text, caret,
+and scope; counted sessions refuse the flip to Linked from with `Linked from
+needs a single task`. The relation field offers suggestions from
 the live index with a live `S — ‹label› → T` sentence; an empty field
 commits a plain link. Same-note writes share one undo entry; cross-note
 mirrors follow best-effort with a `· 🪢 LINKED FROM not updated` suffix when

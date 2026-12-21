@@ -1106,9 +1106,10 @@ test("Linked-from scans source LINKS, reverses built-in phrases, and ignores sto
     candidates: incoming,
     linkedKeys: new Set([helpers.relationStageRowKey("Tasks.md", "source")]),
   });
-  assert.equal(view.length, 1);
-  assert.equal(view[0].stageSection, "current");
-  assert.equal(view[0].alreadyLinked, true);
+  const currentRows = view.filter((item) => item.kind === "local-task");
+  assert.equal(currentRows.length, 1);
+  assert.equal(currentRows[0].stageSection, "current");
+  assert.equal(currentRows[0].alreadyLinked, true);
 });
 
 test("LG7: reverse-stage Enter writes the source's LINKS and target mirror", async () => {
@@ -1220,7 +1221,7 @@ test("pool keeps closed tasks and done/ archives, drops dailies and templates", 
   assert.equal(helpers.isRelationStageExcludedPath("2026/20261020.md"), true);
 });
 
-test("stage lists CURRENT in authored order, then RESULTS, then CLOSED", () => {
+test("stage keeps CURRENT and scopes RESULTS to Open or Closed", () => {
   const notes = {
     "Tasks.md": [
       "- [ ] #task Owner ^owner",
@@ -1240,7 +1241,7 @@ test("stage lists CURRENT in authored order, then RESULTS, then CLOSED", () => {
   const sections = items
     .filter((item) => item.kind === "local-task")
     .map((item) => item.stageSection);
-  assert.deepEqual(sections, ["current", "current", "closed", "closed"]);
+  assert.deepEqual(sections, ["current", "current"]);
   assert.deepEqual(
     items
       .filter((item) => item.stageSection === "current")
@@ -1257,14 +1258,16 @@ test("stage lists CURRENT in authored order, then RESULTS, then CLOSED", () => {
   assert.equal(gamma.stageSection, "results");
   assert.equal(gamma.alreadyLinked, false);
   assert.equal(gamma.needsBlockIdPrompt, false);
-  const closedIds = items
-    .filter((item) => item.stageSection === "closed")
+  const closedItems = helpers.planRelationStageItemsFromVault(stage, "", null, "closed");
+  const closedIds = closedItems
+    .filter((item) => item.kind === "local-task" && item.stageSection === "results")
     .map((item) => item.blockId);
   assert.deepEqual(closedIds, ["shut", "ancient"]);
   assert.equal(
-    items.find((item) => item.blockId === "ancient").archived,
+    closedItems.find((item) => item.blockId === "ancient").archived,
     true,
   );
+  assert.ok(closedItems.filter((item) => item.stageSection === "results").every((item) => item.closed));
   // The owner itself never appears, and linked rows leave the pool.
   assert.ok(!items.some((item) => item.blockId === "owner"));
   assert.ok(!items.some((item) => item.blockId === "beta" && item.stageSection !== "current"));
@@ -1343,14 +1346,15 @@ test("prerequisite targets badge; id-less rows prompt", () => {
 });
 
 test("subtitle, consequence strip, live sentence, and label refusal copy", () => {
-  const stage = { current: [{}, {}], poolSize: 9 };
+  const candidates = Array.from({ length: 9 }, (_, index) => ({ blockId: `open-${index}`, open: true }));
+  const stage = { current: [{}, {}], candidates };
   assert.equal(
     helpers.relationStageSubtitle(stage, null, {}),
-    "Links to 2 · searching 9 tasks · ⇥ to mark several",
+    "Links to 2 · searching 9 open tasks · ⇥ to mark several",
   );
   assert.equal(
-    helpers.relationStageSubtitle({ current: [], poolSize: 9 }, null, {}),
-    "Links to nothing yet · searching 9 tasks · ⇥ to mark several",
+    helpers.relationStageSubtitle({ current: [], candidates }, null, {}),
+    "Links to nothing yet · searching 9 open tasks · ⇥ to mark several",
   );
   assert.equal(
     helpers.relationStageSubtitle(stage, { add: 2, remove: 1, needId: 0 }, {}),
@@ -1512,6 +1516,7 @@ test("tie pills, conversion badges, and the dependency band follow both directio
   const stage = {
     relationStage: true,
     sources: [{ path: "Owner.md", line: 0, blockId: "owner" }],
+    candidates: Array.from({ length: 9 }, (_, index) => ({ blockId: `open-${index}`, open: true })),
     files: new Map(Object.entries(notes)),
     index,
     edges,
@@ -1568,8 +1573,8 @@ test("tie pills, conversion badges, and the dependency band follow both directio
     "Stops waiting on it · Ready again · ⌃L keeps a plain link",
   );
   assert.equal(
-    helpers.relationStageSubtitle({ current: [{}, {}], poolSize: 9, tiedByDependencyCount: 1 }, null, {}),
-    "Links to 2 · searching 9 tasks · 1 tied by a dependency · ⇥ to mark several",
+    helpers.relationStageSubtitle({ current: [{}, {}], candidates: stage.candidates, tiedByDependencyCount: 1 }, null, {}),
+    "Links to 2 · searching 9 open tasks · 1 tied by a dependency · ⇥ to mark several",
   );
   const noIdNotes = {
     "Owner.md": "- [ ] #task Owner [id:: owner]\n  - ⛓️ **DEPENDS ON:** [[Other#^prerequisite]]",
@@ -3168,7 +3173,7 @@ test("LG25 ranking puts meetings first and newest day first", () => {
   assert.equal(once[2].noteDay, "2026-11-23");
 });
 
-test("LG28 empty filter lists today but hides other-day closed meetings", () => {
+test("LG28 open scope lists today and Closed includes other-day closed meetings", () => {
   const notes = {
     "Tasks.md": "- [ ] #task Owner ^owner",
     "2026/20261123.md": "## Events\n- [*] #task **1500-1530** Today meeting ^today-meet",
@@ -3184,7 +3189,9 @@ test("LG28 empty filter lists today but hides other-day closed meetings", () => 
     [1],
   );
   const ownerItems = helpers.planRelationStageItemsFromVault(ownerStage, "");
-  assert.ok(ownerItems.some((item) => item.blockId === "yesterday-call"));
+  assert.ok(!ownerItems.some((item) => item.blockId === "yesterday-call"));
+  const closedOwnerItems = helpers.planRelationStageItemsFromVault(ownerStage, "", null, "closed");
+  assert.ok(closedOwnerItems.some((item) => item.blockId === "yesterday-call"));
 });
 
 test("LG29 linked-from never offers daily rows and flipping drops them", () => {

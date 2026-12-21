@@ -1332,6 +1332,30 @@
   text-transform: none;
 }
 
+.bob-cnp-relation-scope-pill {
+  align-self: flex-start;
+  color: var(--color-orange);
+  border-color: color-mix(in srgb, var(--color-orange) 38%, transparent);
+  background-color: color-mix(in srgb, var(--color-orange) 14%, transparent);
+  cursor: pointer;
+}
+
+.bob-cnp-relation-close-pill {
+  color: var(--color-orange);
+  border-color: color-mix(in srgb, var(--color-orange) 38%, transparent);
+  background-color: color-mix(in srgb, var(--color-orange) 14%, transparent);
+}
+
+.bob-cnp-relation-scope-empty-toggle {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  color: var(--color-orange);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
 .bob-cnp-row-enter {
   display: flex;
   align-items: center;
@@ -1439,6 +1463,10 @@
   border-top: 1px solid var(--background-modifier-border);
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
+}
+
+.bob-cnp-hint.is-clickable {
+  cursor: pointer;
 }
 
 .bob-cnp-hint {

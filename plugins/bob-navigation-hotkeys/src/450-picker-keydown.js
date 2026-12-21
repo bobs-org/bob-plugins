@@ -33,6 +33,18 @@ function runPickerLatchedGesture(picker, run, options = {}) {
 class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
   handleKeydown(event) {
     if (
+      this.stage === "value" &&
+      this.relationStage === true &&
+      isClosedScopeToggleKeydown(event, this.inputEl)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!this.opening && typeof this.toggleRelationStageScope === "function") {
+        void this.toggleRelationStageScope();
+      }
+      return;
+    }
+    if (
       this.stage === "blockid" &&
       this.blockIdMode === "tie-change" &&
       event &&

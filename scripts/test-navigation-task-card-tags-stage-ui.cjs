@@ -91,7 +91,6 @@ function tagsCatalogReport(overrides = {}) {
     source: "builtin",
     tags: [
       { name: "agent", tag: "#agent", group: "agent", accelerator: "a", description: "Ask Bob", hue: "violet", listed: true, reserved: true },
-      { name: "agent_plan", tag: "#agent_plan", group: "agent", accelerator: "p", description: "Plan it", hue: "violet", listed: true, reserved: true },
       { name: "off", tag: "#off", group: "clock", accelerator: "of", description: "Off the clock", hue: null, listed: true, reserved: true },
       { name: "on", tag: "#on", group: "clock", accelerator: "on", description: "On the clock", hue: "green", listed: true, reserved: true },
       { name: "hide", tag: "#hide", group: null, accelerator: "h", description: "Hide it", hue: null, listed: true, reserved: false },
@@ -239,7 +238,7 @@ test("g opens the Tags stage with nothing highlighted and listbox ARIA", () => {
   assert.equal(modal.selectedIndex, -1);
   assert.deepEqual(
     stageRows(modal).map((item) => item.tagName),
-    ["agent", "agent_plan", "off", "on", "hide", "focus"],
+    ["agent", "off", "on", "hide", "focus"],
   );
   assert.equal(modal.resultsEl.attributes["aria-multiselectable"], "true");
   assert.equal(modal.resultsEl.attributes.role, "listbox");
@@ -362,13 +361,13 @@ test("Enter with nothing staged toggles the highlighted row, then applies", asyn
   stageKey(modal, "ArrowDown");
   stageKey(modal, "ArrowDown");
   flushDeferred();
-  assert.equal(rowByName(modal, "agent_plan").tag, "#agent_plan");
+  assert.equal(rowByName(modal, "off").tag, "#off");
   stageKey(modal, "Enter");
   await nextTurn();
   await nextTurn();
   flushDeferred();
-  assert.match(opened.editor.getValue(), /#agent_plan/);
-  assert.match(notices.join("\n"), /🏷 #agent_plan added/);
+  assert.match(opened.editor.getValue(), /#off/);
+  assert.match(notices.join("\n"), /🏷 #off added/);
 });
 
 test("Enter with nothing staged and no highlight reports nothing to apply", async () => {

@@ -3305,8 +3305,9 @@ function taskInstantsApiOf(app) {
 // Catalog shape: `{ entries: [{ name, tag, group }] }` with group `"clock"`,
 // `"agent"`, or `null`. Lookup is first-match ignoring ASCII case, like
 // `TaskTagCatalog::lookup`. `taskLineTagsBuiltinCatalog()` builds the
-// six-entry built-in catalog (`agent`, `agent_plan`, `agent_research`,
-// `off`, `on`, ungrouped `hide`).
+// four-entry built-in catalog (`agent`, `off`, `on`, ungrouped `hide`).
+// The retired `#agent_plan` and `#agent_research` spellings are foreign
+// here, exactly like bob-cli's catalog: adding them refuses `unknown_tag`.
 //
 // Spans are `{ start, end }` JS string indices covering `#name` only. They
 // equal the Rust byte offsets whenever the line is ASCII. Whitespace,
@@ -3527,16 +3528,6 @@ function taskLineTagsBuiltinCatalog() {
   return {
     entries: [
       { name: "agent", tag: "#agent", group: TASK_LINE_TAGS_AGENT_GROUP },
-      {
-        name: "agent_plan",
-        tag: "#agent_plan",
-        group: TASK_LINE_TAGS_AGENT_GROUP,
-      },
-      {
-        name: "agent_research",
-        tag: "#agent_research",
-        group: TASK_LINE_TAGS_AGENT_GROUP,
-      },
       { name: "off", tag: "#off", group: TASK_LINE_TAGS_CLOCK_GROUP },
       { name: "on", tag: "#on", group: TASK_LINE_TAGS_CLOCK_GROUP },
       { name: "hide", tag: "#hide", group: null },
@@ -84202,11 +84193,34 @@ function taskCardTagsGFree(list) {
   return !list.some((entry) => taskCardTagsKey(entry?.accelerator).startsWith("g"));
 }
 
+// Retired agent request spellings stay reserved in bob-cli but never enter
+// the catalog. A stale desktop report or persisted last-good catalog can
+// still list them; drop those rows here so every stage/commit entry point
+// (including picker-held reports) offers only writable tags. Lines carrying
+// the retired spellings surface through the foreign strip instead.
+const TASK_CARD_TAGS_RETIRED_AGENT_NAMES = Object.freeze([
+  "agent_plan",
+  "agent_research",
+]);
+
+function taskCardTagsIsRetiredAgentName(name) {
+  const key = taskCardTagsKey(name);
+  return TASK_CARD_TAGS_RETIRED_AGENT_NAMES.some(
+    (candidate) => candidate === key,
+  );
+}
+
 function taskCardTagsRows(report) {
   const list = report && Array.isArray(report.tags) ? report.tags : [];
   const gFree = taskCardTagsGFree(list);
   return list
-    .filter((entry) => entry && typeof entry.name === "string" && entry.name !== "")
+    .filter(
+      (entry) =>
+        entry &&
+        typeof entry.name === "string" &&
+        entry.name !== "" &&
+        !taskCardTagsIsRetiredAgentName(entry.name),
+    )
     .map((entry, index) => ({
       name: entry.name,
       tag: typeof entry.tag === "string" ? entry.tag : `#${entry.name}`,
@@ -85881,6 +85895,55 @@ function taskCardDelegateMergeAgentReport(baseReport) {
   };
 }
 
+// Retired agent request spellings arming must clean up. They are foreign to
+// the four-entry catalog, so the group add below would leave them on the
+// line beside `#agent` (a mixed request the bridge refuses). Strip their
+// unprotected occurrences first; code spans, links, and inline fields stay
+// intact because only `foreign` occurrences are removed.
+const TASK_CARD_DELEGATE_LEGACY_AGENT_TAG_NAMES = Object.freeze([
+  "agent_plan",
+  "agent_research",
+]);
+
+function taskCardDelegateIsLegacyAgentTagName(name) {
+  const key = String(name == null ? "" : name).toLowerCase();
+  return TASK_CARD_DELEGATE_LEGACY_AGENT_TAG_NAMES.some(
+    (candidate) => candidate === key,
+  );
+}
+
+function taskCardDelegateStripLegacyAgentTags(line, catalog) {
+  const text = String(line == null ? "" : line);
+  if (
+    !text ||
+    typeof taskLineTagsRead !== "function" ||
+    typeof taskTagsRemoveSpan !== "function"
+  ) {
+    return text;
+  }
+  let read = null;
+  try {
+    read = taskLineTagsRead(text, catalog);
+  } catch (_error) {
+    return text;
+  }
+  const doomed = ((read && read.foreign) || []).filter(
+    (entry) =>
+      entry &&
+      entry.span &&
+      taskCardDelegateIsLegacyAgentTagName(entry.name),
+  );
+  let next = text;
+  for (let index = doomed.length - 1; index >= 0; index -= 1) {
+    try {
+      next = taskTagsRemoveSpan(next, doomed[index].span);
+    } catch (_error) {
+      return text;
+    }
+  }
+  return next;
+}
+
 function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effectiveClock } = {}) {
   const spec = TASK_CARD_DELEGATE_MODE_SPECS.find((item) => item.mode === mode);
   if (!spec) {
@@ -85931,9 +85994,14 @@ function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effect
       plan: Object.freeze([]),
     });
   }
-  // An idempotent group add also repairs #agent beside a legacy tag.
+  // An idempotent group add arms #agent; the strip above already removed
+  // retired spellings so the add cannot leave a mixed request behind.
   // A toggle would either disarm the task or leave that conflict intact.
-  const result = taskLineTagsApply(target.rawLine, taskLineTagsBuiltinCatalog(), [
+  const catalog = typeof taskLineTagsBuiltinCatalog === "function"
+    ? taskLineTagsBuiltinCatalog()
+    : { entries: [] };
+  const stripped = taskCardDelegateStripLegacyAgentTags(target.rawLine, catalog);
+  const result = taskLineTagsApply(stripped, catalog, [
     { add: spec.tagName },
   ]);
   const unchanged = result.ok && result.line === target.rawLine;

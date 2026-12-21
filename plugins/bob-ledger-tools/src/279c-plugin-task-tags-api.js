@@ -1,14 +1,15 @@
 // --- api.taskTags v1: the `%o:` tag catalog cache and clock resolver ---
 // Desktop fetch (`bob tags -f json`, stale-while-revalidate, single
-// flight), the persisted last-good report, the reserved-five fallback, and
+// flight), the persisted last-good report, the reserved-three fallback, and
 // the `effectiveClock` wrapper over `taskEffectiveOffClock` for the Task
 // Card Tags stage. bob-cli owns the vocabulary, the accelerators, the hues,
 // and the clock rule; this file only moves JSON. The fallback below is the
-// exact `bob tags -f json` output for a config listing exactly the five
+// exact `bob tags -f json` output for a config listing exactly the three
 // reserved built-ins; `scripts/fixtures/task_tags/fallback.json` (plus the
 // `fallback.config.yml` that generated it) is the checked-in source, and
 // `scripts/test-ledger-tools-task-tags.cjs` pins the two to each other and
-// to the bob-cli checkout.
+// to the bob-cli checkout. Retired `#agent_plan`/`#agent_research` rows are
+// filtered out of desktop and persisted reports before caching.
 
 const TASK_TAGS_SCHEMA_VERSION = 1;
 const TASK_TAGS_COMMAND_LABEL = "bob tags";
@@ -107,6 +108,34 @@ function taskTagsSanitizeDeprecated(entry) {
   }
 }
 
+// Retired agent request spellings stay reserved in bob-cli but never enter
+// the catalog. A stale desktop bob (or a persisted last-good report from
+// one) can still list them; drop those rows wherever a report enters so the
+// Task Card only offers writable tags. Lines carrying the retired spellings
+// read as foreign tag text, never as catalog rows.
+const TASK_TAGS_RETIRED_AGENT_NAMES = Object.freeze([
+  "agent_plan",
+  "agent_research",
+]);
+
+function taskTagsIsRetiredAgentName(name) {
+  try {
+    const key = String(name == null ? "" : name).toLowerCase();
+    return TASK_TAGS_RETIRED_AGENT_NAMES.some(
+      (candidate) => candidate === key,
+    );
+  } catch (error) {
+    return false;
+  }
+}
+
+function taskTagsWithoutRetiredRows(tags) {
+  if (!Array.isArray(tags)) return [];
+  return tags.filter(
+    (entry) => entry && !taskTagsIsRetiredAgentName(entry.name),
+  );
+}
+
 function taskTagsSanitizeOwned(entry) {
   try {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
@@ -189,7 +218,9 @@ function taskTagsDecodeReport(stdout, stderr, exitCode) {
     report: taskTagsDeepFreeze({
       schema_version: TASK_TAGS_SCHEMA_VERSION,
       source: body.source === "config" ? "config" : "builtin",
-      tags: body.tags.map(taskTagsSanitizeRow).filter(Boolean),
+      tags: taskTagsWithoutRetiredRows(
+        body.tags.map(taskTagsSanitizeRow).filter(Boolean),
+      ),
       deprecated: body.deprecated.map(taskTagsSanitizeDeprecated).filter(Boolean),
       bob_owned: body.bob_owned.map(taskTagsSanitizeOwned).filter(Boolean),
       warnings,
@@ -220,9 +251,9 @@ function taskTagsMapClockResolution(resolution) {
   }
 }
 
-// The reserved-five fallback: the exact `bob tags -f json` output for
+// The reserved-three fallback: the exact `bob tags -f json` output for
 // `scripts/fixtures/task_tags/fallback.config.yml` (a config listing exactly
-// the five reserved built-ins). Deep-frozen and shared; callers must not
+// the three reserved built-ins). Deep-frozen and shared; callers must not
 // mutate reports.
 const TASK_TAGS_FALLBACK_REPORT = taskTagsDeepFreeze({
   "schema_version": 1,
@@ -232,29 +263,7 @@ const TASK_TAGS_FALLBACK_REPORT = taskTagsDeepFreeze({
       "name": "agent",
       "tag": "#agent",
       "description": "Ask Bob to hand this task to a SASE agent",
-      "accelerator": null,
-      "origin": "builtin",
-      "group": "agent",
-      "hue": "violet",
-      "listed": true,
-      "reserved": true
-    },
-    {
-      "name": "agent_plan",
-      "tag": "#agent_plan",
-      "description": "Ask Bob to hand this task to a SASE planning agent",
-      "accelerator": "p",
-      "origin": "builtin",
-      "group": "agent",
-      "hue": "violet",
-      "listed": true,
-      "reserved": true
-    },
-    {
-      "name": "agent_research",
-      "tag": "#agent_research",
-      "description": "Ask Bob to hand this task to a SASE research agent",
-      "accelerator": "r",
+      "accelerator": "a",
       "origin": "builtin",
       "group": "agent",
       "hue": "violet",
@@ -552,7 +561,13 @@ class BobLedgerToolsTaskTagsMixin {
         saved && Number.isFinite(Number(saved.fetchedAt))
           ? Number(saved.fetchedAt)
           : null;
-      return { report: taskTagsDeepFreeze(report), fetchedAt };
+      const filtered = Array.isArray(report.tags)
+        ? {
+          ...report,
+          tags: taskTagsWithoutRetiredRows(report.tags),
+        }
+        : report;
+      return { report: taskTagsDeepFreeze(filtered), fetchedAt };
     } catch (error) {
       return null;
     }

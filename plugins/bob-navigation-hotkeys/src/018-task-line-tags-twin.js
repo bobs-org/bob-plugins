@@ -7,8 +7,9 @@
 // Catalog shape: `{ entries: [{ name, tag, group }] }` with group `"clock"`,
 // `"agent"`, or `null`. Lookup is first-match ignoring ASCII case, like
 // `TaskTagCatalog::lookup`. `taskLineTagsBuiltinCatalog()` builds the
-// six-entry built-in catalog (`agent`, `agent_plan`, `agent_research`,
-// `off`, `on`, ungrouped `hide`).
+// four-entry built-in catalog (`agent`, `off`, `on`, ungrouped `hide`).
+// The retired `#agent_plan` and `#agent_research` spellings are foreign
+// here, exactly like bob-cli's catalog: adding them refuses `unknown_tag`.
 //
 // Spans are `{ start, end }` JS string indices covering `#name` only. They
 // equal the Rust byte offsets whenever the line is ASCII. Whitespace,
@@ -229,16 +230,6 @@ function taskLineTagsBuiltinCatalog() {
   return {
     entries: [
       { name: "agent", tag: "#agent", group: TASK_LINE_TAGS_AGENT_GROUP },
-      {
-        name: "agent_plan",
-        tag: "#agent_plan",
-        group: TASK_LINE_TAGS_AGENT_GROUP,
-      },
-      {
-        name: "agent_research",
-        tag: "#agent_research",
-        group: TASK_LINE_TAGS_AGENT_GROUP,
-      },
       { name: "off", tag: "#off", group: TASK_LINE_TAGS_CLOCK_GROUP },
       { name: "on", tag: "#on", group: TASK_LINE_TAGS_CLOCK_GROUP },
       { name: "hide", tag: "#hide", group: null },

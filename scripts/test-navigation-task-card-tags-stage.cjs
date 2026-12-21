@@ -26,8 +26,6 @@ const report = {
   schema_version: 1,
   tags: [
     { name: "agent", tag: "#agent", group: "agent", accelerator: "a", description: "Ask Bob to hand this task to a SASE agent", hue: "violet", listed: true, reserved: true },
-    { name: "agent_plan", tag: "#agent_plan", group: "agent", accelerator: "p", description: "Ask Bob to hand this task to a SASE planning agent", hue: "violet", listed: true, reserved: true },
-    { name: "agent_research", tag: "#agent_research", group: "agent", accelerator: "r", description: "Ask Bob to hand this task to a SASE research agent", hue: "violet", listed: true, reserved: true },
     { name: "off", tag: "#off", group: "clock", accelerator: "of", description: "Keep future Pomodoros off the work clock", hue: null, listed: true, reserved: true },
     { name: "on", tag: "#on", group: "clock", accelerator: "on", description: "Keep this task on the work clock", hue: "green", listed: true, reserved: true },
     { name: "hide", tag: "#hide", group: null, accelerator: "h", description: "Hide this task from Bob's walks, plan counts, and pull-in offers", hue: null, listed: true, reserved: false },
@@ -35,6 +33,17 @@ const report = {
   deprecated: [{ name: "offclock", tag: "#offclock", group: "clock", rewrite: "#off" }],
   bob_owned: [{ name: "task", tag: "#task", owner: "bob" }],
 };
+
+const retiredRow = (name) => ({
+  name,
+  tag: `#${name}`,
+  group: "agent",
+  accelerator: null,
+  description: "retired",
+  hue: "violet",
+  listed: true,
+  reserved: true,
+});
 
 function target(rawLine, options = {}) {
   return {
@@ -67,32 +76,54 @@ function row(stage, name) {
 test("rows stay in catalog order, keep unlisted present tags removable, and separate foreign tags", () => {
   const unlistedReport = {
     ...report,
-    tags: report.tags.map((entry) => entry.name === "agent_plan" ? { ...entry, listed: false } : entry),
+    tags: report.tags.map((entry) => entry.name === "hide" ? { ...entry, listed: false } : entry),
   };
   const stage = helpers.buildTaskCardTagsStageModel({
     report: unlistedReport,
-    targets: [target("- [ ] #task Ship it #agent_plan #browser ^ship")],
+    targets: [target("- [ ] #task Ship it #hide #browser ^ship")],
   });
-  assert.deepEqual(stage.rows.map((entry) => entry.name), ["agent", "agent_plan", "agent_research", "off", "on", "hide"]);
-  assert.equal(row(stage, "agent_plan").state, "present");
-  assert.equal(row(stage, "agent_plan").listed, false);
-  assert.equal(row(stage, "agent_plan").annotation, "");
+  assert.deepEqual(stage.rows.map((entry) => entry.name), ["agent", "off", "on", "hide"]);
+  assert.equal(row(stage, "hide").state, "present");
+  assert.equal(row(stage, "hide").listed, false);
+  assert.equal(row(stage, "hide").annotation, "");
   assert.equal(stage.rows.some((entry) => entry.name === "task"), false);
   assert.deepEqual(stage.foreignTags.map((entry) => entry.tag), ["#browser"]);
 });
 
-test("agent group swap is staged and toggling the new member off does not restore the old one", () => {
-  const start = model([target("- [ ] #task Ship it #agent ^ship")]);
-  const swapped = helpers.taskCardTagsToggleRow(start, "agent_research");
-  assert.equal(row(swapped, "agent").draftPresentCount, 0);
-  assert.equal(row(swapped, "agent_research").annotation, "↔ replaces #agent");
-  assert.match(swapped.editPlan[0].after, /#agent_research/);
-  assert.doesNotMatch(swapped.editPlan[0].after, /#agent(?:\s|\^)/);
+test("stale retired rows never surface and legacy line tags stay foreign", () => {
+  const staleReport = {
+    ...report,
+    tags: [...report.tags, retiredRow("agent_plan"), retiredRow("AGENT_RESEARCH")],
+  };
+  const stage = helpers.buildTaskCardTagsStageModel({
+    report: staleReport,
+    targets: [target("- [ ] #task Ship it #agent_plan #browser ^ship")],
+  });
+  assert.deepEqual(stage.rows.map((entry) => entry.name), ["agent", "off", "on", "hide"]);
+  assert.deepEqual(stage.foreignTags.map((entry) => entry.tag), ["#agent_plan", "#browser"]);
+});
 
-  const cleared = helpers.taskCardTagsToggleRow(swapped, "agent_research");
-  assert.doesNotMatch(cleared.editPlan[0].after, /#agent(?:_research)?(?:\s|\^)/);
+test("the agent tag toggles off and back on without a group swap", () => {
+  const start = model([target("- [ ] #task Ship it #agent ^ship")]);
+  const cleared = helpers.taskCardTagsToggleRow(start, "agent");
+  assert.equal(row(cleared, "agent").draftPresentCount, 0);
+  assert.equal(row(cleared, "agent").annotation, "− remove");
+  assert.doesNotMatch(cleared.editPlan[0].after, /#agent(?:\s|\^)/);
   assert.equal(cleared.hint, "↵ apply 1 changes");
   assert.deepEqual(cleared.diffChips.map((chip) => chip.label), ["− #agent"]);
+
+  const restored = helpers.taskCardTagsToggleRow(cleared, "agent");
+  assert.match(restored.editPlan[0].after, /#agent/);
+  assert.equal(restored.hint, "nothing to apply");
+});
+
+test("arming the agent tag keeps legacy spellings as foreign text", () => {
+  const stage = helpers.taskCardTagsToggleRow(model([
+    target("- [ ] #task Ship it #agent_plan ^ship"),
+  ]), "agent");
+  assert.match(stage.editPlan[0].after, /#agent_plan/);
+  assert.match(stage.editPlan[0].after, /#agent(?:\s|\^)/);
+  assert.deepEqual(stage.rows.map((entry) => entry.name), ["agent", "off", "on", "hide"]);
 });
 
 test("deprecated off spellings are Off group members, and clock swaps remove them", () => {
@@ -171,9 +202,10 @@ test("accelerators toggle, overtype is absorbed, and longer names replace their 
   assert.equal(row(stage, "hide").draftPresentCount, 1);
 
   stage = model([target("- [ ] #task Do it ^task")]);
-  for (const key of "agent_plan") stage = helpers.taskCardTagsTypeKey(stage, key).model;
-  assert.match(stage.editPlan[0].after, /#agent_plan/);
-  assert.doesNotMatch(stage.editPlan[0].after, /#agent(?:\s|\^)/);
+  for (const key of "agent") stage = helpers.taskCardTagsTypeKey(stage, key).model;
+  assert.match(stage.editPlan[0].after, /#agent(?:\s|\^)/);
+  assert.doesNotMatch(stage.editPlan[0].after, /#agent_/);
+  assert.equal(row(stage, "agent").draftPresentCount, 1);
 
   stage = model([target("- [ ] #task Do it ^task")]);
   for (const key of "off") stage = helpers.taskCardTagsTypeKey(stage, key).model;
@@ -181,14 +213,27 @@ test("accelerators toggle, overtype is absorbed, and longer names replace their 
   assert.equal(row(stage, "off").draftPresentCount, 1);
 
   stage = model([target("- [ ] #task Do it ^task")]);
-  for (const key of "rh") stage = helpers.taskCardTagsTypeKey(stage, key).model;
-  assert.match(stage.editPlan[0].after, /#agent_research/);
+  for (const key of "ah") stage = helpers.taskCardTagsTypeKey(stage, key).model;
+  assert.match(stage.editPlan[0].after, /#agent(?:\s|\^)/);
   assert.match(stage.editPlan[0].after, /#hide/);
 
-  const filtered = helpers.taskCardTagsQuery(model([target("- [ ] #task Do it ^task")]), "plan");
+  stage = helpers.buildTaskCardTagsStageModel({
+    report: {
+      tags: [
+        ...report.tags,
+        { name: "agentx", tag: "#agentx", group: null, accelerator: null, description: "A longer name sharing the agent prefix", hue: null, listed: true, reserved: false },
+      ],
+    },
+    targets: [target("- [ ] #task Do it ^task")],
+  });
+  for (const key of "agentx") stage = helpers.taskCardTagsTypeKey(stage, key).model;
+  assert.match(stage.editPlan[0].after, /#agentx/);
+  assert.doesNotMatch(stage.editPlan[0].after, /#agent(?:\s|\^)/);
+
+  const filtered = helpers.taskCardTagsQuery(model([target("- [ ] #task Do it ^task")]), "agent");
   assert.equal(filtered.hint, "nothing to apply");
-  assert.equal(row(filtered, "agent_plan").draftPresentCount, 0);
-  assert.equal(filtered.filteredRows[0].name, "agent_plan");
+  assert.equal(row(filtered, "agent").draftPresentCount, 0);
+  assert.equal(filtered.filteredRows[0].name, "agent");
 });
 
 test("the preview and resolving hide consequence match the staged write", () => {
@@ -252,7 +297,7 @@ test("adding agent tags to two or more targets arms the second Enter", () => {
     target("- [ ] #task First ^first"),
     target("- [ ] #task Second ^second"),
   ]);
-  stage = helpers.taskCardTagsToggleRow(stage, "agent_research");
+  stage = helpers.taskCardTagsToggleRow(stage, "agent");
   assert.equal(stage.confirmArmed, true);
   assert.equal(stage.editPlan.length, 2);
   assert.equal(stage.linePreview.moreLabel, "+1 more");

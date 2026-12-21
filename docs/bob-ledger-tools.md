@@ -400,8 +400,8 @@ Marks are display-only; session toggles restore source rendering:
   **agent** for [SASE dispatch](https://bobs-org.github.io/task-tag-marks/#agent-dispatch).
   It fades on closed rows. Touch it with the cursor to edit the raw tag in
   Live Preview. In Reading view, click it to search for `#agent`. **Toggle task
-  tag marks** restores native tags. `#agent_plan` and `#agent_research` keep
-  their existing appearance.
+  tag marks** restores native tags. The retired `#agent_plan` and
+  `#agent_research` spellings are plain text; only `#agent` arms dispatch.
 - Requirements wear constant-width, owner-colored diamonds: hollow pending,
   filled met, faded moot/excluded, slashed dropped, arrow carried. Clicks teach;
   toggle restores checkboxes.

@@ -17,8 +17,6 @@ const report = {
   schema_version: 1,
   tags: [
     { name: "agent", tag: "#agent", group: "agent", accelerator: "a", listed: true, reserved: true },
-    { name: "agent_plan", tag: "#agent_plan", group: "agent", accelerator: "p", listed: true, reserved: true },
-    { name: "agent_research", tag: "#agent_research", group: "agent", accelerator: "r", listed: true, reserved: true },
     { name: "off", tag: "#off", group: "clock", accelerator: "of", listed: true, reserved: true },
     { name: "on", tag: "#on", group: "clock", accelerator: "on", listed: true, reserved: true },
     { name: "hide", tag: "#hide", group: null, accelerator: "h", listed: true, reserved: false },

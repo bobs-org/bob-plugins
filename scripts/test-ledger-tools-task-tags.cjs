@@ -1,8 +1,9 @@
 // api.taskTags v1: catalog cache, stale-while-revalidate fetch, persisted
-// restore, reserved-five fallback, old-bob behavior, and the
-// effective-clock resolver. The fallback fixture is generated from
-// `bob tags -f json` (see scripts/fixtures/task_tags/fallback.config.yml);
-// the bob-cli parity case is skipped without a checkout (BOB_CLI_SKIP).
+// restore, reserved-three fallback, retired-row filtering, old-bob
+// behavior, and the effective-clock resolver. The fallback fixture is
+// generated from `bob tags -f json` (see
+// scripts/fixtures/task_tags/fallback.config.yml); the bob-cli parity case
+// is skipped without a checkout (BOB_CLI_SKIP).
 require("./hermetic-bob-env.cjs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -176,7 +177,7 @@ test("the shipped fallback equals the checked-in generated fixture", () => {
   assert.ok(Object.isFrozen(taskTagsFallbackReport()));
 });
 
-test("the fallback fixture matches bob-cli output for the five-reserved config", { skip: BOB_CLI_SKIP }, () => {
+test("the fallback fixture matches bob-cli output for the three-reserved config", { skip: BOB_CLI_SKIP }, () => {
   const stdout = execFileSync(
     "cargo",
     ["run", "-q", "--", "tags", "-f", "json"],
@@ -194,7 +195,8 @@ test("the fallback fixture matches bob-cli output for the five-reserved config",
 test("decode accepts a schema 1 report and rejects the rest", () => {
   const good = taskTagsDecodeReport(FIXTURE_TEXT, "");
   assert.equal(good.ok, true);
-  assert.equal(good.report.tags.length, 5);
+  assert.equal(good.report.tags.length, 3);
+  assert.deepEqual(good.report.tags.map((entry) => entry.name), ["agent", "off", "on"]);
   assert.equal(good.report.deprecated.length, 3);
   assert.ok(good.report.bob_owned.length > 0);
   assert.ok(Object.isFrozen(good.report));
@@ -345,7 +347,53 @@ test("a failed spawn falls back to the persisted report", async () => {
   assert.equal(snapshot.fetchedAt, persisted.fetchedAt);
 });
 
-test("a failed spawn with no persisted report falls back to the reserved five", async () => {
+test("stale retired rows are filtered out of decoded desktop reports", () => {
+  const staleRow = (name) => ({
+    name,
+    tag: `#${name}`,
+    description: "retired",
+    accelerator: null,
+    origin: "builtin",
+    group: "agent",
+    hue: "violet",
+    listed: true,
+    reserved: true,
+  });
+  const payload = {
+    ...FIXTURE,
+    tags: [
+      FIXTURE.tags[0],
+      staleRow("agent_plan"),
+      staleRow("AGENT_RESEARCH"),
+      ...FIXTURE.tags.slice(1),
+    ],
+  };
+  const decoded = taskTagsDecodeReport(JSON.stringify(payload), "");
+  assert.equal(decoded.ok, true);
+  assert.deepEqual(decoded.report.tags.map((entry) => entry.name), ["agent", "off", "on"]);
+});
+
+test("stale retired rows are filtered out of the persisted last-good report", async () => {
+  const { plugin } = makePlugin();
+  const stale = {
+    report: {
+      ...FIXTURE,
+      tags: [
+        ...FIXTURE.tags,
+        { name: "agent_plan", tag: "#agent_plan", description: "", accelerator: null, origin: "builtin", group: "agent", hue: "violet", listed: true, reserved: true },
+      ],
+    },
+    fetchedAt: 1700000000000,
+  };
+  plugin.loadLedgerToolsPluginData = async () => ({ taskTags: stale });
+  await withFakeBob({ FAKE_BOB_STDOUT: "not json", FAKE_BOB_EXIT: 1 }, async () => {
+    const result = await plugin.apiTaskTagsFetch();
+    assert.deepEqual(result.report.tags.map((entry) => entry.name), ["agent", "off", "on"]);
+  });
+  assert.deepEqual(plugin.apiTaskTagsSnapshot().report.tags.map((entry) => entry.name), ["agent", "off", "on"]);
+});
+
+test("a failed spawn with no persisted report falls back to the reserved three", async () => {
   const { plugin } = makePlugin();
   await withFakeBob({ FAKE_BOB_STDOUT: "not json", FAKE_BOB_EXIT: 1 }, async () => {
     const result = await plugin.apiTaskTagsFetch();

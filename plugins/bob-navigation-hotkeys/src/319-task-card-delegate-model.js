@@ -693,6 +693,55 @@ function taskCardDelegateMergeAgentReport(baseReport) {
   };
 }
 
+// Retired agent request spellings arming must clean up. They are foreign to
+// the four-entry catalog, so the group add below would leave them on the
+// line beside `#agent` (a mixed request the bridge refuses). Strip their
+// unprotected occurrences first; code spans, links, and inline fields stay
+// intact because only `foreign` occurrences are removed.
+const TASK_CARD_DELEGATE_LEGACY_AGENT_TAG_NAMES = Object.freeze([
+  "agent_plan",
+  "agent_research",
+]);
+
+function taskCardDelegateIsLegacyAgentTagName(name) {
+  const key = String(name == null ? "" : name).toLowerCase();
+  return TASK_CARD_DELEGATE_LEGACY_AGENT_TAG_NAMES.some(
+    (candidate) => candidate === key,
+  );
+}
+
+function taskCardDelegateStripLegacyAgentTags(line, catalog) {
+  const text = String(line == null ? "" : line);
+  if (
+    !text ||
+    typeof taskLineTagsRead !== "function" ||
+    typeof taskTagsRemoveSpan !== "function"
+  ) {
+    return text;
+  }
+  let read = null;
+  try {
+    read = taskLineTagsRead(text, catalog);
+  } catch (_error) {
+    return text;
+  }
+  const doomed = ((read && read.foreign) || []).filter(
+    (entry) =>
+      entry &&
+      entry.span &&
+      taskCardDelegateIsLegacyAgentTagName(entry.name),
+  );
+  let next = text;
+  for (let index = doomed.length - 1; index >= 0; index -= 1) {
+    try {
+      next = taskTagsRemoveSpan(next, doomed[index].span);
+    } catch (_error) {
+      return text;
+    }
+  }
+  return next;
+}
+
 function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effectiveClock } = {}) {
   const spec = TASK_CARD_DELEGATE_MODE_SPECS.find((item) => item.mode === mode);
   if (!spec) {
@@ -743,9 +792,14 @@ function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effect
       plan: Object.freeze([]),
     });
   }
-  // An idempotent group add also repairs #agent beside a legacy tag.
+  // An idempotent group add arms #agent; the strip above already removed
+  // retired spellings so the add cannot leave a mixed request behind.
   // A toggle would either disarm the task or leave that conflict intact.
-  const result = taskLineTagsApply(target.rawLine, taskLineTagsBuiltinCatalog(), [
+  const catalog = typeof taskLineTagsBuiltinCatalog === "function"
+    ? taskLineTagsBuiltinCatalog()
+    : { entries: [] };
+  const stripped = taskCardDelegateStripLegacyAgentTags(target.rawLine, catalog);
+  const result = taskLineTagsApply(stripped, catalog, [
     { add: spec.tagName },
   ]);
   const unchanged = result.ok && result.line === target.rawLine;

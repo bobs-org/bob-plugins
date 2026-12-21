@@ -52,11 +52,34 @@ function taskCardTagsGFree(list) {
   return !list.some((entry) => taskCardTagsKey(entry?.accelerator).startsWith("g"));
 }
 
+// Retired agent request spellings stay reserved in bob-cli but never enter
+// the catalog. A stale desktop report or persisted last-good catalog can
+// still list them; drop those rows here so every stage/commit entry point
+// (including picker-held reports) offers only writable tags. Lines carrying
+// the retired spellings surface through the foreign strip instead.
+const TASK_CARD_TAGS_RETIRED_AGENT_NAMES = Object.freeze([
+  "agent_plan",
+  "agent_research",
+]);
+
+function taskCardTagsIsRetiredAgentName(name) {
+  const key = taskCardTagsKey(name);
+  return TASK_CARD_TAGS_RETIRED_AGENT_NAMES.some(
+    (candidate) => candidate === key,
+  );
+}
+
 function taskCardTagsRows(report) {
   const list = report && Array.isArray(report.tags) ? report.tags : [];
   const gFree = taskCardTagsGFree(list);
   return list
-    .filter((entry) => entry && typeof entry.name === "string" && entry.name !== "")
+    .filter(
+      (entry) =>
+        entry &&
+        typeof entry.name === "string" &&
+        entry.name !== "" &&
+        !taskCardTagsIsRetiredAgentName(entry.name),
+    )
     .map((entry, index) => ({
       name: entry.name,
       tag: typeof entry.tag === "string" ? entry.tag : `#${entry.name}`,

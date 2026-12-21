@@ -254,11 +254,11 @@ Pomodoro's link untouched.
 
 `g` stages tag toggles from the same closed catalog `%o:` writes, then one
 `Enter` commits them as one guarded write per note with one undo and one
-notice (`🏷 #agent_research added · #hide removed`; batches name their
+notice (`🏷 #agent added · #hide removed`; batches name their
 skips). Rows stay in catalog order with state wells (`☐`/`☑` ungrouped,
 `○`/`◉` grouped, `◐` mixed, `⊘` disabled with its reason), hue pills that
 always show their `#` text, muted descriptions, and annotations (`+ add`,
-`− remove`, `↔ replaces #agent`, `+ on 3 of 5`). The off row shows the
+`− remove`, `↔ replaces #off`, `+ on 3 of 5`). The off row shows the
 ghost clock (`◌ inherited · love`) when the clock is inherited rather than
 tagged. Only catalog tags are editable and bob-owned tags are never rows;
 foreign tags appear in a read-only strip. Group rows behave like radio

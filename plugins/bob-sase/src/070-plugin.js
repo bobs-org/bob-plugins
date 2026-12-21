@@ -32,6 +32,7 @@ class BobSasePlugin extends Plugin {
       sasePath: typeof data?.sasePath === "string" ? data.sasePath : "",
     };
     this.snapshots = new WeakMap();
+    this.restoreSuggestions = saseGuardSuggestions(this);
     this.pending = new Map();
     this.readingCards = new Set();
     this.registerMarkdownCodeBlockProcessor("sase", (source, el, ctx) =>
@@ -201,6 +202,7 @@ class BobSasePlugin extends Plugin {
 
   onunload() {
     this.unloaded = true;
+    this.restoreSuggestions?.();
     this.readingCards.clear();
     this.cancelScans();
     this.documents?.shutdown();

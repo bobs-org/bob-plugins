@@ -120,6 +120,7 @@ still involved and is a migration target unless the row calls out a structural r
 | `plugins/bob-sase/src/065-highlights.js` | D/E | A StateField uses the cached fence scan for each immutable document. A marker check skips the structural scan on ordinary notes. Marks map through edits inside payloads until the next semantic response. Selection and scrolling reuse the decoration set. | Bob SASE owns the fence scan, local highlights, semantic tokens and diagnostic underlines. |
 | `plugins/bob-sase/src/066-hover.js` | E/S | A CM6 hover tooltip waits 400 ms over the editor. The command opens a keyboard tooltip at the cursor. Both query only a synchronized payload and offer fixes on diagnostics. Edits and cursor movement dismiss the card. | Bob SASE renders Markdown on demand and unloads the renderer with the tooltip. |
 | `plugins/bob-sase/src/068-completion.js` | D/S/E | A view plugin checks typed triggers and active tabstops. A tooltip field displays the completion or quick-fix list. The editor captures keys before Vim and the list scopes Ctrl+N and Ctrl+P until dismissal. | Only payload requests flush the cached fence projection early. Selection, edits and blur cancel stale work. |
+| `plugins/bob-sase/src/068-suggest-guard.js` | D/S | The EditorSuggest trigger closes vault suggestions inside a task recipe and delegates everywhere else. | The cursor lookup reuses the cached CM6 Text snapshot and its marker check, even offline. |
 | `plugins/bob-sase/src/069-card.js` | D/S/E | The shared renderer paints visible payload rows with the editor token styles. A disclosure expands blocks longer than six rows. Only a click measures the text under the pointer. | Bob SASE reuses semantic tokens, diagnostics and the task preview. |
 | `plugins/bob-sase/src/069-surfaces.js` | D/S/E | A direct CM6 field replaces unselected Live Preview fences. Selection changes rebuild only on fence crossings. The Reading View code processor matches list rows to a shared source index and releases each card on unload. | Both paths reuse the task fence scanner. Preview replies are checked against the payload digest outside the editor update. |
 | `plugins/bob-sase/src/070-plugin.js` | D/E/M | Registers the editor fields, recipe processor, hover source, completion controller and commands. Workspace changes debounce document sync for 80 ms. Batched server replies refresh editor panes and mounted reading cards. | Bob SASE shares one virtual document across panes. |
@@ -154,8 +155,8 @@ still involved and is a migration target unless the row calls out a structural r
 ## Acceptance coverage
 
 `scripts/test-bob-sase-performance.cjs` times the registered Bob SASE
-extension on 2,020 task lines with and without a task-owned fence. The
-test applies the 12.5 ms typing ceiling to the best of seven 20-edit
+extension and suggestion guard on 2,020 task lines with and without a
+task-owned fence. The test applies the 12.5 ms typing ceiling to the best of seven 20-edit
 batches after three warmups. It checks that selection changes reuse the
 highlight field, that cards react to fence crossings and that semantic
 marks survive a burst of edits. Run `npm run test:e2e:sase` for Source,
@@ -163,8 +164,9 @@ Live Preview and Reading View checks in both themes with a fake server and
 an isolated Obsidian vault. Set `BOB_SASE_LOOK_DIR` to save the four card
 screenshots. The checks cover folding, badges, ordinary code blocks and
 exact click positions after an emoji and inside a bullet fence. Live Preview also
-exercises Vim insert mode, completion, snippet tabstops, spacer collapse,
-and quick fixes through both the command and the hover card.
+exercises Vim insert mode, completion keys after `#`, vault tag suggestions
+in prose, snippet tabstops, spacer collapse, and quick fixes through both
+the command and the hover card.
 
 `scripts/test-editor-update-cpu-performance.cjs` builds its historical timing
 composition after bob-chips settles, preserving `chips:livePreview` in typing, cursor,

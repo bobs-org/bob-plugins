@@ -6,7 +6,7 @@ const { StateField } = require("@codemirror/state");
 const fake = path.join(__dirname, "fake-sase.cjs");
 const note = "A #1/é.md";
 
-async function loadPlugin(t, { mobile = false, missing = false, live = false } = {}) {
+async function loadPlugin(t, { mobile = false, missing = false, live = false, editorSuggest } = {}) {
   const editorInfoField = StateField.define({ create: () => ({ file: { path: note } }), update: v => v });
   const editorLivePreviewField = StateField.define({ create: () => live, update: v => v });
   const loads = [];
@@ -26,7 +26,7 @@ async function loadPlugin(t, { mobile = false, missing = false, live = false } =
   const instance = new pluginModule.exports();
   Object.assign(instance, {
     app: {
-      workspace: { on, onLayoutReady(fn) { fn(); }, getLeavesOfType() { return views.map(view => ({ view })); } },
+      workspace: { editorSuggest, on, onLayoutReady(fn) { fn(); }, getLeavesOfType() { return views.map(view => ({ view })); } },
       vault: { on, adapter: { getBasePath: () => __dirname } },
     },
     registerMarkdownCodeBlockProcessor(language, fn) { this.processor = { language, fn }; },

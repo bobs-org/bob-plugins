@@ -9,7 +9,8 @@ const { loadPlugin, note } = require("./bob-sase-harness.cjs");
 for (const recipe of [false, true]) {
   const label = recipe ? "inside a SASE block" : "without a fence";
   test("Bob SASE typing " + label + " fits the editor CPU budget", async t => {
-    const { instance: plugin } = await loadPlugin(t, { live: true });
+    const editorSuggest = { trigger() { return "prose"; }, close() {} };
+    const { instance: plugin } = await loadPlugin(t, { live: true, editorSuggest });
     plugin.cancelScans();
     const lines = Array.from({ length: 2020 }, (_, i) => "- [ ] #task Work item " + i);
     if (recipe) lines.splice(1000, 3, "\t~~~sase", "\t+demo #plan %m:x {{ bob }}", "\t~~~");
@@ -32,6 +33,7 @@ for (const recipe of [false, true]) {
     }
     const start = initial.update({ effects: plugin.editor.refresh.of(null) }).state;
     const view = { dom: new EventTarget(), state: start, hasFocus: true };
+    const editor = { cm: view };
     const controller = plugin.editor.assist.create(view);
     t.after(() => controller.destroy());
     let state;
@@ -44,6 +46,7 @@ for (const recipe of [false, true]) {
             selection: { anchor: position + 1 }, userEvent: "input.type",
           });
           state = view.state = tr.state;
+          editorSuggest.trigger(editor);
           controller.update({
             state, transactions: [tr], changes: tr.changes, docChanged: true, selectionSet: true,
           });
@@ -53,6 +56,7 @@ for (const recipe of [false, true]) {
     const times = cpuSamples.map(ms => ms / 20);
     t.diagnostic(label + ", ms/edit " + times.map(ms => ms.toFixed(3)).join(", "));
     assert.ok(isWithinCpuBudget(times, 12.5));
+    assert.equal(editorSuggest.trigger(editor), recipe ? undefined : "prose");
     const value = state.field(field);
     if (recipe) {
       assert.equal(value.decorations.size, 5);

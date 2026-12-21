@@ -10,6 +10,7 @@
   "066-hover.js",
   "067-edits.js",
   "068-completion.js",
+  "068-suggest-guard.js",
   "069-card.js",
   "069-surfaces.js",
   "070-plugin.js"

@@ -133,6 +133,35 @@ async function editing(client) {
   await wait(value, doc => doc === text, "single undo");
   console.log("PASS diagnostic command, hover quick fix and undo");
 
+  // With the server warm from show-hover, Obsidian's delayed tag menu can
+  // take the keymap scope even after the recipe menu has painted.
+  const tagMenu = 'Array.from(document.querySelectorAll(".suggestion-container"))' +
+    '.filter(el => el.getClientRects().length).map(el => el.textContent)';
+  const current = "app.workspace.editorSuggest.currentSuggest";
+  const empty = text.replace("#bad #warn", "");
+  for (const key of ["Escape", "Enter", "Tab"]) {
+    await client.evaluate(editor + ".setValue(" + JSON.stringify(empty) + ")");
+    await client.evaluate(editor + ".setCursor({line:4,ch:1})");
+    await enter("#");
+    await selected("#plan");
+    await shared.sleep(300);
+    assert.deepEqual(await client.evaluate(tagMenu), [], "No vault tags inside a recipe");
+    assert.ok(await client.evaluate(current + " == null"));
+    await press(client, key);
+    await closed();
+    assert.ok(await client.evaluate(inserting));
+    const result = key === "Escape" ? "#" : "#plan(scope)\n\t🙂 !";
+    await wait(value, doc => doc === text.replace("#bad #warn", result), key + " in a recipe");
+  }
+  await client.evaluate(editor + ".setCursor({line:0,ch:6})");
+  await enter("#ta");
+  await wait(tagMenu, rows => rows.some(row => row.includes("task")), "vault tags in prose");
+  assert.ok(await client.evaluate("Boolean(" + current + ")"));
+  assert.equal(await client.evaluate(open), false);
+  await press(client, "Escape");
+  await client.evaluate(editor + ".setValue(" + JSON.stringify(text) + ")");
+  console.log("PASS recipe owns Escape, Enter and Tab after #, prose keeps vault tags");
+
   await client.evaluate(editor + ".setCursor({line:4,ch:1})");
   await enter("#");
   await selected("#plan");

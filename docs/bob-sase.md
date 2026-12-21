@@ -97,6 +97,11 @@ With the desktop server ready, press `Ctrl+Space` inside the recipe or
 type a trigger such as `#`, `%`, `+`, or `{`. Keep typing to narrow the
 suggestions. The server chooses the triggers and supplies the matches.
 
+Inside a task recipe, Bob SASE keeps Obsidian's editor suggestions closed
+so a vault tag can't take over the completion keys. This also applies on
+mobile and when the server is disabled or unavailable. Tag suggestions
+still work in prose, on fence markers, and in ordinary code blocks.
+
 | Key | Action |
 | --- | --- |
 | `Ctrl+N` or `↓` | Select the next suggestion |

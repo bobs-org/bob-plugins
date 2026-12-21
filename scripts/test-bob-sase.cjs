@@ -231,6 +231,64 @@ test("open Markdown views share one document, debounce edits, close the last pan
   assert.equal(client.stopped, true);
 });
 
+test("EditorSuggest closes only in direct task recipe payloads and returns on unload", async t => {
+  const file = { path: note };
+  const editor = { cm: {} };
+  const calls = [];
+  const manager = {
+    close() { calls.push("close"); },
+    trigger(...args) {
+      assert.equal(this, manager);
+      assert.deepEqual(args, [editor, file, true]);
+      calls.push("suggest");
+      return "original";
+    },
+  };
+  const original = manager.trigger;
+  const { instance } = await loadPlugin(t, { editorSuggest: manager });
+  function at(doc, anchor) {
+    editor.cm.state = EditorState.create({ doc, selection: { anchor } });
+    return manager.trigger(editor, file, true);
+  }
+  assert.equal(at(recipe(), recipe().indexOf("#plan") + 1), undefined);
+  assert.deepEqual(calls, ["close"]);
+  for (const [doc, anchor] of [
+    ["Prose #ta", 9],
+    [recipe(), recipe().indexOf("~~~") + 1],
+    [recipe(), recipe().lastIndexOf("~~~") + 1],
+    [recipe(), recipe().indexOf("\t#plan")],
+  ]) assert.equal(at(doc, anchor), "original");
+  for (const doc of [
+    "- [ ] #task A\n\t- Note\n\t\t~~~sase\n\t\t#plan\n\t\t~~~",
+    "~~~sase\n#plan\n~~~",
+    recipe().replace("sase", "js"),
+  ]) assert.equal(at(doc, doc.indexOf("#plan") + 1), "original");
+  assert.deepEqual(calls.slice(1), Array(7).fill("suggest"));
+  instance.onunload();
+  assert.equal(manager.trigger, original);
+});
+
+test("recipe suggestion guard works offline, on mobile and with the server disabled", async t => {
+  for (const options of [{ mobile: true }, { missing: true }, { enabled: false }]) {
+    let closed = false;
+    const editorSuggest = { trigger() { assert.fail("unexpected suggest"); }, close() { closed = true; } };
+    const { instance } = await loadPlugin(t, { editorSuggest, ...options });
+    if (options.enabled === false) await instance.configure({ enabled: false });
+    const state = EditorState.create({ doc: recipe(), selection: { anchor: recipe().indexOf("#plan") } });
+    editorSuggest.trigger({ cm: { state } });
+    assert.ok(closed);
+  }
+});
+
+test("missing or incomplete EditorSuggest leaves the workspace alone", async t => {
+  for (const editorSuggest of [undefined, {}, { trigger() {} }, { close() {} }]) {
+    const original = editorSuggest?.trigger;
+    const { instance } = await loadPlugin(t, { editorSuggest });
+    assert.equal(instance.app.workspace.editorSuggest, editorSuggest);
+    assert.equal(editorSuggest?.trigger, original);
+  }
+});
+
 test("mobile and unavailable Node modules leave the synchronous payload API usable", async t => {
   for (const mobile of [true, false]) {
     const { instance, views, loads } = await loadPlugin(t, { mobile, missing: true });

@@ -94,6 +94,7 @@ test("TP1–TP12: tone mapping, status choice, and accessible tooltip", () => {
     review: "check", thin: "check", failed: "cross", settled: null, neutral: null,
   };
   for (const [tone, pip] of Object.entries(expectedPips)) assert.equal(h.taskLinkAgentMarkPip(tone), pip);
+  for (const tone of ["constructor", "__proto__"]) assert.equal(h.taskLinkAgentMarkPip(tone), null);
   assert.deepEqual(["needs_you", "failed", "review", "held", "running", "queued"].map(h.taskLinkAgentMarkRank), [0, 1, 2, 3, 4, 4]);
   const model = (stem, state, extra = {}) => h.taskLinkAgentMarkModel({
     agents: [{ token: token(stem), facts: facts(state, extra) }], now: NOW, clickPolicy: "every_run",
@@ -106,7 +107,7 @@ test("TP1–TP12: tone mapping, status choice, and accessible tooltip", () => {
   assert.equal(model("bob-cli-k3", "running", {
     origin: "dispatch", observed_at: "2026-12-21T17:56:00Z",
   }).tooltip.split("\n")[0], "bob-cli-k3 · Checking · last seen running 4m ago"); // TP3
-  assert.match(model("bob-cli-k3", "queued").tooltip, /Queued/u); // TP4
+  for (const state of ["claimed", "queued"]) assert.match(model("bob-cli-k3", state).tooltip, /Queued/u); // TP4
   assert.match(model("bob-cli-k3", "held", { reason: "waiting for budget" }).tooltip, /Held · waiting for budget/u); // TP5
   assert.equal(model("bob-cli-k3", "needs_you").pip, "ask"); // TP6
   assert.match(model("bob-cli-k3", "needs_you").tooltip, /Needs you/u);
@@ -115,7 +116,9 @@ test("TP1–TP12: tone mapping, status choice, and accessible tooltip", () => {
   assert.match(model("bob-cli-k3", "failed", { reason: "launch failed" }).tooltip, /launch failed/u); // TP9
   for (const state of ["accepted", "dropped", "declined", "unknown"]) assert.equal(model("bob-cli-k3", state), null); // TP10
   assert.match(h.taskLinkAgentMarkModel({ agents: [{ token: token("x"), facts: facts("failed", { summary: "was::bad" }) }], now: NOW }).tooltip, /was:bad/u); // TP11
-  assert.equal(model("bob-cli-k3", "running", { origin: "dispatch" }).pip, "dot"); // TP12
+  const noSighting = model("bob-cli-k3", "running", { origin: "dispatch" });
+  assert.equal(noSighting.pip, "dot");
+  assert.equal(noSighting.tooltip.split("\n")[0], "bob-cli-k3 · running for 12m"); // TP12
 
   const selected = h.taskLinkAgentMarkModel({
     agents: [
@@ -164,24 +167,39 @@ test("TR1–TR16: enriched resolver preserves task verdicts and returns target-l
       { link: "agents/2026/child", original: "[[agents/2026/child]]", position: { start: { line: 4, col: 2 } } },
       { link: "agents/2026/embed", original: "![[agents/2026/embed]]", position: { start: { line: 3, col: 60 } } },
       { link: "agents/2026/markdown.md", original: "[agent](agents/2026/markdown.md)", position: { start: { line: 3, col: 70 } } },
+      { link: "agents/2026/unproven", position: { start: { line: 3, col: 90 } } },
+      { original: "prefix [[agents/2026/partial]]", position: { start: { line: 3, col: 110 } } },
     ],
+    embeds: [{ original: "[[agents/2026/embedded]]", position: { start: { line: 3, col: 130 } } }],
   };
   const plugin = resolver({ cache });
-  const result = plugin.taskLinkAgentTargetResolve({ linkpath: "bob", blockId: "fix", sourcePath: "2026/20261221.md" }); // TR8, TR9, TR15
+  const query = { linkpath: "bob", blockId: "fix", sourcePath: "2026/20261221.md" };
+  const result = plugin.taskLinkAgentTargetResolve(query); // TR8
   assert.equal(result.state, "in-progress");
   assert.equal(result.targetPath, "bob.md");
   assert.equal(result.lineText, "");
-  assert.deepEqual(result.agents.map((item) => item.stem), ["first", "bob-cli-k3", "markdown"]);
+  assert.deepEqual(result.agents.map((item) => item.stem), ["first", "bob-cli-k3"]);
+  const invalid = resolver({ cache: { ...cache, links: cache.links.slice(2) } });
+  assert.deepEqual(invalid.taskLinkAgentTargetResolve(query).agents, []); // TR15
+
+  const project = plugin.taskLinkAgentTargetResolve({ ...query, linkpath: "prj/x" });
+  assert.equal(project.targetPath, "prj/x.md"); // TR9
+  assert.equal(project.key, "prj/x.md\u0000fix");
 
   const withMemo = resolver({ tasks: [{ status: { symbol: "/", type: "ACTIVE" }, originalMarkdown:
     "- [/] #task Fix [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^fix" }] });
   const memoResult = withMemo.taskLinkAgentTargetResolve({ linkpath: "bob", blockId: "fix", sourcePath: "daily.md" });
   assert.equal(memoResult.lineText.includes("[[agents/2026/bob-cli-k3"), true);
   assert.equal(memoResult.agents[0].stem, "bob-cli-k3");
-  const noRaw = resolver({ tasks: [{ status: { symbol: "/", type: "ACTIVE" }, description: "Task title" }], cache });
-  assert.equal(noRaw.taskLinkAgentTargetResolve({ linkpath: "bob", blockId: "fix", sourcePath: "daily.md" }).lineText, "");
+  const descriptionOnly = { status: { symbol: "/", type: "ACTIVE" }, description: "[[agents/2026/unproven]]" };
+  const noRaw = resolver({ tasks: [descriptionOnly], cache }).taskLinkAgentTargetResolve(query);
+  assert.equal(noRaw.lineText, "");
+  assert.deepEqual(noRaw.agents, result.agents);
+  assert.deepEqual(resolver({ tasks: [descriptionOnly] }).taskLinkAgentTargetResolve(query).agents, []);
+  const rawWithoutLinks = resolver({ tasks: [{ ...descriptionOnly, originalMarkdown: "- [/] #task Fix ^fix" }], cache });
+  assert.deepEqual(rawWithoutLinks.taskLinkAgentTargetResolve(query).agents, []);
 
-  const live = resolver();
+  const live = resolver({ cache });
   const liveDoc = h.taskLinkMarkLiveDocModel("- [/] #task Fix [[agents/2026/bob-cli-k3]] ^fix", "bob.md");
   const liveResult = live.taskLinkAgentTargetResolve({ linkpath: "", blockId: "fix", sourcePath: "bob.md", liveDoc });
   assert.equal(liveResult.agents[0].stem, "bob-cli-k3");
@@ -189,20 +207,23 @@ test("TR1–TR16: enriched resolver preserves task verdicts and returns target-l
     liveDoc: h.taskLinkMarkLiveDocModel("- [x] #task Fix [[agents/2026/bob-cli-k3]] ^fix", "bob.md") }).agents.length, 0); // TR1, TR13
   assert.equal(live.taskLinkAgentTargetResolve({ linkpath: "", blockId: "fix", sourcePath: "bob.md",
     liveDoc: h.taskLinkMarkLiveDocModel("- [ ] Pack [[agents/2026/bob-cli-k3]] ^fix", "bob.md") }), null); // TR2
-  assert.equal(h.taskLinkAgentMarkModel({ agents: liveResult.agents.map((item) => ({ token: item, facts: null })), now: NOW }), null); // TR5
-  assert.equal(h.agentNoteFactsFromFrontmatter({ ...BASE, run: "" }).damaged, true); // TR6
-  assert.equal(h.agentNoteFactsFromFrontmatter({ ...BASE, state: "not-a-state" }).state, "not-a-state"); // TR6
-  assert.equal(h.agentNoteFactsFromFrontmatter({ ...BASE, next: "agents/2026/new-run.md" }).next[0], "new-run"); // TR7
+  for (const inactive of [null, { unindexed: true }, facts("running", { run: "" }),
+    facts("not-a-state"), facts("running", { next: "agents/2026/new-run.md" })]) {
+    const agents = [{ token: liveResult.agents[0], facts: inactive }];
+    assert.equal(h.taskLinkAgentMarkModel({ agents, now: NOW }), null); // TR5–TR7
+  }
+  assert.deepEqual(facts("running", { next: ["agents/2026/new-run.md", "another"] }).next, ["new-run", "another"]);
 
-  const duplicate = resolver({ tasks: [{ status: { symbol: "/", type: "ACTIVE" }, originalMarkdown: "- [/] #task ^fix" }], duplicates: ["bob.md\u0000fix"] });
+  const duplicate = resolver({ cache, tasks: [{ status: { symbol: "/", type: "ACTIVE" }, originalMarkdown: "- [/] #task ^fix" }], duplicates: ["bob.md\u0000fix"] });
   assert.equal(duplicate.taskLinkAgentTargetResolve({ linkpath: "bob", blockId: "fix", sourcePath: "daily.md" }), null); // TR16 memo duplicate
   const duplicateLive = h.taskLinkMarkLiveDocModel("- [/] #task ^fix\n- [/] #task [[agents/2026/x]] ^fix", "bob.md");
   assert.deepEqual(duplicateLive.blocks.get("fix"), [0, 1]);
   assert.equal(live.taskLinkAgentTargetResolve({ linkpath: "", blockId: "fix", sourcePath: "bob.md", liveDoc: duplicateLive }), null); // TR16 live duplicate
 
-  const closedCache = { ...cache, listItems: [{ position: { start: { line: 3 } }, task: "x" }] };
-  const closed = resolver({ cache: closedCache }).taskLinkAgentTargetResolve({ linkpath: "bob", blockId: "fix", sourcePath: "daily.md" });
-  assert.equal(closed.agents.length, 0); // TR1
+  for (const task of ["x", "-"]) {
+    const closedCache = { ...cache, listItems: [{ position: { start: { line: 3 } }, task }] };
+    assert.deepEqual(resolver({ cache: closedCache }).taskLinkAgentTargetResolve(query).agents, []); // TR1
+  }
   const noAgentCache = { ...cache, links: [] };
   assert.deepEqual(resolver({ cache: noAgentCache }).taskLinkAgentTargetResolve({ linkpath: "bob", blockId: "fix", sourcePath: "daily.md" }).agents, []); // TR3
   const sameLine = h.agentLinkTokens("- [/] #task `[[agents/2026/code]]` ![[agents/2026/embed]] [[agents/2026/ok]]");
@@ -218,9 +239,11 @@ test("TR1–TR16: enriched resolver preserves task verdicts and returns target-l
   assert.equal(h.taskLinkAgentMarkModel({ agents: [
     { token: token("a"), facts: facts("queued") }, { token: token("b"), facts: facts("running") },
   ], now: NOW }).agent.stem, "b"); // TR12
-  const splitDoc = h.taskLinkMarkLiveDocModel("- [/] #task A [[agents/2026/a]] ^other\n- [/] #task B [[agents/2026/b]] ^fix", "bob.md");
-  assert.equal(live.taskLinkAgentTargetResolve({ linkpath: "", blockId: "other", sourcePath: "bob.md", liveDoc: splitDoc }).agents[0].stem, "a"); // TR14
-  assert.equal(live.taskLinkAgentTargetResolve({ linkpath: "", blockId: "fix", sourcePath: "bob.md", liveDoc: splitDoc }).agents[0].stem, "b");
+  const splitDoc = h.taskLinkMarkLiveDocModel("- [/] #task A ^other\n- [/] #task B [[agents/2026/b]] ^fix", "bob.md");
+  for (const blockId of ["other", "fix", "fix", "other"]) {
+    const resolved = live.taskLinkAgentTargetResolve({ linkpath: "", blockId, sourcePath: "bob.md", liveDoc: splitDoc });
+    assert.deepEqual(resolved.agents, blockId === "fix" ? [token("b")] : []); // TR14
+  }
 });
 
 test("CSS declares quiet masks, agent-chip gate, forced colors, and reduced motion", () => {

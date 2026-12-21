@@ -119,7 +119,11 @@ A link gets a mark only when all of these hold:
 2. The target resolves through the ring's resolver to exactly one open `#task` line with
    Ready, Next, In Progress, or Blocked state. Done and Cancelled targets have no mark.
 3. That target line carries one or more non-embed `[[agents/<YYYY>/<stem>]]` links
-   outside inline code. Each link resolves relative to the target note.
+   outside inline code. Each link resolves relative to the target note. The resolver
+   checks the live line first, then the Tasks memo's raw `originalMarkdown`. When
+   raw text is unavailable, only a complete wikilink in `cache.links[].original`
+   on the block's first line counts. A task description or a bare link destination
+   cannot prove a binding. The card receives an empty `lineText` in this case.
 4. At least one linked agent note resolves and is indexed, is not damaged, has an empty
    `next`, and has an `agentChipModel` tone of `live`, `checking`, `pending`, `asks`,
    `review`, `thin`, or `failed`. Settled and neutral models are inactive. A link with

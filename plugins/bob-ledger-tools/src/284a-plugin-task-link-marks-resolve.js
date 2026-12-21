@@ -80,11 +80,8 @@ function taskLinkMarkCacheLineIndex(cache) {
   }
 }
 
-// Agent-note links on one cached task line, ordered by source column. A
-// complete wikilink in `original` is accepted by the shared tokenizer;
-// Markdown links use Obsidian's bare `link` destination, wrapped as a
-// wikilink so it receives the same path validation. Embeds and child lines
-// never enter this group. Never throws.
+// Only a complete wikilink in `original` proves an agent link. The cache
+// also gives plain Markdown links the same `link` destination.
 function taskLinkMarkCachedAgentTokens(cache, line) {
   try {
     const index = taskLinkMarkCacheLineIndex(cache);
@@ -93,16 +90,10 @@ function taskLinkMarkCachedAgentTokens(cache, line) {
     for (const entry of Array.isArray(entries) ? entries : []) {
       try {
         const original = typeof entry.original === "string" ? entry.original : "";
-        let tokens = typeof agentLinkTokens === "function" ? agentLinkTokens(original) : [];
-        let token = Array.isArray(tokens) && tokens.find((item) => item.start === 0 && item.end === original.length);
-        if (!token && /^\[[^\]]*\]\((?:<[^>]+>|[^)\s]+)(?:\s+["'][^"']*["'])?\)$/u.test(original)) {
-          const destination = typeof entry.link === "string" ? entry.link.trim() : "";
-          if (destination) {
-            tokens = typeof agentLinkTokens === "function" ? agentLinkTokens("[[" + destination + "]]") : [];
-            token = Array.isArray(tokens) && tokens[0];
-          }
+        const [token] = agentLinkTokens(original);
+        if (token && token.start === 0 && token.end === original.length) {
+          out.push(Object.freeze({ pathPart: token.pathPart, stem: token.stem }));
         }
-        if (token) out.push(Object.freeze({ pathPart: token.pathPart, stem: token.stem }));
       } catch (error) {
         continue;
       }
@@ -204,7 +195,7 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
 
   // Source 2: the Tasks memo. A hit is a `#task` line (the Tasks global
   // filter), re-checked against the row's own markdown so a `#task` in
-  // inline code never rings. Returns `{state, title}`, null for a
+  // inline code never rings. Returns `{state, title, lineText}`, null for a
   // neutral verdict, or undefined for a miss.
   taskLinkMarkFromMemo(key) {
     try {
@@ -242,9 +233,8 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
 
   // Source 3: the metadata cache. `blocks[id]` gives the line,
   // `listItems` the checkbox char on it, and `tags` must hold `#task` on
-  // that line. There is no title text here. Returns `{state, title}` or
-  // null. Never reads from disk.
-  taskLinkMarkFromCache(path, id, includeAgentLinks = false) {
+  // that line. Keep the cache and line for optional agent extraction.
+  taskLinkMarkFromCache(path, id) {
     try {
       const metadataCache = this.app && this.app.metadataCache;
       if (!metadataCache || typeof metadataCache.getCache !== "function") {
@@ -269,13 +259,7 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         symbol,
         /^[ *\/?xX-]$/.test(symbol) ? null : this.taskLinkMarkStatusTypeFor(symbol),
       );
-      return state ? {
-        state,
-        title: null,
-        lineText: "",
-        line,
-        agents: includeAgentLinks ? taskLinkMarkCachedAgentTokens(cache, line) : [],
-      } : null;
+      return state ? { state, title: null, cache, line } : null;
     } catch (error) {
       return null;
     }
@@ -286,12 +270,11 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
   // provably targets exactly one `#task` line, else null. `liveDoc` is a
   // `taskLinkMarkLiveDocModel` of the editor's own document; when the
   // link targets that same file it is authoritative (a same-note status
-  // change shows before any save). `title` is the target's raw task text
-  // or null. Never throws.
-  taskLinkMarkResolve(input) {
+  // change shows before any save). The title may come from a description,
+  // so only use explicit raw text or a proven cached link for agent marks.
+  taskLinkMarkResolve(input, includeAgentLinks = false) {
     try {
       const options = input && typeof input === "object" ? input : {};
-      const includeAgentLinks = options.includeAgentLinks === true;
       const id = String(options.blockId || "");
       if (id === "" || !/^[A-Za-z0-9-]+$/u.test(id)) {
         return null;
@@ -302,56 +285,44 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         return null;
       }
       const key = targetPath + "\u0000" + id;
-      const done = (hit, lineText, agents) => hit ? Object.freeze({
-        key,
-        state: hit.state,
-        title: hit.title,
-        targetPath,
-        lineText: includeAgentLinks && typeof lineText === "string" ? lineText : "",
-        agents: Object.freeze(hit.state === "done" || hit.state === "cancelled"
-          ? []
-          : includeAgentLinks && Array.isArray(agents) ? agents : []),
-      }) : null;
+      let hit;
+      let lineText = "";
       if (options.liveDoc && sourcePath !== "" && sameVaultPath(targetPath, sourcePath)) {
-        const hit = taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
+        hit = taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
           this.taskLinkMarkStatusTypeFor(symbol),
         );
-        const lineText = includeAgentLinks && hit && typeof hit.title === "string" ? hit.title : "";
-        const agents = includeAgentLinks && lineText && typeof agentLinkTokens === "function"
-          ? agentLinkTokens(lineText).map((token) => Object.freeze({ pathPart: token.pathPart, stem: token.stem }))
-          : [];
-        return done(hit, lineText, agents);
+        if (hit) lineText = hit.title;
+      } else {
+        hit = this.taskLinkMarkFromMemo(key);
+        if (hit === undefined) hit = this.taskLinkMarkFromCache(targetPath, id);
+        if (hit) lineText = hit.lineText || "";
       }
-      const memo = this.taskLinkMarkFromMemo(key);
-      if (memo !== undefined) {
-        if (!memo) return null;
-        if (!includeAgentLinks) return done(memo, "", []);
-        const lineText = typeof memo.lineText === "string" ? memo.lineText : "";
-        let cache = null;
-        try {
-          if (this.app && this.app.metadataCache && typeof this.app.metadataCache.getCache === "function") {
-            cache = this.app.metadataCache.getCache(targetPath);
+      if (!hit) return null;
+      const result = { key, state: hit.state, title: hit.title, targetPath };
+      if (!includeAgentLinks) return Object.freeze(result);
+
+      let agents = [];
+      if (hit.state !== "done" && hit.state !== "cancelled") {
+        if (lineText) {
+          agents = agentLinkTokens(lineText).map(({ pathPart, stem }) => Object.freeze({ pathPart, stem }));
+        } else {
+          try {
+            const cache = hit.cache || this.app.metadataCache.getCache(targetPath);
+            const line = hit.line ?? taskLinkMarkCachedBlockLine(cache, id);
+            if (line !== null) agents = taskLinkMarkCachedAgentTokens(cache, line);
+          } catch (error) {
+            // A memo verdict still stands when the cache is unavailable.
           }
-        } catch (error) {
-          cache = null;
         }
-        const line = taskLinkMarkCachedBlockLine(cache, id);
-        const agents = lineText && typeof agentLinkTokens === "function"
-          ? agentLinkTokens(lineText).map((token) => Object.freeze({ pathPart: token.pathPart, stem: token.stem }))
-          : taskLinkMarkCachedAgentTokens(cache, line);
-        return done(memo, lineText, agents);
       }
-      const hit = this.taskLinkMarkFromCache(targetPath, id, includeAgentLinks);
-      return done(hit, "", includeAgentLinks && hit && hit.agents);
+      return Object.freeze({ ...result, lineText, agents: Object.freeze(agents) });
     } catch (error) {
       return null;
     }
   }
 
-  // Shared enriched resolver used by task-link marks. Keeping the old
-  // method as an alias means the ring and its agent mark share one verdict.
+  // The ring and its agent mark share one verdict.
   taskLinkAgentTargetResolve(input) {
-    const options = input && typeof input === "object" ? input : {};
-    return this.taskLinkMarkResolve({ ...options, includeAgentLinks: true });
+    return this.taskLinkMarkResolve(input, true);
   }
 }

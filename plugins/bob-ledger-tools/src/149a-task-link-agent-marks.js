@@ -24,7 +24,9 @@ function taskLinkAgentMarkPipIsValid(pip) {
 
 function taskLinkAgentMarkPip(tone) {
   try {
-    return TASK_LINK_AGENT_MARK_PIPS[String(tone || "").trim().toLowerCase()] || null;
+    const key = String(tone || "").trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(TASK_LINK_AGENT_MARK_PIPS, key)
+      ? TASK_LINK_AGENT_MARK_PIPS[key] : null;
   } catch (error) {
     return null;
   }

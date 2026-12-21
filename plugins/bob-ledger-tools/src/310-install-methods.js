@@ -227,6 +227,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskLinkMarksMixin,
   BobLedgerToolsTaskLinkMarksResolveMixin,
   BobLedgerToolsTaskLinkAgentMarksMixin,
+  BobLedgerToolsTaskLinkAgentMarksLivenessMixin,
   BobLedgerToolsTaskLinkMarksReadingMixin,
   BobLedgerToolsTaskLinkAgentMarksReadingMixin,
   BobLedgerToolsGcalEventsMixin,

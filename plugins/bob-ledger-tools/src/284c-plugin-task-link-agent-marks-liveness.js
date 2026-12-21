@@ -1,0 +1,230 @@
+// --- Task link agent marks: restore and view connection -----------------
+// Sibling of `284b-plugin-task-link-agent-marks.js`. Visibility, focus, and
+// popout restoration refresh independently of the two-minute tick window.
+// `view.dom` missing counts as connected (test fakes); `isConnected === false`
+// is detached. Dispose is owned by `teardownTaskLinkAgentMarks`.
+
+class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
+  taskLinkAgentMarksViewConnected(view) {
+    try {
+      if (!view || typeof view !== "object") return false;
+      const dom = view.dom;
+      if (!dom) return true;
+      if (dom.isConnected === false) return false;
+      return true;
+    } catch (error) {
+      return true;
+    }
+  }
+
+  setupTaskLinkAgentMarkRestore() {
+    try {
+      const restore = () => {
+        try {
+          this.scheduleTaskLinkAgentMarksRestore();
+        } catch (error) {
+          // Restoration is best-effort.
+        }
+      };
+      if (typeof this.registerDomEvent === "function") {
+        try {
+          if (typeof document !== "undefined" && document) {
+            this.registerDomEvent(document, "visibilitychange", () => {
+              try {
+                if (typeof document.visibilityState === "string" && document.visibilityState === "hidden") {
+                  return;
+                }
+                if (document.hidden === true) return;
+                restore();
+              } catch (error) {
+                // Hidden documents skip restore.
+              }
+            });
+          }
+        } catch (error) {
+          // Visibility wiring is best-effort.
+        }
+        try {
+          if (typeof window !== "undefined" && window) {
+            this.registerDomEvent(window, "focus", restore);
+          }
+        } catch (error) {
+          // Focus wiring is best-effort.
+        }
+      }
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.on === "function" && typeof this.registerEvent === "function") {
+        try {
+          this.registerEvent(workspace.on("window-open", restore));
+        } catch (error) {
+          // Popout restore is best-effort.
+        }
+      }
+    } catch (error) {
+      // Restore wiring never blocks plugin startup.
+    }
+  }
+
+  scheduleTaskLinkAgentMarksRestore() {
+    try {
+      if (typeof this.scheduleTaskLinkAgentMarksRefresh === "function") {
+        this.scheduleTaskLinkAgentMarksRefresh();
+        return;
+      }
+      if (typeof this.refreshTaskLinkAgentMarks === "function") {
+        this.refreshTaskLinkAgentMarks();
+      }
+    } catch (error) {
+      // A missed restore leaves the next user gesture to refresh.
+    }
+  }
+
+  // Fallback target for the Open agent card command: the armed mark under
+  // the caret, else the first armed mark on the line. Reuses the live
+  // document, eligible/ledger predicates, exclusions, and resolver used
+  // for painting. Returns an `openAgentCard` request or null. Never throws.
+  taskLinkAgentMarkFallbackTarget(sourcePath, lineText, ch, editor) {
+    try {
+      if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) {
+        return null;
+      }
+      const text = String(lineText || "");
+      if (text === "" || (text.indexOf("#^") === -1 && text.toLowerCase().indexOf("#%5e") === -1)) {
+        return null;
+      }
+      let liveDoc = null;
+      try {
+        const cmDoc = editor && editor.cm && editor.cm.state && editor.cm.state.doc;
+        if (cmDoc && typeof this.taskLinkMarkDocModelFor === "function") {
+          liveDoc = this.taskLinkMarkDocModelFor(cmDoc, sourcePath);
+        } else if (cmDoc && typeof taskLinkMarkLiveDocModel === "function") {
+          liveDoc = taskLinkMarkLiveDocModel(
+            typeof cmDoc.toString === "function" ? cmDoc.toString() : String(cmDoc),
+            sourcePath,
+          );
+        }
+      } catch (error) {
+        liveDoc = null;
+      }
+      if (!liveDoc) {
+        try {
+          const value = editor && typeof editor.getValue === "function" ? String(editor.getValue() || "") : "";
+          if (value && typeof taskLinkMarkLiveDocModel === "function") {
+            liveDoc = taskLinkMarkLiveDocModel(value, sourcePath);
+          }
+        } catch (error) {
+          liveDoc = null;
+        }
+      }
+      if (!liveDoc && typeof taskLinkMarkLiveDocModel === "function") {
+        liveDoc = taskLinkMarkLiveDocModel(text, sourcePath);
+      }
+      if (!liveDoc) {
+        return null;
+      }
+      let lineIndex = -1;
+      try {
+        if (editor && typeof editor.getCursor === "function") {
+          const cursor = editor.getCursor();
+          if (cursor && Number.isInteger(cursor.line)) lineIndex = cursor.line;
+        }
+      } catch (error) {
+        lineIndex = -1;
+      }
+      if (lineIndex < 0 || lineIndex >= liveDoc.lines.length) {
+        try {
+          lineIndex = liveDoc.lines.indexOf(text);
+        } catch (error) {
+          lineIndex = 0;
+        }
+      }
+      if (lineIndex < 0) lineIndex = 0;
+      let eligible = false;
+      let ledger = false;
+      try {
+        eligible = Boolean(liveDoc.ctx && liveDoc.ctx.eligible(lineIndex));
+      } catch (error) {
+        eligible = false;
+      }
+      try {
+        ledger = Boolean(liveDoc.ctx && liveDoc.ctx.ledger(lineIndex));
+      } catch (error) {
+        ledger = false;
+      }
+      if (!eligible && !ledger) {
+        return null;
+      }
+      const line = liveDoc.lines[lineIndex] !== undefined ? liveDoc.lines[lineIndex] : text;
+      let excluded = null;
+      try {
+        excluded = liveDoc.ctx && typeof liveDoc.ctx.excluded === "function"
+          ? liveDoc.ctx.excluded(lineIndex)
+          : null;
+      } catch (error) {
+        excluded = null;
+      }
+      let spans = [];
+      try {
+        spans = taskLinkMarkSpans(line, excluded);
+      } catch (error) {
+        spans = [];
+      }
+      if (!spans.length) {
+        return null;
+      }
+      const at = Number(ch);
+      const ordered = spans.slice();
+      let preferred = null;
+      if (Number.isFinite(at)) {
+        preferred = ordered.find((span) => at >= span.at && at <= span.end) || null;
+      }
+      const candidates = preferred ? [preferred, ...ordered.filter((span) => span !== preferred)] : ordered;
+      const memo = new Map();
+      const now = this.taskLinkAgentMarksNow();
+      for (const span of candidates) {
+        try {
+          if (typeof this.taskLinkMarkShouldSkipBankFlag === "function" &&
+            this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line)) {
+            continue;
+          }
+          const hit = typeof this.taskLinkAgentTargetResolve === "function"
+            ? this.taskLinkAgentTargetResolve({
+              linkpath: span.linkpath,
+              blockId: span.blockId,
+              sourcePath,
+              liveDoc,
+            })
+            : null;
+          if (!hit) {
+            continue;
+          }
+          const agents = [];
+          for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
+            try {
+              const facts = typeof this.agentNoteFacts === "function"
+                ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
+                : null;
+              agents.push({ token, facts });
+            } catch (error) {
+              continue;
+            }
+          }
+          const mark = taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" });
+          if (mark && mark.armed) {
+            return {
+              pathPart: mark.agent.pathPart,
+              stem: mark.agent.stem,
+              sourcePath: hit.targetPath,
+              lineText: hit.lineText,
+            };
+          }
+        } catch (error) {
+          continue;
+        }
+      }
+      return null;
+    } catch (error) {
+      return null;
+    }
+  }
+}

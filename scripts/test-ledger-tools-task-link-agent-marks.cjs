@@ -251,7 +251,25 @@ test("CSS declares quiet masks, agent-chip gate, forced colors, and reduced moti
   const section = css.slice(css.indexOf("/* Task-link agent marks"), css.indexOf("/* Agent chips"));
   for (const text of ["--bob-task-link-agent-glyph", "--bob-task-link-agent-pip-dashed", "body:not(.bob-agent-chips)",
     "forced-colors: active", "prefers-reduced-motion: reduce", "cursor: pointer", "CanvasText",
-    "width: 1.25em", "height: 1em"]) {
+    "width: 1.25em", "height: 1em",
+    "color-mix(in srgb, var(--bob-task-link-agent-asks-color, var(--text-accent)) 14%, transparent)"]) {
     assert.ok(section.includes(text), `CSS includes ${text}`);
   }
+  assert.ok(section.includes('.bob-task-link-agent[data-bob-agent-tone="asks"]'), "asks host has a quiet capsule");
+});
+
+test("TI activation: plain click and Enter/Space open a card; extra modifiers do nothing", () => {
+  const act = h.taskLinkAgentMarkActivation;
+  assert.equal(act({}, false), "card");
+  assert.equal(act({ type: "click", button: 0 }, false), "card");
+  assert.equal(act({ type: "click", button: 0, ctrlKey: true }, false), "note");
+  assert.equal(act({ type: "click", button: 0, metaKey: true }, true), "note");
+  assert.equal(act({ type: "keydown", key: "Enter" }, false), "card");
+  assert.equal(act({ type: "keydown", key: " " }, false), "card");
+  assert.equal(act({ type: "click", button: 0, ctrlKey: true, shiftKey: true }, false), null);
+  assert.equal(act({ type: "click", button: 0, metaKey: true, shiftKey: true }, true), null);
+  assert.equal(act({ type: "click", button: 0, altKey: true }, false), null);
+  assert.equal(act({ type: "click", button: 1 }, false), null);
+  assert.equal(act({ type: "keydown", key: "Enter", ctrlKey: true }, false), null);
+  assert.equal(act({ type: "mousedown", button: 0 }, false), null);
 });

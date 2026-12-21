@@ -17,6 +17,7 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
     try {
       this.taskLinkAgentMarkReadingQueue = [];
       this.taskLinkAgentMarkReadingPending = false;
+      this.setupTaskLinkAgentMarkReadingReturn();
       if (typeof this.registerMarkdownPostProcessor === "function") {
         this.registerMarkdownPostProcessor(
           (el, ctx) => this.renderTaskLinkAgentMarksIn(el, ctx),
@@ -25,9 +26,192 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       }
       if (typeof this.register === "function") {
         this.register(() => this.cancelTaskLinkAgentMarkReadingQueryRows());
+        this.register(() => this.teardownTaskLinkAgentMarkReadingReturn());
       }
     } catch (error) {
       // Reading-view wiring never blocks plugin startup.
+    }
+  }
+
+  setupTaskLinkAgentMarkReadingReturn() {
+    try {
+      this.taskLinkAgentMarkReadingPainting = false;
+      this.taskLinkAgentMarkReadingReturnObservers = [];
+      this.taskLinkAgentMarkReadingReturnDetached = [];
+      this.taskLinkAgentMarkReadingReturnWatching = new WeakSet();
+    } catch (error) {
+      // Return observation is best-effort.
+    }
+  }
+
+  teardownTaskLinkAgentMarkReadingReturn() {
+    try {
+      this.taskLinkAgentMarkReadingDisconnectReturn();
+      this.taskLinkAgentMarkReadingReturnDetached = [];
+      this.taskLinkAgentMarkReadingPainting = false;
+    } catch (error) {
+      // Unload cleanup is best-effort.
+    }
+  }
+
+  taskLinkAgentMarkReadingDisconnectReturn() {
+    try {
+      const observers = this.taskLinkAgentMarkReadingReturnObservers;
+      if (Array.isArray(observers)) {
+        for (const observer of observers) {
+          try {
+            if (observer && typeof observer.disconnect === "function") observer.disconnect();
+          } catch (error) {
+            // A dead observer is already gone.
+          }
+        }
+      }
+      this.taskLinkAgentMarkReadingReturnObservers = [];
+    } catch (error) {
+      this.taskLinkAgentMarkReadingReturnObservers = [];
+    }
+  }
+
+  taskLinkAgentMarkReadingObserverCtor(doc) {
+    try {
+      const view = doc && doc.defaultView;
+      if (view && typeof view.MutationObserver === "function") return view.MutationObserver;
+    } catch (error) {
+      // Missing defaultView is common in tests.
+    }
+    try {
+      if (typeof MutationObserver === "function") return MutationObserver;
+    } catch (error) {
+      return null;
+    }
+    return null;
+  }
+
+  taskLinkAgentMarkReadingSyncReturnObserver() {
+    try {
+      this.taskLinkAgentMarkReadingDisconnectReturn();
+      const watching = new WeakSet();
+      const detached = [];
+      const docs = new Set();
+      for (const anchor of this.taskLinkAgentMarkReadingTrackedAnchors()) {
+        try {
+          if (anchor && anchor.isConnected === false) {
+            watching.add(anchor);
+            detached.push(new WeakRef(anchor));
+            if (anchor.ownerDocument) docs.add(anchor.ownerDocument);
+          }
+        } catch (error) {
+          continue;
+        }
+      }
+      this.taskLinkAgentMarkReadingReturnWatching = watching;
+      this.taskLinkAgentMarkReadingReturnDetached = detached;
+      if (!docs.size) return;
+      const observers = [];
+      for (const doc of docs) {
+        try {
+          const Ctor = this.taskLinkAgentMarkReadingObserverCtor(doc);
+          if (!Ctor) continue;
+          const observer = new Ctor(() => this.taskLinkAgentMarkReadingNoteReturn());
+          const root = doc.body || doc.documentElement || doc;
+          observer.observe(root, { childList: true, subtree: true });
+          observers.push(observer);
+        } catch (error) {
+          continue;
+        }
+      }
+      this.taskLinkAgentMarkReadingReturnObservers = observers;
+    } catch (error) {
+      // Observation is best-effort.
+    }
+  }
+
+  taskLinkAgentMarkReadingNoteReturn() {
+    try {
+      if (this.taskLinkAgentMarkReadingPainting) return;
+      const refs = Array.isArray(this.taskLinkAgentMarkReadingReturnDetached)
+        ? this.taskLinkAgentMarkReadingReturnDetached : [];
+      const watching = this.taskLinkAgentMarkReadingReturnWatching instanceof WeakSet
+        ? this.taskLinkAgentMarkReadingReturnWatching : null;
+      let returned = false;
+      const still = [];
+      for (const ref of refs) {
+        let node = null;
+        try {
+          node = ref && typeof ref.deref === "function" ? ref.deref() : null;
+        } catch (error) {
+          node = null;
+        }
+        if (!node) continue;
+        let connected = true;
+        try {
+          connected = node.isConnected !== false;
+        } catch (error) {
+          connected = true;
+        }
+        if (!connected) {
+          still.push(ref);
+          continue;
+        }
+        if (watching && watching.has(node)) watching.delete(node);
+        returned = true;
+      }
+      this.taskLinkAgentMarkReadingReturnDetached = still;
+      if (!returned) return;
+      if (typeof this.scheduleTaskLinkAgentMarksRestore === "function") {
+        this.scheduleTaskLinkAgentMarksRestore();
+        return;
+      }
+      if (typeof this.scheduleTaskLinkAgentMarksRefresh === "function") {
+        this.scheduleTaskLinkAgentMarksRefresh();
+      }
+    } catch (error) {
+      // A missed return leaves the next user gesture to refresh.
+    }
+  }
+
+  taskLinkAgentMarkReadingInsideEditor(node) {
+    try {
+      let current = node;
+      let guard = 0;
+      while (current && guard < 100) {
+        guard += 1;
+        const classes = String(
+          typeof current.getAttribute === "function"
+            ? current.getAttribute("class") || ""
+            : typeof current.className === "string" ? current.className : "",
+        ).split(/\s+/).filter(Boolean);
+        if (classes.includes("cm-editor")) return true;
+        current = current.parentNode || null;
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  taskLinkAgentMarkReadingIsOwnedHost(host, scope) {
+    try {
+      if (typeof taskLinkAgentMarkReadingIsHost !== "function" || !taskLinkAgentMarkReadingIsHost(host)) {
+        return false;
+      }
+      const stamp = typeof this.taskLinkMarkReadingAttribute === "function"
+        ? this.taskLinkMarkReadingAttribute(host, TASK_LINK_AGENT_MARK_READING_ATTR)
+        : (typeof host.getAttribute === "function"
+          ? host.getAttribute(TASK_LINK_AGENT_MARK_READING_ATTR)
+          : null);
+      if (!stamp) return false;
+      if (this.taskLinkAgentMarkReadingInsideEditor(host)) return false;
+      if (scope) {
+        try {
+          if (typeof scope.contains === "function" && !scope.contains(host)) return false;
+        } catch (error) {
+          return false;
+        }
+      }
+      return true;
+    } catch (error) {
+      return false;
     }
   }
 
@@ -47,6 +231,8 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
 
   // Code, properties, embed chrome, and bob-* cards — the ring's
   // ancestor walk without treating the ledger row itself as excluded.
+  // View roots and property-card title ownership are the note surface,
+  // not wrapping cards; daily Reading preview carries them.
   taskLinkAgentMarkReadingContainerExcluded(anchor) {
     try {
       let current = anchor || null;
@@ -63,6 +249,12 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
             : typeof current.className === "string" ? current.className : "",
         ).split(/\s+/).filter(Boolean);
         if (
+          classes.includes("markdown-preview-view") ||
+          classes.includes("markdown-source-view") ||
+          classes.includes("markdown-reading-view") ||
+          classes.includes("cm-editor")
+        ) return false;
+        if (
           classes.includes("metadata-container") ||
           classes.includes("markdown-embed-link") ||
           classes.includes("internal-embed-link") ||
@@ -73,7 +265,9 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
         if (
           tag !== "BODY" &&
           tag !== "HTML" &&
-          classes.some((name) => name.startsWith("bob-") && name !== "bob-daily-note-view")
+          classes.some((name) => name.startsWith("bob-") &&
+            name !== "bob-daily-note-view" &&
+            !name.startsWith("bob-property-card-owns-"))
         ) {
           return true;
         }
@@ -236,11 +430,17 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
   // replacement keeps attributes and loses listeners; the sweep re-arms.
   openTaskLinkAgentMarkFromReading(host, event) {
     try {
-      if (event && event.type === "click") {
-        const button = event.button;
-        if (button !== undefined && button !== null && button !== 0) return null;
-      }
       if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) return null;
+      let isMac = false;
+      try {
+        isMac = Boolean(Platform && Platform.isMacOS);
+      } catch (error) {
+        isMac = false;
+      }
+      const action = typeof taskLinkAgentMarkActivation === "function"
+        ? taskLinkAgentMarkActivation(event, isMac)
+        : "card";
+      if (!action) return null;
       const anchor = this.taskLinkAgentMarkReadingAnchorForHost(host);
       if (!anchor) return null;
       const sourcePath = (typeof this.taskLinkMarkReadingAttribute === "function"
@@ -278,30 +478,11 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
         ? taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" })
         : null;
       if (!mark || !mark.armed) return null;
-      let isMac = false;
-      try {
-        isMac = Boolean(Platform && Platform.isMacOS);
-      } catch (error) {
-        isMac = false;
-      }
-      if (event && event.type === "click" && typeof todayMarkModifierPressed === "function") {
-        try {
-          if (todayMarkModifierPressed(event, isMac)) {
-            if (typeof this.taskLinkAgentMarkOpenLink === "function") {
-              this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
-            }
-            return mark;
-          }
-        } catch (error) {
-          // Fall through to the card.
+      if (action === "note") {
+        if (typeof this.taskLinkAgentMarkOpenLink === "function") {
+          this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
         }
-        try {
-          if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
-            return null;
-          }
-        } catch (error) {
-          // A click without modifier state still opens.
-        }
+        return mark;
       }
       if (typeof this.openAgentCard === "function") {
         return this.openAgentCard({
@@ -369,9 +550,6 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       }
       const entry = mark ? { hit, mark } : null;
       if (resolved) resolved.set(cacheKey, entry);
-      if (entry && typeof this.taskLinkAgentMarksNoteModel === "function") {
-        try { this.taskLinkAgentMarksNoteModel(entry.mark); } catch (error) { /* best-effort */ }
-      }
       return entry;
     } catch (error) {
       return null;
@@ -431,6 +609,23 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       }
       this.taskLinkAgentMarkReadingArm(host, entry.mark);
       if (options && options.seen instanceof Set) options.seen.add(host);
+      try {
+        let connected = true;
+        try {
+          if (anchor && anchor.isConnected === false) connected = false;
+          else if (host && host.isConnected === false) connected = false;
+        } catch (error) {
+          connected = true;
+        }
+        if (typeof this.taskLinkAgentMarksNoteModel === "function") {
+          this.taskLinkAgentMarksNoteModel(entry.mark, {
+            connected,
+            quiet: Boolean(options && options.quiet),
+          });
+        }
+      } catch (error) {
+        // Liveness bookkeeping is best-effort.
+      }
       for (const duplicate of this.taskLinkAgentMarkReadingNextHosts(placement).slice(1)) {
         this.taskLinkAgentMarkReadingRemoveNode(duplicate);
       }
@@ -439,7 +634,30 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
     }
   }
 
+  // Nested Tasks query rows keep their own origin. Nested dedicated
+  // ledger rows under a Tasks-styled parent checkbox still belong to
+  // this note and must keep their robots when that parent is retried.
+  taskLinkAgentMarkReadingSkipNestedQueryRow(anchor, renderRow) {
+    try {
+      if (!renderRow || typeof this.taskLinkMarkReadingAnchorBelongsToRow !== "function") {
+        return false;
+      }
+      if (this.taskLinkMarkReadingAnchorBelongsToRow(anchor, renderRow)) return false;
+      const owner = typeof this.taskLinkMarkReadingClosestListItem === "function"
+        ? this.taskLinkMarkReadingClosestListItem(anchor)
+        : null;
+      if (!owner || owner === renderRow) return false;
+      return Boolean(
+        typeof this.taskLinkMarkReadingHasClass === "function" &&
+        this.taskLinkMarkReadingHasClass(owner, "plugin-tasks-list-item"),
+      );
+    } catch (error) {
+      return true;
+    }
+  }
+
   renderTaskLinkAgentMarksIn(el, ctx, skipQuerySchedule = false) {
+    this.taskLinkAgentMarkReadingPainting = true;
     try {
       if (!el || !ctx) return;
       const anchors = typeof this.taskLinkMarkReadingAnchors === "function"
@@ -459,8 +677,7 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
         : null;
       for (const anchor of anchors) {
         try {
-          if (renderRow && typeof this.taskLinkMarkReadingAnchorBelongsToRow === "function" &&
-            !this.taskLinkMarkReadingAnchorBelongsToRow(anchor, renderRow)) {
+          if (this.taskLinkAgentMarkReadingSkipNestedQueryRow(anchor, renderRow)) {
             continue;
           }
           const candidate = typeof this.taskLinkMarkReadingIsCandidate === "function"
@@ -473,16 +690,15 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
             this.taskLinkAgentMarkReadingRemoveHost(anchor);
             continue;
           }
-          const sourcePath = typeof this.taskLinkMarkReadingSourcePathFor === "function"
+          let sourcePath = typeof this.taskLinkMarkReadingSourcePathFor === "function"
             ? this.taskLinkMarkReadingSourcePathFor(anchor, ctx, el)
             : (ctx && ctx.sourcePath) || "";
-          if (!sourcePath) {
-            if (typeof this.taskLinkMarkReadingRemoveAttribute === "function") {
-              this.taskLinkMarkReadingRemoveAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR);
-            }
-            this.taskLinkAgentMarkReadingRemoveHost(anchor);
-            continue;
+          if (!sourcePath && typeof this.taskLinkMarkReadingAttribute === "function") {
+            // A document-level pass cannot prove a Tasks parent origin.
+            // Nested ledger rows already stamped from a child pass keep it.
+            sourcePath = this.taskLinkMarkReadingAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR) || "";
           }
+          if (!sourcePath) continue;
           if (typeof this.taskLinkMarkReadingSetAttribute === "function") {
             this.taskLinkMarkReadingSetAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR, sourcePath);
           }
@@ -497,7 +713,16 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
           ? Array.from(el.querySelectorAll("." + TASK_LINK_AGENT_MARK_READING_CLASS))
           : [];
         for (const host of hosts) {
-          if (!seen.has(host)) this.taskLinkAgentMarkReadingRemoveNode(host);
+          if (seen.has(host)) continue;
+          if (!this.taskLinkAgentMarkReadingIsOwnedHost(host, el)) continue;
+          if (renderRow) {
+            const hostAnchor = this.taskLinkAgentMarkReadingAnchorForHost(host);
+            if (hostAnchor && typeof this.taskLinkMarkReadingAnchorBelongsToRow === "function" &&
+              !this.taskLinkMarkReadingAnchorBelongsToRow(hostAnchor, renderRow)) {
+              continue;
+            }
+          }
+          this.taskLinkAgentMarkReadingRemoveNode(host);
         }
       } catch (error) {
         // Orphan cleanup is best-effort.
@@ -505,6 +730,8 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       if (!skipQuerySchedule) this.scheduleTaskLinkAgentMarkReadingQueryRows(el, ctx);
     } catch (error) {
       // The post-processor is synchronous and never throws.
+    } finally {
+      this.taskLinkAgentMarkReadingPainting = false;
     }
   }
 
@@ -622,6 +849,7 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
   }
 
   sweepTaskLinkAgentMarksReading() {
+    this.taskLinkAgentMarkReadingPainting = true;
     try {
       const resolved = new Map();
       const agentMemo = new Map();
@@ -668,8 +896,7 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
               : [];
             for (const anchor of anchors) {
               try {
-                if (typeof this.taskLinkMarkReadingAnchorBelongsToRow === "function" &&
-                  !this.taskLinkMarkReadingAnchorBelongsToRow(anchor, row)) continue;
+                if (this.taskLinkAgentMarkReadingSkipNestedQueryRow(anchor, row)) continue;
                 if (typeof this.taskLinkMarkReadingAttribute === "function" &&
                   this.taskLinkMarkReadingAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR)) {
                   continue;
@@ -700,7 +927,9 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
             ? Array.from(doc.querySelectorAll("." + TASK_LINK_AGENT_MARK_READING_CLASS))
             : [];
           for (const host of hosts) {
-            if (!seen.has(host)) this.taskLinkAgentMarkReadingRemoveNode(host);
+            if (seen.has(host)) continue;
+            if (!this.taskLinkAgentMarkReadingIsOwnedHost(host, doc)) continue;
+            this.taskLinkAgentMarkReadingRemoveNode(host);
           }
         } catch (error) {
           // Orphan cleanup is best-effort.
@@ -723,8 +952,11 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
           continue;
         }
       }
+      this.taskLinkAgentMarkReadingSyncReturnObserver();
     } catch (error) {
       // The cross-window sweep is best-effort.
+    } finally {
+      this.taskLinkAgentMarkReadingPainting = false;
     }
   }
 }

@@ -10546,6 +10546,10 @@ body {
   mask-image: var(--bob-task-link-agent-pip-ask);
 }
 
+.bob-task-link-agent[data-bob-agent-tone="asks"] {
+  background: color-mix(in srgb, var(--bob-task-link-agent-asks-color, var(--text-accent)) 14%, transparent);
+}
+
 .bob-task-link-agent[data-bob-agent-tone="asks"]::before {
   background-color: var(--bob-task-link-agent-asks-color, var(--text-accent));
 }

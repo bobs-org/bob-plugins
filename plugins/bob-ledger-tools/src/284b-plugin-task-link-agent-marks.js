@@ -58,6 +58,13 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         // Liveness is best-effort.
       }
       try {
+        if (typeof this.setupTaskLinkAgentMarkRestore === "function") {
+          this.setupTaskLinkAgentMarkRestore();
+        }
+      } catch (error) {
+        // Restore listeners are best-effort.
+      }
+      try {
         if (typeof this.subscribeMinuteTick === "function") {
           this.subscribeMinuteTick(
             TASK_LINK_AGENT_MARKS_TICK_NAME,
@@ -320,13 +327,21 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
     }
   }
 
-  taskLinkAgentMarksNoteModel(model) {
+  taskLinkAgentMarksNoteModel(model, options) {
     try {
       if (!model) {
         return;
       }
+      const spec = options && typeof options === "object" ? options : {};
+      if (spec.quiet) {
+        return;
+      }
+      if (spec.connected === false) {
+        return;
+      }
       if (model.tone === "live" || model.tone === "checking") {
-        this.taskLinkAgentMarksLiveAt = Date.now();
+        const now = this.taskLinkAgentMarksNow();
+        this.taskLinkAgentMarksLiveAt = now instanceof Date ? now.getTime() : Date.now();
       }
     } catch (error) {
       // Liveness bookkeeping is best-effort.
@@ -359,11 +374,20 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
   // never opens a stale run. A mark that is no longer armed does nothing.
   openTaskLinkAgentMarkFromEditor(view, dom, event) {
     try {
-      if (event && event.type === "click") {
-        const button = event.button;
-        if (button !== undefined && button !== null && button !== 0) {
-          return null;
-        }
+      if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) {
+        return null;
+      }
+      let isMac = false;
+      try {
+        isMac = Boolean(Platform && Platform.isMacOS);
+      } catch (error) {
+        isMac = false;
+      }
+      const action = typeof taskLinkAgentMarkActivation === "function"
+        ? taskLinkAgentMarkActivation(event, isMac)
+        : "card";
+      if (!action) {
+        return null;
       }
       if (!view || !view.state || typeof view.posAtDOM !== "function") {
         return null;
@@ -407,6 +431,17 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
       } catch (error) {
         lineIndex = -1;
       }
+      try {
+        if (liveDoc && liveDoc.ctx) {
+          const eligible = liveDoc.ctx.eligible(lineIndex);
+          const ledger = liveDoc.ctx.ledger(lineIndex);
+          if (!eligible && !ledger) {
+            return null;
+          }
+        }
+      } catch (error) {
+        return null;
+      }
       let excluded = null;
       try {
         excluded = liveDoc && liveDoc.ctx && typeof liveDoc.ctx.excluded === "function"
@@ -424,10 +459,12 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
       if (!spans.length) {
         return null;
       }
-      const span = spans.find((entry) => entry.end === offset)
-        || spans.filter((entry) => entry.end <= offset).pop()
-        || null;
+      const span = spans.find((entry) => entry.end === offset) || null;
       if (!span) {
+        return null;
+      }
+      if (typeof this.taskLinkMarkShouldSkipBankFlag === "function" &&
+        this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line.text)) {
         return null;
       }
       let hit = null;
@@ -467,28 +504,9 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
       if (!mark || !mark.armed) {
         return null;
       }
-      let isMac = false;
-      try {
-        isMac = Boolean(Platform && Platform.isMacOS);
-      } catch (error) {
-        isMac = false;
-      }
-      if (event && event.type === "click" && typeof todayMarkModifierPressed === "function") {
-        try {
-          if (todayMarkModifierPressed(event, isMac)) {
-            this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
-            return mark;
-          }
-        } catch (error) {
-          // Fall through to the card.
-        }
-        try {
-          if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
-            return null;
-          }
-        } catch (error) {
-          // A click without modifier state still opens.
-        }
+      if (action === "note") {
+        this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
+        return mark;
       }
       try {
         if (typeof this.openAgentCard === "function") {
@@ -501,78 +519,6 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         }
       } catch (error) {
         return null;
-      }
-      return null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  // Fallback target for the Open agent card command: the armed mark under
-  // the caret, else the first armed mark on the line. Returns an
-  // `openAgentCard` request or null. Never throws.
-  taskLinkAgentMarkFallbackTarget(sourcePath, lineText, ch) {
-    try {
-      const text = String(lineText || "");
-      if (text === "" || text.indexOf("#^") === -1 && text.toLowerCase().indexOf("#%5e") === -1) {
-        return null;
-      }
-      if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) {
-        return null;
-      }
-      let spans = [];
-      try {
-        spans = taskLinkMarkSpans(text);
-      } catch (error) {
-        spans = [];
-      }
-      if (!spans.length) {
-        return null;
-      }
-      const at = Number(ch);
-      const ordered = spans.slice();
-      let preferred = null;
-      if (Number.isFinite(at)) {
-        preferred = ordered.find((span) => at >= span.at && at <= span.end) || null;
-      }
-      const candidates = preferred ? [preferred, ...ordered.filter((span) => span !== preferred)] : ordered;
-      const memo = new Map();
-      const now = this.taskLinkAgentMarksNow();
-      for (const span of candidates) {
-        try {
-          if (typeof this.taskLinkMarkShouldSkipBankFlag === "function" &&
-            this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, text)) {
-            continue;
-          }
-          const hit = typeof this.taskLinkAgentTargetResolve === "function"
-            ? this.taskLinkAgentTargetResolve({ linkpath: span.linkpath, blockId: span.blockId, sourcePath })
-            : null;
-          if (!hit) {
-            continue;
-          }
-          const agents = [];
-          for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-            try {
-              const facts = typeof this.agentNoteFacts === "function"
-                ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
-                : null;
-              agents.push({ token, facts });
-            } catch (error) {
-              continue;
-            }
-          }
-          const mark = taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" });
-          if (mark && mark.armed) {
-            return {
-              pathPart: mark.agent.pathPart,
-              stem: mark.agent.stem,
-              sourcePath: hit.targetPath,
-              lineText: hit.lineText,
-            };
-          }
-        } catch (error) {
-          continue;
-        }
       }
       return null;
     } catch (error) {
@@ -633,7 +579,7 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         ? this.taskLinkAgentMarkEditorOpener()
         : null;
       const entryFor = (span) => {
-        const memoKey = filePath + " " + span.linkpath + " " + span.blockId;
+        const memoKey = filePath + "\u0000" + span.linkpath + "\u0000" + span.blockId;
         if (resolved.has(memoKey)) {
           return resolved.get(memoKey);
         }
@@ -690,11 +636,6 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         if (!mark) {
           resolved.set(memoKey, null);
           return null;
-        }
-        try {
-          this.taskLinkAgentMarksNoteModel(mark);
-        } catch (error) {
-          // Liveness bookkeeping is best-effort.
         }
         try {
           this.taskLinkAgentMarkTargets.add(hit.targetPath);
@@ -769,6 +710,14 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
                   side: TASK_LINK_AGENT_MARK_SIDE,
                 }),
               );
+              try {
+                const connected = typeof this.taskLinkAgentMarksViewConnected === "function"
+                  ? this.taskLinkAgentMarksViewConnected(view)
+                  : true;
+                this.taskLinkAgentMarksNoteModel(entry.mark, { connected });
+              } catch (error) {
+                // Liveness bookkeeping is best-effort.
+              }
             } catch (error) {
               continue;
             }
@@ -908,6 +857,13 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
         this.unsubscribeMinuteTick(TASK_LINK_AGENT_MARKS_TICK_NAME);
+      }
+    } catch (error) {
+      // Best-effort.
+    }
+    try {
+      if (typeof this.teardownTaskLinkAgentMarkReadingReturn === "function") {
+        this.teardownTaskLinkAgentMarkReadingReturn();
       }
     } catch (error) {
       // Best-effort.

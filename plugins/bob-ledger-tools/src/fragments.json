@@ -563,6 +563,7 @@
   "284-plugin-task-link-marks.js",
   "284a-plugin-task-link-marks-resolve.js",
   "284b-plugin-task-link-agent-marks.js",
+  "284c-plugin-task-link-agent-marks-liveness.js",
   "285-plugin-task-link-marks-reading.js",
   "285a-plugin-task-link-agent-marks-reading.js",
   "290-plugin-today-and-location.js",

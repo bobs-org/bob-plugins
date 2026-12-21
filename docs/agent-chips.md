@@ -240,6 +240,9 @@ note embeds, hover popovers (resolved against the embedded file), and Tasks and
 Dataview query rows wherever a source path is proven. Late query rows still receive
 marks when **Toggle task link marks** is off. They never appear in source mode, inside
 excluded `bob-*` cards and pickers, on the embeds themselves, or on managed edge rows.
+View-scope classes on the Reading preview or editor (`bob-property-card-owns-title`,
+`bob-daily-note-view`) are the note surface, not wrapping cards, so dedicated Pomodoro
+ledger rows still get a robot.
 
 ### Performance
 
@@ -327,6 +330,29 @@ part of the input.
 | TP10 | `accepted`, `dropped`, `declined`, `unknown` | none | — | — |
 | TP11 | source text contains `::` | — | — | contains `:` instead of `::` |
 | TP12 | running, dispatch, no `observed_at` | `dot` | `live` | line 1: `agent-example · running for 12m` |
+
+**TI — interaction**
+
+| # | gesture | result |
+| --- | --- | --- |
+| TI1 | plain click on the TA1 mark | `openAgentCard({pathPart: "agents/2026/agent-example", stem: "agent-example", sourcePath: "bob.md", lineText: <the ^fix line>})`; caret unmoved; no write |
+| TI2 | Mod+click | `openLinkText("agents/2026/agent-example", "bob.md", "tab")` |
+| TI3 | focus the mark, then Enter or Space | same as TI1 |
+| TI4 | **Open agent card** with the caret on the TA6 ledger row | opens `agent-example`'s card |
+| TI5 | **Open agent card** on a task line holding its own agent link | unchanged behavior |
+
+**TL — liveness**
+
+| # | change | result |
+| --- | --- | --- |
+| TL1 | the agent note's `state` goes from running to needs_you | the mark repaints to `ask` within about 1 s in Live Preview and Reading view; detached Reading sections update quietly |
+| TL2 | `bob agents bind` writes a first agent link on the target line | the mark appears |
+| TL3 | the target task closes | the mark disappears; the link stays |
+| TL4 | a dispatch note's `observed_at` crosses 3 minutes with no new sighting | `dot` becomes `dashed` on the next minute tick |
+| TL5 | no connected `live` or `checking` mark painted in the last 2 minutes | no interval repaint for these marks |
+| TL6 | switching between visible pip states | the mark's box width and the line height are unchanged |
+| TL7 | hide or detach a fresh dispatch mark, return after 4 minutes without a sighting | `dashed` on return without an edit |
+| TL8 | rebind the task to another run with the same visible state | activation opens only the current run |
 
 ## Agent Card {#agent-card}
 

@@ -380,6 +380,76 @@ test("Pomodoro ledger rows get the robot and never a ring; mixed rows stay eligi
   assert.equal(collect(closedStruck, ".bob-task-link-agent").length, 1);
 });
 
+test("Tasks-styled parent checkbox retry keeps nested ledger robots", () => {
+  const doc = makeDocument();
+  const { plugin } = makePlugin(doc);
+  const heading = el(doc, "h2", {}, "Pomodoros");
+  const entries = el(doc, "ul", {});
+  const openEntry = el(doc, "li", {
+    class: "plugin-tasks-list-item task-list-item",
+    "data-task": " ",
+  });
+  const openChildren = el(doc, "ul", {});
+  const openLink = link(doc, "bob.md#^fix");
+  const dedicatedOpen = el(doc, "li", {}, "🍅 ", openLink);
+  openChildren.appendChild(dedicatedOpen);
+  openEntry.appendChild(openChildren);
+  entries.appendChild(openEntry);
+  doc.body.appendChild(heading);
+  doc.body.appendChild(entries);
+  const ctx = { sourcePath: "2026/20261221.md" };
+  agentProcessor(plugin)(dedicatedOpen, ctx);
+  assert.ok(hostAfter(openLink), "child-row pass paints the nested robot");
+  agentProcessor(plugin)(openEntry, ctx);
+  agentProcessor(plugin)(openEntry, ctx);
+  assert.ok(hostAfter(openLink), "parent Tasks retry must not strip nested robots");
+  assert.equal(collect(dedicatedOpen, ".bob-task-link-agent").length, 1);
+  const parentOnly = link(doc, "bob.md#^other");
+  const parentOnlyRow = el(doc, "li", {}, "🍅 ", parentOnly);
+  openChildren.appendChild(parentOnlyRow);
+  agentProcessor(plugin)(openEntry, ctx);
+  assert.ok(hostAfter(parentOnly), "parent pass paints nested ledger rows");
+  plugin.sweepTaskLinkAgentMarksReading();
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.ok(hostAfter(openLink));
+  assert.ok(hostAfter(parentOnly));
+});
+
+test("Reading preview title-ownership chrome keeps nested ledger robots", () => {
+  const doc = makeDocument();
+  const { plugin } = makePlugin(doc, { withRings: true });
+  const heading = el(doc, "h2", {}, "Pomodoros");
+  const entries = el(doc, "ul", {});
+  const openEntry = el(doc, "li", {
+    class: "plugin-tasks-list-item task-list-item",
+    "data-task": " ",
+  });
+  const openChildren = el(doc, "ul", {});
+  const openLink = link(doc, "bob.md#^fix");
+  const bullet = el(doc, "span", { class: "list-bullet" });
+  const dedicatedOpen = el(doc, "li", {}, bullet, "🍅 ", openLink);
+  openChildren.appendChild(dedicatedOpen);
+  openEntry.appendChild(openChildren);
+  entries.appendChild(openEntry);
+  const preview = el(doc, "div", {
+    class: "markdown-preview-view markdown-rendered bob-property-card-owns-title",
+  }, heading, entries);
+  doc.body.appendChild(preview);
+  const ctx = { sourcePath: "2026/20261221.md" };
+  assert.equal(plugin.taskLinkMarkReadingIsLedgerRow(openLink, ctx.sourcePath), true);
+  assert.equal(plugin.taskLinkAgentMarkReadingContainerExcluded(openLink), false);
+  ringProcessor(plugin)(preview, ctx);
+  agentProcessor(plugin)(dedicatedOpen, ctx);
+  assert.ok(hostAfter(openLink), "child-row pass paints under preview chrome");
+  agentProcessor(plugin)(openEntry, ctx);
+  agentProcessor(plugin)(preview, ctx);
+  plugin.sweepTaskLinkAgentMarksReading();
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.ok(hostAfter(openLink), "preview title-ownership must not strip ledger robots");
+  assert.equal(collect(dedicatedOpen, ".bob-task-link-agent").length, 1);
+  assert.equal(ringBefore(openLink), null);
+});
+
 test("TA7: off-clock chip skips the robot in both insertion orders", () => {
   const doc = makeDocument();
   const { plugin } = makePlugin(doc);
@@ -673,4 +743,137 @@ test("no model means no host, including settled agents", () => {
   const root = el(doc, "div", {}, anchor);
   agentProcessor(plugin)(root, { sourcePath: "notes/source.md" });
   assert.equal(hostAfter(anchor), null);
+});
+
+test("Reading sweep leaves Live Preview widgets under .cm-editor", () => {
+  const doc = makeDocument();
+  const { plugin } = makePlugin(doc);
+  const model = h.taskLinkAgentMarkModel({
+    agents: [{ token: { pathPart: "agents/2026/bob-cli-k3", stem: "bob-cli-k3" }, facts: h.agentNoteFactsFromFrontmatter({ ...BASE }) }],
+    now: NOW, clickPolicy: "every_run",
+  });
+  const editor = el(doc, "div", { class: "cm-editor" });
+  const lpHost = h.buildTaskLinkAgentMarkElement(doc, model);
+  editor.appendChild(lpHost);
+  doc.body.appendChild(editor);
+  const anchor = link(doc, "bob.md#^fix");
+  const reading = el(doc, "div", {}, anchor);
+  doc.body.appendChild(reading);
+  agentProcessor(plugin)(reading, { sourcePath: "notes/source.md" });
+  assert.ok(hostAfter(anchor));
+  assert.equal(collect(editor, ".bob-task-link-agent").length, 1);
+  plugin.sweepTaskLinkAgentMarksReading();
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.equal(collect(editor, ".bob-task-link-agent").length, 1);
+  assert.equal(hostAfter(anchor) !== null, true);
+});
+
+test("connected Reading paints renew liveness; detached-only sweeps do not", () => {
+  const connectedDoc = makeDocument();
+  const { plugin: connectedPlugin } = makePlugin(connectedDoc);
+  const onPage = link(connectedDoc, "bob.md#^fix");
+  const visibleRoot = el(connectedDoc, "div", {}, onPage);
+  connectedDoc.body.appendChild(visibleRoot);
+  agentProcessor(connectedPlugin)(visibleRoot, { sourcePath: "notes/source.md" });
+  assert.ok(connectedPlugin.taskLinkAgentMarksLiveAt > 0);
+
+  const doc = makeDocument();
+  const { plugin } = makePlugin(doc);
+  const offPage = link(doc, "bob.md#^fix");
+  let offPageConnected = true;
+  Object.defineProperty(offPage, "isConnected", { get: () => offPageConnected });
+  const hiddenRoot = el(doc, "div", {}, offPage);
+  doc.body.appendChild(hiddenRoot);
+  agentProcessor(plugin)(hiddenRoot, { sourcePath: "notes/source.md" });
+  doc.body.removeChild(hiddenRoot);
+  offPageConnected = false;
+  plugin.taskLinkAgentMarksLiveAt = 7;
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.equal(plugin.taskLinkAgentMarksLiveAt, 7);
+});
+
+test("returning a detached Reading section schedules one restore", () => {
+  const doc = makeDocument();
+  const { plugin } = makePlugin(doc);
+  let restores = 0;
+  plugin.scheduleTaskLinkAgentMarksRestore = () => { restores += 1; };
+  const offPage = link(doc, "bob.md#^fix");
+  let connected = true;
+  Object.defineProperty(offPage, "isConnected", { get: () => connected });
+  const hiddenRoot = el(doc, "div", {}, offPage);
+  doc.body.appendChild(hiddenRoot);
+  agentProcessor(plugin)(hiddenRoot, { sourcePath: "notes/source.md" });
+  doc.body.removeChild(hiddenRoot);
+  connected = false;
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.ok((plugin.taskLinkAgentMarkReadingReturnDetached || []).length >= 1);
+  connected = true;
+  doc.body.appendChild(hiddenRoot);
+  plugin.taskLinkAgentMarkReadingNoteReturn();
+  assert.equal(restores, 1);
+  plugin.taskLinkAgentMarkReadingPainting = true;
+  plugin.taskLinkAgentMarkReadingNoteReturn();
+  assert.equal(restores, 1);
+});
+
+test("Ctrl+Shift+click does not open a card in Reading view", () => {
+  const doc = makeDocument();
+  const { plugin, cards, opened } = makePlugin(doc);
+  const anchor = link(doc, "bob.md#^fix");
+  const root = el(doc, "div", {}, anchor);
+  doc.body.appendChild(root);
+  agentProcessor(plugin)(root, { sourcePath: "notes/source.md" });
+  const host = hostAfter(anchor);
+  host.dispatchEvent({
+    type: "click",
+    button: 0,
+    ctrlKey: true,
+    shiftKey: true,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(cards.length, 0);
+  assert.equal(opened.length, 0);
+  plugin.agentChipsEnabled = false;
+  host.dispatchEvent({
+    type: "click",
+    button: 0,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(cards.length, 0);
+});
+
+test("mixed document: late query row, struck closed-entry, off-clock order", () => {
+  const doc = makeDocument();
+  const { plugin } = makePlugin(doc, { withRings: true, taskLinkMarksEnabled: false });
+  plugin.taskLinkMarkResolve = () => null;
+  const heading = el(doc, "h2", {}, "Pomodoros");
+  const entries = el(doc, "ul", {});
+  const closedEntry = el(doc, "li", { "data-task": "x" });
+  const closedChildren = el(doc, "ul", {});
+  const closedLink = link(doc, "bob.md#^fix");
+  const closedRow = el(doc, "li", {}, el(doc, "del", {}, closedLink));
+  closedChildren.appendChild(closedRow);
+  closedEntry.appendChild(closedChildren);
+  entries.appendChild(closedEntry);
+  doc.body.appendChild(heading);
+  doc.body.appendChild(entries);
+  agentProcessor(plugin)(doc.body, { sourcePath: "2026/20261221.md" });
+  assert.ok(hostAfter(closedLink));
+  const chip = el(doc, "span", { class: "bob-off-clock-link-chip" }, "off");
+  closedRow.appendChild(chip);
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.deepEqual(orderOf(closedRow).filter((name) => name !== "text" && name !== "strike"), ["robot", "offclock"]);
+  const late = link(doc, "bob.md#^late");
+  const row = el(doc, "li", {
+    class: "plugin-tasks-list-item",
+    "data-task": "*",
+    "data-task-path": "bob.md",
+  }, late);
+  doc.body.appendChild(row);
+  plugin.sweepTaskLinkAgentMarksReading();
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.ok(hostAfter(late));
+  assert.ok(hostAfter(closedLink));
 });

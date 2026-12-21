@@ -24,6 +24,13 @@ const AREA_NOTE = [
   "- [ ] #task Fix the parser [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^fix",
   "- [ ] #task Other task [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^other",
   "- [x] #task Done task [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^done",
+  "- [ ] #task Off clock #off [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^off",
+  "- [ ] #task Checking [[agents/2026/check-k3|🤖 check-k3]] ^check",
+  "- [ ] #task Queued [[agents/2026/queue-k3|🤖 queue-k3]] ^queue",
+  "- [ ] #task Needs you [[agents/2026/need-k3|🤖 need-k3]] ^need",
+  "- [ ] #task Review [[agents/2026/review-k3|🤖 review-k3]] ^review",
+  "- [ ] #task Thin [[agents/2026/thin-k3|🤖 thin-k3]] ^thin",
+  "- [ ] #task Failed [[agents/2026/fail-k3|🤖 fail-k3]] ^fail",
   "",
 ].join("\n");
 
@@ -52,6 +59,21 @@ const DAILY_NOTE = [
   "- [ ] FIX (09:00-09:30)",
   "\t- 🍅 [[areas/work#^fix]]",
   "\t- 🍅 [[areas/work#^other]] #",
+  "\t- 🍅 [[areas/work#^off]] #",
+  "",
+].join("\n");
+
+const PIPS_NOTE = [
+  "# Pips",
+  "",
+  "Running [[areas/work#^fix]].",
+  "Checking [[areas/work#^check]].",
+  "Queued [[areas/work#^queue]].",
+  "Needs you [[areas/work#^need]].",
+  "Review [[areas/work#^review]].",
+  "Thin [[areas/work#^thin]].",
+  "Failed [[areas/work#^fail]].",
+  "Embed: ![[areas/work#^fix]]",
   "",
 ].join("\n");
 
@@ -138,6 +160,28 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function copyPluginFiles(sourceDir, targetDir) {
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const file of ["manifest.json", "main.js", "styles.css"]) {
+    const source = path.join(sourceDir, file);
+    if (fs.existsSync(source)) fs.copyFileSync(source, path.join(targetDir, file));
+  }
+}
+
+function findTasksPluginSource() {
+  if (process.env.BOB_E2E_TASKS_PLUGIN_DIR) {
+    const override = process.env.BOB_E2E_TASKS_PLUGIN_DIR;
+    if (fs.existsSync(path.join(override, "main.js")) && fs.existsSync(path.join(override, "manifest.json"))) {
+      return override;
+    }
+  }
+  const candidate = path.join(os.homedir(), "bob", ".obsidian", "plugins", "obsidian-tasks-plugin");
+  if (fs.existsSync(path.join(candidate, "main.js")) && fs.existsSync(path.join(candidate, "manifest.json"))) {
+    return candidate;
+  }
+  return null;
+}
+
 function seedProfileVault(profileDir, vaultRealPath) {
   const id = crypto.randomBytes(8).toString("hex");
   const payload = { vaults: { [id]: { path: vaultRealPath, ts: Date.now(), open: true } } };
@@ -176,14 +220,21 @@ function freePort() {
 }
 
 function buildFixture(vaultDir) {
+  const seenAt = new Date(Date.now() - 4 * 60 * 1000).toISOString();
   const files = {
     "areas/work.md": AREA_NOTE,
     "prose.md": PROSE_NOTE,
+    "pips.md": PIPS_NOTE,
     "2026/20261221.md": DAILY_NOTE,
     "agents/2026/bob-cli-k3.md": agentNote("running"),
-    "agents/2026/fail-k3.md": agentNote("failed", { agent: "fail-k3", run: "run-9", reason: "launch failed" }),
+    "agents/2026/check-k3.md": agentNote("running", {
+      agent: "check-k3", run: "run-8", origin: "dispatch", observed_at: seenAt,
+    }),
+    "agents/2026/queue-k3.md": agentNote("queued", { agent: "queue-k3", run: "run-9" }),
     "agents/2026/need-k3.md": agentNote("needs_you", { agent: "need-k3", run: "run-10" }),
     "agents/2026/review-k3.md": agentNote("review", { agent: "review-k3", run: "run-11", evidence: 3 }),
+    "agents/2026/thin-k3.md": agentNote("review_thin", { agent: "thin-k3", run: "run-12" }),
+    "agents/2026/fail-k3.md": agentNote("failed", { agent: "fail-k3", run: "run-13", reason: "launch failed" }),
   };
   for (const [relative, text] of Object.entries(files)) {
     const full = path.join(vaultDir, relative);
@@ -194,14 +245,24 @@ function buildFixture(vaultDir) {
   fs.mkdirSync(obsidianDir, { recursive: true });
   fs.writeFileSync(path.join(obsidianDir, "app.json"), JSON.stringify({ livePreview: true, theme: "moonstone" }));
   fs.writeFileSync(path.join(obsidianDir, "core-plugins.json"), JSON.stringify(["page-preview"]));
-  fs.writeFileSync(path.join(obsidianDir, "community-plugins.json"), JSON.stringify(["bob-ledger-tools"]));
+  const enabled = ["bob-ledger-tools"];
   const pluginDir = path.join(obsidianDir, "plugins/bob-ledger-tools");
-  fs.mkdirSync(pluginDir, { recursive: true });
-  const built = path.join(repoRoot, "plugins/bob-ledger-tools");
-  fs.copyFileSync(path.join(built, "main.js"), path.join(pluginDir, "main.js"));
-  fs.copyFileSync(path.join(built, "manifest.json"), path.join(pluginDir, "manifest.json"));
-  fs.copyFileSync(path.join(built, "styles.css"), path.join(pluginDir, "styles.css"));
-  return { area: "areas/work.md", prose: "prose.md", daily: "2026/20261221.md" };
+  copyPluginFiles(path.join(repoRoot, "plugins/bob-ledger-tools"), pluginDir);
+  const tasksSource = findTasksPluginSource();
+  let tasksPlugin = false;
+  if (tasksSource) {
+    copyPluginFiles(tasksSource, path.join(obsidianDir, "plugins/obsidian-tasks-plugin"));
+    enabled.push("obsidian-tasks-plugin");
+    tasksPlugin = true;
+  }
+  fs.writeFileSync(path.join(obsidianDir, "community-plugins.json"), JSON.stringify(enabled));
+  return {
+    area: "areas/work.md",
+    prose: "prose.md",
+    pips: "pips.md",
+    daily: "2026/20261221.md",
+    tasksPlugin,
+  };
 }
 
 function runSelfTest() {
@@ -210,29 +271,50 @@ function runSelfTest() {
     const parsed = parseArgs(["--self-test", "--out", tmp, "--report", path.join(tmp, "r.json")]);
     if (!parsed.selfTest) throw new Error("parseArgs did not keep --self-test");
     const fixture = buildFixture(tmp);
-    for (const relative of [fixture.area, fixture.prose, fixture.daily, "agents/2026/bob-cli-k3.md"]) {
+    for (const relative of [fixture.area, fixture.prose, fixture.pips, fixture.daily, "agents/2026/bob-cli-k3.md"]) {
       if (!fs.existsSync(path.join(tmp, relative))) throw new Error(`fixture missing ${relative}`);
     }
     const area = fs.readFileSync(path.join(tmp, fixture.area), "utf8");
     if (!area.includes("^fix") || !area.includes("[[agents/2026/bob-cli-k3")) throw new Error("area note missing bound task");
+    if (!area.includes("#off") || !area.includes("^check")) throw new Error("area note missing off-clock or pip tasks");
     const prose = fs.readFileSync(path.join(tmp, fixture.prose), "utf8");
     if (!prose.includes("See [[areas/work#^fix]] now.")) throw new Error("prose note missing TA1 line");
     if (!prose.includes("![[areas/work#^fix]]")) throw new Error("prose note missing embed");
     const daily = fs.readFileSync(path.join(tmp, fixture.daily), "utf8");
     if (!daily.includes("## Pomodoros") || !daily.includes("🍅 [[areas/work#^fix]]")) throw new Error("daily note missing ledger row");
+    if (!daily.includes("🍅 [[areas/work#^off]]")) throw new Error("daily note missing off-clock ledger row");
+    const pips = fs.readFileSync(path.join(tmp, fixture.pips), "utf8");
+    if (!pips.includes("^need") || !pips.includes("^fail")) throw new Error("pips note missing state links");
     const styles = fs.readFileSync(path.join(repoRoot, "plugins/bob-ledger-tools/styles.css"), "utf8");
     if (!styles.includes(".bob-task-link-agent")) throw new Error("styles.css missing the agent-mark host");
     if (!styles.includes("body.bob-agent-chips") && !styles.includes(".bob-agent-chips")) throw new Error("styles.css missing the agent-chip gate");
+    if (!styles.includes("color-mix(in srgb, var(--bob-task-link-agent-asks-color, var(--text-accent)) 14%, transparent)")) {
+      throw new Error("styles.css missing the 14% Needs you capsule");
+    }
+    const source = fs.readFileSync(__filename, "utf8");
+    if (!source.includes("BOB_E2E_TASKS_PLUGIN_DIR")) throw new Error("e2e missing Tasks copy path");
+    const clickNeedle = "async function clickVisibleAgentMark" + "(client, rootSelector)";
+    const clickAt = source.indexOf(clickNeedle);
+    const clickEnd = clickAt >= 0 ? source.indexOf("\nasync function ", clickAt + clickNeedle.length) : -1;
+    const clickFn = clickAt >= 0 ? source.slice(clickAt, clickEnd > clickAt ? clickEnd : clickAt + 800) : "";
+    if (!clickFn.includes("el.click")) throw new Error("click helper must use a real click");
+    if (clickFn.includes("bobAgentCardOpen")) {
+      throw new Error("click helper must not also call bobAgentCardOpen");
+    }
     const main = fs.readFileSync(path.join(repoRoot, "plugins/bob-ledger-tools/main.js"), "utf8");
     for (const symbol of [
       "BobLedgerToolsTaskLinkAgentMarksMixin",
+      "BobLedgerToolsTaskLinkAgentMarksLivenessMixin",
       "BobLedgerToolsTaskLinkAgentMarksReadingMixin",
       "createTaskLinkAgentMarkExtension",
       "taskLinkAgentMarkFallbackTarget",
+      "taskLinkAgentMarkActivation",
       "sweepTaskLinkAgentMarksReading",
+      "scheduleTaskLinkAgentMarksRestore",
     ]) {
       if (!main.includes(symbol)) throw new Error(`built main.js missing ${symbol}`);
     }
+    if (typeof fixture.tasksPlugin !== "boolean") throw new Error("fixture must record Tasks availability");
     console.log("offline self-test complete (not an Obsidian pass)");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -323,6 +405,7 @@ const MARKS_PROBE = `(() => {
     tone: el.getAttribute("data-bob-agent-tone") || "",
     role: el.getAttribute("role") || "",
     width: el.getBoundingClientRect ? Math.round(el.getBoundingClientRect().width * 10) / 10 : -1,
+    height: el.getBoundingClientRect ? Math.round(el.getBoundingClientRect().height * 10) / 10 : -1,
     visible: (() => {
       const box = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
       return box.width > 0 && box.height > 0;
@@ -374,15 +457,14 @@ async function clickVisibleAgentMark(client, rootSelector) {
     });
     const el = marks[0];
     if (!el) return { ok: false, error: "no visible mark", root: ${JSON.stringify(rootSelector)} };
-    const event = { type: "click", button: 0, preventDefault() {}, stopPropagation() {} };
-    if (typeof el.click === "function") el.click();
-    if (typeof el.bobAgentCardOpen === "function") el.bobAgentCardOpen(event);
+    if (typeof el.click !== "function") return { ok: false, error: "mark has no click()" };
+    el.click();
     return {
       ok: true,
       role: el.getAttribute("role") || "",
       armed: el.getAttribute("data-bob-agent-card") || "",
       src: el.getAttribute("data-bob-task-link-agent-src") || "",
-      hasOpen: typeof el.bobAgentCardOpen === "function",
+      pip: el.getAttribute("data-bob-agent-pip") || "",
       count: marks.length,
     };
   })()`);
@@ -433,7 +515,18 @@ async function runE2e(parsed) {
   let exitInfo = null;
   child.once("exit", (code, signal) => { exitInfo = `code=${code} signal=${signal || "none"}`; });
   let client = null;
-  const report = { executable, vault: fixtureRealPath, cases: [], skipped: [], screenshots: [], pass: false };
+  const report = {
+    executable,
+    vault: fixtureRealPath,
+    tasksPlugin: fixture.tasksPlugin,
+    cases: [],
+    skipped: [],
+    screenshots: [],
+    pass: false,
+  };
+  if (!fixture.tasksPlugin) {
+    skipped.push("Tasks plugin unavailable; cache-only and originalMarkdown paths were not exercised in Obsidian");
+  }
   try {
     const target = await selectTarget(cdpPort, () => Boolean(exitInfo));
     client = await cdpClient(target.webSocketDebuggerUrl);
@@ -471,6 +564,7 @@ async function runE2e(parsed) {
     record("plugin-loaded", loaded, loaded ? "bob-ledger-tools" : "did not load");
     if (!loaded) throw new Error("bob-ledger-tools did not load in the scratch vault");
     await sleep(800);
+    record("tasks-plugin", true, fixture.tasksPlugin ? "copied into the scratch vault" : "unavailable; originalMarkdown path not exercised");
 
     const openNote = async (file, mode = "live") => client.evaluate(`(() => (async () => {
       const abstract = window.app.vault.getAbstractFileByPath(${JSON.stringify(file)});
@@ -486,6 +580,32 @@ async function runE2e(parsed) {
     })())()`);
 
     const visibleIn = (probe, root) => (probe.marks || []).filter((m) => m.visible && (!root || m.root === root));
+    const closeCard = async () => {
+      await client.evaluate(`(() => {
+        const plugin = window.app && window.app.plugins && window.app.plugins.plugins
+          && window.app.plugins.plugins["bob-ledger-tools"];
+        const modal = plugin && plugin.agentCardModal;
+        if (modal && typeof modal.close === "function") modal.close();
+        return true;
+      })()`);
+      await sleep(250);
+    };
+    const setTheme = async (dark) => {
+      await client.evaluate(`(() => {
+        document.body.classList.toggle("theme-dark", ${dark ? "true" : "false"});
+        document.body.classList.toggle("theme-light", ${dark ? "false" : "true"});
+        return true;
+      })()`);
+      await sleep(250);
+    };
+    const captureShot = async (name) => {
+      const dest = path.join(outDir, name);
+      const shot = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
+      const buf = Buffer.from(shot.data, "base64");
+      fs.writeFileSync(dest, buf);
+      report.screenshots.push(dest);
+      return buf.length;
+    };
 
     await openNote(fixture.prose);
     const prose = await client.evaluate(MARKS_PROBE);
@@ -494,38 +614,70 @@ async function runE2e(parsed) {
     record("lp-prose-mark", labels.some((l) => l.includes("bob-cli-k3")), labels.join(" | ") || "no marks");
     record("lp-embed-none", lpProse.length >= 1, `${lpProse.length} visible editor marks`);
     const widths = new Set(lpProse.map((m) => m.width));
-    record("lp-constant-box", widths.size === 1 && [...widths][0] > 0, `widths=${[...widths].join(",")}`);
+    const heights = new Set(lpProse.map((m) => m.height));
+    record("lp-constant-box", widths.size === 1 && [...widths][0] > 0 && heights.size === 1, `widths=${[...widths].join(",")} heights=${[...heights].join(",")}`);
+    const lpProseLight = await captureShot("e2e-task-link-agent-marks-lp-prose-light.png");
+    await setTheme(true);
+    const lpProseDark = await captureShot("e2e-task-link-agent-marks-lp-prose-dark.png");
+    await setTheme(false);
+    record("lp-prose-screenshots", lpProseLight > 1000 && lpProseDark > 1000, `${lpProseLight}/${lpProseDark} bytes`);
+
+    const clicked = await clickVisibleAgentMark(client, ".markdown-source-view, .cm-editor");
+    const cards = await client.evaluate(`(() => {
+      const plugin = window.app && window.app.plugins && window.app.plugins.plugins
+        && window.app.plugins.plugins["bob-ledger-tools"];
+      const modal = plugin && plugin.agentCardModal;
+      const open = Array.from(document.querySelectorAll(".bob-agent-card, .modal")).filter((el) => {
+        const box = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+        return box.width > 0 && box.height > 0 && /agent/i.test(el.className || "");
+      });
+      return { stem: modal && modal.stem || "", open: open.length, isOpen: Boolean(modal && modal.isOpen) };
+    })()`);
+    record("lp-click-opens-card", clicked && clicked.ok && clicked.card && cards && cards.isOpen && cards.open <= 1, JSON.stringify({ clicked, cards }));
+    await closeCard();
 
     await openNote(fixture.daily);
     const daily = await client.evaluate(MARKS_PROBE);
     const lpDaily = visibleIn(daily, "editor");
     record("lp-ledger-mark", lpDaily.length >= 1, `${lpDaily.length} visible editor marks`);
-    const order = lpDaily[0];
-    record("lp-ledger-order", !order || /\[robot\]/.test(order.order), order ? order.order : "no mark");
+    const order = lpDaily.find((m) => /\[offclock\]/.test(m.order)) || lpDaily[0];
+    const robotAt = order ? order.order.indexOf("[robot]") : -1;
+    const offAt = order ? order.order.indexOf("[offclock]") : -1;
+    record("lp-ledger-order", robotAt >= 0 && (offAt < 0 || robotAt < offAt), order ? order.order : "no mark");
+    const lpLedgerLight = await captureShot("e2e-task-link-agent-marks-lp-ledger-light.png");
+    await setTheme(true);
+    const lpLedgerDark = await captureShot("e2e-task-link-agent-marks-lp-ledger-dark.png");
+    await setTheme(false);
+    record("lp-ledger-screenshots", lpLedgerLight > 1000 && lpLedgerDark > 1000, `${lpLedgerLight}/${lpLedgerDark} bytes`);
 
-    const shot1 = path.join(outDir, "e2e-task-link-agent-marks-light.png");
-    const shot = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
-    fs.writeFileSync(shot1, Buffer.from(shot.data, "base64"));
-    report.screenshots.push(shot1);
-    await client.evaluate(`(() => { document.body.classList.remove("theme-light"); document.body.classList.add("theme-dark"); return true; })()`);
-    await sleep(250);
-    const shot2 = path.join(outDir, "e2e-task-link-agent-marks-dark.png");
-    const shotD = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
-    fs.writeFileSync(shot2, Buffer.from(shotD.data, "base64"));
-    report.screenshots.push(shot2);
-    await client.evaluate(`(() => { document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light"); return true; })()`);
-    await sleep(200);
+    await openNote(fixture.pips);
+    const pipsProbe = await client.evaluate(MARKS_PROBE);
+    const lpPips = visibleIn(pipsProbe, "editor");
+    const pipSet = new Set(lpPips.map((m) => m.pip));
+    record("lp-all-pips", ["dot", "dashed", "ring", "ask", "check", "cross"].every((pip) => pipSet.has(pip)), [...pipSet].join(","));
+    const pipWidths = new Set(lpPips.map((m) => m.width));
+    const pipHeights = new Set(lpPips.map((m) => m.height));
+    record("lp-pip-box", pipWidths.size === 1 && pipHeights.size === 1 && [...pipWidths][0] > 0, `w=${[...pipWidths].join(",")} h=${[...pipHeights].join(",")}`);
+    record("lp-embed-excluded", lpPips.length === 7, `${lpPips.length} marks on seven pip links`);
 
-    const clicked = await clickVisibleAgentMark(client, ".markdown-source-view, .cm-editor");
-    record("lp-click-opens-card", clicked && clicked.ok && clicked.card, JSON.stringify(clicked));
-    await client.evaluate(`(() => {
-      const plugin = window.app && window.app.plugins && window.app.plugins.plugins
-        && window.app.plugins.plugins["bob-ledger-tools"];
-      const modal = plugin && plugin.agentCardModal;
-      if (modal && typeof modal.close === "function") modal.close();
-      return true;
-    })()`);
-    await sleep(250);
+    const rewritten = await client.evaluate(`(() => (async () => {
+      const file = window.app.vault.getAbstractFileByPath("agents/2026/bob-cli-k3.md");
+      if (!file) return { ok: false, error: "missing agent note" };
+      const text = await window.app.vault.read(file);
+      const next = text.replace('state: "running"', 'state: "needs_you"');
+      await window.app.vault.modify(file, next);
+      return { ok: next.includes("needs_you") };
+    })())()`);
+    record("rewrite-agent-note", rewritten && rewritten.ok, JSON.stringify(rewritten));
+    await openNote(fixture.prose);
+    const afterRewriteLpDeadline = Date.now() + 1500;
+    let afterLp = null;
+    while (Date.now() < afterRewriteLpDeadline) {
+      afterLp = await client.evaluate(MARKS_PROBE);
+      if (visibleIn(afterLp, "editor").some((m) => m.pip === "ask" && /bob-cli-k3/.test(m.label))) break;
+      await sleep(150);
+    }
+    record("lp-repaint-needs-you", visibleIn(afterLp, "editor").some((m) => m.pip === "ask" && /bob-cli-k3/.test(m.label)), JSON.stringify((afterLp && afterLp.marks) || []));
 
     const readingProseOpen = await openNote(fixture.prose, "reading");
     record("reading-mode", readingProseOpen && readingProseOpen.mode === "preview", JSON.stringify(readingProseOpen));
@@ -533,29 +685,51 @@ async function runE2e(parsed) {
     const previewProse = visibleIn(readingProse, "preview");
     const readingLabels = previewProse.map((m) => m.label);
     record("reading-prose-mark", readingLabels.some((l) => l.includes("bob-cli-k3")), readingLabels.join(" | ") || "no marks");
+    record("reading-repaint-needs-you", previewProse.some((m) => m.pip === "ask" && /bob-cli-k3/.test(m.label)), previewProse.map((m) => m.pip).join(","));
+    const readingProseLight = await captureShot("e2e-task-link-agent-marks-reading-prose-light.png");
+    await setTheme(true);
+    const readingProseDark = await captureShot("e2e-task-link-agent-marks-reading-prose-dark.png");
+    await setTheme(false);
+    record("reading-prose-screenshots", readingProseLight > 1000 && readingProseDark > 1000, `${readingProseLight}/${readingProseDark} bytes`);
 
     const readingDailyOpen = await openNote(fixture.daily, "reading");
-    const readingDaily = await client.evaluate(MARKS_PROBE);
-    const previewDaily = visibleIn(readingDaily, "preview");
+    const readingDailyDeadline = Date.now() + 1500;
+    let readingDaily = null;
+    let previewDaily = [];
+    while (Date.now() < readingDailyDeadline) {
+      readingDaily = await client.evaluate(MARKS_PROBE);
+      previewDaily = visibleIn(readingDaily, "preview");
+      if (previewDaily.length >= 1) break;
+      await sleep(150);
+    }
     record("reading-ledger-mark", previewDaily.length >= 1, `${previewDaily.length} visible preview marks`);
-    const readingOrder = previewDaily[0];
-    record("reading-ledger-order", !readingOrder || /\[robot\]/.test(readingOrder.order), readingOrder ? readingOrder.order : "no mark");
-
-    const shot3 = path.join(outDir, "e2e-task-link-agent-marks-reading-light.png");
-    const shotR = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
-    fs.writeFileSync(shot3, Buffer.from(shotR.data, "base64"));
-    report.screenshots.push(shot3);
-    await client.evaluate(`(() => { document.body.classList.remove("theme-light"); document.body.classList.add("theme-dark"); return true; })()`);
-    await sleep(250);
-    const shot4 = path.join(outDir, "e2e-task-link-agent-marks-reading-dark.png");
-    const shotRD = await client.call("Page.captureScreenshot", { format: "png", fromSurface: true });
-    fs.writeFileSync(shot4, Buffer.from(shotRD.data, "base64"));
-    report.screenshots.push(shot4);
-    await client.evaluate(`(() => { document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light"); return true; })()`);
-    await sleep(200);
+    const readingOrder = previewDaily.find((m) => /\[offclock\]/.test(m.order)) || previewDaily[0];
+    const readingRobot = readingOrder ? readingOrder.order.indexOf("[robot]") : -1;
+    const readingOff = readingOrder ? readingOrder.order.indexOf("[offclock]") : -1;
+    record("reading-ledger-order", readingRobot >= 0 && (readingOff < 0 || readingRobot < readingOff), readingOrder ? readingOrder.order : "no mark");
+    const readingLedgerLight = await captureShot("e2e-task-link-agent-marks-reading-ledger-light.png");
+    await setTheme(true);
+    const readingLedgerDark = await captureShot("e2e-task-link-agent-marks-reading-ledger-dark.png");
+    await setTheme(false);
+    record("reading-ledger-screenshots", readingLedgerLight > 1000 && readingLedgerDark > 1000, `${readingLedgerLight}/${readingLedgerDark} bytes`);
 
     const readingClicked = await clickVisibleAgentMark(client, ".markdown-preview-view, .markdown-reading-view");
     record("reading-click-opens-card", readingClicked && readingClicked.ok && readingClicked.card, JSON.stringify(readingClicked));
+    await closeCard();
+
+    const chipsOff = await client.evaluate(`window.app.commands.executeCommandById("bob-ledger-tools:toggle-agent-chips")`);
+    await sleep(400);
+    const gated = await client.evaluate(MARKS_PROBE);
+    record("toggle-agent-chips-off", chipsOff !== false && visibleIn(gated).length === 0, `visible=${visibleIn(gated).length}`);
+    await client.evaluate(`window.app.commands.executeCommandById("bob-ledger-tools:toggle-agent-chips")`);
+    await sleep(400);
+    const gatedOn = await client.evaluate(MARKS_PROBE);
+    record("toggle-agent-chips-on", visibleIn(gatedOn).length >= 1, `visible=${visibleIn(gatedOn).length}`);
+    const ringsOff = await client.evaluate(`window.app.commands.executeCommandById("bob-ledger-tools:toggle-task-link-marks")`);
+    await sleep(400);
+    const ringsProbe = await client.evaluate(MARKS_PROBE);
+    record("toggle-task-link-marks-keeps-robots", ringsOff !== false && visibleIn(ringsProbe).length >= 1, `visible=${visibleIn(ringsProbe).length}`);
+    await client.evaluate(`window.app.commands.executeCommandById("bob-ledger-tools:toggle-task-link-marks")`);
 
     const failed = cases.filter((c) => !c.ok);
     report.cases = cases;

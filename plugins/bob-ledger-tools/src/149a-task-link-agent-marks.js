@@ -189,3 +189,30 @@ function taskLinkAgentMarkReadingIsHost(node) {
     return false;
   }
 }
+
+// Classify a mark activation: "card" opens the Agent Card, "note" opens
+// the agent note in a tab, and null is ignored. Extra modifiers never
+// open a tab. An empty event object is a plain primary activation.
+function taskLinkAgentMarkActivation(event, isMac) {
+  try {
+    if (!event || typeof event !== "object") return "card";
+    const type = String(event.type || "");
+    if (type === "keydown" || type === "keyup" || type === "keypress") {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
+      const key = event.key;
+      if (key === "Enter" || key === " " || key === "Spacebar" || key === "Space") return "card";
+      return null;
+    }
+    if (type && type !== "click") return null;
+    if (event.button !== undefined && event.button !== null && Number(event.button) !== 0) return null;
+    if (event.shiftKey || event.altKey) return null;
+    if (isMac) {
+      if (event.ctrlKey) return null;
+      return event.metaKey ? "note" : "card";
+    }
+    if (event.metaKey) return null;
+    return event.ctrlKey ? "note" : "card";
+  } catch (error) {
+    return null;
+  }
+}

@@ -359,7 +359,7 @@ class BobLedgerToolsAgentChipsMixin {
         // Task-link agent marks refresh is best-effort.
       }
       try {
-        new Notice(this.agentChipsEnabled ? "Agent chips and task link marks on" : "Agent chips and task link marks off");
+        new Notice(this.agentChipsEnabled ? "Agent chips and agent marks on" : "Agent chips and agent marks off");
       } catch (error) {}
       return this.agentChipsEnabled;
     } catch (error) {

@@ -595,7 +595,7 @@ class BobLedgerToolsAgentCardMixin {
       const ch = Number(cursor && cursor.ch);
       let fallback = null;
       try {
-        fallback = this.taskLinkAgentMarkFallbackTarget(sourcePath, lineText, ch);
+        fallback = this.taskLinkAgentMarkFallbackTarget(sourcePath, lineText, ch, editor);
       } catch (error) {
         fallback = null;
       }

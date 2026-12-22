@@ -33,6 +33,7 @@ try {
       agentGatewayLoadStore,
       agentGatewayCredentialFor,
       agentGatewayPairRows,
+      agentGatewayPairingFrom,
       agentGatewayRedact,
       agentGatewaySafeText,
       agentGatewayValidId,

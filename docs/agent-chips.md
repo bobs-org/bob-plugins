@@ -451,11 +451,19 @@ canonical gate version, and a per-attempt idempotency key.
 
 Pairing is per device and per gateway. Run `sase mobile gateway pair` on the
 machine, then run **Pair SASE gateway** in Obsidian. It lists each machine as
-**Paired**, **Not paired**, or **No gateway URL**; choose **Pair** and enter the
-pairing ID and code. Listing sends nothing. Pairing or clearing one machine
-leaves the others alone, and without `agents.machines` the command opens the one
-pairing form. A pairing made before gateways were per machine carries over to
-the default machine, so there is no need to pair it again.
+**Paired**, **Not paired**, or **No gateway URL**. Choose **Pair**, paste
+everything the command printed into **Pairing output**, and press Enter. The line
+under the box says when the ID or the code is missing. The two bare values work
+too, in either order. Pasting sends nothing until you press Enter or choose
+**Pair**.
+
+A pairing code works once and expires in five minutes. If the gateway refuses it,
+run the command again and paste the new output over the old one.
+
+Listing sends nothing. Pairing or clearing one machine leaves the others alone,
+and without `agents.machines` the command opens the one pairing form. A pairing
+made before gateways were per machine carries over to the default machine, so
+there is no need to pair it again.
 
 The bearer tokens live only in Obsidian device-local storage
 (`bob-ledger-tools:sase-gateway-auth:v2`) — never in vault notes,

@@ -11224,7 +11224,8 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   resize: vertical;
 }
 
-/* Agent card gateway pairing modal: URL, pairing ID, and masked pairing code. */
+/* Agent card gateway pairing modal: the URL, one box for the pairing command's output, and a
+   live hint. The code is not masked: it works once and expires in five minutes. */
 .bob-agent-gateway-pair {
   display: flex;
   flex-direction: column;
@@ -11256,6 +11257,19 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 .bob-agent-gateway-pair-label input[readonly] {
   color: var(--text-muted);
+}
+
+.bob-agent-gateway-pair-label textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small, 0.9em);
+}
+
+/* Agent card gateway pairing hint: its line stays while empty, so the buttons do not jump on paste. */
+.bob-agent-gateway-pair-note[aria-live] {
+  min-height: 1.5em;
+  line-height: 1.5;
 }
 
 /* Agent card gateway pair list: one row per machine. Name, label, and status share the first

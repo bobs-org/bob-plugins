@@ -296,20 +296,26 @@ class BobLedgerToolsAgentGatewayMixin {
         return false;
       }
       const body = response && typeof response.body === "object" && response.body ? response.body : {};
-      if (
-        response.status === 401 ||
-        response.status === 403 ||
-        body.code === "pairing_rejected" ||
-        body.code === "pairing_expired"
-      ) {
-        try { new Notice("Pairing refused. Check the pairing ID and code."); } catch (_error) {}
+      // The gateway spends a pairing ID on its first use, even with a wrong
+      // code, so every refusal needs a new pair rather than another try.
+      const refuse = (reason) => {
+        try {
+          new Notice(reason + " Run “sase mobile gateway pair” again on " + agentGatewayPairHost(target) + " and paste the new output.");
+        } catch (_error) {}
+      };
+      if (body.code === "pairing_expired") {
+        refuse("Pairing code expired.");
+        return false;
+      }
+      if (body.code === "pairing_rejected" || response.status === 401 || response.status === 403) {
+        refuse("Pairing refused.");
         return false;
       }
       const token = typeof body.token === "string" && body.token
         ? body.token
         : (typeof body.bearer_token === "string" ? body.bearer_token : "");
       if (response.status < 200 || response.status >= 300 || !token) {
-        try { new Notice("Pairing failed. Try a fresh pairing code."); } catch (_error) {}
+        refuse("Pairing failed.");
         return false;
       }
       const device = body.device && typeof body.device === "object" ? body.device : null;
@@ -332,7 +338,7 @@ class BobLedgerToolsAgentGatewayMixin {
         mobileOptIn: false,
       });
       if (!record) {
-        try { new Notice("Pairing failed. Try a fresh pairing code."); } catch (_error) {}
+        refuse("Pairing failed.");
         return false;
       }
       const adapter = agentGatewayStorageAdapter(this.app);

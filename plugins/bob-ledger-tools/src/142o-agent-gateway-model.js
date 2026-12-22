@@ -308,6 +308,39 @@ function agentGatewayLabel(target) {
   return target && target.name ? target.name + " gateway" : "Gateway";
 }
 
+// Where to run `sase mobile gateway pair` for one target.
+function agentGatewayPairHost(target) {
+  return target && target.host || "the gateway's machine";
+}
+
+// Read the pairing ID and code out of whatever `sase mobile gateway pair`
+// printed, or the two bare values in either order. Both come back as strings
+// only when the text holds exactly one of each; `message` says what is missing
+// and never repeats a value. Codes keep their leading zeros.
+function agentGatewayPairingFrom(text) {
+  const source = typeof text === "string" ? text : "";
+  const result = (message, pairingId = "", code = "") => Object.freeze({ pairingId, code, message });
+  if (!source.trim()) return result("");
+  const ids = new Set();
+  const codes = new Set();
+  // The whole hex run goes, so digits inside an ID never count as a code. A
+  // code pasted right after its ID extends that run by exactly six digits.
+  const rest = source.replace(/pair_([0-9a-f]*)/g, (_run, hex) => {
+    const match = /^([0-9a-f]{32})(\d{6})?$/.exec(hex);
+    if (match) ids.add("pair_" + match[1]);
+    if (match && match[2]) codes.add(match[2]);
+    return " ";
+  });
+  for (const digits of rest.match(/\d+/g) || []) {
+    if (digits.length === 6) codes.add(digits);
+  }
+  if (ids.size > 1 || codes.size > 1) return result("Found multiple IDs or codes. Paste only the newest output.");
+  if (ids.size && codes.size) return result("Pairing ID and code found. Press Enter to pair.", ...ids, ...codes);
+  if (ids.size) return result("Pairing ID found. The six-digit code is missing.");
+  if (codes.size) return result("Code found. The pairing ID (pair_…) is missing.");
+  return result("No pairing ID or code here. Paste everything the command prints.");
+}
+
 // Where else to answer. Telegram carries only the default machine's gates.
 function agentGatewayElsewhere(target) {
   return target && target.name && !target.isDefault ? "SASE on " + target.name : "SASE or Telegram";

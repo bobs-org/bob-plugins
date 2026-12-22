@@ -187,6 +187,7 @@ function makeDom() {
         return event;
       },
       focus() { doc.activeElement = this; },
+      select() { doc.selectedElement = this; },
       closest(selector) {
         let current = this;
         while (current && current.nodeType === 1) {
@@ -831,6 +832,33 @@ test("GW-pair-6: pairing sends PairFinishRequestWire with throw:false, parses Pa
   assert.equal(await plugin.agentGatewayPairFinish({ url: "https://athena.tail297af1.ts.net", pairingId: "p", code: "c" }, { requestUrl: badTransport }), false);
   assert.equal(await plugin.agentGatewayPairFinish({ url: "https://athena.tail297af1.ts.net", pairingId: "p", code: "" }, { requestUrl: badTransport }), false, "empty code never sends");
 
+  // Every answer from the gateway that stores nothing says how to get a new
+  // pair, and where. Without a known machine it says so in general terms.
+  const machines = configFor({ writer: "athena", machines: MACHINE_ROWS });
+  const nowhere = Object.assign(Object.create(LedgerToolsPlugin.prototype), { app, agentGatewayConfig: () => ({ answers: true, url: "" }) });
+  const named = Object.assign(Object.create(LedgerToolsPlugin.prototype), { app, agentGatewayConfig: () => machines });
+  const before = JSON.stringify(app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY));
+  for (const [response, reason] of [
+    [{ status: 400, json: { code: "pairing_expired" } }, "Pairing code expired."],
+    [{ status: 400, json: { code: "pairing_rejected" } }, "Pairing refused."],
+    [{ status: 401, json: {} }, "Pairing refused."],
+    [{ status: 403, json: {} }, "Pairing refused."],
+    [{ status: 500, json: {} }, "Pairing failed."],
+    [{ status: 200, json: { device: { device_id: "dev-9" } } }, "Pairing failed."],
+    [{ status: 200, json: { token: "live-token-long", device: { device_id: "d".repeat(200) } } }, "Pairing failed."],
+  ]) {
+    for (const [owner, url, host] of [
+      [named, APOLLO_URL, "apollo"],
+      [named, ATHENA_URL, "athena"],
+      [nowhere, ATHENA_URL, "the gateway's machine"],
+    ]) {
+      noticeCalls.length = 0;
+      assert.equal(await owner.agentGatewayPairFinish({ url, pairingId: PAIR_ID, code: "012345" }, { requestUrl: async () => response }), false);
+      assert.deepEqual(noticeCalls, [`${reason} Run “sase mobile gateway pair” again on ${host} and paste the new output.`]);
+    }
+  }
+  assert.equal(JSON.stringify(app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY)), before, "a refusal leaves stored pairings alone");
+
   // Redacts secret if transport throws with pairing code in error message.
   const leakyTransport = async () => { throw new Error("failed for code-secret-999"); };
   assert.equal(
@@ -1196,6 +1224,10 @@ const MACHINE_ROWS = [
   { name: "athena", label: "home server", color: "blue", gateway_url: ATHENA_URL },
   { name: "apollo", label: "rendezvous server", color: "orange", gateway_url: APOLLO_URL },
 ];
+// What `sase mobile gateway pair` prints.
+const PAIR_ID = "pair_0123456789abcdef0123456789abcdef";
+const OTHER_ID = "pair_fedcba9876543210fedcba9876543210";
+const pairOutput = (code = "012345", id = PAIR_ID) => `Pairing code: ${code}\nPairing ID: ${id}\nExpires at: 2026-12-22T14:05:09Z\n`;
 const tick = async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
 let configCount = 0;
@@ -1217,7 +1249,10 @@ function machinePlugin(config, { gateways, legacy, respond } = {}) {
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   const requests = [];
   const requestUrl = async (request) => {
-    requests.push({ method: request.method, url: request.url, auth: request.headers.Authorization });
+    requests.push({
+      method: request.method, url: request.url, auth: request.headers.Authorization,
+      body: request.body ? JSON.parse(request.body) : null,
+    });
     return respond ? respond(request) : { status: 200, json: request.method === "GET" ? READY_BODY : { ok: true } };
   };
   Object.assign(plugin, { app, agentChipsNow: () => NOW, agentCardActionsEnabled: () => false, agentGatewayConfig: () => config });
@@ -1339,6 +1374,35 @@ test("GW-migrate-14: the earlier athena pairing keeps working without pairing ag
   assert.equal(stuck.app.loadLocalStorage(h.AGENT_GATEWAY_LEGACY_STORAGE_KEY).token, "token-old");
 });
 
+// The stub Modal builds no elements; give each opened modal its own.
+function openPairModal(app, plugin, options) {
+  const modal = new h.AgentGatewayPairModal(app, { plugin, ...options });
+  modal.contentEl = app.document.createElement("div");
+  modal.contentEl.empty = function empty() { this.childNodes = []; };
+  modal.modalEl = app.document.createElement("div");
+  modal.open();
+  return modal;
+}
+function pressPair(modal, action, machine) {
+  const button = modal.contentEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="${action}"]`)
+    .find((entry) => !machine || entry.getAttribute(h.AGENT_GATEWAY_MACHINE_ATTR) === machine);
+  assert.ok(button, `${action} ${machine || ""}`);
+  modal.contentEl.dispatch("click", { target: button });
+}
+function typePair(modal, field, value) {
+  modal[field].value = value;
+  modal.contentEl.dispatch("input", { target: modal[field] });
+}
+const keyPair = (modal, field, init = {}) => modal.contentEl.dispatch("keydown", { target: modal[field], key: "Enter", ...init });
+const pairState = (modal) => [modal.hintEl.textContent, modal.pairButton.disabled];
+const sentPairs = (requests) => requests.map(({ url, body }) => {
+  assert.ok(url.endsWith("/api/v1/session/pair/finish"), url);
+  return [url.slice(0, -"/api/v1/session/pair/finish".length), body.pairing_id, body.code];
+});
+const listenerCount = (modal) => Object.values(modal.contentEl._listeners).flat().length;
+const FOUND = "Pairing ID and code found. Press Enter to pair.";
+const pairedReply = { status: 200, json: { token: "token-new", device: { device_id: "dev-2", display_name: "Obsidian" } } };
+
 test("GW-pair-15: Pair lists each machine with its status and pairs or clears one at a time", async () => {
   noticeCalls.length = 0;
   const machines = [...MACHINE_ROWS, { name: "hermes", label: "spare", color: "green" }];
@@ -1346,47 +1410,51 @@ test("GW-pair-15: Pair lists each machine with its status and pairs or clears on
     gateways: [credentialAt(ATHENA_URL, "token-athena")],
     respond: () => ({ status: 200, json: { token: "token-apollo", device: { device_id: "dev-2", display_name: "Obsidian" } } }),
   });
-  const doc = app.document;
-  // The stub Modal builds no elements; give each opened modal its own.
-  const open = (options) => {
-    const modal = new h.AgentGatewayPairModal(app, { plugin, ...options });
-    modal.contentEl = doc.createElement("div");
-    modal.contentEl.empty = function empty() { this.childNodes = []; };
-    modal.modalEl = doc.createElement("div");
-    modal.open();
-    return modal;
-  };
-  const modal = open({ list: true });
+  const modal = openPairModal(app, plugin, { list: true });
   const rows = () => modal.contentEl.querySelectorAll(".bob-agent-gateway-machine")
     .map((row) => [row.querySelector(".bob-agent-machine").textContent, row.querySelector(".bob-agent-gateway-machine-status").textContent]);
-  const press = (action, machine) => {
-    const button = modal.contentEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="${action}"]`)
-      .find((entry) => !machine || entry.getAttribute(h.AGENT_GATEWAY_MACHINE_ATTR) === machine);
-    assert.ok(button, `${action} ${machine || ""}`);
-    modal.contentEl.dispatch("click", { target: button });
-  };
+  const press = (action, machine) => pressPair(modal, action, machine);
   assert.deepEqual(rows(), [["● athena", "Paired"], ["● apollo", "Not paired"], ["● hermes", "No gateway URL"]]);
   assert.match(modal.contentEl.textContent, /Set gateway_url for hermes in bob\/config\.yml/);
   assert.equal(requests.length, 0, "listing sends nothing");
   assert.doesNotMatch(modal.contentEl.textContent, /token-/);
 
   press("pair-machine", "apollo");
-  assert.match(modal.contentEl.textContent, /Pair apollo gateway.*“sase mobile gateway pair” on apollo first/);
+  assert.match(modal.contentEl.textContent, /Pair apollo gateway.*“sase mobile gateway pair” on apollo, then paste everything it prints\./);
   assert.equal(modal.urlInput.value, APOLLO_URL);
   assert.equal(modal.urlInput.readOnly, true, "a named machine's URL comes from the config");
-  modal.pairIdInput.value = "pair-1";
-  modal.codeInput.value = "code-1234";
-  press("pair");
+  assert.equal(app.document.activeElement, modal.outputInput, "ready for the paste");
+  assert.equal(modal.outputInput.tagName, "TEXTAREA");
+  assert.deepEqual(["rows", "autocomplete", "autocapitalize", "spellcheck", "aria-label"].map((name) => modal.outputInput.getAttribute(name)),
+    ["3", "off", "off", "false", "Pairing output"]);
+  assert.equal(modal.hintEl.getAttribute("aria-live"), "polite");
+  assert.deepEqual(pairState(modal), ["", true]);
+  typePair(modal, "outputInput", pairOutput());
+  assert.deepEqual(pairState(modal), [FOUND, false]);
+  assert.equal(requests.length, 0, "pasting sends nothing");
+  const enter = keyPair(modal, "outputInput");
+  assert.ok(enter.defaultPrevented && enter.propagationStopped, "Enter adds no newline");
   await tick();
-  assert.equal(requests[0].url, APOLLO_URL + "/api/v1/session/pair/finish");
+  assert.deepEqual(sentPairs(requests), [[APOLLO_URL, PAIR_ID, "012345"]]);
   assert.deepEqual(rows(), [["● athena", "Paired"], ["● apollo", "Paired"], ["● hermes", "No gateway URL"]]);
   assert.equal(plugin.agentGatewayCredential().token, "token-athena", "pairing apollo leaves athena alone");
 
   press("clear-machine", "athena");
   assert.deepEqual(rows()[0], ["● athena", "Not paired"]);
   assert.deepEqual(rows()[1], ["● apollo", "Paired"]);
-  modal.close();
   assert.deepEqual(noticeCalls, ["apollo gateway paired on this device.", "athena gateway pairing cleared on this device."]);
+
+  // The two bare values in the order the command prints them: the code, then
+  // the ID right after it, then a click on Pair.
+  press("pair-machine", "apollo");
+  typePair(modal, "outputInput", "012345");
+  assert.deepEqual(pairState(modal), ["Code found. The pairing ID (pair_…) is missing.", true]);
+  typePair(modal, "outputInput", "012345" + PAIR_ID);
+  assert.deepEqual(pairState(modal), [FOUND, false]);
+  press("pair");
+  await tick();
+  assert.deepEqual(sentPairs(requests), [[APOLLO_URL, PAIR_ID, "012345"], [APOLLO_URL, PAIR_ID, "012345"]]);
+  modal.close();
 
   plugin.agentGatewayClearPairing();
   assert.equal(app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY), null, "the command clears every pairing");
@@ -1404,4 +1472,196 @@ test("GW-pair-15: Pair lists each machine with its status and pairs or clears on
     assert.equal(h.AgentGatewayPairModal.prototype.open, show);
   }
   assert.deepEqual(opened, [[true, "athena", ATHENA_URL], [false, "apollo", APOLLO_URL], [false, "", ATHENA_URL]]);
+});
+
+test("GW-pair-16: the pairing text gives one ID and one code, or says what is missing", () => {
+  const read = (text) => {
+    const { pairingId, code, message } = h.agentGatewayPairingFrom(text);
+    return [pairingId, code, message];
+  };
+  const found = [PAIR_ID, "012345", FOUND];
+  const flat = pairOutput().trim().split("\n");
+  for (const text of [
+    pairOutput(),
+    pairOutput().replace(/\n/g, "\r\n"),
+    flat.join(" "),
+    flat.join(""),
+    pairOutput() + pairOutput(),
+    `012345 ${PAIR_ID}`,
+    `012345${PAIR_ID}`,
+    `${PAIR_ID} 012345`,
+    `${PAIR_ID}012345`,
+    `  ${PAIR_ID}\n012345\n`,
+    `$ sase mobile gateway pair\n${pairOutput()}$ `,
+  ]) assert.deepEqual(read(text), found, JSON.stringify(text));
+  assert.deepEqual(read(pairOutput("000000")).slice(0, 2), [PAIR_ID, "000000"], "leading zeros stay");
+
+  const missingCode = ["", "", "Pairing ID found. The six-digit code is missing."];
+  const missingId = ["", "", "Code found. The pairing ID (pair_…) is missing."];
+  const nothing = ["", "", "No pairing ID or code here. Paste everything the command prints."];
+  const several = ["", "", "Found multiple IDs or codes. Paste only the newest output."];
+  const digitsInside = "pair_ab123456cdef0123ab654321cdefabcd";
+  assert.equal(digitsInside.length, PAIR_ID.length);
+  for (const [text, expected] of [
+    ["", ["", "", ""]],
+    [" \r\n\t", ["", "", ""]],
+    [undefined, ["", "", ""]],
+    ["hello", nothing],
+    ["Expires at: 2026-12-22T14:05:09Z", nothing],
+    [PAIR_ID, missingCode],
+    [digitsInside, missingCode],
+    ["pair_" + "123456".padEnd(32, "a"), missingCode],
+    ["012345", missingId],
+    ["Pairing code: 012345", missingId],
+    [PAIR_ID + "a", nothing],
+    [PAIR_ID + "01234", nothing],
+    [PAIR_ID + "0123456", nothing],
+    [PAIR_ID + "a 012345", missingId],
+    [PAIR_ID.slice(0, -1) + " 012345", missingId],
+    [PAIR_ID.toUpperCase() + " 012345", missingId],
+    [`${PAIR_ID} 0123456`, missingCode],
+    [`${PAIR_ID} 12345`, missingCode],
+    [`${PAIR_ID} ${OTHER_ID} 012345`, several],
+    [`${PAIR_ID} ${OTHER_ID}`, several],
+    [`${PAIR_ID} 012345 543210`, several],
+    [`${PAIR_ID}012345 543210`, several],
+    [pairOutput() + pairOutput("543210", OTHER_ID), several],
+  ]) {
+    assert.deepEqual(read(text), expected, JSON.stringify(text));
+    assert.doesNotMatch(expected[2], /\d|pair_[0-9a-f]/, "a hint never repeats a value");
+  }
+});
+
+test("GW-pair-17: without a named machine the URL is editable and the hint follows both fields", async () => {
+  const { app, plugin, requests } = machinePlugin(configFor({}, { gateway_answers: true }), { respond: () => pairedReply });
+  let paired = 0;
+  const modal = openPairModal(app, plugin, { target: h.agentGatewayTargetFor("", plugin.agentGatewayTargets()), onPaired: () => { paired += 1; } });
+  assert.match(modal.contentEl.textContent, /Pair SASE gateway.*on the gateway's machine, then paste everything it prints\./);
+  assert.ok(!modal.urlInput.readOnly);
+  assert.equal(app.document.activeElement, modal.urlInput, "the URL comes first");
+  assert.deepEqual(pairState(modal), ["", true]);
+
+  typePair(modal, "outputInput", pairOutput());
+  assert.deepEqual(pairState(modal), ["Enter a valid gateway URL.", true]);
+  for (const [url, state] of [
+    ["http://apollo:7629", ["Enter a valid gateway URL.", true]],
+    ["https://gateway.example/", [FOUND, false]],
+    ["", ["Enter a valid gateway URL.", true]],
+    [APOLLO_URL, [FOUND, false]],
+  ]) {
+    typePair(modal, "urlInput", url);
+    assert.deepEqual(pairState(modal), state, url);
+  }
+  typePair(modal, "outputInput", PAIR_ID);
+  assert.deepEqual(pairState(modal), ["Pairing ID found. The six-digit code is missing.", true], "a missing value outranks the URL");
+  typePair(modal, "outputInput", pairOutput());
+  assert.equal(requests.length, 0);
+
+  const box = modal.outputInput;
+  assert.ok(keyPair(modal, "urlInput").defaultPrevented);
+  await tick();
+  assert.deepEqual(sentPairs(requests), [[APOLLO_URL, PAIR_ID, "012345"]]);
+  assert.equal(paired, 1);
+  assert.equal(modal.closed, true, "the one form closes on success");
+  assert.equal(box.value, "", "and forgets the code");
+  assert.equal(listenerCount(modal), 0);
+});
+
+test("GW-pair-18: only a plain Enter or Pair sends, once, and a refusal is replaced by the next paste", async () => {
+  noticeCalls.length = 0;
+  const replies = [];
+  const { app, plugin, requests } = machinePlugin(configFor({ writer: "athena", machines: MACHINE_ROWS }), {
+    respond: () => new Promise((resolve) => replies.push(resolve)),
+  });
+  const doc = app.document;
+  const modal = openPairModal(app, plugin, { list: true });
+  assert.equal(listenerCount(modal), 3);
+  pressPair(modal, "pair-machine", "apollo");
+
+  // Nothing incomplete is sent, and Enter keeps its newline.
+  for (const text of ["", "hello", "012345", PAIR_ID, pairOutput() + pairOutput("543210", OTHER_ID)]) {
+    typePair(modal, "outputInput", text);
+    const event = keyPair(modal, "outputInput");
+    assert.ok(!event.defaultPrevented && !event.propagationStopped, text);
+    pressPair(modal, "pair");
+    assert.equal(await modal.gatewayPairSubmit(), false);
+  }
+  typePair(modal, "outputInput", pairOutput());
+  for (const init of [
+    { shiftKey: true }, { isComposing: true }, { repeat: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
+    { key: "Escape" }, { key: "q" }, { key: "[", ctrlKey: true },
+  ]) {
+    const event = keyPair(modal, "outputInput", init);
+    assert.ok(!event.defaultPrevented && !event.propagationStopped, JSON.stringify(init));
+  }
+  assert.ok(!keyPair(modal, "pairButton").defaultPrevented, "Enter on a button stays a click");
+  await tick();
+  assert.equal(requests.length, 0);
+
+  // One request at a time, whatever is pressed.
+  keyPair(modal, "outputInput");
+  keyPair(modal, "outputInput");
+  pressPair(modal, "pair");
+  await tick();
+  assert.deepEqual(pairState(modal), ["Pairing…", true]);
+  typePair(modal, "outputInput", pairOutput());
+  assert.deepEqual(pairState(modal), ["Pairing…", true], "typing keeps the wait visible");
+  assert.equal(requests.length, 1);
+
+  // The refused text is selected, so the new paste takes its place.
+  doc.activeElement = doc.selectedElement = null;
+  replies.shift()({ status: 400, json: { code: "pairing_rejected" } });
+  await tick();
+  assert.equal(doc.activeElement, modal.outputInput);
+  assert.equal(doc.selectedElement, modal.outputInput);
+  assert.deepEqual(pairState(modal), [FOUND, false]);
+  assert.deepEqual(noticeCalls, ["Pairing refused. Run “sase mobile gateway pair” again on apollo and paste the new output."]);
+  typePair(modal, "outputInput", pairOutput("000042", OTHER_ID));
+  keyPair(modal, "outputInput");
+  await tick();
+  assert.deepEqual(sentPairs(requests), [[APOLLO_URL, PAIR_ID, "012345"], [APOLLO_URL, OTHER_ID, "000042"]]);
+  const box = modal.outputInput;
+  replies.shift()(pairedReply);
+  await tick();
+  assert.equal(box.value, "", "success forgets the code");
+  assert.equal(modal.outputInput, null, "and returns to the list");
+  assert.equal(noticeCalls[1], "apollo gateway paired on this device.");
+
+  // Values never reach an attribute, a hint, or a notice.
+  pressPair(modal, "pair-machine", "apollo");
+  typePair(modal, "outputInput", pairOutput());
+  const painted = [];
+  const walk = (node) => { painted.push(...Object.values(node._attrs), ...node.children.flatMap(walk)); return []; };
+  walk(modal.contentEl);
+  const shown = [...painted, modal.contentEl.textContent, ...noticeCalls].join("\n");
+  for (const secret of ["012345", "000042", PAIR_ID, OTHER_ID, "token-new"]) assert.ok(!shown.includes(secret), secret);
+
+  // Back and close forget the text; reopening adds no second handler.
+  const left = modal.outputInput;
+  pressPair(modal, "cancel");
+  assert.equal(left.value, "");
+  assert.ok(modal.contentEl.querySelector(".bob-agent-gateway-machine"), "Back returns to the list");
+  pressPair(modal, "pair-machine", "apollo");
+  assert.equal(listenerCount(modal), 3);
+  typePair(modal, "outputInput", pairOutput());
+  const closing = modal.outputInput;
+  modal.close();
+  assert.equal(closing.value, "");
+  assert.equal(listenerCount(modal), 0);
+  modal.open();
+  assert.equal(listenerCount(modal), 3);
+  pressPair(modal, "pair-machine", "apollo");
+  typePair(modal, "outputInput", pairOutput());
+  keyPair(modal, "outputInput");
+  await tick();
+  assert.equal(requests.length, 3, "a reopened form sends once");
+
+  // Closing while a request runs: the answer paints nothing into the closed form.
+  modal.close();
+  doc.activeElement = null;
+  replies.shift()({ status: 400, json: { code: "pairing_expired" } });
+  await tick();
+  assert.equal(doc.activeElement, null);
+  assert.equal(modal.contentEl.childNodes.length, 0);
+  assert.equal(noticeCalls.at(-1), "Pairing code expired. Run “sase mobile gateway pair” again on apollo and paste the new output.");
 });

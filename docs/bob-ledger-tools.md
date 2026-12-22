@@ -301,7 +301,7 @@ through `reload-open-search-results`. Caps come from shared `plan:` settings
 `max_now` remains accepted), with built-in defaults.
 The block rerenders on daily-note/Tasks-cache changes; missing data shows `–`.
 
-The walker footer follows `s/t/w/n/b` through nav `api.walkMode` v1. Review `s`
+The walker footer follows `s/t/w/a/n/b` (`a`: [agent walk](agent-walk.md)). Review `s`
 attention means `]s` has rows (including ROTTEN/POST); its hue is the first due
 group (PRE/POST cyan, ROTTEN orange). Its label gives walk/commitment counts
 or `commitments done`; the gated panel lists remaining groups (TICK splits

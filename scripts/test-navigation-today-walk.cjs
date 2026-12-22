@@ -1024,7 +1024,7 @@ test("toast: previous today-walk notice is hidden and fallback text is used", ()
 test("selector: t sits between s and w with calm active ink", () => {
   assert.deepEqual(
     BRACKET_MODE_FAMILIES.map((family) => family.type),
-    ["s", "t", "w", "n", "b"],
+    ["s", "t", "w", "a", "n", "b"],
   );
   const view = buildBracketModeView("t", {});
   assert.equal(view.mode, "t");
@@ -1048,7 +1048,7 @@ test("selector: t sits between s and w with calm active ink", () => {
   assert.equal(red.attentionTier, "over");
 });
 
-test("selector: walkMode v9 selects t and accepts t attention without changing the family", () => {
+test("selector: walkMode v10 selects t and accepts t attention without changing the family", () => {
   const plugin = Object.create(NavigationHotkeysPlugin.prototype);
   const storage = new Map();
   plugin.bracketRepeatType = undefined;
@@ -1058,7 +1058,7 @@ test("selector: walkMode v9 selects t and accepts t attention without changing t
   };
   plugin.refreshBracketModeIndicator = () => {};
   const api = createWalkModeApi(plugin);
-  assert.equal(api.version, 9);
+  assert.equal(api.version, 10);
   assert.deepEqual(api.select("t"), { ok: true });
   assert.equal(api.current(), "t");
   const mark = { tier: "over", label: "Today: 12/10 links · 2 over limit" };

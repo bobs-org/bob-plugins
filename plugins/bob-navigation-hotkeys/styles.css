@@ -5685,6 +5685,45 @@ button.bob-bracket-mode-seg[data-attention-tier="waiting"] {
   }
 }
 
+/* --- Agent walk toast (]a / [a, ]A / [A) --- */
+.bob-nh-notice.bob-nh-agent-walk[data-agent-group="needs_you"] {
+  --bob-nh-level-color: var(--interactive-accent);
+}
+.bob-nh-notice.bob-nh-agent-walk[data-agent-group="failed"] {
+  --bob-nh-level-color: var(--color-red, #e93147);
+}
+.bob-nh-notice.bob-nh-agent-walk[data-agent-group="review"],
+.bob-nh-notice.bob-nh-agent-walk[data-agent-group="clear"] {
+  --bob-nh-level-color: var(--color-green, #08b94e);
+}
+.bob-nh-agent-walk-title {
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.bob-nh-agent-walk-detail {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.bob-nh-agent-walk-who {
+  color: var(--text-normal);
+}
+.bob-nh-agent-walk-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.bob-nh-agent-walk-key {
+  padding: 0 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  background-color: var(--background-secondary);
+}
+
 /* --- Parent note picker (Ctrl+Shift+-) --- */
 
 .modal.bob-cnp-modal.bob-pnp-modal {
@@ -5780,8 +5819,13 @@ button.bob-bracket-mode-seg[data-attention-tier="waiting"] {
 /* --- Bracket mode indicator (status bar) --- */
 
 .bob-bracket-mode {
+  /* A segment is one letter wide plus one digit width per count digit. The
+     thumb adds up the same two lengths, so its edges stay on its button. */
   --bob-bm-seg: 1.3em;
+  --bob-bm-digit: 0.52em;
   --bob-bracket-index: 0;
+  --bob-bracket-digits: 0;
+  --bob-bracket-digits-before: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.3em;
@@ -5811,15 +5855,16 @@ button.bob-bracket-mode-seg[data-attention-tier="waiting"] {
   position: absolute;
   top: 50%;
   left: 0;
-  width: var(--bob-bm-seg);
+  width: calc(var(--bob-bm-seg) + var(--bob-bracket-digits, 0) * var(--bob-bm-digit));
   height: calc(1.35em + 4px);
-  transform: translateY(-50%) translateX(calc(var(--bob-bracket-index, 0) * var(--bob-bm-seg)));
+  transform: translateY(-50%) translateX(calc(var(--bob-bracket-index, 0) * var(--bob-bm-seg) + var(--bob-bracket-digits-before, 0) * var(--bob-bm-digit)));
   border-radius: var(--radius-s, 4px);
   background: color-mix(in srgb, var(--interactive-accent) 20%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--interactive-accent) 38%, transparent);
   opacity: 1;
   transition:
     transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
     opacity 140ms ease-out;
   pointer-events: none;
 }
@@ -5832,7 +5877,10 @@ button.bob-bracket-mode-seg {
   position: relative;
   appearance: none;
   -webkit-appearance: none;
-  width: var(--bob-bm-seg);
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: calc(var(--bob-bm-seg) + var(--bob-bm-digits, 0) * var(--bob-bm-digit));
+  min-width: 0;
   height: 1.35em;
   margin: 0;
   padding: 0;
@@ -5844,8 +5892,21 @@ button.bob-bracket-mode-seg {
   font: inherit;
   line-height: 1;
   text-align: center;
+  white-space: nowrap;
   cursor: pointer;
   z-index: 1;
+}
+
+.bob-bracket-mode-count {
+  margin-left: 0.08em;
+  font-size: 0.8em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.bob-bracket-mode-count:empty {
+  display: none;
 }
 
 button.bob-bracket-mode-seg.has-attention::after {
@@ -5871,6 +5932,10 @@ button.bob-bracket-mode-seg[data-attention-tier="tickler"] { --bob-review-attent
 button.bob-bracket-mode-seg[data-attention-tier="rotten"] { --bob-review-attention: var(--color-orange, #ec7500); }
 button.bob-bracket-mode-seg[data-attention-tier="post"] { --bob-review-attention: var(--color-cyan, #00bfbc); }
 button.bob-bracket-mode-seg[data-attention-tier="over"] { --bob-review-attention: var(--color-red, #c65367); }
+/* The agent walk's groups, in the hues of their agent chips. */
+button.bob-bracket-mode-seg[data-attention-tier="needs_you"] { --bob-review-attention: var(--interactive-accent); }
+button.bob-bracket-mode-seg[data-attention-tier="failed"] { --bob-review-attention: var(--color-red, #e93147); }
+button.bob-bracket-mode-seg[data-attention-tier="review"] { --bob-review-attention: var(--color-green, #08b94e); }
 
 button.bob-bracket-mode-seg:hover {
   color: var(--text-normal);
@@ -5890,6 +5955,7 @@ button.bob-bracket-mode-seg.is-active {
   --bob-attention-ink-l: 0.84;
 }
 
+.bob-bracket-mode-count,
 button.bob-bracket-mode-seg.is-active.has-attention-ink {
   color: color-mix(
     in srgb,
@@ -5899,6 +5965,7 @@ button.bob-bracket-mode-seg.is-active.has-attention-ink {
 }
 
 @supports (color: oklch(from red l c h)) {
+  .bob-bracket-mode-count,
   button.bob-bracket-mode-seg.is-active.has-attention-ink {
     color: oklch(
       from var(--bob-review-attention, var(--text-accent)) var(--bob-attention-ink-l)
@@ -5975,12 +6042,20 @@ button.bob-bracket-mode-seg:focus-visible {
     forced-color-adjust: none;
   }
 
+  /* Without this the browser paints a Canvas plate behind the text, which
+     hides the selected letter's HighlightText on it. */
   button.bob-bracket-mode-seg.is-active {
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  button.bob-bracket-mode-seg.is-active.has-attention-ink,
+  button.bob-bracket-mode-seg.is-active .bob-bracket-mode-count {
     color: HighlightText;
   }
 
-  button.bob-bracket-mode-seg.is-active.has-attention-ink {
-    color: HighlightText;
+  .bob-bracket-mode-count {
+    color: ButtonText;
   }
 
   button.bob-bracket-mode-seg.has-attention::after {

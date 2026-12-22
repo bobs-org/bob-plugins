@@ -253,10 +253,10 @@ function commandById(commands, id) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("family table is frozen and ordered s, t, w, n, b", () => {
+test("family table is frozen and ordered s, t, w, a, n, b", () => {
   assert.deepEqual(
     BRACKET_MODE_FAMILIES.map((family) => family.type),
-    ["s", "t", "w", "n", "b"],
+    ["s", "t", "w", "a", "n", "b"],
   );
   assert.ok(Object.isFrozen(BRACKET_MODE_FAMILIES));
   for (const family of BRACKET_MODE_FAMILIES) {
@@ -266,13 +266,14 @@ test("family table is frozen and ordered s, t, w, n, b", () => {
   assert.ok(Object.isFrozen(BRACKET_MODE_FLASH_MS));
 });
 
-test("view model covers s, t, w, n, b, null, and garbage", () => {
+test("view model covers s, t, w, a, n, b, null, and garbage", () => {
   const expectations = [
     ["s", 0, "review walk", "]] / [[ repeat the review walk (]s / [s)", "]} / [{ jump to the next / previous review group (]S / [S)", "Review walk (]s / [s)"],
     ["t", 1, "today walk", "]] / [[ repeat the today walk (]t / [t)", "]} / [{ jump to the first task of the next / previous open Pomodoro (]T / [T)", "Today walk (]t / [t)"],
     ["w", 2, "lane walk", "]] / [[ repeat the lane walk (]w / [w)", "]} / [{ jump to the next / previous lane (]W / [W)", "Lane walk (]w / [w)"],
-    ["n", 3, "links", "]] / [[ open the next / previous link (]n / [n)", "]} / [{ jump to the next / previous link group (]N / [N)", "Links (]n / [n)"],
-    ["b", 4, "bank walk", "]] / [[ repeat the bank walk (]b / [b)", "]} / [{ jump to the next / previous bank day (]B / [B)", "Bank walk (]b / [b)"],
+    ["a", 3, "agent walk", "]] / [[ repeat the agent walk (]a / [a)", "]} / [{ jump to the first task of the next / previous agent group (]A / [A)", "Agent walk (]a / [a)"],
+    ["n", 4, "links", "]] / [[ open the next / previous link (]n / [n)", "]} / [{ jump to the next / previous link group (]N / [N)", "Links (]n / [n)"],
+    ["b", 5, "bank walk", "]] / [[ repeat the bank walk (]b / [b)", "]} / [{ jump to the next / previous bank day (]B / [B)", "Bank walk (]b / [b)"],
   ];
   for (const [type, index, name, firstLine, secondLine, segmentAria] of expectations) {
     const view = buildBracketModeView(type);
@@ -283,7 +284,7 @@ test("view model covers s, t, w, n, b, null, and garbage", () => {
     const lines = view.tooltip.split("\n");
     assert.equal(lines[1], secondLine, `${type} second line`);
     assert.ok(
-      view.tooltip.includes("s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to switch"),
+      view.tooltip.includes("s review \u00b7 t today \u00b7 w lanes \u00b7 a agents \u00b7 n links \u00b7 b bank \u2014 click a letter to switch"),
       `${type} hint line`,
     );
     assert.ok(Object.isFrozen(view));
@@ -301,7 +302,7 @@ test("view model covers s, t, w, n, b, null, and garbage", () => {
     assert.equal(view.ariaLabel, "Bracket repeat mode: not set");
     assert.ok(view.tooltip.startsWith(BRACKET_REPEAT_EMPTY_NOTICE), `none first line for ${String(input)}`);
     assert.ok(
-      view.tooltip.includes("s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to choose"),
+      view.tooltip.includes("s review \u00b7 t today \u00b7 w lanes \u00b7 a agents \u00b7 n links \u00b7 b bank \u2014 click a letter to choose"),
       "none second line",
     );
     assert.ok(view.segments.every((segment) => segment.active === false));
@@ -311,7 +312,7 @@ test("view model covers s, t, w, n, b, null, and garbage", () => {
   assert.equal(normalizeBracketRepeatType("b"), "b");
 });
 
-test("desktop mount creates exactly one item with five letters and none on cold device", () => {
+test("desktop mount creates exactly one item with six letters and none on cold device", () => {
   const { plugin, statusBars } = createMountedPlugin();
   assert.equal(statusBars.length, 1);
   const el = plugin.bracketModeEl;
@@ -323,10 +324,10 @@ test("desktop mount creates exactly one item with five letters and none on cold 
   assert.equal(el.getAttribute("aria-label"), "Bracket repeat mode: not set");
   const parts = plugin.bracketModeParts;
   assert.ok(parts);
-  assert.equal(parts.segments.length, 5);
+  assert.equal(parts.segments.length, 6);
   assert.deepEqual(
     parts.segments.map((node) => node.getAttribute("data-bracket-type")),
-    ["s", "t", "w", "n", "b"],
+    ["s", "t", "w", "a", "n", "b"],
   );
   assert.ok(parts.back);
   assert.ok(parts.forward);
@@ -792,12 +793,12 @@ test("attention ink styles carry no motion and forced-colors uses HighlightText"
   assert.ok(forced.includes("HighlightText"));
 });
 
-test("walkMode v9 accepts t and w attention, still refuses n, and reports the version", () => {
+test("walkMode v10 accepts t and w attention, still refuses n, and reports the version", () => {
   const { createWalkModeApi } = helpers;
   assert.equal(typeof createWalkModeApi, "function");
   const plugin = { bracketModeAttention: null, refreshBracketModeIndicator: () => {} };
   const api = createWalkModeApi(plugin);
-  assert.equal(api.version, 9);
+  assert.equal(api.version, 10);
   assert.deepEqual(api.setAttention("t", { tier: "over", label: "Today: 12/10 links · 2 over limit — click to show" }), { ok: true });
   assert.deepEqual(plugin.bracketModeAttention.t, { tier: "over", label: "Today: 12/10 links · 2 over limit — click to show" });
   assert.deepEqual(api.setAttention("t", null), { ok: true });
@@ -973,4 +974,86 @@ test("ROTTEN and POST tiers paint both the off-s dot and selected-s ink", () => 
     assert.ok(!sButton.classes.includes("has-attention"), `${tier} no selected dot`);
     assert.equal(sButton.attrs["data-attention-tier"], tier);
   }
+});
+
+test("the a count replaces its dot, keeps the exact number, and moves the thumb", () => {
+  const label = "Agents: 1 needs you · 1 failed";
+  const at = (mode, count, tier = "needs_you") =>
+    buildBracketModeView(mode, count ? { a: { tier, label, count } } : {});
+  const segment = (view) => view.segments.find((item) => item.type === "a");
+  for (const mode of [null, "s", "t", "w", "a", "n", "b"]) {
+    for (const [count, text] of [[1, "1"], [12, "12"], [99, "99"], [100, "99+"], [4321, "99+"]]) {
+      const view = at(mode, count);
+      const a = segment(view);
+      assert.equal(a.countText, text);
+      assert.equal(a.attention, false, "a counted letter has no dot");
+      assert.equal(a.attentionInk, mode === "a");
+      assert.equal(a.attentionLabel, count > 99 ? `${label} (${count} in all)` : label);
+      assert.ok(a.ariaLabel.includes(a.attentionLabel));
+      assert.equal(view.digits, mode === "a" ? text.length : 0);
+      assert.equal(view.digitsBefore, mode === "n" || mode === "b" ? text.length : 0);
+    }
+  }
+  assert.equal(segment(at("s", 0)).countText, "");
+  // A mark without a usable count is the dot every other family shows.
+  for (const count of [undefined, 0, -3, 2.5, "4", NaN]) {
+    const a = segment(buildBracketModeView("s", { a: { tier: "failed", label, count } }));
+    assert.equal(a.attention, true, String(count));
+    assert.equal(a.countText, "", String(count));
+  }
+  assert.notEqual(bracketModeViewKey(at("n", 1)), bracketModeViewKey(at("n", 2)));
+  assert.equal(segment(buildBracketModeView("s", { a: { tier: "failed", label: "" } })).attentionLabel, "Agents need you");
+});
+
+test("painting a count updates its digits and the thumb while another letter stays selected", () => {
+  const label = "Agents: 1 failed";
+  const el = makeStatusBarEl();
+  const parts = ensureBracketModeDom(el);
+  const a = findSegment(parts, "a");
+  const vars = () => [el.style._props["--bob-bracket-digits"], el.style._props["--bob-bracket-digits-before"], a.style._props["--bob-bm-digits"] || "0"];
+  let previous;
+  for (const mode of ["n", "b", "a", "s", null]) {
+    for (const [count, digits] of [[1, 1], [12, 2], [100, 3], [0, 0]]) {
+      const view = buildBracketModeView(mode, count ? { a: { tier: "failed", label, count } } : {});
+      paintBracketModeIndicator(el, parts, view, previous);
+      previous = view.mode;
+      const where = `mode ${mode}, count ${count}`;
+      assert.deepEqual(vars(), [
+        String(mode === "a" ? digits : 0),
+        String(mode === "n" || mode === "b" ? digits : 0),
+        String(digits),
+      ], where);
+      const spans = a.children.filter((child) => child.classes.includes("bob-bracket-mode-count"));
+      assert.equal(spans.length, 1, "one count span is reused");
+      assert.equal(spans[0].text, count > 99 ? "99+" : count ? String(count) : "", where);
+      assert.equal(spans[0].getAttribute("aria-hidden"), "true");
+      assert.equal(a.getAttribute("data-attention-tier"), count ? "failed" : null, where);
+      assert.equal(a.classes.includes("has-attention"), false, where);
+      assert.equal(a.classes.includes("has-attention-ink"), mode === "a" && count > 0, where);
+      assert.equal(a.getAttribute("title"), count ? view.segments[3].attentionLabel : null, where);
+    }
+  }
+});
+
+test("letters that never had a count keep their DOM, and clicking a selects it", () => {
+  const { plugin, storage } = createMountedPlugin();
+  const counts = plugin.bracketModeParts.segments
+    .flatMap((node) => node.children)
+    .filter((child) => (child.classes || []).includes("bob-bracket-mode-count"));
+  assert.equal(counts.length, 0);
+  fire(findSegment(plugin.bracketModeParts, "a"), "click");
+  assert.equal(plugin.bracketRepeatType, "a");
+  assert.equal([...storage.values()][0], "a");
+  assert.equal(plugin.bracketModeEl.getAttribute("data-bracket-mode"), "a");
+  assert.equal(plugin.bracketModeEl.style._props["--bob-bracket-index"], "3");
+});
+
+test("count styles cover each agent group, both color modes, and forced colors", () => {
+  const css = fs.readFileSync(path.join(__dirname, "..", "plugins", "bob-navigation-hotkeys", "styles.css"), "utf8");
+  for (const [tier, hue] of [["needs_you", "--interactive-accent"], ["failed", "--color-red, #e93147"], ["review", "--color-green, #08b94e"]]) {
+    assert.ok(css.includes(`button.bob-bracket-mode-seg[data-attention-tier="${tier}"] { --bob-review-attention: var(${hue}); }`), tier);
+  }
+  const forced = css.slice(css.indexOf("@media (forced-colors: active)", css.indexOf(".bob-bracket-mode-count")));
+  assert.match(forced, /is-active \.bob-bracket-mode-count \{\s*color: HighlightText/);
+  assert.match(css, /\.bob-bracket-mode-count \{[^}]*tabular-nums/);
 });

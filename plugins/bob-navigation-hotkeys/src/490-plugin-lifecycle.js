@@ -200,25 +200,25 @@ class BobNavigationHotkeysPlugin extends Plugin {
 
     this.addCommand({
       id: "repeat-next-bracket-walk",
-      name: "Repeat last bracket walk forward (]s, ]t, ]w, ]n, or ]b)",
+      name: "Repeat last bracket walk forward (]s, ]t, ]w, ]a, ]n, or ]b)",
       callback: () => this.repeatBracketWalk(1),
     });
 
     this.addCommand({
       id: "repeat-prev-bracket-walk",
-      name: "Repeat last bracket walk backward ([s, [t, [w, [n, or [b)",
+      name: "Repeat last bracket walk backward ([s, [t, [w, [a, [n, or [b)",
       callback: () => this.repeatBracketWalk(-1),
     });
 
     this.addCommand({
       id: "repeat-next-uppercase-bracket-walk",
-      name: "Repeat last bracket walk forward, uppercase (]S, ]T, ]W, ]N, or ]B)",
+      name: "Repeat last bracket walk forward, uppercase (]S, ]T, ]W, ]A, ]N, or ]B)",
       callback: () => this.repeatBracketWalk(1, { uppercase: true }),
     });
 
     this.addCommand({
       id: "repeat-prev-uppercase-bracket-walk",
-      name: "Repeat last bracket walk backward, uppercase ([S, [T, [W, [N, or [B)",
+      name: "Repeat last bracket walk backward, uppercase ([S, [T, [W, [A, [N, or [B)",
       callback: () => this.repeatBracketWalk(-1, { uppercase: true }),
     });
 
@@ -399,6 +399,8 @@ class BobNavigationHotkeysPlugin extends Plugin {
         return this.jumpToTodayTask(-1, { groupJump: true });
       },
     });
+
+    this.registerAgentWalk();
 
     this.addCommand({
       id: "jump-to-next-bank-row",
@@ -929,6 +931,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
     }
     this.todayWalkAnchor = null;
     this.todayWalkChain = Promise.resolve();
+    this.teardownAgentWalk();
     try {
       if (typeof this.teardownWindowPrefix === "function") this.teardownWindowPrefix();
     } catch (_error) {

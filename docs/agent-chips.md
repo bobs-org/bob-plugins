@@ -525,3 +525,7 @@ Zero segments are omitted (for example, `🤖 2 · ? 1 · ✓ 3`), and when all
 displayed counts are `0` — or on mobile or when disabled — the status-bar item
 hides completely. Each non-zero count renders as its own accessible button that
 opens Agents Dash filtered directly to that queue.
+
+## Related
+
+- [Agent walk](agent-walk.md) — step through the tasks whose agent needs you.

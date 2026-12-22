@@ -1,9 +1,9 @@
-// Additive nav `api.walkMode` v9: the persisted bracket-walk family plus a
+// Additive nav `api.walkMode` v10: the persisted bracket-walk family plus a
 // workspace doorbell. `current()` returns the persisted family ("s", "t",
-// "w", "n", "b", or null for unset) via `readBracketRepeatType()`; invalid
+// "w", "a", "n", "b", or null for unset) via `readBracketRepeatType()`; invalid
 // stored values normalize to null and it never throws. `select(type)`
 // behaves exactly like a selector letter click: it refuses anything but
-// s/t/w/n/b with `{ok: false, reason: "invalid-type"}`, otherwise records
+// s/t/w/a/n/b with `{ok: false, reason: "invalid-type"}`, otherwise records
 // via `rememberBracketRepeatType` (refreshing the indicator, never walking)
 // and never throws. `links({path, content})` v2 previews the first prev/next
 // body links with the exact matcher behind `[n`/`]n`; it is read-only and
@@ -17,6 +17,9 @@
 // v8 adds the `t` today-walk family.
 // v9 adds `t` attention for a TODAY link meter over its cap. `n` never carries
 // attention, so `setAttention` still refuses it.
+// v10 adds the `a` agent-walk family, and `setAttention` takes an optional
+// `count`: a positive integer drawn beside the letter in place of the dot. Any
+// other count is dropped and the mark is kept, so callers need not check it.
 // Ledger feature-detects each member version.
 // The doorbell fires from `rememberBracketRepeatType` only on an actual
 // change and once at plugin setup after the stored value is first read. It
@@ -38,7 +41,7 @@ function fireWalkModeDoorbell(plugin) {
 
 function createWalkModeApi(plugin) {
   return Object.freeze({
-    version: 9,
+    version: 10,
     current() {
       try {
         if (!plugin || typeof plugin.readBracketRepeatType !== "function") {
@@ -77,7 +80,7 @@ function createWalkModeApi(plugin) {
     },
     setAttention(type, value) {
       try {
-        if (type !== "s" && type !== "t" && type !== "w" && type !== "b") {
+        if (type === "n" || normalizeBracketRepeatType(type) === null) {
           return Object.freeze({ ok: false, reason: "invalid-type" });
         }
         let attention = null;
@@ -90,7 +93,11 @@ function createWalkModeApi(plugin) {
           if (!tier || !label) {
             return Object.freeze({ ok: false, reason: "invalid-value" });
           }
-          attention = Object.freeze({ tier, label });
+          attention = Object.freeze(
+            Number.isSafeInteger(value.count) && value.count > 0
+              ? { tier, label, count: value.count }
+              : { tier, label },
+          );
         }
         if (!plugin) {
           return Object.freeze({ ok: false, reason: "unavailable" });

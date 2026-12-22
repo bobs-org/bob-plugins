@@ -250,7 +250,6 @@
     ];
     // Panel a fixtures: a landing in each agent group, off-task counts,
     // clear, both loading states, a refused config, and hostile agent text.
-    // Navigation's selector gains its `A` with the walk itself.
     const agentNotes = [
       ["ask", { state: "needs_you", reason: "Which paint color should the hallway get?" }],
       ["bob-cli-11z", { state: "failed", reason: "finalizer failed" }],
@@ -745,6 +744,7 @@
       const attention = {
         s: { tier: "post", label: "Review: 1 due · commitments done — POST first" },
         ...todayAttention(tone, mode),
+        a: { tier: "needs_you", label: "Agents: 2 need you · 10 to review", count: 12 },
         ...(mode === "b" ? {} : { b: { tier: "waiting", label: "Bank: 9 waiting · oldest Mon Nov 10 — click to show" } }),
       };
       const painted = nav.paintBracketModeIndicator(
@@ -756,6 +756,7 @@
       const bSeg = integrated.selector.querySelector('[data-bracket-type="b"]');
       const sSeg = integrated.selector.querySelector('[data-bracket-type="s"]');
       const tSeg = integrated.selector.querySelector('[data-bracket-type="t"]');
+      const aSeg = integrated.selector.querySelector('[data-bracket-type="a"]');
       return {
         mode,
         tone,
@@ -770,6 +771,8 @@
         sDotColor: sSeg ? getComputedStyle(sSeg, "::after").backgroundColor : null,
         tAttentionDot: Boolean(tSeg && tSeg.classList.contains("has-attention")),
         tAttentionInk: Boolean(tSeg && tSeg.classList.contains("has-attention-ink")),
+        aCount: aSeg ? aSeg.textContent : null,
+        aAttentionDot: Boolean(aSeg && aSeg.classList.contains("has-attention")),
         bAttention: Boolean(bSeg && bSeg.classList.contains("has-attention")),
         swapMs: performance.now() - started,
       };
@@ -813,6 +816,7 @@
       const views = {
         s: reviewFixtures[1].make(),
         w: laneFixtures[0].make(),
+        a: agentFixtures[0].make(),
         n: linksFixtures[0].make(),
         b: bankFixtures[0].make(),
       };
@@ -826,7 +830,7 @@
       const modes = [];
       let previousMode;
       for (const tone of ["calm", "red", "calm"]) {
-        for (const mode of ["s", "t", "w", "n", "b"]) {
+        for (const mode of ["s", "t", "w", "a", "n", "b"]) {
           const painted = paintIntegratedMode(integrated, mode, viewsFor[tone], previousMode, tone);
           previousMode = mode;
           await nextFrame();
@@ -841,7 +845,7 @@
       }
       // Still bars for the screenshots: `t` beside every other mark.
       for (const [title, tone, mode, viewId] of [
-        ["Today red · off t, all four marks", "red", "n", ""],
+        ["Today red · off t, all five marks", "red", "n", ""],
         ["Today red · t selected", "red", "t", "t-overcap"],
         ["Today red · t selected, no walkable task", "red", "t", "t-red-empty"],
         ["Today at its cap · off t", "calm", "n", ""],
@@ -859,6 +863,7 @@
         nav.paintBracketModeIndicator(still.selector, still.selectorParts, nav.buildBracketModeView(mode, {
           s: { tier: "post", label: "Review: 1 due · commitments done — POST first" },
           w: { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" },
+          a: { tier: "failed", label: "Agents: 3 failed", count: 3 },
           b: { tier: "waiting", label: "Bank: 9 waiting · oldest Mon Nov 10 — click to show" },
           ...todayAttention(tone, mode),
         }), undefined);

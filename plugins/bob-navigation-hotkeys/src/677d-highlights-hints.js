@@ -113,24 +113,27 @@ function firstHighlightsHotkey(value) {
   };
 }
 
-function getHighlightsCommandHotkey(app) {
+// The first hotkey bound to `commandId`, custom before default, or null.
+function getCommandHotkey(app, commandId) {
   try {
     const manager = app && app.hotkeyManager;
     if (!manager) return null;
     const custom =
-      (typeof manager.getHotkeys === "function" &&
-        manager.getHotkeys(HIGHLIGHTS_OPEN_COMMAND_ID)) ||
-      (manager.customKeys && manager.customKeys[HIGHLIGHTS_OPEN_COMMAND_ID]);
+      (typeof manager.getHotkeys === "function" && manager.getHotkeys(commandId)) ||
+      (manager.customKeys && manager.customKeys[commandId]);
     const customHotkey = firstHighlightsHotkey(custom);
     if (customHotkey) return customHotkey;
     const defaults =
-      (typeof manager.getDefaultHotkeys === "function" &&
-        manager.getDefaultHotkeys(HIGHLIGHTS_OPEN_COMMAND_ID)) ||
-      (manager.defaultKeys && manager.defaultKeys[HIGHLIGHTS_OPEN_COMMAND_ID]);
+      (typeof manager.getDefaultHotkeys === "function" && manager.getDefaultHotkeys(commandId)) ||
+      (manager.defaultKeys && manager.defaultKeys[commandId]);
     return firstHighlightsHotkey(defaults);
   } catch (_error) {
     return null;
   }
+}
+
+function getHighlightsCommandHotkey(app) {
+  return getCommandHotkey(app, HIGHLIGHTS_OPEN_COMMAND_ID);
 }
 
 function formatHighlightsHotkey(hotkey) {

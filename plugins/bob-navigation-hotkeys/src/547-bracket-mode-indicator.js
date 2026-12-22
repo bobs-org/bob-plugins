@@ -1,4 +1,4 @@
-// Bracket mode footer: always-visible `[[ s t w n b ]]` status-bar indicator.
+// Bracket mode footer: always-visible `[[ s t w a n b ]]` status-bar indicator.
 // Desktop only. Pure view model plus an idempotent painter that reuses one
 // DOM tree. Never throws; never changes walk behavior.
 const BRACKET_MODE_FAMILIES = Object.freeze([
@@ -30,6 +30,15 @@ const BRACKET_MODE_FAMILIES = Object.freeze([
     segmentAria: "Lane walk (]w / [w)",
   }),
   Object.freeze({
+    type: "a",
+    letter: "a",
+    name: "agent walk",
+    keys: "]a / [a",
+    tooltip: "]] / [[ repeat the agent walk (]a / [a)",
+    upperTooltip: "]} / [{ jump to the first task of the next / previous agent group (]A / [A)",
+    segmentAria: "Agent walk (]a / [a)",
+  }),
+  Object.freeze({
     type: "n",
     letter: "n",
     name: "links",
@@ -55,8 +64,8 @@ const BRACKET_MODE_FLASH_MS = Object.freeze({
   empty: 650,
 });
 
-const BRACKET_MODE_ACTIVE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to switch";
-const BRACKET_MODE_NONE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to choose";
+const BRACKET_MODE_ACTIVE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 a agents \u00b7 n links \u00b7 b bank \u2014 click a letter to switch";
+const BRACKET_MODE_NONE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 a agents \u00b7 n links \u00b7 b bank \u2014 click a letter to choose";
 
 function bracketModeFamilyFor(type) {
   for (const family of BRACKET_MODE_FAMILIES) {
@@ -134,6 +143,46 @@ function bracketModeToggleClass(node, name, on) {
   } catch (error) {
     // Cosmetic.
   }
+}
+
+// Sets CSS custom properties, or writes them as one style attribute where the
+// node has no style object.
+function bracketModeSetVars(node, vars) {
+  if (!node) {
+    return;
+  }
+  try {
+    for (const [name, value] of Object.entries(vars)) {
+      node.style.setProperty(name, String(value));
+    }
+  } catch (error) {
+    bracketModeSetAttr(
+      node,
+      "style",
+      Object.entries(vars).map(([name, value]) => `${name}: ${value}`).join("; "),
+    );
+  }
+}
+
+// Draws a segment's count beside its letter. The span is made on the first
+// count and stays, empty, once the count clears.
+function paintBracketModeCount(node, countText) {
+  let label = null;
+  try {
+    label = node._bobBracketModeCount || null;
+    if (!label && !countText) {
+      return;
+    }
+    if (!label) {
+      label = bracketModeCreateChild(node, "span", "bob-bracket-mode-count");
+      bracketModeSetAttr(label, "aria-hidden", "true");
+      node._bobBracketModeCount = label;
+    }
+  } catch (error) {
+    // Cosmetic.
+  }
+  bracketModeSetText(label, countText);
+  bracketModeSetVars(node, { "--bob-bm-digits": countText.length });
 }
 
 function bracketModeTooltipSetter() {
@@ -434,20 +483,13 @@ function paintBracketModeIndicator(el, parts, view, previousMode) {
   } catch (error) {
     // Cosmetic.
   }
-  try {
-    const value = String(safe.index);
-    if (el.style && typeof el.style.setProperty === "function") {
-      el.style.setProperty("--bob-bracket-index", value);
-    } else {
-      throw new Error("no setProperty");
-    }
-  } catch (error) {
-    try {
-      bracketModeSetAttr(el, "style", `--bob-bracket-index: ${safe.index}`);
-    } catch (ignored) {
-      // Cosmetic.
-    }
-  }
+  // The thumb is as wide as the selected letter with its digits, and sits
+  // after every letter and digit before it.
+  bracketModeSetVars(el, {
+    "--bob-bracket-index": safe.index,
+    "--bob-bracket-digits": safe.digits,
+    "--bob-bracket-digits-before": safe.digitsBefore,
+  });
   try {
     bracketModeSetAttr(el, "role", "group");
   } catch (error) {
@@ -470,7 +512,9 @@ function paintBracketModeIndicator(el, parts, view, previousMode) {
     bracketModeToggleClass(node, "is-active", active);
     bracketModeToggleClass(node, "has-attention", expected.attention === true);
     bracketModeToggleClass(node, "has-attention-ink", expected.attentionInk === true);
-    const showsAttention = expected.attention === true || expected.attentionInk === true;
+    paintBracketModeCount(node, expected.countText || "");
+    const showsAttention =
+      expected.attention === true || expected.attentionInk === true || Boolean(expected.countText);
     if (showsAttention) {
       bracketModeSetAttr(node, "data-attention-tier", expected.attentionTier || "");
     } else {
@@ -776,7 +820,7 @@ class BobNavigationHotkeysBracketModeIndicatorMixin {
         if (typeof normalizeBracketRepeatType === "function") {
           normalized = normalizeBracketRepeatType(type);
         } else {
-          normalized = type === "s" || type === "t" || type === "w" || type === "n" || type === "b" ? type : null;
+          normalized = bracketModeFamilyFor(type) ? type : null;
         }
       } catch (error) {
         normalized = null;

@@ -344,11 +344,11 @@ function validateMatrix(entry) {
   if (heights.length && Math.max(...heights) - Math.min(...heights) > 2) {
     failures.push(`fixture host heights vary ${Math.min(...heights)}–${Math.max(...heights)}px`);
   }
-  // Invariant 7: the integrated selector rect is identical across s → t → w → n → b
+  // Invariant 7: the integrated selector rect is identical across s → t → w → a → n → b
   // and across calm → red → calm Today data, immediately and after two frames,
   // while footer widths change.
   const modes = entry.integrated;
-  const expectedPanel = { s: "s", t: "t", w: "w", n: "n", b: "b" };
+  const expectedPanel = { s: "s", t: "t", w: "w", a: "a", n: "n", b: "b" };
   for (const mode of modes) {
     if (mode.panel !== expectedPanel[mode.mode] || mode.settledPanel !== expectedPanel[mode.mode]) {
       failures.push(`integrated ${mode.mode} paints panel ${mode.panel}/${mode.settledPanel}`);
@@ -384,6 +384,9 @@ function validateMatrix(entry) {
   for (const mode of modes) {
     if (mode.mode === "b" && mode.bAttention === true) {
       failures.push("integrated b still shows the waiting attention dot");
+    }
+    if (mode.aCount !== "a12" || mode.aAttentionDot) {
+      failures.push(`integrated ${mode.mode} paints a as ${mode.aCount}, not a12 without a dot`);
     }
     if (mode.mode !== "b" && mode.bAttention !== true) {
       failures.push(`integrated ${mode.mode} is missing the b waiting attention dot`);
@@ -456,9 +459,9 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data.",
+      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/a/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data.",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
-      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/n/b immediately and after frames while footer widths change; b attention dot off-b; t dot/ink, title, and aria-label only while Today is red; fixed host height.",
+      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/a/n/b immediately and after frames while footer widths change; b attention dot off-b; a count in place of its dot; t dot/ink, title, and aria-label only while Today is red; fixed host height.",
       "",
       "| Width | Theme | Fixtures | Worst contrast | Overflow | Selector stable | Result | Screenshot |",
       "| ---: | --- | --- | ---: | ---: | --- | --- | --- |",

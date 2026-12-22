@@ -115928,12 +115928,12 @@ function planReviewGroupJump(queue, options = {}) {
   });
 }
 // ---- src/482-walk-mode-nav-api.js ----
-// Additive nav `api.walkMode` v9: the persisted bracket-walk family plus a
+// Additive nav `api.walkMode` v10: the persisted bracket-walk family plus a
 // workspace doorbell. `current()` returns the persisted family ("s", "t",
-// "w", "n", "b", or null for unset) via `readBracketRepeatType()`; invalid
+// "w", "a", "n", "b", or null for unset) via `readBracketRepeatType()`; invalid
 // stored values normalize to null and it never throws. `select(type)`
 // behaves exactly like a selector letter click: it refuses anything but
-// s/t/w/n/b with `{ok: false, reason: "invalid-type"}`, otherwise records
+// s/t/w/a/n/b with `{ok: false, reason: "invalid-type"}`, otherwise records
 // via `rememberBracketRepeatType` (refreshing the indicator, never walking)
 // and never throws. `links({path, content})` v2 previews the first prev/next
 // body links with the exact matcher behind `[n`/`]n`; it is read-only and
@@ -115947,6 +115947,9 @@ function planReviewGroupJump(queue, options = {}) {
 // v8 adds the `t` today-walk family.
 // v9 adds `t` attention for a TODAY link meter over its cap. `n` never carries
 // attention, so `setAttention` still refuses it.
+// v10 adds the `a` agent-walk family, and `setAttention` takes an optional
+// `count`: a positive integer drawn beside the letter in place of the dot. Any
+// other count is dropped and the mark is kept, so callers need not check it.
 // Ledger feature-detects each member version.
 // The doorbell fires from `rememberBracketRepeatType` only on an actual
 // change and once at plugin setup after the stored value is first read. It
@@ -115968,7 +115971,7 @@ function fireWalkModeDoorbell(plugin) {
 
 function createWalkModeApi(plugin) {
   return Object.freeze({
-    version: 9,
+    version: 10,
     current() {
       try {
         if (!plugin || typeof plugin.readBracketRepeatType !== "function") {
@@ -116007,7 +116010,7 @@ function createWalkModeApi(plugin) {
     },
     setAttention(type, value) {
       try {
-        if (type !== "s" && type !== "t" && type !== "w" && type !== "b") {
+        if (type === "n" || normalizeBracketRepeatType(type) === null) {
           return Object.freeze({ ok: false, reason: "invalid-type" });
         }
         let attention = null;
@@ -116020,7 +116023,11 @@ function createWalkModeApi(plugin) {
           if (!tier || !label) {
             return Object.freeze({ ok: false, reason: "invalid-value" });
           }
-          attention = Object.freeze({ tier, label });
+          attention = Object.freeze(
+            Number.isSafeInteger(value.count) && value.count > 0
+              ? { tier, label, count: value.count }
+              : { tier, label },
+          );
         }
         if (!plugin) {
           return Object.freeze({ ok: false, reason: "unavailable" });
@@ -116557,25 +116564,25 @@ class BobNavigationHotkeysPlugin extends Plugin {
 
     this.addCommand({
       id: "repeat-next-bracket-walk",
-      name: "Repeat last bracket walk forward (]s, ]t, ]w, ]n, or ]b)",
+      name: "Repeat last bracket walk forward (]s, ]t, ]w, ]a, ]n, or ]b)",
       callback: () => this.repeatBracketWalk(1),
     });
 
     this.addCommand({
       id: "repeat-prev-bracket-walk",
-      name: "Repeat last bracket walk backward ([s, [t, [w, [n, or [b)",
+      name: "Repeat last bracket walk backward ([s, [t, [w, [a, [n, or [b)",
       callback: () => this.repeatBracketWalk(-1),
     });
 
     this.addCommand({
       id: "repeat-next-uppercase-bracket-walk",
-      name: "Repeat last bracket walk forward, uppercase (]S, ]T, ]W, ]N, or ]B)",
+      name: "Repeat last bracket walk forward, uppercase (]S, ]T, ]W, ]A, ]N, or ]B)",
       callback: () => this.repeatBracketWalk(1, { uppercase: true }),
     });
 
     this.addCommand({
       id: "repeat-prev-uppercase-bracket-walk",
-      name: "Repeat last bracket walk backward, uppercase ([S, [T, [W, [N, or [B)",
+      name: "Repeat last bracket walk backward, uppercase ([S, [T, [W, [A, [N, or [B)",
       callback: () => this.repeatBracketWalk(-1, { uppercase: true }),
     });
 
@@ -116756,6 +116763,8 @@ class BobNavigationHotkeysPlugin extends Plugin {
         return this.jumpToTodayTask(-1, { groupJump: true });
       },
     });
+
+    this.registerAgentWalk();
 
     this.addCommand({
       id: "jump-to-next-bank-row",
@@ -117286,6 +117295,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
     }
     this.todayWalkAnchor = null;
     this.todayWalkChain = Promise.resolve();
+    this.teardownAgentWalk();
     try {
       if (typeof this.teardownWindowPrefix === "function") this.teardownWindowPrefix();
     } catch (_error) {
@@ -128593,6 +128603,654 @@ class BobNavigationHotkeysTodayWalkMixin {
     return chained;
   }
 }
+// ---- src/544d-agent-walk-model.js ----
+// Agent-walk pure model: which task `]a` / `[a` and `]A` / `[A` land on.
+// Navigation-only: reads the `api.agentWalk` queue, never writes. The queue
+// is already in walk order: needs you, failed, review, newest first.
+const AGENT_WALK_REQUIRED_API_VERSION = 1;
+// The queue's groups in walk order. Each shape is the one its agent chip
+// draws, so a group reads without its hue.
+const AGENT_WALK_GROUPS = Object.freeze([
+  Object.freeze({ key: "needs_you", label: "NEEDS YOU", shape: "?" }),
+  Object.freeze({ key: "failed", label: "FAILED", shape: "✕" }),
+  Object.freeze({ key: "review", label: "REVIEW", shape: "✓" }),
+]);
+
+function getAgentWalkApi(app) {
+  try {
+    const api = app.plugins.plugins["bob-ledger-tools"].api.agentWalk;
+    return Number.isInteger(api.version) &&
+      api.version >= AGENT_WALK_REQUIRED_API_VERSION &&
+      typeof api.queue === "function"
+      ? api
+      : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// The live queue, or null when Bob Ledger Tools offers none.
+function readAgentWalkQueue(app) {
+  try {
+    const api = getAgentWalkApi(app);
+    const queue = api ? api.queue() : null;
+    if (!queue || typeof queue !== "object") return null;
+    return queue.available === false || Array.isArray(queue.entries) ? queue : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function agentWalkBareText(line) {
+  return String(line || "").replace(BULLET_PROPERTY_TRAILING_BLOCK_ID_RE, "").trimEnd();
+}
+
+// Names every queued task twice: `id` is its note plus a block ID no other
+// queued task there has (else ""), and `text` its note plus its line without
+// that ID. Equal lines in one note also carry their ordinal and how many
+// there were, so once a copy comes or goes the name matches nothing. A line
+// number is never part of a name: an answered task's line can hold another.
+function agentWalkNames(entries) {
+  const count = (map, key) => map.set(key, (map.get(key) || 0) + 1).get(key);
+  const ids = new Map();
+  const texts = new Map();
+  const keys = entries.map((entry) => {
+    const id = entry.blockId ? `${entry.path}\0^${entry.blockId}` : "";
+    const text = `${entry.path}\0${agentWalkBareText(entry.originalMarkdown)}`;
+    if (id) count(ids, id);
+    count(texts, text);
+    return { id, text };
+  });
+  const seen = new Map();
+  return keys.map(({ id, text }) => Object.freeze({
+    id: id && ids.get(id) === 1 ? id : "",
+    text: `${text}\0${count(seen, text)}/${texts.get(text)}`,
+  }));
+}
+
+function agentWalkFindName(names, name) {
+  if (!name) return -1;
+  return names.findIndex((item) => (name.id ? item.id === name.id : item.text === name.text));
+}
+
+// The queued task under the cursor, or -1. Equal lines are told apart by
+// line number, which is safe here only because the text already matched.
+function agentWalkCursorIndex(entries, names, cursor) {
+  if (!cursor || !cursor.path) return -1;
+  const blockId = navTaskSettleLineBlockId(cursor.text);
+  if (blockId) {
+    const at = agentWalkFindName(names, { id: `${cursor.path}\0^${blockId}` });
+    if (at >= 0) return at;
+  }
+  const text = agentWalkBareText(cursor.text);
+  const hits = [];
+  entries.forEach((entry, index) => {
+    if (
+      entry.path === cursor.path &&
+      (!blockId || !entry.blockId || entry.blockId === blockId) &&
+      agentWalkBareText(entry.originalMarkdown) === text
+    ) {
+      hits.push(index);
+    }
+  });
+  if (hits.length < 2) return hits.length ? hits[0] : -1;
+  const exact = hits.find((index) => entries[index].line === cursor.line);
+  return exact === undefined ? -1 : exact;
+}
+
+// Recorded after each successful landing: the landed task, its group, the
+// tasks around it in queue order, and where the cursor came to rest.
+function buildAgentWalkAnchor(entries, index, todayText, cursor) {
+  const names = agentWalkNames(entries);
+  return Object.freeze({
+    day: todayText,
+    name: names[index],
+    group: entries[index].group,
+    before: Object.freeze(names.slice(0, index)),
+    after: Object.freeze(names.slice(index + 1)),
+    cursor: cursor ? Object.freeze({ ...cursor }) : null,
+  });
+}
+
+// Whether the cursor is still where the landing left it. A shorter line that
+// slides under it pulls the caret back to that line's end.
+function agentWalkCursorStayed(landed, cursor) {
+  if (!landed || !cursor || landed.path !== cursor.path || landed.line !== cursor.line) {
+    return false;
+  }
+  return cursor.ch === landed.ch ||
+    (cursor.ch < landed.ch && cursor.ch >= String(cursor.text || "").length - 1);
+}
+
+// Where a jump starts: `{ kind, index, wrapped }`.
+// - `cursor`: the queued task under the cursor;
+// - `landing`: the last task landed on today, still queued;
+// - `gap`: that task left the queue, so `index` is its first surviving
+//   neighbor in the jump's direction, and entering it is step one;
+// - `cold`: none of these.
+// `gap` beats `cursor` while the cursor has not moved since the landing:
+// whatever slid under it is not a task Bryan chose.
+function resolveAgentWalkOrigin(entries, options) {
+  const names = agentWalkNames(entries);
+  const anchor = reviewAnchorIsCurrentDay(options.anchor, options.todayText) ? options.anchor : null;
+  const landed = anchor ? agentWalkFindName(names, anchor.name) : -1;
+  const gone = Boolean(anchor) && landed < 0;
+  if (!gone || !agentWalkCursorStayed(anchor.cursor, options.cursor)) {
+    const index = agentWalkCursorIndex(entries, names, options.cursor);
+    if (index >= 0) return { kind: "cursor", index, wrapped: false };
+  }
+  if (landed >= 0) return { kind: "landing", index: landed, wrapped: false };
+  if (gone) {
+    const forward = options.direction > 0;
+    const ahead = forward ? anchor.after : [...anchor.before].reverse();
+    const behind = forward ? anchor.before : [...anchor.after].reverse();
+    for (const [side, wrapped] of [[ahead, false], [behind, true]]) {
+      for (const name of side) {
+        const index = agentWalkFindName(names, name);
+        if (index >= 0) return { kind: "gap", index, wrapped };
+      }
+    }
+  }
+  return { kind: "cold", index: -1, wrapped: false };
+}
+
+function agentWalkGroupOrder(key) {
+  const index = AGENT_WALK_GROUPS.findIndex((group) => group.key === key);
+  return index < 0 ? AGENT_WALK_GROUPS.length : index;
+}
+
+// Plans one jump over a queue. `options` is `{ direction, repeat, groupJump,
+// cursor, anchor, todayText }`. A step jump moves `repeat` tasks; a group
+// jump moves `repeat` occupied groups and lands on the first task there.
+// Both wrap. An origin the jump has yet to enter (`gap`, `cold`, or a group
+// that emptied) spends step one entering it. Returns `{ kind: "empty" }` or
+// `{ kind: "jump", entry, index, origin, wrapped, alreadyThere }`.
+function planAgentWalkJump(queue, options = {}) {
+  const entries = queue && Array.isArray(queue.entries) ? queue.entries : [];
+  if (!entries.length) return Object.freeze({ kind: "empty" });
+  const direction = options.direction < 0 ? -1 : 1;
+  const repeat = normalizeVimRepeat(options.repeat);
+  const origin = resolveAgentWalkOrigin(entries, { ...options, direction });
+
+  // The stops, the stop the jump starts from, and whether it already stands
+  // there (else it starts just outside and step one enters it).
+  let stops = entries.map((_entry, index) => index);
+  let start = origin.index;
+  let entered = origin.kind === "cursor" || origin.kind === "landing";
+  let wrapped = origin.wrapped;
+  if (options.groupJump === true) {
+    stops = stops.filter((index) => index === 0 || entries[index - 1].group !== entries[index].group);
+    if (origin.kind !== "cold") {
+      const group = origin.kind === "gap" ? options.anchor.group : entries[origin.index].group;
+      const order = agentWalkGroupOrder(group);
+      start = stops.findIndex((index) => entries[index].group === group);
+      entered = start >= 0;
+      wrapped = false;
+      if (!entered) {
+        const next = stops.findIndex((index) => agentWalkGroupOrder(entries[index].group) > order);
+        start = (next < 0 ? stops.length : next) - (direction > 0 ? 0 : 1);
+      }
+    }
+  }
+  if (origin.kind === "cold") start = direction > 0 ? 0 : stops.length - 1;
+  const raw = start + direction * (entered ? repeat : repeat - 1);
+  const index = stops[((raw % stops.length) + stops.length) % stops.length];
+  return Object.freeze({
+    kind: "jump",
+    entry: entries[index],
+    index,
+    origin: origin.kind,
+    wrapped: wrapped || raw < 0 || raw >= stops.length,
+    alreadyThere: origin.kind === "cursor" && index === origin.index,
+  });
+}
+
+function agentWalkFolderOfLink(linkPath) {
+  return String(linkPath || "").split("/").slice(0, -2).join("/");
+}
+
+// The column where "Open agent card" opens `entry`'s agent on this line: 0
+// for the line's first agent link, else just inside the link. The queue's
+// own column holds only for the text it was read from, so any other text is
+// searched for the link again. -1 when the link is gone.
+function agentWalkLinkColumn(line, entry) {
+  if (line === entry.originalMarkdown) {
+    return Number.isInteger(entry.linkCh) && entry.linkCh >= 0 ? entry.linkCh : 0;
+  }
+  const folder = agentWalkFolderOfLink(entry.linkPath);
+  const masked = agentLinkStripMaskCode(line);
+  let first = true;
+  let column = -1;
+  for (let open = masked.indexOf("[["); open >= 0; open = masked.indexOf("[[", open + 2)) {
+    const close = masked.indexOf("]]", open + 2);
+    if (close < 0) break;
+    const target = agentLinkStripTarget(line.slice(open + 2, close)).replace(/\.md$/, "");
+    if (line[open - 1] === "!" || agentWalkFolderOfLink(target) !== folder) continue;
+    if (target === entry.linkPath) column = first ? 0 : open + 2;
+    first = false;
+  }
+  return column;
+}
+
+// Finds a queued task in the note's current text without writing:
+// `{ ok: true, line, ch }`, or stale once the task closed, moved away, or
+// lost the link it was queued for.
+function agentWalkResolveEntry(content, entry) {
+  const stale = Object.freeze({ ok: false, reason: "stale" });
+  try {
+    const base = resolveReviewQueueLine(content, entry);
+    if (!base || base.ok !== true) return stale;
+    const line = splitMarkdownContent(String(content || "")).lines[base.line];
+    const ch = isObsidianTaskLine(line) ? agentWalkLinkColumn(line, entry) : -1;
+    return ch < 0 ? stale : Object.freeze({ ok: true, line: base.line, ch });
+  } catch (error) {
+    return stale;
+  }
+}
+// ---- src/544e-agent-walk-notice.js ----
+// Agent-walk toasts: one landing card, `Agents clear`, and a reason whenever
+// the queue cannot be walked. Agent names, reasons, and summaries are the
+// agent's own words, so they are only ever set as text.
+const AGENT_WALK_API_REQUIRED_NOTICE = "Bob Ledger Tools agent walk api required";
+const AGENT_WALK_STALE_NOTICE = "Agents changed — try again";
+const AGENT_WALK_JUMP_FAILURE_NOTICE = "Could not jump to task";
+const AGENT_WALK_CARD_COMMAND_ID = "bob-ledger-tools:open-agent-card";
+const AGENT_WALK_NOTICE_TEXT_MAX = 160;
+
+function agentWalkNoticeTrim(text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  return value.length <= AGENT_WALK_NOTICE_TEXT_MAX
+    ? value
+    : `${value.slice(0, AGENT_WALK_NOTICE_TEXT_MAX - 1).trimEnd()}…`;
+}
+
+function agentWalkMessageModel(text) {
+  return Object.freeze({ kind: "message", text });
+}
+
+// Why this queue has nothing to land on, or null when it has. Only a queue
+// that read every linked note may say `Agents clear`.
+function agentWalkQueueNoticeModel(queue) {
+  if (!queue) return agentWalkMessageModel(AGENT_WALK_API_REQUIRED_NOTICE);
+  if (queue.available === false) {
+    const why = queue.reason === "tasks"
+      ? "Tasks is still indexing"
+      : queue.reason === "config"
+        ? agentWalkNoticeTrim(queue.message) || "check bob/config.yml"
+        : "try again";
+    return agentWalkMessageModel(`Agent walk unavailable — ${why}`);
+  }
+  if (queue.entries.length) return null;
+  const indexing = Number.isInteger(queue.indexing) ? queue.indexing : 0;
+  if (indexing > 0) {
+    const notes = indexing === 1 ? "1 agent note is" : `${indexing} agent notes are`;
+    return agentWalkMessageModel(`Agent walk not ready — ${notes} still indexing`);
+  }
+  return Object.freeze({ kind: "clear", text: "🤖 Agents clear" });
+}
+
+function agentWalkAge(since, now) {
+  const minutes = Math.floor((now - Date.parse(since)) / 60000);
+  if (!Number.isFinite(minutes)) return "";
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+}
+
+// One landing. `context` is `{ wrapped, now, cardKey, chipClickable }`: the
+// key bound to "Open agent card", and whether the landed line shows a chip
+// that opens it.
+function buildAgentWalkNoticeModel(entry, context = {}) {
+  const group = AGENT_WALK_GROUPS.find((item) => item.key === entry.group);
+  const model = {
+    kind: "landing",
+    group: entry.group,
+    level: group ? `${group.shape} ${group.label}` : String(entry.groupLabel || "AGENT"),
+    groupPosition: `${entry.groupRank}/${entry.groupTotal}`,
+    position: `${entry.rank} of ${entry.total}`,
+    title: cleanTaskDisplayText(
+      stripAgentLinks(entry.originalMarkdown, agentWalkFolderOfLink(entry.linkPath)),
+    ),
+    who: [
+      agentWalkNoticeTrim(entry.agent || entry.stem),
+      agentWalkNoticeTrim(entry.machine),
+      agentWalkAge(entry.stateSince, Number.isFinite(context.now) ? context.now : Date.now()),
+      entry.state === "review_thin" ? "no evidence" : "",
+    ].filter(Boolean).join(" · "),
+    said: agentWalkNoticeTrim(entry.reason || entry.summary),
+    // With a single stop every jump wraps, which says nothing.
+    wrapped: context.wrapped === true && entry.total > 1,
+    cardKey: String(context.cardKey || ""),
+    cardHint: `Open agent card${context.chipClickable === true ? " · or click its chip" : ""}`,
+  };
+  model.text = [
+    `${model.level} ${model.groupPosition} · ${model.position}${model.wrapped ? " · wrapped" : ""}`,
+    model.title,
+    model.said ? `${model.who} — ${model.said}` : model.who,
+    model.cardKey ? `${model.cardKey} ${model.cardHint}` : model.cardHint,
+  ].join("\n");
+  return Object.freeze(model);
+}
+
+function renderAgentWalkNoticeFragment(model, root) {
+  const clear = model.kind === "clear";
+  const card = root.createDiv({
+    cls: "bob-nh-notice bob-nh-agent-walk",
+    attr: { "aria-label": model.text, "data-agent-group": clear ? "clear" : model.group },
+  });
+  const header = card.createDiv({ cls: "bob-nh-notice-header" });
+  if (clear) {
+    applyIcon(header.createSpan({ cls: "bob-nh-notice-icon" }), "check-circle-2");
+    header.createSpan({ cls: "bob-nh-notice-level", text: "Agents clear" });
+    card.createDiv({ cls: "bob-nh-agent-walk-detail", text: "No open task has an agent waiting on you" });
+    return card;
+  }
+  header.createSpan({ cls: "bob-nh-notice-level", text: model.level });
+  header.createSpan({ cls: "bob-nh-notice-count", text: model.groupPosition });
+  if (model.wrapped) header.createSpan({ cls: "bob-nh-notice-chip is-info", text: "↻ wrapped" });
+  header.createSpan({ cls: "bob-nh-notice-receipt", text: model.position });
+  card.createDiv({ cls: "bob-nh-agent-walk-title", text: model.title });
+  const detail = card.createDiv({ cls: "bob-nh-agent-walk-detail" });
+  detail.createSpan({ cls: "bob-nh-agent-walk-who", text: model.who });
+  if (model.said) detail.createSpan({ text: ` — ${model.said}` });
+  const hint = card.createDiv({ cls: "bob-nh-agent-walk-hint" });
+  if (model.cardKey) hint.createSpan({ cls: "bob-nh-agent-walk-key", text: model.cardKey });
+  hint.createSpan({ text: model.cardKey ? ` ${model.cardHint}` : model.cardHint });
+  return card;
+}
+
+function hideAgentWalkNotice(plugin) {
+  const previous = plugin.agentWalkNotice;
+  plugin.agentWalkNotice = null;
+  try {
+    if (previous && typeof previous.hide === "function") previous.hide();
+  } catch (error) {
+    // A toast that is already gone needs no hiding.
+  }
+}
+
+// Shows one agent-walk toast in place of the last one, so rapid presses
+// never stack. Falls back to plain text without a DOM.
+function showAgentWalkNotice(plugin, model) {
+  hideAgentWalkNotice(plugin);
+  let content = model.text;
+  try {
+    if (model.kind !== "message" && typeof document !== "undefined") {
+      const fragment = document.createDocumentFragment();
+      if (typeof fragment.createDiv === "function") {
+        renderAgentWalkNoticeFragment(model, fragment);
+        content = fragment;
+      }
+    }
+  } catch (error) {
+    content = model.text;
+  }
+  plugin.agentWalkNotice = new Notice(content);
+}
+// ---- src/544f-plugin-agent-walk.js ----
+// Agent-walk runtime: `]a` / `[a` step through the open tasks whose agent
+// needs Bryan, and `]A` / `[A` jump to the first one in the next / previous
+// group. Navigation-only: it never writes, answers an agent, or advances by
+// itself, and it never touches another walk's state.
+class BobNavigationHotkeysAgentWalkMixin {
+  registerAgentWalk() {
+    this.agentWalkAnchor = null;
+    this.agentWalkChain = Promise.resolve();
+    this.agentWalkNotice = null;
+    // No default hotkeys: `544g` maps the Vim keys to the same handler.
+    this.addCommand({
+      id: "jump-to-next-agent-task",
+      name: "Agent walk: Jump to next task whose agent needs you",
+      callback: () => this.walkAgents(1),
+    });
+    this.addCommand({
+      id: "jump-to-prev-agent-task",
+      name: "Agent walk: Jump to previous task whose agent needs you",
+      callback: () => this.walkAgents(-1),
+    });
+    this.addCommand({
+      id: "jump-to-next-agent-group",
+      name: "Agent walk: Jump to first task of next group",
+      callback: () => this.walkAgents(1, { groupJump: true }),
+    });
+    this.addCommand({
+      id: "jump-to-prev-agent-group",
+      name: "Agent walk: Jump to first task of previous group",
+      callback: () => this.walkAgents(-1, { groupJump: true }),
+    });
+    this.registerAgentWalkKeys();
+  }
+
+  teardownAgentWalk() {
+    this.releaseAgentWalkKeys();
+    hideAgentWalkNotice(this);
+    this.agentWalkAnchor = null;
+    this.agentWalkChain = Promise.resolve();
+  }
+
+  // Every command and Vim key enters here. A review answer that is still
+  // settling owns the cursor, so nothing is selected or moved meanwhile.
+  walkAgents(...args) {
+    if (this.reviewWalkBusy()) return false;
+    this.rememberBracketRepeatType("a");
+    return this.jumpToAgentTask(...args);
+  }
+
+  // The count typed before a command or a repeat. A Vim action passes its
+  // own, because Vim has already taken it from the pending input.
+  consumePendingAgentWalkRepeat(options) {
+    if (options && options.repeat !== undefined && options.repeat !== null) {
+      return normalizeVimRepeat(options.repeat);
+    }
+    try {
+      const view = this.getActiveMarkdownView();
+      const editor = view && view.editor;
+      if (!editor || !this.isVimNormalModeEditor(editor, view)) return 1;
+      const cm = this.resolveVimCodeMirror(editor, view);
+      const pending = getPendingVimRepeat(cm);
+      if (!pending.explicit) return 1;
+      resetPendingVimInputState(cm, "counted-agent-walk");
+      return normalizeVimRepeat(pending.repeat);
+    } catch (error) {
+      return 1;
+    }
+  }
+
+  // The cursor as the planner compares it: note, 1-based line, column, text.
+  agentWalkCursor() {
+    const at = this.getReviewJumpCursor();
+    const origin = this.getReviewWalkOriginCursor();
+    return at && origin && origin.path === at.path ? { ...at, ch: origin.ch } : at;
+  }
+
+  async landOnAgentWalkPlan(plan, jumpOrigin) {
+    const landed = await this.landOnWalkEntry(plan.entry, {
+      // Landing where the cursor already is would add an empty `<C-o>` step.
+      jumpOrigin: plan.alreadyThere ? null : jumpOrigin,
+      resolveLine: (content) => agentWalkResolveEntry(content, plan.entry),
+    });
+    if (!landed || landed.ok !== true) return { ok: false, stale: Boolean(landed && landed.stale) };
+    let settled = false;
+    try {
+      settled = await landed.settled;
+    } catch (error) {
+      settled = false;
+    }
+    return { ok: settled === true, stale: false };
+  }
+
+  // Whether the landed line shows this agent's chip and a click opens it.
+  // Only dispatch chips are armed; a manual bind's chip is a plain label.
+  agentWalkChipClickable(entry) {
+    try {
+      if (entry.origin !== "dispatch" || !entry.agent) return false;
+      const editor = this.getActiveMarkdownView().editor;
+      const at = editor.cm.domAtPos(editor.posToOffset(editor.getCursor())).node;
+      const line = (at.nodeType === 1 ? at : at.parentElement).closest(".cm-line");
+      return Array.from(line.querySelectorAll('.bob-agent-chip[data-bob-agent-card="true"]')).some(
+        (chip) => chip.getClientRects().length > 0 &&
+          String(chip.getAttribute("aria-label") || "").startsWith(`${entry.agent} · `),
+      );
+    } catch (error) {
+      return false;
+    }
+  }
+
+  async jumpToAgentTask(direction, options = {}) {
+    if (this.reviewWalkBusy()) return false;
+    const groupJump = Boolean(options && options.groupJump === true);
+    const repeat = this.consumePendingAgentWalkRepeat(options);
+    const run = async () => {
+      const jumpOrigin = this.getReviewWalkOriginCursor();
+      const request = {
+        direction,
+        groupJump,
+        repeat,
+        cursor: this.agentWalkCursor(),
+        anchor: this.agentWalkAnchor,
+        todayText: this.laneReleaseDateText({}),
+      };
+      let queue = null;
+      let plan = null;
+      let landed = null;
+      // A queue read just before an edit can name a line that moved on, so
+      // one stale landing re-reads the queue and plans again.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        queue = readAgentWalkQueue(this.app);
+        const nothing = agentWalkQueueNoticeModel(queue);
+        if (nothing) {
+          if (nothing.kind === "clear") this.agentWalkAnchor = null;
+          showAgentWalkNotice(this, nothing);
+          return false;
+        }
+        plan = planAgentWalkJump(queue, request);
+        landed = await this.landOnAgentWalkPlan(plan, jumpOrigin);
+        if (landed.ok || !landed.stale) break;
+      }
+      if (!landed.ok) {
+        showAgentWalkNotice(this, agentWalkMessageModel(
+          landed.stale ? AGENT_WALK_STALE_NOTICE : AGENT_WALK_JUMP_FAILURE_NOTICE,
+        ));
+        return false;
+      }
+      const cursor = this.agentWalkCursor();
+      this.agentWalkAnchor = buildAgentWalkAnchor(
+        queue.entries,
+        plan.index,
+        request.todayText,
+        cursor && cursor.path === plan.entry.path ? cursor : null,
+      );
+      showAgentWalkNotice(this, buildAgentWalkNoticeModel(plan.entry, {
+        wrapped: plan.wrapped,
+        cardKey: formatHighlightsHotkey(getCommandHotkey(this.app, AGENT_WALK_CARD_COMMAND_ID)),
+        chipClickable: this.agentWalkChipClickable(plan.entry),
+      }));
+      return true;
+    };
+    const chained = (this.agentWalkChain || Promise.resolve()).then(run, run);
+    this.agentWalkChain = chained.then(() => undefined, () => undefined);
+    return chained;
+  }
+}
+// ---- src/544g-plugin-agent-walk-keys.js ----
+// Agent-walk Vim keys. The other walks' keys are lines in the vault's Vimrc;
+// these four are registered here, so there is nothing to paste. Vimrc support
+// can swap the Vim adapter or clear its maps at any time, so the keys are
+// checked again whenever an editor becomes active and as each bracket key
+// goes down, before Vim reads it.
+const AGENT_WALK_VIM_KEYS = Object.freeze([
+  Object.freeze({ keys: "]a", action: "bobNavigationNextAgentTask", direction: 1, groupJump: false }),
+  Object.freeze({ keys: "[a", action: "bobNavigationPrevAgentTask", direction: -1, groupJump: false }),
+  Object.freeze({ keys: "]A", action: "bobNavigationNextAgentGroup", direction: 1, groupJump: true }),
+  Object.freeze({ keys: "[A", action: "bobNavigationPrevAgentGroup", direction: -1, groupJump: true }),
+]);
+
+// Whether `keys` reach a mapping of their own: true, false when only Vim's
+// stock `]<character>` motion or nothing answers, or null when this adapter
+// cannot say. The keys go to a detached editor state, and the command they
+// find is never run.
+function agentWalkVimKeysMapped(vim, keys) {
+  if (typeof vim.findKey !== "function") return null;
+  try {
+    const probe = { state: {} };
+    vim.findKey(probe, keys[0], "mapping");
+    const input = probe.state.vim.inputState;
+    vim.findKey(probe, keys[1], "mapping");
+    // An unmatched key resets the input state; the stock motion takes the
+    // second key as its character.
+    return probe.state.vim.inputState === input && input.selectedCharacter !== keys[1];
+  } catch (error) {
+    return null;
+  }
+}
+
+class BobNavigationHotkeysAgentWalkKeysMixin {
+  registerAgentWalkKeys() {
+    // Vim adapter -> Map of the keys this plugin mapped there to the context
+    // object that names them.
+    this.agentWalkVims = new Map();
+    const ensure = () => this.ensureAgentWalkKeys();
+    const workspace = this.app && this.app.workspace;
+    if (workspace && typeof workspace.onLayoutReady === "function") workspace.onLayoutReady(ensure);
+    if (workspace && typeof workspace.on === "function") {
+      this.registerEvent(workspace.on("active-leaf-change", ensure));
+    }
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onKeydown = (event) => {
+      if (event && (event.key === "]" || event.key === "[") && !event.ctrlKey && !event.metaKey) ensure();
+    };
+    window.addEventListener("keydown", onKeydown, true);
+    this.register(() => window.removeEventListener("keydown", onKeydown, true));
+  }
+
+  // Maps whichever of the four keys has no mapping on the live adapter. A key
+  // someone else mapped, before or after ours, is theirs.
+  ensureAgentWalkKeys() {
+    const vim = this.getVimAdapter();
+    if (!vim || typeof vim.defineAction !== "function" || typeof vim.mapCommand !== "function") return false;
+    try {
+      let owned = this.agentWalkVims.get(vim);
+      if (!owned) {
+        owned = new Map();
+        for (const { action, direction, groupJump } of AGENT_WALK_VIM_KEYS) {
+          vim.defineAction(action, wrapNavFunctionForSettleFlush(this, (_cm, actionArgs) => {
+            const repeat = resolveVimJumpCount(actionArgs);
+            return this.walkAgents(direction, groupJump ? { groupJump, repeat } : { repeat });
+          }));
+        }
+        this.agentWalkVims.set(vim, owned);
+      }
+      for (const { keys, action } of AGENT_WALK_VIM_KEYS) {
+        const mapped = agentWalkVimKeysMapped(vim, keys);
+        if (mapped === null ? owned.has(keys) : mapped) continue;
+        if (owned.has(keys)) vim.unmap(keys, owned.get(keys));
+        // Vim matches a context loosely but unmaps it by identity. A String
+        // object is therefore a normal-mode mapping only we can remove, even
+        // when a later mapping of the same keys sits in front of it.
+        const context = new String("normal");
+        vim.mapCommand(keys, "action", action, {}, { context });
+        owned.set(keys, context);
+      }
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  releaseAgentWalkKeys() {
+    for (const [vim, owned] of this.agentWalkVims || []) {
+      for (const [keys, context] of owned) {
+        try {
+          vim.unmap(keys, context);
+        } catch (error) {
+          // An adapter that cannot unmap keeps a key whose plugin is gone.
+        }
+      }
+    }
+    this.agentWalkVims = new Map();
+  }
+}
 // ---- src/540-plugin-decay-picker-and-cancel.js ----
 class BobNavigationHotkeysDecayCancelMixin {
 
@@ -130839,14 +131497,16 @@ class BobNavigationHotkeysReviewJournalMixin {
 // ---- src/546-plugin-bracket-repeat.js ----
 // `]]` / `[[` repeat the last bracket-walk family command used in this vault.
 // `]}` / `[{` repeat that family's uppercase jump (`]S` / `[S` review groups,
-// `]T` / `[T` today Pomodoros, `]W` / `[W` lanes, `]N` / `[N` link groups,
-// `]B` / `[B` bank days).
+// `]T` / `[T` today Pomodoros, `]W` / `[W` lanes, `]A` / `[A` agent groups,
+// `]N` / `[N` link groups, `]B` / `[B` bank days).
 const BRACKET_REPEAT_STORAGE_KEY = "bob-navigation-hotkeys-bracket-repeat";
 const BRACKET_REPEAT_EMPTY_NOTICE =
-  "Nothing to repeat yet — press ]s, ]t, ]w, ]n, or ]b first";
+  "Nothing to repeat yet — press ]s, ]t, ]w, ]a, ]n, or ]b first";
 
 function normalizeBracketRepeatType(value) {
-  return value === "s" || value === "t" || value === "w" || value === "n" || value === "b" ? value : null;
+  return value === "s" || value === "t" || value === "w" || value === "a" || value === "n" || value === "b"
+    ? value
+    : null;
 }
 
 const BRACKET_REPEAT_PLANS = Object.freeze({
@@ -130861,6 +131521,10 @@ const BRACKET_REPEAT_PLANS = Object.freeze({
   w: Object.freeze({
     forward: Object.freeze({ method: "jumpToLaneTask", args: Object.freeze([1]) }),
     backward: Object.freeze({ method: "jumpToLaneTask", args: Object.freeze([-1]) }),
+  }),
+  a: Object.freeze({
+    forward: Object.freeze({ method: "jumpToAgentTask", args: Object.freeze([1]) }),
+    backward: Object.freeze({ method: "jumpToAgentTask", args: Object.freeze([-1]) }),
   }),
   n: Object.freeze({
     forward: Object.freeze({ method: "openLabeledBodyLink", args: Object.freeze(["next", Object.freeze({ viaRepeat: true })]) }),
@@ -130901,6 +131565,16 @@ const BRACKET_REPEAT_UPPERCASE_PLANS = Object.freeze({
     backward: Object.freeze({
       method: "jumpToLaneTask",
       args: Object.freeze([-1, Object.freeze({ laneJump: true })]),
+    }),
+  }),
+  a: Object.freeze({
+    forward: Object.freeze({
+      method: "jumpToAgentTask",
+      args: Object.freeze([1, Object.freeze({ groupJump: true })]),
+    }),
+    backward: Object.freeze({
+      method: "jumpToAgentTask",
+      args: Object.freeze([-1, Object.freeze({ groupJump: true })]),
     }),
   }),
   n: Object.freeze({
@@ -131033,11 +131707,17 @@ function bracketModeAttentionMap(value) {
   return value;
 }
 
+// A mark's count as drawn: "" without one, 1-99 as is, then "99+".
+function bracketModeCountText(mark) {
+  const count = mark && Number.isSafeInteger(mark.count) && mark.count > 0 ? mark.count : 0;
+  return count > 99 ? "99+" : count ? String(count) : "";
+}
+
 function bracketModeViewKey(view) {
   const segments = view && Array.isArray(view.segments) ? view.segments : [];
   const attention = segments
-    .filter((segment) => segment && (segment.attention === true || segment.attentionInk === true))
-    .map((segment) => `${segment.type}:${segment.attentionInk === true ? "ink" : "dot"}:${segment.attentionTier || ""}:${segment.attentionLabel || ""}`)
+    .filter((segment) => segment && (segment.attention === true || segment.attentionInk === true || segment.countText))
+    .map((segment) => `${segment.type}:${segment.attentionInk === true ? "ink" : "dot"}:${segment.countText || ""}:${segment.attentionTier || ""}:${segment.attentionLabel || ""}`)
     .join("\u0001");
   return `${view && view.mode || "none"}\0${attention}`;
 }
@@ -131055,19 +131735,22 @@ function buildBracketModeView(type, attention = {}) {
   const family = BRACKET_MODE_FAMILIES.find((item) => item.type === normalized) || null;
   const emptyNotice = typeof BRACKET_REPEAT_EMPTY_NOTICE === "string"
     ? BRACKET_REPEAT_EMPTY_NOTICE
-    : "Nothing to repeat yet — press ]s, ]t, ]w, ]n, or ]b first";
+    : "Nothing to repeat yet — press ]s, ]t, ]w, ]a, ]n, or ]b first";
   const BRACKET_MODE_ATTENTION_DEFAULT_LABELS = Object.freeze({
     s: "Review rows are due",
     t: "Today is over its link limit",
     w: "Lanes are over limit",
+    a: "Agents need you",
     b: "Bank rows are waiting",
   });
   const segments = BRACKET_MODE_FAMILIES.map((item) => {
     const raw = attentionByType[item.type];
     const present = Boolean(raw && typeof raw === "object");
     const selected = item.type === normalized;
+    const countText = present ? bracketModeCountText(raw) : "";
+    // The label keeps the exact number that "99+" hides.
     const label = present
-      ? String(raw.label || BRACKET_MODE_ATTENTION_DEFAULT_LABELS[item.type] || "")
+      ? `${raw.label || BRACKET_MODE_ATTENTION_DEFAULT_LABELS[item.type] || ""}${countText === "99+" ? ` (${raw.count} in all)` : ""}`
       : "";
     return Object.freeze({
       type: item.type,
@@ -131075,31 +131758,39 @@ function buildBracketModeView(type, attention = {}) {
       name: item.name,
       active: item.type === normalized,
       ariaLabel: present ? `${item.segmentAria}. ${label}` : item.segmentAria,
-      attention: present && !selected,
+      attention: present && !selected && !countText,
       attentionInk: present && selected,
       attentionTier: present ? String(raw.tier || "") : "",
       attentionLabel: label,
+      countText,
     });
   });
   if (!family) {
     return Object.freeze({
       mode: "none",
       index: -1,
+      digits: 0,
+      digitsBefore: 0,
       ariaLabel: "Bracket repeat mode: not set",
       tooltip: `${emptyNotice}\n\n${BRACKET_MODE_NONE_HINT}`,
       segments: Object.freeze(segments),
     });
   }
+  const index = BRACKET_MODE_FAMILIES.indexOf(family);
   return Object.freeze({
     mode: normalized,
-    index: BRACKET_MODE_FAMILIES.indexOf(family),
+    index,
+    // How many count digits the selected letter shows, and how many the
+    // letters before it show, so the thumb can match its button.
+    digits: segments[index].countText.length,
+    digitsBefore: segments.slice(0, index).reduce((sum, item) => sum + item.countText.length, 0),
     ariaLabel: `Bracket repeat mode: ${family.name}`,
     tooltip: `${family.tooltip}\n${family.upperTooltip}\n\n${BRACKET_MODE_ACTIVE_HINT}`,
     segments: Object.freeze(segments),
   });
 }
 // ---- src/547-bracket-mode-indicator.js ----
-// Bracket mode footer: always-visible `[[ s t w n b ]]` status-bar indicator.
+// Bracket mode footer: always-visible `[[ s t w a n b ]]` status-bar indicator.
 // Desktop only. Pure view model plus an idempotent painter that reuses one
 // DOM tree. Never throws; never changes walk behavior.
 const BRACKET_MODE_FAMILIES = Object.freeze([
@@ -131131,6 +131822,15 @@ const BRACKET_MODE_FAMILIES = Object.freeze([
     segmentAria: "Lane walk (]w / [w)",
   }),
   Object.freeze({
+    type: "a",
+    letter: "a",
+    name: "agent walk",
+    keys: "]a / [a",
+    tooltip: "]] / [[ repeat the agent walk (]a / [a)",
+    upperTooltip: "]} / [{ jump to the first task of the next / previous agent group (]A / [A)",
+    segmentAria: "Agent walk (]a / [a)",
+  }),
+  Object.freeze({
     type: "n",
     letter: "n",
     name: "links",
@@ -131156,8 +131856,8 @@ const BRACKET_MODE_FLASH_MS = Object.freeze({
   empty: 650,
 });
 
-const BRACKET_MODE_ACTIVE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to switch";
-const BRACKET_MODE_NONE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 n links \u00b7 b bank \u2014 click a letter to choose";
+const BRACKET_MODE_ACTIVE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 a agents \u00b7 n links \u00b7 b bank \u2014 click a letter to switch";
+const BRACKET_MODE_NONE_HINT = "s review \u00b7 t today \u00b7 w lanes \u00b7 a agents \u00b7 n links \u00b7 b bank \u2014 click a letter to choose";
 
 function bracketModeFamilyFor(type) {
   for (const family of BRACKET_MODE_FAMILIES) {
@@ -131235,6 +131935,46 @@ function bracketModeToggleClass(node, name, on) {
   } catch (error) {
     // Cosmetic.
   }
+}
+
+// Sets CSS custom properties, or writes them as one style attribute where the
+// node has no style object.
+function bracketModeSetVars(node, vars) {
+  if (!node) {
+    return;
+  }
+  try {
+    for (const [name, value] of Object.entries(vars)) {
+      node.style.setProperty(name, String(value));
+    }
+  } catch (error) {
+    bracketModeSetAttr(
+      node,
+      "style",
+      Object.entries(vars).map(([name, value]) => `${name}: ${value}`).join("; "),
+    );
+  }
+}
+
+// Draws a segment's count beside its letter. The span is made on the first
+// count and stays, empty, once the count clears.
+function paintBracketModeCount(node, countText) {
+  let label = null;
+  try {
+    label = node._bobBracketModeCount || null;
+    if (!label && !countText) {
+      return;
+    }
+    if (!label) {
+      label = bracketModeCreateChild(node, "span", "bob-bracket-mode-count");
+      bracketModeSetAttr(label, "aria-hidden", "true");
+      node._bobBracketModeCount = label;
+    }
+  } catch (error) {
+    // Cosmetic.
+  }
+  bracketModeSetText(label, countText);
+  bracketModeSetVars(node, { "--bob-bm-digits": countText.length });
 }
 
 function bracketModeTooltipSetter() {
@@ -131535,20 +132275,13 @@ function paintBracketModeIndicator(el, parts, view, previousMode) {
   } catch (error) {
     // Cosmetic.
   }
-  try {
-    const value = String(safe.index);
-    if (el.style && typeof el.style.setProperty === "function") {
-      el.style.setProperty("--bob-bracket-index", value);
-    } else {
-      throw new Error("no setProperty");
-    }
-  } catch (error) {
-    try {
-      bracketModeSetAttr(el, "style", `--bob-bracket-index: ${safe.index}`);
-    } catch (ignored) {
-      // Cosmetic.
-    }
-  }
+  // The thumb is as wide as the selected letter with its digits, and sits
+  // after every letter and digit before it.
+  bracketModeSetVars(el, {
+    "--bob-bracket-index": safe.index,
+    "--bob-bracket-digits": safe.digits,
+    "--bob-bracket-digits-before": safe.digitsBefore,
+  });
   try {
     bracketModeSetAttr(el, "role", "group");
   } catch (error) {
@@ -131571,7 +132304,9 @@ function paintBracketModeIndicator(el, parts, view, previousMode) {
     bracketModeToggleClass(node, "is-active", active);
     bracketModeToggleClass(node, "has-attention", expected.attention === true);
     bracketModeToggleClass(node, "has-attention-ink", expected.attentionInk === true);
-    const showsAttention = expected.attention === true || expected.attentionInk === true;
+    paintBracketModeCount(node, expected.countText || "");
+    const showsAttention =
+      expected.attention === true || expected.attentionInk === true || Boolean(expected.countText);
     if (showsAttention) {
       bracketModeSetAttr(node, "data-attention-tier", expected.attentionTier || "");
     } else {
@@ -131877,7 +132612,7 @@ class BobNavigationHotkeysBracketModeIndicatorMixin {
         if (typeof normalizeBracketRepeatType === "function") {
           normalized = normalizeBracketRepeatType(type);
         } else {
-          normalized = type === "s" || type === "t" || type === "w" || type === "n" || type === "b" ? type : null;
+          normalized = bracketModeFamilyFor(type) ? type : null;
         }
       } catch (error) {
         normalized = null;
@@ -163502,24 +164237,27 @@ function firstHighlightsHotkey(value) {
   };
 }
 
-function getHighlightsCommandHotkey(app) {
+// The first hotkey bound to `commandId`, custom before default, or null.
+function getCommandHotkey(app, commandId) {
   try {
     const manager = app && app.hotkeyManager;
     if (!manager) return null;
     const custom =
-      (typeof manager.getHotkeys === "function" &&
-        manager.getHotkeys(HIGHLIGHTS_OPEN_COMMAND_ID)) ||
-      (manager.customKeys && manager.customKeys[HIGHLIGHTS_OPEN_COMMAND_ID]);
+      (typeof manager.getHotkeys === "function" && manager.getHotkeys(commandId)) ||
+      (manager.customKeys && manager.customKeys[commandId]);
     const customHotkey = firstHighlightsHotkey(custom);
     if (customHotkey) return customHotkey;
     const defaults =
-      (typeof manager.getDefaultHotkeys === "function" &&
-        manager.getDefaultHotkeys(HIGHLIGHTS_OPEN_COMMAND_ID)) ||
-      (manager.defaultKeys && manager.defaultKeys[HIGHLIGHTS_OPEN_COMMAND_ID]);
+      (typeof manager.getDefaultHotkeys === "function" && manager.getDefaultHotkeys(commandId)) ||
+      (manager.defaultKeys && manager.defaultKeys[commandId]);
     return firstHighlightsHotkey(defaults);
   } catch (_error) {
     return null;
   }
+}
+
+function getHighlightsCommandHotkey(app) {
+  return getCommandHotkey(app, HIGHLIGHTS_OPEN_COMMAND_ID);
 }
 
 function formatHighlightsHotkey(hotkey) {
@@ -172164,6 +172902,8 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysWalkLandingMixin,
   BobNavigationHotkeysLaneWalkMixin,
   BobNavigationHotkeysTodayWalkMixin,
+  BobNavigationHotkeysAgentWalkMixin,
+  BobNavigationHotkeysAgentWalkKeysMixin,
   BobNavigationHotkeysBankWalkMixin,
   BobNavigationHotkeysBracketRepeatMixin,
   BobNavigationHotkeysBracketModeIndicatorMixin,
@@ -180792,3 +181532,23 @@ Object.assign(module.exports.helpers, {
   evaluateSafeAppReloadPass,
   flushSafeAppReload,
 });
+// ---- src/764-agent-walk-exports.js ----
+// Agent-walk test helpers. Sibling fragment so `700-exports.js` stays
+// within the 1000-line ceiling.
+try {
+  Object.assign(module.exports.helpers, {
+    AGENT_WALK_API_REQUIRED_NOTICE,
+    AGENT_WALK_JUMP_FAILURE_NOTICE,
+    AGENT_WALK_STALE_NOTICE,
+    AGENT_WALK_VIM_KEYS,
+    agentWalkQueueNoticeModel,
+    agentWalkResolveEntry,
+    buildAgentWalkAnchor,
+    buildAgentWalkNoticeModel,
+    planAgentWalkJump,
+    renderAgentWalkNoticeFragment,
+    showAgentWalkNotice,
+  });
+} catch (error) {
+  // Test exports are best-effort.
+}

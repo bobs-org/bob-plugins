@@ -208,9 +208,13 @@ function renderIndicator(helpers, mode, attention = {}, flash = null) {
   return { html: root.toHtml(), view };
 }
 
+const MODES = [null, "s", "t", "w", "a", "n", "b"];
+const COUNTS = [0, 1, 12, 100, 0];
+const COUNT_TIERS = { 1: "needs_you", 12: "failed", 100: "review" };
+
 function buildCases(helpers) {
   const cases = [];
-  for (const mode of [null, "s", "t", "w", "n", "b"]) {
+  for (const mode of MODES) {
     const id = mode === null ? "none" : mode;
     const { html } = renderIndicator(helpers, mode);
     cases.push({ id, title: mode === null ? "unset (no thumb)" : `mode ${mode}`, html });
@@ -272,6 +276,14 @@ function buildCases(helpers) {
       b: allDots.b,
     }).html,
   });
+  for (const mode of MODES) {
+    for (const count of [1, 12, 100]) {
+      const id = `count-${mode || "none"}-${count}`;
+      const attention = { a: { tier: COUNT_TIERS[count], label: `Agents: ${count} waiting`, count } };
+      if (count === 12) Object.assign(attention, allDots);
+      cases.push({ id, title: `${mode ? `mode ${mode}` : "unset"} with ${count} agents`, html: renderIndicator(helpers, mode, attention).html });
+    }
+  }
   for (const flash of ["forward", "backward"]) {
     const { html } = renderIndicator(helpers, "s", flash);
     cases.push({ id: `flash-${flash}`, title: `flash ${flash} (reduced motion)`, html });
@@ -280,7 +292,9 @@ function buildCases(helpers) {
   return cases;
 }
 
-function makeHtml({ css, cases }) {
+// The page runs the production view and painter fragments themselves, so the
+// live check paints one real DOM tree through every change.
+function makeHtml({ css, cases, painter }) {
   const cards = cases
     .map(
       (item) =>
@@ -315,6 +329,8 @@ body { margin:0; padding:28px; background:var(--background-secondary); color:var
 .preview-case h2 { margin:0 0 9px; color:var(--text-muted); font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
 .preview-status-bar { display:flex; align-items:center; gap:10px; width:100%; min-width:0; background:var(--status-bar-background); color:var(--text-normal); border:1px solid var(--background-modifier-border); padding:5px 8px; overflow:hidden; }
 .preview-vim { flex:0 0 auto; }
+/* Obsidian's own button layout, which the selector's buttons inherit. */
+button { display:inline-flex; align-items:center; justify-content:center; white-space:nowrap; }
 .preview-review { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-muted); font-size:12px; }
 ${css}
 </style>
@@ -322,7 +338,46 @@ ${css}
 <body data-theme="light">
 <main class="preview-shell">${cards}</main>
 <script>
+${painter.replace(/<\/script/gi, "<\\/script")}
 window.bracketModePreview = {
+  // Paints every selection at each count into one selector, lets the motion
+  // finish, and reports where the thumb's edges land against its button.
+  async transitions() {
+    const bar = document.createElement("div");
+    bar.className = "preview-status-bar";
+    const el = document.createElement("div");
+    el.className = "bob-bracket-mode";
+    bar.appendChild(el);
+    document.body.prepend(bar);
+    const parts = ensureBracketModeDom(el);
+    const out = [];
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    let previous;
+    let moved = 0;
+    for (const mode of ${safeJson(MODES)}) {
+      for (const count of ${safeJson(COUNTS)}) {
+        const view = buildBracketModeView(mode, count ? { a: { tier: "failed", label: "Agents", count } } : {});
+        paintBracketModeIndicator(el, parts, view, previous);
+        previous = view.mode;
+        await frame();
+        const motion = parts.thumb.getAnimations();
+        moved += motion.filter((item) => item.transitionProperty !== "opacity").length;
+        await Promise.all(motion.map((item) => item.finished.catch(() => {})));
+        const box = (node) => { const { left, right, width } = node.getBoundingClientRect(); return { left, right, width }; };
+        const buttons = parts.segments.map(box);
+        const a = parts.segments[3];
+        const label = a.querySelector(".bob-bracket-mode-count");
+        const text = document.createRange();
+        text.selectNodeContents(a);
+        out.push({
+          mode, count, buttons, thumb: box(parts.thumb), active: view.index,
+          text: a.textContent, content: box(text), digits: label && label.textContent ? box(label) : null,
+        });
+      }
+    }
+    bar.remove();
+    return { moved, steps: out };
+  },
   measure() {
     const out = [];
     const readColor = (value) => {
@@ -371,11 +426,18 @@ window.bracketModePreview = {
       } catch (e) { baseline = 0; }
       const statusBackground = readColor(getComputedStyle(bar).backgroundColor);
       const thumbBackground = over(readColor(getComputedStyle(thumb).backgroundColor), statusBackground);
-      const inkContrast = Array.from(section.querySelectorAll(".has-attention-ink")).map((node) => ({
-        type: node.dataset.bracketType,
-        tier: node.getAttribute("data-attention-tier"),
-        contrast: contrast(readColor(getComputedStyle(node).color), thumbBackground),
-      }));
+      const inkContrast = Array.from(section.querySelectorAll(".has-attention-ink, .bob-bracket-mode-count:not(:empty)")).map((node) => {
+        const button = node.closest("button");
+        return {
+          type: button.dataset.bracketType + (node === button ? "" : " count"),
+          tier: button.getAttribute("data-attention-tier"),
+          color: getComputedStyle(node).color,
+          contrast: contrast(
+            readColor(getComputedStyle(node).color),
+            button.classList.contains("is-active") ? thumbBackground : statusBackground,
+          ),
+        };
+      });
       out.push({ id: section.dataset.case, overflow, baseline, centered, inkContrast });
     }
     return out;
@@ -385,6 +447,36 @@ window.bracketModePreviewReady = true;
 </script>
 </body>
 </html>`;
+}
+
+function transitionFailures({ moved, steps }, motion) {
+  const failures = [];
+  const near = (a, b) => Math.abs(a - b) <= 0.5;
+  if (motion !== moved > 0) failures.push(`thumb animations: ${moved}, expected ${motion ? "some" : "none"}`);
+  const calm = steps[0].buttons;
+  for (const step of steps) {
+    const where = `${step.mode || "unset"} at ${step.count}`;
+    const text = step.count > 99 ? "99+" : step.count ? String(step.count) : "";
+    if (step.text !== `a${text}`) failures.push(`${where}: a reads ${step.text}`);
+    if (step.active >= 0) {
+      const button = step.buttons[step.active];
+      if (!near(step.thumb.left, button.left) || !near(step.thumb.right, button.right)) {
+        failures.push(`${where}: thumb ${step.thumb.left}–${step.thumb.right} is off its button ${button.left}–${button.right}`);
+      }
+    }
+    step.buttons.forEach((button, index) => {
+      if (index !== 3 && !near(button.width, calm[index].width)) failures.push(`${where}: button ${index} changed width`);
+      if (index && !near(button.left, step.buttons[index - 1].right)) failures.push(`${where}: gap before button ${index}`);
+    });
+    if (text ? step.buttons[3].width <= calm[3].width : !near(step.buttons[3].width, calm[3].width)) {
+      failures.push(`${where}: a is ${step.buttons[3].width}px wide, calm is ${calm[3].width}px`);
+    }
+    if (Boolean(step.digits) !== Boolean(text)) failures.push(`${where}: digits drawn: ${Boolean(step.digits)}`);
+    if (step.content.left < step.buttons[3].left - 0.5 || step.content.right > step.buttons[3].right + 0.5) {
+      failures.push(`${where}: text ${step.content.left}–${step.content.right} leaves its button`);
+    }
+  }
+  return failures;
 }
 
 class CdpClient {
@@ -460,7 +552,9 @@ async function main() {
   const cases = buildCases(helpers);
   const css = fs.readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
   const htmlFile = path.join(args.out, "index.html");
-  fs.writeFileSync(htmlFile, makeHtml({ css, cases }));
+  const painter = ["547a-bracket-mode-view.js", "547-bracket-mode-indicator.js"]
+    .map((name) => fs.readFileSync(path.join(pluginRoot, "src", name), "utf8")).join("\n");
+  fs.writeFileSync(htmlFile, makeHtml({ css, cases, painter }));
   const chromium = findChromium();
   const profile = fs.mkdtempSync(path.join("/tmp", "bob-bracket-preview-"));
   const child = spawn(chromium, [
@@ -485,14 +579,17 @@ async function main() {
       if (await client.evaluate("Boolean(window.bracketModePreviewReady)")) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    const failures = [];
+    await client.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+    failures.push(...transitionFailures(await client.evaluate("window.bracketModePreview.transitions()"), true).map((failure) => `transitions: ${failure}`));
     // Emulate reduced motion so flash static colors are visible in screenshots.
     try {
       await client.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     } catch (error) {
       // Older Chromium without feature emulation still shows static flash colors.
     }
+    failures.push(...transitionFailures(await client.evaluate("window.bracketModePreview.transitions()"), false).map((failure) => `reduced motion: ${failure}`));
     const screenshots = [];
-    const failures = [];
     for (const theme of ["light", "dark"]) {
       await client.evaluate(`document.body.dataset.theme = ${safeJson(theme)}`);
       await client.evaluate(`document.body.classList.toggle("theme-dark", ${safeJson(theme)} === "dark")`);
@@ -506,7 +603,8 @@ async function main() {
         }
       }
       const requiredInkCases = ["pre", "new", "projects", "pending", "next", "recurring", "tickler"].map((tier) => `ink-s-${tier}`)
-        .concat(["ink-t-over", "ink-t-all-attention", "ink-w-over", "ink-b-waiting", "ink-s-all-attention"]);
+        .concat(["ink-t-over", "ink-t-all-attention", "ink-w-over", "ink-b-waiting", "ink-s-all-attention"])
+        .concat(MODES.flatMap((mode) => [1, 12, 100].map((count) => `count-${mode || "none"}-${count}`)));
       for (const id of requiredInkCases) {
         const item = measurements.find((measurement) => measurement.id === id);
         if (!item || item.inkContrast.length === 0) failures.push(`${theme}/${id}: expected an ink contrast measurement`);
@@ -519,6 +617,19 @@ async function main() {
     try {
       await client.call("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
       await client.evaluate(`document.body.dataset.theme = "light"`);
+      // The selected letter and its count share one readable system color, and
+      // no Canvas plate comes between them and the thumb.
+      const plated = await client.evaluate(`(() => {
+        const probe = document.createElement("i");
+        probe.style.color = "HighlightText";
+        document.body.append(probe);
+        const wanted = getComputedStyle(probe).color;
+        probe.remove();
+        return Array.from(document.querySelectorAll(".bob-bracket-mode-seg.is-active, .is-active .bob-bracket-mode-count"))
+          .filter((node) => getComputedStyle(node).color !== wanted || getComputedStyle(node).forcedColorAdjust !== "none")
+          .map((node) => node.closest(".preview-case").dataset.case);
+      })()`);
+      if (plated.length) failures.push(`forced colors: unreadable selection in ${[...new Set(plated)].join(", ")}`);
       const output = path.join(args.out, "bracket-mode-forced-colors.png");
       await capture(client, output);
       screenshots.push(output);

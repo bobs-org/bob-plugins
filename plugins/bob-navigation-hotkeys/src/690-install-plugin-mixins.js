@@ -37,6 +37,8 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysWalkLandingMixin,
   BobNavigationHotkeysLaneWalkMixin,
   BobNavigationHotkeysTodayWalkMixin,
+  BobNavigationHotkeysAgentWalkMixin,
+  BobNavigationHotkeysAgentWalkKeysMixin,
   BobNavigationHotkeysBankWalkMixin,
   BobNavigationHotkeysBracketRepeatMixin,
   BobNavigationHotkeysBracketModeIndicatorMixin,

@@ -1,13 +1,15 @@
 // `]]` / `[[` repeat the last bracket-walk family command used in this vault.
 // `]}` / `[{` repeat that family's uppercase jump (`]S` / `[S` review groups,
-// `]T` / `[T` today Pomodoros, `]W` / `[W` lanes, `]N` / `[N` link groups,
-// `]B` / `[B` bank days).
+// `]T` / `[T` today Pomodoros, `]W` / `[W` lanes, `]A` / `[A` agent groups,
+// `]N` / `[N` link groups, `]B` / `[B` bank days).
 const BRACKET_REPEAT_STORAGE_KEY = "bob-navigation-hotkeys-bracket-repeat";
 const BRACKET_REPEAT_EMPTY_NOTICE =
-  "Nothing to repeat yet — press ]s, ]t, ]w, ]n, or ]b first";
+  "Nothing to repeat yet — press ]s, ]t, ]w, ]a, ]n, or ]b first";
 
 function normalizeBracketRepeatType(value) {
-  return value === "s" || value === "t" || value === "w" || value === "n" || value === "b" ? value : null;
+  return value === "s" || value === "t" || value === "w" || value === "a" || value === "n" || value === "b"
+    ? value
+    : null;
 }
 
 const BRACKET_REPEAT_PLANS = Object.freeze({
@@ -22,6 +24,10 @@ const BRACKET_REPEAT_PLANS = Object.freeze({
   w: Object.freeze({
     forward: Object.freeze({ method: "jumpToLaneTask", args: Object.freeze([1]) }),
     backward: Object.freeze({ method: "jumpToLaneTask", args: Object.freeze([-1]) }),
+  }),
+  a: Object.freeze({
+    forward: Object.freeze({ method: "jumpToAgentTask", args: Object.freeze([1]) }),
+    backward: Object.freeze({ method: "jumpToAgentTask", args: Object.freeze([-1]) }),
   }),
   n: Object.freeze({
     forward: Object.freeze({ method: "openLabeledBodyLink", args: Object.freeze(["next", Object.freeze({ viaRepeat: true })]) }),
@@ -62,6 +68,16 @@ const BRACKET_REPEAT_UPPERCASE_PLANS = Object.freeze({
     backward: Object.freeze({
       method: "jumpToLaneTask",
       args: Object.freeze([-1, Object.freeze({ laneJump: true })]),
+    }),
+  }),
+  a: Object.freeze({
+    forward: Object.freeze({
+      method: "jumpToAgentTask",
+      args: Object.freeze([1, Object.freeze({ groupJump: true })]),
+    }),
+    backward: Object.freeze({
+      method: "jumpToAgentTask",
+      args: Object.freeze([-1, Object.freeze({ groupJump: true })]),
     }),
   }),
   n: Object.freeze({

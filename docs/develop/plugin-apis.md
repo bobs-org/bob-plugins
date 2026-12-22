@@ -117,6 +117,7 @@ now Notice, with the destination-name segment omitted.
 | `dashboardCollections` | 1 | Snapshot or render PROJECTS and REFERENCES badges. |
 | `laneWalk` | 2 | Serve the Pending/Next/Ready-off-Today walk list behind `]w` / `[w` and `]W` / `[W`. |
 | `todayWalk` | 1 | Serve the read-only, memoized Today Walk queue (entries, occupied Pomodoro groups, `ledgerMap`, and counts) behind `]t` / `[t`, `]T` / `[T`, and the `t` walker footer. |
+| `agentWalk` | 1 | Serve the read-only, memoized queue of open tasks whose agent needs Bryan, behind `]a` / `[a`, `]A` / `[A`, the `a` count, and the `a` walker footer. |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -423,6 +424,19 @@ call memoizes on `tasks`, date, `todayCache`, snoozed stamp,
 `pomodoroThemesGeneration`, plan caps, and open editor buffers without triggering
 a freshness scan.
 
+`agentWalk.queue()` returns frozen `{ available: true, entries, counts, tier,
+label, indexing }` and never throws. `entries` holds one entry per task, in walk
+order: `needs_you`, `failed`, then `review`, newest `stateSince` first. Each has
+the lane walk's key, path, line, text, and block ID; its `group`, `groupLabel`,
+and ranks; and the winning link's `linkPath`, `linkCh`, `stem`, `agent`,
+`machine`, `state`, `reason`, `stateSince`, `summary`, and `origin`. `linkCh` is
+the UTF-16 column inside that link in `originalMarkdown`, or 0 for the line's
+first agent link. `counts` is `{ tasks, needs_you, failed, review }`, `tier` the
+most urgent occupied group, and `indexing` how many linked notes have no metadata
+yet: an empty queue is clear only when it is 0. Otherwise the call returns
+`{ available: false, reason }` with `"tasks"` (Tasks is not warm), `"config"`
+(Bob refuses the `agents:` config; `message` is Bob's wording), or `"error"`.
+
 The `freshness` namespace advertises
 `trackerReview`, `checklistTiers`, and
 `recurringTier`. Its methods include `config`,
@@ -726,11 +740,16 @@ selected-family attention as letter ink and other attention as a dot. v7
 `kind`, `lane`, `parent` (the provider's `step.parent`), and `stepNone`,
 each null when absent. v8 adds the `t` today-walk family: `current()` returns
 `"s" | "t" | "w" | "n" | "b" | null`, and `select("t")` switches to `t`. v9
-lets `setAttention` mark `t`. `setAttention(type, { tier, label } | null)` sets
-or clears one of `"s" | "t" | "w" | "b"` and leaves the others, the selected
-family, and the walk-mode doorbell alone; `"n"` returns
-`{ ok: false, reason: "invalid-type" }`, and so does `"t"` before v9.
-Ledger Tools sends `t` `{ tier: "over" }` only while the TODAY badge is red.
+lets `setAttention` mark `t`. v10 adds the `a` agent-walk family to `current()`,
+`select`, and `setAttention`, and an optional `count` on every mark.
+`setAttention(type, { tier, label, count? } | null)` sets or clears one of
+`"s" | "t" | "w" | "a" | "b"` and leaves the others, the selected family, and the
+walk-mode doorbell alone; `"n"` returns `{ ok: false, reason: "invalid-type" }`,
+and so do `"t"` before v9 and `"a"` before v10. A positive integer `count` draws
+beside the letter (`99+` past 99) in place of the dot; any other `count` is
+dropped and the mark kept.
+Ledger Tools sends `t` `{ tier: "over" }` only while the TODAY badge is red, and
+`a` the agent queue's `tier`, `label`, and `counts.tasks`.
 Feature-detect the required `walkMode.version` before using each family.
 
 ## Task Status Cycler

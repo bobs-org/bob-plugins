@@ -236,7 +236,7 @@ test("missing record targets remain ghosts", () => {
 test("missing and throwing providers preserve authored links and explain calendar unavailability", async () => {
   for (const api of [null, { version: 0, resolve() { throw Error("old"); } }, { version: 1, resolve() { throw Error("offline"); } }]) {
     const { nav, snapshot, opened } = harness("[[after|» After]]", api, "2026/20261121.md");
-    assert.equal(createWalkModeApi(nav).version, 9);
+    assert.equal(createWalkModeApi(nav).version, 10);
     assert.match(snapshot().groupNone.message, /need Bob Ledger Tools/);
     assert.equal(snapshot().nextGroup.target, "after");
     assert.equal(await nav.openGroupLink("next"), true);

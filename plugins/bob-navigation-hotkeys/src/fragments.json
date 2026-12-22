@@ -250,6 +250,10 @@
   "544a-today-walk-model.js",
   "544b-today-walk-notice.js",
   "544c-plugin-today-walk.js",
+  "544d-agent-walk-model.js",
+  "544e-agent-walk-notice.js",
+  "544f-plugin-agent-walk.js",
+  "544g-plugin-agent-walk-keys.js",
   "540-plugin-decay-picker-and-cancel.js",
   "540a-plugin-skip-stop.js",
   "548-decay-card-writers.js",
@@ -416,5 +420,6 @@
   "760-task-card-delegate-exports.js",
   "761-task-card-theme-expansion-exports.js",
   "762-today-walk-exports.js",
-  "763-safe-app-reload-exports.js"
+  "763-safe-app-reload-exports.js",
+  "764-agent-walk-exports.js"
 ]

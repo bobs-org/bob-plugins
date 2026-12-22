@@ -7,11 +7,16 @@
 // Config (shared bob `config.yml`, both inert by default):
 // - `agent_card.gateway_answers` (boolean, default false)
 // - `agent_card.gateway_url` (validated `https://` or loopback `http://`,
-//   trailing slash stripped, default "")
+//   trailing slash stripped, default ""): the default machine's gateway when
+//   its `agents.machines` row names none
+// - `agents.machines[].gateway_url` (same validation): each machine's gateway
+//
+// A gate lives on the machine that launched the run, so its answer goes to
+// that machine's gateway and never to another one.
 //
 // Credentials live ONLY in Obsidian device-local storage
-// (`app.loadLocalStorage` / `app.saveLocalStorage`) under
-// `bob-ledger-tools:sase-gateway-auth:v1` — never vault notes, Agent Notes,
+// (`app.loadLocalStorage` / `app.saveLocalStorage`), one per gateway URL under
+// `bob-ledger-tools:sase-gateway-auth:v2` — never vault notes, Agent Notes,
 // `.obsidian/*/data.json`, `~/.config/bob/config.yml`, the ledger, or audit
 // logs. `agentGatewayRedact` guarantees tokens and pairing codes never reach
 // errors, notices, tooltips, or DOM attributes.
@@ -19,7 +24,10 @@
 const AGENT_GATEWAY_CONFIG_SECTION = "agent_card";
 const AGENT_GATEWAY_ANSWERS_KEY = "gateway_answers";
 const AGENT_GATEWAY_URL_KEY = "gateway_url";
-const AGENT_GATEWAY_STORAGE_KEY = "bob-ledger-tools:sase-gateway-auth:v1";
+const AGENT_GATEWAY_STORAGE_KEY = "bob-ledger-tools:sase-gateway-auth:v2";
+// The single credential of earlier builds; folded into the store on read.
+const AGENT_GATEWAY_LEGACY_STORAGE_KEY = "bob-ledger-tools:sase-gateway-auth:v1";
+const AGENT_GATEWAY_STORE_VERSION = 2;
 const AGENT_GATEWAY_PAIR_SCHEMA_VERSION = 1;
 const AGENT_GATEWAY_SCHEMA_VERSION = 6;
 const AGENT_GATEWAY_GATE_KINDS = Object.freeze([
@@ -43,6 +51,7 @@ const AGENT_GATEWAY_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const AGENT_GATEWAY_VIEW_STATES = Object.freeze([
   "loading",
   "disconnected",
+  "unconfigured",
   "unpaired",
   "unauthorized",
   "already_answered",
@@ -86,8 +95,9 @@ function agentGatewayNormalizeUrl(value) {
   }
 }
 
-// Shared-config reader for the gateway switch and URL. Defaults off/empty so
-// the card stays identical to epic 4 when unconfigured. Never throws.
+// Shared-config reader for the gateway switch, the default gateway URL, and
+// the machines that carry their own. Defaults off/empty so the card stays
+// identical to epic 4 when unconfigured. Never throws.
 function agentCardGatewayConfig(options) {
   try {
     const opts = options && typeof options === "object" ? options : {};
@@ -114,7 +124,13 @@ function agentCardGatewayConfig(options) {
       : null;
     const answers = Boolean(section && section[AGENT_GATEWAY_ANSWERS_KEY] === true);
     const url = section ? agentGatewayNormalizeUrl(section[AGENT_GATEWAY_URL_KEY]) : "";
-    return Object.freeze({ answers, url });
+    const agents = parsed && parsed.agents && typeof parsed.agents === "object" ? parsed.agents : null;
+    return Object.freeze({
+      answers,
+      url,
+      machines: taskSaseMachinesNormalize(agents),
+      writer: agentMachineSlug(agents && agents.writer),
+    });
   } catch (_error) {
     return Object.freeze({ answers: false, url: "" });
   }
@@ -146,15 +162,181 @@ function agentGatewayValidateCredential(value) {
   }
 }
 
-// Load the device-local credential through an injected storage adapter
-// (`{ load(), save(), clear() }`). Returns the validated record or null.
-function agentGatewayLoadCredential(adapter) {
+// One key per gateway: scheme and host in lower case, no default port, no
+// trailing slash. "" when the URL is not an allowed gateway.
+function agentGatewayUrlKey(value) {
+  const url = agentGatewayNormalizeUrl(value);
+  if (!url) return "";
   try {
-    if (!adapter || typeof adapter.load !== "function") return null;
-    return agentGatewayValidateCredential(adapter.load(AGENT_GATEWAY_STORAGE_KEY));
+    const parsed = new URL(url);
+    return parsed.protocol + "//" + parsed.host + parsed.pathname.replace(/\/+$/, "");
   } catch (_error) {
-    return null;
+    return url;
   }
+}
+
+// The gateways this config knows, in config order. Exactly one is the default
+// machine's; only that one may use `agent_card.gateway_url`. `host` matches a
+// note's machine, and `name` is what messages say: empty without a usable
+// machines list, so a single-gateway setup reads as it always has.
+function agentGatewayTargets(config) {
+  const cfg = config && typeof config === "object" ? config : {};
+  const defaultUrl = agentGatewayNormalizeUrl(cfg.url);
+  const list = cfg.machines && !cfg.machines.invalid ? cfg.machines : null;
+  const targets = (list ? list.machines : []).map((machine) => {
+    const isDefault = machine.name === list.defaultName;
+    return {
+      name: machine.name,
+      host: machine.name,
+      label: machine.label,
+      color: machine.color,
+      isDefault,
+      known: true,
+      url: agentGatewayNormalizeUrl(machine.gateway_url) || (isDefault ? defaultUrl : ""),
+    };
+  });
+  if (!targets.some((target) => target.isDefault)) {
+    const host = typeof cfg.writer === "string" ? cfg.writer : "";
+    targets.unshift({ name: "", host, label: "", color: null, isDefault: true, known: true, url: defaultUrl });
+  }
+  return Object.freeze(targets.map((target) => Object.freeze(target)));
+}
+
+// The gateway that owns one note's gates, from its `dispatch_host`. A note
+// without one belongs to the default machine. A machine the config does not
+// know gets a target with no URL, never the default's.
+function agentGatewayTargetFor(dispatchHost, targets) {
+  const host = agentMachineSlug(dispatchHost);
+  const hit = targets.find((target) => (host ? target.host === host : target.isDefault));
+  return hit || Object.freeze({ name: host, host, label: "", color: null, isDefault: false, known: false, url: "" });
+}
+
+function agentGatewayForeignKeys(targets) {
+  return targets.filter((target) => !target.isDefault && target.url).map((target) => agentGatewayUrlKey(target.url));
+}
+
+// The device-local pairings: `{ gateways: Map<urlKey, credential>, defaultKey }`.
+// `defaultKey` is the gateway paired for the default machine, which keeps
+// working when the config names no URL or spells it another way.
+function agentGatewayStoreFrom(value) {
+  const gateways = new Map();
+  try {
+    const rows = value && value.version === AGENT_GATEWAY_STORE_VERSION && Array.isArray(value.gateways) ? value.gateways : [];
+    for (const row of rows) {
+      const credential = agentGatewayValidateCredential(row);
+      if (credential) gateways.set(agentGatewayUrlKey(credential.url), credential);
+    }
+  } catch (_error) {}
+  const defaultKey = value && typeof value.defaultKey === "string" && gateways.has(value.defaultKey) ? value.defaultKey : "";
+  return { gateways, defaultKey };
+}
+
+// Write the store, or remove it once no pairing is left.
+function agentGatewaySaveStore(adapter, store) {
+  try {
+    if (!store.gateways.size) return adapter.clear(AGENT_GATEWAY_STORAGE_KEY);
+    return adapter.save(AGENT_GATEWAY_STORAGE_KEY, {
+      version: AGENT_GATEWAY_STORE_VERSION,
+      gateways: Array.from(store.gateways.values(), (credential) => ({ ...credential })),
+      defaultKey: store.defaultKey,
+    });
+  } catch (_error) {
+    return false;
+  }
+}
+
+// Add one pairing. A default-machine pairing replaces the previous one unless
+// that gateway belongs to another machine (`foreignKeys`).
+function agentGatewayStorePut(store, credential, foreignKeys, isDefault) {
+  const key = agentGatewayUrlKey(credential.url);
+  const old = store.defaultKey;
+  if (isDefault) {
+    if (old && old !== key && !foreignKeys.includes(old)) store.gateways.delete(old);
+    store.defaultKey = key;
+  }
+  store.gateways.set(key, credential);
+  return store;
+}
+
+// Load every pairing through an injected storage adapter (`{ load(), save(),
+// clear() }`). An earlier build's single credential belongs to the default
+// machine: it joins the store, and its old record goes only once the new one
+// reads back, so no pairing is lost.
+function agentGatewayLoadStore(adapter) {
+  let store = agentGatewayStoreFrom(null);
+  try {
+    store = agentGatewayStoreFrom(adapter.load(AGENT_GATEWAY_STORAGE_KEY));
+    const legacy = agentGatewayValidateCredential(adapter.load(AGENT_GATEWAY_LEGACY_STORAGE_KEY));
+    if (!legacy) return store;
+    agentGatewayStorePut(store, legacy, Array.from(store.gateways.keys()), true);
+    const kept = agentGatewaySaveStore(adapter, store) &&
+      agentGatewayStoreFrom(adapter.load(AGENT_GATEWAY_STORAGE_KEY)).gateways.get(store.defaultKey);
+    if (kept && kept.token === legacy.token) adapter.clear(AGENT_GATEWAY_LEGACY_STORAGE_KEY);
+  } catch (_error) {}
+  return store;
+}
+
+// The store key of one target's pairing, or "". Only the default machine may
+// use `defaultKey`, and never when that gateway is another machine's.
+function agentGatewayPairedKey(store, target, targets) {
+  if (!target || !target.known) return "";
+  const key = agentGatewayUrlKey(target.url);
+  if (key && store.gateways.has(key)) return key;
+  if (!target.isDefault || agentGatewayForeignKeys(targets).includes(store.defaultKey)) return "";
+  return store.defaultKey;
+}
+
+function agentGatewayCredentialFor(store, target, targets) {
+  return store.gateways.get(agentGatewayPairedKey(store, target, targets)) || null;
+}
+
+const AGENT_GATEWAY_PAIR_STATUS = Object.freeze({
+  paired: "Paired",
+  unpaired: "Not paired",
+  unconfigured: "No gateway URL",
+});
+
+// One Pair-list row per named machine.
+function agentGatewayPairRows(targets, store) {
+  return targets.filter((target) => target.name).map((target) => {
+    const status = agentGatewayCredentialFor(store, target, targets) ? "paired" : target.url ? "unpaired" : "unconfigured";
+    return Object.freeze({ target, status, statusText: AGENT_GATEWAY_PAIR_STATUS[status] });
+  });
+}
+
+function agentGatewayLabel(target) {
+  return target && target.name ? target.name + " gateway" : "Gateway";
+}
+
+// Where else to answer. Telegram carries only the default machine's gates.
+function agentGatewayElsewhere(target) {
+  return target && target.name && !target.isDefault ? "SASE on " + target.name : "SASE or Telegram";
+}
+
+function agentGatewayAnswerIn(target) {
+  return "Answer in " + agentGatewayElsewhere(target) + ".";
+}
+
+// The view for a target with no usable pairing: one that can be paired, or a
+// machine whose gateway the config does not name.
+function agentGatewayUnpairedView(target) {
+  const label = agentGatewayLabel(target);
+  if (!target || !target.name || target.url) {
+    return { state: "unpaired", headline: label + " not paired", detail: "Pair this device to answer gates here.", options: [], retry: false };
+  }
+  return {
+    state: "unconfigured",
+    headline: "No gateway for " + target.name,
+    detail: (target.known
+      ? "Set gateway_url for " + target.name + " in bob/config.yml. "
+      : target.name + " is not in agents.machines. ") + agentGatewayAnswerIn(target),
+    options: [],
+    retry: false,
+  };
+}
+
+function agentGatewayDisconnectedView(target) {
+  return { state: "disconnected", headline: agentGatewayLabel(target) + " disconnected", detail: agentGatewayAnswerIn(target), options: [], retry: true };
 }
 
 // Redact bearer tokens and pairing codes from any message before it reaches
@@ -420,10 +602,13 @@ function agentGatewayAnswerableQuestionOption(raw, questionIndex, optionIndex) {
 // Classify a live gate-detail response (`MobileNotificationDetailResponseWire`)
 // into an explicit safe UI state. `status` is the HTTP status (0/null on
 // network failure); `body` is the parsed JSON (or null); `context` carries
-// `{ gateId, paired }`. Only `ready` enables buttons.
+// `{ gateId, paired, target }`. Only `ready` enables buttons.
 function agentGatewayViewFromResponse(status, body, context) {
   try {
     const ctx = context && typeof context === "object" ? context : {};
+    const label = agentGatewayLabel(ctx.target);
+    const answerIn = agentGatewayAnswerIn(ctx.target);
+    const needs = " needs " + agentGatewayElsewhere(ctx.target);
     const wantId = typeof ctx.gateId === "string" ? ctx.gateId : "";
     const fail = (state, headline, detail, extra) => Object.freeze({
       state,
@@ -434,13 +619,13 @@ function agentGatewayViewFromResponse(status, body, context) {
       ...(extra && typeof extra === "object" ? extra : {}),
     });
     if (ctx.paired !== true) {
-      return fail("unpaired", "Gateway not paired", "Pair this device to answer gates here.", { mobile: true });
+      return fail("unpaired", label + " not paired", "Pair this device to answer gates here.", { mobile: true });
     }
     if (status === null || status === undefined || status === 0) {
-      return fail("disconnected", "Gateway disconnected", "Answer in SASE or Telegram.");
+      return fail("disconnected", label + " disconnected", answerIn);
     }
     if (status === 401 || status === 403) {
-      return fail("unauthorized", "Gateway session expired — pair again", "Pair again to keep answering here.");
+      return fail("unauthorized", label + " session expired — pair again", "Pair again to keep answering here.");
     }
     if (status === 404) {
       return fail("stale", "Gate changed or expired", "Refresh to check.");
@@ -456,13 +641,13 @@ function agentGatewayViewFromResponse(status, body, context) {
       return fail("stale", "Gate changed or expired", "Refresh to check.");
     }
     if (status === 400 && body && typeof body === "object" && body.code === "unsupported_action") {
-      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.");
+      return fail("fallback", "This gate" + needs, answerIn);
     }
     if (typeof status === "number" && (status < 200 || status >= 300)) {
-      return fail("disconnected", "Gateway disconnected", "Answer in SASE or Telegram.");
+      return fail("disconnected", label + " disconnected", answerIn);
     }
     if (!body || typeof body !== "object") {
-      return fail("disconnected", "Gateway disconnected", "Answer in SASE or Telegram.");
+      return fail("disconnected", label + " disconnected", answerIn);
     }
     const action = body.action && typeof body.action === "object" ? body.action : null;
     const notification = body.notification && typeof body.notification === "object" ? body.notification : null;
@@ -488,7 +673,7 @@ function agentGatewayViewFromResponse(status, body, context) {
     const isGate = AGENT_GATEWAY_GATE_KINDS.includes(rawKind);
     const isQuestion = AGENT_GATEWAY_QUESTION_KINDS.includes(rawKind);
     if (state === "unsupported" || (!isGate && !isQuestion)) {
-      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.");
+      return fail("fallback", "This gate" + needs, answerIn);
     }
     if (state !== "available") {
       return fail("stale", "Gate changed or expired", "Refresh to check.");
@@ -508,23 +693,23 @@ function agentGatewayViewFromResponse(status, body, context) {
     if (isQuestion) {
       const questions = Array.isArray(action.questions) ? action.questions : [];
       if (questions.length !== 1) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "multi_question" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "multi_question" });
       }
       const q0 = questions[0];
       if (!q0 || typeof q0 !== "object" || q0.multi_select === true || q0.multiSelect === true) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "multi_select" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "multi_select" });
       }
       if (agentGatewayContainsProjectKey(q0.header) || agentGatewayContainsProjectKey(q0.question)) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_label" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "unsafe_label" });
       }
       const qIndex = Number.isInteger(q0.index) && q0.index >= 0 ? q0.index : 0;
       const rawOptions = Array.isArray(q0.options) ? q0.options : [];
       const options = rawOptions.map((raw, idx) => agentGatewayAnswerableQuestionOption(raw, qIndex, idx));
       if (!options.length || options.some((option) => !option)) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "structured_inputs" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "structured_inputs" });
       }
       if (new Set(options.map((option) => option.label)).size !== options.length) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "ambiguous_options" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "ambiguous_options" });
       }
       const qHeader = agentGatewaySafeText(q0.header, 160);
       const qText = agentGatewaySafeText(q0.question, 240);
@@ -553,14 +738,14 @@ function agentGatewayViewFromResponse(status, body, context) {
       if (parsed && parsed.button) options.push(parsed.button);
     }
     if (sawUnsafeLabel || new Set(options.map((option) => option.label)).size !== options.length) {
-      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_or_ambiguous_options" });
+      return fail("fallback", "This gate" + needs, answerIn, { reason: "unsafe_or_ambiguous_options" });
     }
     if (!options.length) {
       const reason = sawRequiresTty ? "requires_tty" : "structured_inputs";
       return fail(
         "fallback",
-        reason === "requires_tty" ? "This gate needs a terminal" : "This gate needs SASE or Telegram",
-        "Answer in SASE or Telegram.",
+        reason === "requires_tty" ? "This gate needs a terminal" : "This gate" + needs,
+        answerIn,
         { reason },
       );
     }
@@ -580,13 +765,7 @@ function agentGatewayViewFromResponse(status, body, context) {
       kind: "gate",
     });
   } catch (_error) {
-    return Object.freeze({
-      state: "disconnected",
-      headline: "Gateway disconnected",
-      detail: "Answer in SASE or Telegram.",
-      options: Object.freeze([]),
-      retry: true,
-    });
+    return Object.freeze({ ...agentGatewayDisconnectedView(context && context.target), options: Object.freeze([]) });
   }
 }
 

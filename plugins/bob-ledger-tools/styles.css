@@ -10734,6 +10734,20 @@ body:not(.bob-agent-chips) .bob-agent-chip {
   display: none;
 }
 
+/* The assigned machine's name, in its `agents.machines` hue, on a chip, the
+   Agent Card's pill, and the Pair list. An unknown machine warns. */
+.bob-agent-machine {
+  color: var(--bob-agent-machine-color, inherit);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.bob-agent-machine.is-unknown {
+  color: var(--text-warning, var(--color-orange));
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+
 /* Glyph: at rest the alias's `🤖` yields to the stroke robot in the link's
    own ink; the caret line in Live Preview shows the emoji again. */
 body.bob-agent-chips .cm-line:not(.cm-active):not(.cm-activeLine) .bob-agent-glyph,
@@ -11081,6 +11095,41 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   justify-content: flex-end;
 }
 
+.bob-agent-gateway-pair-label input[readonly] {
+  color: var(--text-muted);
+}
+
+/* Agent card gateway pair list: one row per machine. Name, label, and status share the first
+   line with the row's buttons; a missing gateway URL explains itself below. */
+.bob-agent-gateway-machines {
+  display: flex;
+  flex-direction: column;
+}
+
+.bob-agent-gateway-machine {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content minmax(11em, max-content);
+  align-items: center;
+  gap: 0.2em 0.75em;
+  min-height: 2.6em;
+  padding: 0.35em 0;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.bob-agent-gateway-machine-label,
+.bob-agent-gateway-machine-status {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.bob-agent-gateway-machine[data-bob-gateway-pairing="paired"] .bob-agent-gateway-machine-status {
+  color: var(--text-normal);
+}
+
+.bob-agent-gateway-machine > .bob-agent-gateway-pair-note {
+  grid-column: 1 / -1;
+}
+
 .bob-agent-card-hint,
 .bob-agent-card-history-empty,
 .bob-agent-card-history-earlier {
@@ -11096,6 +11145,12 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   .bob-agent-gateway-pair-actions {
     flex-direction: column;
     align-items: stretch;
+  }
+  .bob-agent-gateway-machine {
+    grid-template-columns: 1fr max-content;
+  }
+  .bob-agent-gateway-machine > .bob-agent-gateway-pair-actions {
+    grid-column: 1 / -1;
   }
   .bob-agent-card-feedback-actions {
     flex-direction: column;
@@ -11134,6 +11189,10 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   }
   .bob-agent-chip[data-bob-agent-card="true"]:focus-visible {
     outline: 2px solid Highlight;
+  }
+  .bob-agent-machine,
+  .bob-agent-machine.is-unknown {
+    color: inherit;
   }
 }
 

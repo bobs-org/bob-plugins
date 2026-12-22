@@ -222,6 +222,68 @@ test("AC5: dispatch-only states render their dispatch words; accepted stays rese
   assert.equal(modelFor({ ...REVIEW, state: "dropped" }).text, "⊘ dropped");
 });
 
+const MACHINES = Object.freeze({
+  machines: [{ name: "athena", label: "home", color: "blue" }, { name: "apollo", label: "rendezvous", color: "orange" }],
+  defaultName: "athena",
+  invalid: false,
+});
+function machineModelFor(frontmatter, config = MACHINES) {
+  return h.agentChipModel(h.agentFactsWithMachine(factsFor(frontmatter), config), NOW, "x");
+}
+
+test("AC5a: a dispatch chip names its assigned machine right after the state word", () => {
+  const on = (state, extra = {}) => machineModelFor({ ...DISPATCH, dispatch_host: "apollo", state, ...extra });
+  const running = { observed_at: OBSERVED(1) };
+  const cases = [
+    [on("claimed"), "◌ Queued for apollo"],
+    [on("queued"), "◌ Queued for apollo"],
+    [on("running", running), "● Running on apollo · 12m"],
+    [on("running"), "● Running on apollo · 12m"],
+    [on("running", { ...running, progress: "Epic · 2/5" }), "● apollo · Epic · 2/5"],
+    [on("running", { observed_at: OBSERVED(4) }), "◌ Checking apollo · seen 4m ago"],
+    [on("running", { observed_at: "later" }), "◌ Checking apollo"],
+    [on("needs_you"), "? Needs you · apollo"],
+    [on("review"), "✓ Review · apollo"],
+    [on("review", { evidence: 3 }), "✓ Review · apollo · 3"],
+    [on("review_thin"), "✓ Review · apollo · no evidence"],
+    [on("held", { reason: "waiting for the weekly budget to reset" }), "◌ Held · apollo · waiting for the weekly…"],
+    [on("failed", { reason: "launch failed" }), "✕ Failed · apollo · launch failed"],
+    [on("dropped"), "⊘ Dropped · apollo"],
+  ];
+  for (const [model, text] of cases) {
+    assert.equal(model.text, text);
+    assert.equal(model.textParts.join(""), text);
+    assert.equal(model.textParts[1], "apollo", "only the name takes the hue");
+    assert.equal(model.machine.color, "orange");
+    assert.ok(h.agentChipWordCount(text) <= h.AGENT_CHIP_MAX_WORDS, text);
+  }
+  assert.equal(on("running", running).tooltip, "sase-1yx.9 · Running on apollo for 12m · seen 1m ago");
+  assert.equal(on("running", { observed_at: OBSERVED(4) }).tooltip, "sase-1yx.9 · Checking apollo · last seen running 4m ago");
+});
+
+test("AC5b: dispatch_host names the machine, host never does, and no list means no name", () => {
+  const seenElsewhere = machineModelFor({ ...DISPATCH, state: "queued", dispatch_host: "apollo", host: "athena" });
+  assert.equal(seenElsewhere.text, "◌ Queued for apollo");
+  const unstamped = machineModelFor({ ...DISPATCH, state: "queued", host: "apollo" });
+  assert.equal(unstamped.text, "◌ Queued for athena", "no dispatch_host is the default machine");
+  assert.equal(unstamped.machine.kind, "default");
+  const gone = machineModelFor({ ...DISPATCH, state: "queued", dispatch_host: "Zeus.Local" });
+  assert.equal(gone.text, "◌ Queued for zeus-local");
+  assert.equal(gone.machine.kind, "unknown");
+  assert.match(gone.tooltip, /zeus-local is not a configured machine/);
+
+  // The list is the switch: without it, and for every manual bind, nothing changes.
+  const stamped = { ...DISPATCH, state: "queued", dispatch_host: "apollo" };
+  for (const config of [null, { machines: [], defaultName: null, invalid: true }]) {
+    assert.deepEqual(machineModelFor(stamped, config), h.agentChipModel(factsFor(stamped), NOW, "x"));
+    assert.equal(machineModelFor(stamped, config).text, "◌ Queued");
+  }
+  assert.deepEqual(machineModelFor({ ...RUNNING, dispatch_host: "apollo" }), h.agentChipModel(factsFor(RUNNING), NOW, "x"));
+  assert.equal(h.agentMachineSlug("Athena.Local"), "athena-local");
+  assert.equal(h.agentMachineSlug("-mac_mini-"), "mac_mini");
+  assert.equal(h.agentMachineSlug("..."), "");
+});
+
 test("AC6: the state word is always in the label or tooltip, and shapes differ by state", () => {
   for (const [state, spec] of Object.entries(h.AGENT_CHIP_STATES)) {
     const model = modelFor({ ...REVIEW, state });

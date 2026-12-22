@@ -153,6 +153,19 @@ class BobLedgerToolsAgentChipsMixin {
     }
   }
 
+  // The configured machines, read once per build when a `memo` is given.
+  agentMachines(memo) {
+    try {
+      const key = "\u0000machines";
+      if (memo instanceof Map && memo.has(key)) return memo.get(key);
+      const machines = agentMachinesLive();
+      if (memo instanceof Map) memo.set(key, machines);
+      return machines;
+    } catch (error) {
+      return null;
+    }
+  }
+
   // Agent-note facts for one link, read from the metadata cache only. Null
   // means the link resolves to no file; `{ unindexed: true }` means the file
   // has no cache entry yet. `memo` (a Map) dedupes repeated links per build.
@@ -173,7 +186,8 @@ class BobLedgerToolsAgentChipsMixin {
         if (file) {
           const cache = metadataCache.getFileCache(file);
           facts = cache
-            ? agentNoteFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true })
+            ? agentFactsWithMachine(agentNoteFactsFromFrontmatter(cache.frontmatter), this.agentMachines(memo)) ||
+              Object.freeze({ damaged: true })
             : Object.freeze({ unindexed: true });
         }
       }

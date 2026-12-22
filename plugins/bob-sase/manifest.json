@@ -1,7 +1,7 @@
 {
   "id": "bob-sase",
   "name": "Bob SASE",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "minAppVersion": "1.8.7",
   "description": "Connect task-owned SASE blocks to the local SASE language server.",
   "author": "Bryan",

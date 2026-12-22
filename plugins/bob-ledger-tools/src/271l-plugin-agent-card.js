@@ -238,6 +238,7 @@ class AgentCardModal extends AgentCardModalBase {
     this.gateRequestSeq = 0;
     this.gateSubmitInFlight = false;
     this.gateView = null;
+    this.gateTarget = null;
     this.gatePendingOption = null;
     this.gateFeedbackEl = null;
     this.gateFeedbackOption = null;
@@ -453,8 +454,11 @@ class AgentCardModal extends AgentCardModalBase {
     try {
       const metadata = this.app && this.app.metadataCache;
       const cache = metadata && typeof metadata.getFileCache === "function" ? metadata.getFileCache(this.file) : null;
-      const facts = cache ? agentCardFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true }) : Object.freeze({ unindexed: true });
       const plugin = this.agentCardPlugin;
+      const machines = plugin && typeof plugin.agentMachines === "function" ? plugin.agentMachines() : null;
+      const facts = cache
+        ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), machines) || Object.freeze({ damaged: true })
+        : Object.freeze({ unindexed: true });
       const now = plugin && typeof plugin.agentChipsNow === "function" ? plugin.agentChipsNow() : new Date();
       const model = agentCardModel(facts, {
         stem: this.stem,
@@ -726,7 +730,8 @@ class BobLedgerToolsAgentCardMixin {
       if (file && typeof metadataCache.getFileCache === "function") {
         const cache = metadataCache.getFileCache(file);
         facts = cache
-          ? agentCardFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true })
+          ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), this.agentMachines()) ||
+            Object.freeze({ damaged: true })
           : Object.freeze({ unindexed: true });
       }
       const now = typeof this.agentChipsNow === "function" ? this.agentChipsNow() : new Date();

@@ -488,10 +488,15 @@ test("GW-cred-3: credentials validate strictly and live only in localStorage", (
   const app = fakeApp(doc);
   const adapter = h.agentGatewayStorageAdapter(app);
   assert.equal(adapter.load(h.AGENT_GATEWAY_STORAGE_KEY), null);
-  adapter.save(h.AGENT_GATEWAY_STORAGE_KEY, { ...good });
-  assert.deepEqual(h.agentGatewayLoadCredential(adapter), Object.freeze({ ...good }));
+  adapter.save(h.AGENT_GATEWAY_STORAGE_KEY, { version: 2, gateways: [good, { ...good, token: "" }, { ...good, url: "http://lan:7629" }], defaultKey: good.url });
+  const store = h.agentGatewayLoadStore(adapter);
+  assert.deepEqual([...store.gateways.values()].map((entry) => ({ ...entry })), [good], "invalid rows drop out one by one");
+  assert.equal(store.defaultKey, good.url);
   adapter.clear(h.AGENT_GATEWAY_STORAGE_KEY);
-  assert.equal(h.agentGatewayLoadCredential(adapter), null);
+  assert.equal(h.agentGatewayLoadStore(adapter).gateways.size, 0);
+  for (const junk of [null, 7, "x", [], { version: 1, gateways: [good] }, { version: 2, gateways: "x" }]) {
+    assert.equal(h.agentGatewayStoreFrom(junk).gateways.size, 0);
+  }
   const kinds = app.calls.map((call) => call[0]);
   assert.ok(kinds.includes("loadLocalStorage") && kinds.includes("saveLocalStorage"));
   assert.equal(kinds.includes("saveData"), false, "never this.saveData");
@@ -794,7 +799,7 @@ test("GW-pair-6: pairing sends PairFinishRequestWire with throw:false, parses Pa
   assert.equal(ok, true);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].url, "https://athena.tail297af1.ts.net/api/v1/session/pair/finish");
-  const stored = app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY);
+  const [stored] = app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY).gateways;
   assert.equal(stored.token, "live-token-abcdef");
   assert.equal(stored.deviceId, "dev-9");
   assert.equal(stored.displayName, "Obsidian (bob-ledger-tools)");
@@ -1181,4 +1186,222 @@ test("GW-modal-10: unpaired desktop pairs without vault writes; stale offers ref
   assert.match(staleSection.textContent, /Gate changed or expired/);
   assert.ok(staleSection.querySelector(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-retry"]`), "stale offers refresh");
   staleModal.close();
+});
+
+// --- One gateway per machine ---------------------------------------------------
+
+const ATHENA_URL = "https://athena.tail297af1.ts.net";
+const APOLLO_URL = "https://apollo.tail297af1.ts.net";
+const MACHINE_ROWS = [
+  { name: "athena", label: "home server", color: "blue", gateway_url: ATHENA_URL },
+  { name: "apollo", label: "rendezvous server", color: "orange", gateway_url: APOLLO_URL },
+];
+const tick = async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise((resolve) => setImmediate(resolve)); };
+
+let configCount = 0;
+function configFor(agents, card = { gateway_answers: true, gateway_url: ATHENA_URL }) {
+  configCount += 1;
+  return h.agentCardGatewayConfig({
+    fsModule: { statSync: () => ({ mtimeMs: 1, ctimeMs: 1, ino: 1, size: 6 }), readFileSync: () => "config" },
+    parseYaml: () => ({ agent_card: card, agents }),
+    configPath: `/tmp/machines-${configCount}.yml`,
+  });
+}
+const credentialAt = (url, token) => ({ version: 1, url, deviceId: "dev-1", displayName: "Obsidian", token, mobileOptIn: false });
+
+// A plugin on real storage and routing; only the config and the wire are fake.
+function machinePlugin(config, { gateways, legacy, respond } = {}) {
+  const app = fakeApp(makeDom());
+  if (gateways) app.saveLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY, { version: 2, gateways, defaultKey: "" });
+  if (legacy) app.saveLocalStorage(h.AGENT_GATEWAY_LEGACY_STORAGE_KEY, legacy);
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  const requests = [];
+  const requestUrl = async (request) => {
+    requests.push({ method: request.method, url: request.url, auth: request.headers.Authorization });
+    return respond ? respond(request) : { status: 200, json: request.method === "GET" ? READY_BODY : { ok: true } };
+  };
+  Object.assign(plugin, { app, agentChipsNow: () => NOW, agentCardActionsEnabled: () => false, agentGatewayConfig: () => config });
+  for (const name of ["agentGatewayFetchDetail", "agentGatewaySubmitAnswer", "agentGatewayPairFinish"]) {
+    plugin[name] = (...args) => {
+      const arity = { agentGatewayFetchDetail: 1, agentGatewaySubmitAnswer: 3, agentGatewayPairFinish: 1 }[name];
+      return LedgerToolsPlugin.prototype[name].apply(plugin, [...args.slice(0, arity), { ...args[arity], requestUrl }]);
+    };
+  }
+  return { app, plugin, requests };
+}
+const gateNote = (extra = {}) => ({ ...DISPATCH, gate_id: "notif-abc123", ...extra });
+const sectionText = (modal) => modal.agentGatewaySectionEl().textContent;
+
+test("GW-machine-11: a note's machine picks its gateway, and only the default may use agent_card.gateway_url", () => {
+  const url = (dispatchHost, config) => {
+    const target = h.agentGatewayTargetFor(dispatchHost, h.agentGatewayTargets(config));
+    return [target.name, target.url, target.isDefault, target.known];
+  };
+  const own = configFor({ writer: "athena", machines: MACHINE_ROWS }, { gateway_answers: true, gateway_url: "https://old.example" });
+  assert.deepEqual(url("apollo", own), ["apollo", APOLLO_URL, false, true]);
+  assert.deepEqual(url("Apollo", own), ["apollo", APOLLO_URL, false, true], "hosts compare as slugs");
+  assert.deepEqual(url("athena", own), ["athena", ATHENA_URL, true, true]);
+  assert.deepEqual(url("", own), ["athena", ATHENA_URL, true, true], "no dispatch_host is the default machine");
+
+  const bare = configFor({ writer: "athena", machines: MACHINE_ROWS.map(({ gateway_url, ...row }) => row) });
+  assert.deepEqual(url("", bare), ["athena", ATHENA_URL, true, true], "the default falls back");
+  assert.deepEqual(url("apollo", bare), ["apollo", "", false, true], "another machine never does");
+  assert.deepEqual(url("zeus", own), ["zeus", "", false, false], "neither does an unknown one");
+  const plainHttp = configFor({ writer: "athena", machines: [MACHINE_ROWS[0], { ...MACHINE_ROWS[1], gateway_url: "http://apollo:7629" }] });
+  assert.deepEqual(url("apollo", plainHttp), ["apollo", "", false, true], "a token never goes over plain http");
+
+  // Without a usable machines list there is one gateway, and it is unnamed.
+  for (const agents of [{ writer: "athena" }, { writer: "athena", machines: "broken" }]) {
+    assert.deepEqual(url("", configFor(agents)), ["", ATHENA_URL, true, true]);
+    assert.deepEqual(url("athena", configFor(agents)), ["", ATHENA_URL, true, true]);
+    assert.deepEqual(url("apollo", configFor(agents)), ["apollo", "", false, false]);
+  }
+});
+
+test("GW-machine-12: fetch and answer both go to the note's machine with that gateway's token", async () => {
+  const config = configFor({ writer: "athena", machines: MACHINE_ROWS });
+  const gateways = [credentialAt(ATHENA_URL, "token-athena"), credentialAt(APOLLO_URL, "token-apollo")];
+  for (const [dispatchHost, url, auth] of [["apollo", APOLLO_URL, "Bearer token-apollo"], [undefined, ATHENA_URL, "Bearer token-athena"]]) {
+    const { app, plugin, requests } = machinePlugin(config, { gateways });
+    // `host` is where the run was seen; it never routes an answer.
+    const modal = openGateModal(app, plugin, gateNote({ dispatch_host: dispatchHost, host: dispatchHost ? "athena" : "apollo" }));
+    await tick();
+    const [button] = gatewayActionButtons(modal, "option");
+    assert.ok(button, sectionText(modal));
+    modal.contentEl.dispatch("click", { target: button });
+    await tick();
+    assert.deepEqual(requests.map((request) => request.method), ["GET", "POST"]);
+    for (const request of requests) {
+      assert.ok(request.url.startsWith(url + "/api/v1/"), request.url);
+      assert.equal(request.auth, auth);
+    }
+    modal.close();
+  }
+});
+
+test("GW-machine-13: a machine without its own pairing or URL sends nothing and says what to fix", async () => {
+  const gateways = [credentialAt(ATHENA_URL, "token-athena")];
+  const cases = [
+    [MACHINE_ROWS, "apollo", /apollo gateway not paired/, 1],
+    [[MACHINE_ROWS[0], { ...MACHINE_ROWS[1], gateway_url: undefined }], "apollo", /No gateway for apolloSet gateway_url for apollo in bob\/config\.yml\. Answer in SASE on apollo\./, 0],
+    [MACHINE_ROWS, "zeus", /No gateway for zeuszeus is not in agents\.machines\. Answer in SASE on zeus\./, 0],
+  ];
+  for (const [machines, dispatchHost, text, pairButtons] of cases) {
+    const { app, plugin, requests } = machinePlugin(configFor({ writer: "athena", machines }), { gateways });
+    const modal = openGateModal(app, plugin, gateNote({ dispatch_host: dispatchHost }));
+    await tick();
+    assert.match(sectionText(modal), text);
+    assert.equal(gatewayActionButtons(modal, "pair").length, pairButtons);
+    assert.deepEqual(requests, [], "athena's token never leaves for another machine's gate");
+    modal.close();
+  }
+
+  // Trouble on a paired machine names it, and never points at Telegram.
+  for (const [status, text] of [[500, /apollo gateway disconnectedAnswer in SASE on apollo\./], [401, /apollo gateway session expired — pair again/]]) {
+    const { app, plugin } = machinePlugin(configFor({ writer: "athena", machines: MACHINE_ROWS }), {
+      gateways: [credentialAt(APOLLO_URL, "token-apollo")], respond: () => ({ status, json: {} }),
+    });
+    const modal = openGateModal(app, plugin, gateNote({ dispatch_host: "apollo" }));
+    await tick();
+    assert.match(sectionText(modal), text);
+    assert.doesNotMatch(sectionText(modal), /Telegram|token-apollo/);
+    modal.close();
+  }
+});
+
+test("GW-migrate-14: the earlier athena pairing keeps working without pairing again", async () => {
+  const legacy = credentialAt("https://Athena.tail297af1.ts.net:443/", "token-old");
+  const config = configFor({ writer: "athena", machines: MACHINE_ROWS });
+  const { app, plugin, requests } = machinePlugin(config, { legacy });
+  const modal = openGateModal(app, plugin, gateNote());
+  await tick();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].auth, "Bearer token-old");
+  assert.ok(gatewayActionButtons(modal, "option").length > 0, "the gate is answerable at once");
+  modal.close();
+  assert.equal(app.loadLocalStorage(h.AGENT_GATEWAY_LEGACY_STORAGE_KEY), null, "one copy of the token remains");
+  assert.equal(app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY).gateways.length, 1);
+  const targets = h.agentGatewayTargets(config);
+  assert.equal(plugin.agentGatewayCredential(h.agentGatewayTargetFor("apollo", targets)), null, "it never becomes apollo's");
+
+  // A config that spells athena's gateway differently still finds it, unless
+  // that URL belongs to another machine.
+  const moved = [{ ...MACHINE_ROWS[0], gateway_url: "https://gateway.example" }, MACHINE_ROWS[1]];
+  assert.equal(machinePlugin(configFor({ writer: "athena", machines: moved }), { legacy }).plugin.agentGatewayCredential().token, "token-old");
+  const { plugin: wrong } = machinePlugin(config, { legacy: credentialAt(APOLLO_URL, "token-apollo") });
+  assert.equal(wrong.agentGatewayCredential(), null);
+
+  // When the new record cannot be written, the old one stays.
+  const stuck = machinePlugin(config, { legacy });
+  const save = stuck.app.saveLocalStorage;
+  stuck.app.saveLocalStorage = (key, value) => { if (key !== h.AGENT_GATEWAY_STORAGE_KEY) save(key, value); };
+  assert.equal(stuck.plugin.agentGatewayCredential().token, "token-old");
+  assert.equal(stuck.app.loadLocalStorage(h.AGENT_GATEWAY_LEGACY_STORAGE_KEY).token, "token-old");
+});
+
+test("GW-pair-15: Pair lists each machine with its status and pairs or clears one at a time", async () => {
+  noticeCalls.length = 0;
+  const machines = [...MACHINE_ROWS, { name: "hermes", label: "spare", color: "green" }];
+  const { app, plugin, requests } = machinePlugin(configFor({ writer: "athena", machines }), {
+    gateways: [credentialAt(ATHENA_URL, "token-athena")],
+    respond: () => ({ status: 200, json: { token: "token-apollo", device: { device_id: "dev-2", display_name: "Obsidian" } } }),
+  });
+  const doc = app.document;
+  // The stub Modal builds no elements; give each opened modal its own.
+  const open = (options) => {
+    const modal = new h.AgentGatewayPairModal(app, { plugin, ...options });
+    modal.contentEl = doc.createElement("div");
+    modal.contentEl.empty = function empty() { this.childNodes = []; };
+    modal.modalEl = doc.createElement("div");
+    modal.open();
+    return modal;
+  };
+  const modal = open({ list: true });
+  const rows = () => modal.contentEl.querySelectorAll(".bob-agent-gateway-machine")
+    .map((row) => [row.querySelector(".bob-agent-machine").textContent, row.querySelector(".bob-agent-gateway-machine-status").textContent]);
+  const press = (action, machine) => {
+    const button = modal.contentEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="${action}"]`)
+      .find((entry) => !machine || entry.getAttribute(h.AGENT_GATEWAY_MACHINE_ATTR) === machine);
+    assert.ok(button, `${action} ${machine || ""}`);
+    modal.contentEl.dispatch("click", { target: button });
+  };
+  assert.deepEqual(rows(), [["● athena", "Paired"], ["● apollo", "Not paired"], ["● hermes", "No gateway URL"]]);
+  assert.match(modal.contentEl.textContent, /Set gateway_url for hermes in bob\/config\.yml/);
+  assert.equal(requests.length, 0, "listing sends nothing");
+  assert.doesNotMatch(modal.contentEl.textContent, /token-/);
+
+  press("pair-machine", "apollo");
+  assert.match(modal.contentEl.textContent, /Pair apollo gateway.*“sase mobile gateway pair” on apollo first/);
+  assert.equal(modal.urlInput.value, APOLLO_URL);
+  assert.equal(modal.urlInput.readOnly, true, "a named machine's URL comes from the config");
+  modal.pairIdInput.value = "pair-1";
+  modal.codeInput.value = "code-1234";
+  press("pair");
+  await tick();
+  assert.equal(requests[0].url, APOLLO_URL + "/api/v1/session/pair/finish");
+  assert.deepEqual(rows(), [["● athena", "Paired"], ["● apollo", "Paired"], ["● hermes", "No gateway URL"]]);
+  assert.equal(plugin.agentGatewayCredential().token, "token-athena", "pairing apollo leaves athena alone");
+
+  press("clear-machine", "athena");
+  assert.deepEqual(rows()[0], ["● athena", "Not paired"]);
+  assert.deepEqual(rows()[1], ["● apollo", "Paired"]);
+  modal.close();
+  assert.deepEqual(noticeCalls, ["apollo gateway paired on this device.", "athena gateway pairing cleared on this device."]);
+
+  plugin.agentGatewayClearPairing();
+  assert.equal(app.loadLocalStorage(h.AGENT_GATEWAY_STORAGE_KEY), null, "the command clears every pairing");
+
+  // The command lists machines; without a machines list it opens the one form.
+  const opened = [];
+  const show = h.AgentGatewayPairModal.prototype.open;
+  h.AgentGatewayPairModal.prototype.open = function open() { opened.push([this.listMode, this.target.name, this.target.url]); };
+  try {
+    plugin.agentGatewayOpenPairModal();
+    plugin.agentGatewayOpenPairModal({ target: h.agentGatewayTargetFor("apollo", plugin.agentGatewayTargets()) });
+    machinePlugin(configFor({ writer: "athena" })).plugin.agentGatewayOpenPairModal();
+  } finally {
+    if (Object.prototype.hasOwnProperty.call(h.AgentGatewayPairModal.prototype, "open")) delete h.AgentGatewayPairModal.prototype.open;
+    assert.equal(h.AgentGatewayPairModal.prototype.open, show);
+  }
+  assert.deepEqual(opened, [[true, "athena", ATHENA_URL], [false, "apollo", APOLLO_URL], [false, "", ATHENA_URL]]);
 });

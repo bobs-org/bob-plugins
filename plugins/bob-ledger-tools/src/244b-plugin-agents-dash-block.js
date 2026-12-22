@@ -245,6 +245,7 @@ class BobLedgerToolsAgentsDashMixin {
       const files = vault.getMarkdownFiles() || [];
       const out = [];
       const folder = this.agentsDashFolder();
+      const machines = agentMachinesLive();
       for (const file of files) {
         try {
           const path = file && typeof file.path === "string" ? file.path : "";
@@ -258,7 +259,9 @@ class BobLedgerToolsAgentsDashMixin {
           if (!stem) continue;
           let facts = null;
           try {
-            facts = typeof agentCardFactsFromFrontmatter === "function" ? agentCardFactsFromFrontmatter(frontmatter) : null;
+            facts = typeof agentCardFactsFromFrontmatter === "function"
+              ? agentFactsWithMachine(agentCardFactsFromFrontmatter(frontmatter), machines)
+              : null;
           } catch (_error) {
             facts = null;
           }

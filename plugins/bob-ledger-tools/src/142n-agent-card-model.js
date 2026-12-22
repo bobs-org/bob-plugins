@@ -257,7 +257,12 @@ function agentCardModel(facts, context) {
       if (project) strip.push(project + (visibility === "private" ? " 🔒" : visibility === "public" ? " 🌐" : ""));
       if (modeLabel) strip.push(modeLabel);
       if (size) strip.push(size);
-      if (facts.host) strip.push(agentChipTrim(facts.host, 40));
+      if (facts.host) {
+        // The pill names the assigned machine, so a different observed host
+        // says what it is.
+        const host = agentChipTrim(facts.host, 40);
+        strip.push(facts.machine && agentMachineSlug(facts.host) !== facts.machine.name ? "seen on " + host : host);
+      }
       const duration = agentCardDuration(facts, now);
       if (duration) strip.push(duration);
     }
@@ -282,7 +287,9 @@ function agentCardModel(facts, context) {
       name,
       gateId,
       gateReady,
+      dispatchHost: readable ? agentChipString(facts.dispatchHost) : "",
       pill: Object.freeze({
+        ...(chip && chip.machine ? { machine: chip.machine, textParts: chip.textParts } : {}),
         text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
         tone: chip ? chip.tone : "neutral",
         state: chip ? chip.state : "",
@@ -434,7 +441,8 @@ function buildAgentCardElement(doc, model) {
     const head = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-head"));
     const name = head.appendChild(agentCardEl(doc, "h2", "bob-agent-card-name", model.name));
     name.setAttribute("id", "bob-agent-card-name");
-    const pill = head.appendChild(agentCardEl(doc, "span", "bob-agent-card-pill", model.pill.text));
+    const pill = head.appendChild(agentCardEl(doc, "span", "bob-agent-card-pill"));
+    paintAgentChipText(pill, model.pill);
     pill.setAttribute("data-bob-agent-state", String(model.pill.state || "none"));
     pill.setAttribute("data-bob-agent-tone", String(model.pill.tone || "neutral"));
     pill.setAttribute("aria-label", String(model.pill.label || model.pill.text));

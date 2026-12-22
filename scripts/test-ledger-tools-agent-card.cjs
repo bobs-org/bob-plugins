@@ -712,6 +712,41 @@ test("AC-card-10: opening reads the cache and one cachedRead, writes nothing, an
   assert.equal(missing.cardEl.querySelector("div.bob-agent-card-history-body").textContent, "History unreadable");
 });
 
+test("AC-card-10a: the header pill names the assigned machine and the context keeps the observed host", () => {
+  const machines = {
+    machines: [{ name: "athena", label: "home", color: "blue" }, { name: "apollo", label: "rendezvous", color: "orange" }],
+    defaultName: "athena",
+    invalid: false,
+  };
+  const on = (frontmatter) => h.agentCardModel(
+    h.agentFactsWithMachine(h.agentCardFactsFromFrontmatter(frontmatter), machines),
+    { stem: "sase-1yx.9", lineText: LINE, now: NOW },
+  );
+  const card = on({ ...DISPATCH, dispatch_host: "apollo", host: "apollo" });
+  assert.equal(card.pill.text, "✓ Review · apollo · 3");
+  assert.equal(card.contextText, "Bob CLI · apollo · 14m");
+  assert.equal(card.dispatchHost, "apollo");
+  assert.equal(on({ ...DISPATCH, dispatch_host: "apollo", host: "athena" }).contextText, "Bob CLI · seen on athena · 14m");
+
+  const doc = makeDom();
+  const pill = h.buildAgentCardElement(doc, card).querySelector(".bob-agent-card-pill");
+  assert.equal(pill.textContent, card.pill.text);
+  const name = pill.querySelector(".bob-agent-machine");
+  assert.equal(name.textContent, "apollo");
+  assert.equal(name.getAttribute("style"), "--bob-agent-machine-color: var(--color-orange)");
+
+  // A chip repaints in place, and drops the hue with the name.
+  const facts = (frontmatter, config) => h.agentFactsWithMachine(h.agentNoteFactsFromFrontmatter(frontmatter), config);
+  const chip = h.buildAgentChipElement(doc, h.agentChipModel(facts({ ...DISPATCH, dispatch_host: "zeus" }, machines), NOW, "x"));
+  assert.equal(chip.querySelector(".bob-agent-machine").getAttribute("class"), "bob-agent-machine is-unknown");
+  const kept = chip.childNodes[0];
+  h.paintAgentChipElement(chip, h.agentChipModel(facts({ ...DISPATCH, dispatch_host: "zeus" }, machines), NOW, "x"));
+  assert.equal(chip.childNodes[0], kept, "an unchanged chip keeps its nodes");
+  h.paintAgentChipElement(chip, h.agentChipModel(facts(DISPATCH, null), NOW, "x"));
+  assert.equal(chip.querySelector(".bob-agent-machine"), null);
+  assert.equal(chip.textContent, "✓ review · 3");
+});
+
 test("AC-card-11: keyboard: o opens the note, h toggles History, and q, Ctrl+[, and Close close", () => {
   const doc = makeDom();
   const app = fakeApp({ "agents/2026/sase-1yx.9.md": { frontmatter: DISPATCH, text: NOTE_TEXT } }, doc);

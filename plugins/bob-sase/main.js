@@ -2021,17 +2021,17 @@ function taskSaseMachinesReadFile(options = {}) {
     const opts = options && typeof options === "object" ? options : {};
     const fsModule = opts.fsModule === undefined ? taskSaseMachinesRequireModule("fs") : opts.fsModule;
     if (!fsModule || typeof fsModule.readFileSync !== "function") return null;
-    const parseYaml = opts.parseYaml === undefined
-      ? (typeof parseYaml === "function" ? parseYaml : null)
-      : opts.parseYaml;
-    if (typeof parseYaml !== "function") return null;
+    // Never name this `parseYaml`: the shadowed `typeof` would throw.
+    const obsidianModule = opts.parseYaml === undefined ? taskSaseMachinesRequireModule("obsidian") : null;
+    const parser = opts.parseYaml === undefined ? obsidianModule && obsidianModule.parseYaml : opts.parseYaml;
+    if (typeof parser !== "function") return null;
     const configPath = taskSaseMachinesConfigPath(opts);
     if (!configPath) return null;
     const key = taskSaseMachinesCacheKey(fsModule, configPath);
     if (key !== null && taskSaseMachinesCache.key === key) return taskSaseMachinesCache.value;
     let value = null;
     try {
-      value = taskSaseMachinesNormalize(parseYaml(fsModule.readFileSync(configPath, "utf8")).agents);
+      value = taskSaseMachinesNormalize(parser(fsModule.readFileSync(configPath, "utf8")).agents);
     } catch (_error) {
       value = null;
     }

@@ -297,9 +297,11 @@ function agentsDashGroupDelegations(entries) {
   }
 }
 
-function agentsDashRowLabel(state, chipText) {
+function agentsDashRowLabel(state, chipText, machineName) {
   try {
     const key = String(state || "").trim().toLowerCase();
+    // The chip's own words already name the machine.
+    if (machineName) return key === "review_thin" ? "✓ Review · " + machineName + " · thin" : String(chipText || "");
     if (key === "review_thin") return "✓ Review · thin";
     if (key === "review") return String(chipText || "✓ review");
     if (key === "claimed" || key === "queued") return "◌ Queued";
@@ -365,7 +367,7 @@ function agentsDashRowFor(delegation, now) {
     } catch (_error) {
       seen = "";
     }
-    const pillText = agentsDashRowLabel(state, chip ? chip.text : "");
+    const pillText = agentsDashRowLabel(state, chip ? chip.text : "", chip && chip.machine ? chip.machine.name : "");
     const pillTone = chip ? String(chip.tone || "neutral") : "neutral";
     const progress = state === "running" && !(chip && chip.tone === "checking")
       ? String(facts.progress || "")

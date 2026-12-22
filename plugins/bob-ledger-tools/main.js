@@ -39069,7 +39069,8 @@ function agentChipCount(value) {
 
 // Frontmatter → facts. `agent`, `run`, `state`, and `evidence` must parse,
 // matching bob-cli's own damaged-note rule; anything less is `damaged`, which
-// renders the neutral chip rather than a guess. The seven dispatch keys are
+// renders the neutral chip rather than a guess. `host` is the observed machine
+// and `dispatch_host` the assigned one (`142p`). The dispatch keys are
 // sparse: a missing or unreadable one is unknown (empty, or null for a
 // count), never damage. Never throws.
 function agentNoteFactsFromFrontmatter(frontmatter) {
@@ -39090,6 +39091,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       outcome: agentChipString(frontmatter.outcome),
       summary: agentChipString(frontmatter.summary),
       host: agentChipString(frontmatter.host),
+      dispatchHost: agentChipString(frontmatter.dispatch_host),
       origin: agentChipString(frontmatter.origin).toLowerCase(),
       next: typeof agentsDashParseNext === "function" ? agentsDashParseNext(frontmatter) : Object.freeze([]),
       request: agentChipString(frontmatter.request),
@@ -39260,6 +39262,50 @@ function agentChipRunningDispatch(facts, now) {
   };
 }
 
+// How each state word joins the assigned machine's name; every other state
+// uses ` · `.
+const AGENT_CHIP_MACHINE_JOINS = Object.freeze({
+  claimed: " for ",
+  queued: " for ",
+  running: " on ",
+  checking: " ",
+});
+
+// The chip wording of a run with an assigned machine (`facts.machine`): the
+// name follows the state word, so a clipped chip still shows it. Live progress
+// replaces the state word, and the live dot then sits right before the name.
+// Returns `{ parts: [lead, name, tail], headline }`; the parts join into the
+// chip text and only the name takes the machine's hue.
+function agentChipMachineWording(facts, spec, checking, now) {
+  const name = facts.machine.name;
+  const running = facts.state === "running";
+  const word = checking ? AGENT_CHIP_CHECKING.word : agentChipTitleWord(spec.word);
+  const joins = AGENT_CHIP_MACHINE_JOINS;
+  const key = checking ? "checking" : facts.state;
+  const phrase = word + (Object.prototype.hasOwnProperty.call(joins, key) ? joins[key] : " · ");
+  const shape = checking ? AGENT_CHIP_CHECKING.shape : spec.shape;
+  let lead = shape + " " + phrase;
+  let tail = "";
+  let headline = phrase + name;
+  if (checking) {
+    const seen = agentChipElapsed(facts.observedAt, now);
+    if (seen) tail = "seen " + seen + " ago";
+  } else if (running) {
+    const elapsed = agentChipElapsed(facts.stateSince, now);
+    if (elapsed) headline += " for " + elapsed;
+    const shown = facts.observedAt ? agentChipProgressText(facts.progress, AGENT_CHIP_MAX_WORDS - 1) : "";
+    if (shown) lead = shape + " ";
+    tail = shown || elapsed;
+  } else if (facts.state === "review_thin") {
+    tail = "no evidence";
+  } else if (facts.state === "review") {
+    tail = facts.evidence > 0 ? String(facts.evidence) : "";
+  } else if (AGENT_CHIP_REASON_STATES.indexOf(facts.state) !== -1) {
+    tail = agentChipReasonText(facts.reason, AGENT_CHIP_MAX_WORDS - agentChipWordCount(lead + name));
+  }
+  return { parts: Object.freeze([lead, name, tail ? " · " + tail : ""]), headline };
+}
+
 function agentChipNeutralModel(reason, detail, name) {
   try {
     const why = AGENT_CHIP_NEUTRAL_REASONS[reason] || AGENT_CHIP_NEUTRAL_REASONS.missing;
@@ -39329,12 +39375,21 @@ function agentChipModel(facts, now, name) {
       text = spec.shape + " " + word + (shown ? " · " + shown : "");
       headline = word;
     }
+    const machine = facts.machine || null;
+    let textParts = null;
+    if (machine) {
+      const named = agentChipMachineWording(facts, spec, checking, now);
+      textParts = named.parts;
+      text = textParts.join("");
+      headline = named.headline;
+    }
     const parts = [];
     if (label) parts.push(label);
     parts.push(headline);
     if (reason) parts.push(reason);
     if (facts.progress && !(facts.state === "running" && facts.observedAt)) parts.push(facts.progress);
     if (detail) parts.push(detail);
+    if (machine && machine.kind === "unknown") parts.push(machine.name + " is not a configured machine");
     const summary = agentChipTrim(facts.summary, AGENT_CHIP_SUMMARY_MAX);
     if (summary && facts.state !== "running") parts.push(summary);
     const tooltip = parts.join(" · ");
@@ -39348,11 +39403,34 @@ function agentChipModel(facts, now, name) {
       // A dispatch run's chip opens the Agent Card (`271l`); a manual
       // bind's chip stays a plain label.
       card: facts.origin === "dispatch",
-      key: [facts.state, text, tooltip].join("\u0000"),
+      key: [facts.state, text, tooltip].concat(machine ? [machine.color || machine.kind] : []).join("\u0000"),
+      ...(machine ? { machine, textParts } : {}),
     });
   } catch (error) {
     return null;
   }
+}
+
+// Paint chip text, with a named machine in its own hue. The host remembers
+// what it shows, so an unchanged repaint touches no DOM.
+function paintAgentChipText(host, model) {
+  const text = String(model.text);
+  const doc = host.ownerDocument || (typeof document !== "undefined" ? document : null);
+  const parts = model.machine && Array.isArray(model.textParts) && doc &&
+    typeof doc.createTextNode === "function" && typeof host.appendChild === "function"
+    ? model.textParts
+    : null;
+  const tint = parts ? String(model.machine.color || model.machine.kind) : "";
+  if (host.textContent === text && String(host.bobAgentChipTint || "") === tint) return;
+  host.bobAgentChipTint = tint;
+  if (!parts) {
+    host.textContent = text;
+    return;
+  }
+  host.textContent = "";
+  host.appendChild(doc.createTextNode(parts[0]));
+  host.appendChild(agentMachineEl(doc, model.machine, parts[1]));
+  if (parts[2]) host.appendChild(doc.createTextNode(parts[2]));
 }
 
 function buildAgentChipElement(doc, model) {
@@ -39365,7 +39443,7 @@ function buildAgentChipElement(doc, model) {
     host.setAttribute("data-tooltip-position", "top");
     host.setAttribute("data-bob-agent-state", String(model.state || "none"));
     host.setAttribute("data-bob-agent-tone", String(model.tone || "neutral"));
-    host.textContent = String(model.text);
+    paintAgentChipText(host, model);
     return host;
   } catch (error) {
     return null;
@@ -39379,7 +39457,7 @@ function paintAgentChipElement(host, model) {
     host.setAttribute("aria-label", String(model.tooltip || model.text));
     host.setAttribute("data-bob-agent-state", String(model.state || "none"));
     host.setAttribute("data-bob-agent-tone", String(model.tone || "neutral"));
-    if (host.textContent !== String(model.text)) host.textContent = String(model.text);
+    paintAgentChipText(host, model);
     return true;
   } catch (error) {
     return false;
@@ -39681,7 +39759,12 @@ function agentCardModel(facts, context) {
       if (project) strip.push(project + (visibility === "private" ? " 🔒" : visibility === "public" ? " 🌐" : ""));
       if (modeLabel) strip.push(modeLabel);
       if (size) strip.push(size);
-      if (facts.host) strip.push(agentChipTrim(facts.host, 40));
+      if (facts.host) {
+        // The pill names the assigned machine, so a different observed host
+        // says what it is.
+        const host = agentChipTrim(facts.host, 40);
+        strip.push(facts.machine && agentMachineSlug(facts.host) !== facts.machine.name ? "seen on " + host : host);
+      }
       const duration = agentCardDuration(facts, now);
       if (duration) strip.push(duration);
     }
@@ -39706,7 +39789,9 @@ function agentCardModel(facts, context) {
       name,
       gateId,
       gateReady,
+      dispatchHost: readable ? agentChipString(facts.dispatchHost) : "",
       pill: Object.freeze({
+        ...(chip && chip.machine ? { machine: chip.machine, textParts: chip.textParts } : {}),
         text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
         tone: chip ? chip.tone : "neutral",
         state: chip ? chip.state : "",
@@ -39858,7 +39943,8 @@ function buildAgentCardElement(doc, model) {
     const head = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-head"));
     const name = head.appendChild(agentCardEl(doc, "h2", "bob-agent-card-name", model.name));
     name.setAttribute("id", "bob-agent-card-name");
-    const pill = head.appendChild(agentCardEl(doc, "span", "bob-agent-card-pill", model.pill.text));
+    const pill = head.appendChild(agentCardEl(doc, "span", "bob-agent-card-pill"));
+    paintAgentChipText(pill, model.pill);
     pill.setAttribute("data-bob-agent-state", String(model.pill.state || "none"));
     pill.setAttribute("data-bob-agent-tone", String(model.pill.tone || "neutral"));
     pill.setAttribute("aria-label", String(model.pill.label || model.pill.text));
@@ -39971,11 +40057,16 @@ function disarmAgentChipCard(host) {
 // Config (shared bob `config.yml`, both inert by default):
 // - `agent_card.gateway_answers` (boolean, default false)
 // - `agent_card.gateway_url` (validated `https://` or loopback `http://`,
-//   trailing slash stripped, default "")
+//   trailing slash stripped, default ""): the default machine's gateway when
+//   its `agents.machines` row names none
+// - `agents.machines[].gateway_url` (same validation): each machine's gateway
+//
+// A gate lives on the machine that launched the run, so its answer goes to
+// that machine's gateway and never to another one.
 //
 // Credentials live ONLY in Obsidian device-local storage
-// (`app.loadLocalStorage` / `app.saveLocalStorage`) under
-// `bob-ledger-tools:sase-gateway-auth:v1` — never vault notes, Agent Notes,
+// (`app.loadLocalStorage` / `app.saveLocalStorage`), one per gateway URL under
+// `bob-ledger-tools:sase-gateway-auth:v2` — never vault notes, Agent Notes,
 // `.obsidian/*/data.json`, `~/.config/bob/config.yml`, the ledger, or audit
 // logs. `agentGatewayRedact` guarantees tokens and pairing codes never reach
 // errors, notices, tooltips, or DOM attributes.
@@ -39983,7 +40074,10 @@ function disarmAgentChipCard(host) {
 const AGENT_GATEWAY_CONFIG_SECTION = "agent_card";
 const AGENT_GATEWAY_ANSWERS_KEY = "gateway_answers";
 const AGENT_GATEWAY_URL_KEY = "gateway_url";
-const AGENT_GATEWAY_STORAGE_KEY = "bob-ledger-tools:sase-gateway-auth:v1";
+const AGENT_GATEWAY_STORAGE_KEY = "bob-ledger-tools:sase-gateway-auth:v2";
+// The single credential of earlier builds; folded into the store on read.
+const AGENT_GATEWAY_LEGACY_STORAGE_KEY = "bob-ledger-tools:sase-gateway-auth:v1";
+const AGENT_GATEWAY_STORE_VERSION = 2;
 const AGENT_GATEWAY_PAIR_SCHEMA_VERSION = 1;
 const AGENT_GATEWAY_SCHEMA_VERSION = 6;
 const AGENT_GATEWAY_GATE_KINDS = Object.freeze([
@@ -40007,6 +40101,7 @@ const AGENT_GATEWAY_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const AGENT_GATEWAY_VIEW_STATES = Object.freeze([
   "loading",
   "disconnected",
+  "unconfigured",
   "unpaired",
   "unauthorized",
   "already_answered",
@@ -40050,8 +40145,9 @@ function agentGatewayNormalizeUrl(value) {
   }
 }
 
-// Shared-config reader for the gateway switch and URL. Defaults off/empty so
-// the card stays identical to epic 4 when unconfigured. Never throws.
+// Shared-config reader for the gateway switch, the default gateway URL, and
+// the machines that carry their own. Defaults off/empty so the card stays
+// identical to epic 4 when unconfigured. Never throws.
 function agentCardGatewayConfig(options) {
   try {
     const opts = options && typeof options === "object" ? options : {};
@@ -40078,7 +40174,13 @@ function agentCardGatewayConfig(options) {
       : null;
     const answers = Boolean(section && section[AGENT_GATEWAY_ANSWERS_KEY] === true);
     const url = section ? agentGatewayNormalizeUrl(section[AGENT_GATEWAY_URL_KEY]) : "";
-    return Object.freeze({ answers, url });
+    const agents = parsed && parsed.agents && typeof parsed.agents === "object" ? parsed.agents : null;
+    return Object.freeze({
+      answers,
+      url,
+      machines: taskSaseMachinesNormalize(agents),
+      writer: agentMachineSlug(agents && agents.writer),
+    });
   } catch (_error) {
     return Object.freeze({ answers: false, url: "" });
   }
@@ -40110,15 +40212,181 @@ function agentGatewayValidateCredential(value) {
   }
 }
 
-// Load the device-local credential through an injected storage adapter
-// (`{ load(), save(), clear() }`). Returns the validated record or null.
-function agentGatewayLoadCredential(adapter) {
+// One key per gateway: scheme and host in lower case, no default port, no
+// trailing slash. "" when the URL is not an allowed gateway.
+function agentGatewayUrlKey(value) {
+  const url = agentGatewayNormalizeUrl(value);
+  if (!url) return "";
   try {
-    if (!adapter || typeof adapter.load !== "function") return null;
-    return agentGatewayValidateCredential(adapter.load(AGENT_GATEWAY_STORAGE_KEY));
+    const parsed = new URL(url);
+    return parsed.protocol + "//" + parsed.host + parsed.pathname.replace(/\/+$/, "");
   } catch (_error) {
-    return null;
+    return url;
   }
+}
+
+// The gateways this config knows, in config order. Exactly one is the default
+// machine's; only that one may use `agent_card.gateway_url`. `host` matches a
+// note's machine, and `name` is what messages say: empty without a usable
+// machines list, so a single-gateway setup reads as it always has.
+function agentGatewayTargets(config) {
+  const cfg = config && typeof config === "object" ? config : {};
+  const defaultUrl = agentGatewayNormalizeUrl(cfg.url);
+  const list = cfg.machines && !cfg.machines.invalid ? cfg.machines : null;
+  const targets = (list ? list.machines : []).map((machine) => {
+    const isDefault = machine.name === list.defaultName;
+    return {
+      name: machine.name,
+      host: machine.name,
+      label: machine.label,
+      color: machine.color,
+      isDefault,
+      known: true,
+      url: agentGatewayNormalizeUrl(machine.gateway_url) || (isDefault ? defaultUrl : ""),
+    };
+  });
+  if (!targets.some((target) => target.isDefault)) {
+    const host = typeof cfg.writer === "string" ? cfg.writer : "";
+    targets.unshift({ name: "", host, label: "", color: null, isDefault: true, known: true, url: defaultUrl });
+  }
+  return Object.freeze(targets.map((target) => Object.freeze(target)));
+}
+
+// The gateway that owns one note's gates, from its `dispatch_host`. A note
+// without one belongs to the default machine. A machine the config does not
+// know gets a target with no URL, never the default's.
+function agentGatewayTargetFor(dispatchHost, targets) {
+  const host = agentMachineSlug(dispatchHost);
+  const hit = targets.find((target) => (host ? target.host === host : target.isDefault));
+  return hit || Object.freeze({ name: host, host, label: "", color: null, isDefault: false, known: false, url: "" });
+}
+
+function agentGatewayForeignKeys(targets) {
+  return targets.filter((target) => !target.isDefault && target.url).map((target) => agentGatewayUrlKey(target.url));
+}
+
+// The device-local pairings: `{ gateways: Map<urlKey, credential>, defaultKey }`.
+// `defaultKey` is the gateway paired for the default machine, which keeps
+// working when the config names no URL or spells it another way.
+function agentGatewayStoreFrom(value) {
+  const gateways = new Map();
+  try {
+    const rows = value && value.version === AGENT_GATEWAY_STORE_VERSION && Array.isArray(value.gateways) ? value.gateways : [];
+    for (const row of rows) {
+      const credential = agentGatewayValidateCredential(row);
+      if (credential) gateways.set(agentGatewayUrlKey(credential.url), credential);
+    }
+  } catch (_error) {}
+  const defaultKey = value && typeof value.defaultKey === "string" && gateways.has(value.defaultKey) ? value.defaultKey : "";
+  return { gateways, defaultKey };
+}
+
+// Write the store, or remove it once no pairing is left.
+function agentGatewaySaveStore(adapter, store) {
+  try {
+    if (!store.gateways.size) return adapter.clear(AGENT_GATEWAY_STORAGE_KEY);
+    return adapter.save(AGENT_GATEWAY_STORAGE_KEY, {
+      version: AGENT_GATEWAY_STORE_VERSION,
+      gateways: Array.from(store.gateways.values(), (credential) => ({ ...credential })),
+      defaultKey: store.defaultKey,
+    });
+  } catch (_error) {
+    return false;
+  }
+}
+
+// Add one pairing. A default-machine pairing replaces the previous one unless
+// that gateway belongs to another machine (`foreignKeys`).
+function agentGatewayStorePut(store, credential, foreignKeys, isDefault) {
+  const key = agentGatewayUrlKey(credential.url);
+  const old = store.defaultKey;
+  if (isDefault) {
+    if (old && old !== key && !foreignKeys.includes(old)) store.gateways.delete(old);
+    store.defaultKey = key;
+  }
+  store.gateways.set(key, credential);
+  return store;
+}
+
+// Load every pairing through an injected storage adapter (`{ load(), save(),
+// clear() }`). An earlier build's single credential belongs to the default
+// machine: it joins the store, and its old record goes only once the new one
+// reads back, so no pairing is lost.
+function agentGatewayLoadStore(adapter) {
+  let store = agentGatewayStoreFrom(null);
+  try {
+    store = agentGatewayStoreFrom(adapter.load(AGENT_GATEWAY_STORAGE_KEY));
+    const legacy = agentGatewayValidateCredential(adapter.load(AGENT_GATEWAY_LEGACY_STORAGE_KEY));
+    if (!legacy) return store;
+    agentGatewayStorePut(store, legacy, Array.from(store.gateways.keys()), true);
+    const kept = agentGatewaySaveStore(adapter, store) &&
+      agentGatewayStoreFrom(adapter.load(AGENT_GATEWAY_STORAGE_KEY)).gateways.get(store.defaultKey);
+    if (kept && kept.token === legacy.token) adapter.clear(AGENT_GATEWAY_LEGACY_STORAGE_KEY);
+  } catch (_error) {}
+  return store;
+}
+
+// The store key of one target's pairing, or "". Only the default machine may
+// use `defaultKey`, and never when that gateway is another machine's.
+function agentGatewayPairedKey(store, target, targets) {
+  if (!target || !target.known) return "";
+  const key = agentGatewayUrlKey(target.url);
+  if (key && store.gateways.has(key)) return key;
+  if (!target.isDefault || agentGatewayForeignKeys(targets).includes(store.defaultKey)) return "";
+  return store.defaultKey;
+}
+
+function agentGatewayCredentialFor(store, target, targets) {
+  return store.gateways.get(agentGatewayPairedKey(store, target, targets)) || null;
+}
+
+const AGENT_GATEWAY_PAIR_STATUS = Object.freeze({
+  paired: "Paired",
+  unpaired: "Not paired",
+  unconfigured: "No gateway URL",
+});
+
+// One Pair-list row per named machine.
+function agentGatewayPairRows(targets, store) {
+  return targets.filter((target) => target.name).map((target) => {
+    const status = agentGatewayCredentialFor(store, target, targets) ? "paired" : target.url ? "unpaired" : "unconfigured";
+    return Object.freeze({ target, status, statusText: AGENT_GATEWAY_PAIR_STATUS[status] });
+  });
+}
+
+function agentGatewayLabel(target) {
+  return target && target.name ? target.name + " gateway" : "Gateway";
+}
+
+// Where else to answer. Telegram carries only the default machine's gates.
+function agentGatewayElsewhere(target) {
+  return target && target.name && !target.isDefault ? "SASE on " + target.name : "SASE or Telegram";
+}
+
+function agentGatewayAnswerIn(target) {
+  return "Answer in " + agentGatewayElsewhere(target) + ".";
+}
+
+// The view for a target with no usable pairing: one that can be paired, or a
+// machine whose gateway the config does not name.
+function agentGatewayUnpairedView(target) {
+  const label = agentGatewayLabel(target);
+  if (!target || !target.name || target.url) {
+    return { state: "unpaired", headline: label + " not paired", detail: "Pair this device to answer gates here.", options: [], retry: false };
+  }
+  return {
+    state: "unconfigured",
+    headline: "No gateway for " + target.name,
+    detail: (target.known
+      ? "Set gateway_url for " + target.name + " in bob/config.yml. "
+      : target.name + " is not in agents.machines. ") + agentGatewayAnswerIn(target),
+    options: [],
+    retry: false,
+  };
+}
+
+function agentGatewayDisconnectedView(target) {
+  return { state: "disconnected", headline: agentGatewayLabel(target) + " disconnected", detail: agentGatewayAnswerIn(target), options: [], retry: true };
 }
 
 // Redact bearer tokens and pairing codes from any message before it reaches
@@ -40384,10 +40652,13 @@ function agentGatewayAnswerableQuestionOption(raw, questionIndex, optionIndex) {
 // Classify a live gate-detail response (`MobileNotificationDetailResponseWire`)
 // into an explicit safe UI state. `status` is the HTTP status (0/null on
 // network failure); `body` is the parsed JSON (or null); `context` carries
-// `{ gateId, paired }`. Only `ready` enables buttons.
+// `{ gateId, paired, target }`. Only `ready` enables buttons.
 function agentGatewayViewFromResponse(status, body, context) {
   try {
     const ctx = context && typeof context === "object" ? context : {};
+    const label = agentGatewayLabel(ctx.target);
+    const answerIn = agentGatewayAnswerIn(ctx.target);
+    const needs = " needs " + agentGatewayElsewhere(ctx.target);
     const wantId = typeof ctx.gateId === "string" ? ctx.gateId : "";
     const fail = (state, headline, detail, extra) => Object.freeze({
       state,
@@ -40398,13 +40669,13 @@ function agentGatewayViewFromResponse(status, body, context) {
       ...(extra && typeof extra === "object" ? extra : {}),
     });
     if (ctx.paired !== true) {
-      return fail("unpaired", "Gateway not paired", "Pair this device to answer gates here.", { mobile: true });
+      return fail("unpaired", label + " not paired", "Pair this device to answer gates here.", { mobile: true });
     }
     if (status === null || status === undefined || status === 0) {
-      return fail("disconnected", "Gateway disconnected", "Answer in SASE or Telegram.");
+      return fail("disconnected", label + " disconnected", answerIn);
     }
     if (status === 401 || status === 403) {
-      return fail("unauthorized", "Gateway session expired — pair again", "Pair again to keep answering here.");
+      return fail("unauthorized", label + " session expired — pair again", "Pair again to keep answering here.");
     }
     if (status === 404) {
       return fail("stale", "Gate changed or expired", "Refresh to check.");
@@ -40420,13 +40691,13 @@ function agentGatewayViewFromResponse(status, body, context) {
       return fail("stale", "Gate changed or expired", "Refresh to check.");
     }
     if (status === 400 && body && typeof body === "object" && body.code === "unsupported_action") {
-      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.");
+      return fail("fallback", "This gate" + needs, answerIn);
     }
     if (typeof status === "number" && (status < 200 || status >= 300)) {
-      return fail("disconnected", "Gateway disconnected", "Answer in SASE or Telegram.");
+      return fail("disconnected", label + " disconnected", answerIn);
     }
     if (!body || typeof body !== "object") {
-      return fail("disconnected", "Gateway disconnected", "Answer in SASE or Telegram.");
+      return fail("disconnected", label + " disconnected", answerIn);
     }
     const action = body.action && typeof body.action === "object" ? body.action : null;
     const notification = body.notification && typeof body.notification === "object" ? body.notification : null;
@@ -40452,7 +40723,7 @@ function agentGatewayViewFromResponse(status, body, context) {
     const isGate = AGENT_GATEWAY_GATE_KINDS.includes(rawKind);
     const isQuestion = AGENT_GATEWAY_QUESTION_KINDS.includes(rawKind);
     if (state === "unsupported" || (!isGate && !isQuestion)) {
-      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.");
+      return fail("fallback", "This gate" + needs, answerIn);
     }
     if (state !== "available") {
       return fail("stale", "Gate changed or expired", "Refresh to check.");
@@ -40472,23 +40743,23 @@ function agentGatewayViewFromResponse(status, body, context) {
     if (isQuestion) {
       const questions = Array.isArray(action.questions) ? action.questions : [];
       if (questions.length !== 1) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "multi_question" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "multi_question" });
       }
       const q0 = questions[0];
       if (!q0 || typeof q0 !== "object" || q0.multi_select === true || q0.multiSelect === true) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "multi_select" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "multi_select" });
       }
       if (agentGatewayContainsProjectKey(q0.header) || agentGatewayContainsProjectKey(q0.question)) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_label" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "unsafe_label" });
       }
       const qIndex = Number.isInteger(q0.index) && q0.index >= 0 ? q0.index : 0;
       const rawOptions = Array.isArray(q0.options) ? q0.options : [];
       const options = rawOptions.map((raw, idx) => agentGatewayAnswerableQuestionOption(raw, qIndex, idx));
       if (!options.length || options.some((option) => !option)) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "structured_inputs" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "structured_inputs" });
       }
       if (new Set(options.map((option) => option.label)).size !== options.length) {
-        return fail("fallback", "This question needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "ambiguous_options" });
+        return fail("fallback", "This question" + needs, answerIn, { reason: "ambiguous_options" });
       }
       const qHeader = agentGatewaySafeText(q0.header, 160);
       const qText = agentGatewaySafeText(q0.question, 240);
@@ -40517,14 +40788,14 @@ function agentGatewayViewFromResponse(status, body, context) {
       if (parsed && parsed.button) options.push(parsed.button);
     }
     if (sawUnsafeLabel || new Set(options.map((option) => option.label)).size !== options.length) {
-      return fail("fallback", "This gate needs SASE or Telegram", "Answer in SASE or Telegram.", { reason: "unsafe_or_ambiguous_options" });
+      return fail("fallback", "This gate" + needs, answerIn, { reason: "unsafe_or_ambiguous_options" });
     }
     if (!options.length) {
       const reason = sawRequiresTty ? "requires_tty" : "structured_inputs";
       return fail(
         "fallback",
-        reason === "requires_tty" ? "This gate needs a terminal" : "This gate needs SASE or Telegram",
-        "Answer in SASE or Telegram.",
+        reason === "requires_tty" ? "This gate needs a terminal" : "This gate" + needs,
+        answerIn,
         { reason },
       );
     }
@@ -40544,13 +40815,7 @@ function agentGatewayViewFromResponse(status, body, context) {
       kind: "gate",
     });
   } catch (_error) {
-    return Object.freeze({
-      state: "disconnected",
-      headline: "Gateway disconnected",
-      detail: "Answer in SASE or Telegram.",
-      options: Object.freeze([]),
-      retry: true,
-    });
+    return Object.freeze({ ...agentGatewayDisconnectedView(context && context.target), options: Object.freeze([]) });
   }
 }
 
@@ -40607,6 +40872,86 @@ function agentGatewayAnswerPath(view, option) {
   } catch (_error) {
     return null;
   }
+}
+// ---- src/142p-agent-machines.js ----
+// --- Agent machines: which machine a dispatch run is assigned to ------------
+// Bob stamps the claiming machine on a dispatch note as sparse
+// `dispatch_host`; `host` stays the machine that was observed running it. A
+// note without `dispatch_host` belongs to the default machine
+// (`agents.writer`), exactly like bob-cli `require_note_owner`. Names and hues
+// come from `agents.machines` through the shared pill fragment (`264p`), so a
+// chip, the Agent Card, and a recipe fence always agree. Without that list no
+// surface names a machine. Pure apart from the one config read; never throws.
+
+const AGENT_MACHINE_CLASS = "bob-agent-machine";
+const AGENT_MACHINE_NAME_MAX = 24;
+
+// bob-cli `writer_pin::host_slug`: how host names compare.
+function agentMachineSlug(value) {
+  try {
+    if (typeof value !== "string") return "";
+    return value.replace(/[^A-Za-z0-9_-]/gu, "-").toLowerCase().replace(/^-+|-+$/g, "");
+  } catch (_error) {
+    return "";
+  }
+}
+
+// The normalized machine list, or null when addressing is off, unreadable, or
+// malformed: a broken list must not mark every run as unknown.
+function agentMachinesLive(options) {
+  try {
+    const config = taskSaseMachinesLive(options);
+    return config && !config.invalid && config.machines.length ? config : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// `{ name, kind, color }` for one note's `dispatch_host`, or null when no
+// machine can be named. `kind` is `named`, `default` (no stamp), or `unknown`
+// (stamped by a machine that is no longer configured).
+function agentMachineFor(dispatchHost, config) {
+  try {
+    if (!config || config.invalid || !Array.isArray(config.machines)) return null;
+    const slug = agentMachineSlug(dispatchHost);
+    const name = slug || config.defaultName || "";
+    if (!name) return null;
+    const known = config.machines.find((entry) => entry.name === name);
+    return Object.freeze({
+      name: known ? name : agentChipTrim(name, AGENT_MACHINE_NAME_MAX),
+      kind: !known ? "unknown" : slug ? "named" : "default",
+      color: known ? known.color : null,
+    });
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Facts with their assigned `machine`. Only a readable dispatch note has one,
+// so a manual bind's facts, and every model built from them, never change.
+function agentFactsWithMachine(facts, config) {
+  try {
+    if (!facts || facts.damaged || facts.unindexed || facts.origin !== "dispatch") return facts;
+    const machine = agentMachineFor(facts.dispatchHost, config);
+    return machine ? Object.freeze({ ...facts, machine }) : facts;
+  } catch (_error) {
+    return facts;
+  }
+}
+
+function agentMachineStyle(machine) {
+  const hue = machine && machine.color ? TASK_SASE_MACHINE_HUE_COLORS[machine.color] : "";
+  return hue ? "--bob-agent-machine-color: var(--color-" + hue + ")" : "";
+}
+
+// A span that carries the machine's hue; an unknown machine warns instead.
+function agentMachineEl(doc, machine, text) {
+  const el = doc.createElement("span");
+  el.setAttribute("class", AGENT_MACHINE_CLASS + (machine.kind === "unknown" ? " is-unknown" : ""));
+  const style = agentMachineStyle(machine);
+  if (style) el.setAttribute("style", style);
+  el.textContent = String(text);
+  return el;
 }
 // ---- src/142d-block-marks-render.js ----
 // --- Blocked-reason marks: miniature renderer ------------------------------
@@ -213548,9 +213893,11 @@ function agentsDashGroupDelegations(entries) {
   }
 }
 
-function agentsDashRowLabel(state, chipText) {
+function agentsDashRowLabel(state, chipText, machineName) {
   try {
     const key = String(state || "").trim().toLowerCase();
+    // The chip's own words already name the machine.
+    if (machineName) return key === "review_thin" ? "✓ Review · " + machineName + " · thin" : String(chipText || "");
     if (key === "review_thin") return "✓ Review · thin";
     if (key === "review") return String(chipText || "✓ review");
     if (key === "claimed" || key === "queued") return "◌ Queued";
@@ -213616,7 +213963,7 @@ function agentsDashRowFor(delegation, now) {
     } catch (_error) {
       seen = "";
     }
-    const pillText = agentsDashRowLabel(state, chip ? chip.text : "");
+    const pillText = agentsDashRowLabel(state, chip ? chip.text : "", chip && chip.machine ? chip.machine.name : "");
     const pillTone = chip ? String(chip.tone || "neutral") : "neutral";
     const progress = state === "running" && !(chip && chip.tone === "checking")
       ? String(facts.progress || "")
@@ -213959,6 +214306,7 @@ class BobLedgerToolsAgentsDashMixin {
       const files = vault.getMarkdownFiles() || [];
       const out = [];
       const folder = this.agentsDashFolder();
+      const machines = agentMachinesLive();
       for (const file of files) {
         try {
           const path = file && typeof file.path === "string" ? file.path : "";
@@ -213972,7 +214320,9 @@ class BobLedgerToolsAgentsDashMixin {
           if (!stem) continue;
           let facts = null;
           try {
-            facts = typeof agentCardFactsFromFrontmatter === "function" ? agentCardFactsFromFrontmatter(frontmatter) : null;
+            facts = typeof agentCardFactsFromFrontmatter === "function"
+              ? agentFactsWithMachine(agentCardFactsFromFrontmatter(frontmatter), machines)
+              : null;
           } catch (_error) {
             facts = null;
           }
@@ -219908,17 +220258,17 @@ function taskSaseMachinesReadFile(options = {}) {
     const opts = options && typeof options === "object" ? options : {};
     const fsModule = opts.fsModule === undefined ? taskSaseMachinesRequireModule("fs") : opts.fsModule;
     if (!fsModule || typeof fsModule.readFileSync !== "function") return null;
-    const parseYaml = opts.parseYaml === undefined
-      ? (typeof parseYaml === "function" ? parseYaml : null)
-      : opts.parseYaml;
-    if (typeof parseYaml !== "function") return null;
+    // Never name this `parseYaml`: the shadowed `typeof` would throw.
+    const obsidianModule = opts.parseYaml === undefined ? taskSaseMachinesRequireModule("obsidian") : null;
+    const parser = opts.parseYaml === undefined ? obsidianModule && obsidianModule.parseYaml : opts.parseYaml;
+    if (typeof parser !== "function") return null;
     const configPath = taskSaseMachinesConfigPath(opts);
     if (!configPath) return null;
     const key = taskSaseMachinesCacheKey(fsModule, configPath);
     if (key !== null && taskSaseMachinesCache.key === key) return taskSaseMachinesCache.value;
     let value = null;
     try {
-      value = taskSaseMachinesNormalize(parseYaml(fsModule.readFileSync(configPath, "utf8")).agents);
+      value = taskSaseMachinesNormalize(parser(fsModule.readFileSync(configPath, "utf8")).agents);
     } catch (_error) {
       value = null;
     }
@@ -232488,6 +232838,19 @@ class BobLedgerToolsAgentChipsMixin {
     }
   }
 
+  // The configured machines, read once per build when a `memo` is given.
+  agentMachines(memo) {
+    try {
+      const key = "\u0000machines";
+      if (memo instanceof Map && memo.has(key)) return memo.get(key);
+      const machines = agentMachinesLive();
+      if (memo instanceof Map) memo.set(key, machines);
+      return machines;
+    } catch (error) {
+      return null;
+    }
+  }
+
   // Agent-note facts for one link, read from the metadata cache only. Null
   // means the link resolves to no file; `{ unindexed: true }` means the file
   // has no cache entry yet. `memo` (a Map) dedupes repeated links per build.
@@ -232508,7 +232871,8 @@ class BobLedgerToolsAgentChipsMixin {
         if (file) {
           const cache = metadataCache.getFileCache(file);
           facts = cache
-            ? agentNoteFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true })
+            ? agentFactsWithMachine(agentNoteFactsFromFrontmatter(cache.frontmatter), this.agentMachines(memo)) ||
+              Object.freeze({ damaged: true })
             : Object.freeze({ unindexed: true });
         }
       }
@@ -233224,6 +233588,7 @@ class AgentCardModal extends AgentCardModalBase {
     this.gateRequestSeq = 0;
     this.gateSubmitInFlight = false;
     this.gateView = null;
+    this.gateTarget = null;
     this.gatePendingOption = null;
     this.gateFeedbackEl = null;
     this.gateFeedbackOption = null;
@@ -233439,8 +233804,11 @@ class AgentCardModal extends AgentCardModalBase {
     try {
       const metadata = this.app && this.app.metadataCache;
       const cache = metadata && typeof metadata.getFileCache === "function" ? metadata.getFileCache(this.file) : null;
-      const facts = cache ? agentCardFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true }) : Object.freeze({ unindexed: true });
       const plugin = this.agentCardPlugin;
+      const machines = plugin && typeof plugin.agentMachines === "function" ? plugin.agentMachines() : null;
+      const facts = cache
+        ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), machines) || Object.freeze({ damaged: true })
+        : Object.freeze({ unindexed: true });
       const now = plugin && typeof plugin.agentChipsNow === "function" ? plugin.agentChipsNow() : new Date();
       const model = agentCardModel(facts, {
         stem: this.stem,
@@ -233712,7 +234080,8 @@ class BobLedgerToolsAgentCardMixin {
       if (file && typeof metadataCache.getFileCache === "function") {
         const cache = metadataCache.getFileCache(file);
         facts = cache
-          ? agentCardFactsFromFrontmatter(cache.frontmatter) || Object.freeze({ damaged: true })
+          ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), this.agentMachines()) ||
+            Object.freeze({ damaged: true })
           : Object.freeze({ unindexed: true });
       }
       const now = typeof this.agentChipsNow === "function" ? this.agentChipsNow() : new Date();
@@ -233815,11 +234184,12 @@ class BobLedgerToolsAgentCardMixin {
 // --- Agent Card gateway answers: transport, pairing, and card wiring -------
 // Epic 5 (`plugins-card-gateway`). RequestUrl transport with bounded timeouts,
 // device-local-only credential storage (never `saveData`, never vault files),
-// Pair/Clear SASE gateway commands, and the Agent Card gate section with all
+// Pair/Clear SASE gateway commands (the pair modal is `271n`), and the Agent
+// Card gate section, which talks only to the gateway of the machine that owns
+// the note, with all
 // five safety cases, single-flight fetch, double-tap lock, and mobile
 // fallback. Display names only, never `gh_*` keys. Never throws.
 
-const AGENT_GATEWAY_PAIR_MODAL_CLASS = "bob-agent-gateway-pair-modal";
 const AGENT_GATEWAY_SECTION_CLASS = "bob-agent-gateway";
 const AGENT_GATEWAY_ACTION_ATTR = "data-bob-gateway-action";
 const AGENT_GATEWAY_OPTION_ATTR = "data-bob-gateway-option";
@@ -233969,129 +234339,6 @@ function agentGatewayRequestJson(transport, request) {
   return attempt;
 }
 
-class AgentGatewayPairModal extends AgentCardModalBase {
-  constructor(app, options = {}) {
-    super(app);
-    this.gatewayPlugin = options.plugin || null;
-    this.gatewayUrl = String(options.url || "");
-    this.onPaired = typeof options.onPaired === "function" ? options.onPaired : null;
-    this.pending = false;
-    this.closed = false;
-    this.urlInput = null;
-    this.pairIdInput = null;
-    this.codeInput = null;
-    this.pairButton = null;
-  }
-
-  gatewayPairDoc() {
-    const root = this.contentEl || this.modalEl;
-    return (root && root.ownerDocument) || (this.app && this.app.document) || (typeof document !== "undefined" ? document : null);
-  }
-
-  onOpen() {
-    try {
-      if (this.modalEl) {
-        this.modalEl.addClass?.(AGENT_GATEWAY_PAIR_MODAL_CLASS);
-        this.modalEl.setAttribute?.("role", "dialog");
-        this.modalEl.setAttribute?.("aria-modal", "true");
-        this.modalEl.setAttribute?.("aria-label", "Pair SASE gateway");
-      }
-      const content = this.contentEl;
-      const doc = this.gatewayPairDoc();
-      if (!content || !doc || typeof doc.createElement !== "function") return;
-      content.empty?.();
-      const form = agentCardEl(doc, "div", "bob-agent-gateway-pair");
-      form.appendChild(agentCardEl(doc, "h2", "bob-agent-gateway-pair-title", "Pair SASE gateway"));
-      form.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair-note",
-        "Run “sase mobile gateway pair” on Athena first. The bearer token stays on this device only — never in synced notes."));
-      const urlLabel = form.appendChild(agentCardEl(doc, "label", "bob-agent-gateway-pair-label", "Gateway URL"));
-      // bob-text: literal gateway pairing URL; never parsed as a Bob link.
-      this.urlInput = doc.createElement("input");
-      this.urlInput.setAttribute("type", "url");
-      this.urlInput.setAttribute("aria-label", "Gateway URL");
-      this.urlInput.value = this.gatewayUrl;
-      urlLabel.appendChild(this.urlInput);
-      const idLabel = form.appendChild(agentCardEl(doc, "label", "bob-agent-gateway-pair-label", "Pairing ID"));
-      // bob-text: literal gateway pairing ID; never parsed as a Bob link.
-      this.pairIdInput = doc.createElement("input");
-      this.pairIdInput.setAttribute("type", "text");
-      this.pairIdInput.setAttribute("aria-label", "Pairing ID");
-      this.pairIdInput.setAttribute("autocomplete", "off");
-      idLabel.appendChild(this.pairIdInput);
-      const codeLabel = form.appendChild(agentCardEl(doc, "label", "bob-agent-gateway-pair-label", "Pairing code"));
-      // bob-text: literal gateway pairing code; never parsed as a Bob link.
-      this.codeInput = doc.createElement("input");
-      this.codeInput.setAttribute("type", "password");
-      this.codeInput.setAttribute("aria-label", "Pairing code");
-      this.codeInput.setAttribute("autocomplete", "off");
-      codeLabel.appendChild(this.codeInput);
-      const actions = form.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair-actions"));
-      this.pairButton = actions.appendChild(agentCardEl(doc, "button", "mod-cta", "Pair"));
-      this.pairButton.setAttribute("type", "button");
-      this.pairButton.setAttribute(AGENT_GATEWAY_ACTION_ATTR, "pair");
-      const cancel = actions.appendChild(agentCardEl(doc, "button", "", "Cancel"));
-      cancel.setAttribute("type", "button");
-      cancel.setAttribute(AGENT_GATEWAY_ACTION_ATTR, "cancel");
-      content.appendChild(form);
-      this.pairClickListener = (event) => this.gatewayPairOnClick(event);
-      content.addEventListener?.("click", this.pairClickListener);
-      this.urlInput.focus?.();
-    } catch (_error) {}
-  }
-
-  gatewayPairOnClick(event) {
-    try {
-      const target = event && event.target;
-      const button = target && target.closest ? target.closest("[" + AGENT_GATEWAY_ACTION_ATTR + "]") : target;
-      const action = button && button.getAttribute ? button.getAttribute(AGENT_GATEWAY_ACTION_ATTR) : "";
-      if (action === "cancel" && !this.pending) this.close();
-      else if (action === "pair") void this.gatewayPairSubmit();
-    } catch (_error) {}
-  }
-
-  async gatewayPairSubmit() {
-    if (this.pending || this.closed) return false;
-    const plugin = this.gatewayPlugin;
-    if (!plugin || typeof plugin.agentGatewayPairFinish !== "function") return false;
-    const url = agentGatewayNormalizeUrl(this.urlInput && this.urlInput.value);
-    const pairingId = this.pairIdInput && typeof this.pairIdInput.value === "string" ? this.pairIdInput.value.trim() : "";
-    const code = this.codeInput && typeof this.codeInput.value === "string" ? this.codeInput.value : "";
-    if (!url || !pairingId || !code) {
-      try { new Notice("Enter the gateway URL, pairing ID, and pairing code."); } catch (_error) {}
-      return false;
-    }
-    this.pending = true;
-    if (this.pairButton) this.pairButton.disabled = true;
-    let ok = false;
-    try {
-      ok = await plugin.agentGatewayPairFinish({ url, pairingId, code });
-    } catch (_error) {
-      ok = false;
-    }
-    if (ok) {
-      if (this.codeInput) this.codeInput.value = "";
-      this.close();
-      if (this.onPaired) {
-        try { this.onPaired(); } catch (_error) {}
-      }
-    } else {
-      this.pending = false;
-      if (this.pairButton) this.pairButton.disabled = false;
-      this.codeInput?.focus?.();
-    }
-    return ok;
-  }
-
-  onClose() {
-    this.closed = true;
-    try {
-      if (this.codeInput) this.codeInput.value = "";
-      this.contentEl?.removeEventListener?.("click", this.pairClickListener);
-      this.contentEl?.empty?.();
-    } catch (_error) {}
-  }
-}
-
 class BobLedgerToolsAgentGatewayMixin {
   agentGatewayConfig() {
     try {
@@ -234101,11 +234348,27 @@ class BobLedgerToolsAgentGatewayMixin {
     }
   }
 
-  agentGatewayCredential() {
+  // Every gateway the shared config names, the default machine's included.
+  agentGatewayTargets() {
+    return agentGatewayTargets(this.agentGatewayConfig());
+  }
+
+  // The pairing for one target (the default machine's without one), or null.
+  agentGatewayCredential(target) {
     try {
-      return agentGatewayLoadCredential(agentGatewayStorageAdapter(this.app));
+      const targets = this.agentGatewayTargets();
+      const store = agentGatewayLoadStore(agentGatewayStorageAdapter(this.app));
+      return agentGatewayCredentialFor(store, target || agentGatewayTargetFor("", targets), targets);
     } catch (_error) {
       return null;
+    }
+  }
+
+  agentGatewayPairRows() {
+    try {
+      return agentGatewayPairRows(this.agentGatewayTargets(), agentGatewayLoadStore(agentGatewayStorageAdapter(this.app)));
+    } catch (_error) {
+      return [];
     }
   }
 
@@ -234127,12 +234390,15 @@ class BobLedgerToolsAgentGatewayMixin {
     }
   }
 
+  // Without a target, list every machine and its status; with one, or when no
+  // machine is named, go straight to that gateway's form.
   agentGatewayOpenPairModal(options = {}) {
     try {
-      const config = this.agentGatewayConfig();
+      const target = (options && options.target) || null;
       const modal = new AgentGatewayPairModal(this.app, {
         plugin: this,
-        url: (options && options.url) || config.url,
+        list: !target && this.agentGatewayPairRows().length > 0,
+        target: target || agentGatewayTargetFor("", this.agentGatewayTargets()),
         onPaired: options && options.onPaired,
       });
       modal.open();
@@ -234142,10 +234408,21 @@ class BobLedgerToolsAgentGatewayMixin {
     }
   }
 
-  agentGatewayClearPairing() {
+  // Clear one target's pairing, or every pairing on this device.
+  agentGatewayClearPairing(target) {
     try {
       const adapter = agentGatewayStorageAdapter(this.app);
+      if (target) {
+        const store = agentGatewayLoadStore(adapter);
+        const key = agentGatewayPairedKey(store, target, this.agentGatewayTargets());
+        store.gateways.delete(key);
+        if (store.defaultKey === key) store.defaultKey = "";
+        if (!agentGatewaySaveStore(adapter, store)) return false;
+        try { new Notice(agentGatewayLabel(target) + " pairing cleared on this device."); } catch (_error) {}
+        return true;
+      }
       adapter.clear(AGENT_GATEWAY_STORAGE_KEY);
+      adapter.clear(AGENT_GATEWAY_LEGACY_STORAGE_KEY);
       try { new Notice("SASE gateway pairing cleared on this device."); } catch (_error) {}
       return true;
     } catch (_error) {
@@ -234154,7 +234431,8 @@ class BobLedgerToolsAgentGatewayMixin {
   }
 
   // Exchange a pairing ID + code for a device-local bearer token. The token
-  // is stored ONLY via `saveLocalStorage` — never `saveData`, never vault.
+  // is stored ONLY via `saveLocalStorage` — never `saveData`, never vault —
+  // under its own gateway, so pairing one machine leaves the others alone.
   async agentGatewayPairFinish(request, options = {}) {
     try {
       const url = request && agentGatewayNormalizeUrl(request.url);
@@ -234169,6 +234447,10 @@ class BobLedgerToolsAgentGatewayMixin {
         try { new Notice("Gateway transport is unavailable here."); } catch (_error) {}
         return false;
       }
+      const targets = this.agentGatewayTargets();
+      const foreignKeys = agentGatewayForeignKeys(targets);
+      const isDefault = !foreignKeys.includes(agentGatewayUrlKey(url));
+      const target = targets.find((entry) => (isDefault ? entry.isDefault : agentGatewayUrlKey(entry.url) === agentGatewayUrlKey(url)));
       const platform = typeof agentGatewayIsMobile === "function" && agentGatewayIsMobile(options)
         ? "mobile"
         : "desktop";
@@ -234192,13 +234474,8 @@ class BobLedgerToolsAgentGatewayMixin {
           },
           timeoutMs: AGENT_GATEWAY_POST_TIMEOUT_MS,
         });
-      } catch (error) {
-        const detail = typeof agentGatewayRedact === "function"
-          ? agentGatewayRedact(error && error.message ? error.message : "", [code])
-          : "";
-        try {
-          new Notice(detail ? "Gateway disconnected. Check the URL and try again." : "Gateway disconnected. Check the URL and try again.");
-        } catch (_error2) {}
+      } catch (_error) {
+        try { new Notice(agentGatewayLabel(target) + " disconnected. Check the URL and try again."); } catch (_error2) {}
         return false;
       }
       const body = response && typeof response.body === "object" && response.body ? response.body : {};
@@ -234242,11 +234519,12 @@ class BobLedgerToolsAgentGatewayMixin {
         return false;
       }
       const adapter = agentGatewayStorageAdapter(this.app);
-      if (!adapter.save(AGENT_GATEWAY_STORAGE_KEY, { ...record })) {
+      const store = agentGatewayStorePut(agentGatewayLoadStore(adapter), record, foreignKeys, isDefault);
+      if (!agentGatewaySaveStore(adapter, store)) {
         try { new Notice("This device cannot store the pairing."); } catch (_error) {}
         return false;
       }
-      try { new Notice("SASE gateway paired on this device."); } catch (_error) {}
+      try { new Notice((target && target.name ? target.name : "SASE") + " gateway paired on this device."); } catch (_error) {}
       return true;
     } catch (_error) {
       return false;
@@ -234254,13 +234532,14 @@ class BobLedgerToolsAgentGatewayMixin {
   }
 
   // Fetch live gate detail for one safe gate ID. Returns `{ status, body }`
-  // or null when unpaired, unconfigured, or transport-less (fail closed —
+  // from `options.target`'s gateway, or null when unpaired, unconfigured, or
+  // transport-less (fail closed —
   // the caller renders `unpaired`/`disconnected` without throwing).
   async agentGatewayFetchDetail(gateId, options = {}) {
     try {
       const path = agentGatewayDetailPath(gateId);
       if (!path) return null;
-      const credential = options.credential !== undefined ? options.credential : this.agentGatewayCredential();
+      const credential = options.credential !== undefined ? options.credential : this.agentGatewayCredential(options.target);
       if (!agentGatewayIsPairedCredential(credential)) return null;
       const transport = agentGatewayTransport(options);
       if (typeof transport !== "function") return null;
@@ -234275,7 +234554,7 @@ class BobLedgerToolsAgentGatewayMixin {
     }
   }
 
-  // Submit one gate answer. Returns `{ ok, view }` where `view` is the next
+  // Submit one gate answer to `options.target`'s gateway. Returns `{ ok, view }` where `view` is the next
   // classifier state (`answered` on 2xx, `already_answered` on 409, `stale`
   // on 410). Buttons lock before this runs (double-tap guard). Never writes
   // any vault file. Never throws.
@@ -234283,7 +234562,7 @@ class BobLedgerToolsAgentGatewayMixin {
     try {
       if (!view || view.state !== "ready" || !option) return { ok: false, view };
       const path = agentGatewayAnswerPath(view, option);
-      const credential = options.credential !== undefined ? options.credential : this.agentGatewayCredential();
+      const credential = options.credential !== undefined ? options.credential : this.agentGatewayCredential(options.target);
       if (!path || !agentGatewayIsPairedCredential(credential)) return { ok: false, view };
       const transport = agentGatewayTransport(options);
       if (typeof transport !== "function") return { ok: false, view };
@@ -234315,7 +234594,7 @@ class BobLedgerToolsAgentGatewayMixin {
           : "";
         return {
           ok: false,
-          view: agentGatewayViewFromResponse(0, redacted ? { detail: redacted } : null, { gateId: contextGateId, paired: true }),
+          view: agentGatewayViewFromResponse(0, redacted ? { detail: redacted } : null, { gateId: contextGateId, paired: true, target: options.target }),
         };
       }
       const status = response ? response.status : 0;
@@ -234327,7 +234606,7 @@ class BobLedgerToolsAgentGatewayMixin {
       }
       return {
         ok: false,
-        view: agentGatewayViewFromResponse(status, response ? response.body : null, { gateId: contextGateId, paired: true }),
+        view: agentGatewayViewFromResponse(status, response ? response.body : null, { gateId: contextGateId, paired: true, target: options.target }),
       };
     } catch (_error) {
       return { ok: false, view };
@@ -234404,9 +234683,14 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
     this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
     const seq = (this.gateRequestSeq || 0) + 1;
     this.gateRequestSeq = seq;
+    // The view and its answer both use the gateway resolved here.
+    const target = typeof plugin.agentGatewayTargets === "function"
+      ? agentGatewayTargetFor(model.dispatchHost, plugin.agentGatewayTargets())
+      : null;
+    this.gateTarget = target;
     let response = null;
     try {
-      response = await plugin.agentGatewayFetchDetail(model.gateId);
+      response = await plugin.agentGatewayFetchDetail(model.gateId, { target });
     } catch (_error) {
       response = null;
     }
@@ -234414,17 +234698,12 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
     const section = this.agentGatewaySectionEl();
     if (!section) return false;
     if (response === null) {
-      const credential = typeof plugin.agentGatewayCredential === "function" ? plugin.agentGatewayCredential() : null;
-      const paired = credential && typeof agentGatewayValidateCredential === "function"
-        ? agentGatewayValidateCredential(credential) !== null
-        : false;
-      this.agentGatewayPaintView(paired
-        ? { state: "disconnected", headline: "Gateway disconnected", detail: "Answer in SASE or Telegram.", options: [], retry: true }
-        : { state: "unpaired", headline: "Gateway not paired", detail: "Pair this device to answer gates here.", options: [], retry: false },
-      "");
+      const paired = typeof plugin.agentGatewayCredential === "function" &&
+        agentGatewayIsPairedCredential(plugin.agentGatewayCredential(target));
+      this.agentGatewayPaintView(paired ? agentGatewayDisconnectedView(target) : agentGatewayUnpairedView(target), "");
       return true;
     }
-    const view = agentGatewayViewFromResponse(response.status, response.body, { gateId: model.gateId, paired: true });
+    const view = agentGatewayViewFromResponse(response.status, response.body, { gateId: model.gateId, paired: true, target });
     this.agentGatewayPaintView(view, "");
     return true;
 };
@@ -234502,11 +234781,11 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    
       } else if (state === "answered") {
         // Locked: no buttons until harvest updates the note.
       } else if (state === "unpaired" || state === "unauthorized") {
-        if (!agentGatewayIsMobile()) addButton("gateway-pair", state === "unauthorized" ? "Pair again" : "Pair SASE gateway", true);
+        if (!agentGatewayIsMobile()) addButton("gateway-pair", state === "unauthorized" ? "Pair again" : "Pair " + (this.gateTarget && this.gateTarget.name || "SASE") + " gateway", true);
         else body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-direction", "Answer in Telegram or SASE on desktop"));
       } else if (state === "fallback") {
         body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-direction",
-          (this.gateView && this.gateView.direction) || "Answer in SASE or Telegram"));
+          (this.gateView && this.gateView.direction) || "Answer in " + agentGatewayElsewhere(this.gateTarget)));
       } else {
         if (this.gateView && this.gateView.retry) addButton("gateway-retry", state === "stale" ? "Refresh to check" : "Retry", true);
       }
@@ -234542,7 +234821,7 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
       if (action === "gateway-pair") {
         const plugin = this.agentCardPlugin;
         if (plugin && typeof plugin.agentGatewayOpenPairModal === "function") {
-          plugin.agentGatewayOpenPairModal({ onPaired: () => { void this.agentGatewayRefresh(); } });
+          plugin.agentGatewayOpenPairModal({ target: this.gateTarget, onPaired: () => { void this.agentGatewayRefresh(); } });
         }
         return true;
       }
@@ -234600,7 +234879,7 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
     this.agentGatewayPaintView({ state: "submitting", headline: "Answering…", detail: "", options: [], retry: false }, "");
     let result = null;
     try {
-      result = await plugin.agentGatewaySubmitAnswer(view, option, feedback);
+      result = await plugin.agentGatewaySubmitAnswer(view, option, feedback, { target: this.gateTarget });
     } catch (_error) {
       result = null;
     }
@@ -234616,9 +234895,217 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
       this.agentGatewayPaintView(result.view, "");
       return false;
     }
-    this.agentGatewayPaintView({ state: "disconnected", headline: "Gateway disconnected", detail: "Answer in SASE or Telegram.", options: [], retry: true }, "");
+    this.agentGatewayPaintView(agentGatewayDisconnectedView(this.gateTarget), "");
     return false;
 };
+// ---- src/271n-plugin-agent-gateway-pair.js ----
+// --- Pair SASE gateway: machine list and pairing form ----------------------
+// `Pair SASE gateway` lists every machine in `agents.machines` with its status
+// on this device, and pairs or clears one at a time. The Agent Card opens the
+// form of the one machine it needs. Status comes from device-local storage
+// only, so opening the list sends nothing. The transport and the store stay in
+// `271m` and `142o`; no token is ever painted here.
+
+const AGENT_GATEWAY_PAIR_MODAL_CLASS = "bob-agent-gateway-pair-modal";
+const AGENT_GATEWAY_MACHINE_ATTR = "data-bob-gateway-machine";
+
+class AgentGatewayPairModal extends AgentCardModalBase {
+  constructor(app, options = {}) {
+    super(app);
+    this.gatewayPlugin = options.plugin || null;
+    this.target = options.target || null;
+    this.listMode = options.list === true;
+    this.onPaired = typeof options.onPaired === "function" ? options.onPaired : null;
+    this.pending = false;
+    this.closed = false;
+    this.urlInput = null;
+    this.pairIdInput = null;
+    this.codeInput = null;
+    this.pairButton = null;
+  }
+
+  gatewayPairDoc() {
+    const root = this.contentEl || this.modalEl;
+    return (root && root.ownerDocument) || (this.app && this.app.document) || (typeof document !== "undefined" ? document : null);
+  }
+
+  onOpen() {
+    try {
+      if (this.modalEl) {
+        this.modalEl.addClass?.(AGENT_GATEWAY_PAIR_MODAL_CLASS);
+        this.modalEl.setAttribute?.("role", "dialog");
+        this.modalEl.setAttribute?.("aria-modal", "true");
+        this.modalEl.setAttribute?.("aria-label", "Pair SASE gateway");
+      }
+      this.pairClickListener = (event) => this.gatewayPairOnClick(event);
+      this.contentEl?.addEventListener?.("click", this.pairClickListener);
+      if (this.listMode) this.gatewayPairPaintList();
+      else this.gatewayPairPaintForm();
+    } catch (_error) {}
+  }
+
+  // An emptied content element with the modal's title, or null.
+  gatewayPairStage(title) {
+    const content = this.contentEl;
+    const doc = this.gatewayPairDoc();
+    if (!content || !doc || typeof doc.createElement !== "function") return null;
+    content.empty?.();
+    this.urlInput = this.pairIdInput = this.codeInput = this.pairButton = null;
+    const root = content.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair"));
+    root.appendChild(agentCardEl(doc, "h2", "bob-agent-gateway-pair-title", title));
+    return { doc, root };
+  }
+
+  gatewayPairButton(doc, parent, action, label, className, machine) {
+    const button = parent.appendChild(agentCardEl(doc, "button", className, label));
+    button.setAttribute("type", "button");
+    button.setAttribute(AGENT_GATEWAY_ACTION_ATTR, action);
+    if (machine) {
+      button.setAttribute(AGENT_GATEWAY_MACHINE_ATTR, machine);
+      button.setAttribute("aria-label", label + " · " + machine);
+    }
+    return button;
+  }
+
+  gatewayPairPaintList() {
+    const stage = this.gatewayPairStage("Pair SASE gateways");
+    if (!stage) return;
+    const { doc, root } = stage;
+    root.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair-note",
+      "Each machine's gates are answered through its own gateway. Pairings stay on this device only."));
+    const list = root.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-machines"));
+    list.setAttribute("role", "list");
+    let focus = null;
+    for (const { target, status, statusText } of this.gatewayPlugin.agentGatewayPairRows()) {
+      const row = list.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-machine"));
+      row.setAttribute("role", "listitem");
+      row.setAttribute("data-bob-gateway-pairing", status);
+      row.appendChild(agentMachineEl(doc, { name: target.name, kind: "named", color: target.color }, "● " + target.name));
+      row.appendChild(agentCardEl(doc, "span", "bob-agent-gateway-machine-label",
+        [target.isDefault ? "default" : "", target.label].filter(Boolean).join(" · ")));
+      row.appendChild(agentCardEl(doc, "span", "bob-agent-gateway-machine-status", statusText));
+      const actions = row.appendChild(agentCardEl(doc, "span", "bob-agent-gateway-pair-actions"));
+      if (status === "paired") this.gatewayPairButton(doc, actions, "clear-machine", "Clear", "", target.name);
+      if (status === "unconfigured") {
+        row.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair-note",
+          "Set gateway_url for " + target.name + " in bob/config.yml, then reopen this list."));
+        continue;
+      }
+      const pair = this.gatewayPairButton(doc, actions, "pair-machine",
+        status === "paired" ? "Pair again" : "Pair", status === "paired" ? "" : "mod-cta", target.name);
+      if (!focus || (status === "unpaired" && focus.status !== "unpaired")) focus = { status, pair };
+    }
+    const actions = root.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair-actions"));
+    const close = this.gatewayPairButton(doc, actions, "cancel", "Close", "");
+    (focus ? focus.pair : close).focus?.();
+  }
+
+  gatewayPairPaintForm() {
+    const target = this.target;
+    const name = target && target.name || "";
+    const stage = this.gatewayPairStage("Pair " + (name || "SASE") + " gateway");
+    if (!stage) return;
+    const { doc, root } = stage;
+    root.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair-note",
+      "Run “sase mobile gateway pair” on " + (target && target.host || "the gateway's machine") +
+      " first. The bearer token stays on this device only — never in synced notes."));
+    const field = (label, type, value) => {
+      const wrap = root.appendChild(agentCardEl(doc, "label", "bob-agent-gateway-pair-label", label));
+      // bob-text: literal gateway pairing value; never parsed as a Bob link.
+      const input = doc.createElement("input");
+      input.setAttribute("type", type);
+      input.setAttribute("aria-label", label);
+      input.setAttribute("autocomplete", "off");
+      input.value = value;
+      wrap.appendChild(input);
+      return input;
+    };
+    this.urlInput = field("Gateway URL", "url", target && target.url || "");
+    // A named machine's URL comes from the config: a pairing under any other
+    // URL would never be used.
+    const fixedUrl = Boolean(name && target.url);
+    if (fixedUrl) {
+      this.urlInput.readOnly = true;
+      this.urlInput.setAttribute("readonly", "true");
+    }
+    this.pairIdInput = field("Pairing ID", "text", "");
+    this.codeInput = field("Pairing code", "password", "");
+    const actions = root.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-pair-actions"));
+    this.pairButton = this.gatewayPairButton(doc, actions, "pair", "Pair", "mod-cta");
+    this.gatewayPairButton(doc, actions, "cancel", this.listMode ? "Back" : "Cancel", "");
+    (fixedUrl ? this.pairIdInput : this.urlInput).focus?.();
+  }
+
+  gatewayPairOnClick(event) {
+    try {
+      const target = event && event.target;
+      const button = target && target.closest ? target.closest("[" + AGENT_GATEWAY_ACTION_ATTR + "]") : target;
+      const action = button && button.getAttribute ? button.getAttribute(AGENT_GATEWAY_ACTION_ATTR) : "";
+      if (!action || this.pending) return;
+      if (action === "cancel") {
+        if (this.listMode && this.pairButton) this.gatewayPairPaintList();
+        else this.close();
+      } else if (action === "pair") {
+        void this.gatewayPairSubmit();
+      } else if (action === "pair-machine" || action === "clear-machine") {
+        const name = button.getAttribute(AGENT_GATEWAY_MACHINE_ATTR);
+        const row = this.gatewayPlugin.agentGatewayPairRows().find((entry) => entry.target.name === name);
+        if (!row) return;
+        if (action === "clear-machine") {
+          this.gatewayPlugin.agentGatewayClearPairing(row.target);
+          this.gatewayPairPaintList();
+        } else {
+          this.target = row.target;
+          this.gatewayPairPaintForm();
+        }
+      }
+    } catch (_error) {}
+  }
+
+  async gatewayPairSubmit() {
+    if (this.pending || this.closed) return false;
+    const plugin = this.gatewayPlugin;
+    if (!plugin || typeof plugin.agentGatewayPairFinish !== "function") return false;
+    const url = agentGatewayNormalizeUrl(this.urlInput && this.urlInput.value);
+    const pairingId = this.pairIdInput && typeof this.pairIdInput.value === "string" ? this.pairIdInput.value.trim() : "";
+    const code = this.codeInput && typeof this.codeInput.value === "string" ? this.codeInput.value : "";
+    if (!url || !pairingId || !code) {
+      try { new Notice("Enter the gateway URL, pairing ID, and pairing code."); } catch (_error) {}
+      return false;
+    }
+    this.pending = true;
+    if (this.pairButton) this.pairButton.disabled = true;
+    let ok = false;
+    try {
+      ok = await plugin.agentGatewayPairFinish({ url, pairingId, code });
+    } catch (_error) {
+      ok = false;
+    }
+    this.pending = false;
+    if (ok) {
+      if (this.codeInput) this.codeInput.value = "";
+      // From the list, go back to it: another machine may still need pairing.
+      if (this.listMode && !this.closed) this.gatewayPairPaintList();
+      else this.close();
+      if (this.onPaired) {
+        try { this.onPaired(); } catch (_error) {}
+      }
+    } else {
+      if (this.pairButton) this.pairButton.disabled = false;
+      this.codeInput?.focus?.();
+    }
+    return ok;
+  }
+
+  onClose() {
+    this.closed = true;
+    try {
+      if (this.codeInput) this.codeInput.value = "";
+      this.contentEl?.removeEventListener?.("click", this.pairClickListener);
+      this.contentEl?.empty?.();
+    } catch (_error) {}
+  }
+}
 // ---- src/271g-plugin-keep-moving-marks.js ----
 // --- Ledger keep-moving marks: Live Preview mixin ------------------------
 // `BobLedgerToolsKeepMovingMarksMixin` renders the quiet `⏭ N` mark after a
@@ -304278,6 +304765,9 @@ try {
       agentChipProgressText,
       agentChipWordCount,
       agentChipModel,
+      agentMachineSlug,
+      agentMachineFor,
+      agentFactsWithMachine,
       buildAgentChipElement,
       paintAgentChipElement,
       agentChipsRelevantPath,
@@ -304379,6 +304869,7 @@ try {
       AGENT_GATEWAY_ANSWERS_KEY,
       AGENT_GATEWAY_URL_KEY,
       AGENT_GATEWAY_STORAGE_KEY,
+      AGENT_GATEWAY_LEGACY_STORAGE_KEY,
       AGENT_GATEWAY_PAIR_SCHEMA_VERSION,
       AGENT_GATEWAY_SCHEMA_VERSION,
       AGENT_GATEWAY_GATE_KINDS,
@@ -304392,12 +304883,19 @@ try {
       AGENT_GATEWAY_PAIR_MODAL_CLASS,
       AGENT_GATEWAY_SECTION_CLASS,
       AGENT_GATEWAY_ACTION_ATTR,
+      AGENT_GATEWAY_MACHINE_ATTR,
       agentGatewayIsMobile,
       agentGatewayTrimUrl,
       agentGatewayNormalizeUrl,
       agentCardGatewayConfig,
       agentGatewayValidateCredential,
-      agentGatewayLoadCredential,
+      agentGatewayUrlKey,
+      agentGatewayTargets,
+      agentGatewayTargetFor,
+      agentGatewayStoreFrom,
+      agentGatewayLoadStore,
+      agentGatewayCredentialFor,
+      agentGatewayPairRows,
       agentGatewayRedact,
       agentGatewaySafeText,
       agentGatewayValidId,

@@ -50,6 +50,28 @@ sighting lands. An unreadable or far-future `observed_at` reads `◌ Checking`
 with no time. A `running` note without `observed_at` (every manual bind) shows
 `● 12m` as before.
 
+**Machines.** With `agents.machines` set in `~/.config/bob/config.yml`, a
+dispatch run's chip names the machine it is assigned to, in that machine's
+color, right after the state word:
+
+| State | Chip |
+| --- | --- |
+| `claimed`, `queued` | `◌ Queued for apollo` |
+| `running` | `● Running on apollo · 12m`, or `● apollo · <progress>` |
+| `running`, not seen for 3 minutes | `◌ Checking apollo · seen 4m ago` |
+| `review` | `✓ Review · apollo · <n>`; `✓ Review · apollo` with no count |
+| `review_thin` | `✓ Review · apollo · no evidence` |
+| `held`, `failed`, `declined`, `dropped` | `✕ Failed · apollo · <reason>` |
+| `needs_you` and the rest | `? Needs you · apollo` |
+
+The name comes from sparse `dispatch_host`, which Bob stamps when a machine
+claims the task; `host` stays the machine that was seen running it. A note
+without `dispatch_host` belongs to the default machine (`agents.writer`). A name
+that is no longer in `agents.machines` wears the warning color and a dotted
+underline, and the tooltip says so. The six-word limit includes the name. Manual binds never name a machine,
+and without a valid machines list, or on mobile, every chip reads as in the first
+table. The Agent Card and Agents Dash use the same words.
+
 A missing or not-yet-indexed note, a note without `agent`, `run`, `state`, or
 `evidence`, or a state this release does not know shows a faint outlined
 `⋯ no status` instead of a guess. The chip disappears once its task line is
@@ -112,7 +134,7 @@ rendered: Waiting on ◐ dev > ^fix [robot?] before the release.
 A link gets a mark only when all of these hold:
 
 1. It is a block link eligible for a task-link ring under the
-   [task link mark contract](https://bobs-org.github.io/bob/reference/cli/task-link-marks/),
+   [task link mark contract](https://bobs-org.github.io/task-link-marks/),
    or it is the one link on a dedicated Pomodoro ledger Task Link row. The ring's
    eligibility rules still apply: no embeds, code, comments, frontmatter, managed edge
    rows, or skipped bank flag links. The agent mark ignores **Toggle task link marks**.
@@ -367,13 +389,14 @@ stays a plain label, exactly as before.
 The card is a 20-second read of one run, top to bottom:
 
 1. The bead ID (the agent name for a manual bind) and a state pill in the
-   chip's words. Under it is what the pill cuts short: the whole reason, full
+   chip's words, machine included. Under it is what the pill cuts short: the whole reason, full
    `progress`, when a running run was last seen, or why there is no status.
 2. The task title, with agent links, tags, fields, and the block ID dropped.
    Then the project display name (never a `gh_*` key), visibility (`🔒` or
    `🌐`), non-direct `mode` (`Plan` or `Research`, omitting `direct` and
    manual binds), size, host, and duration: launch to end, or launch to now
-   while it runs. Missing values are omitted.
+   while it runs. A host other than the assigned machine reads `seen on
+   <host>`. Missing values are omitted.
 3. The outcome, the agent's one-line `summary` (at most 160 characters), and
    one **Check it** line from `verify` (at most 240).
 4. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
@@ -403,10 +426,20 @@ actions stack on narrow screens.
 
 ### Inline gateway gate answers {#agent-card-gateway}
 
-Off by default. Set `agent_card.gateway_answers: true` (and optionally
-`agent_card.gateway_url`, defaulting to the paired device's gateway) in
+Off by default. Set `agent_card.gateway_answers: true` in
 `~/.config/bob/config.yml` to answer a `Needs you` dispatch run from its
 Agent Card through the authenticated SASE gateway.
+
+A gate lives on the machine that launched the run, so the card talks only to
+the gateway of the note's machine (`dispatch_host`, else the default machine):
+
+| Machine | Gateway |
+| --- | --- |
+| Any machine in `agents.machines` | Its `gateway_url` |
+| The default machine, with no `gateway_url` of its own | `agent_card.gateway_url`, else the gateway paired for it |
+| Any other machine with no `gateway_url`, or not in the list | None. The card says what to set, sends nothing, and never tries another machine's gateway. |
+
+A gateway URL must be `https://`, or `http://` on loopback.
 
 When a dispatch note carries the sparse `gate_id` key and the switch is on,
 the card fetches the live pending gate once
@@ -416,12 +449,18 @@ branch (`POST /api/v1/actions/gate/{id}` or
 `POST /api/v1/actions/question/{id}/answer`) with the original gate ID,
 canonical gate version, and a per-attempt idempotency key.
 
-Pairing is per device: run `sase mobile gateway pair` on Athena, then run
-**Pair SASE gateway** in Obsidian and enter the pairing ID and code. The
-bearer token lives only in Obsidian device-local storage
-(`bob-ledger-tools:sase-gateway-auth:v1`) — never in vault notes,
+Pairing is per device and per gateway. Run `sase mobile gateway pair` on the
+machine, then run **Pair SASE gateway** in Obsidian. It lists each machine as
+**Paired**, **Not paired**, or **No gateway URL**; choose **Pair** and enter the
+pairing ID and code. Listing sends nothing. Pairing or clearing one machine
+leaves the others alone, and without `agents.machines` the command opens the one
+pairing form. A pairing made before gateways were per machine carries over to
+the default machine, so there is no need to pair it again.
+
+The bearer tokens live only in Obsidian device-local storage
+(`bob-ledger-tools:sase-gateway-auth:v2`) — never in vault notes,
 `data.json`, `~/.config/bob/config.yml`, the ledger, or audit logs.
-**Clear SASE gateway pairing** removes it from the device.
+**Clear SASE gateway pairing** removes every pairing from the device.
 
 All five safety cases render before any answer button is enabled:
 
@@ -434,6 +473,10 @@ All five safety cases render before any answer button is enabled:
   "Gateway session expired — pair again", plus Pair
 - double-tap — the first tap locks every answer button until the request
   settles; a retried tap reuses its idempotency key server-side
+
+Messages name the machine, such as "apollo gateway disconnected". Telegram
+carries only the default machine's gates, so for any other machine the card
+says "Answer in SASE on apollo" instead.
 
 Gates that need a terminal (`requires_tty`), structured option inputs, or
 multi-question forms fail closed to "Answer in SASE or Telegram" — never a

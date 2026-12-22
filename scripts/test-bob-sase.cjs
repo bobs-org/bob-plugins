@@ -784,3 +784,18 @@ test("card clicks account for a preceding token, UTF-16 glyph width and the row'
   assert.equal(saseCardOffset(fence, row, 31, 15), source.indexOf("text"));
   assert.equal(saseCardOffset(fence, null), source.indexOf("#plan"));
 });
+
+test("the live machine read uses Obsidian's YAML parser", () => {
+  const Module = require("node:module");
+  const load = Module._load;
+  const agents = { writer: "athena", machines: [{ name: "athena", label: "home", color: "blue" }] };
+  Module._load = function stub(request, ...rest) {
+    return request === "obsidian" ? { parseYaml: () => ({ agents }) } : load.call(this, request, ...rest);
+  };
+  try {
+    const config = taskSaseMachinesRead({ configPath: __filename });
+    assert.equal(config && config.defaultName, "athena", "the recipe card pill has a config outside tests");
+  } finally {
+    Module._load = load;
+  }
+});

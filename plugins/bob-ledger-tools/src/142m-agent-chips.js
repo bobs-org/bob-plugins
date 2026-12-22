@@ -173,7 +173,8 @@ function agentChipCount(value) {
 
 // Frontmatter → facts. `agent`, `run`, `state`, and `evidence` must parse,
 // matching bob-cli's own damaged-note rule; anything less is `damaged`, which
-// renders the neutral chip rather than a guess. The seven dispatch keys are
+// renders the neutral chip rather than a guess. `host` is the observed machine
+// and `dispatch_host` the assigned one (`142p`). The dispatch keys are
 // sparse: a missing or unreadable one is unknown (empty, or null for a
 // count), never damage. Never throws.
 function agentNoteFactsFromFrontmatter(frontmatter) {
@@ -194,6 +195,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       outcome: agentChipString(frontmatter.outcome),
       summary: agentChipString(frontmatter.summary),
       host: agentChipString(frontmatter.host),
+      dispatchHost: agentChipString(frontmatter.dispatch_host),
       origin: agentChipString(frontmatter.origin).toLowerCase(),
       next: typeof agentsDashParseNext === "function" ? agentsDashParseNext(frontmatter) : Object.freeze([]),
       request: agentChipString(frontmatter.request),
@@ -364,6 +366,50 @@ function agentChipRunningDispatch(facts, now) {
   };
 }
 
+// How each state word joins the assigned machine's name; every other state
+// uses ` · `.
+const AGENT_CHIP_MACHINE_JOINS = Object.freeze({
+  claimed: " for ",
+  queued: " for ",
+  running: " on ",
+  checking: " ",
+});
+
+// The chip wording of a run with an assigned machine (`facts.machine`): the
+// name follows the state word, so a clipped chip still shows it. Live progress
+// replaces the state word, and the live dot then sits right before the name.
+// Returns `{ parts: [lead, name, tail], headline }`; the parts join into the
+// chip text and only the name takes the machine's hue.
+function agentChipMachineWording(facts, spec, checking, now) {
+  const name = facts.machine.name;
+  const running = facts.state === "running";
+  const word = checking ? AGENT_CHIP_CHECKING.word : agentChipTitleWord(spec.word);
+  const joins = AGENT_CHIP_MACHINE_JOINS;
+  const key = checking ? "checking" : facts.state;
+  const phrase = word + (Object.prototype.hasOwnProperty.call(joins, key) ? joins[key] : " · ");
+  const shape = checking ? AGENT_CHIP_CHECKING.shape : spec.shape;
+  let lead = shape + " " + phrase;
+  let tail = "";
+  let headline = phrase + name;
+  if (checking) {
+    const seen = agentChipElapsed(facts.observedAt, now);
+    if (seen) tail = "seen " + seen + " ago";
+  } else if (running) {
+    const elapsed = agentChipElapsed(facts.stateSince, now);
+    if (elapsed) headline += " for " + elapsed;
+    const shown = facts.observedAt ? agentChipProgressText(facts.progress, AGENT_CHIP_MAX_WORDS - 1) : "";
+    if (shown) lead = shape + " ";
+    tail = shown || elapsed;
+  } else if (facts.state === "review_thin") {
+    tail = "no evidence";
+  } else if (facts.state === "review") {
+    tail = facts.evidence > 0 ? String(facts.evidence) : "";
+  } else if (AGENT_CHIP_REASON_STATES.indexOf(facts.state) !== -1) {
+    tail = agentChipReasonText(facts.reason, AGENT_CHIP_MAX_WORDS - agentChipWordCount(lead + name));
+  }
+  return { parts: Object.freeze([lead, name, tail ? " · " + tail : ""]), headline };
+}
+
 function agentChipNeutralModel(reason, detail, name) {
   try {
     const why = AGENT_CHIP_NEUTRAL_REASONS[reason] || AGENT_CHIP_NEUTRAL_REASONS.missing;
@@ -433,12 +479,21 @@ function agentChipModel(facts, now, name) {
       text = spec.shape + " " + word + (shown ? " · " + shown : "");
       headline = word;
     }
+    const machine = facts.machine || null;
+    let textParts = null;
+    if (machine) {
+      const named = agentChipMachineWording(facts, spec, checking, now);
+      textParts = named.parts;
+      text = textParts.join("");
+      headline = named.headline;
+    }
     const parts = [];
     if (label) parts.push(label);
     parts.push(headline);
     if (reason) parts.push(reason);
     if (facts.progress && !(facts.state === "running" && facts.observedAt)) parts.push(facts.progress);
     if (detail) parts.push(detail);
+    if (machine && machine.kind === "unknown") parts.push(machine.name + " is not a configured machine");
     const summary = agentChipTrim(facts.summary, AGENT_CHIP_SUMMARY_MAX);
     if (summary && facts.state !== "running") parts.push(summary);
     const tooltip = parts.join(" · ");
@@ -452,11 +507,34 @@ function agentChipModel(facts, now, name) {
       // A dispatch run's chip opens the Agent Card (`271l`); a manual
       // bind's chip stays a plain label.
       card: facts.origin === "dispatch",
-      key: [facts.state, text, tooltip].join("\u0000"),
+      key: [facts.state, text, tooltip].concat(machine ? [machine.color || machine.kind] : []).join("\u0000"),
+      ...(machine ? { machine, textParts } : {}),
     });
   } catch (error) {
     return null;
   }
+}
+
+// Paint chip text, with a named machine in its own hue. The host remembers
+// what it shows, so an unchanged repaint touches no DOM.
+function paintAgentChipText(host, model) {
+  const text = String(model.text);
+  const doc = host.ownerDocument || (typeof document !== "undefined" ? document : null);
+  const parts = model.machine && Array.isArray(model.textParts) && doc &&
+    typeof doc.createTextNode === "function" && typeof host.appendChild === "function"
+    ? model.textParts
+    : null;
+  const tint = parts ? String(model.machine.color || model.machine.kind) : "";
+  if (host.textContent === text && String(host.bobAgentChipTint || "") === tint) return;
+  host.bobAgentChipTint = tint;
+  if (!parts) {
+    host.textContent = text;
+    return;
+  }
+  host.textContent = "";
+  host.appendChild(doc.createTextNode(parts[0]));
+  host.appendChild(agentMachineEl(doc, model.machine, parts[1]));
+  if (parts[2]) host.appendChild(doc.createTextNode(parts[2]));
 }
 
 function buildAgentChipElement(doc, model) {
@@ -469,7 +547,7 @@ function buildAgentChipElement(doc, model) {
     host.setAttribute("data-tooltip-position", "top");
     host.setAttribute("data-bob-agent-state", String(model.state || "none"));
     host.setAttribute("data-bob-agent-tone", String(model.tone || "neutral"));
-    host.textContent = String(model.text);
+    paintAgentChipText(host, model);
     return host;
   } catch (error) {
     return null;
@@ -483,7 +561,7 @@ function paintAgentChipElement(host, model) {
     host.setAttribute("aria-label", String(model.tooltip || model.text));
     host.setAttribute("data-bob-agent-state", String(model.state || "none"));
     host.setAttribute("data-bob-agent-tone", String(model.tone || "neutral"));
-    if (host.textContent !== String(model.text)) host.textContent = String(model.text);
+    paintAgentChipText(host, model);
     return true;
   } catch (error) {
     return false;

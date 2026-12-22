@@ -247,6 +247,18 @@ test("DASH4: Epic k/n, stale Checking, Review thin, and gh_* suppression", () =>
   assert.equal(thin.sections[0].rows[0].pillText, "✓ Review · thin");
 });
 
+test("DASH4a: rows name the assigned machine", () => {
+  const machines = { machines: [{ name: "apollo", label: "rendezvous", color: "orange" }], defaultName: null, invalid: false };
+  const row = (state) => {
+    const frontmatter = fm({ state, dispatch_host: "apollo" });
+    const facts = h.agentFactsWithMachine(h.agentCardFactsFromFrontmatter(frontmatter), machines);
+    return h.agentsDashModelFromEntries([entry("a-1", frontmatter, { facts })], NOW).sections[0].rows[0].pillText;
+  };
+  assert.equal(row("queued"), "◌ Queued for apollo");
+  assert.equal(row("needs_you"), "? Needs you · apollo");
+  assert.equal(row("review_thin"), "✓ Review · apollo · thin");
+});
+
 test("DASH5: real zero state carries no badge", () => {
   const model = h.agentsDashModelFromEntries([], NOW);
   assert.equal(model.empty, true);

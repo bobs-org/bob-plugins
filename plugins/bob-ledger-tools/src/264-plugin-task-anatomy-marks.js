@@ -468,7 +468,6 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
       for (const { row, line } of model.visible) {
         try {
           const widget = row.role === "sase-block" && taskAnatomySaseMarker;
-          if (!widget && row.role !== "log-header") continue;
           // Bob SASE owns both the card and the raw source during edits.
           // Keep the anatomy marker for invalid or unfinished blocks.
           const claimed = widget && this.app?.plugins?.plugins?.["bob-sase"]?.api?.isRecipeOpener?.(view, row.lineIndex);
@@ -486,7 +485,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           builder.add(line.from, line.from, lineDecoration);
           const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
           if (lineRange && additions) additions.push(lineRange);
-          if (claimed || onCaret) continue;
+          if ((!widget && row.role !== "log-header") || claimed || onCaret) continue;
           const range = widget
             ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
             : taskAnatomyEmojiRange(line.text, row.role, row.kind);

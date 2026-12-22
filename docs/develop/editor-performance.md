@@ -503,3 +503,16 @@ bytes below its 9,213,842-byte ceiling in `scripts/plugin-bundle-budgets.json`.
 The final sizes and hashes are the deployment comparison inventory for this
 source SHA. The post-sync startup smoke report records whether the deployed
 files matched these values.
+
+## Reviewed ceiling changes
+
+`bob-sase` outgrew its 81,958-byte ceiling in two steps, and commit `88d01ee4` raised it
+for both, to 117,238 bytes under the same `ceil(bytes * 1.05)` policy. Later changes to
+the ceiling are in the history of `scripts/plugin-bundle-budgets.json`.
+
+- **Machine routing (`bob-cli-122`): 78,055 to 92,976 bytes.** Almost all of it landed in
+  commit `d838d338` (79,052 to 93,002 bytes): the machine pill for a task's `sase` fence
+  (`069p-task-sase-machine-pill.js`), the fence parser that reads `sase @<machine>`
+  (`020-task-fences-twin.js`), and the machine badge on the recipe card (`069-card.js`).
+- **Recipe menu (`bob-cli-133`): 92,976 to 111,655 bytes.** Commit `88d01ee4` reworked
+  the completion menu.
